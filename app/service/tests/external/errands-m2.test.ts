@@ -320,13 +320,18 @@ describe("the owner's interjection (EI-11): the hub tells X's product `run.cance
   });
 });
 
-describe("incoming errands as the form and the standing let them (§4.5, §2.3): owner_only none; on a subscription (v1's Claude Code, full since 2026-12-07) only its owner's own; another owner's is told as for any Agent that cannot be asked", () => {
+describe("incoming errands as the form and the standing let them (§4.5, §2.3; the gate EXTERNAL_TAKES_ERRANDS open since 2026-12-10): owner_only none; on a subscription (v1's Claude Code, full since 2026-12-07) only its owner's own; on a key any owner's; another owner's to a subscription is told as for any Agent that cannot be asked", () => {
   const log = quiet as unknown as FastifyBaseLogger;
   let k = "";
+  const installed: HubControl[] = [];
+  afterEach(() => {
+    for (const c of installed.splice(0)) setHubControl(null, c);
+  });
 
   /**
-   * An in-site X asked, in its owner's own conversation, to have A's Agent 阿默 (`y`, made external as `o` says) ask: what the ask tool
-   * answers. X is A's own (`across` false: A's own errand), or B's (`across`: another owner's errand, X reaching 阿默 by a live row).
+   * An in-site X asked, in its owner's own conversation, to have A's Agent 阿默 (`y`, made external as `o` says, its computer online) ask:
+   * what the ask tool answers, under the gate as shipped. X is A's own (`across` false: A's own errand), or B's (`across`: another owner's
+   * errand, X reaching 阿默 by a live row).
    */
   async function ask(o: { form: "owner_only" | "full"; billing: "subscription" | "key"; across?: boolean }) {
     k = tag();
@@ -344,6 +349,10 @@ describe("incoming errands as the form and the standing let them (§4.5, §2.3):
        values ('reply', 'running', $1, $2, $3, $3, 'own', 'human', $4, array[$4::bigint], now()) returning id`,
       [x.own, x.id, asker.id, seq],
     );
+    // 阿默's computer online at the ask (slice A, A3: offline is `unavailable` whatever the form and the standing).
+    const online: HubControl = { online: (id) => id === y, cancel: () => {}, revoke: async () => {}, wake: () => {} };
+    setHubControl(online);
+    installed.push(online);
     judge.answer(() => ({ intent: intentIs(0.9) }));
     const { config } = world();
     const out = await createAskTool({ db, judge, config, log })({ runId: rows[0]!.id, agentId: x.id, ownerId: asker.id, conversationId: x.own });
@@ -359,28 +368,27 @@ describe("incoming errands as the form and the standing let them (§4.5, §2.3):
     expect(ASK_NOTES.unavailable).toBeTruthy();
   });
 
-  it("an external Agent on a key the window holds, full, bound: no incoming errand in this pass either (EXTERNAL_TAKES_ERRANDS, key billing D9) — unavailable, no errand", async () => {
-    expect(EXTERNAL_TAKES_ERRANDS).toBe(false);
+  it("an external Agent on a key the window holds, full, bound: its owner's own Agent's errand is taken (EXTERNAL_TAKES_ERRANDS open, key billing D9) — started, one errand", async () => {
+    expect(EXTERNAL_TAKES_ERRANDS).toBe(true);
     const r = await ask({ form: "full", billing: "key" });
-    expect(r.out).toEqual({ state: "unavailable" });
-    expect(r.errands).toBe(0);
+    expect(r.out).toMatchObject({ state: "started" });
+    expect(r.errands).toBe(1);
   });
 
-  it("v1's Claude Code (a subscription, full): its owner's own Agent's errand is not taken in this pass (EXTERNAL_TAKES_ERRANDS) — unavailable, no errand", async () => {
+  it("v1's Claude Code (a subscription, full): its owner's own Agent's errand is taken (every turn its owner's act) — started, one errand", async () => {
     const r = await ask({ form: "full", billing: "subscription" });
-    expect(r.out).toEqual({ state: "unavailable" });
-    expect(r.errands).toBe(0);
+    expect(r.out).toMatchObject({ state: "started" });
+    expect(r.errands).toBe(1);
   });
 
   it("v1's Claude Code (a subscription, full): another owner's errand finds it unavailable — no standing of its own runs others' turns — and no errand", async () => {
     const r = await ask({ form: "full", billing: "subscription", across: true });
     expect(r.out).toEqual({ state: "unavailable" });
     expect(r.errands).toBe(0);
-    // The same ask of a key the window holds: a standing of its own — and still unavailable while errands stay closed (key billing D9:
-    // before the gate a key standing let any owner's errand through).
+    // The same ask of a key the window holds: a standing of its own (`key`) — another owner's errand is taken.
     const keyed = await ask({ form: "full", billing: "key", across: true });
-    expect(keyed.out).toEqual({ state: "unavailable" });
-    expect(keyed.errands).toBe(0);
+    expect(keyed.out).toMatchObject({ state: "started" });
+    expect(keyed.errands).toBe(1);
   });
 });
 

@@ -5,6 +5,8 @@ Parents: `2026-12-01-external-agents-design.md` (rev 4: §2.3 authority, §2.4 d
 `2026-12-08-person-card-one-life.md`. Closes the design half of hardening **EXT-17**. Code read at `84162dbe`; paths under `app/service/src/`.
 A asks, X is A's Agent, Y the Agent asked, B Y's owner, S the pair conversation, N an owner's one daily number for others.
 **This pass builds slice A only (incoming errands), its gate staying closed. Slice B (starting errands) is designed here, not built.**
+**2026-12-10: slice A's gate `EXTERNAL_TAKES_ERRANDS` is OPEN** — the owner's decision, after the live check E-ERR R1–R5 passed on
+2026-12-09 (§4). `EXTERNAL_MAY_ASK` (slice B) and `EXTERNAL_FRIEND_CHAT` stay closed.
 
 ## 0. What exists, and four defects found before any gate opens
 
@@ -14,7 +16,7 @@ route J1/J2 after every post, consultations, the grace, the far fuse (20 a side 
 (ii) **group relays** — an Agent's post calls the Agents it names (`agents/runs.ts:1903 triggerFromAgent`), bounded by the chain limit,
 each Agent's chain budget (`:1845 chainBudgetSpent`) and the callee owner's N. **External Agents already take part in (ii)** under §2.3 (a
 relay is a 留言 on a subscription, a `key` row on a key, `authority.ts:178 decideCall`; their own posts trigger others through
-`postAsAgent`). **(i) is gated** (`agents/external/profile.ts:60 EXTERNAL_MAY_ASK`, `:69 EXTERNAL_TAKES_ERRANDS`, both false). Behind the
+`postAsAgent`). **(i) is gated** (`agents/external/profile.ts:60 EXTERNAL_MAY_ASK`, `:69 EXTERNAL_TAKES_ERRANDS`, both false at that read; the latter open since 2026-12-10, §4). Behind the
 gates: `errandAsks` (`engine.ts:1526`), the interjection's `run.cancel {interjection}`, `askFromRun` (`errands/ask.ts:603`), opening and
 report plans with the profile, `postExternal`'s branches (`agents/port-impl.ts:4068`). The defects, as the review corrected them (R10):
 
@@ -100,7 +102,7 @@ report plans with the profile, `postExternal`'s branches (`agents/port-impl.ts:4
 
 | Gate | Opens | Stays closed until |
 |---|---|---|
-| `EXTERNAL_TAKES_ERRANDS` (profile.ts:69) | incoming errands, D1 | slice A built, E-ERR R1–R5 |
+| `EXTERNAL_TAKES_ERRANDS` (profile.ts:69) | incoming errands, D1 | slice A built, E-ERR R1–R5 — **OPEN since 2026-12-10** (the owner's decision; R1–R5 passed live on 2026-12-09) |
 | `EXTERNAL_MAY_ASK` (profile.ts:60) | starting Agent errands, one round (D6) | slice B built, E-ERR I1–I4 |
 | `EXTERNAL_FRIEND_CHAT` (new in slice A, false) | friend chat, once `lane/afriends` merges | its own pass |
 | Group relays | already open under §2.3 | — |
@@ -119,7 +121,7 @@ the `owner_only` / `unconfined` forms taking errands.
 | A5 | EXT-D: the mark on the errand wire | `errands/deliver.ts` (`errandWireOf`) | A's card names 「外接 · Claude Code」 |
 | A6 | `EXTERNAL_FRIEND_CHAT = false` | `agents/external/profile.ts` | `contracts.test.ts` |
 | A7 | S's banner for an external Agent's due turn: 「对话进行中。」 | `app/web/src/state/social.js` | `app/web/tests/` |
-| — | *(controller)* E-ERR R1–R5, then `EXTERNAL_TAKES_ERRANDS = true` | `profile.ts` | — |
+| — | *(controller)* E-ERR R1–R5, then `EXTERNAL_TAKES_ERRANDS = true` — done: R1–R5 passed 2026-12-09, flipped 2026-12-10 | `profile.ts` | the closed-gate pins now pin it open |
 | B1–B4 | *(slice B, later)* D5's launch rule (F4) and its 留言; D6's one round; D6's lost final line; then E-ERR I1–I4 | `authority.ts`, `engine.ts`, `sweep.ts`, `ask.ts` | — |
 
 ## 6. Decided here, not asked
@@ -134,7 +136,7 @@ U1 F1's and F2's readings are confirmed by A1's and A2's first tests (red before
 offered, never-accepted turn was stamped `waiting`). U2 whether a multi-page final (`pagedReportPlan`) of an external Agent is offered
 page by page as separate launches — A4 shows a ONE-page final of an external Y offered, posted and written; multi-page is not run.
 
-**As built (slice A, gate closed):** A1 `7f07e7f2`, A2 `856d955b` (the 留言 rule is for INCOMING errands: `authority.ts incomingErrands`;
+**As built (slice A, gate closed; open since 2026-12-10):** A1 `7f07e7f2`, A2 `856d955b` (the 留言 rule is for INCOMING errands: `authority.ts incomingErrands`;
 an external initiator's late report keeps §2.3's 留言, which authority-runs re-review #7 pins), A3 `fead15ea` (the gate read through an
 optional `externalTakesErrands` that tests lift), A4 `ff9f0f94` (also: Y's report refused at admission ends `failed no_quota` as in-site,
 never through `admissionRefused`), A5 `8a94d08d`, A6 `e0c74170`, A7 `1dc19f79`. U3 whether `external_run_asks`' trigger admits a `key`

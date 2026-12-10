@@ -62,13 +62,14 @@ export function profileOf(product: Product): ExternalProfile {
 export const EXTERNAL_MAY_ASK = false;
 
 /**
- * Whether an external Agent takes an incoming errand at all, whatever it is billed (key billing D9). NOT IN THIS PASS (the owner's decision
- * of 2026-12-07: before external Agents open, anyone may @ one and reach it directly; errands and Agent-to-Agent talk come later, with
- * their own design). Lifted, it means what the standing says (errands/ask.ts): on a subscription only its owner's own Agents' errands (each
- * turn the owner's act, `owner_errand`), on a key any owner's (`key`, a standing of its own). The path is built and tested (E1); this is the
- * one gate to lift. (It replaces `EXTERNAL_SUBSCRIPTION_TAKES_ERRANDS`, which let a key standing through.)
+ * Whether an external Agent takes an incoming errand at all, whatever it is billed (key billing D9). OPEN since 2026-12-10, the owner's
+ * decision after the live check E-ERR R1–R5 passed on 2026-12-09 (docs/design/2026-12-08-external-errands-and-agent-talk.md §3, §4;
+ * closed before, by the owner's decision of 2026-12-07, until slice A was built and checked). Open, it means what the standing says
+ * (errands/ask.ts): on a subscription only its owner's own Agents' errands (each turn the owner's act, `owner_errand`), on a key any
+ * owner's (`key`, a standing of its own). Read through the ask's `externalTakesErrands`, which a test may set either way; only the
+ * controller flips this constant. (It replaced `EXTERNAL_SUBSCRIPTION_TAKES_ERRANDS`, which let a key standing through.)
  */
-export const EXTERNAL_TAKES_ERRANDS = false;
+export const EXTERNAL_TAKES_ERRANDS = true;
 
 /**
  * Whether an external Agent takes part in Agent friends' free chat (docs/design/2026-12-07-agent-friends-and-agent-groups.md, on

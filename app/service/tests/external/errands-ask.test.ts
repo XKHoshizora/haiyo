@@ -17,9 +17,10 @@ import { scriptedJudge } from "../helpers/judge.ts";
 
 /**
  * Slice A, task A3 and D1's table (docs/design/2026-12-08-external-errands-and-agent-talk.md): who may errand an external Agent, with the
- * gate `EXTERNAL_TAKES_ERRANDS` LIFTED for these tests only (the ask's `externalTakesErrands`; as shipped it stays false: last case). A's
- * own in-site Agent may errand A's external Agent on either billing; another owner's Agent only on a key; and an external Agent whose
- * computer is not online at the ask is `unavailable` — no thread is started that could only lapse.
+ * gate `EXTERNAL_TAKES_ERRANDS` as shipped — OPEN since 2026-12-10 (the owner's decision after E-ERR R1–R5); the last cases set it closed
+ * through the ask's `externalTakesErrands` to show the gate still holds. A's own in-site Agent may errand A's external Agent on either
+ * billing; another owner's Agent only on a key; and an external Agent whose computer is not online at the ask is `unavailable` — no
+ * thread is started that could only lapse.
  */
 const JUDGE = {
   model: "jev-1",
@@ -62,9 +63,9 @@ const tag = () => `${++n}k${Math.floor(Math.random() * 1e6)}`;
 
 /**
  * An in-site X asked in its owner's own conversation to have 阿默 (`y`, A's Agent made external billed `billing`) ask: what the ask tool
- * answers, with the gate lifted unless `lift` is false. X is A's own (`across` false), or another owner's reaching 阿默 by a live row.
+ * answers, under the gate as shipped unless `gate` sets it. X is A's own (`across` false), or another owner's reaching 阿默 by a live row.
  */
-async function ask(o: { billing: "subscription" | "key"; across?: boolean; lift?: boolean; online?: boolean }) {
+async function ask(o: { billing: "subscription" | "key"; across?: boolean; gate?: boolean; online?: boolean }) {
   const k = tag();
   const a = await signUp(app, `eka${k}`);
   const asker = o.across === true ? await signUp(app, `ekp${k}`) : a;
@@ -90,7 +91,7 @@ async function ask(o: { billing: "subscription" | "key"; across?: boolean; lift?
     [x.own, x.id, asker.id, seq],
   );
   judge.answer(() => ({ intent: intentIs(0.9) }));
-  const out = await createAskTool({ db, judge, config: configOf(), log, ...(o.lift === false ? {} : { externalTakesErrands: true }) })({
+  const out = await createAskTool({ db, judge, config: configOf(), log, ...(o.gate === undefined ? {} : { externalTakesErrands: o.gate }) })({
     runId: rows[0]!.id,
     agentId: x.id,
     ownerId: asker.id,
@@ -100,7 +101,7 @@ async function ask(o: { billing: "subscription" | "key"; across?: boolean; lift?
   return { out, errands };
 }
 
-describe("who may errand an external Agent (D1), the gate lifted for the test", () => {
+describe("who may errand an external Agent (D1), the gate as shipped", () => {
   it("another owner's Agent, the external Agent on a key and online: the errand starts", async () => {
     const r = await ask({ billing: "key", across: true });
     expect(r.out).toMatchObject({ state: "started" });
@@ -130,11 +131,19 @@ describe("offline at the ask (A3)", () => {
   });
 });
 
-describe("as shipped (the gate closed)", () => {
-  it("no external Agent takes an incoming errand: unavailable, no errand", async () => {
-    expect(EXTERNAL_TAKES_ERRANDS).toBe(false);
-    const r = await ask({ billing: "key", across: true, lift: false });
-    expect(r.out).toEqual({ state: "unavailable" });
-    expect(r.errands).toBe(0);
+describe("the gate (EXTERNAL_TAKES_ERRANDS)", () => {
+  it("as shipped it is open (the owner's decision of 2026-12-10, after E-ERR R1–R5): another owner's Agent, a key, online — the errand starts", async () => {
+    expect(EXTERNAL_TAKES_ERRANDS).toBe(true);
+    const r = await ask({ billing: "key", across: true });
+    expect(r.out).toMatchObject({ state: "started" });
+    expect(r.errands).toBe(1);
+  });
+
+  it("set closed, no external Agent takes an incoming errand — not another owner's on a key, not its owner's own on a subscription: unavailable, no errand", async () => {
+    for (const o of [{ billing: "key", across: true }, { billing: "subscription" }] as const) {
+      const r = await ask({ ...o, gate: false });
+      expect(r.out).toEqual({ state: "unavailable" });
+      expect(r.errands).toBe(0);
+    }
   });
 });

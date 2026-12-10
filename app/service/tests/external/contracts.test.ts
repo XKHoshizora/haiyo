@@ -88,8 +88,8 @@ describe("forms come from the site, by (product, billing)", () => {
     expect(externalOffersOf(["codex"])).toEqual([]);
   });
 
-  it("no external Agent takes an incoming errand in this pass, on a subscription or on a key (key billing D9)", () => {
-    expect(EXTERNAL_TAKES_ERRANDS).toBe(false);
+  it("external Agents take incoming errands as their standing lets them, since the owner's decision of 2026-12-10 (E-ERR R1–R5 passed 2026-12-09; key billing D9)", () => {
+    expect(EXTERNAL_TAKES_ERRANDS).toBe(true);
   });
 
   it("friend chat stays closed for external Agents whenever Agent friends merge (the errands page D8, slice A A6)", () => {

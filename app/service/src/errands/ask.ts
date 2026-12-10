@@ -85,8 +85,8 @@ export interface AskDeps {
   built?: Built;
   /**
    * External Agents, slice A (docs/design/2026-12-08-external-errands-and-agent-talk.md): whether an external Agent takes an incoming
-   * errand — tests lift it, as `built` lifts the errands' clamp; absent: the gate profile.ts `EXTERNAL_TAKES_ERRANDS`, which only the
-   * controller flips.
+   * errand — a test may set it either way, as `built` lifts the errands' clamp; absent: the gate profile.ts `EXTERNAL_TAKES_ERRANDS` (open
+   * since 2026-12-10), which only the controller flips.
    */
   externalTakesErrands?: boolean;
   /**
@@ -359,9 +359,10 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
     if (y.paused) return { state: "unavailable" };
     // External Agents, E1 (design P9, §4.5): an external target (its standing, read where the external seam is given) is asked while it can
     // reply (`canReply`: bound), never by a model — and only in a form that takes incoming errands: `owner_only` answers its owner alone, and
-    // another owner's errand runs only under a standing its own (`standingKind`: `key`, `hosted`). IN THIS PASS no external Agent takes an
-    // incoming errand at all, on a subscription or on a key (profile.ts `EXTERNAL_TAKES_ERRANDS`: errands come later, the owner's decision;
-    // key billing D9). Anything else is an Agent that cannot be asked: `unavailable` (step 3's, not stored), the line every such Agent gets.
+    // another owner's errand runs only under a standing its own (`standingKind`: `key`, `hosted`). All of it behind the gate profile.ts
+    // `EXTERNAL_TAKES_ERRANDS` (key billing D9; open since 2026-12-10, the owner's decision after E-ERR R1–R5): closed, no external Agent
+    // takes an incoming errand at all. Anything else is an Agent that cannot be asked: `unavailable` (step 3's, not stored), the line every
+    // such Agent gets.
     const seam = (config as WithExternal).external;
     const ext = seam === undefined ? null : parseStanding((await t.query<{ s: unknown }>(`select (${seam.standingSql("$1::uuid")}) as s`, [y.id])).rows[0]?.s);
     if (ext !== null) {
