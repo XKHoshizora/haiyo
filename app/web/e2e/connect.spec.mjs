@@ -32,8 +32,8 @@ test("connect Claude Code: a code and the one line, the six digits and 确认, t
   await page.getByRole("button", { name: "创建 Agent", exact: true }).click();
   await page.getByRole("button", { name: "连接我自己的 Agent" }).click();
   const card = page.getByRole("region", { name: "连接我自己的 Agent" });
-  // (1) Claude Code alone.
-  await expect(card.locator(".member-rows strong")).toHaveText(["Claude Code"]);
+  // (1) the products the site has opened: Claude Code and, since 2026-12-11, Codex.
+  await expect(card.locator(".member-rows strong")).toHaveText(["Claude Code", "Codex"]);
   await card.getByRole("button", { name: "Claude Code" }).click();
   // (2) the one line, with this site — the code not in it (EXT-3: typed at the computer's prompt) but shown beside it.
   const origin = new URL(page.url()).origin;
