@@ -11,6 +11,17 @@ export function formatDay(iso) {
   return formatTime(iso).slice(0, 10);
 }
 
+/** How long ago, as a person says it: 刚刚, 5 分钟前, 3 小时前, and past a day the time itself. */
+export function formatAgo(iso, now = Date.now()) {
+  const at = new Date(iso).getTime();
+  if (Number.isNaN(at)) return "";
+  const minutes = Math.floor((now - at) / 60_000);
+  if (minutes < 1) return "刚刚";
+  if (minutes < 60) return `${minutes} 分钟前`;
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} 小时前`;
+  return formatTime(iso);
+}
+
 /** The back office's command names, as the 操作记录 tab shows them. */
 const COMMAND_LABELS = {
   "invite.create": "生成邀请码",

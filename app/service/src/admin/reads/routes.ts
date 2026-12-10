@@ -4,6 +4,8 @@ import { z } from "zod";
 import type { Tx } from "../../db.ts";
 import { AppError } from "../../errors.ts";
 import { inSearchBudget } from "../../messages/search.ts";
+import { PUSH_SLOT } from "../../push/credential.ts";
+import type { PushEnv } from "../../push/devices.ts";
 import { positiveIntString } from "../../schemas.ts";
 import { SITE_KEY_PURPOSES } from "../../site-keys.ts";
 import { deployedOf, entryOf, fieldsOf, publishSiteModels, withOverrides } from "../../site-models.ts";
@@ -28,6 +30,9 @@ import { lookupPeople, personAudit, personLedger, personSummary, personUsage, ty
 
 /** §2h: "At most 2 admin reads run at once: the pool has 10 connections, one operator needs a list plus a tab, and 8 stay for people." */
 export const ADMIN_READS_AT_ONCE = 2;
+
+/** Apple's two push environments, in the order push's row lists them. */
+const PUSH_ENVS = ["production", "sandbox"] as const satisfies readonly PushEnv[];
 
 /** A tab's page: the message list's numbers (src/messages/routes.ts: 50 by default, at most 100). */
 const PAGE = { limit: positiveIntString(100).optional(), before: positiveIntString().optional() };
@@ -116,6 +121,9 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
   // its key is a deployment variable's — the other slots that now read that same variable (`sharedWith`: an explanation; a key stored
   // on this use ends it). NEVER a key, and no field for a variable's name (an id is opaque to the page). `site.secrets` (the owner's); the table is read again first, so the
   // page shows what is stored now; no audit row (settings, nothing of a person).
+  // Push's row (revision 5 §5) also says what Apple last said of the pair in effect (`apple`), per environment the site has phones in
+  // or Apple has answered on: a push delivered with it, the key refused, or nothing yet (`none`) — held in memory by the sender
+  // (push/apns.ts `lastAnswers`), with when. Which environments have phones is the one thing read of `push_devices`.
   typed.get(
     "/api/admin/secrets",
     {
@@ -134,6 +142,7 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
                 last4: z.string().nullable(),
                 updatedAt: z.string().nullable(),
                 sharedWith: z.array(z.string()),
+                apple: z.array(z.object({ env: z.enum(PUSH_ENVS), answer: z.enum(["delivered", "refused", "none"]), at: z.string().nullable() })).optional(),
               }),
             ),
           }),
@@ -144,8 +153,12 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
       const s = await allowed(req, "site.secrets");
       const keys = app.deps.siteKeys;
       await withSlot(slots, s.operatorId, () => keys.reload());
+      // (After the table is read again: the sender compares the pair now in effect first, so a pair just changed shows no answer of the one before.)
+      const apple = keys.allowed(PUSH_SLOT) ? await appleAnswers(s) : undefined;
       void reply.header("cache-control", "no-store");
-      return { secrets: keys.uses().map((u) => ({ slot: u.slot, purpose: u.purpose, ordinal: u.ordinal, ...keys.siteKeyState(u.slot), sharedWith: keys.sharedWith(u.slot) })) };
+      return {
+        secrets: keys.uses().map((u) => ({ slot: u.slot, purpose: u.purpose, ordinal: u.ordinal, ...keys.siteKeyState(u.slot), sharedWith: keys.sharedWith(u.slot), ...(u.slot === PUSH_SLOT && apple ? { apple } : {}) })),
+      };
     },
   );
 
@@ -181,6 +194,19 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
       };
     },
   );
+  /** Push's row's answers (see above), per environment with phones or an answer, in the order production, sandbox. */
+  async function appleAnswers(s: OperatorSession): Promise<Array<{ env: PushEnv; answer: "delivered" | "refused" | "none"; at: string | null }>> {
+    const said = app.deps.apns?.lastAnswers?.() ?? { production: null, sandbox: null };
+    const phones = await read(s, async (t) =>
+      (
+        await t.query<{ env: PushEnv }>(
+          "select e.env from unnest($1::text[]) as e (env) where exists (select 1 from push_devices d where d.env = e.env)",
+          [[...PUSH_ENVS]],
+        )
+      ).rows.map((r) => r.env),
+    );
+    return PUSH_ENVS.filter((env) => phones.includes(env) || said[env] !== null).map((env) => ({ env, answer: said[env]?.answer ?? "none", at: said[env]?.at ?? null }));
+  }
 
   // The reconciliation on demand (`audit.read`), under the same bound.
   typed.get("/api/admin/reconciliation", { config: surface, schema: { params: z.object({}), querystring: z.strictObject({}) } }, async (req) => {

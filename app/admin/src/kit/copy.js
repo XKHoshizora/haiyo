@@ -43,7 +43,15 @@ export const RETYPE_SECRET = "上次提交后没有收到服务器的回答，�
  * ever named.
  */
 /** What a key is for (app/service/src/site-keys.ts SITE_KEY_PURPOSES); the mail's by the mails the site sends (src/auth/mail-copy.ts). */
-const KEY_PURPOSES = { chat_models: "聊天模型", judge: "判断模型", image: "画图", image_edit: "照图改图", web_search: "联网搜索", mail: "发邮件（验证邮箱、找回密码）" };
+const KEY_PURPOSES = {
+  chat_models: "聊天模型",
+  judge: "判断模型",
+  image: "画图",
+  image_edit: "照图改图",
+  web_search: "联网搜索",
+  mail: "发邮件（验证邮箱、找回密码）",
+  push: "手机推送（iOS 通知）",
+};
 export const keyPurpose = (purpose) => KEY_PURPOSES[purpose] ?? purpose;
 /**
  * One use when the same purpose has several (`index` from 0 of `count`, the configuration's order): the judgement model's channels are
@@ -68,9 +76,37 @@ export const clearConsequence = (label) => `清除后，${label} 改用部署变
 export const SET_CONSEQUENCE = "保存后立即生效。密钥保存后不会再显示，也不会留在这个浏览器里。";
 /** 更换 on a use that shares its deployment key: only this use changes. */
 export const onlyThisUse = (label) => `只更换 ${label} 的密钥，其他功能不变。`;
-/** A test's outcome in a few words, beside the use it is for (app/service/src/site-key-test.ts KeyTestOutcome). */
-const KEY_TEST_OUTCOMES = { works: "能正常调用", refused: "密钥被拒绝", unreachable: "连不上", cannot_test: "没有免费的测试方法", not_set: "还没有密钥" };
+/**
+ * A test's outcome in a few words, beside the use it is for (app/service/src/site-key-test.ts KeyTestOutcome). `not_refused` is push's
+ * alone (docs/design/2026-12-09-admin-external-services.md, revision 5 §5): a test cannot prove a push key works, only that Apple did
+ * not refuse it — a delivered push, shown above it in the row, is the proof.
+ */
+const KEY_TEST_OUTCOMES = {
+  works: "能正常调用",
+  refused: "密钥被拒绝",
+  unreachable: "连不上",
+  cannot_test: "没有免费的测试方法",
+  not_set: "还没有密钥",
+  not_refused: "苹果没有拒绝这把密钥；有通知送达后上面会显示成功",
+};
 export const keyTestOutcome = (outcome) => KEY_TEST_OUTCOMES[outcome] ?? outcome;
+
+/**
+ * Push's row (revision 5 §5, §6): what Apple last said of the key in effect, one line per environment the site has phones in — 「正式环境：
+ * 最近一次送达成功 · 2 分钟前」 —, and how to change the key without a gap.
+ */
+const PUSH_ENVS = { production: "正式环境", sandbox: "测试环境" };
+const APPLE_ANSWERS = { delivered: "最近一次送达成功", refused: "被苹果拒绝（密钥或编号不对）", none: "还没有发过" };
+export const appleSaid = ({ env, answer }, ago) => `${PUSH_ENVS[env] ?? env}：${APPLE_ANSWERS[answer] ?? answer}${ago ? ` · ${ago}` : ""}`;
+/** No phone yet and no answer: nothing sent with this key. */
+export const APPLE_NOTHING_YET = APPLE_ANSWERS.none;
+export const PUSH_ROTATION = "在苹果后台新建密钥 → 这里更换 → 等上面出现送达成功 → 再去苹果后台吊销旧的";
+/** Push's 更换 dialog: the key's id and its file, as Apple's console names them. */
+export const PUSH_KEY_ID_LABEL = "密钥编号（Key ID）";
+export const PUSH_P8_LABEL = "密钥文件（.p8）";
+export const PUSH_KEY_ID_HINT = "密钥编号应为 10 位大写字母或数字，在苹果后台这把密钥的详情里";
+export const PUSH_P8_HINT = "请粘贴 .p8 文件的全部内容，或选择这个文件";
+export const PUSH_P8_CHOOSE = "选择 .p8 文件";
 /** A test that got no answer, in the same few words (the reason is in its tooltip). */
 export const KEY_TEST_UNFINISHED = "没有测完";
 /** The judgement model has no free call: its test asks one very short question (app/service/src/site-key-test.ts). */

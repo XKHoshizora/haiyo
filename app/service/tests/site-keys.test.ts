@@ -1,7 +1,9 @@
+import { generateKeyPairSync } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { loadConfig, SERVICE_SECRET_VARIABLES } from "../src/config.ts";
 import type { Queryable } from "../src/db.ts";
 import { KeyUnreadableError, openKey, openSiteKey, sealKey, sealSiteKey } from "../src/providers/crypto.ts";
+import { checkPushPair, pushPairOf, pushPairValue } from "../src/push/credential.ts";
 import { chatModelSlot, createSiteKeys, HOLD_MS, isServiceSecret, isSiteKeySlot, judgeSlots, keyNow, last4Of, MAIL_KEY_VARIABLE, siteKey, siteKeyUses, storeSiteKey, useVariableKey, variableSiteKey } from "../src/site-keys.ts";
 
 /**
@@ -590,5 +592,85 @@ describe("review fixes (extsvc-code-review-codex.md)", () => {
     expect(variableSiteKey("pgpassword", { pgpassword: "database-password" })).toBeNull();
     expect(variableSiteKey("SOME_VENDOR_KEY", { SOME_VENDOR_KEY: "   " })).toBeNull();
     expect(variableSiteKey("SOME_VENDOR_KEY", { SOME_VENDOR_KEY: "k-live" })).toBe("k-live");
+  });
+});
+
+describe("push: the signing key and its id are ONE stored value (revision 5)", () => {
+  const pem = () => generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  const DEPLOYED_PEM = pem();
+  const TYPED_PEM = pem();
+  const APPLE = { APPLE_TEAM_ID: "ABCDE12345", APPLE_BUNDLE_ID: "org.haiyo.app" };
+  const DEPLOYED = { APNS_KEY_ID: "KEY1234567", APNS_KEY_P8: DEPLOYED_PEM };
+  const PUSH_USE = { slot: "push", purpose: "push", ordinal: 1, variable: "APNS_KEY_P8" } as const;
+
+  it("a use there whenever the Team ID and bundle id are set — also with no deployment key, so a first pair can be entered —, last; none without both", () => {
+    expect(isSiteKeySlot("push")).toBe(true);
+    expect(siteKeyUses(config(APPLE)).at(-1)).toEqual(PUSH_USE);
+    expect(siteKeyUses(config({ ...APPLE, ...DEPLOYED })).at(-1)).toEqual(PUSH_USE);
+    expect(siteKeyUses(config({ ...APPLE, MAIL_MODE: "resend", MAIL_FROM: "Haiyo <no-reply@mail.example>" })).map((u) => u.slot)).toEqual([M, J, "mail", "push"]);
+    const withoutBoth: Array<Record<string, string>> = [{}, { APPLE_TEAM_ID: "ABCDE12345" }, { APPLE_BUNDLE_ID: "org.haiyo.app" }, { ...APPLE, APPLE_TEAM_ID: "not-a-team" }, DEPLOYED];
+    for (const without of withoutBoth) {
+      expect([without, siteKeyUses(config(without)).some((u) => u.slot === "push")]).toEqual([without, false]);
+    }
+  });
+
+  it("the deployment's pair answers as ONE value — the pair start-up checked, never one variable alone; a stored pair comes before it", async () => {
+    const withPair = config({ ...APPLE, ...DEPLOYED });
+    expect(pushPairOf(siteKey(withPair, "push"))).toEqual({ keyId: "KEY1234567", keyPem: DEPLOYED_PEM.trim() });
+    expect(pushPairOf(useVariableKey(PUSH_USE, {}, withPair.apple))).toEqual({ keyId: "KEY1234567", keyPem: DEPLOYED_PEM.trim() });
+    // Half a pair, or a malformed half: nothing — whatever the variables say read apart.
+    const halves: Array<Record<string, string>> = [{ APNS_KEY_P8: DEPLOYED_PEM }, { APNS_KEY_ID: "KEY1234567" }, { ...DEPLOYED, APNS_KEY_P8: "not-a-key" }, { ...DEPLOYED, APNS_KEY_ID: "key1234567" }];
+    for (const half of halves) expect([Object.keys(half), siteKey(config({ ...APPLE, ...half }), "push")]).toEqual([Object.keys(half), null]);
+    // No other use reads push's variable, nor push another's.
+    expect(useVariableKey({ purpose: "chat_models", variable: "APNS_KEY_P8" }, { APNS_KEY_P8: DEPLOYED_PEM })).toBeNull();
+    expect(useVariableKey({ purpose: "push", variable: "MODEL_KEY" }, { MODEL_KEY: VARIABLE }, withPair.apple)).toBeNull();
+
+    const fromVariable = createSiteKeys({ db: table([]).db, config: withPair, env: {} });
+    await fromVariable.reload();
+    expect([fromVariable.siteKeyState("push"), fromVariable.variableSet("push"), fromVariable.sharedWith("push")]).toEqual([{ source: "variable", last4: null, updatedAt: null }, true, []]);
+
+    const value = pushPairValue({ keyId: "NEWKEY0001", keyPem: TYPED_PEM.trim() });
+    for (const c of [withPair, config(APPLE)]) {
+      const stored = createSiteKeys({ db: table([{ ...row("push", value), last4: "0001" }]).db, config: c, env: {} });
+      await stored.reload();
+      expect(pushPairOf(stored.siteKey("push"))).toEqual({ keyId: "NEWKEY0001", keyPem: TYPED_PEM.trim() });
+      expect(stored.siteKeyState("push")).toEqual({ source: "table", last4: "0001", updatedAt: "2026-12-09T08:00:00.000Z" });
+    }
+    const none = createSiteKeys({ db: table([]).db, config: config(APPLE), env: {} });
+    await none.reload();
+    expect([none.allowed("push"), none.siteKey("push"), none.siteKeyState("push").source, none.variableSet("push")]).toEqual([true, null, "none", false]);
+  });
+
+  it("a pair typed in the back office is checked as start-up checks the variables, and the one that is wrong is named", () => {
+    const rsa = generateKeyPairSync("rsa", { modulusLength: 1024 }).privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    expect(checkPushPair("NEWKEY0001", TYPED_PEM)).toEqual({ pair: { keyId: "NEWKEY0001", keyPem: TYPED_PEM.trim() } });
+    // Pasted on one line with `\n`, or with CRLF, or with the white space around the id: the same pair as kept.
+    expect(checkPushPair(" NEWKEY0001 ", TYPED_PEM.trim().replace(/\n/g, "\\n"))).toEqual({ pair: { keyId: "NEWKEY0001", keyPem: TYPED_PEM.trim() } });
+    expect(checkPushPair("NEWKEY0001", TYPED_PEM.replace(/\n/g, "\r\n"))).toEqual({ pair: { keyId: "NEWKEY0001", keyPem: TYPED_PEM.trim() } });
+    for (const id of ["newkey0001", "NEWKEY001", "NEWKEY00012", ""]) expect([id, checkPushPair(id, TYPED_PEM)]).toEqual([id, { wrong: "key_id" }]);
+    for (const p8 of ["not-a-key", rsa, TYPED_PEM.replace("PRIVATE KEY", "PUBLIC KEY"), ""]) expect(checkPushPair("NEWKEY0001", p8)).toEqual({ wrong: "p8" });
+    expect(checkPushPair("bad", "bad")).toEqual({ wrong: "both" });
+    // What is kept: the two together, in one JSON object, read back as they went in.
+    const value = pushPairValue({ keyId: "NEWKEY0001", keyPem: TYPED_PEM.trim() });
+    expect(JSON.parse(value)).toEqual({ keyId: "NEWKEY0001", p8: TYPED_PEM.trim() });
+    expect(pushPairOf(value)).toEqual({ keyId: "NEWKEY0001", keyPem: TYPED_PEM.trim() });
+    for (const broken of ["", "{}", "[]", "null", "sk-not-json-0000", JSON.stringify({ keyId: "NEWKEY0001" }), JSON.stringify({ p8: TYPED_PEM }), JSON.stringify({ keyId: "bad", p8: TYPED_PEM })]) {
+      expect([broken, pushPairOf(broken)]).toEqual([broken, null]);
+    }
+  });
+
+  it("stored with the key id's last four (what Apple's console shows), never anything of the key", async () => {
+    const seen: unknown[][] = [];
+    const t = {
+      query: async (_text: string, params: unknown[]) => {
+        seen.push(params);
+        return { rows: [{ updated_at: new Date("2026-12-10T08:00:00.000Z") }], rowCount: 1 };
+      },
+    } as unknown as Queryable;
+    const value = pushPairValue({ keyId: "NEWKEY0001", keyPem: TYPED_PEM.trim() });
+    const stored = await storeSiteKey(t, SECRET, { slot: "push", value, last4: "0001", auditId: "9" });
+    expect([stored.last4, seen[0]![2]]).toEqual(["0001", "0001"]);
+    expect(openSiteKey(stored.sealed, SECRET, "push")).toBe(value);
+    expect(() => openSiteKey(stored.sealed, SECRET, "mail")).toThrow(KeyUnreadableError);
   });
 });

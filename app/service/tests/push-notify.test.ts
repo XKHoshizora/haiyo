@@ -660,15 +660,19 @@ describe("a malformed key", () => {
   });
 
   test("the service starts; one WARN line names APNS_KEY_P8 as malformed and repeats nothing of it; nothing is pushed", async () => {
-    const lines = off.filter((l) => l.includes('"metric":"push_off"'));
+    // The Team and bundle ids are fine: the sender is built on them (revision 5) — the deployment's pair is not used, and there is
+    // none in the back office either, so it has nothing to sign with; the universal-links file is served.
+    expect(off.filter((l) => l.includes('"metric":"push_off"'))).toEqual([]);
+    const lines = off.filter((l) => l.includes('"metric":"push_key_ignored"'));
     expect(lines).toHaveLength(1);
     const line = JSON.parse(lines[0]!);
     expect(line.level).toBe(40);
-    // The Team and bundle ids are fine: the universal-links file is served.
-    expect(line).toMatchObject({ missing: [], malformed: ["APNS_KEY_P8"], links: "on" });
+    expect(line).toMatchObject({ missing: [], malformed: ["APNS_KEY_P8"] });
+    expect(off.filter((l) => l.includes('"metric":"site_key_missing"') && l.includes('"slot":"push"'))).toHaveLength(1);
     expect(off.join("\n")).not.toContain("CANARYKEYMATERIAL");
-    expect(plain.deps.apns).toBeNull();
+    expect(plain.deps.apns?.hasKey?.()).toBe(false);
     expect((await api(plain, null, "GET", "/api/health")).status).toBe(200);
+    expect((await plain.inject({ method: "GET", url: "/.well-known/apple-app-site-association" })).statusCode).toBe(200);
   });
 });
 
@@ -689,15 +693,16 @@ describe("a malformed Team ID", () => {
   });
 });
 
-describe("push not configured", () => {
+describe("push without a key", () => {
   const off: string[] = [];
   const { app: plain } = useApp({ env: { APPLE_TEAM_ID: "ABCDE12345", APPLE_BUNDLE_ID: "org.haiyo.app" }, logStream: { write: (l) => void off.push(l) } });
 
-  test("one line at start names what is missing; messages are sent as ever, nothing is pushed", async () => {
-    const line = off.find((l) => l.includes('"metric":"push_off"'));
-    expect(line).toBeDefined();
-    expect(JSON.parse(line!)).toMatchObject({ missing: ["APNS_KEY_ID", "APNS_KEY_P8"], malformed: [] });
-    expect(plain.deps.apns).toBeNull();
+  test("the Team and bundle ids without a key: one line at start says push's key is set nowhere; messages are sent as ever, nothing is pushed", async () => {
+    // (Revision 5: the sender is built on the two ids; a key may be given in the back office, so the two key variables unset are no fault.)
+    expect(off.filter((l) => l.includes('"metric":"push_off"') || l.includes('"metric":"push_key_ignored"'))).toEqual([]);
+    const line = off.find((l) => l.includes('"metric":"site_key_missing"') && l.includes('"slot":"push"'));
+    expect(JSON.parse(line!)).toMatchObject({ level: 40, purpose: "push", slot: "push", apiKeyEnv: "APNS_KEY_P8" });
+    expect(plain.deps.apns?.hasKey?.()).toBe(false);
     const a = await signUp(plain, "off_a");
     const b = await signUp(plain, "off_b");
     const { conversationId } = await befriend(plain, a, b);

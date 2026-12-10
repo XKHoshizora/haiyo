@@ -74,6 +74,13 @@ export function refusalMessage(code: string, v: Readonly<Record<string, string>>
       return "别人刚改过，请重新打开";
     case "site_model_unknown":
       return "本站的部署配置里没有这个模型";
+    // Push's pair (revision 5 §2): which of the two is wrong; nothing was saved.
+    case "push_pair_refused":
+      return v.wrong === "key_id"
+        ? "密钥编号不对：应为 10 位大写字母或数字（苹果后台这把密钥的 Key ID）。没有保存。"
+        : v.wrong === "p8"
+          ? "密钥文件不对：应为从苹果后台下载的 .p8 文件的全部内容。没有保存。"
+          : "密钥编号和密钥文件都不对：编号应为 10 位大写字母或数字，文件应为从苹果后台下载的 .p8 文件的全部内容。没有保存。";
     default:
       return undefined;
   }

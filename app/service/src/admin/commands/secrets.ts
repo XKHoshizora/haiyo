@@ -1,13 +1,17 @@
 import { z } from "zod";
+import { checkPushPair, PUSH_SLOT, pushFieldsOf, pushPairValue } from "../../push/credential.ts";
 import { clearSiteKey, isSiteKeySlot, siteKeyUses, storeSiteKey, useVariableKey } from "../../site-keys.ts";
 import { REASON_CATEGORIES } from "../audit.ts";
 import { CommandRefused, type Command, type CommandContext } from "../registry.ts";
 
 /**
- * 外部服务 (docs/design/2026-12-09-admin-external-services.md, with its revisions 2 and 3): the site's keys for outside services, kept
+ * 外部服务 (docs/design/2026-12-09-admin-external-services.md, with its revisions 2 to 5): the site's keys for outside services, kept
  * in the back office — each for ONE use (a slot, by its stable id: `chat_models:<variable>`, `judge:<host>`, `image`, `image_edit`,
- * `web_search`, `mail`; src/site-key-slots.ts). Three commands, the owner's alone (`site.secrets`), all on the dispatcher's transaction:
- * - `secret.set {slot, value}` stores the key of that use (`site_secrets`, sealed for the slot);
+ * `web_search`, `mail`, `push`; src/site-key-slots.ts). Three commands, the owner's alone (`site.secrets`), all on the dispatcher's transaction:
+ * - `secret.set {slot, value}` stores the key of that use (`site_secrets`, sealed for the slot) — for `push`, `value` is the pair as one
+ *   JSON object `{"keyId","p8"}` (revision 5, src/push/credential.ts), checked as start-up checks the variables and refused, saying
+ *   which of the two is wrong (`push_pair_refused`, `wrong`: `key_id` | `p8` | `both`), when it fails; the last four kept are the key
+ *   id's;
  * - `secret.clear {slot}` removes the stored one — the deployment variable that use's configuration names, if set, is used again at once;
  * - `secret.test {slot}` makes one cheap call for that use with the key as it would be called now and says works / refused /
  *   unreachable. It stores nothing (it leaves an audit row, as every command does).
@@ -25,15 +29,22 @@ import { CommandRefused, type Command, type CommandContext } from "../registry.t
 /** A use's slot, by its shape; whether the configuration has it is `mustBeAllowed`'s. */
 const slot = z.string().refine(isSiteKeySlot);
 /** A key as a person's own is taken (providers/routes.ts): printable ASCII without spaces, 8 to 1000 characters, the white space around it dropped. */
-const value = z
-  .string()
-  .trim()
-  .regex(/^[\x21-\x7e]{8,1000}$/);
+const KEY_SHAPE = /^[\x21-\x7e]{8,1000}$/;
+/** The longest value taken: push's pair (a `.p8` is some 250 characters; its JSON with the id, a few hundred). */
+const VALUE_MAX = 10_000;
+/**
+ * `{slot, value}`: a key (`KEY_SHAPE`, trimmed) for every slot but `push`, whose value is the JSON object `{"keyId","p8"}` of two
+ * strings (whether each is right is `run`'s, which says which is not).
+ */
+const setInput = z
+  .strictObject({ slot, value: z.string().max(VALUE_MAX) })
+  .transform((v) => (v.slot === PUSH_SLOT ? v : { slot: v.slot, value: v.value.trim() }))
+  .refine((v) => (v.slot === PUSH_SLOT ? pushFieldsOf(v.value) !== null : KEY_SHAPE.test(v.value)));
 
 /** The deployment variable `s` falls back to in `ctx`'s configuration, where there is no lookup to ask (a dispatcher driven alone). */
 const variableOf = (ctx: CommandContext, s: string): string | null => {
   const use = siteKeyUses(ctx.config).find((u) => u.slot === s);
-  return use ? useVariableKey(use) : null;
+  return use ? useVariableKey(use, process.env, ctx.config.apple) : null;
 };
 
 /** Refuses a slot that may not be kept or tested: one the running configuration does not have. */
@@ -45,18 +56,31 @@ function mustBeAllowed(ctx: CommandContext, s: string): void {
 
 const slotOnly = (input: Record<string, unknown>): Record<string, unknown> => ({ slot: input.slot });
 
+/**
+ * What is stored for `slot`: the value and the last four characters to keep. Push's pair is checked first (revision 5 §2): refused,
+ * naming which of the two is wrong and nothing of either, when it fails; kept as `pushPairValue` makes it, its id's last four shown.
+ */
+function toStore(slot: string, value: string): { value: string; last4?: string | null } {
+  if (slot !== PUSH_SLOT) return { value };
+  const fields = pushFieldsOf(value);
+  const checked = checkPushPair(String(fields?.keyId ?? ""), String(fields?.p8 ?? ""));
+  if ("wrong" in checked) throw new CommandRefused(400, "push_pair_refused", { wrong: checked.wrong });
+  return { value: pushPairValue(checked.pair), last4: checked.pair.keyId.slice(-4) };
+}
+
 export const secretSet: Command<{ slot: string; value: string }> = {
   name: "secret.set",
   permission: "site.secrets",
   danger: "site-key",
-  input: z.strictObject({ slot, value }),
+  input: setInput,
   reasons: REASON_CATEGORIES,
   target: (input) => input.slot,
   digest: slotOnly,
   audit: { slot: "id" },
   async run(t, ctx, input) {
     mustBeAllowed(ctx, input.slot);
-    const row = await storeSiteKey(t, ctx.config.providerKeySecret, { slot: input.slot, value: input.value, auditId: await ctx.auditId() });
+    const kept = toStore(input.slot, input.value);
+    const row = await storeSiteKey(t, ctx.config.providerKeySecret, { slot: input.slot, ...kept, auditId: await ctx.auditId() });
     // Live for the next call once committed (one replica: this process's hold is the only one).
     ctx.afterCommit(async () => {
       ctx.services?.siteKeys?.stored(row);

@@ -4,10 +4,18 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { newOperationId, useApi } from "../kit/api.js";
 import { CommandDialog } from "../kit/CommandDialog.jsx";
 import {
+  APPLE_NOTHING_YET,
   JUDGE_TEST_COST,
   KEY_TEST_UNFINISHED,
+  PUSH_KEY_ID_HINT,
+  PUSH_KEY_ID_LABEL,
+  PUSH_P8_CHOOSE,
+  PUSH_P8_HINT,
+  PUSH_P8_LABEL,
+  PUSH_ROTATION,
   SERVICES_LINE,
   SET_CONSEQUENCE,
+  appleSaid,
   clearConsequence,
   keySource,
   keyTestOutcome,
@@ -16,7 +24,7 @@ import {
   operationShort,
   sharedWithLine,
 } from "../kit/copy.js";
-import { formatTime } from "../kit/format.js";
+import { formatAgo, formatTime } from "../kit/format.js";
 
 /**
  * 外部服务 (docs/design/2026-12-09-admin-external-services.md, revision 3): the site's keys for outside services, ONE ROW PER USE (a
@@ -34,15 +42,24 @@ import { formatTime } from "../kit/format.js";
  *
  * A typed key goes to the service once, in `secret.set`'s request: it is in no storage of the browser and not in the proof's binding
  * (kit/CommandDialog.jsx `secretFields`), and the dialog never shows it again.
+ *
+ * Push (手机推送（iOS 通知）, revision 5): its key is the `.p8` WITH its key id — 更换 asks for both (the `.p8` pasted, or chosen as a
+ * file and read here in the browser), sends them as one `value`, and clears both inputs after the receipt. Its row says, above its
+ * test's outcome, what Apple last said per environment (`apple`: the proof a key works is a push delivered with it), and the page
+ * says in one line how to change the key without a gap.
  */
 
 const SECRETS = ["secrets"];
 /** The page's order of purposes. */
-const PURPOSE_ORDER = ["chat_models", "judge", "image", "image_edit", "web_search", "mail"];
+const PURPOSE_ORDER = ["chat_models", "judge", "image", "image_edit", "web_search", "mail", "push"];
 /** A key as the service takes one (app/service/src/admin/commands/secrets.ts `value`): printable ASCII without spaces, 8 to 1000. */
 const KEY_SHAPE = /^[\x21-\x7e]{8,1000}$/;
+/** An APNs key's id as the service takes one (app/service/src/config.ts `isApnsKeyId`): ten capitals and digits. */
+const PUSH_KEY_ID = /^[A-Z0-9]{10}$/;
+/** What a `.p8` looks like at least (the service parses the key itself and names a wrong one). */
+const P8_SHAPE = /-----BEGIN PRIVATE KEY-----/;
 const SOURCE_COLORS = { table: "green", variable: "blue", none: "default", unreadable: "red" };
-const OUTCOME_DOTS = { works: "success", refused: "error", unreachable: "warning", not_set: "default", cannot_test: "default" };
+const OUTCOME_DOTS = { works: "success", refused: "error", unreachable: "warning", not_set: "default", cannot_test: "default", not_refused: "processing" };
 /** Fixed column widths (px): the layout never shifts with a spinner or a result. The table scrolls sideways when narrower (a phone). */
 const WIDTHS = { use: 150, source: 200, updatedAt: 150, outcome: 180, act: 210 };
 const TABLE_WIDTH = Object.values(WIDTHS).reduce((a, b) => a + b, 0);
@@ -75,6 +92,25 @@ function Outcome({ test }) {
   return <Badge status={OUTCOME_DOTS[test.outcome] ?? "default"} text={keyTestOutcome(test.outcome)} />;
 }
 
+/** Push's row: what Apple last said of the key in effect, one small line per environment (or that nothing was sent with it yet). */
+function AppleSaid({ apple }) {
+  const said = apple ?? [];
+  const line = (text, danger = false) => (
+    <Typography.Text type={danger ? "danger" : "secondary"} style={{ fontSize: 12 }}>
+      {text}
+    </Typography.Text>
+  );
+  return (
+    <div data-apple style={{ marginBottom: 4 }}>
+      {said.length === 0
+        ? line(APPLE_NOTHING_YET)
+        : said.map((s) => (
+            <div key={s.env}>{line(appleSaid(s, s.at ? formatAgo(s.at) : ""), s.answer === "refused")}</div>
+          ))}
+    </div>
+  );
+}
+
 export function ServicesScreen() {
   const api = useApi();
   const qc = useQueryClient();
@@ -92,6 +128,7 @@ export function ServicesScreen() {
 
   const rows = rowsOf(list.data.secrets);
   const hasJudge = rows.some((r) => r.purpose === "judge");
+  const push = rows.find((r) => r.purpose === "push");
   // A use's key changed: the list is read again (what it shares changes for the others too), and its earlier test says nothing now.
   const changed = (slot) => {
     changes.current[slot] = (changes.current[slot] ?? 0) + 1;
@@ -136,7 +173,20 @@ export function ServicesScreen() {
       ),
     },
     { title: "上次更换", dataIndex: "updatedAt", width: WIDTHS.updatedAt, render: (at) => (at ? formatTime(at) : "—") },
-    { title: "测试结果", key: "outcome", width: WIDTHS.outcome, render: (_, row) => <Outcome test={tests[row.slot]} /> },
+    {
+      title: "测试结果",
+      key: "outcome",
+      width: WIDTHS.outcome,
+      render: (_, row) =>
+        row.purpose === "push" ? (
+          <>
+            <AppleSaid apple={row.apple} />
+            <Outcome test={tests[row.slot]} />
+          </>
+        ) : (
+          <Outcome test={tests[row.slot]} />
+        ),
+    },
     {
       title: "",
       key: "act",
@@ -179,8 +229,14 @@ export function ServicesScreen() {
         pagination={false}
         locale={{ emptyText: "本站的配置里还没有用到外部服务" }}
       />
+      {push ? (
+        <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: 8 }} data-rotation>
+          {`${push.label}：${PUSH_ROTATION}`}
+        </Typography.Paragraph>
+      ) : null}
 
-      {dialog?.kind === "set" ? <SetKeyDialog row={dialog.row} onReceipt={() => changed(dialog.row.slot)} onClose={close} /> : null}
+      {dialog?.kind === "set" && dialog.row.purpose === "push" ? <SetPushKeyDialog row={dialog.row} onReceipt={() => changed(dialog.row.slot)} onClose={close} /> : null}
+      {dialog?.kind === "set" && dialog.row.purpose !== "push" ? <SetKeyDialog row={dialog.row} onReceipt={() => changed(dialog.row.slot)} onClose={close} /> : null}
       {dialog?.kind === "clear" ? <ClearKeyDialog row={dialog.row} onReceipt={() => changed(dialog.row.slot)} onClose={close} /> : null}
     </div>
   );
@@ -216,6 +272,87 @@ function SetKeyDialog({ row, onReceipt, onClose }) {
       }}
       // A use that reads a deployment key other uses read too: this changes it alone.
       preview={row.sharedLabels.length > 0 ? () => <Typography.Text>{onlyThisUse(row.label)}</Typography.Text> : null}
+      consequence={SET_CONSEQUENCE}
+      submitText={() => "保存"}
+      receiptLine={(r) => `已换上新密钥${r.receipt.result.last4 ? ` ····${r.receipt.result.last4}` : ""} · ${operationShort(r.receipt.operationId)}`}
+      onReceipt={onReceipt}
+      onClose={onClose}
+    />
+  );
+}
+
+/**
+ * The `.p8`'s input (a form control: `value`, `onChange`, `id` from its Form.Item): pasted, or chosen as a file and read here, in the
+ * browser — the file goes nowhere but into this field, and the chooser forgets it at once (so the same file can be chosen again).
+ */
+function P8Input({ id, value, onChange }) {
+  const file = useRef(null);
+  async function chosen(e) {
+    const f = e.target.files?.[0];
+    e.target.value = "";
+    if (f) onChange?.(await f.text());
+  }
+  return (
+    <div>
+      <Input.TextArea id={id} value={value} onChange={(e) => onChange?.(e.target.value)} rows={4} autoComplete="off" spellCheck={false} style={{ fontFamily: "monospace", fontSize: 12 }} />
+      <input ref={file} type="file" accept=".p8" onChange={chosen} style={{ display: "none" }} data-testid="p8-file" />
+      <Button size="small" style={{ marginTop: 8 }} onClick={() => file.current?.click()}>{PUSH_P8_CHOOSE}</Button>
+    </div>
+  );
+}
+
+/** The pair push's `value` carries (app/service/src/push/credential.ts): the id and the key's text as given, or null while one is not there. */
+function pushValueOf(v) {
+  const keyId = String(v.keyId ?? "").trim();
+  const p8 = String(v.p8 ?? "");
+  return PUSH_KEY_ID.test(keyId) && P8_SHAPE.test(p8) ? JSON.stringify({ keyId, p8 }) : null;
+}
+
+/**
+ * Push's 更换 / 填写 (revision 5 §2): the key's id and its `.p8` in one dialog, combined into the one secret field `value` — so neither is
+ * kept in the browser's storage nor bound into the proof (`secretFields`) — and both inputs cleared after the receipt (`clearFields`).
+ * The service checks the pair as start-up checks it and names the one that is wrong.
+ */
+function SetPushKeyDialog({ row, onReceipt, onClose }) {
+  const verb = row.source === "table" || row.source === "variable" ? "更换" : "填写";
+  return (
+    <CommandDialog
+      command="secret.set"
+      danger="site-key"
+      target={row.slot}
+      title={`${verb}密钥：${row.label}`}
+      fixedReason="other"
+      secretFields={["value"]}
+      clearFields={["keyId", "p8"]}
+      initialValues={{ keyId: "", p8: "" }}
+      fields={
+        <>
+          <Form.Item
+            label={PUSH_KEY_ID_LABEL}
+            name="keyId"
+            rules={[
+              { required: true, whitespace: true, message: PUSH_KEY_ID_HINT },
+              { validator: (_, v) => (PUSH_KEY_ID.test(String(v ?? "").trim()) || String(v ?? "").trim() === "" ? Promise.resolve() : Promise.reject(new Error(PUSH_KEY_ID_HINT))) },
+            ]}
+          >
+            <Input autoComplete="off" spellCheck={false} maxLength={20} style={{ fontFamily: "monospace" }} />
+          </Form.Item>
+          <Form.Item
+            label={PUSH_P8_LABEL}
+            name="p8"
+            rules={[
+              { required: true, whitespace: true, message: PUSH_P8_HINT },
+              { validator: (_, v) => (P8_SHAPE.test(String(v ?? "")) || String(v ?? "").trim() === "" ? Promise.resolve() : Promise.reject(new Error(PUSH_P8_HINT))) },
+            ]}
+          >
+            <P8Input />
+          </Form.Item>
+        </>
+      }
+      toInput={(v) => {
+        const value = pushValueOf(v);
+        return value === null ? null : { slot: row.slot, value };
+      }}
       consequence={SET_CONSEQUENCE}
       submitText={() => "保存"}
       receiptLine={(r) => `已换上新密钥${r.receipt.result.last4 ? ` ····${r.receipt.result.last4}` : ""} · ${operationShort(r.receipt.operationId)}`}
