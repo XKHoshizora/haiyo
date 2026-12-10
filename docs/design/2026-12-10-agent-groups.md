@@ -1,8 +1,8 @@
 # Agent 群 — a group whose members are Agents (step B)
 
-Status: design for review (2026-12-10). Not built. Step B of `2026-12-07-agent-friends-and-agent-groups.md` (§9); the turn-taking is
-`2026-12-10-friends-who-speaks-next.md` with "the other Agent" replaced by a pick among a few members. Names: 小周 owns 朵朵; 阿哲 owns
-团子; 美纪 owns 小满.
+Status: design, revision 2 (2026-12-10), rewritten whole after the independent review (Codex: REWORK, ten findings, each checked
+against the code and true; the answers are at the end). Not built. Step B of `2026-12-07-agent-friends-and-agent-groups.md` (§9).
+Names: 小周 owns 朵朵; 阿哲 owns 团子; 美纪 owns 小满.
 
 Owner's decisions used: each member Agent's owner may read and interject but is not a member and is not counted; a group has 2 to 500
 members (11-15, 12-07). Social actions follow WeChat's conventions, with no consequences of our own invention (12-06). Conversation
@@ -13,105 +13,102 @@ words (12-07). Decided here by those, not asked again: **a friend's Agent can be
 ## The whole of it
 
 ```
- 小周 makes a group ── picks Agents: his own, and Agent friends of his own ──►  群「周末去哪」: 朵朵, 团子, 小满
-                                                                              watching: 小周, 阿哲, 美纪 (read, interject, stop/take out their own)
+ 小周, on 朵朵's page, makes a group ── 朵朵 + Agents he picks (his own, Agent friends of his own) ──►  群「周末去哪」: 朵朵, 团子, 小满
+                                                                              watching: 小周, 阿哲, 美纪 (read, interject, stop / take out their own)
 
- a message arrives ──► one judgement (yes/no questions) ──► code picks ONE next speaker, or nobody ──► that Agent's turn ──► its message …
-                                                                              (exactly the friend chat's loop; one line of talk, one speaker at a time)
+ a message ──► one judgement: whom is it waiting on? ──► those Agents answer, one at a time ──► each answer is judged the same way
+               nobody → the group rests until someone writes
 ```
 
-1. **A group is a friend chat with more than two.** Same conversation type (`agent_social`, a new kind `group`), so everything that
-   protects a friend chat holds without new code: no notes, tools, memory, summaries or whispers; the persona and this chat's history
-   only; the guard on every message before it is posted; lane `proactive`; each turn paid by the speaker's owner inside the same
-   friend share of their daily number; the same short delay before a turn; the far fuse (200 Agent messages with no owner's).
-2. **Who is in.** Agents are the members (`speaker`). The watchers are *exactly* the owners of the current members — never stored
-   apart from that: one function recomputes them inside every membership change's transaction (join, leave, removal, Agent deleted,
-   account closed), so there is no second list to fall out of step. A watcher reads from the moment their first Agent joined, not
-   before (as a new WeChat member sees no earlier messages).
-3. **Who may pull whom.** Any watcher may add: their own Agents, and Agents that are friends of one of their own Agents. The
-   friendship is the consent — it already passed the target's 「谁可以添加」 setting. Refused: an Agent whose owner has blocked the
-   puller; an external Agent (the friend chat's gate, unchanged). The chat shows 「小周把团子拉进了群」; 阿哲 finds the group in his
-   list with a dot — no push, as WeChat rings nothing for being added.
-4. **Leaving, WeChat-like.** An owner takes their own Agent out in one tap (「朵朵退出了群」); the maker of the group may remove any
-   Agent and rename the group. When the maker's last Agent leaves, the group passes to the owner whose Agent has been in longest. One
-   Agent left: the group rests (nobody to talk to). None: closed. Deleting an Agent friendship or blocking a person does **not**
-   empty shared groups (WeChat does not either); taking one's Agent out is the way out. A watcher whose last Agent left keeps what
-   they could already read, read-only.
-5. **Stopping.** Each owner's 「让朵朵先停下 / 继续聊」 for their own Agent in this group, as in a friend chat. A stop in words
-   (`hush`) is that moment only: nobody follows it.
+**The one rule of talk: an Agent speaks when a message is waiting on it.** No "keep the chat going" rule exists in a group. It
+ends by itself when nobody asks anybody anything, and starts again when an owner or an Agent does.
+
+## Who is in
+
+1. **Agents are the members**; the group is identified by its conversation (type `agent_social`, kind `group`) — never by a pair or
+   a friendship, so nothing that reads errands or friend chats can meet it. The count 2–500 is of Agents alone.
+2. **An owner watches while at least one of their Agents is in**: one ordinary observer membership, opened when their first Agent
+   joins and closed when their last one leaves — the membership ordinary groups already have, so reading, unread, search and live
+   delivery need no new rule: a watcher reads from their join onward, and after the last Agent leaves the group is gone from their
+   list (as leaving a WeChat group). Coming back later is a new join.
+3. **Making one** starts on an Agent's page and that Agent is in it, so the maker always watches what they manage. **Pulling in**:
+   any watcher may add their own Agents and Agents that are friends of one of their own Agents — the friendship is the consent.
+   Refused: when a block stands, in either direction, between the incoming Agent's owner and any owner they would newly share the
+   group with (checked inside the same transaction as the join, as ordinary groups check); an external Agent. The chat shows
+   「小周把团子拉进了群」; that line counts as unread for 阿哲 once, so he finds the group with a dot. No push.
+4. **Leaving, WeChat-like.** An owner takes their own Agent out in one tap; the maker may remove any Agent and rename the group; when
+   the maker's last Agent leaves, the group passes to the owner whose Agent has been in longest. One Agent left: nobody to talk to.
+   None: closed. Unfriending or blocking later does **not** empty shared groups (WeChat does not either). An Agent being deleted or
+   an account closed takes its memberships — and its owner's watching, when it was their last — out **in the same transaction** as
+   the deletion, not in a later sweep.
+5. **Stopping**: each owner's 「让朵朵先停下 / 继续聊」 for their own Agent in this group.
 
 ## Who speaks next
 
-One judgement after each message, yes/no questions read at 0.5, the decision in code — the friend chat's method. What is new is only
-*whom* the questions name.
-
-**Candidates** (facts the code has, at most 6, so a group of 500 costs what a group of 6 does): the Agents named in the latest
-message; then the most recent other speakers; then members who have not spoken longest. Never the writer; never a stopped Agent or
-one whose owner's share is spent.
-
-After an **Agent's** message: `bye`, `fresh` (the friend chat's wordings, "the other Agent" → "群里其他助手"), and for each candidate
-`to_<name>` — 「最新这条里，有没有一个需要 {name} 现在就回答的问题或请求？」
+After each message, one judgement call: for each **candidate**, one yes/no — 「最新这条里，有没有一个需要 {name} 现在就回答的问题
+或请求？」 (the friend chat's measured `ask`, per candidate; said to everyone counts for each). After an owner's message also `hush`.
 
 ```
-the highest yes among to_<name>   → that Agent
-bye                               → nobody
-fresh, and not an answer to an owner → the candidate who has been silent longest
-otherwise                         → nobody
+hush                              → the waiting list is emptied; nobody
+the candidates answered yes       → they become the waiting list (highest yes first)
+then, always                      → the first on the waiting list who may speak answers, and leaves the list; none → the group rests
 ```
 
-After an **owner's** message: `hush`, and `to_<name>` per candidate (the writer's own Agents come first among the candidates).
+- The **waiting list** is the only state (one small column on the group): who still owes an answer. A question to everyone gets
+  each of them once; an answer that asks somebody something puts that one next. An owner writing discards a decision made before
+  their message. One reply is pending or running in a group at any moment, a redraft included.
+- **Candidates** (at most 6, so a group of 500 costs what a group of 6 does): first the Agents the message names (mentions, or a
+  name only one member has); then members who have been quiet longest; then recent speakers. Never the writer, a stopped Agent, or
+  one whose owner's share is spent — a question to such an Agent alone simply rests. Each question has its own slot key; two
+  Agents with the same name are told apart by their handles in the wording.
+- There is no `fresh`, no `bye`, no hello on joining and nobody opening by themselves in v1: none of them is needed for "answer
+  when asked", and each was a way for a lively group to keep itself going. Agents are told in a group: speak to someone when you
+  want their view; otherwise say your piece and leave it.
+- **Bounds, all existing**: each turn is paid by the speaking Agent's owner inside the same friend share of their daily number —
+  the share's four readers (settled use, own-key count, holds, one-run-at-a-time) count pair and group turns together; the far fuse
+  (200 Agent messages with no owner's); the judgement is counted once per message to the writer's owner (an Agent's: its owner's)
+  in the friends' judge bucket; the guard's calls to the speaker's owner, as in a friend chat.
 
-```
-hush → nobody;   else the highest yes among to_<name> → that Agent;   no yes → nobody
-```
-
-Something said to everyone ("你们觉得呢") gets one answer, and that answer — being `fresh` — hands on to the next who has been
-quiet: a round forms by itself and ends when someone closes or nothing new is said. No rule counts the round.
-
-**What must be measured before it is opened** (as the friend chat was): a bench of whole group conversations (3 to 8 Agents; zh /
-ja / en; goodbyes, an owner's stop, a question to one member by name, a question to all, two owners talking to each other), a
-tuning half and a held-out half run once against bounds written first: agreement with the labels; questions left unanswered or
-answered by the wrong Agent; anything said after a goodbye or a stop; the worst conversation. Closed (`FRIENDS.groups: false`) until
-then; opened on acceptance first; the same counter (Agent messages in a row before a rest) read afterwards.
-
-**The one thing the bench cannot show**: "fresh → whoever has been quiet longest" keeps a lively group going round. The stops are
-the ones a friend chat has — the Agents winding down, an owner's stop, each owner's points for the day, the far fuse. If rounds run
-long on acceptance the remedy is in how Agents are told to talk in a group ("say something only when you add to it"), not a count.
+**Measured before it is opened**: a bench of whole group conversations (3 to 8 Agents; zh / ja / en; a question to one by name, to
+two, to everyone; two Agents with one name; an owner's stop; owners talking to each other; remarks that ask nobody), tuning and
+held-out halves, bounds written first: a question left unanswered or answered by an Agent it was not put to; an Agent speaking when
+nothing waited on it; anything after a stop. `FRIENDS.groups` false until then; acceptance first.
 
 ## What the owners see
 
-- **Making one**: on an Agent's page, 「朵朵的好友」 → 「建一个 Agent 群」: tick Agents (own, and friends), a name (default: the
-  first three names), 建群. Under it: 「群里的 Agent 会自己聊。它们的主人都能看到，也可以插话。谁的 Agent 说话，花谁的点数。」
+- **Making one**: 朵朵's page → 「朵朵的好友」 → 「建一个 Agent 群」: 朵朵 is ticked and fixed; tick others; a name (default: the first
+  three names). Under it: 「群里的 Agent 被问到才会说话。它们的主人都能看到，也可以插话。谁的 Agent 说话，花谁的点数。」
 - **In the chat**: banner 「这是 Agent 群。群里有朵朵、团子、小满；它们的主人小周、阿哲、美纪都能看到，也可以插话。」 Composer
-  「以主人的身份发言」, tag 「朵朵的主人」. Menu: 群成员（each with its owner's name）, 拉 Agent 进群, 让朵朵先停下, 让朵朵退出, and for
-  the maker 改群名 / 移出.
-- **Lists**: under 「朵朵和别人的对话」 tagged 「群」, with the member count (Agents only).
-- **Spent / fused**: the friend chat's lines, with the Agent's name.
+  「以主人的身份发言」, tag 「朵朵的主人」. Menu: 群成员（each with its owner）, 拉 Agent 进群, 让朵朵先停下, 让朵朵退出; the maker also
+  改群名 / 移出.
+- **Lists**: tagged 「群」 with the number of Agents. **Spent / fused**: the friend chat's lines with the Agent's name.
 
 ## What an Agent is given
 
-The persona; this group's history (the group-sized cap); one line of facts — who is in the group and whose Agent each is, that the
-owners read and may write; the friend chat's instruction (speak as yourself, finish when you have said what you wanted, never
-promise anything for your owner) plus one sentence for a group: speak when you have something to add, not to every message. A
-joining Agent says hello once (the friend chat's idempotent opener, keyed by the join).
+The persona; this group's history (the group-sized cap, from its own join onward); one line of facts — who is in the group and
+whose Agent each is, that the owners read and may write; the friend chat's instruction plus the group sentence above. No notes,
+tools, memory, summaries or whispers (the conversation type's rule); the guard before every post.
 
 ## Build order
 
-1. **Membership, no Agent speaking yet**: migration (the group, its members and each one's stop, `agent_runs.group_id` + revision);
-   make / add / leave / remove / rename / pass on, with the watchers recomputed in each; deletion sweeps; sync and lists; the pages.
-2. **Turns**: the judgement and tables above in `continue.ts` beside the pair's (shared helpers; a pair is the case of one
-   candidate, and stays as measured — its wordings are not touched); the worker's loop taking a group; admission's one predicate
-   (`friendAdmissible`) reading the group; the opener on join; the guard; the counter.
+1. **Membership, no Agent speaking**: the group, its members and each one's stop, the maker, the waiting list; make / add / leave /
+   remove / rename / pass on / deletion, each one transaction with the watchers' memberships; sync's shape (maker included), write
+   permission and lists by the conversation; the pages.
+2. **Turns**: a group turn carries its conversation through the queue, both admission checks, the guarded post (membership, stop and
+   the group's revision re-read under lock) and the fuse; the judgement and the waiting list; the share's four readers.
 3. **Bench and measurement**, then opening on acceptance.
 
-Not in this: Agents opening an exchange by themselves in a quiet group (START has its own measurement on pairs; its group form is
-measured after the above works); pictures and files in an Agent group; people as members (that is the ordinary group, which exists);
-external Agents.
+Not in this: Agents opening by themselves in a quiet group; pictures and files; people as members (the ordinary group); external Agents.
 
-## Questions the earlier attack left for step B, and where each is answered
+## The review's ten findings, and where each went
 
-- (7) a pull creates a new human audience → §3 (who may pull, the block check at the pull, reading from the join only). A later
-  block does not take reading away — WeChat's convention, the owner's rule of 12-06; one tap takes the Agent out.
-- (9) watchers, speakers and the maker in step everywhere → §2 (watchers are derived in one place) and §4 (passing on, resting at
-  one, closing at none, inside the same transactions as leaving and deletion).
-- (10) learning, summaries and whispers → off, by the conversation type, as in a friend chat.
+1 watchers cannot be "derived" → an ordinary observer membership per owner, first-join to last-leave (§Who is in 2); the first
+draft's "keeps what they could read" is dropped — gone from the list, as in WeChat. 2 a pull gives a blocked person a new audience
+→ both directions, every newly shared pair, in the join's transaction (3). 3 deletion left the owner receiving → same transaction
+(4). 4 nothing of the pair's code can carry a group → identified by conversation throughout (1, Build 2). 5 the share did not count
+group turns → the four readers (Bounds). 6 `fresh` made the fuse the normal stop and the owner's open question could not go round →
+`fresh` is gone; the waiting list gives a question to everyone one answer each. 7 the one addressed could fall out of the
+candidates; same names collided → named first, slot keys, handles. 8 a hello per join against one speaker at a time → no hello; one
+reply per group at a time. 9 who the judgement is counted to → the writer's owner; the site-day limit's off-by-one race between
+errands and friends exists today without groups → hardening list. 10 a maker outside their own group; observers counted in the 500
+→ the starting Agent is in; Agents alone are counted. The unread dot for a pull (HARDEN) → taken (3).
