@@ -591,7 +591,7 @@ describe("EI-5: a heartbeat moves a run only from the connection's current socke
 describe("EI-10: the run says who processed it", () => {
   it("acceptance writes the Agent's processor on the run; a later change of the Agent's is not the run's — the owner's `via` reads the run's", async () => {
     const { hub } = world();
-    const { owner, run, connection, own } = await ownRun("codex");
+    const { owner, run, connection, own } = await ownRun("opencode");
     await db.query("update external_agents set processor = 'OpenAI' where agent_id = $1", [run.agentId]);
     const s = await socketOf(connection);
     hub.attach(s);
@@ -615,7 +615,7 @@ describe("EI-10: the run says who processed it", () => {
 
   it("a processor unknown at acceptance stays unknown for that run (the company line's fallback), whatever the Agent's later reads", async () => {
     const { hub } = world();
-    const { owner, run, connection, own } = await ownRun("codex");
+    const { owner, run, connection, own } = await ownRun("opencode");
     const s = await socketOf(connection);
     hub.attach(s);
     await hub.ready(s);
@@ -627,7 +627,7 @@ describe("EI-10: the run says who processed it", () => {
     try {
       const listed = await api<{ messages: Array<{ via?: { processor?: string } }> }>(app, owner, "GET", `/api/conversations/${own}/messages`);
       const vias = listed.json.messages.map((m) => m.via).filter((v) => v !== undefined);
-      expect(vias).toEqual([expect.objectContaining({ source: "external", processor: "Codex 背后的公司和模型服务商" })]);
+      expect(vias).toEqual([expect.objectContaining({ source: "external", processor: "OpenCode 背后的公司和模型服务商" })]);
     } finally {
       setExternalWire(null);
     }

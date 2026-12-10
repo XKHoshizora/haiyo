@@ -92,12 +92,12 @@ function computer(scenario: Parameters<typeof fakeClaude>[0]) {
       store,
       apiKeys: NO_API_KEYS,
       platform: process.platform,
-      // (Claude Code alone is the record shipped: its binary is the fake.)
-      find: () => fake.command,
+      // (A computer with Claude Code alone installed — its binary the fake; Codex, the second record, is not here.)
+      find: (p) => (p.id === "claude_code" ? fake.command : null),
       pollEveryMs: 50,
       connect: ({ site, keys, served }) =>
         new Promise<number>((resolve) => {
-          const product = new ClaudeProduct({ binary: served[0]!.binary!, root: join(root, "runs"), site, model: served[0]!.model, replyMs: 20_000 });
+          const product = new ClaudeProduct({ binary: served[0]!.binary!, root: join(root, "runs"), site, model: served[0]!.model ?? served[0]!.record.model.safe!, replyMs: 20_000 });
           client = new ConnectorClient({
             url: `ws://127.0.0.1:${PORT}/api/connector/ws`,
             key: keys[0]!,
@@ -153,8 +153,11 @@ describe("the app with EXTERNAL on, the real connector, a fake claude", () => {
     expect((app.deps.config as { external?: unknown }).external).toBeDefined();
     const models = (await call(owner, "GET", "/api/models")).json;
     expect(models.external).toBe(true);
-    // What the connect card may offer comes from FORMS (key billing D8): Claude Code on a subscription; the key not until the flip.
-    expect(models.externalOffers).toEqual([{ product: "claude_code", forms: { subscription: "full", key: "full" } }]);
+    // What the connect card may offer comes from FORMS (key billing D8): Claude Code on a subscription and a key; Codex on a subscription.
+    expect(models.externalOffers).toEqual([
+      { product: "claude_code", forms: { subscription: "full", key: "full" } },
+      { product: "codex", forms: { subscription: "full" } },
+    ]);
     // Every route of this part is served, and only these are beyond the default app's (tests/readme.test.ts).
     const served = new Set(app.routeList.filter((r) => !r.derived).map((r) => `${r.method} ${r.url}`));
     for (const r of WHEN_WIRED) expect([r, served.has(r)]).toEqual([r, true]);

@@ -93,15 +93,20 @@ export interface BuildOptions {
   root: string;
   /** The paired site's origin. */
   site: string;
-  /** The model it launches with (`--model`, else the record's safe default). */
-  model: string;
+  /** The model it launches with (`--model`, else the record's safe default); null: none named — the product's own default. */
+  model: string | null;
   /** Its own vendor's key this window holds (null: none) — never another vendor's. */
   apiKey: string | null;
 }
 
-/** A product as built: it runs runs, and may ask once at the window's start whether this computer has its login (key billing D3). */
+/**
+ * A product as built: it runs runs, and may ask once at the window's start whether this computer has its login (key billing D3) — and,
+ * a product whose launches read a login of their own, not the owner's everyday one (`loginCommand`), the line that makes it, when none is
+ * there yet: the window shows it to the owner once (main.ts `connectForReal`).
+ */
 export interface BuiltProduct extends Product {
   probeLogin?(): Promise<unknown>;
+  loginCommand?(): Promise<string | null>;
 }
 
 /**
@@ -120,8 +125,16 @@ export interface ProductRecord {
   build(o: BuildOptions): BuiltProduct;
   /** Whose API key its launches can be paid with; null: none (never on a key). */
   vendor: Vendor | null;
-  /** How a `--model` for it must look (an explicit name that is not one is refused, never replaced), and its safe default. */
-  model: { check(name: string): boolean; safe: string; rule: string };
+  /**
+   * How a `--model` for it must look (an explicit name that is not one is refused, never replaced), and its safe default — null: none is
+   * named, the product's own default is its safe one (what its real-machine check read).
+   */
+  model: { check(name: string): boolean; safe: string | null; rule: string };
   /** Whether it bounds a key launch (turns, budget) and reports its cost: one that does not is never offered others' runs on a key (§6). */
   boundsKeyLaunch: boolean;
+  /**
+   * How many runs one connection of it declares it takes at once (`capabilities.slots`, design 2026-12-01 §4.4); absent: the connector's
+   * default. The window's ONE instance of it (§4) is what holds it to that across its connections.
+   */
+  slots?: number;
 }

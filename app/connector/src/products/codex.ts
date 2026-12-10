@@ -17,7 +17,7 @@ import { DETACH, killTree } from "../proc.ts";
 import { MAX_FRAME, type LaunchBilling } from "../protocol/frames.ts";
 import { openRelay, type Relay } from "../relay.ts";
 import { makeRunDirs, prepareRoot, removeRunDirs, type RunDirs } from "../runroot.ts";
-import { composeMessage, REPLY_MS } from "./claude.ts";
+import { composeMessage, PROBE_MS, REPLY_MS } from "./claude.ts";
 import { ANSWER_MAX_CHARS, type FailCode, type Product, type RunEnd, type RunHandle, type RunInput } from "./product.ts";
 
 /**
@@ -59,6 +59,10 @@ import { ANSWER_MAX_CHARS, type FailCode, type Product, type RunEnd, type RunHan
  * the login when the read-back finds one, else the key, decided BEFORE anything is sent (never the reverse). UNPROVEN (E2 had no key):
  * whether that variable is the one `exec` uses, and how a refused key shows — so a key launch's failure is `product_error`, never
  * `key_refused`; and no cap was measured, so a key launch's `budgetUsd` is not enforced by the product (the site counts it).
+ *
+ * BUILT WITH the registry's `BuildOptions` (products/index.ts `CODEX.build` — binary, root, site, model, the window's OpenAI key) and, for
+ * tests, the rest. Every process it starts gets `codexEnv` (an allowlist: the OS basics, `CODEX_HOME`, a key launch's key — never the
+ * window's environment); the tree kill's `taskkill` runs in proc.ts `helperEnv`.
  */
 export interface CodexOptions {
   binary: Binary;
@@ -66,7 +70,7 @@ export interface CodexOptions {
   root: string;
   /** The paired site's origin: a run's tools are only ever called there. */
   site: string;
-  /** `-c model=`; null or absent: none — the product's own default. */
+  /** `-c model=`; null or absent: none — the product's own default (the record's safe one: products/index.ts `CODEX`). */
   model?: string | null;
   /** `-c model_reasoning_effort=` (E2 ran "low"); null or absent: none — the model's own default. */
   effort?: string | null;
@@ -136,6 +140,43 @@ export class CodexProduct implements Product {
   /** A `key` run needs the window's key: without one it is never accepted (protocol/client.ts), so never launched. */
   canLaunch(billing: LaunchBilling): boolean {
     return billing !== "key" || (this.o.apiKey ?? null) !== null;
+  }
+
+  /**
+   * (Lane report §5.4: "on a read-back with no login tell the owner") The line that logs the product's own home (`codexHome`) in — the one
+   * its launches read, never the owner's everyday `~/.codex` (E2 Q3) — when the very read-back a subscription launch makes first
+   * (`LOGIN_STATUS_ARGS`: exit 1, no login there; no model call) finds none; else null (a login there, or no answer to act on). Asked once,
+   * at the window's start, in an empty folder of the run root's own, removed after; in the launches' own environment (`codexEnv`, no key).
+   */
+  async loginCommand(): Promise<string | null> {
+    const home = codexHome(this.o.root);
+    let dirs: RunDirs | null = null;
+    try {
+      if (prepareRoot(this.o.root) === null) {
+        mkdirSync(home, { recursive: true, mode: 0o700 });
+        dirs = makeRunDirs(this.o.root);
+      }
+    } catch {
+      dirs = null;
+    }
+    if (dirs === null) return null;
+    const ctl: Ctl = { stopped: null, current: null, wake: null, gone: true, sent: false };
+    const timer = setTimeout(() => {
+      ctl.stopped = "expired";
+      if (ctl.current !== null) void (this.o.killTree ?? killTree)(ctl.current);
+      ctl.wake?.();
+    }, PROBE_MS);
+    try {
+      const s = await this.step([...LOGIN_STATUS_ARGS], { env: codexEnv(this.o.env ?? process.env, home), cwd: dirs.cwd }, ctl);
+      return "code" in s && s.code === 1 ? loginLine(this.o.binary, home) : null;
+    } finally {
+      clearTimeout(timer);
+      try {
+        removeRunDirs(dirs);
+      } catch {
+        // left for a later start (runroot.ts `removeLeftovers`): an empty folder
+      }
+    }
   }
 
   start(run: RunInput): RunHandle {
@@ -391,6 +432,20 @@ export class CodexProduct implements Product {
     if (next !== undefined) next();
     else this.busy = false;
   }
+}
+
+/**
+ * The owner's one line that logs `home` in with `binary` (the controller's C1, as the connector says it): in PowerShell on Windows (the
+ * window's own shell — main.ts `cannotHide`), `CODEX_HOME` set for that line alone; elsewhere a POSIX shell's assignment for the one
+ * command. Every path single-quoted, literally (no `$` or backtick of a path is read by the shell). `codex login` opens the browser.
+ */
+export function loginLine(binary: Binary, home: string, platform: NodeJS.Platform = process.platform): string {
+  if (platform === "win32") {
+    const q = (s: string): string => `'${s.replaceAll("'", "''")}'`;
+    return `$env:CODEX_HOME = ${q(home)}; & ${[binary.command, ...binary.args].map(q).join(" ")} login; Remove-Item Env:CODEX_HOME`;
+  }
+  const q = (s: string): string => `'${s.replaceAll("'", "'\\''")}'`;
+  return `CODEX_HOME=${q(home)} ${[binary.command, ...binary.args].map(q).join(" ")} login`;
 }
 
 /** A run that ended before the launch had the message: the model never had it — nothing spent, said as 0 (the site counts no budget). */

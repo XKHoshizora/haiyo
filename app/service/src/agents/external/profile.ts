@@ -101,9 +101,18 @@ export const EXTERNAL_FRIEND_CHAT = false;
  * several-products.md §9): creation and the web's offered pairs (`externalOffersOf`) both read it through `formOf`, the pairing of a new
  * connection takes only a product it lists, and nothing else lists products — a product is opened by its row here. macOS was not run: the
  * per-launch `init` assertion guards it.
+ *
+ * Codex on a subscription is `full` (2026-12-11, connector-several-products Order step 2): the controller ran the CONNECTOR'S OWN launch
+ * (lane/extcodex 420d432e, app/connector/src/products/codex.ts) on codex-cli 0.174.0 with a ChatGPT login in the product's own Codex home —
+ * checklist C2–C4, L1–L7 and A1 of `.superpowers/sdd/2026-11-22-polish/ext-codex-report.md` §4 passed: answers only through the site's tools,
+ * a planted config.toml, hooks, rules and AGENTS.md without effect, an AGENTS.md in the Codex home refused (`self_check_failed`), a cancel
+ * leaving no process, the owner's personal `~/.codex` untouched; its tool self-check runs before every launch. NO KEY FORM: the key launch
+ * (K1, K2) was not run — nothing measured bounds its cost (`BOUNDS_KEY_LAUNCH` false would make a key `owner_only`), so a key is not
+ * offered at all until it is.
  */
 export const FORMS: Readonly<Partial<Record<Product, Readonly<Partial<Record<ExternalStanding["billing"], Form>>>>>> = {
   claude_code: { subscription: "full", key: "full" },
+  codex: { subscription: "full" },
 };
 
 /**
@@ -111,7 +120,7 @@ export const FORMS: Readonly<Partial<Record<Product, Readonly<Partial<Record<Ext
  * products.md §6; key billing D5): a cap on its turns, the run's budget handed to it, and what it spent said at its end — what lets the
  * owner's one daily number for others hold on a key. Claude Code's does (`--max-turns`, `--max-budget-usd`, `total_cost_usd`); no other
  * product's launch has been shown to (the two lanes' Codex, OpenCode, Antigravity and DeepSeek Harness among them — the last ignores the
- * budget and reports no cost). A fact, read only by `formOf`.
+ * budget and reports no cost; Codex has no cap flag measured and reports tokens, never a price). A fact, read only by `formOf`.
  */
 export const BOUNDS_KEY_LAUNCH: Readonly<Record<Product, boolean>> = {
   claude_code: true,

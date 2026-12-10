@@ -76,17 +76,23 @@ describe("the connector's two pairing requests", () => {
 });
 
 describe("forms come from the site, by (product, billing)", () => {
-  it("Claude Code on a subscription is full (the E1 addendum, 2026-12-07); and on its owner's own key since E1k passed (2026-12-07); no other product is offered in v1", () => {
+  it("Claude Code on a subscription is full (the E1 addendum, 2026-12-07); and on its owner's own key since E1k passed (2026-12-07); Codex on a subscription alone since its real-machine check (2026-12-11), never on a key; no other product is offered", () => {
     expect(formOf("claude_code", "subscription")).toBe("full");
     expect(formOf("claude_code", "key")).toBe("full");
-    for (const p of PRODUCTS) if (p !== "claude_code") for (const b of ["subscription", "key", "vendor"] as const) expect(formOf(p, b)).toBeNull();
-    expect(Object.keys(FORMS)).toEqual(["claude_code"]);
+    expect(formOf("codex", "subscription")).toBe("full");
+    expect(formOf("codex", "key")).toBeNull();
+    expect(formOf("codex", "vendor")).toBeNull();
+    for (const p of PRODUCTS) if (p !== "claude_code" && p !== "codex") for (const b of ["subscription", "key", "vendor"] as const) expect(formOf(p, b)).toBeNull();
+    expect(Object.keys(FORMS)).toEqual(["claude_code", "codex"]);
   });
 
-  it("what the connect card may offer is read from the same table (key billing D8): the key since the controller's flip", () => {
-    expect(externalOffersOf(PRODUCTS)).toEqual([{ product: "claude_code", forms: { subscription: "full", key: "full" } }]);
+  it("what the connect card may offer is read from the same table (key billing D8): the key since the controller's flip; Codex on a subscription alone", () => {
+    expect(externalOffersOf(PRODUCTS)).toEqual([
+      { product: "claude_code", forms: { subscription: "full", key: "full" } },
+      { product: "codex", forms: { subscription: "full" } },
+    ]);
     // A product FORMS lists nothing for is not offered at all.
-    expect(externalOffersOf(["codex"])).toEqual([]);
+    expect(externalOffersOf(["hermes"])).toEqual([]);
   });
 
   it("FORMS is the one gate for opening a product (connector-several-products §9): no separate list of offered products is left; creation and the 确认 take every product, and what is offered is FORMS's", () => {
@@ -104,7 +110,9 @@ describe("forms come from the site, by (product, billing)", () => {
   it("(§6) THE rule, in formOf alone: a product that cannot bound and report a key launch is never `full` on a key — owner_only there; its subscription form and Claude Code's are as FORMS says", () => {
     expect(BOUNDS_KEY_LAUNCH.claude_code).toBe(true);
     for (const p of PRODUCTS) if (p !== "claude_code") expect(BOUNDS_KEY_LAUNCH[p]).toBe(false);
+    // A stand-in (tests only): Codex opened `full` on a key too — the rule makes the key owner_only; its row as it was, after.
     const forms = FORMS as Record<string, Record<string, string> | undefined>;
+    const before = forms.codex;
     forms.codex = { subscription: "full", key: "full" };
     try {
       expect(formOf("codex", "key")).toBe("owner_only");
@@ -115,8 +123,9 @@ describe("forms come from the site, by (product, billing)", () => {
       forms.codex = { key: "owner_only" };
       expect(formOf("codex", "key")).toBe("owner_only");
     } finally {
-      delete forms.codex;
+      forms.codex = before;
     }
+    expect(FORMS.codex).toEqual({ subscription: "full" });
   });
 
   it("external Agents take incoming errands as their standing lets them, since the owner's decision of 2026-12-10 (E-ERR R1–R5 passed 2026-12-09; key billing D9)", () => {

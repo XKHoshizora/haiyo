@@ -45,11 +45,15 @@ export interface ExternalNoticeMeta {
  * key-only product (Antigravity, DeepSeek Harness: a key of that vendor), and of Claude Code (the connector launches Claude Code with a
  * scrubbed environment — `app/connector/src/cli/claude.ts` `launchEnv` / `KEEP` drops `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`,
  * `CLAUDE_CODE_USE_BEDROCK|VERTEX|FOUNDRY`, etc., and `launchArgs` passes `--setting-sources ""` — so every run through the connector
- * reaches Anthropic's own API).
+ * reaches Anthropic's own API), and of Codex (2026-12-11: the connector launches it with the same scrubbed environment —
+ * `app/connector/src/cli/codex.ts` `codexEnv` drops `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `CODEX_*` — `--ignore-user-config` (no
+ * `model_provider` of the home's config.toml), a forced ChatGPT login, and only the site's MCP server — so every run through the connector
+ * reaches OpenAI; the real-machine check's planted `model_provider` was without effect).
  */
 const VENDORS: Readonly<Partial<Record<Product, string>>> = {
   antigravity: "Google",
   claude_code: "Anthropic",
+  codex: "OpenAI",
   deepseek_harness: "DeepSeek",
   dots: "OpenAI",
   grok: "xAI",

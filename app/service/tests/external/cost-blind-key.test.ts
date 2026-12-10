@@ -21,8 +21,9 @@ import { seedSocial } from "../helpers/social.ts";
 /**
  * One connector, several products §6 (docs/design/2026-12-10-connector-several-products.md): A PRODUCT THAT CANNOT BOUND AND REPORT A KEY
  * LAUNCH IS NOT OFFERED TO OTHER PEOPLE ON A KEY — the one rule in profile.ts `formOf`, fed by the per-product fact `BOUNDS_KEY_LAUNCH`.
- * Here a FAKE cost-blind product holding a key — `codex` (an id §9's check takes) with FORMS opened for it as `full` on a key, injected for
- * this file only and taken back after each test — is paired and made through the real routes, its window having said it holds a key; the
+ * Here a FAKE cost-blind product holding a key — `opencode` (an id §9's check takes; Codex, the stand-in before it, is opened for real
+ * since 2026-12-11) with FORMS opened for it as `full` on a key, injected for this file only and its row put back as it was after each test
+ * — is paired and made through the real routes, its window having said it holds a key; the
  * rule makes it `owner_only`, and the site's EXISTING owner_only paths keep it to its owner: a visitor's @ in a group and a person's own
  * message wait as 留言 (no run, the owner may not release them), an incoming errand finds it unavailable (its computer online), and a
  * friend chat cannot be made with it. The app is built as app.ts builds it with `EXTERNAL {"enabled": true}`; nothing is launched.
@@ -43,17 +44,19 @@ const base = hermetic(
 const { app, db } = useApp({ ...base, config: { ...base.config, judge: JUDGE }, judge, agentWorker: false });
 const quiet = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
 
-/** THE FAKE (tests only): Codex as a cost-blind product FORMS would open `full` on a key — the fact says it cannot bound a key launch. */
+/** THE FAKE (tests only): OpenCode as a cost-blind product FORMS would open `full` on a key — the fact says it cannot bound a key launch. */
 const forms = FORMS as Record<string, Record<string, string> | undefined>;
 const facts = BOUNDS_KEY_LAUNCH as Record<string, boolean>;
-const factBefore = facts.codex;
+const formBefore = forms.opencode;
+const factBefore = facts.opencode;
 function injectCostBlind(): void {
-  forms.codex = { key: "full" };
-  facts.codex = false;
+  forms.opencode = { key: "full" };
+  facts.opencode = false;
 }
 afterEach(() => {
-  delete forms.codex;
-  facts.codex = factBefore!;
+  if (formBefore === undefined) delete forms.opencode;
+  else forms.opencode = formBefore;
+  facts.opencode = factBefore!;
 });
 
 const call = async (actor: Actor, method: "GET" | "POST", url: string, body?: unknown) => {
@@ -81,11 +84,11 @@ async function costBlindAgent(): Promise<{ a: Actor; y: string; connectionId: st
   const made = await call(a, "POST", "/api/external/pairings", {});
   expect(made.status).toBe(201);
   const key = makeKey();
-  const c = await claim(post, { code: made.json.code, key, machine: "书房的电脑", os: "windows", products: ["codex"] });
+  const c = await claim(post, { code: made.json.code, key, machine: "书房的电脑", os: "windows", products: ["opencode"] });
   if (!c.ok) throw new Error(`claim refused ${c.status}`);
-  const ok = await call(a, "POST", `/api/external/pairings/${made.json.code}/confirm`, { check: c.check, product: "codex" });
+  const ok = await call(a, "POST", `/api/external/pairings/${made.json.code}/confirm`, { check: c.check, product: "opencode" });
   expect(ok.status).toBe(200);
-  const agent = await call(a, "POST", "/api/external/agents", { connectionId: ok.json.connectionId, product: "codex", billing: "key", namePart: "amo", name: NAME });
+  const agent = await call(a, "POST", "/api/external/agents", { connectionId: ok.json.connectionId, product: "opencode", billing: "key", namePart: "amo", name: NAME });
   expect(agent.status).toBe(201);
   await db.query("update external_agents set billing_seen = 'key' where agent_id = $1", [agent.json.id]);
   return { a, y: agent.json.id as string, connectionId: ok.json.connectionId as string, form: agent.json.external.form as string };
@@ -99,10 +102,10 @@ const receiptsOf = async (who: Actor, conversationId: string, seq: number) =>
 describe("a cost-blind product holding a key (§6): owner_only by the one rule, kept to its owner by the site's existing paths", () => {
   it("the rule: FORMS says `full` on a key, the product cannot bound a key launch — it is made owner_only, and no key standing runs others' calls though the window holds a key", async () => {
     const { y, form } = await costBlindAgent();
-    expect(formOf("codex", "key")).toBe("owner_only");
+    expect(formOf("opencode", "key")).toBe("owner_only");
     expect(form).toBe("owner_only");
     expect((await db.query("select product, billing, billing_seen, form from external_agents where agent_id = $1", [y])).rows).toEqual([
-      { product: "codex", billing: "key", billing_seen: "key", form: "owner_only" },
+      { product: "opencode", billing: "key", billing_seen: "key", form: "owner_only" },
     ]);
     const standing = parseStanding((await db.query<{ s: unknown }>(`select ${standingSql("$1::uuid")} as s`, [y])).rows[0]!.s)!;
     expect(standingKind(standing)).toBeNull();

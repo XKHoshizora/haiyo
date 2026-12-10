@@ -1,12 +1,14 @@
 import { findClaude } from "../cli/claude.ts";
+import { findCodex, KEY_ENV } from "../cli/codex.ts";
 import { ClaudeProduct } from "./claude.ts";
+import { CODEX_SLOTS, CodexProduct } from "./codex.ts";
 import type { BuildOptions, ProductRecord, Vendor } from "./product.ts";
 
 /**
- * THE PRODUCTS this connector knows (docs/design/2026-12-10-connector-several-products.md §1, Order step 1): one record each — how its
- * binary is found, how it is built, whose key pays it, how a model name for it looks and its safe default, whether it bounds and reports a
- * key launch's cost. main.ts reads this list and names none. Claude Code alone: the next product is a record here (and its row in the
- * site's `FORMS`, which opens it), nothing else.
+ * THE PRODUCTS this connector knows (docs/design/2026-12-10-connector-several-products.md §1, Order steps 1 and 2): one record each — how
+ * its binary is found, how it is built, whose key pays it, how a model name for it looks and its safe default, whether it bounds and
+ * reports a key launch's cost. main.ts reads this list and names none. Claude Code, then Codex (2026-12-11): a product is a record here
+ * (and its row in the site's `FORMS`, which opens it), nothing else.
  */
 
 /** Anthropic: its key's entry, payload and forget marker are the ones kept before keys were per vendor (apikey.ts). */
@@ -14,21 +16,52 @@ export const ANTHROPIC: Vendor = Object.freeze({ id: "anthropic", name: "Anthrop
 
 /** A Claude Code `--model`: an alias or a model's full name (`claude-…`, `…[1m]`), as the connector has always accepted it. */
 const CLAUDE_MODEL = /^[A-Za-z0-9._\-[\]]{1,64}$/;
+/** An explicit alias, never the product's default (E1 residual risk 4: omitted, the largest model spends the owner's plan). */
+const CLAUDE_SAFE = "sonnet";
 
 export const CLAUDE_CODE: ProductRecord = Object.freeze<ProductRecord>({
   id: "claude_code",
   name: "Claude Code",
   process: "claude",
   find: () => findClaude(),
-  build: (o: BuildOptions) => new ClaudeProduct(o),
+  // Its `--model` is always explicit: a window names one (its own safe default when the owner named none).
+  build: (o: BuildOptions) => new ClaudeProduct({ ...o, model: o.model ?? CLAUDE_SAFE }),
   vendor: ANTHROPIC,
-  // An explicit alias, never the product's default (E1 residual risk 4: omitted, the largest model spends the owner's plan).
-  model: Object.freeze({ check: (name: string) => CLAUDE_MODEL.test(name), safe: "sonnet", rule: "只能是字母、数字和 . _ - [ ]，最多 64 个字，例如 sonnet" }),
+  model: Object.freeze({ check: (name: string) => CLAUDE_MODEL.test(name), safe: CLAUDE_SAFE, rule: "只能是字母、数字和 . _ - [ ]，最多 64 个字，例如 sonnet" }),
   // The key launch's `--max-turns` and `--max-budget-usd`, and the `total_cost_usd` its last event reports (key billing D5).
   boundsKeyLaunch: true,
 });
 
-export const PRODUCTS: readonly ProductRecord[] = Object.freeze([CLAUDE_CODE]);
+/**
+ * OpenAI: the vendor of Codex's key launch, its key in `CODEX_API_KEY` (cli/codex.ts `KEY_ENV`, the variable the key launch hands it in —
+ * E2 Q7; the key launch itself was never run on a real machine). An entry of its own in the protected store (`apikey-openai-…`).
+ */
+export const OPENAI: Vendor = Object.freeze({ id: "openai", name: "OpenAI", envVar: KEY_ENV });
+
+/** A Codex `-c model=`: a model's name as OpenAI writes it (`gpt-6-luna`, `gpt-6.2-sol`) — written into TOML escaped, never raw. */
+const CODEX_MODEL = /^[A-Za-z0-9._-]{1,64}$/;
+
+/**
+ * CODEX (lane/extcodex, 420d432e; the controller's real-machine check of 2026-12-11 on codex-cli 0.174.0: C2–C4, L1–L7, A1 passed on a
+ * ChatGPT login in the product's own Codex home). Built as the lane built it (products/codex.ts): its tool self-check before every launch,
+ * its launches one at a time — the window's ONE instance of it (§4) is that one slot, shared by every Codex connection of the window, and
+ * each connection declares it (`slots`). No model named unless the owner names one (`--model`): the product's own default, as the lane
+ * built it and C3 checked it. It cannot bound a key launch nor report its cost (no cap was measured, Codex reports tokens, never a price):
+ * `boundsKeyLaunch` false — the site offers it no key at all (profile.ts `FORMS`: the key launch K1–K2 was not run).
+ */
+export const CODEX: ProductRecord = Object.freeze<ProductRecord>({
+  id: "codex",
+  name: "Codex",
+  process: "codex",
+  find: () => findCodex(),
+  build: (o: BuildOptions) => new CodexProduct(o),
+  vendor: OPENAI,
+  model: Object.freeze({ check: (name: string) => CODEX_MODEL.test(name), safe: null, rule: "只能是字母、数字和 . _ -，最多 64 个字，例如 gpt-6-luna" }),
+  boundsKeyLaunch: false,
+  slots: CODEX_SLOTS,
+});
+
+export const PRODUCTS: readonly ProductRecord[] = Object.freeze([CLAUDE_CODE, CODEX]);
 
 /** The vendors of `products`, each once, in their order: whose keys a window of them may hold. */
 export function vendorsOf(products: readonly ProductRecord[]): Vendor[] {
