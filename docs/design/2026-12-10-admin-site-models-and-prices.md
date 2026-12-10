@@ -21,6 +21,64 @@ Status: design only, for review (2026-12-10). Not built. Builds on `2026-12-07-a
   what was held (`settle.ts:220`). `usage_records` keeps the total, not the unit price. Pictures and searches are priced when held and
   keep it (`image_generations.reserved_micro` + `price_version`; `agent_runs.web_charge_micro`).
 
+## Revision 2 (2026-12-10, after the independent review) — the first slice is prices and shelf, not routes
+
+Codex's review (`REWORK`, eight findings, each checked against the code and true) showed that the first draft let the page change
+two different things at once: **what a model costs and whether it is offered** (the owner's everyday need) and **where a model's
+calls go** (address, upstream name, key, protocol, limits — a wrong one sends a key to another vendor or silences every Agent). Five
+of the eight findings exist only because of the second. So the second is taken out of this slice instead of being fenced in: a
+model's route stays in the deployment's `SITE_MODELS`; the page changes four things about a model that is already there.
+
+### The whole of it
+
+```
+ SITE_MODELS (deployment: the models and their routes)  +  overrides per model id (back office)  =  the list the site uses
+                                                           label · 免费/付费 · the two prices · 上架/下架
+```
+
+1. **One row in `site_settings`** (`name = 'site_model_overrides'`, migration 124: `name` primary key, `value jsonb`, `updated_at`,
+   `audit_id`): a map from model id to the fields changed for it. A model with no entry is exactly the deployment's. Restoring one
+   model removes its entry and touches no other (review §6); a model added to the deployment later simply appears.
+2. **下架 hides, it does not remove.** A model off the shelf is not offered when someone picks a model; Agents that already use it go
+   on answering. Nothing can be stranded from the page, so there is no "last model" rule and no count to confirm (review §5).
+3. **A reply keeps the price it started with.** The two unit prices are written on the run at admission (`agent_runs`, two columns,
+   same migration) and settlement uses those, as pictures and searches already keep the price they were held at. A run admitted
+   before the columns existed settles as today. A change in the back office therefore reaches only replies that start after it
+   (review §2).
+4. **Two commands**, the owner's, with the second factor again (they change what people pay): `siteModel.set {id, expected, fields}`
+   and `siteModel.clear {id, expected}` (names in the form the proof endpoint accepts, review §1). `expected` is the entry as the
+   form opened it; if it has changed since, the command answers "别人刚改过，请重新打开" and changes nothing. Writers take one lock
+   on the setting's name — also when the row does not exist yet — and after commit the live list is rebuilt from what is committed,
+   not from the command's own copy (review §7; the way 外部服务 already publishes).
+5. **What is written down** (review §8): the audit row names the model by a short reference that fits the audit grammar (ids such
+   as `vendor/model` do not); the receipt bound to it holds each changed field with its value before and after — prices included —
+   for set and for clear.
+6. **The page 站点模型**: one row per model — name, 免费/付费, price in and out per million tokens, 上架/下架, and where each value
+   comes from (部署配置 / 后台改过 · 恢复). Editing shows old → new for each changed field **and what one ordinary reply would cost
+   before and after** (the same example for every model: 2 000 tokens in, 500 out), with one line under a raised paid price: 余额不够
+   的人会在回复后欠点数 — the truth of how paid replies settle (review §3). 恢复 is said as it is: from now on; what was already
+   charged stays charged.
+7. **`models:list`** (the operator's command line) reads the same effective list and says where each price comes from (review §10).
+
+### Not in this slice
+
+- **Adding a model, or changing a model's address, upstream name, key, protocol or limits.** That needs two things this slice does
+   not: a call to the exact candidate model before it replaces a working route, and each key bound to the address it was approved
+   for (review §4, §5, §9). Its own design when the owner wants to add models without a deployment.
+- The other prices (pictures, web search, free daily points): same table, a later slice, as before.
+- No price history table, scheduled changes, drafts or caps: one live list, the audit, 恢复.
+
+### Tests
+
+A price changed while a reply runs: that reply settles at its starting price, the next at the new one; a model off the shelf is not
+in `GET /api/models` and its Agents still answer; restoring A leaves B's changes; two tabs — the second is told and changes nothing;
+a first save with no row yet under two concurrent commands; an id with `/` is audited; the receipt carries before and after; another
+role is refused; `models:list` shows the effective price and its source.
+
+---
+
+*(The first draft follows, kept for the record; where it differs from revision 2, revision 2 holds.)*
+
 ## The simplest thing that works (first slice: the site models only)
 
 1. **One table**, the foundation's: `site_settings (name primary key, value jsonb, updated_at, audit_id)`, migration 124. Declared
