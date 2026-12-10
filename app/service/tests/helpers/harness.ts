@@ -365,7 +365,10 @@ export function useApp(
       // So do external Agents' rows: the next file's app would be built WIRED by them (src/agents/external/wire.ts reads, at build,
       // whether any exists) — a file that made none of them must not get the seam, the hub and their routes from a neighbour's last test.
       const external = await externalRowsExist(database).catch(() => false);
-      if (left || audited || external) await truncateAll(database, true);
+      // So do the back office's settings (站点模型): the next file's app reads them when it is built, before its first clean-up (a schema
+      // below 124 has no such table: nothing to do).
+      const settings = await database.query("select exists (select 1 from site_settings) as found").then((r) => r.rows[0]?.found === true, () => false);
+      if (left || audited || external || settings) await truncateAll(database, true);
     }
     await database?.close();
     for (const [name, value] of previous) {

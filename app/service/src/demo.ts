@@ -13,6 +13,7 @@ import { listOwnedAgents, lockAgent, setAgentState, type AgentModel } from "./ag
 import { recordAcceptance } from "./legal.ts";
 import { sendMessage } from "./messages/send.ts";
 import { HANDLE_PATTERN } from "./principals/store.ts";
+import { onShelf } from "./site-models.ts";
 import { deleteBlock } from "./social/blocks.ts";
 import { orderedPair } from "./social/pair.ts";
 
@@ -78,9 +79,10 @@ export interface DemoResult {
   groupTitle: string;
 }
 
-/** A free site model if there is one, else the first; null when the site has none. */
+/** A free site model if there is one, else the first; null when the site has none. Of those offered for a new choice (上架). */
 function demoModel(config: Pick<Config, "siteModels">): AgentModel {
-  const chosen = config.siteModels.find((m) => m.tier === "free") ?? config.siteModels[0];
+  const offered = config.siteModels.filter(onShelf);
+  const chosen = offered.find((m) => m.tier === "free") ?? offered[0];
   return chosen ? { source: "site", id: chosen.id } : null;
 }
 

@@ -57,6 +57,9 @@ describe("the registry: one entry per named command", () => {
     "secret.set": { slot: "chat_models:SITE_MODEL_KEY", value: "not-a-real-key" },
     "secret.clear": { slot: "judge:judge.example.test" },
     "secret.test": { slot: "image" },
+    // (站点模型: a site model's name, tier, prices and shelf, tests/admin-site-models.test.ts.)
+    "siteModel.set": { id: "vendor/model", expected: null, fields: { inputMicroPerToken: 2 } },
+    "siteModel.clear": { id: "vendor/model", expected: { shelf: "off" } },
   };
   it("declares exactly its named commands, each with one known permission, a danger level, a strict schema and its audit fields", () => {
     expect(Object.keys(COMMANDS).sort()).toEqual(Object.keys(SAMPLE).sort());
@@ -76,6 +79,9 @@ describe("the registry: one entry per named command", () => {
     expect(COMMANDS["account.grant"]).toMatchObject({ permission: "points.grant", danger: "money" });
     expect(COMMANDS["account.takeBack"]).toMatchObject({ permission: "points.takeBack", danger: "money" });
     expect(COMMANDS["account.reverse"]).toMatchObject({ permission: "points.reverse", danger: "money" });
+    // What people pay (站点模型): the owner's, with a fresh proof.
+    expect(COMMANDS["siteModel.set"]).toMatchObject({ permission: "site.models", danger: "money" });
+    expect(COMMANDS["siteModel.clear"]).toMatchObject({ permission: "site.models", danger: "money" });
   });
 });
 

@@ -90,6 +90,7 @@ import { appOriginCheck } from "./origin.ts";
 import { applyConnectTuning } from "./net-tuning.ts";
 import { createSiteKeyTester, type SiteKeyTester } from "./site-key-test.ts";
 import { createSiteKeys, keyNow, MAIL_KEY_VARIABLE, siteKey, useVariableKey, type SiteKeys, type WithSiteKeys } from "./site-keys.ts";
+import { publishSiteModels } from "./site-models.ts";
 import { createSlots, type Slots } from "./slots.ts";
 import type { Hub } from "./sync/hub.ts";
 import { registerSync } from "./sync/routes.ts";
@@ -600,6 +601,14 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     throw err;
   });
   const config: Config & WithExternal & WithSiteKeys = { ...loaded, ...(external ? { external: external.seam } : {}), siteKeys };
+  // 站点模型 (src/site-models.ts): the back office's changes per model over the deployment's SITE_MODELS, read once here — a schema
+  // without the table yet reads as none —; from then on each committed change rebuilds this list. What could not be read is said once
+  // the app's log is there (below).
+  const unreadModels: Array<[Record<string, unknown>, string]> = [];
+  await publishSiteModels(db, config, { warn: (details, msg) => void unreadModels.push([details, msg]) }).catch(async (err: unknown) => {
+    if (ownsDb) await db.close().catch(() => {});
+    throw err;
+  });
   // The longest note a model may write is a number of the configuration that a pure function (`modelNote`) reads.
   setModelEntryMax(config.memory.modelEntryMax);
   const insecureLocal = options.allowInsecureLocal === true ? { allowInsecureLocal: true } : {};
@@ -667,6 +676,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   registerErrorHandling(app);
+  for (const [details, msg] of unreadModels) app.log.warn(details, msg);
   // A site model's, the judgement model's or the mail's key that is nowhere — not in the back office, not in its variable — no longer
   // stops the start (config.ts `checkKeyVariable`, `mailSettings`): said once here, by its name; such a model is not there to call, and
   // mail waits in the outbox, until a key is set.

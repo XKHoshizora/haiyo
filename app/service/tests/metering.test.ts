@@ -443,8 +443,25 @@ describe("settlement", () => {
     expect(await record(run)).toMatchObject({ source: "site", model: "meter_free", cost_micro: "2000000", free_micro: "2000000" });
   });
 
-  it("a site model no longer configured cannot be priced: the call is settled at no charge, its true cost unknown (0, estimated), and logged", async () => {
-    const { owner, run } = await admitted("unconfigured");
+  it("prices at the unit prices written on the run at its admission, whatever the configuration says by then — the model's price changed, or the model gone", async () => {
+    const { run } = await admitted("keptprice");
+    expect((await db.query("select input_micro_per_token::text as i, output_micro_per_token::text as o from agent_runs where id = $1", [run])).rows[0]).toEqual({ i: "100", o: "1000" });
+    const dearer = { ...config(), siteModels: config().siteModels.map((m) => ({ ...m, inputMicroPerToken: 1, outputMicroPerToken: 1 })) };
+    await settleAt(run, { inputTokens: 1_000, outputTokens: 100 }, { cfg: dearer });
+    expect(await record(run)).toMatchObject({ cost_micro: "200000", free_micro: "200000", estimated: false });
+    const { run: gone } = await admitted("keptprice_gone");
+    await settleAt(gone, { inputTokens: 1_000, outputTokens: 100 }, { cfg: { ...config(), siteModels: [] } });
+    expect(await record(gone)).toMatchObject({ cost_micro: "200000", estimated: false });
+  });
+
+  it("a run admitted before the prices were written on it (migration 124), on a site model no longer configured, cannot be priced: settled at no charge, its true cost unknown (0, estimated), and logged", async () => {
+    const forgetPrices = (id: string) => db.query("update agent_runs set input_micro_per_token = null, output_micro_per_token = null where id = $1", [id]);
+    const admittedBefore = async (name: string) => {
+      const a = await admitted(name);
+      await forgetPrices(a.run);
+      return a;
+    };
+    const { owner, run } = await admittedBefore("unconfigured");
     const without = { ...config(), siteModels: [] };
     const warned: Array<[Record<string, unknown>, string]> = [];
     const log = { warn: (details: Record<string, unknown>, msg: string) => void warned.push([details, msg]) };
@@ -471,18 +488,19 @@ describe("settlement", () => {
     await grant(db, paid.id, MAX_COST);
     const paidRun = await runningRun(db, paid.id, paidAgent);
     await admitAt(paidRun, paid, paidAgent.resolved);
+    await forgetPrices(paidRun);
     await settleAt(paidRun, FULL_USAGE, { cfg: without, log });
     expect(await record(paidRun)).toMatchObject({ cost_micro: "0", balance_micro: "0", estimated: true });
     expect(await balanceOf(paid.id)).toBe(MAX_COST);
     expect(warned).toHaveLength(2);
 
     // A failed call that produced nothing costs nothing at any price: nothing unknown, nothing logged.
-    const { run: failed } = await admitted("unconfigured_failed");
+    const { run: failed } = await admittedBefore("unconfigured_failed");
     await settleAt(failed, null, { cfg: without, outcome: "failed", log });
     expect(await record(failed)).toMatchObject({ source: "site", model: "meter_free", cost_micro: "0", estimated: true });
     expect(warned).toHaveLength(2);
     // No tokens at all cost nothing at any price, whatever the outcome (a run recovered at start-up with its reply posted).
-    const { run: done } = await admitted("unconfigured_done");
+    const { run: done } = await admittedBefore("unconfigured_done");
     await settleAt(done, null, { cfg: without, outcome: "done", fallback: NO_TEXT, log });
     expect(await record(done)).toMatchObject({ source: "site", outcome: "done", cost_micro: "0", input_tokens: "0", output_tokens: "0" });
   });

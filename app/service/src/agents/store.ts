@@ -312,6 +312,10 @@ export async function countLiveAgents(q: Queryable, ownerId: string): Promise<nu
  * levels for others (`othersReasoning`, `proactiveReasoning`). One exception, so that nothing saved before stops being saveable:
  * a level sent back UNCHANGED for an Agent whose model is unchanged (`saved`) is accepted as it stands — the Agent's own when the
  * model's own list has it (`max` there: it runs as `xhigh`), a level for others always (they were not held to the model before).
+ *
+ * A site model taken off the shelf in the back office (下架, src/site-models.ts) is no NEW choice; `kept` — the caller's word that
+ * `model` is the one already saved there (an Agent's model sent back unchanged, the memory model as it is) or that nothing is being
+ * chosen (a persona draft's one call) — accepts it as it stands: what uses it goes on.
  */
 export async function assertModelChoice(
   q: Queryable,
@@ -319,13 +323,14 @@ export async function assertModelChoice(
   model: AgentModel,
   levels: ReasoningLevel | readonly LevelAsked[],
   config: Pick<Config, "siteModels" | "providerDefaultMaxOutputTokens">,
+  kept = false,
 ): Promise<void> {
   if (model === null) return;
   let listed: readonly ReasoningLevel[];
   let protocol: Protocol;
   if (model.source === "site") {
     const site = config.siteModels.find((m) => m.id === model.id);
-    if (!site) throw new AppError(400, "invalid_request");
+    if (!site || (site.offShelf === true && !kept)) throw new AppError(400, "invalid_request");
     listed = site.reasoning;
     protocol = site.protocol;
   } else {

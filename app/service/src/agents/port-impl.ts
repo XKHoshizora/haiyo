@@ -15,7 +15,7 @@ import type { ConversationType } from "../conversations/store.ts";
 import { lookSeenSql, reach, socialOnSql } from "../social/reach.ts";
 import { endWayClosed, errandReach } from "../errands/ground.ts";
 import { friendAdmissible, FriendShareSpent, OthersLimit, othersLimitOf, othersWanted } from "../metering/others.ts";
-import { assertCount, costMicro, isCount, maxCostMicro, type Price } from "../metering/prices.ts";
+import { ADMITTED_PRICE_SQL, admittedPrice, assertCount, costMicro, isCount, maxCostMicro, type Price } from "../metering/prices.ts";
 import { deliverReminder, remindInSettlement } from "../metering/reminders.ts";
 import { settle } from "../metering/settle.ts";
 import { classOf } from "../metering/wallet.ts";
@@ -4348,11 +4348,11 @@ export class DbAgentPort implements AgentPort {
         await t.query("update agent_runs set progressed = true where id = $1 and not progressed", [run.id]);
         const lane = { conversationId: run.conversationId, lane: state.lane, coversSeq: Number(state.covers_seq ?? 0) };
         const row = (
-          await t.query<{ charge_to: ChargeTo | null; hold: string; web: string; web_charge: string; owner_disabled: boolean }>(
+          await t.query<{ charge_to: ChargeTo | null; hold: string; web: string; web_charge: string; owner_disabled: boolean; admitted_in: string | null; admitted_out: string | null }>(
             // (The disable of its owner or of the person who asked for it — B34 review B2 —, read with the run's money: no statement more.
             // A subquery in the select list takes no row lock.)
             `select charge_to, hold_micro::text as hold, web_micro::text as web, web_charge_micro::text as web_charge,
-                    ${runPartyDisabledSql("agent_runs")} as owner_disabled
+                    ${runPartyDisabledSql("agent_runs")} as owner_disabled, ${ADMITTED_PRICE_SQL}
                from agent_runs where id = $1`,
             [run.id],
           )
@@ -4362,11 +4362,14 @@ export class DbAgentPort implements AgentPort {
         if (row.owner_disabled) return "stop";
         // What its searches are charged so far (tools/web/hold.ts: their actual once the engine said it, else their price).
         const searchedCharge = BigInt(row.web_charge);
+        // The prices the reply was admitted at (as settlement prices it, metering/prices.ts `admittedPrice`): a price changed in the back
+        // office since reaches only replies that start after it.
+        const price = money.price === null ? null : (admittedPrice(row) ?? money.price);
         // A provider's model costs nothing but the searches its tool held: those count with its lane. A reply for others has had its
         // one tool round: the next call is its last, whatever the money says.
-        if (money.price === null || row.charge_to === null) return state.lane !== "own" ? "final" : (await budgetReachedWith(t, lane, agent, searchedCharge)) ? "final" : "ok";
+        if (price === null || row.charge_to === null) return state.lane !== "own" ? "final" : (await budgetReachedWith(t, lane, agent, searchedCharge)) ? "final" : "ok";
         const reported = spent !== null && isCount(spent.inputTokens) && isCount(spent.outputTokens);
-        const cost = costMicro(money.price, reported ? spent.inputTokens : estimated.inputChars, reported ? spent.outputTokens : estimated.outputChars);
+        const cost = costMicro(price, reported ? spent.inputTokens : estimated.inputChars, reported ? spent.outputTokens : estimated.outputChars);
         const held = BigInt(row.hold);
         // The web searches its tool held, at their price (tools/web/hold.ts): a part of the hold of their own, apart from the
         // model's, which is what is raised here (0 for a reply that made none: every number as before).
@@ -4377,11 +4380,11 @@ export class DbAgentPort implements AgentPort {
         // reported above that is the upstream's error — forgiven at settlement, never held for.
         const modelHeld = held - reserve - searched > 0n ? held - reserve - searched : 0n;
         const sofar = cost < modelHeld ? cost : modelHeld;
-        const next = costMicro(money.price, nextInputTokens, money.maxOutputTokens);
+        const next = costMicro(price, nextInputTokens, money.maxOutputTokens);
         // Another round must keep room for a last call after it: renewed from the next call's input bound and what one
         // round can add, at most the whole of a call (`roomGrowth`); short of it on `AB`, the next call is the last.
         const renewed =
-          reserve === 0n ? 0n : costMicro(money.price, Math.min(nextInputTokens + money.growthTokens, money.roomCapTokens), money.maxOutputTokens);
+          reserve === 0n ? 0n : costMicro(price, Math.min(nextInputTokens + money.growthTokens, money.roomCapTokens), money.maxOutputTokens);
         // A reply for others has had its one tool round: its next call is its last, held as the owner's own last call is.
         const tools =
           state.lane === "own" &&

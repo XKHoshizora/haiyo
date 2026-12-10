@@ -84,12 +84,13 @@ async function startUp(): Promise<void> {
   // The schema here is 084's, the code is today's: the one list every run statement returns (agents/runs.ts `RUN_COLUMNS`) reads
   // `agent_runs.redraw_seq` since migration 112 (a picture's 重新生成). A real start-up never meets this — migrations run before any
   // code — so this walk lends the column for its start-up and takes it back (the schema comparisons around it see 084's own).
-  await db.query("alter table agent_runs add column redraw_seq bigint");
+  // (And settlement reads the prices a run was admitted at, `input_micro_per_token` / `output_micro_per_token`, since migration 124.)
+  await db.query("alter table agent_runs add column redraw_seq bigint, add column input_micro_per_token bigint, add column output_micro_per_token bigint");
   try {
     await recoverRuns(db, app.deps.config, silent, undefined, M1_RULES);
     await sweep({ ...sweepDeps(), built: M1_RULES });
   } finally {
-    await db.query("alter table agent_runs drop column redraw_seq");
+    await db.query("alter table agent_runs drop column redraw_seq, drop column input_micro_per_token, drop column output_micro_per_token");
   }
 }
 /**

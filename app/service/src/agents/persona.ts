@@ -472,7 +472,8 @@ export async function draftPersona(deps: DraftDeps, ownerId: string, input: Draf
       system: DRAFT_INSTRUCTION,
       user: draftData(input),
       choose: async (t) => {
-        await assertModelChoice(t, ownerId, input.model, "none", config);
+        // (One call, nothing chosen: a model taken off the shelf since — the one an Agent being edited still uses — drafts too.)
+        await assertModelChoice(t, ownerId, input.model, "none", config, true);
         return resolveModel(t, config, { model: input.model, ownerId });
       },
       keyUnreadableMessage: "persona draft: the provider's saved key cannot be opened (PROVIDER_KEY_SECRET changed, or the value was moved or damaged)",

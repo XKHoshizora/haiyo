@@ -77,6 +77,34 @@ export const KEY_TEST_UNFINISHED = "没有测完";
 export const JUDGE_TEST_COST = "测试判断模型用的密钥时，会真的问它一个很短的问题，花一点点费用。";
 
 /**
+ * 站点模型 (docs/design/2026-12-10-admin-site-models-and-prices.md, revision 2): a model's name, 免费/付费, its two prices and 上架/下架,
+ * changed over the deployment's own values. Prices are points per million tokens (the service's micro-points per token).
+ */
+export const SITE_MODELS_LINE = "保存后从下一条回复起生效；已经开始的回复仍按开始时的价格结算。价格是每百万 token 多少点。";
+/** What 下架 does, under its switch. */
+export const OFF_SHELF_HINT = "下架后，新建 Agent 或更换模型时看不到它；已经在用它的 Agent 照常回复。";
+/** 恢复, said as it is (the design's words). */
+export const RESTORE_CONSEQUENCE = "从现在起恢复；已经扣的点数不变";
+/** Under a raised price of a paid model: how paid replies settle (the design's words). */
+export const DEBT_LINE = "余额不够的人会在回复后欠点数";
+export const tierLabel = (tier) => (tier === "free" ? "免费" : "付费");
+export const shelfLabel = (shelf) => (shelf === "off" ? "下架" : "上架");
+/** Where a model's values come from. */
+export const MODEL_SOURCES = { deployment: "部署配置", backOffice: "后台改过" };
+const MODEL_FIELDS = { label: "名称", tier: "免费/付费", inputMicroPerToken: "输入价格（每百万 token）", outputMicroPerToken: "输出价格（每百万 token）", shelf: "上架/下架" };
+export const modelFieldLabel = (field) => MODEL_FIELDS[field] ?? field;
+/** A field's value as the page says it. */
+export function modelFieldValue(field, value) {
+  if (field === "tier") return tierLabel(value);
+  if (field === "shelf") return shelfLabel(value);
+  if (field === "inputMicroPerToken" || field === "outputMicroPerToken") return `${value} 点`;
+  return String(value);
+}
+/** The same example for every model: one ordinary reply. */
+export const ORDINARY_REPLY = { input: 2000, output: 500 };
+export const replyCostLine = (before, after) => `一条普通回复（输入 2 000 token、输出 500 token）：${before} 点 → ${after} 点`;
+
+/**
  * After a setup link, which address to sign in with: the one the service's answer names (`signInAs`), or — from a service that does not
  * name it yet — the one that received the mail.
  */

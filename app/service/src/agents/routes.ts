@@ -606,7 +606,7 @@ export function registerAgentRoutes(
           ...("model" in patch || "reasoning" in patch ? [{ level: next.reasoning, ...(sameModel ? { saved: current.reasoning } : {}) }] : []),
           ...(["othersReasoning", "proactiveReasoning"] as const).flatMap((key) => (key in patch ? [{ level: next[key], forOthers: true, ...(sameModel ? { saved: current[key] } : {}) }] : [])),
         ];
-        if (asked.length > 0) await assertModelChoice(t, me.id, next.model, asked, config);
+        if (asked.length > 0) await assertModelChoice(t, me.id, next.model, asked, config, sameModel);
         const updated = await updateAgent(t, current, patch);
         // 以后不用说, or taking it back: its own column, counted (after commit) when it turns off; what it already was changes nothing.
         let muted = false;
