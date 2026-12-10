@@ -74,3 +74,15 @@ errand's runs are GIVEN (opening, steps, extension, report) has the 备注名 I 
 name (`saidToRecipient`, in the statements that read the instruction). Only the recipient's — no other 备注名 is touched, so no wrong
 person can be put in; my message itself is unchanged. Still on the hardening list: a third person's 备注名 in the same instruction, and
 the same word in the earlier messages an opening is shown.
+
+### Slice 2, revision 4 (2026-12-10) — every 备注名 read outward as the real name; no shortest length; the card
+
+The owner's three remarks on revision 3. (1) What the recipient is told was already natural (「阿哲，这周末有空一起吃饭吗？」): the run
+reads the instruction with their own name in it, as it always did when I typed their name. (2) A 备注名 of one character (「妈」) now
+finds its person: `KEY_MIN` exists so that a one-character NAME somebody else chose is not read in every sentence I type; a 备注名 is a
+word I chose to call them by, so it has no shortest length (`keysOf`). (3) A third person's 备注名 in the instruction is read as their
+real name too: `saidToRecipient` became `saidOutward` — every 备注名 of mine that occurs, longest first; a word two are called by is the
+recipient's when it is theirs, otherwise left as typed (a wrong name is worse than my own word). A run that talks to someone else never
+holds a 备注名, so it cannot say one. And my own card of the errand names the recipient as I am shown them everywhere else (the 备注名).
+Still on the hardening list: plain substring replacement (「妈妈」 with the 备注名 「妈」 reads the name twice), a real name that itself
+holds another 备注名, and the same words in the earlier messages an opening is shown.

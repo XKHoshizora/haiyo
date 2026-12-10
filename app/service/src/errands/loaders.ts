@@ -3,7 +3,7 @@ import type { Queryable } from "../db.ts";
 import { attachmentsSql } from "../messages/model.ts";
 import { cutToWeight, lastToWeight, weight } from "../metering/tokens.ts";
 import { handleOf } from "../principals/store.ts";
-import { saidToRecipient } from "../principals/remarks.ts";
+import { saidOutward } from "../principals/remarks.ts";
 import { readRecord } from "./askback.ts";
 import { BUILT, type Built } from "./built.ts";
 import { disclosedSet } from "./store.ts";
@@ -594,7 +594,7 @@ export async function loadStep(
   // when P asks. An Agent errand's statement is unchanged: revisions 1 to R.)
   const disclosed = await disclosedSet(q, o.errandId, { revision: o.revision });
   const instructions = await q.query<{ text: string | null }>(
-    `select ${saidToRecipient("e", `(select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
+    `select ${saidOutward("e", `(select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
                from messages m
               where m.conversation_id = i.own_conversation_id and m.seq = any(i.call_seqs) and m.sender_id = e.owner_id and m.kind = 'text')`)} as text
        from errand_instructions i join errands e on e.id = i.errand_id
@@ -687,7 +687,7 @@ export async function loadExtension(
 ): Promise<ExtensionLoad> {
   const step = await loadStep(q, { ...o, revision: o.revision - 1 });
   const { rows } = await q.query<{ text: string | null }>(
-    `select ${saidToRecipient("e", `(select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
+    `select ${saidOutward("e", `(select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
                from messages m
               where m.conversation_id = e.own_conversation_id and m.seq = any(x.call_seqs) and m.sender_id = e.owner_id and m.kind = 'text')`)} as text
        from errand_extensions x join errands e on e.id = x.errand_id

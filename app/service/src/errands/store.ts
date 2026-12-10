@@ -3,7 +3,7 @@ import { lockActiveRuns, RUN_COLUMNS, toWireRun, type RunRow } from "../agents/r
 import type { Queryable, Tx } from "../db.ts";
 import { exactTs } from "../memory/write.ts";
 import { handleOf } from "../principals/store.ts";
-import { saidToRecipient } from "../principals/remarks.ts";
+import { saidOutward } from "../principals/remarks.ts";
 import { closedBySubject } from "../social/reach.ts";
 import { BUILT, clampParams, heldBackSql, type Built, type QueueClamp } from "./basis.ts";
 import { CLOSING, closeOpenedErrand, summarySql, type TargetLineCode } from "./deliver.ts";
@@ -1295,7 +1295,7 @@ export async function disclosedSet(q: Queryable, id: string, o: { revision?: num
   if (!h) throw new Error("errands: no such errand");
   const revision = o.revision ?? h.revision;
   const instructions = await q.query<{ text: string | null }>(
-    `select ${saidToRecipient("e", `(select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
+    `select ${saidOutward("e", `(select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
                from messages m
               where m.conversation_id = i.own_conversation_id and m.seq = any(i.call_seqs) and m.sender_id = e.owner_id
                 and m.kind = 'text')`)} as text

@@ -41,7 +41,7 @@ import { useExpiryTick } from "./ErrandQuestion.jsx";
 import { isPersonCard, personTargetOf, supplementOf } from "../data/personErrand.js";
 import { personIsOpen } from "../state/questionOpen.js";
 import { Check, ChevronRight, Info, Lock, X } from "../icons.js";
-import { isMyAgent, nameOf } from "../state/selectors.js";
+import { isMyAgent, nameOf, shownNameOf } from "../state/selectors.js";
 import { socialOn } from "../state/social.js";
 import { Avatar, Btn, ExternalMark, IconBtn, TextLink } from "../ui/primitives.jsx";
 import { cardExternalFor, companyLine, externalOf } from "../data/viewmodel.js";
@@ -55,10 +55,10 @@ import { Dots, useDecision } from "./AgentChatBits.jsx";
 export const cardNames = (state, conv, card) => {
   // An errand to a person: Y is the friend asked (`target` `{kind: "person", id, name, handle}`, data/personErrand.js), whose owner B is none.
   const person = personTargetOf(card);
-  if (person) return { x: nameOf(state, conv.agentId) ?? "", y: person.name, b: "", yHandle: person.handle };
+  if (person) return { x: nameOf(state, conv.agentId) ?? "", y: shownNameOf(state, { id: person.id, displayName: person.name }), b: "", yHandle: person.handle };
   return {
     x: nameOf(state, conv.agentId) ?? "",
-    y: card?.target?.displayName ?? (typeof card?.targetName === "string" ? card.targetName : ""),
+    y: card?.target ? shownNameOf(state, card.target) : typeof card?.targetName === "string" ? card.targetName : "",
     b: card?.target?.ownerName ?? "",
     yHandle: card?.target?.handle ?? "",
   };

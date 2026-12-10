@@ -90,14 +90,16 @@ describe("the resolver: a 备注名 is one more name key of its row", () => {
     expect(summary(resolve("帮我问问小孩周末有没有空", [agentRow("L1", "阿默", "amo", LIN, { friend: true, remark: "小孩" })]).decision)).toBe("selected L1 by name WEAK");
   });
 
-  test("a 备注名 shorter than KEY_MIN (one character) is no key: it selects nobody and nothing is judged", () => {
+  test("a 备注名 has no shortest length: one character selects, where a NAME of one character is no key (KEY_MIN)", () => {
     expect(KEY_MIN).toBe(2);
-    const short = named(P_ZHOU, "孩");
-    expect(keysOf(short)).toStrictEqual({ name: "小周", handle: "@zhou", ownerName: null, ownerHandle: "", remark: null });
-    const got = resolve("帮我问问孩周末有没有空", [short]);
-    expect(summary(got.decision)).toBe("none");
-    expect(got.asked).toEqual([]);
-    expect(summary(resolve("帮我问问默周六行吗", [agentRow("L1", "阿默", "amo", LIN, { history: true, remark: "默" })]).decision)).toBe("none");
+    const short = named(P_ZHOU, "妈");
+    expect(keysOf(short)).toStrictEqual({ name: "小周", handle: "@zhou", ownerName: null, ownerHandle: "", remark: "妈" });
+    const got = resolve("帮我问问妈周末回不回来", [short, P_LI]);
+    expect(summary(got.decision)).toBe("person PZ");
+    expect(judgedKeys(got)).toEqual(["name:妈"]);
+    // Not typed: nothing is judged for it.
+    expect(resolve("帮我问问小李周末有没有空", [short]).asked).toEqual([]);
+    expect(keysOf(personRow({ id: "PX", name: "周", handle: "zx" })).name).toBeNull();
   });
 
   test("two rows sharing a 备注名 → ambiguous, both asked about (two people; a person and an Agent)", () => {
@@ -530,7 +532,7 @@ describe("the passage: whom the 备注名 the owner just used mean", () => {
     const errand = (await db.query<{ id: string }>("select id from errands where owner_id = $1 and target_id = $2", [a.id, zhou.id])).rows[0]!.id;
     const opening = await runWith("小周你好，我是阿丽的 Agent 小助，阿丽想约你这周末一起去爬山，你方便吗？");
     // The owner's instruction reaches the errand's runs with the recipient's 备注名 read as the recipient's own name
-    // (remarks.ts `saidToRecipient`): the word is the owner's private name for the very one the opening is written to.
+    // (remarks.ts `saidOutward`): the word is the owner's private name for the very one the opening is written to.
     expect(sent(opening)).toContain("帮我问问小周这周末要不要一起去爬山");
     expect(sent(opening)).not.toContain("小孩");
     expect(String(opening.system)).toContain("小周");
@@ -545,5 +547,21 @@ describe("the passage: whom the 备注名 the owner just used mean", () => {
     expect(sent(step)).toContain("几点出发");
     expect(sent(step)).not.toContain(HEADER);
     expect(sent(step)).not.toContain("小孩");
+  });
+
+  test("an errand's runs are given every 备注名 of the owner's as the real name: a third person's too", async () => {
+    await remark(a, zhou.id, "小孩");
+    // (Someone who is no friend of the owner's: no candidate, so the turn names one recipient.)
+    const wang = await signUp(app, "rmkwang");
+    await db.query("update principals set display_name = '王建国' where id = $1", [wang.id]);
+    await remark(a, wang.id, "老李头");
+    const liName = "王建国";
+    const t = await turn("帮我问问小孩，老李头这周末去不去爬山");
+    expect((await asked(t)).state).toBe("started");
+    await ended(t.runId);
+    const opening = await runWith("小周你好，这周末爬山他去吗？");
+    expect(sent(opening)).toContain(`帮我问问小周，${liName}这周末去不去爬山`);
+    expect(sent(opening)).not.toContain("小孩");
+    expect(sent(opening)).not.toContain("老李头");
   });
 });

@@ -321,7 +321,7 @@ export interface RowKeys {
   handle: string;
   ownerName: string | null;
   ownerHandle: string;
-  /** A's 备注名 for the row as a name key (null under `KEY_MIN`); absent: none, or keys stored before there was one. */
+  /** A's 备注名 for the row as a name key, of any length (null: it folds to nothing); absent: none, or keys stored before there was one. */
   remark?: string | null;
 }
 
@@ -334,7 +334,9 @@ const nameKey = (s: string): string | null => {
 export function keysOf(r: Pick<Row, "name" | "handle" | "ownerName" | "ownerHandle" | "stored" | "person" | "remark">): RowKeys {
   if (r.stored) return r.stored;
   // (Only a row that has one carries the field: a row without is keyed exactly as before.)
-  const remark = typeof r.remark === "string" ? { remark: nameKey(r.remark) } : {};
+  // A 备注名 has no shortest length (`KEY_MIN` keeps a name its OWNER chose, one character long, from being read in every sentence A
+  // types; this one A chose, to call them by: 「妈」).
+  const remark = typeof r.remark === "string" ? { remark: foldKey(r.remark) || null } : {};
   if (r.person) return { name: nameKey(r.name), handle: `@${r.handle.toLowerCase()}`, ownerName: null, ownerHandle: "", ...remark };
   return {
     name: nameKey(r.name),
