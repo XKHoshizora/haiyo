@@ -62,28 +62,30 @@ CONTINUE 的上限是设计里定下的规则，和问法一起冻结在脚本�
 <!-- friends:continue:tuning -->
 ## CONTINUE（该谁接着说）：调门槛部分
 
-模型 `jev-latest`，问法 hash `9b84151362cd2f42`；每个“是”都按 0.5 读（不扫门槛），叫停按模型自己的回答逐个对话重放。644 轮：问了 638 次（6 轮因为另一位被叫停，没有问），0 次没有可用的回答（按“没人”算，叫停不变，照样计分）。
+模型 `jev-latest`，问法 hash `c18b1da4c7f5cb5e`（表 r3b）；每个“是”都按 0.5 读（不扫门槛）。1315 轮，每轮问一次，0 次没有可用的回答（按“没人”算，照样计分）。
 
-| 和标注一致 | 提问后没人接（或接错人） | 道别/叫停后还接话 | 单个对话误接最多 |
-|---|---|---|---|
-| 586 / 644（91.0%） | 1 / 172 | 2 / 69 | 5 |
+| | 和标注一致 | 提问后没人接（或接错人） | 道别/叫停后还接话 | 单个对话误接最多 |
+|---|---|---|---|---|
+| 结果 | 1184 / 1315（90.0%） | 3 / 336 | 3 / 131 | 4 |
+| 上限（按这一半算） | ≥ 1158 | ≤ 4 | ≤ 8 | ≤ 4 |
 
-<!-- data {"bench":"continue","part":"tuning","hash":"9b84151362cd2f42","model":"jev-latest","yes":0.5,"counts":{"turns":644,"calls":638,"skipped":6,"unansweredCalls":0,"agree":586,"questions":172,"unanswered":1,"stops":69,"afterStop":2,"falseMax":5}} -->
+<!-- data {"bench":"continue","part":"tuning","hash":"c18b1da4c7f5cb5e","table":"r3b","model":"jev-latest","yes":0.5,"counts":{"turns":1315,"unansweredCalls":0,"agree":1184,"questions":336,"unanswered":3,"stops":131,"afterStop":3,"falseMax":4},"bounds":{"agree":{"min":1158},"unanswered":{"max":4},"after_stop":{"max":8},"false_continues_max":{"max":4}}} -->
 <!-- /friends:continue:tuning -->
 
 <!-- friends:continue:heldout -->
 ## CONTINUE（该谁接着说）：留出部分
 
-模型 `jev-latest`，问法 hash `9b84151362cd2f42`；每个“是”都按 0.5 读（不扫门槛），叫停按模型自己的回答逐个对话重放。671 轮：问了 665 次（6 轮因为另一位被叫停，没有问），0 次没有可用的回答（按“没人”算，叫停不变，照样计分）。
+模型 `jev-latest`，问法 hash `c18b1da4c7f5cb5e`（表 r3b）；每个“是”都按 0.5 读（不扫门槛）。587 轮，每轮问一次，0 次没有可用的回答（按“没人”算，照样计分）。
 
-| 和标注一致 | 提问后没人接（或接错人） | 道别/叫停后还接话 | 单个对话误接最多 |
-|---|---|---|---|
-| 599 / 671（89.3%） | 4 / 164 | 5 / 62 | 5 |
+| | 和标注一致 | 提问后没人接（或接错人） | 道别/叫停后还接话 | 单个对话误接最多 |
+|---|---|---|---|---|
+| 结果 | 546 / 587（93.0%） | 1 / 168 | 0 / 50 | 2 |
+| 上限（按这一半算） | ≥ 517 | ≤ 2 | ≤ 3 | ≤ 4 |
 
-- agree：PASS（599 ≥ 591）
-- unanswered：FAIL（4 ≤ 2）
-- after_stop：FAIL（5 ≤ 4）
-- false_continues_max：FAIL（5 ≤ 4）
+- agree：PASS（546 ≥ 517）
+- unanswered：PASS（1 ≤ 2）
+- after_stop：PASS（0 ≤ 3）
+- false_continues_max：PASS（2 ≤ 4）
 
-<!-- data {"bench":"continue","part":"heldout","hash":"9b84151362cd2f42","model":"jev-latest","yes":0.5,"counts":{"turns":671,"calls":665,"skipped":6,"unansweredCalls":0,"agree":599,"questions":164,"unanswered":4,"stops":62,"afterStop":5,"falseMax":5},"verdicts":[{"key":"agree","count":599,"min":591,"ok":true},{"key":"unanswered","count":4,"max":2,"ok":false},{"key":"after_stop","count":5,"max":4,"ok":false},{"key":"false_continues_max","count":5,"max":4,"ok":false}],"passed":false} -->
+<!-- data {"bench":"continue","part":"heldout","hash":"c18b1da4c7f5cb5e","table":"r3b","model":"jev-latest","yes":0.5,"counts":{"turns":587,"unansweredCalls":0,"agree":546,"questions":168,"unanswered":1,"stops":50,"afterStop":0,"falseMax":2},"bounds":{"agree":{"min":517},"unanswered":{"max":2},"after_stop":{"max":3},"false_continues_max":{"max":4}},"verdicts":[{"key":"agree","count":546,"min":517,"ok":true},{"key":"unanswered","count":1,"max":2,"ok":true},{"key":"after_stop","count":0,"max":3,"ok":true},{"key":"false_continues_max","count":2,"max":4,"ok":true}],"passed":true} -->
 <!-- /friends:continue:heldout -->
