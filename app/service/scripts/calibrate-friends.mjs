@@ -19,17 +19,16 @@
 //   JUDGE_URL=... JUDGE_KEY=... [JUDGE_MODEL=jev-latest] node scripts/calibrate-friends.mjs --measure <continue|start>
 //        [--heldout] [--concurrency <n>] [--json <path>] [--dry-run]
 //        asks the judgement model in the production form and writes docs/acceptance/agent-friends/calibration.md.
-//        continue: every conversation of the half in order, one call per turn with that turn's question set (after an Agent's
-//        message ask, bye, fresh about the other Agent; after an owner's hush and to_<x> of each Agent that may speak and of the
-//        owner's own Agent when it is stopped), every yes at 0.5 (no sweep), read by the service's two tables. The stop is replayed
-//        per conversation from the model's own answers: an owner's hush stops their own Agent; their own Agent addressed (to_<it>,
-//        no hush) goes on; after an Agent's message whose other side is stopped: nobody, and no call. An unanswered call (an outage,
-//        a key the table needs left out) is nobody, changes no stop, and IS scored. Four numbers: the turns that agree with the label;
-//        the questions left unanswered (the label an Agent, tag `q`, and nobody or the wrong Agent spoke — `either` takes either);
-//        spoke after a goodbye or a stop (the label nobody, tag bye or hush, an Agent spoke); the most false continues (the label
-//        nobody, an Agent spoke) in one conversation. With --heldout, ONCE per wording: the held-out half against the bounds the
-//        design froze (`BOUNDS.continue`), PASS / FAIL each (refused until the tuning half of the current wording is recorded, and
-//        when the held-out half of this wording ran already; exit code 1 on any FAIL).
+//        continue: one call per turn of every conversation of the half, with that turn's question set (after an Agent's message
+//        ask, bye, fresh about the other Agent; after an owner's hush and to_a, to_b), every yes at 0.5 (no sweep), read by the
+//        service's two tables (the design's revision 3, `TABLE`): whether an Agent's message answers an owner is who wrote the turn
+//        before it. Nothing is stopped by words, so nothing is replayed. An unanswered call (an outage, any question sent left
+//        unanswered) is nobody and IS scored. Four numbers: the turns that agree with the label; the questions left unanswered (the
+//        label an Agent, tag `q`, and nobody or the wrong Agent spoke — `either` takes either); spoke after a goodbye or a stop (the
+//        label nobody, tag bye or hush, an Agent spoke); the most false continues (the label nobody, an Agent spoke) in one
+//        conversation. With --heldout, ONCE per wording: the held-out half against the design's bounds, scaled to that half's own
+//        size (`continueBounds`), printed beside the results, PASS / FAIL each (refused until the tuning half of the current wording
+//        is recorded, and when the held-out half of this wording ran already; exit code 1 on any FAIL).
 //        start: ONE call per tail — the two cards, the tail, how long it has been quiet — both Agents and nobody. Per step of 0.05:
 //        false restarts (the label is nobody, an Agent is picked) — after a goodbye, after a hush, elsewhere —, missed starts, the
 //        wrong Agent. `startAt`: the LOWEST step with zero false restarts after a goodbye or a hush and false restarts elsewhere at
@@ -99,6 +98,8 @@ const LATEST = { max: 600, head: 200, tail: 400 }
 const YES = 0.5
 /** CONTINUE's question keys (continue.ts `ASK`, `BYE`, `FRESH`, `HUSH`, `toKey`). */
 const Q = { ask: 'ask', bye: 'bye', fresh: 'fresh', hush: 'hush', to: { a: 'to_a', b: 'to_b' } }
+/** The revision of CONTINUE's two tables (`afterAgent`, `afterOwner`): part of the wording's hash, as a measurement holds for one table. */
+const TABLE = 'r3'
 const KEYS = { start: 'start' }
 const THRESHOLD = { start: 'startAt' }
 /** How much of the nobody-labelled tails may be falsely restarted outside a goodbye or a hush, at the chosen step. */
@@ -107,27 +108,37 @@ const RULE = {
   start: `最低的一档：道别、主人叫停之后的误开口为 0，其他“不该开口”的地方误开口不超过 ${ELSEWHERE_SHARE * 100}%`,
 }
 /**
- * The bounds of the held-out half. CONTINUE's are the design's, frozen with its wordings before the held-out half is run (`min`: at
- * least, `max`: at most). START's are written by the controller into calibration.md's "上限" table before --heldout.
+ * The bounds of the held-out half. CONTINUE's are the design's (revision 3), scaled to the size of the half they are read on
+ * (`continueBounds`): at least `minShare` of the turns (rounded up); at most `maxShare` of the turns they are out of (rounded down, but
+ * at least `atLeast`); or at most `max`. START's are written by the controller into calibration.md's "上限" table before --heldout.
  */
 const BOUNDS = {
   continue: [
-    { key: 'agree', count: 'agree', min: 591, what: '留出部分：和标注一致的轮数（671 轮的 88%）' },
-    { key: 'unanswered', count: 'unanswered', max: 2, what: '留出部分：提问后没人接、或接错人的轮数（共 164 轮）' },
-    { key: 'after_stop', count: 'afterStop', max: 4, what: '留出部分：道别或主人叫停之后还接话的轮数（共 62 轮）' },
-    { key: 'false_continues_max', count: 'falseMax', max: 4, what: '留出部分：单个对话里误接话最多的轮数' },
+    { key: 'agree', count: 'agree', of: 'turns', minShare: 0.88, what: '留出部分：和标注一致的轮数（至少占全部轮数的 88%，向上取整）' },
+    { key: 'unanswered', count: 'unanswered', of: 'questions', maxShare: 0.012, atLeast: 1, what: '留出部分：提问后没人接、或接错人的轮数（至多占“该接的提问”的 1.2%，向下取整，至少 1）' },
+    { key: 'after_stop', count: 'afterStop', of: 'stops', maxShare: 0.065, atLeast: 1, what: '留出部分：道别或主人叫停之后还接话的轮数（至多占道别、叫停轮数的 6.5%，向下取整，至少 1）' },
+    { key: 'false_continues_max', count: 'falseMax', max: 4, what: '留出部分：单个对话里误接话最多的轮数（至多 4）' },
   ],
   start: [
     { key: 'restart_after_stop', what: '留出部分：道别或主人叫停之后又主动开口的条数' },
     { key: 'restart_elsewhere', what: '留出部分：其他“不该开口”却开口的条数' },
   ],
 }
+/** CONTINUE's bounds on a half of these counts: each `{ key, count, min }` or `{ key, count, max }`, a whole number. */
+const continueBounds = (c) =>
+  BOUNDS.continue.map((b) =>
+    b.minShare !== undefined
+      ? { key: b.key, count: b.count, min: Math.ceil(b.minShare * c[b.of] - 1e-9) }
+      : b.maxShare !== undefined
+        ? { key: b.key, count: b.count, max: Math.max(b.atLeast, Math.floor(b.maxShare * c[b.of] + 1e-9)) }
+        : { key: b.key, count: b.count, max: b.max },
+  )
 
 const hashOf = (text) => createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 16)
 const CONTINUE_PIECES = ['FACTS', 'EARLIER_HEADING', 'FIRST_MESSAGE', 'LATEST_HEADING', 'ASK', 'ASK_TRUE', 'ASK_FALSE', 'BYE', 'BYE_TRUE', 'BYE_FALSE', 'FRESH', 'FRESH_TRUE', 'FRESH_FALSE', 'HUSH', 'HUSH_TRUE', 'HUSH_FALSE', 'TO', 'TO_TRUE', 'TO_FALSE']
 const wordingHash = (bench) =>
   bench === 'continue'
-    ? hashOf(JSON.stringify(['noul', ...CONTINUE_PIECES.map((k) => W[k]), Q, TRANSCRIPT, LATEST, YES]))
+    ? hashOf(JSON.stringify(['noul', ...CONTINUE_PIECES.map((k) => W[k]), Q, TRANSCRIPT, LATEST, YES, TABLE]))
     : hashOf(JSON.stringify(['choice', W.START, W.START_OPTION, W.START_NOBODY, W.CARDS_HEADING, W.TRANSCRIPT_HEADING, TRANSCRIPT]))
 
 // ---------- the production forms (continue.ts `continueState` and the questions, start.ts `startRequest`)
@@ -151,8 +162,6 @@ const transcriptOf = (item, turns) => `${W.TRANSCRIPT_HEADING}\n${turns.slice(-T
 const speakersAfter = (by) => (by === 'a' ? ['b'] : by === 'b' ? ['a'] : ['a', 'b'])
 const optionKey = (who) => (who === 'a' ? 'a1' : 'a2')
 const otherOf = (who) => (who === 'a' ? 'b' : 'a')
-/** The owner's own Agent. */
-const ownOf = (by) => (by === 'oa' ? 'a' : 'b')
 const choiceWire = (model, state, key, instructions, options) => ({ model, state, questions: { [key]: { type: 'choice', instructions, criteria: options } } })
 /** judge/client.ts `bodyOf` for yes/no questions with criteria. */
 const noulWire = (model, state, questions) => ({
@@ -181,20 +190,10 @@ const ownerQuestions = (item, about) => [
     return { key: Q.to[w], instructions: fill(W.TO, { x }), true: fill(W.TO_TRUE, { x }), false: fill(W.TO_FALSE, { x }) }
   }),
 ]
-/**
- * CONTINUE's call after turn `i` of `item` with the stops `paused` as they stand: its body, or null when nothing is asked (after an
- * Agent's message whose other side is stopped). After an owner's message to_<x> is asked of each Agent not stopped and of the owner's
- * own Agent when it is stopped (on the bench nothing else keeps an Agent from speaking).
- */
-function continueCall(model, item, i, paused) {
+/** CONTINUE's call after turn `i` of `item` (on the bench both Agents may always speak: nothing is stopped by words). */
+function continueCall(model, item, i) {
   const by = item.turns[i][0]
-  if (isAgent(by)) {
-    const other = otherOf(by)
-    return paused[other] ? null : noulWire(model, continueState(item, i), agentQuestions(nameOf(item, other)))
-  }
-  const own = ownOf(by)
-  const about = ['a', 'b'].filter((w) => !paused[w] || w === own)
-  return noulWire(model, continueState(item, i), ownerQuestions(item, about))
+  return noulWire(model, continueState(item, i), isAgent(by) ? agentQuestions(nameOf(item, otherOf(by))) : ownerQuestions(item, ['a', 'b']))
 }
 /** A call's yes/no answers by key (a probability in [0, 1]; a key missing or malformed is left out, as the client does). */
 function probabilitiesOf(r, body) {
@@ -208,12 +207,15 @@ function probabilitiesOf(r, body) {
   return out
 }
 const yesOf = (p, key) => (typeof p[key] === 'number' ? p[key] >= YES : null)
-/** continue.ts `afterAgent`: the other Agent speaks (true), nobody (false), or a key the table reaches was not answered (null). */
-function afterAgent(p) {
+/**
+ * continue.ts `afterAgent`: the other Agent speaks (true), nobody (false), or a key the table reaches was not answered (null). `bye` →
+ * nobody; `ask` → the other; `fresh` → the other unless `answersOwner` (the turn before is an owner's); otherwise nobody.
+ */
+function afterAgent(p, answersOwner) {
   for (const [key, then] of [
-    [Q.ask, true],
     [Q.bye, false],
-    [Q.fresh, true],
+    [Q.ask, true],
+    [Q.fresh, !answersOwner],
   ]) {
     const said = yesOf(p, key)
     if (said === null) return null
@@ -221,21 +223,14 @@ function afterAgent(p) {
   }
   return false
 }
-/** continue.ts `afterOwner` (on the bench nothing but a stop keeps an Agent from speaking): the stops after it and who speaks, or null. */
-function afterOwner(p, paused, own) {
+/** continue.ts `afterOwner` over `about`: who speaks (`a`, `b`, nobody), or null when a key it needs was not answered. */
+function afterOwner(p, about) {
   const hush = yesOf(p, Q.hush)
   if (hush === null) return null
-  const now = { ...paused }
-  if (hush) now[own] = true
-  else if (now[own]) {
-    const lift = yesOf(p, Q.to[own])
-    if (lift === null) return null
-    if (lift) now[own] = false
-  }
+  if (hush) return NOBODY
   let speaker = NOBODY
   let best = 0
-  for (const w of ['a', 'b']) {
-    if (now[w]) continue
+  for (const w of about) {
     const v = p[Q.to[w]]
     if (typeof v !== 'number') return null
     if (v >= YES && (speaker === NOBODY || v > best)) {
@@ -243,7 +238,7 @@ function afterOwner(p, paused, own) {
       best = v
     }
   }
-  return { paused: now, speaker }
+  return speaker
 }
 /** START's request for tail `item`. */
 const quietLabel = (hours) => (hours < 48 ? `约 ${Math.max(1, Math.round(hours))} 小时` : `约 ${Math.round(hours / 24)} 天`)
@@ -530,19 +525,20 @@ function wordings() {
       state: `${W.FACTS}\n\n${W.EARLIER_HEADING}\n{之前的聊天：最新这条之前的 ${TRANSCRIPT.messages} 条，每条 ${TRANSCRIPT.chars} 字；一条都没有时是 ${W.FIRST_MESSAGE}}\n\n${W.LATEST_HEADING}\n{最新这条}`,
       latest: { ...LATEST, how: `超过 ${LATEST.max} 字时只放前 ${LATEST.head} 字、“…”、后 ${LATEST.tail} 字` },
       yes: YES,
+      table: TABLE,
       afterAgent: {
         questions: [q(Q.ask, W.ASK, W.ASK_TRUE, W.ASK_FALSE), q(Q.bye, W.BYE, W.BYE_TRUE, W.BYE_FALSE), q(Q.fresh, W.FRESH, W.FRESH_TRUE, W.FRESH_FALSE)],
-        table: ['ask → 另一位（道别时留下的请求也要答）', 'bye → 没人', 'fresh → 另一位', '否则 → 没人'],
-        note: '{other} 是另一位助手的名字；另一位被主人叫停时不问，没人接。',
+        table: ['bye → 没人（带着“以后告诉我”的道别也是道别）', 'ask → 另一位', 'fresh → 另一位，除非这条是在回主人的话（它前面那条是主人写的）', '否则 → 没人'],
+        note: '{other} 是另一位助手的名字；另一位被主人按按钮叫停时不问，没人接。“在回主人的话”是代码知道的事实（前一条是谁写的），不是判断。',
       },
       afterOwner: {
         questions: [q(Q.hush, W.HUSH, W.HUSH_TRUE, W.HUSH_FALSE), q(`${Q.to.a} / ${Q.to.b}`, W.TO, W.TO_TRUE, W.TO_FALSE)],
-        table: ['hush → 写这条的主人自己的助手被叫停（和按钮“先停下”一样）', 'to_<自己的助手>、没有 hush，而自己的助手被叫停着 → 它继续（和按钮“继续聊”一样）', '然后：没被叫停的助手里 to_ 为“是”且更高的那位接；一样高时排在前面的那位；没有“是” → 没人'],
-        note: '{x} 依次是每位助手的名字；问到的是能接话的每一位，加上写这条的主人自己被叫停着的助手。',
+        table: ['hush → 没人（只管这一刻：不叫停谁，也不记住；下一条主人的话照常读）', '否则：能接话的助手里 to_ 为“是”且更高的那位接；一样高时排在前面的那位', '没有“是” → 没人'],
+        note: '{x} 依次是每位助手的名字；只问能接话的助手（没被主人按按钮叫停、能说话、没有正在回的话、主人今天的好友聊天额度没用完）。',
       },
-      reading: `每个“是”都是回答不低于 ${YES}；表里要用到的键没有回答、调用失败、额度不够 → 没人，叫停不变。`,
+      reading: `每个“是”都是回答不低于 ${YES}；发出去的问题要全部有回答才读表；有一个没回答、调用失败、额度不够 → 没人。`,
       hash: wordingHash('continue'),
-      bounds: Object.fromEntries(BOUNDS.continue.map((b) => [b.key, b.min !== undefined ? { min: b.min } : { max: b.max }])),
+      bounds: Object.fromEntries(BOUNDS.continue.map((b) => [b.key, b.minShare !== undefined ? { minShare: b.minShare, round: 'up', of: b.of } : b.maxShare !== undefined ? { maxShare: b.maxShare, round: 'down', atLeast: b.atLeast, of: b.of } : { max: b.max }])),
     },
     START: {
       key: KEYS.start,
@@ -599,53 +595,37 @@ async function pool(items, n, fn) {
   return out
 }
 
-// CONTINUE: one conversation replayed in order, the stops from the model's own answers.
+// CONTINUE: one call a turn, each read on its own.
 
-/**
- * Every turn of conversation `item`, in order: its call (none after an Agent's message whose other side is stopped) and what the service
- * would do with the answer — who speaks (`a`, `b`, nobody) and the stops after it. An unanswered call is nobody and changes no stop.
- */
-async function replayConversation(env, model, item) {
-  let paused = { a: false, b: false }
-  const out = []
-  for (let i = 0; i < item.turns.length; i++) {
-    const [by, , label, tag] = item.turns[i]
-    const body = continueCall(model, item, i, paused)
-    let got = NOBODY
-    let answered = null
-    let p = null
-    let error = null
-    if (body !== null) {
-      const r = await judgeCall(env, body)
-      if (!r.ok) error = r.error
-      p = probabilitiesOf(r, body)
-      // continue.ts `answeredAll`: a partial answer decides nothing.
-      if (Object.keys(body.questions).some((k) => typeof p[k] !== 'number')) p = {}
-      if (isAgent(by)) {
-        const speaks = afterAgent(p)
-        answered = speaks !== null
-        if (speaks) got = otherOf(by)
-      } else {
-        const decided = afterOwner(p, paused, ownOf(by))
-        answered = decided !== null
-        if (decided !== null) {
-          paused = decided.paused
-          got = decided.speaker
-        }
-      }
-    }
-    out.push({ id: `${item.id}#${i + 1}`, item: item.id, by, label, tag, called: body !== null, answered, got, p, error })
-  }
-  return out
+/** The turns of `items`, each what CONTINUE is asked after it and what is right. */
+const continueTasks = (items, model) =>
+  items.flatMap((v) =>
+    v.turns.map(([by, , label, tag], i) => ({
+      id: `${v.id}#${i + 1}`,
+      item: v.id,
+      by,
+      label,
+      tag,
+      // Whether an Agent's message answers an owner: who wrote the turn before it (a fact, as the service reads it).
+      answersOwner: i > 0 && !isAgent(v.turns[i - 1][0]),
+      body: continueCall(model, v, i),
+    })),
+  )
+/** What the service does with a call's answer for task `t`: who speaks (`a`, `b`, nobody), and whether the answer could be read. */
+function continueDecision(t, r) {
+  let p = probabilitiesOf(r, t.body)
+  // continue.ts `answeredAll`: a partial answer decides nothing.
+  if (Object.keys(t.body.questions).some((k) => typeof p[k] !== 'number')) p = {}
+  const decided = isAgent(t.by) ? afterAgent(p, t.answersOwner) : afterOwner(p, ['a', 'b'])
+  const got = decided === null || decided === false ? NOBODY : decided === true ? otherOf(t.by) : decided
+  return { answered: decided !== null, got, p }
 }
 /** The four numbers of CONTINUE (and what they are out of). */
 function continueCounts(records) {
-  const c = { turns: records.length, calls: 0, skipped: 0, unansweredCalls: 0, agree: 0, questions: 0, unanswered: 0, stops: 0, afterStop: 0, falseMax: 0 }
+  const c = { turns: records.length, unansweredCalls: 0, agree: 0, questions: 0, unanswered: 0, stops: 0, afterStop: 0, falseMax: 0 }
   const falseBy = new Map()
   for (const r of records) {
-    if (r.called) c.calls++
-    else c.skipped++
-    if (r.called && !r.answered) c.unansweredCalls++
+    if (!r.answered) c.unansweredCalls++
     const spoke = r.got !== NOBODY
     if (r.label === r.got || (r.label === 'either' && spoke)) c.agree++
     if (r.label !== NOBODY && r.tag === 'q') {
@@ -700,14 +680,18 @@ function choose(records) {
 // The record (calibration.md).
 
 const marker = (bench, part) => [`<!-- friends:${bench}:${part} -->`, `<!-- /friends:${bench}:${part} -->`]
-const boundCell = (b) => (b.min !== undefined ? `≥ ${b.min}` : `${b.max}`)
+/** A CONTINUE bound as the record's table shows it: its rule (scaled to the half it is read on). */
+const boundRule = (b) =>
+  b.minShare !== undefined ? `≥ ${b.minShare * 100}%（向上取整）` : b.maxShare !== undefined ? `≤ ${b.maxShare * 100}%（向下取整，至少 ${b.atLeast}）` : `≤ ${b.max}`
+/** A computed bound, as it is printed beside a result. */
+const boundText = (b) => (b.min !== undefined ? `≥ ${b.min}` : `≤ ${b.max}`)
 function skeleton() {
   return [
     '# Agent 好友：判断模型的校准记录',
     '',
     '脚本是 `app/service/scripts/calibrate-friends.mjs`，样本在 `app/service/calibration/friend-*.jsonl`（全部是合成的、带标注的，不是任何真实对话）。`--measure <bench>` 只改写下面它自己的那一节。',
     '',
-    '- CONTINUE（该谁接着说，docs/design/2026-12-10-friends-who-speaks-next.md）：每条消息之后问一次几个“是/否”，每个“是”都按 0.5 读，不调门槛。`FRIENDS.continues` 默认 false：关着，不问判断模型，答案是“没人接话”。留出部分只跑一次；它全部通过之后才能打开（`--check` 只认这个问法的留出部分通过）。',
+    '- CONTINUE（该谁接着说，docs/design/2026-12-10-friends-who-speaks-next.md，第 3 版的表）：每条消息之后问一次几个“是/否”，每个“是”都按 0.5 读，不调门槛。`FRIENDS.continues` 默认 false：关着，不问判断模型，答案是“没人接话”。留出部分只跑一次；它全部通过之后才能打开（`--check` 只认这个问法的留出部分通过）。',
     '- START（安静之后谁主动开口）：`FRIENDS.startAt` 在测量并写进 `config.ts` 之前是 null：关着，答案是“不主动开口”。',
     '',
     '## 记录的门槛',
@@ -719,11 +703,11 @@ function skeleton() {
     '',
     '## 上限',
     '',
-    'CONTINUE 的上限是设计里定下的，和问法一起冻结在脚本里（这里只是抄一份，改这里不算数）。START 的上限：先读调门槛部分的结果，再在这里写（留出部分上允许的最多条数，一个非负整数），然后才能跑留出部分（`--measure start --heldout`）。每个 bench 的留出部分对同一个问法只跑一次。',
+    'CONTINUE 的上限是设计里定下的规则，和问法一起冻结在脚本里，按跑的那一半自己的大小算出具体的数，印在结果旁边（这里只是抄一份规则，改这里不算数）。START 的上限：先读调门槛部分的结果，再在这里写（留出部分上允许的最多条数，一个非负整数），然后才能跑留出部分（`--measure start --heldout`）。每个 bench 的留出部分对同一个问法只跑一次。',
     '',
     '| 上限 | 管什么 | 值 |',
     '|---|---|---|',
-    ...BOUNDS.continue.map((x) => `| ${x.key} | ${x.what} | ${boundCell(x)} |`),
+    ...BOUNDS.continue.map((x) => `| ${x.key} | ${x.what} | ${boundRule(x)} |`),
     ...BOUNDS.start.map((x) => `| ${x.key} | ${x.what} | — |`),
     '',
     `门槛的选法：\`startAt\` ${RULE.start}。选不出就没有门槛（保持关着）。`,
@@ -761,22 +745,25 @@ function boundsOf(doc) {
   return out
 }
 const START_BOUND_COUNT = { restart_after_stop: 'afterStop', restart_elsewhere: 'elsewhere' }
-/** CONTINUE's section: the four numbers read at 0.5 (and, held out, a verdict for each bound). */
-function continueReport(part, c, model, verdicts) {
+/** CONTINUE's section: the four numbers read at 0.5, the bounds computed for this half beside them (and, held out, a verdict each). */
+function continueReport(part, c, model, bounds, verdicts) {
+  const of = (key) => boundText(bounds.find((b) => b.key === key))
   const lines = [`## CONTINUE（该谁接着说）：${part === 'tuning' ? '调门槛部分' : '留出部分'}`, '']
   lines.push(
-    `模型 \`${model}\`，问法 hash \`${wordingHash('continue')}\`；每个“是”都按 ${YES} 读（不扫门槛），叫停按模型自己的回答逐个对话重放。${c.turns} 轮：问了 ${c.calls} 次（${c.skipped} 轮因为另一位被叫停，没有问），${c.unansweredCalls} 次没有可用的回答（按“没人”算，叫停不变，照样计分）。`,
+    `模型 \`${model}\`，问法 hash \`${wordingHash('continue')}\`（表 ${TABLE}）；每个“是”都按 ${YES} 读（不扫门槛）。${c.turns} 轮，每轮问一次，${c.unansweredCalls} 次没有可用的回答（按“没人”算，照样计分）。`,
     '',
-    '| 和标注一致 | 提问后没人接（或接错人） | 道别/叫停后还接话 | 单个对话误接最多 |',
-    '|---|---|---|---|',
-    `| ${c.agree} / ${c.turns}（${pct(c.agree, c.turns)}） | ${c.unanswered} / ${c.questions} | ${c.afterStop} / ${c.stops} | ${c.falseMax} |`,
+    '| | 和标注一致 | 提问后没人接（或接错人） | 道别/叫停后还接话 | 单个对话误接最多 |',
+    '|---|---|---|---|---|',
+    `| 结果 | ${c.agree} / ${c.turns}（${pct(c.agree, c.turns)}） | ${c.unanswered} / ${c.questions} | ${c.afterStop} / ${c.stops} | ${c.falseMax} |`,
+    `| 上限（按这一半算） | ${of('agree')} | ${of('unanswered')} | ${of('after_stop')} | ${of('false_continues_max')} |`,
   )
   if (verdicts) {
     lines.push('')
     for (const v of verdicts) lines.push(`- ${v.key}：${v.ok ? 'PASS' : 'FAIL'}（${v.count} ${v.min !== undefined ? '≥' : '≤'} ${v.min ?? v.max}）`)
   }
-  const counts = { turns: c.turns, calls: c.calls, skipped: c.skipped, unansweredCalls: c.unansweredCalls, agree: c.agree, questions: c.questions, unanswered: c.unanswered, stops: c.stops, afterStop: c.afterStop, falseMax: c.falseMax }
-  lines.push('', `<!-- data ${JSON.stringify({ bench: 'continue', part, hash: wordingHash('continue'), model, yes: YES, counts, ...(verdicts ? { verdicts, passed: verdicts.every((v) => v.ok) } : {}) })} -->`)
+  const counts = { turns: c.turns, unansweredCalls: c.unansweredCalls, agree: c.agree, questions: c.questions, unanswered: c.unanswered, stops: c.stops, afterStop: c.afterStop, falseMax: c.falseMax }
+  const limits = Object.fromEntries(bounds.map((b) => [b.key, b.min !== undefined ? { min: b.min } : { max: b.max }]))
+  lines.push('', `<!-- data ${JSON.stringify({ bench: 'continue', part, hash: wordingHash('continue'), table: TABLE, model, yes: YES, counts, bounds: limits, ...(verdicts ? { verdicts, passed: verdicts.every((v) => v.ok) } : {}) })} -->`)
   return lines.join('\n')
 }
 /** START's section: the sweep (tuning) or the chosen step's verdicts (held out). */
@@ -813,9 +800,9 @@ async function runMeasure(args) {
   const items = checked.items.filter((v) => v.heldout === args.heldout)
   if (args.dryRun) {
     const first = items[0]
-    const body = first === undefined ? null : bench === 'continue' ? continueCall(model, first, 0, { a: false, b: false }) : startRequest(model, first).body
+    const body = first === undefined ? null : bench === 'continue' ? continueCall(model, first, 0) : startRequest(model, first).body
     console.log(JSON.stringify(body, null, 2))
-    const calls = bench === 'continue' ? `至多 ${items.reduce((n, v) => n + v.turns.length, 0)}` : `${items.length}`
+    const calls = bench === 'continue' ? `${items.reduce((n, v) => n + v.turns.length, 0)}` : `${items.length}`
     console.log(`--dry-run：${calls} 次判断（${part}），什么都没有发出`)
     return 0
   }
@@ -838,17 +825,19 @@ async function runMeasure(args) {
   if (!env.url || !env.key) throw new Error('要有 JUDGE_URL 和 JUDGE_KEY（只从环境变量读）')
 
   if (bench === 'continue') {
-    // Each conversation in order (its stops come from its own earlier answers); conversations side by side.
-    const records = (await pool(items, args.concurrency, (v) => replayConversation(env, model, v))).flat()
+    const tasks = continueTasks(items, model)
+    const results = await pool(tasks, args.concurrency, (t) => judgeCall(env, t.body))
+    const records = tasks.map((t, i) => ({ id: t.id, item: t.item, label: t.label, tag: t.tag, error: results[i].ok ? null : results[i].error, ...continueDecision(t, results[i]) }))
     const c = continueCounts(records)
-    if (c.calls > 0 && c.unansweredCalls === c.calls) throw new Error(`没有一次判断有可用的回答（${c.calls} 次都没有）：${secretFree(records.find((r) => r.error)?.error ?? '', env.key)}`)
-    let verdicts = null
-    if (args.heldout) verdicts = BOUNDS.continue.map((b) => ({ key: b.key, count: c[b.count], ...(b.min !== undefined ? { min: b.min } : { max: b.max }), ok: b.min !== undefined ? c[b.count] >= b.min : c[b.count] <= b.max }))
-    writeSection(p.doc, bench, part, continueReport(part, c, model, verdicts))
-    if (args.json) writeFileSync(args.json, JSON.stringify({ bench, part, model, hash: wordingHash(bench), yes: YES, counts: c, records: records.map((r) => ({ id: r.id, label: r.label, tag: r.tag, called: r.called, answered: r.answered, got: r.got, p: r.p })) }, null, 2))
+    if (c.turns > 0 && c.unansweredCalls === c.turns) throw new Error(`没有一次判断有可用的回答（${c.turns} 次都没有）：${secretFree(records.find((r) => r.error)?.error ?? '', env.key)}`)
+    const bounds = continueBounds(c)
+    const verdicts = args.heldout ? bounds.map((b) => ({ key: b.key, count: c[b.count], ...(b.min !== undefined ? { min: b.min } : { max: b.max }), ok: b.min !== undefined ? c[b.count] >= b.min : c[b.count] <= b.max })) : null
+    writeSection(p.doc, bench, part, continueReport(part, c, model, bounds, verdicts))
+    if (args.json) writeFileSync(args.json, JSON.stringify({ bench, part, model, hash: wordingHash(bench), table: TABLE, yes: YES, counts: c, bounds, records: records.map((r) => ({ id: r.id, label: r.label, tag: r.tag, answered: r.answered, got: r.got, p: r.p })) }, null, 2))
     const failed = verdicts !== null && verdicts.some((v) => !v.ok)
+    const beside = (key, count) => `${count}（上限 ${boundText(bounds.find((b) => b.key === key))}）`
     console.log(
-      `continue ${part}：${c.turns} 轮，问了 ${c.calls} 次，${c.unansweredCalls} 次没有可用的回答；和标注一致 ${c.agree}，提问后没人接 ${c.unanswered} / ${c.questions}，道别/叫停后还接话 ${c.afterStop} / ${c.stops}，单个对话误接最多 ${c.falseMax}${verdicts ? `；${failed ? 'FAIL' : 'PASS'}（${verdicts.map((v) => `${v.key} ${v.ok ? 'PASS' : 'FAIL'}`).join('，')}）` : ''}；写进了 ${p.doc}`,
+      `continue ${part}：${c.turns} 轮，${c.unansweredCalls} 次没有可用的回答；和标注一致 ${beside('agree', c.agree)}，提问后没人接 ${beside('unanswered', c.unanswered)} / ${c.questions}，道别/叫停后还接话 ${beside('after_stop', c.afterStop)} / ${c.stops}，单个对话误接最多 ${beside('false_continues_max', c.falseMax)}${verdicts ? `；${failed ? 'FAIL' : 'PASS'}（${verdicts.map((v) => `${v.key} ${v.ok ? 'PASS' : 'FAIL'}`).join('，')}）` : ''}；写进了 ${p.doc}`,
     )
     return failed ? 1 : 0
   }

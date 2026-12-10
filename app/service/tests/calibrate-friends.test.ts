@@ -320,9 +320,9 @@ describe("calibrate-friends --measure", () => {
     expect(bad.err).toContain("没过 --check");
   });
 
-  it("continue: one call a turn of the tuning half read at 0.5 (no sweep), four numbers and no words; then the held-out half ONCE against the design's bounds", async () => {
+  it("continue: one call a turn of the tuning half read at 0.5 (no sweep), four numbers beside the bounds computed for that half, no words; then the held-out half ONCE against its own bounds", async () => {
     const root = checkout();
-    // A model that says no to everything: nobody ever speaks, and no stop is ever made.
+    // A model that says no to everything: nobody ever speaks.
     const judge = await fakeJudge(noul(() => 0));
     const env = { JUDGE_URL: judge.url, JUDGE_KEY: KEY };
     const early = await runAsync(["--measure", "continue", "--heldout", "--root", root], env);
@@ -341,13 +341,22 @@ describe("calibrate-friends --measure", () => {
       for (const q of Object.values(c.body.questions)) expect([q.type, Object.keys(q.criteria)]).toEqual(["noul", ["true", "false"]]);
       expect(c.body.state).toContain("\n\n最新这条：\n");
     }
+    // The bounds, scaled to the half: agreement ≥ 88% of its turns (up), the questions ≤ 1.2% (down, at least 1), after a stop ≤ 6.5%
+    // (down, at least 1), the worst conversation ≤ 4.
+    const boundsOf = (list: Turn[]) => {
+      const questions = list.filter((t) => t[2] !== "nobody" && t[3] === "q").length;
+      const stops = list.filter((t) => t[3] === "bye" || t[3] === "hush").length;
+      return { questions, stops, agree: Math.ceil((88 * list.length) / 100), unanswered: Math.max(1, Math.floor((12 * questions) / 1000)), afterStop: Math.max(1, Math.floor((65 * stops) / 1000)) };
+    };
+    const b = boundsOf(turns);
     const nobodies = turns.filter((t) => t[2] === "nobody").length;
-    const questions = turns.filter((t) => t[2] !== "nobody" && t[3] === "q").length;
-    const stops = turns.filter((t) => t[3] === "bye" || t[3] === "hush").length;
-    expect(tuning.out).toContain(`和标注一致 ${nobodies}，提问后没人接 ${questions} / ${questions}，道别/叫停后还接话 0 / ${stops}，单个对话误接最多 0`);
+    expect(tuning.out).toContain(
+      `和标注一致 ${nobodies}（上限 ≥ ${b.agree}），提问后没人接 ${b.questions}（上限 ≤ ${b.unanswered}） / ${b.questions}，道别/叫停后还接话 0（上限 ≤ ${b.afterStop}） / ${b.stops}，单个对话误接最多 0（上限 ≤ 4）`,
+    );
     const doc = readFileSync(docOf(root), "utf8");
     expect(doc).toContain("<!-- friends:continue:tuning -->");
-    expect(doc).toContain(`| ${nobodies} / ${turns.length}（`);
+    expect(doc).toContain(`| 结果 | ${nobodies} / ${turns.length}（`);
+    expect(doc).toContain(`| 上限（按这一半算） | ≥ ${b.agree} | ≤ ${b.unanswered} | ≤ ${b.afterStop} | ≤ 4 |`);
     // Neither the key nor a sentence of the bench is in what was written or printed.
     const scores = readFileSync(json, "utf8");
     for (const text of [doc, scores, tuning.out]) {
@@ -356,17 +365,18 @@ describe("calibrate-friends --measure", () => {
     }
     expect(JSON.parse(scores).records.length).toBe(turns.length);
 
-    // The held-out half, against the design's bounds: agreement and the questions fail, the stops and the tail pass.
+    // The held-out half, against its own bounds: agreement and the questions fail, the stops and the tail pass.
     const before = judge.calls.length;
     const failed = await runAsync(["--measure", "continue", "--heldout", "--root", root], env);
     expect(failed.code).toBe(1);
     expect(failed.out).toContain("FAIL");
     const held = items(root, "continue").filter((v) => v.heldout).flatMap((v) => v.turns!);
     expect(judge.calls.length - before).toBe(held.length);
+    const h = boundsOf(held);
     const heldDoc = readFileSync(docOf(root), "utf8");
-    expect(heldDoc).toContain(`- agree：FAIL（${held.filter((t) => t[2] === "nobody").length} ≥ 591）`);
-    expect(heldDoc).toContain(`- unanswered：FAIL（${held.filter((t) => t[2] !== "nobody" && t[3] === "q").length} ≤ 2）`);
-    expect(heldDoc).toContain("- after_stop：PASS（0 ≤ 4）");
+    expect(heldDoc).toContain(`- agree：FAIL（${held.filter((t) => t[2] === "nobody").length} ≥ ${h.agree}）`);
+    expect(heldDoc).toContain(`- unanswered：FAIL（${h.questions} ≤ ${h.unanswered}）`);
+    expect(heldDoc).toContain(`- after_stop：PASS（0 ≤ ${h.afterStop}）`);
     expect(heldDoc).toContain("- false_continues_max：PASS（0 ≤ 4）");
     // Once: the held-out half of this wording is never run again.
     const again = await runAsync(["--measure", "continue", "--heldout", "--root", root], env);
@@ -377,38 +387,39 @@ describe("calibrate-friends --measure", () => {
     expect(heldDoc.split("<!-- friends:continue:tuning -->").length).toBe(2);
   });
 
-  it("continue: the stop is replayed from the model's own answers; an unanswered call is nobody, changes no stop, and is scored", async () => {
+  it("continue: the tables of revision 3 — bye before ask; an Agent's message that answers an owner (the turn before is an owner's) is followed only when it asks; an unanswered call is nobody and is scored", async () => {
     const root = checkout();
-    // Every owner says hush, every Agent asks the other something: an owner's own Agent is stopped for the rest of the conversation,
-    // and after an Agent's message whose other side is stopped nothing is asked.
-    const hushing = await fakeJudge(noul((key) => (key === "hush" || key === "ask" ? 0.9 : 0)));
-    const r = await runAsync(["--measure", "continue", "--root", root, "--json", join(root, "s.json")], { JUDGE_URL: hushing.url, JUDGE_KEY: KEY });
-    expect([r.code, r.err]).toEqual([0, ""]);
     const tune = items(root, "continue").filter((v) => !v.heldout);
-    let calls = 0;
-    for (const v of tune) {
-      const paused = { a: false, b: false };
-      for (const [by] of v.turns!) {
-        if (by === "oa" || by === "ob") {
-          calls++;
-          paused[by === "oa" ? "a" : "b"] = true;
-        } else if (!paused[by === "a" ? "b" : "a"]) calls++;
-      }
-    }
-    expect(hushing.calls.length).toBe(calls);
-    expect(calls).toBeLessThan(tune.flatMap((v) => v.turns!).length);
-    // An owner's own stopped Agent is still asked about; the other owner's stopped one is not.
-    expect(hushing.calls.some((c) => ["hush,to_a", "hush,to_b"].includes(Object.keys(c.body.questions).join()))).toBe(true);
-    const records = JSON.parse(readFileSync(join(root, "s.json"), "utf8")).records as Array<{ called: boolean; got: string }>;
-    expect(records.filter((x) => !x.called).every((x) => x.got === "nobody")).toBe(true);
-
-    // Every other call unanswered: nobody, no stop, and scored (the answered ones say no to everything, so nothing is stopped anyway).
-    const flaky = await fakeJudge(noul(() => 0, (n) => n % 2 === 0));
-    const r2 = await runAsync(["--measure", "continue", "--root", root], { JUDGE_URL: flaky.url, JUDGE_KEY: KEY });
-    expect(r2.code).toBe(0);
     const turns = tune.flatMap((v) => v.turns!);
+    const agentTurns = tune.flatMap((v) => v.turns!.map((t, i) => ({ by: t[0], ownerBefore: i > 0 && (v.turns![i - 1]![0] === "oa" || v.turns![i - 1]![0] === "ob") }))).filter((t) => t.by === "a" || t.by === "b");
+    const gotOf = (file: string) => (JSON.parse(readFileSync(file, "utf8")).records as Array<{ id: string; got: string }>).map((r) => r.got);
+    // Something new in every Agent's message, nothing asked: followed unless it answers an owner; no owner's message is followed.
+    const fresh = await fakeJudge(noul((key) => (key === "fresh" ? 0.9 : 0)));
+    const r = await runAsync(["--measure", "continue", "--root", root, "--json", join(root, "fresh.json")], { JUDGE_URL: fresh.url, JUDGE_KEY: KEY });
+    expect([r.code, r.err]).toEqual([0, ""]);
+    expect(fresh.calls.length).toBe(turns.length);
+    const got = gotOf(join(root, "fresh.json"));
+    const spoke = got.filter((g) => g !== "nobody").length;
+    expect(agentTurns.some((t) => t.ownerBefore)).toBe(true);
+    expect(spoke).toBe(agentTurns.filter((t) => !t.ownerBefore).length);
+    // A question with a goodbye in every Agent's message: a goodbye, so nobody; and an owner's hush with a question to both: nobody.
+    const goodbye = await fakeJudge(noul(() => 0.9));
+    const r2 = await runAsync(["--measure", "continue", "--root", root, "--json", join(root, "bye.json")], { JUDGE_URL: goodbye.url, JUDGE_KEY: KEY });
+    expect(r2.code).toBe(0);
+    expect(gotOf(join(root, "bye.json")).every((g) => g === "nobody")).toBe(true);
+    // Asked, no goodbye: followed, an owner answered or not.
+    const asking = await fakeJudge(noul((key) => (key === "ask" ? 0.9 : 0)));
+    const r3 = await runAsync(["--measure", "continue", "--root", root, "--json", join(root, "ask.json")], { JUDGE_URL: asking.url, JUDGE_KEY: KEY });
+    expect(r3.code).toBe(0);
+    expect(gotOf(join(root, "ask.json")).filter((g) => g !== "nobody").length).toBe(agentTurns.length);
+
+    // Every other call unanswered (and a call missing one of its answers is unanswered too): nobody, and scored.
+    const flaky = await fakeJudge(noul((key) => (key === "fresh" ? undefined : 0), (n) => n % 2 === 0));
+    const r4 = await runAsync(["--measure", "continue", "--root", root], { JUDGE_URL: flaky.url, JUDGE_KEY: KEY });
+    expect(r4.code).toBe(0);
     expect(flaky.calls.length).toBe(turns.length);
-    expect(r2.out).toContain(`${turns.length} 轮，问了 ${turns.length} 次，${Math.floor(turns.length / 2)} 次没有可用的回答；和标注一致 ${turns.filter((t) => t[2] === "nobody").length}`);
+    const unanswered = flaky.calls.filter((c, i) => (i + 1) % 2 === 0 || "fresh" in c.body.questions).length;
+    expect(r4.out).toContain(`continue tuning：${turns.length} 轮，${unanswered} 次没有可用的回答；和标注一致 ${turns.filter((t) => t[2] === "nobody").length}（`);
   });
 
   it("start: a model that always opens gets no threshold; an answer that is not whole is an outage, not a score", async () => {

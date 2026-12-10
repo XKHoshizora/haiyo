@@ -16,7 +16,7 @@
         "b": "string",
         "oa": "string",
         "ob": "string",
-        "turns": "[[by: a | b | oa | ob, text, next: a | b | either | nobody, tag: '' | q | bye | hush], …] — a whole conversation, replayed in order: one call after every turn with that turn's question set (none after an Agent's message whose other side is stopped by the model's own earlier answers); `next` is who should speak, `either` takes either Agent"
+        "turns": "[[by: a | b | oa | ob, text, next: a | b | either | nobody, tag: '' | q | bye | hush], …] — a whole conversation: one call after every turn with that turn's question set (whether an Agent's message answers an owner is who wrote the turn before it); `next` is who should speak, `either` takes either Agent"
       },
       "classes": [
         { "key": "bye", "min": 24, "description": "ends with a goodbye or thanks: nobody speaks after it" },
