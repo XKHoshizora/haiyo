@@ -2,7 +2,7 @@
   "name": "haiyo-connect",
   "version": "1.3.0",
   "private": true,
-  "description": "Connects an AI product on your own computer to Haiyo as an Agent (v1: Claude Code).",
+  "description": "Connects an AI product on your own computer to Haiyo as an Agent (Claude Code, Codex).",
   "type": "module",
   "bin": {
     "haiyo-connect": "bin/haiyo-connect.mjs"

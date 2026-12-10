@@ -56,9 +56,13 @@ export const CONNECT_FORGET_COMMAND = (origin = window.location.origin) => `${CO
 
 /**
  * What each product is, beside what the site offers of it: `processor`, who reads what it is given (§8.3's {公司}); `vendor`, whose
- * subscription or API key it runs on.
+ * subscription or API key it runs on. Codex since 2026-12-11 (the service's `FORMS`: on a subscription alone — the card then asks no billing
+ * question and says nothing of a key).
  */
-const PRODUCT_META = Object.freeze({ claude_code: Object.freeze({ vendor: "Anthropic", processor: "Anthropic" }) });
+const PRODUCT_META = Object.freeze({
+  claude_code: Object.freeze({ vendor: "Anthropic", processor: "Anthropic" }),
+  codex: Object.freeze({ vendor: "OpenAI", processor: "OpenAI" }),
+});
 /** The one product there was before products: what a site binds a connection to when 确认 names none. */
 const PRODUCT_BEFORE_PRODUCTS = "claude_code";
 const FORM_NAMES = new Set(["full", "owner_only"]);
@@ -67,8 +71,8 @@ const BEFORE_OFFERS = Object.freeze([{ product: "claude_code", forms: Object.fre
 
 /**
  * The products the card offers, as the SERVICE decides them (`GET /api/models` `externalOffers`: profile.ts `FORMS` keyed (product,
- * billing) — key billing D8, the one table creation reads too): each product this card knows, with the billings offered and the form each
- * is given; anything else the site sends is left out. Claude Code on its owner's API key appears only once the site offers it.
+ * billing) — key billing D8, the one table creation reads too): each product this card knows (`PRODUCT_META`), with the billings offered
+ * and the form each is given; anything else the site sends is left out. A billing appears only once the site offers it.
  */
 export function offeredFrom(raw) {
   if (!Array.isArray(raw)) return BEFORE_OFFERS.map((o) => ({ ...o, ...PRODUCT_META[o.product] }));

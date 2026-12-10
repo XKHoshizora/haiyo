@@ -1,5 +1,5 @@
 import { createInterface } from "node:readline/promises";
-import { PRODUCTS, VENDORS, VENDOR_BEFORE_VENDORS, vendorsOf } from "./products/index.ts";
+import { KEY_VARS_SCRUBBED, PRODUCTS, VENDORS, VENDOR_BEFORE_VENDORS, vendorsOf } from "./products/index.ts";
 import { PRODUCT_BEFORE_PRODUCTS } from "./products/ids.ts";
 import { REPLY_MS, type Binary, type BuiltProduct, type ProductRecord, type RunEnd, type Vendor } from "./products/product.ts";
 import { CAPABILITIES, ConnectorClient, UNDERSTANDS_PRODUCTS, type ClientEvent } from "./protocol/client.ts";
@@ -9,7 +9,7 @@ import { claimPairing, codeOf, osOf, waitForConfirmation } from "./protocol/pair
 import type { OpenSocket } from "./protocol/ws.ts";
 import { defaultRoot, prepareRoot, removeLeftovers, removeRootIfEmpty } from "./runroot.ts";
 import { lazyApiKeys, type ApiKeyStore } from "./apikey.ts";
-import { readHidden, takeApiKeys, windowKey, type Hidden } from "./secret.ts";
+import { readHidden, takeApiKey, takeApiKeys, windowKey, type Hidden } from "./secret.ts";
 
 /**
  * `haiyo-connect --site <origin> --pair [--key]` (wiring 2026-12-08 §3 "For the owner"): pair this computer (the page's code asked at a
@@ -31,11 +31,11 @@ export const VERSION = "1.3.0";
 /** contracts.ts `pairClaim.machine`: 1–60 characters (the site's own limit). */
 const MACHINE_MAX = 60;
 
-/** A product this window serves: its record, its binary here (null: not installed — its runs end `product_missing`), its model. */
+/** A product this window serves: its record, its binary here (null: not installed — its runs end `product_missing`), its model (null: the product's own). */
 export interface Served {
   record: ProductRecord;
   binary: Binary | null;
-  model: string;
+  model: string | null;
 }
 /** A vendor's key this window holds, and where it came from (`KeyFrom`). */
 export interface HeldKey {
@@ -104,7 +104,7 @@ const SAY = {
     `这个终端没法在输入时隐藏 key，所以没有问 key，也没有连接。请在 PowerShell（Windows）或“终端”（Mac）里运行那一行；或者先在这个窗口里设置好 ${v.envVar}，再运行。`,
   badSite: "网址不对。请复制 Haiyo 网页上给出的那一行，原样运行。",
   /** An explicit `--model` the product's record refuses (never silently another, paid, model — review #33). */
-  badModel: (p: ProductRecord) => `--model 后面的模型名不对（${p.model.rule}）。请改正后再运行；不写 --model 就用 ${p.model.safe}。`,
+  badModel: (p: ProductRecord) => `--model 后面的模型名不对（${p.model.rule}）。请改正后再运行；不写 --model 就用 ${p.model.safe ?? `${p.name} 自己的默认模型`}。`,
   /** The same, before it is known which product the window will serve: no product here takes that name. */
   badModelAny: (products: readonly ProductRecord[]) =>
     products.length === 1 ? SAY.badModel(products[0]!) : "--model 后面的模型名不是这台电脑上任何一个 AI 产品的模型名。请改正后再运行；不写 --model 就用每个产品自己的默认模型。",
@@ -242,12 +242,12 @@ export async function main(argv: string[], io: MainIo): Promise<number> {
     if (done.includes("failed")) return io.print(SAY.keyNotForgotten), 1;
     return io.print(done.includes("deleted") ? SAY.keyForgotten : SAY.keyNoneToForget), 0;
   }
-  // An explicit model that no product here takes is refused, never replaced: another model is another price (review #33).
-  if (args.model !== undefined && !products.some((p) => p.model.check(args.model!))) return io.print(SAY.badModelAny(products)), 2;
   // Each product's binary, looked for once: the program starts when at least one product it knows is on this computer.
   const found = new Map(products.map((p) => [p.id, io.find(p)] as const));
   const installed = products.filter((p) => found.get(p.id) !== null);
   if (installed.length === 0) return io.print(SAY.noProduct(products.map((p) => p.name))), 1;
+  // An explicit model that no product here takes is refused, never replaced: another model is another price (review #33).
+  if (args.model !== undefined && !installed.some((p) => p.model.check(args.model!))) return io.print(SAY.badModelAny(installed)), 2;
   const servedOf = (records: readonly ProductRecord[], model: string | undefined): Served[] =>
     records.map((record) => ({ record, binary: found.get(record.id) ?? null, model: model ?? record.model.safe }));
 
@@ -357,6 +357,12 @@ export const ON_LINE = {
   /** (§2) A product this window serves is not on this computer: its Agents' replies end so; the others work. Said once, at the start. */
   productMissing: (product: string) =>
     `这台电脑上没有找到 ${product}，用 ${product} 的 Agent 现在不能回复（其他 Agent 照常）。装好 ${product} 后，在这个窗口里按 Ctrl+C 停下，再运行这一行。`,
+  /**
+   * A product whose launches read a login of their own (products/product.ts `loginCommand`) finds none there: its Agents cannot reply until
+   * the owner runs the line once; each run reads the login again, so this window goes on as it is. Said once, at the start.
+   */
+  loginNeeded: (product: string, command: string) =>
+    `${product} 在 haiyo-connect 给它准备的文件夹里还没有登录（不用你平时的登录），用 ${product} 的 Agent 现在不能回复（其他 Agent 照常）。请另开一个终端窗口，运行下面这一行，在打开的网页里登录一次；登录好以后这个窗口不用重开：\n${command}`,
   /** (§2) The site's `ready` named another product than the one this computer paired: that connection stopped before anything ran. */
   productMismatch: "这台电脑保存的一个连接和 Haiyo 上的对不上（不是同一个 AI 产品），为了安全这个连接已经停止，没有运行任何东西。要再连接那个 Agent，请在 Haiyo 上重新点「连接 Agent」。",
 };
@@ -437,6 +443,7 @@ export function bounded(record: ProductRecord, product: BuiltProduct): BuiltProd
     start: (run) => product.start(run),
     canLaunch: (billing, budgetUsd) => !(billing === "key" && budgetUsd !== null && budgetUsd !== undefined) && (product.canLaunch?.(billing, budgetUsd) ?? true),
     ...(product.probeLogin === undefined ? {} : { probeLogin: () => product.probeLogin!() }),
+    ...(product.loginCommand === undefined ? {} : { loginCommand: () => product.loginCommand!() }),
   };
 }
 
@@ -502,9 +509,9 @@ export function connectForReal(
             pairedProduct: own.record.id,
             version: VERSION,
             ...(open === undefined ? {} : { open }),
-            // (Key billing D4; §5) Whether this window holds the key of THIS connection's product's vendor — presence only; and (§3) that
-            // this connector understands products.
-            capabilities: { ...CAPABILITIES, key: own.key !== null, ...UNDERSTANDS_PRODUCTS },
+            // (Key billing D4; §5) Whether this window holds the key of THIS connection's product's vendor — presence only; (§3) that this
+            // connector understands products; and (§4.4) the runs at once its product takes, when its record says (else the default).
+            capabilities: { ...CAPABILITIES, ...(own.record.slots === undefined ? {} : { slots: own.record.slots }), key: own.key !== null, ...UNDERSTANDS_PRODUCTS },
             onEvent: (e: ClientEvent) => {
               keeper?.onEvent(e);
               if (e.type === "ready") {
@@ -558,6 +565,15 @@ export function connectForReal(
       };
       process.once("SIGINT", stop);
       process.once("SIGTERM", stop);
+      // A product whose launches read a login of their own, none there yet: the line that makes it, said once (its runs read it again).
+      for (const i of instances.values()) {
+        void i.product.loginCommand?.().then(
+          (command) => {
+            if (command !== null && !stopped) print(ON_LINE.loginNeeded(i.record.name, command));
+          },
+          () => {},
+        );
+      }
       // (Key billing D3, F7) Whether this computer has each keyed product's login, asked once before the connections start.
       const probing = [...instances.values()].filter((i) => i.key !== null && i.product.probeLogin !== undefined);
       void beginWindow({
@@ -571,10 +587,20 @@ export function connectForReal(
     });
 }
 
+/**
+ * (Key billing F7; §5) What the program takes out of `env` FIRST, before the key store or any child is made: every supported vendor's key
+ * (held, by vendor id), and every variable of the fixed scrub list (products/index.ts `KEY_VARS_SCRUBBED` — gone, never read).
+ */
+export function takeKeysAtStart(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const held = takeApiKeys(VENDORS, env);
+  for (const name of KEY_VARS_SCRUBBED) takeApiKey(env, name);
+  return held;
+}
+
 /** The program as `bin/haiyo-connect.mjs` runs it. */
 export async function run(argv: string[]): Promise<number> {
-  // FIRST (key billing F7; §5): every supported vendor's key out of this process's environment, before the key store or any child is made.
-  const fromEnv = takeApiKeys(VENDORS);
+  // FIRST: every key variable out of this process's environment (`takeKeysAtStart`).
+  const fromEnv = takeKeysAtStart();
   const print = (l: string): void => void process.stdout.write(`${l}\n`);
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   const store = keyStore();

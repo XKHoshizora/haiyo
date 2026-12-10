@@ -93,6 +93,8 @@ function openCard(d = double(), offers = undefined) {
 }
 /** What the site offers once the controller offers Claude Code on its owner's API key (`GET /api/models` `externalOffers`). */
 const WITH_KEY = [{ product: "claude_code", forms: { subscription: "full", key: "full" } }];
+/** What the site offers since Codex was opened on a subscription (2026-12-11: profile.ts `FORMS`). */
+const WITH_CODEX = [...WITH_KEY, { product: "codex", forms: { subscription: "full" } }];
 async function toPaired(d) {
   press("Claude Code");
   await until(() => expect(text()).toContain("电脑上显示的是"));
@@ -490,8 +492,44 @@ describe("the profile, what it may answer, the notice, the test turn", () => {
 describe("what the card offers is the site's (key billing D8)", () => {
   it("each product it knows, with the billings and forms the site sends; nothing else; a site that says nothing: a subscription, as before", () => {
     expect(offeredFrom(WITH_KEY)).toEqual([{ product: "claude_code", forms: { subscription: "full", key: "full" }, vendor: "Anthropic", processor: "Anthropic" }]);
-    expect(offeredFrom([{ product: "codex", forms: { key: "full" } }, { product: "claude_code", forms: { key: "unconfined", vendor: "full" } }, null])).toEqual([]);
+    // Codex, known since 2026-12-11: shown when the site offers it, with OpenAI as its vendor and processor.
+    expect(offeredFrom(WITH_CODEX)).toEqual([
+      { product: "claude_code", forms: { subscription: "full", key: "full" }, vendor: "Anthropic", processor: "Anthropic" },
+      { product: "codex", forms: { subscription: "full" }, vendor: "OpenAI", processor: "OpenAI" },
+    ]);
+    expect(offeredFrom([{ product: "opencode", forms: { subscription: "full" } }, { product: "claude_code", forms: { key: "unconfined", vendor: "full" } }, null])).toEqual([]);
     expect(offeredFrom(null)).toEqual([{ product: "claude_code", forms: { subscription: "full" }, vendor: "Anthropic", processor: "Anthropic" }]);
+  });
+});
+
+describe("Codex on a subscription alone (the site's FORMS since 2026-12-11)", () => {
+  it("listed beside Claude Code; 确认 names Codex; no billing question; 全部功能 in Codex's and OpenAI's words; nothing of a key anywhere; made on the subscription", async () => {
+    const d = openCard(double({ views: [open, claimed({ products: ["claude_code", "codex"] })] }), WITH_CODEX);
+    expect([...page().querySelectorAll(".member-rows strong")].map((x) => x.textContent)).toEqual(["Claude Code", "Codex"]);
+    const noKey = () => expect(text()).not.toMatch(/key/i);
+    press("Codex");
+    await until(() => expect(text()).toContain("电脑上显示的是"));
+    expect(text()).toContain("连接 Codex");
+    noKey();
+    press("确认");
+    await until(() => expect(page().querySelector("form")).not.toBeNull());
+    expect(d.sent.find(([k]) => k === "confirm")).toEqual(["confirm", CODE, { check: "048213", product: "codex" }]);
+    await fillProfile();
+    // One billing offered: no question — straight to what it may answer.
+    await until(() => expect(text()).toContain("能回复谁"));
+    expect(text()).not.toContain(CONNECT_COPY.billingQuestion("代码助手"));
+    expect(text()).toContain("全部功能");
+    expect(text()).toContain(CONNECT_COPY.fullHow("代码助手", "Codex", "OpenAI"));
+    noKey();
+    press("下一步");
+    await until(() => expect(text()).toContain(CONNECT_COPY.connected("代码助手", "Codex", "OpenAI")));
+    noKey();
+    press("知道了");
+    await until(() => expect(text()).toContain(CONNECT_COPY.done("代码助手")));
+    expect(d.sent.find(([k]) => k === "create")).toEqual(["create", { connectionId: CONN, product: "codex", billing: "subscription", namePart: "coder", name: "代码助手" }]);
+    // The line that brings the computer back: without --key.
+    expect(page().querySelector(".connect-command").textContent).toBe(CONNECT_RESTART_COMMAND());
+    noKey();
   });
 });
 

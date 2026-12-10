@@ -1,26 +1,30 @@
-// ONE CONNECTOR, SEVERAL PRODUCTS (docs/design/2026-12-10-connector-several-products.md, Order step 1): Claude Code is the only record
-// shipped; every case of two products here uses FAKE records (never a real binary), and every site is a stand-in (in-memory sockets, a
-// local HTTP server). What is held: both stored pairing formats read as Claude Code; the product the site bound is kept with the pairing;
-// a `ready` naming another product stops that connection before anything is accepted; one instance per product, each with its own
-// vendor's key alone; a missing product ends only its own runs; `--model` for one product only; keys and their forgetting per vendor.
+// ONE CONNECTOR, SEVERAL PRODUCTS (docs/design/2026-12-10-connector-several-products.md, Order steps 1 and 2): Claude Code and Codex are
+// the records shipped; the general cases use FAKE records, Codex's own the real records with FAKE binaries (tests/fixtures/fake-codex.mjs,
+// fake-claude.mjs — never a real one), and every site is a stand-in (in-memory sockets, a local HTTP server). What is held: both stored
+// pairing formats read as Claude Code; the product the site bound is kept with the pairing; a `ready` naming another product stops that
+// connection before anything is accepted; one instance per product, each with its own vendor's key alone; a missing product ends only its
+// own runs; `--model` for one product only; keys and their forgetting per vendor; two Codex connections of a window never launch at once.
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { KeychainApiKeys, VENDOR_ID_BEFORE_VENDORS, type ApiKeyStore, type ForgetOutcome } from "../src/apikey.ts";
-import { connectForReal, main, ON_LINE, type MainIo, type WindowPlan } from "../src/main.ts";
+import { connectForReal, main, ON_LINE, takeKeysAtStart, type MainIo, type WindowPlan } from "../src/main.ts";
 import { PRODUCT_BEFORE_PRODUCTS } from "../src/products/ids.ts";
-import { ANTHROPIC, CLAUDE_CODE, PRODUCTS, VENDORS } from "../src/products/index.ts";
-import type { BuildOptions, BuiltProduct, ProductRecord, RunEnd, RunInput, Vendor } from "../src/products/product.ts";
+import { KEY_ENV } from "../src/cli/codex.ts";
+import { CODEX_SLOTS, CodexProduct, codexHome, loginLine } from "../src/products/codex.ts";
+import { ANTHROPIC, CLAUDE_CODE, CODEX, KEY_VARS_SCRUBBED, PRODUCTS, VENDORS } from "../src/products/index.ts";
+import type { Binary, BuildOptions, BuiltProduct, ProductRecord, RunEnd, RunInput, Vendor } from "../src/products/product.ts";
 import { ConnectorClient, SUBPROTOCOL } from "../src/protocol/client.ts";
 import { FileKeyStore, newKey, type KeyStore, type StoredKey } from "../src/protocol/key.ts";
 import { pairingCheck, waitForConfirmation } from "../src/protocol/pairing.ts";
 import type { OpenSocket, WsSocket } from "../src/protocol/ws.ts";
 import { takeApiKeys } from "../src/secret.ts";
-import { envelope, mcp, removeDir, tempDir } from "./helpers.ts";
+import { fakeCodex, kindOf } from "./codex-helpers.ts";
+import { envelope, fakeClaude, mcp, removeDir, tempDir, until } from "./helpers.ts";
 
 const dirs: string[] = [];
 after(() => dirs.forEach(removeDir));
@@ -233,11 +237,11 @@ function runRoot(): string {
   return root;
 }
 
-/** A window run by `connectForReal` against in-memory sockets (`store`: the pairing keys it may forget — none when absent). */
-async function window(plan: WindowPlan, apiKeys: ApiKeyStore = new VendorKeys(), store?: Pick<KeyStore, "forget" | "load">) {
+/** A window run by `connectForReal` against in-memory sockets (`store`: the pairing keys it may forget — none when absent; `root`: its run root). */
+async function window(plan: WindowPlan, apiKeys: ApiKeyStore = new VendorKeys(), store?: Pick<KeyStore, "forget" | "load">, root: string = runRoot()) {
   const s = memorySite();
   const printed: string[] = [];
-  const done = connectForReal((l) => printed.push(l), store, runRoot(), apiKeys, s.open)(plan);
+  const done = connectForReal((l) => printed.push(l), store, root, apiKeys, s.open)(plan);
   await s.hello();
   /** Every connection ended: the window's own end. */
   const close = async (): Promise<number> => {
@@ -258,8 +262,8 @@ async function run(l: Link, offer: ReturnType<typeof offerFrame>): Promise<void>
 // ───────── the records
 
 describe("the products this connector knows", () => {
-  it("Claude Code is the one record shipped: found on PATH, built as before, paid by Anthropic's key, `sonnet` unless --model, bounds and reports a key launch", () => {
-    assert.deepEqual(PRODUCTS.map((p) => p.id), ["claude_code"]);
+  it("Claude Code is the first record: found on PATH, built as before, paid by Anthropic's key, `sonnet` unless --model, bounds and reports a key launch, the default slots", () => {
+    assert.deepEqual(PRODUCTS.map((p) => p.id), ["claude_code", "codex"]);
     assert.equal(CLAUDE_CODE.name, "Claude Code");
     assert.equal(CLAUDE_CODE.vendor, ANTHROPIC);
     assert.deepEqual(ANTHROPIC, { id: "anthropic", name: "Anthropic", envVar: "ANTHROPIC_API_KEY" });
@@ -267,10 +271,32 @@ describe("the products this connector knows", () => {
     for (const ok of ["sonnet", "opus", "claude-sonnet-4-5", "claude-opus-4-1[1m]"]) assert.equal(CLAUDE_CODE.model.check(ok), true, ok);
     for (const bad of ["opus 4", "x".repeat(65), "", "sonnet;rm"]) assert.equal(CLAUDE_CODE.model.check(bad), false, bad);
     assert.equal(CLAUDE_CODE.boundsKeyLaunch, true);
+    assert.equal(CLAUDE_CODE.slots, undefined, "it declares the connector's default, as before");
     assert.deepEqual(VENDORS, [ANTHROPIC]);
     // The vendor whose key was kept before vendors IS Anthropic: its entry, payload and marker are unchanged (apikey.test.ts holds them).
     assert.equal(ANTHROPIC.id, VENDOR_ID_BEFORE_VENDORS);
     assert.equal(PRODUCT_BEFORE_PRODUCTS, CLAUDE_CODE.id);
+  });
+
+  it("Codex is the second record (2026-12-11): built as the lane built it, NO key vendor until a Codex key form is offered, its own default model unless --model, cannot bound a key launch, one slot", () => {
+    assert.equal(CODEX.id, "codex");
+    assert.equal(CODEX.name, "Codex");
+    assert.equal(CODEX.process, "codex");
+    assert.equal(CODEX.vendor, null);
+    // Its key variable is scrubbed at start all the same — a fixed list, not the vendors'.
+    assert.equal(KEY_ENV, "CODEX_API_KEY");
+    assert.deepEqual(KEY_VARS_SCRUBBED, [KEY_ENV]);
+    // No model named unless the owner names one: the product's own default (the lane's, read by the real-machine check C3).
+    assert.equal(CODEX.model.safe, null);
+    for (const ok of ["gpt-6-luna", "gpt-6.2-sol", "o4-mini", "sonnet"]) assert.equal(CODEX.model.check(ok), true, ok);
+    for (const bad of ["gpt 6", "x".repeat(65), "", 'gpt"]', "gpt-6;rm", "model=x"]) assert.equal(CODEX.model.check(bad), false, bad);
+    assert.equal(CODEX.boundsKeyLaunch, false);
+    assert.equal(CODEX.slots, CODEX_SLOTS);
+    assert.equal(CODEX_SLOTS, 1);
+    // Built by the registry's options alone, as the lane's product.
+    const built = CODEX.build({ binary: { command: "codex", args: [] }, root: "C:\\hy\\x", site: SITE, model: null, apiKey: null });
+    assert.ok(built instanceof CodexProduct);
+    assert.equal(built.canLaunch!("key"), false, "no key in the window: a key run is never launched");
   });
 
   it("keys per vendor in the protected store (§5): Anthropic's entry, payload and forget marker exactly as before; another vendor's beside it, never read as Anthropic's", () => {
@@ -328,13 +354,18 @@ describe("the products this connector knows", () => {
 
   it("main.ts names no product and no vendor: it reads the list", () => {
     const source = readFileSync(join(import.meta.dirname, "..", "src", "main.ts"), "utf8");
-    assert.doesNotMatch(source, /claude|anthropic/i);
+    assert.doesNotMatch(source, /claude|anthropic|codex|openai/i);
   });
 
   it("every supported vendor's key variable is taken out of the environment at once, in any spelling; what each held, by vendor", () => {
     const env: NodeJS.ProcessEnv = { ANTHROPIC_API_KEY: "sk-a", fake_one_api_key: "sk-1", FAKE_TWO_API_KEY: "  ", OTHER: "x" };
     assert.deepEqual(takeApiKeys([ANTHROPIC, V1, V2], env), { anthropic: "sk-a", fakevendorone: "sk-1" });
     assert.deepEqual(env, { OTHER: "x" });
+    // What the program takes out first (main.ts `run`): Anthropic's key, held; Codex's `CODEX_API_KEY` (no vendor's: the fixed scrub list),
+    // gone in any spelling and never held; anything else stays.
+    const own: NodeJS.ProcessEnv = { ANTHROPIC_API_KEY: "sk-a", codex_api_key: "sk-o", OTHER: "x" };
+    assert.deepEqual(takeKeysAtStart(own), { anthropic: "sk-a" });
+    assert.deepEqual(own, { OTHER: "x" });
   });
 });
 
@@ -809,5 +840,215 @@ describe("an old connector against the new site's `ready`", () => {
     await run(links[0]!, offerFrame());
     assert.equal(starts.length, 1);
     client.stop();
+  });
+});
+
+// ───────── Codex, the second product (Order step 2): the REAL records, the FAKE binaries (tests/fixtures/fake-codex.mjs, fake-claude.mjs)
+
+const GOOD_INIT = { tools: ["mcp__haiyo__read_more", "mcp__haiyo__read_attachment"], mcp_servers: [{ name: "haiyo", status: "connected" }] };
+/** Which of the real products this "computer" has, and where (absent: not installed). */
+const installedHere =
+  (o: { claude?: Binary; codex?: Binary }) =>
+  (p: ProductRecord): Binary | null =>
+    (p.id === "claude_code" ? o.claude : p.id === "codex" ? o.codex : undefined) ?? null;
+/** The product's own Codex home in `root` logged in, as the owner's one `codex login` there leaves it (synthetic). */
+const logIn = (root: string): void => {
+  mkdirSync(codexHome(root), { recursive: true });
+  writeFileSync(join(codexHome(root), "auth.json"), '{"synthetic":true}');
+};
+/** A run root whose product home holds a login, or none yet. */
+function codexRoot(loggedIn = true): string {
+  const root = runRoot();
+  if (loggedIn) logIn(root);
+  return root;
+}
+const resultOf = (l: Link, offerId: string) => l.sent.find((f) => (f.type === "run.result" || f.type === "run.failed") && f.offerId === offerId);
+const LOGIN_HEAD = "Codex 在 haiyo-connect 给它准备的文件夹里还没有登录";
+
+describe("Codex, the second product: registered, bound at pairing, served by the window", () => {
+  it("only Claude Code installed: nothing changes — the claim names it alone, it is served with `sonnet`, --key asks Anthropic's key alone; --forget-key forgets Anthropic's entry alone and says what it said before", async () => {
+    const s = await site({ state: "confirmed", connectionId: conn(1), generation: 1, product: "claude_code" });
+    const t = io({ products: PRODUCTS, pasted: { Anthropic: "sk-ant-typed" } });
+    t.value.find = installedHere({ claude: { command: "C:\\fake\\claude.exe", args: [] } });
+    assert.equal(await main(["--site", s.origin, "--pair", "--key"], t.value), 0);
+    s.close();
+    assert.deepEqual(s.claims[0]!.products, ["claude_code"]);
+    assert.deepEqual(t.store.kept.map((k) => k.product), ["claude_code"]);
+    assert.deepEqual(t.plans.at(-1)!.served.map((x) => [x.record.id, x.model]), [["claude_code", "sonnet"]]);
+    assert.equal(t.keyAsked.length, 1);
+    assert.match(t.keyAsked[0]!, /Anthropic API key/);
+    assert.deepEqual(t.plans.at(-1)!.held, { anthropic: { key: "sk-ant-typed", from: "typed" } });
+    // An invalid --model is refused with Claude Code's own rule, as before (a product not here is not asked about it).
+    assert.equal(await main(["--site", s.origin, "--model", "opus 4"], t.value), 2);
+    assert.equal(t.printed.at(-1), `--model 后面的模型名不对（${CLAUDE_CODE.model.rule}）。请改正后再运行；不写 --model 就用 sonnet。`);
+    // --forget-key: every vendor's entry this connector knows — Anthropic's alone (Codex has no key vendor); said as before.
+    const f = io({ products: PRODUCTS });
+    f.value.find = installedHere({ claude: { command: "C:\\fake\\claude.exe", args: [] } });
+    f.apiKeys.kept.set(`${SITE} anthropic`, "sk-ant");
+    assert.equal(await main(["--site", SITE, "--forget-key"], f.value), 0);
+    assert.deepEqual(f.apiKeys.calls, ["forget anthropic"]);
+    assert.equal(f.printed.at(-1), "已删除这台电脑上为这个 Haiyo 保存的 API key。以后要用 key，运行带 --key 的那一行，再粘贴一次。");
+  });
+
+  it("only Codex installed: the window starts and serves Codex pairings — the claim names Codex alone, its model the product's own, its connection one slot; no login in its home yet: the line that makes one, once; logged in, the next run is answered without restarting", async () => {
+    const fake = fakeCodex({ text: "CODEX-ANSWER" });
+    dirs.push(fake.dir);
+    const s = await site({ state: "confirmed", connectionId: conn(1), generation: 1, product: "codex" });
+    const t = io({ products: PRODUCTS });
+    t.value.find = installedHere({ codex: fake.command });
+    assert.equal(await main(["--site", s.origin, "--pair"], t.value), 0);
+    s.close();
+    assert.deepEqual(s.claims[0]!.products, ["codex"]);
+    assert.deepEqual(t.store.kept.map((k) => [k.connectionId, k.product]), [[conn(1), "codex"]]);
+    assert.deepEqual(t.plans.at(-1)!.served.map((x) => [x.record.id, x.binary, x.model]), [["codex", fake.command, null]]);
+    // A restart serves it too (its pairing kept here) — with --key as well: no key asked for (no key vendor), none held, nothing said of one.
+    assert.equal(await main(["--site", s.origin], t.value), 0);
+    assert.deepEqual(t.plans.at(-1)!.served.map((x) => x.record.id), ["codex"]);
+    t.value.askKey = async () => assert.fail("no key is asked for Codex");
+    assert.equal(await main(["--site", s.origin, "--key"], t.value), 0);
+    assert.deepEqual(t.plans.at(-1)!.held, {});
+    assert.equal(t.apiKeys.calls.length, 0, "no key of any vendor read or forgotten");
+    assert.ok(!t.printed.some((l) => /key/i.test(l)));
+
+    // The window, through the real record and the fake binary.
+    const root = codexRoot(false);
+    const w = await window({ site: SITE, keys: [stored(1, "codex")], served: [{ record: CODEX, binary: fake.command, model: null }], held: {} }, new VendorKeys(), undefined, root);
+    assert.deepEqual(w.of(conn(1)).auth!.capabilities, { slots: 1, sessions: false, key: false, products: true });
+    await until(() => w.printed.some((l) => l.startsWith(LOGIN_HEAD)), "the login line");
+    assert.deepEqual(
+      w.printed.filter((l) => l.startsWith(LOGIN_HEAD)),
+      [ON_LINE.loginNeeded("Codex", loginLine(fake.command, codexHome(root)))],
+    );
+    // The owner logs the product's home in (in another window); the next run reads it.
+    logIn(root);
+    w.of(conn(1)).deliver({ type: "ready", socketSeq: 1, product: "codex", agents: [] });
+    await settle();
+    const offer = offerFrame();
+    await run(w.of(conn(1)), offer);
+    await until(() => resultOf(w.of(conn(1)), offer.offerId) !== undefined, "the run's end", 30_000);
+    assert.deepEqual(resultOf(w.of(conn(1)), offer.offerId), { type: "run.result", offerId: offer.offerId, runId: offer.runId, attempt: 1, text: "CODEX-ANSWER", truncated: false, seen: "subscription" });
+    const exec = fake.records().find((r) => kindOf(r) === "exec")!;
+    assert.ok(!exec.argv.some((a) => a.startsWith("model=")), "no model named: the product's own default");
+    assert.equal(w.printed.filter((l) => l.startsWith(LOGIN_HEAD)).length, 1, "said once");
+    assert.equal(await w.close(), 1);
+  });
+
+  it("both installed: the claim names both; the site's choice is kept with each pairing; a window of both serves each with its own model; --model with both paired is refused before connecting, with the reason", async () => {
+    const state: Record<string, unknown> = { state: "confirmed", connectionId: conn(1), generation: 1, product: "codex" };
+    const s = await site(state);
+    const t = io({ products: PRODUCTS });
+    t.value.find = installedHere({ claude: { command: "C:\\fake\\claude.exe", args: [] }, codex: { command: "C:\\fake\\codex.exe", args: [] } });
+    assert.equal(await main(["--site", s.origin, "--pair"], t.value), 0);
+    Object.assign(state, { connectionId: conn(2), product: "claude_code" });
+    assert.equal(await main(["--site", s.origin, "--pair"], t.value), 0);
+    assert.deepEqual(s.claims.map((c) => c.products), [
+      ["claude_code", "codex"],
+      ["claude_code", "codex"],
+    ]);
+    assert.deepEqual(t.store.kept.map((k) => [k.connectionId, k.product]), [
+      [conn(1), "codex"],
+      [conn(2), "claude_code"],
+    ]);
+    assert.deepEqual(t.plans.map((p) => p.served.map((x) => [x.record.id, x.model])), [[["codex", null]], [["claude_code", "sonnet"]]]);
+    // Both paired: --model names one product's model — refused before anything connects, with the reason (§8); without it, each its own.
+    const plans = t.plans.length;
+    assert.equal(await main(["--site", s.origin, "--model", "gpt-6-luna"], t.value), 2);
+    assert.equal(
+      t.printed.at(-1),
+      "这个窗口要连接的 Agent 用的不是同一个 AI 产品（Codex、Claude Code），--model 只能用在只有一种产品的时候。请去掉 --model 再运行，每个产品会用它自己的默认模型。",
+    );
+    assert.equal(t.plans.length, plans);
+    assert.equal(await main(["--site", s.origin], t.value), 0);
+    assert.deepEqual(t.plans.at(-1)!.served.map((x) => [x.record.id, x.model]), [["codex", null], ["claude_code", "sonnet"]]);
+    // With --key (a Claude Code key Agent's line): Anthropic's key alone is asked for — never an OpenAI one Codex could not use.
+    const asked: string[] = [];
+    t.value.askKey = async (q) => (asked.push(q), { kind: "typed", value: "sk-ant-typed" });
+    assert.equal(await main(["--site", s.origin, "--key"], t.value), 0);
+    assert.equal(asked.length, 1);
+    assert.match(asked[0]!, /Anthropic API key/);
+    assert.deepEqual(t.plans.at(-1)!.held, { anthropic: { key: "sk-ant-typed", from: "typed" } });
+    assert.ok(!t.printed.some((l) => l.includes("没有输入 key")));
+    s.close();
+    // Codex alone paired: --model is Codex's, checked by its record — refused with its own rule, or applied.
+    const one = io({ products: PRODUCTS });
+    one.value.find = t.value.find;
+    one.store.save(stored(3, "codex"));
+    assert.equal(await main(["--site", SITE, "--model", "gpt 6"], one.value), 2);
+    assert.equal(one.printed.at(-1), "--model 后面的模型名不是这台电脑上任何一个 AI 产品的模型名。请改正后再运行；不写 --model 就用每个产品自己的默认模型。");
+    assert.equal(await main(["--site", SITE, "--model", "gpt-6;rm"], one.value), 2);
+    assert.equal(await main(["--site", SITE, "--model", "gpt-6-luna"], one.value), 0);
+    assert.deepEqual(one.plans.at(-1)!.served.map((x) => [x.record.id, x.model]), [["codex", "gpt-6-luna"]]);
+    // A name Claude Code takes but Codex does not, on a window of Codex alone: refused by Codex's own rule.
+    assert.equal(await main(["--site", SITE, "--model", "claude-opus-4-1[1m]"], one.value), 2);
+    assert.equal(one.printed.at(-1), `--model 后面的模型名不对（${CODEX.model.rule}）。请改正后再运行；不写 --model 就用 Codex 自己的默认模型。`);
+  });
+
+  it("a Codex pairing on a computer whose Codex is gone: its runs end `product_missing` (said once, nothing launched, no login line), Claude Code's are answered — through the real start", async () => {
+    const claude = fakeClaude({ init: GOOD_INIT, text: "CLAUDE-ANSWER" });
+    dirs.push(claude.dir);
+    const t = io({ products: PRODUCTS });
+    t.value.find = installedHere({ claude: claude.command });
+    t.store.save(stored(1, "claude_code"));
+    t.store.save(stored(2, "codex"));
+    const s = memorySite();
+    const printed: string[] = [];
+    t.value.connect = (plan) => connectForReal((l) => printed.push(l), t.store, runRoot(), t.apiKeys, s.open)(plan);
+    const ended = main(["--site", SITE], t.value);
+    await s.hello();
+    assert.equal(s.links.length, 2, "both pairings connected");
+    assert.deepEqual(s.of(conn(1)).auth!.capabilities, { slots: 2, sessions: false, key: false, products: true });
+    assert.deepEqual(s.of(conn(2)).auth!.capabilities, { slots: 1, sessions: false, key: false, products: true });
+    for (const [c, product] of [[1, "claude_code"], [2, "codex"]] as const) s.of(conn(c)).deliver({ type: "ready", socketSeq: 1, product, agents: [] });
+    await settle();
+    const codexRun = offerFrame();
+    const claudeRun = offerFrame();
+    await run(s.of(conn(2)), codexRun);
+    await run(s.of(conn(1)), claudeRun);
+    await until(() => resultOf(s.of(conn(1)), claudeRun.offerId) !== undefined, "Claude Code's answer", 30_000);
+    assert.deepEqual(
+      s.of(conn(2)).sent.filter((f) => f.type === "run.failed").map((f) => [f.code, f.costUsd]),
+      [["product_missing", 0]],
+    );
+    assert.equal(resultOf(s.of(conn(1)), claudeRun.offerId)?.text, "CLAUDE-ANSWER");
+    assert.deepEqual(printed.filter((l) => l.includes("没有找到")), [ON_LINE.productMissing("Codex")]);
+    assert.ok(!printed.some((l) => l.startsWith(LOGIN_HEAD)));
+    s.close();
+    assert.equal(await ended, 1);
+  });
+
+  it("two Codex connections in one window never launch at once: ONE instance of it, each connection declaring one slot; the second run starts nothing until the first's launch ended", async () => {
+    const fake = fakeCodex({ text: "SLOW", slowMs: 500 });
+    dirs.push(fake.dir);
+    let builds = 0;
+    const record: ProductRecord = { ...CODEX, build: (o) => ((builds += 1), CODEX.build(o)) };
+    const w = await window({ site: SITE, keys: [stored(1, "codex"), stored(2, "codex")], served: [{ record, binary: fake.command, model: null }], held: {} }, new VendorKeys(), undefined, codexRoot());
+    assert.equal(builds, 1, "one instance for both connections");
+    for (const c of [1, 2]) assert.deepEqual(w.of(conn(c)).auth!.capabilities, { slots: 1, sessions: false, key: false, products: true });
+    // The window's start read its login once (logged in: nothing said); then both runs, offered together.
+    await until(() => fake.records().some((r) => kindOf(r) === "login status" && r.t1 !== null), "the start's login read-back");
+    assert.ok(!w.printed.some((l) => l.startsWith(LOGIN_HEAD)));
+    for (const c of [1, 2]) w.of(conn(c)).deliver({ type: "ready", socketSeq: 1, product: "codex", agents: [] });
+    await settle();
+    const [a, b] = [offerFrame(), offerFrame()];
+    w.of(conn(1)).deliver(a);
+    w.of(conn(2)).deliver(b);
+    await settle();
+    for (const [c, o] of [[1, a], [2, b]] as const) w.of(conn(c)).deliver({ type: "run.accepted", offerId: o.offerId, leaseUntil: new Date(Date.now() + 45_000).toISOString() });
+    await until(() => resultOf(w.of(conn(1)), a.offerId) !== undefined && resultOf(w.of(conn(2)), b.offerId) !== undefined, "both answered", 40_000);
+    assert.deepEqual([resultOf(w.of(conn(1)), a.offerId)?.text, resultOf(w.of(conn(2)), b.offerId)?.text], ["SLOW", "SLOW"]);
+    // After the start's read-back: two runs of four processes each — the second's first only once the first's launch ended.
+    const recs = fake.records().slice(1).sort((x, y) => x.t0 - y.t0);
+    assert.deepEqual(recs.map(kindOf), ["login status", "debug models", "debug prompt-input", "exec", "login status", "debug models", "debug prompt-input", "exec"]);
+    assert.ok(recs[4]!.t0 >= recs[3]!.t1!, "the second run's first process started after the first run's launch ended");
+    assert.equal(await w.close(), 1);
+  });
+
+  it("the login line the window shows: PowerShell on Windows, a POSIX shell elsewhere — the home for that line alone, every path quoted literally", () => {
+    assert.equal(
+      loginLine({ command: "C:\\Users\\o'k\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe", args: [] }, "C:\\hy\\0a1b2c3d\\codex", "win32"),
+      "$env:CODEX_HOME = 'C:\\hy\\0a1b2c3d\\codex'; & 'C:\\Users\\o''k\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe' login; Remove-Item Env:CODEX_HOME",
+    );
+    assert.equal(loginLine({ command: "/usr/local/bin/codex", args: [] }, "/tmp/hy-501/codex", "darwin"), "CODEX_HOME='/tmp/hy-501/codex' '/usr/local/bin/codex' login");
+    assert.equal(loginLine({ command: "/opt/it's/codex", args: [] }, "/tmp/hy-501/codex", "linux"), "CODEX_HOME='/tmp/hy-501/codex' '/opt/it'\\''s/codex' login");
   });
 });

@@ -366,9 +366,10 @@ describe("an external Agent", () => {
     const mine = await connection(s, owner);
     // (Connector-several-products §9) Creation takes every product of §9 — FORMS alone says what is offered: a product it lists nothing
     // for is the route's 409 `not_offered`, with a plain sentence (no separate list of v1's products is left to say 400).
-    const closed = await s.call(owner, "POST", "/api/external/agents", agentBody(mine.connectionId, { product: "codex" }));
+    // (Hermes: no usable launch yet — connector-several-products Order 4; Codex, the example before, is opened since 2026-12-11.)
+    const closed = await s.call(owner, "POST", "/api/external/agents", agentBody(mine.connectionId, { product: "hermes" }));
     expect([closed.status, closed.json.error]).toEqual([409, "not_offered"]);
-    expect(closed.json.message).toMatch(/Codex/);
+    expect(closed.json.message).toMatch(/Hermes Agent/);
     await db.query("update external_connections set revoked_at = now() where id = $1", [mine.connectionId]);
     expect((await s.call(owner, "POST", "/api/external/agents", agentBody(mine.connectionId))).status).toBe(404);
     expect(await db.query("select 1 from agents a join principals p on p.id = a.principal_id where p.owner_id = $1", [owner.id]).then((r) => r.rowCount)).toBe(0);
@@ -705,14 +706,19 @@ describe("what is logged", () => {
 });
 
 describe("the product bound to the connection at pairing (docs/design/2026-12-10-connector-several-products.md §2, §9)", () => {
-  /** `fn` with Codex opened in FORMS on a subscription (a stand-in for the next product: tests only), taken back after. */
+  /**
+   * `fn` with Codex opened in FORMS on a subscription — as it is since 2026-12-11 (Order step 2; it was a stand-in for the next product
+   * before): said here so these cases keep meaning what they say should the row change; its row put back as it was, after.
+   */
   async function withCodexOpen<T>(fn: () => Promise<T>): Promise<T> {
     const forms = FORMS as Record<string, Record<string, string> | undefined>;
+    const before = forms.codex;
     forms.codex = { subscription: "full" };
     try {
       return await fn();
     } finally {
-      delete forms.codex;
+      if (before === undefined) delete forms.codex;
+      else forms.codex = before;
     }
   }
   /** A code of `owner`'s claimed by a computer that found `products`. */
@@ -749,8 +755,9 @@ describe("the product bound to the connection at pairing (docs/design/2026-12-10
     const closed = await s.call(owner, "POST", `/api/external/pairings/${a.code}/confirm`, { check: a.check, product: "codex" });
     expect(closed.status).toBe(409);
     expect(await db.query("select 1 from external_connections where owner_id = $1", [owner.id]).then((r) => r.rowCount)).toBe(0);
-    const c = await claimedWith(s, owner, ["claude_code", "codex"]);
-    const notOpen = await s.call(owner, "POST", `/api/external/pairings/${c.code}/confirm`, { check: c.check, product: "codex" });
+    // A product FORMS does not open (Hermes: no usable launch yet), though the computer found it.
+    const c = await claimedWith(s, owner, ["claude_code", "hermes"]);
+    const notOpen = await s.call(owner, "POST", `/api/external/pairings/${c.code}/confirm`, { check: c.check, product: "hermes" });
     expect([notOpen.status, notOpen.json.error]).toEqual([409, "not_offered"]);
     expect(await db.query("select 1 from external_connections where owner_id = $1", [owner.id]).then((r) => r.rowCount)).toBe(0);
     // The same code, the product it found: bound.

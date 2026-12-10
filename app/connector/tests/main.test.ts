@@ -107,7 +107,8 @@ function io(o: { answers?: string[]; connect?: MainIo["connect"]; envKey?: strin
     store,
     apiKeys,
     platform: "win32",
-    find: () => ({ command: "C:\\fake\\claude.exe", args: [] }),
+    // A computer with Claude Code alone installed (Codex is a record too since 2026-12-11: products.test.ts has the two together).
+    find: (p) => (p.id === "claude_code" ? { command: "C:\\fake\\claude.exe", args: [] } : null),
     connect:
       o.connect ??
       (async (c) => {
@@ -239,7 +240,7 @@ describe("haiyo-connect", () => {
     assert.equal(t.connects.length, 0);
     assert.match(t.printed.at(-1)!, /--model/);
     assert.ok(!t.printed.join("").includes("sonnet;rm"), "the value is not echoed");
-    const models: string[] = [];
+    const models: Array<string | null> = [];
     t.value.connect = async (c) => (models.push(c.served[0]!.model), 0);
     assert.equal(await main(["--site", "https://haiyo.org", "--model", "opus"], t.value), 0);
     assert.equal(await main(["--site", "https://haiyo.org"], t.value), 0);
