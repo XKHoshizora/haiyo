@@ -121,3 +121,19 @@ owner thinks in is uses.
   secrets, names outside the configuration — now: slots outside the configuration), and so do sealing (bound to the slot), the
   browser-storage rule, and what is recorded (the slot, never the value).
 - Nothing stored yet on any site, so no data moves; the table keeps its shape.
+
+## Revision 4 (2026-12-10) — mail moved in; push not yet
+
+- **Mail** (slot `mail`, row 发邮件（验证邮箱、找回密码）), there while `MAIL_MODE=resend`. Its variable is fixed by the code
+  (`RESEND_API_KEY`) and stays one of the service's own secrets, so no model, channel or engine may name it; the lookup reads it for
+  `mail` alone. Start-up no longer asks for it (as revision 2 §2 for the models): a key set nowhere is one `site_key_missing` line,
+  and mail waits in the outbox (still expiring at its own time). The sender reads the key at each call; a key changed while it is
+  paused on a refusal is tried at once instead of after the pause. `secret.test`: Resend's `GET /domains` — free, sends nothing; a
+  key that may only send is answered 401 `restricted_api_key` ([errors](https://resend.com/docs/api-reference/errors)) and counts as
+  works.
+- What the first page warned of stands: a wrong key stored for mail also stops the operators' own setup and recovery mails. 测试 on
+  the row shows it before it matters, and 清除 returns to the deployment variable at once.
+- **Push is not moved.** APNs tokens are signed with the `.p8` key and name it by its Key ID (`APNS_KEY_ID`) — not a secret, but new
+  with every new key. A key replaced on the page without its id is refused by Apple until the variable is changed and the service
+  restarted, so "更换, live at once" cannot hold with one value per slot. Moving it needs a slot that holds the key with its id, or
+  the id in a settings table of its own: a design decision, left open. (Also: no APNs call proves a key without addressing a device.)

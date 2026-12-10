@@ -163,6 +163,23 @@ describe("外部服务: one row per use", () => {
     ]);
   });
 
+  it("the mail's key is a row of its own, last, named by what it is for: 发邮件（验证邮箱、找回密码）; it acts like any other", async () => {
+    const secrets = [row("m1", "mail", 1, "variable"), row("s1", "web_search", 1, "none"), row("c1", "chat_models", 1, "variable")];
+    expect(rowsOf(secrets).map((r) => [r.slot, r.label])).toEqual([
+      ["c1", "聊天模型"],
+      ["s1", "联网搜索"],
+      ["m1", "发邮件（验证邮箱、找回密码）"],
+    ]);
+    renderApp(servicesServer({}, { secrets }), "/services");
+    const mail = await rowOf("m1");
+    expect(bodyRows().map((r) => r.getAttribute("data-row-key"))).toEqual(["c1", "s1", "m1"]);
+    expect(labelOf(mail)).toBe("发邮件（验证邮箱、找回密码）");
+    expect(within(mail).getByText("部署变量")).toBeTruthy();
+    expect(buttonsOf(mail)).toEqual(["更换", "测试"]);
+    // (No word of how mail is sent: the row says what the key is for.)
+    expect(document.body.textContent).not.toMatch(/Resend|RESEND|m1/);
+  });
+
   it("without a use of the judgement model there is no cost line", async () => {
     renderApp(servicesServer({}, { secrets: HIS.filter((r) => r.purpose !== "judge") }), "/services");
     await rowOf("u-chat");

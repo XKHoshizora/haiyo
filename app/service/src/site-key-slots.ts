@@ -6,7 +6,7 @@
  * - a chat-model key: `chat_models:<its variable's name>` — the variable is the identity of that wiring; models naming it share the slot;
  * - a judgement channel: `judge:<its address's host>`, lower-case; a later channel on a host an earlier one has: `:2`, `:3` after it,
  *   in order (the one case where order still tells two apart: two channels on one host swap ids when they swap places);
- * - `image`, `image_edit`, `web_search`: there is one of each.
+ * - `image`, `image_edit`, `web_search`, `mail`: there is one of each.
  *
  * An id is at most 64 characters of letters, digits, `.`, `_`, `:` and `-`: what the table's column and an audit row's token hold
  * (src/admin/audit.ts `AUDIT_ID` — hence `:2` and not `#2`: an audit row could not name `#`). A configuration that would give a longer
@@ -17,7 +17,7 @@
 
 export const SITE_KEY_SLOT_MAX = 64;
 
-const SLOT_SHAPE = /^(?:chat_models:[A-Za-z_][A-Za-z0-9_]*|judge:[a-z0-9._-]+(?::[1-9][0-9]?)?|image|image_edit|web_search)$/;
+const SLOT_SHAPE = /^(?:chat_models:[A-Za-z_][A-Za-z0-9_]*|judge:[a-z0-9._-]+(?::[1-9][0-9]?)?|image|image_edit|web_search|mail)$/;
 
 /** Whether `s` is a slot id by its shape and length (whether a configuration HAS it is the lookup's to say). */
 export const isSiteKeySlot = (s: string): boolean => s.length <= SITE_KEY_SLOT_MAX && SLOT_SHAPE.test(s);

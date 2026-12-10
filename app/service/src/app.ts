@@ -64,7 +64,7 @@ import { registerMemoryRoutes } from "./memory/routes.ts";
 import { createAgentWorker, SHUTDOWN_GRACE_MS, within, type AgentWorker } from "./agents/runtime/worker.ts";
 import { registerPrincipalRoutes } from "./principals/routes.ts";
 import { createJudge, type Judge } from "./judge/client.ts";
-import { createMailSender, type MailSender } from "./auth/mail-sender.ts";
+import { createMailSender, RESEND_API_URL, type MailSender } from "./auth/mail-sender.ts";
 import { createModelGateway, type ModelGateway } from "./models/gateway.ts";
 import { registerModelRoutes } from "./models/routes.ts";
 import { guardedFetch } from "./providers/guard.ts";
@@ -619,7 +619,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     providerProbe,
     models: overrides.models ?? createModelGateway({ ...insecureLocal, calls: providerCalls, ceilingMs: gatewayCeilingMs(config) }),
     siteKeys,
-    testSiteKey: overrides.testSiteKey ?? createSiteKeyTester({ config, keys: siteKeys, probe: providerProbe, ...insecureLocal }),
+    testSiteKey: overrides.testSiteKey ?? createSiteKeyTester({ config, keys: siteKeys, probe: providerProbe, ...insecureLocal, mail: { sendUrl: options.mail?.apiUrl ?? RESEND_API_URL } }),
     judge: overrides.judge !== undefined ? overrides.judge : config.judge ? createJudge(config.judge, { ...insecureLocal, keys: siteKeys }) : null,
     // Built with the reply worker's port, below.
     proactive: null,
@@ -667,10 +667,11 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   registerErrorHandling(app);
-  // A site model's or the judgement model's key that is nowhere — not in the back office, not in its variable — no longer stops the
-  // start (config.ts `checkKeyVariable`): said once here, by its name; such a model is not there to call until a key is set.
+  // A site model's, the judgement model's or the mail's key that is nowhere — not in the back office, not in its variable — no longer
+  // stops the start (config.ts `checkKeyVariable`, `mailSettings`): said once here, by its name; such a model is not there to call, and
+  // mail waits in the outbox, until a key is set.
   for (const use of siteKeys.uses()) {
-    if ((use.purpose === "chat_models" || use.purpose === "judge") && siteKeys.siteKey(use.slot) === null) {
+    if ((use.purpose === "chat_models" || use.purpose === "judge" || use.purpose === "mail") && siteKeys.siteKey(use.slot) === null) {
       app.log.warn({ metric: "site_key_missing", purpose: use.purpose, slot: use.slot, apiKeyEnv: use.variable }, "an outside service's key is not set (neither in the back office nor in its variable); what needs it is unavailable until it is");
     }
   }
@@ -1143,9 +1144,11 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   app.addHook("onClose", async () => staleTimer?.stop());
 
   // Mail in `resend` mode: the rows are written with the work that causes them; this delivers them afterwards, outside every request.
+  // Its key is read at each call (src/site-keys.ts, slot `mail`: the back office's, else RESEND_API_KEY): a key changed in the back
+  // office is used by the next mail, with no restart.
   const mailSender = createMailSender({
     db: deps.db,
-    settings: config.mailMode === "resend" ? config.mail : undefined,
+    settings: config.mailMode === "resend" && config.mail ? { ...config.mail, apiKey: () => siteKey(config, "mail") } : undefined,
     ...(options.mail?.apiUrl === undefined ? {} : { apiUrl: options.mail.apiUrl }),
     ...(options.mail?.callTimeoutMs === undefined ? {} : { callTimeoutMs: options.mail.callTimeoutMs }),
     ...(options.mail?.refusedPauseMs === undefined ? {} : { refusedPauseMs: options.mail.refusedPauseMs }),

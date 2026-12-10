@@ -1,12 +1,12 @@
 import { z } from "zod";
-import { clearSiteKey, isSiteKeySlot, siteKeyUses, storeSiteKey, variableSiteKey } from "../../site-keys.ts";
+import { clearSiteKey, isSiteKeySlot, siteKeyUses, storeSiteKey, useVariableKey } from "../../site-keys.ts";
 import { REASON_CATEGORIES } from "../audit.ts";
 import { CommandRefused, type Command, type CommandContext } from "../registry.ts";
 
 /**
  * 外部服务 (docs/design/2026-12-09-admin-external-services.md, with its revisions 2 and 3): the site's keys for outside services, kept
  * in the back office — each for ONE use (a slot, by its stable id: `chat_models:<variable>`, `judge:<host>`, `image`, `image_edit`,
- * `web_search`; src/site-key-slots.ts). Three commands, the owner's alone (`site.secrets`), all on the dispatcher's transaction:
+ * `web_search`, `mail`; src/site-key-slots.ts). Three commands, the owner's alone (`site.secrets`), all on the dispatcher's transaction:
  * - `secret.set {slot, value}` stores the key of that use (`site_secrets`, sealed for the slot);
  * - `secret.clear {slot}` removes the stored one — the deployment variable that use's configuration names, if set, is used again at once;
  * - `secret.test {slot}` makes one cheap call for that use with the key as it would be called now and says works / refused /
@@ -33,7 +33,7 @@ const value = z
 /** The deployment variable `s` falls back to in `ctx`'s configuration, where there is no lookup to ask (a dispatcher driven alone). */
 const variableOf = (ctx: CommandContext, s: string): string | null => {
   const use = siteKeyUses(ctx.config).find((u) => u.slot === s);
-  return use ? variableSiteKey(use.variable) : null;
+  return use ? useVariableKey(use) : null;
 };
 
 /** Refuses a slot that may not be kept or tested: one the running configuration does not have. */

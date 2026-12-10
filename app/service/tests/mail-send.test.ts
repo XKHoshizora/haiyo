@@ -316,7 +316,7 @@ describe("mail is really sent", () => {
     let release: (r: Response) => void = () => {};
     const slow = new Promise<Response>((r) => (release = r));
     const quietLog = { info() {}, warn() {}, error() {} };
-    const own = createMailSender({ db: app.deps.db, settings: app.deps.config.mail, apiUrl, fetch: () => slow, log: quietLog });
+    const own = createMailSender({ db: app.deps.db, settings: { ...app.deps.config.mail!, apiKey: KEY }, apiUrl, fetch: () => slow, log: quietLog });
     const pass = own.runOnce();
     await new Promise((r) => setTimeout(r, 50));
     const stopping = own.stop();
@@ -439,6 +439,78 @@ describe("mail is really sent", () => {
       expect((await row(id)).status).toBe("sent");
     } finally {
       await timed.close();
+    }
+  });
+
+  test("the key is read at each call (the back office's 外部服务, else RESEND_API_KEY): a key changed between two mails is the one the next carries; with none, nothing is claimed — the mail waits, and still expires", async () => {
+    const quietLog = { info() {}, warn() {}, error() {} };
+    let key: string | null = "re_first_key_0000000000";
+    const own = createMailSender({ db: app.deps.db, settings: { ...app.deps.config.mail!, apiKey: () => key }, apiUrl, log: quietLog });
+    try {
+      await queue("first");
+      await own.runOnce();
+      key = "re_second_key_000000000";
+      await queue("second");
+      await own.runOnce();
+      expect(seen.map((s) => s.headers.authorization)).toEqual(["Bearer re_first_key_0000000000", "Bearer re_second_key_000000000"]);
+
+      key = null;
+      const waiting = await queue("third");
+      expect(await own.runOnce()).toBe(0);
+      expect(seen).toHaveLength(2);
+      // Not claimed: no try counted, no error, still due.
+      expect(await row(waiting)).toMatchObject({ status: "queued", attempts: 0, last_error: null });
+      // A key there again (white space around it dropped): the next pass sends it.
+      key = "  re_third_key_000000000\n";
+      await own.runOnce();
+      expect(seen.at(-1)!.headers.authorization).toBe("Bearer re_third_key_000000000");
+      expect(await row(waiting)).toMatchObject({ status: "sent", attempts: 1 });
+
+      // Without a key, a mail still ends at its own expiry.
+      key = null;
+      const late = await queue("fourth");
+      await db.query("update mail_outbox set expires_at = now() - interval '1 second' where id = $1", [late]);
+      await own.runOnce();
+      expect(await row(late)).toMatchObject({ status: "expired" });
+      expect(seen).toHaveLength(3);
+    } finally {
+      await own.stop();
+    }
+  });
+
+  test("a refused key that is replaced is tried at once, not after the pause; the same key stays paused", async () => {
+    const said: string[] = [];
+    const log = { info: (_: unknown, m: string) => void said.push(`info ${m}`), warn: (_: unknown, m: string) => void said.push(`warn ${m}`), error: (_: unknown, m: string) => void said.push(`error ${m}`) };
+    let key = "re_refused_key_00000000";
+    // (The pause is the shipped five minutes: only a change of key may end it within this test.)
+    const own = createMailSender({ db: app.deps.db, settings: { ...app.deps.config.mail!, apiKey: () => key }, apiUrl, log });
+    const keysSent = () => seen.map((s) => (s.headers.authorization ?? "").replace(/^Bearer /, ""));
+    try {
+      script = [{ status: 401 }, { status: 403 }];
+      const first = await queue("a");
+      const second = await queue("b");
+      expect(await own.runOnce()).toBe(1);
+      // The same key, read again: still paused.
+      expect(await own.runOnce()).toBe(0);
+
+      // Another key, refused too: probed at once with the oldest due mail, then paused again — the same outage, no second error line.
+      key = "re_refused_too_00000000";
+      expect(await own.runOnce()).toBe(1);
+      expect(await own.runOnce()).toBe(0);
+      expect(keysSent()).toEqual(["re_refused_key_00000000", "re_refused_too_00000000"]);
+
+      // A third, accepted: probed at once, and the rest follow in the same pass.
+      key = "re_replaced_key_0000000";
+      expect(await own.runOnce()).toBe(2);
+      expect(keysSent()).toEqual(["re_refused_key_00000000", "re_refused_too_00000000", "re_replaced_key_0000000", "re_replaced_key_0000000"]);
+      expect(seen.map((s) => s.json.text)).toEqual(["a", "a", "a", "b"]);
+      expect([(await row(first)).status, (await row(second)).status]).toEqual(["sent", "sent"]);
+      // One error line for the outage, one line when sending resumed; none holds a key.
+      expect(said.filter((l) => l.startsWith("error"))).toHaveLength(1);
+      expect(said.filter((l) => l.includes("sending resumes"))).toHaveLength(1);
+      expect(said.join("\n")).not.toMatch(/re_refused|re_replaced/);
+    } finally {
+      await own.stop();
     }
   });
 

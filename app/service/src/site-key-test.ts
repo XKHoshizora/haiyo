@@ -13,7 +13,8 @@ import type { SiteKeys, SiteKeyUse } from "./site-keys.ts";
  *   through the guard) — a listing, nothing generated;
  * - the judgement model: it has no listing — its address is the one endpoint — so one smallest question is asked (a few tokens);
  * - web search: DeepSeek's key is tested by its model listing (`GET {baseUrl}/models`, free); Exa has no call that costs nothing, so
- *   it answers `cannot_test` rather than pay for a search.
+ *   it answers `cannot_test` rather than pay for a search;
+ * - mail: Resend's listing of the account's sending domains (`resendKeyTest`) — read, nothing sent.
  * Nothing an upstream says is kept or returned: an outcome is one of five words. Nothing here logs.
  */
 
@@ -30,6 +31,30 @@ export const KEY_TEST_DEADLINE_MS = 20_000;
 const worst = (outcomes: KeyTestOutcome[]): KeyTestOutcome =>
   (["refused", "unreachable", "cannot_test", "works"] as const).find((o) => outcomes.includes(o)) ?? "cannot_test";
 
+/**
+ * The mail key's test (Resend): `GET /domains` beside the send endpoint `sendUrl` (https://resend.com/docs/api-reference/domains/list-domains)
+ * — authenticated, free, and it sends nothing. A key that may only send (the kind a site should use) is answered 401
+ * `restricted_api_key`, "This API key is restricted to only send emails" (https://resend.com/docs/api-reference/errors): Resend knows
+ * that key, and sending is all the site does with it, so it `works`. Any other 400 / 401 / 403 — a key Resend does not know ("API key is
+ * invalid"), one not active or suspended — is `refused`; anything else, `unreachable`. Only the error's `name` is looked at.
+ */
+export async function resendKeyTest(o: { sendUrl: string; apiKey: string; fetch?: typeof fetch; signal: AbortSignal }): Promise<KeyTestOutcome> {
+  try {
+    const res = await (o.fetch ?? fetch)(new URL("domains", o.sendUrl), { headers: { authorization: `Bearer ${o.apiKey}` }, signal: o.signal });
+    if (res.status === 400 || res.status === 401 || res.status === 403) {
+      const name = await res.json().then(
+        (j: unknown) => (j as { name?: unknown } | null)?.name,
+        () => undefined,
+      );
+      return res.status === 401 && name === "restricted_api_key" ? "works" : "refused";
+    }
+    await res.body?.cancel().catch(() => undefined);
+    return res.ok ? "works" : "unreachable";
+  } catch {
+    return "unreachable";
+  }
+}
+
 export function createSiteKeyTester(deps: {
   config: Pick<Config, "siteModels" | "judge" | "images" | "tools">;
   keys: Pick<SiteKeys, "siteKey" | "uses">;
@@ -37,6 +62,8 @@ export function createSiteKeyTester(deps: {
   /** Tests only (app.ts `BuildOptions.allowInsecureLocal`): the judgement model may be a local stub. */
   allowInsecureLocal?: boolean;
   deadlineMs?: number;
+  /** Where the mail is sent (Resend's send endpoint; a test's stand-in, app.ts `BuildOptions.mail.apiUrl`): its key's test is beside it. */
+  mail: { sendUrl: string; fetch?: typeof fetch };
 }): SiteKeyTester {
   const { config } = deps;
 
@@ -78,6 +105,8 @@ export function createSiteKeyTester(deps: {
       }
       case "web_search":
         return config.tools.web.engine === "deepseek_messages" ? probed({ protocol: "openai_chat", baseUrl: config.tools.web.baseUrl, apiKey }) : "cannot_test";
+      case "mail":
+        return resendKeyTest({ sendUrl: deps.mail.sendUrl, apiKey, ...(deps.mail.fetch ? { fetch: deps.mail.fetch } : {}), signal: AbortSignal.timeout(deps.deadlineMs ?? KEY_TEST_DEADLINE_MS) });
     }
   };
 
