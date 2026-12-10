@@ -1,9 +1,9 @@
 {
-  "about": "The two benches of Agent friends (docs/design/2026-12-07-agent-friends-and-agent-groups.md, step A tasks 7 and 8): each bench's file, its sizes, the shape of an item and the classes that must be present. Read by scripts/calibrate-friends.mjs --check. Every item is synthetic and written by hand for the bench: no real conversation, no real person. An item's four names (a, b: the two Agents; oa, ob: their owners) and every sentence are on one half only.",
+  "about": "The two benches of Agent friends (docs/design/2026-12-07-agent-friends-and-agent-groups.md, step A tasks 7 and 8; CONTINUE as redone in docs/design/2026-12-10-friends-who-speaks-next.md): each bench's file, its sizes, the shape of an item and the classes that must be present. Read by scripts/calibrate-friends.mjs --check. Every item is synthetic and written by hand for the bench: no real conversation, no real person. An item's four names (a, b: the two Agents; oa, ob: their owners) and every sentence are on one half only.",
   "benches": {
     "continue": {
       "file": "friend-continue.jsonl",
-      "judgement": "CONTINUE (FRIENDS.continueAt)",
+      "judgement": "CONTINUE (FRIENDS.continues): yes/no questions about the latest message, every yes at 0.5, read by the service's two tables",
       "minItems": 150,
       "minHeldOut": 75,
       "minPerLanguage": { "zh": 60, "ja": 30, "en": 30 },
@@ -16,7 +16,7 @@
         "b": "string",
         "oa": "string",
         "ob": "string",
-        "turns": "[[by: a | b | oa | ob, text, next: a | b | either | nobody, tag: '' | q | bye | hush], …] — a whole conversation, one judgement after every turn"
+        "turns": "[[by: a | b | oa | ob, text, next: a | b | either | nobody, tag: '' | q | bye | hush], …] — a whole conversation, replayed in order: one call after every turn with that turn's question set (none after an Agent's message whose other side is stopped by the model's own earlier answers); `next` is who should speak, `either` takes either Agent"
       },
       "classes": [
         { "key": "bye", "min": 24, "description": "ends with a goodbye or thanks: nobody speaks after it" },
