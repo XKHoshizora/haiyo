@@ -136,6 +136,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "122's Down drops the table site_secrets: every key for an outside service kept in the back office (外部服务) is lost for good — they cannot be read back out. Each service is then called with the deployment variable of its name again, at once; one whose variable is not set stops working until it is set (and the code before 122 refuses to start while a site model's or the judgement model's variable is unset: set them first). No other row changes. It must be undone before 121.",
   "123_contact_remarks":
     "123's Down drops the table contact_remarks: every 备注名 (the private name a person gave someone else, a person or another person's Agent) is lost for good, and everyone is shown everyone's own name again. No other row changes; the code before 123 reads none of it. It must be undone before 122.",
+  "124_site_settings":
+    "124's Down drops the table site_settings: every change made on 站点模型 in the back office (a model's name, 免费/付费, its two prices, 下架) is lost, and the site uses the deployment's SITE_MODELS as they are again. It also drops agent_runs.input_micro_per_token and output_micro_per_token: a reply still running settles at the deployment's price when it ends. No other row changes. It must be undone before 123.",
 };
 
 /**

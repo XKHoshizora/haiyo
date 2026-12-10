@@ -20,6 +20,8 @@ export const PERMISSIONS = [
   "operators.manage",
   // 外部服务 (docs/design/2026-12-09-admin-external-services.md): the site's keys for outside services — set, clear, test, and the page's list.
   "site.secrets",
+  // 站点模型 (docs/design/2026-12-10-admin-site-models-and-prices.md): a site model's name, 免费/付费, prices and shelf — change, restore, and the page's list.
+  "site.models",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];

@@ -9,6 +9,7 @@ import { INVITE_PREFIX, MAX_INVITE_USES, listInvites } from "./auth/invites.ts";
 import { MAX_INVITE_TTL_HOURS } from "./admin/commands/invites.ts";
 import { loadConfig } from "./config.ts";
 import { createDb, type Db } from "./db.ts";
+import { describeSiteModels, loadSiteModels } from "./site-models.ts";
 import { configureStats, formatStats, readStats } from "./memory/stats.ts";
 import { CHANGE_KEEP_DAYS, sweepMemoryChanges } from "./memory/sweep.ts";
 import { expireWhispers, removeOldWhispers, WHISPER_KEEP_DAYS, WHISPER_OPEN_DAYS } from "./whispers/store.ts";
@@ -259,9 +260,15 @@ if (command === "migrate") {
     await db.close();
   }
 } else if (command === "models:list") {
-  // Prices are micro-points per token. The upstream key (apiKeyEnv) is deliberately never read or printed.
-  for (const m of loadConfig().siteModels) {
-    console.log(`${m.id}  "${m.label}"  tier ${m.tier}  protocol ${m.protocol}  in ${m.inputMicroPerToken}  out ${m.outputMicroPerToken}  (micro-points per token)`);
+  // The list the site uses (src/site-models.ts: the deployment's SITE_MODELS with the back office's changes per model), each price
+  // with where it comes from. Prices are micro-points per token. The upstream key (apiKeyEnv) is deliberately never read or printed.
+  const config = loadConfig();
+  const db = createDb(config.databaseUrl, { statementTimeoutMs: config.dbStatementTimeoutMs, acquireTimeoutMs: config.dbAcquireTimeoutMs });
+  try {
+    const { models, overrides } = await loadSiteModels(db, config.siteModels, { warn: (_details, msg) => console.error(msg) });
+    for (const line of describeSiteModels(models, overrides)) console.log(line);
+  } finally {
+    await db.close();
   }
 } else if (command === "demo:seed") {
   // The App Review account (src/demo.ts): made, or put back. The password comes from the operator and is never printed.
@@ -281,6 +288,8 @@ if (command === "migrate") {
   // Better Auth's own errors, by their message only (it logs no secret; there is no request log here).
   const auth = createAuth(config, db, createSessionEvents(), { error: ((what: unknown, msg?: string) => console.error(msg ?? String(what))) as never });
   try {
+    // The list the site uses (the back office's changes over SITE_MODELS): the demo Agent is given a model on the shelf.
+    config.siteModels = (await loadSiteModels(db, config.siteModels)).models;
     const r = await seedDemo(db, config, auth, { email, password, ...(handle === undefined ? {} : { handle }), ...(name === undefined ? {} : { name }) });
     console.log(`${r.created ? "made" : "put back"} the demo account ${r.email} (@${r.handle}): Agent @${r.agentHandle}, group "${r.groupTitle}"`);
     if (r.model === null) console.log("warning: the site has no models (SITE_MODELS), so the demo Agent cannot reply");

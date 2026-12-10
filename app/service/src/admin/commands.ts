@@ -13,6 +13,8 @@ import { inviteCreate, inviteRevoke } from "./commands/invites.ts";
 import { disablePreview, personDisable, personRestore } from "./commands/people.ts";
 import { agentDisable, materialGrant, reportDismiss, reportMaterial, reportMaterialOf } from "./commands/reports.ts";
 import { secretClear, secretSet, secretTest } from "./commands/secrets.ts";
+import { siteModelClear, siteModelSet } from "./commands/site-models.ts";
+import { publishSiteModels } from "../site-models.ts";
 import { LOOK_MIME, readLookFile } from "../agents/look-store.ts";
 import { refusalMessage } from "./copy.ts";
 import { bindOperation, inputHash, proofHash, storeReceipt, type Receipt } from "./operations.ts";
@@ -57,6 +59,8 @@ export const COMMANDS: Registry = {
   [secretSet.name]: secretSet,
   [secretClear.name]: secretClear,
   [secretTest.name]: secretTest,
+  [siteModelSet.name]: siteModelSet,
+  [siteModelClear.name]: siteModelClear,
 };
 
 /**
@@ -239,7 +243,9 @@ export function registerCommandRoutes(app: FastifyInstance, op: OperatorAuth, su
   // (The reply worker's port is decorated before the back office's routes are registered, app.ts.)
   // (外部服务: the app's key lookup, and `secret.test`'s one cheap call per use of a name.)
   const { siteKeys, testSiteKey } = app.deps;
-  const services: CommandServices = { config, ...(built ? { built } : {}), runs: app.agentPort ?? null, errands, sessions, log: app.log, siteKeys, testSiteKey };
+  // (站点模型: the app's list rebuilt from what is committed, src/site-models.ts.)
+  const siteModels = { publish: () => publishSiteModels(db, config, app.log) };
+  const services: CommandServices = { config, ...(built ? { built } : {}), runs: app.agentPort ?? null, errands, sessions, log: app.log, siteKeys, testSiteKey, siteModels };
   const env: DispatchEnv = { db, log: app.log, mailPolicy: op.mailPolicy, config, services };
   const per = (n: number) => Math.max(1, Math.round(n * app.deps.config.rateLimitScale));
   const operators = new WeakMap<FastifyRequest, string>();

@@ -36,6 +36,11 @@ export interface CommandServices {
    */
   siteKeys?: SiteKeys;
   testSiteKey?: SiteKeyTester;
+  /**
+   * 站点模型 (src/site-models.ts): after a committed `siteModel.set` / `siteModel.clear`, the running app's list rebuilt from what is
+   * committed (`publishSiteModels`). Absent — `dispatch` driven alone —, nothing in this process is told.
+   */
+  siteModels?: { publish(): Promise<unknown> };
 }
 
 /**
@@ -45,8 +50,8 @@ export interface CommandServices {
  */
 
 /**
- * `money`, `stops-someone` and `site-key` (a key the whole site calls an outside service with is set or cleared: 外部服务) need a factor
- * proof made for the operation id within 5 minutes (src/admin/sessions.ts `consumeProof`).
+ * `money` (also what people pay: 站点模型's prices), `stops-someone` and `site-key` (a key the whole site calls an outside service with is
+ * set or cleared: 外部服务) need a factor proof made for the operation id within 5 minutes (src/admin/sessions.ts `consumeProof`).
  */
 export type Danger = "normal" | "money" | "stops-someone" | "site-key";
 

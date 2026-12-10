@@ -8,7 +8,7 @@ import { perPrincipalLimit } from "../limits.ts";
 import { assertModelChoice } from "../agents/store.ts";
 import { paidSiteChoice } from "../memory/call.ts";
 import { MEMORY_LANGUAGE_CODES } from "../memory/language.ts";
-import { setDream, setMemoryLanguage, setMemoryModel, setNewNotes } from "../memory/store.ts";
+import { getMemoryModel, setDream, setMemoryLanguage, setMemoryModel, setNewNotes } from "../memory/store.ts";
 import { NOTIFICATION_DETAILS, setNotificationDetail } from "../push/detail.ts";
 import { requirePrincipal } from "../session.ts";
 import { defaultAvatarSvg } from "./avatar.ts";
@@ -103,7 +103,10 @@ export function registerPrincipalRoutes(app: FastifyInstance): void {
         // pays for runs only on free-tier site models: a paid one is refused as an unknown one is.
         if (memoryModel !== undefined && memoryModel !== null) {
           if (paidSiteChoice(app.deps.config, memoryModel)) throw new AppError(400, "invalid_request");
-          await assertModelChoice(t, me.id, memoryModel, "none", app.deps.config);
+          // (The one saved already, sent back as it is, stays accepted when it was taken off the shelf since.)
+          const saved = memoryModel.source === "site" ? await getMemoryModel(t, me.id) : null;
+          const kept = saved?.source === "site" && memoryModel.source === "site" && saved.id === memoryModel.id;
+          await assertModelChoice(t, me.id, memoryModel, "none", app.deps.config, kept);
         }
         // Once a year (`changeHandle`); the Agents' full handles follow by themselves (`handleOf`). It locks the person's row
         // as an update that changes no key does (`for no key update`), before anything below takes their account's (the

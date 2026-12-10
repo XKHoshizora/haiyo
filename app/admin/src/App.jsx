@@ -13,6 +13,7 @@ import { LookupScreen } from "./screens/Lookup.jsx";
 import { PersonScreen } from "./screens/Person.jsx";
 import { LinkAccountScreen } from "./screens/LinkAccount.jsx";
 import { ServicesScreen } from "./screens/Services.jsx";
+import { SiteModelsScreen } from "./screens/SiteModels.jsx";
 
 /** The admin app: its providers around the shell. `fetchImpl` is the browser's fetch, or a test's fake. */
 export function AdminApp({ fetchImpl }) {
@@ -31,6 +32,7 @@ const MENU = [
   { key: "/invites", label: "邀请码", permission: "invites.manage" },
   { key: "/people", label: "找人", permission: "people.read" },
   { key: "/services", label: "外部服务", permission: "site.secrets" },
+  { key: "/site-models", label: "站点模型", permission: "site.models" },
 ];
 
 function Shell({ linkToken }) {
@@ -76,6 +78,7 @@ function SignedIn({ path, linkToken }) {
   else if (path === "/people" && permissions.includes("people.read")) screen = <LookupScreen />;
   else if (path === "/invites" && permissions.includes("invites.manage")) screen = <InvitesScreen />;
   else if (path === "/services" && permissions.includes("site.secrets")) screen = <ServicesScreen />;
+  else if (path === "/site-models" && permissions.includes("site.models")) screen = <SiteModelsScreen />;
   else if (items.length > 0) screen = <Redirect to={items[0].key} />;
   else screen = <Result status="info" title="你的角色暂时没有可以使用的功能" />;
 

@@ -69,6 +69,11 @@ export function refusalMessage(code: string, v: Readonly<Record<string, string>>
     // 外部服务 (docs/design/2026-12-09-admin-external-services.md), in the same voice.
     case "secret_slot_refused":
       return "本站的配置里没有这一项外部服务，不能在这里保存或测试它的密钥";
+    // 站点模型 (docs/design/2026-12-10-admin-site-models-and-prices.md, revision 2): the second of two tabs, or a model the deployment has not.
+    case "site_model_changed":
+      return "别人刚改过，请重新打开";
+    case "site_model_unknown":
+      return "本站的部署配置里没有这个模型";
     default:
       return undefined;
   }

@@ -3,7 +3,7 @@ import type { Config } from "../config.ts";
 import type { Tx } from "../db.ts";
 import type { ChargeTo } from "./admit.ts";
 import { excessRule, settle as settlePool, type Charge, type PayClass } from "./pool.ts";
-import { assertCount, costMicro, isCount } from "./prices.ts";
+import { ADMITTED_PRICE_SQL, admittedPrice, assertCount, costMicro, isCount } from "./prices.ts";
 import { ledgerOn } from "../images/settings.ts";
 import { learnRatio } from "./tokens.ts";
 import { lockPots, partsOf, readParts, rowOf, type PoolColumns } from "./wallet.ts";
@@ -61,6 +61,9 @@ interface SettleRow extends PoolColumns {
   web_searches: number;
   web_micro: string;
   web_charge: string;
+  /** The unit prices it was admitted at (prices.ts `ADMITTED_PRICE_SQL`); null for a provider's run and one admitted before them. */
+  admitted_in: string | null;
+  admitted_out: string | null;
 }
 
 /** What the money step of a settlement took (by either rule): to each pot, and what the searches were charged. */
@@ -82,9 +85,11 @@ interface Taken {
  *   caller's estimate: text in weight, the input's times the model's learned ratio, images and PDFs at their
  *   constants; tokens.ts) and the record says `estimated`. `fallback` is ours, so its counts must be
  *   whole numbers of 0 or more: anything else throws before anything is read or written.
- * - Cost (`cost_micro`, the true cost): the tokens at the site model's configured price; 0 for a provider model, for a
+ * - Cost (`cost_micro`, the true cost): the tokens at the unit prices its admission wrote on the run (prices.ts `admittedPrice`: a
+ *   reply keeps the price it started with, whatever the back office changed since), or — a run admitted before those were written —
+ *   at the site model's configured price now; 0 for a provider model, for a
  *   `failed` call that produced no output, for no tokens at all (a run recovered at start-up settles so), and for a
- *   run never admitted (no model recorded; nothing is charged). A call that cost something on a site model removed from
+ *   run never admitted (no model recorded; nothing is charged). Such an older call that cost something on a site model removed from
  *   the configuration since cannot be priced: its true cost is unknown, so it is recorded as 0 and `estimated`, nothing
  *   is charged, and that is logged (`log.warn`, with the run and the model). Its web searches' part is added.
  * - Charged, by the pool's rule (`money_rule` 1, `settlePooled`; design-wallet-v3.md §4): the model's cost up to what the
@@ -123,7 +128,8 @@ export async function settle(
   assertCount("settle: fallback.outputChars", fallback.outputChars);
   const { rows } = await t.query<SettleRow>(
     `select owner_id, agent_id, purpose, source, model, lane, charge_to, hold_micro::text, input_estimate, ratio_key, web_searches, web_micro::text,
-            web_charge_micro::text as web_charge, id, money_rule, hold_micro::text as hold, web_micro::text as web, hold_over_micro::text as over
+            web_charge_micro::text as web_charge, id, money_rule, hold_micro::text as hold, web_micro::text as web, hold_over_micro::text as over,
+            ${ADMITTED_PRICE_SQL}
        from agent_runs where id = $1 for update`,
     [runId],
   );
@@ -139,7 +145,8 @@ export async function settle(
   let modelCost = 0n;
   let priced = true;
   if (run.source === "site" && !(outcome === "failed" && output === 0) && input + output > 0) {
-    const site = config.siteModels.find((m) => m.id === run.model);
+    // The prices it was admitted at; a run admitted before they were written, at the configuration's as it is now.
+    const site = admittedPrice(run) ?? config.siteModels.find((m) => m.id === run.model);
     if (site) {
       modelCost = costMicro(site, input, output);
     } else {

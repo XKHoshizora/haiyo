@@ -6,6 +6,7 @@ import { AppError } from "../../errors.ts";
 import { inSearchBudget } from "../../messages/search.ts";
 import { positiveIntString } from "../../schemas.ts";
 import { SITE_KEY_PURPOSES } from "../../site-keys.ts";
+import { deployedOf, entryOf, fieldsOf, publishSiteModels, withOverrides } from "../../site-models.ts";
 import { createSlots, withSlot } from "../../slots.ts";
 import { reconcile, witness, writeAudit, type FieldValue } from "../audit.ts";
 import type { OperatorAuth } from "../auth.ts";
@@ -145,6 +146,39 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
       await withSlot(slots, s.operatorId, () => keys.reload());
       void reply.header("cache-control", "no-store");
       return { secrets: keys.uses().map((u) => ({ slot: u.slot, purpose: u.purpose, ordinal: u.ordinal, ...keys.siteKeyState(u.slot), sharedWith: keys.sharedWith(u.slot) })) };
+    },
+  );
+
+  // 站点模型 (docs/design/2026-12-10-admin-site-models-and-prices.md, revision 2): one row per model of the deployment, in its order —
+  // the values in effect (name, 免费/付费, the two prices in micro-points per token = points per million tokens, 上架/下架), the
+  // deployment's own, and the back office's entry for it (null: none; what a change sends back as `expected`). Never a route (address,
+  // upstream name, key). `site.models` (the owner's); the stored entries are read first and the app's list rebuilt from them, so the page
+  // shows what is committed now; no audit row (settings, nothing of a person).
+  const fieldsView = z.object({
+    label: z.string(),
+    tier: z.enum(["free", "paid"]),
+    inputMicroPerToken: z.number().int(),
+    outputMicroPerToken: z.number().int(),
+    shelf: z.enum(["on", "off"]),
+  });
+  typed.get(
+    "/api/admin/site-models",
+    {
+      config: surface,
+      schema: {
+        params: z.object({}),
+        querystring: z.strictObject({}),
+        response: { 200: z.object({ models: z.array(fieldsView.extend({ id: z.string(), deployed: fieldsView, entry: fieldsView.partial().nullable() })) }) },
+      },
+    },
+    async (req, reply) => {
+      const s = await allowed(req, "site.models");
+      const overrides = await withSlot(slots, s.operatorId, () => publishSiteModels(db, config, app.log));
+      void reply.header("cache-control", "no-store");
+      const deployed = deployedOf(config.siteModels);
+      return {
+        models: withOverrides(deployed, overrides).map((m, i) => ({ id: m.id, ...fieldsOf(m), deployed: fieldsOf(deployed[i]!), entry: entryOf(overrides, m.id) })),
+      };
     },
   );
 

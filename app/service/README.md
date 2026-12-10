@@ -43,7 +43,7 @@ npm run attachments:sweep -- [--older-than <min>]   # unsent uploads and abandon
 npm run credits:grant -- --handle <h> --points <n> [--note <text>]   # n: decimal, up to 6 fraction digits, may be negative (an adjustment); prints the new balance
 npm run credits:show -- --handle <h>                # a person's tier and points balance (an Agent's handle is refused)
 npm run tier:set -- --handle <h> --tier <name>      # a tier named in AGENT_TIERS
-npm run models:list                                 # the site models: id, label, tier, protocol, prices (never the key)
+npm run models:list                                 # the site models as the site uses them: id, label, tier, protocol, prices and where each comes from (deployment / back office), shelf (never the key)
 npm run demo:seed -- --email <address> [--handle <h>] [--name <text>]   # the App Review account, made or put back; asks for its password (Demo account, below)
 npx tsx src/cli.ts operator:bootstrap --email <address> [--name <text>]   # the back office's first owner, once (only when no operator exists); mails a setup link (Back office, below)
 npx tsx src/cli.ts operator:recover --email <the owner's address>        # the sole owner who lost password, phone and backup codes: sessions end, factors and password void, a new setup link
@@ -421,6 +421,7 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `POST /api/admin/commands/:name` | The dispatcher (below): `{operationId, input, reasonCategory, caseRef?}` → `{receipt, replayed, once?}` or `{error, message?, …}` |
 | `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below), as a read (below) |
 | `GET /api/admin/secrets` | `site.secrets`: one row per use the configuration makes of an outside key (Outside services, below) → `{secrets: [{slot, purpose, ordinal, source, last4, updatedAt, sharedWith}]}`; never a key, no field for a variable's name |
+| `GET /api/admin/site-models` | `site.models`: one row per deployment model (站点模型, below) → `{models: [{id, label, tier, inputMicroPerToken, outputMicroPerToken, shelf, deployed, entry}]}`; never a route |
 | `GET /api/admin/people` `?email=` \| `?handle=` \| `?id=` | `people.read`: an exact lookup by exactly one of them (a person, never an Agent) → `{people: [{id, handle}]}`; audited with its count only |
 | `GET /api/admin/people/:id` | `people.read`: the person page's summary (below); opening it is audited with the person's id |
 | `GET /api/admin/people/:id/ledger` `?before&limit` | `people.read`: 点数流水, newest first, by pages (`limit` 50, at most 100) → `{rows, next}` |
@@ -619,6 +620,23 @@ variable: its Key ID (`APNS_KEY_ID`) is not secret but changes with every new ke
   question to that channel alone; web search: DeepSeek's model listing, and `cannot_test` for Exa, which has no call that
   costs nothing; mail: Resend's list of sending domains (`GET /domains`, nothing sent) — a key that may only send is
   answered 401 `restricted_api_key` and counts as `works`, any other 400/401/403 as `refused`. It stores nothing but its audit row. The command holds its transaction for the call, at most 20 seconds.
+
+站点模型 (`docs/design/2026-12-10-admin-site-models-and-prices.md`, revision 2; `src/site-models.ts`): the list of models the site
+uses is `SITE_MODELS` — the models and their routes, which only the deployment changes — with the back office's entry per model
+id applied: `label`, `tier`, `inputMicroPerToken`, `outputMicroPerToken`, `shelf` `on` | `off`. One row of `site_settings`
+(`site_model_overrides`, migration 124) holds the entries; a model with none is the deployment's. 下架 (`shelf: "off"`) leaves a
+model out of `GET /api/models` and refuses it as a NEW choice (an Agent created or switched to it, a memory model chosen anew);
+an Agent already on it — its model sent back unchanged — and everything that calls a model go on as before.
+- `GET /api/admin/site-models` (`site.models`): one row per deployment model, in its order — `id`, the values in effect, the
+  deployment's own (`deployed`) and the entry (`entry`, null when none). Never a route. The stored entries are read first and
+  the running list rebuilt from them.
+- `siteModel.set` `{id, expected, fields}` and `siteModel.clear` `{id, expected}` (`site.models`, `money`: a proof for exactly
+  it): `expected` is the model's entry as the page opened it (null: none) — another one committed since refuses 409
+  `site_model_changed` (「别人刚改过，请重新打开」) and changes nothing; a model the deployment has not, 400
+  `site_model_unknown`. Writers take one advisory lock on the setting's name (also while it has no row). `result`:
+  `{id, ref, changes: [{field, before, after}], entry}` (clear: `hadEntry` in place of `entry`); audit target `ref`
+  (`model:<id, other characters as ->:<8 hex of its SHA-256>`), field `{changed}`. After the commit the running list is
+  rebuilt from what is committed (one replica).
 
 **Reads** (task B2, `src/admin/reads/`): each read checks its one permission and runs as a function of declared columns in
 a read-only transaction under `SEARCH_STATEMENT_TIMEOUT_MS` (past it: 503 `busy`), holding one of the admin reads' two
@@ -965,6 +983,15 @@ row reads the deployment variable its configuration names, as before, so an empt
 drops it — every key kept there is lost, and each service is called with its deployment variable again (set the variables first):
 `node dist/cli.js migrate:down --name 122_site_secrets --i-understand-this-deletes-data --in-production`. It must be undone
 before 121.
+
+**Migration 124 (站点模型: `124_site_settings.sql`).** It creates `site_settings (name, value, updated_at, audit_id)` — a setting
+the back office changed, by its declared name (the first: `site_model_overrides`) — and adds `agent_runs.input_micro_per_token`,
+`output_micro_per_token`: the unit prices a run on a site model was admitted at, both or neither
+(`tests/migration-124-site-settings.test.ts`). An empty table changes nothing, and a run admitted before the columns settles as
+before: it needs no stop. Its Down drops all three — every change made on 站点模型 is lost and `SITE_MODELS` is used as it is; a
+reply still running settles at the deployment's price:
+`node dist/cli.js migrate:down --name 124_site_settings --i-understand-this-deletes-data --in-production`. It must be undone
+before 123.
 
 **Migration 091 (the back office's operators: `091_operators.sql`).** It creates the schema `operator_auth` — the
 operators' own Better Auth tables (the core four as 003 has them, plus the two-factor plugin's `twoFactor` table and
@@ -3803,7 +3830,8 @@ gets. → 200 `{"siteModels": [{"id", "label", "tier": "free" | "paid", "vision"
 "contextTokens", "tools": boolean, "othersCeiling": {"<level>": string}, "audioIn"?, "videoIn"?, "imageOut"?, "videoOut"?, "audioOut"?}], "othersOwnKeyPoints": string, "providerDefaults": {"contextTokens", "maxOutputTokens"}, "proactiveAvailable": boolean, "webSearchAvailable"?: true,
 "webSearchPoints"?: string, "memoryCatchUp": {"days", "lines"}}`.
 
-- `siteModels`: `SITE_MODELS` in configuration order (`[]` when none is configured). `id` is what an Agent's
+- `siteModels`: `SITE_MODELS` in configuration order (`[]` when none is configured), as 站点模型 changed them, without the
+  ones taken off the shelf there. `id` is what an Agent's
   `{"source": "site", "id"}` names; `reasoning` the levels the model takes besides `none`, which every model takes (an
   empty list: `none` only); `tools` whether its replies may be offered tools (its configuration's `tools`, true unless
   the operator said false); `audioIn`, `videoIn`, `imageOut`, `videoOut`, `audioOut`: what the model catalogue (Model
@@ -7990,7 +8018,10 @@ its last call (The debt bound).
 **Settlement** works out what the call cost: the tokens the upstream reported (reasoning counts as output), or, when it
 reported none, the estimate — its input in weight times its model's learned ratio (Token estimates; images and PDFs at
 their estimate), its output in weight — and the record says
-`estimated`, at the model's price — unless the operator has removed that site model from `SITE_MODELS` while the call
+`estimated`, at the unit prices its admission wrote on the run (`agent_runs.input_micro_per_token`,
+`output_micro_per_token`: a reply keeps the price it started with, whatever 站点模型 changed since; its tool rounds are held
+at them too). A run admitted before those columns is priced at the model's configured price — unless the operator has
+removed that site model from `SITE_MODELS` while the call
 ran: then it cannot be priced, its true cost is recorded as 0 and `estimated`, nothing is charged, and the log says so
 (warn, with the run and the model). A call that failed (the provider's error, a stream it cut off midway, an answer
 with nothing in it, nothing said before the time limit) is charged only what the upstream reported: what it streamed

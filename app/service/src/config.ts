@@ -88,6 +88,13 @@ export interface SiteModel {
    * (the acceptance run decides). The service never changes it: a site model that refuses tools is only logged.
    */
   tools: boolean;
+  /**
+   * 下架 on 站点模型 in the back office (src/site-models.ts): not offered for a new choice; Agents that use it go on answering. Absent: on
+   * the shelf. Never from `SITE_MODELS`.
+   */
+  offShelf?: true;
+  /** The deployment's own entry (`SITE_MODELS`) when the back office changed this one (src/site-models.ts); absent: this is it. */
+  deployed?: SiteModel;
 }
 
 /**

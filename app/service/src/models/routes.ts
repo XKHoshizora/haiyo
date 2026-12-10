@@ -12,6 +12,7 @@ import { perPrincipalLimit } from "../limits.ts";
 import { OWN_KEY_NOMINAL_MICRO, othersReplyCeilingMicro } from "../metering/others.ts";
 import { abilitiesOf, abilitiesView, modelHints, type Abilities } from "../providers/hints.ts";
 import { requirePrincipal } from "../session.ts";
+import { onShelf } from "../site-models.ts";
 import { sendableLevels } from "./resolve.ts";
 
 const { reportedTools: _reportedTools, ...siteMediaView } = abilitiesView;
@@ -117,7 +118,8 @@ export function registerModelRoutes(app: FastifyInstance): void {
       // One search's price, when a reply may search the web: part of what one reply to someone else can cost.
       const searchMicro = web ? BigInt(config.tools.web.pointsMicroPerSearch) : null;
       return {
-        siteModels: config.siteModels.map((m) => ({
+        // (A model taken off the shelf in the back office is no new choice: not listed. Agents that use it go on: src/site-models.ts.)
+        siteModels: config.siteModels.filter(onShelf).map((m) => ({
           id: m.id,
           label: m.label,
           tier: m.tier,

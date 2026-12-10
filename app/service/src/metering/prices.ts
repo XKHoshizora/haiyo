@@ -34,6 +34,17 @@ export function assertCount(what: string, n: number): void {
 /** A site model's price; a provider model has none and costs the site nothing. */
 export type Price = NonNullable<Resolved["price"]>;
 
+/**
+ * A reply keeps the price it started with (docs/design/2026-12-10-admin-site-models-and-prices.md, revision 2 §3): admission writes the
+ * two unit prices it held at on the run (`agent_runs.input_micro_per_token`, `output_micro_per_token`, migration 124; metering/admit.ts
+ * `admitRun`), and settlement, a tool round's raise and recovery price the run's tokens with them. `ADMITTED_PRICE_SQL` reads them (as
+ * text) from an `agent_runs` row; `admittedPrice` makes them a price — null for a provider's run and a run admitted before them, which is
+ * priced as before.
+ */
+export const ADMITTED_PRICE_SQL = "input_micro_per_token::text as admitted_in, output_micro_per_token::text as admitted_out";
+export const admittedPrice = (row: { admitted_in: string | null; admitted_out: string | null }): Price | null =>
+  row.admitted_in === null || row.admitted_out === null ? null : { inputMicroPerToken: Number(row.admitted_in), outputMicroPerToken: Number(row.admitted_out) };
+
 /** `input` and `output` tokens at `price`. */
 export function costMicro(price: Price, input: number, output: number): bigint {
   return BigInt(input) * BigInt(price.inputMicroPerToken) + BigInt(output) * BigInt(price.outputMicroPerToken);

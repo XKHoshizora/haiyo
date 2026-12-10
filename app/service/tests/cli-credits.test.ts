@@ -136,5 +136,21 @@ describe("models:list", () => {
     expect(r.stdout).toMatch(/out 3\b/);
     expect(r.stdout + r.stderr).not.toContain(UPSTREAM_KEY);
     expect(r.stdout + r.stderr).not.toContain("CLI_TEST_KEY");
+    expect(r.stdout).toContain("in 1 (deployment)  out 3 (deployment)  on the shelf");
+  }, TIMEOUT);
+
+  it("prints the list the site uses: a price changed in the back office (站点模型) as the effective one, with where each comes from, and the shelf", async () => {
+    await db.query("insert into site_settings (name, value, audit_id) values ('site_model_overrides', $1::jsonb, 1)", [
+      JSON.stringify({ fast: { label: "快速", inputMicroPerToken: 7, shelf: "off" } }),
+    ]);
+    try {
+      const r = await cli("models:list");
+      expect(r.code).toBe(0);
+      expect(r.stdout).toContain(`fast  "快速"  tier free  protocol openai_chat  in 7 (back office)  out 3 (deployment)  off the shelf  (micro-points per token)`);
+      expect(r.stdout + r.stderr).not.toContain(UPSTREAM_KEY);
+    } finally {
+      // (The next file's app reads this table when it is built, before its first clean-up: nothing is left for it.)
+      await db.query("delete from site_settings");
+    }
   }, TIMEOUT);
 });

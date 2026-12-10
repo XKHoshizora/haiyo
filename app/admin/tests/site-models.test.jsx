@@ -1,0 +1,180 @@
+import { describe, expect, it } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { changesOf, formValues, raisesPaid, replyCost } from "../src/screens/SiteModels.jsx";
+import { ALL_PERMISSIONS, fakeServer, receipt, signedInRoutes } from "./fake-server.js";
+import { click, renderApp, type } from "./render.jsx";
+
+/**
+ * 站点模型 (docs/design/2026-12-10-admin-site-models-and-prices.md, revision 2): one row per deployment model — name, 免费/付费, price
+ * in and out per million tokens, 上架/下架, where its values come from; 编辑 (`siteModel.set`) sends only what changes with the entry as
+ * the page opened it, showing each field old → new and one ordinary reply's cost before → after (and, under a raised paid price, that
+ * people short of points owe the rest); 恢复 (`siteModel.clear`) says it is from now on. Synthetic models only.
+ */
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const values = (label, tier, input, output, shelf = "on") => ({ label, tier, inputMicroPerToken: input, outputMicroPerToken: output, shelf });
+const model = (id, now, deployed = now, entry = null) => ({ id, ...now, deployed, entry });
+
+const FAST = model("vendor/fast", values("Fast", "free", 1, 2));
+const DEEP = model("vendor/deep", values("深度", "paid", 30, 6, "off"), values("Deep", "paid", 3, 6), { label: "深度", inputMicroPerToken: 30, shelf: "off" });
+
+const stepUp = () => ({
+  "POST /api/admin/auth/sign-in/email": () => ({ json: { twoFactorRedirect: true } }),
+  "POST /api/admin/auth/two-factor/verify-totp": () => ({ json: { user: {} } }),
+});
+function modelsServer(extra = {}, { models = [FAST, DEEP], permissions = ALL_PERMISSIONS } = {}) {
+  return fakeServer({ ...signedInRoutes(permissions), ...stepUp(), "GET /api/admin/site-models": () => ({ json: { models } }), ...extra });
+}
+const prove = () => {
+  type("登录邮箱", "owner@example.test");
+  type("密码", "owner-password-0001");
+  type("验证码", "123456");
+};
+async function rowOf(id) {
+  await waitFor(() => expect(document.querySelector(`tr[data-row-key="${id}"]`)).toBeTruthy());
+  return document.querySelector(`tr[data-row-key="${id}"]`);
+}
+const cells = (r) => [...r.querySelectorAll("td")].map((td) => td.textContent);
+const buttonsOf = (r) => within(r).queryAllByRole("button").map((b) => b.textContent);
+
+describe("站点模型: the list", () => {
+  it("one row per model: name and id, 免费/付费, the price in and out per million tokens, 上架/下架, the source — 恢复 only where the back office changed something", async () => {
+    const server = modelsServer();
+    renderApp(server, "/site-models");
+    expect(await screen.findByRole("heading", { name: "站点模型" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "站点模型" })).toBeTruthy();
+    expect([...document.querySelectorAll("thead th")].map((th) => th.textContent)).toEqual(["模型", "免费/付费", "价格（每百万 token）", "上架/下架", "来源", ""]);
+    const fast = await rowOf("vendor/fast");
+    expect(cells(fast).slice(0, 5)).toEqual(["Fastvendor/fast", "免费", "输入 1 点 · 输出 2 点", "上架", "部署配置"]);
+    expect(buttonsOf(fast)).toEqual(["编辑"]);
+    const deep = await rowOf("vendor/deep");
+    expect(cells(deep).slice(0, 5)).toEqual(["深度vendor/deep", "付费", "输入 30 点 · 输出 6 点", "下架", "后台改过名称、输入价格、上架/下架"]);
+    expect(buttonsOf(deep)).toEqual(["编辑", "恢复"]);
+    expect(server.to("GET", "/api/admin/site-models")).toHaveLength(1);
+  });
+
+  it("a role without site.models is not offered 站点模型, and the list is never read", async () => {
+    const server = modelsServer({}, { permissions: ALL_PERMISSIONS.filter((p) => p !== "site.models") });
+    renderApp(server, "/site-models");
+    expect(await screen.findByRole("menuitem", { name: "邀请码" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "站点模型" })).toBeNull();
+    await waitFor(() => expect(window.location.pathname).toBe("/invites"));
+    expect(server.to("GET", "/api/admin/site-models")).toHaveLength(0);
+  });
+
+  it("the sums: one ordinary reply is 2 000 tokens in and 500 out; only changed fields count; a raised price of a paid model, and only that, owes", () => {
+    expect(replyCost(values("x", "free", 1, 2))).toBe("0.003");
+    expect(replyCost(values("x", "paid", 3000, 15000))).toBe("13.5");
+    expect(formValues({ label: "  A ", tier: "paid", inputMicroPerToken: " 4 ", outputMicroPerToken: "0", shelf: "on" })).toEqual(values("A", "paid", 4, 0));
+    for (const bad of [{ label: " " }, { inputMicroPerToken: "1.5" }, { outputMicroPerToken: "-1" }, { tier: "gold" }, { label: "x".repeat(101) }]) {
+      expect(formValues({ ...values("A", "free", "1", "2"), ...bad })).toBeNull();
+    }
+    expect(changesOf(values("A", "free", 1, 2), values("A", "free", 1, 2))).toEqual([]);
+    expect(changesOf(values("A", "free", 1, 2), values("B", "free", 1, 3, "off")).map((c) => c.field)).toEqual(["label", "outputMicroPerToken", "shelf"]);
+    expect(raisesPaid(values("A", "paid", 3, 6), values("A", "paid", 4, 6))).toBe(true);
+    expect(raisesPaid(values("A", "paid", 3, 6), values("A", "paid", 2, 6))).toBe(false);
+    expect(raisesPaid(values("A", "free", 3, 6), values("A", "free", 30, 60))).toBe(false);
+  });
+});
+
+describe("编辑", () => {
+  it("a raised price of a paid model: old → new for each changed field, one ordinary reply before → after, the debt line; only the changed fields are sent, with the entry as opened; the list is read again", async () => {
+    const server = modelsServer({ "POST /api/admin/commands/siteModel.set": ({ body }) => receipt(body, "siteModel.set", { id: body.input.id, changes: [] }) });
+    renderApp(server, "/site-models");
+    fireEvent.click(within(await rowOf("vendor/deep")).getByRole("button", { name: "编辑" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("编辑模型：深度")).toBeTruthy();
+    expect(within(dialog).getByText("还没有改动")).toBeTruthy();
+    expect(within(dialog).getByText("下架后，新建 Agent 或更换模型时看不到它；已经在用它的 Agent 照常回复。")).toBeTruthy();
+    expect(within(dialog).queryByText("原因")).toBeNull();
+
+    type("输出价格（每百万 token 多少点）", "12");
+    const changes = within(dialog).getByTestId("changes");
+    expect([...changes.children].map((d) => d.textContent)).toEqual([
+      "输出价格（每百万 token）：6 点 → 12 点",
+      "一条普通回复（输入 2 000 token、输出 500 token）：0.063 点 → 0.066 点",
+      "余额不够的人会在回复后欠点数",
+    ]);
+    prove();
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+    expect(await screen.findByText(/^已保存，从下一条回复起生效 · 操作号 /)).toBeTruthy();
+    const [sent] = server.to("POST", "/api/admin/commands/siteModel.set");
+    expect(sent.body).toEqual({
+      operationId: expect.stringMatching(UUID),
+      input: { id: "vendor/deep", expected: { label: "深度", inputMicroPerToken: 30, shelf: "off" }, fields: { outputMicroPerToken: 12 } },
+      reasonCategory: "other",
+    });
+    // The proof is bound to that very request (a money command).
+    const [verify] = server.to("POST", "/api/admin/auth/two-factor/verify-totp");
+    expect(verify.body.proof).toEqual({ command: "siteModel.set", ...sent.body });
+    click("完成");
+    await waitFor(() => expect(server.to("GET", "/api/admin/site-models").length).toBeGreaterThanOrEqual(2));
+  });
+
+  it("a free model, name and shelf: no debt line; a model with no entry sends expected null", async () => {
+    const server = modelsServer({ "POST /api/admin/commands/siteModel.set": ({ body }) => receipt(body, "siteModel.set", { id: body.input.id, changes: [] }) });
+    renderApp(server, "/site-models");
+    fireEvent.click(within(await rowOf("vendor/fast")).getByRole("button", { name: "编辑" }));
+    const dialog = await screen.findByRole("dialog");
+    type("名称", "快速");
+    type("输入价格（每百万 token 多少点）", "5");
+    fireEvent.click(within(dialog).getByRole("radio", { name: "下架" }));
+    const changes = within(dialog).getByTestId("changes");
+    expect([...changes.children].map((d) => d.textContent)).toEqual([
+      "名称：Fast → 快速",
+      "输入价格（每百万 token）：1 点 → 5 点",
+      "上架/下架：上架 → 下架",
+      "一条普通回复（输入 2 000 token、输出 500 token）：0.003 点 → 0.011 点",
+    ]);
+    prove();
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+    expect(await screen.findByText(/^已保存/)).toBeTruthy();
+    expect(server.to("POST", "/api/admin/commands/siteModel.set")[0].body.input).toEqual({
+      id: "vendor/fast",
+      expected: null,
+      fields: { label: "快速", inputMicroPerToken: 5, shelf: "off" },
+    });
+  });
+
+  it("someone changed it since: the dialog says 别人刚改过，请重新打开, nothing is shown as saved, and closing reads the list again", async () => {
+    const server = modelsServer({
+      "POST /api/admin/commands/siteModel.set": () => ({ status: 409, json: { error: "site_model_changed", message: "别人刚改过，请重新打开" } }),
+    });
+    renderApp(server, "/site-models");
+    fireEvent.click(within(await rowOf("vendor/fast")).getByRole("button", { name: "编辑" }));
+    const dialog = await screen.findByRole("dialog");
+    type("输入价格（每百万 token 多少点）", "9");
+    prove();
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+    expect(await within(dialog).findByText("别人刚改过，请重新打开")).toBeTruthy();
+    expect(screen.queryByText(/^已保存/)).toBeNull();
+    click("取消");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(server.to("GET", "/api/admin/site-models")).toHaveLength(2));
+  });
+});
+
+describe("恢复", () => {
+  it("says it is from now on and what was charged stays; shows each field back to the deployment's; sends the entry as opened", async () => {
+    const server = modelsServer({ "POST /api/admin/commands/siteModel.clear": ({ body }) => receipt(body, "siteModel.clear", { id: body.input.id, changes: [], hadEntry: true }) });
+    renderApp(server, "/site-models");
+    fireEvent.click(within(await rowOf("vendor/deep")).getByRole("button", { name: "恢复" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("恢复为部署配置：深度")).toBeTruthy();
+    expect(within(dialog).getByText("从现在起恢复；已经扣的点数不变")).toBeTruthy();
+    expect([...within(dialog).getByTestId("changes").children].map((d) => d.textContent)).toEqual([
+      "名称：深度 → Deep",
+      "输入价格（每百万 token）：30 点 → 3 点",
+      "上架/下架：下架 → 上架",
+      "一条普通回复（输入 2 000 token、输出 500 token）：0.063 点 → 0.009 点",
+    ]);
+    prove();
+    fireEvent.click(within(dialog).getByRole("button", { name: "恢复" }));
+    expect(await screen.findByText(/^已恢复为部署配置 · 操作号 /)).toBeTruthy();
+    expect(server.to("POST", "/api/admin/commands/siteModel.clear")[0].body).toEqual({
+      operationId: expect.stringMatching(UUID),
+      input: { id: "vendor/deep", expected: { label: "深度", inputMicroPerToken: 30, shelf: "off" } },
+      reasonCategory: "other",
+    });
+  });
+});
