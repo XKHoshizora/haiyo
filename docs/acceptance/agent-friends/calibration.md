@@ -70,3 +70,20 @@ CONTINUE 的上限是设计里定下的，和问法一起冻结在脚本里（�
 
 <!-- data {"bench":"continue","part":"tuning","hash":"9b84151362cd2f42","model":"jev-latest","yes":0.5,"counts":{"turns":644,"calls":638,"skipped":6,"unansweredCalls":0,"agree":586,"questions":172,"unanswered":1,"stops":69,"afterStop":2,"falseMax":5}} -->
 <!-- /friends:continue:tuning -->
+
+<!-- friends:continue:heldout -->
+## CONTINUE（该谁接着说）：留出部分
+
+模型 `jev-latest`，问法 hash `9b84151362cd2f42`；每个“是”都按 0.5 读（不扫门槛），叫停按模型自己的回答逐个对话重放。671 轮：问了 665 次（6 轮因为另一位被叫停，没有问），0 次没有可用的回答（按“没人”算，叫停不变，照样计分）。
+
+| 和标注一致 | 提问后没人接（或接错人） | 道别/叫停后还接话 | 单个对话误接最多 |
+|---|---|---|---|
+| 599 / 671（89.3%） | 4 / 164 | 5 / 62 | 5 |
+
+- agree：PASS（599 ≥ 591）
+- unanswered：FAIL（4 ≤ 2）
+- after_stop：FAIL（5 ≤ 4）
+- false_continues_max：FAIL（5 ≤ 4）
+
+<!-- data {"bench":"continue","part":"heldout","hash":"9b84151362cd2f42","model":"jev-latest","yes":0.5,"counts":{"turns":671,"calls":665,"skipped":6,"unansweredCalls":0,"agree":599,"questions":164,"unanswered":4,"stops":62,"afterStop":5,"falseMax":5},"verdicts":[{"key":"agree","count":599,"min":591,"ok":true},{"key":"unanswered","count":4,"max":2,"ok":false},{"key":"after_stop","count":5,"max":4,"ok":false},{"key":"false_continues_max","count":5,"max":4,"ok":false}],"passed":false} -->
+<!-- /friends:continue:heldout -->

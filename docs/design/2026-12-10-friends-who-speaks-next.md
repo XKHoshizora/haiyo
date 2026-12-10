@@ -143,3 +143,36 @@ After an owner's message (`{x}` each Agent's name in turn):
   no: 这句话不需要 {x} 回应：是对另一位说的，或者只是感叹、道谢、叫停
 
 The criteria travel as the question's `criteria: { "true": …, "false": … }` (the judge client's yes/no question gains them).
+
+## Revision 3 (2026-12-10, after the held-out run) — simpler tables; the spoken stop is not remembered
+
+The held-out half was run once with revision 2 (jev-latest, hash 9b84151362cd2f42): agreement 599 / 671 PASS; questions left
+unanswered 4 (bound 2) FAIL; spoke after a goodbye or a stop 5 (bound 4) FAIL; most false continues in one conversation 5 (bound 4)
+FAIL. Not opened. Read turn by turn, the misses are faults of the tables, not of the answers:
+
+- A goodbye that carries a courtesy for later ("有效果记得告诉我。拜拜", "挑到了跟我说说") reads as `ask` AND `bye`; "ask before bye"
+  (taken from the design review) made the other Agent answer a goodbye. 4 of the 5.
+- An Agent answering ITS OWNER ("好的，已经订好了") says something new, so `fresh` sent the other Agent in. Most false continues,
+  and all 5 of the worst conversation.
+- The spoken stop kept as a pause was wrong the other way: an owner says "你俩先别吵了", the other owner changes the subject and
+  asks both — the stopped Agent could not answer. 3 of the 4 unanswered questions.
+
+So, with the same six questions:
+
+```
+after an Agent's message:   bye → nobody;  ask → the other Agent;
+                            fresh → the other Agent, unless this message answers an owner (the message before it is an owner's)
+after an owner's message:   hush → nobody;  else the higher yes of to_a, to_b among the Agents that may speak;  no yes → nobody
+```
+
+"This message answers an owner" is a fact the code has (who wrote the message before), not a judgement. A stop in words changes
+nothing but that moment: nobody follows it, and the next owner's message is read on its own. The stop BUTTON is as it was (and is
+not lifted by talking — revision 2's addition is withdrawn with the rest). Nothing here calls `pauseFriend`.
+
+On the spent halves (both now in-sample; for scale only): old tuning half 579 / 644, 2 unanswered, 3 after a stop, worst 4; old
+held-out half 608 / 671, 2, 1, 2. A request left at a real goodbye is not answered at once; START may pick it up later.
+
+The held-out half is spent. It joins the tuning half, and a NEW held-out half is written (new names, new sentences, the same classes
+and shape) and run once against the same four bounds, scaled to its size: agreement ≥ 88%; unanswered ≤ 1.2% of its questions;
+after a goodbye or a stop ≤ 6.5% of those turns; worst conversation ≤ 4. The wording's hash takes the table's revision in, so the
+script treats this as the new measurement it is.
