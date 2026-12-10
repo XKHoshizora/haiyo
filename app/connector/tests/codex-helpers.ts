@@ -21,6 +21,8 @@ export interface CodexScenario {
   modelsFails?: boolean;
   bundled?: string;
   key?: string;
+  /** `codex login` signs nothing in (exit 1). */
+  loginFails?: boolean;
 }
 export interface CodexRecord {
   argv: string[];
@@ -31,12 +33,17 @@ export interface CodexRecord {
   instructions: string | null;
   stdin: string | null;
   childPid: number | null;
+  /** The pids of the invocations recorded before this one that were still running when it started. */
+  live: number[];
   t0: number;
   t1: number | null;
 }
 
 /** Which helper or launch a record is. */
 export const kindOf = (r: CodexRecord): string => (r.argv[0] === "exec" ? "exec" : r.argv.slice(0, 2).join(" "));
+
+/** (Review HARDEN) Whether `later` started only once `earlier` had ended: its end recorded, its process gone when `later` began. */
+export const startedAfterExit = (earlier: CodexRecord, later: CodexRecord): boolean => earlier.t1 !== null && later.t0 >= earlier.t1 && !later.live.includes(earlier.pid);
 
 /** A fresh folder holding a copy of the fake and its scenario; `records()` reads what each invocation recorded, in order. */
 export function fakeCodex(scenario: CodexScenario): { dir: string; command: { command: string; args: string[] }; records(): CodexRecord[]; scenario(s: CodexScenario): void } {

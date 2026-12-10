@@ -58,6 +58,8 @@ export const CODEX: ProductRecord = Object.freeze<ProductRecord>({
   model: Object.freeze({ check: (name: string) => CODEX_MODEL.test(name), safe: null, rule: "只能是字母、数字和 . _ -，最多 64 个字，例如 gpt-6-luna" }),
   boundsKeyLaunch: false,
   slots: CODEX_SLOTS,
+  // (Review BLOCK 7) Its own home's login, by `--login codex` (products/codex.ts `login`; no site: a login runs nothing of one).
+  login: ({ binary, root }) => new CodexProduct({ binary, root, site: "" }).login(),
 });
 
 export const PRODUCTS: readonly ProductRecord[] = Object.freeze([CLAUDE_CODE, CODEX]);

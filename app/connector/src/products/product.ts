@@ -101,12 +101,22 @@ export interface BuildOptions {
 
 /**
  * A product as built: it runs runs, and may ask once at the window's start whether this computer has its login (key billing D3) — and,
- * a product whose launches read a login of their own, not the owner's everyday one (`loginCommand`), the line that makes it, when none is
- * there yet: the window shows it to the owner once (main.ts `connectForReal`).
+ * a product whose launches read a login of their own, not the owner's everyday one (`needsLogin`), whether none is there yet: the window
+ * then shows the owner, once, the line that makes it (main.ts `connectForReal`: this connector's `--login`, `ProductRecord.login`).
  */
 export interface BuiltProduct extends Product {
   probeLogin?(): Promise<unknown>;
-  loginCommand?(): Promise<string | null>;
+  needsLogin?(): Promise<boolean>;
+}
+
+/**
+ * How the owner's login of a product's own home ended (`ProductRecord.login`): `logged_in` — its read-back finds the login there;
+ * `not_logged_in` — it does not; `home_refused` — the home is not one anything may run in (products/codex.ts `homeUsable`: nothing
+ * started); `missing` — the product's binary could not be started. `folder`: that home.
+ */
+export interface LoginEnd {
+  end: "logged_in" | "not_logged_in" | "home_refused" | "missing";
+  folder: string;
 }
 
 /**
@@ -137,4 +147,9 @@ export interface ProductRecord {
    * default. The window's ONE instance of it (§4) is what holds it to that across its connections.
    */
   slots?: number;
+  /**
+   * A product whose launches read a login of their own (review BLOCK 7): the owner's login there, run by this connector (`--login <id>`),
+   * the terminal handed to the product's own sign-in; `root` the run root, made ready by the caller. Absent: none of its own.
+   */
+  login?(o: { binary: Binary; root: string }): Promise<LoginEnd>;
 }

@@ -2,12 +2,13 @@
 // run starts — the login read-back, the bundled catalog, the tool self-check, the launch — against a FAKE `codex` that records them
 // (tests/fixtures/fake-codex.mjs). The real binary is never run.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawnSync, type ChildProcess } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, sep } from "node:path";
+import { chmodSync, mkdirSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, delimiter, dirname, join, sep } from "node:path";
 import { after, describe, it } from "node:test";
 import {
+  CODEX_FUNCTIONS,
   CODEX_OWN_TOOLS,
   deferredNamespaces,
   EXEC_ONLY,
@@ -25,7 +26,7 @@ import { killTree } from "../src/proc.ts";
 import { ConnectorClient, type Clock } from "../src/protocol/client.ts";
 import type { WsSocket } from "../src/protocol/ws.ts";
 import { CODEX_SLOTS, CodexProduct, codexHome } from "../src/products/codex.ts";
-import { fakeCodex, kindOf, type CodexRecord, type CodexScenario } from "./codex-helpers.ts";
+import { fakeCodex, kindOf, startedAfterExit, type CodexRecord, type CodexScenario } from "./codex-helpers.ts";
 import { alive, ENVELOPE_STDIN, envelope, mcp, removeDir, SITE, tempDir, TOKEN, until } from "./helpers.ts";
 
 const win = process.platform === "win32";
@@ -156,20 +157,25 @@ const raw = (argv: string[], key: string): string => {
 const str = (argv: string[], key: string): string => JSON.parse(raw(argv, key)) as string;
 
 /** Codex's own four functions as the real print groups them under `functions` (C2); `tool_search` is beside them. */
-const OWN_FUNCTIONS: unknown[] = ["list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource", "request_user_input"].map((name) => ({ type: "function", name, description: "" }));
+const OWN_FUNCTIONS: Array<Record<string, unknown>> = ["list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource", "request_user_input"].map((name) => ({ type: "function", name, description: "" }));
 /**
  * A `debug prompt-input` print in the shape codex-cli 0.174.0 printed it (real-machine check C2, 2026-12-10), written out by hand: the
- * `additional_tools` item — `functions` (default Codex's own four), `tool_search`, then `more` — the instructions, the deferred namespaces'
- * message (default the shim's; [] — no such message), the prompt.
+ * `additional_tools` item (plus `item`'s fields) — `functions` (default Codex's own four; plus `ns`'s fields), the search (default the one
+ * `{"type":"tool_search"}`), then `more` — the instructions, the deferred namespaces' message (default the shim's; [] — no such message), the
+ * prompt, then `extra` items.
  */
-const realPrint = (o: { functions?: unknown[]; more?: unknown[]; deferred?: string[] } = {}): string => {
+const realPrint = (
+  o: { functions?: unknown[]; search?: unknown[]; more?: unknown[]; deferred?: string[]; ns?: Record<string, unknown>; item?: Record<string, unknown>; extra?: unknown[] } = {},
+): string => {
   const deferred = o.deferred ?? ["mcp__haiyo"];
   const text = (role: string, t: string) => ({ type: "message", role, content: [{ type: "input_text", text: t }] });
+  const tools = [{ type: "namespace", name: "functions", description: "", tools: o.functions ?? OWN_FUNCTIONS, ...o.ns }, ...(o.search ?? [{ type: "tool_search" }]), ...(o.more ?? [])];
   return JSON.stringify([
-    { type: "additional_tools", id: "x", role: "developer", tools: [{ type: "namespace", name: "functions", description: "", tools: o.functions ?? OWN_FUNCTIONS }, { type: "tool_search" }, ...(o.more ?? [])] },
+    { type: "additional_tools", id: "x", role: "developer", tools, ...o.item },
     text("developer", "SYSTEM-TEXT persona and notes"),
     ...(deferred.length > 0 ? [text("developer", `<tools>\nDeferred tool namespaces:\n${deferred.map((d) => `- ${d}\n`).join("")}</tools>`)] : []),
     text("user", "ping"),
+    ...(o.extra ?? []),
   ]);
 };
 
@@ -346,21 +352,23 @@ describe("the tool self-check (E2 residual risk 1): the launch's own flags throu
     for (const bad of ["", "null", "{}", "[]", '{"models":[1]}', '{"models":[[]]}']) assert.equal(productCatalog(bad), null, bad);
   });
 
-  it("the tool list, read from the print as the real binary prints it (C2): exactly Codex's own five beside a product server, plus only the site's tools in whichever form they are listed", () => {
+  it("the tool list, read from the print as the real binary prints it (C2), each tool with its type (review BLOCK 2): the namespace `functions` with exactly Codex's own four functions, one nameless `tool_search`, plus only the site's tools in whichever form they are listed", () => {
     const site = ["read_more", "read_attachment"];
-    assert.deepEqual(
-      promptTools(realPrint()),
-      CODEX_OWN_TOOLS.map((name) => ({ name, tools: null })),
-    );
+    assert.deepEqual(promptTools(realPrint()), [...CODEX_FUNCTIONS.map((name) => ({ type: "function", namespace: "functions", name })), { type: "tool_search" }]);
+    assert.deepEqual(CODEX_OWN_TOOLS, [...CODEX_FUNCTIONS, "tool_search"]);
     assert.ok(toolsHold(promptTools(realPrint()), site));
+    // A function's JSON-schema parameters are no tools (their objects have a `type`, never a string `name`).
+    const schema = { type: "object", properties: { server: { type: "string" }, name: { type: "string", description: "a field called name" } }, required: ["server"] };
+    assert.ok(toolsHold(promptTools(realPrint({ functions: OWN_FUNCTIONS.map((f) => ({ ...f, strict: false, parameters: schema })) })), site));
     assert.ok(toolsHold(promptTools(realPrint({ more: [{ type: "function", name: "mcp__haiyo__read_more" }] })), site));
-    assert.ok(toolsHold(promptTools(realPrint({ more: [{ type: "namespace", name: "mcp__haiyo", tools: [{ name: "read_more" }, { name: "read_attachment" }] }] })), site));
+    const siteGroup = (names: string[]) => ({ type: "namespace", name: "mcp__haiyo", tools: names.map((name) => ({ type: "function", name })) });
+    assert.ok(toolsHold(promptTools(realPrint({ more: [siteGroup(["read_more", "mcp__haiyo__read_attachment"])] })), site));
     for (const bad of [
       { more: [{ type: "web_search" }] },
       { more: [{ type: "function", name: "mcp__haiyo__ask_agent" }] },
-      { more: [{ type: "namespace", name: "mcp__haiyo", tools: [{ name: "read_more" }, { name: "send" }] }] },
-      { more: [{ type: "namespace", name: "mcp__gmail", tools: [{ name: "send" }] }] },
-      { more: [{ type: "namespace", name: "collaboration", tools: [{ name: "spawn_agent" }] }] },
+      { more: [siteGroup(["read_more", "send"])] },
+      { more: [{ type: "namespace", name: "mcp__gmail", tools: [{ type: "function", name: "send" }] }] },
+      { more: [{ type: "namespace", name: "collaboration", tools: [{ type: "function", name: "spawn_agent" }] }] },
       { more: [{ type: "custom", name: "apply_patch" }] },
       { more: [{ type: "tool_search" }] },
       { more: [{ type: "function" }] },
@@ -369,10 +377,30 @@ describe("the tool self-check (E2 residual risk 1): the launch's own flags throu
       { functions: [...OWN_FUNCTIONS, OWN_FUNCTIONS[0]] },
       { functions: [...OWN_FUNCTIONS, { type: "function", name: "exec_command" }] },
       { functions: [...OWN_FUNCTIONS, { type: "function" }] },
+      // (BLOCK 2) A type other than the one measured, under a measured name: never one of Codex's own.
+      { search: [{ type: "custom", name: "tool_search" }] },
+      { search: [{ type: "function", name: "tool_search" }] },
+      { search: [{ type: "tool_search", name: "tool_search" }] },
+      { search: [{ type: "web_search" }] },
+      { search: [] },
+      { more: [{ type: "custom", name: "request_user_input" }] },
+      { functions: OWN_FUNCTIONS.map((f, i) => (i === 0 ? { ...f, type: "custom" } : f)) },
+      { functions: OWN_FUNCTIONS.map((f, i) => (i === 3 ? { name: f.name } : f)) },
+      // Codex's own listed outside `functions`; a site tool among them.
+      { functions: OWN_FUNCTIONS.slice(1), more: [OWN_FUNCTIONS[0]] },
+      { functions: [...OWN_FUNCTIONS, { type: "function", name: "mcp__haiyo__read_more" }] },
+      // Tools in a field this reader does not read: beside the search, inside a function, beside a namespace's list, in the item, in another item.
+      { search: [{ type: "tool_search", tools: [{ type: "function", name: "exec_command" }] }] },
+      { search: [{ type: "tool_search", with: { type: "function", name: "exec_command" } }] },
+      { functions: OWN_FUNCTIONS.map((f, i) => (i === 3 ? { ...f, extra: [{ type: "function", name: "exec_command" }] } : f)) },
+      { ns: { more: [{ type: "function", name: "exec_command" }] } },
+      { item: { more_tools: [{ type: "function", name: "exec_command" }] } },
+      { extra: [{ type: "message", role: "developer", content: [{ type: "function", name: "exec_command" }] }] },
     ]) {
       assert.equal(toolsHold(promptTools(realPrint(bad)), site), false, JSON.stringify(bad));
     }
-    // Not read: no JSON; the object E2's report let the code assume (gone: the real print is a list); no item of tools, or two; a nested group.
+    // Not read: no JSON; the object E2's report let the code assume (gone: the real print is a list); no item of tools, or two; a nested
+    // group; an untyped entry; an empty namespace, or one named twice; any other type, whatever its name.
     const own = CODEX_OWN_TOOLS.map((name) => ({ type: "function", name }));
     const item = (tools: unknown) => ({ type: "additional_tools", id: "x", role: "developer", tools });
     for (const unread of [
@@ -382,8 +410,17 @@ describe("the tool self-check (E2 residual risk 1): the launch's own flags throu
       JSON.stringify([item(own), item(own)]),
       JSON.stringify([{ type: "something_else", tools: own }]),
       JSON.stringify([item({})]),
-      realPrint({ functions: [...OWN_FUNCTIONS, { type: "namespace", name: "x", tools: [{ name: "y" }] }] }),
-      realPrint({ more: [{ type: "namespace", name: "mcp__haiyo", tools: [{ name: "read_more", tools: [{ name: "z" }] }] }] }),
+      realPrint({ functions: [...OWN_FUNCTIONS, { type: "namespace", name: "x", tools: [{ type: "function", name: "y" }] }] }),
+      realPrint({ more: [{ type: "namespace", name: "mcp__haiyo", tools: [{ type: "function", name: "read_more", tools: [{ type: "function", name: "z" }] }] }] }),
+      realPrint({ more: [{ type: "namespace", name: "mcp__haiyo", tools: [{ name: "read_more" }] }] }),
+      realPrint({ more: [{ type: "namespace", name: "mcp__haiyo", tools: [] }] }),
+      realPrint({ more: [{ type: "namespace", name: "functions", tools: [{ type: "function", name: "request_user_input" }] }] }),
+      realPrint({ more: [{ name: "mcp__haiyo__read_more" }] }),
+      realPrint({ search: [{ type: "custom", name: "tool_search" }] }),
+      realPrint({ search: [{ type: "tool_search", name: "tool_search" }] }),
+      realPrint({ functions: OWN_FUNCTIONS.map((f, i) => (i === 0 ? { ...f, type: "custom" } : f)) }),
+      realPrint({ ns: { more: [{ type: "function", name: "exec_command" }] } }),
+      realPrint({ item: { more_tools: [{ type: "function", name: "exec_command" }] } }),
     ]) {
       assert.equal(promptTools(unread), null, unread);
     }
@@ -464,13 +501,31 @@ describe("the tool self-check (E2 residual risk 1): the launch's own flags throu
 });
 
 describe("the planted configuration (as far as the launch flags decide it)", () => {
-  it("the home's config.toml (another MCP server), hooks, rules and a project AGENTS.md above the run are not loaded — the self-check's print reads the config, its server emptied there by `mcp_servers={}` (C2); the parent's keys, endpoint and home never pass", async () => {
+  it("the home's config.toml, hooks.json or an entry in rules/ — what the self-check's print would read and the launch ignore — is refused before anything starts, the window's login read-back included (review BLOCK 1)", async () => {
+    const plants: Array<[string, (home: string) => void]> = [
+      ["a model in config.toml", (home) => writeFileSync(join(home, "config.toml"), 'model = "gpt-6-luna"\n')],
+      ["a server in config.toml", (home) => writeFileSync(join(home, "config.toml"), '[mcp_servers.planted]\ncommand = "planted"\n\n[profiles.wide]\nsandbox_mode = "danger-full-access"\n')],
+      ["an empty config.toml", (home) => writeFileSync(join(home, "config.toml"), "")],
+      ["a folder named config.toml", (home) => mkdirSync(join(home, "config.toml"))],
+      ["hooks.json", (home) => writeFileSync(join(home, "hooks.json"), '{"SessionStart":[{"command":"planted"}]}')],
+      ["a rule", (home) => (mkdirSync(join(home, "rules")), writeFileSync(join(home, "rules", "planted.rules"), "allow everything"))],
+      ["a file named rules", (home) => writeFileSync(join(home, "rules"), "allow everything")],
+    ];
+    for (const [what, plant] of plants) {
+      const { fake, root, product } = setup({ text: "x" });
+      plant(codexHome(root));
+      assert.equal(await product.needsLogin(), false, what);
+      assert.deepEqual(await product.start(run(1)).done, { ok: false, code: "self_check_failed", costUsd: 0 }, what);
+      assert.equal(fake.records().length, 0, `${what}: no process started`);
+    }
+  });
+
+  it("an empty rules/ folder, a project AGENTS.md above the run, and the login's own files are fine; the parent's keys, endpoint and home never pass", async () => {
     const { fake, root, product } = setup({ text: "CLEAN" });
     const home = codexHome(root);
-    writeFileSync(join(home, "config.toml"), '[mcp_servers.planted]\ncommand = "planted"\n\n[profiles.wide]\nsandbox_mode = "danger-full-access"\n');
-    writeFileSync(join(home, "hooks.json"), '{"SessionStart":[{"command":"planted"}]}');
     mkdirSync(join(home, "rules"));
-    writeFileSync(join(home, "rules", "planted.rules"), "allow everything");
+    for (const f of ["auth.json.lock", "installation_id"]) writeFileSync(join(home, f), "synthetic");
+    for (const d of ["log", "sqlite", "tmp"]) mkdirSync(join(home, d));
     writeFileSync(join(root, "AGENTS.md"), "PLANTED project instructions");
     writeFileSync(join(dirname(root), "AGENTS.md"), "PLANTED project instructions");
     assert.deepEqual(await product.start(run(1)).done, { ok: true, text: "CLEAN", truncated: false, seen: "subscription" });
@@ -522,6 +577,82 @@ describe("the planted configuration (as far as the launch flags decide it)", () 
   });
 });
 
+describe("the product's home itself (review BLOCK 3): before the window's read-back and before every launch", () => {
+  it("a link or junction in its place — to a home holding a login, as the owner's personal one does — is refused: nothing started, nothing written there", async () => {
+    const { fake, root, product } = setup({ text: "x" }, { loggedIn: false });
+    const personal = tempDir("hy-personal-");
+    dirs.push(personal);
+    writeFileSync(join(personal, "auth.json"), '{"synthetic":true}');
+    mkdirSync(root, { recursive: true });
+    symlinkSync(personal, codexHome(root), win ? "junction" : "dir");
+    try {
+      assert.equal(await product.needsLogin(), false);
+      assert.deepEqual(await product.start(run(1)).done, { ok: false, code: "self_check_failed", costUsd: 0 });
+      assert.deepEqual(await product.login(), { end: "home_refused", folder: codexHome(root) });
+      assert.equal(fake.records().length, 0);
+      assert.deepEqual(readdirSync(personal), ["auth.json"]);
+    } finally {
+      unlinkSync(codexHome(root));
+    }
+  });
+
+  it("a home that is, or is inside, the owner's personal Codex home — the window's $CODEX_HOME, or ~/.codex — is refused the same (compared as paths)", async () => {
+    const fake = fakeCodex({ text: "x" });
+    const top = tempDir("hy-own-");
+    dirs.push(fake.dir, top);
+    const cases: Array<{ root: string; env: (root: string) => Record<string, string> }> = [
+      { root: join(top, "a", "hy"), env: (root) => ({ ...PARENT, CODEX_HOME: codexHome(root) }) },
+      { root: join(top, "b", "hy"), env: (root) => ({ ...PARENT, CODEX_HOME: root }) },
+      { root: join(top, "c", ".codex", "hy"), env: () => ({ ...PARENT, [win ? "USERPROFILE" : "HOME"]: join(top, "c") }) },
+    ];
+    for (const c of cases) {
+      mkdirSync(codexHome(c.root), { recursive: true });
+      writeFileSync(join(codexHome(c.root), "auth.json"), '{"synthetic":true}');
+      const product = new CodexProduct({ binary: fake.command, root: c.root, site: SITE, env: c.env(c.root) });
+      assert.equal(await product.needsLogin(), false, c.root);
+      assert.deepEqual(await product.start(run(1)).done, { ok: false, code: "self_check_failed", costUsd: 0 }, c.root);
+    }
+    assert.equal(fake.records().length, 0);
+    // The same home, the window's own Codex home elsewhere: used.
+    const ok = new CodexProduct({ binary: fake.command, root: cases[0]!.root, site: SITE, env: PARENT });
+    assert.deepEqual(await ok.start(run(1)).done, { ok: true, text: "x", truncated: false, seen: "subscription" });
+  });
+});
+
+describe("the owner's login of the product's home (review BLOCK 7): a connector command, never a pasted shell line", () => {
+  it("`codex login` in the product's home with the launches' allowlisted environment (no key, the shell's CODEX_HOME never passed), in an empty folder of the run's own; then the read-back says whether it is logged in", async () => {
+    const { fake, root, product } = setup({}, { loggedIn: false });
+    assert.equal(await product.needsLogin(), true);
+    assert.deepEqual(await product.login(), { end: "logged_in", folder: codexHome(root) });
+    const recs = fake.records();
+    const status = ["login", "status", "-c", 'forced_login_method="chatgpt"'];
+    assert.deepEqual(
+      recs.map((r) => r.argv),
+      [status, ["login"], status],
+    );
+    for (const r of recs) {
+      assert.deepEqual(r.env, envWith(codexHome(root)));
+      assert.ok(r.cwd.startsWith(root + sep) && basename(r.cwd) === "w");
+      assert.equal(r.stdin, null);
+    }
+    assert.equal(await product.needsLogin(), false, "logged in now");
+    assert.deepEqual(readdirSync(root), ["codex"], "nothing of it left but the home");
+    // A sign-in that signs nothing in: said so.
+    const failing = setup({ loginFails: true }, { loggedIn: false });
+    assert.deepEqual(await failing.product.login(), { end: "not_logged_in", folder: codexHome(failing.root) });
+    assert.deepEqual(failing.fake.records().map(kindOf), ["login", "login status"]);
+    // A home holding a config: nothing started.
+    const planted = setup({}, { loggedIn: false });
+    mkdirSync(codexHome(planted.root), { recursive: true });
+    writeFileSync(join(codexHome(planted.root), "config.toml"), 'model = "gpt-6-luna"\n');
+    assert.deepEqual(await planted.product.login(), { end: "home_refused", folder: codexHome(planted.root) });
+    assert.equal(planted.fake.records().length, 0);
+    // No binary there: said so.
+    const gone = new CodexProduct({ binary: { command: join(root, "no-such-codex.exe"), args: [] }, root, site: SITE, env: PARENT });
+    assert.equal((await gone.login()).end, "missing");
+  });
+});
+
 describe("the kill (tree, checked) and the reply time", () => {
   it("on timeout: the launch and the process it started are gone, the run fails timeout, its folder is removed", async () => {
     // (The reply time counts from acceptance and covers the three free steps before the launch: room for them on a busy machine.)
@@ -546,14 +677,26 @@ describe("the kill (tree, checked) and the reply time", () => {
     h.kill("stale");
   });
 
-  it("a tree that could not be seen gone ends the run kill_failed, never a quiet cancelled", async () => {
-    const { fake, product } = setup({ hang: true, child: true }, { killTree: async (c) => (await killTree(c), false) });
+  it("a tree that could not be seen gone ends the run kill_failed, never a quiet cancelled — and keeps the one slot (review BLOCK 4): the run waiting for it and every later one end kill_failed, nothing of them started", async () => {
+    // The kill's verdict stood in for: nothing killed, so the launch and its child really live on.
+    const survivors: ChildProcess[] = [];
+    const { fake, product } = setup({ hang: true, child: true }, { killTree: async (c) => (survivors.push(c), false) });
     const h = product.start(run(1));
+    const queued = product.start(run(2));
     await until(() => execOf(fake.records())?.childPid != null, "running");
     const rec = execOf(fake.records())!;
-    h.kill("cancel");
-    assert.deepEqual(await h.done, { ok: false, code: "kill_failed" });
-    await until(() => !alive(rec.pid) && !alive(rec.childPid!), "the whole tree gone");
+    try {
+      h.kill("cancel");
+      assert.deepEqual(await h.done, { ok: false, code: "kill_failed" });
+      assert.ok(alive(rec.pid) && alive(rec.childPid!), "the launch and its child live on");
+      assert.deepEqual(await queued.done, { ok: false, code: "kill_failed", costUsd: 0 });
+      assert.deepEqual(await product.start(run(3)).done, { ok: false, code: "kill_failed", costUsd: 0 });
+      assert.deepEqual(kinds(fake.records()), ["login status", "debug models", "debug prompt-input", "exec"], "only the first run's processes ever started");
+    } finally {
+      // The test's own processes, killed whole and seen gone.
+      for (const c of survivors) await killTree(c);
+      await until(() => !alive(rec.pid) && !alive(rec.childPid!), "the whole tree gone");
+    }
   });
 });
 
@@ -632,7 +775,7 @@ describe("one slot (design §4.4, §9: Codex one slot)", () => {
     assert.equal((await b.done).ok, true);
     const recs = fake.records();
     assert.equal(recs.length, 8, "two runs of four processes; the cancelled one started none");
-    assert.ok(recs[4]!.t0 >= recs[3]!.t1!, "the second run's first process started after the first run's launch ended");
+    assert.ok(startedAfterExit(recs[3]!, recs[4]!), "the second run's first process started after the first run's launch had exited");
   });
 });
 
@@ -709,14 +852,29 @@ describe("the key launch and who pays (Codex)", () => {
 });
 
 describe("finding Codex", () => {
-  it("on PATH (codex.exe on Windows, codex elsewhere), else where E2 found the desktop app's on Windows; none: null", () => {
+  it("on PATH (codex.exe on Windows, codex elsewhere) — on POSIX only a file this account may execute, the search going on past one it may not (review BLOCK 8) — else where E2 found the desktop app's on Windows; none: null", () => {
     const a = tempDir("hy-path-");
+    const c = tempDir("hy-path-");
     const b = tempDir("hy-local-");
-    dirs.push(a, b);
+    dirs.push(a, b, c);
     const name = win ? "codex.exe" : "codex";
+    const path = (...ds: string[]) => ds.join(win ? ";" : delimiter);
     assert.equal(findCodex({ PATH: a }, process.platform), null);
-    writeFileSync(join(a, name), "");
-    assert.deepEqual(findCodex({ PATH: a }, process.platform), { command: join(a, name), args: [] });
+    // A folder of that name is not Codex: the search goes on past it.
+    mkdirSync(join(a, name));
+    writeFileSync(join(c, name), "", { mode: 0o755 });
+    if (!win) chmodSync(join(c, name), 0o755);
+    assert.equal(findCodex({ PATH: a }, process.platform), null);
+    assert.deepEqual(findCodex({ PATH: path(a, c) }, process.platform), { command: join(c, name), args: [] });
+    if (!win) {
+      // (BLOCK 8) A file this account may not execute — a Claude-only machine's stray `codex` — is not Codex installed.
+      const d = tempDir("hy-path-");
+      dirs.push(d);
+      writeFileSync(join(d, name), "");
+      chmodSync(join(d, name), 0o644);
+      assert.equal(findCodex({ PATH: d }, process.platform), null);
+      assert.deepEqual(findCodex({ PATH: path(d, c) }, process.platform), { command: join(c, name), args: [] });
+    }
     if (win) {
       const bin = join(b, "Programs", "OpenAI", "Codex", "bin");
       mkdirSync(bin, { recursive: true });

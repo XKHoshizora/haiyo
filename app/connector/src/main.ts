@@ -1,7 +1,8 @@
+import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { KEY_VARS_SCRUBBED, PRODUCTS, VENDORS, VENDOR_BEFORE_VENDORS, vendorsOf } from "./products/index.ts";
 import { PRODUCT_BEFORE_PRODUCTS } from "./products/ids.ts";
-import { REPLY_MS, type Binary, type BuiltProduct, type ProductRecord, type RunEnd, type Vendor } from "./products/product.ts";
+import { REPLY_MS, type Binary, type BuiltProduct, type LoginEnd, type ProductRecord, type RunEnd, type Vendor } from "./products/product.ts";
 import { CAPABILITIES, ConnectorClient, UNDERSTANDS_PRODUCTS, type ClientEvent } from "./protocol/client.ts";
 import { CLOSE } from "./protocol/frames.ts";
 import { KeyNotPrivate, keyStore, newKey, publicKeyOf, type KeyStore, type StoredKey } from "./protocol/key.ts";
@@ -18,8 +19,9 @@ import { readHidden, takeApiKey, takeApiKeys, windowKey, type Hidden } from "./s
  * process list; typed at the prompt it is in neither. Without `--pair`: connect with the keys kept for that site. `--key`
  * (docs/design/2026-12-08-external-key-billing.md D1): this window also holds the owner's API key of each vendor its products are paid by —
  * taken from the vendor's variable when the window has it, else asked for, nothing of it shown — so others' messages to a key Agent are
- * answered on it. Everything it prints is a plain sentence with the next step — never the code, a key, a token, the machine's name, or
- * anything of a run.
+ * answered on it. `haiyo-connect --login <product>` (review BLOCK 7): that product's own login (`ProductRecord.login`) — the line a window
+ * shows when the product's home has none — and nothing else. Everything it prints is a plain sentence with the next step — never the code,
+ * a key, a token, the machine's name, or anything of a run.
  *
  * ONE CONNECTOR, SEVERAL PRODUCTS (docs/design/2026-12-10-connector-several-products.md): every product is a record of products/index.ts
  * (`PRODUCTS`) — this file reads the list and names none. Pairing claims the products found here; the site binds the connection to the one
@@ -74,6 +76,10 @@ export interface MainIo {
    * launch on it is accepted, and a refused one forgets only what it was (`keyKeeper`).
    */
   connect(o: WindowPlan): Promise<number>;
+  /** (`--login`) Runs `record`'s own login (`ProductRecord.login`) with `binary` under `root`, the terminal handed to it; absent: as is. */
+  login?(record: ProductRecord, binary: Binary, root: string): Promise<LoginEnd>;
+  /** The run root (absent: runroot.ts `defaultRoot`). */
+  root?: string;
   pollEveryMs?: number;
 }
 
@@ -121,6 +127,11 @@ const SAY = {
   /** (§2) The site bound the connection to a product this computer did not say it has: nothing kept. */
   pairedOther: "Haiyo 上选的 AI 产品不是这台电脑上找到的，为了安全这次没有连接。请在 Haiyo 上重新点「连接 Agent」，选这台电脑上装好的产品。",
   notPaired: "这台电脑还没有连接到这个 Haiyo。请在 Haiyo 上点「连接 Agent」，运行网页给出的那一行（带 --pair）。",
+  /** (`--login`, review BLOCK 7) How the product's own login ended, in one line. */
+  loggedIn: (p: string) => `${p} 已经在 haiyo-connect 给它准备的文件夹里登录好了，用 ${p} 的 Agent 现在可以回复（开着的 haiyo-connect 窗口不用重开）。`,
+  notLoggedIn: (p: string) => `${p} 还没有在 haiyo-connect 给它准备的文件夹里登录好。请再运行一次这一行，在打开的网页里完成登录。`,
+  loginHomeRefused: (p: string, folder: string) =>
+    `haiyo-connect 给 ${p} 准备的文件夹 ${folder} 里有不该有的东西（指向别处的链接，或 config.toml、hooks.json、rules、AGENTS.md），为了安全没有登录。请删除这个文件夹（它若是一个链接，只删除链接本身），再运行这一行。`,
   askName: `给这台电脑起个名字（会显示在你的 Haiyo 上，最多 ${MACHINE_MAX} 个字）：`,
   nameAgain: `名字不能空着，也不能超过 ${MACHINE_MAX} 个字，请再输入一次。`,
   mismatch: "两边的核对数字对不上，为了安全这次没有连接。请在 Haiyo 上重新点「连接 Agent」。",
@@ -148,7 +159,7 @@ function siteOf(raw: string | undefined): string | null {
   }
 }
 
-type Args = { site?: string; model?: string; pair?: boolean; key?: boolean; forgetKey?: boolean };
+type Args = { site?: string; model?: string; login?: string; pair?: boolean; key?: boolean; forgetKey?: boolean };
 const FLAGS: Record<string, "pair" | "key" | "forgetKey"> = { "--pair": "pair", "--key": "key", "--forget-key": "forgetKey" };
 
 function parse(argv: string[]): Args | null {
@@ -168,6 +179,7 @@ function parse(argv: string[]): Args | null {
     if (v === undefined) return null;
     if (argv[i] === "--site") o.site = v;
     else if (argv[i] === "--model") o.model = v;
+    else if (argv[i] === "--login") o.login = v;
     else return null;
   }
   return o;
@@ -226,11 +238,43 @@ async function keysOf(io: MainIo, site: string, fromEnv: Readonly<Record<string,
   return { held };
 }
 
+/**
+ * (Review BLOCK 7) `--login <product>`, alone: that product's own login in its home under the run root — run by this connector, never a
+ * shell line the owner pastes (`ProductRecord.login`) — then said in one line. Not a product with a login of its own, or any other flag
+ * beside it: the usage. The run root not this account's alone, or in a git work tree: said, nothing run (as a window says it).
+ */
+async function loginOf(io: MainIo, products: readonly ProductRecord[], args: Args): Promise<number> {
+  const record = products.find((p) => p.id === args.login && p.login !== undefined) ?? null;
+  if (record === null || args.site !== undefined || args.model !== undefined || args.pair === true || args.key === true || args.forgetKey === true) return io.print(SAY.usage), 2;
+  const binary = io.find(record);
+  if (binary === null) return io.print(SAY.noProduct([record.name])), 1;
+  const root = io.root ?? defaultRoot();
+  const unsafe = prepareRoot(root);
+  if (unsafe !== null) return io.print(unsafe === "git" ? ON_LINE.rootInGit(root) : ON_LINE.rootUnsafe(root)), 1;
+  const done = await (io.login ?? ((r: ProductRecord, b: Binary, at: string) => r.login!({ binary: b, root: at })))(record, binary, root);
+  if (done.end === "missing") return io.print(SAY.noProduct([record.name])), 1;
+  if (done.end === "home_refused") return io.print(SAY.loginHomeRefused(record.name, done.folder)), 1;
+  return io.print(done.end === "logged_in" ? SAY.loggedIn(record.name) : SAY.notLoggedIn(record.name)), done.end === "logged_in" ? 0 : 1;
+}
+
+/** This connector's own bin, as the window's lines name it. */
+const BIN = join(import.meta.dirname, "..", "bin", "haiyo-connect.mjs");
+/**
+ * A line that runs this connector with `args` (review BLOCK 7: a product's login is one of these, never a shell line of its own): `node`
+ * and the bin's absolute path, as the page's own lines start it — the path quoted only when it holds a character a shell would read
+ * (single quotes: PowerShell's on Windows, the window's own shell; a POSIX shell's elsewhere).
+ */
+export function connectorLine(args: readonly string[], platform: NodeJS.Platform = process.platform, bin: string = BIN): string {
+  const path = /^[A-Za-z0-9_.\\/:-]+$/.test(bin) ? bin : platform === "win32" ? `'${bin.replaceAll("'", "''")}'` : `'${bin.replaceAll("'", "'\\''")}'`;
+  return ["node", path, ...args].join(" ");
+}
+
 export async function main(argv: string[], io: MainIo): Promise<number> {
   // First, before any child process is started (the keychain, icacls, a product): every vendor's key out of this process's environment.
   const fromEnv = io.takeKeys();
   const products = io.products ?? PRODUCTS;
   const args = parse(argv);
+  if (args !== null && args.login !== undefined) return loginOf(io, products, args);
   if (args === null || args.site === undefined) return io.print(SAY.usage), 2;
   const site = siteOf(args.site);
   if (site === null) return io.print(SAY.badSite), 2;
@@ -339,8 +383,12 @@ export const ON_LINE = {
   keyRefusedKept: (v: Vendor) =>
     `${v.name} 没有接受这个窗口里的 API key（可能填错了，或额度用完了），别人找你的 Agent 会先变成给你的留言。这台电脑上保存的这个 key 没能删除（系统钥匙串可能锁着）。要换 key：在这个窗口里按 Ctrl+C 停下，把那一行里的 --key 换成 --forget-key 运行一次，再运行带 --key 的那一行，粘贴新的 key。`,
   stopped: "已停止，你的 Agent 现在不在线。",
+  /**
+   * (Review BLOCK 4) A product that runs one run at a time keeps that slot after this: its Agents reply again only once the window is
+   * started again — so the next step says so, for every product alike.
+   */
   killFailed: (product: string, process: string) =>
-    `有一次回复用到的 ${product} 进程没能确认全部结束。请打开任务管理器（Mac 上是活动监视器），结束名为 ${process} 的进程；之后 Agent 照常工作。`,
+    `有一次回复用到的 ${product} 进程没能确认全部结束。请打开任务管理器（Mac 上是活动监视器），结束名为 ${process} 的进程，然后在这个窗口里按 Ctrl+C 停下，再运行那一行。`,
   /**
    * (Security S4-3) The folder runs are made in could not be made this account's alone — another account of this computer made it first,
    * or left an entry of its own on it: nothing is run there, and nothing is connected.
@@ -358,8 +406,9 @@ export const ON_LINE = {
   productMissing: (product: string) =>
     `这台电脑上没有找到 ${product}，用 ${product} 的 Agent 现在不能回复（其他 Agent 照常）。装好 ${product} 后，在这个窗口里按 Ctrl+C 停下，再运行这一行。`,
   /**
-   * A product whose launches read a login of their own (products/product.ts `loginCommand`) finds none there: its Agents cannot reply until
-   * the owner runs the line once; each run reads the login again, so this window goes on as it is. Said once, at the start.
+   * A product whose launches read a login of their own (products/product.ts `needsLogin`) finds none there: its Agents cannot reply until
+   * the owner runs the line once — this connector's `--login` (`connectorLine`); each run reads the login again, so this window goes on as
+   * it is. Said once, at the start.
    */
   loginNeeded: (product: string, command: string) =>
     `${product} 在 haiyo-connect 给它准备的文件夹里还没有登录（不用你平时的登录），用 ${product} 的 Agent 现在不能回复（其他 Agent 照常）。请另开一个终端窗口，运行下面这一行，在打开的网页里登录一次；登录好以后这个窗口不用重开：\n${command}`,
@@ -443,7 +492,7 @@ export function bounded(record: ProductRecord, product: BuiltProduct): BuiltProd
     start: (run) => product.start(run),
     canLaunch: (billing, budgetUsd) => !(billing === "key" && budgetUsd !== null && budgetUsd !== undefined) && (product.canLaunch?.(billing, budgetUsd) ?? true),
     ...(product.probeLogin === undefined ? {} : { probeLogin: () => product.probeLogin!() }),
-    ...(product.loginCommand === undefined ? {} : { loginCommand: () => product.loginCommand!() }),
+    ...(product.needsLogin === undefined ? {} : { needsLogin: () => product.needsLogin!() }),
   };
 }
 
@@ -565,11 +614,12 @@ export function connectForReal(
       };
       process.once("SIGINT", stop);
       process.once("SIGTERM", stop);
-      // A product whose launches read a login of their own, none there yet: the line that makes it, said once (its runs read it again).
+      // A product whose launches read a login of their own, none there yet: the line that makes it — this connector's `--login`, never a
+      // shell line of its own (review BLOCK 7) — said once (its runs read it again).
       for (const i of instances.values()) {
-        void i.product.loginCommand?.().then(
-          (command) => {
-            if (command !== null && !stopped) print(ON_LINE.loginNeeded(i.record.name, command));
+        void i.product.needsLogin?.().then(
+          (needed) => {
+            if (needed && !stopped) print(ON_LINE.loginNeeded(i.record.name, connectorLine(["--login", i.record.id])));
           },
           () => {},
         );
@@ -622,6 +672,11 @@ export async function run(argv: string[]): Promise<number> {
       connect: (o) => {
         rl.close();
         return connectForReal(print, store, defaultRoot(), apiKeys)(o);
+      },
+      login: (record, binary, root) => {
+        // The terminal is the product's sign-in's alone: the line reader lets go of it first.
+        rl.close();
+        return record.login!({ binary, root });
       },
     });
   } finally {

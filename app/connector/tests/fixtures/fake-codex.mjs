@@ -2,6 +2,8 @@
 // launches it as the product's binary. It records every invocation — argv, env, cwd, stdin, the files its flags name, when it started and
 // ended — into `record-<n>.json` beside itself, and answers as E2 measured codex-cli 0.172.0 does
 // (.superpowers/sdd/2026-11-22-polish/ext-exp-E2-codex.md) and the controller's real-machine check saw codex-cli 0.174.0 do (C2, 2026-12-10):
+//   login                   the owner's sign-in (C1), as if done in the browser: writes a synthetic `auth.json` into $CODEX_HOME, exit 0 —
+//                           or, `loginFails`, nothing written, exit 1
 //   login status            exit 0 "Logged in using ChatGPT" when $CODEX_HOME holds a login (`auth.json`), else exit 1 "Not logged in" (Q7)
 //   debug models --bundled  the bundled catalog: every model with code mode, sub-agents and apply_patch (Q2)
 //   debug prompt-input …    exit 2 "error: unexpected argument '--ignore-user-config' found" (on stderr) given either exec-only flag (C2).
@@ -30,7 +32,8 @@
 //   extraTool: one more function in the prompt print;  printShape: "unreadable" | "noTools" — a print the connector cannot read
 //   deferred: the print's deferred namespaces in place of the configured servers' ([]: no such message)
 //   promptFails / modelsFails: that helper exits 1;  bundled: replaces the bundled catalog's print
-//   key: the API key the vendor accepts (in CODEX_API_KEY) for a key launch
+//   key: the API key the vendor accepts (in CODEX_API_KEY) for a key launch;  loginFails: `login` signs nothing in
+// Each record also says which earlier invocations' pids were still running when this one started (`live`).
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, parse } from "node:path";
@@ -69,6 +72,22 @@ const read = (p) => {
   }
 };
 
+/** Whether process `pid` is running. */
+const running = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+};
+const t0 = Date.now();
+/** The earlier invocations' pids still running as this one starts. */
+const live = readdirSync(here)
+  .filter((f) => /^record-\d+\.json$/.test(f))
+  .map((f) => JSON.parse(readFileSync(join(here, f), "utf8")).pid)
+  .filter(running);
+
 const rec = {
   argv,
   env: { ...process.env },
@@ -78,7 +97,8 @@ const rec = {
   instructions: read(conf("model_instructions_file")),
   stdin: null,
   childPid: null,
-  t0: Date.now(),
+  live,
+  t0,
   t1: null,
 };
 const save = () => {
@@ -180,7 +200,13 @@ function promptInput() {
 }
 
 const sub = argv.slice(0, 2).join(" ");
-if (sub === "login status") {
+if (argv.length === 1 && argv[0] === "login") {
+  if (scenario.loginFails) done(1);
+  else {
+    writeFileSync(join(home, "auth.json"), '{"synthetic":true}');
+    done(0);
+  }
+} else if (sub === "login status") {
   const forced = conf("forced_login_method");
   const loggedIn = forced === "chatgpt" && existsSync(join(home, "auth.json"));
   done(loggedIn ? 0 : 1, loggedIn ? "Logged in using ChatGPT\n" : "Not logged in\n");

@@ -84,7 +84,9 @@ async function until(gone: () => boolean, ms: number): Promise<boolean> {
  *    it in the group — then the group probed (`kill(-pgid, 0)`: ESRCH once nobody is left).
  *  - Windows: `taskkill /PID <pid> /T /F`, its exit status read; the root re-checked either way (a zero status is not taken on trust).
  *    128 is "no such process": the root is gone. A root that exited by itself leaves no tree `/T` can find; its children are the
- *    product's own (the MCP shim ends with the relay — mcp-shim.ts).
+ *    product's own (the MCP shim ends with the relay — mcp-shim.ts). A `taskkill` that could not start is tried again (the tree still
+ *    whole under its live root for it to find); never started at all, the root alone is killed — and that is NEVER reported gone: the
+ *    root's pid says nothing of its descendants (review BLOCK 5).
  */
 export async function killTree(child: ChildProcess, deps: Partial<KillDeps> = {}): Promise<boolean> {
   const d: KillDeps = { ...realDeps, ...deps };
@@ -93,14 +95,12 @@ export async function killTree(child: ChildProcess, deps: Partial<KillDeps> = {}
   if (d.platform === "win32") {
     for (let i = 0; i < ATTEMPTS; i++) {
       const status = await d.taskkill(["/PID", String(pid), "/T", "/F"]);
-      if (status === null) {
-        try {
-          child.kill("SIGKILL");
-        } catch {
-          // checked below
-        }
-      }
-      if (await until(() => !d.alive(pid), d.settleMs)) return true;
+      if (status !== null && (await until(() => !d.alive(pid), d.settleMs))) return true;
+    }
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // the root's end is not what is reported: unverified either way
     }
     return false;
   }

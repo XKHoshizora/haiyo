@@ -113,16 +113,35 @@ describe("Codex on a subscription (FORMS, 2026-12-11)", () => {
     expect(await runsIn(dm.conversationId)).toEqual([]);
     expect(await receiptsOf(ned, dm.conversationId, direct.json.message.seq as number)).toEqual([{ agentId: y, state: "waiting", text: WAITING_COPY.receipt(NAME, "主人乙") }]);
 
-    // The owner's 留言 list: `full` — releasable; 让它处理 of mia's call queues one run in her lane, asked by the owner's release.
+    // The owner's 留言 list: `full` — releasable; both calls, each found by its conversation.
     const list = await call(a, "GET", `/api/agents/${y}/waiting`);
     expect(list.json).toMatchObject({ form: "full", releasable: true });
-    const calls = (list.json.groups as Array<{ calls: Array<{ id: string; seq: number }> }>).flatMap((x) => x.calls);
-    expect(calls).toHaveLength(2);
-    const mine = calls.filter((c) => c.seq === seq);
-    expect(mine).toHaveLength(1);
+    const groups = list.json.groups as Array<{ conversation: { id: string }; calls: Array<{ id: string; seq: number }> }>;
+    expect(groups.flatMap((x) => x.calls)).toHaveLength(2);
+    const callsIn = (conversationId: string) => groups.filter((x) => x.conversation.id === conversationId).flatMap((x) => x.calls);
+    const mine = callsIn(g);
+    const theirs = callsIn(dm.conversationId);
+    expect(mine.map((c) => c.seq)).toEqual([seq]);
+    expect(theirs.map((c) => c.seq)).toEqual([direct.json.message.seq]);
+
+    // (Review HARDEN) A visitor — the one whose message waits, or the one whose call waits — releases nothing: the 404 of an Agent that is
+    // not theirs, and no run anywhere.
+    const allRuns = async () => Number((await db.query<{ n: string }>("select count(*)::text as n from agent_runs where agent_id = $1", [y])).rows[0]!.n);
+    for (const visitor of [ned, mia]) {
+      const tried = await call(visitor, "POST", `/api/agents/${y}/waiting/release`, { calls: [mine[0]!.id, theirs[0]!.id] });
+      expect(tried.status).toBe(404);
+    }
+    expect(await allRuns()).toBe(0);
+
+    // 让它处理 of mia's call queues one run in her lane, asked by the owner's release; then the person's own message, the same.
     const released = await call(a, "POST", `/api/agents/${y}/waiting/release`, { calls: [mine[0]!.id] });
     expect(released.status).toBe(200);
     expect(released.json.calls).toEqual([{ id: mine[0]!.id, outcome: "queued", runId: expect.any(String) }]);
     expect(await runsIn(g)).toEqual([{ status: "queued", caller: mia.id, lane: "others" }]);
+    const releasedDm = await call(a, "POST", `/api/agents/${y}/waiting/release`, { calls: [theirs[0]!.id] });
+    expect(releasedDm.status).toBe(200);
+    expect(releasedDm.json.calls).toEqual([{ id: theirs[0]!.id, outcome: "queued", runId: expect.any(String) }]);
+    expect(await runsIn(dm.conversationId)).toEqual([expect.objectContaining({ status: "queued", caller: ned.id })]);
+    expect(await allRuns()).toBe(2);
   });
 });

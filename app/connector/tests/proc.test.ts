@@ -108,6 +108,29 @@ describe("killTree", () => {
     const { deps } = windows([null], Number.POSITIVE_INFINITY);
     assert.equal(await killTree(child(), deps), false);
   });
+
+  it("Windows (review BLOCK 5): taskkill that never started — the root killed alone and then gone is still NOT reported gone: its descendants were never seen", async () => {
+    const kills: unknown[] = [];
+    let rootKilled = false;
+    const root = { pid: 4243, exitCode: null, signalCode: null, kill: (sig: unknown) => (kills.push(sig), (rootKilled = true)) } as unknown as ChildProcess;
+    const calls: string[][] = [];
+    const deps: Partial<KillDeps> = {
+      platform: "win32",
+      taskkill: async (args) => (calls.push(args), null),
+      alive: () => !rootKilled,
+      settleMs: 1,
+    };
+    assert.equal(await killTree(root, deps), false);
+    assert.equal(calls.length, 2, "taskkill tried twice first");
+    assert.deepEqual(kills, ["SIGKILL"], "then the root alone");
+    assert.equal(rootKilled, true);
+  });
+
+  it("Windows: a taskkill that could not start the first time and ran the second is checked as ever", async () => {
+    const { deps, calls } = windows([null, 0], 2);
+    assert.equal(await killTree(child(), deps), true);
+    assert.equal(calls.length, 2);
+  });
 });
 
 describe("the helpers' environment (review BLOCK 3)", () => {

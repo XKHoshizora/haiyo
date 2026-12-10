@@ -6,16 +6,16 @@
 // own runs; `--model` for one product only; keys and their forgetting per vendor; two Codex connections of a window never launch at once.
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { KeychainApiKeys, VENDOR_ID_BEFORE_VENDORS, type ApiKeyStore, type ForgetOutcome } from "../src/apikey.ts";
-import { connectForReal, main, ON_LINE, takeKeysAtStart, type MainIo, type WindowPlan } from "../src/main.ts";
+import { connectForReal, connectorLine, main, ON_LINE, takeKeysAtStart, type MainIo, type WindowPlan } from "../src/main.ts";
 import { PRODUCT_BEFORE_PRODUCTS } from "../src/products/ids.ts";
 import { KEY_ENV } from "../src/cli/codex.ts";
-import { CODEX_SLOTS, CodexProduct, codexHome, loginLine } from "../src/products/codex.ts";
+import { CODEX_SLOTS, CodexProduct, codexHome } from "../src/products/codex.ts";
 import { ANTHROPIC, CLAUDE_CODE, CODEX, KEY_VARS_SCRUBBED, PRODUCTS, VENDORS } from "../src/products/index.ts";
 import type { Binary, BuildOptions, BuiltProduct, ProductRecord, RunEnd, RunInput, Vendor } from "../src/products/product.ts";
 import { ConnectorClient, SUBPROTOCOL } from "../src/protocol/client.ts";
@@ -23,7 +23,7 @@ import { FileKeyStore, newKey, type KeyStore, type StoredKey } from "../src/prot
 import { pairingCheck, waitForConfirmation } from "../src/protocol/pairing.ts";
 import type { OpenSocket, WsSocket } from "../src/protocol/ws.ts";
 import { takeApiKeys } from "../src/secret.ts";
-import { fakeCodex, kindOf } from "./codex-helpers.ts";
+import { fakeCodex, kindOf, startedAfterExit } from "./codex-helpers.ts";
 import { envelope, fakeClaude, mcp, removeDir, tempDir, until } from "./helpers.ts";
 
 const dirs: string[] = [];
@@ -917,7 +917,7 @@ describe("Codex, the second product: registered, bound at pairing, served by the
     await until(() => w.printed.some((l) => l.startsWith(LOGIN_HEAD)), "the login line");
     assert.deepEqual(
       w.printed.filter((l) => l.startsWith(LOGIN_HEAD)),
-      [ON_LINE.loginNeeded("Codex", loginLine(fake.command, codexHome(root)))],
+      [ON_LINE.loginNeeded("Codex", connectorLine(["--login", "codex"]))],
     );
     // The owner logs the product's home in (in another window); the next run reads it.
     logIn(root);
@@ -1039,16 +1039,72 @@ describe("Codex, the second product: registered, bound at pairing, served by the
     // After the start's read-back: two runs of four processes each — the second's first only once the first's launch ended.
     const recs = fake.records().slice(1).sort((x, y) => x.t0 - y.t0);
     assert.deepEqual(recs.map(kindOf), ["login status", "debug models", "debug prompt-input", "exec", "login status", "debug models", "debug prompt-input", "exec"]);
-    assert.ok(recs[4]!.t0 >= recs[3]!.t1!, "the second run's first process started after the first run's launch ended");
+    assert.ok(startedAfterExit(recs[3]!, recs[4]!), "the second run's first process started after the first run's launch had exited");
     assert.equal(await w.close(), 1);
   });
 
-  it("the login line the window shows: PowerShell on Windows, a POSIX shell elsewhere — the home for that line alone, every path quoted literally", () => {
-    assert.equal(
-      loginLine({ command: "C:\\Users\\o'k\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe", args: [] }, "C:\\hy\\0a1b2c3d\\codex", "win32"),
-      "$env:CODEX_HOME = 'C:\\hy\\0a1b2c3d\\codex'; & 'C:\\Users\\o''k\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe' login; Remove-Item Env:CODEX_HOME",
-    );
-    assert.equal(loginLine({ command: "/usr/local/bin/codex", args: [] }, "/tmp/hy-501/codex", "darwin"), "CODEX_HOME='/tmp/hy-501/codex' '/usr/local/bin/codex' login");
-    assert.equal(loginLine({ command: "/opt/it's/codex", args: [] }, "/tmp/hy-501/codex", "linux"), "CODEX_HOME='/tmp/hy-501/codex' '/opt/it'\\''s/codex' login");
+  it("the login line the window shows is this connector's own `--login codex` (review BLOCK 7): node and its bin — no variable set, no product binary named — the path quoted only when a shell would read it", () => {
+    const args = ["--login", "codex"];
+    assert.equal(connectorLine(args, "win32", "E:\\Agent-Family\\app\\connector\\bin\\haiyo-connect.mjs"), "node E:\\Agent-Family\\app\\connector\\bin\\haiyo-connect.mjs --login codex");
+    assert.equal(connectorLine(args, "win32", "C:\\Users\\o'k mo\\hc\\bin\\haiyo-connect.mjs"), "node 'C:\\Users\\o''k mo\\hc\\bin\\haiyo-connect.mjs' --login codex");
+    assert.equal(connectorLine(args, "darwin", "/Users/ok/hc/bin/haiyo-connect.mjs"), "node /Users/ok/hc/bin/haiyo-connect.mjs --login codex");
+    assert.equal(connectorLine(args, "linux", "/home/o'k/$x/bin/haiyo-connect.mjs"), "node '/home/o'\\''k/$x/bin/haiyo-connect.mjs' --login codex");
+    // This connector's own bin by default.
+    const line = connectorLine(args);
+    assert.ok(line.startsWith("node ") && line.endsWith(" --login codex"), line);
+    assert.match(line, /[\\/]app[\\/]connector[\\/]bin[\\/]haiyo-connect\.mjs'? --login codex$/);
+  });
+
+  it("`--login codex` (review BLOCK 7): Codex's own login, run by the connector in the product's home with the launches' allowlisted environment — the shell's keys never reach it, its CODEX_HOME is never touched — then said in one line; alone, or the usage", async () => {
+    const fake = fakeCodex({});
+    const mine = tempDir("hy-mine-");
+    dirs.push(fake.dir, mine);
+    const root = runRoot();
+    const t = io({ products: PRODUCTS });
+    t.value.find = installedHere({ codex: fake.command });
+    t.value.root = root;
+    const shell = { OPENAI_API_KEY: process.env.OPENAI_API_KEY, CODEX_API_KEY: process.env.CODEX_API_KEY, CODEX_HOME: process.env.CODEX_HOME };
+    process.env.OPENAI_API_KEY = "sk-never-shell";
+    process.env.CODEX_API_KEY = "sk-never-shell-codex";
+    process.env.CODEX_HOME = mine;
+    try {
+      assert.equal(await main(["--login", "codex"], t.value), 0);
+      assert.deepEqual(t.printed, ["Codex 已经在 haiyo-connect 给它准备的文件夹里登录好了，用 Codex 的 Agent 现在可以回复（开着的 haiyo-connect 窗口不用重开）。"]);
+      const recs = fake.records();
+      assert.deepEqual(recs.map(kindOf), ["login", "login status"]);
+      for (const r of recs) {
+        assert.equal(r.env.CODEX_HOME, codexHome(root));
+        assert.deepEqual(Object.keys(r.env).filter((k) => /OPENAI|ANTHROPIC|CODEX_API|TOKEN/i.test(k)), []);
+      }
+      assert.equal(process.env.CODEX_HOME, mine, "the shell's own CODEX_HOME untouched");
+      assert.deepEqual(readdirSync(mine), [], "nothing written to the owner's own home");
+      assert.deepEqual(readdirSync(codexHome(root)), ["auth.json"]);
+      // A sign-in that signs nothing in: said so, exit 1.
+      rmSync(join(codexHome(root), "auth.json"));
+      fake.scenario({ loginFails: true });
+      assert.equal(await main(["--login", "codex"], t.value), 1);
+      assert.equal(t.printed.at(-1), "Codex 还没有在 haiyo-connect 给它准备的文件夹里登录好。请再运行一次这一行，在打开的网页里完成登录。");
+      // A home holding a config: nothing started, said with the folder.
+      writeFileSync(join(codexHome(root), "config.toml"), 'model = "gpt-6-luna"\n');
+      const before = fake.records().length;
+      assert.equal(await main(["--login", "codex"], t.value), 1);
+      assert.equal(fake.records().length, before);
+      const said = t.printed.at(-1) ?? "";
+      assert.ok(said.startsWith(`haiyo-connect 给 Codex 准备的文件夹 ${codexHome(root)} 里有不该有的东西`), said);
+    } finally {
+      for (const [k, v] of Object.entries(shell)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+    // Alone, of a product with a login of its own — or the usage; not installed: said.
+    for (const argv of [["--login", "codex", "--site", SITE], ["--login", "codex", "--pair"], ["--login", "codex", "--forget-key"], ["--login", "claude_code"], ["--login", "nope"], ["--login"]]) {
+      assert.equal(await main(argv, t.value), 2, argv.join(" "));
+    }
+    const none = io({ products: PRODUCTS });
+    none.value.find = installedHere({});
+    none.value.root = root;
+    assert.equal(await main(["--login", "codex"], none.value), 1);
+    assert.equal(none.printed.at(-1), "这台电脑上没有找到 Codex。请先安装 Codex 并登录，再运行这一行。");
   });
 });

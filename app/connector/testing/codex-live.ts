@@ -20,6 +20,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deferredNamespaces, findCodex, printHolds, promptTools } from "../src/cli/codex.ts";
+import { connectorLine } from "../src/main.ts";
 import { CodexProduct, codexHome } from "../src/products/codex.ts";
 import type { RunInput } from "../src/products/product.ts";
 import { defaultRoot } from "../src/runroot.ts";
@@ -38,8 +39,8 @@ const SITE_TOOLS = ["read_more", "read_attachment"];
 if (cmd === "home") {
   const home = codexHome(root);
   say(`the product's Codex home: ${home}`);
-  say(`log it in once (PowerShell): $env:CODEX_HOME = "${home}"; codex login; Remove-Item Env:CODEX_HOME`);
-  say(`(it must hold no AGENTS.md / AGENTS.override.md; it exists: ${existsSync(home)})`);
+  say(`log it in once: ${connectorLine(["--login", "codex"])}`);
+  say(`(it must be a folder of its own — no link — holding no AGENTS.md / AGENTS.override.md / config.toml / hooks.json / rules entry; it exists: ${existsSync(home)})`);
   process.exit(0);
 }
 if (cmd !== "check" && cmd !== "ask") {
@@ -171,7 +172,7 @@ for (let n = 1; files.includes(`${n}.argv.json`); n++) {
     detail =
       tools === null
         ? `print NOT READ by promptTools — its shape is in ${n}.out.txt`
-        : `tools: ${tools.map((t) => (t.tools === null ? t.name : `${t.name}{${t.tools.join(",")}}`)).join(", ")}; deferred: ${deferred === null ? "NOT READ" : deferred.join(", ") || "(none)"} — hold: ${printHolds(out, SITE_TOOLS)}`;
+        : `tools: ${tools.map((t) => (t.type === "tool_search" ? "(tool_search)" : t.namespace === null ? t.name : `${t.namespace}.${t.name}`)).join(", ")}; deferred: ${deferred === null ? "NOT READ" : deferred.join(", ") || "(none)"} — hold: ${printHolds(out, SITE_TOOLS)}`;
   } else if (kind === "exec") {
     const kinds = out
       .split("\n")
