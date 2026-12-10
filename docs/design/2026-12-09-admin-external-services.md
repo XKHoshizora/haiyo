@@ -147,41 +147,44 @@ changed (one error line says so). With no deployment key there is no spare, and 
 
 ## Revision 5 (2026-12-10) — push moved in: the signing key and its id are ONE stored value
 
-Design only, for review. The owner: do it (2026-12-10).
+Design, second form — rewritten after the independent review (Codex, 2026-12-10: six findings, all checked against the code and
+taken; the review's remedies for one of them made the design longer, so that part is removed instead). The owner: do it.
 
 **Why push was left out of revision 4.** Apple's push takes two things that belong together: the signing key (the `.p8` file's text)
-and that key's id (ten characters, sent in every token's header). A page with two rows — or one row holding the key while the id
-stays a deployment variable — has a moment, and a mistake, in which the new key is signed under the old id: Apple answers 403
-`InvalidProviderToken` and every phone goes silent. The team id and the bundle id are not secrets and do not change when a key is
-rotated; they stay deployment variables.
+and that key's id (ten characters, sent in every token's header). Changed apart, the new key is signed under the old id, Apple
+answers 403 and every phone goes silent. The team id and the bundle id are not secrets and do not change with a key; they stay
+deployment variables.
 
 **The whole of it**
 
-1. **One slot, `push`**, row 手机推送（iOS 通知）, there while Apple's settings are present. What is sealed is one value: the JSON
-   `{"keyId","p8"}`. There is no way to store one without the other, so they cannot disagree. Same table, sealing, audit and
-   last-four rule as every slot (the last four shown are the **key id's** — it is not a secret and it is what the owner sees in
-   Apple's console; nothing of the `.p8` is ever shown).
-2. **更换** asks for both in one dialog: the key id and the `.p8` (pasted, or the file chosen — read in the browser, sent once, kept
-   nowhere there, as revision 2 §1). Before anything is stored the command checks what start-up checks today (`APPLE_ID_SHAPES`,
-   `apnsKeyPem`: ten capitals and digits; a P-256 private key). A pair that fails is refused with which of the two is wrong, and
-   nothing is stored.
-3. **Read at each use.** The push sender takes the pair through the lookup when it signs a token instead of once at start. A changed
-   pair drops the token held in memory, so the next push is signed with the new one (Apple allows a new token at most every 20
-   minutes per key — a change is one new token; nothing here re-signs in a loop).
-4. **测试** signs a token with the pair as it would be used and sends one request for a device token that cannot exist. Apple checks
-   the token first: `400 BadDeviceToken` means the pair, the team id and the topic are accepted (works); `403 InvalidProviderToken`
-   / `ExpiredProviderToken` means refused; no answer means unreachable. Nothing reaches a phone, nothing costs.
-5. **A wrong pair cannot silence the site** (as revision 4's addendum for mail): when Apple refuses the back office's pair with
-   `InvalidProviderToken` and the deployment carries a pair of its own, that push and every next one is signed with the deployment's
-   until the back office's is changed; one log line (`site_key_refused`, slot only), and the page shows 被拒绝，正在用部署变量.
-   Without a deployment pair, pushes pause as they do today on that answer.
-6. **清除** means "use the deployment variables again" (`APNS_KEY_ID` + `APNS_KEY_P8`), live at once.
+1. **One slot, `push`**, row 手机推送（iOS 通知）, there whenever the team id and bundle id are set — also when the deployment
+   carries no key at all, so a site's first pair can be entered on the page (start-up builds the push sender on those two ids alone;
+   whether a pair exists is found at each send, review §2). What is sealed is one value, the JSON `{"keyId","p8"}`: no way to store
+   one without the other. It travels in the command's one secret field `value` (the dialog keeps only that field out of the
+   browser's storage, review §6); the page shows the key id's last four — it is what Apple's console shows — and nothing of the `.p8`.
+2. **更换** asks for both in one dialog (the `.p8` pasted or chosen as a file, read in the browser, both inputs cleared after the
+   answer). The command checks what start-up checks today (ten capitals and digits; a P-256 private key) and refuses a pair that
+   fails, saying which of the two is wrong. Nothing is stored then.
+3. **One credential at a time, numbered.** The sender holds the pair it is using and a number that goes up whenever the pair in
+   effect changes (更换, 清除; compared by id and key text at each send, so a change is seen before the pause check and before the
+   held token is reused, review §3). When the number goes up: the held token is dropped, both hosts' connections are retired (their
+   streams finish; new sends open new connections) and their pauses are cleared. Every request carries its number; a refusal that
+   comes back for an older number changes nothing (review §4). An identical pair saved again changes nothing.
+4. **No automatic fall-back to the deployment's pair.** Mail has one because a wrong mail key locks the operator out of their own
+   recovery; a wrong push pair locks nobody out, and Apple's refusals are per environment, so a fall-back would need its own state
+   per host (review §5). Instead the way back is 清除 — the deployment's pair again, at once — and the row tells the truth:
+5. **The row shows what Apple last said**, per environment the site has devices in: 正式环境：最近一次送达成功 · 2 分钟前 /
+   被苹果拒绝（密钥或编号不对）· 5 分钟前 / 还没有发过. That is the proof a pair works — a real push delivered with it — and it needs
+   no test phone. **测试** only catches the plainly wrong: it signs a token and sends one request for a device that cannot exist to
+   each host; `403 InvalidProviderToken` (or the token's other 403s) → 被拒绝; anything else → 苹果没有拒绝这把密钥；有通知送达后
+   上面会显示成功. It never says "works" (review §1: a 400 for the device does not prove the key may send to this app).
+6. **Rotation, said on the page in one line**: 在苹果后台新建密钥 → 这里更换 → 等上面出现送达成功 → 再去苹果后台吊销旧的.
 
-**What stays out.** The team id, bundle id and which Apple environment a device registered with: unchanged. No second key kept "for
-overlap": Apple lets the old and the new key both sign until the old one is revoked in its console, so the order is — make the new
-key at Apple, 更换 here, 测试, then revoke the old one there. The page says that in one line.
+**What stays out.** Team id, bundle id, which environment a device registered with. No second key kept for overlap (Apple lets old
+and new both sign until the old is revoked).
 
-**Tests.** A pair set on the page signs the next push without a restart (the token's `kid` is the new id); a key id with a foreign
-`.p8` cannot be stored apart (the command takes both or neither); a refused back-office pair falls back to the deployment's and says
-so once; neither the `.p8` nor the token appears in any log line, audit row, receipt or error; 测试 against a fake Apple that answers
-400 / 403 / nothing gives works / refused / unreachable.
+**Tests.** A first pair entered on a site with no deployment key sends the next push without a restart, and after a restart; a pair
+changed one minute after a token was issued signs the next push with the new id on a new connection; a refusal arriving late for the
+old pair pauses nothing; an identical re-save keeps the token; id and key cannot be stored apart; the `.p8` and the token appear in
+no log line, audit row, receipt, error, browser storage entry or proof request (paste and file); 测试 against a fake Apple answering
+403 / 400 / nothing; the row's last answer per environment.
