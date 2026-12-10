@@ -16,18 +16,18 @@ describe("mail configuration", () => {
     expect(c.mail).toBeUndefined();
   });
 
-  test("resend needs RESEND_API_KEY and MAIL_FROM, and start-up names the one that is missing", () => {
+  test("resend needs MAIL_FROM, and start-up says so; its key is not asked for at start (it may be in the back office: src/site-keys.ts, slot mail)", () => {
     const resend = { ...base, MAIL_MODE: "resend" };
-    expect(() => loadConfig(resend)).toThrow(/RESEND_API_KEY/);
+    expect(() => loadConfig(resend)).toThrow(/MAIL_FROM/);
     expect(() => loadConfig({ ...resend, RESEND_API_KEY: KEY })).toThrow(/MAIL_FROM/);
-    expect(() => loadConfig({ ...resend, MAIL_FROM: "A <a@mail.example>" })).toThrow(/RESEND_API_KEY/);
-    expect(() => loadConfig({ ...resend, RESEND_API_KEY: "", MAIL_FROM: "A <a@mail.example>" })).toThrow(/RESEND_API_KEY/);
+    for (const key of [{}, { RESEND_API_KEY: "" }, { RESEND_API_KEY: KEY }]) expect(loadConfig({ ...resend, ...key, MAIL_FROM: "A <a@mail.example>" }).mailMode).toBe("resend");
   });
 
-  test("resend with both: the key, the sender and the optional reply-to are read", () => {
+  test("resend: the sender and the optional reply-to are read — the key is not kept in the configuration (it is read at each delivery)", () => {
     const c = loadConfig({ ...base, MAIL_MODE: "resend", RESEND_API_KEY: KEY, MAIL_FROM: "Haiyo <no-reply@mail.example>", MAIL_REPLY_TO: "help@mail.example" });
     expect(c.mailMode).toBe("resend");
-    expect(c.mail).toEqual({ apiKey: KEY, from: "Haiyo <no-reply@mail.example>", replyTo: "help@mail.example" });
+    expect(c.mail).toEqual({ from: "Haiyo <no-reply@mail.example>", replyTo: "help@mail.example" });
+    expect(JSON.stringify(c, (_, v: unknown) => (typeof v === "bigint" ? String(v) : v))).not.toContain(KEY);
     expect(loadConfig({ ...base, MAIL_MODE: "resend", RESEND_API_KEY: KEY, MAIL_FROM: "a@mail.example" }).mail?.replyTo).toBeUndefined();
   });
 

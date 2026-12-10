@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { loadConfig, SERVICE_SECRET_VARIABLES } from "../src/config.ts";
 import type { Queryable } from "../src/db.ts";
 import { KeyUnreadableError, openKey, openSiteKey, sealKey, sealSiteKey } from "../src/providers/crypto.ts";
-import { chatModelSlot, createSiteKeys, HOLD_MS, isServiceSecret, isSiteKeySlot, judgeSlots, keyNow, last4Of, siteKey, siteKeyUses, storeSiteKey, variableSiteKey } from "../src/site-keys.ts";
+import { chatModelSlot, createSiteKeys, HOLD_MS, isServiceSecret, isSiteKeySlot, judgeSlots, keyNow, last4Of, MAIL_KEY_VARIABLE, siteKey, siteKeyUses, storeSiteKey, useVariableKey, variableSiteKey } from "../src/site-keys.ts";
 
 /**
  * The site's keys for outside services (docs/design/2026-12-09-admin-external-services.md, revisions 2 and 3), without a database: the
@@ -133,6 +133,19 @@ describe("which uses the configuration has (revision 3: slots; 3b: their ids are
     expect(siteKeyUses({})).toEqual([]);
   });
 
+  it("the mail's use is there while mail is delivered (MAIL_MODE=resend), last, its variable RESEND_API_KEY; not while it is only written (outbox)", () => {
+    const resend = { MAIL_MODE: "resend", MAIL_FROM: "Haiyo <no-reply@mail.example>" };
+    expect(siteKeyUses(config(resend)).map((u) => u.slot)).toEqual([M, J, "mail"]);
+    expect(siteKeyUses(config(resend)).at(-1)).toEqual({ slot: "mail", purpose: "mail", ordinal: 1, variable: "RESEND_API_KEY" });
+    expect(MAIL_KEY_VARIABLE).toBe("RESEND_API_KEY");
+    expect(siteKeyUses(loadConfig({ ...base, ...resend }))).toEqual([{ slot: "mail", purpose: "mail", ordinal: 1, variable: "RESEND_API_KEY" }]);
+    expect(siteKeyUses(config()).some((u) => u.purpose === "mail")).toBe(false);
+    expect(siteKeyUses(config({ RESEND_API_KEY: "re_set_but_outbox_00000" })).some((u) => u.purpose === "mail")).toBe(false);
+    // Of a configuration given in part: the mail's while it has `mailMode`.
+    expect(siteKeyUses({ mailMode: "resend" })).toEqual([{ slot: "mail", purpose: "mail", ordinal: 1, variable: "RESEND_API_KEY" }]);
+    expect(isSiteKeySlot("mail")).toBe(true);
+  });
+
   it("a judgement channel's id is its host in lower case, whatever the rest of its address; a later channel on the same host is :2, :3 in order", () => {
     const at = (...urls: string[]) => judgeSlots(urls.map((url) => ({ url })));
     expect(at("https://Judge.Example.TEST:8443/v1/systemone?x=1")).toEqual(["judge:judge.example.test"]);
@@ -149,7 +162,7 @@ describe("which uses the configuration has (revision 3: slots; 3b: their ids are
   });
 
   it("a slot id is one of those shapes, at most 64 characters, and nothing else", () => {
-    const ok = ["chat_models:MODEL_KEY", "chat_models:_k", "chat_models:a1", `chat_models:${"K".repeat(52)}`, "judge:judge.example.test", "judge:127.0.0.1", "judge:a", "judge:judge.example.test:2", "judge:a:99", `judge:${"h".repeat(55)}:12`, "image", "image_edit", "web_search"];
+    const ok = ["chat_models:MODEL_KEY", "chat_models:_k", "chat_models:a1", `chat_models:${"K".repeat(52)}`, "judge:judge.example.test", "judge:127.0.0.1", "judge:a", "judge:judge.example.test:2", "judge:a:99", `judge:${"h".repeat(55)}:12`, "image", "image_edit", "web_search", "mail"];
     for (const slot of ok) expect([slot, isSiteKeySlot(slot)]).toEqual([slot, true]);
     const bad = [
       "",
@@ -180,6 +193,11 @@ describe("which uses the configuration has (revision 3: slots; 3b: their ids are
       " image",
       "image\n",
       "IMAGE",
+      "mail:1",
+      "MAIL",
+      "mail ",
+      "RESEND_API_KEY",
+      "chat_models:RESEND_API_KEY:2",
     ];
     for (const slot of bad) expect([slot, isSiteKeySlot(slot)]).toEqual([slot, false]);
   });
@@ -417,6 +435,36 @@ describe("the lookup: the slot's stored key, else the deployment variable its co
     // The slot whose variable is the service's own secret: that variable is not read, so it has no key.
     expect(keys.allowed("chat_models:AUTH_SECRET")).toBe(true);
     expect([keys.siteKey("chat_models:AUTH_SECRET"), keys.siteKeyState("chat_models:AUTH_SECRET").source, keys.variableSet("chat_models:AUTH_SECRET")]).toEqual([null, "none", false]);
+  });
+
+  it("the mail reads its own variable, RESEND_API_KEY, though it is one of the service's own secrets — and no other use may: a model naming it has no key", async () => {
+    const loaded = config({ MAIL_MODE: "resend", MAIL_FROM: "Haiyo <no-reply@mail.example>" });
+    // A configuration made past `loadConfig` (which refuses it at start) that names the mail's variable as a second model's key.
+    const bent = { ...loaded, siteModels: [...loaded.siteModels, { ...loaded.siteModels[0]!, id: "bent", apiKeyEnv: MAIL_KEY_VARIABLE }] };
+    const env = { RESEND_API_KEY: VARIABLE, MODEL_KEY: VARIABLE };
+    const keys = createSiteKeys({ db: table([]).db, config: bent, env });
+    await keys.reload();
+    expect([keys.allowed("mail"), keys.siteKey("mail"), keys.variableSet("mail"), keys.siteKeyState("mail").source]).toEqual([true, VARIABLE, true, "variable"]);
+    expect([keys.siteKey(`chat_models:${MAIL_KEY_VARIABLE}`), keys.siteKeyState(`chat_models:${MAIL_KEY_VARIABLE}`).source]).toEqual([null, "none"]);
+    // Nor does it share its variable with that model on the page (the model's key is not that variable's).
+    expect(keys.sharedWith("mail")).toEqual([]);
+    expect(useVariableKey({ purpose: "mail", variable: MAIL_KEY_VARIABLE }, env)).toBe(VARIABLE);
+    expect(useVariableKey({ purpose: "chat_models", variable: MAIL_KEY_VARIABLE }, env)).toBeNull();
+    // The mail's exception is its own variable alone: no other secret is read for it.
+    expect(useVariableKey({ purpose: "mail", variable: "AUTH_SECRET" }, { AUTH_SECRET: "the-service-secret" })).toBeNull();
+    expect(useVariableKey({ purpose: "mail", variable: MAIL_KEY_VARIABLE }, { RESEND_API_KEY: "  " })).toBeNull();
+
+    // A key stored for the mail comes before the variable; another use's row does not open as the mail's.
+    const stored = createSiteKeys({ db: table([row("mail", STORED)]).db, config: bent, env });
+    await stored.reload();
+    expect([stored.siteKey("mail"), stored.siteKeyState("mail")]).toEqual([STORED, { source: "table", last4: "AbCd", updatedAt: "2026-12-09T08:00:00.000Z" }]);
+    const moved = createSiteKeys({ db: table([row("mail", STORED, { sealedFor: "web_search" })]).db, config: bent, env });
+    await moved.reload();
+    expect([moved.siteKey("mail"), moved.siteKeyState("mail").source]).toEqual([null, "unreadable"]);
+    // Without the mail delivered there is no such use, whatever the variable or the table holds.
+    const outbox = createSiteKeys({ db: table([row("mail", STORED)]).db, config: config(), env });
+    await outbox.reload();
+    expect([outbox.allowed("mail"), outbox.siteKey("mail")]).toEqual([false, null]);
   });
 
   it("a stored value that cannot be opened reads as no key — the variable is NOT used in its place — and nothing throws", async () => {

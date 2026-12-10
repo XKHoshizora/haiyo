@@ -1,22 +1,23 @@
 import { randomUUID } from "node:crypto";
 import http from "node:http";
 import type net from "node:net";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ROLES } from "../src/admin/permissions.ts";
-import { imageEngineOf, webEngineOf } from "../src/app.ts";
+import { buildApp, imageEngineOf, webEngineOf } from "../src/app.ts";
+import { sendMail } from "../src/auth/mailer.ts";
 import { createJudge } from "../src/judge/client.ts";
 import { modelsUsable, resolveModel } from "../src/models/resolve.ts";
 import { sealKey, sealSiteKey } from "../src/providers/crypto.ts";
 import { ProviderCallError, type ProbeTarget, type ProviderProbe } from "../src/providers/probe.ts";
-import { useApp } from "./helpers/harness.ts";
+import { NO_ANSWER_FLOOR, useApp } from "./helpers/harness.ts";
 import { ADMIN_ENV, clearOperators, enrolledOwner, parsedLines, type Answer, type Owner } from "./helpers/operators.ts";
 
 /**
  * 外部服务, service side (docs/design/2026-12-09-admin-external-services.md, with its revisions 2 and 3): the site's keys for outside
  * services kept in the back office, each for ONE use (a slot). `secret.set`, `secret.clear` and `secret.test` through the dispatcher,
  * the page's read (`GET /api/admin/secrets`), and every reader of such a key on a running app — a site model, a judgement channel, web
- * search, the picture engine — taking the key set for ITS use at its NEXT call, with no restart, and the deployment variable again once
- * it is cleared. Uses that read one variable share it only until one is given a key of its own. And where the typed value may be: in
+ * search, the picture engine, the mail — taking the key set for ITS use at its NEXT call, with no restart, and the deployment variable
+ * again once it is cleared. Uses that read one variable share it only until one is given a key of its own. And where the typed value may be: in
  * the sealed row, and nowhere else.
  *
  * This file's configuration, by use (the ids are stable — revision 3b: a chat-model key's is its variable's name, a channel's its host):
@@ -26,6 +27,7 @@ import { ADMIN_ENV, clearOperators, enrolledOwner, parsedLines, type Answer, typ
  *   judge:judge-spare.example.test        the spare channel          variable EXTSVC_SHARED_KEY
  *   image                                 the picture engine         variable EXTSVC_SHARED_KEY
  *   web_search                            Exa                        variable WEB_SEARCH_API_KEY (empty)
+ *   mail                                  Resend (a local stand-in)  variable RESEND_API_KEY     (set; the mail's own, fixed)
  */
 const MODEL_KEY = "EXTSVC_MODEL_KEY";
 const SHARED_KEY = "EXTSVC_SHARED_KEY";
@@ -38,9 +40,11 @@ const J1 = "judge:judge.example.test";
 const J2 = "judge:judge-spare.example.test";
 const IMAGE = "image";
 const WEB = "web_search";
+const MAIL = "mail";
 
 const FROM_VARIABLE = "sk-variable-MODEL-0000-Vv11";
 const FROM_SHARED = "sk-variable-SHARED-0000-Ss22";
+const FROM_MAIL = "re_variable-MAIL-0000-Rr33";
 /** What the owner types: recognisable, so that it can be looked for everywhere afterwards. */
 const TYPED = "sk-extsvc-TYPED-VALUE-q7Zm4T9x";
 
@@ -72,10 +76,31 @@ const providerProbe: ProviderProbe = {
   listModels: async () => [],
 };
 
+/**
+ * A local stand-in for the mail service (Resend): what each request was, and its key. A mail sent (`POST /emails`) is accepted; the
+ * domain listing a key's test reads (`GET /domains`) answers `domains` (default: the list, as for a key with full access).
+ */
+const mailSeen: Array<{ method: string; path: string; key: string }> = [];
+let domains: { status: number; body: unknown } = { status: 200, body: { object: "list", has_more: false, data: [] } };
+const mailService = http.createServer((req, res) => {
+  req.resume();
+  req.on("end", () => {
+    mailSeen.push({ method: req.method ?? "", path: req.url ?? "", key: String(req.headers.authorization ?? "").replace(/^Bearer /, "") });
+    const answer = req.method === "GET" && req.url === "/domains" ? domains : req.method === "POST" && req.url === "/emails" ? { status: 200, body: { id: `prov-${mailSeen.length}` } } : { status: 404, body: {} };
+    res.writeHead(answer.status, { "content-type": "application/json" });
+    res.end(JSON.stringify(answer.body));
+  });
+});
+await new Promise<void>((r) => mailService.listen(0, "127.0.0.1", r));
+const mailUrl = `http://127.0.0.1:${(mailService.address() as net.AddressInfo).port}/emails`;
+afterAll(() => new Promise<void>((r) => mailService.close(() => r())));
+
 const lines: string[] = [];
 const { app, db } = useApp({
   agentWorker: false,
   providerProbe,
+  // (The sender's timer stays off: `app.mailSender.runOnce()` delivers. Its key's test reads the same stand-in, never Resend.)
+  mail: { apiUrl: mailUrl },
   logStream: { write: (l: string) => void lines.push(l) },
   env: {
     ...ADMIN_ENV,
@@ -99,6 +124,9 @@ const { app, db } = useApp({
     [SHARED_KEY]: FROM_SHARED,
     [JUDGE_KEY]: "",
     [WEB_KEY]: "",
+    MAIL_MODE: "resend",
+    MAIL_FROM: "Haiyo <no-reply@mail.example>",
+    RESEND_API_KEY: FROM_MAIL,
   },
 });
 
@@ -112,6 +140,8 @@ beforeEach(async () => {
   answers = [];
   probed.length = 0;
   probeAnswer = () => {};
+  mailSeen.length = 0;
+  domains = { status: 200, body: { object: "list", has_more: false, data: [] } };
   await clearOperators(db);
   // The clean-up between tests emptied `site_secrets` under the app: have it read again.
   await app.deps.siteKeys.reload();
@@ -290,11 +320,12 @@ describe("with nothing stored: exactly as before the table", () => {
         { slot: J2, purpose: "judge", ordinal: 2, source: "variable", last4: null, updatedAt: null, sharedWith: [C2, IMAGE] },
         { slot: IMAGE, purpose: "image", ordinal: 1, source: "variable", last4: null, updatedAt: null, sharedWith: [C2, J2] },
         { slot: WEB, purpose: "web_search", ordinal: 1, source: "none", last4: null, updatedAt: null, sharedWith: [] },
+        { slot: MAIL, purpose: "mail", ordinal: 1, source: "variable", last4: null, updatedAt: null, sharedWith: [] },
       ],
     });
     // (Exactly those fields, above: none names a variable. A chat-model slot's id contains its variable's name — it is the id, opaque to
-    // the page; a channel's and web search's variables appear nowhere. And never a value.)
-    for (const hidden of [FROM_VARIABLE, FROM_SHARED, JUDGE_KEY, WEB_KEY]) expect([hidden, JSON.stringify(r.json).includes(hidden)]).toEqual([hidden, false]);
+    // the page; a channel's, web search's and the mail's variables appear nowhere. And never a value.)
+    for (const hidden of [FROM_VARIABLE, FROM_SHARED, FROM_MAIL, JUDGE_KEY, WEB_KEY, "RESEND_API_KEY"]) expect([hidden, JSON.stringify(r.json).includes(hidden)]).toEqual([hidden, false]);
     // Reading the list leaves no audit row.
     expect(await audit()).toEqual([]);
   });
@@ -471,7 +502,7 @@ describe("the typed value is in the sealed row and nowhere else", () => {
     expect(kept.operations).toContain("secret.set");
     for (const [where, text] of Object.entries(kept)) for (const form of forms) expect([where, text.includes(form)]).toEqual([where, false]);
     // Nor does any answer hold a deployment variable's value, or name a variable that is no part of a slot's id.
-    for (const hidden of [FROM_VARIABLE, FROM_SHARED, JUDGE_KEY, WEB_KEY]) expect([hidden, kept.answers.includes(hidden)]).toEqual([hidden, false]);
+    for (const hidden of [FROM_VARIABLE, FROM_SHARED, FROM_MAIL, JUDGE_KEY, WEB_KEY, "RESEND_API_KEY"]) expect([hidden, kept.answers.includes(hidden)]).toEqual([hidden, false]);
     // No log line holds a sealed value either.
     const [row] = await stored();
     expect(row).toMatchObject({ name: C1, last4: "4T9x" });
@@ -678,5 +709,126 @@ describe("secret.test: one cheap call for ONE use, with its key as it is now", (
     expect((await set(o, WEB, "sk-typed-WEBSEARCH-4444-Ww04")).status).toBe(200);
     expect(await test(WEB)).toEqual({ slot: WEB, source: "table", outcome: "cannot_test" });
     expect(probed).toEqual([]);
+  });
+});
+
+describe("the mail (发邮件): its key kept in the back office like the others", () => {
+  /** Queues one mail to be delivered (no cap in the way): its row's id. */
+  const queued = async (): Promise<string> => {
+    await sendMail(db, "verify_email", "reader@example.test", "Subject", "link https://app.example/verify?token=abc", { deliver: true, perAddressHour: 1000 });
+    return (await db.query<{ id: string }>("select id::text from mail_outbox order by id desc limit 1")).rows[0]!.id;
+  };
+  const status = async (id: string) => (await db.query<{ status: string; attempts: number }>("select status, attempts from mail_outbox where id = $1", [id])).rows[0]!;
+  /** One mail queued and what is due delivered by hand, as the sender's timer would: the keys the mail service was sent in that pass. */
+  const deliver = async (): Promise<string[]> => {
+    const before = mailSeen.length;
+    await queued();
+    await app.mailSender.runOnce();
+    return [...new Set(mailSeen.slice(before).filter((r) => r.method === "POST").map((r) => r.key))];
+  };
+  const withoutVariable = async (run: () => Promise<void>): Promise<void> => {
+    const before = process.env.RESEND_API_KEY;
+    process.env.RESEND_API_KEY = "";
+    try {
+      await run();
+    } finally {
+      process.env.RESEND_API_KEY = before;
+    }
+  };
+
+  it("a key set for the mail is carried by the next mail, with no restart; cleared, RESEND_API_KEY again; with neither, a mail waits and goes once a key is set", async () => {
+    const o = await enrolledOwner(app, db);
+    expect(await deliver()).toEqual([FROM_MAIL]);
+
+    expect((await set(o, MAIL, TYPED)).json).toMatchObject({ receipt: { command: "secret.set", result: { slot: MAIL, source: "table", last4: "4T9x" } } });
+    expect(await deliver()).toEqual([TYPED]);
+    expect((await listed(o))[MAIL]).toMatchObject({ source: "table", last4: "4T9x", sharedWith: [] });
+    expect((await clear(o, MAIL)).json).toMatchObject({ receipt: { result: { slot: MAIL, wasSet: true, source: "variable" } } });
+    expect(await deliver()).toEqual([FROM_MAIL]);
+
+    await withoutVariable(async () => {
+      expect((await listed(o))[MAIL]).toMatchObject({ source: "none" });
+      const waiting = await queued();
+      expect(await deliver()).toEqual([]);
+      // Not tried at all: it waits for a key (and still expires at its own time — tests/mail-send.test.ts).
+      expect(await status(waiting)).toEqual({ status: "queued", attempts: 0 });
+      expect((await set(o, MAIL, TYPED)).status).toBe(200);
+      const before = mailSeen.length;
+      await app.mailSender.runOnce();
+      expect(await status(waiting)).toEqual({ status: "sent", attempts: 1 });
+      expect(new Set(mailSeen.slice(before).map((r) => r.key))).toEqual(new Set([TYPED]));
+      expect((await clear(o, MAIL)).json).toMatchObject({ receipt: { result: { wasSet: true, source: "none" } } });
+    });
+
+    // Each an audit row naming the slot; the typed key is in no log line, answer or audit row.
+    expect((await audit()).map((r) => [r.command, r.fields])).toEqual([
+      ["secret.set", { slot: MAIL }],
+      ["secret.clear", { slot: MAIL, wasSet: true }],
+      ["secret.set", { slot: MAIL }],
+      ["secret.clear", { slot: MAIL, wasSet: true }],
+    ]);
+    for (const [where, text] of Object.entries({ log: lines.slice(mark).join("\n"), answers: JSON.stringify(answers), audit: await everyRow("admin_audit") })) {
+      for (const hidden of [TYPED, FROM_MAIL]) expect([where, hidden, text.includes(hidden)]).toEqual([where, hidden, false]);
+    }
+  });
+
+  it("secret.test reads the mail service's list of sending domains with that key — nothing is sent — and says works for a full key and for one that may only send, refused for one it does not know or that is not active, unreachable otherwise", async () => {
+    const o = await enrolledOwner(app, db);
+    const test = async () => (await post(o, "secret.test", body({ slot: MAIL }))).json.receipt.result;
+
+    expect(await test()).toEqual({ slot: MAIL, source: "variable", outcome: "works" });
+    expect(mailSeen).toEqual([{ method: "GET", path: "/domains", key: FROM_MAIL }]);
+
+    expect((await set(o, MAIL, TYPED)).status).toBe(200);
+    // (The answers Resend documents: https://resend.com/docs/api-reference/errors.)
+    const cases: Array<[number, unknown, string]> = [
+      [200, { object: "list", has_more: false, data: [] }, "works"],
+      [401, { statusCode: 401, name: "restricted_api_key", message: "This API key is restricted to only send emails" }, "works"],
+      [401, { statusCode: 401, name: "validation_error", message: "API key is invalid" }, "refused"],
+      [400, { statusCode: 400, name: "validation_error", message: "API key is invalid" }, "refused"],
+      [401, { statusCode: 401, name: "missing_api_key", message: "Missing API Key" }, "refused"],
+      [403, { statusCode: 403, name: "restricted_api_key", message: "API key is not active" }, "refused"],
+      [403, { statusCode: 403, name: "suspended_api_key", message: "This API key is suspended" }, "refused"],
+      [401, "not an object", "refused"],
+      [429, { statusCode: 429, name: "rate_limit_exceeded" }, "unreachable"],
+      [500, { statusCode: 500, name: "application_error", message: `about ${TYPED}` }, "unreachable"],
+    ];
+    for (const [code, answer, outcome] of cases) {
+      domains = { status: code, body: answer };
+      expect([code, answer, await test()]).toEqual([code, answer, { slot: MAIL, source: "table", outcome }]);
+    }
+    // Every call was the listing, with the key stored for the mail: no mail was sent.
+    expect(mailSeen.slice(1)).toEqual(cases.map(() => ({ method: "GET", path: "/domains", key: TYPED })));
+
+    // No key anywhere: not_set, and nothing is called.
+    expect((await clear(o, MAIL)).status).toBe(200);
+    await withoutVariable(async () => {
+      expect(await test()).toEqual({ slot: MAIL, source: "none", outcome: "not_set" });
+    });
+    expect(mailSeen).toHaveLength(cases.length + 1);
+    expect(probed).toEqual([]);
+    expect(JSON.stringify(answers)).not.toContain(TYPED);
+    expect(lines.slice(mark).join("\n")).not.toContain(TYPED);
+  });
+
+  it("an app whose mail key is set nowhere starts, and says so once — by its slot and its variable's name, never a value", async () => {
+    const said: string[] = [];
+    await withoutVariable(async () => {
+      const other = await buildApp(
+        { config: app.deps.config, db: app.deps.db },
+        { answerFloor: NO_ANSWER_FLOOR, staleRunSweep: false, proactive: false, memory: false, agentWorker: false, logStream: { write: (l: string) => void said.push(l) }, mail: { apiUrl: mailUrl, sender: false } },
+      );
+      try {
+        await other.ready();
+      } finally {
+        await other.close();
+      }
+    });
+    const missing = parsedLines(said).filter((l) => l.metric === "site_key_missing");
+    expect(missing.map((l) => [l.purpose, l.slot, l.apiKeyEnv])).toEqual([
+      ["judge", J1, JUDGE_KEY],
+      ["mail", MAIL, "RESEND_API_KEY"],
+    ]);
+    expect(said.join("\n")).not.toContain(FROM_MAIL);
   });
 });

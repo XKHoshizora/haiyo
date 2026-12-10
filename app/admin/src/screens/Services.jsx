@@ -21,11 +21,11 @@ import { formatTime } from "../kit/format.js";
 /**
  * 外部服务 (docs/design/2026-12-09-admin-external-services.md, revision 3): the site's keys for outside services, ONE ROW PER USE (a
  * "slot": each chat-model key the configuration names, the judgement model's main and spare channels, the picture engine, the picture
- * editor, web search). `GET /api/admin/secrets` answers each use's slot — an opaque id to the page —, its purpose and its position among
+ * editor, web search, the mail). `GET /api/admin/secrets` answers each use's slot — an opaque id to the page —, its purpose and its position among
  * that purpose's (`ordinal`), where its key comes from now, the last four characters and the time of a stored one, and the other uses
  * that read the same deployment key while this one does (`sharedWith`) — never a key, never a variable's name.
  *
- * The rows are in the page's own order (聊天模型, 判断模型（主）/（备用）, 画图, 照图改图, 联网搜索), whatever order the service answers.
+ * The rows are in the page's own order (聊天模型, 判断模型（主）/（备用）, 画图, 照图改图, 联网搜索, 发邮件), whatever order the service answers.
  * 更换 / 填写 (`secret.set`), 清除 (`secret.clear`) — both need a fresh proof — and 测试 (`secret.test`, no proof: it stores nothing) act
  * on that row's use alone: one click, one spinner, one result, in that row; rows that share a deployment key are told so in small words
  * (「和 … 共用」), an explanation only. A test's outcome is a dot and a few words in the row's 测试结果; it stays until that use's key is
@@ -38,7 +38,7 @@ import { formatTime } from "../kit/format.js";
 
 const SECRETS = ["secrets"];
 /** The page's order of purposes. */
-const PURPOSE_ORDER = ["chat_models", "judge", "image", "image_edit", "web_search"];
+const PURPOSE_ORDER = ["chat_models", "judge", "image", "image_edit", "web_search", "mail"];
 /** A key as the service takes one (app/service/src/admin/commands/secrets.ts `value`): printable ASCII without spaces, 8 to 1000. */
 const KEY_SHAPE = /^[\x21-\x7e]{8,1000}$/;
 const SOURCE_COLORS = { table: "green", variable: "blue", none: "default", unreadable: "red" };

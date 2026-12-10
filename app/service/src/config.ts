@@ -1391,9 +1391,15 @@ const envSchema = z.object({
   S3_ACCESS_KEY_ID: optionalString,
   S3_SECRET_ACCESS_KEY: optionalString,
   REGISTRATION_MODE: z.enum(["invite", "open"]).default("invite"),
-  /** `outbox`: mail is only written to `mail_outbox`. `resend`: it is also delivered through Resend's HTTP API (needs the three below). */
+  /**
+   * `outbox`: mail is only written to `mail_outbox`. `resend`: it is also delivered through Resend's HTTP API (needs `MAIL_FROM`, and a key:
+   * the back office's 外部服务, else `RESEND_API_KEY` — src/site-keys.ts, slot `mail`).
+   */
   MAIL_MODE: z.enum(["outbox", "resend"]).default("outbox"),
-  /** A secret (one of `SERVICE_SECRET_VARIABLES`): never logged, never in a payload or an error. Needed by `resend`. */
+  /**
+   * A secret (one of `SERVICE_SECRET_VARIABLES`): never logged, never in a payload or an error. The mail's key when the back office holds
+   * none (src/site-keys.ts `MAIL_KEY_VARIABLE`): read at each delivery, not here — so start-up does not ask for it.
+   */
   RESEND_API_KEY: optionalString,
   /** The sender of every mail, e.g. `Name <address@your-domain>`. Needed by `resend`; no address is built in. */
   MAIL_FROM: optionalString,
@@ -1682,8 +1688,11 @@ export interface Config {
   };
   registrationMode: "invite" | "open";
   mailMode: "outbox" | "resend";
-  /** What `resend` sends with; undefined in `outbox` mode. The key is a secret: never print this object. */
-  mail: { apiKey: string; from: string; replyTo?: string } | undefined;
+  /**
+   * Who `resend`'s mail is from and where a reply goes; undefined in `outbox` mode. Not its key: that is read at each delivery
+   * (src/site-keys.ts, slot `mail`: the back office's, else `RESEND_API_KEY`).
+   */
+  mail: { from: string; replyTo?: string } | undefined;
   /** `MAIL_PER_ADDRESS_HOUR`: mails of one kind to one address delivered in an hour. */
   mailPerAddressHour: number;
   rateLimitScale: number;
@@ -1771,16 +1780,19 @@ export function checkErrandsBuilt(errands: Pick<ErrandsConfig, "turnsPerSide">, 
   }
 }
 
-/** The delivery settings of `resend` mode (start-up fails naming the variable that is missing or unusable); none in `outbox` mode. */
-function mailSettings(e: { MAIL_MODE: string; RESEND_API_KEY?: string | undefined; MAIL_FROM?: string | undefined; MAIL_REPLY_TO?: string | undefined }): Config["mail"] {
+/**
+ * The delivery settings of `resend` mode (start-up fails naming the variable that is missing or unusable); none in `outbox` mode. The key
+ * is not among them, nor asked for (as a site model's is not, revision 2 §2 of docs/design/2026-12-09-admin-external-services.md): it
+ * may be in the back office; one line at start says when it is nowhere (app.ts, `site_key_missing`).
+ */
+function mailSettings(e: { MAIL_MODE: string; MAIL_FROM?: string | undefined; MAIL_REPLY_TO?: string | undefined }): Config["mail"] {
   if (e.MAIL_MODE !== "resend") return undefined;
-  if (e.RESEND_API_KEY === undefined) throw new Error("Invalid configuration: MAIL_MODE is resend, so RESEND_API_KEY must be set");
   if (e.MAIL_FROM === undefined) throw new Error("Invalid configuration: MAIL_MODE is resend, so MAIL_FROM must be set (for example Name <address@your-domain>)");
   // Both go into the provider's JSON, never a raw header, but a line break in an address is never meant.
   for (const [name, value] of [["MAIL_FROM", e.MAIL_FROM], ["MAIL_REPLY_TO", e.MAIL_REPLY_TO]] as const) {
     if (value !== undefined && /[\u0000-\u001f\u007f]/.test(value)) throw new Error(`Invalid configuration: ${name} must be one line`);
   }
-  return { apiKey: e.RESEND_API_KEY, from: e.MAIL_FROM, ...(e.MAIL_REPLY_TO === undefined ? {} : { replyTo: e.MAIL_REPLY_TO }) };
+  return { from: e.MAIL_FROM, ...(e.MAIL_REPLY_TO === undefined ? {} : { replyTo: e.MAIL_REPLY_TO }) };
 }
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {

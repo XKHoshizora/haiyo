@@ -42,8 +42,8 @@ export const RETYPE_SECRET = "上次提交后没有收到服务器的回答，�
  * words for the owner, who is not an engineer: what each use is, where its key comes from now, and what a test found. No variable is
  * ever named.
  */
-/** What a key is for (app/service/src/site-keys.ts SITE_KEY_PURPOSES). */
-const KEY_PURPOSES = { chat_models: "聊天模型", judge: "判断模型", image: "画图", image_edit: "照图改图", web_search: "联网搜索" };
+/** What a key is for (app/service/src/site-keys.ts SITE_KEY_PURPOSES); the mail's by the mails the site sends (src/auth/mail-copy.ts). */
+const KEY_PURPOSES = { chat_models: "聊天模型", judge: "判断模型", image: "画图", image_edit: "照图改图", web_search: "联网搜索", mail: "发邮件（验证邮箱、找回密码）" };
 export const keyPurpose = (purpose) => KEY_PURPOSES[purpose] ?? purpose;
 /**
  * One use when the same purpose has several (`index` from 0 of `count`, the configuration's order): the judgement model's channels are

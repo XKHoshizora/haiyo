@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Db } from "../db.ts";
+import { keyNow, type KeySource } from "../site-keys.ts";
 
 /** Resend's send endpoint (https://resend.com/docs/api-reference/emails/send-email). Tests point the sender elsewhere (`BuildOptions.mail`). */
 export const RESEND_API_URL = "https://api.resend.com/emails";
@@ -20,7 +21,12 @@ export const REFUSED_PAUSE_MS = 5 * 60_000;
 export const DEFAULT_POLL_MS = 3000;
 
 export interface MailSettings {
-  apiKey: string;
+  /**
+   * The key, read at EACH call (app.ts: src/site-keys.ts slot `mail` — the back office's, else `RESEND_API_KEY`), so a key changed in the
+   * back office is used by the next mail; or, a test's, the key itself. While there is none nothing is claimed: the rows wait (and
+   * still expire at their own time).
+   */
+  apiKey: KeySource;
   from: string;
   replyTo?: string | undefined;
 }
@@ -62,7 +68,7 @@ export function idempotencyKey(row: Pick<Claimed, "id" | "recipient" | "subject"
 }
 
 /** What a call came to, as a short code: the provider's body is never kept, bar the id of a success and the name of a 409. */
-async function call(fetchFn: typeof fetch, url: string, settings: MailSettings, row: Claimed, signal: AbortSignal): Promise<Outcome> {
+async function call(fetchFn: typeof fetch, url: string, settings: MailSettings & { apiKey: string }, row: Claimed, signal: AbortSignal): Promise<Outcome> {
   try {
     const res = await fetchFn(url, {
       method: "POST",
@@ -124,6 +130,9 @@ export function createMailSender(opts: { db: Db; settings: MailSettings | undefi
   const closing = new AbortController();
   /** Set while the provider refuses us: no claim before this time, and then only one (the probe) until a call succeeds. */
   let refusedUntil: number | undefined;
+  /** A digest of the key that was refused (never the key, never logged): another key ends the wait at once — it is probed now. */
+  let refusedKey: string | undefined;
+  const digest = (key: string): string => createHash("sha256").update(key).digest("hex");
   let timer: NodeJS.Timeout | undefined;
   let inFlight: Promise<number> | undefined;
 
@@ -151,15 +160,20 @@ export function createMailSender(opts: { db: Db; settings: MailSettings | undefi
       );
       if (closed.rowCount) log.warn({ expired: closed.rowCount }, "mail went past its expiry without being sent");
       while (calls < BATCH && !closing.signal.aborted) {
+        const apiKey = keyNow(settings.apiKey);
+        // No key anywhere (app.ts said so at start; the back office shows it): nothing is claimed, the rows wait for one.
+        if (apiKey === null) break;
+        // The refused key was replaced (the back office's 外部服务): the new one is probed now, not after the pause.
+        if (refusedUntil !== undefined && refusedKey !== digest(apiKey)) refusedUntil = 0;
         if (refusedUntil !== undefined && Date.now() < refusedUntil) break;
         const row = await claim();
         if (!row) break;
         calls++;
-        const outcome = await call(fetchFn, url, settings, row, AbortSignal.any([AbortSignal.timeout(timeoutMs), closing.signal]));
+        const outcome = await call(fetchFn, url, { ...settings, apiKey }, row, AbortSignal.any([AbortSignal.timeout(timeoutMs), closing.signal]));
         // Stopping abandons a call that has not answered (the row stays leased and is tried again, same key, after the lease), but
         // a success that has just arrived is recorded.
         if (closing.signal.aborted && !outcome.ok) break;
-        await record(row, outcome);
+        await record(row, outcome, apiKey);
       }
     } catch (err) {
       // The database was unreachable or slow: the rows are still queued, the next pass looks again. Only a code is logged.
@@ -168,7 +182,7 @@ export function createMailSender(opts: { db: Db; settings: MailSettings | undefi
     return calls;
   }
 
-  async function record(row: Claimed, outcome: Outcome): Promise<void> {
+  async function record(row: Claimed, outcome: Outcome, apiKey: string): Promise<void> {
     if (outcome.ok) {
       await db.query(
         "update mail_outbox set status = 'sent', sent_at = now(), last_error = null, provider_id = $2 where id = $1 and status = 'queued'",
@@ -176,6 +190,7 @@ export function createMailSender(opts: { db: Db; settings: MailSettings | undefi
       );
       if (refusedUntil !== undefined) {
         refusedUntil = undefined;
+        refusedKey = undefined;
         log.info({}, "the mail provider accepts our key and sender again; sending resumes");
       }
       return;
@@ -185,8 +200,9 @@ export function createMailSender(opts: { db: Db; settings: MailSettings | undefi
       // queued and still expire), say so once, and let one probe through every pause until it works.
       const entering = refusedUntil === undefined;
       refusedUntil = Date.now() + pauseMs;
+      refusedKey = digest(apiKey);
       await db.query("update mail_outbox set last_error = $2, next_attempt_at = now() where id = $1 and status = 'queued'", [row.id, outcome.code]);
-      if (entering) log.error({ code: outcome.code }, "the mail provider refuses our key or sender; mail waits until this is fixed (see MAIL_FROM, RESEND_API_KEY and the sending domain)");
+      if (entering) log.error({ code: outcome.code }, "the mail provider refuses our key or sender; mail waits until this is fixed (see MAIL_FROM, the mail key — 外部服务 in the back office, else RESEND_API_KEY — and the sending domain)");
       return;
     }
     if (outcome.retry) {

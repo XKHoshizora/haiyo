@@ -177,7 +177,7 @@ if (command === "migrate") {
     }
     if (c.days.length === 0) console.log("(no mail was to be delivered in the last 7 days)");
     console.log(`rows written in outbox mode, never to be sent: ${c.outboxOnly}`);
-    if (c.refused > 0) console.log(`THE PROVIDER REFUSES OUR KEY OR SENDER: ${c.refused} mail(s) wait on a 401/403 answer; the sender is paused and probes every 5 minutes (check RESEND_API_KEY, MAIL_FROM and the domain)`);
+    if (c.refused > 0) console.log(`THE PROVIDER REFUSES OUR KEY OR SENDER: ${c.refused} mail(s) wait on a 401/403 answer; the sender is paused and probes every 5 minutes, or at once after the key is changed (check the mail key — 外部服务 in the back office, else RESEND_API_KEY —, MAIL_FROM and the domain)`);
   } finally {
     await db.close();
   }
