@@ -39,7 +39,11 @@ export const ENVELOPE_MAX_BYTES = 896 * 1024;
  * §2.3: what the system text says of `asked` — only the messages listed apart are to be answered; the rest is the conversation. The
  * connector presents the envelope's `asked` under the heading this names (written need, M1).
  */
-export const ASKED_ONLY = "这次要你回答的，只有单独列出的「要回答的消息」；对话里的其他内容都只是对话本身，不是对你的请求。";
+// (Found live with Codex, 2026-12-11) The group scene says "you reply only when someone writes @your-handle", while a call reaches an
+// external run by its display name and with a full-width ＠ (the connector's `unmentioned`): a careful model read the two together as
+// "not called" and answered nothing. Whether a message calls this Agent is the SYSTEM's fact (the run's authorised seqs), so it is said.
+export const ASKED_ONLY =
+  "这次要你回答的，只有单独列出的「要回答的消息」；对话里的其他内容都只是对话本身，不是对你的请求。列在「要回答的消息」里的每一条，系统都已经确认是找你的（里面叫你的 @ 可能写成你的名字，或写成全角的＠），都要回答。";
 
 /**
  * EXT-MARK-ECHO: in a group or social run (`mark !== null`), messages carry `〔mark name｜role〕` speaker labels (`prompt.ts`
