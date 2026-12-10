@@ -7,6 +7,10 @@ export const FAKE_CODEX = join(import.meta.dirname, "fixtures", "fake-codex.mjs"
 
 export interface CodexScenario {
   text?: string;
+  /** Each launch's answer in turn (the last repeats). */
+  texts?: string[];
+  /** The turn completes with no agent message at all. */
+  silent?: boolean;
   fail?: boolean;
   hang?: boolean;
   child?: boolean;

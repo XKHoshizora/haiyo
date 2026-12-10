@@ -25,7 +25,8 @@
 // `--ignore-user-config` or `-c mcp_servers={}`.
 //
 // scenario.json:
-//   text: the answer;  fail: the turn fails (as a refused credential does: no model turn)
+//   text: the answer;  texts: each launch's answer in turn (the last repeats);  silent: the turn completes with no agent message at all
+//   fail: the turn fails (as a refused credential does: no model turn)
 //   hang: never answer (wait to be killed);  child: start a grandchild process (to show a tree kill) and record its pid
 //   slowMs: wait this long before answering (the slot)
 //   toolCall: {server, tool} an MCP call the model makes before answering;  itemType: an item of this type before the answer
@@ -260,8 +261,15 @@ if (argv.length === 1 && argv[0] === "login") {
     }
     if (scenario.itemType) emit({ type: "item.completed", item: { id: "item_1", type: scenario.itemType } });
     emit({ type: "item.completed", item: { id: "item_2", type: "reasoning", text: "thinking" } });
-    const text = [scenario.text ?? "", ...planted()].join(" ").trim();
-    emit({ type: "item.completed", item: { id: "item_3", type: "agent_message", text } });
+    // Which launch this is (the earlier `exec`s): which of `texts` it answers. White space is answered as it is.
+    const before = readdirSync(here)
+      .filter((f) => /^record-\d+\.json$/.test(f))
+      .map((f) => JSON.parse(readFileSync(join(here, f), "utf8")))
+      .filter((r) => r.argv[0] === "exec" && r.pid !== process.pid).length;
+    const said = Array.isArray(scenario.texts) ? scenario.texts[Math.min(before, scenario.texts.length - 1)] : (scenario.text ?? "");
+    const loaded = planted();
+    const text = loaded.length > 0 ? [said, ...loaded].join(" ").trim() : said;
+    if (!scenario.silent) emit({ type: "item.completed", item: { id: "item_3", type: "agent_message", text } });
     emit({ type: "turn.completed", usage: { input_tokens: 350, cached_input_tokens: 0, cache_write_input_tokens: 0, output_tokens: 5, reasoning_output_tokens: 0 } });
     done(0);
   }

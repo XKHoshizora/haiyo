@@ -20,7 +20,8 @@ export interface RunInput {
  * for, and this window holds none — never launched), `max_turns` / `budget_spent` (the key launch stopped at its `--max-turns` or its
  * `--max-budget-usd`: key billing D5 — the cost it reported still counts), `offer_incomplete` (no envelope or tools to run with, or tools off the paired site),
  * `run_root` (no safe directory to run in), `product_missing`, `product_error`, `kill_failed` (the run's processes could not be seen gone —
- * review #13: said, whatever else the run's end was).
+ * review #13: said, whatever else the run's end was), `empty_answer` (the answer had no text, or white space alone, and so had the one more
+ * launch it was given — `onceMoreIfEmpty` — or none could be given).
  * With either: `costUsd`, the product's own `total_cost_usd` when it said one; with an answer, `seen` — which payer the launch used, read
  * from its `init` (key billing D4).
  */
@@ -41,7 +42,8 @@ export type FailCode =
   | "run_root"
   | "product_missing"
   | "product_error"
-  | "kill_failed";
+  | "kill_failed"
+  | "empty_answer";
 
 /** Why a run is killed: the site's `run.cancel`, `run.stale` (or a stale ack), the lost lease (no ack for 30 s), the program stopping. */
 export type KillWhy = "cancel" | "stale" | "lost" | "stop";
@@ -68,6 +70,40 @@ export const ANSWER_MAX_CHARS = 8_000;
 
 /** sweep.ts `DEADLINES.replySeconds`: the site's reply time after acceptance — every product's. */
 export const REPLY_MS = 300_000;
+
+/**
+ * AN EMPTY ANSWER IS NOT AN ANSWER (found live 2026-12-11: Codex, @'d in a group, ended its turn with an agent message of no text — told to
+ * the site as an answer, nothing was posted and the asker waited). Every product's: a launch whose answer has no text, or white space alone,
+ * is launched ONCE more inside the same run — its slot, its reply time, its folder, its self-check and environment as any launch's — with
+ * the same message and one line more at its end (`EMPTY_REMINDER`: words to the model in the run's own input, never posted anywhere); empty
+ * again, the run fails `empty_answer`. Not launched again: a run cancelled or past its reply time, one whose processes were not seen gone,
+ * a key launch whose budget left cannot be told (the product's `again` says so). Nothing is ever said in the Agent's name for it.
+ */
+export const EMPTY_REMINDER = "（你上一次什么都没有输出。请直接回答上面「要回答的消息」。）";
+
+/** Whether `text` is no answer: empty, or white space alone. */
+export const isEmptyAnswer = (text: string): boolean => text.trim() === "";
+
+/** The message of the one more launch: the run's own message, then (after a blank line, as its turns are set apart) `EMPTY_REMINDER`. */
+export const withReminder = (message: string): string => `${message}${message.endsWith("\n") ? "" : "\n"}\n${EMPTY_REMINDER}\n`;
+
+/** Two launches' reported costs as the run's: their sum when both were said; not said (unknown) when either was not. */
+const together = (a: number | undefined, b: number | undefined): { costUsd?: number } => (a !== undefined && b !== undefined ? { costUsd: a + b } : {});
+
+/**
+ * The run's end from its launch's end `first`: that end, unless it is an empty answer — then the one more launch `again()` makes (null:
+ * the product may not make one — the run fails `empty_answer`, the first launch's cost kept), its end the run's, its cost added to the
+ * first's; an answer still empty fails `empty_answer`.
+ */
+export async function onceMoreIfEmpty(first: RunEnd, again: () => Promise<RunEnd> | null): Promise<RunEnd> {
+  if (!first.ok || !isEmptyAnswer(first.text)) return first;
+  const next = again();
+  if (next === null) return { ok: false, code: "empty_answer", ...(first.costUsd !== undefined ? { costUsd: first.costUsd } : {}) };
+  const { costUsd, ...second } = await next;
+  const cost = together(first.costUsd, costUsd);
+  if (!second.ok) return { ok: false, code: second.code, ...cost };
+  return isEmptyAnswer(second.text) ? { ok: false, code: "empty_answer", ...cost } : { ...second, ...cost };
+}
 
 /** How a product is started: a command and the arguments before its launch block (tests: node and a fake's script). */
 export interface Binary {

@@ -2,6 +2,7 @@ import { createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ClaudeProduct } from "../../../connector/src/products/claude.ts";
+import { EMPTY_REMINDER } from "../../../connector/src/products/product.ts";
 import { ConnectorClient, type ClientEvent } from "../../../connector/src/protocol/client.ts";
 import type { KeyStore, StoredKey } from "../../../connector/src/protocol/key.ts";
 import { NO_API_KEYS } from "../../../connector/src/apikey.ts";
@@ -267,6 +268,49 @@ describe("the app with EXTERNAL on, the real connector, a fake claude", () => {
     expect(pc.fake.records()).toHaveLength(launches + 2);
     // Nothing waits any more.
     expect((await call(owner, "GET", `/api/agents/${agentId}/waiting`)).json.groups).toEqual([]);
+  }, 120_000);
+
+  it("an empty answer is not an answer (found live 2026-12-11): a member's @ released by the owner, the product saying nothing twice — launched twice in the one run, the second reminded; nothing posted, the run failed; the asker shown the Agent could not reply, the owner the failure", async () => {
+    const { owner, pc, agentId } = await connected({ init: GOOD_INIT, texts: ["", " \n"] });
+    const name = "书房的克劳德";
+    const tag = Math.floor(Math.random() * 1e9);
+    const mia = await signUp(app, `wiredq${tag}`);
+    await db.query("update principals set display_name = '主人乙' where id = $1", [owner.id]);
+    const g = await group(app, owner, "外接的群", [mia, await signUp(app, `wiredr${tag}`)]);
+    expect((await call(owner, "POST", `/api/conversations/${g}/members`, { principalId: agentId })).status).toBe(201);
+    const asked = await call(mia, "POST", `/api/conversations/${g}/messages`, { text: `@${name} 帮我看看这段`, clientTxn: "wired-mia-empty", mentions: [{ id: agentId, start: 0, length: name.length + 1 }] });
+    expect(asked.status).toBe(201);
+    const seq = asked.json.message.seq as number;
+    const waiting = await until("mia's 留言", async () => {
+      const list = await call(owner, "GET", `/api/agents/${agentId}/waiting`);
+      return (list.json.groups as Array<{ calls: Array<{ id: string; seq: number }> }>).flatMap((x) => x.calls).find((c) => c.seq === seq);
+    });
+    const pressed = await call(owner, "POST", `/api/agents/${agentId}/waiting/release`, { calls: [waiting.id] });
+    expect(pressed.status).toBe(200);
+    const runId = pressed.json.calls[0].runId as string;
+    const ended = await until("the run's end", async () => {
+      const r = (await db.query<{ status: string; error: string | null }>("select status, error from agent_runs where id = $1", [runId])).rows[0];
+      return r && r.status !== "queued" && r.status !== "running" ? r : null;
+    }, 30_000);
+    expect(ended).toEqual({ status: "failed", error: "agent_error" });
+    // Launched twice in the one run: the second with the run's message and the reminder as its last line. Said a failure, never an answer.
+    const [first, second, ...more] = pc.fake.records();
+    expect(more).toEqual([]);
+    expect(second!.stdin).toBe(`${first!.stdin}\n${EMPTY_REMINDER}\n`);
+    expect(pc.events.some((e) => e.type === "run_failed" && e.code === "empty_answer")).toBe(true);
+    expect(pc.events.some((e) => e.type === "answered")).toBe(false);
+    // Nothing in the Agent's name, anywhere.
+    expect(await agentMessages(g, agentId)).toEqual([]);
+    // Mia, who asked: the Agent could not reply (the web: 「{name}暂时无法回复」), and her 留言 is with the owner again (as after any failure).
+    expect((await call(mia, "GET", `/api/conversations/${g}/runs`)).json.runs).toEqual([{ agentId, state: "unavailable" }]);
+    const receipts = ((await call(mia, "GET", `/api/conversations/${g}/messages`)).json.messages as Array<{ seq: number; receipts?: unknown }>).find((m) => m.seq === seq)?.receipts;
+    expect(receipts).toEqual([{ agentId, state: "waiting", text: WAITING_COPY.receipt(name, "主人乙") }]);
+    // The owner: the failure, 重试 offered (the web: 「Claude Code 出错了，这次没有回复。可以重试。」), mia's call in the 留言 list again.
+    expect((await call(owner, "GET", `/api/conversations/${g}/runs`)).json.runs).toEqual([
+      { agentId, state: "unavailable", run: expect.objectContaining({ id: runId, status: "failed", error: "agent_error", retryable: true }) },
+    ]);
+    const again = (await call(owner, "GET", `/api/agents/${agentId}/waiting`)).json.groups as Array<{ calls: Array<{ id: string; seq: number }> }>;
+    expect(again.flatMap((x) => x.calls).filter((c) => c.seq === seq)).toHaveLength(1);
   }, 120_000);
 
   it("the connector's socket takes a frame over 4 KiB; /api/ws refuses one (1009) on the same app", async () => {

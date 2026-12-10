@@ -619,8 +619,12 @@ export class ExternalHub implements HubControl {
    * `for share` and run's `for update` locks, the fence verified inside that transaction before the write and the end committed before
    * acknowledging — `done` for a reply posted, `cancelled` for one refused, `failed agent_error` for nothing to post, its 留言 settled).
    * Answered `run.done` only once both committed, else `run.stale`.
+   * AN EMPTY ANSWER IS NOT AN ANSWER (found live 2026-12-11: Codex, @'d in a group): a text that is empty or white space alone, from any
+   * connector — one from before its own `empty_answer` included — is settled exactly as the product's failure is (`failed`, code
+   * `empty_answer`): never read as a result, nothing posted, the asker and the owner shown what any failed reply shows them.
    */
   async result(s: Session, ref: RunRef, text: string, truncated = false, report: LaunchReport = {}): Promise<void> {
+    if (text.trim() === "") return this.failed(s, ref, "empty_answer", report.costUsd === undefined ? {} : { costUsd: report.costUsd });
     const fence = this.fence(s, ref);
     const run = await fence(this.deps.db);
     if (run === null) {
@@ -696,9 +700,10 @@ export class ExternalHub implements HubControl {
       return void s.send({ type: "run.stale", offerId: ref.offerId });
     }
     if (code === "key_refused") return this.keyRefused(s, ref, run, fence);
-    // Why, as the connector named it (a fixed word of its own: `self_check_failed`, `timeout`, `product_missing`, `cancelled` — a launch
-    // the site stopped whose product had already said its cost…): counted for the operator. The owner reads 不能回复 and 重试 (`agent_error`),
-    // as before; an interrupted run ends by its interruption (port-impl.ts `recorded`).
+    // Why, as the connector named it (a fixed word of its own: `self_check_failed`, `timeout`, `product_missing`, `empty_answer` — an
+    // answer of no text, twice, or one `result` found so —, `cancelled` — a launch the site stopped whose product had already said its
+    // cost…): counted for the operator. The owner reads 不能回复 and 重试 (`agent_error`), the asker in a group 暂时无法回复, as before;
+    // an interrupted run ends by its interruption (port-impl.ts `recorded`).
     if (code !== undefined) this.deps.log.info({ metric: "external_run_failed", code, runId: run.id }, "external run: its product could not answer");
     // A failure's reported cost counts as a result's does, written before the end; it never says which payer (a key is read from a
     // result only: D4). A failure that says the product never got the message (`NEVER_LAUNCHED`) cost nothing, whatever the frame says

@@ -424,6 +424,30 @@ describe("the client", () => {
     client.stop();
   });
 
+  it("an answer of no text, or white space alone, from any product is never a result: run.failed {empty_answer}, its reported cost kept (found live 2026-12-11)", async () => {
+    const { client, links, clock, product, events } = setup();
+    await client.start();
+    const l = links[0]!;
+    await handshake(l, clock, 1);
+    for (const [n, end, cost] of [
+      [1, { ok: true, text: "", truncated: false, seen: "subscription" }, {}],
+      [2, { ok: true, text: " \n\t　", truncated: false, seen: "key", costUsd: 0.25 }, { costUsd: 0.25 }],
+    ] as const) {
+      const o = offer(clock, n);
+      l.deliver(o);
+      await tick();
+      l.deliver({ type: "run.accepted", offerId: o.offerId, leaseUntil: "x" });
+      await tick();
+      product.finish(o.runId, end);
+      await tick();
+      assert.deepEqual(l.sent.at(-1), { type: "run.failed", offerId: o.offerId, runId: o.runId, attempt: 1, code: "empty_answer", ...cost });
+    }
+    assert.ok(!l.sent.some((f) => f.type === "run.result"));
+    // (Said on this computer as a failure, never an answer: no key is kept for it.)
+    assert.ok(!events.some((e) => e.type === "answered"));
+    client.stop();
+  });
+
   it("a killed launch whose product had already said its cost reports that cost once, as `cancelled` — never its answer; without a cost, nothing (key billing, 2026-12-08)", async () => {
     const { client, links, clock, product } = setup();
     await client.start();

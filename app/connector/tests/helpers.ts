@@ -9,6 +9,8 @@ export const FAKE_CLAUDE = join(import.meta.dirname, "fixtures", "fake-claude.mj
 export interface FakeScenario {
   init: { tools: string[]; mcp_servers: unknown[]; memory_paths?: unknown; apiKeySource?: string } | null;
   text?: string;
+  /** Each launch's text in turn (auth questions not counted; the last repeats). */
+  texts?: string[];
   isError?: boolean;
   child?: boolean;
   hang?: boolean;

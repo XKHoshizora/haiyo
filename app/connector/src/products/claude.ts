@@ -6,7 +6,7 @@ import { DETACH, killTree } from "../proc.ts";
 import { MAX_FRAME, type Envelope, type LaunchBilling, type RenderedPart } from "../protocol/frames.ts";
 import { openRelay, type Relay } from "../relay.ts";
 import { makeRunDirs, prepareRoot, removeRunDirs, type RunDirs } from "../runroot.ts";
-import { ANSWER_MAX_CHARS, REPLY_MS, type FailCode, type KillWhy, type Product, type RunEnd, type RunHandle, type RunInput } from "./product.ts";
+import { ANSWER_MAX_CHARS, onceMoreIfEmpty, REPLY_MS, withReminder, type FailCode, type KillWhy, type Product, type RunEnd, type RunHandle, type RunInput } from "./product.ts";
 
 /**
  * CLAUDE CODE AS A PRODUCT (wiring 2026-12-08 §3; design §4.5; review focus 1). One accepted run = one launch of the fixed block
@@ -20,9 +20,11 @@ import { ANSWER_MAX_CHARS, REPLY_MS, type FailCode, type KillWhy, type Product, 
  *  - the message (the envelope's history and the turns to answer, `composeMessage`) on stdin, never in argv — with EVERY `@` followed by a
  *    non-space character written ＠ (S4-1: measured 2026-12-09 on Claude Code 2.1.339, an absolute `@path` and a bare relative `@name` in
  *    a `-p` prompt are both read into the prompt with no tool call; ＠ is not);
- *  - the answer: the `result` event's text, at most 8 000 characters — longer is cut THERE and said (`truncated`), never silently;
- *  - THE KILL of the whole tree (proc.ts) on the reply time (300 s after acceptance, sweep.ts `DEADLINES.replySeconds`: the site's own),
- *    on the site's `run.cancel` / `run.stale`, on a lost lease; then the run's directory, files and relay are gone.
+ *  - the answer: the `result` event's text, at most 8 000 characters — longer is cut THERE and said (`truncated`), never silently; an answer
+ *    of no text, or white space alone, is no answer: the same launch ONCE more, its message reminded (product.ts `onceMoreIfEmpty`);
+ *  - THE KILL of the whole tree (proc.ts) on the reply time (300 s after acceptance, sweep.ts `DEADLINES.replySeconds`: the site's own —
+ *    ONE for the run, whatever launches it makes), on the site's `run.cancel` / `run.stale`, on a lost lease; then the run's directory,
+ *    files and relay are gone.
  * Nothing of a run is logged; ends are fixed codes (product.ts `RunEnd`).
  *
  * WHO PAYS (docs/design/2026-12-08-external-key-billing.md D2, D3, D6, D7): the offer says (`RunInput.billing`). `subscription`: the block
@@ -35,6 +37,8 @@ import { ANSWER_MAX_CHARS, REPLY_MS, type FailCode, type KillWhy, type Product, 
  * stream carries an error notice (an assistant event with `error`, Agent SDK `SDKAssistantMessage.error`) of `authentication_failed` or
  * `billing_error` and no model turn; a MISSING LOGIN likewise by `authentication_failed` on a login launch. Any other failure (a rate or
  * usage limit, an invalid request, a server error) is `product_error` and changes neither the window's login nor the key's standing.
+ * An empty answer's one more launch is of the same payer; on the key it is given what is left of the offer's budget after the first
+ * launch's reported cost (`total_cost_usd`) — not made when that cost was not said or nothing is left — and its cost is added to the first's.
  */
 export interface ClaudeOptions {
   binary: Binary;
@@ -146,6 +150,21 @@ const LOGIN_ABSENT: ReadonlySet<string> = new Set(["authentication_failed"]);
 type Driven = RunEnd | { ok: false; code: "product_error"; costUsd?: number; credential: string };
 const credentialOf = (d: Driven): string | null => (!d.ok && "credential" in d ? d.credential : null);
 
+/** A run's hold on its launches: why it was killed, the process it is in, what ends the launch at once, whether every tree was seen gone. */
+type RunCtl = { killed(): KillWhy | null; spawned(c: ChildProcess): void; onKill(fn: () => void): void; tree: { gone: boolean } };
+/** What every launch of a run is made with: its folder and files, its message, its tools, the key launch's budget and key, its reply time. */
+type LaunchWith = {
+  dirs: RunDirs;
+  mcpConfig: string;
+  systemPromptFile: string;
+  message: string;
+  tools: readonly string[];
+  budgetUsd: number | null;
+  apiKey: string | null;
+  /** When the run's reply time is over (`Date.now()`'s clock). */
+  until: number;
+};
+
 export class ClaudeProduct implements Product {
   private readonly o: ClaudeOptions;
   private loggedIn: boolean;
@@ -232,10 +251,7 @@ export class ClaudeProduct implements Product {
     };
   }
 
-  private async execute(
-    run: RunInput,
-    k: { killed(): KillWhy | null; spawned(c: ChildProcess): void; onKill(fn: () => void): void; tree: { gone: boolean } },
-  ): Promise<RunEnd> {
+  private async execute(run: RunInput, k: RunCtl): Promise<RunEnd> {
     const kill = this.o.killTree ?? killTree;
     const { envelope, mcp } = run;
     // What the run needs, or nothing is started: an envelope with its history (no sessions: ruling W1), tools of the paired site only.
@@ -254,6 +270,8 @@ export class ClaudeProduct implements Product {
     if (billing === "key" && apiKey === null) return { ok: false, code: "key_missing", costUsd: 0 };
     if (prepareRoot(this.o.root) !== null) return { ok: false, code: "run_root", costUsd: 0 };
     if (k.killed() !== null) return { ok: false, code: "cancelled", costUsd: 0 };
+    // The run's reply time: one for all its launches (counted from acceptance, as the site counts it).
+    const until = Date.now() + (this.o.replyMs ?? REPLY_MS);
     let dirs: RunDirs | null = null;
     let relay: Relay | null = null;
     try {
@@ -262,14 +280,16 @@ export class ClaudeProduct implements Product {
       const systemPromptFile = join(dirs.ctl, "system.txt");
       writeFileSync(systemPromptFile, envelope.system, { mode: 0o600 });
       const mcpConfig = writeShimConfig(dirs.ctl, relay.address, this.o.shim);
+      const r: LaunchWith = { dirs, mcpConfig, systemPromptFile, message: composeMessage(envelope), tools: mcp.tools, budgetUsd: run.budgetUsd ?? null, apiKey, until };
       // (D3) The owner's own run on a key Agent: the login when this computer has one, else the key.
       let launch: Launch = billing === "key" || (billing === "owner" && !this.loggedIn && apiKey !== null) ? "key" : "subscription";
       for (;;) {
         // (Before this launch: none yet, or only one whose credential was refused with no model turn — nothing spent either way.)
         if (k.killed() !== null) return { ok: false, code: "cancelled", costUsd: 0 };
-        const end = await this.launchOnce(launch, { dirs, mcpConfig, systemPromptFile, message: composeMessage(envelope), tools: mcp.tools, budgetUsd: run.budgetUsd ?? null, apiKey }, k);
+        const end = await this.launchOnce(launch, r, k);
         const credential = credentialOf(end);
-        if (credential === null) return end;
+        // An answer: the run's — unless it is empty, then the one more launch (awaited here: the run's folder and relay are still its own).
+        if (credential === null) return await onceMoreIfEmpty(end, () => this.again(launch, r, end, k));
         const failed: RunEnd = { ok: false, code: "product_error", ...("costUsd" in end && end.costUsd !== undefined ? { costUsd: end.costUsd } : {}) };
         if (!k.tree.gone) return failed;
         // (D6, F2) The key refused — wrong, or no credit: said so; the site turns strangers' words into a 留言 and closes the standing.
@@ -295,12 +315,28 @@ export class ClaudeProduct implements Product {
     }
   }
 
+  /**
+   * The one more launch of an empty answer `first` (product.ts `onceMoreIfEmpty`): of the same payer `launch`, in the same folder, its
+   * message reminded (`withReminder`), within what is left of the run's reply time. None (null) when a process of the first was not seen
+   * gone (the run ends `kill_failed`), nor on the key when the budget left cannot be told (the first's cost not said) or nothing is left. A
+   * run killed or past its reply time is not launched again: its end says so, the launch it did not make costing nothing.
+   */
+  private again(launch: Launch, r: LaunchWith, first: RunEnd, k: RunCtl): Promise<RunEnd> | null {
+    if (!k.tree.gone) return null;
+    if (k.killed() !== null) return Promise.resolve({ ok: false, code: "cancelled", costUsd: 0 });
+    if (Date.now() >= r.until) return Promise.resolve({ ok: false, code: "timeout", costUsd: 0 });
+    let budgetUsd = r.budgetUsd;
+    if (launch === "key" && budgetUsd !== null) {
+      if (first.costUsd === undefined) return null;
+      budgetUsd = Number((budgetUsd - first.costUsd).toFixed(6));
+      if (!(budgetUsd > 0)) return null;
+    }
+    // (A credential refused now — it was just accepted — is the product failing: `onceMoreIfEmpty` keeps only its code, `product_error`.)
+    return this.launchOnce(launch, { ...r, message: withReminder(r.message), budgetUsd }, k);
+  }
+
   /** One launch of the product for the run, its stream driven to its end, its whole tree killed and CHECKED (review #13). */
-  private async launchOnce(
-    launch: Launch,
-    r: { dirs: RunDirs; mcpConfig: string; systemPromptFile: string; message: string; tools: readonly string[]; budgetUsd: number | null; apiKey: string | null },
-    k: { killed(): KillWhy | null; spawned(c: ChildProcess): void; onKill(fn: () => void): void; tree: { gone: boolean } },
-  ): Promise<Driven> {
+  private async launchOnce(launch: Launch, r: LaunchWith, k: RunCtl): Promise<Driven> {
     const kill = this.o.killTree ?? killTree;
     let key: { apiKey: string; configDir: string } | undefined;
     if (launch === "key") {
@@ -318,7 +354,7 @@ export class ClaudeProduct implements Product {
     });
     k.spawned(child);
     try {
-      return await this.drive(child, r.message, r.tools, launch, k);
+      return await this.drive(child, r.message, r.tools, launch, r.until, k);
     } finally {
       // The whole tree, CHECKED (review #13): a tree not seen gone ends the run `kill_failed` (start's `done`) — and is not waited on.
       const gone = await kill(child);
@@ -328,7 +364,7 @@ export class ClaudeProduct implements Product {
   }
 
   /** Writes the message and reads the product's stream: the init assertion, then the answer — or its end, whichever comes first. */
-  private drive(child: ChildProcess, message: string, tools: readonly string[], launch: Launch, k: { killed(): KillWhy | null; onKill(fn: () => void): void }): Promise<Driven> {
+  private drive(child: ChildProcess, message: string, tools: readonly string[], launch: Launch, until: number, k: Pick<RunCtl, "killed" | "onKill">): Promise<Driven> {
     return new Promise<Driven>((resolve) => {
       let ended = false;
       let initSeen = false;
@@ -355,8 +391,8 @@ export class ClaudeProduct implements Product {
       // had it: the launch cost nothing, said as 0 so that the site never counts a key run's budget for it. After it: whatever was spent is
       // unknown, and nothing is said.)
       const unsent = (code: FailCode): Driven => ({ ok: false, code, ...(written && child.pid !== undefined ? {} : { costUsd: 0 }) });
-      // The reply time; a product that never showed its init by then never passed the check.
-      const timer = setTimeout(() => end(initSeen ? { ok: false, code: "timeout" } : unsent("self_check_failed")), this.o.replyMs ?? REPLY_MS);
+      // The run's reply time (what is left of it); a product that never showed its init by then never passed the check.
+      const timer = setTimeout(() => end(initSeen ? { ok: false, code: "timeout" } : unsent("self_check_failed")), Math.max(0, until - Date.now()));
       k.onKill(() => end(unsent("cancelled")));
       if (k.killed() !== null) return end(unsent("cancelled"));
 

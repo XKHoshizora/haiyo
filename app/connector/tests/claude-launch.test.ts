@@ -4,8 +4,11 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
 import { after, describe, it } from "node:test";
+import type { ChildProcess } from "node:child_process";
 import { ClaudeProduct } from "../src/products/claude.ts";
-import { ENVELOPE_STDIN, envelope, fakeClaude, mcp, removeDir, SITE, tempDir, TOKEN } from "./helpers.ts";
+import { EMPTY_REMINDER, type RunHandle } from "../src/products/product.ts";
+import { killTree } from "../src/proc.ts";
+import { ENVELOPE_STDIN, envelope, fakeClaude, mcp, removeDir, SITE, tempDir, TOKEN, until } from "./helpers.ts";
 
 const win = process.platform === "win32";
 /** A parent environment full of what must never reach the product: keys, tokens, endpoints, a git dir, node options. */
@@ -89,7 +92,7 @@ const GOOD_INIT = { tools: ["mcp__haiyo__read_more", "mcp__haiyo__read_attachmen
 
 const dirs: string[] = [];
 after(() => dirs.forEach(removeDir));
-function setup(scenario: Parameters<typeof fakeClaude>[0], o: { replyMs?: number } = {}) {
+function setup(scenario: Parameters<typeof fakeClaude>[0], o: { replyMs?: number; killTree?: (c: ChildProcess) => Promise<boolean> } = {}) {
   const fake = fakeClaude(scenario);
   const root = join(tempDir("hy-root-"), "hy");
   dirs.push(fake.dir, dirname(root));
@@ -169,6 +172,46 @@ describe("the launch block, every launch", () => {
   it("a product error is a failure (no answer is made up)", async () => {
     const { product } = setup({ init: GOOD_INIT, text: "oops", isError: true });
     assert.deepEqual(await product.start(run(1)).done, { ok: false, code: "product_error" });
+  });
+
+  it("an empty answer, then text: the same launch ONCE more in the same run — the same block, folder and environment, the message reminded at its end; the second answer is the run's (found live 2026-12-11)", async () => {
+    const { fake, root, product } = setup({ init: GOOD_INIT, texts: ["", "SECOND-TRY"], cost: 0.25 });
+    assert.deepEqual(await product.start(run(1)).done, { ok: true, text: "SECOND-TRY", truncated: false, seen: "subscription", costUsd: 0.5 });
+    const [first, second, ...more] = fake.records();
+    assert.equal(more.length, 0, "two launches, no more");
+    assert.equal(first!.stdin, ENVELOPE_STDIN);
+    assert.equal(second!.stdin, `${ENVELOPE_STDIN}\n${EMPTY_REMINDER}\n`, "the run's message, then the reminder as its last line");
+    assert.deepEqual(second!.argv, first!.argv, "the same block — the same system text and shim config of the run's folder");
+    assert.equal(second!.cwd, first!.cwd);
+    assert.deepEqual(second!.env, EXPECTED_ENV);
+    assert.equal(second!.systemPrompt, "SYSTEM-TEXT persona and notes", "the reminder is in the message, never the system text");
+    assert.deepEqual(readdirSync(root), []);
+  });
+
+  it("empty twice — or white space alone, twice — the run fails empty_answer after two launches; nothing more is launched", async () => {
+    for (const texts of [
+      ["", ""],
+      [" \n\t", "　 \n"],
+    ]) {
+      const { fake, product } = setup({ init: GOOD_INIT, texts });
+      assert.deepEqual(await product.start(run(1)).done, { ok: false, code: "empty_answer" });
+      assert.equal(fake.records().length, 2);
+    }
+  });
+
+  it("a run killed during its first launch is never launched again — nor one whose kill lands as that launch ends empty (the first's cost kept)", async () => {
+    const hanging = setup({ init: GOOD_INIT, texts: ["", "x"], hang: true });
+    const h = hanging.product.start(run(1));
+    await until(() => hanging.fake.records()[0]?.stdin != null, "the first launch has the message");
+    h.kill("cancel");
+    assert.deepEqual(await h.done, { ok: false, code: "cancelled" });
+    assert.equal(hanging.fake.records().length, 1);
+    // The site's cancel arrives as the first launch ends with nothing (stood in for: at its tree's kill): no second launch.
+    let ending: RunHandle | null = null;
+    const racing = setup({ init: GOOD_INIT, texts: ["", "x"], cost: 0.25 }, { killTree: async (c) => (ending?.kill("cancel"), killTree(c)) });
+    ending = racing.product.start(run(1));
+    assert.deepEqual(await ending.done, { ok: false, code: "cancelled", costUsd: 0.25 });
+    assert.equal(racing.fake.records().length, 1);
   });
 
   it("a missing binary is a failure of its own", async () => {
@@ -303,6 +346,31 @@ describe("the key launch and who pays (key billing)", () => {
     const none = keySetup({ init: GOOD_INIT, refused: true }, { apiKey: null });
     assert.deepEqual(await none.product.start(keyRun(1, "owner")).done, { ok: false, code: "product_error", costUsd: 0 });
     assert.equal(none.fake.records().length, 1);
+  });
+
+  it("an empty answer on the key: once more on the key, given what is left of the offer's budget, its cost added; never when the first's cost was not said or nothing is left; an owner's run (no budget) once more with none", async () => {
+    const budgetOf = (argv: string[]) => (argv.includes("--max-budget-usd") ? argv[argv.indexOf("--max-budget-usd") + 1] : null);
+    const left = keySetup({ init: GOOD_INIT, bare: { init: KEY_INIT, cost: 0.125, texts: ["", "KEY-SECOND"] } });
+    assert.deepEqual(await left.product.start(keyRun(1, "key", 0.5)).done, { ok: true, text: "KEY-SECOND", truncated: false, seen: "key", costUsd: 0.25 });
+    const [a, b] = left.fake.records();
+    assert.deepEqual([budgetOf(a!.argv), budgetOf(b!.argv)], ["0.5", "0.375"]);
+    assert.ok(b!.argv.includes("--bare") && b!.env.ANTHROPIC_API_KEY === KEY);
+    nowhere(left.fake.records());
+    const unsaid = keySetup({ init: GOOD_INIT, bare: { init: KEY_INIT, texts: ["", "x"] } });
+    assert.deepEqual(await unsaid.product.start(keyRun(1, "key", 0.5)).done, { ok: false, code: "empty_answer" });
+    assert.equal(unsaid.fake.records().length, 1, "what is left of the budget cannot be told: not launched again");
+    const spent = keySetup({ init: GOOD_INIT, bare: { init: KEY_INIT, cost: 0.5, texts: ["", "x"] } });
+    assert.deepEqual(await spent.product.start(keyRun(1, "key", 0.5)).done, { ok: false, code: "empty_answer", costUsd: 0.5 });
+    assert.equal(spent.fake.records().length, 1, "nothing left of the budget: not launched again");
+    const owner = keySetup({ init: GOOD_INIT, bare: { init: KEY_INIT, texts: ["", "OWN"] } }, { loggedIn: false });
+    assert.deepEqual(await owner.product.start(keyRun(1, "owner")).done, { ok: true, text: "OWN", truncated: false, seen: "key" });
+    assert.deepEqual(
+      owner.fake.records().map((r) => [r.argv.includes("--bare"), budgetOf(r.argv)]),
+      [
+        [true, null],
+        [true, null],
+      ],
+    );
   });
 
   it("whether there is a login is asked without a model call — `claude auth status --json`, no key in its environment, only `loggedIn` read", async () => {

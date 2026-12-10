@@ -26,6 +26,7 @@ import { killTree } from "../src/proc.ts";
 import { ConnectorClient, type Clock } from "../src/protocol/client.ts";
 import type { WsSocket } from "../src/protocol/ws.ts";
 import { CODEX_SLOTS, CodexProduct, codexHome } from "../src/products/codex.ts";
+import { EMPTY_REMINDER } from "../src/products/product.ts";
 import { fakeCodex, kindOf, startedAfterExit, type CodexRecord, type CodexScenario } from "./codex-helpers.ts";
 import { alive, ENVELOPE_STDIN, envelope, mcp, removeDir, SITE, tempDir, TOKEN, until } from "./helpers.ts";
 
@@ -319,6 +320,58 @@ describe("the Codex launch, every run", () => {
   it("a failed turn is a failure, no answer made up", async () => {
     const { product } = setup({ fail: true });
     assert.deepEqual(await product.start(run(1)).done, { ok: false, code: "product_error" });
+  });
+});
+
+describe("an empty answer is not an answer (found live 2026-12-11: Codex in a group, an agent message of no text)", () => {
+  const FOUR = ["login status", "debug models", "debug prompt-input", "exec"];
+  it("empty, then text: the whole launch ONCE more in the same run — read-back, catalog, self-check, exec, the same block and folder — the message reminded at its end; the second answer is the run's", async () => {
+    const { fake, root, product } = setup({ texts: ["", "SECOND-TRY"] });
+    assert.deepEqual(await product.start(run(1)).done, { ok: true, text: "SECOND-TRY", truncated: false, seen: "subscription" });
+    const recs = fake.records();
+    assert.deepEqual(kinds(recs), [...FOUR, ...FOUR], "the second launch passes the self-check as any launch does");
+    const [first, second] = recs.filter((r) => kindOf(r) === "exec") as [CodexRecord, CodexRecord];
+    assert.equal(first.stdin, ENVELOPE_STDIN);
+    assert.equal(second.stdin, `${ENVELOPE_STDIN}\n${EMPTY_REMINDER}\n`, "the run's message, then the reminder as its last line");
+    assert.deepEqual(second.argv, first.argv, "the same block: the run's own catalog, instructions, shim");
+    assert.equal(second.cwd, first.cwd);
+    assert.deepEqual(second.env, envWith(codexHome(root)));
+    assert.equal(second.instructions, "SYSTEM-TEXT persona and notes", "the reminder is in the message, never the instructions");
+    assert.deepEqual(readdirSync(root), ["codex"]);
+  });
+
+  it("empty twice — white space alone, or no agent message at all — the run fails empty_answer after two launches; nothing more is launched", async () => {
+    for (const scenario of [{ texts: ["", ""] }, { texts: [" \n\t", "　 "] }, { silent: true }] satisfies CodexScenario[]) {
+      const { fake, product } = setup(scenario);
+      assert.deepEqual(await product.start(run(1)).done, { ok: false, code: "empty_answer" });
+      assert.deepEqual(kinds(fake.records()), [...FOUR, ...FOUR]);
+    }
+  });
+
+  it("a run cancelled during its first launch is never launched again", async () => {
+    const { fake, product } = setup({ texts: ["", "x"], slowMs: 5_000 });
+    const h = product.start(run(1));
+    await until(() => execOf(fake.records())?.stdin != null, "the launch has the message");
+    h.kill("cancel");
+    assert.deepEqual(await h.done, { ok: false, code: "cancelled" });
+    assert.deepEqual(kinds(fake.records()), FOUR);
+  });
+
+  it("never once more on a key (Codex says no cost: what is left of the offer's budget cannot be told) — the run fails empty_answer", async () => {
+    const { fake, product } = setup({ texts: ["", "x"], key: KEY }, { apiKey: KEY });
+    assert.deepEqual(await product.start(run(1, { billing: "key", budgetUsd: 0.2 })).done, { ok: false, code: "empty_answer" });
+    assert.deepEqual(kinds(fake.records()), ["debug models", "debug prompt-input", "exec"]);
+  });
+
+  it("the one slot is the run's through both launches: a run waiting for it starts only once the second launch has ended", async () => {
+    const { fake, product } = setup({ texts: ["", "SECOND", "OTHER"] });
+    const a = product.start(run(1));
+    const b = product.start(run(2));
+    assert.equal(((await a.done) as { text: string }).text, "SECOND");
+    assert.equal(((await b.done) as { text: string }).text, "OTHER");
+    const recs = fake.records();
+    assert.equal(recs.length, 12);
+    assert.ok(startedAfterExit(recs[7]!, recs[8]!), "the second run's first process started after the first run's second launch had exited");
   });
 });
 

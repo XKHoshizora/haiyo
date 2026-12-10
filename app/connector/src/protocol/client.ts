@@ -1,6 +1,6 @@
 import { sign, type KeyObject } from "node:crypto";
 import { PRODUCT_BEFORE_PRODUCTS } from "../products/ids.ts";
-import type { Product, RunEnd, RunHandle, KillWhy } from "../products/product.ts";
+import { isEmptyAnswer, type Product, type RunEnd, type RunHandle, type KillWhy } from "../products/product.ts";
 import { CLOSE, readOffer, type RunOffer } from "./frames.ts";
 import { openSocket as realOpen, type OpenSocket, type WsSocket } from "./ws.ts";
 
@@ -15,7 +15,8 @@ import { openSocket as realOpen, type OpenSocket, type WsSocket } from "./ws.ts"
  *  - `run.offer` → (its fences checked: this key's generation, a deadline not past, an attempt newer than any seen of the run, the run not
  *    running here, a payer this window can launch on — never a key run without a key) `run.accept {offerId, runId, attempt}` → **the
  *    product is started only on `run.accepted`** → `run.result {text, truncated, seen?, costUsd?}` or `run.failed {code, costUsd?}`, each
- *    with its offer, run and attempt.
+ *    with its offer, run and attempt. An answer of no text, or white space alone, from any product is never a result: `run.failed
+ *    {empty_answer}` (products/product.ts `onceMoreIfEmpty`).
  *  - Heartbeat every 15 s, each acknowledged; `run.cancel`, `run.stale` (or an ack naming the offer stale) kill the product's process tree.
  *    THE LOCAL CANCEL: no acknowledgement for 30 s → every product killed (before the site's 45 s lease ends) and the socket, evidently
  *    dead, given up and replaced.
@@ -385,7 +386,10 @@ export class ConnectorClient {
     void handle.done.then((end) => this.finished(offerId, entry, handle, end));
   }
 
-  protected finished(offerId: string, entry: Running, handle: RunHandle, end: RunEnd): void {
+  protected finished(offerId: string, entry: Running, handle: RunHandle, ran: RunEnd): void {
+    // (Every product's, found live 2026-12-11) An answer of no text, or white space alone, is no answer: a failure `empty_answer`, its
+    // reported cost kept — never a result the site would take for one.
+    const end: RunEnd = ran.ok && isEmptyAnswer(ran.text) ? { ok: false, code: "empty_answer", ...(ran.costUsd !== undefined ? { costUsd: ran.costUsd } : {}) } : ran;
     // Processes of the run that could not be seen gone are said on this computer whatever the run's fate (review #13).
     if (!end.ok && end.code === "kill_failed") this.emit({ type: "kill_failed", offerId });
     // Killed (cancelled, stale, lost): the run is not this process's any more — no answer is said to the site. Only what the product had

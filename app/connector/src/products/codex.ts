@@ -21,7 +21,7 @@ import { MAX_FRAME, type LaunchBilling } from "../protocol/frames.ts";
 import { openRelay, type Relay } from "../relay.ts";
 import { makeRunDirs, prepareRoot, removeRunDirs, type RunDirs } from "../runroot.ts";
 import { composeMessage, PROBE_MS, REPLY_MS } from "./claude.ts";
-import { ANSWER_MAX_CHARS, type FailCode, type LoginEnd, type Product, type RunEnd, type RunHandle, type RunInput } from "./product.ts";
+import { ANSWER_MAX_CHARS, onceMoreIfEmpty, withReminder, type FailCode, type LoginEnd, type Product, type RunEnd, type RunHandle, type RunInput } from "./product.ts";
 
 /**
  * CODEX AS A PRODUCT (design 2026-12-01 §4.5's Codex row, §4.4, §9; E2: .superpowers/sdd/2026-11-22-polish/ext-exp-E2-codex.md). One
@@ -40,7 +40,9 @@ import { ANSWER_MAX_CHARS, type FailCode, type LoginEnd, type Product, type RunE
  *  4. THE LAUNCH: `codex exec --json --ephemeral … -`, the message (composeMessage: the envelope's history and the turns to answer) on its
  *     stdin, never in argv; the envelope's system text in the instructions file. Its JSON events are read as E2 recorded them (Q1):
  *     `item.*` of `agent_message`, `reasoning`, `error` and `mcp_tool_call`; `turn.completed` ends it with the last agent message as the
- *     answer (at most 8 000 characters, longer cut THERE and said); `turn.failed` is a failure. An MCP call to anything but the site's
+ *     answer (at most 8 000 characters, longer cut THERE and said; none, or one of no text or white space alone, is no answer — found live
+ *     2026-12-11 in a group: steps 1–4 ONCE more in the same run, its message reminded, product.ts `onceMoreIfEmpty`; never on a key, whose
+ *     budget left cannot be told: Codex says no cost); `turn.failed` is a failure. An MCP call to anything but the site's
  *     tools on the shim, or an item of any other kind (a command, a file change, a web search: a tool the self-check did not expect), kills
  *     the launch `self_check_failed`, its answer never used.
  * Before 1, the home is looked at (`homeUsable`): a directory of the run root's own, never a link to elsewhere (the owner's personal Codex
@@ -169,6 +171,8 @@ interface Ctl {
   gone: boolean;
   sent: boolean;
 }
+/** What every launch of a run is made with: its folder, its instructions file, its relay's address, its tools, its message. */
+type LaunchWith = { dirs: RunDirs; instructions: string; relay: string; tools: readonly string[]; message: string };
 /** How a process of the run ended: the run stopped it, it could not start, or its status, its print and the run's end it read (`verdict`). */
 type Step = { stopped: true } | { error: "missing" | "other" } | { code: number | null; out: string; verdict: RunEnd | null };
 /** A helper's status and print — or, when the run was stopped or the helper could not start, the run's end. */
@@ -332,7 +336,8 @@ export class CodexProduct implements Product {
       let launch: Launch = billing === "key" ? "key" : "subscription";
       for (;;) {
         const end = await this.launchOnce(launch, r, apiKey, ctl);
-        if (end !== "no_login") return end;
+        // An answer: the run's — unless it is empty, then the one more launch (awaited here: the slot, folder and relay are still the run's).
+        if (end !== "no_login") return await onceMoreIfEmpty(end, () => this.again(launch, r, apiKey, ctl));
         // (Key billing D3) No login in the product's home — found before anything was sent: an owner's run goes to the key, once.
         if (billing !== "owner" || apiKey === null) return unsent("product_error");
         launch = "key";
@@ -353,13 +358,21 @@ export class CodexProduct implements Product {
     }
   }
 
+  /**
+   * The one more launch of an empty answer (product.ts `onceMoreIfEmpty`): `launchOnce` again — the home looked at, the read-back, the
+   * catalog, the self-check, then exec — of the same payer, its message reminded (`withReminder`), in the run's slot and reply time. None
+   * (null) on the key (Codex says no cost: what is left of the offer's budget cannot be told), nor when a process of the first was not seen
+   * gone (the run ends `kill_failed`). A run stopped (killed, or past its reply time) is not launched again: `stoppedEnd`.
+   */
+  private again(launch: Launch, r: LaunchWith, apiKey: string | null, ctl: Ctl): Promise<RunEnd> | null {
+    if (launch === "key" || !ctl.gone) return null;
+    if (ctl.stopped !== null) return Promise.resolve(stoppedEnd(ctl));
+    // (No login now, where the first launch found one: nothing of this launch was sent.)
+    return this.launchOnce(launch, { ...r, message: withReminder(r.message) }, apiKey, ctl).then((end) => (end === "no_login" ? unsent("product_error") : end));
+  }
+
   /** One launch of `launch`'s kind: the home looked at, the read-back, the catalog, the self-check, then exec. */
-  private async launchOnce(
-    launch: Launch,
-    r: { dirs: RunDirs; instructions: string; relay: string; tools: readonly string[]; message: string },
-    apiKey: string | null,
-    ctl: Ctl,
-  ): Promise<RunEnd | "no_login"> {
+  private async launchOnce(launch: Launch, r: LaunchWith, apiKey: string | null, ctl: Ctl): Promise<RunEnd | "no_login"> {
     const home = launch === "key" ? join(r.dirs.ctl, "home") : codexHome(this.o.root);
     if (!this.homeReady(home)) return unsent("self_check_failed");
     const env = codexEnv(this.o.env ?? process.env, home, launch === "key" ? apiKey : null);
@@ -424,7 +437,8 @@ export class CodexProduct implements Product {
         if (e.type === "item.completed" && e.item.type === "agent_message" && typeof e.item.text === "string") last = e.item.text;
         return null;
       }
-      if (e.type === "turn.completed") return last === null ? { ok: false, code: "product_error" } : { ok: true, ...cut(last), seen: launch };
+      // (No agent message at all is said nothing too: an empty answer, as one of no text — the run's `onceMoreIfEmpty` decides.)
+      if (e.type === "turn.completed") return { ok: true, ...cut(last ?? ""), seen: launch };
       if (e.type === "turn.failed") return { ok: false, code: "product_error" };
       return null;
     };

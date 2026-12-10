@@ -4,7 +4,7 @@
 //
 // scenario.json:
 //   init: the `system/init` event's fields ({tools, mcp_servers, memory_paths?}); null: no init event at all
-//   text: the `result` event's text;  isError: the result is an error
+//   text: the `result` event's text;  texts: each launch's text in turn (auth questions not counted; the last repeats);  isError: the result is an error
 //   child: start a grandchild process (to show a tree kill) and record its pid
 //   hang: never answer (wait to be killed)
 //   toolUse: a tool name the model "calls" before answering
@@ -38,6 +38,11 @@ const at = (flag) => {
   const i = argv.indexOf(flag);
   return i >= 0 ? argv[i + 1] : undefined;
 };
+/** How many launches came before this one (auth questions not counted): which of `texts` it answers. */
+const before = readdirSync(here)
+  .filter((f) => /^record-\d+\.json$/.test(f))
+  .filter((f) => JSON.parse(readFileSync(join(here, f), "utf8")).argv[0] !== "auth").length;
+const text = Array.isArray(scenario.texts) ? scenario.texts[Math.min(before, scenario.texts.length - 1)] : (scenario.text ?? "");
 const read = (p) => {
   try {
     return p === undefined ? null : readFileSync(p, "utf8");
@@ -109,6 +114,6 @@ if (scenario.hang) {
     process.exit(1);
   }
   if (scenario.toolUse) emit({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: scenario.toolUse, input: {} }] } });
-  emit({ type: "assistant", message: { content: [{ type: "text", text: scenario.text ?? "" }] } });
-  emit({ type: "result", subtype: scenario.isError ? "error_during_execution" : "success", is_error: Boolean(scenario.isError), result: scenario.text ?? "", ...cost });
+  emit({ type: "assistant", message: { content: [{ type: "text", text }] } });
+  emit({ type: "result", subtype: scenario.isError ? "error_during_execution" : "success", is_error: Boolean(scenario.isError), result: text, ...cost });
 }

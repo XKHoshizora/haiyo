@@ -14,7 +14,7 @@ import { runEnded } from "../../src/errands/engine.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../../src/errands/seams.ts";
 import { setExternalWire } from "../../src/messages/principals.ts";
 import { hermetic } from "../errands-b-config.ts";
-import { api, signUp, type Actor } from "../helpers/actors.ts";
+import { api, group, signUp, type Actor } from "../helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
 import { testDatabaseUrl } from "../helpers/env.ts";
 import { seedErrand } from "../helpers/errands.ts";
@@ -396,7 +396,71 @@ describe("the answer", () => {
     expect(s.frames.at(-1)).toEqual({ type: "run.done", offerId, outcome: "failed" });
     expect(await rowOf(run.id)).toMatchObject({ status: "failed", error: "agent_error" });
   });
+
+  it("an empty run.result — no text, or white space alone — from any connector (one from before `empty_answer` included) is settled as the product's failure: failed agent_error, run.done {failed}, nothing posted, never read as a result; the owner who asked is shown the failure (found live 2026-12-11)", async () => {
+    for (const text of ["", " \n\t　"]) {
+      const { hub } = world();
+      const { owner, run, connection, own } = await ownRun();
+      await db.query("update external_connections set check_failed = 'self_check_failed' where id = $1", [connection]);
+      const s = await socketOf(connection);
+      hub.attach(s);
+      await hub.ready(s);
+      const { offerId } = offerIn(s);
+      await hub.accept(s, { offerId });
+      await hub.result(s, { offerId }, text, false, { seen: "subscription" });
+      expect(s.frames.at(-1)).toEqual({ type: "run.done", offerId, outcome: "failed" });
+      expect(await rowOf(run.id)).toMatchObject({ status: "failed", error: "agent_error" });
+      expect(await fresh("select 1 from messages where conversation_id = $1 and sender_id = $2", [own, run.agentId])).toHaveLength(0);
+      // Not a result: a failed check kept for the owner is not cleared by it (only an answer clears it).
+      expect((await fresh<{ check_failed: string | null }>("select check_failed from external_connections where id = $1", [connection]))[0]!.check_failed).toBe("self_check_failed");
+      // The owner, who asked, is shown the reply failed (the web words it as any external failure: agent_error).
+      expect((await api(app, owner, "GET", `/api/conversations/${own}/run`)).json.run).toMatchObject({ id: run.id, status: "failed", error: "agent_error" });
+    }
+  });
+
+  it("…and in a group: the run fails agent_error, nothing is posted there; the owner who asked sees the failure, the group's other members that it could not reply", async () => {
+    const { hub } = world();
+    const { owner, mia, run, connection, g } = await groupRun();
+    const s = await socketOf(connection);
+    hub.attach(s);
+    await hub.ready(s);
+    const { offerId } = offerIn(s);
+    await hub.accept(s, { offerId });
+    await hub.result(s, { offerId }, "   ", false, { costUsd: 0 });
+    expect(s.frames.at(-1)).toEqual({ type: "run.done", offerId, outcome: "failed" });
+    expect(await rowOf(run.id)).toMatchObject({ status: "failed", error: "agent_error" });
+    expect(await fresh("select 1 from messages where conversation_id = $1 and sender_id = $2", [g, run.agentId])).toHaveLength(0);
+    expect((await api(app, owner, "GET", `/api/conversations/${g}/runs`)).json.runs).toEqual([
+      { agentId: run.agentId, state: "unavailable", run: expect.objectContaining({ id: run.id, status: "failed", error: "agent_error" }) },
+    ]);
+    expect((await api(app, mia, "GET", `/api/conversations/${g}/runs`)).json.runs).toEqual([{ agentId: run.agentId, state: "unavailable" }]);
+  });
 });
+
+/** An owner's external Agent in a group of the owner's with mia and one more, and a queued run answering the owner's message to it there. */
+async function groupRun(): Promise<{ owner: Actor; mia: Actor; run: RunTicket; connection: string; g: string }> {
+  const owner = await person();
+  const mia = await person();
+  const g = await group(app, owner, "外接的群", [mia, await person()]);
+  const made = (await mustCreateAgent(app, owner)) as { id: string };
+  expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: made.id })).status).toBe(201);
+  await db.query("update agents set producer = 'external', model_source = null, site_model_id = null, provider_id = null, provider_model = null where principal_id = $1", [made.id]);
+  const c = await db.query<{ id: string }>("insert into external_connections (owner_id, kind, machine, public_key, product) values ($1, 'connector', 'laptop', 'pk', 'codex') returning id", [owner.id]);
+  await db.query("insert into external_agents (agent_id, connection_id, product, family, route, billing, billing_seen, form) values ($1, $2, 'codex', 'local', 'cli', 'subscription', 'subscription', 'full')", [
+    made.id,
+    c.rows[0]!.id,
+  ]);
+  const sent = await api(app, owner, "POST", `/api/conversations/${g}/messages`, { text: "OWNER-ASKS 帮我看看这段", clientTxn: `exhb-g-${++n}` });
+  const seq = sent.json.message.seq as number;
+  const { rows } = await db.query<{ id: string }>(
+    `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, lane, caller_id, call_seqs, covers_seq, triggered_by, producer)
+     values ('reply', $1, $2, $3, 'queued', 'own', $3, array[$4::bigint], $4, 'human', 'external') returning id`,
+    [g, made.id, owner.id, seq],
+  );
+  const asks: Ask[] = [{ seq, rev: null, kind: "owner_message", authorisedBy: owner.id, caller: { id: owner.id, lane: "own" }, via: "human", errand: null }];
+  await db.tx((t) => writeAsks(t, rows[0]!.id, asks, "new"));
+  return { owner, mia, run: { id: rows[0]!.id, agentId: made.id, ownerId: owner.id, conversationId: g }, connection: c.rows[0]!.id, g };
+}
 
 /** A second external Agent of `owner` on connection `connection`, with a queued run answering a message of the owner in its own conversation. */
 async function secondAgent(owner: Actor, connection: string): Promise<RunTicket> {
