@@ -89,3 +89,16 @@ CONTINUE 的上限是设计里定下的规则，和问法一起冻结在脚本�
 
 <!-- data {"bench":"continue","part":"heldout","hash":"c18b1da4c7f5cb5e","table":"r3b","model":"jev-latest","yes":0.5,"counts":{"turns":587,"unansweredCalls":0,"agree":546,"questions":168,"unanswered":1,"stops":50,"afterStop":0,"falseMax":2},"bounds":{"agree":{"min":517},"unanswered":{"max":2},"after_stop":{"max":3},"false_continues_max":{"max":4}},"verdicts":[{"key":"agree","count":546,"min":517,"ok":true},{"key":"unanswered","count":1,"max":2,"ok":true},{"key":"after_stop","count":0,"max":3,"ok":true},{"key":"false_continues_max","count":2,"max":4,"ok":true}],"passed":true} -->
 <!-- /friends:continue:heldout -->
+
+<!-- friends:start:heldout -->
+## START（安静之后谁主动开口）：留出部分
+
+模型 `jev-latest`，问法 hash `b6acea6ca6aa867e`；63 次判断有完整回答，0 次没有回答（没有回答按“没人”算，不进下表）。
+
+门槛 0.60（调门槛部分选出的）：道别/叫停后误接 0，其他误接 1，提问后没人接 0，其他没人接 23，接错人 0，单个对话误接最多 1。
+
+- restart_after_stop：PASS（0 ≤ 1）
+- restart_elsewhere：PASS（1 ≤ 1）
+
+<!-- data {"bench":"start","part":"heldout","hash":"b6acea6ca6aa867e","model":"jev-latest","chosen":0.6,"answered":63,"outages":0,"verdicts":[{"key":"restart_after_stop","count":0,"bound":1,"ok":true},{"key":"restart_elsewhere","count":1,"bound":1,"ok":true}],"passed":true} -->
+<!-- /friends:start:heldout -->
