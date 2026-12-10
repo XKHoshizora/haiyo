@@ -1,6 +1,6 @@
 // What a message's menu offers (ui/BubbleMenu.jsx): only what the app already does, plus copy. Each action is `{id, label, icon, run}`.
 import { copiedTextOf, drawnTextOf } from "../state/selectors.js";
-import { Copy, Download, ImageDown, Reply } from "../icons.js";
+import { Copy, Download, ImageDown, Reply, User } from "../icons.js";
 
 /** A message's text as drawn, as plain text (the one function: state/selectors.js `drawnTextOf`, ui/drawnText.js). */
 export const plainText = drawnTextOf;
@@ -56,11 +56,28 @@ export const canReply = (msg) => REPLIABLE.has(msg.kind) && msg.seq !== null && 
  */
 export const replyTarget = (msg) => (msg.kind === "file" || msg.kind === "image" ? { ...msg, mentions: [] } : msg);
 
+/** What 设为形象 says once the picture is the look (design 2026-12-10 slice 1), in the Agent's name. */
+export const lookSetText = (name) => `已设为${name}的形象`;
+
 /**
- * The actions of `msg`: 回复 (a stored text, picture, file or album), 复制 (a text), 保存图片 (a picture), 下载原图 (an Agent's picture
- * whose original the vendor made is kept: `picture.original`), 下载 (a file that can be fetched; an album's each file, under its own name). `onReply(msg)` quotes it; `dispatch` shows the toast.
+ * My own Agent whose drawing `msg` is, when 设为形象 is offered on it — only where the service takes it: a stored reply of the Agent in
+ * its own conversation with me (`conv`), carrying its picture (`msg.picture`: on an Agent's reply only ever its drawing), the Agent not
+ * deleted. Null everywhere else: a group, a person's picture, a reply in words alone.
  */
-export function messageActions({ state, dispatch, msg, onReply }) {
+export function lookFromMessageAgent(state, conv, msg) {
+  if (conv?.type !== "agent" || !conv.agentId || msg.from !== conv.agentId) return null;
+  if (msg.kind !== "text" || !msg.picture?.url || msg.seq === null || msg.seq === undefined) return null;
+  const agent = state.agents?.[conv.agentId];
+  return agent && !agent.deleted ? agent : null;
+}
+
+/**
+ * The actions of `msg`: 回复 (a stored text, picture, file or album), 复制 (a text), 保存图片 (a picture), 设为形象 (my own Agent's
+ * drawing in its own conversation `conv`: `lookFromMessageAgent`), 下载原图 (an Agent's picture whose original the vendor made is kept:
+ * `picture.original`), 下载 (a file that can be fetched; an album's each file, under its own name). `onReply(msg)` quotes it; `dispatch`
+ * shows the toast; `actions` is the store's (设为形象 is one).
+ */
+export function messageActions({ state, dispatch, actions, msg, conv, onReply }) {
   const out = [];
   if (canReply(msg)) out.push({ id: "reply", label: "回复", icon: Reply, run: () => onReply(replyTarget(msg)) });
   if (msg.kind === "text" && plainText(state, msg).trim() !== "") {
@@ -74,6 +91,20 @@ export function messageActions({ state, dispatch, msg, onReply }) {
   if (msg.kind === "image" && msg.src) out.push({ id: "save", label: "保存图片", icon: Download, run: () => save(msg.src, msg.text) });
   // An Agent's reply that carries a picture keeps both: 复制 its words (above) and 保存图片 its picture.
   if (msg.kind === "text" && msg.picture?.url) out.push({ id: "save", label: "保存图片", icon: Download, run: () => save(msg.picture.url, msg.picture.name) });
+  // Beside it, on my own Agent's drawing in its own conversation: 设为形象 — the message is sent, never the bytes; the toast says it is
+  // saved (the description box then says what the writer is doing), a refusal says why.
+  const lookAgent = actions && lookFromMessageAgent(state, conv, msg);
+  if (lookAgent) {
+    out.push({
+      id: "look",
+      label: "设为形象",
+      icon: User,
+      run: async () => {
+        const res = await actions.setAgentLookFromMessage(conv.agentId, conv.id, msg.seq);
+        dispatch({ type: "toast", text: res.ok ? lookSetText(lookAgent.name) : res.text });
+      },
+    });
+  }
   // ... and, when the picture as the vendor made it is kept (round 6), 下载原图: the browser's own download of it, as 保存图片's.
   if (msg.kind === "text" && msg.picture?.original) out.push({ id: "original", label: "下载原图", icon: ImageDown, run: () => save(msg.picture.original.url, msg.picture.original.name) });
   if (msg.kind === "file" && msg.attachment?.url && !msg.upload) out.push({ id: "download", label: "下载", icon: Download, run: () => save(msg.attachment.url, msg.text) });

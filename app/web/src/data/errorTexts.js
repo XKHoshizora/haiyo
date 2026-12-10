@@ -396,8 +396,11 @@ export const LOOK_TEXT = Object.freeze({
 });
 /** 看图重写 refused for its look (`look_draft_unavailable`), by the service's `reason`. */
 const LOOK_DRAFT_REFUSED = { no_model: LOOK_TEXT.noModel, no_budget: LOOK_TEXT.noBudget, no_look: LOOK_TEXT.gone };
+/** A new picture for the look (an upload, 设为形象) was not kept, for no reason known; and one came too often. */
+export const LOOK_NOT_SAVED = "形象没有保存成功，请再试一次。";
+const LOOK_TOO_OFTEN = "形象换得太频繁了，请稍等一分钟再试。";
 /** What an Agent action's refusal says when nothing more is known (the look's own sentences; any other action: the generic one). */
-const AGENT_GENERIC = { look: "形象没有保存成功，请再试一次。", lookRemove: "形象没有移除成功，请再试一次。" };
+const AGENT_GENERIC = { look: LOOK_NOT_SAVED, lookFromMessage: LOOK_NOT_SAVED, lookRemove: "形象没有移除成功，请再试一次。" };
 
 const AGENT = {
   create: {
@@ -434,9 +437,17 @@ const AGENT = {
     invalid_request: "形象需要是 PNG、JPEG、WebP 或 GIF 格式的图片。",
     image_too_large: "图片太大（超过 4000 万像素），请换一张。",
     too_large: "形象不能超过 8 MB。",
-    rate_limited: "形象换得太频繁了，请稍等一分钟再试。",
+    rate_limited: LOOK_TOO_OFTEN,
     agent_deleted: AGENT_DELETED,
     not_found: AGENT_NOT_FOUND,
+  },
+  // 设为形象 (design 2026-12-10 slice 1): offered only on my own Agent's drawing in its own conversation, so a refusal means the reply
+  // or its picture is not there any more, or it is not the Agent's drawing after all; the look's own budget as the upload's.
+  lookFromMessage: {
+    not_found: "找不到这张图了，它可能已经不在了。",
+    invalid_request: "这张图不能设为形象。",
+    rate_limited: LOOK_TOO_OFTEN,
+    agent_deleted: AGENT_DELETED,
   },
   // The picture shown was replaced elsewhere since (409 look_changed): nothing was taken away; the new one is shown, to be looked at first.
   lookRemove: { look_changed: "形象刚换过，没有移除，请看一下新的形象。", agent_deleted: AGENT_DELETED, not_found: AGENT_NOT_FOUND },
@@ -474,7 +485,7 @@ const AGENT = {
 };
 
 /**
- * Why an Agent action was refused. action: create | edit | appellation | pause | resume | delete | avatar | look | lookRemove | lookDraft |
+ * Why an Agent action was refused. action: create | edit | appellation | pause | resume | delete | avatar | look | lookFromMessage | lookRemove | lookDraft |
  * draft | confirm | discard | memoryUndo | memoryConfirm | memoryDiscard | memoryNote. `now` places a `no_quota` reset time.
  */
 export function agentErrorText(action, error, now = Date.now()) {

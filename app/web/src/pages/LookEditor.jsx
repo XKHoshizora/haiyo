@@ -4,7 +4,7 @@
 // 保存 (AgentForm.jsx holds its text through `useLookDescription`). The look is added once the Agent exists: the 创建 form does not offer it.
 import React, { useEffect, useId, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
-import { LOOK_TEXT } from "../data/errorTexts.js";
+import { LOOK_NOT_SAVED, LOOK_TEXT } from "../data/errorTexts.js";
 import { Btn, Notice } from "../ui/primitives.jsx";
 import { LOOK_SIDE, PICK_ACCEPT } from "../ui/avatarCrop.js";
 import { shrinkLook } from "../ui/avatarImage.js";
@@ -15,6 +15,8 @@ import { refusalText, settled, useAction } from "./useAction.js";
 /** What the field and the box say (design §3), in the Agent's name. */
 export const LOOK_COPY = Object.freeze({
   hint: (name) => `半身或全身的图都可以，不用裁剪。别人在${name}的资料里也看得到这张图，请用你有权使用的图片。`,
+  /** Under an empty look: the other way to one (设为形象, design 2026-12-10 slice 1). */
+  drawn: (name) => `没有现成的图？在聊天里让${name}画一张自己，再点图上的“设为形象”。`,
   updated: "形象已更新",
   removed: "形象已移除",
   held: "管理员隐藏了这张形象。新上传的形象要等管理员看过才会给别人看。",
@@ -24,8 +26,6 @@ export const LOOK_COPY = Object.freeze({
   filled: "已填入新的描述，保存后才会生效。",
 });
 
-/** A picture that went out and was not kept, for no reason known (design §3). */
-const LOOK_NOT_SAVED = "形象没有保存成功，请再试一次。";
 /** A picture this browser could not open (the avatar's sentence, when the decoder gave none). */
 const LOOK_UNREADABLE = "这张图片无法读取，请换一张。";
 
@@ -152,7 +152,7 @@ export function useLookDescription({ agent, run, asSent, onChangedElsewhere }) {
 
 /**
  * The 形象 field: the picture at card size when there is one (it opens large), 「上传形象」 or 「更换形象」 and 「移除形象」, the progress
- * while a picture goes out, and the takedown's line. `disabled`: the form's own save is under way (it leaves the page). `onOwnChange(true)`
+ * while a picture goes out, under an empty look the other way to one (a drawing in chat, 设为形象), and the takedown's line. `disabled`: the form's own save is under way (it leaves the page). `onOwnChange(true)`
  * just before this field sends a new picture or takes it away, `onOwnChange(false)` when that was refused: the form tells its own change
  * from one made elsewhere (only the latter says the description typed was not saved).
  */
@@ -240,6 +240,7 @@ export function LookField({ agent, disabled = false, onOwnChange }) {
         </div>
       )}
       <p className={picker.error ? "field-msg" : "field-hint"}>{picker.error || LOOK_COPY.hint(agent.name)}</p>
+      {!picture && <p className="field-hint">{LOOK_COPY.drawn(agent.name)}</p>}
       {look?.held && <Notice tone="warn">{LOOK_COPY.held}</Notice>}
     </div>
   );

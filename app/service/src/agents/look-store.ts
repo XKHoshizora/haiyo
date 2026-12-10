@@ -293,7 +293,10 @@ export async function lookFileFor(q: Queryable, o: { agentId: string; viewerId: 
   return rows[0]?.key ?? null;
 }
 
-/** The bytes of a stored look file, or null when it is gone (dropped meanwhile). Any other failure is thrown by its code alone. */
+/**
+ * The bytes of a stored look file — or of the drawn picture 设为形象 takes (agents/routes.ts) — or null when it is gone (dropped
+ * meanwhile). Any other failure is thrown by its code alone.
+ */
 export async function readLookFile(blobs: BlobStore, key: string): Promise<Buffer | null> {
   try {
     const chunks: Buffer[] = [];

@@ -2,9 +2,11 @@ import { applyLedger, lockAccount, siteDay } from "../accounts/store.ts";
 import type { BlobStore } from "../attachments/blob.ts";
 import { linkAttachment, retireOrphan } from "../attachments/store.ts";
 import type { Config } from "../config.ts";
+import { VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
-import type { AttachmentRef } from "../messages/model.ts";
+import { MESSAGE_COLUMNS, replyPictureOf, toStored, type AttachmentRef, type MessageRow } from "../messages/model.ts";
 import { settle as settlePool, tool, type Part } from "../metering/pool.ts";
+import { uuidParam } from "../schemas.ts";
 import { useFree } from "../metering/settle.ts";
 import { lockPots, readParts } from "../metering/wallet.ts";
 import { ledgerOn, type Quote } from "./settings.ts";
@@ -502,3 +504,29 @@ export async function inputsSeenBy(q: Queryable, readers: readonly string[], ids
 
 /** A picture's file as a message body carries it (the wire's five fields). */
 export const pictureRef = (a: AttachmentRef): AttachmentRef => ({ id: a.id, name: a.name, size: a.size, inline: true, ...(a.mime ? { mime: a.mime } : {}) });
+
+/**
+ * The picture Agent `agentId` drew on its reply `seq` of `conversationId`, as `readerId` reads that conversation now (设为形象, design
+ * 2026-12-10 slice 1): the key of the stored file — the attachment's own clean still, never the vendor's original. `no_message`:
+ * `readerId` reads no message there at `seq` (the visibility rule of every read, `VISIBLE_JOIN`). `not_drawn`: the message is not a reply
+ * of that Agent carrying a picture (`replyPictureOf`, the projection every reader shares: a person's message or picture, a reply with
+ * none), or its picture is not recorded as that Agent's captured drawing on that very message (another Agent's, or no record).
+ */
+export async function drawingOnMessage(q: Queryable, o: { readerId: string; agentId: string; conversationId: string; seq: number }): Promise<{ key: string } | "no_message" | "not_drawn"> {
+  const { rows } = await q.query<MessageRow>(`select ${MESSAGE_COLUMNS} from messages m ${VISIBLE_JOIN} where m.conversation_id = $2 and m.seq = $3`, [o.readerId, o.conversationId, o.seq]);
+  if (!rows[0]) return "no_message";
+  const message = toStored(rows[0]);
+  const picture = message.kind === "text" && message.senderId === o.agentId ? replyPictureOf(message.body) : null;
+  // (An id that is no uuid names no attachment: no writer stores one, and a malformed body never fails a read.)
+  const id = picture === null ? null : uuidParam.safeParse(picture.id);
+  if (!id?.success) return "not_drawn";
+  const drawn = await q.query<{ blob_key: string }>(
+    `select a.blob_key
+       from image_generations g
+       join attachments a on a.id = g.attachment_id
+      where g.attachment_id = $1 and g.agent_id = $2 and g.conversation_id = $3 and g.state = 'captured'
+        and a.message_id = $4 and a.conversation_id = $3 and a.uploader_id = $2 and a.inline`,
+    [id.data, o.agentId, o.conversationId, message.id],
+  );
+  return drawn.rows[0] ? { key: drawn.rows[0].blob_key } : "not_drawn";
+}

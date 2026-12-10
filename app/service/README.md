@@ -1883,6 +1883,21 @@ files are deleted once it commits. Your other tabs are told (`agent`), and every
 it, and whoever was served its look (`GET`/`HEAD` below) while connected. Someone it is merely discoverable to is not told it exists. The new revision's description is queued for the writer (`job` `queued`; `no_model`
 when the site has no vision model to call).
 
+#### `POST /api/agents/:id/look/from-message`
+
+*Session: required.* Body `{"conversationId", "seq"}`: 设为形象 (design `docs/design/2026-12-10-agent-look-made-in-chat.md`, slice
+1) — a picture the Agent drew becomes its look. It names the message, never bytes: a reply in the Agent's own conversation with you
+that carries a picture recorded as that Agent's drawing (`image_generations`, captured on that very message). Its stored picture (the
+clean still every reader is shown, never the vendor's original) then goes through exactly what an upload's bytes go through (`PUT`
+above, one function): at most 8 MB, decoded and re-encoded to `full` and `card`, the next revision, `shown` — `private` while an
+operator's hold stands —, no description, the writer's job queued (`no_model` without a vision model; with its day's budget spent the
+picture is still saved and the job becomes `no_budget`, no call made), the same pushes. The drawing itself is left as it was. Counts
+against the same budgets as the upload (the avatar budget, 10 a minute, and the 30 Agent writes). → 200 `{"look": Look}`, as the
+upload's; 404 `not_found` unless the Agent is yours, unless `conversationId` is its own conversation and you read a message there at
+`seq`; 400 `invalid_request` when that message carries no picture this Agent drew (a picture someone sent, a reply in words alone, a
+picture recorded as another Agent's) or for a malformed body; 400 `invalid_request` / `image_too_large` and 413 as the upload's own
+checks; 409 `agent_deleted`.
+
 #### `POST /api/agents/:id/look/draft`
 
 *Session: required.* Body: none. `?rev=N`, optional: the revision on your screen. 看图重写: one call of the writer for the

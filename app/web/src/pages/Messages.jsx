@@ -452,7 +452,7 @@ function OthersReachedNotice({ msg }) {
 export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkingOpen = false, pictureArrives = null, pictureRedrawing = false }) {
   const { state, dispatch, actions } = useStore();
   // The menu of a bubble (long-press, right-click, the context-menu key): ui/BubbleMenu.jsx.
-  const bubbleMenu = useBubbleMenu(() => messageActions({ state, dispatch, msg, onReply }));
+  const bubbleMenu = useBubbleMenu(() => messageActions({ state, dispatch, actions, msg, conv, onReply }));
   // The persona aid's card (A8b): only in my own conversation with the Agent, and only when the service sent its `card` (to the owner alone).
   // Before the hidden test: the notice sentence of the event is not worded here (it has no line of its own), the card is the notice.
   if (msg.kind === "system" && msg.system?.event === "persona_fact") return conv.type === "agent" && msg.system.card ? <PersonaFactCard msg={msg} conv={conv} /> : null;

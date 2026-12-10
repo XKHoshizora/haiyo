@@ -522,6 +522,9 @@ function plausibleBody(route: RouteEntry, fx: Fixture): Record<string, unknown> 
     // The fixture's Agent's look is at revision 1, and its owner may see (so report) it.
     case "POST /api/agents/:id/look/report":
       return { revision: 1 };
+    // 设为形象: a message of the Agent's own conversation (the owner's first words: no drawing, so it is refused past its other checks).
+    case "POST /api/agents/:id/look/from-message":
+      return { conversationId: fx.agentConv, seq: 1 };
     case "POST /api/agents/:id/persona-facts/:seq":
       return { move: false };
     case "PUT /api/agents/:id/contact-policy":
@@ -733,6 +736,9 @@ describe("fuzz", () => {
       wrongBodies.push(...malformedBody.filter((x) => x.status < 400 || x.status >= 500).map((x) => `${name}: ${x.label} → ${x.status}`));
       // The avatar and the look take image bytes, not JSON: the avatar test below reaches them.
       if (route.url === "/api/agents/:id/avatar" || (route.method === "PUT" && route.url === "/api/agents/:id/look")) continue;
+      // 设为形象 takes the Agent's own drawing, which this fixture has no picture engine to make (its deepest refusal is a 400):
+      // tests/look-from-message.test.ts reaches it.
+      if (route.method === "POST" && route.url === "/api/agents/:id/look/from-message") continue;
       const deep = sent[i]!.filter((x) => x.label.endsWith("[signed in]") && !SHALLOW.has(x.status));
       expect([name, deep.length > 0]).toEqual([name, true]);
     }
