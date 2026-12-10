@@ -12,42 +12,54 @@ pairing, builds `ClaudeProduct` for every connection, `--key` asks for an Anthro
 already general: an external Agent names its product (`external_agents.product`), the pairing stores what the computer found, the
 card offers the products `FORMS` lists.
 
-## The whole of it
+## The whole of it (revision 2, after the independent review — Codex 2026-12-10: REWORK, eight findings, all true and taken)
 
 ```
- pairing:   connector looks for every product it knows ──► claims the ones installed ──► the card offers those the site has opened
- connect:   each paired Agent's connection is told its product by the site ──► the connector builds that product for that connection
- a run:     unchanged — the product's own launch, the same RunInput / RunEnd
+ pairing:   the owner picks the product on the card ──► the connector claims what is installed ──► the site binds THAT product to the connection
+ connect:   the site's authenticated `ready` names the connection's product ──► it must equal what the connector stored at pairing
+ a run:     unchanged — the window's one instance of that product launches it
 ```
 
-1. **A product describes itself in one record** (`products/index.ts`): its id, how to find its binary, how to build it, which
-   vendor's key it can be paid with (or none), its default model, and whether it can bound and report a key launch's cost. `main.ts`
-   reads the list; nothing in it names a product.
-2. **The product belongs to the connection, and the site says which.** A connection is one Agent's; the site stored that Agent's
-   product when it was made. The site's answer to a connection's hello carries it; the connector builds that product for that
-   connection. A product not installed any more: that one connection reports `product_missing` for its runs and the window says so
-   once; the other Agents on the computer keep working. The connector starts when at least one known product is installed.
-3. **Keys are per vendor.** A remembered key is kept under (site, vendor) — today's Anthropic key moves to `anthropic` unread and
-   unchanged. `--key` asks for the key of each vendor that a paired Agent here can be paid with, one at a time, Enter to skip; a
-   product is handed only its own vendor's key, through that product's own variable, and no other key is in its environment.
-4. **A product that cannot bound a key launch is not offered to other people on a key.** Claude Code reports each launch's cost and
-   takes a budget flag — that is what lets another person's message spend the owner's key up to a known amount (key billing D5).
-   A product without both gets no `full` form on a key: on its owner's key it answers its owner only (`owner_only`), where every
-   launch is the owner's own act, as using the product by hand would be. No estimate, nominal charge or cap of our own is invented
-   for it; when a product gains a budget flag and a cost report, its record says so and the form follows from the same check.
-5. **`--model`** stays one word and applies to the product that is alone on the computer; with several products connected each
-   uses its own safe default, and choosing a model per Agent belongs on the Agent's page on the site (later, with the other
-   per-Agent settings), not in the window's command.
-6. **Opening a product** is what it has been for Claude Code: its launch block reviewed, its checklist run once on a real install
-   (the lanes list them: Codex C1–C4, L1–L7, A1; the ACP products' own), then its line in `FORMS`. Until then it is installed-but-
-   not-offered: found at pairing, never on the card.
+1. **A product describes itself in one record** (`products/index.ts`): id, how to find its binary, how to build it, which vendor's
+   key it can be paid with (or none), how a model name for it must look and its safe default, whether it can bound and report a key
+   launch's cost. `main.ts` reads the list; nothing in it names a product.
+2. **The product is bound to the connection at pairing, on both sides** (review §1: a connection can have no Agent yet at the
+   handshake and several later, and an offer names neither Agent nor product — so "ask which Agent" cannot work). The owner's
+   choice on the card is checked against what the connector found installed and stored with the connection; every Agent made on
+   that connection is of that product (creation refuses another, concurrent creates included). The connector stores it with the
+   pairing; `ready` must name the same one before any offer is accepted — an unknown or different product stops that connection
+   before a key is read or anything is launched. Binary gone: that connection's runs end `product_missing`; the others keep working.
+3. **Old pairings and old connectors** (review §2): a stored pairing without a product — both existing file formats — is
+   `claude_code`, unchanged. A connection bound to any other product is attached only for a connector that understands products
+   (the existing "upgrade required" answer otherwise), so an old connector can never run Claude Code for a Codex Agent.
+4. **One instance of a product per window**, shared by that window's connections of that product (review §8: Codex allows one
+   launch at a time in its home; an instance per connection would run two).
+5. **Keys are per vendor, and the Anthropic key does not move** (review §5): its existing entry, payload and forget marker stay
+   exactly as they are; other vendors get entries of their own. Every vendor's key is taken out of the environment before any
+   helper starts. Saving after a first success and refusals belong to the vendor that launched. `--forget-key` forgets all of the
+   site's. Whether a connection "has a key" is told to the site per connection, from its own product's vendor.
+6. **A product that cannot bound a key launch is not offered to other people on a key** — on its owner's key it answers its owner
+   only (`owner_only`), where every launch is the owner's own act. That is every product of the two lanes except Claude Code today,
+   **DeepSeek Harness included** (review §3: its launch ignores the budget and reports no cost; the first draft was wrong to call
+   it `full`). The site already enforces `owner_only` on every path — a visitor's @ or direct message waits for the owner, errands
+   refuse it, friend chats are closed to external Agents (review §3, checked) — and one test exercises them with a cost-blind
+   product holding a key.
+7. **OpenCode is opened with one provider** (review §4: it sends the key to whatever provider the model's prefix names). Its record
+   fixes the provider; a model of another prefix is refused before any key is looked up.
+8. **`--model`** (review §6): applied when the pairings this window serves are of one product (several Agents of it included), and
+   checked by that product's record; with more than one product it is refused before connecting, with the reason. Without the flag
+   each product uses its own safe default.
+9. **`FORMS` is the one gate for opening a product** (review §7): creation and the model list validate against the full product
+   list and offer what `FORMS` lists; the card's wording comes from the form actually offered (an `owner_only` product never
+   promises replies to others).
 
 ## Order
 
-1. This design into `main.ts` with Claude Code alone (no behaviour change; the connector's tests as they are, plus: two Agents of
-   two products on one computer each launch their own; a missing product stops only its own; a key reaches only its vendor's product).
+1. This design into the connector and the site with Claude Code alone (no behaviour change for existing pairings — tested with
+   both stored formats and with an old connector against a new site; plus: two products on one computer each launch their own; a
+   missing product stops only its own; a key reaches only its vendor's product; a `ready` naming another product stops the connection).
 2. Merge `lane/extcodex`, review once, run Codex's checklist on the real install, open it.
-3. `lane/extacp` the same way: DeepSeek Harness (the only one that earned `full`), then Antigravity and OpenCode (`owner_only`).
+3. `lane/extacp` the same way: DeepSeek Harness, Antigravity, OpenCode — each `owner_only` on its owner's key.
 4. Hermes: no usable launch was found (E13); stays out until one exists. The cloud three follow the site's MCP design, not this one.
 
 ## Not in this
