@@ -125,17 +125,18 @@ describe("设为形象 in the chat", () => {
 describe("the Agent form under an empty look", () => {
   const LINE = "没有现成的图？在聊天里让小助手画一张自己，再点图上的“设为形象”。";
   const LOOK = { revision: 1, state: "shown", description: "", source: null, job: "idle", held: false, writer: true };
-  async function openEdit(record) {
+  async function openEdit(record, draws = true) {
+    const models = { ...MODELS, picturesAvailable: draws };
     await openApp({
       sync: () => syncOf([agentConv(A1, AG1)], [], [...PRINCIPALS, { ...agentPrincipal(AG1), ...(record.look ? { lookRevision: record.look.revision } : {}) }]),
       social: emptySocial(),
       api: {
-        getModels: vi.fn(async () => MODELS),
+        getModels: vi.fn(async () => models),
         listProviders: vi.fn(async () => ({ providers: [providerOf()] })),
         getUsage: vi.fn(async () => usageOf()),
         listAgents: vi.fn(() => new Promise(() => {})),
       },
-      handlers: { agents: () => ({ agents: [record] }), agent: () => record, models: () => MODELS },
+      handlers: { agents: () => ({ agents: [record] }), agent: () => record, models: () => models },
     });
     fireEvent.click(within(screen.getByRole("navigation", { name: "主导航" })).getByRole("button", { name: /^Agent/ }));
     await flush();
@@ -143,6 +144,11 @@ describe("the Agent form under an empty look", () => {
     await click(inMain().getByRole("button", { name: /编辑/ }));
   }
   const field = () => inMain().getByText("形象", { selector: ".field-label" }).closest(".field");
+
+  it("says nothing of drawing where the site does not draw", async () => {
+    await openEdit(agentOf(AG1, { model: { source: "site", id: "free-1" }, look: null }), false);
+    expect(field().textContent).not.toContain("没有现成的图");
+  });
 
   it("says the other way to a look, in the Agent's name (never 「它」)", async () => {
     await openEdit(agentOf(AG1, { model: { source: "site", id: "free-1" }, look: null }));

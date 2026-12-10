@@ -157,7 +157,7 @@ export function useLookDescription({ agent, run, asSent, onChangedElsewhere }) {
  * from one made elsewhere (only the latter says the description typed was not saved).
  */
 export function LookField({ agent, disabled = false, onOwnChange }) {
-  const { dispatch, actions } = useStore();
+  const { state, dispatch, actions } = useStore();
   const { busy, run } = useAction();
   /** null, or what goes on: {step: "shrinking"} | {step: "sending", progress 0..1}. */
   const [sending, setSending] = useState(null);
@@ -240,7 +240,8 @@ export function LookField({ agent, disabled = false, onOwnChange }) {
         </div>
       )}
       <p className={picker.error ? "field-msg" : "field-hint"}>{picker.error || LOOK_COPY.hint(agent.name)}</p>
-      {!picture && <p className="field-hint">{LOOK_COPY.drawn(agent.name)}</p>}
+      {/* Only where the site draws: the line names a thing the owner can do. */}
+      {!picture && state.picturesAvailable === true && <p className="field-hint">{LOOK_COPY.drawn(agent.name)}</p>}
       {look?.held && <Notice tone="warn">{LOOK_COPY.held}</Notice>}
     </div>
   );
