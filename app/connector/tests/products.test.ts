@@ -12,11 +12,11 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { KeychainApiKeys, VENDOR_ID_BEFORE_VENDORS, type ApiKeyStore, type ForgetOutcome } from "../src/apikey.ts";
-import { connectForReal, main, ON_LINE, type MainIo, type WindowPlan } from "../src/main.ts";
+import { connectForReal, main, ON_LINE, takeKeysAtStart, type MainIo, type WindowPlan } from "../src/main.ts";
 import { PRODUCT_BEFORE_PRODUCTS } from "../src/products/ids.ts";
 import { KEY_ENV } from "../src/cli/codex.ts";
 import { CODEX_SLOTS, CodexProduct, codexHome, loginLine } from "../src/products/codex.ts";
-import { ANTHROPIC, CLAUDE_CODE, CODEX, OPENAI, PRODUCTS, VENDORS } from "../src/products/index.ts";
+import { ANTHROPIC, CLAUDE_CODE, CODEX, KEY_VARS_SCRUBBED, PRODUCTS, VENDORS } from "../src/products/index.ts";
 import type { Binary, BuildOptions, BuiltProduct, ProductRecord, RunEnd, RunInput, Vendor } from "../src/products/product.ts";
 import { ConnectorClient, SUBPROTOCOL } from "../src/protocol/client.ts";
 import { FileKeyStore, newKey, type KeyStore, type StoredKey } from "../src/protocol/key.ts";
@@ -272,19 +272,20 @@ describe("the products this connector knows", () => {
     for (const bad of ["opus 4", "x".repeat(65), "", "sonnet;rm"]) assert.equal(CLAUDE_CODE.model.check(bad), false, bad);
     assert.equal(CLAUDE_CODE.boundsKeyLaunch, true);
     assert.equal(CLAUDE_CODE.slots, undefined, "it declares the connector's default, as before");
-    assert.deepEqual(VENDORS, [ANTHROPIC, OPENAI]);
+    assert.deepEqual(VENDORS, [ANTHROPIC]);
     // The vendor whose key was kept before vendors IS Anthropic: its entry, payload and marker are unchanged (apikey.test.ts holds them).
     assert.equal(ANTHROPIC.id, VENDOR_ID_BEFORE_VENDORS);
     assert.equal(PRODUCT_BEFORE_PRODUCTS, CLAUDE_CODE.id);
   });
 
-  it("Codex is the second record (2026-12-11): built as the lane built it, paid by OpenAI's key in CODEX_API_KEY, its own default model unless --model, cannot bound a key launch, one slot", () => {
+  it("Codex is the second record (2026-12-11): built as the lane built it, NO key vendor until a Codex key form is offered, its own default model unless --model, cannot bound a key launch, one slot", () => {
     assert.equal(CODEX.id, "codex");
     assert.equal(CODEX.name, "Codex");
     assert.equal(CODEX.process, "codex");
-    assert.equal(CODEX.vendor, OPENAI);
-    assert.deepEqual(OPENAI, { id: "openai", name: "OpenAI", envVar: KEY_ENV });
+    assert.equal(CODEX.vendor, null);
+    // Its key variable is scrubbed at start all the same — a fixed list, not the vendors'.
     assert.equal(KEY_ENV, "CODEX_API_KEY");
+    assert.deepEqual(KEY_VARS_SCRUBBED, [KEY_ENV]);
     // No model named unless the owner names one: the product's own default (the lane's, read by the real-machine check C3).
     assert.equal(CODEX.model.safe, null);
     for (const ok of ["gpt-6-luna", "gpt-6.2-sol", "o4-mini", "sonnet"]) assert.equal(CODEX.model.check(ok), true, ok);
@@ -360,9 +361,10 @@ describe("the products this connector knows", () => {
     const env: NodeJS.ProcessEnv = { ANTHROPIC_API_KEY: "sk-a", fake_one_api_key: "sk-1", FAKE_TWO_API_KEY: "  ", OTHER: "x" };
     assert.deepEqual(takeApiKeys([ANTHROPIC, V1, V2], env), { anthropic: "sk-a", fakevendorone: "sk-1" });
     assert.deepEqual(env, { OTHER: "x" });
-    // The connector's own vendors (main.ts `run`): Anthropic's and now OpenAI's variable (Codex's `CODEX_API_KEY`), before anything starts.
+    // What the program takes out first (main.ts `run`): Anthropic's key, held; Codex's `CODEX_API_KEY` (no vendor's: the fixed scrub list),
+    // gone in any spelling and never held; anything else stays.
     const own: NodeJS.ProcessEnv = { ANTHROPIC_API_KEY: "sk-a", codex_api_key: "sk-o", OTHER: "x" };
-    assert.deepEqual(takeApiKeys(VENDORS, own), { anthropic: "sk-a", openai: "sk-o" });
+    assert.deepEqual(takeKeysAtStart(own), { anthropic: "sk-a" });
     assert.deepEqual(own, { OTHER: "x" });
   });
 });
@@ -864,7 +866,7 @@ const resultOf = (l: Link, offerId: string) => l.sent.find((f) => (f.type === "r
 const LOGIN_HEAD = "Codex 在 haiyo-connect 给它准备的文件夹里还没有登录";
 
 describe("Codex, the second product: registered, bound at pairing, served by the window", () => {
-  it("only Claude Code installed: nothing changes — the claim names it alone, it is served with `sonnet`, --key asks Anthropic's key alone; --forget-key also clears OpenAI's entry and says what it said before", async () => {
+  it("only Claude Code installed: nothing changes — the claim names it alone, it is served with `sonnet`, --key asks Anthropic's key alone; --forget-key forgets Anthropic's entry alone and says what it said before", async () => {
     const s = await site({ state: "confirmed", connectionId: conn(1), generation: 1, product: "claude_code" });
     const t = io({ products: PRODUCTS, pasted: { Anthropic: "sk-ant-typed" } });
     t.value.find = installedHere({ claude: { command: "C:\\fake\\claude.exe", args: [] } });
@@ -879,12 +881,12 @@ describe("Codex, the second product: registered, bound at pairing, served by the
     // An invalid --model is refused with Claude Code's own rule, as before (a product not here is not asked about it).
     assert.equal(await main(["--site", s.origin, "--model", "opus 4"], t.value), 2);
     assert.equal(t.printed.at(-1), `--model 后面的模型名不对（${CLAUDE_CODE.model.rule}）。请改正后再运行；不写 --model 就用 sonnet。`);
-    // --forget-key: every vendor's entry this connector knows; said as before.
+    // --forget-key: every vendor's entry this connector knows — Anthropic's alone (Codex has no key vendor); said as before.
     const f = io({ products: PRODUCTS });
     f.value.find = installedHere({ claude: { command: "C:\\fake\\claude.exe", args: [] } });
     f.apiKeys.kept.set(`${SITE} anthropic`, "sk-ant");
     assert.equal(await main(["--site", SITE, "--forget-key"], f.value), 0);
-    assert.deepEqual(f.apiKeys.calls, ["forget anthropic", "forget openai"]);
+    assert.deepEqual(f.apiKeys.calls, ["forget anthropic"]);
     assert.equal(f.printed.at(-1), "已删除这台电脑上为这个 Haiyo 保存的 API key。以后要用 key，运行带 --key 的那一行，再粘贴一次。");
   });
 
@@ -899,9 +901,14 @@ describe("Codex, the second product: registered, bound at pairing, served by the
     assert.deepEqual(s.claims[0]!.products, ["codex"]);
     assert.deepEqual(t.store.kept.map((k) => [k.connectionId, k.product]), [[conn(1), "codex"]]);
     assert.deepEqual(t.plans.at(-1)!.served.map((x) => [x.record.id, x.binary, x.model]), [["codex", fake.command, null]]);
-    // A restart serves it too (its pairing kept here).
+    // A restart serves it too (its pairing kept here) — with --key as well: no key asked for (no key vendor), none held, nothing said of one.
     assert.equal(await main(["--site", s.origin], t.value), 0);
     assert.deepEqual(t.plans.at(-1)!.served.map((x) => x.record.id), ["codex"]);
+    t.value.askKey = async () => assert.fail("no key is asked for Codex");
+    assert.equal(await main(["--site", s.origin, "--key"], t.value), 0);
+    assert.deepEqual(t.plans.at(-1)!.held, {});
+    assert.equal(t.apiKeys.calls.length, 0, "no key of any vendor read or forgotten");
+    assert.ok(!t.printed.some((l) => /key/i.test(l)));
 
     // The window, through the real record and the fake binary.
     const root = codexRoot(false);
@@ -953,6 +960,14 @@ describe("Codex, the second product: registered, bound at pairing, served by the
     assert.equal(t.plans.length, plans);
     assert.equal(await main(["--site", s.origin], t.value), 0);
     assert.deepEqual(t.plans.at(-1)!.served.map((x) => [x.record.id, x.model]), [["codex", null], ["claude_code", "sonnet"]]);
+    // With --key (a Claude Code key Agent's line): Anthropic's key alone is asked for — never an OpenAI one Codex could not use.
+    const asked: string[] = [];
+    t.value.askKey = async (q) => (asked.push(q), { kind: "typed", value: "sk-ant-typed" });
+    assert.equal(await main(["--site", s.origin, "--key"], t.value), 0);
+    assert.equal(asked.length, 1);
+    assert.match(asked[0]!, /Anthropic API key/);
+    assert.deepEqual(t.plans.at(-1)!.held, { anthropic: { key: "sk-ant-typed", from: "typed" } });
+    assert.ok(!t.printed.some((l) => l.includes("没有输入 key")));
     s.close();
     // Codex alone paired: --model is Codex's, checked by its record — refused with its own rule, or applied.
     const one = io({ products: PRODUCTS });

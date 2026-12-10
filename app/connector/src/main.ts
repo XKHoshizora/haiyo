@@ -1,5 +1,5 @@
 import { createInterface } from "node:readline/promises";
-import { PRODUCTS, VENDORS, VENDOR_BEFORE_VENDORS, vendorsOf } from "./products/index.ts";
+import { KEY_VARS_SCRUBBED, PRODUCTS, VENDORS, VENDOR_BEFORE_VENDORS, vendorsOf } from "./products/index.ts";
 import { PRODUCT_BEFORE_PRODUCTS } from "./products/ids.ts";
 import { REPLY_MS, type Binary, type BuiltProduct, type ProductRecord, type RunEnd, type Vendor } from "./products/product.ts";
 import { CAPABILITIES, ConnectorClient, UNDERSTANDS_PRODUCTS, type ClientEvent } from "./protocol/client.ts";
@@ -9,7 +9,7 @@ import { claimPairing, codeOf, osOf, waitForConfirmation } from "./protocol/pair
 import type { OpenSocket } from "./protocol/ws.ts";
 import { defaultRoot, prepareRoot, removeLeftovers, removeRootIfEmpty } from "./runroot.ts";
 import { lazyApiKeys, type ApiKeyStore } from "./apikey.ts";
-import { readHidden, takeApiKeys, windowKey, type Hidden } from "./secret.ts";
+import { readHidden, takeApiKey, takeApiKeys, windowKey, type Hidden } from "./secret.ts";
 
 /**
  * `haiyo-connect --site <origin> --pair [--key]` (wiring 2026-12-08 §3 "For the owner"): pair this computer (the page's code asked at a
@@ -587,10 +587,20 @@ export function connectForReal(
     });
 }
 
+/**
+ * (Key billing F7; §5) What the program takes out of `env` FIRST, before the key store or any child is made: every supported vendor's key
+ * (held, by vendor id), and every variable of the fixed scrub list (products/index.ts `KEY_VARS_SCRUBBED` — gone, never read).
+ */
+export function takeKeysAtStart(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const held = takeApiKeys(VENDORS, env);
+  for (const name of KEY_VARS_SCRUBBED) takeApiKey(env, name);
+  return held;
+}
+
 /** The program as `bin/haiyo-connect.mjs` runs it. */
 export async function run(argv: string[]): Promise<number> {
-  // FIRST (key billing F7; §5): every supported vendor's key out of this process's environment, before the key store or any child is made.
-  const fromEnv = takeApiKeys(VENDORS);
+  // FIRST: every key variable out of this process's environment (`takeKeysAtStart`).
+  const fromEnv = takeKeysAtStart();
   const print = (l: string): void => void process.stdout.write(`${l}\n`);
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   const store = keyStore();

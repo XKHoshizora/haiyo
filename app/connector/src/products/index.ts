@@ -32,12 +32,6 @@ export const CLAUDE_CODE: ProductRecord = Object.freeze<ProductRecord>({
   boundsKeyLaunch: true,
 });
 
-/**
- * OpenAI: the vendor of Codex's key launch, its key in `CODEX_API_KEY` (cli/codex.ts `KEY_ENV`, the variable the key launch hands it in —
- * E2 Q7; the key launch itself was never run on a real machine). An entry of its own in the protected store (`apikey-openai-…`).
- */
-export const OPENAI: Vendor = Object.freeze({ id: "openai", name: "OpenAI", envVar: KEY_ENV });
-
 /** A Codex `-c model=`: a model's name as OpenAI writes it (`gpt-6-luna`, `gpt-6.2-sol`) — written into TOML escaped, never raw. */
 const CODEX_MODEL = /^[A-Za-z0-9._-]{1,64}$/;
 
@@ -48,6 +42,11 @@ const CODEX_MODEL = /^[A-Za-z0-9._-]{1,64}$/;
  * each connection declares it (`slots`). No model named unless the owner names one (`--model`): the product's own default, as the lane
  * built it and C3 checked it. It cannot bound a key launch nor report its cost (no cap was measured, Codex reports tokens, never a price):
  * `boundsKeyLaunch` false — the site offers it no key at all (profile.ts `FORMS`: the key launch K1–K2 was not run).
+ *
+ * NO KEY VENDOR (the controller's ruling of 2026-12-11) until a Codex key form is offered: a window started with `--key` never asks for an
+ * OpenAI key it could not use, holds none, and `--forget-key` touches no entry of OpenAI's. Its key launch (products/codex.ts) is kept,
+ * unreachable: built with no key, a `key` run is never accepted and an `owner` run never falls to one. Opened with K1/K2, the vendor is
+ * `{ id: "openai", name: "OpenAI", envVar: KEY_ENV }`.
  */
 export const CODEX: ProductRecord = Object.freeze<ProductRecord>({
   id: "codex",
@@ -55,7 +54,7 @@ export const CODEX: ProductRecord = Object.freeze<ProductRecord>({
   process: "codex",
   find: () => findCodex(),
   build: (o: BuildOptions) => new CodexProduct(o),
-  vendor: OPENAI,
+  vendor: null,
   model: Object.freeze({ check: (name: string) => CODEX_MODEL.test(name), safe: null, rule: "只能是字母、数字和 . _ -，最多 64 个字，例如 gpt-6-luna" }),
   boundsKeyLaunch: false,
   slots: CODEX_SLOTS,
@@ -72,6 +71,14 @@ export function vendorsOf(products: readonly ProductRecord[]): Vendor[] {
 
 /** Every vendor this connector supports: each one's key variable is taken out of the environment before any helper starts (main.ts `run`). */
 export const VENDORS: readonly Vendor[] = Object.freeze(vendorsOf(PRODUCTS));
+
+/**
+ * Key variables taken out of the connector's environment at its start BESIDE its vendors' (main.ts `takeKeysAtStart`), whatever the records
+ * say — a fixed list, independent of `VENDORS`: `CODEX_API_KEY` (cli/codex.ts `KEY_ENV`) is the variable a Codex process reads a key from.
+ * Codex has no key vendor yet (above), but an owner's shell may hold one; no Codex process gets the window's environment (`codexEnv` is an
+ * allowlist), and this makes sure nothing the connector ever starts — now, or a child added later — can inherit it either. Never read.
+ */
+export const KEY_VARS_SCRUBBED: readonly string[] = Object.freeze([KEY_ENV]);
 
 /** The vendor a key call naming none means (`keyKeeper` without one): the one whose key the window held before keys were per vendor. */
 export const VENDOR_BEFORE_VENDORS: Vendor = ANTHROPIC;

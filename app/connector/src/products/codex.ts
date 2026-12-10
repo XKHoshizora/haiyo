@@ -59,8 +59,11 @@ import { ANSWER_MAX_CHARS, type FailCode, type Product, type RunEnd, type RunHan
  * the login when the read-back finds one, else the key, decided BEFORE anything is sent (never the reverse). UNPROVEN (E2 had no key):
  * whether that variable is the one `exec` uses, and how a refused key shows — so a key launch's failure is `product_error`, never
  * `key_refused`; and no cap was measured, so a key launch's `budgetUsd` is not enforced by the product (the site counts it).
+ * UNREACHABLE SINCE 2026-12-11 (the controller's ruling): the record has no key vendor (products/index.ts `CODEX`), so this product is
+ * always built with no key — a `key` run is never accepted, an `owner` run never falls to the key. The key launch is kept intact,
+ * unmeasured; it is opened with the real-machine check's K1/K2 (and the site's key form).
  *
- * BUILT WITH the registry's `BuildOptions` (products/index.ts `CODEX.build` — binary, root, site, model, the window's OpenAI key) and, for
+ * BUILT WITH the registry's `BuildOptions` (products/index.ts `CODEX.build` — binary, root, site, model, a key: none, above) and, for
  * tests, the rest. Every process it starts gets `codexEnv` (an allowlist: the OS basics, `CODEX_HOME`, a key launch's key — never the
  * window's environment); the tree kill's `taskkill` runs in proc.ts `helperEnv`.
  */
