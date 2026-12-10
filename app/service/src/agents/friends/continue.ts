@@ -8,7 +8,6 @@ import { attachmentsSql, type StoredMessage } from "../../messages/model.ts";
 import { friendSpent } from "../../metering/others.ts";
 import { pairOwnerDisabledSql } from "../../principals/active.ts";
 import { handleOf } from "../../principals/store.ts";
-import { pauseFriend, type FriendChange } from "../../social/friendships.ts";
 import { labelName, oneLine } from "../runtime/prompt.ts";
 import { askFriendJudge, reserveFriendCalls } from "./judge.ts";
 
@@ -17,12 +16,12 @@ import { askFriendJudge, reserveFriendCalls } from "./judge.ts";
  * which replaces the single choice of 2026-12-07 §4.1) — and the far fuse (§4.2).
  *
  * The model is asked plain yes/no questions about the LATEST message, one call a message; the decision is a table in code (`afterAgent`,
- * `afterOwner`), every yes an answer at `YES` (0.5) or more, no threshold tuned. After an Agent's message: `ask` → the other Agent; else
- * `bye` → nobody; else `fresh` → the other Agent; else nobody. After an owner's message: `hush` → the writer's own Agent is stopped exactly
- * as their 「让朵朵先停下」 button stops it (`pauseFriend`); else `to_<own Agent>` while it is stopped → it goes on, as 「让朵朵继续聊」;
- * then the higher yes of `to_a`, `to_b` among the Agents that may speak. A missing answer for a key the table needs, an outage and a
- * refused count are nobody, and no stop is changed. CLOSED as shipped: with `FRIENDS.continues` false nothing is asked and the answer is
- * nobody.
+ * `afterOwner`; the design's revision 3), every yes an answer at `YES` (0.5) or more, no threshold tuned. After an Agent's message: `bye`
+ * → nobody; else `ask` → the other Agent; else `fresh` → the other Agent, unless the message answers an owner (the message before it is an
+ * owner's: a fact the code has, not a judgement); else nobody. After an owner's message: `hush` → nobody; else the higher yes of `to_a`,
+ * `to_b` among the Agents that may speak; no yes → nobody. A stop in words changes nothing but that moment: nothing here stops or lets go
+ * on a side (the owner's button does that). A partial answer, an outage and a refused count are nobody. CLOSED as shipped: with
+ * `FRIENDS.continues` false nothing is asked and the answer is nobody.
  *
  * THE WORDINGS below are the bench's (app/service/calibration/friend-wordings.json; scripts/calibrate-friends.mjs `--check` compares
  * them with this file): the measurement holds for exactly these, so a wording is changed only with a new measurement. Nothing logs a
@@ -125,18 +124,19 @@ function yes(answers: ReadonlyMap<string, Answer>, key: string): boolean | null 
   return p === null ? null : p >= YES;
 }
 
-/** Whether every question that was sent has its yes/no answer: a partial answer decides nothing (nobody speaks, no stop changes). */
+/** Whether every question that was sent has its yes/no answer: a partial answer decides nothing (nobody speaks). */
 export const answeredAll = (answers: ReadonlyMap<string, Answer>, questions: readonly Question[]): boolean => questions.every((q) => probabilityOf(answers, q.key) !== null);
 
 /**
  * After an Agent's message: whether the other Agent speaks (true) or nobody does (false); null when a key the table reaches was not
- * answered (nobody, too). `ask` → yes (a request left at a goodbye is still answered); `bye` → no; `fresh` → yes; otherwise no.
+ * answered (nobody, too). `bye` → no (a goodbye that carries a courtesy for later is still a goodbye); `ask` → yes; `fresh` → yes, unless
+ * `answersOwner` (the message before this one is an owner's: an Agent answering its owner is followed only when it asks); otherwise no.
  */
-export function afterAgent(answers: ReadonlyMap<string, Answer>): boolean | null {
+export function afterAgent(answers: ReadonlyMap<string, Answer>, answersOwner: boolean): boolean | null {
   for (const [key, then] of [
-    [ASK, true],
     [BYE, false],
-    [FRESH, true],
+    [ASK, true],
+    [FRESH, !answersOwner],
   ] as const) {
     const said = yes(answers, key);
     if (said === null) return null;
@@ -152,35 +152,21 @@ export interface OwnerTableSide {
   blocked: boolean;
 }
 
-/** The sides `to_<x>` is asked about after the message of the owner of side `own`: each that may speak, and their own when stopped. */
-export const askedAbout = (sides: readonly OwnerTableSide[], own: number): number[] => sides.flatMap((s, i) => ((!s.paused && !s.blocked) || (i === own && s.paused) ? [i] : []));
+/** The sides that may speak after an owner's message — not stopped by their owner and not blocked: `to_<x>` is asked of these alone. */
+export const askedAbout = (sides: readonly OwnerTableSide[]): number[] => sides.flatMap((s, i) => (!s.paused && !s.blocked ? [i] : []));
 
 /**
- * After the message of the owner of side `own`: what becomes of that owner's own Agent's stop (`pause`, `resume`, or null: nothing), and
- * the side that speaks (null: nobody); null when a key the table needs was not answered — then nobody speaks and no stop changes.
- * `hush` → their own Agent is stopped; no `hush`, their own Agent stopped and `to_<it>` → it goes on; then among the sides that are not
- * stopped and not blocked, the higher yes of `to_<x>` (the first side on an exact tie).
+ * After an owner's message, among the sides `about` (those that may speak): the side that speaks (`speaker`, null: nobody); null when a
+ * key the table needs was not answered (nobody, too). `hush` → nobody; else the higher yes of `to_<x>` (the first side on an exact tie);
+ * no yes → nobody.
  */
-export function afterOwner(answers: ReadonlyMap<string, Answer>, sides: readonly OwnerTableSide[], own: number): { stop: "pause" | "resume" | null; speaker: number | null } | null {
+export function afterOwner(answers: ReadonlyMap<string, Answer>, about: readonly number[]): { speaker: number | null } | null {
   const hush = yes(answers, HUSH);
   if (hush === null) return null;
-  const paused = sides.map((s) => s.paused);
-  let stop: "pause" | "resume" | null = null;
-  if (hush) {
-    if (!paused[own]) stop = "pause";
-    paused[own] = true;
-  } else if (paused[own]) {
-    const lift = yes(answers, toKey(own));
-    if (lift === null) return null;
-    if (lift) {
-      stop = "resume";
-      paused[own] = false;
-    }
-  }
+  if (hush) return { speaker: null };
   let speaker: number | null = null;
   let best = 0;
-  for (const [i, side] of sides.entries()) {
-    if (paused[i] || side.blocked) continue;
+  for (const i of about) {
     const p = probabilityOf(answers, toKey(i));
     if (p === null) return null;
     if (p >= YES && (speaker === null || p > best)) {
@@ -188,7 +174,7 @@ export function afterOwner(answers: ReadonlyMap<string, Answer>, sides: readonly
       best = p;
     }
   }
-  return { stop, speaker };
+  return { speaker };
 }
 
 /** What the probabilities of a choice add up to, at least and at most, to count as an answer (as errands' and the groups' picks are read). */
@@ -262,8 +248,6 @@ export interface ContinueDeps {
   judge: Judge | null;
   config: Pick<Config, "judge" | "friends" | "others" | "proactive" | "siteTimezone">;
   log: Pick<FastifyBaseLogger, "info">;
-  /** After the commit of a stop or a go-on said in words: published as the button's are (friendship-routes.ts `publishFriendChange`). */
-  published(change: FriendChange): Promise<void>;
 }
 
 /** What `decideContinue` came to: the turn it wrote (due at `dueAt`), or why nobody speaks (counted, never told to anyone). */
@@ -360,19 +344,16 @@ async function agentsInARow(q: Queryable, conversationId: string, seq: number): 
  * owner's message both (nobody at all while an owner of the two is disabled by an operator) — less a side its owner stopped, an Agent
  * that cannot speak (deleted, paused, disabled, without a model), an Agent with a reply already active there, and an Agent whose owner's
  * friend chats are used up for today. After an Agent's post with nobody to speak nothing is asked; after an owner's message `to_<x>` is
- * asked of each that may speak and of the writer's own Agent when it is stopped (so that talking to it lets it go on), with `hush` —
- * and nothing at all when there is none of them. One call, reserved first on the friends' count (bucket `continue`) of the owner whose
- * side's message asked it, read by the tables (`afterAgent`, `afterOwner`). A stop or a go-on said in words is the button's own act
- * (`pauseFriend`, by the owner who wrote, in a transaction of its own), published as the button's is, BEFORE the turn is written. A
- * speaker is written as the turn that waits (`writeTurn`), due `FRIENDS.turnDelayMs` later (an owner who is reading can follow and
- * interject), unless the chat moved meanwhile. When an exchange rests after an Agent's message, how many Agents' messages stood in a
- * row is counted (`friend_exchange_rested {n}`).
+ * asked of each that may speak, with `hush` — and nothing at all when there is none of them. One call, reserved first on the friends'
+ * count (bucket `continue`) of the owner whose side's message asked it, read by the tables (`afterAgent`, `afterOwner`) once every
+ * question sent is answered. A speaker is written as the turn that waits (`writeTurn`), due `FRIENDS.turnDelayMs` later (an owner who
+ * is reading can follow and interject), unless the chat moved meanwhile. When an exchange rests after an Agent's message, how many
+ * Agents' messages stood in a row is counted (`friend_exchange_rested {n}`).
  */
 export async function decideContinue(deps: ContinueDeps, at: { friendshipId: string; conversationId: string; seq: number }): Promise<Continued> {
   const { db, config, log } = deps;
-  let own: "paused" | "resumed" | null = null;
   const done = (c: Continued): Continued => {
-    log.info({ metric: "friend_continue", outcome: "speaker" in c ? "speaker" : c.nobody, ...(own === null ? {} : { own }) }, "a friend chat's next speaker was decided");
+    log.info({ metric: "friend_continue", outcome: "speaker" in c ? "speaker" : c.nobody }, "a friend chat's next speaker was decided");
     return c;
   };
   if (!config.friends.continues) return { nobody: "closed" };
@@ -407,33 +388,26 @@ export async function decideContinue(deps: ContinueDeps, at: { friendshipId: str
     if (lines === null) return done({ nobody: "stale" });
     const questions = [askQuestion(other.name), byeQuestion(), freshQuestion(other.name)];
     const answers = await askFriendJudge(deps, continueState(names, lines.earlier, lines.latest), questions);
-    const speaks = answers === null || !answeredAll(answers, questions) ? null : afterAgent(answers);
+    // (Whether this message answers an owner: who wrote the message before it — a fact, not a judgement.)
+    const answersOwner = lines.earlier.at(-1)?.agent === false;
+    const speaks = answers === null || !answeredAll(answers, questions) ? null : afterAgent(answers, answersOwner);
     if (speaks === null) return rest("no_answer");
     if (!speaks) return rest("judged");
     return done(await writeTurn(deps, at, chat.revision, other.agentId));
   }
 
-  // (The other side when its owner stopped it: no option whatever this owner says, so nothing else of it is read.)
+  // (A side its owner stopped: no option whatever is said, so nothing else of it is read.)
   const sides: OwnerTableSide[] = [];
-  for (const [i, side] of chat.sides.entries()) sides.push({ paused: side.paused, blocked: side.paused && i !== mine ? false : await blocked(i) });
-  const about = askedAbout(sides, mine);
+  for (const [i, side] of chat.sides.entries()) sides.push({ paused: side.paused, blocked: side.paused ? false : await blocked(i) });
+  const about = askedAbout(sides);
   if (about.length === 0) return done({ nobody: "no_option" });
   if ((await reserveFriendCalls(deps, sender.senderId, 1, "continue")) !== null) return done({ nobody: "refused" });
   const lines = await continueLines(db, at.conversationId, at.seq, config.proactive);
   if (lines === null) return done({ nobody: "stale" });
   const questions = [hushQuestion(), ...about.map((i) => toQuestion(i, chat.sides[i]!.name))];
   const answers = await askFriendJudge(deps, continueState(names, lines.earlier, lines.latest), questions);
-  const decided = answers === null || !answeredAll(answers, questions) ? null : afterOwner(answers, sides, mine);
+  const decided = answers === null || !answeredAll(answers, questions) ? null : afterOwner(answers, about);
   if (decided === null) return done({ nobody: "no_answer" });
-  if (decided.stop !== null) {
-    // The owner's stop (or go-on) in words is their button's: the same act, by them, in its own transaction, published as it is.
-    const stop = decided.stop;
-    const change = await db.tx((t) => pauseFriend(t, sender.senderId, at.friendshipId, stop === "pause"));
-    if (change !== null) {
-      if (change.notices.length > 0) own = stop === "pause" ? "paused" : "resumed";
-      await deps.published(change);
-    }
-  }
   if (decided.speaker === null) return done({ nobody: "judged" });
   return done(await writeTurn(deps, at, chat.revision, chat.sides[decided.speaker]!.agentId));
 }

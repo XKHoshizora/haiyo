@@ -3,7 +3,6 @@ import type { Config } from "../../config.ts";
 import type { ConversationEvents } from "../../conversations/events.ts";
 import type { Db } from "../../db.ts";
 import type { Judge } from "../../judge/client.ts";
-import type { FriendChange } from "../../social/friendships.ts";
 import type { Announced } from "../runs.ts";
 import { decideContinue } from "./continue.ts";
 import { tellFriendSpent } from "./spent.ts";
@@ -17,7 +16,7 @@ import { dueTurns, queueTurn } from "./turns.ts";
  *  - The turns that wait on a friendship's row are queued as runs (`tick`; turns.ts `queueTurn`: one of an owner's at a time, never
  *    while a visitor's reply of that owner waits).
  *  - After a message in a friend chat — an Agent's post (`posted`), an owner's message (`said`) — who speaks next is asked (CONTINUE,
- *    continue.ts; closed as shipped: nobody), and an owner's stop said in words is made as their button makes it.
+ *    continue.ts; closed as shipped: nobody).
  *  - One quiet pair a pass is looked at for a new exchange (START, start.ts; closed until measured: nobody).
  * `wake()` after a commit that made a turn wait, or freed an owner; in the background it also looks every `FRIENDS.pollMs`, which is
  * what picks up a turn whose delay has passed and whatever a restart interrupted. With no timer (tests) nothing happens by itself:
@@ -57,11 +56,6 @@ export interface FriendsWorkerDeps {
   conversations: ConversationEvents;
   /** After a run was queued and its transaction committed: told to its owner, and the reply worker woken (`DbAgentPort.announce`). */
   announce(run: Announced): void;
-  /**
-   * After an owner's stop or go-on said in words (CONTINUE: `pauseFriend`) committed: the runs it ended announced, both owners' lists and
-   * the chat published with its line — what the button's route does (friendship-routes.ts `publishFriendChange`).
-   */
-  friendChanged(change: FriendChange): Promise<void>;
   /** False: no timer and no wake-ups (tests drive it by hand). */
   background: boolean;
 }
@@ -161,7 +155,7 @@ export function createFriendsWorker(deps: FriendsWorkerDeps): FriendsWorker {
    */
   function continued(at: FriendChatMessage): void {
     void track(
-      decideContinue({ db, judge: deps.judge, config, log, published: deps.friendChanged }, at)
+      decideContinue({ db, judge: deps.judge, config, log }, at)
         .then((c) => ("speaker" in c ? wakeAt(c.dueAt) : wake()))
         .catch((err: unknown) => log.error({ metric: "friend_continue_failed", code: (err as { code?: string } | null)?.code ?? null }, "who speaks next in a friend chat could not be decided: nobody does")),
     );

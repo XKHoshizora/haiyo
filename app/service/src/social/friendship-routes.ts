@@ -55,9 +55,9 @@ const view = z.object({
 });
 
 /**
- * After the commit of a stop or a go-on (`pauseFriend`) — the owner's button, or a stop said in words (agents/friends/continue.ts): the
- * runs it ended are announced; when it wrote its line, both owners refetch their friends lists and the friend chat is published to both
- * with that line. Pressed again, nothing changed and nobody is told.
+ * After the commit of the owner's button 「让朵朵先停下」 / 「让朵朵继续聊」 (`pauseFriend`): the runs it ended are announced; when it wrote its
+ * line, both owners refetch their friends lists and the friend chat is published to both with that line. Pressed again, nothing changed
+ * and nobody is told.
  */
 export async function publishFriendChange(
   deps: { port: Parameters<typeof announceEnded>[0]; social: Pick<SocialEvents, "emit">; conversations: Pick<ConversationEvents, "publish"> },

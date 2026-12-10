@@ -158,7 +158,7 @@ describe("START: one leased pair, one choice for the pair", () => {
       await quiet(p, 7);
       judge.answer(byName({ 朵朵: 0.9 }));
       const from = judge.calls.length;
-      const other = createFriendsWorker({ db, config: app.deps.config, judge, log: app.log, conversations: app.deps.conversations, announce: () => {}, friendChanged: async () => {}, background: false });
+      const other = createFriendsWorker({ db, config: app.deps.config, judge, log: app.log, conversations: app.deps.conversations, announce: () => {}, background: false });
       const queued = await Promise.all([app.friends.tick(), other.tick()]);
       expect(queued.reduce((x, y) => x + y, 0)).toBe(1);
       expect(starts(from)).toHaveLength(1);

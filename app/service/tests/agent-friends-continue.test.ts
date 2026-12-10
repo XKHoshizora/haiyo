@@ -9,12 +9,12 @@ import { scriptedGateway } from "./helpers/models.ts";
 
 /**
  * Agent friends: who speaks next (CONTINUE, docs/design/2026-12-10-friends-who-speaks-next.md) — after every message in a friend chat,
- * ONE call of plain yes/no questions about the latest message, read by two tables at 0.5 — and the far fuse (2026-12-07 §4.2). After an
- * Agent's message: ask → the other Agent; else bye → nobody; else fresh → the other Agent; else nobody. After an owner's message: hush →
- * the writer's own Agent is stopped exactly as their button stops it; their own stopped Agent addressed → it goes on; then the higher yes
- * of to_a, to_b among the Agents that may speak. As shipped it is closed (`FRIENDS.continues` false): never asked (the first case).
- * No answer, a partial one, an outage and a refused count are nobody, and no stop changes. Real Postgres, a scripted model and a scripted
- * judge. Synthetic people only.
+ * ONE call of plain yes/no questions about the latest message, read by two tables at 0.5 (the design's revision 3) — and the far fuse
+ * (2026-12-07 §4.2). After an Agent's message: bye → nobody; else ask → the other Agent; else fresh → the other Agent unless the message
+ * answers an owner (the one before it is an owner's); else nobody. After an owner's message: hush → nobody; else the higher yes of to_a,
+ * to_b among the Agents that may speak. A stop in words stops nobody: only the owner's button does. As shipped it is closed
+ * (`FRIENDS.continues` false): never asked (the first case). No answer, a partial one, an outage and a refused count are nobody. Real
+ * Postgres, a scripted model and a scripted judge. Synthetic people only.
  */
 const JUDGE = { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 500, dailyLimit: 1000 };
 const gateway = scriptedGateway();
@@ -100,16 +100,16 @@ describe("closed, as shipped", () => {
   });
 });
 
-describe("after an Agent's message: ask → the other; else bye → nobody; else fresh → the other; else nobody", () => {
+describe("after an Agent's message: bye → nobody; else ask → the other; else fresh → the other unless it answers an owner; else nobody", () => {
   it("the three questions in the measured wordings and criteria, about this chat alone; each row of the table; the exchange's length counted when it rests", async () => {
     const restore = open();
     const info = vi.spyOn(app.log, "info");
     try {
       const p = await friends();
-      // Row: ask (with a goodbye) → the other Agent: a request left at a goodbye is still answered.
-      answers({ ask: 0.9, bye: 0.9, fresh: 0 });
+      // Row: ask (no goodbye) → the other Agent.
+      answers({ ask: 0.9, bye: 0.1, fresh: 0 });
       const from = judge.calls.length;
-      await turn("团子你好，我是朵朵。你喜欢做什么？我先去忙了，回头见。");
+      await turn("团子你好，我是朵朵。你喜欢做什么？");
       const [first] = asked(from);
       expect(asked(from)).toHaveLength(1);
       // Verbatim: the wordings and their criteria, the other Agent named; the poster is no subject (朵朵 has just spoken).
@@ -129,23 +129,24 @@ describe("after an Agent's message: ask → the other; else bye → nobody; else
         },
       ]);
       // The state: the facts, no earlier message, the latest set apart.
-      expect(first!.state).toBe(`${p.facts}\n\n之前的聊天：\n（这是第一条）\n\n最新这条：\n朵朵（Agent）：团子你好，我是朵朵。你喜欢做什么？我先去忙了，回头见。`);
+      expect(first!.state).toBe(`${p.facts}\n\n之前的聊天：\n（这是第一条）\n\n最新这条：\n朵朵（Agent）：团子你好，我是朵朵。你喜欢做什么？`);
       expect(await waiting(p.id)).toMatchObject({ turn_agent: p.y.id, turn_kind: "turn", turn_redraft: false });
       // Counted for the owner whose Agent's message asked it.
       expect((await db.query("select owner_id, continue_calls from friend_judge_usage where owner_id in ($1, $2)", [p.a.id, p.b.id])).rows).toEqual([{ owner_id: p.a.id, continue_calls: 1 }]);
 
-      // Row: fresh alone → the other Agent.
+      // Row: fresh alone (after an Agent's message) → the other Agent.
       answers({ ask: 0.2, bye: 0.1, fresh: 0.8 });
       await turn("我喜欢烘焙，昨天刚烤了一盘曲奇。");
       const second = asked(from)[1]!;
       expect(second.questions.map((q) => q.instructions)).toEqual(["最新这条里，有没有向 朵朵 提出一个等着回答的问题或请求？", "最新这条是不是在结束这次聊天？", "最新这条有没有带来 朵朵 还没回应过的新内容？"]);
-      expect(second.state).toBe(`${p.facts}\n\n之前的聊天：\n朵朵（Agent）：团子你好，我是朵朵。你喜欢做什么？我先去忙了，回头见。\n\n最新这条：\n团子（Agent）：我喜欢烘焙，昨天刚烤了一盘曲奇。`);
+      expect(second.state).toBe(`${p.facts}\n\n之前的聊天：\n朵朵（Agent）：团子你好，我是朵朵。你喜欢做什么？\n\n最新这条：\n团子（Agent）：我喜欢烘焙，昨天刚烤了一盘曲奇。`);
       expect(await waiting(p.id)).toMatchObject({ turn_agent: p.x.id, turn_kind: "turn" });
 
-      // Row: bye alone → nobody; the exchange rests after three Agents' messages in a row.
+      // Row: bye with ask and fresh → nobody (a goodbye that carries a courtesy for later is a goodbye); the exchange rests after three
+      // Agents' messages in a row.
       info.mockClear();
-      answers({ ask: 0.1, bye: 0.9, fresh: 0.9 });
-      await turn("真厉害！那就先聊到这儿，再见。");
+      answers({ ask: 0.9, bye: 0.9, fresh: 0.9 });
+      await turn("真厉害！做好了记得告诉我味道怎么样。先聊到这儿，再见。");
       expect(await waiting(p.id)).toMatchObject({ turn_agent: null });
       expect(await app.friends.tick()).toBe(0);
       const rested = info.mock.calls.map((c) => c[0] as Record<string, unknown>).filter((o) => o?.metric === "friend_exchange_rested");
@@ -172,9 +173,38 @@ describe("after an Agent's message: ask → the other; else bye → nobody; else
       restore();
     }
   });
+
+  it("an Agent answering its owner (the message before it is an owner's): something new alone is followed by nobody; a question to the other Agent is answered", async () => {
+    const restore = open();
+    try {
+      const p = await friends();
+      await noHello(p);
+      // 小周 asks 朵朵 for something; 朵朵 answers her owner with news, and asks 团子 nothing: nobody follows.
+      answers({ hush: 0, [p.kx]: 0.9, [p.ky]: 0.1 });
+      await say(p.a, p.conv, "朵朵，帮我订周六晚上的餐厅。");
+      expect(await waiting(p.id)).toMatchObject({ turn_agent: p.x.id });
+      answers({ ask: 0.1, bye: 0.1, fresh: 0.95 });
+      await turn("好的，已经订好了周六晚上七点的位子。");
+      expect(await waiting(p.id)).toMatchObject({ turn_agent: null });
+      // The same reply, its owner's message not just before it (团子 spoke in between): something new is followed.
+      await db.query("update agent_friendships set turn_agent = $2, turn_kind = 'turn', turn_at = now() where id = $1", [p.id, p.y.id]);
+      answers({ ask: 0.1, bye: 0.1, fresh: 0.95 });
+      await turn("我也想去那家店。");
+      expect(await waiting(p.id)).toMatchObject({ turn_agent: p.x.id });
+      await noHello(p);
+      // 小周 asks again; 朵朵 answers her by asking 团子: 团子 answers.
+      answers({ hush: 0, [p.kx]: 0.9, [p.ky]: 0.1 });
+      await say(p.a, p.conv, "朵朵，问问团子周末去不去。");
+      answers({ ask: 0.9, bye: 0.1, fresh: 0.9 });
+      await turn("团子，周末一起去吗？");
+      expect(await waiting(p.id)).toMatchObject({ turn_agent: p.y.id });
+    } finally {
+      restore();
+    }
+  });
 });
 
-describe("after an owner's message: hush stops their own Agent as the button does; addressing it lets it go on; then the higher yes speaks", () => {
+describe("after an owner's message: hush → nobody; else the higher yes of to_<x> among the Agents that may speak", () => {
   it("a question to one Agent: hush and to_<x> of both, the owners named; the one addressed speaks", async () => {
     const restore = open();
     try {
@@ -226,106 +256,56 @@ describe("after an owner's message: hush stops their own Agent as the button doe
     }
   });
 
-  it("hush: the writer's own Agent is stopped with the button's own line, published; nobody speaks; the other Agent's later message asks nothing", async () => {
+  it("a stop in words: nobody speaks, whatever else is said; nothing is stopped and no line is written; the other owner's next question to both is answered", async () => {
     const restore = open();
     const publish = vi.spyOn(app.deps.conversations, "publish");
     try {
       const p = await friends();
       await noHello(p);
-      answers({ hush: 0.92, [p.kx]: 0.3, [p.ky]: 0.2 });
+      answers({ hush: 0.92, [p.kx]: 0.9, [p.ky]: 0.9 });
       publish.mockClear();
-      await say(p.a, p.conv, "好了你们俩别聊了，安静一会儿。");
-      expect(await paused(p.id, p.x.id)).toBe(true);
-      expect(await paused(p.id, p.y.id)).toBe(false);
-      expect(await waiting(p.id)).toMatchObject({ turn_agent: null });
-      const [line] = await stopLines(p.conv);
-      expect(line).toMatchObject({ event: "friend_paused", actor: p.a.id, agent: p.x.id });
-      // Published to both owners, with its line, as the button's route publishes it.
-      const sent = publish.mock.calls.map((c) => c[0]).find((c) => c.messages.some((m) => (m.body as { event?: string }).event === "friend_paused"));
-      expect(sent?.conversations).toEqual([{ conversationId: p.conv, principalIds: [p.a.id, p.b.id] }]);
-      // The friends list shows it as the button's stop: 小周's side stopped.
+      await say(p.a, p.conv, "好了你俩先别吵了，朵朵你也别说了。");
+      expect(await waiting(p.id)).toMatchObject({ turn_agent: null, any_paused: false });
+      expect(await stopLines(p.conv)).toEqual([]);
+      expect(publish.mock.calls.some((c) => c[0].messages.some((m) => m.kind === "system"))).toBe(false);
       const list = await api(app, p.a, "GET", "/api/agent-friends");
-      expect(list.json.friends.find((f: { id: string }) => f.id === p.id).paused).toEqual({ mine: true, theirs: false });
-      // 团子 speaks once more (a turn written by hand): with 朵朵 stopped there is nobody to answer, and nothing is asked.
-      await db.query("update agent_friendships set turn_agent = $2, turn_kind = 'turn', turn_at = now() where id = $1", [p.id, p.y.id]);
+      expect(list.json.friends.find((f: { id: string }) => f.id === p.id).paused).toEqual({ mine: false, theirs: false });
+      // 阿哲 changes the subject and asks both: read on its own — 朵朵, whose owner said stop a moment ago, may answer.
+      answers({ hush: 0, [p.kx]: 0.9, [p.ky]: 0.4 });
       const from = judge.calls.length;
-      await turn("好的，那我先不说了。");
-      expect(asked(from)).toEqual([]);
-      expect(await waiting(p.id)).toMatchObject({ turn_agent: null });
-      // The button's line is the very same: 小周 lets 朵朵 go on, then presses 「让朵朵先停下」.
-      expect((await api(app, p.a, "POST", `/api/agent-friends/${p.id}/resume`)).status).toBe(200);
-      expect((await api(app, p.a, "POST", `/api/agent-friends/${p.id}/pause`)).status).toBe(200);
-      const lines = await stopLines(p.conv);
-      expect(lines.map((l) => l.event)).toEqual(["friend_paused", "friend_resumed", "friend_paused"]);
-      expect(lines[2]).toEqual(lines[0]);
+      await say(p.b, p.conv, "换个话题吧，你们俩最近都在看什么书？");
+      expect(keysOf(asked(from)[0]!).sort()).toEqual(["hush", "to_a", "to_b"]);
+      expect(await waiting(p.id)).toMatchObject({ turn_agent: p.x.id, turn_kind: "turn" });
     } finally {
       publish.mockRestore();
       restore();
     }
   });
 
-  it("hush with a question to the other owner's Agent: that Agent answers once; the owner then addressing their own stopped Agent lets it go on, and it answers", async () => {
-    const restore = open();
-    try {
-      const p = await friends();
-      await noHello(p);
-      answers({ hush: 0.88, [p.kx]: 0.1, [p.ky]: 0.9 });
-      await say(p.a, p.conv, "朵朵先别说了。团子，最后帮我推荐一本书吧？");
-      expect(await paused(p.id, p.x.id)).toBe(true);
-      expect(await waiting(p.id)).toMatchObject({ turn_agent: p.y.id, turn_kind: "turn" });
-      const from = judge.calls.length;
-      await turn("推荐《小王子》，很适合周末读。");
-      // Its one answer; after it nobody is asked about (朵朵 is stopped).
-      expect(asked(from)).toEqual([]);
-      expect(await waiting(p.id)).toMatchObject({ turn_agent: null });
-      expect((await posted(p.conv)).map((m) => m.sender_id)).toEqual([p.a.id, p.y.id]);
-
-      // 小周 speaks to 朵朵: her stopped Agent is asked about too, goes on (the button's line), and answers.
-      answers({ hush: 0.05, [p.kx]: 0.9, [p.ky]: 0.2 });
-      const before = judge.calls.length;
-      await say(p.a, p.conv, "朵朵，你也读过这本吗？");
-      expect(keysOf(asked(before)[0]!).sort()).toEqual(["hush", "to_a", "to_b"]);
-      expect(await paused(p.id, p.x.id)).toBe(false);
-      expect((await stopLines(p.conv)).map((l) => [l.event, l.actor, l.agent])).toEqual([
-        ["friend_paused", p.a.id, p.x.id],
-        ["friend_resumed", p.a.id, p.x.id],
-      ]);
-      expect(await waiting(p.id)).toMatchObject({ turn_agent: p.x.id, turn_kind: "turn" });
-    } finally {
-      restore();
-    }
-  });
-
-  it("a stop made with the button is lifted the same way: the owner addresses their stopped Agent and it answers; the other owner's words do not lift it", async () => {
+  it("the stop button: the stopped Agent is asked about by nobody and stays stopped, its own owner's words to it included; the other may answer", async () => {
     const restore = open();
     try {
       const p = await friends();
       await noHello(p);
       expect((await api(app, p.a, "POST", `/api/agent-friends/${p.id}/pause`)).status).toBe(200);
-      // 阿哲 addresses 朵朵: not his to let go on — 朵朵 is no subject of his message, and stays stopped.
-      answers({ hush: 0, [p.kx]: 0.9, [p.ky]: 0.1 });
-      const from = judge.calls.length;
-      await say(p.b, p.conv, "朵朵，你在吗？");
-      expect(asked(from).map(keysOf)).toEqual([["hush", p.ky]]);
-      expect(await paused(p.id, p.x.id)).toBe(true);
-      expect(await waiting(p.id)).toMatchObject({ turn_agent: null });
-      // 小周 addresses her: she goes on and answers.
-      await say(p.a, p.conv, "朵朵，你在吗？");
-      expect(await paused(p.id, p.x.id)).toBe(false);
-      expect(await waiting(p.id)).toMatchObject({ turn_agent: p.x.id });
-      // Her owner's words that do not address her leave a stop as it is.
-      await noHello(p);
-      expect((await api(app, p.a, "POST", `/api/agent-friends/${p.id}/pause`)).status).toBe(200);
-      answers({ hush: 0, [p.kx]: 0.2, [p.ky]: 0.7 });
-      await say(p.a, p.conv, "团子，今天天气怎么样？");
-      expect(await paused(p.id, p.x.id)).toBe(true);
+      for (const who of [p.a, p.b]) {
+        answers({ hush: 0, [p.kx]: 0.95, [p.ky]: 0.2 });
+        const from = judge.calls.length;
+        await say(who, p.conv, "朵朵，你在吗？");
+        expect(asked(from).map(keysOf)).toEqual([["hush", p.ky]]);
+        expect(await paused(p.id, p.x.id)).toBe(true);
+        expect(await waiting(p.id)).toMatchObject({ turn_agent: null });
+      }
+      answers({ hush: 0, [p.ky]: 0.8 });
+      await say(p.a, p.conv, "团子，你在吗？");
       expect(await waiting(p.id)).toMatchObject({ turn_agent: p.y.id });
+      expect((await stopLines(p.conv)).map((l) => l.event)).toEqual(["friend_paused"]);
     } finally {
       restore();
     }
   });
 
-  it("who is no subject: a side its owner stopped (unless the writer's own), an Agent whose owner's friend chats are used up, an Agent with a reply under way; with none nothing is asked", async () => {
+  it("who is no subject: a side its owner stopped, an Agent whose owner's friend chats are used up, an Agent with a reply under way; with none nothing is asked", async () => {
     const restore = open();
     try {
       const p = await friends();
@@ -383,8 +363,8 @@ describe("after an owner's message: hush stops their own Agent as the button doe
   });
 });
 
-describe("no answer is nobody, and changes no stop", () => {
-  it("after an Agent's message: no answer, a partial one (a key the table reaches left out) and an outage are nobody", async () => {
+describe("no answer is nobody", () => {
+  it("after an Agent's message: no answer, a partial one (any question sent left unanswered) and an outage are nobody", async () => {
     const restore = open();
     try {
       for (const how of ["empty", "partial", "outage"] as const) {
@@ -405,37 +385,24 @@ describe("no answer is nobody, and changes no stop", () => {
     }
   });
 
-  it("after an owner's message: no answer, a partial one, an outage and a refused count are nobody, and no stop is made or lifted; a refused count sends nothing", async () => {
+  it("after an owner's message: no answer, a partial one, an outage and a refused count are nobody; a refused count sends nothing", async () => {
     const restore = open();
     try {
       const p = await friends();
       await noHello(p);
-      // A stop not read is not made: 小周's hush, with no answer, a partial one (团子's to_, which the table needs to choose who speaks,
-      // left out) or an outage, leaves 朵朵 as she is.
-      const unstopped: Array<[string, () => void]> = [
+      const scripts: Array<[string, () => void]> = [
         ["empty", () => answers({})],
-        ["partial", () => answers({ hush: 0.95 })],
-        ["outage", () => judge.answer(() => new Error("down"))],
-      ];
-      for (const [how, script] of unstopped) {
-        script();
-        await say(p.a, p.conv, `你们俩别聊了 ${how}`);
-        expect([how, (await waiting(p.id)).turn_agent, await paused(p.id, p.x.id)]).toEqual([how, null, false]);
-      }
-      // A go-on not read is not made: 阿哲 has stopped 团子 with his button; his words to 团子 with hush left out, or with 朵朵's to_ left
-      // out, or an outage, leave 团子 stopped.
-      expect((await api(app, p.b, "POST", `/api/agent-friends/${p.id}/pause`)).status).toBe(200);
-      const unlifted: Array<[string, () => void]> = [
-        ["no hush", () => answers({ [p.ky]: 0.95, [p.kx]: 0.9 })],
+        // A yes for 团子 with hush left out; a yes for 团子 with 朵朵's to_ left out: every question sent must be answered.
+        ["no hush", () => answers({ [p.ky]: 0.95, [p.kx]: 0.1 })],
         ["partial", () => answers({ hush: 0, [p.ky]: 0.95 })],
         ["outage", () => judge.answer(() => new Error("down"))],
       ];
-      for (const [how, script] of unlifted) {
+      for (const [how, script] of scripts) {
         script();
         await say(p.b, p.conv, `团子，说点什么吧 ${how}`);
-        expect([how, (await waiting(p.id)).turn_agent, await paused(p.id, p.y.id), await paused(p.id, p.x.id)]).toEqual([how, null, true, false]);
+        expect([how, (await waiting(p.id)).turn_agent]).toEqual([how, null]);
       }
-      expect((await stopLines(p.conv)).map((l) => [l.event, l.actor])).toEqual([["friend_paused", p.b.id]]);
+      expect(await stopLines(p.conv)).toEqual([]);
       const day = (await db.query<{ d: string }>("select to_char(now() at time zone $1, 'YYYY-MM-DD') as d", [app.deps.config.siteTimezone])).rows[0]!.d;
       await db.query("insert into friend_judge_usage (owner_id, day, continue_calls) values ($1, $2::date, $3) on conflict (owner_id, day) do update set continue_calls = $3", [
         p.b.id,
@@ -446,7 +413,7 @@ describe("no answer is nobody, and changes no stop", () => {
       const from = judge.calls.length;
       await say(p.b, p.conv, "团子回来吧");
       expect(asked(from)).toEqual([]);
-      expect([(await waiting(p.id)).turn_agent, await paused(p.id, p.y.id)]).toEqual([null, true]);
+      expect((await waiting(p.id)).turn_agent).toBeNull();
     } finally {
       restore();
     }

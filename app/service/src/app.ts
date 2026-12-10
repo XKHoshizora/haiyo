@@ -72,7 +72,7 @@ import { createProviderProbe, PROBE_GUARD, type ProviderProbe } from "./provider
 import { registerProviderRoutes } from "./providers/routes.ts";
 import { createSocialEvents, type SocialEvents } from "./social/events.ts";
 import { registerAgentContactRoutes } from "./social/agent-contact-routes.ts";
-import { publishFriendChange, registerFriendshipRoutes } from "./social/friendship-routes.ts";
+import { registerFriendshipRoutes } from "./social/friendship-routes.ts";
 import { createFriendsWorker, type FriendsWorker } from "./agents/friends/worker.ts";
 import { askOfExternalRun } from "./errands/ask.ts";
 import { BUILT, type Built } from "./errands/basis.ts";
@@ -1013,16 +1013,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   app.decorate("noteJudge", noteJudge);
   // Agent friends' worker (src/agents/friends/worker.ts): the turns that wait in friend chats. Its timer starts once the app is ready;
   // closing the app stops it and waits for the pass under way, before the database closes.
-  friendsWorker = createFriendsWorker({
-    db: deps.db,
-    config,
-    judge: deps.judge,
-    log: app.log,
-    conversations: deps.conversations,
-    announce: (run) => agentPort.announce(run),
-    friendChanged: (change) => publishFriendChange({ port: agentPort, social: deps.social, conversations: deps.conversations }, change, app.log),
-    background: options.friendsTimer !== false,
-  });
+  friendsWorker = createFriendsWorker({ db: deps.db, config, judge: deps.judge, log: app.log, conversations: deps.conversations, announce: (run) => agentPort.announce(run), background: options.friendsTimer !== false });
   const friends = friendsWorker;
   app.decorate("friends", friends);
   app.addHook("onReady", async () => friends.start());
