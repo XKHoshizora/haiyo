@@ -71,7 +71,7 @@ export const TOKEN_MIN_AGE_MS = 20 * 60_000;
  * are read at each send (`ApnsOptions.credential`: the back office's pair, else the deployment's) and compared, by id and key text,
  * with the pair held — before the pause check and before the held token is reused. When the pair in effect changes (a 更换, a 清除),
  * its number goes up: the token is dropped, both hosts' connections are retired (their streams finish; new sends open new
- * connections), the hosts' pauses are cleared, and what Apple last said is forgotten. Every request carries its number; a refusal
+ * connections), every pause is cleared — the hosts' and the tokens' —, and what Apple last said is forgotten. Every request carries its number; a refusal
  * that comes back for an older number changes nothing (that push is tried once more, at once, with the pair in effect). An identical
  * pair read again changes nothing.
  */
@@ -315,8 +315,9 @@ export function createApnsClient(options: ApnsOptions): ApnsClient {
 
   /**
    * The pair in effect from now on is `next` (null: none): its number goes up, the token is dropped, both hosts' connections are
-   * retired — closed gracefully: what is on them finishes, nothing new goes on them, the next send opens another —, the hosts' pauses
-   * are cleared, and what Apple said of the pair before is forgotten.
+   * retired — closed gracefully: what is on them finishes, nothing new goes on them, the next send opens another —, every pause is
+   * cleared (the hosts' and the tokens': a token's `Forbidden` may have been the old pair's), and what Apple said of the pair before is
+   * forgotten.
    */
   function changeTo(next: Omit<Held, "number"> | null): void {
     number += 1;
@@ -326,6 +327,7 @@ export function createApnsClient(options: ApnsOptions): ApnsClient {
     sessions.clear();
     hostPausedUntil.sandbox = 0;
     hostPausedUntil.production = 0;
+    pausedTokens.clear();
     answers.sandbox = null;
     answers.production = null;
   }

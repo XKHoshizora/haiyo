@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { MODEL_GONE, modelUnavailableText } from "../data/errorTexts.js";
 import { Btn, Notice, Reason } from "../ui/primitives.jsx";
@@ -49,10 +49,13 @@ export const PRIVACY_TEXT = "你和这个 Agent 的对话内容，包括发给 A
 export const modelKey = (model) =>
   !model ? "" : JSON.stringify(model.source === "site" ? ["site", model.id] : ["provider", model.providerId, model.model]);
 
+/** A site model by its id: one offered, or one taken off the shelf that an Agent may still use (`offShelfModels`); undefined: neither. */
+const siteModelOf = (state, id) => state.siteModels.find((m) => m.id === id) ?? (state.offShelfModels ?? []).find((m) => m.id === id);
+
 /** What a model is called on screen: a site model's label, a provider model's name (after its provider's, when known). */
 export function modelLabel(state, model) {
   if (!model) return null;
-  if (model.source === "site") return state.siteModels.find((m) => m.id === model.id)?.label ?? model.id;
+  if (model.source === "site") return siteModelOf(state, model.id)?.label ?? model.id;
   const provider = state.providers[model.providerId];
   return provider ? `${provider.name} · ${model.model}` : model.model;
 }
@@ -61,7 +64,7 @@ export function modelLabel(state, model) {
 export function modelLab(state, model) {
   if (!model) return null;
   if (model.source === "site") {
-    const site = state.siteModels.find((m) => m.id === model.id);
+    const site = siteModelOf(state, model.id);
     return brandOf(model.id) ?? brandOf(site?.label);
   }
   return brandOf(model.model);
@@ -69,7 +72,7 @@ export function modelLab(state, model) {
 
 /** What a model is called where it is switched (the header, the details panel): a site model's label, a provider model's name. */
 export function modelName(state, model) {
-  if (model?.source === "site") return state.siteModels.find((m) => m.id === model.id)?.label ?? model.id;
+  if (model?.source === "site") return siteModelOf(state, model.id)?.label ?? model.id;
   if (model?.source === "provider") return model.model;
   return null;
 }
@@ -85,9 +88,9 @@ export function agentLevel(state, agent, wanted = agent.reasoning) {
 
 /** The levels an Agent's model lists, as far as this client holds them (`none` first); null while that is not known — its model is not held, or no enabled interface serves it, so that no interface's limits decide the level it shows. */
 export function agentLevels(state, agent) {
-  const { site, providers } = modelChoices(state);
+  const { site, offShelf, providers } = modelChoices(state);
   const key = modelKey(agent.model);
-  const listed = key === "" ? null : [...site, ...providers.flatMap((p) => p.models)].find((c) => c.key === key);
+  const listed = key === "" ? null : [...site, ...offShelf, ...providers.flatMap((p) => p.models)].find((c) => c.key === key);
   return listed ? listed.levels : null;
 }
 
@@ -117,10 +120,12 @@ const lower = (text) => String(text ?? "").toLowerCase();
  * row each also has `name`, `brand`, `marks` (免费 / 需余额 for a site model by its tier, then what the service reports (src/ui/ModelMarks.jsx):
  * 看图 `vision`, 思考 when it can think, 工具 by the table's one rule — a site model's own `tools`; a provider model's stored `tools`, else what was learned of them on the interface it is called through (`learnedTools`), else what the catalogue reports), `terms` (what a search finds it by: its name, its id or its provider's name) and,
  * when it cannot be used, `reason` (the sentence of §9 for a model that is unavailable).
+ * `offShelf`: the site's models taken off the shelf, as choices of their own (`offShelf: true`) — never offered (`choiceList` keeps one
+ * only as an Agent's current model, which goes on with it).
  */
 export function modelChoices(state) {
   const limit = state.providerDefaults?.maxOutputTokens ?? 0;
-  const site = state.siteModels.map((m) => {
+  const siteChoice = (m) => {
     const model = { source: "site", id: m.id };
     const paid = m.tier === "paid";
     const name = m.label ?? m.id;
@@ -139,7 +144,9 @@ export function modelChoices(state) {
       othersCeiling: m.othersCeiling ?? null,
       usable: true,
     };
-  });
+  };
+  const site = state.siteModels.map(siteChoice);
+  const offShelf = (state.offShelfModels ?? []).map((m) => ({ ...siteChoice(m), offShelf: true }));
   const providers = Object.values(state.providers).map((p) => ({
     id: p.id,
     name: p.name,
@@ -175,7 +182,7 @@ export function modelChoices(state) {
   // There is something to show: a model that can be chosen, or one that cannot with the sentence that says why (so that the
   // picker keeps the rows that tell the owner what to do, instead of a notice that only offers to add a provider).
   const any = site.length > 0 || providers.some((p) => p.models.some((m) => m.usable || m.unavailable));
-  return { site, providers, any };
+  return { site, offShelf, providers, any };
 }
 
 /**
@@ -186,7 +193,8 @@ const rowOfChoice = (choice, leading = false) => ({
   key: choice.key,
   name: choice.stale && (!choice.listed || leading) ? choice.label : choice.name,
   brand: choice.brand,
-  marks: choice.stale ? [] : choice.marks,
+  // (A model taken off the shelf that the Agent keeps is known: its marks say what it is.)
+  marks: choice.stale && !choice.kept ? [] : choice.marks,
   terms: choice.terms ?? [lower(choice.label)],
   disabled: !choice.usable,
   reason: choice.reason ?? null,
@@ -223,12 +231,17 @@ export function staleRows(options, groups = null) {
  * that is still listed but that no enabled interface serves is its own row of its provider's group, and that row is the
  * one row for it: disabled, with the sentence that says why (`stale: true, listed: true`, so it leads nothing), and
  * offering the Agent's saved level alone, so that keeping it is still possible and saving another field leaves it alone.
+ * A current site model taken off the shelf is not gone: it leads the list as it is (`kept: true` — usable, its own levels and marks, 帮我起草
+ * on it), said as kept (`KEPT_NOTE`), and still `stale`: it is no new choice, so it is never sent as one.
  */
+export const KEPT_NOTE = "当前，已下架，可继续用";
 export function choiceList(sources, current = null, currentReasoning = "none") {
   const offered = [...sources.choices.site, ...sources.choices.providers.flatMap((p) => p.models)];
   const key = modelKey(current);
   const usable = offered.filter((c) => c.usable);
   if (!current || usable.some((c) => c.key === key)) return usable;
+  const kept = current.source === "site" ? (sources.choices.offShelf ?? []).find((c) => c.key === key) : undefined;
+  if (kept) return [{ ...kept, label: `${kept.name}（${KEPT_NOTE}）`, stale: true, kept: true }, ...usable];
   const levels = ALL_LEVELS.filter((l) => l === "none" || l === currentReasoning);
   const label = `${sources.labelOf(current)}（当前，已不可用）`;
   const listed = offered.find((c) => c.key === key && c.unavailable);
@@ -241,35 +254,47 @@ export function choiceList(sources, current = null, currentReasoning = "none") {
  * Loads what the picker offers (the site's models, my providers, my usage for the balance) when a form opens — or, with
  * `load: false`, once `load` turns true (a picker that reads them only when it is first opened) — and says how far that
  * got: `status` "loading" | "ready"; `nothing` once it is known that no model at all can be chosen.
+ * `refresh` (a picker that reads them afresh EACH time it opens: its count of openings, 0 before the first): every new value reads all
+ * of them again, and nothing is ready — nothing can be chosen — until this opening's own read of my providers and of the site's models
+ * has answered (a model taken off the shelf since the last opening is never offered from what that one read).
  */
-export function useModelSources({ load = true } = {}) {
+export function useModelSources({ load = true, refresh = 0 } = {}) {
   const { state, actions } = useStore();
   const [providers, setProviders] = useState("loading");
   const [models, setModels] = useState("loading");
+  // The opening (`refresh`) the reads under way or done are for; and each read's number, so that only the latest one's answer counts.
+  const [readFor, setReadFor] = useState(null);
+  const reads = useRef({ providers: 0, models: 0 });
   const loadProviders = useCallback(async () => {
+    const n = ++reads.current.providers;
     setProviders("loading");
     const res = await actions.loadProviders();
-    setProviders(res.ok ? "ok" : "failed");
+    if (reads.current.providers === n) setProviders(res.ok ? "ok" : "failed");
   }, [actions]);
   const loadModels = useCallback(async () => {
+    const n = ++reads.current.models;
     setModels("loading");
     const res = await actions.loadModels();
-    setModels(res.ok ? "ok" : "failed");
+    if (reads.current.models === n) setModels(res.ok ? "ok" : "failed");
   }, [actions]);
   useEffect(() => {
     if (!load) return;
+    setReadFor(refresh);
     loadProviders();
     loadModels();
     actions.loadUsage();
-  }, [load, actions, loadProviders, loadModels]);
+  }, [load, refresh, actions, loadProviders, loadModels]);
 
-  // The site's models are known once any load of them succeeded (the connection loads them too).
-  const modelsKnown = state.providerDefaults !== null || models === "ok";
+  // Read afresh at each opening: only this opening's reads count (before its effect has run, none has started).
+  const fresh = refresh > 0;
+  const current = !fresh || readFor === refresh;
+  // The site's models are known once any load of them succeeded (the connection loads them too) — or, read afresh, once this one did.
+  const modelsKnown = fresh ? current && models === "ok" : state.providerDefaults !== null || models === "ok";
   const choices = modelChoices(state);
-  const loading = providers === "loading" || (!modelsKnown && models === "loading");
+  const loading = !current || providers === "loading" || (fresh ? models === "loading" : !modelsKnown && models === "loading");
   return {
     status: loading ? "loading" : "ready",
-    providersKnown: providers === "ok",
+    providersKnown: current && providers === "ok",
     modelsKnown,
     nothing: !loading && providers === "ok" && modelsKnown && !choices.any,
     failed: loading ? null : providers === "failed" ? "providers" : !modelsKnown ? "models" : null,
@@ -387,8 +412,8 @@ export const everywhereNote = (name) => `换好后，${name}在所有会话里�
 
 /**
  * The model of one of my Agents, switched where I am (its own conversation's header and details panel; in a group, its row
- * of the details panel and the line under its reply): the compact picker, which reads what can be chosen only once it is
- * first opened (and again when that failed), and saves a choice with the Agent's one update — the model with its
+ * of the details panel and the line under its reply): the compact picker, which reads what can be chosen each time it is
+ * opened (offering nothing until that read answered), and saves a choice with the Agent's one update — the model with its
  * thinking level, kept when the new model takes it, else 不思考, as the Agent form sends them. While that is saved the
  * button shows the choice (unless it says something else: `shown`) and does nothing; a refusal is toasted in the update's
  * own words and the button shows the stored model again. Nothing for an Agent not mine or not loaded; a deleted one's
@@ -399,8 +424,9 @@ export const everywhereNote = (name) => `换好后，${name}在所有会话里�
 export function AgentModelSwitch({ agentId, shown = null, note = null }) {
   const { state, dispatch, actions } = useStore();
   const agent = state.agents[agentId];
-  const [opened, setOpened] = useState(false);
-  const sources = useModelSources({ load: opened });
+  // How many times it was opened: each opening reads what can be chosen afresh, and offers nothing until that read answered.
+  const [opens, setOpens] = useState(0);
+  const sources = useModelSources({ load: opens > 0, refresh: opens });
   const { busy, run } = useAction();
   const [saving, setSaving] = useState(null);
   const switchId = useId();
@@ -446,10 +472,7 @@ export function AgentModelSwitch({ agentId, shown = null, note = null }) {
     await run("model", () => settled(actions.patchAgent(agentId, { model: next.model, reasoning })), refusalText);
     setSaving(null);
   };
-  const open = () => {
-    setOpened(true);
-    if (sources.failed) sources.retry();
-  };
+  const open = () => setOpens((n) => n + 1);
   return (
     <ModelSelect
       compact
@@ -460,7 +483,7 @@ export function AgentModelSwitch({ agentId, shown = null, note = null }) {
       placeholder="未选模型"
       lead={staleRows(options, groups)}
       groups={groups}
-      status={opened && sources.status === "loading" ? "正在读取可用的模型…" : null}
+      status={opens > 0 && sources.status === "loading" ? "正在读取可用的模型…" : null}
       note={note}
       busy={busy !== null}
       footer={<Btn small variant="text" onClick={() => dispatch({ type: "nav", patch: PROVIDERS_PAGE })}>管理供应商</Btn>}

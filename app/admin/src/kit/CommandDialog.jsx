@@ -25,8 +25,9 @@ import { proveFor, useSession } from "./session.js";
  *   memory. After a reload the value is gone, so the request cannot be checked: the dialog asks for it again and sends it under a NEW
  *   operation id — the service replays an operation by its id and the kept fields alone, so a value retyped under the old id would get
  *   the first request's receipt while the first value (if it arrived) stays in place; a new id stores what was typed now, whatever
- *   happened to the first. After a receipt the typed value is cleared from the form — and so is every form field `clearFields`
- *   names, when a secret field's value is made of several (push's key id and `.p8`, combined into `value` by `toInput`).
+ *   happened to the first. After a definite answer — a receipt or a refusal — the typed value is cleared from the form, and so is every
+ *   form field `clearFields` names, when a secret field's value is made of several (push's key id and `.p8`, combined into `value` by
+ *   `toInput`); it is kept only while the answer is uncertain.
  */
 
 /** The service's proof lives 5 minutes (app/service/src/admin/sessions.ts PROOF_SECONDS); asked again a little before, not after. */
@@ -133,16 +134,19 @@ export function CommandDialog({
     setPending(body);
     setRefusal(null);
     setPhase(checking ? "checking" : "pending");
+    // A definite answer, a receipt or a refusal: what was typed of a secret leaves the form (it stays mounted, hidden behind a receipt).
+    // Only while the answer is uncertain is it kept, in memory, for 「核对」 to send the same request again.
+    const blankTyped = () => {
+      if (clearFields.length === 0) return;
+      const blank = Object.fromEntries(clearFields.map((f) => [f, ""]));
+      form.setFieldsValue(blank);
+      setValues((v) => ({ ...v, ...blank }));
+    };
     try {
       const r = await api.command(command, body);
       clearStored(key);
       setPending(null);
-      if (clearFields.length > 0) {
-        // Done: what was typed leaves the form too (it stays mounted, hidden, behind the receipt).
-        const blank = Object.fromEntries(clearFields.map((f) => [f, ""]));
-        form.setFieldsValue(blank);
-        setValues((v) => ({ ...v, ...blank }));
-      }
+      blankTyped();
       setAnswer(r);
       setPhase("receipt");
       onReceipt(r);
@@ -154,6 +158,7 @@ export function CommandDialog({
       // A definite answer: nothing of this request committed (the service rolled it back whole).
       clearStored(key);
       setPending(null);
+      blankTyped();
       if (err?.code === "proof_required") provedRef.current = null;
       setRefusal(err?.line ?? String(err));
       setPhase("form");

@@ -14,6 +14,7 @@ import {
   MODELS,
   P1,
   PRINCIPALS,
+  SITE_MODELS,
   agentConv,
   agentOf,
   agentPrincipal,
@@ -76,9 +77,12 @@ async function openAgentChat({ agent = {}, conv = {}, messages = BASE, run = nul
     ...conv,
   });
   const sync = () => syncOf([conversation, ...extra], messages, [...PRINCIPALS, agentPrincipal()]);
+  // (The model picker reads the site's models through the api each time it opens: what the connection's own read answers.)
+  const models = handlers.models ?? (() => MODELS);
   const app = await openApp({
     sync,
     api: {
+      getModels: vi.fn(async () => models()),
       stopRun: vi.fn(async () => ({ ok: true })),
       retryRun: vi.fn(async () => ({ run: runOf(R2, "queued") })),
       dismissRun: vi.fn(async () => ({ ok: true })),
@@ -89,7 +93,7 @@ async function openAgentChat({ agent = {}, conv = {}, messages = BASE, run = nul
       uploadAttachment: vi.fn(() => new Promise(() => {})),
       ...api,
     },
-    handlers: { agents: () => ({ agents: [record] }), agent: () => record, run: () => ({ run }), models: () => MODELS, ...handlers },
+    handlers: { agents: () => ({ agents: [record] }), agent: () => record, run: () => ({ run }), ...handlers, models },
   });
   await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
   return app;
@@ -2090,10 +2094,12 @@ describe("Agents in a group (batch 2C)", () => {
   async function openGroup(messages = [], { api = {}, handlers = {} } = {}) {
     const lastSeq = messages.reduce((max, m) => Math.max(max, m.seq), 0);
     const sync = () => syncOf([groupOf(lastSeq), agentConv(A1, AG1)], messages, [...PRINCIPALS, { ...agentPrincipal(), ownerId: ME_ID }, annBot]);
+    // (The model picker reads the site's models through the api each time it opens: what the connection's own read answers.)
+    const models = handlers.models ?? (() => MODELS);
     const app = await openApp({
       sync,
-      api: { listProviders: vi.fn(async () => ({ providers: [] })), ...api },
-      handlers: { agents: () => ({ agents: [agentOf(AG1, { model: SITE_FREE, paused: true })] }), models: () => MODELS, ...handlers },
+      api: { listProviders: vi.fn(async () => ({ providers: [] })), getModels: vi.fn(async () => models()), ...api },
+      handlers: { agents: () => ({ agents: [agentOf(AG1, { model: SITE_FREE, paused: true })] }), ...handlers, models },
     });
     await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
     return app;
@@ -2560,6 +2566,31 @@ describe("switching the model where I am (my Agent's own conversation)", () => {
     await flush();
     expect(listbox()).toBeNull();
     expect(document.activeElement).toBe(headModel());
+  });
+
+  it("each opening reads what can be chosen afresh, offering nothing until that read answered: a model taken off the shelf since the last opening is no longer offered", async () => {
+    let models = () => MODELS;
+    const patchAgent = vi.fn();
+    const { api } = await openAgentChat({ providers: [providerOf()], api: { patchAgent }, handlers: { models: () => models() } });
+    await click(headModel());
+    expect(api.getModels).toHaveBeenCalledTimes(1);
+    expect(rowOf("大模型")).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await flush();
+    expect(listbox()).toBeNull();
+
+    // 大模型 taken off the shelf meanwhile; the next opening's read held until the test lets it answer.
+    const reading = deferred();
+    models = () => reading.promise;
+    await click(headModel());
+    expect(api.getModels).toHaveBeenCalledTimes(2);
+    expect(listbox()).toBeNull();
+    expect(document.querySelector(".model-pop .model-empty").textContent).toBe("正在读取可用的模型…");
+    await act(async () => reading.resolve({ ...MODELS, siteModels: SITE_MODELS.filter((m) => m.id !== "paid-1"), offShelfModels: [SITE_MODELS[1]] }));
+    await flush();
+    expect(rowOf("小模型")).toBeTruthy();
+    expect(rowOf("大模型")).toBeUndefined();
+    expect(patchAgent).not.toHaveBeenCalled();
   });
 
   it("choosing the model it has already sends nothing", async () => {

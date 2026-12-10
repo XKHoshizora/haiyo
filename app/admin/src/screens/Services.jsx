@@ -44,9 +44,9 @@ import { formatAgo, formatTime } from "../kit/format.js";
  * (kit/CommandDialog.jsx `secretFields`), and the dialog never shows it again.
  *
  * Push (手机推送（iOS 通知）, revision 5): its key is the `.p8` WITH its key id — 更换 asks for both (the `.p8` pasted, or chosen as a
- * file and read here in the browser), sends them as one `value`, and clears both inputs after the receipt. Its row says, above its
- * test's outcome, what Apple last said per environment (`apple`: the proof a key works is a push delivered with it), and the page
- * says in one line how to change the key without a gap.
+ * file and read here in the browser), sends them as one `value`, and clears both inputs after the answer, a receipt or a refusal. Its row
+ * says, above its test's outcome, what Apple last said per environment (`apple`: the proof a key works is a push delivered with it) —
+ * read again every `PUSH_REREAD_MS` while the row is on the page — and the page says in one line how to change the key without a gap.
  */
 
 const SECRETS = ["secrets"];
@@ -54,10 +54,8 @@ const SECRETS = ["secrets"];
 const PURPOSE_ORDER = ["chat_models", "judge", "image", "image_edit", "web_search", "mail", "push"];
 /** A key as the service takes one (app/service/src/admin/commands/secrets.ts `value`): printable ASCII without spaces, 8 to 1000. */
 const KEY_SHAPE = /^[\x21-\x7e]{8,1000}$/;
-/** An APNs key's id as the service takes one (app/service/src/config.ts `isApnsKeyId`): ten capitals and digits. */
-const PUSH_KEY_ID = /^[A-Z0-9]{10}$/;
-/** What a `.p8` looks like at least (the service parses the key itself and names a wrong one). */
-const P8_SHAPE = /-----BEGIN PRIVATE KEY-----/;
+/** While the push row is on the page, its row is read again this often: a push delivered later shows without a reload. */
+const PUSH_REREAD_MS = 15_000;
 const SOURCE_COLORS = { table: "green", variable: "blue", none: "default", unreadable: "red" };
 const OUTCOME_DOTS = { works: "success", refused: "error", unreachable: "warning", not_set: "default", cannot_test: "default", not_refused: "processing" };
 /** Fixed column widths (px): the layout never shifts with a spinner or a result. The table scrolls sideways when narrower (a phone). */
@@ -114,7 +112,12 @@ function AppleSaid({ apple }) {
 export function ServicesScreen() {
   const api = useApi();
   const qc = useQueryClient();
-  const list = useQuery({ queryKey: SECRETS, queryFn: () => api.get("/api/admin/secrets") });
+  // With a push row, read again every `PUSH_REREAD_MS` while the page is shown (not in a hidden tab): what Apple said comes by itself.
+  const list = useQuery({
+    queryKey: SECRETS,
+    queryFn: () => api.get("/api/admin/secrets"),
+    refetchInterval: (query) => (query.state.data?.secrets?.some((s) => s.purpose === "push") ? PUSH_REREAD_MS : false),
+  });
   // Which dialog is open: {kind: "set" | "clear", row}.
   const [dialog, setDialog] = useState(null);
   // The last test of each use, by its slot: {running, outcome?, line?} — a running test keeps the last outcome shown until its own arrives.
@@ -284,34 +287,55 @@ function SetKeyDialog({ row, onReceipt, onClose }) {
 /**
  * The `.p8`'s input (a form control: `value`, `onChange`, `id` from its Form.Item): pasted, or chosen as a file and read here, in the
  * browser — the file goes nowhere but into this field, and the chooser forgets it at once (so the same file can be chosen again).
+ * A file chosen empties the field the moment its read starts (no earlier key can be saved under a new id meanwhile); only the latest
+ * choice or paste fills it — a read that ends after a later one is dropped — and a read that fails leaves it empty.
  */
 function P8Input({ id, value, onChange }) {
   const file = useRef(null);
+  // Each choice or paste takes the next number; a read fills the field only while its number is still the last.
+  const latest = useRef(0);
   async function chosen(e) {
     const f = e.target.files?.[0];
     e.target.value = "";
-    if (f) onChange?.(await f.text());
+    if (!f) return;
+    const mine = ++latest.current;
+    onChange?.("");
+    let text;
+    try {
+      text = await f.text();
+    } catch {
+      return;
+    }
+    if (latest.current === mine) onChange?.(text);
   }
+  const typed = (e) => {
+    latest.current += 1;
+    onChange?.(e.target.value);
+  };
   return (
     <div>
-      <Input.TextArea id={id} value={value} onChange={(e) => onChange?.(e.target.value)} rows={4} autoComplete="off" spellCheck={false} style={{ fontFamily: "monospace", fontSize: 12 }} />
+      <Input.TextArea id={id} value={value} onChange={typed} rows={4} autoComplete="off" spellCheck={false} style={{ fontFamily: "monospace", fontSize: 12 }} />
       <input ref={file} type="file" accept=".p8" onChange={chosen} style={{ display: "none" }} data-testid="p8-file" />
       <Button size="small" style={{ marginTop: 8 }} onClick={() => file.current?.click()}>{PUSH_P8_CHOOSE}</Button>
     </div>
   );
 }
 
-/** The pair push's `value` carries (app/service/src/push/credential.ts): the id and the key's text as given, or null while one is not there. */
+/**
+ * The pair push's `value` carries (app/service/src/push/credential.ts): the id and the key's text as given, or null while one is empty.
+ * Nothing else is checked here: whether they are a key id and a key is the service's to say (it names the one that is wrong).
+ */
 function pushValueOf(v) {
   const keyId = String(v.keyId ?? "").trim();
   const p8 = String(v.p8 ?? "");
-  return PUSH_KEY_ID.test(keyId) && P8_SHAPE.test(p8) ? JSON.stringify({ keyId, p8 }) : null;
+  return keyId !== "" && p8.trim() !== "" ? JSON.stringify({ keyId, p8 }) : null;
 }
 
 /**
  * Push's 更换 / 填写 (revision 5 §2): the key's id and its `.p8` in one dialog, combined into the one secret field `value` — so neither is
- * kept in the browser's storage nor bound into the proof (`secretFields`) — and both inputs cleared after the receipt (`clearFields`).
- * The service checks the pair as start-up checks it and names the one that is wrong.
+ * kept in the browser's storage nor bound into the proof (`secretFields`) — and both inputs cleared after the answer (`clearFields`: a
+ * receipt or a refusal; kept only while the answer is uncertain). Each must not be empty; the service checks the pair as start-up checks
+ * it and names the one that is wrong.
  */
 function SetPushKeyDialog({ row, onReceipt, onClose }) {
   const verb = row.source === "table" || row.source === "variable" ? "更换" : "填写";
@@ -327,24 +351,10 @@ function SetPushKeyDialog({ row, onReceipt, onClose }) {
       initialValues={{ keyId: "", p8: "" }}
       fields={
         <>
-          <Form.Item
-            label={PUSH_KEY_ID_LABEL}
-            name="keyId"
-            rules={[
-              { required: true, whitespace: true, message: PUSH_KEY_ID_HINT },
-              { validator: (_, v) => (PUSH_KEY_ID.test(String(v ?? "").trim()) || String(v ?? "").trim() === "" ? Promise.resolve() : Promise.reject(new Error(PUSH_KEY_ID_HINT))) },
-            ]}
-          >
+          <Form.Item label={PUSH_KEY_ID_LABEL} name="keyId" rules={[{ required: true, whitespace: true, message: PUSH_KEY_ID_HINT }]}>
             <Input autoComplete="off" spellCheck={false} maxLength={20} style={{ fontFamily: "monospace" }} />
           </Form.Item>
-          <Form.Item
-            label={PUSH_P8_LABEL}
-            name="p8"
-            rules={[
-              { required: true, whitespace: true, message: PUSH_P8_HINT },
-              { validator: (_, v) => (P8_SHAPE.test(String(v ?? "")) || String(v ?? "").trim() === "" ? Promise.resolve() : Promise.reject(new Error(PUSH_P8_HINT))) },
-            ]}
-          >
+          <Form.Item label={PUSH_P8_LABEL} name="p8" rules={[{ required: true, whitespace: true, message: PUSH_P8_HINT }]}>
             <P8Input />
           </Form.Item>
         </>

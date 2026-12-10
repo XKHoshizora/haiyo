@@ -6,8 +6,10 @@ import {
   deployedOf,
   entryOf,
   fieldsOf,
+  holdShapeOf,
   lockSetting,
   overrideSchema,
+  pricesFit,
   readOverrides,
   SITE_MODEL_OVERRIDES,
   siteModelRef,
@@ -27,6 +29,8 @@ import { CommandRefused, type Command, type CommandContext } from "../registry.t
  * owner's alone (`site.models`), with a fresh factor proof (`money`: they change what people pay), on the dispatcher's transaction:
  * - `siteModel.set {id, expected, fields}`: `fields` written over the model's entry;
  * - `siteModel.clear {id, expected}`: the model's entry removed (恢复: the deployment's values from now on; what was charged stays).
+ * A set that changes a price is refused `site_model_price_too_large` unless the two prices in effect after it fit the largest hold the
+ * model can produce (src/site-models.ts `pricesFit`, which the page's dialog mirrors).
  * `expected` is the model's entry as the page opened it (null: none). Under the ONE lock on the setting's name (taken also while it has
  * no row: two first saves wait for each other), the committed entry is read; one that is not `expected` any more — another tab, another
  * operator — refuses `site_model_changed` (「别人刚改过，请重新打开」) and changes nothing. Only that model's entry changes: restoring A
@@ -76,7 +80,11 @@ export const siteModelSet: Command<{ id: string; expected: SiteModelOverride | n
     const model = deployedModel(ctx, input.id);
     const { overrides, entry } = await committed(t, input.id, input.expected);
     const next: SiteModelOverride = { ...(entry ?? {}), ...input.fields };
-    const changes = changesBetween(effective(model, entry), effective(model, next));
+    const after = effective(model, next);
+    // A price set: the two in effect after it must fit what admission holds for this model (`pricesFit`), or every reply on it would stop.
+    const pricing = input.fields.inputMicroPerToken !== undefined || input.fields.outputMicroPerToken !== undefined;
+    if (pricing && !pricesFit(holdShapeOf(model), after)) throw new CommandRefused(400, "site_model_price_too_large");
+    const changes = changesBetween(effective(model, entry), after);
     await writeOverrides(t, withEntry(overrides, input.id, next), await ctx.auditId());
     publishAfter(ctx);
     const ref = siteModelRef(input.id);

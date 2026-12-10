@@ -465,14 +465,15 @@ export function registerAgentRoutes(
       schema: {
         params: empty,
         querystring: empty,
-        body: z.strictObject({ name: agentName, intro: intro.optional(), field: field.optional(), ownerAppellation: agentSettings.ownerAppellation, model: chosenModel(uuidParam) }),
+        // (`agentId`: the Agent whose form asks, when it is one — persona.ts `DraftInput.agentId`.)
+        body: z.strictObject({ name: agentName, intro: intro.optional(), field: field.optional(), ownerAppellation: agentSettings.ownerAppellation, model: chosenModel(uuidParam), agentId: uuidParam.optional() }),
         response: { 200: z.object({ persona: z.string() }) },
       },
     },
     async (req) => {
       const me = await requirePrincipal(req);
       await draftLimit(req, me.id);
-      const { name, intro: givenIntro, field: givenField, ownerAppellation: givenAppellation, model: chosen } = req.body;
+      const { name, intro: givenIntro, field: givenField, ownerAppellation: givenAppellation, model: chosen, agentId } = req.body;
       const closing = new AbortController();
       const drafting = draftPersona(
         {
@@ -489,7 +490,7 @@ export function registerAgentRoutes(
           },
         },
         me.id,
-        { name, intro: givenIntro ?? "", field: givenField ?? "", ownerAppellation: givenAppellation ?? null, model: chosen },
+        { name, intro: givenIntro ?? "", field: givenField ?? "", ownerAppellation: givenAppellation ?? null, model: chosen, ...(agentId === undefined ? {} : { agentId }) },
         closing.signal,
       );
       drafts.set(closing, drafting.catch(() => {}));

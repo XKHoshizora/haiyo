@@ -1808,6 +1808,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     providers: model.providers ?? {},
     usage: usageView(model.usage),
     siteModels: model.siteModels ?? [],
+    offShelfModels: model.offShelfModels ?? [],
     providerDefaults: model.providerDefaults ?? null,
     /** true or false once the site's models have answered; null before (not known yet). */
     proactiveAvailable: typeof model.proactiveAvailable === "boolean" ? model.proactiveAvailable : null,

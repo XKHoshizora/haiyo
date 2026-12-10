@@ -140,6 +140,8 @@ export function initial() {
     usage: null,
     /** The site's models from `GET /api/models`: [{id, label, tier, vision, pdf, reasoning, contextTokens}]. */
     siteModels: [],
+    /** The site's models taken off the shelf (`GET /api/models` `offShelfModels`), as `siteModels`: never offered, only kept. */
+    offShelfModels: [],
     /**
      * Whether the site has a judgement model, so proactive replies can be turned on (`GET /api/models`); null until that
      * has answered (not known yet).
@@ -2355,23 +2357,28 @@ const ceilingOk = (v) => v !== null && typeof v === "object" && !Array.isArray(v
 /** `GET /api/models`: the site's models and what a provider model gets by default. */
 export function applyModels(state, answer) {
   if (!answer || !Array.isArray(answer.siteModels)) return state;
-  const siteModels = answer.siteModels
-    .filter((m) => m && typeof m.id === "string")
-    .map((m) => ({
-      id: m.id,
-      label: m.label,
-      tier: m.tier,
-      vision: Boolean(m.vision),
-      pdf: Boolean(m.pdf),
-      reasoning: Array.isArray(m.reasoning) ? m.reasoning : [],
-      contextTokens: m.contextTokens,
-      // Whether its replies may be offered tools (the service says it; absent: not said, so they are).
-      ...(typeof m.tools === "boolean" ? { tools: m.tools } : {}),
-      // What the catalogue knows it to take and answer with (never `reportedTools`: a site model's tools are the operator's word).
-      ...siteReported(m),
-      // The most one reply to someone else can cost at each level it runs (decimal points), for the hint under the two levels for others.
-      ...(ceilingOk(m.othersCeiling) ? { othersCeiling: { ...m.othersCeiling } } : {}),
-    }));
+  const siteModelsOf = (list) =>
+    (Array.isArray(list) ? list : [])
+      .filter((m) => m && typeof m.id === "string")
+      .map((m) => ({
+        id: m.id,
+        label: m.label,
+        tier: m.tier,
+        vision: Boolean(m.vision),
+        pdf: Boolean(m.pdf),
+        reasoning: Array.isArray(m.reasoning) ? m.reasoning : [],
+        contextTokens: m.contextTokens,
+        // Whether its replies may be offered tools (the service says it; absent: not said, so they are).
+        ...(typeof m.tools === "boolean" ? { tools: m.tools } : {}),
+        // What the catalogue knows it to take and answer with (never `reportedTools`: a site model's tools are the operator's word).
+        ...siteReported(m),
+        // The most one reply to someone else can cost at each level it runs (decimal points), for the hint under the two levels for others.
+        ...(ceilingOk(m.othersCeiling) ? { othersCeiling: { ...m.othersCeiling } } : {}),
+      }));
+  const siteModels = siteModelsOf(answer.siteModels);
+  // The site models taken off the shelf (下架): never a new choice, but what the editor of an Agent that uses one says of it (its name,
+  // levels, marks) — listed apart (`offShelfModels`; an older service says none).
+  const offShelfModels = siteModelsOf(answer.offShelfModels);
   const d = answer.providerDefaults;
   const providerDefaults = d && typeof d === "object" ? { contextTokens: d.contextTokens, maxOutputTokens: d.maxOutputTokens } : state.providerDefaults;
   const c = answer.memoryCatchUp;
@@ -2392,6 +2399,7 @@ export function applyModels(state, answer) {
   return {
     ...state,
     siteModels,
+    offShelfModels,
     providerDefaults,
     proactiveAvailable: answer.proactiveAvailable === true,
     memoryCatchUp,

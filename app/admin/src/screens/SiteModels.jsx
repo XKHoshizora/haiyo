@@ -8,6 +8,7 @@ import {
   MODEL_SOURCES,
   OFF_SHELF_HINT,
   ORDINARY_REPLY,
+  PRICE_TOO_LARGE,
   RESTORE_CONSEQUENCE,
   SITE_MODELS_LINE,
   modelFieldLabel,
@@ -34,8 +35,30 @@ import { formatPoints } from "../kit/points.js";
 
 const MODELS = ["site-models"];
 const FIELDS = ["label", "tier", "inputMicroPerToken", "outputMicroPerToken", "shelf"];
-/** A price as the service takes one: a whole number of points per million tokens, 0 or more. */
-const PRICE = /^[0-9]{1,15}$/;
+const PRICES = ["inputMicroPerToken", "outputMicroPerToken"];
+/** PostgreSQL's bigint at its largest (app/service/src/site-models.ts `BIGINT_MAX`): what a hold is stored as. */
+const BIGINT_MAX = 2n ** 63n - 1n;
+
+/** A price as the service takes one (app/service/src/site-models.ts `isPrice`): a whole number, 0 or more, that a JS number holds exactly. */
+const isPrice = (n) => Number.isSafeInteger(n) && n >= 0;
+
+/** A price typed: its number when it is digits alone and a price (`isPrice`), else null. */
+export function priceOf(text) {
+  const t = String(text ?? "").trim();
+  if (!/^[0-9]+$/.test(t)) return null;
+  const n = Number(t);
+  return isPrice(n) ? n : null;
+}
+
+/**
+ * The service's check of a model's two prices, mirrored (app/service/src/site-models.ts `pricesFit`): each a price, and the largest hold
+ * they produce for the model — `hold`, its numbers as the list gives them (`holdShapeOf`) — within PostgreSQL's bigint.
+ */
+export function pricesFit(hold, prices) {
+  if (!isPrice(prices.inputMicroPerToken) || !isPrice(prices.outputMicroPerToken)) return false;
+  const one = BigInt(hold.inputTokens) * BigInt(prices.inputMicroPerToken) + BigInt(hold.outputTokens) * BigInt(prices.outputMicroPerToken);
+  return BigInt(hold.calls) * one <= BIGINT_MAX;
+}
 const TIERS = [
   { value: "free", label: "免费" },
   { value: "paid", label: "付费" },
@@ -54,15 +77,18 @@ export const replyCost = (v) => formatPoints(BigInt(ORDINARY_REPLY.input) * BigI
 /** The form's values as the service takes them, or null while one is not valid. */
 export function formValues(v) {
   const label = String(v.label ?? "").trim();
-  const input = String(v.inputMicroPerToken ?? "").trim();
-  const output = String(v.outputMicroPerToken ?? "").trim();
-  if (label === "" || label.length > 100 || !PRICE.test(input) || !PRICE.test(output)) return null;
+  const input = priceOf(v.inputMicroPerToken);
+  const output = priceOf(v.outputMicroPerToken);
+  if (label === "" || label.length > 100 || input === null || output === null) return null;
   if (!TIERS.some((t) => t.value === v.tier) || !SHELVES.some((s) => s.value === v.shelf)) return null;
-  return { label, tier: v.tier, inputMicroPerToken: Number(input), outputMicroPerToken: Number(output), shelf: v.shelf };
+  return { label, tier: v.tier, inputMicroPerToken: input, outputMicroPerToken: output, shelf: v.shelf };
 }
 
 /** The fields whose value differs, before → after, in the page's order. */
 export const changesOf = (before, after) => FIELDS.filter((f) => before[f] !== after[f]).map((field) => ({ field, before: before[field], after: after[field] }));
+
+/** Whether `after` may be saved over `before` for a model whose largest hold is `hold`: a changed price must fit it (as the command checks). */
+export const priceAllowed = (hold, before, after) => !PRICES.some((f) => before[f] !== after[f]) || pricesFit(hold, after);
 
 /** A paid model's price raised: a paid reply is charged what it cost, so someone whose balance runs short owes the rest. */
 export const raisesPaid = (before, after) => after.tier === "paid" && (after.inputMicroPerToken > before.inputMicroPerToken || after.outputMicroPerToken > before.outputMicroPerToken);
@@ -186,7 +212,21 @@ export function SiteModelsScreen() {
 function EditDialog({ row, onReceipt, onClose }) {
   const before = valuesOf(row);
   const initial = { ...before, inputMicroPerToken: String(before.inputMicroPerToken), outputMicroPerToken: String(before.outputMicroPerToken) };
-  const priceRules = [{ required: true, pattern: PRICE, message: "请填 0 或正整数" }];
+  // Each price a price (`priceOf`); the two together, once one changed, within what the model can hold (`priceAllowed`: the command's
+  // check) — said under the price that changed.
+  const priceRules = (field) => [
+    { required: true, message: "请填 0 或正整数" },
+    ({ getFieldValue }) => ({
+      validator(_, value) {
+        if (String(value ?? "").trim() === "") return Promise.resolve();
+        if (priceOf(value) === null) return Promise.reject(new Error("请填 0 或正整数"));
+        const input = priceOf(getFieldValue("inputMicroPerToken"));
+        const output = priceOf(getFieldValue("outputMicroPerToken"));
+        if (input === null || output === null || priceOf(value) === before[field]) return Promise.resolve();
+        return priceAllowed(row.hold, before, { inputMicroPerToken: input, outputMicroPerToken: output }) ? Promise.resolve() : Promise.reject(new Error(PRICE_TOO_LARGE));
+      },
+    }),
+  ];
   return (
     <CommandDialog
       command="siteModel.set"
@@ -204,10 +244,10 @@ function EditDialog({ row, onReceipt, onClose }) {
             <Radio.Group options={TIERS} />
           </Form.Item>
           <Space align="start" wrap>
-            <Form.Item label="输入价格（每百万 token 多少点）" name="inputMicroPerToken" rules={priceRules}>
+            <Form.Item label="输入价格（每百万 token 多少点）" name="inputMicroPerToken" rules={priceRules("inputMicroPerToken")} dependencies={["outputMicroPerToken"]}>
               <Input inputMode="numeric" autoComplete="off" style={{ width: 180 }} />
             </Form.Item>
-            <Form.Item label="输出价格（每百万 token 多少点）" name="outputMicroPerToken" rules={priceRules}>
+            <Form.Item label="输出价格（每百万 token 多少点）" name="outputMicroPerToken" rules={priceRules("outputMicroPerToken")} dependencies={["inputMicroPerToken"]}>
               <Input inputMode="numeric" autoComplete="off" style={{ width: 180 }} />
             </Form.Item>
           </Space>
@@ -218,7 +258,7 @@ function EditDialog({ row, onReceipt, onClose }) {
       }
       toInput={(v) => {
         const after = formValues(v);
-        if (after === null) return null;
+        if (after === null || !priceAllowed(row.hold, before, after)) return null;
         const changes = changesOf(before, after);
         if (changes.length === 0) return null;
         return { id: row.id, expected: row.entry, fields: Object.fromEntries(changes.map((c) => [c.field, c.after])) };

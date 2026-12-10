@@ -185,7 +185,7 @@ export const groupMentionsQuestion = (name) => `群里谁可以叫${name ?? "这
  * whatever the level, with its web searches charged besides; null when the service says nothing.
  */
 function ceilingOf(state, choice, level) {
-  if (!choice || choice.stale) return null;
+  if (!choice || (choice.stale && !choice.kept)) return null;
   if (choice.model.source === "site") {
     const points = choice.othersCeiling?.[level];
     return typeof points === "string" ? levelCeilingText(points) : null;
@@ -479,9 +479,11 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
     const hint = ceilingOf(state, choice, level);
     return hint === null ? undefined : hint;
   };
-  // Only for a model whose levels are KNOWN (one that is offered): a model no longer offered has none listed here, and its entry in the
-  // picker carries the Agent's own saved level only so that it can be kept, which says nothing of what the model lists.
-  const thinks = !external && Boolean(choice) && !choice.stale && levels.length > 1;
+  // Only for a model whose levels are KNOWN (one that is offered, or one taken off the shelf that this Agent keeps: `kept`): a model no
+  // longer offered otherwise has none listed here, and its entry in the picker carries the Agent's own saved level only so that it can be
+  // kept, which says nothing of what the model lists.
+  const known = Boolean(choice) && (!choice.stale || choice.kept === true);
+  const thinks = !external && known && levels.length > 1;
 
   // 主动参与群聊 is offered (and sent) only while the site has a judgement model; its level and amount only while it is on.
   // Without one, an Agent that has it on still shows the switch alone, saying why, so that it can be turned off: never on.
@@ -519,7 +521,8 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
   const missingShown = blockReason ? missing.filter((what) => what !== "模型") : missing;
   // 帮我起草 needs a name and a model that can be called (what its hint says); a field it is written from that creating would
   // refuse is shown, inline, when it is pressed, and nothing is drafted (`askDraft`).
-  const draftReady = !external && Boolean(name) && Boolean(choice) && !choice.stale;
+  // (A model taken off the shelf that this Agent keeps drafts too: the service lets the form of the Agent that uses it, `agentId`.)
+  const draftReady = !external && Boolean(name) && known;
   const draftInvalid = DRAFT_FIELDS.some((key) => errors[key]);
 
   /** A setting chosen (a Select's value) or typed (`set`: an input's change). */
@@ -745,6 +748,8 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
     // How I want to be addressed: the persona drafted calls me so. (The model only writes the draft: it is not part of it.)
     if (ownerAppellation) body.ownerAppellation = ownerAppellation;
     body.model = choice.model;
+    // A model taken off the shelf is draftable only for the Agent that uses it: which one, for the service to check.
+    if (agent && choice.kept) body.agentId = agent.id;
     const res = await run("draft", () => settled(actions.draftPersona(body)), () => "");
     if (!res.ok) {
       if (res.error?.code !== "busy_here") setDraftNote({ error: refusalText(res.error) });

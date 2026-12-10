@@ -241,6 +241,34 @@ describe("the model picker", () => {
     await click(inMain().getByRole("button", { name: "保存" }));
     expect(patchAgent).toHaveBeenCalledWith(AG1, { intro: "新的" });
   });
+
+  it("editing an Agent whose site model was taken off the shelf: said as kept (never 已不可用), with its marks, its own levels and 帮我起草 — the draft names the Agent; it is never offered, never sent back as a new choice", async () => {
+    const shelved = { id: "deep-1", label: "深度", tier: "paid", vision: true, pdf: false, reasoning: ["low", "high"], contextTokens: 128000, tools: true };
+    const agent = agentOf(AG1, { model: { source: "site", id: "deep-1" }, reasoning: "high", name: "小深" });
+    const patchAgent = vi.fn(async (_id, patch) => ({ ...agent, ...patch }));
+    const draftPersona = vi.fn(async () => ({ persona: "你是小深。" }));
+    await openForm({ models: { ...MODELS, offShelfModels: [shelved] }, agents: [agent], api: { patchAgent, draftPersona }, edit: true });
+    expect(modelBox().textContent).toBe("深度（当前，已下架，可继续用）");
+    await openPicker();
+    const current = rowOf("深度（当前，已下架，可继续用）");
+    expect(current.getAttribute("aria-selected")).toBe("true");
+    expect(current.getAttribute("aria-disabled")).not.toBe("true");
+    expect(marksOf("深度（当前，已下架，可继续用）")).toEqual(["需余额", "看图", "思考", "工具"]);
+    // Not among the new choices.
+    expect(groups()[0]).toEqual(["站点提供", ["小模型", "大模型"]]);
+    await key(search(), "Escape");
+    // Its own levels: 思考程度 offers what it lists, the saved one shown.
+    expect(optionsOf(inMain().getByLabelText("思考程度")).map(([, text]) => text)).toEqual(["不思考", "低", "高"]);
+    // 帮我起草 on it, naming the Agent whose form asks.
+    const draft = inMain().getByRole("button", { name: "帮我起草" });
+    expect(draft.disabled).toBe(false);
+    fireEvent.change(inMain().getByLabelText("人格文档"), { target: { value: "" } });
+    await click(inMain().getByRole("button", { name: "帮我起草" }));
+    expect(draftPersona).toHaveBeenCalledWith({ name: "小深", model: { source: "site", id: "deep-1" }, agentId: AG1 });
+    // Saving: the model is not sent as a new choice.
+    await click(inMain().getByRole("button", { name: "保存" }));
+    expect(patchAgent).toHaveBeenCalledWith(AG1, { persona: "你是小深。" });
+  });
 });
 
 describe("opening, closing and the keyboard", () => {

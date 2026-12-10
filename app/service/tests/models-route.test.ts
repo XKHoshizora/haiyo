@@ -34,6 +34,8 @@ describe("GET /api/models", () => {
           othersCeiling: { none: expect.any(String), low: expect.any(String), medium: expect.any(String) },
         },
       ],
+      // (None taken off the shelf: tests/admin-site-models.test.ts has one listed here apart.)
+      offShelfModels: [],
       othersOwnKeyPoints: "6",
       providerDefaults: { contextTokens: 16000, maxOutputTokens: 2048 },
       proactiveAvailable: false,
@@ -51,7 +53,7 @@ describe("GET /api/models", () => {
       const owner = await signUp(bare, "nomodels");
       expect(await api(bare, owner, "GET", "/api/models")).toEqual({
         status: 200,
-        json: { siteModels: [], othersOwnKeyPoints: "6", providerDefaults: { contextTokens: 16000, maxOutputTokens: 2048 }, proactiveAvailable: false, memoryCatchUp: { days: 30, lines: 200 } },
+        json: { siteModels: [], offShelfModels: [], othersOwnKeyPoints: "6", providerDefaults: { contextTokens: 16000, maxOutputTokens: 2048 }, proactiveAvailable: false, memoryCatchUp: { days: 30, lines: 200 } },
       });
     } finally {
       await bare.close();

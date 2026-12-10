@@ -340,7 +340,7 @@ describe("what APNs answers", () => {
 /**
  * ONE CREDENTIAL AT A TIME, NUMBERED (src/push/apns.ts; docs/design/2026-12-09-admin-external-services.md, revision 5 §3): the pair is
  * read at each send (`credential`) and compared by id and key text; a change takes the next number, drops the token, retires both
- * hosts' connections (their streams finish), clears the hosts' pauses and forgets what Apple said; a refusal for an older number
+ * hosts' connections (their streams finish), clears every pause (the hosts' and the tokens') and forgets what Apple said; a refusal for an older number
  * changes nothing; the same pair read again changes nothing.
  */
 describe("the pair in effect, read at each send", () => {
@@ -417,10 +417,11 @@ describe("the pair in effect, read at each send", () => {
     expect(await c.send({ ...note(), token: "cd".repeat(32) })).toEqual({ outcome: "sent" });
     release({ status: 403, reason: "InvalidProviderToken" });
     expect(await late).toEqual({ outcome: "sent" });
-    expect(production.requests.map((r) => [r.connection, signedBy(r.headers.authorization, r.connection === 1 ? privateKeyOf(PEM) : SECOND).kid])).toEqual([
-      [1, "KEY1234567"],
-      [2, "NEWKEY0001"],
-      [2, "NEWKEY0001"],
+    // Each with its pair's id AND signed by that pair's key — the retried one (the third) by the new pair's.
+    expect(production.requests.map((r) => [r.connection, signedBy(r.headers.authorization, r.connection === 1 ? privateKeyOf(PEM) : SECOND)])).toEqual([
+      [1, { kid: "KEY1234567", valid: true }],
+      [2, { kid: "NEWKEY0001", valid: true }],
+      [2, { kid: "NEWKEY0001", valid: true }],
     ]);
     // Nothing paused, and what Apple last said is of the pair in effect: delivered.
     expect(await c.send(note())).toEqual({ outcome: "sent" });
@@ -435,6 +436,18 @@ describe("the pair in effect, read at each send", () => {
     pair.now = SECOND_PAIR;
     expect(await c.send(note("sandbox"))).toEqual({ outcome: "sent" });
     expect(sandbox.requests).toHaveLength(2);
+  });
+
+  test("a token's own refusal (403 Forbidden) pauses that token as ever — and a change of pair clears that pause too", async () => {
+    const { c, pair } = reading();
+    production.answer({ status: 403, reason: "Forbidden" });
+    expect(await c.send(note())).toEqual({ outcome: "failed", why: "auth" });
+    expect(await c.send(note())).toEqual({ outcome: "failed", why: "paused" });
+    expect(production.requests).toHaveLength(1);
+    pair.now = SECOND_PAIR;
+    expect(await c.send(note())).toEqual({ outcome: "sent" });
+    expect(production.requests).toHaveLength(2);
+    expect(signedBy(production.requests[1]!.headers.authorization, SECOND)).toEqual({ kid: "NEWKEY0001", valid: true });
   });
 
   test("what Apple last said, per environment: delivered or the key refused, with when; nothing else changes it; a new pair starts with none", async () => {

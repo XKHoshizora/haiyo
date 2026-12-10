@@ -361,6 +361,25 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "x.lane <> ?) < $2",
     "external Agents S1 fix round 1 (I8): the same for the count of the owner's running runs for others",
   ],
+  // 站点模型 (docs/design/2026-12-10-admin-site-models-and-prices.md, revision 2 §3: a reply keeps the price it started with): the admission's
+  // update also writes the two unit prices held at, and the extension's money read and settlement's run read return them
+  // (metering/prices.ts `ADMITTED_PRICE_SQL`) — two columns more in statements that were already made, no statement more, no lock more.
+  // (First: the admission's turns its text back to the route's, which the next entry turns back again.)
+  [
+    "route = $9, input_micro_per_token = $10, output_micro_per_token = $11 where id = $1",
+    "route = $9 where id = $1",
+    "site models (revision 2 §3): the admission's update also writes the two unit prices the hold was taken at (metering/admit.ts `admitRun`)",
+  ],
+  [
+    " as owner_disabled, input_micro_per_token::text as admitted_in, output_micro_per_token::text as admitted_out from agent_runs where id = $1",
+    " as owner_disabled from agent_runs where id = $1",
+    "site models (revision 2 §3): the extension's money read also returns the prices the reply was admitted at (port-impl.ts `extend`)",
+  ],
+  [
+    " as over, input_micro_per_token::text as admitted_in, output_micro_per_token::text as admitted_out from agent_runs where id = $1 for update",
+    " as over from agent_runs where id = $1 for update",
+    "site models (revision 2 §3): settlement's run read also returns the prices the run was admitted at (metering/settle.ts `settle`)",
+  ],
   [
     "admitted_at = $8, route = $9 where id = $1",
     "admitted_at = $8 where id = $1",

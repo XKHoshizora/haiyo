@@ -4,7 +4,8 @@ import { AUDIT_ID, reconcile } from "../src/admin/audit.ts";
 import { siteModelSet } from "../src/admin/commands/site-models.ts";
 import type { CommandContext } from "../src/admin/registry.ts";
 import { resolveModel } from "../src/models/resolve.ts";
-import { describeSiteModels, loadSiteModels, parseOverrides, publishSiteModels, siteModelRef } from "../src/site-models.ts";
+import { PRICE_TOO_LARGE } from "../src/admin/copy.ts";
+import { describeSiteModels, holdShapeOf, loadSiteModels, parseOverrides, pricesFit, publishSiteModels, siteModelRef } from "../src/site-models.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { latestRunId, mustCreateAgent } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -126,6 +127,8 @@ describe("站点模型: the page and the list the site uses", () => {
       shelf: "on",
       deployed: { label: "Fast", tier: "free", inputMicroPerToken: 1, outputMicroPerToken: 2, shelf: "on" },
       entry: null,
+      // What its largest hold is made of (`holdShapeOf`): twice its context and the tool preamble in, its output limit out, two calls (tools).
+      hold: { inputTokens: 2 * 100000 + 400, outputTokens: 4096, calls: 2 },
     });
     // Nothing of a route on the page.
     expect(JSON.stringify(before)).not.toMatch(/baseUrl|apiKeyEnv|SITE_MODELS_TEST_KEY|fast-1|openai_chat/);
@@ -225,15 +228,28 @@ describe("下架 hides, it does not remove", () => {
     const person = await signUp(people, "sm_shelf");
     const using = await mustCreateAgent(people, person, { model: { source: "site", id: FAST }, persona: "简短地回答。" });
     const other = await mustCreateAgent(people, person, { model: { source: "site", id: DEEP } });
+    const stranger = await signUp(people, "sm_shelf_x");
+    const theirs = await mustCreateAgent(people, stranger, { model: { source: "site", id: FAST } });
     expect((await set(o, FAST, null, { shelf: "off" })).json.receipt.result.changes).toEqual([{ field: "shelf", before: "on", after: "off" }]);
 
     expect(await catalogue(person)).toEqual({ [DEEP]: "Deep" });
+    // Listed apart, for the editor of an Agent that uses it: its name and levels, never as a new choice.
+    expect((await api(people, person, "GET", "/api/models")).json.offShelfModels).toMatchObject([{ id: FAST, label: "Fast", tier: "free", reasoning: ["low"], tools: true }]);
     expect((await api(people, person, "POST", "/api/agents", { namePart: "sm_new", name: "新", model: { source: "site", id: FAST } })).status).toBe(400);
     expect((await api(people, person, "PATCH", `/api/agents/${other.id}`, { model: { source: "site", id: FAST } })).status).toBe(400);
     // The Agent that uses it: still usable, still edited (its model sent back as it is, a level changed), still answering.
     const edited = await api(people, person, "PATCH", `/api/agents/${using.id}`, { model: { source: "site", id: FAST }, reasoning: "low", intro: "还在" });
     expect(edited.status).toBe(200);
     expect(edited.json.modelUsable).toBe(true);
+    // 帮我起草 on it: only for the form of the caller's own Agent that uses it now — not with no Agent, not for an own Agent on another
+    // model, not for someone else's Agent that uses it. Each refusal before any call.
+    const draft = (agentId?: string) => api(people, person, "POST", "/api/agents/draft-persona", { name: "小新", model: { source: "site", id: FAST }, ...(agentId ? { agentId } : {}) });
+    for (const [why, agentId] of [["no Agent", undefined], ["an own Agent on another model", other.id], ["someone else's Agent", theirs.id], ["an unknown Agent", randomUUID()]] as const) {
+      expect([why, (await draft(agentId)).status]).toEqual([why, 400]);
+    }
+    gateway.reply("你是小新，说话简短。", { usage: { inputTokens: 10, outputTokens: 8 } });
+    const drafted = await draft(using.id);
+    expect([drafted.status, drafted.json.persona]).toEqual([200, "你是小新，说话简短。"]);
     await say(person, using.conversationId, "在吗？");
     gateway.reply("在。", { usage: { inputTokens: 10, outputTokens: 2 } });
     expect(await app.agentWorker.runOnce()).toBe(true);
@@ -243,6 +259,32 @@ describe("下架 hides, it does not remove", () => {
     expect((await clear(o, FAST, { shelf: "off" })).status).toBe(200);
     expect(await catalogue(person)).toEqual({ [FAST]: "Fast", [DEEP]: "Deep" });
     expect((await api(people, person, "PATCH", `/api/agents/${other.id}`, { model: { source: "site", id: FAST } })).status).toBe(200);
+  });
+});
+
+describe("a price is held to what one reply on its model can hold", () => {
+  it("a price whose largest hold would pass a bigint is refused in the page's words and nothing changes; 16 digits that fit are taken; a name changed beside a price is not held to it", async () => {
+    const o = await enrolledOwner(app, db);
+    // vendor/fast: 100 000 tokens of context, 4 096 out, tools — two calls of at most 200 400 in and 4 096 out.
+    const shape = holdShapeOf(app.deps.config.siteModels.find((m) => m.id === FAST)!);
+    expect(shape).toEqual({ inputTokens: 200_400, outputTokens: 4096, calls: 2 });
+    expect([pricesFit(shape, { inputMicroPerToken: 1, outputMicroPerToken: 1e15 }), pricesFit(shape, { inputMicroPerToken: 1, outputMicroPerToken: 2e15 })]).toEqual([true, false]);
+    // Too large for its hold, the output or the input: refused in the page's words, nothing stored, the price as it was.
+    for (const fields of [{ outputMicroPerToken: 2e15 }, { inputMicroPerToken: 3e13 }]) {
+      const r = await set(o, FAST, null, fields);
+      expect([fields, r.status, r.json]).toEqual([fields, 400, { error: "site_model_price_too_large", message: PRICE_TOO_LARGE }]);
+    }
+    // Not a whole number a JS number holds exactly: not a price at all.
+    expect((await set(o, FAST, null, { outputMicroPerToken: Number.MAX_SAFE_INTEGER + 1 })).json.error).toBe("invalid_input");
+    expect(await stored()).toEqual([]);
+    expect(await priceNow(FAST)).toEqual({ inputMicroPerToken: 1, outputMicroPerToken: 2 });
+
+    // 16 digits that fit: taken (no digit count).
+    expect((await set(o, FAST, null, { outputMicroPerToken: 1e15 })).status).toBe(200);
+    expect(await priceNow(FAST)).toEqual({ inputMicroPerToken: 1, outputMicroPerToken: 1e15 });
+    // A change that sets no price is not held to it.
+    expect((await set(o, FAST, { outputMicroPerToken: 1e15 }, { label: "快" })).status).toBe(200);
+    expect((await audit()).map((r) => r.outcome)).toEqual(["site_model_price_too_large", "site_model_price_too_large", "invalid_input", "ok", "ok"]);
   });
 });
 

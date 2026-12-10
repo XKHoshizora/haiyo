@@ -6,7 +6,7 @@ import { V1_PRODUCTS } from "../agents/external/contracts.ts";
 import { PRODUCTS } from "../agents/external/kind.ts";
 import { externalOffersOf } from "../agents/external/profile.ts";
 import { siteOffersWebSearch } from "../agents/tools/web/engine.ts";
-import { REASONING_LEVELS, type Config } from "../config.ts";
+import { REASONING_LEVELS, type Config, type SiteModel } from "../config.ts";
 import { EDIT_DEFAULTS } from "../images/settings.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import { OWN_KEY_NOMINAL_MICRO, othersReplyCeilingMicro } from "../metering/others.ts";
@@ -17,25 +17,31 @@ import { sendableLevels } from "./resolve.ts";
 
 const { reportedTools: _reportedTools, ...siteMediaView } = abilitiesView;
 
+const siteModelView = z.object({
+  id: z.string(),
+  label: z.string(),
+  tier: z.enum(["free", "paid"]),
+  vision: z.boolean(),
+  pdf: z.boolean(),
+  reasoning: z.array(z.enum(REASONING_LEVELS)),
+  contextTokens: z.number(),
+  tools: z.boolean(),
+  /**
+   * For each level it runs at (`none` and `reasoning`), about the most one reply to somebody other than the Agent's owner can cost
+   * there, in points (`aboutPoints` of metering/others.ts `othersReplyCeilingMicro`): the hint under the two levels for others.
+   */
+  othersCeiling: z.record(z.string(), z.string()),
+  ...siteMediaView,
+});
+
 const modelsResponse = z.object({
-  siteModels: z.array(
-    z.object({
-      id: z.string(),
-      label: z.string(),
-      tier: z.enum(["free", "paid"]),
-      vision: z.boolean(),
-      pdf: z.boolean(),
-      reasoning: z.array(z.enum(REASONING_LEVELS)),
-      contextTokens: z.number(),
-      tools: z.boolean(),
-      /**
-       * For each level it runs at (`none` and `reasoning`), about the most one reply to somebody other than the Agent's owner can cost
-       * there, in points (`aboutPoints` of metering/others.ts `othersReplyCeilingMicro`): the hint under the two levels for others.
-       */
-      othersCeiling: z.record(z.string(), z.string()),
-      ...siteMediaView,
-    }),
-  ),
+  /** The site models offered for a new choice (上架). */
+  siteModels: z.array(siteModelView),
+  /**
+   * The site models taken off the shelf in the back office (下架), apart: never a new choice, but an Agent or the memory model that uses
+   * one goes on with it — so what its editor says of it (its name, its levels, its marks) is this, never 已不可用.
+   */
+  offShelfModels: z.array(siteModelView),
   /** What one reply to somebody else on an owner's own provider key counts toward the owner's number for others' use (points), never charged. */
   othersOwnKeyPoints: z.string(),
   providerDefaults: z.object({ contextTokens: z.number(), maxOutputTokens: z.number() }),
@@ -117,21 +123,23 @@ export function registerModelRoutes(app: FastifyInstance): void {
       const web = siteOffersWebSearch(config, app.deps.webEngine);
       // One search's price, when a reply may search the web: part of what one reply to someone else can cost.
       const searchMicro = web ? BigInt(config.tools.web.pointsMicroPerSearch) : null;
+      const view = (m: SiteModel) => ({
+        id: m.id,
+        label: m.label,
+        tier: m.tier,
+        vision: m.vision,
+        pdf: m.pdf,
+        // (The levels it can run at: a level its protocol sends as another is listed as that one. models/resolve.ts `sendableLevels`.)
+        reasoning: sendableLevels(m.protocol, m.reasoning).filter((level) => level !== "none"),
+        contextTokens: m.contextTokens,
+        tools: m.tools,
+        othersCeiling: Object.fromEntries(sendableLevels(m.protocol, m.reasoning).map((level) => [level, aboutPoints(othersReplyCeilingMicro(config, m, level, searchMicro))])),
+        ...siteMedia(m),
+      });
       return {
-        // (A model taken off the shelf in the back office is no new choice: not listed. Agents that use it go on: src/site-models.ts.)
-        siteModels: config.siteModels.filter(onShelf).map((m) => ({
-          id: m.id,
-          label: m.label,
-          tier: m.tier,
-          vision: m.vision,
-          pdf: m.pdf,
-          // (The levels it can run at: a level its protocol sends as another is listed as that one. models/resolve.ts `sendableLevels`.)
-          reasoning: sendableLevels(m.protocol, m.reasoning).filter((level) => level !== "none"),
-          contextTokens: m.contextTokens,
-          tools: m.tools,
-          othersCeiling: Object.fromEntries(sendableLevels(m.protocol, m.reasoning).map((level) => [level, aboutPoints(othersReplyCeilingMicro(config, m, level, searchMicro))])),
-          ...siteMedia(m),
-        })),
+        // (A model taken off the shelf in the back office is no new choice: listed apart. Agents that use it go on: src/site-models.ts.)
+        siteModels: config.siteModels.filter(onShelf).map(view),
+        offShelfModels: config.siteModels.filter((m) => !onShelf(m)).map(view),
         othersOwnKeyPoints: formatPoints(OWN_KEY_NOMINAL_MICRO),
         providerDefaults: { contextTokens: config.providerDefaultContextTokens, maxOutputTokens: config.providerDefaultMaxOutputTokens },
         proactiveAvailable: config.judge !== null,

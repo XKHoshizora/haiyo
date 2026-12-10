@@ -9,7 +9,7 @@ import { ModelError, type ModelGateway } from "../models/gateway.ts";
 import { resolveModel } from "../models/resolve.ts";
 import { characters, hasVisibleText, stripUnsafeText, userText } from "../schemas.ts";
 import { hasVerticalSpace, shownAppellation } from "./runtime/prompt.ts";
-import { assertModelChoice, lockOwnedAgent, updateAgent, type AgentModel, type AgentRow } from "./store.ts";
+import { assertModelChoice, lockOwnedAgent, readOwnedAgent, updateAgent, type AgentModel, type AgentRow } from "./store.ts";
 
 /**
  * An Agent's persona besides the hand-written one (spec 6.7; README "Persona proposals" and
@@ -421,6 +421,11 @@ export interface DraftInput {
   /** How the owner wants the Agent to address them (null: not said). */
   ownerAppellation: string | null;
   model: Exclude<AgentModel, null>;
+  /**
+   * The Agent whose form asks (its editor), when it is one: a site model taken off the shelf is draftable only by the owner of an Agent
+   * that uses it now — the form of that Agent. Otherwise, or absent, `model` is held to what a new choice is.
+   */
+  agentId?: string;
 }
 
 export interface DraftDeps {
@@ -437,6 +442,13 @@ export interface DraftDeps {
    * `provider_unavailable`, its hold released at no charge (`DbAgentPort.releaseRun`). Rejects when it cannot be written.
    */
   release(runId: string): Promise<unknown>;
+}
+
+/** Whether `input.model` is the site model the caller's own Agent `input.agentId` uses now (not deleted): the off-shelf exception. */
+async function usedBy(t: Tx, ownerId: string, input: DraftInput): Promise<boolean> {
+  if (input.agentId === undefined || input.model.source !== "site") return false;
+  const agent = await readOwnedAgent(t, ownerId, input.agentId);
+  return agent !== null && !agent.deleted && agent.model?.source === "site" && agent.model.id === input.model.id;
 }
 
 /**
@@ -472,8 +484,9 @@ export async function draftPersona(deps: DraftDeps, ownerId: string, input: Draf
       system: DRAFT_INSTRUCTION,
       user: draftData(input),
       choose: async (t) => {
-        // (One call, nothing chosen: a model taken off the shelf since — the one an Agent being edited still uses — drafts too.)
-        await assertModelChoice(t, ownerId, input.model, "none", config, true);
+        // A model taken off the shelf drafts only for the form of an Agent that is the caller's and uses it now (`DraftInput.agentId`);
+        // for anything else it is held to what a new choice is.
+        await assertModelChoice(t, ownerId, input.model, "none", config, await usedBy(t, ownerId, input));
         return resolveModel(t, config, { model: input.model, ownerId });
       },
       keyUnreadableMessage: "persona draft: the provider's saved key cannot be opened (PROVIDER_KEY_SECRET changed, or the value was moved or damaged)",

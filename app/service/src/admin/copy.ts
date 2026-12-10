@@ -31,6 +31,9 @@ export const linkRequestReceipt = (o: { handle: string; hours: number }): string
 /** 「已关联你的个人账号 @mika」 — the link confirmed. */
 export const linkConfirmedReceipt = (handle: string): string => `已关联你的个人账号 @${handle}`;
 
+/** A price past what one reply on the model can hold (src/site-models.ts `pricesFit`); the page's dialog says the same before sending. */
+export const PRICE_TOO_LARGE = "价格太大了：按这个价格，这个模型一条回复最多要预留的点数超过了系统能记录的上限";
+
 /** A refusal's sentence, by its code and the values the refusal carries (strings); undefined for a code that has none here. */
 export function refusalMessage(code: string, v: Readonly<Record<string, string>> = {}): string | undefined {
   switch (code) {
@@ -74,6 +77,8 @@ export function refusalMessage(code: string, v: Readonly<Record<string, string>>
       return "别人刚改过，请重新打开";
     case "site_model_unknown":
       return "本站的部署配置里没有这个模型";
+    case "site_model_price_too_large":
+      return PRICE_TOO_LARGE;
     // Push's pair (revision 5 §2): which of the two is wrong; nothing was saved.
     case "push_pair_refused":
       return v.wrong === "key_id"

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { changesOf, formValues, raisesPaid, replyCost } from "../src/screens/SiteModels.jsx";
+import { changesOf, formValues, priceAllowed, priceOf, pricesFit, raisesPaid, replyCost } from "../src/screens/SiteModels.jsx";
 import { ALL_PERMISSIONS, fakeServer, receipt, signedInRoutes } from "./fake-server.js";
 import { click, renderApp, type } from "./render.jsx";
 
@@ -13,7 +13,9 @@ import { click, renderApp, type } from "./render.jsx";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const values = (label, tier, input, output, shelf = "on") => ({ label, tier, inputMicroPerToken: input, outputMicroPerToken: output, shelf });
-const model = (id, now, deployed = now, entry = null) => ({ id, ...now, deployed, entry });
+/** What a model's largest hold is made of, as the list gives it (app/service/src/site-models.ts `holdShapeOf`): a 128k context, 16k out, tools. */
+const HOLD = { inputTokens: 2 * 128_000 + 400, outputTokens: 16_384, calls: 2 };
+const model = (id, now, deployed = now, entry = null, hold = HOLD) => ({ id, ...now, deployed, entry, hold });
 
 const FAST = model("vendor/fast", values("Fast", "free", 1, 2));
 const DEEP = model("vendor/deep", values("深度", "paid", 30, 6, "off"), values("Deep", "paid", 3, 6), { label: "深度", inputMicroPerToken: 30, shelf: "off" });
@@ -26,7 +28,8 @@ function modelsServer(extra = {}, { models = [FAST, DEEP], permissions = ALL_PER
   return fakeServer({ ...signedInRoutes(permissions), ...stepUp(), "GET /api/admin/site-models": () => ({ json: { models } }), ...extra });
 }
 const prove = () => {
-  type("登录邮箱", "owner@example.test");
+  // (Asked only until a proof told the page the sign-in address.)
+  if (screen.queryByLabelText("登录邮箱")) type("登录邮箱", "owner@example.test");
   type("密码", "owner-password-0001");
   type("验证码", "123456");
 };
@@ -74,6 +77,24 @@ describe("站点模型: the list", () => {
     expect(raisesPaid(values("A", "paid", 3, 6), values("A", "paid", 4, 6))).toBe(true);
     expect(raisesPaid(values("A", "paid", 3, 6), values("A", "paid", 2, 6))).toBe(false);
     expect(raisesPaid(values("A", "free", 3, 6), values("A", "free", 30, 60))).toBe(false);
+  });
+
+  it("a price is the service's: any whole number a JS number holds exactly — no digit count — and a changed one must fit the model's largest hold in a bigint", () => {
+    expect([priceOf(" 0 "), priceOf("007"), priceOf("1000000000000000"), priceOf("9007199254740991")]).toEqual([0, 7, 1e15, Number.MAX_SAFE_INTEGER]);
+    for (const bad of ["", " ", "1.5", "-1", "1e3", "9007199254740992", "１"]) expect([bad, priceOf(bad)]).toEqual([bad, null]);
+    // 16 digits on a model that holds little: fits (no 15-digit rule).
+    const small = { inputTokens: 2 * 8_192 + 400, outputTokens: 1_000, calls: 1 };
+    expect(pricesFit(small, { inputMicroPerToken: 1, outputMicroPerToken: 1e15 })).toBe(true);
+    // The review's case: 600 000 000 000 000 out on 16k output tokens passes a bigint whatever the input.
+    expect(pricesFit(HOLD, { inputMicroPerToken: 0, outputMicroPerToken: 600_000_000_000_000 })).toBe(false);
+    expect(pricesFit({ ...HOLD, calls: 1 }, { inputMicroPerToken: 0, outputMicroPerToken: 600_000_000_000_000 })).toBe(false);
+    // At the edge: the largest output price that fits, and one more.
+    const edge = (2n ** 63n - 1n) / (2n * BigInt(HOLD.outputTokens));
+    expect([pricesFit(HOLD, { inputMicroPerToken: 0, outputMicroPerToken: Number(edge) }), pricesFit(HOLD, { inputMicroPerToken: 0, outputMicroPerToken: Number(edge) + 1 })]).toEqual([true, false]);
+    // Only a CHANGED price is held to it: a label changed beside a price that does not fit is the deployment's, and allowed.
+    const big = values("A", "paid", 1, 600_000_000_000_000);
+    expect(priceAllowed(HOLD, big, { ...big, label: "B" })).toBe(true);
+    expect(priceAllowed(HOLD, values("A", "paid", 1, 2), big)).toBe(false);
   });
 });
 
@@ -134,6 +155,43 @@ describe("编辑", () => {
       expected: null,
       fields: { label: "快速", inputMicroPerToken: 5, shelf: "off" },
     });
+  });
+
+  it("a price too large for the model's largest hold is stopped before anything is sent, in the service's words; 16 digits that fit are sent; a name changed beside a price that does not fit is sent", async () => {
+    const SMALL = { inputTokens: 2 * 8_192 + 400, outputTokens: 1_000, calls: 1 };
+    const tiny = model("vendor/tiny", values("Tiny", "paid", 1, 2), undefined, null, SMALL);
+    const huge = model("vendor/huge", values("Huge", "paid", 1, 600_000_000_000_000));
+    const server = modelsServer({ "POST /api/admin/commands/siteModel.set": ({ body }) => receipt(body, "siteModel.set", { id: body.input.id, changes: [] }) }, { models: [FAST, tiny, huge] });
+    renderApp(server, "/site-models");
+
+    fireEvent.click(within(await rowOf("vendor/fast")).getByRole("button", { name: "编辑" }));
+    let dialog = await screen.findByRole("dialog");
+    type("输出价格（每百万 token 多少点）", "600000000000000");
+    prove();
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+    expect(await within(dialog).findByText("价格太大了：按这个价格，这个模型一条回复最多要预留的点数超过了系统能记录的上限")).toBeTruthy();
+    expect(server.to("POST", "/api/admin/auth/sign-in/email")).toHaveLength(0);
+    expect(server.to("POST", "/api/admin/commands/siteModel.set")).toHaveLength(0);
+    click("取消");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(within(await rowOf("vendor/tiny")).getByRole("button", { name: "编辑" }));
+    dialog = await screen.findByRole("dialog");
+    type("输出价格（每百万 token 多少点）", "1000000000000000");
+    prove();
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+    expect(await screen.findByText(/^已保存/)).toBeTruthy();
+    expect(server.to("POST", "/api/admin/commands/siteModel.set").at(-1).body.input).toEqual({ id: "vendor/tiny", expected: null, fields: { outputMicroPerToken: 1e15 } });
+    click("完成");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(within(await rowOf("vendor/huge")).getByRole("button", { name: "编辑" }));
+    dialog = await screen.findByRole("dialog");
+    type("名称", "巨大");
+    prove();
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+    expect(await screen.findByText(/^已保存/)).toBeTruthy();
+    expect(server.to("POST", "/api/admin/commands/siteModel.set").at(-1).body.input).toEqual({ id: "vendor/huge", expected: null, fields: { label: "巨大" } });
   });
 
   it("someone changed it since: the dialog says 别人刚改过，请重新打开, nothing is shown as saved, and closing reads the list again", async () => {

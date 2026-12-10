@@ -1,4 +1,5 @@
 import { generateKeyPairSync } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { describe, expect, test } from "vitest";
 import { SERVICE_SECRET_VARIABLES, loadConfig } from "../src/config.ts";
 
@@ -15,7 +16,8 @@ const ALL = { APPLE_TEAM_ID: "ABCDE12345", APPLE_BUNDLE_ID: "org.haiyo.app", APN
 describe("push configuration", () => {
   test("all four set: push is configured, the topic is the bundle id", () => {
     const { apple } = loadConfig({ ...base, ...ALL });
-    expect(apple.push).toEqual({ teamId: "ABCDE12345", topic: "org.haiyo.app", keyId: "KEY1234567", keyPem: PEM.trim() });
+    // (Compared as a boolean: a failure never prints the `.p8`.)
+    expect(isDeepStrictEqual(apple.push, { teamId: "ABCDE12345", topic: "org.haiyo.app", keyId: "KEY1234567", keyPem: PEM.trim() }), "push configured with the pair").toBe(true);
     expect(apple.missing).toEqual([]);
   });
 
@@ -39,7 +41,7 @@ describe("push configuration", () => {
 
   test("a key pasted on one line with \\n escapes is read as the PEM it is", () => {
     const oneLine = PEM.trim().replace(/\n/g, "\\n");
-    expect(loadConfig({ ...base, ...ALL, APNS_KEY_P8: oneLine }).apple.push?.keyPem).toBe(PEM.trim());
+    expect(loadConfig({ ...base, ...ALL, APNS_KEY_P8: oneLine }).apple.push?.keyPem === PEM.trim(), "the key read as the PEM it is").toBe(true);
   });
 
   test("a key that is no P-256 private key never stops the start: push is off, the variable is named as malformed, and nothing of the key is kept", () => {
@@ -47,12 +49,13 @@ describe("push configuration", () => {
     const secp384 = generateKeyPairSync("ec", { namedCurve: "secp384r1" }).privateKey.export({ type: "pkcs8", format: "pem" }).toString();
     for (const bad of ["not-a-key-CANARY-KEY-TEXT", rsa, secp384, PEM.replace("PRIVATE KEY", "PUBLIC KEY")]) {
       const { apple } = loadConfig({ ...base, ...ALL, APNS_KEY_P8: bad });
-      expect(apple.push).toBeNull();
+      expect(apple.push === null, "no push").toBe(true);
       expect(apple.malformed).toEqual(["APNS_KEY_P8"]);
       expect(apple.missing).toEqual([]);
+      // (Booleans: a failure never prints what was kept, which would hold the key.)
       const kept = JSON.stringify(apple);
-      expect(kept).not.toContain("CANARY-KEY-TEXT");
-      expect(kept).not.toContain(bad.split("\n")[1] ?? bad);
+      expect(kept.includes("CANARY-KEY-TEXT"), "the canary kept").toBe(false);
+      expect(kept.includes(bad.split("\n")[1] ?? bad), "the key's text kept").toBe(false);
       // The universal links do not need the key.
       expect(apple.app).toEqual({ teamId: "ABCDE12345", bundleId: "org.haiyo.app" });
     }
@@ -61,7 +64,7 @@ describe("push configuration", () => {
   test("a malformed key id: push is off, APNS_KEY_ID named as malformed, the start goes on", () => {
     for (const bad of ["key1234567", "KEY123456", "KEY12345678"]) {
       const { apple } = loadConfig({ ...base, ...ALL, APNS_KEY_ID: bad });
-      expect([bad, apple.push, apple.malformed]).toEqual([bad, null, ["APNS_KEY_ID"]]);
+      expect([bad, apple.push === null, apple.malformed]).toEqual([bad, true, ["APNS_KEY_ID"]]);
     }
   });
 

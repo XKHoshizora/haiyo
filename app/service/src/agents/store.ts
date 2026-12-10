@@ -314,8 +314,8 @@ export async function countLiveAgents(q: Queryable, ownerId: string): Promise<nu
  * model's own list has it (`max` there: it runs as `xhigh`), a level for others always (they were not held to the model before).
  *
  * A site model taken off the shelf in the back office (下架, src/site-models.ts) is no NEW choice; `kept` — the caller's word that
- * `model` is the one already saved there (an Agent's model sent back unchanged, the memory model as it is) or that nothing is being
- * chosen (a persona draft's one call) — accepts it as it stands: what uses it goes on.
+ * `model` is the one already saved there (an Agent's model sent back unchanged, the memory model as it is, a persona draft for the form
+ * of the caller's Agent that uses it: persona.ts `usedBy`) — accepts it as it stands: what uses it goes on.
  */
 export async function assertModelChoice(
   q: Queryable,

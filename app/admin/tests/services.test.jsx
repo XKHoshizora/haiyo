@@ -529,7 +529,7 @@ describe("手机推送: the key and its id, one value (revision 5)", () => {
     expect(onPage()).not.toContain(KEY_ID);
   });
 
-  it("a key id or a file that is not one is stopped before anything is sent; the service's refusal names the one that is wrong and keeps what was typed", async () => {
+  it("an empty key id or file is stopped before anything is sent; anything typed goes to the service, whose refusal names the one that is wrong — and both inputs are emptied", async () => {
     let n = 0;
     const server = servicesServer(
       {
@@ -541,8 +541,6 @@ describe("手机推送: the key and its id, one value (revision 5)", () => {
     renderApp(server, "/services");
     fireEvent.click(within(await rowOf("p1")).getByRole("button", { name: "更换" }));
     const dialog = await screen.findByRole("dialog");
-    type("密钥编号（Key ID）", "newkey0001");
-    type("密钥文件（.p8）", "just some text");
     prove();
     fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
     expect(await within(dialog).findByText("密钥编号应为 10 位大写字母或数字，在苹果后台这把密钥的详情里")).toBeTruthy();
@@ -550,14 +548,90 @@ describe("手机推送: the key and its id, one value (revision 5)", () => {
     expect(server.to("POST", "/api/admin/auth/sign-in/email")).toHaveLength(0);
     expect(server.to("POST", "/api/admin/commands/secret.set")).toHaveLength(0);
 
+    // Not checked here: a key in another encoding (`BEGIN EC PRIVATE KEY`) is the service's to judge, as is anything else typed.
+    const EC_P8 = `-----BEGIN EC PRIVATE KEY-----\n${P8_BODY}\n-----END EC PRIVATE KEY-----\n`;
+    type("密钥编号（Key ID）", KEY_ID);
+    type("密钥文件（.p8）", EC_P8);
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+    expect(await within(dialog).findByText("密钥文件不对：应为从苹果后台下载的 .p8 文件的全部内容。没有保存。")).toBeTruthy();
+    const [refused] = server.to("POST", "/api/admin/commands/secret.set");
+    expect(["the pair as typed, sent", refused.body.input.value === JSON.stringify({ keyId: KEY_ID, p8: EC_P8 })]).toEqual(["the pair as typed, sent", true]);
+    // A definite refusal: neither is kept in the form.
+    expect([within(dialog).getByLabelText("密钥编号（Key ID）").value, within(dialog).getByLabelText("密钥文件（.p8）").value]).toEqual(["", ""]);
+    expect(onPage().includes(P8_BODY)).toBe(false);
+
     type("密钥编号（Key ID）", KEY_ID);
     type("密钥文件（.p8）", P8);
     fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
-    expect(await within(dialog).findByText("密钥文件不对：应为从苹果后台下载的 .p8 文件的全部内容。没有保存。")).toBeTruthy();
-    expect([within(dialog).getByLabelText("密钥编号（Key ID）").value, within(dialog).getByLabelText("密钥文件（.p8）").value]).toEqual([KEY_ID, P8]);
-    fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
     expect(await screen.findByText(/^已换上新密钥 ····0001 · 操作号 /)).toBeTruthy();
     expect(storageText()).toBe("");
+  });
+
+  it("a .p8 chosen empties the field while it is read; only the latest choice or paste fills it; a read that fails leaves it empty", async () => {
+    renderApp(servicesServer({}, { secrets: [PUSH] }), "/services");
+    fireEvent.click(within(await rowOf("p1")).getByRole("button", { name: "更换" }));
+    const dialog = await screen.findByRole("dialog");
+    const box = () => within(dialog).getByLabelText("密钥文件（.p8）");
+    const chooser = within(dialog).getByTestId("p8-file");
+    /** A file whose read the test ends itself (`resolve` its text, or `reject`). */
+    const slowFile = (name) => {
+      const f = new File(["unused"], name);
+      let resolve, reject;
+      f.text = () => new Promise((res, rej) => ((resolve = res), (reject = rej)));
+      return { f, end: (text) => act(async () => resolve(text)), fail: () => act(async () => reject(new Error("unreadable"))) };
+    };
+    const OTHER = P8.replace("SYNTHETIC", "OTHERFILE");
+
+    type("密钥文件（.p8）", P8);
+    const first = slowFile("AuthKey_FIRST.p8");
+    fireEvent.change(chooser, { target: { files: [first.f] } });
+    // The read has started: the earlier key is gone at once.
+    expect(box().value).toBe("");
+    const second = slowFile("AuthKey_SECOND.p8");
+    fireEvent.change(chooser, { target: { files: [second.f] } });
+    await second.end(OTHER);
+    expect(box().value === OTHER).toBe(true);
+    // The first read ends late: it is not the latest choice, so it fills nothing.
+    await first.end(P8);
+    expect(box().value === OTHER).toBe(true);
+
+    // A read that fails leaves the field empty.
+    const broken = slowFile("AuthKey_BROKEN.p8");
+    fireEvent.change(chooser, { target: { files: [broken.f] } });
+    await broken.fail();
+    expect(box().value).toBe("");
+
+    // A paste after a choice wins over that choice's read.
+    const third = slowFile("AuthKey_THIRD.p8");
+    fireEvent.change(chooser, { target: { files: [third.f] } });
+    type("密钥文件（.p8）", P8);
+    await third.end(OTHER);
+    expect(box().value === P8).toBe(true);
+  });
+
+  it("while the push row is on the page its row is read again every 15 s, so a push delivered later shows with no reload; a page without a push row reads once", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const quiet = { ...PUSH, apple: [{ env: "production", answer: "none", at: null }] };
+      const delivered = { ...PUSH, apple: [{ env: "production", answer: "delivered", at: new Date(Date.now() - 5_000).toISOString() }] };
+      let n = 0;
+      const server = servicesServer({ "GET /api/admin/secrets": () => ({ json: { secrets: [++n === 1 ? quiet : delivered] } }) });
+      const { unmount } = renderApp(server, "/services");
+      const said = async () => [...(await rowOf("p1")).querySelectorAll("[data-apple] > div")].map((d) => d.textContent);
+      expect(await said()).toEqual(["正式环境：还没有发过"]);
+      await act(async () => vi.advanceTimersByTimeAsync(15_000));
+      await waitFor(async () => expect(await said()).toEqual(["正式环境：最近一次送达成功 · 刚刚"]));
+      expect(server.to("GET", "/api/admin/secrets")).toHaveLength(2);
+      unmount();
+
+      const plain = servicesServer({}, { secrets: [row("c1", "chat_models", 1, "variable")] });
+      renderApp(plain, "/services");
+      await rowOf("c1");
+      await act(async () => vi.advanceTimersByTimeAsync(45_000));
+      expect(plain.to("GET", "/api/admin/secrets")).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

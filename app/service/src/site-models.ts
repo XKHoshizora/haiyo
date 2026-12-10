@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { Config, SiteModel } from "./config.ts";
 import type { Queryable } from "./db.ts";
+import { TOOL_PREAMBLE_TOKENS } from "./metering/tokens.ts";
 
 /**
  * 站点模型 (docs/design/2026-12-10-admin-site-models-and-prices.md, revision 2): the list of models the site uses is the deployment's
@@ -45,8 +46,41 @@ export type SiteModelOverride = Partial<SiteModelFields>;
 /** Model id → its entry. */
 export type SiteModelOverrides = Readonly<Record<string, SiteModelOverride>>;
 
-/** A unit price as the deployment takes one (config.ts `siteModelSchema`): a whole number of micro-points per token, 0 or more. */
-const price = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+/** A unit price: a whole number of micro-points per token, 0 or more, that a JS number holds exactly (as admission and settlement use it). */
+export const isPrice = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+const price = z.number().refine(isPrice, "a whole number of micro-points per token, 0 or more");
+
+/** PostgreSQL's `bigint` at its largest: what a hold (`agent_runs.hold_micro`) is stored as. */
+export const BIGINT_MAX = 2n ** 63n - 1n;
+
+/**
+ * What the largest hold of a model is made of (its route's numbers: the back office changes none of them), in tokens: one call's input at
+ * its most — its text, at most what its context leaves beside its output limit, and its images and PDFs, which fit in that same room: so
+ * under twice its context; and what providers add around tool definitions — and its whole output limit; two such calls for a model whose replies may be offered tools (a
+ * reply on the free allowance keeps room for its last call beside its first, metering/admit.ts; a tool round's next call is held beside
+ * what the one before may cost, agents/port-impl.ts `extend`). The page's dialog is given these numbers per model and checks the same.
+ */
+export interface HoldShape {
+  inputTokens: number;
+  outputTokens: number;
+  calls: 1 | 2;
+}
+export const holdShapeOf = (m: Pick<SiteModel, "contextTokens" | "maxOutputTokens" | "tools">): HoldShape => ({
+  inputTokens: 2 * m.contextTokens + TOOL_PREAMBLE_TOKENS,
+  outputTokens: m.maxOutputTokens,
+  calls: m.tools ? 2 : 1,
+});
+
+/**
+ * THE check of a model's two prices (`siteModel.set`'s; the page's dialog says the same, app/admin/src/screens/SiteModels.jsx
+ * `pricesFit`): each a price (`isPrice`), and the largest hold they produce for that model (`holdShapeOf`) within `BIGINT_MAX` — a
+ * price past it would stop every reply on the model at admission.
+ */
+export function pricesFit(shape: HoldShape, prices: Pick<SiteModelFields, "inputMicroPerToken" | "outputMicroPerToken">): boolean {
+  if (!isPrice(prices.inputMicroPerToken) || !isPrice(prices.outputMicroPerToken)) return false;
+  const one = BigInt(shape.inputTokens) * BigInt(prices.inputMicroPerToken) + BigInt(shape.outputTokens) * BigInt(prices.outputMicroPerToken);
+  return BigInt(shape.calls) * one <= BIGINT_MAX;
+}
 
 /**
  * One entry, each field as the deployment's own checks take it (config.ts `siteModelSchema`): a name of 1 to 100 characters (the white

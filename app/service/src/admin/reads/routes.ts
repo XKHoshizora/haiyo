@@ -8,7 +8,7 @@ import { PUSH_SLOT } from "../../push/credential.ts";
 import type { PushEnv } from "../../push/devices.ts";
 import { positiveIntString } from "../../schemas.ts";
 import { SITE_KEY_PURPOSES } from "../../site-keys.ts";
-import { deployedOf, entryOf, fieldsOf, publishSiteModels, withOverrides } from "../../site-models.ts";
+import { deployedOf, entryOf, fieldsOf, holdShapeOf, publishSiteModels, withOverrides } from "../../site-models.ts";
 import { createSlots, withSlot } from "../../slots.ts";
 import { reconcile, witness, writeAudit, type FieldValue } from "../audit.ts";
 import type { OperatorAuth } from "../auth.ts";
@@ -153,12 +153,14 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
       const s = await allowed(req, "site.secrets");
       const keys = app.deps.siteKeys;
       await withSlot(slots, s.operatorId, () => keys.reload());
-      // (After the table is read again: the sender compares the pair now in effect first, so a pair just changed shows no answer of the one before.)
-      const apple = keys.allowed(PUSH_SLOT) ? await appleAnswers(s) : undefined;
+      // Which environments have phones: the one thing awaited after the table is read again.
+      const phones = keys.allowed(PUSH_SLOT) ? await pushPhones(s) : null;
+      // From here nothing is awaited: what Apple last said (the sender compares the pair now in effect first, so a pair just changed shows
+      // no answer of the one before) and each key's metadata are read together, so a change meanwhile shows on both or on neither.
+      const apple = phones === null ? undefined : appleAnswers(phones);
+      const secrets = keys.uses().map((u) => ({ slot: u.slot, purpose: u.purpose, ordinal: u.ordinal, ...keys.siteKeyState(u.slot), sharedWith: keys.sharedWith(u.slot), ...(u.slot === PUSH_SLOT && apple ? { apple } : {}) }));
       void reply.header("cache-control", "no-store");
-      return {
-        secrets: keys.uses().map((u) => ({ slot: u.slot, purpose: u.purpose, ordinal: u.ordinal, ...keys.siteKeyState(u.slot), sharedWith: keys.sharedWith(u.slot), ...(u.slot === PUSH_SLOT && apple ? { apple } : {}) })),
-      };
+      return { secrets };
     },
   );
 
@@ -181,7 +183,19 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
       schema: {
         params: z.object({}),
         querystring: z.strictObject({}),
-        response: { 200: z.object({ models: z.array(fieldsView.extend({ id: z.string(), deployed: fieldsView, entry: fieldsView.partial().nullable() })) }) },
+        response: {
+          200: z.object({
+            models: z.array(
+              fieldsView.extend({
+                id: z.string(),
+                deployed: fieldsView,
+                entry: fieldsView.partial().nullable(),
+                // What its largest hold is made of (`holdShapeOf`): the dialog checks a price as the command does (`pricesFit`).
+                hold: z.object({ inputTokens: z.number().int(), outputTokens: z.number().int(), calls: z.number().int() }),
+              }),
+            ),
+          }),
+        },
       },
     },
     async (req, reply) => {
@@ -190,14 +204,19 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
       void reply.header("cache-control", "no-store");
       const deployed = deployedOf(config.siteModels);
       return {
-        models: withOverrides(deployed, overrides).map((m, i) => ({ id: m.id, ...fieldsOf(m), deployed: fieldsOf(deployed[i]!), entry: entryOf(overrides, m.id) })),
+        models: withOverrides(deployed, overrides).map((m, i) => ({
+          id: m.id,
+          ...fieldsOf(m),
+          deployed: fieldsOf(deployed[i]!),
+          entry: entryOf(overrides, m.id),
+          hold: holdShapeOf(deployed[i]!),
+        })),
       };
     },
   );
-  /** Push's row's answers (see above), per environment with phones or an answer, in the order production, sandbox. */
-  async function appleAnswers(s: OperatorSession): Promise<Array<{ env: PushEnv; answer: "delivered" | "refused" | "none"; at: string | null }>> {
-    const said = app.deps.apns?.lastAnswers?.() ?? { production: null, sandbox: null };
-    const phones = await read(s, async (t) =>
+  /** The environments the site has phones in (push's row: see above). */
+  function pushPhones(s: OperatorSession): Promise<PushEnv[]> {
+    return read(s, async (t) =>
       (
         await t.query<{ env: PushEnv }>(
           "select e.env from unnest($1::text[]) as e (env) where exists (select 1 from push_devices d where d.env = e.env)",
@@ -205,6 +224,10 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
         )
       ).rows.map((r) => r.env),
     );
+  }
+  /** Push's row's answers (see above), per environment with `phones` or an answer, in the order production, sandbox. Synchronous. */
+  function appleAnswers(phones: readonly PushEnv[]): Array<{ env: PushEnv; answer: "delivered" | "refused" | "none"; at: string | null }> {
+    const said = app.deps.apns?.lastAnswers?.() ?? { production: null, sandbox: null };
     return PUSH_ENVS.filter((env) => phones.includes(env) || said[env] !== null).map((env) => ({ env, answer: said[env]?.answer ?? "none", at: said[env]?.at ?? null }));
   }
 

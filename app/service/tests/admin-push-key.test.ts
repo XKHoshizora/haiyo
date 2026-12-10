@@ -1,4 +1,5 @@
 import { createPublicKey, generateKeyPairSync, randomUUID, verify } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.ts";
 import type { PushEnv } from "../src/push/devices.ts";
@@ -65,9 +66,29 @@ async function post(o: Owner, command: string, b: Body): Promise<Answer> {
   answers.push(answer);
   return answer;
 }
-/** The dialog's way: a fresh proof bound to this command, then the command. */
+/** A command's input without its secret field (`value`): what the dialog binds a proof to (app/admin/src/kit/CommandDialog.jsx `secretFields`). */
+const withoutValue = (input: Record<string, unknown>) => Object.fromEntries(Object.entries(input).filter(([k]) => k !== "value"));
+/**
+ * The dialog's way: a fresh proof bound to this command as production binds it — the request WITHOUT its secret field, never the key —
+ * then the command. The proof's request as it went out is checked: exactly the code and that proof (compared as a boolean, so a failure
+ * never prints what was sent).
+ */
 async function send(o: Owner, command: string, b: Body): Promise<Answer> {
-  answers.push(await o.prove({ command, ...b }));
+  const proof = { command, ...b, input: withoutValue(b.input) };
+  const call = o.b.call.bind(o.b);
+  let outbound: unknown = null;
+  o.b.call = async (method, url, sent, headers) => {
+    if (url === "/api/admin/auth/two-factor/verify-totp") outbound = sent;
+    return call(method, url, sent, headers);
+  };
+  try {
+    answers.push(await o.prove(proof));
+  } finally {
+    o.b.call = call;
+  }
+  const { code, proof: sentProof, ...rest } = (outbound ?? {}) as Record<string, unknown>;
+  const exact = typeof code === "string" && Object.keys(rest).length === 0 && isDeepStrictEqual(sentProof, { command, operationId: b.operationId, input: withoutValue(b.input), reasonCategory: b.reasonCategory, caseRef: b.caseRef });
+  expect(exact, `${command}: the proof's request is the code and the request without its value`).toBe(true);
   return post(o, command, b);
 }
 /** 更换 on push's row: the two inputs combined into the one secret field. */
@@ -190,7 +211,8 @@ describe("one credential at a time, numbered", () => {
     expect((await setPair(o, { keyId: FIRST.keyId, p8: FIRST.p8.replace(/\n/g, "\r\n") })).status).toBe(200);
     expect(await sender().send(note())).toEqual({ outcome: "sent" });
     const [first, again] = production.requests;
-    expect(again!.headers.authorization).toBe(first!.headers.authorization);
+    // (Compared as a boolean: a failure never prints a provider token.)
+    expect(again!.headers.authorization === first!.headers.authorization, "the same provider token").toBe(true);
     expect(again!.connection).toBe(first!.connection);
 
     expect((await setPair(o, SECOND)).json).toMatchObject({ receipt: { result: { last4: "KEY2" } } });
@@ -211,7 +233,8 @@ describe("one credential at a time, numbered", () => {
     expect((await setPair(o, SECOND)).status).toBe(200);
     release({ status: 403, reason: "InvalidProviderToken" });
     expect(await late).toEqual({ outcome: "sent" });
-    expect(signed(production.requests[1]!, SECOND.p8).kid).toBe("SECONDKEY2");
+    // The retried request: the new pair's id AND signed by the new pair's key.
+    expect(signed(production.requests[1]!, SECOND.p8)).toEqual({ kid: "SECONDKEY2", iss: "ABCDE12345", valid: true });
     expect(await sender().send(note())).toEqual({ outcome: "sent" });
     expect(production.requests).toHaveLength(3);
     // A refusal of the pair in effect does pause its host (THE RULE OF A PAUSE), and 更换 clears it at once.
@@ -241,10 +264,10 @@ describe("the key id and the key cannot be stored apart", () => {
       const r = await setPair(o, pair);
       expect([pair.keyId, r.status, r.json]).toMatchObject([pair.keyId, 400, { error: "push_pair_refused", wrong, message: expect.stringContaining(words) }]);
     }
-    expect(await stored()).toEqual([]);
+    expect((await stored()).length).toBe(0);
     expect(sender().hasKey!()).toBe(false);
-    // Nothing of a refused key in any answer.
-    expect(JSON.stringify(answers)).not.toContain("CANARYNOTAKEY");
+    // Nothing of a refused key in any answer (a boolean: a failure prints no answer).
+    expect(JSON.stringify(answers).includes("CANARYNOTAKEY"), "a refused key in an answer").toBe(false);
   });
 });
 
@@ -272,7 +295,8 @@ describe("the .p8 and the token are in the sealed row and nowhere else", () => {
     const keyLines = [FIRST.p8, SECOND.p8].flatMap((p) => p.split("\n").filter((l) => l.length >= 20 && !l.startsWith("-----")));
     const forms = [...keyLines, JSON.stringify(FIRST.p8).slice(1, -1), JSON.stringify(SECOND.p8).slice(1, -1), ...tokens, ...tokens.map((t) => t.split(".")[2]!)];
     const logged = lines.slice(mark).join("\n");
-    expect(logged).toContain("secret.set");
+    // (Every check here a boolean with a label that holds nothing of a key or a token: a failure prints neither.)
+    expect(logged.includes("secret.set"), "the log names secret.set").toBe(true);
     const kept = {
       log: logged,
       answers: JSON.stringify(answers),
@@ -281,8 +305,8 @@ describe("the .p8 and the token are in the sealed row and nowhere else", () => {
       security: await everyRow("security_log"),
       sessions: await everyRow("operator_sessions"),
     };
-    expect(kept.audit).toContain("push");
-    for (const [where, text] of Object.entries(kept)) for (const form of forms) expect([where, form.slice(0, 12), text.includes(form)]).toEqual([where, form.slice(0, 12), false]);
+    expect(kept.audit.includes("push"), "the audit names push").toBe(true);
+    for (const [where, text] of Object.entries(kept)) forms.forEach((form, i) => expect(text.includes(form), `${where} holds secret form #${i}`).toBe(false));
   });
 });
 
@@ -349,5 +373,43 @@ describe("the row: what Apple last said, per environment the site has phones in"
       { env: "production", answer: "none", at: null },
       { env: "sandbox", answer: "none", at: null },
     ]);
+  });
+
+  it("a 更换 that commits while the row reads which environments have phones: the row says the new key's id beside the new key's answers — never the old key's delivery beside the new id", async () => {
+    const o = await enrolledOwner(app, db);
+    const b: Actor = await signUp(people, "pr_c");
+    expect((await api(people, b, "POST", "/api/push/devices", { token: PHONE, env: "production" })).status).toBe(200);
+    expect((await setPair(o, FIRST)).status).toBe(200);
+    expect(await sender().send(note())).toEqual({ outcome: "sent" });
+    expect(await pushRow(o)).toMatchObject({ last4: "EY01", apple: [{ env: "production", answer: "delivered" }] });
+
+    // The read's query of `push_devices` lets a 更换 commit before it answers.
+    const shared = app.deps.db;
+    const tx = shared.tx.bind(shared);
+    let rotated = false;
+    shared.tx = (async (work: Parameters<typeof tx>[0]) =>
+      tx(async (t) => {
+        const query = t.query;
+        t.query = (async (...args: unknown[]) => {
+          if (!rotated && String(args[0]).includes("push_devices")) {
+            rotated = true;
+            expect((await setPair(o, SECOND)).status).toBe(200);
+          }
+          return (query as (...a: unknown[]) => unknown).apply(t, args);
+        }) as typeof t.query;
+        try {
+          return await work(t);
+        } finally {
+          t.query = query;
+        }
+      })) as typeof shared.tx;
+    let row: PushRow;
+    try {
+      row = await pushRow(o);
+    } finally {
+      shared.tx = tx;
+    }
+    expect(rotated).toBe(true);
+    expect(row).toMatchObject({ last4: "KEY2", apple: [{ env: "production", answer: "none", at: null }] });
   });
 });

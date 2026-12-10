@@ -123,6 +123,8 @@ export const OFF_SHELF_HINT = "下架后，新建 Agent 或更换模型时看不
 export const RESTORE_CONSEQUENCE = "从现在起恢复；已经扣的点数不变";
 /** Under a raised price of a paid model: how paid replies settle (the design's words). */
 export const DEBT_LINE = "余额不够的人会在回复后欠点数";
+/** A price past what one reply on the model can hold: the service's own sentence (app/service/src/admin/copy.ts `PRICE_TOO_LARGE`). */
+export const PRICE_TOO_LARGE = "价格太大了：按这个价格，这个模型一条回复最多要预留的点数超过了系统能记录的上限";
 export const tierLabel = (tier) => (tier === "free" ? "免费" : "付费");
 export const shelfLabel = (shelf) => (shelf === "off" ? "下架" : "上架");
 /** Where a model's values come from. */
