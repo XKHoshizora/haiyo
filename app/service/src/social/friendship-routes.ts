@@ -1,13 +1,15 @@
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { nextSiteMidnight, siteDayStart } from "../accounts/store.ts";
 import { announceEnded } from "../agents/group-leave.ts";
+import type { ConversationEvents } from "../conversations/events.ts";
 import { AppError, notFound } from "../errors.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import { friendSpent } from "../metering/others.ts";
 import { uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
+import type { SocialEvents } from "./events.ts";
 import {
   approveFriendship,
   declineFriendship,
@@ -51,6 +53,23 @@ const view = z.object({
   sent: z.array(request),
   received: z.array(request),
 });
+
+/**
+ * After the commit of a stop or a go-on (`pauseFriend`) — the owner's button, or a stop said in words (agents/friends/continue.ts): the
+ * runs it ended are announced; when it wrote its line, both owners refetch their friends lists and the friend chat is published to both
+ * with that line. Pressed again, nothing changed and nobody is told.
+ */
+export async function publishFriendChange(
+  deps: { port: Parameters<typeof announceEnded>[0]; social: Pick<SocialEvents, "emit">; conversations: Pick<ConversationEvents, "publish"> },
+  change: FriendChange,
+  log: Pick<FastifyBaseLogger, "error">,
+): Promise<void> {
+  await announceEnded(deps.port, change);
+  if (change.notices.length === 0) return;
+  const ownerIds = [...new Set(change.ownerIds)];
+  deps.social.emit(ownerIds, log);
+  deps.conversations.publish({ messages: [...change.notices], conversations: [{ conversationId: change.conversationId, principalIds: ownerIds }] }, log);
+}
 
 export function registerFriendshipRoutes(app: FastifyInstance): void {
   const { db, config, social, conversations } = app.deps;
@@ -150,9 +169,7 @@ export function registerFriendshipRoutes(app: FastifyInstance): void {
       await pauseLimit(req, me.id);
       const changed = await db.tx((t) => pauseFriend(t, me.id, req.params.id, act === "pause"));
       if (!changed) throw notFound();
-      await announceEnded(app.agentPort, changed);
-      // Pressed again, nothing changed and nobody is told.
-      if (changed.notices.length > 0) announce(req, changed.ownerIds, changed);
+      await publishFriendChange({ port: app.agentPort, social, conversations }, changed, req.log);
       return { ok: true as const };
     });
   }

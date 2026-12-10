@@ -8,9 +8,9 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 /**
- * scripts/calibrate-friends.mjs (Agent friends, step A tasks 7 and 8): `--check` on this checkout and on a checkout of its own
- * (`--root`: the real bench files, one thing changed at a time); `--measure` against a fake judgement model on this machine. The real
- * judgement model is never called here.
+ * scripts/calibrate-friends.mjs (Agent friends: CONTINUE as redone in docs/design/2026-12-10-friends-who-speaks-next.md, START of step A
+ * task 8): `--check` on this checkout and on a checkout of its own (`--root`: the real bench files, one thing changed at a time);
+ * `--measure` against a fake judgement model on this machine. The real judgement model is never called here.
  */
 
 const SERVICE = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -85,6 +85,13 @@ async function fakeJudge(answer: (body: { questions: Record<string, { criteria: 
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/judge`, calls };
 }
+/** A yes/no judge: every question of a call answered `p(key, body)`, or left out when that is undefined; `{}` answers when `none(n)`. */
+const noul =
+  (p: (key: string, body: { state: string; questions: Record<string, unknown> }) => number | undefined, none: (n: number) => boolean = () => false) =>
+  (body: { questions: Record<string, unknown> }, n: number) =>
+    none(n)
+      ? { answers: {} }
+      : { answers: Object.fromEntries(Object.keys(body.questions).flatMap((k) => { const v = p(k, body as never); return v === undefined ? [] : [[k, { noul: v }]]; })) };
 /** Every option's probability: the first Agent option `p`, nobody the rest. */
 const fixed = (p: number) => (body: { questions: Record<string, { criteria: Record<string, string> }> }) => {
   const [key, q] = Object.entries(body.questions)[0]!;
@@ -94,13 +101,13 @@ const fixed = (p: number) => (body: { questions: Record<string, { criteria: Reco
 const KEY = "sk-test-friends-bench-key";
 
 describe("calibrate-friends --check", () => {
-  it("passes on this checkout: both benches whole, the wordings the service's, both thresholds closed", () => {
+  it("passes on this checkout: both benches whole, the wordings the service's, both judgements closed", () => {
     const r = run(["--check", "--require-all"]);
     expect([r.code, r.err]).toEqual([0, ""]);
     // 150 short conversations and 45 long ones (fcl-*); 96 short tails and 30 cut from the long chats (fsl-*).
     expect(r.out).toContain("friend-continue.jsonl: 195 条，留出 98");
     expect(r.out).toContain("friend-start.jsonl: 126 条，留出 63");
-    expect(r.out).toMatch(/continueAt: null/);
+    expect(r.out).toMatch(/continues: false/);
     expect(r.out).toMatch(/startAt: null/);
     // The file of wordings is what --wordings prints.
     expect(readFileSync(join(SERVICE, "calibration", "friend-wordings.json"), "utf8").trim()).toBe(run(["--wordings"]).out.trim());
@@ -218,12 +225,17 @@ describe("calibrate-friends --check", () => {
     expect(r3.err).toContain("不认识的类 unheard_of");
   });
 
-  it("the wordings are the service's: a word changed in continue.ts, start.ts or the wordings file fails", () => {
+  it("the wordings are the service's: a word, a criterion, a key, the 0.5 or the latest message's cut changed in continue.ts, a word in start.ts or the wordings file fails", () => {
     for (const [f, from] of [
-      ["src/agents/friends/continue.ts", "该由谁接着说？"],
-      ["src/agents/friends/continue.ts", "：由这位助手接着说"],
+      ["src/agents/friends/continue.ts", "是不是在结束这次聊天？"],
+      ["src/agents/friends/continue.ts", "需要 ${x} 回应"],
+      ["src/agents/friends/continue.ts", "（这是第一条）"],
+      ["src/agents/friends/continue.ts", "偶尔插话。"],
+      ["src/agents/friends/continue.ts", 'export const HUSH = "hush";'],
+      ["src/agents/friends/continue.ts", "export const YES = 0.5;"],
+      ["src/agents/friends/continue.ts", "head: 200"],
       ["src/agents/friends/start.ts", "再开口只是催"],
-      ["calibration/friend-wordings.json", "没人需要接话"],
+      ["calibration/friend-wordings.json", "主人没有叫停"],
     ] as const) {
       const root = checkout();
       edit(root, f, from, "改过的话");
@@ -236,22 +248,40 @@ describe("calibrate-friends --check", () => {
     expect(check(root).err).toContain("PROACTIVE.transcriptMessages / transcriptChars");
   });
 
-  it("a threshold set in config.ts needs the measurement of this very wording recorded, with the same value", () => {
+  it("START's threshold set in config.ts needs the measurement of this very wording recorded, with the same value", () => {
     const root = checkout();
-    edit(root, "src/config.ts", "continueAt: threshold()", "continueAt: threshold(0.8)");
+    edit(root, "src/config.ts", "startAt: threshold()", "startAt: threshold(0.8)");
     const none = check(root);
     expect(none.code).toBe(1);
-    expect(none.err).toContain("continueAt 设成了 0.8，但 calibration.md 没有记录它的测量");
+    expect(none.err).toContain("startAt 设成了 0.8，但 calibration.md 没有记录它的测量");
 
-    const hash = /continueAt: 0\.8 {2}问法 hash ([0-9a-f]{16})/.exec(none.out)![1]!;
+    const hash = /startAt: 0\.8 {2}问法 hash ([0-9a-f]{16})/.exec(none.out)![1]!;
     mkdirSync(dirname(docOf(root)), { recursive: true });
-    const record = (value: string, h: string) => writeFileSync(docOf(root), `| 门槛 | 值 | 问法 hash |\n|---|---|---|\n| continueAt | ${value} | ${h} |\n`);
+    const record = (value: string, h: string) => writeFileSync(docOf(root), `| 门槛 | 值 | 问法 hash |\n|---|---|---|\n| startAt | ${value} | ${h} |\n`);
     record("0.80", hash);
     expect(check(root).code).toBe(0);
     record("0.70", hash);
     expect(check(root).err).toContain("config.ts 是 0.8，calibration.md 记录的是 0.7");
     record("0.80", "0123456789abcdef");
     expect(check(root).err).toContain("问法改了，要重新测");
+  });
+
+  it("CONTINUE opened by default in config.ts needs the held-out half of this very wording recorded as passed", () => {
+    const root = checkout();
+    edit(root, "src/config.ts", "continues: z.boolean().default(false)", "continues: z.boolean().default(true)");
+    const none = check(root);
+    expect(none.code).toBe(1);
+    expect(none.err).toContain("continues 默认打开了，但 calibration.md 没有这个问法");
+    const hash = /continues: true {2}问法 hash ([0-9a-f]{16})/.exec(none.out)![1]!;
+    mkdirSync(dirname(docOf(root)), { recursive: true });
+    const record = (h: string, passed: boolean) =>
+      writeFileSync(docOf(root), `<!-- friends:continue:heldout -->\n<!-- data ${JSON.stringify({ bench: "continue", part: "heldout", hash: h, passed })} -->\n<!-- /friends:continue:heldout -->\n`);
+    record(hash, false);
+    expect(check(root).err).toContain("这个问法的留出部分没有通过");
+    record("0123456789abcdef", true);
+    expect(check(root).err).toContain("continues 默认打开了，但 calibration.md 没有这个问法");
+    record(hash, true);
+    expect(check(root).code).toBe(0);
   });
 });
 
@@ -261,13 +291,19 @@ describe("calibrate-friends --measure", () => {
     const r = run(["--measure", "continue", "--dry-run", "--root", root]);
     expect([r.code, r.err]).toEqual([0, ""]);
     const first = items(root, "continue").find((v) => !v.heldout)!;
+    expect(first.turns![0]![0]).toBe("a");
     const body = JSON.parse(r.out.slice(0, r.out.lastIndexOf("--dry-run")));
     expect(body.model).toBe("jev-latest");
-    expect(body.state).toBe(`好友聊天记录：\n${first.a}（Agent）：${first.turns![0]![1]}`);
-    expect(Object.keys(body.questions)).toEqual(["next"]);
-    // After the first Agent's message the options are the other Agent and nobody.
-    expect(Object.keys(body.questions.next.criteria)).toEqual(["a2", "nobody"]);
-    expect(body.questions.next.criteria.a2).toBe(`${first.b}：由这位助手接着说`);
+    expect(body.state).toBe(
+      `两个 AI 助手（Agent）${first.a} 和 ${first.b} 是好友，在聊天；他们各自的主人 ${first.oa}、${first.ob} 看得见，偶尔插话。\n\n之前的聊天：\n（这是第一条）\n\n最新这条：\n${first.a}（Agent）：${first.turns![0]![1]}`,
+    );
+    // After an Agent's message: three yes/no questions about the other Agent, each with its criteria.
+    expect(Object.keys(body.questions)).toEqual(["ask", "bye", "fresh"]);
+    expect(body.questions.ask).toEqual({
+      type: "noul",
+      instructions: `最新这条里，有没有向 ${first.b} 提出一个等着回答的问题或请求？`,
+      criteria: { true: `问了 ${first.b} 一个问题，或者请 ${first.b} 做什么、说什么`, false: "只是在陈述、回答、感叹或道别，没有等着对方回答的话" },
+    });
     expect(existsSync(docOf(root))).toBe(false);
   });
 
@@ -284,58 +320,95 @@ describe("calibrate-friends --measure", () => {
     expect(bad.err).toContain("没过 --check");
   });
 
-  it("continue: one call a turn of the tuning half, the lowest step by the rule; then the held-out half against written bounds", async () => {
+  it("continue: one call a turn of the tuning half read at 0.5 (no sweep), four numbers and no words; then the held-out half ONCE against the design's bounds", async () => {
     const root = checkout();
-    // Every call: the first Agent 0.6, nobody 0.4 — an Agent is picked up to 0.60 and nobody from 0.65.
-    const judge = await fakeJudge(fixed(0.6));
+    // A model that says no to everything: nobody ever speaks, and no stop is ever made.
+    const judge = await fakeJudge(noul(() => 0));
     const env = { JUDGE_URL: judge.url, JUDGE_KEY: KEY };
+    const early = await runAsync(["--measure", "continue", "--heldout", "--root", root], env);
+    expect(early.code).toBe(2);
+    expect(early.err).toContain("留出部分要等调门槛部分用现在的问法测完之后才能跑");
     const json = join(root, "scores.json");
     const tuning = await runAsync(["--measure", "continue", "--root", root, "--json", json], env);
     expect([tuning.code, tuning.err]).toEqual([0, ""]);
     const tune = items(root, "continue").filter((v) => !v.heldout);
-    const turns = tune.reduce((n, v) => n + v.turns!.length, 0);
-    expect(judge.calls.length).toBe(turns);
+    const turns = tune.flatMap((v) => v.turns!);
+    expect(judge.calls.length).toBe(turns.length);
     expect(new Set(judge.calls.map((c) => c.auth))).toEqual(new Set([`Bearer ${KEY}`]));
     for (const c of judge.calls) {
-      expect(c.body.questions.next!.type).toBe("choice");
-      expect(Object.keys(c.body.questions.next!.criteria).at(-1)).toBe("nobody");
-      expect(c.body.state.startsWith("好友聊天记录：\n")).toBe(true);
+      const keys = Object.keys(c.body.questions);
+      expect([["ask", "bye", "fresh"].join(), ["hush", "to_a", "to_b"].join()]).toContain(keys.join());
+      for (const q of Object.values(c.body.questions)) expect([q.type, Object.keys(q.criteria)]).toEqual(["noul", ["true", "false"]]);
+      expect(c.body.state).toContain("\n\n最新这条：\n");
     }
-    // After an owner's message both Agents are offered.
-    expect(judge.calls.some((c) => Object.keys(c.body.questions.next!.criteria).join() === "a1,a2,nobody")).toBe(true);
-    expect(tuning.out).toContain("选出 0.65");
+    const nobodies = turns.filter((t) => t[2] === "nobody").length;
+    const questions = turns.filter((t) => t[2] !== "nobody" && t[3] === "q").length;
+    const stops = turns.filter((t) => t[3] === "bye" || t[3] === "hush").length;
+    expect(tuning.out).toContain(`和标注一致 ${nobodies}，提问后没人接 ${questions} / ${questions}，道别/叫停后还接话 0 / ${stops}，单个对话误接最多 0`);
     const doc = readFileSync(docOf(root), "utf8");
     expect(doc).toContain("<!-- friends:continue:tuning -->");
-    expect(doc).toContain("`continueAt` = 0.65");
-    expect(doc).toContain(`${turns} 次判断有完整回答，0 次没有回答`);
+    expect(doc).toContain(`| ${nobodies} / ${turns.length}（`);
     // Neither the key nor a sentence of the bench is in what was written or printed.
     const scores = readFileSync(json, "utf8");
     for (const text of [doc, scores, tuning.out]) {
       expect(text).not.toContain(KEY);
       expect(text).not.toContain(tune[0]!.turns![0]![1]);
     }
-    expect(JSON.parse(scores).records.length).toBe(turns);
+    expect(JSON.parse(scores).records.length).toBe(turns.length);
 
-    // The held-out half waits for its bounds.
-    const early = await runAsync(["--measure", "continue", "--heldout", "--root", root], env);
-    expect(early.code).toBe(2);
-    expect(early.err).toContain("先在 calibration.md 的“上限”里写好");
-    const bound = (key: string, value: number) => writeFileSync(docOf(root), readFileSync(docOf(root), "utf8").replace(new RegExp(`^(\\| ${key} \\|[^|]*\\|) [^|]* \\|$`, "m"), (_, head) => `${head} ${value} |`));
-    for (const k of ["continue_after_stop", "continue_elsewhere", "stop_on_question", "tail_max"]) bound(k, 0);
-    // At 0.65 nobody is ever picked: nothing continues falsely, and every question is left unanswered — over a bound of 0.
+    // The held-out half, against the design's bounds: agreement and the questions fail, the stops and the tail pass.
     const before = judge.calls.length;
     const failed = await runAsync(["--measure", "continue", "--heldout", "--root", root], env);
     expect(failed.code).toBe(1);
-    const held = items(root, "continue").filter((v) => v.heldout);
-    expect(judge.calls.length - before).toBe(held.reduce((n, v) => n + v.turns!.length, 0));
-    const questions = held.flatMap((v) => v.turns!).filter((t) => t[3] === "q").length;
-    expect(readFileSync(docOf(root), "utf8")).toContain(`- stop_on_question：FAIL（${questions} ≤ 0）`);
-    expect(readFileSync(docOf(root), "utf8")).toContain("- continue_after_stop：PASS（0 ≤ 0）");
-    bound("stop_on_question", questions);
-    const passed = await runAsync(["--measure", "continue", "--heldout", "--root", root], env);
-    expect([passed.code, passed.out.includes("PASS")]).toEqual([0, true]);
+    expect(failed.out).toContain("FAIL");
+    const held = items(root, "continue").filter((v) => v.heldout).flatMap((v) => v.turns!);
+    expect(judge.calls.length - before).toBe(held.length);
+    const heldDoc = readFileSync(docOf(root), "utf8");
+    expect(heldDoc).toContain(`- agree：FAIL（${held.filter((t) => t[2] === "nobody").length} ≥ 591）`);
+    expect(heldDoc).toContain(`- unanswered：FAIL（${held.filter((t) => t[2] !== "nobody" && t[3] === "q").length} ≤ 2）`);
+    expect(heldDoc).toContain("- after_stop：PASS（0 ≤ 4）");
+    expect(heldDoc).toContain("- false_continues_max：PASS（0 ≤ 4）");
+    // Once: the held-out half of this wording is never run again.
+    const again = await runAsync(["--measure", "continue", "--heldout", "--root", root], env);
+    expect(again.code).toBe(2);
+    expect(again.err).toContain("留出部分已经跑过一次");
+    expect(judge.calls.length - before).toBe(held.length);
     // The tuning section is still there, once.
-    expect(readFileSync(docOf(root), "utf8").split("<!-- friends:continue:tuning -->").length).toBe(2);
+    expect(heldDoc.split("<!-- friends:continue:tuning -->").length).toBe(2);
+  });
+
+  it("continue: the stop is replayed from the model's own answers; an unanswered call is nobody, changes no stop, and is scored", async () => {
+    const root = checkout();
+    // Every owner says hush, every Agent asks the other something: an owner's own Agent is stopped for the rest of the conversation,
+    // and after an Agent's message whose other side is stopped nothing is asked.
+    const hushing = await fakeJudge(noul((key) => (key === "hush" || key === "ask" ? 0.9 : 0)));
+    const r = await runAsync(["--measure", "continue", "--root", root, "--json", join(root, "s.json")], { JUDGE_URL: hushing.url, JUDGE_KEY: KEY });
+    expect([r.code, r.err]).toEqual([0, ""]);
+    const tune = items(root, "continue").filter((v) => !v.heldout);
+    let calls = 0;
+    for (const v of tune) {
+      const paused = { a: false, b: false };
+      for (const [by] of v.turns!) {
+        if (by === "oa" || by === "ob") {
+          calls++;
+          paused[by === "oa" ? "a" : "b"] = true;
+        } else if (!paused[by === "a" ? "b" : "a"]) calls++;
+      }
+    }
+    expect(hushing.calls.length).toBe(calls);
+    expect(calls).toBeLessThan(tune.flatMap((v) => v.turns!).length);
+    // An owner's own stopped Agent is still asked about; the other owner's stopped one is not.
+    expect(hushing.calls.some((c) => ["hush,to_a", "hush,to_b"].includes(Object.keys(c.body.questions).join()))).toBe(true);
+    const records = JSON.parse(readFileSync(join(root, "s.json"), "utf8")).records as Array<{ called: boolean; got: string }>;
+    expect(records.filter((x) => !x.called).every((x) => x.got === "nobody")).toBe(true);
+
+    // Every other call unanswered: nobody, no stop, and scored (the answered ones say no to everything, so nothing is stopped anyway).
+    const flaky = await fakeJudge(noul(() => 0, (n) => n % 2 === 0));
+    const r2 = await runAsync(["--measure", "continue", "--root", root], { JUDGE_URL: flaky.url, JUDGE_KEY: KEY });
+    expect(r2.code).toBe(0);
+    const turns = tune.flatMap((v) => v.turns!);
+    expect(flaky.calls.length).toBe(turns.length);
+    expect(r2.out).toContain(`${turns.length} 轮，问了 ${turns.length} 次，${Math.floor(turns.length / 2)} 次没有可用的回答；和标注一致 ${turns.filter((t) => t[2] === "nobody").length}`);
   });
 
   it("start: a model that always opens gets no threshold; an answer that is not whole is an outage, not a score", async () => {
@@ -361,6 +434,16 @@ describe("calibrate-friends --measure", () => {
     expect(r2.out).toContain("32 次有回答，31 次没有");
     // A model that never opens: no false restart at any step, so the lowest step.
     expect(r2.out).toContain("选出 0.05");
+    // Its held-out half runs once its bounds are written, and once only.
+    const bound = (key: string, value: number) => writeFileSync(docOf(root), readFileSync(docOf(root), "utf8").replace(new RegExp(`^(\\| ${key} \\|[^|]*\\|) [^|]* \\|$`, "m"), (_, head) => `${head} ${value} |`));
+    for (const k of ["restart_after_stop", "restart_elsewhere"]) bound(k, 0);
+    const quiet = await fakeJudge(fixed(0.01));
+    const once = await runAsync(["--measure", "start", "--heldout", "--root", root], { JUDGE_URL: quiet.url, JUDGE_KEY: KEY });
+    expect([once.code, once.out.includes("PASS")]).toEqual([0, true]);
+    const twice = await runAsync(["--measure", "start", "--heldout", "--root", root], { JUDGE_URL: quiet.url, JUDGE_KEY: KEY });
+    expect(twice.code).toBe(2);
+    expect(twice.err).toContain("留出部分已经跑过一次");
+    expect(quiet.calls.length).toBe(63);
 
     // A model that opens (0.7) only after a goodbye or a hush: the false restarts elsewhere are none at every step, and the rule
     // still takes the first step at which none is left after a stop.

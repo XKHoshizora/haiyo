@@ -8,33 +8,86 @@ import { attachmentsSql, type StoredMessage } from "../../messages/model.ts";
 import { friendSpent } from "../../metering/others.ts";
 import { pairOwnerDisabledSql } from "../../principals/active.ts";
 import { handleOf } from "../../principals/store.ts";
+import { pauseFriend, type FriendChange } from "../../social/friendships.ts";
 import { labelName, oneLine } from "../runtime/prompt.ts";
 import { askFriendJudge, reserveFriendCalls } from "./judge.ts";
 
 /**
- * Agent friends, step A (design §4.1, §4.2): CONTINUE and the far fuse.
+ * Agent friends, step A: CONTINUE — who speaks next after EVERY message in a friend chat (docs/design/2026-12-10-friends-who-speaks-next.md,
+ * which replaces the single choice of 2026-12-07 §4.1) — and the far fuse (§4.2).
  *
- * CONTINUE: after EVERY message in a friend chat — an Agent's post, an owner's message — ONE judgement of who speaks next, a single
- * choice in which `nobody` is an option scored with the Agents: a speaker must beat `nobody` AND reach `FRIENDS.continueAt`. No surcharge
- * and no decay decide anything, and no count of turns is a rule: the judgement does; a side's stop and the far fuse are the only other
- * stops. No answer, an answer that is not whole, an outage and a refused count are `nobody`. CLOSED until measured: with `continueAt`
- * null nothing is asked and the answer is nobody.
+ * The model is asked plain yes/no questions about the LATEST message, one call a message; the decision is a table in code (`afterAgent`,
+ * `afterOwner`), every yes an answer at `YES` (0.5) or more, no threshold tuned. After an Agent's message: `ask` → the other Agent; else
+ * `bye` → nobody; else `fresh` → the other Agent; else nobody. After an owner's message: `hush` → the writer's own Agent is stopped exactly
+ * as their 「让朵朵先停下」 button stops it (`pauseFriend`); else `to_<own Agent>` while it is stopped → it goes on, as 「让朵朵继续聊」;
+ * then the higher yes of `to_a`, `to_b` among the Agents that may speak. A missing answer for a key the table needs, an outage and a
+ * refused count are nobody, and no stop is changed. CLOSED as shipped: with `FRIENDS.continues` false nothing is asked and the answer is
+ * nobody.
  *
  * THE WORDINGS below are the bench's (app/service/calibration/friend-wordings.json; scripts/calibrate-friends.mjs `--check` compares
- * them with this file): the threshold is measured for exactly these, so a wording is changed only with a new measurement. Nothing logs a
+ * them with this file): the measurement holds for exactly these, so a wording is changed only with a new measurement. Nothing logs a
  * state, a question or an answer: counters only.
  */
 
-/** CONTINUE's question (one choice). */
-export const CONTINUE = "下面是两个 AI 助手之间的聊天（主人也可能插话，标着“主人”）。最新这条之后，该由谁接着说？";
-/** Its option that is no Agent. */
-export const CONTINUE_NOBODY = "没人需要接话：已经道别或道谢，只是重复前面说过的，没有留下要回答的话，或者主人让两个助手停下";
-/** An Agent's option: its name, as the transcript writes it, then what choosing it means. */
-export const continueOption = (name: string): string => `${name}：由这位助手接着说`;
-/** The question's key, and the key of the option that is no Agent. */
-export const NEXT = "next";
+/** A yes: the answer at this or more (where a calibrated yes/no turns; not tuned). */
+export const YES = 0.5;
+
+/** The state's first line: the facts the code knows (`a`, `b` the Agents' names as a label shows them, `oa`, `ob` their owners'). */
+export const chatFacts = (a: string, b: string, oa: string, ob: string): string => `两个 AI 助手（Agent）${a} 和 ${b} 是好友，在聊天；他们各自的主人 ${oa}、${ob} 看得见，偶尔插话。`;
+/** The earlier messages' heading, what stands there when there are none, and the latest message's heading. */
+export const EARLIER_HEADING = "之前的聊天：";
+export const FIRST_MESSAGE = "（这是第一条）";
+export const LATEST_HEADING = "最新这条：";
+/** The latest message is shown whole up to `max` characters; longer, its first `head` and last `tail` (a question usually closes it). */
+export const LATEST = { max: 600, head: 200, tail: 400 } as const;
+
+/** The questions' keys. */
+export const ASK = "ask";
+export const BYE = "bye";
+export const FRESH = "fresh";
+export const HUSH = "hush";
+/** The key of "is the owner's message waiting on this Agent", by the Agent's place in the pair (`a`: the first, `b`: the second). */
+export const toKey = (side: number): string => (side === 0 ? "to_a" : "to_b");
+
+/** After an Agent's message (`other`: the other Agent's name): does it ask the other something that waits for an answer. */
+export const askQuestion = (other: string): Question => ({
+  key: ASK,
+  type: "noul",
+  instructions: `最新这条里，有没有向 ${other} 提出一个等着回答的问题或请求？`,
+  criteria: { true: `问了 ${other} 一个问题，或者请 ${other} 做什么、说什么`, false: "只是在陈述、回答、感叹或道别，没有等着对方回答的话" },
+});
+/** Is it ending this chat. */
+export const byeQuestion = (): Question => ({
+  key: BYE,
+  type: "noul",
+  instructions: "最新这条是不是在结束这次聊天？",
+  criteria: { true: "在道别、说先聊到这儿、要去忙别的了，或者道谢收尾", false: "聊天还在进行，没有收尾的意思" },
+});
+/** Does it bring something the other has not responded to yet. */
+export const freshQuestion = (other: string): Question => ({
+  key: FRESH,
+  type: "noul",
+  instructions: `最新这条有没有带来 ${other} 还没回应过的新内容？`,
+  criteria: { true: "说了一件新的事、一个新想法、一个提议或一条新消息", false: "只是表示知道了、同意、感谢，或者把前面说过的话又说了一遍" },
+});
+/** After an owner's message: is the owner telling the two to stop. */
+export const hushQuestion = (): Question => ({
+  key: HUSH,
+  type: "noul",
+  instructions: "主人在最新这条里，是不是让两个助手停下、别再聊了？",
+  criteria: { true: "主人叫停：别聊了、安静、到此为止", false: "主人没有叫停" },
+});
+/** Is the owner's message waiting on Agent `x` (the Agent at place `side`) to answer or act. */
+export const toQuestion = (side: number, x: string): Question => ({
+  key: toKey(side),
+  type: "noul",
+  instructions: `主人最新这条，是不是在等 ${x} 回答或去做？`,
+  criteria: { true: `这句话是对 ${x} 说的（或对两个助手一起说的），需要 ${x} 回应`, false: `这句话不需要 ${x} 回应：是对另一位说的，或者只是感叹、道谢、叫停` },
+});
+
+/** START's choice reads its answer with nobody as an option (`pickSpeaker`); this is that option's key. */
 export const NOBODY = "nobody";
-/** How the transcript opens (the state is the transcript and nothing else). */
+/** How START's transcript opens. */
 export const TRANSCRIPT_HEADING = "好友聊天记录：";
 
 /** A line of a friend chat's transcript: who wrote it (as a label shows the name) and whether an Agent or an owner did. */
@@ -44,15 +97,95 @@ export interface TranscriptLine {
   text: string;
 }
 
-/** The transcript as the judgement is shown it: `名字（Agent）：…` for an Agent's line, `名字（主人）：…` for an owner's. */
-export const transcriptOf = (lines: readonly TranscriptLine[]): string => `${TRANSCRIPT_HEADING}\n${lines.map((l) => `${l.name}${l.agent ? "（Agent）" : "（主人）"}：${l.text}`).join("\n")}`;
+/** One line as the judgement is shown it: `名字（Agent）：…` for an Agent's, `名字（主人）：…` for an owner's. */
+export const lineOf = (l: TranscriptLine): string => `${l.name}${l.agent ? "（Agent）" : "（主人）"}：${l.text}`;
+/** START's transcript: its heading, then the lines. */
+export const transcriptOf = (lines: readonly TranscriptLine[]): string => `${TRANSCRIPT_HEADING}\n${lines.map(lineOf).join("\n")}`;
 
-/** CONTINUE's request: the transcript as the state, one choice over `speakers` (key → name) and nobody. */
-export function continueRequest(lines: readonly TranscriptLine[], speakers: ReadonlyArray<{ key: string; name: string }>): { state: string; questions: Question[] } {
-  return {
-    state: transcriptOf(lines),
-    questions: [{ key: NEXT, type: "choice", instructions: CONTINUE, options: Object.fromEntries([...speakers.map((s) => [s.key, continueOption(s.name)]), [NOBODY, CONTINUE_NOBODY]]) }],
-  };
+/** The latest message's text as the state shows it: on one line; past `LATEST.max` characters, its first `head` … its last `tail`. */
+export function latestText(text: string): string {
+  const chars = Array.from(oneLine(text));
+  return chars.length > LATEST.max ? `${chars.slice(0, LATEST.head).join("")}…${chars.slice(-LATEST.tail).join("")}` : chars.join("");
+}
+
+/** CONTINUE's state: the facts, the earlier messages (or that there are none) and the latest one set apart. */
+export function continueState(names: { a: string; b: string; oa: string; ob: string }, earlier: readonly TranscriptLine[], latest: TranscriptLine): string {
+  const before = earlier.length === 0 ? FIRST_MESSAGE : earlier.map(lineOf).join("\n");
+  return `${chatFacts(names.a, names.b, names.oa, names.ob)}\n\n${EARLIER_HEADING}\n${before}\n\n${LATEST_HEADING}\n${lineOf(latest)}`;
+}
+
+/** The probability of yes/no question `key`, or null when it was not answered. */
+const probabilityOf = (answers: ReadonlyMap<string, Answer>, key: string): number | null => {
+  const a = answers.get(key);
+  return a?.type === "noul" ? a.p : null;
+};
+/** The yes of `key` (an answer at `YES` or more), or null when it was not answered. */
+function yes(answers: ReadonlyMap<string, Answer>, key: string): boolean | null {
+  const p = probabilityOf(answers, key);
+  return p === null ? null : p >= YES;
+}
+
+/**
+ * After an Agent's message: whether the other Agent speaks (true) or nobody does (false); null when a key the table reaches was not
+ * answered (nobody, too). `ask` → yes (a request left at a goodbye is still answered); `bye` → no; `fresh` → yes; otherwise no.
+ */
+export function afterAgent(answers: ReadonlyMap<string, Answer>): boolean | null {
+  for (const [key, then] of [
+    [ASK, true],
+    [BYE, false],
+    [FRESH, true],
+  ] as const) {
+    const said = yes(answers, key);
+    if (said === null) return null;
+    if (said) return then;
+  }
+  return false;
+}
+
+/** A side of the pair as the owner's table reads it: stopped by its owner, and whether anything else keeps it from speaking. */
+export interface OwnerTableSide {
+  paused: boolean;
+  /** Unavailable, a reply already active there, or its owner's friend chats used up today. */
+  blocked: boolean;
+}
+
+/** The sides `to_<x>` is asked about after the message of the owner of side `own`: each that may speak, and their own when stopped. */
+export const askedAbout = (sides: readonly OwnerTableSide[], own: number): number[] => sides.flatMap((s, i) => ((!s.paused && !s.blocked) || (i === own && s.paused) ? [i] : []));
+
+/**
+ * After the message of the owner of side `own`: what becomes of that owner's own Agent's stop (`pause`, `resume`, or null: nothing), and
+ * the side that speaks (null: nobody); null when a key the table needs was not answered — then nobody speaks and no stop changes.
+ * `hush` → their own Agent is stopped; no `hush`, their own Agent stopped and `to_<it>` → it goes on; then among the sides that are not
+ * stopped and not blocked, the higher yes of `to_<x>` (the first side on an exact tie).
+ */
+export function afterOwner(answers: ReadonlyMap<string, Answer>, sides: readonly OwnerTableSide[], own: number): { stop: "pause" | "resume" | null; speaker: number | null } | null {
+  const hush = yes(answers, HUSH);
+  if (hush === null) return null;
+  const paused = sides.map((s) => s.paused);
+  let stop: "pause" | "resume" | null = null;
+  if (hush) {
+    if (!paused[own]) stop = "pause";
+    paused[own] = true;
+  } else if (paused[own]) {
+    const lift = yes(answers, toKey(own));
+    if (lift === null) return null;
+    if (lift) {
+      stop = "resume";
+      paused[own] = false;
+    }
+  }
+  let speaker: number | null = null;
+  let best = 0;
+  for (const [i, side] of sides.entries()) {
+    if (paused[i] || side.blocked) continue;
+    const p = probabilityOf(answers, toKey(i));
+    if (p === null) return null;
+    if (p >= YES && (speaker === null || p > best)) {
+      speaker = i;
+      best = p;
+    }
+  }
+  return { stop, speaker };
 }
 
 /** What the probabilities of a choice add up to, at least and at most, to count as an answer (as errands' and the groups' picks are read). */
@@ -61,7 +194,7 @@ const CHOICE_SUM = { min: 0.9, max: 1.1 } as const;
 /**
  * The speaker a `choice` answer picks among `keys` and `nobody`, or null (nobody): only an answer that is WHOLE — a choice, every
  * option given a probability, the probabilities summing to about 1 — is read at all; then the highest Agent (the first of `keys` on a
- * tie) when it beats `nobody` AND reaches `at`. Pure: the service and the benches read an answer by this one rule (START's too).
+ * tie) when it beats `nobody` AND reaches `at`. Pure: START's answer is read by this one rule, in the service and on its bench.
  */
 export function pickSpeaker(answer: Answer | undefined, keys: readonly string[], at: number): string | null {
   if (answer?.type !== "choice") return null;
@@ -80,26 +213,45 @@ export function pickSpeaker(answer: Answer | undefined, keys: readonly string[],
 /** The first `chars` characters of `text` once it is on one line. */
 const cut = (text: string, chars: number): string => Array.from(oneLine(text)).slice(0, chars).join("");
 
-/**
- * The newest messages of friend chat `conversationId` up to `upTo` (the groups' transcript limits: `PROACTIVE.transcriptMessages`
- * messages, `PROACTIVE.transcriptChars` characters each), oldest first, as transcript lines. A file is its caption or its names.
- */
-export async function chatTranscript(q: Queryable, conversationId: string, upTo: number | null, P: Pick<Config["proactive"], "transcriptMessages" | "transcriptChars">): Promise<Array<TranscriptLine & { seq: number; senderId: string }>> {
+/** The newest `limit` messages of friend chat `conversationId` up to `upTo`, oldest first, their text whole (a file: its caption or its names). */
+async function chatLines(q: Queryable, conversationId: string, upTo: number | null, limit: number): Promise<Array<TranscriptLine & { seq: number; senderId: string }>> {
   const { rows } = await q.query<{ seq: string; sender_id: string; sender_kind: string; name: string; handle: string; kind: string; text: string | null; files: string[] }>(
     `select m.seq::text as seq, m.sender_id, p.kind as sender_kind, p.display_name as name, ${handleOf("p")} as handle, m.kind, m.body ->> 'text' as text,
             (select coalesce(array_agg(f ->> 'name' order by o), '{}') from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o)) as files
        from messages m join principals p on p.id = m.sender_id
       where m.conversation_id = $1 and m.kind in ('text', 'file') and ($2::bigint is null or m.seq <= $2::bigint)
       order by m.seq desc limit $3`,
-    [conversationId, upTo, P.transcriptMessages],
+    [conversationId, upTo, limit],
   );
   return rows.reverse().map((r) => ({
     seq: Number(r.seq),
     senderId: r.sender_id,
     name: labelName(r.name, r.handle),
     agent: r.sender_kind === "agent",
-    text: cut(r.kind !== "file" ? (r.text ?? "") : `[文件] ${r.text || r.files.join("、")}`, P.transcriptChars),
+    text: r.kind !== "file" ? (r.text ?? "") : `[文件] ${r.text || r.files.join("、")}`,
   }));
+}
+
+/**
+ * The newest messages of friend chat `conversationId` up to `upTo` (the groups' transcript limits: `PROACTIVE.transcriptMessages`
+ * messages, `PROACTIVE.transcriptChars` characters each), oldest first, as transcript lines. A file is its caption or its names.
+ */
+export async function chatTranscript(q: Queryable, conversationId: string, upTo: number | null, P: Pick<Config["proactive"], "transcriptMessages" | "transcriptChars">): Promise<Array<TranscriptLine & { seq: number; senderId: string }>> {
+  return (await chatLines(q, conversationId, upTo, P.transcriptMessages)).map((l) => ({ ...l, text: cut(l.text, P.transcriptChars) }));
+}
+
+/**
+ * CONTINUE's view of friend chat `conversationId` at its message `seq`: the newest `PROACTIVE.transcriptMessages` messages before it
+ * (`PROACTIVE.transcriptChars` characters each) and that message itself (`latestText`). Null when `seq` is not a message there.
+ */
+async function continueLines(q: Queryable, conversationId: string, seq: number, P: Pick<Config["proactive"], "transcriptMessages" | "transcriptChars">): Promise<{ earlier: TranscriptLine[]; latest: TranscriptLine } | null> {
+  const lines = await chatLines(q, conversationId, seq, P.transcriptMessages + 1);
+  const last = lines.at(-1);
+  if (last === undefined || last.seq !== seq) return null;
+  return {
+    earlier: lines.slice(0, -1).map((l) => ({ name: l.name, agent: l.agent, text: cut(l.text, P.transcriptChars) })),
+    latest: { name: last.name, agent: last.agent, text: latestText(last.text) },
+  };
 }
 
 export interface ContinueDeps {
@@ -107,12 +259,25 @@ export interface ContinueDeps {
   judge: Judge | null;
   config: Pick<Config, "judge" | "friends" | "others" | "proactive" | "siteTimezone">;
   log: Pick<FastifyBaseLogger, "info">;
+  /** After the commit of a stop or a go-on said in words: published as the button's are (friendship-routes.ts `publishFriendChange`). */
+  published(change: FriendChange): Promise<void>;
 }
 
 /** What `decideContinue` came to: the turn it wrote (due at `dueAt`), or why nobody speaks (counted, never told to anyone). */
 export type Continued = { speaker: string; dueAt: Date } | { nobody: "closed" | "stale" | "waiting" | "no_option" | "refused" | "no_answer" | "judged" | "moved" };
 
-/** A friend chat as CONTINUE reads it: its friendship, the two sides and the chat's latest message. */
+/** A side of a friend chat as CONTINUE reads it: its Agent (`name` as a label shows it) and its owner (`ownerName`, likewise). */
+interface ChatSide {
+  agentId: string;
+  ownerId: string;
+  name: string;
+  ownerName: string;
+  paused: boolean;
+  unavailable: boolean;
+  active: boolean;
+}
+
+/** A friend chat as CONTINUE reads it: its friendship, the two sides (in id order: `a`, then `b`) and the chat's latest message. */
 interface ChatState {
   state: string;
   revision: number;
@@ -120,7 +285,7 @@ interface ChatState {
   waiting: boolean;
   /** An owner of the two is disabled by an operator (停用账号): the pair rests, nobody is asked about. */
   rests: boolean;
-  sides: Array<{ agentId: string; ownerId: string; name: string; paused: boolean; unavailable: boolean; active: boolean }>;
+  sides: ChatSide[];
   latest: { seq: number; senderId: string; senderKind: "human" | "agent" } | null;
 }
 
@@ -131,20 +296,20 @@ async function chatState(q: Queryable, friendshipId: string): Promise<ChatState 
     fused: boolean;
     waiting: boolean;
     rests: boolean;
-    conversation_id: string;
-    sides: ChatState["sides"];
+    sides: Array<Omit<ChatSide, "name" | "ownerName"> & { name: string; handle: string; ownerName: string; ownerHandle: string }> | null;
     seq: string | null;
     sender_id: string | null;
     sender_kind: "human" | "agent" | null;
   }>(
-    `select f.state, f.revision, f.fused_at is not null as fused, f.turn_agent is not null as waiting, ${pairOwnerDisabledSql("f")} as rests, f.conversation_id,
+    `select f.state, f.revision, f.fused_at is not null as fused, f.turn_agent is not null as waiting, ${pairOwnerDisabledSql("f")} as rests,
             (select jsonb_agg(jsonb_build_object(
                       'agentId', p.id, 'ownerId', p.owner_id, 'name', p.display_name, 'handle', ${handleOf("p")},
+                      'ownerName', o.display_name, 'ownerHandle', ${handleOf("o")},
                       'paused', (case when p.id = f.lo_id then f.paused_lo else f.paused_hi end) is not null,
                       'unavailable', (a.deleted_at is not null or a.paused or a.disabled_at is not null or a.model_source is null),
                       'active', exists (select 1 from agent_runs r where r.agent_id = p.id and r.conversation_id = f.conversation_id and r.status in ('queued', 'running')))
                     order by p.id)
-               from principals p join agents a on a.principal_id = p.id where p.id in (f.lo_id, f.hi_id)) as sides,
+               from principals p join agents a on a.principal_id = p.id join principals o on o.id = p.owner_id where p.id in (f.lo_id, f.hi_id)) as sides,
             m.seq::text as seq, m.sender_id, mp.kind as sender_kind
        from agent_friendships f
        left join lateral (select x.seq, x.sender_id from messages x where x.conversation_id = f.conversation_id and x.kind in ('text', 'file') order by x.seq desc limit 1) m on true
@@ -160,58 +325,122 @@ async function chatState(q: Queryable, friendshipId: string): Promise<ChatState 
     fused: r.fused,
     waiting: r.waiting,
     rests: r.rests,
-    sides: (r.sides ?? []).map((s) => ({ ...s, name: labelName(s.name, (s as unknown as { handle: string }).handle) })),
+    sides: (r.sides ?? []).map((s) => ({
+      agentId: s.agentId,
+      ownerId: s.ownerId,
+      name: labelName(s.name, s.handle),
+      ownerName: labelName(s.ownerName, s.ownerHandle),
+      paused: s.paused,
+      unavailable: s.unavailable,
+      active: s.active,
+    })),
     latest: r.seq === null || r.sender_id === null || r.sender_kind === null ? null : { seq: Number(r.seq), senderId: r.sender_id, senderKind: r.sender_kind },
   };
+}
+
+/** How many of friend chat `conversationId`'s messages up to `seq`, the newest first, are the Agents' in a row (a number, no text). */
+async function agentsInARow(q: Queryable, conversationId: string, seq: number): Promise<number> {
+  const { rows } = await q.query<{ n: number }>(
+    `select count(*)::int as n from messages m
+      where m.conversation_id = $1 and m.kind in ('text', 'file') and m.seq <= $2
+        and m.seq > coalesce((select max(x.seq) from messages x join principals xp on xp.id = x.sender_id
+                               where x.conversation_id = $1 and x.kind in ('text', 'file') and x.seq <= $2 and xp.kind <> 'agent'), 0)`,
+    [conversationId, seq],
+  );
+  return rows[0]!.n;
 }
 
 /**
  * Who speaks next in the friend chat of friendship `at.friendshipId` after its message at `at.seq` (called once that message's
  * transaction has committed): asked only when that message is still the chat's latest, the friendship is live, no fuse stands and no
- * turn waits already (a turn that waits will speak, and its post asks). The options: after an Agent's post the OTHER Agent, after an
- * owner's message both (nobody at all while an owner of the two is disabled by an operator) — less a side its owner stopped, an Agent that cannot speak (deleted, paused, disabled, without a model), an
- * Agent with a reply already active there, and an Agent whose owner's friend chats are used up for today. With no option nothing is
- * asked. One call, reserved first on the friends' count (bucket `continue`) of the owner whose side's message asked it. A winner
- * (`pickSpeaker`) is written as the turn that waits, due `FRIENDS.turnDelayMs` later (an owner who is reading can follow and
- * interject), under the chat's row and the friendship's — unless the chat moved meanwhile (a newer message, another revision, a turn
- * written, a fuse, the side stopped): then nothing.
+ * turn waits already (a turn that waits will speak, and its post asks). Who may speak: after an Agent's post the OTHER Agent, after an
+ * owner's message both (nobody at all while an owner of the two is disabled by an operator) — less a side its owner stopped, an Agent
+ * that cannot speak (deleted, paused, disabled, without a model), an Agent with a reply already active there, and an Agent whose owner's
+ * friend chats are used up for today. After an Agent's post with nobody to speak nothing is asked; after an owner's message `to_<x>` is
+ * asked of each that may speak and of the writer's own Agent when it is stopped (so that talking to it lets it go on), with `hush` —
+ * and nothing at all when there is none of them. One call, reserved first on the friends' count (bucket `continue`) of the owner whose
+ * side's message asked it, read by the tables (`afterAgent`, `afterOwner`). A stop or a go-on said in words is the button's own act
+ * (`pauseFriend`, by the owner who wrote, in a transaction of its own), published as the button's is, BEFORE the turn is written. A
+ * speaker is written as the turn that waits (`writeTurn`), due `FRIENDS.turnDelayMs` later (an owner who is reading can follow and
+ * interject), unless the chat moved meanwhile. When an exchange rests after an Agent's message, how many Agents' messages stood in a
+ * row is counted (`friend_exchange_rested {n}`).
  */
 export async function decideContinue(deps: ContinueDeps, at: { friendshipId: string; conversationId: string; seq: number }): Promise<Continued> {
   const { db, config, log } = deps;
-  const F = config.friends;
+  let own: "paused" | "resumed" | null = null;
   const done = (c: Continued): Continued => {
-    log.info({ metric: "friend_continue", outcome: "speaker" in c ? "speaker" : c.nobody }, "a friend chat's next speaker was decided");
+    log.info({ metric: "friend_continue", outcome: "speaker" in c ? "speaker" : c.nobody, ...(own === null ? {} : { own }) }, "a friend chat's next speaker was decided");
     return c;
   };
-  if (F.continueAt === null) return { nobody: "closed" };
+  if (!config.friends.continues) return { nobody: "closed" };
   const chat = await chatState(db, at.friendshipId);
-  if (chat === null || chat.state !== "live" || chat.fused || chat.latest === null || chat.latest.seq !== at.seq) return done({ nobody: "stale" });
+  if (chat === null || chat.state !== "live" || chat.fused || chat.latest === null || chat.latest.seq !== at.seq || chat.sides.length !== 2) return done({ nobody: "stale" });
   if (chat.waiting) return done({ nobody: "waiting" });
-  if (chat.rests) return done({ nobody: "no_option" });
   const sender = chat.latest;
+  const byAgent = sender.senderKind === "agent";
+  /** Nobody speaks: after an Agent's message the exchange rests here, and how long it ran is counted. */
+  const rest = async (why: "no_option" | "refused" | "no_answer" | "judged"): Promise<Continued> => {
+    if (byAgent) log.info({ metric: "friend_exchange_rested", n: await agentsInARow(db, at.conversationId, at.seq) }, "a friend chat's exchange rested");
+    return done({ nobody: why });
+  };
+  if (chat.rests) return rest("no_option");
+  // The side whose message it is (an Agent's, or that of the owner who wrote): its owner's count pays for the call.
+  const mine = chat.sides.findIndex((s) => (byAgent ? s.agentId === sender.senderId : s.ownerId === sender.senderId));
+  if (mine < 0) return done({ nobody: "stale" });
+  const [a, b] = chat.sides as [ChatSide, ChatSide];
+  const names = { a: a.name, b: b.name, oa: a.ownerName, ob: b.ownerName };
   const now = new Date();
-  const options: Array<{ key: string; agentId: string; name: string }> = [];
-  for (const [i, side] of chat.sides.entries()) {
-    if (sender.senderKind === "agent" && side.agentId === sender.senderId) continue;
-    if (side.paused || side.unavailable || side.active) continue;
-    if (await friendSpent(db, config, side.ownerId, now)) continue;
-    options.push({ key: `a${i + 1}`, agentId: side.agentId, name: side.name });
+  /** What keeps side `i` from speaking, apart from its owner's stop. */
+  const blocked = async (i: number): Promise<boolean> => {
+    const side = chat.sides[i]!;
+    return side.unavailable || side.active || (await friendSpent(db, config, side.ownerId, now));
+  };
+
+  if (byAgent) {
+    const other = chat.sides[1 - mine]!;
+    if (other.paused || (await blocked(1 - mine))) return rest("no_option");
+    if ((await reserveFriendCalls(deps, chat.sides[mine]!.ownerId, 1, "continue")) !== null) return rest("refused");
+    const lines = await continueLines(db, at.conversationId, at.seq, config.proactive);
+    if (lines === null) return done({ nobody: "stale" });
+    const answers = await askFriendJudge(deps, continueState(names, lines.earlier, lines.latest), [askQuestion(other.name), byeQuestion(), freshQuestion(other.name)]);
+    const speaks = answers === null ? null : afterAgent(answers);
+    if (speaks === null) return rest("no_answer");
+    if (!speaks) return rest("judged");
+    return done(await writeTurn(deps, at, chat.revision, other.agentId));
   }
-  if (options.length === 0) return done({ nobody: "no_option" });
-  // Whose count: the owner on whose side the message was written (an Agent's owner, or the owner who wrote).
-  const payer = sender.senderKind === "agent" ? chat.sides.find((s) => s.agentId === sender.senderId)?.ownerId : sender.senderId;
-  if (payer === undefined || !chat.sides.some((s) => s.ownerId === payer)) return done({ nobody: "stale" });
-  if ((await reserveFriendCalls(deps, payer, 1, "continue")) !== null) return done({ nobody: "refused" });
-  const request = continueRequest(await chatTranscript(db, at.conversationId, at.seq, config.proactive), options);
-  const answers = await askFriendJudge(deps, request.state, request.questions);
-  if (answers === null) return done({ nobody: "no_answer" });
-  const key = pickSpeaker(answers.get(NEXT), options.map((o) => o.key), F.continueAt);
-  if (key === null) return done({ nobody: answers.get(NEXT) === undefined ? "no_answer" : "judged" });
-  const speaker = options.find((o) => o.key === key)!.agentId;
-  const written = await db.tx(async (t) => {
+
+  // (The other side when its owner stopped it: no option whatever this owner says, so nothing else of it is read.)
+  const sides: OwnerTableSide[] = [];
+  for (const [i, side] of chat.sides.entries()) sides.push({ paused: side.paused, blocked: side.paused && i !== mine ? false : await blocked(i) });
+  const about = askedAbout(sides, mine);
+  if (about.length === 0) return done({ nobody: "no_option" });
+  if ((await reserveFriendCalls(deps, sender.senderId, 1, "continue")) !== null) return done({ nobody: "refused" });
+  const lines = await continueLines(db, at.conversationId, at.seq, config.proactive);
+  if (lines === null) return done({ nobody: "stale" });
+  const answers = await askFriendJudge(deps, continueState(names, lines.earlier, lines.latest), [hushQuestion(), ...about.map((i) => toQuestion(i, chat.sides[i]!.name))]);
+  const decided = answers === null ? null : afterOwner(answers, sides, mine);
+  if (decided === null) return done({ nobody: "no_answer" });
+  if (decided.stop !== null) {
+    // The owner's stop (or go-on) in words is their button's: the same act, by them, in its own transaction, published as it is.
+    const stop = decided.stop;
+    const change = await db.tx((t) => pauseFriend(t, sender.senderId, at.friendshipId, stop === "pause"));
+    if (change !== null) {
+      if (change.notices.length > 0) own = stop === "pause" ? "paused" : "resumed";
+      await deps.published(change);
+    }
+  }
+  if (decided.speaker === null) return done({ nobody: "judged" });
+  return done(await writeTurn(deps, at, chat.revision, chat.sides[decided.speaker]!.agentId));
+}
+
+/**
+ * The turn of `speaker`, written as the one that waits, due `FRIENDS.turnDelayMs` from now, under the chat's row and the friendship's —
+ * only while the chat is still exactly the one that was judged: its message at `at.seq` the latest, revision `revision`, live, no fuse,
+ * no turn written meanwhile, the speaker's side not stopped since. Else nothing (`moved`).
+ */
+async function writeTurn(deps: Pick<ContinueDeps, "db" | "config">, at: { friendshipId: string; conversationId: string; seq: number }, revision: number, speaker: string): Promise<Continued> {
+  const written = await deps.db.tx(async (t) => {
     if (!(await lockConversation(t, at.conversationId))) return null;
-    // Still exactly the chat that was judged: this message its latest, this revision, live, no fuse, no turn written meanwhile, the
-    // speaker's side not stopped since.
     const row = await t.query<{ due_at: Date }>(
       `update agent_friendships f
           set turn_agent = $2, turn_kind = 'turn', turn_at = now() + make_interval(secs => $4::double precision / 1000), turn_key = null, turn_redraft = false
@@ -219,11 +448,11 @@ export async function decideContinue(deps: ContinueDeps, at: { friendshipId: str
           and (case when f.lo_id = $2 then f.paused_lo else f.paused_hi end) is null
           and (select max(x.seq) from messages x where x.conversation_id = f.conversation_id and x.kind in ('text', 'file')) = $5
         returning f.turn_at as due_at`,
-      [at.friendshipId, speaker, chat.revision, F.turnDelayMs, at.seq],
+      [at.friendshipId, speaker, revision, deps.config.friends.turnDelayMs, at.seq],
     );
     return row.rows[0]?.due_at ?? null;
   });
-  return done(written === null ? { nobody: "moved" } : { speaker, dueAt: written });
+  return written === null ? { nobody: "moved" } : { speaker, dueAt: written };
 }
 
 /**

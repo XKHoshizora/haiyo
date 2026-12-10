@@ -106,6 +106,18 @@ describe("the judgement client, choice questions", () => {
     );
   });
 
+  test("a yes/no question with criteria sends them as `criteria: { true, false }`, verbatim; one without sends none", async () => {
+    const a = await stub(answering({ need: { noul: 0.6 }, addr: { noul: 0.1 } }));
+    const withCriteria: Question = { key: "need", type: "noul", instructions: "它应该现在回复吗", criteria: { true: "有人在问它“现在”的事", false: "没人等它回答" } };
+    const got = await make([a.url]).ask("状态", [withCriteria, Q[1]!]);
+    expect(JSON.parse(a.seen[0]!.body).questions).toEqual({
+      need: { type: "noul", instructions: "它应该现在回复吗", criteria: { true: "有人在问它“现在”的事", false: "没人等它回答" } },
+      addr: { type: "noul", instructions: "这条消息是在对它说话吗" },
+    });
+    expect(a.seen[0]!.body).toContain('"criteria":{"true":"有人在问它“现在”的事","false":"没人等它回答"}');
+    expect(got).toEqual(new Map([["need", n(0.6)], ["addr", n(0.1)]]));
+  });
+
   test("unknown options, out-of-range and missing ones are dropped; no probabilities or no survivor: key absent", async () => {
     const a = await stub(
       answering({

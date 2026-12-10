@@ -10,9 +10,12 @@ import { createSlots } from "../slots.ts";
  * here logs, and no error carries the key, the path, the state, a question or an answer.
  */
 
-/** A question about the state: a yes/no probability (`noul`), or a probability for each of a few named options. */
+/**
+ * A question about the state: a yes/no probability (`noul`), or a probability for each of a few named options. A yes/no question may
+ * say what makes it a yes and what a no (`criteria`, sent as the protocol's `criteria: { "true": …, "false": … }`).
+ */
 export type Question =
-  | { key: string; type: "noul"; instructions: string }
+  | { key: string; type: "noul"; instructions: string; criteria?: Readonly<{ true: string; false: string }> }
   | { key: string; type: "choice"; instructions: string; options: Readonly<Record<string, string>> };
 
 /** What a question was answered. A probability is always a finite number in [0, 1]. */
@@ -76,7 +79,7 @@ function bodyOf(model: string, state: string, questions: readonly Question[]): s
   for (const q of questions) {
     sent[q.key] =
       q.type === "noul"
-        ? { type: "noul", instructions: q.instructions }
+        ? { type: "noul", instructions: q.instructions, ...(q.criteria ? { criteria: { true: q.criteria.true, false: q.criteria.false } } : {}) }
         : { type: "choice", instructions: q.instructions, criteria: q.options };
   }
   return JSON.stringify({ model, state, questions: sent });

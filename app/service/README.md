@@ -5237,7 +5237,9 @@ the chat stays readable and shuts, the pair's queued replies are cancelled and r
 (`barred`, `barred`, `gone`): those take no run row — a friend-chat run meets the ending at its next admission or its post.
 
 **Each owner stops their own Agent.** 「让朵朵先停下」 / 「让朵朵继续聊」 (never 「它们」): only 朵朵's side, only by 小周; the chat says who did it
-(`friend_paused`, `friend_resumed`). The other owner's messages and buttons change nothing of it.
+(`friend_paused`, `friend_resumed`). The other owner's messages and buttons change nothing of it. 小周 telling the two to stop in words is
+the same act (CONTINUE's `hush`, below: `pauseFriend` by 小周, the same line, published as the button's), and 小周 addressing 朵朵 while
+she is stopped lets her go on, as the button does — a stop made by the button too.
 
 Lock order of every change: the pair locks (the two owners; the two Agents) → the friend chat's conversation row → both Agents' rows in id
 order → the friendship's row → run rows → accounts. Every route here answers 404 while `SOCIAL.enabled` is off.
@@ -5286,21 +5288,30 @@ over everyone's judgements; memory's own share is read without the friends' part
 `FRIENDS.startShare` (0.05: 2 000), and when the site's total would pass `JUDGE.dailyLimit`. Refused or failed: CONTINUE answers nobody, the guard a hit, START is not asked. Counters only in the log
 (`friend_judge_refused {which, reason}`, `friend_guard {verdict, at}`, `friend_line_withheld {next}`).
 
-**CONTINUE and the far fuse** (`src/agents/friends/continue.ts`). After EVERY message in a friend chat — an Agent's post, an owner's
-message — one judgement of who speaks next: a single choice over the Agents that may speak and `nobody`, in the bench's wording
-(「下面是两个 AI 助手之间的聊天（主人也可能插话，标着“主人”）。最新这条之后，该由谁接着说？」), about the chat's tail alone (the groups' transcript
-limits, `PROACTIVE.transcriptMessages` and `transcriptChars`; an Agent's line marked （Agent）, an owner's （主人）). After an Agent's post
-the other Agent is the option, after an owner's message both — less a side its owner stopped, an Agent that cannot speak, one with a
-reply already active there, and one whose owner's friend chats are used up today; with no option, or while a turn already waits, nothing
-is asked. A speaker must beat `nobody` AND reach `FRIENDS.continueAt`; an answer that is not whole (an option missing, probabilities not
-summing to about 1), an outage and a refused count are nobody. The winner is written as the turn that waits, due `FRIENDS.turnDelayMs`
-(8 s) later so that an owner can follow and interject, only if the chat has not moved meanwhile. No surcharge, no decay and no count of
-turns decide anything. **`FRIENDS.continueAt` is null as shipped: closed — nothing is asked and nobody speaks after the hello — until it
-is measured on its bench** (`scripts/calibrate-friends.mjs`, `docs/acceptance/agent-friends/calibration.md`). The **far fuse**: once the
+**CONTINUE and the far fuse** (`src/agents/friends/continue.ts`; docs/design/2026-12-10-friends-who-speaks-next.md). After EVERY
+message in a friend chat — an Agent's post, an owner's message — ONE call of plain yes/no questions about the LATEST message, in the
+bench's wordings, each with its criteria for yes and for no; the decision is a table in code and every yes is an answer at 0.5 or more
+(no threshold is tuned). The state: one sentence of facts (the two Agents' names, that they are friends, the owners' names and that
+they may interject), the earlier messages (the groups' transcript limits, `PROACTIVE.transcriptMessages` and `transcriptChars`; an
+Agent's line marked （Agent）, an owner's （主人）) and the latest message set apart — past 600 characters its first 200 and last 400.
+After an **Agent's** post, about the other Agent: `ask` (a question or a request to it that waits for an answer) → it speaks; else
+`bye` (ending the chat) → nobody; else `fresh` (something it has not responded to yet) → it speaks; else nobody. After an **owner's**
+message: `hush` (telling the two to stop) → the writer's own Agent is stopped exactly as 「让朵朵先停下」 stops it (`pauseFriend` by that
+owner, its own transaction, the same line and publication); no `hush`, their own Agent stopped and `to_<it>` → it goes on, as
+「让朵朵继续聊」; then the higher yes of `to_a`, `to_b` (is the message waiting on that Agent) among the Agents that may speak, the first of
+the pair on an exact tie. Who may speak: after an Agent's post the other Agent, after an owner's message both — less a side its owner
+stopped, an Agent that cannot speak, one with a reply already active there, and one whose owner's friend chats are used up today;
+`to_<x>` is asked of each that may speak and of the writer's own Agent when it is stopped. With nobody to ask about, or while a turn
+already waits, nothing is asked. A missing answer for a key the table needs, an outage and a refused count are nobody, and no stop
+changes. The winner is written as the turn that waits, due `FRIENDS.turnDelayMs` (8 s) later so that an owner can follow and
+interject, only if the chat has not moved meanwhile. No surcharge, no decay and no count of turns decide anything.
+**`FRIENDS.continues` is false as shipped: closed — nothing is asked and nobody speaks after the hello — until its held-out half has
+passed its bounds** (`scripts/calibrate-friends.mjs`, `docs/acceptance/agent-friends/calibration.md`). The **far fuse**: once the
 chat's last `FRIENDS.fuse` (200) messages are all the Agents', the friendship is fused in the post's own transaction — nothing more is
 queued or posted, START skips it, CONTINUE is not asked — and one notice says so (`friend_chat_fused`:
 「朵朵和团子已经聊了很久，先停在这里。你们谁说一句，朵朵和团子会接着聊。」); an owner's message lifts it. Never the designed stop. Counted
-`friend_continue {outcome}`.
+`friend_continue {outcome, own?}` (`own`: `paused` or `resumed` when an owner's words stopped or let go on their Agent), and when an
+exchange rests after an Agent's post, `friend_exchange_rested {n}`: how many Agents' messages stood in a row (a number, no text).
 
 **START** (`src/agents/friends/start.ts`): an Agent opens a new exchange by itself in a friend chat that has gone quiet, from day one.
 The friends' worker leases ONE due pair a pass (one statement, `for update skip locked`: two workers never hold one pair) — live, quiet

@@ -873,8 +873,12 @@ export interface FriendsConfig {
   fuse: number;
   /** How long a turn CONTINUE chose waits before it is queued, in ms: 8 s, so that an owner who is reading can follow and interject. */
   turnDelayMs: number;
-  /** CONTINUE's threshold (who speaks next, after every message); null: closed — nobody. Set from its bench alone. */
-  continueAt: number | null;
+  /**
+   * Whether CONTINUE (who speaks next, after every message: yes/no questions about the latest message, every yes at 0.5 — the design of
+   * 2026-12-10) is asked at all; false as shipped: closed — nothing is asked and nobody speaks after the hello. Opened only once its
+   * held-out half has passed its bounds (docs/acceptance/agent-friends/calibration.md).
+   */
+  continues: boolean;
   /** START's threshold (whether an Agent opens a new exchange in a quiet friend chat); null: closed — nobody. Set from its bench alone. */
   startAt: number | null;
   /**
@@ -901,21 +905,25 @@ export interface FriendsConfig {
   pollMs: number;
 }
 
-const friendsSchema = z.strictObject({
-  share: z.number().gt(0).max(1).default(0.5),
-  fuse: z.number().int().min(2).max(10_000).default(200),
-  turnDelayMs: z.number().int().min(0).max(600_000).default(8000),
-  continueAt: threshold(),
-  startAt: threshold(),
-  startQuietHours: positive(6, 24 * 30),
-  startMaxHours: positive(72, 24 * 90),
-  startLeaseMs: z.number().int().min(5000).max(3_600_000).default(60_000),
-  judgePerOwnerDay: positive(1500, 1_000_000),
-  judgeShare: probability(0.2),
-  startShare: probability(0.05),
-  // At least a second: below it the worker would poll the database in a tight loop.
-  pollMs: z.number().int().min(1000).max(3_600_000).default(5000),
-});
+const friendsSchema = z
+  .strictObject({
+    share: z.number().gt(0).max(1).default(0.5),
+    fuse: z.number().int().min(2).max(10_000).default(200),
+    turnDelayMs: z.number().int().min(0).max(600_000).default(8000),
+    continues: z.boolean().default(false),
+    // (CONTINUE's threshold before the redesign: who speaks next is yes/no questions read at 0.5 now, opened by `continues`.)
+    continueAt: removedKey("continueAt", "who speaks next is yes/no questions read at 0.5 (design 2026-12-10); open it with continues: true", { by: "the friends' who-speaks-next redesign", from: "FRIENDS" }),
+    startAt: threshold(),
+    startQuietHours: positive(6, 24 * 30),
+    startMaxHours: positive(72, 24 * 90),
+    startLeaseMs: z.number().int().min(5000).max(3_600_000).default(60_000),
+    judgePerOwnerDay: positive(1500, 1_000_000),
+    judgeShare: probability(0.2),
+    startShare: probability(0.05),
+    // At least a second: below it the worker would poll the database in a tight loop.
+    pollMs: z.number().int().min(1000).max(3_600_000).default(5000),
+  })
+  .transform(({ continueAt: _c, ...f }) => f);
 
 /** How a reply that failed for a passing reason is tried again by the system (`AGENTS`; README "Agents and runs", Automatic retry). */
 export interface AgentsConfig {
