@@ -215,7 +215,7 @@ async function apiKeyOf(io: MainIo, site: string, fromEnv: string | null, wanted
   return { key: got.key, from: got.from };
 }
 
-/** (§5) The keys this window holds: one per vendor of the products it serves, each asked (or found) as `apiKeyOf` says. */
+/** (§5) The keys this window holds: one per vendor of `records` — the products it serves that are on this computer — each asked (or found) as `apiKeyOf` says. */
 async function keysOf(io: MainIo, site: string, fromEnv: Readonly<Record<string, string>>, wanted: boolean, records: readonly ProductRecord[]): Promise<{ held: Record<string, HeldKey> } | { exit: number }> {
   const held: Record<string, HeldKey> = {};
   for (const vendor of vendorsOf(records)) {
@@ -260,9 +260,12 @@ export async function main(argv: string[], io: MainIo): Promise<number> {
     if (keys.length < kept.length) io.print(SAY.unknownProduct);
     if (keys.length === 0) return 1;
     const records = [...new Set(keys.map((k) => recordOf(products, k.product)!))];
-    const model = modelFor(records, args.model);
+    // (Review BLOCK 5) A product not on this computer is served — its runs end `product_missing` — but nothing is asked or checked for it:
+    // no key of its vendor read or asked for, no `--model` held against it. Its pairing never stops the window, nor prompts.
+    const here = records.filter((r) => found.get(r.id) !== null);
+    const model = modelFor(here, args.model);
     if ("refused" in model) return io.print(model.refused), 2;
-    const held = await keysOf(io, site, fromEnv, args.key === true, records);
+    const held = await keysOf(io, site, fromEnv, args.key === true, here);
     if ("exit" in held) return held.exit;
     return io.connect({ site, keys, served: servedOf(records, model.model), held: held.held });
   }

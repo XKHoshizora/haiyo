@@ -184,8 +184,9 @@ describe("(3) the machine's name and the same six digits; 确认 sends them", ()
     expect(text()).not.toContain(CODE);
     expect(d.sent.some(([k]) => k === "confirm")).toBe(false);
     press("确认");
-    // (Connector-several-products §2) With the product chosen on the card: the site binds the connection to it.
-    await until(() => expect(d.sent.find(([k]) => k === "confirm")).toEqual(["confirm", CODE, { check: "048213", product: "claude_code" }]));
+    // (Connector-several-products §2) Claude Code chosen: no product named — what both the site before products and the one with them bind
+    // then, so a page left open across a service taken back still confirms.
+    await until(() => expect(d.sent.find(([k]) => k === "confirm")).toEqual(["confirm", CODE, { check: "048213" }]));
   });
 
   it("a 确认 answered after 返回 moves nothing on: the card stays where 返回 took it, and the next pairing is its own (W12fin, last line)", async () => {
@@ -335,7 +336,23 @@ describe("pairing an Agent that exists again (重新连接)", () => {
     expect(d.sent[0]).toEqual(["pair", AG]);
     press("确认");
     await until(() => expect(onPaired).toHaveBeenCalledWith({ connectionId: CONN, machine: "Mei 的笔记本", os: "windows" }));
-    expect(d.sent.find(([k]) => k === "confirm")).toEqual(["confirm", CODE, { check: "048213", product: "claude_code" }]);
+    expect(d.sent.find(([k]) => k === "confirm")).toEqual(["confirm", CODE, { check: "048213" }]);
+  });
+
+  it("an Agent of another product: 确认 names it (the site binds the connection to it)", async () => {
+    const d = double({ views: [open, claimed({ products: ["codex"] })] });
+    const onPaired = vi.fn();
+    render(
+      <StoreProvider>
+        <div className="connect-agent">
+          <PairingStep product="codex" agentId={AG} routes={d.routes} pollMs={0} onPaired={onPaired} />
+        </div>
+      </StoreProvider>,
+    );
+    await until(() => expect(text()).toContain("电脑上显示的是 048213 吗？"));
+    press("确认");
+    await until(() => expect(onPaired).toHaveBeenCalledWith({ connectionId: CONN, machine: "Mei 的笔记本", os: "windows" }));
+    expect(d.sent.find(([k]) => k === "confirm")).toEqual(["confirm", CODE, { check: "048213", product: "codex" }]);
   });
 });
 

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { systemTool } from "./proc.ts";
+import { helperEnv, systemTool } from "./proc.ts";
 import { dataDir, privateEmpty, type CommandRunner } from "./protocol/key.ts";
 
 /**
@@ -94,26 +94,25 @@ function forgottenSince(dir: string, site: string, at: number, vendor?: string):
 }
 /**
  * What is kept: the site and the key, as one base64 line (no quoting anywhere; a key for another site is no key) — for the vendor kept
- * before vendors exactly that, as then; for any other the vendor too (a key kept for another vendor is no key).
+ * before vendors exactly that, as then; for any other the vendor too. Read back only as written (review BLOCK 4): the entry kept before
+ * vendors only when its payload carries NO vendor field, every other only when its payload names exactly that vendor — a payload of one
+ * vendor's, put under another's entry (the one kept before vendors included), is no key.
  */
 const encode = (site: string, key: string, vendor: string = VENDOR_ID_BEFORE_VENDORS): string =>
   Buffer.from(JSON.stringify(vendor === VENDOR_ID_BEFORE_VENDORS ? { site, key } : { site, vendor, key }), "utf8").toString("base64");
 function decode(text: string, site: string, vendor: string = VENDOR_ID_BEFORE_VENDORS): string | null {
   try {
-    const o = JSON.parse(Buffer.from(text.trim(), "base64").toString("utf8")) as { site?: unknown; key?: unknown; vendor?: unknown };
-    if (vendor !== VENDOR_ID_BEFORE_VENDORS && o.vendor !== vendor) return null;
+    const o = JSON.parse(Buffer.from(text.trim(), "base64").toString("utf8")) as { site?: unknown; key?: unknown; vendor?: unknown } | null;
+    if (typeof o !== "object" || o === null) return null;
+    if (vendor === VENDOR_ID_BEFORE_VENDORS ? Object.hasOwn(o, "vendor") : o.vendor !== vendor) return null;
     return o.site === site && typeof o.key === "string" && o.key.trim() !== "" ? o.key : null;
   } catch {
     return null;
   }
 }
 
-/** The OS basics a helper child keeps (what `security`, `secret-tool` and PowerShell need to find the account's store) — nothing else. */
-const HELPER_ENV = ["PATH", "SystemRoot", "windir", "SystemDrive", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP", "USERNAME", "USERDOMAIN", "HOME", "USER", "LOGNAME", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"];
-export function helperEnv(parent: NodeJS.ProcessEnv = process.env): Record<string, string> {
-  const keep = new Set(HELPER_ENV.map((k) => k.toUpperCase()));
-  return Object.fromEntries(Object.entries(parent).filter((e): e is [string, string] => e[1] !== undefined && keep.has(e[0].toUpperCase())));
-}
+/** The OS basics a helper child keeps (proc.ts `helperEnv`: what `security`, `secret-tool` and PowerShell need to find the account's store) — nothing else. */
+export { helperEnv };
 /** How long a keychain / DPAPI helper is given. */
 export const HELPER_MS = 15_000;
 /** Runs a helper (argv, never a shell), the secret only on its stdin, in a scrubbed environment. */

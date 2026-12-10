@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
 import { describe, it } from "node:test";
-import { killTree, type KillDeps } from "../src/proc.ts";
+import { killTree, runTool, type KillDeps } from "../src/proc.ts";
 
 /** pid 4243: Windows pids are multiples of 4, so this one names no process even if a kill ever went to the real system. */
 const child = (o: { exited?: boolean } = {}) => ({ pid: 4243, exitCode: o.exited ? 0 : null, signalCode: null, kill: () => true }) as unknown as ChildProcess;
@@ -107,6 +107,30 @@ describe("killTree", () => {
   it("Windows: taskkill that could not run at all (null) with the root alive is reported", async () => {
     const { deps } = windows([null], Number.POSITIVE_INFINITY);
     assert.equal(await killTree(child(), deps), false);
+  });
+});
+
+describe("the helpers' environment (review BLOCK 3)", () => {
+  it("the pairing key store's helpers and taskkill's spawn inherit only the allowlisted basics: a key variable of a vendor this connector does not know is not passed", async () => {
+    const { spawnSync } = await import("node:child_process");
+    const { runCommand } = await import("../src/protocol/key.ts");
+    const FOREIGN = ["OPENAI_API_KEY", "HY_TEST_FOREIGN_TOKEN"];
+    const saved = FOREIGN.map((k) => process.env[k]);
+    for (const k of FOREIGN) process.env[k] = `sk-foreign-${k.length}`;
+    // What the child sees: the parent's foreign variables (by name), and whether PATH reached it.
+    const seen = `const e = Object.keys(process.env); process.stdout.write(JSON.stringify({ foreign: e.filter((k) => /OPENAI|HY_TEST_FOREIGN/i.test(k)), path: e.some((k) => k.toUpperCase() === "PATH") }))`;
+    try {
+      // (The parent holds them: a child started the ordinary way would see both.)
+      assert.deepEqual(JSON.parse(spawnSync(process.execPath, ["-e", seen], { encoding: "utf8" }).stdout).foreign.sort(), [...FOREIGN].sort());
+      const r = runCommand(process.execPath, ["-e", seen]);
+      assert.equal(r.ok, true);
+      assert.deepEqual(JSON.parse(r.stdout), { foreign: [], path: true });
+      // taskkill's runner (proc.ts `runTool`): the child exits 3 if it sees either, 4 without PATH.
+      const exits = `const e = Object.keys(process.env); process.exit(e.some((k) => /OPENAI|HY_TEST_FOREIGN/i.test(k)) ? 3 : e.some((k) => k.toUpperCase() === "PATH") ? 0 : 4)`;
+      assert.equal(await runTool(process.execPath, ["-e", exits]), 0);
+    } finally {
+      FOREIGN.forEach((k, i) => (saved[i] === undefined ? delete process.env[k] : (process.env[k] = saved[i])));
+    }
   });
 });
 

@@ -801,8 +801,8 @@ describe("the 连接 card's handlers (§8.4; W1 carried K8): against the design'
     await elapse(2000);
     expect(card().textContent).toContain("电脑上显示的是 105822 吗？把「Mei 的新电脑 · macOS」连接到你的账号？");
     await click(inCard().getByRole("button", { name: "确认" }));
-    // (Connector-several-products §2) With the Agent's own product: the site binds the new connection to it.
-    expect(sent.find((s) => s.key === "POST /api/external/pairings/WXYZ6789/confirm").body).toEqual({ check: "105822", product: "claude_code" });
+    // (Connector-several-products §2) A Claude Code Agent: no product named — the site binds the new connection to the Agent's own.
+    expect(sent.find((s) => s.key === "POST /api/external/pairings/WXYZ6789/confirm").body).toEqual({ check: "105822" });
     expect(card().textContent).toContain("已重新连接到「Mei 的新电脑」。");
     expect(card().textContent).toContain("已连接");
   });

@@ -18,7 +18,7 @@ import type { BuildOptions, BuiltProduct, ProductRecord, RunEnd, RunInput, Vendo
 import { ConnectorClient, SUBPROTOCOL } from "../src/protocol/client.ts";
 import { FileKeyStore, newKey, type KeyStore, type StoredKey } from "../src/protocol/key.ts";
 import { pairingCheck, waitForConfirmation } from "../src/protocol/pairing.ts";
-import type { WsSocket } from "../src/protocol/ws.ts";
+import type { OpenSocket, WsSocket } from "../src/protocol/ws.ts";
 import { takeApiKeys } from "../src/secret.ts";
 import { envelope, mcp, removeDir, tempDir } from "./helpers.ts";
 
@@ -112,7 +112,8 @@ class MemoryStore implements KeyStore {
 const conn = (n: number) => `20000000-0000-4000-8000-00000000000${n}`;
 const stored = (n: number, product?: string): StoredKey => ({ site: SITE, connectionId: conn(n), generation: 1, privateKey: newKey(), ...(product === undefined ? {} : { product }) });
 
-function io(o: { products: readonly ProductRecord[]; env?: Record<string, string>; pasted?: Record<string, string>; connect?: MainIo["connect"] }) {
+/** `noTerminal`: the window's input is no terminal (a key cannot be asked for: `cannot_hide`, as `readHidden` answers it). */
+function io(o: { products: readonly ProductRecord[]; env?: Record<string, string>; pasted?: Record<string, string>; connect?: MainIo["connect"]; noTerminal?: boolean }) {
   const printed: string[] = [];
   const asked: string[] = [];
   const keyAsked: string[] = [];
@@ -125,6 +126,7 @@ function io(o: { products: readonly ProductRecord[]; env?: Record<string, string
     takeKeys: () => ({ ...(o.env ?? {}) }),
     askKey: async (q) => {
       keyAsked.push(q);
+      if (o.noTerminal === true) return { kind: "cannot_hide" };
       const vendor = Object.keys(o.pasted ?? {}).find((name) => q.includes(name));
       return { kind: "typed", value: vendor === undefined ? "" : o.pasted![vendor]! };
     },
@@ -198,32 +200,51 @@ const offerFrame = (o: { billing?: string; budgetUsd?: number } = {}) => {
   };
 };
 
-/** A window run by `connectForReal` against in-memory sockets: each link by the connection that authenticated on it. */
-async function window(plan: WindowPlan, apiKeys: ApiKeyStore = new VendorKeys()) {
-  const root = join(tempDir("hy-products-"), "hy");
-  dirs.push(root);
+/** An in-memory site: every socket a window opens (`open`), each found by the connection that authenticated on it (`of`). */
+function memorySite() {
   const links: Link[] = [];
-  const printed: string[] = [];
-  const done = connectForReal((l) => printed.push(l), undefined, root, apiKeys, async (_url, protocol) => {
+  const open: OpenSocket = async (_url, protocol) => {
     assert.equal(protocol, SUBPROTOCOL);
     const l = new Link();
     links.push(l);
     return l;
-  })(plan);
-  await settle();
-  for (const l of links) l.deliver({ type: "hello", nonce: "n", serverTime: new Date().toISOString(), minVersion: "1.2.0" });
-  await settle();
+  };
+  /** Each socket opened so far greeted (`hello`): the window authenticates on it. */
+  const hello = async (): Promise<void> => {
+    await settle();
+    for (const l of links) l.deliver({ type: "hello", nonce: "n", serverTime: new Date().toISOString(), minVersion: "1.2.0" });
+    await settle();
+  };
   const of = (connectionId: string): Link => {
     const l = links.find((x) => x.auth?.connectionId === connectionId);
     assert.ok(l, `a socket of ${connectionId}`);
     return l!;
   };
-  /** Every connection ended (as by another window taking over): the window's own end. */
-  const close = async (): Promise<number> => {
+  /** Every connection ended (as by another window taking over). */
+  const close = (): void => {
     for (const l of links) l.close(4409);
+  };
+  return { links, open, hello, of, close };
+}
+/** A run root of a test's own. */
+function runRoot(): string {
+  const root = join(tempDir("hy-products-"), "hy");
+  dirs.push(root);
+  return root;
+}
+
+/** A window run by `connectForReal` against in-memory sockets (`store`: the pairing keys it may forget — none when absent). */
+async function window(plan: WindowPlan, apiKeys: ApiKeyStore = new VendorKeys(), store?: Pick<KeyStore, "forget" | "load">) {
+  const s = memorySite();
+  const printed: string[] = [];
+  const done = connectForReal((l) => printed.push(l), store, runRoot(), apiKeys, s.open)(plan);
+  await s.hello();
+  /** Every connection ended: the window's own end. */
+  const close = async (): Promise<number> => {
+    s.close();
     return done;
   };
-  return { links, printed, of, close, done };
+  return { links: s.links, printed, of: s.of, close, done };
 }
 /** `offer` on link `l`: accepted by the connector, then the site's `run.accepted` — the product starts. */
 async function run(l: Link, offer: ReturnType<typeof offerFrame>): Promise<void> {
@@ -282,6 +303,19 @@ describe("the products this connector knows", () => {
     // A payload of one vendor is no key of another's.
     kept[`apikey-fakevendortwo-${digest}`] = kept[`apikey-fakevendorone-${digest}`]!;
     assert.equal(store.load(SITE, "fakevendortwo"), null);
+    // (Review BLOCK 4) Nor of Anthropic's: under the entry kept before vendors, only a payload that carries NO vendor is read — another
+    // vendor's displaced there, or one naming Anthropic itself, is no key; and the payload of then, put under another vendor's, neither.
+    const anthropics = kept[`apikey-${digest}`]!;
+    kept[`apikey-${digest}`] = kept[`apikey-fakevendorone-${digest}`]!;
+    assert.equal(store.load(SITE), null);
+    assert.equal(store.load(SITE, "anthropic"), null);
+    kept[`apikey-${digest}`] = Buffer.from(JSON.stringify({ site: SITE, vendor: "anthropic", key: "sk-ant-named" }), "utf8").toString("base64");
+    assert.equal(store.load(SITE), null);
+    kept[`apikey-fakevendortwo-${digest}`] = anthropics;
+    assert.equal(store.load(SITE, "fakevendortwo"), null);
+    delete kept[`apikey-fakevendortwo-${digest}`];
+    kept[`apikey-${digest}`] = anthropics;
+    assert.equal(store.load(SITE), "sk-ant-A");
     const before = Date.now();
     assert.equal(store.forget(SITE, "fakevendorone"), "deleted");
     assert.equal(store.load(SITE), "sk-ant-A", "forgetting one vendor's leaves Anthropic's");
@@ -311,19 +345,25 @@ describe("a stored pairing's product (§2, §3)", () => {
   const der = (k = newKey()) => k.export({ format: "der", type: "pkcs8" }).toString("base64");
   const b64 = (o: unknown) => Buffer.from(JSON.stringify(o), "utf8").toString("base64");
 
-  it("both formats kept before products read as Claude Code: the one-key shape and the list of keys", () => {
-    for (const shape of [
-      { site: SITE, connectionId: conn(1), generation: 2, key: der() },
-      { site: SITE, keys: [{ connectionId: conn(1), generation: 2, key: der() }, { connectionId: conn(2), generation: 1, key: der() }] },
-    ]) {
+  it("both formats kept before products read as Claude Code: the one-key shape and the list of keys — every key of it", () => {
+    for (const [shape, expected] of [
+      [{ site: SITE, connectionId: conn(1), generation: 2, key: der() }, [[conn(1), 2, "claude_code"]]],
+      [
+        { site: SITE, keys: [{ connectionId: conn(1), generation: 2, key: der() }, { connectionId: conn(2), generation: 1, key: der() }] },
+        [
+          [conn(1), 2, "claude_code"],
+          [conn(2), 1, "claude_code"],
+        ],
+      ],
+    ] as const) {
       const dir = tempDir("hy-keys-");
       dirs.push(dir);
       writeFileSync(join(dir, entry(SITE)), b64(shape));
       const loaded = new FileKeyStore(dir, { platform: "linux" }).load(SITE);
-      assert.ok(loaded.length >= 1);
-      for (const k of loaded) assert.equal(k.product, "claude_code");
-      assert.equal(loaded[0]!.connectionId, conn(1));
-      assert.equal(loaded[0]!.generation, 2);
+      assert.deepEqual(
+        loaded.map((k) => [k.connectionId, k.generation, k.product]),
+        expected,
+      );
     }
   });
 
@@ -405,6 +445,23 @@ describe("pairing binds the product (§2)", () => {
       assert.equal(t.plans.length, 0);
       assert.match(t.printed.at(-1)!, /AI 产品/);
     }
+  });
+
+  it("a product the site names that is no name (present, not a string): refused before anything is kept — never read as the product from before", async () => {
+    const claude = { ...CLAUDE_CODE, find: () => ({ command: "C:\\fake\\claude.exe", args: [] }) };
+    for (const product of [null, 7, { id: "claude_code" }, ["claude_code"]]) {
+      const s = await site({ state: "confirmed", connectionId: conn(1), generation: 1, product });
+      const t = io({ products: [claude] });
+      assert.equal(await main(["--site", s.origin, "--pair"], t.value), 1);
+      s.close();
+      assert.deepEqual(t.store.kept, [], JSON.stringify(product));
+      assert.equal(t.plans.length, 0);
+      assert.match(t.printed.at(-1)!, /AI 产品/);
+    }
+    // The protocol: a product present and no name is reported as none this computer has (""), never as absent.
+    const said = await site({ state: "confirmed", connectionId: conn(2), generation: 3, product: 7 });
+    assert.deepEqual(await waitForConfirmation(said.origin, "ABCD2345", newKey(), { everyMs: 1 }), { state: "confirmed", connectionId: conn(2), generation: 3, product: "" });
+    said.close();
   });
 
   it("starts when at least one product it knows is here; none: said, nothing asked", async () => {
@@ -584,19 +641,62 @@ describe("the window (connectForReal): one instance per product, keys to their o
     assert.equal(await w.close(), 1);
   });
 
+  it("(review BLOCK 5) through the real start — keys collected, `--key` in no terminal: a pairing of a product not here asks no key, reads none, stops nothing; the product here answers on its remembered key, the other's runs end `product_missing`", async () => {
+    const one = fakeRecord("fake_one", V1);
+    const two = fakeRecord("fake_two", V2, { installed: false });
+    const t = io({ products: [one.record, two.record], noTerminal: true });
+    t.store.save(stored(1, "fake_one"));
+    t.store.save(stored(2, "fake_two"));
+    t.apiKeys.kept.set(`${SITE} fakevendorone`, "sk-one-remembered");
+    const s = memorySite();
+    const printed: string[] = [];
+    t.value.connect = (plan) => connectForReal((l) => printed.push(l), t.store, runRoot(), t.apiKeys, s.open)(plan);
+    const ended = main(["--site", SITE, "--key"], t.value);
+    await s.hello();
+    // Nothing asked, and only the vendor of the product here read: the missing one's prompt would have stopped the window (no terminal).
+    assert.deepEqual(t.keyAsked, []);
+    assert.deepEqual(t.apiKeys.calls, ["load fakevendorone"]);
+    assert.equal(s.links.length, 2, "both pairings connected");
+    assert.deepEqual(printed.filter((l) => l.includes("没有找到")), [ON_LINE.productMissing("假产品-fake_two")]);
+    assert.equal(one.built[0]!.opts.apiKey, "sk-one-remembered");
+    for (const [c, product] of [[1, "fake_one"], [2, "fake_two"]] as const) s.of(conn(c)).deliver({ type: "ready", socketSeq: 1, product, agents: [] });
+    await settle();
+    await run(s.of(conn(1)), offerFrame({ billing: "key", budgetUsd: 0.5 }));
+    await run(s.of(conn(2)), offerFrame());
+    assert.equal(s.of(conn(1)).sent.find((f) => f.type === "run.result")?.text, "answer of fake_one");
+    assert.deepEqual(
+      s.of(conn(2)).sent.filter((f) => f.type === "run.failed").map((f) => [f.code, f.costUsd]),
+      [["product_missing", 0]],
+    );
+    for (const l of [...t.printed, ...printed]) assert.ok(!l.includes("sk-one-remembered"));
+    s.close();
+    assert.equal(await ended, 1);
+    // Taken over, not revoked: both pairings kept.
+    assert.deepEqual(t.store.kept.map((k) => k.connectionId), [conn(1), conn(2)]);
+  });
+
   it("a `ready` naming another product stops that connection before anything is accepted — an offer that came first included; the key is kept; the others work", async () => {
     const one = fakeRecord("fake_one", V1);
     const two = fakeRecord("fake_two", V2);
-    const store = { kept: [stored(1, "fake_one"), stored(2, "fake_two")], forgets: 0 };
-    const w = await window({
-      site: SITE,
-      keys: store.kept,
-      served: [
-        { record: one.record, binary: { command: "one", args: [] }, model: "one-1" },
-        { record: two.record, binary: { command: "two", args: [] }, model: "two-1" },
-      ],
-      held: {},
-    });
+    /** The pairing keys the window may forget (a revoked connection's): every forget recorded. */
+    const store = new MemoryStore();
+    store.save(stored(1, "fake_one"));
+    store.save(stored(2, "fake_two"));
+    const forgets: string[] = [];
+    const recording = { load: (site: string) => store.load(site), forget: (site: string, id: string) => (forgets.push(id), store.forget(site, id)) };
+    const w = await window(
+      {
+        site: SITE,
+        keys: store.kept,
+        served: [
+          { record: one.record, binary: { command: "one", args: [] }, model: "one-1" },
+          { record: two.record, binary: { command: "two", args: [] }, model: "two-1" },
+        ],
+        held: {},
+      },
+      new VendorKeys(),
+      recording,
+    );
     const early = offerFrame();
     w.of(conn(1)).deliver(early);
     await settle();
@@ -610,7 +710,11 @@ describe("the window (connectForReal): one instance per product, keys to their o
     assert.ok(w.printed.includes(ON_LINE.productMismatch));
     await run(w.of(conn(2)), offerFrame());
     assert.equal(two.built[0]!.starts.length, 1, "the other connection works");
+    // The mismatched connection's key is kept: the owner pairs again; nothing of this computer's pairings is forgotten.
+    assert.deepEqual(forgets, []);
     assert.equal(await w.close(), 1);
+    assert.deepEqual(forgets, []);
+    assert.deepEqual(store.kept.map((k) => k.connectionId), [conn(1), conn(2)]);
   });
 
   it("a `ready` naming the paired product accepts what came before it, in order; a site from before products (no product) is Claude Code", async () => {
@@ -622,15 +726,44 @@ describe("the window (connectForReal): one instance per product, keys to their o
       held: {},
     });
     const first = offerFrame();
+    const second = offerFrame();
     w.of(conn(1)).deliver(first);
+    w.of(conn(1)).deliver(second);
     await settle();
+    assert.ok(!w.of(conn(1)).sent.some((f) => f.type === "run.accept"), "not before its ready");
     w.of(conn(1)).deliver({ type: "ready", socketSeq: 1, agents: [] });
     await settle();
-    assert.ok(w.of(conn(1)).sent.some((f) => f.type === "run.accept" && f.offerId === first.offerId), "accepted once ready named it");
+    assert.deepEqual(
+      w.of(conn(1)).sent.filter((f) => f.type === "run.accept").map((f) => f.offerId),
+      [first.offerId, second.offerId],
+      "both accepted once ready named it, in the order they came",
+    );
     w.of(conn(2)).deliver({ type: "ready", socketSeq: 1, product: "claude_code", agents: [] });
     await settle();
     await run(w.of(conn(2)), offerFrame());
     assert.equal(claude.built.length, 1);
+    assert.equal(await w.close(), 1);
+  });
+
+  it("an offer held before `ready` that the site cancels or calls stale meanwhile is dropped from the queue: never accepted afterwards", async () => {
+    const claude = fakeRecord("claude_code", V1);
+    const w = await window({ site: SITE, keys: [stored(1)], served: [{ record: claude.record, binary: { command: "c", args: [] }, model: "c-1" }], held: {} });
+    const kept = offerFrame();
+    const cancelled = offerFrame();
+    const stale = offerFrame();
+    const staleByAck = offerFrame();
+    for (const f of [kept, cancelled, stale, staleByAck]) w.of(conn(1)).deliver(f);
+    await settle();
+    w.of(conn(1)).deliver({ type: "run.cancel", offerId: cancelled.offerId, reason: "owner" });
+    w.of(conn(1)).deliver({ type: "run.stale", offerId: stale.offerId });
+    w.of(conn(1)).deliver({ type: "heartbeat.ack", stale: [staleByAck.offerId], runs: [] });
+    await settle();
+    w.of(conn(1)).deliver({ type: "ready", socketSeq: 1, product: "claude_code", agents: [] });
+    await settle();
+    assert.deepEqual(
+      w.of(conn(1)).sent.filter((f) => f.type === "run.accept").map((f) => f.offerId),
+      [kept.offerId],
+    );
     assert.equal(await w.close(), 1);
   });
 

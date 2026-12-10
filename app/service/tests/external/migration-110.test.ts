@@ -54,11 +54,12 @@ describe("110: Claude Code on a subscription in the full form", () => {
     // Made under this code: Claude Code on a subscription is full. Beside it, what neither step may touch: another product, another
     // billing, another form (the unconfined one, with its owner's choice).
     const made = await externalAgent("claude_code", "subscription", "full");
-    const codex = await externalAgent("codex", "subscription", "full");
     const key = await externalAgent("claude_code", "key", "full");
     const unconfined = await externalAgent("claude_code", "subscription", "unconfined", "all");
     try {
       await undoAfter(url, NAME);
+      // (Another product's Agent made once the later migrations are undone: 125's Down refuses while one is not deleted.)
+      const codex = await externalAgent("codex", "subscription", "full");
       await undoMigration(url, NAME, sure);
       expect(await last()).toBe(BEFORE);
       // The Down: Claude Code on a subscription back in 仅主人, also the one made after the Up; the others as they were.

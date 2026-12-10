@@ -11,6 +11,27 @@ export const DETACH = process.platform !== "win32";
 export const systemTool = (name: string): string => join(process.env.SystemRoot ?? process.env.windir ?? "C:\\Windows", "System32", name);
 
 /**
+ * THE HELPERS' ENVIRONMENT: the OS basics a helper child keeps (what `security`, `secret-tool`, PowerShell, `icacls`, `whoami` and
+ * `taskkill` need to find the account and its store) — nothing else. Every helper the connector starts gets this and never the window's
+ * own environment: a vendor's key variable this connector does not know (so did not take out, main.ts `run`) is never inherited (review
+ * BLOCK 3), nor a token or anything else of the owner's shell.
+ */
+const HELPER_ENV = ["PATH", "SystemRoot", "windir", "SystemDrive", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP", "USERNAME", "USERDOMAIN", "HOME", "USER", "LOGNAME", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"];
+export function helperEnv(parent: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const keep = new Set(HELPER_ENV.map((k) => k.toUpperCase()));
+  return Object.fromEntries(Object.entries(parent).filter((e): e is [string, string] => e[1] !== undefined && keep.has(e[0].toUpperCase())));
+}
+
+/** Runs a system tool (argv, never a shell, nothing on its stdin or out of it) in the helpers' environment; its exit status, or null if it could not run. */
+export function runTool(cmd: string, args: string[]): Promise<number | null> {
+  return new Promise((resolve) => {
+    const k = spawn(cmd, args, { stdio: "ignore", windowsHide: true, env: helperEnv() });
+    k.on("error", () => resolve(null));
+    k.on("exit", (code) => resolve(code));
+  });
+}
+
+/**
  * How long a kill is given to be seen done, per attempt (review #13). SIGKILL / TerminateProcess cannot be refused; what remains after them
  * is the system tearing the processes down and reaping them, which takes milliseconds. A tree still there after this is held by something
  * a retry will not move — reported, never assumed gone.
@@ -34,12 +55,7 @@ export interface KillDeps {
 const realDeps: KillDeps = {
   platform: process.platform,
   signal: (pid, sig) => void process.kill(pid, sig),
-  taskkill: (args) =>
-    new Promise((resolve) => {
-      const k = spawn(systemTool("taskkill.exe"), args, { stdio: "ignore", windowsHide: true });
-      k.on("error", () => resolve(null));
-      k.on("exit", (code) => resolve(code));
-    }),
+  taskkill: (args) => runTool(systemTool("taskkill.exe"), args),
   alive: (pid) => {
     try {
       process.kill(pid, 0);

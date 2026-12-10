@@ -38,7 +38,7 @@ export interface Claim {
 export type Claimed = { ok: true; check: string } | { ok: false; why: "not_found" | "check_mismatch" | "unreachable" };
 /**
  * How a claim stands. `confirmed`: the connection, and the product the site bound it to (connector-several-products §2) — as the site said
- * it, absent from a site that says none (main.ts reads that as `PRODUCT_BEFORE_PRODUCTS`).
+ * it, absent from a site that says none (main.ts reads that as `PRODUCT_BEFORE_PRODUCTS`), `""` when what it said is no name.
  */
 export type PairState = { state: "waiting" } | { state: "confirmed"; connectionId: string; generation: number; product?: string } | { state: "void" } | { state: "expired" };
 
@@ -73,7 +73,10 @@ export async function pairingStatus(site: string, code: string, key: KeyObject):
   if (r === null || r.status !== 200) return null;
   const s = r.json as Partial<{ state: string; connectionId: string; generation: number; product: unknown }> | null;
   if (s?.state === "confirmed" && typeof s.connectionId === "string" && Number.isSafeInteger(s.generation)) {
-    return { state: "confirmed", connectionId: s.connectionId, generation: s.generation!, ...(typeof s.product === "string" ? { product: s.product } : {}) };
+    // ABSENT, the product is a site's from before products (main.ts: the one product there was); present, it must be a name — anything
+    // else is no product this connector could hold, read as none it has (main.ts keeps nothing then), never as the one from before.
+    const product = s.product === undefined ? {} : { product: typeof s.product === "string" ? s.product : "" };
+    return { state: "confirmed", connectionId: s.connectionId, generation: s.generation!, ...product };
   }
   if (s?.state === "waiting" || s?.state === "void" || s?.state === "expired") return { state: s.state };
   return null;

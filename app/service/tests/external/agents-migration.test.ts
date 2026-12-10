@@ -30,11 +30,15 @@ async function agent(owner: Actor): Promise<{ id: string; conversationId: string
 }
 const external = (id: string) =>
   db.query("update agents set producer = 'external', model_source = null, site_model_id = null, provider_id = null, provider_model = null where principal_id = $1", [id]);
-async function connect(owner: Actor, agentId: string): Promise<string> {
-  const c = await db.query<{ id: string }>("insert into external_connections (owner_id, kind, machine, public_key) values ($1, 'connector', 'laptop', 'pk') returning id", [owner.id]);
+/** `agentId` on a new connection of `owner`'s, as an Agent of `product` (Codex unless named). The connection's id. */
+async function connect(owner: Actor, agentId: string, product = "codex"): Promise<string> {
+  const c = await db.query<{ id: string }>(
+    "insert into external_connections (owner_id, kind, machine, public_key, product) values ($1, 'connector', 'laptop', 'pk', $2) returning id",
+    [owner.id, product],
+  );
   await db.query(
-    "insert into external_agents (agent_id, connection_id, product, family, route, billing, billing_seen, form) values ($1, $2, 'codex', 'local', 'cli', 'subscription', 'unknown', 'owner_only')",
-    [agentId, c.rows[0]!.id],
+    "insert into external_agents (agent_id, connection_id, product, family, route, billing, billing_seen, form) values ($1, $2, $3, 'local', 'cli', 'subscription', 'unknown', 'owner_only')",
+    [agentId, c.rows[0]!.id, product],
   );
   return c.rows[0]!.id;
 }
@@ -160,7 +164,8 @@ describe("103: the external Agents' records", () => {
     const owner = await person();
     const x = await agent(owner);
     await external(x.id);
-    await connect(owner, x.id);
+    // (Claude Code's: 125's Down, undone on the way, refuses while an Agent of another product is not deleted.)
+    await connect(owner, x.id, "claude_code");
     const r = await run(x, owner, undefined, true);
     const exists = async (t: string) => (await db.query<{ t: string | null }>("select to_regclass($1)::text as t", [`public.${t}`])).rows[0]!.t !== null;
     const column = async (t: string, c: string) => ((await db.query("select 1 from information_schema.columns where table_name = $1 and column_name = $2", [t, c])).rowCount ?? 0) > 0;

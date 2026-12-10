@@ -422,9 +422,10 @@ export class ConnectorClient {
     this.emit({ type: "result_sent", offerId });
   }
 
-  /** `run.cancel` / `run.stale` for an offer: forgotten if pending, killed if running. */
+  /** `run.cancel` / `run.stale` for an offer: forgotten if held before `ready` or pending (never accepted afterwards), killed if running. */
   protected onStale(offerId: unknown, why: "stale" | "cancel", reason?: string): void {
     if (typeof offerId !== "string") return;
+    this.early = this.early.filter((f) => f.offerId !== offerId);
     this.pending.delete(offerId);
     this.results.delete(offerId);
     const r = this.running.get(offerId);

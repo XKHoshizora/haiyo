@@ -3,7 +3,7 @@ import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, typ
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { systemTool } from "../proc.ts";
+import { helperEnv, systemTool } from "../proc.ts";
 import { PRODUCT_BEFORE_PRODUCTS } from "../products/ids.ts";
 
 /**
@@ -215,8 +215,9 @@ export class FileKeyStore implements KeyStore {
 
 /** Runs a command (argv, never a shell), `input` on its stdin. `status`: its exit status when it ran (null: it did not start, or was killed). */
 export type CommandRunner = (cmd: string, args: string[], input?: string) => { ok: boolean; stdout: string; status?: number | null };
+/** The pairing key's store's helpers (`security`, `secret-tool`, `icacls`, `whoami`), in the helpers' environment (proc.ts `helperEnv`). */
 export const runCommand: CommandRunner = (cmd, args, input) => {
-  const r = spawnSync(cmd, args, { input, encoding: "utf8", windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+  const r = spawnSync(cmd, args, { input, encoding: "utf8", env: helperEnv(), windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
   return { ok: r.status === 0 && r.error === undefined, stdout: r.stdout ?? "", status: r.error === undefined ? r.status : null };
 };
 

@@ -59,6 +59,8 @@ export const CONNECT_FORGET_COMMAND = (origin = window.location.origin) => `${CO
  * subscription or API key it runs on.
  */
 const PRODUCT_META = Object.freeze({ claude_code: Object.freeze({ vendor: "Anthropic", processor: "Anthropic" }) });
+/** The one product there was before products: what a site binds a connection to when 确认 names none. */
+const PRODUCT_BEFORE_PRODUCTS = "claude_code";
 const FORM_NAMES = new Set(["full", "owner_only"]);
 /** A site that says nothing of what it offers (from before key billing): what it offered then — Claude Code on a subscription, 全部功能. */
 const BEFORE_OFFERS = Object.freeze([{ product: "claude_code", forms: Object.freeze({ subscription: "full" }) }]);
@@ -321,8 +323,10 @@ export function PairingStep({ product, agentId = null, routes = CONNECT_ROUTES, 
     // Reported even if unmounted meanwhile, so a re-pair still updates the store.
     const paired = (connectionId) => onPaired({ connectionId, machine: claim.machine, os: claim.os });
     try {
-      // (§2) The product chosen on this card goes with 确认: the site binds the connection to it (an Agent paired again: its own).
-      const answer = await routes.confirm(code, { check: claim.check, product });
+      // (§2) The product chosen on this card goes with 确认: the site binds the connection to it (an Agent paired again: its own). Claude
+      // Code's is left out — the one a site from before products binds, and the one a site with them binds when none is named — so a page
+      // left open across a service taken back confirms as before (the older service refuses a body naming one).
+      const answer = await routes.confirm(code, product === PRODUCT_BEFORE_PRODUCTS ? { check: claim.check } : { check: claim.check, product });
       // The connection made: 确认's answer if it carries it, else the pairing as it stands now.
       const connectionId = typeof answer?.connectionId === "string" ? answer.connectionId : await confirmedAs();
       if (connectionId === null) {
