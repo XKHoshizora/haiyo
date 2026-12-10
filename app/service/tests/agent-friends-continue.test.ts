@@ -395,11 +395,11 @@ describe("no answer is nobody, and changes no stop", () => {
         await turn(`你好 ${how}`);
         expect([how, (await waiting(p.id)).turn_agent]).toEqual([how, null]);
       }
-      // A partial answer whose missing keys the table never reaches still decides: ask alone is enough.
+      // Every question that was sent must be answered: a yes with the other answers missing decides nothing.
       const p = await friends();
       answers({ ask: 0.9 });
       await turn("你喜欢什么颜色？");
-      expect(await waiting(p.id)).toMatchObject({ turn_agent: p.y.id });
+      expect((await waiting(p.id)).turn_agent).toBeNull();
     } finally {
       restore();
     }

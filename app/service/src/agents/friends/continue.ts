@@ -125,6 +125,9 @@ function yes(answers: ReadonlyMap<string, Answer>, key: string): boolean | null 
   return p === null ? null : p >= YES;
 }
 
+/** Whether every question that was sent has its yes/no answer: a partial answer decides nothing (nobody speaks, no stop changes). */
+export const answeredAll = (answers: ReadonlyMap<string, Answer>, questions: readonly Question[]): boolean => questions.every((q) => probabilityOf(answers, q.key) !== null);
+
 /**
  * After an Agent's message: whether the other Agent speaks (true) or nobody does (false); null when a key the table reaches was not
  * answered (nobody, too). `ask` → yes (a request left at a goodbye is still answered); `bye` → no; `fresh` → yes; otherwise no.
@@ -402,8 +405,9 @@ export async function decideContinue(deps: ContinueDeps, at: { friendshipId: str
     if ((await reserveFriendCalls(deps, chat.sides[mine]!.ownerId, 1, "continue")) !== null) return rest("refused");
     const lines = await continueLines(db, at.conversationId, at.seq, config.proactive);
     if (lines === null) return done({ nobody: "stale" });
-    const answers = await askFriendJudge(deps, continueState(names, lines.earlier, lines.latest), [askQuestion(other.name), byeQuestion(), freshQuestion(other.name)]);
-    const speaks = answers === null ? null : afterAgent(answers);
+    const questions = [askQuestion(other.name), byeQuestion(), freshQuestion(other.name)];
+    const answers = await askFriendJudge(deps, continueState(names, lines.earlier, lines.latest), questions);
+    const speaks = answers === null || !answeredAll(answers, questions) ? null : afterAgent(answers);
     if (speaks === null) return rest("no_answer");
     if (!speaks) return rest("judged");
     return done(await writeTurn(deps, at, chat.revision, other.agentId));
@@ -417,8 +421,9 @@ export async function decideContinue(deps: ContinueDeps, at: { friendshipId: str
   if ((await reserveFriendCalls(deps, sender.senderId, 1, "continue")) !== null) return done({ nobody: "refused" });
   const lines = await continueLines(db, at.conversationId, at.seq, config.proactive);
   if (lines === null) return done({ nobody: "stale" });
-  const answers = await askFriendJudge(deps, continueState(names, lines.earlier, lines.latest), [hushQuestion(), ...about.map((i) => toQuestion(i, chat.sides[i]!.name))]);
-  const decided = answers === null ? null : afterOwner(answers, sides, mine);
+  const questions = [hushQuestion(), ...about.map((i) => toQuestion(i, chat.sides[i]!.name))];
+  const answers = await askFriendJudge(deps, continueState(names, lines.earlier, lines.latest), questions);
+  const decided = answers === null || !answeredAll(answers, questions) ? null : afterOwner(answers, sides, mine);
   if (decided === null) return done({ nobody: "no_answer" });
   if (decided.stop !== null) {
     // The owner's stop (or go-on) in words is their button's: the same act, by them, in its own transaction, published as it is.

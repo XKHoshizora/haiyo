@@ -132,7 +132,8 @@ const wordingHash = (bench) =>
 
 // ---------- the production forms (continue.ts `continueState` and the questions, start.ts `startRequest`)
 
-const oneLine = (text) => String(text).replace(/\s+/g, ' ').trim()
+// prompt.ts `oneLine`: every run of VERTICAL space one space, trimmed — other spaces (an ideographic one) stay as written.
+const oneLine = (text) => String(text).replace(/[\n\v\f\r\x85\p{Zl}\p{Zp}]+/gu, ' ').trim()
 const cut = (text) => Array.from(oneLine(text)).slice(0, TRANSCRIPT.chars).join('')
 /** continue.ts `latestText`. */
 function latestText(text) {
@@ -618,6 +619,8 @@ async function replayConversation(env, model, item) {
       const r = await judgeCall(env, body)
       if (!r.ok) error = r.error
       p = probabilitiesOf(r, body)
+      // continue.ts `answeredAll`: a partial answer decides nothing.
+      if (Object.keys(body.questions).some((k) => typeof p[k] !== 'number')) p = {}
       if (isAgent(by)) {
         const speaks = afterAgent(p)
         answered = speaks !== null
