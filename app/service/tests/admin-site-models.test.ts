@@ -319,7 +319,7 @@ describe("one model at a time, never over another's change", () => {
     // about to commit, so the order is the test's, not the scheduler's.)
     const ctx = (): CommandContext =>
       ({ config: app.deps.config, auditId: async () => "1", afterCommit: () => {}, services: undefined }) as unknown as CommandContext;
-    const waiting = async () => Number((await db.query<{ n: string }>("select count(*)::text as n from pg_locks where locktype = 'advisory' and not granted")).rows[0]!.n);
+    const waiting = async () => Number((await db.query<{ n: string }>("select count(*)::text as n from pg_locks where locktype = 'advisory' and not granted and database = (select oid from pg_database where datname = current_database())")).rows[0]!.n);
     const race = async (a: { id: string; fields: Record<string, unknown> }, b: { id: string; fields: Record<string, unknown> }) => {
       let letGo!: () => void;
       const gate = new Promise<void>((r) => (letGo = r));
@@ -333,9 +333,12 @@ describe("one model at a time, never over another's change", () => {
       await ran;
       const second = db.tx((t) => siteModelSet.run(t, ctx(), { id: b.id, expected: null, fields: b.fields }));
       for (let i = 0; i < 200 && (await waiting()) === 0; i++) await new Promise((r) => setTimeout(r, 10));
-      expect(await waiting()).toBe(1);
+      // (This database's waiters only: other test files share the cluster. The gate is opened whatever the count was, so a failed
+      // expectation cannot leave the first transaction holding the lock into the next test.)
+      const seen = await waiting();
       letGo();
       await first;
+      expect(seen).toBe(1);
       return second.then(
         () => "ok",
         (err: { code?: string }) => err.code ?? "error",
