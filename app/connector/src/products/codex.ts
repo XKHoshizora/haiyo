@@ -8,10 +8,9 @@ import {
   HOME_INSTRUCTIONS,
   LOGIN_STATUS_ARGS,
   MODELS_ARGS,
+  printHolds,
   productCatalog,
   promptInputArgs,
-  promptTools,
-  toolsHold,
   type CodexBlock,
 } from "../cli/codex.ts";
 import { DETACH, killTree } from "../proc.ts";
@@ -32,7 +31,9 @@ import { ANSWER_MAX_CHARS, type FailCode, type Product, type RunEnd, type RunHan
  *     takes code mode, sub-agents and apply_patch away (E2 Q2).
  *  3. THE TOOL SELF-CHECK, every run (E2 residual risk 1: the decisive protection rests on catalog fields no schema promises): `codex
  *     debug prompt-input` with the launch's own configuration prints what a launch would be given, without a model call; unless the tools
- *     are exactly Codex's own measured five and the site's (`toolsHold`), the run fails `self_check_failed` and NOTHING is launched.
+ *     are exactly Codex's own measured five and the site's (`toolsHold`) and the deferred tool namespaces the shim's alone
+ *     (`namespacesHold`; none when the run has no site tools), the run fails `self_check_failed` and NOTHING is launched. The print reads
+ *     the home's config.toml, which the launch ignores (cli/codex.ts `EXEC_ONLY`): what that config adds fails the check.
  *  4. THE LAUNCH: `codex exec --json --ephemeral … -`, the message (composeMessage: the envelope's history and the turns to answer) on its
  *     stdin, never in argv; the envelope's system text in the instructions file. Its JSON events are read as E2 recorded them (Q1):
  *     `item.*` of `agent_message`, `reasoning`, `error` and `mcp_tool_call`; `turn.completed` ends it with the last agent message as the
@@ -248,7 +249,7 @@ export class CodexProduct implements Product {
 
     const probe = ranOrEnd(await this.step(promptInputArgs(block), at, ctl), ctl);
     if ("ok" in probe) return probe;
-    if (probe.code !== 0 || !toolsHold(promptTools(probe.out), r.tools)) return unsent("self_check_failed");
+    if (probe.code !== 0 || !printHolds(probe.out, r.tools)) return unsent("self_check_failed");
 
     return this.exec(block, launch, r, at, ctl);
   }

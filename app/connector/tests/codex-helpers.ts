@@ -15,6 +15,8 @@ export interface CodexScenario {
   itemType?: string;
   extraTool?: string;
   printShape?: "unreadable" | "noTools";
+  /** The print's deferred namespaces in place of the configured servers' ([]: no such message). */
+  deferred?: string[];
   promptFails?: boolean;
   modelsFails?: boolean;
   bundled?: string;

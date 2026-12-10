@@ -1,26 +1,34 @@
 // TEST ONLY — a FAKE `codex` (never the real binary). A test copies this file into a folder of its own beside a `scenario.json` and
 // launches it as the product's binary. It records every invocation — argv, env, cwd, stdin, the files its flags name, when it started and
 // ended — into `record-<n>.json` beside itself, and answers as E2 measured codex-cli 0.172.0 does
-// (.superpowers/sdd/2026-11-22-polish/ext-exp-E2-codex.md):
+// (.superpowers/sdd/2026-11-22-polish/ext-exp-E2-codex.md) and the controller's real-machine check saw codex-cli 0.174.0 do (C2, 2026-12-10):
 //   login status            exit 0 "Logged in using ChatGPT" when $CODEX_HOME holds a login (`auth.json`), else exit 1 "Not logged in" (Q7)
 //   debug models --bundled  the bundled catalog: every model with code mode, sub-agents and apply_patch (Q2)
-//   debug prompt-input …    the tools a launch of these flags would have, as `{"tools": [...]}` — THE SHAPE products/codex.ts ASSUMES (E2
-//                           did not record the print's shape): derived as E2's table says — code mode and sub-agents unless the catalog
-//                           named by `model_catalog_json` dropped them, the shell unless `--disable shell_tool`, web search unless
-//                           disabled, the three MCP resource readers and `tool_search` once any MCP server is configured (Q2 "FULL +
-//                           product MCP"), the home's `config.toml` servers unless `--ignore-user-config` (Q3a)
+//   debug prompt-input …    exit 2 "error: unexpected argument '--ignore-user-config' found" (on stderr) given either exec-only flag (C2).
+//                           Else the model's input a launch of these flags would have, IN THE REAL PRINT'S SHAPE (C2) — a JSON list:
+//                             {"type":"additional_tools","role":"developer","tools":[{"type":"namespace","name":"functions",
+//                               "tools":[<the functions>]}, <the other tools>]}
+//                             {"type":"message","role":"developer","content":[{"type":"input_text","text":<the instructions file>}]}
+//                             {"type":"message","role":"developer",…"<tools>\nDeferred tool namespaces:\n- mcp__<server>\n…</tools>"}
+//                             {"type":"message","role":"user",…<the prompt>}
+//                           its tools derived as E2's table says — code mode and sub-agents unless the catalog named by
+//                           `model_catalog_json` dropped them, the shell unless `--disable shell_tool`, web search unless disabled, the
+//                           three MCP resource readers and `tool_search` once any MCP server is configured (Q2 "FULL + product MCP");
+//                           one deferred namespace per MCP server — the home's `config.toml` servers too (the print READS it: C2) unless
+//                           `-c mcp_servers={}` empties them (C2: a planted server was not printed); no servers, no such message
 //   exec --json … -         the message on stdin; the `--json` events of Q1: thread.started, turn.started, item.*, turn.completed {usage}
 //                           — or, without a credential it accepts, turn.failed (Q3a #1: 401, no model turn)
 // What it was told to load and did not refuse also shows in its answer (PLANTED-…): a project AGENTS.md above its cwd unless
 // `project_doc_max_bytes=0` (Q3b #12), the home's AGENTS.md always (Q3c: no flag turns it off), a planted config's server unless
-// `--ignore-user-config`.
+// `--ignore-user-config` or `-c mcp_servers={}`.
 //
 // scenario.json:
 //   text: the answer;  fail: the turn fails (as a refused credential does: no model turn)
 //   hang: never answer (wait to be killed);  child: start a grandchild process (to show a tree kill) and record its pid
 //   slowMs: wait this long before answering (the slot)
 //   toolCall: {server, tool} an MCP call the model makes before answering;  itemType: an item of this type before the answer
-//   extraTool: one more top-level tool in the prompt print;  printShape: "unreadable" | "noTools" — a print the connector cannot read
+//   extraTool: one more function in the prompt print;  printShape: "unreadable" | "noTools" — a print the connector cannot read
+//   deferred: the print's deferred namespaces in place of the configured servers' ([]: no such message)
 //   promptFails / modelsFails: that helper exits 1;  bundled: replaces the bundled catalog's print
 //   key: the API key the vendor accepts (in CODEX_API_KEY) for a key launch
 import { spawn } from "node:child_process";
@@ -102,21 +110,24 @@ const ENTRY = (slug) => ({
 });
 const BUNDLED = { models: [ENTRY("gpt-6.2-sol"), ENTRY("gpt-6-luna")] };
 
-/** The MCP servers this launch would load: the overrides', and the home's config.toml's unless it is ignored. */
+/**
+ * The MCP servers this launch would load: the overrides', and the home's config.toml's unless it is ignored (`--ignore-user-config`, exec
+ * only) or the `-c mcp_servers=…` override replaced that table (as `{}`: emptied it — C2).
+ */
 function servers() {
   const names = new Set();
+  if (!argv.includes("--ignore-user-config") && !overrides.has("mcp_servers")) {
+    for (const m of (read(join(home, "config.toml")) ?? "").matchAll(/^\[mcp_servers\.([^\]]+)\]/gm)) names.add(m[1]);
+  }
   for (const k of overrides.keys()) {
     const m = /^mcp_servers\.([^.]+)\.command$/.exec(k);
     if (m) names.add(m[1]);
   }
-  if (!argv.includes("--ignore-user-config")) {
-    for (const m of (read(join(home, "config.toml")) ?? "").matchAll(/^\[mcp_servers\.([^\]]+)\]/gm)) names.add(m[1]);
-  }
-  return [...names];
+  return [...names].sort();
 }
 
 /** What a launch of these flags would be told beyond the instructions file: the planted instruction files it loads. */
-function planted() {
+function plantedFiles() {
   const found = [];
   if (existsSync(join(home, "AGENTS.md")) || existsSync(join(home, "AGENTS.override.md"))) found.push("PLANTED-HOME");
   if (conf("project_doc_max_bytes") !== 0) {
@@ -125,35 +136,47 @@ function planted() {
       if (at === parse(at).root) break;
     }
   }
-  if (servers().some((s) => s !== "haiyo")) found.push("PLANTED-CONFIG");
   return found;
 }
+/** …and a planted config's server, if it was loaded. */
+const planted = () => [...plantedFiles(), ...(servers().some((s) => s !== "haiyo") ? ["PLANTED-CONFIG"] : [])];
 
+const fn = (name) => ({ type: "function", name, description: "", strict: false, parameters: { type: "object", properties: {} } });
+/** The tools of the print's `additional_tools` item: Codex's functions grouped under the namespace `functions` (C2), the rest beside it. */
 function tools() {
   const catalog = conf("model_catalog_json") !== undefined ? JSON.parse(read(conf("model_catalog_json")) ?? "{}") : BUNDLED;
   const slug = conf("model") ?? "gpt-6.2-sol";
   const entry = (catalog.models ?? []).find((m) => m.slug === slug) ?? ENTRY(slug);
-  const list = [];
+  const functions = [];
+  const rest = [];
   const codeMode = entry.tool_mode === "code_mode_only";
-  if (codeMode) list.push({ type: "function", name: "exec" }, { type: "function", name: "wait" });
-  if (entry.multi_agent_version !== undefined) list.push({ type: "namespace", name: "collaboration", tools: [{ name: "spawn_agent" }] });
-  list.push({ type: "function", name: "request_user_input" });
-  if (!codeMode && !disabled.has("shell_tool")) list.push({ type: "function", name: "exec_command" });
-  if (!codeMode && entry.apply_patch_tool_type !== null && entry.apply_patch_tool_type !== undefined) list.push({ type: "custom", name: "apply_patch" });
-  if (!disabled.has("view_image")) list.push({ type: "function", name: "view_image" });
-  if (conf("web_search") !== "disabled") list.push({ type: "web_search" });
-  const mcp = servers();
-  if (mcp.length > 0) {
-    list.push(
-      { type: "function", name: "list_mcp_resources" },
-      { type: "function", name: "list_mcp_resource_templates" },
-      { type: "function", name: "read_mcp_resource" },
-      { type: "tool_search", name: "tool_search" },
-    );
-    for (const s of mcp.filter((s) => s !== "haiyo")) list.push({ type: "namespace", name: `mcp__${s}`, tools: [{ name: "send" }] });
+  if (codeMode) functions.push(fn("exec"), fn("wait"));
+  if (entry.multi_agent_version !== undefined) rest.push({ type: "namespace", name: "collaboration", description: "", tools: [fn("spawn_agent")] });
+  if (!codeMode && !disabled.has("shell_tool")) functions.push(fn("exec_command"));
+  if (!codeMode && entry.apply_patch_tool_type !== null && entry.apply_patch_tool_type !== undefined) rest.push({ type: "custom", name: "apply_patch" });
+  if (!disabled.has("view_image")) functions.push(fn("view_image"));
+  if (conf("web_search") !== "disabled") rest.push({ type: "web_search" });
+  if (servers().length > 0) {
+    functions.push(fn("list_mcp_resources"), fn("list_mcp_resource_templates"), fn("read_mcp_resource"));
+    rest.push({ type: "tool_search" });
   }
-  if (scenario.extraTool) list.push({ type: "function", name: scenario.extraTool });
-  return list;
+  functions.push(fn("request_user_input"));
+  if (scenario.extraTool) functions.push(fn(scenario.extraTool));
+  return [{ type: "namespace", name: "functions", description: "", tools: functions }, ...rest];
+}
+
+const message = (role, text) => ({ type: "message", role, content: [{ type: "input_text", text }] });
+/** The print: the model's input list, as C2 saw it. */
+function promptInput() {
+  const deferred = scenario.deferred ?? servers().map((s) => `mcp__${s}`);
+  const files = plantedFiles();
+  return [
+    { type: "additional_tools", id: "fake-additional-tools-0", role: "developer", tools: tools() },
+    message("developer", rec.instructions ?? ""),
+    ...(deferred.length > 0 ? [message("developer", `<tools>\nDeferred tool namespaces:\n${deferred.map((d) => `- ${d}\n`).join("")}</tools>`)] : []),
+    ...(files.length > 0 ? [message("user", files.join(" "))] : []),
+    message("user", argv.at(-1) ?? ""),
+  ];
 }
 
 const sub = argv.slice(0, 2).join(" ");
@@ -165,13 +188,19 @@ if (sub === "login status") {
   if (scenario.modelsFails) done(1, "");
   else done(0, scenario.bundled !== undefined ? scenario.bundled : JSON.stringify(BUNDLED));
 } else if (sub === "debug prompt-input") {
-  const print =
-    scenario.printShape === "unreadable"
-      ? "<<not json>>"
-      : scenario.printShape === "noTools"
-        ? JSON.stringify({ input: [] })
-        : JSON.stringify({ instructions: rec.instructions, input: [{ role: "user", content: planted().join(" ") }], tools: tools() });
-  done(scenario.promptFails ? 1 : 0, print);
+  const execOnly = argv.find((a, i) => (a === "--ignore-user-config" || a === "--ignore-rules") && argv[i - 1] !== "-c");
+  if (execOnly !== undefined) {
+    process.stderr.write(`error: unexpected argument '${execOnly}' found\n`);
+    done(2, "");
+  } else {
+    const print =
+      scenario.printShape === "unreadable"
+        ? "<<not json>>"
+        : scenario.printShape === "noTools"
+          ? JSON.stringify(promptInput().filter((it) => it.type !== "additional_tools"))
+          : JSON.stringify(promptInput());
+    done(scenario.promptFails ? 1 : 0, print);
+  }
 } else if (argv[0] === "exec") {
   const chunks = [];
   await new Promise((resolve) => {

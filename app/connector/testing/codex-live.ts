@@ -19,7 +19,7 @@ import type { AddressInfo } from "node:net";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findCodex, promptTools, toolsHold } from "../src/cli/codex.ts";
+import { deferredNamespaces, findCodex, printHolds, promptTools } from "../src/cli/codex.ts";
 import { CodexProduct, codexHome } from "../src/products/codex.ts";
 import type { RunInput } from "../src/products/product.ts";
 import { defaultRoot } from "../src/runroot.ts";
@@ -167,10 +167,11 @@ for (let n = 1; files.includes(`${n}.argv.json`); n++) {
     }
   } else if (kind === "debug prompt-input") {
     const tools = promptTools(out);
+    const deferred = deferredNamespaces(out);
     detail =
       tools === null
         ? `print NOT READ by promptTools — its shape is in ${n}.out.txt`
-        : `tools: ${tools.map((t) => (t.tools === null ? t.name : `${t.name}{${t.tools.join(",")}}`)).join(", ")} — hold: ${toolsHold(tools, SITE_TOOLS)}`;
+        : `tools: ${tools.map((t) => (t.tools === null ? t.name : `${t.name}{${t.tools.join(",")}}`)).join(", ")}; deferred: ${deferred === null ? "NOT READ" : deferred.join(", ") || "(none)"} — hold: ${printHolds(out, SITE_TOOLS)}`;
   } else if (kind === "exec") {
     const kinds = out
       .split("\n")

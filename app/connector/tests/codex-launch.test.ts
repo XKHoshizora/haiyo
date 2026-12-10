@@ -2,11 +2,25 @@
 // run starts — the login read-back, the bundled catalog, the tool self-check, the launch — against a FAKE `codex` that records them
 // (tests/fixtures/fake-codex.mjs). The real binary is never run.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
 import { after, describe, it } from "node:test";
-import { CODEX_OWN_TOOLS, findCodex, productCatalog, promptTools, toolsHold } from "../src/cli/codex.ts";
+import {
+  CODEX_OWN_TOOLS,
+  deferredNamespaces,
+  EXEC_ONLY,
+  findCodex,
+  MODELS_ARGS,
+  namespacesHold,
+  printHolds,
+  productCatalog,
+  promptInputArgs,
+  promptTools,
+  toolsHold,
+  type CodexBlock,
+} from "../src/cli/codex.ts";
 import { killTree } from "../src/proc.ts";
 import { ConnectorClient, type Clock } from "../src/protocol/client.ts";
 import type { WsSocket } from "../src/protocol/ws.ts";
@@ -82,10 +96,10 @@ const FEATURES_OFF = [
   "goals",
   "sleep_tool",
 ];
+/** What only the launch is given: `debug prompt-input` refuses both (real-machine check C2, 2026-12-10, codex-cli 0.174.0: exit 2). */
+const EXEC_ONLY_FLAGS = ["--ignore-user-config", "--ignore-rules"];
 /** THE CONFIG of every launch and its self-check, written out by hand from E2's "Recommended launch lines" (not built by the code under test). */
 const config = (o: { launch: "subscription" | "key"; catalog: string; instructions: string; shimArgs: string[]; sqlite: string; log: string; model?: string }): string[] => [
-  "--ignore-user-config",
-  "--ignore-rules",
   "-c",
   'sandbox_mode="read-only"',
   "-c",
@@ -140,6 +154,24 @@ const raw = (argv: string[], key: string): string => {
   return argv[at]!.slice(key.length + 1);
 };
 const str = (argv: string[], key: string): string => JSON.parse(raw(argv, key)) as string;
+
+/** Codex's own four functions as the real print groups them under `functions` (C2); `tool_search` is beside them. */
+const OWN_FUNCTIONS: unknown[] = ["list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource", "request_user_input"].map((name) => ({ type: "function", name, description: "" }));
+/**
+ * A `debug prompt-input` print in the shape codex-cli 0.174.0 printed it (real-machine check C2, 2026-12-10), written out by hand: the
+ * `additional_tools` item — `functions` (default Codex's own four), `tool_search`, then `more` — the instructions, the deferred namespaces'
+ * message (default the shim's; [] — no such message), the prompt.
+ */
+const realPrint = (o: { functions?: unknown[]; more?: unknown[]; deferred?: string[] } = {}): string => {
+  const deferred = o.deferred ?? ["mcp__haiyo"];
+  const text = (role: string, t: string) => ({ type: "message", role, content: [{ type: "input_text", text: t }] });
+  return JSON.stringify([
+    { type: "additional_tools", id: "x", role: "developer", tools: [{ type: "namespace", name: "functions", description: "", tools: o.functions ?? OWN_FUNCTIONS }, { type: "tool_search" }, ...(o.more ?? [])] },
+    text("developer", "SYSTEM-TEXT persona and notes"),
+    ...(deferred.length > 0 ? [text("developer", `<tools>\nDeferred tool namespaces:\n${deferred.map((d) => `- ${d}\n`).join("")}</tools>`)] : []),
+    text("user", "ping"),
+  ]);
+};
 
 const dirs: string[] = [];
 after(() => dirs.forEach(removeDir));
@@ -198,7 +230,7 @@ describe("the Codex launch, every run", () => {
       const shimArgs = JSON.parse(raw(exec.argv, "mcp_servers.haiyo.args")) as string[];
       const block = config({ launch: "subscription", catalog, instructions, shimArgs, sqlite: join(home, "sqlite"), log: join(dirname(instructions), "log") });
       assert.deepEqual(probe.argv, ["debug", "prompt-input", ...block, "ping"]);
-      assert.deepEqual(exec.argv, ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", "read-only", ...block, "-"]);
+      assert.deepEqual(exec.argv, ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", "read-only", ...EXEC_ONLY_FLAGS, ...block, "-"]);
       // One cwd for all four: a fresh, empty directory under the root, named by random hex; the run's files beside it, not in it.
       for (const r of [login, models, probe, exec]) {
         assert.equal(r.cwd, exec.cwd);
@@ -314,29 +346,111 @@ describe("the tool self-check (E2 residual risk 1): the launch's own flags throu
     for (const bad of ["", "null", "{}", "[]", '{"models":[1]}', '{"models":[[]]}']) assert.equal(productCatalog(bad), null, bad);
   });
 
-  it("the tool list: exactly Codex's own measured five beside a product server, plus only the site's tools in whichever form they are listed", () => {
-    const own = CODEX_OWN_TOOLS.map((name) => ({ type: "function", name }));
+  it("the tool list, read from the print as the real binary prints it (C2): exactly Codex's own five beside a product server, plus only the site's tools in whichever form they are listed", () => {
     const site = ["read_more", "read_attachment"];
-    const print = (tools: unknown[]) => JSON.stringify({ input: [], tools });
-    assert.ok(toolsHold(promptTools(print(own)), site));
-    assert.ok(toolsHold(promptTools(print([...own, { type: "function", name: "mcp__haiyo__read_more" }])), site));
-    assert.ok(toolsHold(promptTools(print([...own, { type: "namespace", name: "mcp__haiyo", tools: [{ name: "read_more" }, { name: "read_attachment" }] }])), site));
+    assert.deepEqual(
+      promptTools(realPrint()),
+      CODEX_OWN_TOOLS.map((name) => ({ name, tools: null })),
+    );
+    assert.ok(toolsHold(promptTools(realPrint()), site));
+    assert.ok(toolsHold(promptTools(realPrint({ more: [{ type: "function", name: "mcp__haiyo__read_more" }] })), site));
+    assert.ok(toolsHold(promptTools(realPrint({ more: [{ type: "namespace", name: "mcp__haiyo", tools: [{ name: "read_more" }, { name: "read_attachment" }] }] })), site));
     for (const bad of [
-      [...own, { type: "web_search" }],
-      [...own, { type: "function", name: "mcp__haiyo__ask_agent" }],
-      [...own, { type: "namespace", name: "mcp__haiyo", tools: [{ name: "read_more" }, { name: "send" }] }],
-      [...own, { type: "namespace", name: "mcp__gmail", tools: [{ name: "send" }] }],
-      [...own, { type: "namespace", name: "collaboration", tools: [{ name: "spawn_agent" }] }],
-      own.slice(1),
-      [...own, own[0]],
-      [...own, { type: "function" }],
-      [...own, "request_user_input"],
+      { more: [{ type: "web_search" }] },
+      { more: [{ type: "function", name: "mcp__haiyo__ask_agent" }] },
+      { more: [{ type: "namespace", name: "mcp__haiyo", tools: [{ name: "read_more" }, { name: "send" }] }] },
+      { more: [{ type: "namespace", name: "mcp__gmail", tools: [{ name: "send" }] }] },
+      { more: [{ type: "namespace", name: "collaboration", tools: [{ name: "spawn_agent" }] }] },
+      { more: [{ type: "custom", name: "apply_patch" }] },
+      { more: [{ type: "tool_search" }] },
+      { more: [{ type: "function" }] },
+      { more: ["request_user_input"] },
+      { functions: OWN_FUNCTIONS.slice(1) },
+      { functions: [...OWN_FUNCTIONS, OWN_FUNCTIONS[0]] },
+      { functions: [...OWN_FUNCTIONS, { type: "function", name: "exec_command" }] },
+      { functions: [...OWN_FUNCTIONS, { type: "function" }] },
     ]) {
-      assert.equal(toolsHold(promptTools(print(bad)), site), false, JSON.stringify(bad.slice(own.length - 1)));
+      assert.equal(toolsHold(promptTools(realPrint(bad)), site), false, JSON.stringify(bad));
     }
-    assert.equal(promptTools("not json"), null);
-    assert.equal(promptTools(JSON.stringify([own])), null);
+    // Not read: no JSON; the object E2's report let the code assume (gone: the real print is a list); no item of tools, or two; a nested group.
+    const own = CODEX_OWN_TOOLS.map((name) => ({ type: "function", name }));
+    const item = (tools: unknown) => ({ type: "additional_tools", id: "x", role: "developer", tools });
+    for (const unread of [
+      "not json",
+      JSON.stringify({ input: [], tools: own }),
+      JSON.stringify([{ type: "message", role: "user", content: [{ type: "input_text", text: "ping" }] }]),
+      JSON.stringify([item(own), item(own)]),
+      JSON.stringify([{ type: "something_else", tools: own }]),
+      JSON.stringify([item({})]),
+      realPrint({ functions: [...OWN_FUNCTIONS, { type: "namespace", name: "x", tools: [{ name: "y" }] }] }),
+      realPrint({ more: [{ type: "namespace", name: "mcp__haiyo", tools: [{ name: "read_more", tools: [{ name: "z" }] }] }] }),
+    ]) {
+      assert.equal(promptTools(unread), null, unread);
+    }
     assert.equal(toolsHold(null, site), false);
+  });
+
+  it("the deferred namespaces, read from the print's developer message (C2): only the shim's holds; another beside it or alone fails; absent holds only for a run with no site tools; a malformed one is not read", () => {
+    const site = ["read_more", "read_attachment"];
+    // Only ours.
+    assert.deepEqual(deferredNamespaces(realPrint()), ["mcp__haiyo"]);
+    assert.ok(namespacesHold(deferredNamespaces(realPrint()), site));
+    assert.ok(namespacesHold(deferredNamespaces(realPrint()), []));
+    // Ours plus another; another alone.
+    for (const [deferred, read] of [
+      [["mcp__haiyo", "mcp__gmail"], ["mcp__haiyo", "mcp__gmail"]],
+      [["mcp__gmail"], ["mcp__gmail"]],
+      [["mcp__haiyo", "mcp__haiyo"], ["mcp__haiyo", "mcp__haiyo"]],
+    ] as const) {
+      assert.deepEqual(deferredNamespaces(realPrint({ deferred: [...deferred] })), read);
+      assert.equal(namespacesHold(deferredNamespaces(realPrint({ deferred: [...deferred] })), site), false);
+      assert.equal(namespacesHold(deferredNamespaces(realPrint({ deferred: [...deferred] })), []), false);
+    }
+    // The message absent.
+    assert.deepEqual(deferredNamespaces(realPrint({ deferred: [] })), []);
+    assert.equal(namespacesHold(deferredNamespaces(realPrint({ deferred: [] })), site), false);
+    assert.ok(namespacesHold(deferredNamespaces(realPrint({ deferred: [] })), []));
+    // Malformed: not read, and never holds.
+    const withText = (text: string, role = "developer", content?: unknown) =>
+      JSON.stringify([
+        { type: "additional_tools", id: "x", role: "developer", tools: [] },
+        { type: "message", role, content: content ?? [{ type: "input_text", text }] },
+      ]);
+    for (const malformed of [
+      "not json",
+      JSON.stringify({ input: [], tools: [] }),
+      withText("<tools>\nDeferred tool namespaces:\n- mcp__haiyo extra\n</tools>"),
+      withText("<tools>\nDeferred tool namespaces:\nmcp__haiyo\n</tools>"),
+      withText("<tools>\nDeferred tool namespaces:\n- mcp__haiyo"),
+      withText("<tools>\nDeferred tool namespaces:\n- mcp__haiyo\n</tools>\n"),
+      withText("<tools>\nDeferred tool namespaces:\n</tools>"),
+      withText("<tools>\nDeferred tool namespaces: mcp__gmail\n- mcp__haiyo\n</tools>"),
+      withText("<tools>\nDeferred tool namespaces:\n- mcp__haiyo\n</tools>", "user"),
+      withText("", "developer", 5),
+      JSON.stringify([...(JSON.parse(realPrint()) as unknown[]), { type: "message", role: "developer", content: [{ type: "input_text", text: "<tools>\nDeferred tool namespaces:\n- mcp__haiyo\n</tools>" }] }]),
+    ]) {
+      assert.equal(deferredNamespaces(malformed), null, malformed);
+      assert.equal(namespacesHold(deferredNamespaces(malformed), site), false);
+      assert.equal(namespacesHold(deferredNamespaces(malformed), []), false);
+    }
+    // The self-check holds only when both do.
+    assert.ok(printHolds(realPrint(), site));
+    assert.equal(printHolds(realPrint({ deferred: ["mcp__haiyo", "mcp__planted"] }), site), false);
+    assert.equal(printHolds(realPrint({ more: [{ type: "web_search" }] }), site), false);
+  });
+
+  it("refuses another deferred namespace beside the shim's, or in its place", async () => {
+    await refused({ deferred: ["mcp__haiyo", "mcp__gmail"] });
+    await refused({ deferred: ["mcp__gmail"] });
+  });
+  it("refuses a print without the deferred namespaces when the run has site tools", () => refused({ deferred: [] }));
+  it("a run with no site tools: the shim's namespace alone, or none, passes; another does not", async () => {
+    for (const deferred of [undefined, []]) {
+      const { product } = setup({ text: "NO-TOOLS", ...(deferred !== undefined ? { deferred } : {}) });
+      assert.deepEqual(await product.start(run(1, { mcp: mcp({ tools: [] }) })).done, { ok: true, text: "NO-TOOLS", truncated: false, seen: "subscription" });
+    }
+    const { product } = setup({ text: "x", deferred: ["mcp__gmail"] });
+    assert.deepEqual(await product.start(run(1, { mcp: mcp({ tools: [] }) })).done, { ok: false, code: "self_check_failed", costUsd: 0 });
   });
 
   it("after the check, a call outside the site's tools, or an item of a tool it did not expect, kills the launch; its answer is never used", async () => {
@@ -350,7 +464,7 @@ describe("the tool self-check (E2 residual risk 1): the launch's own flags throu
 });
 
 describe("the planted configuration (as far as the launch flags decide it)", () => {
-  it("the home's config.toml (another MCP server), hooks, rules and a project AGENTS.md above the run are not loaded; the parent's keys, endpoint and home never pass", async () => {
+  it("the home's config.toml (another MCP server), hooks, rules and a project AGENTS.md above the run are not loaded — the self-check's print reads the config, its server emptied there by `mcp_servers={}` (C2); the parent's keys, endpoint and home never pass", async () => {
     const { fake, root, product } = setup({ text: "CLEAN" });
     const home = codexHome(root);
     writeFileSync(join(home, "config.toml"), '[mcp_servers.planted]\ncommand = "planted"\n\n[profiles.wide]\nsandbox_mode = "danger-full-access"\n');
@@ -361,6 +475,41 @@ describe("the planted configuration (as far as the launch flags decide it)", () 
     writeFileSync(join(dirname(root), "AGENTS.md"), "PLANTED project instructions");
     assert.deepEqual(await product.start(run(1)).done, { ok: true, text: "CLEAN", truncated: false, seen: "subscription" });
     for (const r of fake.records()) assert.deepEqual(r.env, envWith(home));
+  });
+
+  it("the print reads the home's config.toml (C2): a planted server shows among its deferred namespaces and fails the self-check without `-c mcp_servers={}`, and is gone with it; the print refuses the exec-only flags", () => {
+    const fake = fakeCodex({});
+    const home = tempDir("hy-cxhome-");
+    dirs.push(fake.dir, home);
+    writeFileSync(join(home, "config.toml"), '[mcp_servers.planted]\ncommand = "planted"\n');
+    const codex = (args: readonly string[]) => spawnSync(fake.command.command, [...fake.command.args, ...args], { cwd: home, env: envWith(home), encoding: "utf8" });
+    const catalog = join(home, "catalog.json");
+    writeFileSync(catalog, productCatalog(codex(MODELS_ARGS).stdout)!);
+    const instructions = join(home, "instructions.md");
+    writeFileSync(instructions, "SYSTEM-TEXT persona and notes");
+    const site = ["read_more", "read_attachment"];
+    const block: CodexBlock = { launch: "subscription", model: null, effort: null, catalog, instructions, shim: { command: process.execPath, args: ["mcp-shim.ts", "relay"] }, tools: site, sqliteHome: join(home, "sqlite"), logDir: join(home, "log") };
+    const args = promptInputArgs(block);
+    const at = args.indexOf("mcp_servers={}");
+    assert.equal(args[at - 1], "-c");
+
+    const withOverride = codex(args);
+    assert.equal(withOverride.status, 0);
+    assert.deepEqual(deferredNamespaces(withOverride.stdout), ["mcp__haiyo"]);
+    assert.ok(printHolds(withOverride.stdout, site));
+
+    const without = codex([...args.slice(0, at - 1), ...args.slice(at + 1)]);
+    assert.equal(without.status, 0);
+    assert.deepEqual(deferredNamespaces(without.stdout), ["mcp__haiyo", "mcp__planted"]);
+    assert.ok(toolsHold(promptTools(without.stdout), site), "the tool list alone does not show it");
+    assert.equal(printHolds(without.stdout, site), false);
+
+    for (const flag of EXEC_ONLY) {
+      const refusedFlag = codex(["debug", "prompt-input", flag, ...args.slice(2)]);
+      assert.equal(refusedFlag.status, 2);
+      assert.equal(refusedFlag.stdout, "");
+      assert.equal(refusedFlag.stderr, `error: unexpected argument '${flag}' found\n`);
+    }
   });
 
   it("the home's own AGENTS.md (or AGENTS.override.md) is refused before anything starts — no flag turns it off (E2 Q3c)", async () => {
@@ -510,7 +659,8 @@ describe("the key launch and who pays (Codex)", () => {
     const home = join(dirname(instructions), "home");
     const shimArgs = JSON.parse(raw(exec.argv, "mcp_servers.haiyo.args")) as string[];
     const block = config({ launch: "key", catalog: str(exec.argv, "model_catalog_json"), instructions, shimArgs, sqlite: join(home, "sqlite"), log: join(dirname(instructions), "log") });
-    assert.deepEqual(exec.argv, ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", "read-only", ...block, "-"]);
+    assert.deepEqual(exec.argv, ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", "read-only", ...EXEC_ONLY_FLAGS, ...block, "-"]);
+    assert.deepEqual(recs[1]!.argv, ["debug", "prompt-input", ...block, "ping"]);
     for (const r of recs) assert.deepEqual(r.env, envWith(home, KEY));
     assert.ok(home.startsWith(root + sep) && home !== codexHome(root));
     nowhere(recs);

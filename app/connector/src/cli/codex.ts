@@ -4,13 +4,16 @@ import { FIXED_ENV, launchEnv, SHIM_SERVER, type Binary, type Launch } from "./c
 
 /**
  * THE LAUNCH BLOCK of OpenAI's Codex CLI, built from what E2 MEASURED on codex-cli 0.172.0 (.superpowers/sdd/2026-11-22-polish/
- * ext-exp-E2-codex.md, "Recommended launch lines": the FULL variant, tested as written but for its CODEX_HOME), THE SAME ON EVERY RUN —
- * there is no resume (E2 Q5: a resume re-arms the shell unless every flag is repeated; `--ephemeral` leaves nothing to resume):
+ * ext-exp-E2-codex.md, "Recommended launch lines": the FULL variant, tested as written but for its CODEX_HOME) and corrected by the
+ * controller's real-machine check on codex-cli 0.174.0 (2026-12-10, C2–C4, L1–L7, A1: passed), THE SAME ON EVERY RUN — there is no resume
+ * (E2 Q5: a resume re-arms the shell unless every flag is repeated; `--ephemeral` leaves nothing to resume):
  *
- *   codex exec --json --ephemeral --skip-git-repo-check -s read-only <CONFIG> -            the message on stdin (E2 #34)
+ *   codex exec --json --ephemeral --skip-git-repo-check -s read-only <EXEC_ONLY> <CONFIG> -     the message on stdin (E2 #34)
  *
- * and <CONFIG>, the same in the tool self-check (`codex debug prompt-input <CONFIG> ping`, no model call — E2 residual risk 1):
+ * <EXEC_ONLY>, the launch's alone (`debug prompt-input` refuses both: exit 2, "unexpected argument" — C2):
  *   --ignore-user-config --ignore-rules                the home's config.toml (its MCP servers, profiles, providers) and rules/ (Q3a)
+ * and <CONFIG>, the same in the tool self-check (`codex debug prompt-input <CONFIG> ping`, no model call — E2 residual risk 1), whose print
+ * therefore READS the home's config.toml: what it adds shows there and fails the check (`printHolds`):
  *   -c sandbox_mode="read-only" -c approval_policy="never"
  *   -c forced_login_method="chatgpt" | "api"          who pays, enforced rather than inferred (Q7)
  *   -c model=… -c model_reasoning_effort=…            only when given: else the product's own defaults
@@ -21,7 +24,8 @@ import { FIXED_ENV, launchEnv, SHIM_SERVER, type Binary, type Launch } from "./c
  *   -c project_doc_max_bytes=0                         no project AGENTS.md (Q3b #12, #13)
  *   -c skills.bundled.enabled=false -c skills.include_instructions=false      no skills listing, the owner's `~/.agents/skills` included (Q2.8)
  *   -c web_search="disabled" -c history.persistence="none"
- *   -c mcp_servers={} -c mcp_servers.haiyo.{command,args,enabled_tools,default_tools_approval_mode,required}=…   the shim only (Q8)
+ *   -c mcp_servers={} -c mcp_servers.haiyo.{command,args,enabled_tools,default_tools_approval_mode,required}=…   the shim only (Q8;
+ *                                                      C2: it empties the home config's servers in the print too — none printed)
  *   -c sqlite_home=<the home's> -c log_dir=<the run's>
  *   --disable <each of FEATURES_OFF>
  *
@@ -58,7 +62,8 @@ export const FEATURES_OFF = [
 /**
  * Codex's own tools beside a product MCP server, as E2 measured them with the product catalog (Q2, "FULL + product MCP"): the three resource
  * readers reach only that server; `request_user_input` works only in Plan mode; `tool_search` finds only the deferred tools of the servers
- * configured — none but the shim. The self-check requires exactly these, plus the site's own.
+ * configured — none but the shim. The self-check requires exactly these, plus the site's own. (C2, 0.174.0: the same five — the four
+ * functions grouped under the namespace `functions`, and `tool_search`.)
  */
 export const CODEX_OWN_TOOLS = ["list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource", "request_user_input", "tool_search"] as const;
 
@@ -93,8 +98,6 @@ export function configArgs(b: CodexBlock): string[] {
   const c = (kv: string): string[] => ["-c", kv];
   const server = `mcp_servers.${SHIM_SERVER}`;
   return [
-    "--ignore-user-config",
-    "--ignore-rules",
     ...c('sandbox_mode="read-only"'),
     ...c('approval_policy="never"'),
     ...c(`forced_login_method=${toml(b.launch === "key" ? "api" : "chatgpt")}`),
@@ -124,8 +127,17 @@ export function configArgs(b: CodexBlock): string[] {
   ];
 }
 
+/**
+ * What only `exec` takes (real-machine check C2, 2026-12-10, codex-cli 0.174.0: `debug prompt-input` answers 2 "unexpected argument
+ * '--ignore-user-config'"): the launch ignores the home's config.toml and rules; the self-check's print cannot be told to, so it READS
+ * them — what the config adds shows in the print (a tool beyond the five, a server among the deferred namespaces) and the run ends
+ * `self_check_failed`. What it cannot show: a tool the config takes away that the launch, ignoring it, would have — only ever a tool beyond
+ * the five, which the same print of a home without that config shows.
+ */
+export const EXEC_ONLY: readonly string[] = ["--ignore-user-config", "--ignore-rules"];
+
 /** The launch: `exec` with its JSON events, nothing persisted, outside any repository, read-only, the message on stdin (`-`). */
-export const execArgs = (b: CodexBlock): string[] => ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", "read-only", ...configArgs(b), "-"];
+export const execArgs = (b: CodexBlock): string[] => ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", "read-only", ...EXEC_ONLY, ...configArgs(b), "-"];
 
 /** The self-check's prompt: never sent to a model (`prompt-input` prints what WOULD be sent). */
 export const PROBE_PROMPT = "ping";
@@ -178,9 +190,16 @@ export interface PrintedTool {
 }
 
 /**
- * The tools of a `debug prompt-input` print. ASSUMED SHAPE — E2 used the print but did not record its shape (the report's controller
- * checklist, step 1, confirms it): one JSON document whose `tools` is a list of tool objects, each named by `name` (or by `type` when it
- * has none: a built-in such as a web search), a namespace grouping its own `tools`. Null: any other print — the launch is refused.
+ * The tools of a `debug prompt-input` print, IN THE SHAPE THE REAL BINARY PRINTS (real-machine check C2, 2026-12-10, codex-cli 0.174.0):
+ * a JSON LIST, the model's input, whose one item carrying tools is of type `additional_tools` —
+ *   {"type":"additional_tools","id":…,"role":"developer","tools":[
+ *     {"type":"namespace","name":"functions","description":"","tools":[{"type":"function","name":"list_mcp_resources",…},
+ *       …"list_mcp_resource_templates", …"read_mcp_resource", …"request_user_input"]},
+ *     {"type":"tool_search"}]}
+ * — then the messages: the instructions file's text, the deferred namespaces (`deferredNamespaces`), the prompt. A tool is named by `name`
+ * (or by `type` when it has none: `tool_search`, a web search); the namespace `functions` holds Codex's own top-level functions, listed
+ * here one by one so `toolsHold` judges each by name; any other namespace is listed with the tools it groups (named, grouping nothing
+ * further). Null: any other print — the launch is refused.
  */
 export function promptTools(print: string): PrintedTool[] | null {
   let v: unknown;
@@ -189,7 +208,10 @@ export function promptTools(print: string): PrintedTool[] | null {
   } catch {
     return null;
   }
-  const tools = typeof v === "object" && v !== null && !Array.isArray(v) ? (v as { tools?: unknown }).tools : undefined;
+  if (!Array.isArray(v)) return null;
+  const withTools = v.filter((it) => typeof it === "object" && it !== null && (it as { tools?: unknown }).tools !== undefined);
+  if (withTools.length !== 1 || (withTools[0] as { type?: unknown }).type !== "additional_tools") return null;
+  const tools = (withTools[0] as { tools?: unknown }).tools;
   if (!Array.isArray(tools)) return null;
   const out: PrintedTool[] = [];
   for (const t of tools) {
@@ -202,14 +224,58 @@ export function promptTools(print: string): PrintedTool[] | null {
       if (!Array.isArray(o.tools)) return null;
       inner = [];
       for (const x of o.tools) {
-        const n = typeof x === "object" && x !== null ? (x as { name?: unknown }).name : undefined;
+        if (typeof x !== "object" || x === null || (x as { tools?: unknown }).tools !== undefined) return null;
+        const n = (x as { name?: unknown }).name;
         if (typeof n !== "string") return null;
         inner.push(n);
       }
     }
-    out.push({ name, tools: inner });
+    if (o.type === "namespace" && name === "functions" && inner !== null) out.push(...inner.map((n) => ({ name: n, tools: null })));
+    else out.push({ name, tools: inner });
   }
   return out;
+}
+
+/** How the message naming the deferred tool namespaces begins (C2: its whole text "<tools>\nDeferred tool namespaces:\n- mcp__haiyo\n</tools>"). */
+export const DEFERRED_HEAD = "<tools>\nDeferred tool namespaces:";
+
+/**
+ * The deferred tool namespaces of a `debug prompt-input` print (real-machine check C2, 2026-12-10, codex-cli 0.174.0): the MCP servers whose
+ * tools `tool_search` finds — not in the tool list (`promptTools`) but named, one `- <namespace>` line each, in a developer message of it:
+ *   {"type":"message","role":"developer","content":[{"type":"input_text","text":"<tools>\nDeferred tool namespaces:\n- mcp__haiyo\n</tools>"}]}
+ * [] — no text of the print begins so. Null — not read: not a list, a message whose content is not text, more than one text beginning so,
+ * one in a message not the developer's, or a line of it not of that form — the launch is refused.
+ */
+export function deferredNamespaces(print: string): string[] | null {
+  let v: unknown;
+  try {
+    v = JSON.parse(print);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(v)) return null;
+  const found: Array<{ role: unknown; text: string }> = [];
+  for (const it of v) {
+    if (typeof it !== "object" || it === null || (it as { type?: unknown }).type !== "message") continue;
+    const { role, content } = it as { role?: unknown; content?: unknown };
+    const parts: unknown[] | null = typeof content === "string" ? [{ text: content }] : Array.isArray(content) ? content : null;
+    if (parts === null) return null;
+    for (const p of parts) {
+      const text = typeof p === "object" && p !== null ? (p as { text?: unknown }).text : undefined;
+      if (typeof text === "string" && text.startsWith(DEFERRED_HEAD)) found.push({ role, text });
+    }
+  }
+  if (found.length === 0) return [];
+  if (found.length > 1 || found[0]!.role !== "developer") return null;
+  const lines = found[0]!.text.split("\n");
+  if (lines.length < 4 || lines[1] !== "Deferred tool namespaces:" || lines.at(-1) !== "</tools>") return null;
+  const names: string[] = [];
+  for (const line of lines.slice(2, -1)) {
+    const m = /^- (\S+)$/.exec(line);
+    if (m === null) return null;
+    names.push(m[1]!);
+  }
+  return names;
 }
 
 /**
@@ -235,6 +301,21 @@ export function toolsHold(printed: PrintedTool[] | null, siteTools: readonly str
   }
   return CODEX_OWN_TOOLS.every((n) => seen.has(n));
 }
+
+/**
+ * THE DEFERRED NAMESPACE ASSERTION: the print's deferred namespaces are exactly the shim's `mcp__haiyo` — or, for a run with no site tools
+ * (its `mcp.tools` empty: the shim is still configured, its tools narrowed to none), none at all. Any other namespace — another MCP server,
+ * the home config's included (the print reads it: `EXEC_ONLY`) — fails it; so does a print it cannot read.
+ */
+export function namespacesHold(namespaces: string[] | null, siteTools: readonly string[]): boolean {
+  if (namespaces === null) return false;
+  if (namespaces.length === 0) return siteTools.length === 0;
+  return namespaces.length === 1 && namespaces[0] === `mcp__${SHIM_SERVER}`;
+}
+
+/** THE SELF-CHECK on a `debug prompt-input` print: its tools (`toolsHold`) and its deferred namespaces (`namespacesHold`) both hold. */
+export const printHolds = (print: string, siteTools: readonly string[]): boolean =>
+  toolsHold(promptTools(print), siteTools) && namespacesHold(deferredNamespaces(print), siteTools);
 
 /**
  * The environment of every Codex process of a run: the OS basics (cli/claude.ts `launchEnv`, without Claude's own fixed variables), the home
