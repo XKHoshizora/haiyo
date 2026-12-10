@@ -1487,6 +1487,15 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
         map: (answer) => answer?.look ?? null,
       }),
     /**
+     * 设为形象: the picture my Agent drew on its reply `seq` of `conversationId` (its own conversation with me) becomes its look → value: the
+     * look; the Agent's record and its look's revision follow at once, as after an upload. A refusal's sentence is `text`.
+     */
+    setAgentLookFromMessage: (agentId, conversationId, seq) =>
+      attempt(() => api.setAgentLookFromMessage(agentId, conversationId, seq), {
+        ...agentWrite("lookFromMessage", agentId, (look, ticket) => setModel(holdAgentLook(order, getModel(), agentId, look, ticket))),
+        map: (answer) => answer?.look ?? null,
+      }),
+    /**
      * Takes the look shown (`revision`) away (its files and its description go at once) → value: what the record's look is now (null, or a
      * takedown's hold). Replaced elsewhere since: 409 look_changed, nothing taken away, and the Agent read again (the new picture shown).
      */

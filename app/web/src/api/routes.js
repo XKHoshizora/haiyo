@@ -166,6 +166,12 @@ export const draftPersona = (body) => request("POST", "/api/agents/draft-persona
  */
 export const putAgentLook = (agentId, file, options) => requestBytesWithProgress("PUT", `/api/agents/${seg(agentId)}/look`, file, pictureType(file), options);
 /**
+ * 设为形象 (design 2026-12-10 slice 1): the picture the Agent drew on its reply `seq` of `conversationId` (its own conversation with me)
+ * becomes its look, through the upload's own checks → {look}. 404 not_found (not my Agent, not its own conversation, no such message);
+ * 400 invalid_request (that message carries no picture the Agent drew); the upload's 400 / 413; 409 agent_deleted.
+ */
+export const setAgentLookFromMessage = (agentId, conversationId, seq) => request("POST", `/api/agents/${seg(agentId)}/look/from-message`, { conversationId, seq });
+/**
  * The owner takes the look away (its files and its description go) → {look}: null, or the hold an operator's takedown left. Idempotent.
  * `revision`: the one shown — another picture current now (replaced elsewhere since) is 409 look_changed, and nothing is taken away.
  */

@@ -23,7 +23,8 @@ import { detachForDelete } from "./external/pairing.ts";
 import { REPORT_NOTE_MAX } from "../social/reports.ts";
 import type { LookAudience } from "../sync/hub.ts";
 import { NAME_PART_PATTERN, swapAvatarKey } from "../principals/store.ts";
-import { agentName, userText, uuidParam } from "../schemas.ts";
+import { drawingOnMessage } from "../images/records.ts";
+import { agentName, positiveInt, userText, uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
 import { pushWhispers } from "../whispers/routes.ts";
 import { expireOfAgent } from "../whispers/store.ts";
@@ -890,36 +891,73 @@ export function registerAgentRoutes(
   // ── The Agent's look (design docs/design/2026-12-07-agent-look.md; look-store.ts) ─────────────────────────────────────────────────
   const lookAnswer = z.object({ look: lookView });
 
-  // The owner's upload, raw bytes up to 8 MB: made into the two clean files (`full`, `card`) before anything is stored; the next
-  // revision, shown (private while held), the description cleared. The avatar budget (10 a minute) and the Agent writes' budget,
-  // counted before the body is read (`registerRawImagePut`'s `admit`). Anyone but the owner, and an id that is no Agent: 404; a deleted
-  // Agent: 409.
+  // A new picture's budgets, whatever brings it: the avatar budget (10 a minute) and the Agent writes' budget.
   const lookUploadBudgets = async (req: FastifyRequest, principalId: string): Promise<void> => {
     await writeLimit(req, principalId);
     await avatarLimit(req, principalId);
   };
-  registerRawImagePut(app, "/api/agents/:id/look", idParams, LOOK_MAX_BYTES, lookAnswer, async (req, body) => {
-    const me = await requirePrincipal(req);
-    const id = (req.params as { id: string }).id;
-    const seen = await readOwnedAgent(db, me.id, id);
+  /** The caller's Agent `id`, read before any work on a new picture: anyone else's (or an id that is no Agent) 404, a deleted one 409. */
+  const lookOwnersAgent = async (ownerId: string, id: string): Promise<AgentRow> => {
+    const seen = await readOwnedAgent(db, ownerId, id);
     if (!seen) throw notFound();
     if (seen.deleted) throw deletedError();
+    return seen;
+  };
+  /**
+   * THE way a picture becomes the look, whatever brings it (the owner's upload; the Agent's own drawing set as its look, 设为形象, design
+   * 2026-12-10 slice 1 — nothing can become a look by one door that could not by the other): the bytes at most `LOOK_MAX_BYTES` (413),
+   * made into the two clean files (`lookFilesOf`: the decode limits, the re-encode to `full` and `card`) before anything is stored; under
+   * the Agent's lock (read again: 404, 409) the next revision (`swapLook`: shown, private while an operator's hold stands, the
+   * description cleared); the writer's job; the owner's tabs and whoever knows the Agent told.
+   */
+  const setLook = async (req: FastifyRequest, ownerId: string, id: string, body: Buffer): Promise<z.infer<typeof lookAnswer>> => {
+    if (body.length > LOOK_MAX_BYTES) throw new AppError(413, "too_large");
     const files = await lookFilesOf(body);
     // The writer's job for the new revision: queued, or `no_model` at once when the site has no vision model to call (agents/look-writer.ts).
     const job = lookWriterReady(config) ? "queued" : "no_model";
     // What each connected person who knows the Agent could see of its look before (read under its lock): who is told of the change.
     let before: LookAudience = new Map();
     const row = await storeLookFiles(app.deps, req.log, files, async (t, keys) => {
-      const current = await lockOwnedAgent(t, me.id, id);
+      const current = await lockOwnedAgent(t, ownerId, id);
       if (current.deleted) throw deletedError();
       before = await app.realtime.lookAudience(t, id);
       return swapLook(t, id, keys, job);
     });
-    app.realtime.pushAgentChanged(me.id, id);
+    app.realtime.pushAgentChanged(ownerId, id);
     await app.realtime.pushLookChanged(id, before);
     if (job === "queued") app.lookWriter.wake();
     return { look: ownLook(lookViewOf(row)) };
+  };
+
+  // The owner's upload, raw bytes up to 8 MB (`setLook`). Its budgets counted before the body is read (`registerRawImagePut`'s `admit`).
+  registerRawImagePut(app, "/api/agents/:id/look", idParams, LOOK_MAX_BYTES, lookAnswer, async (req, body) => {
+    const me = await requirePrincipal(req);
+    const id = (req.params as { id: string }).id;
+    await lookOwnersAgent(me.id, id);
+    return setLook(req, me.id, id, body);
   }, lookUploadBudgets);
+
+  // 设为形象 (design 2026-12-10 slice 1): the message, never bytes — a reply in the Agent's own conversation with its owner that carries
+  // a picture recorded as that Agent's drawing (images/records.ts `drawingOnMessage`); its stored file goes through `setLook` exactly as
+  // an upload's bytes do, under the upload's budgets. The Agent not the caller's: 404; deleted: 409. Another conversation, or no message
+  // there the owner reads: 404. A message there that carries no picture this Agent drew: 400 `invalid_request`.
+  api.post(
+    "/api/agents/:id/look/from-message",
+    { schema: { params: idParams, querystring: empty, body: z.object({ conversationId: uuidParam, seq: positiveInt }), response: { 200: lookAnswer } } },
+    async (req) => {
+      const me = await requirePrincipal(req);
+      await lookUploadBudgets(req, me.id);
+      const agent = await lookOwnersAgent(me.id, req.params.id);
+      if (req.body.conversationId !== agent.conversationId) throw notFound();
+      const drawing = await drawingOnMessage(db, { readerId: me.id, agentId: agent.id, conversationId: agent.conversationId, seq: req.body.seq });
+      if (drawing === "no_message") throw notFound();
+      if (drawing === "not_drawn") throw new AppError(400, "invalid_request");
+      // (Its file gone from the store: there is no picture to set.)
+      const bytes = await readLookFile(app.deps.blobs, drawing.key);
+      if (bytes === null) throw new AppError(400, "invalid_request");
+      return setLook(req, me.id, agent.id, bytes);
+    },
+  );
 
   // The owner takes the look away: the next revision, no files, no text (look-store.ts `dropLook`); the files held in the same
   // transaction and deleted after it. `?rev=N`: the revision the owner was shown — another picture current now (replaced elsewhere
