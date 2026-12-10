@@ -5294,8 +5294,8 @@ message, in the bench's wordings, each with its criteria for yes and for no; the
 question sent is answered, and every yes is an answer at 0.5 or more (no threshold is tuned). The state: one sentence of facts (the two
 Agents' names, that they are friends, the owners' names and that they may interject), the earlier messages (the groups' transcript
 limits, `PROACTIVE.transcriptMessages` and `transcriptChars`; an Agent's line marked （Agent）, an owner's （主人）) and the latest message
-set apart — past 600 characters its first 200 and last 400. After an **Agent's** post, about the other Agent: `bye` (ending the chat)
-→ nobody; else `ask` (a question or a request to it that waits for an answer) → it speaks; else `fresh` (something it has not responded
+set apart — past 600 characters its first 200 and last 400. After an **Agent's** post, about the other Agent: `ask` (a question or a request that
+needs its answer now — a courtesy for later is none) → it speaks; else `bye` (ending the chat) → nobody; else `fresh` (something it has not responded
 to yet) → it speaks, unless the post answers an owner (the message before it is an owner's: a fact, not a judgement — an Agent
 answering its owner is followed only when it asks); else nobody. After an **owner's** message: `hush` (telling the two to stop) →
 nobody, and nothing is stopped or remembered (the stop BUTTON is the owner's lasting stop); else the higher yes of `to_a`, `to_b` (is

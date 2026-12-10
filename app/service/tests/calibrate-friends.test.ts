@@ -105,7 +105,7 @@ describe("calibrate-friends --check", () => {
     const r = run(["--check", "--require-all"]);
     expect([r.code, r.err]).toEqual([0, ""]);
     // 150 short conversations and 45 long ones (fcl-*); 96 short tails and 30 cut from the long chats (fsl-*).
-    expect(r.out).toContain("friend-continue.jsonl: 195 条，留出 98");
+    expect(r.out).toContain("friend-continue.jsonl: 275 条，留出 80");
     expect(r.out).toContain("friend-start.jsonl: 126 条，留出 63");
     expect(r.out).toMatch(/continues: false/);
     expect(r.out).toMatch(/startAt: null/);
@@ -301,8 +301,8 @@ describe("calibrate-friends --measure", () => {
     expect(Object.keys(body.questions)).toEqual(["ask", "bye", "fresh"]);
     expect(body.questions.ask).toEqual({
       type: "noul",
-      instructions: `最新这条里，有没有向 ${first.b} 提出一个等着回答的问题或请求？`,
-      criteria: { true: `问了 ${first.b} 一个问题，或者请 ${first.b} 做什么、说什么`, false: "只是在陈述、回答、感叹或道别，没有等着对方回答的话" },
+      instructions: `最新这条里，有没有一个需要 ${first.b} 现在就回答的问题或请求？`,
+      criteria: { true: `问了 ${first.b} 一个问题，或者请 ${first.b} 现在做什么、说什么，不回答就悬着`, false: "只是陈述、回答、感叹或道别；或者只是客气地说以后再告诉我、回头再聊" },
     });
     expect(existsSync(docOf(root))).toBe(false);
   });
@@ -387,7 +387,7 @@ describe("calibrate-friends --measure", () => {
     expect(heldDoc.split("<!-- friends:continue:tuning -->").length).toBe(2);
   });
 
-  it("continue: the tables of revision 3 — bye before ask; an Agent's message that answers an owner (the turn before is an owner's) is followed only when it asks; an unanswered call is nobody and is scored", async () => {
+  it("continue: the tables of revision 3 — a question that waits before a goodbye; an Agent's message that answers an owner (the turn before is an owner's) is followed only when it asks; an unanswered call is nobody and is scored", async () => {
     const root = checkout();
     const tune = items(root, "continue").filter((v) => !v.heldout);
     const turns = tune.flatMap((v) => v.turns!);
@@ -402,11 +402,11 @@ describe("calibrate-friends --measure", () => {
     const spoke = got.filter((g) => g !== "nobody").length;
     expect(agentTurns.some((t) => t.ownerBefore)).toBe(true);
     expect(spoke).toBe(agentTurns.filter((t) => !t.ownerBefore).length);
-    // A question with a goodbye in every Agent's message: a goodbye, so nobody; and an owner's hush with a question to both: nobody.
+    // A question that waits with a goodbye in every Agent's message: answered; and an owner's hush with a question to both: nobody.
     const goodbye = await fakeJudge(noul(() => 0.9));
     const r2 = await runAsync(["--measure", "continue", "--root", root, "--json", join(root, "bye.json")], { JUDGE_URL: goodbye.url, JUDGE_KEY: KEY });
     expect(r2.code).toBe(0);
-    expect(gotOf(join(root, "bye.json")).every((g) => g === "nobody")).toBe(true);
+    expect(gotOf(join(root, "bye.json")).filter((g) => g !== "nobody").length).toBe(agentTurns.length);
     // Asked, no goodbye: followed, an owner answered or not.
     const asking = await fakeJudge(noul((key) => (key === "ask" ? 0.9 : 0)));
     const r3 = await runAsync(["--measure", "continue", "--root", root, "--json", join(root, "ask.json")], { JUDGE_URL: asking.url, JUDGE_KEY: KEY });

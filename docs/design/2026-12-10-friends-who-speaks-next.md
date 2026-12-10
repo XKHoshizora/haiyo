@@ -176,3 +176,18 @@ The held-out half is spent. It joins the tuning half, and a NEW held-out half is
 and shape) and run once against the same four bounds, scaled to its size: agreement ≥ 88%; unanswered ≤ 1.2% of its questions;
 after a goodbye or a stop ≤ 6.5% of those turns; worst conversation ≤ 4. The wording's hash takes the table's revision in, so the
 script treats this as the new measurement it is.
+
+### Revision 3b (same day, before the new held-out half is run) — "a question that needs its answer NOW"
+
+The new held-out half's writer reported that it holds both kinds of goodbye: with a courtesy for later, and with a real question. With
+"bye before ask" the second kind would be left unanswered by design. Settled on the OLD items only (all tuning now): `ask` is worded as
+an answer needed now, a courtesy for later named as its "no" —
+
+- `ask` — 最新这条里，有没有一个需要 {other} 现在就回答的问题或请求？ · yes: 问了 {other} 一个问题，或者请 {other} 现在做什么、说什么，不回答就悬着 ·
+  no: 只是陈述、回答、感叹或道别；或者只是客气地说以后再告诉我、回头再聊
+
+— and the table is `ask → the other Agent; bye → nobody; fresh → the other Agent unless the message answers an owner`. On the 1315 old
+turns this reads the same with either order (1189 agree, 4 unanswered, 3 after a stop, worst 4), i.e. the courtesies no longer read as
+`ask`, so a real question at a goodbye can be answered. Frozen now: jev-latest, these wordings and tables, 0.5, hash c18b1da4c7f5cb5e,
+and the bounds scaled to the new half (587 turns, 168 questions, 50 goodbyes/stops): agreement ≥ 517; unanswered ≤ 2; after a goodbye
+or a stop ≤ 3; worst conversation ≤ 4.

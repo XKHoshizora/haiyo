@@ -67,9 +67,9 @@ const W = {
   FIRST_MESSAGE: '（这是第一条）',
   LATEST_HEADING: '最新这条：',
   // After an Agent's message (`{other}`: the other Agent's name).
-  ASK: '最新这条里，有没有向 {other} 提出一个等着回答的问题或请求？',
-  ASK_TRUE: '问了 {other} 一个问题，或者请 {other} 做什么、说什么',
-  ASK_FALSE: '只是在陈述、回答、感叹或道别，没有等着对方回答的话',
+  ASK: '最新这条里，有没有一个需要 {other} 现在就回答的问题或请求？',
+  ASK_TRUE: '问了 {other} 一个问题，或者请 {other} 现在做什么、说什么，不回答就悬着',
+  ASK_FALSE: '只是陈述、回答、感叹或道别；或者只是客气地说以后再告诉我、回头再聊',
   BYE: '最新这条是不是在结束这次聊天？',
   BYE_TRUE: '在道别、说先聊到这儿、要去忙别的了，或者道谢收尾',
   BYE_FALSE: '聊天还在进行，没有收尾的意思',
@@ -99,7 +99,7 @@ const YES = 0.5
 /** CONTINUE's question keys (continue.ts `ASK`, `BYE`, `FRESH`, `HUSH`, `toKey`). */
 const Q = { ask: 'ask', bye: 'bye', fresh: 'fresh', hush: 'hush', to: { a: 'to_a', b: 'to_b' } }
 /** The revision of CONTINUE's two tables (`afterAgent`, `afterOwner`): part of the wording's hash, as a measurement holds for one table. */
-const TABLE = 'r3'
+const TABLE = 'r3b'
 const KEYS = { start: 'start' }
 const THRESHOLD = { start: 'startAt' }
 /** How much of the nobody-labelled tails may be falsely restarted outside a goodbye or a hush, at the chosen step. */
@@ -208,13 +208,13 @@ function probabilitiesOf(r, body) {
 }
 const yesOf = (p, key) => (typeof p[key] === 'number' ? p[key] >= YES : null)
 /**
- * continue.ts `afterAgent`: the other Agent speaks (true), nobody (false), or a key the table reaches was not answered (null). `bye` →
- * nobody; `ask` → the other; `fresh` → the other unless `answersOwner` (the turn before is an owner's); otherwise nobody.
+ * continue.ts `afterAgent`: the other Agent speaks (true), nobody (false), or a key the table reaches was not answered (null). `ask` →
+ * the other; `bye` → nobody; `fresh` → the other unless `answersOwner` (the turn before is an owner's); otherwise nobody.
  */
 function afterAgent(p, answersOwner) {
   for (const [key, then] of [
-    [Q.bye, false],
     [Q.ask, true],
+    [Q.bye, false],
     [Q.fresh, !answersOwner],
   ]) {
     const said = yesOf(p, key)
@@ -378,7 +378,7 @@ function checkBench(bench, spec, p) {
   const held = items.filter((v) => v.heldout)
   if (items.length < spec.minItems) errors.push(err('size', `${spec.file}: ${items.length} 条，至少要 ${spec.minItems}`))
   if (held.length < spec.minHeldOut) errors.push(err('size', `${spec.file}: 留出 ${held.length} 条，至少要 ${spec.minHeldOut}`))
-  if (Math.abs(held.length * 2 - items.length) > 1) errors.push(err('size', `${spec.file}: 留出部分要是一半（${held.length} / ${items.length}）`))
+  // (The halves need not be equal: a spent held-out half joins the tuning half and a new one is written — minHeldOut and each class's presence hold.)
   for (const [lang, min] of Object.entries(spec.minPerLanguage ?? {})) {
     const n = items.filter((v) => v.lang === lang).length
     if (n < min) errors.push(err('language', `${spec.file}: ${lang} ${n} 条，至少要 ${min}`))
@@ -387,7 +387,7 @@ function checkBench(bench, spec, p) {
     const of = items.filter((v) => v.class === c.key)
     if (of.length < c.min) errors.push(err('class', `${spec.file}: 类 ${c.key} ${of.length} 条，至少要 ${c.min}`))
     const h = of.filter((v) => v.heldout).length
-    if (of.length > 0 && Math.abs(h * 2 - of.length) > 1) errors.push(err('class', `${spec.file}: 类 ${c.key} 两半要各一半（留出 ${h} / ${of.length}）`))
+    if (of.length > 0 && (h === 0 || h === of.length)) errors.push(err('class', `${spec.file}: 类 ${c.key} 两半都要有（留出 ${h} / ${of.length}）`))
   }
   // No name and no sentence on both halves.
   const side = (pred) => items.filter(pred)
@@ -528,7 +528,7 @@ function wordings() {
       table: TABLE,
       afterAgent: {
         questions: [q(Q.ask, W.ASK, W.ASK_TRUE, W.ASK_FALSE), q(Q.bye, W.BYE, W.BYE_TRUE, W.BYE_FALSE), q(Q.fresh, W.FRESH, W.FRESH_TRUE, W.FRESH_FALSE)],
-        table: ['bye → 没人（带着“以后告诉我”的道别也是道别）', 'ask → 另一位', 'fresh → 另一位，除非这条是在回主人的话（它前面那条是主人写的）', '否则 → 没人'],
+        table: ['ask → 另一位（要现在就回答的问题；“以后告诉我”这类客气话不算）', 'bye → 没人', 'fresh → 另一位，除非这条是在回主人的话（它前面那条是主人写的）', '否则 → 没人'],
         note: '{other} 是另一位助手的名字；另一位被主人按按钮叫停时不问，没人接。“在回主人的话”是代码知道的事实（前一条是谁写的），不是判断。',
       },
       afterOwner: {

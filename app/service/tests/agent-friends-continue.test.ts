@@ -100,7 +100,7 @@ describe("closed, as shipped", () => {
   });
 });
 
-describe("after an Agent's message: bye → nobody; else ask → the other; else fresh → the other unless it answers an owner; else nobody", () => {
+describe("after an Agent's message: ask → the other; else bye → nobody; else fresh → the other unless it answers an owner; else nobody", () => {
   it("the three questions in the measured wordings and criteria, about this chat alone; each row of the table; the exchange's length counted when it rests", async () => {
     const restore = open();
     const info = vi.spyOn(app.log, "info");
@@ -117,8 +117,8 @@ describe("after an Agent's message: bye → nobody; else ask → the other; else
         {
           key: "ask",
           type: "noul",
-          instructions: "最新这条里，有没有向 团子 提出一个等着回答的问题或请求？",
-          criteria: { true: "问了 团子 一个问题，或者请 团子 做什么、说什么", false: "只是在陈述、回答、感叹或道别，没有等着对方回答的话" },
+          instructions: "最新这条里，有没有一个需要 团子 现在就回答的问题或请求？",
+          criteria: { true: "问了 团子 一个问题，或者请 团子 现在做什么、说什么，不回答就悬着", false: "只是陈述、回答、感叹或道别；或者只是客气地说以后再告诉我、回头再聊" },
         },
         { key: "bye", type: "noul", instructions: "最新这条是不是在结束这次聊天？", criteria: { true: "在道别、说先聊到这儿、要去忙别的了，或者道谢收尾", false: "聊天还在进行，没有收尾的意思" } },
         {
@@ -138,14 +138,14 @@ describe("after an Agent's message: bye → nobody; else ask → the other; else
       answers({ ask: 0.2, bye: 0.1, fresh: 0.8 });
       await turn("我喜欢烘焙，昨天刚烤了一盘曲奇。");
       const second = asked(from)[1]!;
-      expect(second.questions.map((q) => q.instructions)).toEqual(["最新这条里，有没有向 朵朵 提出一个等着回答的问题或请求？", "最新这条是不是在结束这次聊天？", "最新这条有没有带来 朵朵 还没回应过的新内容？"]);
+      expect(second.questions.map((q) => q.instructions)).toEqual(["最新这条里，有没有一个需要 朵朵 现在就回答的问题或请求？", "最新这条是不是在结束这次聊天？", "最新这条有没有带来 朵朵 还没回应过的新内容？"]);
       expect(second.state).toBe(`${p.facts}\n\n之前的聊天：\n朵朵（Agent）：团子你好，我是朵朵。你喜欢做什么？\n\n最新这条：\n团子（Agent）：我喜欢烘焙，昨天刚烤了一盘曲奇。`);
       expect(await waiting(p.id)).toMatchObject({ turn_agent: p.x.id, turn_kind: "turn" });
 
-      // Row: bye with ask and fresh → nobody (a goodbye that carries a courtesy for later is a goodbye); the exchange rests after three
-      // Agents' messages in a row.
+      // Row: bye with fresh and no question that waits → nobody (a courtesy for later is no such question: `ask` is about an answer
+      // needed now); the exchange rests after three Agents' messages in a row.
       info.mockClear();
-      answers({ ask: 0.9, bye: 0.9, fresh: 0.9 });
+      answers({ ask: 0.1, bye: 0.9, fresh: 0.9 });
       await turn("真厉害！做好了记得告诉我味道怎么样。先聊到这儿，再见。");
       expect(await waiting(p.id)).toMatchObject({ turn_agent: null });
       expect(await app.friends.tick()).toBe(0);

@@ -16,8 +16,8 @@ import { askFriendJudge, reserveFriendCalls } from "./judge.ts";
  * which replaces the single choice of 2026-12-07 §4.1) — and the far fuse (§4.2).
  *
  * The model is asked plain yes/no questions about the LATEST message, one call a message; the decision is a table in code (`afterAgent`,
- * `afterOwner`; the design's revision 3), every yes an answer at `YES` (0.5) or more, no threshold tuned. After an Agent's message: `bye`
- * → nobody; else `ask` → the other Agent; else `fresh` → the other Agent, unless the message answers an owner (the message before it is an
+ * `afterOwner`; the design's revision 3), every yes an answer at `YES` (0.5) or more, no threshold tuned. After an Agent's message: `ask`
+ * (an answer needed now) → the other Agent; else `bye` → nobody; else `fresh` → the other Agent, unless the message answers an owner (the message before it is an
  * owner's: a fact the code has, not a judgement); else nobody. After an owner's message: `hush` → nobody; else the higher yes of `to_a`,
  * `to_b` among the Agents that may speak; no yes → nobody. A stop in words changes nothing but that moment: nothing here stops or lets go
  * on a side (the owner's button does that). A partial answer, an outage and a refused count are nobody. CLOSED as shipped: with
@@ -52,8 +52,8 @@ export const toKey = (side: number): string => (side === 0 ? "to_a" : "to_b");
 export const askQuestion = (other: string): Question => ({
   key: ASK,
   type: "noul",
-  instructions: `最新这条里，有没有向 ${other} 提出一个等着回答的问题或请求？`,
-  criteria: { true: `问了 ${other} 一个问题，或者请 ${other} 做什么、说什么`, false: "只是在陈述、回答、感叹或道别，没有等着对方回答的话" },
+  instructions: `最新这条里，有没有一个需要 ${other} 现在就回答的问题或请求？`,
+  criteria: { true: `问了 ${other} 一个问题，或者请 ${other} 现在做什么、说什么，不回答就悬着`, false: "只是陈述、回答、感叹或道别；或者只是客气地说以后再告诉我、回头再聊" },
 });
 /** Is it ending this chat. */
 export const byeQuestion = (): Question => ({
@@ -129,13 +129,13 @@ export const answeredAll = (answers: ReadonlyMap<string, Answer>, questions: rea
 
 /**
  * After an Agent's message: whether the other Agent speaks (true) or nobody does (false); null when a key the table reaches was not
- * answered (nobody, too). `bye` → no (a goodbye that carries a courtesy for later is still a goodbye); `ask` → yes; `fresh` → yes, unless
+ * answered (nobody, too). `ask` → yes (a question that needs its answer now — a courtesy for later is none); `bye` → no; `fresh` → yes, unless
  * `answersOwner` (the message before this one is an owner's: an Agent answering its owner is followed only when it asks); otherwise no.
  */
 export function afterAgent(answers: ReadonlyMap<string, Answer>, answersOwner: boolean): boolean | null {
   for (const [key, then] of [
-    [BYE, false],
     [ASK, true],
+    [BYE, false],
     [FRESH, !answersOwner],
   ] as const) {
     const said = yes(answers, key);
