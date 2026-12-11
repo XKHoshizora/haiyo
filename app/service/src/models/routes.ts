@@ -121,7 +121,7 @@ export function registerModelRoutes(app: FastifyInstance): void {
       const me = await requirePrincipal(req);
       await readLimit(req, me.id);
       const web = siteOffersWebSearch(config, app.deps.webEngine);
-      // One search's price, when a reply may search the web: part of what one reply to someone else can cost.
+      // One search's price, when a reply may search the web: what the form says a search costs.
       const searchMicro = web ? BigInt(config.tools.web.pointsMicroPerSearch) : null;
       const view = (m: SiteModel) => ({
         id: m.id,
@@ -133,7 +133,7 @@ export function registerModelRoutes(app: FastifyInstance): void {
         reasoning: sendableLevels(m.protocol, m.reasoning).filter((level) => level !== "none"),
         contextTokens: m.contextTokens,
         tools: m.tools,
-        othersCeiling: Object.fromEntries(sendableLevels(m.protocol, m.reasoning).map((level) => [level, aboutPoints(othersReplyCeilingMicro(config, m, level, searchMicro))])),
+        othersCeiling: Object.fromEntries(sendableLevels(m.protocol, m.reasoning).map((level) => [level, aboutPoints(othersReplyCeilingMicro(config, m, level))])),
         ...siteMedia(m),
       });
       return {

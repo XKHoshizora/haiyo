@@ -257,8 +257,8 @@ describe("a visitor's reply at the level the owner set for others", () => {
     // Held before the call for exactly that output (280 micro-points a token on this model) and its input.
     expect(held >= BigInt(out) * 280n).toBe(true);
     // (Offered tools, it may hold for its last call too: never more than the most one such reply can cost, the ceiling the owner's
-    // page shows under the level, searches aside.)
-    expect(held <= othersReplyCeilingMicro(app.deps.config, big, "medium", null)).toBe(true);
+    // page shows under the level.)
+    expect(held <= othersReplyCeilingMicro(app.deps.config, big, "medium")).toBe(true);
     const run = await w.run();
     expect(run).toMatchObject({ status: "done", lane: "others", caller: w.visitor.id, hold: "0" });
     expect((await db.query<{ reasoning: string }>("select reasoning from agent_runs where id = $1", [run.id])).rows[0]!.reasoning).toBe("medium");

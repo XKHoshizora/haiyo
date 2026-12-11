@@ -349,21 +349,21 @@ export const othersWanted = (agent: { othersReasoning: ReasoningLevel; proactive
 
 /**
  * The most one reply to somebody other than the owner can cost on site model `site` at `level` (its effective level there): what the
- * owner's page says under each of the two level selects. Each of its model calls at the most one call can cost — the whole context beside
- * the level's output limit in, that limit out, at the model's prices — two of them when it may be offered tools (its one tool round and its
- * last call), else one; and, when it may search the web (`webSearchMicro`: one search's price), as many searches as its one tool round may
- * make (`OTHERS.toolCalls`, at most the reply's `TOOLS.web.perReply`). Shown, never reserved: no reply is held to it.
+ * owner's page says under each of the two level selects. One call at its most — the whole context beside the level's output limit in,
+ * that limit out, at the model's prices — when it may not be offered tools. Offered them, what its rounds may spend as port-impl.ts
+ * `extend` holds them — no round after its first is started that could take it past `TOOLS.maxPoints`, its web searches included
+ * (tools/web/hold.ts), so its rounds come to at most that bound, or to its first call when that alone is more — and one last call
+ * at its most, which a reply that has started always makes. Shown, never reserved: no reply is held to it.
  */
 export function othersReplyCeilingMicro(
-  config: Pick<Config, "reasoningAllowanceTokens" | "tools" | "others">,
+  config: Pick<Config, "reasoningAllowanceTokens" | "tools">,
   site: Pick<SiteModel, "protocol" | "reasoning" | "maxOutputTokens" | "contextTokens" | "inputMicroPerToken" | "outputMicroPerToken" | "tools">,
   level: ReasoningLevel,
-  webSearchMicro: bigint | null,
 ): bigint {
   const run = callLevel(sendableLevels(site.protocol, site.reasoning), level);
   const out = outputLimit(site.maxOutputTokens, site.contextTokens, run, config.reasoningAllowanceTokens);
   const call = costMicro(site, Math.max(0, site.contextTokens - out), out);
-  const tools = config.tools.enabled && site.tools;
-  const searches = tools && webSearchMicro !== null ? BigInt(Math.min(config.others.toolCalls, config.tools.web.perReply)) * webSearchMicro : 0n;
-  return (tools ? 2n : 1n) * call + searches;
+  if (!(config.tools.enabled && site.tools)) return call;
+  const bound = BigInt(config.tools.maxPoints) * MICRO_PER_POINT;
+  return (call > bound ? call : bound) + call;
 }

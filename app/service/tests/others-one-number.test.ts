@@ -666,8 +666,25 @@ describe("GET /api/models: the hint under the two level selects", () => {
     expect(Object.keys(big.othersCeiling)).toEqual(["none", "low", "medium"]);
     const site = config().siteModels.find((m) => m.id === "oth_big")!;
     for (const level of ["none", "low", "medium"] as const) {
-      const micro = othersReplyCeilingMicro(config(), site, level, null);
+      const micro = othersReplyCeilingMicro(config(), site, level);
       expect(Number(big.othersCeiling[level])).toBeCloseTo(Number(micro) / 1e6, 1);
     }
+  });
+
+  it("the most is the reply's tool bound as its rounds are held to it (TOOLS.maxPoints, or its first call when that alone is more) and one last call; without tools, one call; nothing apart for searches", () => {
+    const maxPoints = BigInt(config().tools.maxPoints) * POINT;
+    // One call at its most: the whole context beside the output limit in, that limit out.
+    const big = config().siteModels.find((m) => m.id === "oth_big")!;
+    const bigCall = (100_000n - 4096n) * 140n + 4096n * 280n;
+    expect(bigCall).toBeLessThan(maxPoints);
+    expect(othersReplyCeilingMicro(config(), big, "none")).toBe(maxPoints + bigCall);
+    // On the paid model one call alone is past the bound: two calls.
+    const paid = config().siteModels.find((m) => m.id === "oth_paid")!;
+    const paidCall = (100_000n - 800n) * 3000n + 800n * 15_000n;
+    expect(paidCall).toBeGreaterThan(maxPoints);
+    expect(othersReplyCeilingMicro(config(), paid, "none")).toBe(2n * paidCall);
+    // A model whose replies are offered no tools, or the site's tools off: one call.
+    expect(othersReplyCeilingMicro(config(), { ...big, tools: false }, "none")).toBe(bigCall);
+    expect(othersReplyCeilingMicro({ ...config(), tools: { ...config().tools, enabled: false } }, big, "none")).toBe(bigCall);
   });
 });
