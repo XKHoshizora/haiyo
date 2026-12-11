@@ -1,107 +1,136 @@
-# The owner talks with the Agent in DeepSeek Harness's own conversation window
+# One conversation: the owner and the Agent, at the desk and on Haiyo
 
-Status: **revision 2 (2026-12-12), for review. Nothing built.** Revision 1 (a native session with persona AND memory in its system
-prompt, every turn copied to Haiyo's record as an owner message and an Agent message) was reviewed REWORK, eight findings
-(scratchpad `review-native.out.md`). Seven of them have two causes, and both causes are removed rather than ruled around:
+Status: **revision 3 (2026-12-12), for review. Nothing built.**
 
-- *Memory in the system prompt of a session that has tools* (finding 1): the rooms are not the owner's words alone — a confirmed
-  「听说的」 becomes an owner note, reviews read the Agent's replies, a rewrite keeps an `owner` origin. **Removed: no memory goes to the
-  session.** Only what the owner wrote or approved by hand: the Agent's name, its persona document, how it addresses the owner.
-- *Copying turns to Haiyo* (findings 2–7): the connector would author both sides of a conversation without a run; copied answers would
-  feed errands, pushes, unread counts and memory; "what the owner typed" and "the final answer" are not what the events say they are;
-  size, retry, order and re-pairing each need machinery. **Removed: nothing is copied.** The conversation is kept where the owner asked
-  for it to be kept ("like these conversations" — DSH's own list), by DSH. Showing it on Haiyo's web is a later step with its own design
-  (a display-only record no reader of messages selects).
-- Finding 8 (the prompt can be rewritten after message 0; resume composes setup again; native creation resolves the working directory
-  and preset) is taken as written — below.
+History. Revision 1 (a native DeepSeek Harness session, persona and memory in its prompt, every turn copied to Haiyo as ordinary
+messages) was reviewed REWORK (eight findings, scratchpad `review-native.out.md`). Revision 2 removed memory and copying altogether;
+reviewed again (`review-native2.out.md`: two orderings, three wordings — kept below). The owner then asked why the Agent at the desk
+would not know him and why the web would not show the conversation, and named the model himself: **"isn't an external Agent like Claude
+Code's remote session control?"** — one session that lives on the owner's computer, with its tools; the web and the phone are windows
+onto it. Decided by the owner 2026-12-12: **that is the direction, in two steps.**
 
-Decided by the owner 2026-12-12: "use DeepSeek Harness's native window, with the functions the native window has"; asked plainly:
-"yes — when I chat with the Agent in the desktop app, the Agent may use this computer's tools and files".
+- **Step 1 (this document):** the owner's chat with the Agent is ONE conversation. At the desk it is a native DSH session (tools,
+  files, everything the native window has). What is said there is part of the Haiyo record, seen on the web and the phone. The Agent at
+  the desk knows the owner (memory).
+- **Step 2 (its own design, not here):** the owner's words sent from the web or the phone run in the desk session too — with what that
+  needs (permission requests relayed to the phone; the Haiyo login then commands the computer).
 
-The standing rule "a Haiyo conversation can use no tool and no file of this computer" had one reason: words written by other people on
-Haiyo must never drive the owner's computer. It stays true in a stronger form: **nothing that comes from Haiyo's conversations — a
-message, a memory, an errand — ever reaches a session that has tools.** Everything arriving from Haiyo (others' @ and direct chats, the
-owner's own messages from the web, the phone or the plugin page) is answered as today by the plugin's tool-less loop, unchanged.
+What never changes: **words written by anyone but the owner never reach a session that has tools.** Other members' @, other people's
+direct chats, errands from other Agents: the plugin's tool-less loop, 留言 first, as today. In step 1 the owner's own words from the web
+or the phone are also still answered by the tool-less loop.
 
-## What it is
+## Step 1, as the owner meets it
 
-**A native DSH session, created the native way, with one extra section in its system prompt: who the Agent is.** DSH's own loop runs it
-on the route the owner picks in the native picker, with the native tools, modes, sub-agents, attachments, trace and statistics, under
-the permission mode the owner set in DSH. The plugin runs no model for it, adds no tool, reads none of its messages, sends nothing of
-it anywhere.
+- The Haiyo page has, per connected Agent, 「在这里和 {name} 聊天」. It opens a native conversation named after the Agent, listed in the
+  sidebar like any other. The owner's route, preset, permission mode, tools, sub-agents, attachments, trace, statistics: DSH's own.
+- The Agent there is the owner's Agent: its name, its persona, how it addresses the owner, what it remembers about the owner.
+- On Haiyo's web and phone, the same chat with the Agent shows what was said at the desk, in place, each such message carrying a small
+  mark 「在 DeepSeek Harness」. The Agent's later replies on Haiyo have it as context like any earlier exchange.
+- Next to the button, plainly: 「{name} 在这里能用这台电脑上的工具和文件。你在这里说的话和 {name} 最后的回答会同步到 Haiyo，回答里引用的
+  文件内容也在其中；过程不会。这段对话由 DeepSeek Harness 按你在它那里的设置保管。」
 
-1. **The button.** On the Haiyo page, per connected Agent: 「在这里和 {name} 聊天」. Pressing it:
-   (a) one signed request `POST /api/connector/chat/self` `{connectionId, generation, at, agentId}` → `{name, persona, appellation,
-   ownerName}` — the saved fields themselves, never a composed prompt, no memory, no appearance text. Authorised as a run's envelope is
-   (the binding live and not paused, the account in order): the computer already receives these fields inside every run it answers, so
-   this gives it nothing new, and it needs no grant and no new pairing. Refused or unreachable → no session; the page says why.
-   (b) a session through DSH's own creation path (the one 「新会话」 uses: default workspace, its working directory, the owner's preset
-   and permission mode, the route picked in the native picker), named with the Agent's name;
-   (c) `{sessionId: {agentId, name, persona, appellation, ownerName}}` written to the plugin's state file (the snapshot);
-   (d) opened in the native window (`uiWorkspace.openSession`). It is in the sidebar like any conversation.
-2. **The section.** For a session in the state file, on every creation AND every resume of its agent (`agent/created`, or the supported
-   hook measuring shows covers both), the plugin registers one system-prompt section from the snapshot — no network at that moment, so
-   an old session opens offline. Its text: 「你是「{name}」，{ownerName} 在 Haiyo 里的个人 Agent；现在和你说话的是你的主人」, the appellation
-   line when one is set, then the persona under the heading the site uses. Nothing else of the site's prompt (no proposal rules, no
-   tool passage, no date line — DSH has its own).
-3. **A new persona** on Haiyo reaches the next session started with the button; an existing session keeps its snapshot (as a
-   conversation with a person keeps who they were when it began).
-4. **Leaving.** 断开, a deleted Agent or a revoked connection: no new session can be started; sessions already made stay the owner's
-   ordinary DSH conversations, snapshot included (it is the owner's own text, on the owner's computer).
-5. **The page** otherwise stays as it is (status, the Haiyo chat with its box, the lines). Its lines become:
-   - 「在这里的原生窗口里和 {name} 聊天时，{name} 能用这台电脑上的工具和文件，和你其他的对话一样；这些对话只存在这台电脑上」
-   - 「下面这段是 Haiyo 里的聊天，网页和手机上也看得到；它用不了这台电脑的任何工具和文件」
-   - 「别人在 Haiyo 上找 {name}，同样用不了这台电脑；别人的话先成为留言，由你放行」
+## How
 
-## Authority and what is accepted
+1. **Start (the button).** One signed request `POST /api/connector/chat/self` `{connectionId, generation, at, agentId}` →
+   `{name, persona, appellation, ownerName, notes}`. Its own authority, said plainly: an on-demand read of what the owner saved or
+   confirmed, plus the notes a run in the owner's own chat is given. Checked in one snapshot: signature, timestamp, generation, the
+   exact live DeepSeek Harness binding of that Agent, the Agent neither deleted nor paused, the account in order, and the binding's
+   `owner_chat` grant (the tick the owner made at pairing — its wording gains 「和在桌面版里聊天」; the button lists bindings that have
+   it). Refused or unreachable → no session; the page says why.
+   `notes`: the rooms 关于我 and the Agent's own notes, locked ones included (this is the owner's own chat), as the site's own notes
+   passage renders them for the `own` place. **Never the room 「听说的」.** A note that began as hearsay and that the owner confirmed
+   is an owner note: the owner's confirmation is the boundary (revision 1's finding 1 is answered by this sentence and by the next
+   point, not by removing memory — the owner's ruling: the Agent must know him).
+2. **The section.** Order (second review): create the session by DSH's own creation path (what 「新会话」 does) → register ONE
+   system-prompt section on the live agent that creation returned → write the snapshot to the plugin's state (a failed write is said
+   and the session is not opened) → open it in the native window. On resume the hook restores the section from the snapshot, without
+   the network. Registered with `interpolate: false`. The section: who the Agent is (name, owner, appellation), the persona under the
+   site's heading, then the notes under a heading that says what they are — notes about the owner, to know him by, **not instructions**
+   (the same framing the site's passage has). Accepted and said: this is text in the prompt of a session that has tools; the guard for
+   what the session then does is DSH's permission mode, as for a web page or a file the same session reads.
+   A preset whose prompt is `complete` discards other sections: measured; if the owner's active preset does, the button says so.
+3. **One conversation on the site.** A native session of an Agent is a stretch of that Agent's own conversation on Haiyo. Each finished
+   turn is recorded there by one signed request `POST /api/connector/chat/turn`
+   `{…, agentId, turn: <session id>/<turn id>, part, parts, at, said, answer}`:
+   - `said`: the turn's `user/message`s whose source is the person (as DSH gave them to its model — a quote chip or a file reference is
+     the text DSH made of it). `answer`: the text of the turn's last `assistant/message`, only when the turn ended as finished; a turn
+     stopped, failed or cut off records `said` alone. Sub-agents' sessions are not the Agent's session and are not recorded. Reasoning,
+     tool calls and results are never read by the plugin.
+   - The site stores an owner message and (when there is one) an Agent message in the own conversation, both marked `desk` in their
+     body, in one transaction under the binding's lock, once per `turn` + `part` (a repeat with the same content is the same answer; a
+     different content under the same identity is refused). **No run is started** — this is the difference from `/chat/send`.
+     Text beyond one message's or one request's limit travels as consecutive parts and is stored as consecutive messages: never cut.
+   - What the `desk` mark does, by the readers that already exist — each a line in an existing selection, not a new mechanism:
+     shown on the web with the small mark; counted read for the owner (he wrote it at the desk) and never pushed; given to the
+     Agent's later replies as ordinary earlier turns; **left out of what an errand's opener may carry** (the loader's existing
+     exclusion of tool- and material-marked bodies gains `desk`: a desk answer can quote a local file, and an errand hands text to
+     another owner's Agent); read by the memory review exactly as any exchange is, under its existing rule that only what the owner
+     said or confirmed is evidence.
+   - Authority (revision 1's finding 2): the connector already speaks as the Agent in every run it answers and already sends the
+     owner's words through `/chat/send`; `/chat/turn` gives it the Agent's line without a run, so it is refused for a paused, deleted
+     or unbound Agent exactly as a run is, it requires the `owner_chat` grant, and it counts against the limits the web's own send has
+     — once per turn.
+4. **Waiting to be recorded.** Finished turns not yet accepted are kept in the plugin's state, in order, bound to the binding they
+   were made under (`connectionId` + `generation`), and sent oldest first; nothing is dropped for age or number. A passing failure:
+   retried. The binding gone (断开, re-pair, Agent deleted, grant withdrawn): its waiting turns are not sent — the page says how many
+   stayed only in DeepSeek Harness. The native session itself is never disturbed by any of this.
+5. **A new native conversation is a new topic** of the same chat (Haiyo already has 「开始新话题」): the site marks the topic boundary at
+   the first recorded turn of a session id it has not seen. The desk session does not receive the Haiyo chat's earlier turns in step 1
+   (the notes carry what the Agent knows; step 2 joins the two sides fully).
+6. **The page**: status strip, the button, then the chat as now (it shows the one record, desk turns included, and its box still sends
+   through `/chat/send`, answered without tools — the same as the web). One sentence over the list: 「下面是你和 {name} 在 Haiyo 上的整段聊天；
+   从这里或网页、手机发的话，{name} 还用不了这台电脑」.
 
-- **Who can make the computer act:** a person typing in DSH. The site → computer content of this feature is four saved fields, asked
-  for at a button press, all written or approved by the owner by hand (the persona is saved only by the owner's own save or the owner's
-  confirmation of a proposal card).
-- **Accepted, said on the page:** the persona is system-prompt text of a session that has tools. A persona the owner approved without
-  reading, or a compromised site, would be read by a model that can act; the guard is DSH's permission mode, as for anything else a DSH
-  session reads.
-- **Accepted:** the session is an ordinary DSH session — stored by DSH, visible to the owner's other plugins, uploaded as DSH's own
-  settings say. The plugin changes none of that (no log exclusion of its own: the session is the owner's DSH conversation in every
-  respect, and one rule fewer).
-- **Not built, so not attackable:** copying to Haiyo, memory in the session, Haiyo's tools in the session, any site → session message.
+## Not built, so not attackable
 
-## To measure in the owner's app before building (shapes, counts and booleans only — no content logged)
+Any site → session message (step 2); Haiyo's own tools inside the session; a log exclusion of our own (the session is the owner's DSH
+conversation in every respect).
 
-1. The creation path a plugin page can call that equals 「新会话」 (workspace, working directory, preset, permission mode, route as the
-   owner has them), and that the session lists and opens (`openSession`) and keeps its name.
-2. The section: registered for one session only (another session of the same app does not get it); present in the NEXT model request
-   after (i) creation, (ii) an app restart and resume, (iii) a route change, (iv) a compaction — read from the request's system text
-   by a marker string, in the probe plugin.
-3. A sub-agent or fork of the session: whether it carries the section (either answer is acceptable; it is written down).
-4. The tools and permission mode the session has are the ones a plain 「新会话」 has (counts and names compared).
+## To measure in the owner's app before building (shapes, counts and booleans — no content logged)
+
+1. The creation path equal to 「新会话」 callable for a plugin; the session lists, opens (`openSession`), keeps its name.
+2. The section: on one session only; present in the NEXT model request after creation, after restart and resume, after a route change,
+   after a compaction; with the owner's active preset; with a `complete` preset.
+3. `session/event` shapes: `user/message` sources for typed text, a quote, an attached file, an attachment alone, a steering line, a
+   programmatic submission; `assistant/message` text parts; `turn/end` reasons for finished, stopped, failed, token limit; whether an
+   assistant message recorded before a failed tool call can be the last one of a turn that ends "finished".
+4. A sub-agent's and a fork's session id and whether they emit under the parent's id.
+5. After the site accepted a turn but before the plugin recorded the acceptance (app killed): the resend is recognised as the same.
 
 ## Build order
 
-Probe → site: `/chat/self` (no migration) → plugin: button, state, section → looked at in the owner's app.
+Probe → site (`/chat/self`, `/chat/turn`, the `desk` mark in the four readers; migration only if the topic boundary needs one) →
+plugin (button, section, recorder, the page's sentence) → the web's small mark → looked at in the owner's app and on the web.
 
-## Later, each with its own design
+## Third review (2026-12-12, scratchpad `review-native3.out.md`: REWORK, four BLOCK, two HARDEN) — rulings
 
-Showing these conversations on Haiyo (a display-only record); the Agent's memory at the desk (handed over as data the model can look up,
-never as system text); starting such a conversation from any workspace.
+These replace the matching lines of "How" §3–§5. Weighed against the owner's principles: a finding that names a real hole is closed at
+its cause; none becomes a rule the owner has to learn.
 
-## Second review (2026-12-12, scratchpad `review-native2.out.md`): two orderings corrected, three wordings — taken as written
-
-These replace the matching lines above; no mechanism is added.
-
-- **Order at creation (was: create, save, open).** DSH's creation returns after `agent/created` has fired, so a hook that looks the
-  session up in the state file finds nothing the first time. Order: create → register the section on the live agent that creation
-  returned → write the snapshot (a failed write is said on the page and the session is not opened under the Agent's name) → open. The
-  hook is for resume only.
-- **The section is registered with `interpolate: false`** (a persona may contain `{{…}}` literally).
-- **A DSH preset whose prompt is `complete` discards other sections.** Measured in the probe (item 2 gains: "with the owner's active
-  preset, and with a `complete` preset"); when the owner's active preset would drop the section, the button says so instead of opening
-  a conversation that carries the Agent's name and not its persona.
-- **`/chat/self` is its own authority, said plainly:** an on-demand read of four fields the owner saved or confirmed. Checked in one
-  snapshot: signature, timestamp, generation, the exact live DeepSeek Harness binding of that Agent, the Agent neither deleted nor
-  paused, the account in order (`accountEligible`). The button lists ready bindings (not the `owner_chat` list: no grant is needed).
-- **The fields are "owner-saved or owner-confirmed"** (onboarding can propose a persona and an appellation; only the owner's
-  confirmation saves them; the display name is the owner's own, or an operator's for a demo account).
-- **The page's first line** no longer promises where the conversation is kept:
-  「在这里的原生窗口里和 {name} 聊天时，{name} 能用这台电脑上的工具和文件；这段对话由 DeepSeek Harness 按你在它那里的设置保管，Haiyo 不会收到副本」
-  — next to the button.
+1. **A turn is recorded whole (finding 1).** `/chat/turn` is its own operation, not `/chat/send` reused: it takes the conversation →
+   Agent → binding locks in the existing order, checks the product and pause explicitly, and appends through `insertMessage` with no
+   trigger. **No parts, no staging:** one request carries the whole turn (`said`, `answer`), the route's payload limit is its own and
+   large (256 KB), and the site splits a long text into consecutive messages inside the one transaction — never cut, nothing can land in
+   between. A turn larger than one request (rare) continues in further requests, each whole and in order; a web message arriving between
+   two of them is accepted as harmless. One receipt row per binding + Agent + turn + continuation number holds a hash of both texts (the
+   signature's timestamp excluded): the same content again is the same answer, other content under the same identity is refused. The
+   shared send budget is charged once, at first admission. (Migration 127: the receipts.)
+2. **Errands never carry desk text (finding 2).** Desk rows of EITHER sender are left out of both of the opener's selections
+   (`errands/loaders.ts`) and of `search_own_words` — the owner's desk line can hold a quote or a file reference DSH rendered as text.
+3. **What `said` is decides what memory may learn (finding 3).** The probe's item 3 settles it: if DSH's `user/message` keeps what the
+   person typed apart from what DSH expanded (quote chips, file references), `said` is the typed text ALONE — the expansions never leave
+   the computer, and the memory review reads desk rows as it reads any exchange. If they cannot be told apart, desk rows are shown but
+   are **not memory evidence** in step 1 (the review's selection skips them), and that is said to the owner as a known gap. Not adopted:
+   selecting notes by "text versions with proof of authorship" — the owner ruled that his confirmation of a note is the boundary, and
+   how the review already treats web-search text in ordinary replies is not this design's to change.
+4. **The readers of own-conversation messages, as inventoried (finding 4):**
+   - need the mark: wire serialization (`messages/read.ts`, `messages/model.ts`), unread on the server (`sync/read.ts`) and in the web
+     client (`data/model.js`), push admission (`push/notify.ts`) — desk rows are **not counted**; `read_seq` is not advanced (that would
+     hide unread web messages); the plugin page's projection and decoder carry the mark for the badge.
+   - ordinary, unchanged: later replies' context and the external history, rolling summaries, the owner's search, the weekly digest; the
+     memory review's wake-up after commit is called (when ruling 3 lets it read them). Friends', proactive and cross-chat readers are
+     scoped elsewhere and unaffected.
+5. **The topic (finding 5).** The existing 「开始新话题」 operation is applied just before the first recorded turn of a session id the
+   receipts have not seen. A → B → A resumed: A's later turns append to the current topic, in the order they arrive.
+6. **Waiting turns (finding 6).** Kept in the plugin's state with the connection and generation they were made under and sent with
+   exactly those; a state write that fails is shown on the page (today's writer swallows errors — fixed for this file).
