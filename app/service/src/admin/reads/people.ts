@@ -3,6 +3,7 @@ import type { Config } from "../../config.ts";
 import type { Tx } from "../../db.ts";
 import { room } from "../../metering/pool.ts";
 import { readParts } from "../../metering/wallet.ts";
+import { principalDisabledSql } from "../../principals/active.ts";
 import { ceilingToday } from "../ceilings.ts";
 import { can, type Role } from "../permissions.ts";
 
@@ -14,10 +15,11 @@ import { can, type Role } from "../permissions.ts";
  * conversations, persona, memory or notes is read here.
  */
 
-/** One person a lookup found: an id and a handle (pseudonymous), nothing more. */
+/** One person a lookup found: an id and a handle (pseudonymous), and whether the account is disabled. */
 export interface FoundPerson {
   id: string;
   handle: string;
+  disabled: boolean;
 }
 
 export type LookupBy = { email: string } | { handle: string } | { id: string };
@@ -30,14 +32,14 @@ export async function lookupPeople(t: Tx, by: LookupBy): Promise<FoundPerson[]> 
       : "handle" in by
         ? ["p.handle = $1", by.handle.trim().replace(/^@/, "")]
         : ["p.id = $1::uuid", by.id];
-  const { rows } = await t.query<FoundPerson>(`select p.id, p.handle::text as handle from principals p where ${where} and p.kind = 'human'`, [value]);
+  const { rows } = await t.query<FoundPerson>(`select p.id, p.handle::text as handle, ${principalDisabledSql("p")} as disabled from principals p where ${where} and p.kind = 'human'`, [value]);
   return rows;
 }
 
 /** The person page's summary (§3 B's wireframe): who, since when, how they came in, their tier, Agents, balance and today's allowance. */
-export interface PersonSummary {
-  id: string;
-  handle: string;
+export interface PersonSummary extends FoundPerson {
+  /** The notice of the current disable only; null when there is no row for it. */
+  disableMail: "outbox" | "queued" | "sent" | "failed" | "expired" | "capped" | null;
   displayName: string;
   email: string;
   emailVerified: boolean;
@@ -61,8 +63,15 @@ export interface PersonSummary {
 
 /** The summary of person `id`, or null when no person has that id (an Agent is not a person). */
 export async function personSummary(t: Tx, config: Pick<Config, "freeDailyMicro" | "siteTimezone">, id: string, viewer: { operatorId: string; role: Role }): Promise<PersonSummary | null> {
-  const { rows } = await t.query<{ handle: string; display_name: string; email: string; verified: boolean; joined: Date; invite: string | null; tier: string | null; balance: string | null; own: boolean }>(
+  // person.disable sets disabled_at and queues the notice on ONE transaction: now() (also the outbox's created_at) is the same
+  // instant in both. A previous notice to this address says nothing of this one — the hourly cap may have kept it out altogether,
+  // or retention swept it. As in principalDisabledSql, the timestamp reads null on 118's Down. A local outbox never sends its queue.
+  const { rows } = await t.query<{ handle: string; disabled: boolean; mail: PersonSummary["disableMail"]; display_name: string; email: string; verified: boolean; joined: Date; invite: string | null; tier: string | null; balance: string | null; own: boolean }>(
     `select p.handle::text as handle, p.display_name, u.email, u."emailVerified" as verified, p.created_at as joined,
+            ${principalDisabledSql("p")} as disabled,
+            (select case when not m.deliver and m.status = 'queued' then 'outbox' else m.status end from mail_outbox m
+              where lower(m.recipient) = lower(u.email) and m.kind = 'account_disabled'
+                and m.created_at = (to_jsonb(p) ->> 'disabled_at')::timestamptz limit 1) as mail,
             (select left(iu.code_hash, 8) from invite_uses iu where iu.principal_id = p.id order by iu.used_at limit 1) as invite,
             a.tier, a.balance_micro::text as balance,
             exists (select 1 from operators o where o.id = $2 and o.linked_principal_id = p.id and o.link_confirmed_at is not null) as own
@@ -87,6 +96,8 @@ export async function personSummary(t: Tx, config: Pick<Config, "freeDailyMicro"
   return {
     id,
     handle: r.handle,
+    disabled: r.disabled,
+    disableMail: r.mail,
     displayName: r.display_name,
     email: r.email,
     emailVerified: r.verified,

@@ -51,7 +51,7 @@ describe("找人: an exact lookup", () => {
     const o = await enrolledOwner(app, db);
     const mika = await makePerson(db, "mika_look");
     await db.query("insert into principals (kind, handle, display_name, owner_id) values ('agent', 'mika_lookbot', 'Bot', $1)", [mika.id]);
-    const found = [{ id: mika.id, handle: mika.handle }];
+    const found = [{ id: mika.id, handle: mika.handle, disabled: false }];
     for (const q of [`email=${encodeURIComponent(`  ${mika.email.toUpperCase()} `)}`, `handle=${mika.handle}`, `handle=${encodeURIComponent(`@${mika.handle}`)}`, `id=${mika.id}`]) {
       expect([q, (await get(o, `/api/admin/people?${q}`)).json]).toEqual([q, { people: found }]);
     }
@@ -83,6 +83,33 @@ describe("找人: an exact lookup", () => {
 });
 
 describe("the person page", () => {
+  it("找人 says whether the person is disabled; only the page says how this disable's notice fared, never a previous one's", async () => {
+    const o = await enrolledOwner(app, db);
+    const p = await makePerson(db, "notice_page");
+    const page = async () => (await get(o, `/api/admin/people/${p.id}`)).json;
+    const input = { personId: p.id };
+    const change = async (command: string) => {
+      const b = { operationId: randomUUID(), input, reasonCategory: "other" };
+      await o.prove({ command, ...b });
+      expect((await o.b.call("POST", `/api/admin/commands/${command}`, b)).status).toBe(200);
+    };
+    await change("person.disable");
+    expect((await get(o, `/api/admin/people?id=${p.id}`)).json.people).toEqual([{ id: p.id, handle: p.handle, disabled: true }]);
+    expect(await page()).toMatchObject({ disabled: true, disableMail: "outbox" });
+    for (const status of ["queued", "failed", "expired", "capped", "sent"]) {
+      await db.query("update mail_outbox set deliver = true, status = $2 where recipient = $1 and kind = 'account_disabled'", [p.email, status]);
+      expect((await page()).disableMail).toBe(status);
+    }
+    await change("person.restore");
+    expect(await page()).toMatchObject({ disabled: false, disableMail: null });
+    // A later disable with no surviving notice (the hourly cap, or retention) must not borrow the earlier 'sent'.
+    await db.query("update principals set disabled_at = now() + interval '1 second' where id = $1", [p.id]);
+    expect(await page()).toMatchObject({ disabled: true, disableMail: null });
+    const rows = (await get(o, `/api/admin/people/${p.id}/audit`)).json.rows;
+    expect(rows).toContainEqual(expect.objectContaining({ command: "person.disable", fields: { alreadyDisabled: false, running: 0, queued: 0, errands: 0, sessions: 0 } }));
+    expect(rows).toContainEqual(expect.objectContaining({ command: "person.restore", fields: { wasDisabled: true } }));
+  }, 120_000);
+
   it("the summary: who, since when, the invite, tier, Agents, the balance with what running replies hold, today's allowance, whether it is the operator's own, what may still be granted; opening it is audited", async () => {
     const o = await ready();
     const mika = await makePerson(db, "mika_page");
@@ -106,6 +133,8 @@ describe("the person page", () => {
       displayName: "mika_page",
       email: mika.email,
       emailVerified: true,
+      disabled: false,
+      disableMail: null,
       joinedAt: expect.any(String),
       invite: "3fa9c2e1",
       tier: "free",
