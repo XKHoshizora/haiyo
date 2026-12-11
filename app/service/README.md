@@ -2451,6 +2451,23 @@ budget, the message stored as the binding's owner's and the Agent's reply starte
 again under its lock — then published. A repeated `clientTxn` returns the first `seq` and starts nothing; the same `clientTxn` with another
 text is 400 `invalid`. No files, no quote, no mention picked.
 
+#### `POST /api/connector/chat/self`
+payload `{connectionId, generation, at, agentId}` (no session; the owner's message-list budget) → `{name, persona, appellation,
+ownerName, notes}` (docs/design/2026-12-12-dsh-native-session.md): what the owner saved or confirmed of that Agent, and `notes` — the
+rooms 关于我 and the Agent's own notes, locked ones included, as the `own` place's passage renders them; never 听说的; "" with memory off.
+For the plugin's native session at the owner's desk. Beyond the check above: the binding's product is the Agent's and routes as the
+plugin; a paused Agent is 403 `{"refused": "paused"}`.
+
+#### `POST /api/connector/chat/turn`
+payload `{connectionId, generation, at, agentId, turn, more, endedAt, said, answer}` (no session; body up to 262 144 bytes; the owner's
+send budget, once per turn) → `{seqs}`: one finished turn of the native session, recorded in the owner's own conversation with that Agent —
+the owner's line(s) and, when there is an answer, the Agent's, split into consecutive messages when long (never cut), each marked `desk`
+in its body, in one transaction under the conversation → Agent → binding locks, **starting no run**. Once per `turn` + `more` (a
+receipt holds a hash of both texts as sent: the same again returns the first `seqs`, another content is 400 `invalid`); `more > 0`
+without its predecessor is 409 `{"refused": "order"}`. A session id (the part of `turn` before `/`) not seen before starts a new topic
+first. Desk messages are not counted unread, never pushed, and left out of what an errand's opener and `search_own_words` read; the web
+shows them with a small mark. Same account, product, pause and grant checks as `/chat/self`, read again inside the transaction.
+
 
 Nothing of a code, a key, a machine's name or an answer is logged by these routes; nor, by the page's two, a message's text, a payload, a signature or a name (codes only).
 

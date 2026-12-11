@@ -12,6 +12,8 @@ export const WHEN_WIRED = [
   "POST /api/connector/pair/status",
   "POST /api/connector/chat/read",
   "POST /api/connector/chat/send",
+  "POST /api/connector/chat/self",
+  "POST /api/connector/chat/turn",
   "POST /api/external/agents",
   "POST /api/external/agents/:id/test",
   "GET /api/external/agents/:id/test/:runId",
