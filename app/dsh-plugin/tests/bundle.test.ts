@@ -68,7 +68,7 @@ describe("the shipped bundles", { skip: built ? false : "dist/ not built — run
     });
     assert.equal(plugin.name, "haiyo-dsh-client");
     const plain = (v: unknown) => JSON.parse(JSON.stringify(v));
-    assert.deepEqual(plain(plugin.inject), ["slots", "connection"]);
+    assert.deepEqual(plain(plugin.inject), ["slots", "connection", "uiWorkspace"]);
     const registered: Array<[Record<string, unknown>, unknown]> = [];
     const slots = {
       inject: (_name: string, fn: () => unknown) => fn(),
@@ -93,9 +93,12 @@ describe("the shipped bundles", { skip: built ? false : "dist/ not built — run
     // The two states, rendered from the page's own parts.
     const status = { connected: true, online: true, route: { provider: "p", model: "m" }, answersToday: 3, site: "https://haiyo.org", notice: null };
     const text = words({ type: findComponent(factory!, react, "Connected"), props: { status, refresh: () => {} }, children: [] }).join("\n");
-    for (const line of ["在线", "今天回答了 3 次", "打开 Haiyo", "在这台电脑上断开", "Haiyo 的对话用不了这台电脑上的任何工具和文件", "只有你自己找 Agent 时才会回答；别人的话先成为留言，由你放行", "回答由你在这里选的模型线路生成；你装的其他插件能看到这些调用"]) {
-      assert.ok(text.includes(line), line);
+    // One line at the foot (no Agent known yet: none named).
+    const foot = "别人在 Haiyo 上找你的 Agent，用不了这台电脑的任何工具和文件；别人的话先成为留言，由你放行。回答由你在这里选的模型线路生成；你装的其他插件能看到这些调用";
+    for (const line of ["在线", "今天回答了 3 次", "打开 Haiyo", "在这台电脑上断开", foot]) {
+      assert.ok(text.split("\n").includes(line), line);
     }
+    for (const gone of ["Haiyo 的对话用不了这台电脑上的任何工具和文件", "只有你自己找 Agent 时才会回答；别人的话先成为留言，由你放行"]) assert.ok(!text.includes(gone), gone);
     const start = words({ type: findComponent(factory!, react, "NotConnected"), props: { status: { ...status, connected: false }, refresh: () => {} }, children: [] }).join("\n");
     assert.ok(start.includes("连接 Haiyo"));
   });
@@ -300,6 +303,146 @@ describe("the shipped bundles", { skip: built ? false : "dist/ not built — run
     assert.equal(textarea(tree).props.placeholder, "发消息给 小海");
     p.unmount();
   });
+
+  // ---- the desk session, the page's side -----------------------------------------------------------------------------------------
+
+  /** Every text of the page that says 「它」 — with the one phrase about DeepSeek Harness itself (「在它那里」: the app) taken out. */
+  const saysIt = (words: string[]) => words.map((w) => w.replace("按你在它那里的设置", "")).filter((w) => w.includes("它"));
+  const oneAgent = (rows: unknown[] = []) => (x: Record<string, any>) => (x.agentId === undefined ? { agents: [{ agentId: "a-1", name: "小海" }] } : { messages: rows, older: false, latest: null });
+  const ABOUT = "小海 在这里能用这台电脑上的工具和文件。你在这里说的话和 小海 最后的回答会同步到 Haiyo，回答里引用的文件内容也在其中；过程不会。这段对话由 DeepSeek Harness 按你在它那里的设置保管。";
+  const WRITE_FAILED = "插件没能在这台电脑上保存记录；现在关掉 DeepSeek Harness 的话，还没同步的对话会只留在 DeepSeek Harness";
+
+  test("per Agent: 「在这里和 {name} 聊天」 in the fixed colours, what it means beside it, the turns waiting and those left only in DeepSeek Harness; the line over the chat; a desk row marked; one line at the foot naming the Agent — and 「它」 never for an Agent", async () => {
+    const at = new Date().toISOString();
+    const p = mount(
+      {
+        ...BASE,
+        "chat-read": oneAgent([
+          { seq: 1, from: "owner", text: "网页上说的", at, attachments: [] },
+          { seq: 2, from: "owner", text: "桌面上问的", at, attachments: [], desk: true },
+          { seq: 3, from: "agent", text: "桌面上答的", at, attachments: [], desk: true },
+        ]),
+        "desk-status": () => ({ agents: { "a-1": { sessions: 1, waiting: 2, stuck: 1, writeFailed: false } }, writeFailed: false }),
+      },
+      { uiWorkspace: { openSession: () => {} } },
+    );
+    const tree = await p.settle();
+    const words = texts(tree);
+    const start = button(tree, "在这里和 小海 聊天");
+    assert.deepEqual([start.props.style.background, start.props.style.color], ["#4d6bfe", "#fff"]);
+    for (const w of [
+      ABOUT,
+      "有 2 轮对话还没同步到 Haiyo",
+      "有 1 轮对话只留在了 DeepSeek Harness",
+      "下面是你和 小海 在 Haiyo 上的整段聊天；从这里或网页、手机发的话，小海 还用不了这台电脑",
+      "别人在 Haiyo 上找 小海，用不了这台电脑的任何工具和文件；别人的话先成为留言，由你放行。回答由你在这里选的模型线路生成；你装的其他插件能看到这些调用",
+    ]) {
+      assert.ok(words.includes(w), w);
+    }
+    // The mark: beside the time of each row said at the desk, of no other.
+    assert.equal(words.filter((w) => w === "在 DeepSeek Harness").length, 2);
+    // One line at the foot, and none of the three it replaced.
+    assert.equal(findAll(tree, (n) => n.props.style?.textAlign === "center" && n.props.style?.fontSize === 12).length, 1);
+    assert.ok(!words.some((w) => w.includes("只有你自己找") || w.startsWith("Haiyo 的对话用不了")));
+    assert.ok(!words.includes(WRITE_FAILED));
+    assert.deepEqual(saysIt(words), []);
+    // The counts asked again every 5 s while in view.
+    const asked = p.deskCalls().length;
+    p.every(5_000);
+    await p.settle();
+    assert.equal(p.deskCalls().length, asked + 1);
+    p.unmount();
+    assert.equal(p.timers.size, 0, "nothing left running");
+  });
+
+  test("the button: the session made, then opened in the app's own window; each failure in plain words; if the app would not open it, where to find it", async () => {
+    const opened: string[] = [];
+    let start: unknown = { ok: true, sessionId: "s-9" };
+    let openFails = false;
+    const p = mount(
+      { ...BASE, "chat-read": oneAgent(), "desk-status": () => ({ agents: {}, writeFailed: false }), "desk-start": () => start },
+      {
+        uiWorkspace: {
+          openSession: (id: string) => {
+            if (openFails) throw new Error("not now");
+            opened.push(id);
+          },
+        },
+      },
+    );
+    let tree = await p.settle();
+    button(tree, "在这里和 小海 聊天").props.onClick();
+    tree = await p.settle();
+    assert.deepEqual(
+      p.deskCalls().filter(([n]) => n === "desk-start"),
+      [["desk-start", { agentId: "a-1" }]],
+    );
+    assert.deepEqual(opened, ["s-9"]);
+    const failures: Array<[string, string]> = [
+      ["unavailable", "暂时连不上 Haiyo，稍后再试"],
+      ["limited", "点得太快了，稍等一下再试"],
+      ["not_allowed", "请在 Haiyo 里重新连接，并允许在 DeepSeek Harness 里聊天"],
+      ["account", "请先在 Haiyo 网页上登录处理一下账号"],
+      ["paused", "小海 在 Haiyo 上暂停了，恢复后再试"],
+      ["no_service", "这个版本的 DeepSeek Harness 不支持"],
+      ["write", "没能在这台电脑上保存，请再试一次"],
+      ["create", "DeepSeek Harness 没能新建这段对话，请再试一次"],
+      ["rename", "DeepSeek Harness 没能新建这段对话，请再试一次"],
+      ["something new", "这次没能开始，请再试一次"],
+    ];
+    for (const [why, said] of failures) {
+      start = { ok: false, why };
+      button(tree, "在这里和 小海 聊天").props.onClick();
+      tree = await p.settle();
+      assert.ok(texts(tree).includes(said), why);
+    }
+    assert.deepEqual(opened, ["s-9"]);
+    start = { ok: true, sessionId: "s-10" };
+    openFails = true;
+    button(tree, "在这里和 小海 聊天").props.onClick();
+    tree = await p.settle();
+    assert.ok(texts(tree).includes("已创建，在左边的会话列表里可以找到"));
+    assert.deepEqual(saysIt(texts(tree)), []);
+    p.unmount();
+  });
+
+  test("without the app's workspace to open a session in, the button makes nothing — it says this version cannot", async () => {
+    for (const uiWorkspace of [undefined, {}, { openSession: "no" }]) {
+      const p = mount({ ...BASE, "chat-read": oneAgent(), "desk-status": () => ({}), "desk-start": () => ({ ok: true, sessionId: "s-1" }) }, { uiWorkspace });
+      let tree = await p.settle();
+      button(tree, "在这里和 小海 聊天").props.onClick();
+      tree = await p.settle();
+      assert.equal(p.deskCalls().filter(([n]) => n === "desk-start").length, 0);
+      assert.ok(texts(tree).includes("这个版本的 DeepSeek Harness 不支持"));
+      p.unmount();
+    }
+  });
+
+  test("several Agents: a button for each, the line at the foot naming none; a write here that failed said once, under them", async () => {
+    const p = mount(
+      {
+        ...BASE,
+        "chat-read": (x) => (x.agentId === undefined ? { agents: [{ agentId: "a-1", name: "小海" }, { agentId: "a-2", name: "小月" }] } : { messages: [], older: false, latest: null }),
+        "desk-status": () => ({ agents: { "a-2": { sessions: 1, waiting: 3, stuck: 0, writeFailed: true } }, writeFailed: true }),
+      },
+      { uiWorkspace: { openSession: () => {} } },
+    );
+    const tree = await p.settle();
+    const words = texts(tree);
+    button(tree, "在这里和 小海 聊天");
+    button(tree, "在这里和 小月 聊天");
+    assert.deepEqual(words.filter((w) => /^有 \d+ 轮/.test(w)), ["有 3 轮对话还没同步到 Haiyo"]);
+    assert.ok(words.includes("别人在 Haiyo 上找你的 Agent，用不了这台电脑的任何工具和文件；别人的话先成为留言，由你放行。回答由你在这里选的模型线路生成；你装的其他插件能看到这些调用"));
+    assert.ok(!words.some((w) => w.startsWith("别人在 Haiyo 上找 ")));
+    assert.equal(words.filter((w) => w === WRITE_FAILED).length, 1);
+    assert.deepEqual(saysIt(words), []);
+    p.unmount();
+  });
+
+  test("the key and the signing stay in the worker: the Host half's bundle has no crypto, the worker's has", () => {
+    assert.ok(!readFileSync(join(DIST, "index.mjs"), "utf8").includes("node:crypto"));
+    assert.ok(readFileSync(join(DIST, "worker.mjs"), "utf8").includes("node:crypto"));
+  });
 });
 
 type Tree = Awaited<ReturnType<ReturnType<typeof miniReact>["settle"]>>;
@@ -307,9 +450,10 @@ type Handler = (payload: Record<string, any>) => unknown;
 
 /**
  * The built page, mounted in a fresh context with a React that keeps state: its timers held here (`every(ms)` runs each interval of
- * `ms` once, as if that long went by), a document whose visibility the test sets, and DSH's connection answering from `handlers`.
+ * `ms` once, as if that long went by), a document whose visibility the test sets, DSH's connection answering from `handlers`, and DSH's
+ * workspace (`uiWorkspace`: what opens a session) as `o` gives it.
  */
-function mount(handlers: Record<string, Handler>) {
+function mount(handlers: Record<string, Handler>, o: { uiWorkspace?: unknown } = {}) {
   const r = miniReact();
   const timers = new Map<number, { fn: () => void; ms: number; every: boolean }>();
   let seq = 0;
@@ -352,7 +496,7 @@ function mount(handlers: Record<string, Handler>) {
     inject: (_n: string, fn: () => unknown) => fn(),
     register: (e: Record<string, unknown>, c: unknown) => (e.name === "main" && (Page = c), () => {}),
   };
-  plugin.apply({ slots, connection: { rpc }, effect: (fn: () => unknown) => fn(), inject: (_n: string[], fn: (c: unknown) => unknown) => fn({ slots }) });
+  plugin.apply({ slots, connection: { rpc }, ...("uiWorkspace" in o ? { uiWorkspace: o.uiWorkspace } : {}), effect: (fn: () => unknown) => fn(), inject: (_n: string[], fn: (c: unknown) => unknown) => fn({ slots }) });
   const root = r.react.createElement(Page, null);
   return {
     handlers,
@@ -365,6 +509,8 @@ function mount(handlers: Record<string, Handler>) {
     },
     /** The chat's calls, as the page made them. */
     chatCalls: () => calls.filter(([n]) => n.startsWith("chat-")),
+    /** The desk's calls, as the page made them. */
+    deskCalls: () => calls.filter(([n]) => n.startsWith("desk-")),
   };
 }
 

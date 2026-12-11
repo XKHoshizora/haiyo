@@ -5,17 +5,20 @@ import { EMPTY_TALK, FAILS_SAID, isSendKey, newTxn, POLL_MS, readNote, readOp, s
 /**
  * THE PAGE (docs/design/2026-12-11-dsh-desktop-plugin.md "The page"): 「Haiyo」 in the sidebar (`sidebar.panellist`) and its page (the
  * keyed `main` slot). Not connected: 「连接 Haiyo」 → the 配对码 from Haiyo's web card → six digits to compare → connected. Connected:
- * 在线 / 离线, the route in use with a picker, answers today, 「打开 Haiyo」, the owner's own chat with the Agent
- * (docs/design/2026-12-11-dsh-plugin-own-chat.md: read and written through the worker's two signed requests, polled while in view),
- * three plain lines, 「在这台电脑上断开」. It holds no owner login. Every call goes to the plugin's Host half over DSH's connection
- * (`/api/haiyo/<name>`). React from the host's module table; theme tokens only; nothing added to `document.body`.
+ * 在线 / 离线, the route in use with a picker, answers today, 「打开 Haiyo」, 「在这台电脑上断开」; under that strip, per Agent, the
+ * desk session's button (docs/design/2026-12-12-dsh-native-session.md: 「在这里和 {name} 聊天」 opens a native conversation of DSH's
+ * own — with what it means said next to it, and the turns not yet on Haiyo counted), then the owner's own chat with the Agent
+ * (docs/design/2026-12-11-dsh-plugin-own-chat.md: read and written through the worker's two signed requests, polled while in view; a row
+ * said at the desk marked so), one plain line at the foot. It holds no owner login. Every call goes to the plugin's Host half over DSH's
+ * connection (`/api/haiyo/<name>`). React from the host's module table; theme tokens only; nothing added to `document.body`. An Agent is
+ * named, never 「它」.
  */
 
 const h = createElement;
 const PANEL = "haiyo-dsh";
 
 export const name = "haiyo-dsh-client";
-export const inject = ["slots", "connection"];
+export const inject = ["slots", "connection", "uiWorkspace"];
 
 interface RpcResult {
   ok: boolean;
@@ -42,7 +45,13 @@ interface Routes {
   fallback: Route | null;
 }
 
+/** DSH's workspace of the page: what opens a session in the native conversation window. */
+interface Workspace {
+  openSession?: (sessionId: string) => unknown;
+}
+
 let connection: Connection | undefined;
+let workspace: Workspace | undefined;
 
 /** One call of the plugin's Host half; its value, or a thrown code. */
 async function call<T>(endpoint: string, payload: Record<string, unknown> = {}): Promise<T> {
@@ -94,11 +103,46 @@ const SAY = {
   routeNone: "还没有可用的模型线路",
   answers: (n: number) => `今天回答了 ${n} 次`,
   open: "打开 Haiyo",
-  lines: [
-    "Haiyo 的对话用不了这台电脑上的任何工具和文件",
-    "只有你自己找 Agent 时才会回答；别人的话先成为留言，由你放行",
-    "回答由你在这里选的模型线路生成；你装的其他插件能看到这些调用",
-  ],
+  // One line at the foot: true of every Agent here — with several, none is named.
+  footer: (name: string | null) =>
+    `别人在 Haiyo 上找${name === null ? "你的 Agent" : ` ${name}`}，用不了这台电脑的任何工具和文件；别人的话先成为留言，由你放行。回答由你在这里选的模型线路生成；你装的其他插件能看到这些调用`,
+  desk: {
+    start: (name: string) => `在这里和 ${name} 聊天`,
+    starting: "正在打开…",
+    about: (name: string) =>
+      `${name} 在这里能用这台电脑上的工具和文件。你在这里说的话和 ${name} 最后的回答会同步到 Haiyo，回答里引用的文件内容也在其中；过程不会。这段对话由 DeepSeek Harness 按你在它那里的设置保管。`,
+    waiting: (n: number) => `有 ${n} 轮对话还没同步到 Haiyo`,
+    stuck: (n: number) => `有 ${n} 轮对话只留在了 DeepSeek Harness`,
+    writeFailed: "插件没能在这台电脑上保存记录；现在关掉 DeepSeek Harness 的话，还没同步的对话会只留在 DeepSeek Harness",
+    created: "已创建，在左边的会话列表里可以找到",
+    over: (name: string) => `下面是你和 ${name} 在 Haiyo 上的整段聊天；从这里或网页、手机发的话，${name} 还用不了这台电脑`,
+    badge: "在 DeepSeek Harness",
+    why: (why: unknown, name: string): string => {
+      switch (why) {
+        case "unavailable":
+          return "暂时连不上 Haiyo，稍后再试";
+        case "limited":
+          return "点得太快了，稍等一下再试";
+        case "not_allowed":
+        case "gone":
+          return "请在 Haiyo 里重新连接，并允许在 DeepSeek Harness 里聊天";
+        case "account":
+          return "请先在 Haiyo 网页上登录处理一下账号";
+        case "paused":
+          return `${name} 在 Haiyo 上暂停了，恢复后再试`;
+        case "no_service":
+          return "这个版本的 DeepSeek Harness 不支持";
+        case "write":
+          return "没能在这台电脑上保存，请再试一次";
+        case "create":
+        case "section":
+        case "rename":
+          return "DeepSeek Harness 没能新建这段对话，请再试一次";
+        default:
+          return "这次没能开始，请再试一次";
+      }
+    },
+  },
   disconnect: "在这台电脑上断开",
   disconnectAsk: "断开后，这个 Agent 在 Haiyo 里会显示不在线；要再用，需要重新配对。确定断开吗？",
   disconnectYes: "断开",
@@ -185,6 +229,13 @@ const LOOK = {
   composer: { display: "flex", alignItems: "flex-end", gap: 10, padding: "10px 12px", borderRadius: 16, border: `1px solid ${token("border-l2", "rgba(127,127,127,.35)")}`, background: token("bg-layer-1", "rgba(127,127,127,.12)") },
   who: { fontWeight: 600 },
   time: { marginLeft: 8, fontSize: 12, color: token("label-tertiary", "#999") },
+  // The desk: per Agent, the button and, beside it, small, what it means.
+  deskRow: { display: "flex", alignItems: "center", gap: 12, margin: "2px 0 6px" },
+  deskButton: { flexShrink: 0, whiteSpace: "nowrap" },
+  deskAbout: { flex: 1, minWidth: 0, fontSize: 12, lineHeight: 1.5, color: token("label-secondary", "inherit") },
+  deskLine: { fontSize: 12, color: token("label-secondary", "inherit"), margin: "0 0 6px" },
+  over: { fontSize: 12, color: token("label-tertiary", "#999"), margin: "6px 0 2px" },
+  badge: { marginLeft: 6, padding: "0 6px", fontSize: 11, borderRadius: 6, border: `1px solid ${token("border-l2", "rgba(127,127,127,.35)")}`, color: token("label-secondary", "inherit") },
   text: { whiteSpace: "pre-wrap", wordBreak: "break-word" },
   files: { fontSize: 13, color: token("label-secondary", "inherit"), wordBreak: "break-word" },
   pending: { opacity: 0.55 },
@@ -463,8 +514,8 @@ function Connected(props: { status: Status; refresh: () => void }) {
           h("div", { style: LOOK.row }, h("button", { type: "button", style: LOOK.primary, disabled: busy, onClick: disconnect }, SAY.disconnectYes), h("button", { type: "button", style: LOOK.plain, onClick: () => setAsking(false) }, SAY.cancel)),
         )
       : null,
+    // The desk, the chat, and the line at the foot (which names the Agent when there is one: the chat knows them).
     h("div", { style: LOOK.fill }, h(Chat, null)),
-    h("div", { style: LOOK.foot }, ...SAY.lines.map((l) => h("div", { key: l }, l))),
   );
 }
 
@@ -537,28 +588,124 @@ function Chat() {
 
   const alone = { ...LOOK.muted, margin: "18px 0 0" };
   const list = agents.list;
-  if (list === null) {
-    if (agents.why === "account") return h("p", { style: alone }, SAY.chat.note.account);
-    return agents.fails >= FAILS_SAID ? h("p", { style: alone }, SAY.chat.note.away) : null;
-  }
-  if (list.length === 0) return h("p", { style: alone }, SAY.chat.none);
-  const current = list.find((a) => a.agentId === picked) ?? list[0]!;
-  return h(
-    "div",
-    { style: LOOK.fill },
-    list.length > 1
-      ? h(
-          "div",
-          { style: { margin: "0 0 10px" } },
-          h(
-            "select",
-            { style: LOOK.field, value: current.agentId, "aria-label": SAY.chat.pick, onChange: (e: { target: { value: string } }) => setPicked(e.target.value) },
-            ...list.map((a) => h("option", { key: a.agentId, value: a.agentId }, a.name)),
-          ),
-        )
-      : null,
-    h(Conversation, { key: current.agentId, agentId: current.agentId, name: current.name }),
-  );
+  const foot = h("div", { style: LOOK.foot }, SAY.footer(list !== null && list.length === 1 ? list[0]!.name : null));
+  const body = (): unknown => {
+    if (list === null) {
+      if (agents.why === "account") return h("p", { style: alone }, SAY.chat.note.account);
+      return agents.fails >= FAILS_SAID ? h("p", { style: alone }, SAY.chat.note.away) : null;
+    }
+    if (list.length === 0) return h("p", { style: alone }, SAY.chat.none);
+    const current = list.find((a) => a.agentId === picked) ?? list[0]!;
+    return h(
+      "div",
+      { style: LOOK.fill },
+      // Every Agent the chat lists may be talked with at the desk (the site lists only bindings whose grant covers both).
+      h(Desk, { agents: list }),
+      list.length > 1
+        ? h(
+            "div",
+            { style: { margin: "0 0 10px" } },
+            h(
+              "select",
+              { style: LOOK.field, value: current.agentId, "aria-label": SAY.chat.pick, onChange: (e: { target: { value: string } }) => setPicked(e.target.value) },
+              ...list.map((a) => h("option", { key: a.agentId, value: a.agentId }, a.name)),
+            ),
+          )
+        : null,
+      h(Conversation, { key: current.agentId, agentId: current.agentId, name: current.name }),
+    );
+  };
+  return h("div", { style: LOOK.fill }, h("div", { style: LOOK.fill }, body()), foot);
+}
+
+/** How often the desk's counts are asked while the page is open and in view. */
+const DESK_POLL_MS = 5_000;
+
+/** `desk-status` as the page reads it: per Agent, its counts (anything missing is none). */
+interface DeskStatus {
+  agents?: Record<string, { waiting?: unknown; stuck?: unknown } | undefined>;
+  writeFailed?: unknown;
+}
+const countOf = (v: unknown): number => (typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : 0);
+
+/**
+ * The desk (docs/design/2026-12-12-dsh-native-session.md "Step 1, as the owner meets it"): per Agent, 「在这里和 {name} 聊天」 — a native
+ * conversation of DeepSeek Harness made and opened in its own window — with, beside it, what that means; under it, the turns that wait
+ * to be on Haiyo and those that stayed only in DeepSeek Harness. The session is opened by the app's own workspace: an empty session is not
+ * listed in the sidebar (measured), so this page is the way in — without that service nothing is made at all.
+ */
+function Desk(props: { agents: ChatAgent[] }) {
+  const [counts, setCounts] = useState<DeskStatus | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [said, setSaid] = useState<{ agentId: string; text: string } | null>(null);
+  const live = useRef(true);
+  const refresh = useCallback(() => {
+    call<DeskStatus>("desk-status").then(
+      (s) => {
+        if (live.current) setCounts(s);
+      },
+      () => {},
+    );
+  }, []);
+  useEffect(() => {
+    live.current = true;
+    refresh();
+    const timer = setInterval(() => inView() && refresh(), DESK_POLL_MS);
+    const stop = onBackInView(refresh);
+    return () => {
+      live.current = false;
+      clearInterval(timer);
+      stop();
+    };
+  }, [refresh]);
+
+  const open = (a: ChatAgent): void => {
+    if (busy !== null) return;
+    const w = workspace;
+    if (typeof w?.openSession !== "function") return setSaid({ agentId: a.agentId, text: SAY.desk.why("no_service", a.name) });
+    setBusy(a.agentId);
+    setSaid(null);
+    call<{ ok?: unknown; sessionId?: unknown; why?: unknown }>("desk-start", { agentId: a.agentId }).then(
+      (r) => {
+        if (!live.current) return;
+        setBusy(null);
+        refresh();
+        if (r?.ok !== true || typeof r.sessionId !== "string") return setSaid({ agentId: a.agentId, text: SAY.desk.why(r?.why, a.name) });
+        const sessionId = r.sessionId;
+        // Made and remembered: opened in the app's own window. Should the app not open it, the page says where it is.
+        Promise.resolve()
+          .then(() => w.openSession!(sessionId))
+          .catch(() => {
+            if (live.current) setSaid({ agentId: a.agentId, text: SAY.desk.created });
+          });
+      },
+      () => {
+        if (!live.current) return;
+        setBusy(null);
+        setSaid({ agentId: a.agentId, text: SAY.desk.why("unavailable", a.name) });
+      },
+    );
+  };
+
+  const rows = props.agents.map((a) => {
+    const c = counts?.agents?.[a.agentId];
+    const waiting = countOf(c?.waiting);
+    const stuck = countOf(c?.stuck);
+    return h(
+      "div",
+      { key: a.agentId },
+      h(
+        "div",
+        { style: LOOK.deskRow },
+        h("button", { type: "button", style: { ...primaryWhen(busy === null), ...LOOK.deskButton }, disabled: busy !== null, onClick: () => open(a) }, busy === a.agentId ? SAY.desk.starting : SAY.desk.start(a.name)),
+        h("span", { style: LOOK.deskAbout }, SAY.desk.about(a.name)),
+      ),
+      waiting > 0 ? h("p", { style: LOOK.deskLine }, SAY.desk.waiting(waiting)) : null,
+      stuck > 0 ? h("p", { style: LOOK.deskLine }, SAY.desk.stuck(stuck)) : null,
+      said?.agentId === a.agentId ? h("p", { style: { ...LOOK.error, margin: "0 0 6px" } }, said.text) : null,
+    );
+  });
+  return h("div", { style: { margin: "0 0 4px" } }, ...rows, counts?.writeFailed === true ? h("p", { style: { ...LOOK.error, margin: "0 0 6px" } }, SAY.desk.writeFailed) : null);
 }
 
 /** The chat's list element, as it is scrolled. */
@@ -714,6 +861,8 @@ function Conversation(props: { agentId: string; name: string }) {
   return h(
     "div",
     { style: LOOK.fill },
+    // What this list is: the one record on Haiyo, the desk's turns included — and what is sent from here is answered without this computer.
+    h("p", { style: LOOK.over }, SAY.desk.over(name)),
     // Always there, rows or none: it is what holds the box at the bottom of the window.
     h(
       "div",
@@ -746,21 +895,25 @@ function Conversation(props: { agentId: string; name: string }) {
   );
 }
 
-/** A row: the owner's own in a bubble on the right, the Agent's under its name; when, the text as written, its attachments by name. */
+/**
+ * A row: the owner's own in a bubble on the right, the Agent's under its name; when (and, for a row said at the desk, a small
+ * 「在 DeepSeek Harness」 beside it), the text as written, its attachments by name.
+ */
 function rowView(r: ChatRow, name: string, now: Date) {
   const files = r.attachments.length === 0 ? null : h("div", { style: LOOK.files }, r.attachments.map((a) => `〔${a}〕`).join(" "));
+  const desk = r.desk ? h("span", { style: LOOK.badge }, SAY.desk.badge) : null;
   if (r.from === "owner") {
     return h(
       "div",
       { key: `r${r.seq}`, style: LOOK.mine },
       h("div", { style: LOOK.bubble }, r.text === "" ? null : h("div", { style: LOOK.text }, r.text), files),
-      h("div", null, h("span", { style: LOOK.time }, when(r.at, now))),
+      h("div", null, h("span", { style: LOOK.time }, when(r.at, now)), desk),
     );
   }
   return h(
     "div",
     { key: `r${r.seq}`, style: LOOK.message },
-    h("div", null, h("span", { style: LOOK.who }, name), h("span", { style: LOOK.time }, when(r.at, now))),
+    h("div", null, h("span", { style: LOOK.who }, name), h("span", { style: LOOK.time }, when(r.at, now)), desk),
     r.text === "" ? null : h("div", { style: LOOK.text }, r.text),
     files,
   );
@@ -792,6 +945,7 @@ interface Slots {
 interface ClientContext {
   slots: Slots;
   connection: Connection;
+  uiWorkspace?: Workspace;
   effect(fn: () => () => void, label?: string): unknown;
   inject(names: string[], fn: (child: { slots: Slots }) => unknown): unknown;
 }
@@ -808,6 +962,12 @@ function seat(stops: Array<() => void>, register: () => unknown): void {
 
 export function apply(ctx: ClientContext): void {
   connection = ctx.connection;
+  try {
+    workspace = ctx.uiWorkspace;
+  } catch {
+    // no workspace here: the desk's button says so, and makes nothing
+    workspace = undefined;
+  }
   ctx.effect(() => {
     try {
       ctx.inject(["layout"], (page) => {
