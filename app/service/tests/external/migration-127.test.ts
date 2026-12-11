@@ -10,8 +10,8 @@ import { lastMigration, migrationBefore, undoAfter } from "../helpers/migrations
  * Migration 127 (docs/design/2026-12-12-dsh-native-session.md, third review ruling 1): `external_desk_turns`, the receipts of the desk
  * turns a plugin recorded — one row per binding (connection), Agent, turn and continuation, holding a hash of both texts, the seqs the
  * turn was stored as, its session (the part of the turn before its first `/`, what tells a new desk session) and when it ended. Its Down
- * drops the table and nothing else (the messages stay); its Up again starts empty. Through the real runner on this database; whatever
- * happens, the last step puts every migration back.
+ * REFUSES while a receipt or a message said at the desk is kept (code review 2026-12-12, finding 1); otherwise it drops the table and nothing
+ * else; its Up again starts empty. Through the real runner on this database; whatever happens, the last step puts every migration back.
  */
 const { app, db } = useApp({ agentWorker: false, env: SITE_ENV });
 const url = testDatabaseUrl();
@@ -49,9 +49,10 @@ const receipt = (b: { agentId: string; connectionId: string }, turn: string, mor
   ]);
 
 describe("127: the receipts of desk turns", () => {
-  it("applied: one row per binding, Agent, turn and continuation; its session is the turn's part before the first `/`; its Down drops the table and nothing else; Up again starts empty", async () => {
+  it("applied: one row per binding, Agent, turn and continuation; its session is the turn's part before the first `/`; its Down REFUSES while a receipt or a desk message is kept, else drops the table and nothing else; Up again starts empty", async () => {
     expect(await last()).toBe(lastMigration());
     expect(DOWN_REMOVES[NAME]).toMatch(/external_desk_turns/);
+    expect(DOWN_REMOVES[NAME]).toMatch(/REFUSES/);
     const b = await binding();
     await receipt(b, "s1/t1", 0, "s1");
     await receipt(b, "s1/t1", 1, "s1");
@@ -59,9 +60,23 @@ describe("127: the receipts of desk turns", () => {
     await expect(receipt(b, "s1/t2", 0, "s2")).rejects.toThrow(/external_desk_turns/);
     await expect(receipt(b, "s1/t3", -1, "s1")).rejects.toThrow(/external_desk_turns/);
     await expect(receipt(b, "s1/t4", 0, "s1", "not a hash")).rejects.toThrow(/external_desk_turns/);
-    const before = Number((await db.query<{ n: string }>("select count(*) as n from messages where conversation_id = $1", [b.conversationId])).rows[0]!.n);
     try {
       await undoAfter(url, NAME);
+      // REFUSED while a receipt is kept: the plugin would have its recorded turns taken again by a site with 127 back.
+      await expect(undoMigration(url, NAME, sure)).rejects.toThrow(/127 Down refused \(1: receipts\): 2 /);
+      expect(await last()).toBe(NAME);
+      await db.query("delete from external_desk_turns where agent_id = $1", [b.agentId]);
+      // REFUSED while a message said at the desk is kept: the code before 127 would hand it to an errand's opening and search_own_words.
+      await db.query(
+        `with next as (update conversations set seq = seq + 1 where id = $1 returning seq)
+         insert into messages (conversation_id, seq, sender_id, kind, body) select $1, next.seq, $2, 'text', '{"text": "桌面上答的", "desk": true}'::jsonb from next`,
+        [b.conversationId, b.agentId],
+      );
+      await expect(undoMigration(url, NAME, sure)).rejects.toThrow(/127 Down refused \(2: desk messages\): 1 /);
+      expect(await last()).toBe(NAME);
+      expect(await table()).toBe(true);
+      await db.query("delete from messages where conversation_id = $1 and (body -> 'desk') = 'true'::jsonb", [b.conversationId]);
+      const before = Number((await db.query<{ n: string }>("select count(*) as n from messages where conversation_id = $1", [b.conversationId])).rows[0]!.n);
       await undoMigration(url, NAME, sure);
       expect(await last()).toBe(BEFORE);
       expect(await table()).toBe(false);

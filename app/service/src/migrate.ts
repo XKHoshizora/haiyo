@@ -143,7 +143,7 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "126_external_owner_chat":
     "126's Down drops external_agents.owner_chat: every owner's grant to the Haiyo page in DeepSeek Harness (showing and writing their own chat with that Agent) is lost, and the page's chat is refused — the code before 126 has no such routes; an owner who wants it again pairs the Agent again after the code is back. No message, Agent or connection changes. It must be undone before 125.",
   "127_external_desk_turns":
-    "127's Down drops the table external_desk_turns: the receipts of the turns said at the desk in DeepSeek Harness and recorded in the owner's chat with the Agent. The messages they were stored as stay. A plugin that sends such a turn again (its acceptance not yet noted on the computer) has it stored a second time, and a desk session already seen starts a new topic once more; the code before 127 has no such route. No other row changes. It must be undone before 126.",
+    "127's Down REFUSES, saying how many and changing nothing, while a receipt of a desk turn (external_desk_turns) or a message said at the desk in DeepSeek Harness (body.desk) is kept: a site with 127 back would take those turns again, and the code before 127 does not know the mark — it would hand such a message, which can hold a quote or a file of the owner's computer, to an errand's opening and to search_own_words. Delete the desk messages and the receipts first. Otherwise it drops the receipts' table and nothing else. It must be undone before 126.",
 };
 
 /**

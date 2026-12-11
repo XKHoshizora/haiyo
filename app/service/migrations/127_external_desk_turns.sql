@@ -24,7 +24,24 @@ create table external_desk_turns (
 create index external_desk_turns_session on external_desk_turns (agent_id, session);
 
 -- Down Migration
--- Drops the receipts: the desk turns already recorded stay in their conversations as they are; a plugin that sends one of them again
--- (its acceptance not yet noted on the computer) has it stored a second time, and a desk session already seen starts a new topic once
--- more. The code before 127 has no such route. No other row changes.
+-- REFUSES, naming how many (never a row's contents) and changing nothing, while it would leave what it cannot take back (code review
+-- 2026-12-12, finding 1): (1) a receipt — a site with 127 applied again would take those turns again from a plugin that sends them once
+-- more; (2) a message said at the desk (`body.desk`) — the code before 127 does not know the mark and would hand such a message, which can
+-- hold a quote or a file of the owner's computer, to an errand's opening and to `search_own_words`. Delete the desk messages and the
+-- receipts first. The table's lock is taken BEFORE the check: a turn being recorded reads the receipts first, so none commits between the
+-- check and the drop. Otherwise it drops the receipts; no other row changes.
+lock table external_desk_turns in access exclusive mode;
+do $$
+declare
+  kept bigint;
+begin
+  select count(*) into kept from external_desk_turns;
+  if kept > 0 then
+    raise exception '127 Down refused (1: receipts): % receipt(s) of desk turns; delete the desk messages and the receipts first', kept;
+  end if;
+  select count(*) into kept from messages where (body -> 'desk') = 'true'::jsonb;
+  if kept > 0 then
+    raise exception '127 Down refused (2: desk messages): % message(s) said at the desk; the code before 127 would hand them to errands — delete them first', kept;
+  end if;
+end $$;
 drop table external_desk_turns;
