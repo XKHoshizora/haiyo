@@ -335,13 +335,32 @@ describe("the Host half", () => {
     assert.deepEqual(workers[0]!.posted.at(-1), { op: "default-route-result", id: 3, route: { provider: "deepseek-account", model: "deepseek-v4" } });
   });
 
-  test("the page's calls: all six registered; one is carried to the worker and its answer back in DSH's envelope", async () => {
+  test("the page's calls: all eight registered; one is carried to the worker and its answer back in DSH's envelope", async () => {
     host();
-    assert.deepEqual([...routes.keys()].sort(), ["/api/haiyo/disconnect", "/api/haiyo/pair-start", "/api/haiyo/pair-status", "/api/haiyo/routes", "/api/haiyo/set-route", "/api/haiyo/status"]);
+    assert.deepEqual([...routes.keys()].sort(), [
+      "/api/haiyo/chat-read",
+      "/api/haiyo/chat-send",
+      "/api/haiyo/disconnect",
+      "/api/haiyo/pair-start",
+      "/api/haiyo/pair-status",
+      "/api/haiyo/routes",
+      "/api/haiyo/set-route",
+      "/api/haiyo/status",
+    ]);
     const call = page("pair-start", { code: "ABCDEFGH" });
     const asked = await workerAnswers({ ok: true, value: { ok: true, check: "123456" } });
     assert.deepEqual({ name: asked.name, payload: asked.payload }, { name: "pair-start", payload: { code: "ABCDEFGH" } });
     assert.deepEqual(await call, { status: 200, body: { type: "server-response", rpcId: "rpc-1", result: { ok: true, value: { ok: true, check: "123456" } } } });
+  });
+
+  test("the owner's own chat: a send is carried to the worker as the page asked it, the site's answer (or refusal) back as it came", async () => {
+    host();
+    const sent = page("chat-send", { agentId: "a-1", clientTxn: "11111111-1111-4111-8111-111111111111", text: "你好" });
+    const asked = await workerAnswers({ ok: true, value: { refused: "limited" } });
+    assert.deepEqual({ name: asked.name, payload: asked.payload }, { name: "chat-send", payload: { agentId: "a-1", clientTxn: "11111111-1111-4111-8111-111111111111", text: "你好" } });
+    assert.deepEqual((await sent).body.result, { ok: true, value: { refused: "limited" } });
+    // Nothing of it reached the app's log.
+    assert.ok(logs.every((l) => !l.includes("你好") && !l.includes("a-1")));
   });
 
   test("routes are listed on the main thread: each provider with its models, and the app's default", async () => {

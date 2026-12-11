@@ -42,8 +42,8 @@ export interface ModelReply {
   usage?: Record<string, number>;
 }
 
-/** The page's calls (`/api/haiyo/<name>`). */
-export const PAGE_NAMES = ["status", "pair-start", "pair-status", "routes", "set-route", "disconnect"] as const;
+/** The page's calls (`/api/haiyo/<name>`); `chat-read` and `chat-send` are the owner's own chat (docs/design/2026-12-11-dsh-plugin-own-chat.md). */
+export const PAGE_NAMES = ["status", "pair-start", "pair-status", "routes", "set-route", "disconnect", "chat-read", "chat-send"] as const;
 export type PageName = (typeof PAGE_NAMES)[number];
 
 /** A page call's answer, as DSH's connection carries it (`server-response.result`). */

@@ -561,6 +561,8 @@ describe("the owner's view (`agents/routes.ts` toView: `external {…, form, bil
       schedule: ["09:00", "21:00"],
       checkFailed: false,
       keyRefused: false,
+      // (The plugin page's own chat, migration 126: never granted to a command-line product.)
+      ownerChat: false,
     };
     const first = (await on(() => view(owner, x.id))).json.external as Record<string, unknown>;
     expect(first).toEqual(expected);

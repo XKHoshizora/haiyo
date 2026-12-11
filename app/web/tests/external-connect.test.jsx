@@ -631,7 +631,8 @@ describe("DeepSeek Harness, connected through its desktop plugin (the site's FOR
     noTerminal();
     press("知道了");
     await until(() => expect(text()).toContain(CONNECT_COPY.done("代码助手")));
-    expect(d.sent.find(([k]) => k === "create")).toEqual(["create", { connectionId: CONN, product: "deepseek_harness", billing: "subscription", namePart: "coder", name: "代码助手" }]);
+    // (The plugin page's own chat, its box left ticked: sent as shown.)
+    expect(d.sent.find(([k]) => k === "create")).toEqual(["create", { connectionId: CONN, product: "deepseek_harness", billing: "subscription", namePart: "coder", name: "代码助手", ownerChat: true }]);
     // What brings it back online: the app opened again — no line.
     expect(page().querySelector(".connect-restart").textContent).toBe(words.restart("代码助手"));
     expect(text()).not.toContain(CONNECT_COPY.restart("代码助手"));
@@ -702,8 +703,81 @@ describe("DeepSeek Harness, connected through its desktop plugin (the site's FOR
     noTerminal();
     await until(() => expect(text()).toContain("电脑上显示的是 048213 吗？"));
     press("确认");
-    await until(() => expect(onPaired).toHaveBeenCalledWith({ connectionId: CONN, machine: "Mei 的笔记本", os: "windows" }));
-    expect(d.sent.find(([k]) => k === "confirm")).toEqual(["confirm", CODE, { check: "048213", product: "deepseek_harness" }]);
+    // (The plugin page's own chat asked on this 确认 too — its box left ticked: sent, and reported, as shown.)
+    await until(() => expect(onPaired).toHaveBeenCalledWith({ connectionId: CONN, machine: "Mei 的笔记本", os: "windows", ownerChat: true }));
+    expect(d.sent.find(([k]) => k === "confirm")).toEqual(["confirm", CODE, { check: "048213", product: "deepseek_harness", ownerChat: true }]);
+  });
+
+  describe("its page's own chat (docs/design/2026-12-11-dsh-plugin-own-chat.md): one ticked box, sent as shown", () => {
+    const LINE = `允许在 DeepSeek Harness 的 ${PRODUCT_NAME} 页面里查看和发送你和 代码助手 的单聊`;
+    const box = () => within(page()).queryByRole("checkbox", { name: LINE });
+
+    it("its line: the product by its label, the Agent by its name; the command-line products have none", () => {
+      expect(words.ownerChat("代码助手")).toBe(LINE);
+      expect(connectCopyOf("codex").ownerChat).toBeUndefined();
+      expect(CONNECT_COPY.ownerChat).toBeUndefined();
+    });
+
+    it("on the last step before the Agent is made, ticked; unticked, creation says so — and only there", async () => {
+      const d = plugin();
+      press(DSH);
+      await until(() => expect(text()).toContain("电脑上显示的是"));
+      // (A new connection's 确认: not asked there — the Agent does not exist yet.)
+      expect(box()).toBeNull();
+      press("确认");
+      await until(() => expect(page().querySelector("form")).not.toBeNull());
+      expect(d.sent.find(([k]) => k === "confirm")[2]).toEqual({ check: "048213", product: "deepseek_harness" });
+      await fillProfile();
+      await until(() => expect(text()).toContain("能回复谁"));
+      expect(box()).toBeNull();
+      press("下一步");
+      await until(() => expect(box()).not.toBeNull());
+      expect(box().checked).toBe(true);
+      fireEvent.click(box());
+      expect(box().checked).toBe(false);
+      press("知道了");
+      await until(() => expect(text()).toContain(CONNECT_COPY.done("代码助手")));
+      expect(d.sent.find(([k]) => k === "create")[1]).toEqual({ connectionId: CONN, product: "deepseek_harness", billing: "subscription", namePart: "coder", name: "代码助手", ownerChat: false });
+    });
+
+    it("on the 确认 of pairing it again: the same line by the Agent's name, ticked; unticked, 确认 carries false", async () => {
+      const d = double({ views: [open, claimed({ products: ["deepseek_harness"] })] });
+      const onPaired = vi.fn();
+      render(
+        <StoreProvider>
+          <div className="connect-agent">
+            <PairingStep product="deepseek_harness" agentId={AG} agentName="代码助手" routes={d.routes} pollMs={0} onPaired={onPaired} />
+          </div>
+        </StoreProvider>,
+      );
+      await until(() => expect(text()).toContain("电脑上显示的是 048213 吗？"));
+      expect(box().checked).toBe(true);
+      fireEvent.click(box());
+      press("确认");
+      await until(() => expect(onPaired).toHaveBeenCalledWith({ connectionId: CONN, machine: "Mei 的笔记本", os: "windows", ownerChat: false }));
+      expect(d.sent.find(([k]) => k === "confirm")).toEqual(["confirm", CODE, { check: "048213", product: "deepseek_harness", ownerChat: false }]);
+    });
+
+    it("a command-line product is asked nothing and sends nothing of it: no box at creation nor on 确认 again", async () => {
+      const d = openCard();
+      await toTest(d);
+      await until(() => expect(text()).toContain("✓ 连接好了"));
+      expect(d.sent.find(([k]) => k === "create")[1]).not.toHaveProperty("ownerChat");
+      expect(within(page()).queryAllByRole("checkbox")).toHaveLength(0);
+      cleanup();
+      const again = double({ views: [open, claimed({ products: ["codex"] })] });
+      render(
+        <StoreProvider>
+          <div className="connect-agent">
+            <PairingStep product="codex" agentId={AG} agentName="代码助手" routes={again.routes} pollMs={0} onPaired={() => {}} />
+          </div>
+        </StoreProvider>,
+      );
+      await until(() => expect(text()).toContain("电脑上显示的是 048213 吗？"));
+      expect(within(page()).queryAllByRole("checkbox")).toHaveLength(0);
+      press("确认");
+      await until(() => expect(again.sent.find(([k]) => k === "confirm")).toEqual(["confirm", CODE, { check: "048213", product: "codex" }]));
+    });
   });
 
   it("the command-line products' lines are exactly as before: the same copy object, the same words", () => {

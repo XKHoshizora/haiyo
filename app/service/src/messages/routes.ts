@@ -6,13 +6,13 @@ import { toPersonBuilt } from "../errands/built.ts";
 import type { PostDeps } from "../errands/opening.ts";
 import { closePersonNow } from "../errands/person-close.ts";
 import { errandClosed, personSend, type PersonSend } from "../errands/person-thread.ts";
-import { albumsUnavailable, notFound } from "../errors.ts";
-import { perPrincipalLimit } from "../limits.ts";
+import { AppError, albumsUnavailable, notFound } from "../errors.ts";
+import { perPrincipalLimit, type PrincipalLimit } from "../limits.ts";
 import { hasVisibleText, messageText, positiveInt, positiveIntString, searchTerm, uuidParam } from "../schemas.ts";
 import type { Tx } from "../db.ts";
-import { requirePrincipal } from "../session.ts";
+import { accountEligible, requirePrincipal } from "../session.ts";
 import { withSlot } from "../slots.ts";
-import { ALBUM_MIN, ATTACHMENTS_MAX, wireMessageSchema } from "./model.ts";
+import { ALBUM_MIN, ATTACHMENTS_MAX, wireMessageSchema, type StoredMessage, type WireMessage } from "./model.ts";
 import { principalMapSchema, principalsOf } from "./principals.ts";
 import { getMessage, getSentByTxn, listMessages, markRead, toWireFor } from "./read.ts";
 import { decodeSearchCursor, inSearchBudget, searchAll, searchConversation } from "./search.ts";
@@ -31,7 +31,11 @@ const sendResult = z.object({
   duplicate: z.boolean(),
 });
 
-const sendBody = z
+/**
+ * A text message's send as the web's route takes it (`POST /api/conversations/:id/messages`): ITS rules for a message's text — what the web
+ * refuses, every other sender of the same operation refuses (agents/external/chat.ts parses `{text, clientTxn}` with it).
+ */
+export const sendBody = z
   .object({
     // A caption may be empty or invisible; a text message must show something (the refinement below).
     text: messageText(0, MESSAGE_TEXT_MAX).optional(),
@@ -85,7 +89,38 @@ const searchCursor = z
  */
 const calledAnAgent = (t: Triggered): boolean => t.runs.length > 0 || t.callerLimited.length > 0 || t.reached.length > 0 || t.notices.length > 0;
 
-export function registerMessageRoutes(app: FastifyInstance): void {
+/**
+ * Who a send is by. `{session: true}`: the signed-in principal of the request's session (`requirePrincipal`: its account's gates). `{ownerId,
+ * hold}`: a person a paired computer acts for, with no session (agents/external/chat.ts) — the account's gates read for them
+ * (`accountEligible`: 403 `account_ineligible`), and `hold` called first in the send's transaction, after the person thread's part and before
+ * the conversation's row is taken for the send, to take and check under lock, in the service's order, whatever the caller's authority rests
+ * on (it throws to refuse: nothing is stored, a repeat of a `clientTxn` included).
+ */
+export type SendBy = { session: true } | { ownerId: string; hold: (t: Tx) => Promise<void> };
+/** What a send came to: the message stored (or found again: `duplicate`), as its sender reads it once its calls were decided. */
+export interface SendDone {
+  message: StoredMessage;
+  wire: WireMessage;
+  duplicate: boolean;
+}
+/**
+ * THE SEND OPERATION (docs/design/2026-12-11-dsh-plugin-own-chat.md §How 4): the account's gates, the sender's send budget (one limiter
+ * instance, whichever way the send came), the message stored and its calls decided in ONE transaction in the service's lock order, then
+ * published and its runs announced; a repeated `clientTxn` returns the message it stored and starts nothing. The web's two send routes and
+ * the plugin page's send call it; nothing else stores a person's message.
+ */
+export type SendOperation = (req: FastifyRequest, by: SendBy, conversationId: string, input: SendInput) => Promise<SendDone>;
+/** What the message routes share with the other ways in: the send, and the budget the message list's reads spend. */
+export interface MessageOperations {
+  send: SendOperation;
+  /** The reads of the message list (`GET /api/conversations/:id/messages`): one budget per principal, whichever way the read came. */
+  listLimit: PrincipalLimit;
+}
+
+/** 403 `account_ineligible`: the person a send without a session is for may not act now (disabled, terms not accepted, …). */
+export const accountIneligible = (): AppError => new AppError(403, "account_ineligible");
+
+export function registerMessageRoutes(app: FastifyInstance): MessageOperations {
   const { db, config, conversations, reads, searches, proactive } = app.deps;
   const api = app.withTypeProvider<ZodTypeProvider>();
 
@@ -107,11 +142,12 @@ export function registerMessageRoutes(app: FastifyInstance): void {
   const listLimit = perPrincipalLimit(app, 120);
 
   /**
-   * One send, by either route: stored, its calls decided, rendered for its sender; then published, its runs announced, the
-   * proactive note. The album route's answer is the same shape as today's.
+   * One send (`SendOperation`), by any way in: stored, its calls decided, rendered for its sender; then published, its runs announced, the
+   * proactive note.
    */
-  async function send(req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply, input: SendInput) {
-    const me = await requirePrincipal(req);
+  const sendAs: SendOperation = async (req, by, conversationId, input) => {
+    const me = { id: "session" in by ? (await requirePrincipal(req)).id : by.ownerId };
+    if (!("session" in by) && !(await accountEligible(db, me.id, config.legal.required))) throw accountIneligible();
     await sendLimit(req, me.id);
 
     // Rendered inside the transaction, under the locks that just proved the sender may read it. An owner's
@@ -135,8 +171,10 @@ export function registerMessageRoutes(app: FastifyInstance): void {
     let sentAll;
     try {
       sentAll = await db.tx(async (t) => {
-        if (toPerson) gate = await personSend(t, { config, built: app.deps.built }, { conversationId: req.params.id, senderId: me.id, ...(errandReplyOf === undefined ? {} : { errandReplyOf }) });
-        const sent = await sendMessage(t, req.params.id, me.id, input, config, gate ?? undefined);
+        if (toPerson) gate = await personSend(t, { config, built: app.deps.built }, { conversationId, senderId: me.id, ...(errandReplyOf === undefined ? {} : { errandReplyOf }) });
+        // A send without a session: what its authority rests on, taken and checked under lock before anything is read or stored.
+        if (!("session" in by)) await by.hold(t);
+        const sent = await sendMessage(t, conversationId, me.id, input, config, gate ?? undefined);
         const thread = sent.duplicate || gate === null ? null : await (gate as PersonSend).after(t, sent.message);
         // A message of the person thread runs no trigger (B): P's reply is never the visitor's path, and A's interjection ended this card's
         // step only (`after`), never X's ordinary replies in S or the calls waiting there.
@@ -169,6 +207,12 @@ export function registerMessageRoutes(app: FastifyInstance): void {
     if (!duplicate && proactive !== null && lock.conversation.type === "group") {
       proactive.noted(message.conversationId, message.seq, message.senderId, calledAnAgent(triggered));
     }
+    return { message, wire, duplicate };
+  };
+
+  /** A send of the web's: the session's principal; the album route's answer is the same shape as today's. */
+  async function send(req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply, input: SendInput) {
+    const { wire, duplicate } = await sendAs(req, { session: true }, req.params.id, input);
     return reply.code(duplicate ? 200 : 201).send({ message: wire, duplicate });
   }
 
@@ -322,4 +366,6 @@ export function registerMessageRoutes(app: FastifyInstance): void {
       return { readSeq: marked.readSeq };
     },
   );
+
+  return { send: sendAs, listLimit };
 }

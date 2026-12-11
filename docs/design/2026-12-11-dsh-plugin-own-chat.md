@@ -23,8 +23,8 @@ other. Tomorrow the whole chat is there, because the page reads Haiyo's record e
    - pairing an existing Agent again: the same line on 确认; the new binding takes what that 确认 carried — never the old value.
    Rows that exist, a request that omits it, and every other product: false. (Review 2.)
 2. **Two signed requests, no socket** (`POST /api/connector/chat/read`, `/send`): the body names the connection and its
-   generation and is signed with the pairing key over method, path, a timestamp (±60 s) and the body's hash — the pairing status
-   call's scheme. **Each request passes one check, fresh, in the site**: the connection is live at that generation, the signature
+   generation and a timestamp (±60 s), sent as one string `payload` with `sig`, the pairing key's signature of
+   `haiyo-connector-chat\n<path>\n<payload>` — the pairing status call's scheme. **Each request passes one check, fresh, in the site**: the connection is live at that generation, the signature
    holds, the Agent is bound to this connection now, `owner_chat` is true, and the conversation is
    `agent_conversations.conversation_id` of that Agent and the connection's owner (one per Agent by the schema, made with the
    Agent; missing → refused). 断开, delete or pairing again changes a row that check reads, so the next request is refused —

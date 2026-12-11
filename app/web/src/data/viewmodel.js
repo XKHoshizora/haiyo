@@ -1297,7 +1297,7 @@ const EXTERNAL_SEEN = new Set(["subscription", "key", "unknown"]);
 
 /**
  * An Agent's `external` as the service sends it, or null when it is not external (no object, no product): `{product, productLabel, mark}`
- * and, from the owner's record only, each of `family`, `route`, `form`, `formWhy`, `billing`, `billingSeen`, `bound`, `online`, `checkFailed`, `keyRefused`, `processor`
+ * and, from the owner's record only, each of `family`, `route`, `form`, `formWhy`, `billing`, `billingSeen`, `bound`, `online`, `checkFailed`, `keyRefused`, `ownerChat`, `processor`
  * (null: unreadable), `version`, `machine`, `schedule`, `doorbell` (set or not), `doorbellRotatedAt` that has its shape — anything else is left out, never defaulted.
  */
 export function externalView(raw) {
@@ -1321,6 +1321,8 @@ export function externalView(raw) {
   keep("checkFailed", (v) => typeof v === "boolean");
   // Anthropic did not accept the key its computer's window holds (key billing D6): strangers' calls wait as 留言 until a run answers.
   keep("keyRefused", (v) => typeof v === "boolean");
+  // The plugin page's own chat is granted on its binding (docs/design/2026-12-11-dsh-plugin-own-chat.md): its 连接 card says so.
+  keep("ownerChat", (v) => typeof v === "boolean");
   keep("processor", (v) => v === null || (typeof v === "string" && v !== ""));
   keep("version", (v) => typeof v === "string" && v !== "");
   keep("machine", (v) => typeof v === "string" && v !== "");

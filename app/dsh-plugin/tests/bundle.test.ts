@@ -1,14 +1,17 @@
 // The shipped files (dist/, made by `node build.mjs`): each parses; the Host half loads, starts the REAL worker bundle in a worker thread
-// and carries a page call to it; the page bundle registers its sidebar entry and page and says the spec's words. No DSH, no network:
-// the worker is given a site on 127.0.0.1 and no key, so it connects nowhere.
+// and carries a page call to it; the page bundle registers its sidebar entry and page and says the spec's words — and its chat, driven
+// with a React that keeps state (tests/mini-react.ts), shows each state from what DSH's connection answers. No DSH, no network: the
+// worker is given a site on 127.0.0.1 and no key, so it connects nowhere.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
 import { after, describe, test } from "node:test";
 import { removeDir, tempDir, until } from "./helpers.ts";
+import { button, findAll, miniReact, texts } from "./mini-react.ts";
 
 const DIST = join(import.meta.dirname, "..", "dist");
 const built = ["index.mjs", "worker.mjs", "client.js"].every((f) => existsSync(join(DIST, f)));
@@ -96,7 +99,274 @@ describe("the shipped bundles", { skip: built ? false : "dist/ not built — run
     const start = words({ type: findComponent(factory!, react, "NotConnected"), props: { status: { ...status, connected: false }, refresh: () => {} }, children: [] }).join("\n");
     assert.ok(start.includes("连接 Haiyo"));
   });
+
+  // ---- the owner's own chat, the page's side, driven through the built bundle with a React that keeps state ------------------------
+
+  const CONNECTED = { connected: true, online: true, route: null, answersToday: 0, site: "https://haiyo.test", notice: null };
+  const BASE = { status: () => CONNECTED, routes: () => ({ providers: [], fallback: null }) };
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  const textarea = (tree: Tree) => findAll(tree, (n) => n.type === "textarea")[0]!;
+  const faded = (tree: Tree) => findAll(tree, (n) => n.props.style?.opacity === 0.55);
+
+  test("the chat with no Agent granted to this computer: one line, no box", async () => {
+    const p = mount({ ...BASE, "chat-read": () => ({ agents: [], messages: [], older: false, latest: null }) });
+    const words = texts(await p.settle());
+    assert.ok(words.includes("重新配对后可以在这里聊天"));
+    assert.ok(!words.includes("发送"));
+    assert.equal(findAll(await p.settle(), (n) => n.type === "textarea").length, 0);
+    p.unmount();
+    assert.equal(p.timers.size, 0, "nothing left running");
+  });
+
+  test("one Agent: its rows (who, time, text, attachments), 「更早的消息」, the box; a message pending → failed with 重试 → retried as the same transaction → read back as a row", async () => {
+    const nine = new Date();
+    nine.setHours(9, 5, 0, 0);
+    const at = nine.toISOString();
+    const rows = [
+      { seq: 10, from: "owner", text: "早", at, attachments: [] },
+      { seq: 11, from: "agent", text: "早上好\n今天有什么安排？", at, attachments: ["plan.pdf"] },
+    ];
+    let sendAnswer: unknown = { refused: "unavailable" };
+    let poll: unknown = { messages: [], older: true, latest: 11 };
+    const p = mount({
+      ...BASE,
+      "chat-read": (x) => (x.agentId === undefined ? { agents: [{ agentId: "a-1", name: "小海" }] } : x.after === undefined ? { messages: rows, older: true, latest: 11 } : poll),
+      "chat-send": () => sendAnswer,
+    });
+    let tree = await p.settle();
+    let words = texts(tree);
+    for (const w of ["你", "小海", "09:05", "早", "早上好\n今天有什么安排？", "〔plan.pdf〕", "更早的消息", "发送"]) assert.ok(words.includes(w), w);
+    assert.equal(findAll(tree, (n) => n.type === "select").length, 0, "one Agent: no picker");
+    assert.deepEqual(p.chatCalls(), [
+      ["chat-read", {}],
+      ["chat-read", { agentId: "a-1" }],
+    ]);
+    assert.equal(textarea(tree).props.placeholder, "发消息给 小海");
+    // The chat sits on the same panel as the three lines (readable over the owner's wallpaper); 发送 keeps its fixed colours.
+    assert.equal(findAll(tree, (n) => n.props.style?.background === "var(--dsw-alias-bg-layer-1, transparent)").length, 2);
+    assert.deepEqual([button(tree, "发送").props.style.background, button(tree, "发送").props.style.color], ["#4d6bfe", "#fff"]);
+    assert.equal(button(tree, "发送").props.disabled, true, "nothing typed: 发送 cannot be pressed");
+
+    // Typed; Enter while an input method composes sends nothing; Enter then sends — shown at once, faded.
+    textarea(tree).props.onChange({ target: { value: "明天见" } });
+    tree = await p.settle();
+    textarea(tree).props.onKeyDown({ key: "Enter", shiftKey: false, nativeEvent: { isComposing: true }, preventDefault: () => {} });
+    textarea(tree).props.onKeyDown({ key: "Enter", shiftKey: true, nativeEvent: { isComposing: false }, preventDefault: () => {} });
+    tree = await p.settle();
+    assert.equal(p.chatCalls().filter(([n]) => n === "chat-send").length, 0);
+    let prevented = false;
+    textarea(tree).props.onKeyDown({ key: "Enter", shiftKey: false, nativeEvent: { isComposing: false }, preventDefault: () => (prevented = true) });
+    tree = await p.settle();
+    assert.equal(prevented, true);
+    const first = p.chatCalls().filter(([n]) => n === "chat-send");
+    assert.equal(first.length, 1);
+    const txn = (first[0]![1] as { clientTxn: string }).clientTxn;
+    assert.match(txn, UUID);
+    assert.deepEqual(first[0]![1], { agentId: "a-1", clientTxn: txn, text: "明天见" });
+    assert.equal(textarea(tree).props.value, "");
+    words = texts(tree);
+    for (const w of ["明天见", "没发出去", "重试"]) assert.ok(words.includes(w), w);
+    assert.equal(faded(tree).length, 1);
+
+    // Too fast: said so; then the retry goes through — every try the same transaction — and the poll right after reads it back.
+    sendAnswer = { refused: "limited" };
+    button(tree, "重试").props.onClick();
+    tree = await p.settle();
+    assert.ok(texts(tree).includes("发得太快了，稍等一下再发"));
+    sendAnswer = { seq: 12 };
+    poll = { messages: [{ seq: 12, from: "owner", text: "明天见", at, attachments: [] }], older: true, latest: 12 };
+    button(tree, "重试").props.onClick();
+    tree = await p.settle();
+    const sends = p.chatCalls().filter(([n]) => n === "chat-send");
+    assert.equal(sends.length, 3);
+    assert.ok(sends.every(([, x]) => (x as { clientTxn: string }).clientTxn === txn));
+    assert.deepEqual(p.chatCalls().at(-1), ["chat-read", { agentId: "a-1", after: 11 }]);
+    words = texts(tree);
+    assert.equal(words.filter((w) => w === "明天见").length, 1, "read back: one row, not a row and a pending one");
+    assert.ok(!words.includes("没发出去") && !words.includes("重试"));
+    assert.equal(faded(tree).length, 0);
+    // The site will never take this one: said, and it can be removed.
+    sendAnswer = { refused: "invalid" };
+    textarea(tree).props.onChange({ target: { value: "坏的" } });
+    tree = await p.settle();
+    button(tree, "发送").props.onClick();
+    tree = await p.settle();
+    assert.ok(texts(tree).includes("这条消息发不了"));
+    button(tree, "移除").props.onClick();
+    tree = await p.settle();
+    assert.ok(!texts(tree).includes("坏的"));
+
+    // 「更早的消息」: the rows before the oldest shown.
+    poll = { messages: [], older: true, latest: 12 };
+    const earlier = { messages: [{ seq: 4, from: "agent", text: "上周的事", at, attachments: [] }], older: false, latest: 12 };
+    p.handlers["chat-read"] = (x) => (x.before !== undefined ? earlier : x.after !== undefined ? poll : { agents: [] });
+    button(tree, "更早的消息").props.onClick();
+    tree = await p.settle();
+    assert.deepEqual(p.chatCalls().at(-1), ["chat-read", { agentId: "a-1", before: 10 }]);
+    assert.ok(texts(tree).includes("上周的事"));
+    assert.ok(!texts(tree).includes("更早的消息"));
+
+    // Polled every 3 s after the cursor while in view; out of view, nothing is asked; back in view, at once.
+    const reads = () => p.chatCalls().filter(([n]) => n === "chat-read").length;
+    let n = reads();
+    p.every(3_000);
+    tree = await p.settle();
+    assert.equal(reads(), n + 1);
+    assert.deepEqual(p.chatCalls().at(-1), ["chat-read", { agentId: "a-1", after: 12 }]);
+    p.document.visibilityState = "hidden";
+    p.every(3_000);
+    tree = await p.settle();
+    assert.equal(reads(), n + 1);
+    p.document.visibilityState = "visible";
+    p.document.fire("visibilitychange");
+    tree = await p.settle();
+    assert.equal(reads(), n + 2);
+
+    // Polls that fail: nothing said for two; the line after three; this computer no longer allowed: said, and no more polls.
+    poll = { refused: "unavailable" };
+    for (let i = 0; i < 2; i++) {
+      p.every(3_000);
+      tree = await p.settle();
+    }
+    assert.ok(!texts(tree).includes("暂时连不上 Haiyo，稍后会自动重试"));
+    p.every(3_000);
+    tree = await p.settle();
+    assert.ok(texts(tree).includes("暂时连不上 Haiyo，稍后会自动重试"));
+    poll = { refused: "not_allowed" };
+    p.every(3_000);
+    tree = await p.settle();
+    assert.ok(texts(tree).includes("这台电脑现在不能查看这个对话了。请在 Haiyo 里重新连接。"));
+    n = reads();
+    p.every(3_000);
+    p.every(3_000);
+    tree = await p.settle();
+    assert.equal(reads(), n);
+    assert.equal(textarea(tree).props.disabled, true);
+    p.unmount();
+    assert.equal(p.timers.size, 0, "nothing left running");
+  });
+
+  test("several Agents: a picker of their names above the chat; another pick starts afresh (rows, messages on their way, timers)", async () => {
+    const row = (seq: number, text: string) => ({ seq, from: "agent", text, at: new Date().toISOString(), attachments: [] });
+    const p = mount({
+      ...BASE,
+      "chat-read": (x) =>
+        x.agentId === undefined
+          ? { agents: [{ agentId: "a-1", name: "小海" }, { agentId: "a-2", name: "小月" }] }
+          : { messages: [x.agentId === "a-1" ? row(5, "海边的话") : row(7, "月亮的话")], older: false, latest: x.agentId === "a-1" ? 5 : 7 },
+      "chat-send": () => ({ refused: "unavailable" }),
+    });
+    let tree = await p.settle();
+    const select = findAll(tree, (n) => n.type === "select")[0]!;
+    assert.equal(select.props.value, "a-1");
+    assert.deepEqual(texts(select.children), ["小海", "小月"]);
+    assert.ok(texts(tree).includes("海边的话"));
+    textarea(tree).props.onChange({ target: { value: "留在小海这里" } });
+    tree = await p.settle();
+    button(tree, "发送").props.onClick();
+    tree = await p.settle();
+    assert.ok(texts(tree).includes("留在小海这里"));
+    const polls = () => [...p.timers.values()].filter((t) => t.every && t.ms === 3_000).length;
+    const before = polls();
+    findAll(tree, (n) => n.type === "select")[0]!.props.onChange({ target: { value: "a-2" } });
+    tree = await p.settle();
+    const words = texts(tree);
+    assert.ok(words.includes("月亮的话"));
+    assert.ok(!words.includes("海边的话") && !words.includes("留在小海这里"));
+    assert.equal(textarea(tree).props.placeholder, "发消息给 小月");
+    assert.deepEqual(p.chatCalls().at(-1), ["chat-read", { agentId: "a-2" }]);
+    assert.equal(polls(), before, "the old chat's poll stopped, the new one's started");
+    p.unmount();
+    assert.equal(p.timers.size, 0);
+  });
+
+  test("the Agents' list that cannot be read: asked again every 3 s, the line after three tries; the account said at once", async () => {
+    let answer: unknown = { refused: "unavailable" };
+    const p = mount({ ...BASE, "chat-read": () => answer });
+    let tree = await p.settle();
+    p.every(3_000);
+    tree = await p.settle();
+    assert.ok(!texts(tree).includes("暂时连不上 Haiyo，稍后会自动重试"));
+    p.every(3_000);
+    tree = await p.settle();
+    assert.ok(texts(tree).includes("暂时连不上 Haiyo，稍后会自动重试"));
+    answer = { refused: "account" };
+    p.every(3_000);
+    tree = await p.settle();
+    assert.ok(texts(tree).includes("请先在 Haiyo 网页上登录处理一下账号"));
+    answer = { agents: [{ agentId: "a-1", name: "小海" }], messages: [], older: false, latest: null };
+    p.every(3_000);
+    tree = await p.settle();
+    assert.equal(textarea(tree).props.placeholder, "发消息给 小海");
+    p.unmount();
+  });
 });
+
+type Tree = Awaited<ReturnType<ReturnType<typeof miniReact>["settle"]>>;
+type Handler = (payload: Record<string, any>) => unknown;
+
+/**
+ * The built page, mounted in a fresh context with a React that keeps state: its timers held here (`every(ms)` runs each interval of
+ * `ms` once, as if that long went by), a document whose visibility the test sets, and DSH's connection answering from `handlers`.
+ */
+function mount(handlers: Record<string, Handler>) {
+  const r = miniReact();
+  const timers = new Map<number, { fn: () => void; ms: number; every: boolean }>();
+  let seq = 0;
+  const listeners = new Map<string, Set<() => void>>();
+  const document = {
+    visibilityState: "visible",
+    addEventListener: (type: string, fn: () => void) => void (listeners.get(type) ?? listeners.set(type, new Set()).get(type)!).add(fn),
+    removeEventListener: (type: string, fn: () => void) => void listeners.get(type)?.delete(fn),
+    fire: (type: string) => {
+      for (const fn of listeners.get(type) ?? []) fn();
+    },
+  };
+  let factory: ((require: (id: string) => unknown) => Record<string, any>) | null = null;
+  runInNewContext(readFileSync(join(DIST, "client.js"), "utf8"), {
+    window: { __ModuleLoader__: { load: (m: { factory: typeof factory }) => void (factory = m.factory) } },
+    setTimeout: (fn: () => void, ms: number) => (timers.set(++seq, { fn, ms, every: false }), seq),
+    clearTimeout: (id: number) => void timers.delete(id),
+    setInterval: (fn: () => void, ms: number) => (timers.set(++seq, { fn, ms, every: true }), seq),
+    clearInterval: (id: number) => void timers.delete(id),
+    AbortController,
+    crypto: { randomUUID: () => randomUUID() },
+    document,
+  });
+  const plugin = factory!((id) => {
+    assert.equal(id, "react");
+    return r.react;
+  });
+  const calls: Array<[string, unknown]> = [];
+  const rpc = {
+    call: async (_channel: string, endpoint: string, payload: unknown) => {
+      const name = endpoint.replace(/^haiyo\//, "");
+      const plain = JSON.parse(JSON.stringify(payload ?? {})) as Record<string, any>;
+      calls.push([name, plain]);
+      const h = handlers[name];
+      return h === undefined ? { ok: false, error: { code: "haiyo/unknown" } } : { ok: true, value: h(plain) };
+    },
+  };
+  let Page: unknown = null;
+  const slots = {
+    inject: (_n: string, fn: () => unknown) => fn(),
+    register: (e: Record<string, unknown>, c: unknown) => (e.name === "main" && (Page = c), () => {}),
+  };
+  plugin.apply({ slots, connection: { rpc }, effect: (fn: () => unknown) => fn(), inject: (_n: string[], fn: (c: unknown) => unknown) => fn({ slots }) });
+  const root = r.react.createElement(Page, null);
+  return {
+    handlers,
+    timers,
+    document,
+    settle: () => r.settle(root),
+    unmount: () => r.unmount(),
+    every: (ms: number) => {
+      for (const t of [...timers.values()]) if (t.every && t.ms === ms) t.fn();
+    },
+    /** The chat's calls, as the page made them. */
+    chatCalls: () => calls.filter(([n]) => n.startsWith("chat-")),
+  };
+}
 
 /** A component of the page bundle by its name: the page's own tree reaches it once its status says so. */
 function findComponent(factory: (require: (id: string) => unknown) => Record<string, any>, react: Record<string, unknown>, name: string): (props: any) => unknown {

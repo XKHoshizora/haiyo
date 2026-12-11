@@ -1336,8 +1336,8 @@ whose Accept asks for HTML: a mail's link, a download opened in a tab) gets the 
 | `PUT /api/principals/:id/remark` | 30 | principal |
 | `POST /api/conversations` | 10 | principal |
 | `PATCH /api/conversations/:id`, `POST /api/conversations/:id/members`, `DELETE /api/conversations/:id/members/:principalId`, `PUT`, `DELETE /api/conversations/:id/avatar` | 20 together | principal |
-| `POST /api/conversations/:id/messages` + `POST /api/conversations/:id/albums` | 120 together (an album is one send, whatever its number of files) | principal |
-| `GET /api/conversations/:id/messages` (the message list) | 120 (a budget of its own) | principal |
+| `POST /api/conversations/:id/messages` + `POST /api/conversations/:id/albums` + `POST /api/connector/chat/send` (the plugin page's send, for the binding's owner) | 120 together (an album is one send, whatever its number of files) | principal |
+| `GET /api/conversations/:id/messages` (the message list) + `POST /api/connector/chat/read` (the plugin page's reads, for the binding's owner) | 120 together (a budget of its own) | principal |
 | Replies started (each message that queues a reply of one of your Agents — yours, or anyone's or an Agent's in a group the Agent is in —, each call that waits for one of your Agents' replies under way, and `POST …/runs/retry`) | Counted for you in two lanes, under your account's lock (so exactly, also for messages to two of your Agents at the same moment) and not scaled by `RATE_LIMIT_SCALE`: 20 for the replies you called for yourself — your own lane: your messages to your Agents, in their conversations and in groups, your Agents' calls on each other that you are behind, retries (`AGENT_RUNS_PER_MINUTE`) — and 20 together for every reply someone else called for on your Agents (`AGENT_OTHERS_RUNS_PER_MINUTE`), so that others' mentions cannot use up your own minute. Each lane counts the replies started in the last minute (the stored runs); the others' lane also counts the calls of someone else's that wait for one of your Agents' replies under way, each as it was accepted (`deferred_calls.accepted_at`: a call is met by the minute as it is made, never later). A run is `own` when you called for it — yourself, or through an Agent's message you are behind — else `others` (a third lane, `proactive`, is for replies nobody called for — an Agent answering in a group unasked — and counts with `others` toward `AGENT_OTHERS_RUNS_PER_MINUTE`), and keeps its lane and its caller for ever (Agents and runs, One identity per reply). An Agent's message is the call of whoever called for the reply that posted it, unless that reply was its owner's own: then its owner's (Agents and runs, In a group); so a member's call that one of your Agents relays to another of yours is the member's, not yours. Neither lane nor caller is ever on the wire. Over the count of your own lane a message of yours starts no reply: the message is still sent, and a `failed` run with error `rate_limited` (retryable) is recorded instead, so you see it (`run` push, `GET …/run`, in a group `GET …/runs`) and can retry — it started nothing and is not counted; in a group one such run per Agent stands for every one of your mentions over the limit while it is the Agent's latest there and you have not dismissed it; a retry over it is 429. Your own call that waits for a reply under way is not held to your minute (it starts nothing now; the waiting calls are bounded, 8 per Agent and conversation). Someone else's call over the others' count starts nothing either — it is not queued, folded or left waiting — and no run records it: the one person it is for reads a line on their copy of the message (`refused`, reason `too_often`: Messages, `WireMessage`), the one outward result — you see nothing of it, nor do the other members. A reply queued later for calls that waited is not met by any minute again: each call was, as it was made. A reply that ended `model_gone` called nothing and is not counted either; and someone else's call on an Agent of yours whose model is not there to call (`modelUsable` false) starts no reply at all: a `failed` run with error `model_gone` is recorded at once (the group shows its one 暂时无法回复 line), not counted toward your minute — so such calls cannot crowd out calls on your other Agents — and counted toward the caller's own (below) | owner |
 | Calls on other people's Agents (a mention in a group that would start a reply of an Agent whose owner is someone else, made by a person or by an Agent's message they are behind: their own Agent's, or one relaying their call) | 5 together per person (`AGENT_CALLER_RUNS_PER_MINUTE`), counted under the caller's account lock, so exactly, and not scaled by `RATE_LIMIT_SCALE`: the replies they called for started in the last minute, and their calls that wait for a reply under way, each as it was accepted; calls on the caller's own Agents never count. It is met by EVERY such call as it is made — one that would start a reply, one that would be folded into a reply not begun yet (which is not counted), and one that would wait. Over it the mention starts nothing — no run, no `rate_limited` run, no notice to the group or to the Agent's owner (the message is sent as any), only one log line (Metrics in the log) and a line for the person the call is for on their copy of the message (`refused`, reason `too_often`: Messages, `WireMessage`): the sender of a person's message, or the person behind an Agent's relay (on the Agent's message; a relay nobody is behind records nothing). It is checked after the owner's number for others' use (Agents and runs, The owner's number for others' use) and before the owner's replies a minute | caller |
 | `GET /api/agents`, `GET /api/agents/:id`, `GET /api/providers`, `GET /api/conversations/:id/run`, `GET /api/conversations/:id/runs` | 120 together | principal |
@@ -2367,7 +2367,7 @@ bound to the owner AND this session; `agentId` pairs that external Agent of the 
 {machine, os, products, check} | null, connectionId}` — `check` the six digits the connector shows too.
 
 #### `POST /api/external/pairings/:code/confirm`
-`{check, contextChoice?, product?}` (session; 30 a minute) → the view, `confirmed`, with the new
+`{check, contextChoice?, product?, ownerChat?}` (session; 30 a minute) → the view, `confirmed`, with the new
 `connectionId`. Binds, in one statement that also makes the connection, only for the code's owner and session, the claim whose check
 it is, neither void nor confirmed nor expired; a wrong check voids the code. Pairing an Agent again moves it onto the new connection and
 revokes the old one (unless another Agent is on it), its running runs cancelled. Every refusal of a code (another session or owner,
@@ -2375,7 +2375,10 @@ unknown, expired, used, void, a wrong check) is the same 404 `not_found` with on
 owner's choice on the card (docs/design/2026-12-10-connector-several-products.md §2; migration 125, `external_connections.product`, never
 changed): absent — a page from before products — the Agent's own when one is paired again, else `claude_code`. Refused with a `message`
 and nothing bound: 409 `product_not_found` (not among the products the connector claimed), `not_offered` (a new connection of a product
-`FORMS` does not open), `product_own` (an Agent paired again keeps its product).
+`FORMS` does not open), `product_own` (an Agent paired again keeps its product). `ownerChat` (docs/design/2026-12-11-dsh-plugin-own-chat.md;
+migration 126, `external_agents.owner_chat`): an Agent paired again whose product connects through a plugin (`route` `plugin`) — the
+new binding's grant of the plugin page's own chat is `true` only when this 确认 says so; absent or false, it is not granted, whatever the
+old binding had. For any other product, or a new connection, it is read as nothing.
 
 #### `POST /api/connector/pair`
 `{code, publicKey, machine, os, products}` (no session; 60 a minute per client address, as sign-in's) → 200
@@ -2390,7 +2393,7 @@ Both connector routes are constant paths with the code in the body: the code is 
 connector asks for it at a prompt, never on its command line).
 
 #### `POST /api/external/agents`
-`{connectionId, product, billing, namePart, name, intro?, field?, persona?}` (session; 30 a minute) → 201
+`{connectionId, product, billing, namePart, name, intro?, field?, persona?, ownerChat?}` (session; 30 a minute) → 201
 `{id, handle, name, intro, field, conversationId, createdAt, external: {product, billing, form, connectionId}}`: made by the same code as
 `POST /api/agents` (403 `agent_limit`, 409 `handle_taken`) on a live connection of the caller's (else 404), with no model and web
 search, proactive replies and whispers elsewhere off; its form is the site's for (product, billing) — a pair not offered is 409
@@ -2400,6 +2403,8 @@ calls are 留言 its owner releases). Its `route` is `plugin` for DeepSeek Harne
 is any of §9's — `FORMS` (`profile.ts`, through `formOf`) is the one gate that opens one — and must be the product the connection is
 bound to (else 409 `product_mismatch` with a `message`), read under the connection's lock. A product whose key launch cannot be bounded
 and reported (`BOUNDS_KEY_LAUNCH`) is never `full` on a key: `formOf` makes it `owner_only` (connector-several-products §6).
+`ownerChat: true` grants the plugin page's own chat (below) on the Agent's binding — kept only for a product whose `route` is `plugin`;
+absent, false, or any other product: not granted. The owner's view (`GET /api/agents/:id`) says it: `external.ownerChat`.
 
 #### `POST /api/external/agents/:id/test`
 (session; 30 a minute) → 201 `{runId}`: the test turn, a run of the Agent's own conversation
@@ -2413,10 +2418,41 @@ run's failure, for the card's line).
 #### `POST /api/agents/:id/external/disconnect`
 (session; 30 a minute) → 204. 断开: the connection revoked (its generation raised) when it
 serves no other Agent, else this Agent alone detached; its tokens void; the hub told; then its queued and running runs cancelled. Again:
-204, nothing changes. Deleting an Agent (`DELETE /api/agents/:id`) does this first.
+204, nothing changes. Deleting an Agent (`DELETE /api/agents/:id`) does this first. Either also takes away the plugin page's own chat
+(`owner_chat` false): granted again only by pairing it again with the box ticked.
+
+The plugin page's own chat (docs/design/2026-12-11-dsh-plugin-own-chat.md; `src/agents/external/chat.ts`): the page of a plugin product
+in its desktop app shows and writes the owner's own one-to-one conversation with an Agent bound to that computer — Haiyo's own record, the
+one the web shows. Two signed requests, no session, no cookie, no socket. The body of both is `{payload, sig}`: `payload` a JSON string
+`{connectionId, generation, at, …}` (`at` an ISO time within 60 s of the site's clock), `sig` the connection's key's Ed25519 signature
+(base64) of the UTF-8 bytes of `haiyo-connector-chat\n{path}\n{payload}` — `{path}` the request's path exactly, `{payload}` the string
+byte for byte. Each request passes ONE check, every row read again: the connection live at that generation, the signature its key's,
+the time inside the window, and — for an Agent — that Agent bound to this connection now, not deleted, its grant (`owner_chat`) true, and
+its own conversation (`agent_conversations`) the connection's owner's. Any failure of it is the same 403 `{"refused": "not_allowed"}`;
+the owner's account not able to act (disabled, the terms in force not accepted, an e-mail not verified) 403 `{"refused": "account"}`;
+over a budget 429 `{"refused": "limited"}`; a malformed body or a text the web's send refuses 400 `{"refused": "invalid"}`. 断开, a
+delete or pairing again changes a row the check reads: the next request is refused.
+
+#### `POST /api/connector/chat/read`
+payload `{connectionId, generation, at, agentId?, after?, before?}` (no session; the owner's message-list budget, Rate limits) → `{agents:
+[{agentId, name}], messages: [{seq, from: "owner" | "agent", text, at, attachments}], older, latest}`. `agents`: this connection's
+bindings whose grant is true (paused Agents too). Without `agentId`: `messages` empty, `older` false, `latest` null. With it, at most 30
+rows ascending by `seq`, of THE PROJECTION — that conversation, under the owner's visibility now, only ordinary messages (`text`, `file`)
+spoken by the owner or the Agent: never a notice (whoever's), an errand's report, reasoning, a card or a receipt; `text` the display text,
+`attachments` the files' names. No cursor: the newest 30; `before`: the 30 before that seq; `after`: up to 30 after it, oldest first
+(`after` and `before` together: 400). `older`: rows older than the first returned exist. `latest`: the newest row of the projection (the
+`after` given when nothing is newer) — but when more than 30 rows are newer than `after`, the last row returned, so the next `after`
+leaves no hole.
+
+#### `POST /api/connector/chat/send`
+payload `{connectionId, generation, at, agentId, clientTxn, text}` (no session; the owner's send budget, Rate limits) → `{seq}`: THE
+web's send (`POST /api/conversations/:id/messages`, one operation): the text by its rules, the owner's account's gates, the owner's send
+budget, the message stored as the binding's owner's and the Agent's reply started in one transaction — the binding held there and checked
+again under its lock — then published. A repeated `clientTxn` returns the first `seq` and starts nothing; the same `clientTxn` with another
+text is 400 `invalid`. No files, no quote, no mention picked.
 
 
-Nothing of a code, a key, a machine's name or an answer is logged by these routes.
+Nothing of a code, a key, a machine's name or an answer is logged by these routes; nor, by the page's two, a message's text, a payload, a signature or a name (codes only).
 
 ### External Agents: the wiring
 

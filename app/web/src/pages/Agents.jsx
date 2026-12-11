@@ -126,6 +126,10 @@ export const CONNECTION_COPY = Object.freeze({
   disconnected: (agent) => `已断开。${agent} 不再回复，正在回复的已取消。想再用，按「重新连接」。`,
   doorbellRotated: "门铃 key 已更换。",
   reconnected: (machine) => `已重新连接到「${machine}」。`,
+  /** A plugin product's own chat in its app's page (docs/design/2026-12-11-dsh-plugin-own-chat.md): one row, granted or not, and how to grant it. */
+  ownerChatRow: "插件页面里的单聊",
+  ownerChatOn: "已允许",
+  ownerChatOff: "未允许（重新连接时可以打开）",
 });
 
 /** Why a press of the card was refused (its route's codes), else the common sentence. */
@@ -138,9 +142,10 @@ function connectionRefusal(agentName, error) {
  * What a confirmed re-pair tells of the Agent's `external`: bound to this machine; not known to be online until its socket says so. What the
  * old connection said — how it is connected (`route`, perhaps another method now), its connector's version, its self-check and key checks —
  * is no longer known: cleared, never shown as the new one's, until the records read again bring it (W12fin B). What the service decided of
- * the Agent (its form, by `FORMS`) is not the machine's to change, so it is not touched.
+ * the Agent (its form, by `FORMS`) is not the machine's to change, so it is not touched. The plugin page's own chat (`ownerChat`): what the
+ * 确认 carried, when it carried it — the new binding's grant.
  */
-function repairedExternal(machine) {
+function repairedExternal(machine, ownerChat) {
   return {
     bound: true,
     online: null,
@@ -149,6 +154,7 @@ function repairedExternal(machine) {
     checkFailed: undefined,
     keyRefused: undefined,
     ...(typeof machine === "string" && machine !== "" ? { machine } : {}),
+    ...(typeof ownerChat === "boolean" ? { ownerChat } : {}),
   };
 }
 
@@ -207,6 +213,9 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
         ]
       : []),
     ...(billing ? [["付费方式", billing]] : []),
+    ...(connectsVia(x.product) === "plugin" && typeof x.ownerChat === "boolean"
+      ? [[CONNECTION_COPY.ownerChatRow, x.ownerChat ? CONNECTION_COPY.ownerChatOn : CONNECTION_COPY.ownerChatOff]]
+      : []),
     ...(doorbelled ? [["门铃 key", x.doorbell ? "已设置" : "未设置"]] : []),
   ];
 
@@ -248,7 +257,12 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
   // 断开 at once (it asks nothing twice: 重新连接 undoes it, and is offered right there); not offered while nothing is connected.
   const disconnect = () => {
     setOpen(null);
-    return press(() => actions.disconnect(agent.id), () => CONNECTION_COPY.disconnected(agent.name), () => ({ bound: false, online: undefined }));
+    // (断开 also takes the plugin page's own chat away: the site clears it with the binding.)
+    return press(
+      () => actions.disconnect(agent.id),
+      () => CONNECTION_COPY.disconnected(agent.name),
+      () => ({ bound: false, online: undefined, ...(typeof x.ownerChat === "boolean" ? { ownerChat: false } : {}) }),
+    );
   };
   const buttons = [
     ...(doorbelled && typeof actions.doorbell === "function" ? [["doorbell", "更换", () => (setSaid(null), setKey(""), setOpen("doorbell"))]] : []),
@@ -310,14 +324,15 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
         <PairingStep
           product={x.product}
           agentId={agent.id}
+          agentName={agent.name}
           routes={connect}
           pollMs={pollMs}
-          onPaired={({ machine }) => {
+          onPaired={({ machine, ownerChat }) => {
             if (alive.current) {
               setOpen(null);
               setSaid({ tone: "status", text: CONNECTION_COPY.reconnected(machine) });
             }
-            confirmed(repairedExternal(machine));
+            confirmed(repairedExternal(machine, ownerChat));
           }}
         />
       )}

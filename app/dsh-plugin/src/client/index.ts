@@ -1,10 +1,13 @@
-import { createElement, useCallback, useEffect, useState } from "react";
+import { createElement, useCallback, useEffect, useRef, useState } from "react";
+import { readOutcome, sendOutcome, type ChatAgent, type ChatRow, type Refusal } from "../chat-shape.ts";
+import { EMPTY_TALK, FAILS_SAID, isSendKey, newTxn, POLL_MS, readNote, readOp, sending, talk, when, type Pending, type Talk, type TalkEvent } from "./conversation.ts";
 
 /**
  * THE PAGE (docs/design/2026-12-11-dsh-desktop-plugin.md "The page"): 「Haiyo」 in the sidebar (`sidebar.panellist`) and its page (the
  * keyed `main` slot). Not connected: 「连接 Haiyo」 → the 配对码 from Haiyo's web card → six digits to compare → connected. Connected:
- * 在线 / 离线, the route in use with a picker, answers today, 「打开 Haiyo」, three plain lines, 「在这台电脑上断开」. It holds no
- * owner login: no names, no message text, no waiting count. Every call goes to the plugin's Host half over DSH's connection
+ * 在线 / 离线, the route in use with a picker, answers today, 「打开 Haiyo」, the owner's own chat with the Agent
+ * (docs/design/2026-12-11-dsh-plugin-own-chat.md: read and written through the worker's two signed requests, polled while in view),
+ * three plain lines, 「在这台电脑上断开」. It holds no owner login. Every call goes to the plugin's Host half over DSH's connection
  * (`/api/haiyo/<name>`). React from the host's module table; theme tokens only; nothing added to `document.body`.
  */
 
@@ -99,6 +102,28 @@ const SAY = {
   disconnect: "在这台电脑上断开",
   disconnectAsk: "断开后，这个 Agent 在 Haiyo 里会显示不在线；要再用，需要重新配对。确定断开吗？",
   disconnectYes: "断开",
+  chat: {
+    none: "重新配对后可以在这里聊天",
+    pick: "选择 Agent",
+    you: "你",
+    earlier: "更早的消息",
+    box: (name: string) => `发消息给 ${name}`,
+    send: "发送",
+    retry: "重试",
+    remove: "移除",
+    note: {
+      closed: "这台电脑现在不能查看这个对话了。请在 Haiyo 里重新连接。",
+      account: "请先在 Haiyo 网页上登录处理一下账号",
+      away: "暂时连不上 Haiyo，稍后会自动重试",
+    },
+    failed: {
+      unavailable: "没发出去",
+      not_allowed: "没发出去",
+      limited: "发得太快了，稍等一下再发",
+      invalid: "这条消息发不了",
+      account: "请先在 Haiyo 网页上登录处理一下账号",
+    } satisfies Record<Refusal, string>,
+  },
 };
 
 // ---- look (theme tokens only) ------------------------------------------------------------------------------------------------------
@@ -142,7 +167,45 @@ const LOOK = {
   dot: (on: boolean) => ({ width: 8, height: 8, borderRadius: 4, background: on ? token("state-success-primary", "#1e8e3e") : token("label-tertiary", "#999") }),
   lines: { margin: "18px 0", padding: "12px 16px", borderRadius: 10, background: token("bg-layer-1", "transparent"), color: token("label-secondary", "inherit") },
   link: { color: token("brand-primary", "#4d6bfe") },
+  // The chat: the three lines' panel (the owner's dark theme has a wallpaper behind a translucent page), the list scrolling inside it.
+  chat: { margin: "18px 0 0", padding: "12px 16px", borderRadius: 10, background: token("bg-layer-1", "transparent") },
+  list: { maxHeight: 360, overflowY: "auto", margin: "0 0 10px", paddingRight: 4 },
+  earlier: { textAlign: "center", margin: "0 0 8px" },
+  message: { margin: "0 0 10px" },
+  who: { fontWeight: 600 },
+  time: { marginLeft: 8, fontSize: 12, color: token("label-tertiary", "#999") },
+  text: { whiteSpace: "pre-wrap", wordBreak: "break-word" },
+  files: { fontSize: 13, color: token("label-secondary", "inherit"), wordBreak: "break-word" },
+  pending: { opacity: 0.55 },
+  failed: { display: "flex", alignItems: "center", gap: 10, fontSize: 13, color: token("state-error-primary", "#d93025") },
+  note: { fontSize: 13, color: token("label-secondary", "inherit"), margin: "0 0 10px" },
+  quiet: {
+    background: "transparent",
+    border: "none",
+    padding: 0,
+    fontSize: 13,
+    color: token("label-secondary", "inherit"),
+    textDecoration: "underline",
+    cursor: "pointer",
+  },
+  box: {
+    background: token("bg-layer-2", "transparent"),
+    color: token("label-primary", "inherit"),
+    border: `1px solid ${token("border-l2", "rgba(127,127,127,.35)")}`,
+    borderRadius: 8,
+    padding: "6px 10px",
+    fontSize: 14,
+    fontFamily: "inherit",
+    lineHeight: 1.6,
+    width: "100%",
+    boxSizing: "border-box",
+    resize: "vertical",
+    display: "block",
+  },
+  sendRow: { display: "flex", justifyContent: "flex-end", marginTop: 8 },
 };
+/** The fixed-colour button (`LOOK.primary`), faded while it cannot be pressed. */
+const primaryWhen = (on: boolean) => ({ ...LOOK.primary, opacity: on ? 1 : 0.5, cursor: on ? "pointer" : "default" });
 
 // ---- the page ----------------------------------------------------------------------------------------------------------------------
 
@@ -344,6 +407,7 @@ function Connected(props: { status: Status; refresh: () => void }) {
     h("div", { style: LOOK.row }, h("span", null, SAY.route), picker),
     h("p", { style: { margin: "0 0 14px" } }, SAY.answers(status.answersToday)),
     h("a", { href: status.site, target: "_blank", rel: "noreferrer", style: LOOK.link }, SAY.open),
+    h(Chat, null),
     h("div", { style: LOOK.lines }, ...SAY.lines.map((l) => h("p", { key: l, style: { margin: "4px 0" } }, l))),
     asking
       ? h(
@@ -353,6 +417,307 @@ function Connected(props: { status: Status; refresh: () => void }) {
           h("div", { style: LOOK.row }, h("button", { type: "button", style: LOOK.primary, disabled: busy, onClick: disconnect }, SAY.disconnectYes), h("button", { type: "button", style: LOOK.plain, onClick: () => setAsking(false) }, SAY.cancel)),
         )
       : h("button", { type: "button", style: LOOK.plain, disabled: busy, onClick: () => setAsking(true) }, SAY.disconnect),
+  );
+}
+
+// ---- the owner's own chat ----------------------------------------------------------------------------------------------------------
+
+/** Whether the page is in view (a page out of view asks nothing). */
+const inView = (): boolean => typeof document === "undefined" || document.visibilityState !== "hidden";
+
+/** `fn` whenever the page comes back into view; returns how to stop. */
+function onBackInView(fn: () => void): () => void {
+  if (typeof document === "undefined" || typeof document.addEventListener !== "function") return () => {};
+  const listener = (): void => {
+    if (inView()) fn();
+  };
+  document.addEventListener("visibilitychange", listener);
+  return () => document.removeEventListener("visibilitychange", listener);
+}
+
+/** The Agents this computer may chat with: unknown until a list came back, and how asking for it fares meanwhile. */
+interface Agents {
+  list: ChatAgent[] | null;
+  fails: number;
+  why: Refusal | null;
+}
+
+/**
+ * The chat under the status lines. The Agents this computer may chat with are asked when the page opens (and again while that fails):
+ * none → one line; one → its chat; several → a picker above it. The chat is keyed by its Agent: another pick starts afresh — the old
+ * one's rows, its messages on their way and its timers go with it (as they do when the connection goes and this page with it).
+ */
+function Chat() {
+  const [agents, setAgents] = useState<Agents>({ list: null, fails: 0, why: null });
+  const [picked, setPicked] = useState("");
+  useEffect(() => {
+    let live = true;
+    let asking = false;
+    let known = false;
+    const ask = (): void => {
+      if (!live || known || asking) return;
+      asking = true;
+      call<unknown>("chat-read", {})
+        .then(
+          (v) => {
+            if (!live) return;
+            const r = readOutcome(v);
+            // `not_allowed`: no connection here may chat — as when none is granted (a new pairing grants it).
+            if (r.ok || r.why === "not_allowed") {
+              known = true;
+              setAgents({ list: r.ok ? r.value.agents : [], fails: 0, why: null });
+            } else setAgents((a) => ({ ...a, fails: a.fails + 1, why: r.why }));
+          },
+          () => {
+            if (live) setAgents((a) => ({ ...a, fails: a.fails + 1, why: "unavailable" }));
+          },
+        )
+        .catch(() => {})
+        .then(() => void (asking = false));
+    };
+    ask();
+    const timer = setInterval(() => inView() && ask(), POLL_MS);
+    const stop = onBackInView(ask);
+    return () => {
+      live = false;
+      clearInterval(timer);
+      stop();
+    };
+  }, []);
+
+  const alone = { ...LOOK.muted, margin: "18px 0 0" };
+  const list = agents.list;
+  if (list === null) {
+    if (agents.why === "account") return h("p", { style: alone }, SAY.chat.note.account);
+    return agents.fails >= FAILS_SAID ? h("p", { style: alone }, SAY.chat.note.away) : null;
+  }
+  if (list.length === 0) return h("p", { style: alone }, SAY.chat.none);
+  const current = list.find((a) => a.agentId === picked) ?? list[0]!;
+  return h(
+    "div",
+    { style: LOOK.chat },
+    list.length > 1
+      ? h(
+          "div",
+          { style: { margin: "0 0 10px" } },
+          h(
+            "select",
+            { style: LOOK.field, value: current.agentId, "aria-label": SAY.chat.pick, onChange: (e: { target: { value: string } }) => setPicked(e.target.value) },
+            ...list.map((a) => h("option", { key: a.agentId, value: a.agentId }, a.name)),
+          ),
+        )
+      : null,
+    h(Conversation, { key: current.agentId, agentId: current.agentId, name: current.name }),
+  );
+}
+
+/** The chat's list element, as it is scrolled. */
+interface Scroller {
+  scrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+}
+
+/**
+ * One Agent's conversation: the newest rows when it opens, what is new every `POLL_MS` while the page is in view and at once after a
+ * send, earlier ones on 「更早的消息」 (the view kept where it was); a list that stays at its bottom while the owner is there. A message
+ * shows at once, faded, until it is read back as a row; failed, it stays with why and 重试 (the same transaction: never sent twice).
+ */
+function Conversation(props: { agentId: string; name: string }) {
+  const { agentId, name } = props;
+  // The conversation's data, changed only through `talk`. A ref, so the next poll reads what the last one brought at once.
+  const data = useRef<Talk>(EMPTY_TALK);
+  const [, rendered] = useState(0);
+  const dispatch = useCallback((e: TalkEvent): void => {
+    data.current = talk(data.current, e);
+    rendered((n) => n + 1);
+  }, []);
+  const [draft, setDraft] = useState("");
+  const [olderBusy, setOlderBusy] = useState(false);
+  const live = useRef(true);
+  const poll = useRef<() => void>(() => {});
+  const list = useRef<Scroller | null>(null);
+  const atBottom = useRef(true);
+  const keep = useRef<{ height: number; top: number } | null>(null);
+  const composing = useRef(false);
+
+  useEffect(() => {
+    live.current = true;
+    let busy = false;
+    let again = false;
+    const once = (): void => {
+      if (!live.current || data.current.closed) return;
+      if (busy) return void (again = true);
+      busy = true;
+      const op = readOp(agentId, data.current);
+      const mode = op.after === undefined ? "newest" : "after";
+      call<unknown>("chat-read", op)
+        .then(
+          (v) => {
+            if (!live.current) return;
+            const r = readOutcome(v);
+            dispatch(r.ok ? { type: "read", mode, rows: r.value.messages, older: r.value.older, latest: r.value.latest } : { type: "read-failed", why: r.why });
+          },
+          () => {
+            if (live.current) dispatch({ type: "read-failed", why: "unavailable" });
+          },
+        )
+        .catch(() => {})
+        .then(() => {
+          busy = false;
+          if (again) {
+            again = false;
+            once();
+          }
+        });
+    };
+    poll.current = once;
+    once();
+    const timer = setInterval(() => inView() && once(), POLL_MS);
+    const stop = onBackInView(once);
+    return () => {
+      live.current = false;
+      clearInterval(timer);
+      stop();
+    };
+  }, [agentId]);
+
+  // After each render: earlier rows put in above keep the view where it was; else a list at its bottom stays there.
+  useEffect(() => {
+    const el = list.current;
+    if (el === null) return;
+    const k = keep.current;
+    if (k !== null) {
+      keep.current = null;
+      el.scrollTop = el.scrollHeight - k.height + k.top;
+    } else if (atBottom.current) el.scrollTop = el.scrollHeight;
+  });
+  const onScroll = (): void => {
+    const el = list.current;
+    if (el !== null) atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+  };
+
+  const earlier = (): void => {
+    const oldest = data.current.rows[0]?.seq;
+    if (olderBusy || oldest === undefined) return;
+    setOlderBusy(true);
+    call<unknown>("chat-read", { agentId, before: oldest })
+      .then(
+        (v) => {
+          if (!live.current) return;
+          setOlderBusy(false);
+          const r = readOutcome(v);
+          if (!r.ok) {
+            if (r.why === "not_allowed") dispatch({ type: "read-failed", why: r.why });
+            return;
+          }
+          const el = list.current;
+          keep.current = el === null ? null : { height: el.scrollHeight, top: el.scrollTop };
+          dispatch({ type: "older", rows: r.value.messages, older: r.value.older });
+        },
+        () => {
+          if (live.current) setOlderBusy(false);
+        },
+      )
+      .catch(() => {});
+  };
+
+  const deliver = (clientTxn: string, text: string): void => {
+    call<unknown>("chat-send", { agentId, clientTxn, text })
+      .then(
+        (v) => {
+          if (!live.current) return;
+          const r = sendOutcome(v);
+          if (!r.ok) return dispatch({ type: "send-failed", clientTxn, why: r.why });
+          dispatch({ type: "sent", clientTxn, seq: r.value });
+          poll.current();
+        },
+        () => {
+          if (live.current) dispatch({ type: "send-failed", clientTxn, why: "unavailable" });
+        },
+      )
+      .catch(() => {});
+  };
+  const send = (): void => {
+    const t = data.current;
+    if (draft.trim() === "" || sending(t) || t.closed) return;
+    const clientTxn = newTxn();
+    const text = draft;
+    setDraft("");
+    atBottom.current = true;
+    dispatch({ type: "send", clientTxn, text });
+    deliver(clientTxn, text);
+  };
+  const retry = (p: Pending): void => {
+    if (sending(data.current) || data.current.closed) return;
+    atBottom.current = true;
+    dispatch({ type: "retry", clientTxn: p.clientTxn });
+    deliver(p.clientTxn, p.text);
+  };
+  const remove = (p: Pending): void => dispatch({ type: "remove", clientTxn: p.clientTxn });
+
+  const t = data.current;
+  const now = new Date();
+  const blocked = sending(t) || t.closed;
+  const canSend = draft.trim() !== "" && !blocked;
+  const note = readNote(t);
+  return h(
+    "div",
+    null,
+    t.rows.length > 0 || t.pending.length > 0
+      ? h(
+          "div",
+          { ref: list, style: LOOK.list, onScroll },
+          t.older ? h("div", { style: LOOK.earlier }, h("button", { type: "button", style: LOOK.quiet, disabled: olderBusy, onClick: earlier }, olderBusy ? SAY.loading : SAY.chat.earlier)) : null,
+          ...t.rows.map((r) => rowView(r, name, now)),
+          ...t.pending.map((p) => pendingView(p, blocked, retry, remove)),
+        )
+      : null,
+    note === null ? null : h("p", { style: LOOK.note }, SAY.chat.note[note]),
+    h("textarea", {
+      style: LOOK.box,
+      rows: 3,
+      value: draft,
+      placeholder: SAY.chat.box(name),
+      disabled: t.closed,
+      onChange: (e: { target: { value: string } }) => setDraft(e.target.value),
+      onCompositionStart: () => void (composing.current = true),
+      onCompositionEnd: () => void (composing.current = false),
+      onKeyDown: (e: Parameters<typeof isSendKey>[0] & { preventDefault(): void }) => {
+        if (!isSendKey(e, composing.current)) return;
+        e.preventDefault();
+        send();
+      },
+    }),
+    h("div", { style: LOOK.sendRow }, h("button", { type: "button", style: primaryWhen(canSend), disabled: !canSend, onClick: send }, SAY.chat.send)),
+  );
+}
+
+/** A row: who (「你」 or the Agent's name), when, the text as written, its attachments by name. */
+function rowView(r: ChatRow, name: string, now: Date) {
+  return h(
+    "div",
+    { key: `r${r.seq}`, style: LOOK.message },
+    h("div", null, h("span", { style: LOOK.who }, r.from === "owner" ? SAY.chat.you : name), h("span", { style: LOOK.time }, when(r.at, now))),
+    r.text === "" ? null : h("div", { style: LOOK.text }, r.text),
+    r.attachments.length === 0 ? null : h("div", { style: LOOK.files }, r.attachments.map((a) => `〔${a}〕`).join(" ")),
+  );
+}
+
+/** One of the owner's messages on its way (faded); failed: why, and 重试 — or 移除 for one the site will never take. */
+function pendingView(p: Pending, blocked: boolean, retry: (p: Pending) => void, remove: (p: Pending) => void) {
+  const why = p.failed;
+  const action =
+    why === null || why === "not_allowed"
+      ? null
+      : why === "invalid"
+        ? h("button", { type: "button", style: LOOK.quiet, onClick: () => remove(p) }, SAY.chat.remove)
+        : h("button", { type: "button", style: LOOK.quiet, disabled: blocked, onClick: () => retry(p) }, SAY.chat.retry);
+  return h(
+    "div",
+    { key: `p${p.clientTxn}`, style: LOOK.message },
+    h("div", { style: LOOK.pending }, h("div", null, h("span", { style: LOOK.who }, SAY.chat.you)), h("div", { style: LOOK.text }, p.text)),
+    why === null ? null : h("div", { style: LOOK.failed }, h("span", null, SAY.chat.failed[why]), action),
   );
 }
 

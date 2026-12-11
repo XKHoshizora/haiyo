@@ -136,7 +136,7 @@ export const APP_CLASSES = new Set(
   file-card-text file-card-link file-name file-name-head file-name-tail
   viewer viewer-bar viewer-meta viewer-name viewer-count viewer-actions viewer-btn viewer-original-btn viewer-stage viewer-img viewer-state viewer-spinner
   viewer-nav viewer-prev viewer-next viewer-who btn-save bubble-menu
-  connect-command connect-digits composer-field composer-field-off composer-mirror mention mention-agent mention-self mention-gone mention-card mention-card-body mention-card-name mention-card-handle mention-chip
+  connect-command connect-digits connect-owner-chat composer-field composer-field-off composer-mirror mention mention-agent mention-self mention-gone mention-card mention-card-body mention-card-name mention-card-handle mention-chip
   cite-web cite-link web-sources web-source-n web-source-title web-source-host web-sources-more sources-toggle sources-block proposal-card md-link-plain quiet row-chevron row-more danger-row auth-stack chat-sub head-counts head-count head-counts-sep attachment-media attachment-audio attachment-video media-frame media-meta media-name media-save file-card-meta
   auth-legal check-field legal-page legal-top legal-brand legal-lang legal-doc legal-version legal-todo legal-nav
   album album-grid album-cell album-files msg-coverage

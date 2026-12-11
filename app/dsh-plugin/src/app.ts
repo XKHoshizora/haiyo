@@ -7,6 +7,7 @@ import { CLOSE } from "../../connector/src/protocol/frames.ts";
 import { FileKeyStore, KeyNotPrivate, newKey, publicKeyOf, type KeyStore, type StoredKey } from "../../connector/src/protocol/key.ts";
 import { claimPairing, codeOf, osOf, waitForConfirmation, type Claim, type Claimed, type PairState } from "../../connector/src/protocol/pairing.ts";
 import type { OpenSocket } from "../../connector/src/protocol/ws.ts";
+import { OwnChat, type ChatFetch } from "./chat.ts";
 import { DshProduct, PRODUCT_ID, type ModelCall } from "./product.ts";
 import { isRecord, pageFail, pageOk, routeOf, type PageName, type PageResult, type Route, type WorkerConfig } from "./protocol.ts";
 import type { FetchLike } from "./site.ts";
@@ -42,6 +43,8 @@ export interface AppDeps {
   store?: KeyStore;
   open?: OpenSocket;
   fetch?: FetchLike;
+  /** The owner's own chat's two requests (src/chat.ts). */
+  chatFetch?: ChatFetch;
   claim?: (site: string, c: Claim) => Promise<Claimed>;
   wait?: (site: string, code: string, key: StoredKey["privateKey"]) => Promise<Exclude<PairState, { state: "waiting" }>>;
   machine?: string;
@@ -70,6 +73,7 @@ export class WorkerApp {
   private readonly store: KeyStore;
   private readonly state: StateFile;
   private readonly product: DshProduct;
+  private readonly chat: OwnChat;
   private readonly clients = new Map<string, ConnectorClient>();
   /** Each pairing started (and each disconnect) moves this on: a pairing's late end that is no longer the newest is dropped. */
   private pairGen = 0;
@@ -88,6 +92,14 @@ export class WorkerApp {
       route: async () => this.state.route ?? (await d.defaultRoute()),
       ...(d.fetch === undefined ? {} : { fetch: d.fetch }),
       onEvent: (e) => d.log("info", `run ${e.type}${typeof e.code === "string" ? ` code=${e.code}` : ""}`),
+    });
+    // (Own chat) Signed with the keys kept here for the configured site, read fresh at each call; asked only of that site.
+    this.chat = new OwnChat({
+      site: this.site,
+      keys: () => this.keys(),
+      ...(d.chatFetch === undefined ? {} : { fetch: d.chatFetch }),
+      ...(d.now === undefined ? {} : { now: d.now }),
+      log: (text) => d.log("info", text),
     });
   }
 
@@ -122,6 +134,10 @@ export class WorkerApp {
         case "disconnect":
           this.disconnect();
           return pageOk(this.status());
+        case "chat-read":
+          return pageOk(await this.chat.read(payload));
+        case "chat-send":
+          return pageOk(await this.chat.send(payload));
         default:
           return pageFail("haiyo/unknown");
       }

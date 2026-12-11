@@ -24,6 +24,29 @@ export interface Principal {
   sessionId: string;
 }
 
+/**
+ * SQL boolean: the person whose `principals` row is aliased `p` accepted the terms and the privacy policy in force — their versions the
+ * statement's `$2` and `$3` (`LEGAL_VERSIONS.terms`, `.privacy`). One reading, for `requirePrincipal` and `accountEligible` alike.
+ */
+const TERMS_ACCEPTED_SQL = "exists (select 1 from terms_acceptances t where t.principal_id = p.id and t.terms_version = $2 and t.privacy_version = $3)";
+
+/**
+ * THE ACCOUNT'S OWN GATES, for work done for a person WITHOUT a session of theirs — a paired computer acting for its owner
+ * (agents/external/chat.ts, the plugin page's own chat): what `requirePrincipal` asks of the account behind a session, read the same way —
+ * a person (not an Agent), with a verified e-mail, not disabled by an operator, and — while the site requires them (`legalRequired`,
+ * `config.legal.required`) — the terms and the privacy policy in force accepted. False for no such person.
+ */
+export async function accountEligible(q: Queryable, principalId: string, legalRequired: boolean): Promise<boolean> {
+  const { rows } = await q.query<{ verified: boolean; disabled: boolean; accepted: boolean }>(
+    `select u."emailVerified" as verified, ${principalDisabledSql("p")} as disabled, ${TERMS_ACCEPTED_SQL} as accepted
+       from principals p join "user" u on u.id = p.auth_user_id
+      where p.id = $1 and p.kind = 'human'`,
+    [principalId, LEGAL_VERSIONS.terms, LEGAL_VERSIONS.privacy],
+  );
+  const r = rows[0];
+  return r !== undefined && r.verified === true && !r.disabled && (r.accepted || !legalRequired);
+}
+
 /** The `Set-Cookie` values Better Auth answered a request's session lookup with, until its reply is sent. */
 const sessionCookies = new WeakMap<FastifyRequest, string[]>();
 
@@ -61,8 +84,7 @@ export async function requirePrincipal(req: FastifyRequest, { beforeTerms = fals
   if (!session || !session.user.emailVerified) throw new AppError(401, "unauthenticated");
   const { db } = req.server.deps;
   const { rows } = await db.query<{ id: string; handle: string; display_name: string; avatar_version: number; disabled: boolean; accepted: boolean }>(
-    `select p.id, p.handle, p.display_name, p.avatar_version, ${principalDisabledSql("p")} as disabled,
-            exists (select 1 from terms_acceptances t where t.principal_id = p.id and t.terms_version = $2 and t.privacy_version = $3) as accepted
+    `select p.id, p.handle, p.display_name, p.avatar_version, ${principalDisabledSql("p")} as disabled, ${TERMS_ACCEPTED_SQL} as accepted
        from principals p where p.auth_user_id = $1`,
     [session.user.id, LEGAL_VERSIONS.terms, LEGAL_VERSIONS.privacy],
   );

@@ -375,9 +375,12 @@ export const getModels = () => request("GET", "/api/models");
 export const createPairing = (agentId = null) => request("POST", "/api/external/pairings", agentId ? { agentId } : {});
 /** → `OwnerPairingView` {state: open | claimed | confirmed | void | expired, claim: {machine, os, products, check} | null, connectionId}. */
 export const getPairing = (code) => request("GET", `/api/external/pairings/${seg(code)}`);
-/** body: `ownerConfirm` {check, contextChoice?, product?}: binds only if `check` is the stored claim's — the connection bound to `product`. */
+/**
+ * body: `ownerConfirm` {check, contextChoice?, product?, ownerChat?}: binds only if `check` is the stored claim's — the connection bound to
+ * `product`; `ownerChat`: an Agent of a plugin product paired again, the plugin page's own chat granted on the new binding.
+ */
 export const confirmPairing = (code, body) => request("POST", `/api/external/pairings/${seg(code)}/confirm`, body);
-/** body: `externalAgentCreate` {connectionId, product, billing, namePart, name, intro?, field?, persona?} (strict: nothing else). */
+/** body: `externalAgentCreate` {connectionId, product, billing, namePart, name, intro?, field?, persona?, ownerChat?} (strict: nothing else). */
 export const createExternalAgent = (body) => request("POST", "/api/external/agents", body);
 /** The test turn → {runId}. */
 export const startExternalTest = (agentId) => request("POST", `/api/external/agents/${seg(agentId)}/test`, {});

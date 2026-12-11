@@ -1346,6 +1346,9 @@ form.page-body .member-rows { max-width: var(--field-w); }
    the owner compares with the ones on the computer. */
 .connect-command { margin: 0; padding: 10px 12px; border-radius: var(--radius); background: var(--purple-tint); font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
 .connect-digits { margin: 4px 0 0; font-size: 34px; font-weight: 700; letter-spacing: 0.18em; font-variant-numeric: tabular-nums; }
+/* The plugin page's own chat, one ticked box: its line wraps beside the box, the box on the first line. */
+.connect-owner-chat { display: flex; align-items: flex-start; gap: 10px; margin: 12px 0; max-width: var(--field-w); cursor: pointer; overflow-wrap: anywhere; }
+.connect-owner-chat input { width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--purple); flex: none; }
 .plain-list { margin: 10px 0; padding-left: 18px; list-style: disc; }
 .plain-list li { padding: 2px 0; }
 .apply-box { margin-top: 14px; padding: 14px; border-radius: 12px; border: 1px dashed var(--line-strong); max-width: 620px; }

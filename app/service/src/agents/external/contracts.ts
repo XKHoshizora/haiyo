@@ -88,6 +88,22 @@ export type PairState = { state: "waiting" } | { state: "confirmed"; connectionI
 export const CONNECTOR_PAIR_PATH = "/api/connector/pair";
 export const CONNECTOR_STATUS_PATH = "/api/connector/pair/status";
 
+// ───────── the plugin page's own chat (docs/design/2026-12-11-dsh-plugin-own-chat.md revision 2; chat.ts answers them)
+
+/**
+ * The page's two requests: POST, JSON `{payload, sig}` — `payload` a JSON string `{connectionId, generation, at, ...op}` (`at` an ISO time
+ * within `CHAT_SKEW_MS` of the site's clock), `sig` the connection's key's Ed25519 signature (base64) of `connectorChatMessage(path,
+ * payload)`. No cookie, no session: the signature alone. read `{agentId?, after?, before?}` → `{agents, messages, older, latest}`; send
+ * `{agentId, clientTxn, text}` → `{seq}`. Refusals: 403 `{refused: "not_allowed"}` (any failure of the one check, alike), 403 `{refused:
+ * "account"}`, 429 `{refused: "limited"}`, 400 `{refused: "invalid"}`.
+ */
+export const CONNECTOR_CHAT_READ_PATH = "/api/connector/chat/read";
+export const CONNECTOR_CHAT_SEND_PATH = "/api/connector/chat/send";
+/** What the page's key signs: the request's path exactly and the payload string byte for byte, UTF-8. */
+export const connectorChatMessage = (path: string, payload: string): Buffer => Buffer.from(`haiyo-connector-chat\n${path}\n${payload}`, "utf8");
+/** How far a request's `at` may be from the site's clock, either way. */
+export const CHAT_SKEW_MS = 60_000;
+
 // The owner's side (signed in; the card of ConnectAgent.jsx).
 export const OWNER_PAIRINGS_PATH = "/api/external/pairings";
 /** `POST OWNER_PAIRINGS_PATH {agentId?}` (`agentId`: pairing an existing external Agent again) → the code, bound to the owner AND this session. */
@@ -107,12 +123,22 @@ export interface OwnerPairingView {
  * connection to `product`, the owner's choice on the card (§2), which must be one the connector claimed it found and, for a new connection,
  * one `FORMS` opens; pairing an existing Agent again binds its own product. Absent (a page from before products): the Agent's product when
  * one is paired again, else `PRODUCT_BEFORE_PRODUCTS` (kind.ts).
+ * `ownerChat` (docs/design/2026-12-11-dsh-plugin-own-chat.md §How 1): pairing an existing Agent again, of a product connected through a
+ * plugin (profile.ts `routeOf`), the new binding's grant — `true` only when this 确认 says so; absent or false, and for any other product or
+ * a new connection, nothing is granted (never the old binding's value).
  */
-export const ownerConfirm = z.strictObject({ check: z.string().regex(/^\d{6}$/), contextChoice: z.enum(["all", "owner_words"]).optional(), product: z.enum(PRODUCTS).optional() });
+export const ownerConfirm = z.strictObject({
+  check: z.string().regex(/^\d{6}$/),
+  contextChoice: z.enum(["all", "owner_words"]).optional(),
+  product: z.enum(PRODUCTS).optional(),
+  ownerChat: z.boolean().optional(),
+});
 /**
  * `POST /api/external/agents`: an external Agent on a confirmed connection of the caller's (through `createAgent`: tier limit, handle check).
  * `product`: any of the products (§9) — what is offered is `formOf`'s alone (profile.ts `FORMS`, the one gate), and it must be the product
- * the connection is bound to (§2).
+ * the connection is bound to (§2). `ownerChat` (docs/design/2026-12-11-dsh-plugin-own-chat.md §How 1): the grant of the plugin page's own
+ * chat, as the card's box showed it — kept only for a product connected through a plugin (profile.ts `routeOf`); absent, false, or any
+ * other product: not granted.
  */
 export const externalAgentCreate = z.strictObject({
   connectionId: z.uuid(),
@@ -123,6 +149,7 @@ export const externalAgentCreate = z.strictObject({
   intro: z.string().optional(),
   field: z.string().optional(),
   persona: z.string().optional(),
+  ownerChat: z.boolean().optional(),
 });
 /** `POST /api/external/agents/:id/test` → `{runId}`; `GET …/test/:runId` → this. The answer is never posted, never returned: status only. */
 export interface TestTurn {
@@ -282,6 +309,8 @@ export const EXTERNAL_MIGRATIONS = {
   keyBilling: "111_external_key_billing",
   /** One connector, several products §2: `external_connections.product`, the product a connection is bound to at pairing. */
   connectionProduct: "125_external_connection_product",
+  /** The plugin page's own chat §How 1: `external_agents.owner_chat`, the grant on the Agent's binding. */
+  ownerChat: "126_external_owner_chat",
 } as const;
 
 /** A form as creation stores it (`external_agents.form`), from `formOf` — never from what a connector reports. */

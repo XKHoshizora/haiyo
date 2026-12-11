@@ -7,7 +7,8 @@
 // 确认 sends them (`check`) with the product chosen here (`product`: the site binds the connection to it, docs/design/2026-12-10-connector-
 // several-products.md §2) and only it binds; then the profile, what the Agent may answer (the form the site offers, worded from it), the
 // owner's notice (§8.3) and 知道了, which makes the Agent; then the test turn: 可回复, or why not and what to do. `PairingStep` is also the
-// 连接 card's 重新连接 (Agents.jsx): an Agent that exists, paired again.
+// 连接 card's 重新连接 (Agents.jsx): an Agent that exists, paired again. A product connected through a plugin is also asked, by one ticked box
+// on the notice and on the 确认 of pairing it again, for its app page's own chat (`ownerChat`, docs/design/2026-12-11-dsh-plugin-own-chat.md).
 // The entry is drawn only where the site says external Agents are on (Agents.jsx: `/api/models` `external`).
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
@@ -231,7 +232,25 @@ function pluginCopy(product) {
       `${agent} 由你自己的 ${product} 回复，和 ${PRODUCT_NAME} 里的 Agent 一样能看到对话、用你的记忆。${agent} 读到的内容会交给${company}；你在 ${product} 里装的其他插件也能看到这些内容，${PRODUCT_NAME} 管不到那边，也删不掉。`,
     selfCheckFailed: (agent) => `${unchecked}，${agent} 这次没有回复。请关掉电脑上的 ${product} 再重新打开，然后按「重试」。`,
     selfCheckFailedNow: (agent) => `${unchecked}，${agent} 现在不能回复。请关掉电脑上的 ${product} 再重新打开。`,
+    /**
+     * The plugin page's own chat (docs/design/2026-12-11-dsh-plugin-own-chat.md §How 1): the one line beside the ticked box, on the last
+     * step before the Agent is made and on the 确认 of pairing it again — the Agent by its name. Only a plugin product has it.
+     */
+    ownerChat: (agent) => `允许在 ${product} 的 ${PRODUCT_NAME} 页面里查看和发送你和 ${agent} 的单聊`,
   };
+}
+
+/**
+ * The plugin page's own chat, asked as one ticked box (`words.ownerChat`, the Agent by its name): what is sent is what it shows — the owner
+ * may untick it. Only for a product connected through a plugin.
+ */
+function OwnerChatBox({ line, checked, onChange, disabled = false }) {
+  return (
+    <label className="connect-owner-chat">
+      <input type="checkbox" checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
+      <span>{line}</span>
+    </label>
+  );
 }
 
 /** The card's lines for `product`: CONNECT_COPY, with a plugin product's own (`pluginCopy`) where it connects through a plugin. */
@@ -279,20 +298,25 @@ export function RestartLine({ agent, product = PRODUCT_BEFORE_PRODUCTS, withKey 
  * The pairing of a computer: a code and the one line to run there (through a plugin: where in its app the code is typed, no line), then —
  * once a connector claimed it — the machine's name and the same six digits on both screens and the owner's 确认, which sends them (`check`)
  * and is the only act that binds. `product`: what is connected (named in the lines; a computer that has not got it is said, never offered to
- * confirm); `agentId`: an Agent that exists, paired again. `onPaired({connectionId, machine, os})`: bound. Every refusal is said, with a way on.
+ * confirm); `agentId`: an Agent that exists, paired again — of a product connected through a plugin, 确认 also carries the plugin page's own
+ * chat as its box shows it (`ownerChat`; the line names the Agent, `agentName`): the new binding takes that, never the old one's.
+ * `onPaired({connectionId, machine, os, ownerChat?})`: bound (`ownerChat` when 确认 carried it). Every refusal is said, with a way on.
  */
-export function PairingStep({ product, agentId = null, routes = CONNECT_ROUTES, pollMs = 2000, onPaired }) {
+export function PairingStep({ product, agentId = null, agentName = "", routes = CONNECT_ROUTES, pollMs = 2000, onPaired }) {
   const [pairing, setPairing] = useState(null); // {code, expiresAt}
   const [claim, setClaim] = useState(null); // OwnerPairingView.claim
   const [line, setLine] = useState(null); // {tone, text}
   const [copied, setCopied] = useState(null); // null | true | false
   const [busy, setBusy] = useState(false);
+  const [ownerChat, setOwnerChat] = useState(true);
   const alive = useRef(true);
   const timer = useRef(null);
   const label = productLabel(product) ?? product;
   const words = connectCopyOf(product);
   /** The one line to run, with its copy button: a product connected through the command line only. */
   const runsLine = connectsVia(product) === "terminal";
+  /** The plugin page's own chat is asked on this 确认: an Agent that exists, paired again, of a plugin product. */
+  const asksOwnerChat = agentId !== null && connectsVia(product) === "plugin";
 
   const stopPolling = () => {
     if (timer.current !== null) clearTimeout(timer.current);
@@ -379,13 +403,15 @@ export function PairingStep({ product, agentId = null, routes = CONNECT_ROUTES, 
       const view = await routes.pairing(code);
       return view?.state === "confirmed" && typeof view.connectionId === "string" ? view.connectionId : null;
     };
+    // (Own chat) What the box shows as 确认 is pressed is what is sent, and what is reported.
+    const granted = asksOwnerChat ? { ownerChat } : {};
     // Reported even if unmounted meanwhile, so a re-pair still updates the store.
-    const paired = (connectionId) => onPaired({ connectionId, machine: claim.machine, os: claim.os });
+    const paired = (connectionId) => onPaired({ connectionId, machine: claim.machine, os: claim.os, ...granted });
     try {
       // (§2) The product chosen on this card goes with 确认: the site binds the connection to it (an Agent paired again: its own). Claude
       // Code's is left out — the one a site from before products binds, and the one a site with them binds when none is named — so a page
       // left open across a service taken back confirms as before (the older service refuses a body naming one).
-      const answer = await routes.confirm(code, product === PRODUCT_BEFORE_PRODUCTS ? { check: claim.check } : { check: claim.check, product });
+      const answer = await routes.confirm(code, { check: claim.check, ...(product === PRODUCT_BEFORE_PRODUCTS ? {} : { product }), ...granted });
       // The connection made: 确认's answer if it carries it, else the pairing as it stands now.
       const connectionId = typeof answer?.connectionId === "string" ? answer.connectionId : await confirmedAs();
       if (connectionId === null) {
@@ -449,6 +475,7 @@ export function PairingStep({ product, agentId = null, routes = CONNECT_ROUTES, 
           <p className="connect-check" role="status">
             {CONNECT_COPY.check(claim.check, claim.machine, claim.os)}
           </p>
+          {asksOwnerChat && <OwnerChatBox line={words.ownerChat(agentName)} checked={ownerChat} onChange={setOwnerChat} disabled={busy} />}
           <div className="stack-actions">
             <Btn variant="primary" disabled={busy} onClick={confirm}>
               {busy ? "处理中…" : "确认"}
@@ -501,6 +528,8 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
   const [said, setSaid] = useState(null); // {tone, text}
   const [busy, setBusy] = useState(false);
   const [test, setTest] = useState(null); // {state, code?, text?, runId?, unread?}
+  /** The plugin page's own chat, as its box shows it (ticked until the owner unticks it): a plugin product only. */
+  const [ownerChat, setOwnerChat] = useState(true);
   const alive = useRef(true);
   const testTimer = useRef(null);
   useEffect(() => {
@@ -514,6 +543,8 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
   const chosen = offered.find((p) => p.product === product) ?? null;
   const label = productLabel(product) ?? "";
   const words = connectCopyOf(product);
+  /** Whether the card asks for the plugin page's own chat (the last step before the Agent is made): a product connected through a plugin. */
+  const asksOwnerChat = connectsVia(product) === "plugin";
   // The billings the service offers the product (`FORMS`): one is taken as it is; of two the owner answers §8.2's question.
   const billings = chosen ? Object.keys(chosen.forms) : [];
   const [picked, setPicked] = useState(null);
@@ -568,6 +599,8 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
     if (f.intro.trim()) body.intro = f.intro.trim();
     if (f.field.trim()) body.field = f.field.trim();
     if (persona) body.persona = persona;
+    // (Own chat) As the box shows it; a command-line product is asked nothing and sends nothing of it.
+    if (asksOwnerChat) body.ownerChat = ownerChat;
     try {
       const agent = await routes.create(body);
       let avatarText = null;
@@ -770,6 +803,7 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
         {step === "notices" && chosen && (
           <section aria-label="请先读一下">
             <Notice tone="info">{words.connected(name, label, chosen.processor)}</Notice>
+            {asksOwnerChat && <OwnerChatBox line={words.ownerChat(name)} checked={ownerChat} onChange={setOwnerChat} disabled={busy} />}
             {said && (
               <p className="field-msg" role={said.tone}>
                 {said.text}

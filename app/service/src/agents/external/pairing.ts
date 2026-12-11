@@ -74,6 +74,11 @@ import { PER_ADDRESS_PER_MINUTE, signedBy } from "./socket.ts";
  * replaces its connection the same way (its queued runs stay, to be offered on the new one). Deleting an Agent is 断开 first, in the
  * delete's own transaction (`detachForDelete`, called by `DELETE /api/agents/:id`; review #7).
  *
+ * THE PLUGIN PAGE'S OWN CHAT (docs/design/2026-12-11-dsh-plugin-own-chat.md §How 1; migration 126): `external_agents.owner_chat` is set
+ * only here, only for a product connected through a plugin (profile.ts `routeOf`), only as the owner's request said: at creation
+ * (`ownerChat`), or at the 确认 of pairing the Agent again — the new binding takes what that 确认 carried, never the old one's. 断开 and a
+ * delete clear it (`detach`). chat.ts reads it, fresh, at every request.
+ *
  * THE SWITCH (`config.externalSwitch`): off, no new code, claim, 确认 or external Agent — each a plain sentence; what exists runs on.
  *
  * Nothing is logged here: no code, key, machine's name or answer (wiring §5; the request log's path is app.ts `redactUrl`'s).
@@ -182,9 +187,11 @@ interface Detached {
  * connection) from that connection, in the caller's transaction: the connection revoked and its generation raised when no other Agent is
  * on it; else the Agent alone moved onto a revoked copy (`to`: or onto connection `to`, a re-pair). The Agent's tokens are void either way
  * (§2.2). Its runs `from` those statuses are read here, under those locks (an acceptance takes the connection `for share` first: none is
- * accepted on the old connection meanwhile) — what is cancelled after commit.
+ * accepted on the old connection meanwhile) — what is cancelled after commit. `ownerChat`: the binding's grant of the plugin page's own chat
+ * from now on (docs/design/2026-12-11-dsh-plugin-own-chat.md §How 1) — what a re-pair's 确认 carried, else (断开, a delete) none: never the
+ * old binding's.
  */
-async function detach(t: Tx, agentId: string, connectionId: string, to: string | null, from: ReadonlyArray<"queued" | "running">): Promise<Detached> {
+async function detach(t: Tx, agentId: string, connectionId: string, to: string | null, from: ReadonlyArray<"queued" | "running">, ownerChat = false): Promise<Detached> {
   const taken = await t.query<{ id: string; owner_id: string; conversation_id: string; status: "queued" | "running"; offer_id: string | null }>(
     `select id, owner_id, conversation_id, status, offer_id::text as offer_id from agent_runs
       where agent_id = $1 and producer = 'external' and status = any($2::text[]) order by created_at, id`,
@@ -206,6 +213,7 @@ async function detach(t: Tx, agentId: string, connectionId: string, to: string |
   }
   // Another connection: what its window pays with is not known until its `ready` says (key billing D4) — `unknown` until then.
   if (target !== null) await t.query("update external_agents set connection_id = $2, billing_seen = 'unknown', updated_at = now() where agent_id = $1", [agentId, target]);
+  await t.query("update external_agents set owner_chat = $2, updated_at = now() where agent_id = $1 and owner_chat is distinct from $2", [agentId, ownerChat]);
   if (!shared) {
     await t.query("update external_connections set revoked_at = now(), generation = generation + 1, updated_at = now() where id = $1 and revoked_at is null", [connectionId]);
   }
@@ -372,7 +380,8 @@ export function registerPairingRoutes(app: FastifyInstance, o: PairingDeps): voi
         // Its queued runs stay, to be offered on the new connection; what runs on the old one now is read here, under the binding's lock.
         const old = await lockBinding(t, agent.id);
         if (!old) throw new Error("external pairing: an Agent paired again has no connection row");
-        const d = await detach(t, agent.id, old.connection_id, connectionId, ["running"]);
+        // (Own chat §How 1) The new binding's grant: what THIS 确认 carried, for a product connected through a plugin — never the old one's.
+        const d = await detach(t, agent.id, old.connection_id, connectionId, ["running"], req.body.ownerChat === true && routeOf(product) === "plugin");
         detached = old.revoked ? null : d;
       }
       const view = await pairingOf(t, code);
@@ -495,12 +504,15 @@ export function registerPairingRoutes(app: FastifyInstance, o: PairingDeps): voi
       await t.query("update agents set producer = 'external' where principal_id = $1", [made.agent.id]);
       // (Key billing D4) On a key, what its window said at its last authentication — the rule `ready` applies (hub.ts): the window is
       // usually connected already when the Agent is made, and its next `ready` may be far off. Else unknown until a launch is read.
+      // (Own chat §How 1) The plugin page's own chat granted only as the card's box showed it, and only for a product connected through a
+      // plugin: anything else is made without it.
+      const route = routeOf(b.product);
       await t.query(
-        `insert into external_agents (agent_id, connection_id, product, family, route, billing, form, billing_seen)
+        `insert into external_agents (agent_id, connection_id, product, family, route, billing, form, billing_seen, owner_chat)
          select $1, $2, $3, 'local', $6, $4, $5,
-                case when $4 <> 'key' then 'unknown' when xc.capabilities -> 'key' = 'true'::jsonb then 'key' else 'subscription' end
+                case when $4 <> 'key' then 'unknown' when xc.capabilities -> 'key' = 'true'::jsonb then 'key' else 'subscription' end, $7
            from external_connections xc where xc.id = $2`,
-        [made.agent.id, b.connectionId, b.product, b.billing, form, routeOf(b.product)],
+        [made.agent.id, b.connectionId, b.product, b.billing, form, route, b.ownerChat === true && route === "plugin"],
       );
       return made;
     });

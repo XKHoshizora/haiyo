@@ -1,12 +1,13 @@
 // The worker's side (src/app.ts): pairing as the connector pairs, the key in the plugin's own store, the connection with its one product,
 // the page's calls — with a key store in memory, the site's pairing and socket stood in for, and a stand-in model.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import type { KeyStore, StoredKey } from "../../connector/src/protocol/key.ts";
 import type { Claim, Claimed, PairState } from "../../connector/src/protocol/pairing.ts";
 import { CAPABILITIES, VERSION, WorkerApp } from "../src/app.ts";
+import type { ChatFetch } from "../src/chat.ts";
 import type { PageResult, Route } from "../src/protocol.ts";
 import { envelope, fakeSocket, removeDir, says, scriptedModel, tempDir, until } from "./helpers.ts";
 
@@ -57,7 +58,7 @@ describe("the worker's side", () => {
     removeDir(dir);
   });
 
-  const app = (claimed: Claimed = { ok: true, check: "123456" }) => {
+  const app = (claimed: Claimed = { ok: true, check: "123456" }, chatFetch?: ChatFetch) => {
     const m = scriptedModel([says("你好")]);
     const a = new WorkerApp({
       config: { site: SITE, dataDir: dir },
@@ -66,6 +67,7 @@ describe("the worker's side", () => {
       log: () => {},
       store,
       machine: "test-pc",
+      ...(chatFetch === undefined ? {} : { chatFetch }),
       open: async (url) => {
         const s = { ...fakeSocket(), url };
         sockets.push(s);
@@ -219,6 +221,30 @@ describe("the worker's side", () => {
     const s = value(await a.page("disconnect", {}));
     assert.equal(s.connected, false);
     assert.equal(store.keys.length, 0);
+  });
+
+  test("the owner's own chat through the page's calls: signed with this site's key of this product only, answered as the site said, nothing written here", async () => {
+    const { newKey } = await import("../../connector/src/protocol/key.ts");
+    const own: StoredKey = { site: SITE, connectionId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", generation: 2, privateKey: newKey(), product: "deepseek_harness" };
+    store.keys = [
+      own,
+      { site: SITE, connectionId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", generation: 1, privateKey: newKey(), product: "claude_code" },
+      { site: "https://elsewhere.test", connectionId: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", generation: 1, privateKey: newKey(), product: "deepseek_harness" },
+    ];
+    const asked: Array<{ url: string; payload: Record<string, unknown> }> = [];
+    const { a } = app(undefined, async (url, init) => {
+      const payload = JSON.parse((JSON.parse(init.body) as { payload: string }).payload) as Record<string, unknown>;
+      asked.push({ url, payload });
+      const body = url.endsWith("/send") ? { seq: 21 } : payload.agentId === undefined ? { agents: [{ agentId: "a-1", name: "小海" }] } : { messages: [{ seq: 20, from: "agent", text: "在的", at: "2026-12-11T08:00:00.000Z", attachments: [] }], older: false, latest: 20 };
+      return { status: 200, text: async () => JSON.stringify(body) };
+    });
+    assert.deepEqual(value(await a.page("chat-read", {})).agents, [{ agentId: "a-1", name: "小海" }]);
+    assert.deepEqual(value(await a.page("chat-read", { agentId: "a-1" })).messages.map((m: { seq: number }) => m.seq), [20]);
+    assert.deepEqual(value(await a.page("chat-send", { agentId: "a-1", clientTxn: "ffffffff-ffff-4fff-8fff-ffffffffffff", text: "在吗" })), { seq: 21 });
+    assert.deepEqual(value(await a.page("chat-send", { agentId: "a-1", text: "在吗" })), { refused: "invalid" });
+    assert.ok(asked.every((x) => x.url.startsWith(`${SITE}/api/connector/chat/`) && x.payload.connectionId === own.connectionId));
+    assert.equal(asked.length, 3);
+    assert.deepEqual(readdirSync(dir), []);
   });
 
   test("an unknown page call, or one that throws inside, is a failure — never a rejection", async () => {
