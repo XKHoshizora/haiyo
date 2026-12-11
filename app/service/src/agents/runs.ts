@@ -1756,9 +1756,9 @@ export function refusedAtAdmission(agent: Pick<AgentRow, "proactive">, lane: Lan
  * and its own), and at a web search's pre-hold: whether what the reply has cost so far (`extra`, not settled yet) reaches
  * the Agent's chain budget — a reply in a group that covers messages after the group's latest from a person (one in an
  * Agents' chain, counted toward the chain budget: `chargedSince`) — then no further round may call tools. The owner's one
- * number for others' use is not here: it is decided at admission (metering/others.ts `othersAdmissible`), and at a web search
- * of a reply others caused (tools/web/hold.ts). Only where `placeOf`
- * is a group; an Agent has one active run in a conversation (agent_runs_one_active_per_agent_conversation), so the chain
+ * number for others' use is not here: it is decided at admission (metering/others.ts `othersAdmission`), and for a reply others
+ * caused, by the same measure with the reply's own spend in it, between two of its rounds (`DbAgentPort.extend`) and at each of its
+ * web searches (tools/web/hold.ts) — metering/others.ts `othersRoomFor`. Only where `placeOf` is a group; an Agent has one active run in a conversation (agent_runs_one_active_per_agent_conversation), so the chain
  * budget needs no count of other replies.
  */
 export async function budgetReachedWith(

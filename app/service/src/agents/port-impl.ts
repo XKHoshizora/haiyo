@@ -2518,7 +2518,7 @@ export class DbAgentPort implements AgentPort {
       // THE admission checks every run meets before it is admitted (`admissionChecks`, shared with an external run's, S1).
       const unadmissible = await this.admissionChecks(t, run, agent, state, errand, this.flags.get(run.id)?.place, closing, first.friend);
       if (unadmissible) return unadmissible;
-      const { resolved, loaded, covers, key, ratio, offer, reserved, forOthers } = first;
+      const { resolved, loaded, covers, key, ratio, offer, reserved } = first;
       // The tools the reply is offered (step 1): `read_file` and the search in their album wording when what the call renders holds an album
       // (tools/index.ts `withAlbumWording`: the same bytes, so the same reservation and hold); else as before albums (de3c6525), byte for
       // byte. And the text it is sent when its tools are not, with the album's sentence on the same condition, as its own system text has
