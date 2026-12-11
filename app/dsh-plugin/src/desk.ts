@@ -153,7 +153,7 @@ export class Desk {
    * file here could not be read or written. A file that could not be read is read again first (the page asks every few seconds): known
    * at last, its sessions get their sections and what waited in it is sent.
    */
-  status(): { agents: Record<string, DeskCounts>; writeFailed: boolean } {
+  status(): { agents: Record<string, DeskCounts>; names: Record<string, string>; writeFailed: boolean } {
     if (!this.disposed) {
       const known = !this.snapshots.failed;
       if (this.snapshots.retry() && !known) this.restore();
@@ -161,13 +161,18 @@ export class Desk {
     }
     const writeFailed = this.queue.writeFailed || this.queue.failed || this.snapshots.failed;
     const agents: Record<string, DeskCounts> = {};
+    const names: Record<string, string> = {};
     const entry = (agentId: string): DeskCounts => (agents[agentId] ??= { sessions: 0, waiting: 0, stuck: 0, writeFailed });
-    for (const [, s] of this.snapshots.all()) entry(s.agentId).sessions += 1;
+    // Snapshots in the order they were made: an Agent is named as its latest desk session found it.
+    for (const [, s] of this.snapshots.all()) {
+      entry(s.agentId).sessions += 1;
+      names[s.agentId] = s.name;
+    }
     for (const [agentId, c] of this.queue.counts()) {
       entry(agentId).waiting += c.waiting;
       entry(agentId).stuck += c.stuck;
     }
-    return { agents, writeFailed };
+    return { agents, names, writeFailed };
   }
 
   /** `desk-start {agentId}`. Never rejects. */

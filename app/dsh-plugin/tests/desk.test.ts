@@ -232,6 +232,20 @@ describe("the desk session, on the main thread", () => {
       assert.deepEqual(d.status().agents["a-1"], { sessions: 1, waiting: 0, stuck: 0, writeFailed: false });
     });
 
+    test("desk-status names each Agent as its latest desk session's snapshot does — kept here, so an Agent no longer connected or granted is still named", async () => {
+      const d = desk();
+      await d.start({ agentId: "a-1" });
+      site.self = pageOk({ ...SELF, name: "小月", connectionId: "c-2", generation: 4 });
+      await d.start({ agentId: "a-2" });
+      site.self = pageOk({ ...SELF, name: "海海" });
+      await d.start({ agentId: "a-1" });
+      assert.deepEqual(d.status().names, { "a-1": "海海", "a-2": "小月" });
+      // The site refuses everything now (disconnected): the names are this computer's own.
+      site.self = pageOk({ refused: "not_allowed" });
+      d.dispose();
+      assert.deepEqual(desk().status().names, { "a-1": "海海", "a-2": "小月" });
+    });
+
     test("no workspace in the sidebar (or no registry): DSH's own default; no agents service: the agent as the controller resolves it", async () => {
       dsh.services.workspaceRegistry = { list: () => [] };
       delete dsh.services.agents;
