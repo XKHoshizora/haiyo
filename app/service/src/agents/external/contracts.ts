@@ -108,7 +108,9 @@ export const CONNECTOR_CHAT_SEND_PATH = "/api/connector/chat/send";
  * turn `{agentId, turn, more, endedAt, said, answer}` → `{seqs}`: a finished desk turn recorded whole — `turn` `<session id>/<turn id>`,
  * `more` the continuation (0 first), `endedAt` when it ended at the desk (ISO; the payload's `at` stays the signature's time, refreshed on
  * every send), `said` the owner's typed words, `answer` the Agent's last answer or null (stopped, failed, cut off). `seqs`: the messages it
- * was stored as, in order; the same content again is the same answer, other content under the same turn and `more` `{refused: "invalid"}`.
+ * was stored as, in order; the same content again (as sent, byte for byte) is the same answer, other content under the same turn and `more`
+ * `{refused: "invalid"}`. A continuation (`more` > 0) whose predecessor is not recorded yet: 409 `{refused: "order"}` — passing; send the
+ * predecessor, then this again. A first part (`more` 0) must say something visible in `said` or `answer`; a continuation may be white space.
  */
 export const CONNECTOR_CHAT_SELF_PATH = "/api/connector/chat/self";
 export const CONNECTOR_CHAT_TURN_PATH = "/api/connector/chat/turn";

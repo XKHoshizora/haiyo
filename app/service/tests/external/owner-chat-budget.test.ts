@@ -86,16 +86,20 @@ describe("the owner's budgets are the web's own: one limiter each, whichever way
     expect((await pageSend(y, 1)).status).toBe(200);
   }, 60_000);
 
-  it("a desk turn spends one send of the web's own budget, once, at its first admission — the same turn again spends nothing; used up, a new turn is `{refused: limited}`", async () => {
+  it("a desk turn spends one send of the web's own budget, once, at the first admission of its first part — its repeat and its continuations spend nothing and are never refused for it; used up, a new turn is `{refused: limited}`", async () => {
     const x = await owner();
     for (let i = 1; i < BUDGET; i += 1) expect((await webSend(x, i)).status).toBe(201);
     const fields = { agentId: x.agentId, turn: "s/1", more: 0, endedAt: new Date().toISOString(), said: "桌面上问的", answer: "桌面上答的" };
     const first = await page(x, TURN, fields);
     expect(first.status).toBe(200);
-    // The budget is used up by that turn: its repeat is still answered (it spends nothing), anything new is refused.
+    // The budget is used up by that turn: its repeat is still answered, its continuations still taken (they spend nothing).
     expect(await page(x, TURN, fields)).toEqual(first);
+    const next = await page(x, TURN, { ...fields, more: 1, said: "接着问", answer: "接着答" });
+    expect(next.status).toBe(200);
+    expect(await page(x, TURN, { ...fields, more: 1, said: "接着问", answer: "接着答" })).toEqual(next);
+    // Anything new is refused, and stores nothing.
     expect(await page(x, TURN, { ...fields, turn: "s/2" })).toEqual(LIMITED);
     expect(await webSend(x, BUDGET)).toMatchObject({ status: 429, json: { error: "rate_limited" } });
-    expect((await db.query("select 1 from messages where conversation_id = $1 and body ->> 'desk' = 'true'", [x.conversationId])).rowCount).toBe(2);
+    expect((await db.query("select 1 from messages where conversation_id = $1 and body ->> 'desk' = 'true'", [x.conversationId])).rowCount).toBe(4);
   }, 60_000);
 });

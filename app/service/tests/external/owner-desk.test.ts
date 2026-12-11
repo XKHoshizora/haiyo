@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { makeKey } from "../../../connector-stub/pair.mjs";
+import { authorizeOwnerChat, recordDeskTurn } from "../../src/agents/external/chat.ts";
 import { notesPassage } from "../../src/agents/runtime/prompt.ts";
 import type { Reviewer } from "../../src/memory/reviewer.ts";
 import { SITE_ENV } from "../helpers/agents.ts";
@@ -184,16 +185,102 @@ describe("/chat/turn: a finished desk turn recorded whole in the Agent's own con
     expect((await stored(x.conversationId, next.json.seqs)).map((m) => m.body.text)).toEqual(["第二段", "回答"]);
   });
 
-  it("a turn stopped or failed records the owner's words alone (`answer` null); an answer alone is stored alone; nothing visible at all is `{refused: invalid}`", async () => {
+  it("a turn stopped or failed records the owner's words alone (`answer` null); an answer alone is stored alone; a first part with nothing visible in either text is `{refused: invalid}`", async () => {
     const { a, p, x } = await deskOwner();
     const stopped = await turn(p, x.id, { said: "写一首诗", answer: null });
     expect((await stored(x.conversationId, stopped.json.seqs)).map((m) => m.sender)).toEqual([a.id]);
-    const alone = await turn(p, x.id, { said: "  ", answer: "好的" });
+    const alone = await turn(p, x.id, { said: "", answer: "好的" });
     expect((await stored(x.conversationId, alone.json.seqs)).map((m) => m.sender)).toEqual([x.id]);
     const count = await countIn(x.conversationId);
     expect(await turn(p, x.id, { said: " \n ", answer: null })).toEqual(INVALID);
     expect(await turn(p, x.id, { said: "", answer: "​" })).toEqual(INVALID);
     expect(await countIn(x.conversationId)).toBe(count);
+  });
+
+  it("a continuation holding only white space is taken and stored as it came (never refused); the page's projection shows every desk piece, white space and all", async () => {
+    const { a, p, x } = await deskOwner();
+    const first = await turn(p, x.id, { turn: "W/1", more: 0, said: "先说一半", answer: null });
+    expect(first.status).toBe(200);
+    const blank = await turn(p, x.id, { turn: "W/1", more: 1, said: "\n\n  ", answer: " " });
+    expect(blank.status).toBe(200);
+    expect(await stored(x.conversationId, blank.json.seqs)).toEqual([
+      { seq: blank.json.seqs[0], sender: a.id, kind: "text", body: { text: "\n\n  ", desk: true } },
+      { seq: blank.json.seqs[1], sender: x.id, kind: "text", body: { text: " ", desk: true } },
+    ]);
+    const page = (await signed(READ, p, { agentId: x.id })).json.messages as Array<{ seq: number; text: string; desk: boolean }>;
+    expect(page.map((m) => [m.text, m.desk])).toEqual([
+      ["先说一半", true],
+      ["\n\n  ", true],
+      [" ", true],
+    ]);
+  });
+
+  it("the receipt holds the texts as they were SENT: a repeat that differs only by a character the site removes before storing is other content — `{refused: invalid}`", async () => {
+    const { p, x } = await deskOwner();
+    const fields = { turn: "H/1", more: 0, said: "你好\u202E", answer: null };
+    const first = await turn(p, x.id, fields);
+    expect(first.status).toBe(200);
+    expect((await stored(x.conversationId, first.json.seqs)).map((m) => m.body.text)).toEqual(["你好"]);
+    expect(await turn(p, x.id, fields)).toEqual(first);
+    expect(await turn(p, x.id, { ...fields, said: "你好" })).toEqual(INVALID);
+  });
+
+  it("a continuation whose predecessor is not recorded yet is `{refused: order}` (409, to send again later): nothing stored; once the predecessor is in, it is taken", async () => {
+    const { p, x } = await deskOwner();
+    const count = await countIn(x.conversationId);
+    const early = await turn(p, x.id, { turn: "O/1", more: 1, said: "后半", answer: null });
+    expect(early).toEqual({ status: 409, json: { refused: "order" } });
+    expect(await turn(p, x.id, { turn: "O/1", more: 2, said: "再后", answer: null })).toEqual({ status: 409, json: { refused: "order" } });
+    expect(await countIn(x.conversationId)).toBe(count);
+    expect((await turn(p, x.id, { turn: "O/1", more: 0, said: "前半", answer: null })).status).toBe(200);
+    expect((await turn(p, x.id, { turn: "O/1", more: 1, said: "后半", answer: null })).status).toBe(200);
+    expect(await turn(p, x.id, { turn: "O/1", more: 3, said: "跳过", answer: null })).toEqual({ status: 409, json: { refused: "order" } });
+  });
+
+  it("the account is read again under the turn's locks, before any answer: a repeat of a recorded turn is `{refused: account}` once the account may not act", async () => {
+    const { a, p, x } = await deskOwner();
+    const fields = { turn: "R/1", more: 0, said: "问", answer: "答" };
+    expect((await turn(p, x.id, fields)).status).toBe(200);
+    await db.query("delete from terms_acceptances where principal_id = $1", [a.id]);
+    expect(await turn(p, x.id, fields)).toEqual({ status: 403, json: { refused: "account" } });
+  });
+
+  it("the account is read inside the turn's transaction, after the Agent's and the binding's locks: one that stopped being able to act after the check is refused there — nothing stored, nothing spent", async () => {
+    const { a, p, x } = await deskOwner();
+    const claim = { connectionId: p.connectionId, generation: p.generation, at: new Date().toISOString(), agentId: x.id };
+    const sent = body(TURN, p, { ...claim, turn: "R/2", more: 0, endedAt: claim.at, said: "问", answer: "答" });
+    const access = await authorizeOwnerChat(db, { path: TURN, ...sent }, claim, Date.now(), true);
+    expect(access?.agent?.agentId).toBe(x.id);
+    await db.query("delete from terms_acceptances where principal_id = $1", [a.id]);
+    const count = await countIn(x.conversationId);
+    const charge = vi.fn(async () => {});
+    const turnOf = { turn: "R/2", more: 0, endedAt: claim.at, said: "问", answer: "答", hash: "0".repeat(64) };
+    await expect(db.tx((t) => recordDeskTurn(t, access!, access!.agent!, turnOf, { legalRequired: app.deps.config.legal.required, charge }))).rejects.toMatchObject({
+      status: 403,
+      code: "account_ineligible",
+    });
+    expect(charge).not.toHaveBeenCalled();
+    expect(await countIn(x.conversationId)).toBe(count);
+  });
+
+  it("admitted only through a binding whose product is the Agent's own and is connected through a plugin, as the binding is selected: anything else `{refused: not_allowed}` for both desk requests", async () => {
+    const { a, p, x } = await deskOwner();
+    expect((await self(p, x.id)).status).toBe(200);
+    // The Agent (a DeepSeek Harness Agent) bound to a connection of another product — rows no route writes: refused.
+    const pk = (await db.query<{ k: string }>("select public_key as k from external_connections where id = $1", [p.connectionId])).rows[0]!.k;
+    const c = await db.query<{ id: string; g: string }>(
+      "insert into external_connections (owner_id, kind, machine, public_key, product) values ($1, 'plugin', 'm', $2, 'codex') returning id, generation::text as g",
+      [a.id, pk],
+    );
+    await db.query("update external_agents set connection_id = $2 where agent_id = $1", [x.id, c.rows[0]!.id]);
+    const other = { connectionId: c.rows[0]!.id, generation: Number(c.rows[0]!.g), key: p.key };
+    expect((await signed(READ, other, { agentId: x.id })).status).toBe(200);
+    expect(await self(other, x.id)).toEqual(NOT_ALLOWED);
+    expect(await turn(other, x.id, {})).toEqual(NOT_ALLOWED);
+    // Both of one product, but one connected through the command line: refused too.
+    await db.query("update external_agents set product = 'codex' where agent_id = $1", [x.id]);
+    expect(await self(other, x.id)).toEqual(NOT_ALLOWED);
+    expect(await turn(other, x.id, {})).toEqual(NOT_ALLOWED);
   });
 
   it("a desk session never seen before is a new topic: 「开始新话题」 just before its first recorded turn; a session seen before (A → B → A) goes on in the current topic", async () => {
