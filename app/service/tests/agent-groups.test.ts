@@ -1,4 +1,7 @@
 import { expect, it } from "vitest";
+import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../src/messages/model.ts";
+import { countsForPush } from "../src/push/notify.ts";
+import { connect } from "./helpers/ws.ts";
 import { leaveAgentGroups } from "../src/social/agent-groups.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
@@ -75,6 +78,36 @@ it("any watcher may pull in their own Agent, only its owner stops it and only th
   const history = await api(app, b, "GET", `/api/conversations/${id}/messages`);
   expect(history.json.messages).toHaveLength(1);
   expect((await db.query("select count(*)::int as n from memberships where conversation_id = $1 and principal_id = $2", [id, b.id])).rows[0].n).toBe(2);
+});
+
+it("the pull gives an unread dot without a phone push, live delivery ends on the last withdrawal and search starts over on return", async () => {
+  const { a, b, y, id } = await pair();
+  const pulls = await db.query<MessageRow>(`select ${MESSAGE_COLUMNS} from messages m where m.conversation_id = $1 and m.body ->> 'event' = 'agent_pulled'`, [id]);
+  expect(pulls.rowCount).toBe(2);
+  expect(pulls.rows.map(toStored).filter(countsForPush)).toHaveLength(0);
+  const socket = await connect(app, b);
+  try {
+    const q = `stay${++n}search`;
+    const write = () => api(app, a, "POST", `/api/conversations/${id}/messages`, { text: q, clientTxn: `stay${++n}` });
+    const hits = async () => (await api(app, b, "GET", `/api/search?q=${q}`)).json.messages.length;
+    const received = () => socket.events.filter((e) => e.type === "message" && e.message?.conversationId === id && e.message?.kind === "text").length;
+    expect((await write()).status).toBe(201);
+    await expect.poll(received).toBe(1);
+    expect(await hits()).toBe(1);
+    expect((await take(b, id, y)).status).toBe(200);
+    await expect.poll(() => socket.events.some((e) => e.type === "gone" && e.id === id)).toBe(true);
+    expect((await write()).status).toBe(201);
+    expect(await hits()).toBe(0);
+    expect((await pull(a, id, y)).status).toBe(200);
+    expect(await hits()).toBe(0);
+    expect((await write()).status).toBe(201);
+    // Waiting for the later event makes this a check of the intervening absence too, without sleeping for a quiet socket.
+    await expect.poll(received).toBe(2);
+    expect(await hits()).toBe(1);
+  } finally {
+    socket.close();
+    await socket.closed;
+  }
 });
 
 it("the five hundredth Agent fits even with watchers and the next one is refused", async () => {
