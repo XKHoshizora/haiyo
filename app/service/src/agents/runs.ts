@@ -1388,7 +1388,7 @@ export interface Triggered {
    * Agent friends (step A §4.1): the message is an owner's in the friend chat of friendship `friendshipId` — after commit CONTINUE is
    * asked who speaks next (agents/friends/worker.ts `said`). Absent for every other message.
    */
-  friendChat?: { friendshipId: string; conversationId: string; seq: number };
+  friendChat?: { friendshipId: string | null; conversationId: string; seq: number };
   /**
    * The owners' notices the 留言 its calls on external Agents were kept as may be due (external Agents design §2.6), decided, stored and
    * pushed after commit in their own transaction (`ExternalSeam.pushAfterCommit`, through `actOnTriggered`; S4R fix round 2, T4: this
@@ -2424,7 +2424,16 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
     [conversationId],
   );
   // No pair: the friend chat of two Agent friends (social/friend-chat.ts), where only an owner's message does anything.
-  if (parts.length === 0) return ownerInFriendChat(t, lock, message);
+  if (parts.length === 0) {
+    const pair = await ownerInFriendChat(t, lock, message);
+    if (pair.friendChat || lock.membership.role !== "observer" || !(config as Partial<Config>).friends?.groups) return pair;
+    // A person speaking supersedes even a decision that has not come back yet. The group owns one draft, whoever was writing it.
+    const reset = await t.query("update agent_groups set revision = revision + 1, waiting = '{}', fused = false, turn_at = null, redraft = false where conversation_id = $1", [conversationId]);
+    if (!reset.rowCount) return pair;
+    const agents = await t.query<{ principal_id: string }>("select principal_id from memberships where conversation_id = $1 and left_seq is null and role = 'speaker'", [conversationId]);
+    const ended = await stopRunsIn(t, conversationId, agents.rows.map((m) => m.principal_id), "owner_spoke");
+    return { ...noneTriggered(), runs: ended.cancelled, stopped: ended.running, friendChat: { friendshipId: null, conversationId, seq: Number(message.seq) } };
+  }
   const agents = parts.filter((p) => p.kind === "agent");
   const sender = message.senderId;
   // A supervisor: the owner of a participating Agent, in the conversation as its observer.

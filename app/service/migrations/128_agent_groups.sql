@@ -4,7 +4,7 @@
 create table agent_groups (
   conversation_id uuid primary key references conversations (id),
   revision integer not null default 1,
-  waiting uuid[] not null default '{}' check (cardinality(waiting) <= 6),
+  waiting uuid[] not null default '{}' check (cardinality(waiting) <= 500),
   judged_seq bigint not null default 0,
   turn_at timestamptz,
   redraft boolean not null default false,

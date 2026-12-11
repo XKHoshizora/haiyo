@@ -233,7 +233,7 @@ export async function chatTranscript(q: Queryable, conversationId: string, upTo:
  * CONTINUE's view of friend chat `conversationId` at its message `seq`: the newest `PROACTIVE.transcriptMessages` messages before it
  * (`PROACTIVE.transcriptChars` characters each) and that message itself (`latestText`). Null when `seq` is not a message there.
  */
-async function continueLines(q: Queryable, conversationId: string, seq: number, P: Pick<Config["proactive"], "transcriptMessages" | "transcriptChars">): Promise<{ earlier: TranscriptLine[]; latest: TranscriptLine } | null> {
+export async function continueLines(q: Queryable, conversationId: string, seq: number, P: Pick<Config["proactive"], "transcriptMessages" | "transcriptChars">): Promise<{ earlier: TranscriptLine[]; latest: TranscriptLine } | null> {
   const lines = await chatLines(q, conversationId, seq, P.transcriptMessages + 1);
   const last = lines.at(-1);
   if (last === undefined || last.seq !== seq) return null;

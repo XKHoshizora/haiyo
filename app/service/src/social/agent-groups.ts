@@ -38,7 +38,7 @@ async function held(t: Tx, id: string, actor: string) {
 /** The audience changed. A draft made for the old audience must not go to the new one. Neither a new arrival nor a departure asks
  * a question: no hello, no new decision and no delayed redraft. The far fuse belongs to the conversation and is left alone. */
 async function changed(t: Tx, id: string, agents: string[], owners: string[]): Promise<Changed> {
-  await t.query("update agent_groups set revision = revision + 1, turn_at = null, waiting = '{}', redraft = false where conversation_id = $1", [id]);
+  await t.query("update agent_groups set revision = revision + 1, judged_seq = (select seq from conversations where id = $1), turn_at = null, waiting = '{}', redraft = false where conversation_id = $1", [id]);
   return { messages: [], conversations: [{ conversationId: id, principalIds: owners }], ...(await stopRunsIn(t, id, agents, "access_ended")) };
 }
 

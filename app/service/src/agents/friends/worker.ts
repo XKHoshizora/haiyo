@@ -5,6 +5,7 @@ import type { Db } from "../../db.ts";
 import type { Judge } from "../../judge/client.ts";
 import type { Announced } from "../runs.ts";
 import { decideContinue } from "./continue.ts";
+import { decideGroup, dueGroups, queueGroup } from "./groups.ts";
 import { tellFriendSpent } from "./spent.ts";
 import { startPass } from "./start.ts";
 import { dueTurns, queueTurn } from "./turns.ts";
@@ -41,7 +42,7 @@ export interface FriendsWorker {
 
 /** A message of a friend chat, as the worker is told of it: its friendship, the chat and the message's seq. */
 export interface FriendChatMessage {
-  friendshipId: string;
+  friendshipId: string | null;
   conversationId: string;
   seq: number;
 }
@@ -81,9 +82,11 @@ export function createFriendsWorker(deps: FriendsWorkerDeps): FriendsWorker {
   /** The turns due at `now`, each in a transaction of its own: a turn that fails is logged (its class only) and left for the next pass. */
   async function queueDue(now: Date | null): Promise<number> {
     let queued = 0;
-    for (const id of await dueTurns(db, now, TURNS_PER_PASS)) {
+    const pairs = await dueTurns(db, now, TURNS_PER_PASS);
+    const groups = config.social.enabled && config.friends.groups ? await dueGroups(db, now, TURNS_PER_PASS) : [];
+    for (const { id, group } of [...pairs.map((id) => ({ id, group: false })), ...groups.map((id) => ({ id, group: true }))]) {
       try {
-        const done = await db.tx((t) => queueTurn(t, config, id, now));
+        const done = await db.tx((t) => group ? queueGroup(t, config, id, now) : queueTurn(t, config, id, now));
         if (done === null) continue;
         if ("queued" in done) {
           queued++;
@@ -154,8 +157,13 @@ export function createFriendsWorker(deps: FriendsWorkerDeps): FriendsWorker {
    * is false). Never throws and never waits: it runs on its own (`idle()` waits for it), and a failure is nobody speaking.
    */
   function continued(at: FriendChatMessage): void {
+    if (at.friendshipId === null) {
+      void track(decideGroup(deps, at).then((due) => { if (due) wakeAt(due); }).catch(() =>
+        log.error({ metric: "agent_group_decision_failed" }, "the group rests")));
+      return;
+    }
     void track(
-      decideContinue({ db, judge: deps.judge, config, log }, at)
+      decideContinue({ db, judge: deps.judge, config, log }, { ...at, friendshipId: at.friendshipId })
         .then((c) => ("speaker" in c ? wakeAt(c.dueAt) : wake()))
         .catch((err: unknown) => log.error({ metric: "friend_continue_failed", code: (err as { code?: string } | null)?.code ?? null }, "who speaks next in a friend chat could not be decided: nobody does")),
     );

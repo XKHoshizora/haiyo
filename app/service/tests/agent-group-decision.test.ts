@@ -1,0 +1,36 @@
+import { expect, it } from "vitest";
+import { candidates, groupQuestions, waitingAfter, type Candidate } from "../src/agents/friends/group-decision.ts";
+import type { Answer } from "../src/judge/client.ts";
+
+const roster: Candidate[] = Array.from({ length: 500 }, (_, i) => ({ id: String(i), name: i < 2 ? "同名" : `人${i}号`, handle: `owner.a${i}`, last: i, unavailable: false }));
+const answers = (...ps: number[]) => new Map<string, Answer>(ps.map((p, i) => [`ask_${i}`, { type: "noul", p }]));
+
+it("mentions and unambiguous names come first even in a group of 500, then the quietest, never the writer or a stopped member", () => {
+  const all = roster.map((r, i) => ({ ...r, unavailable: i === 2 }));
+  const picked = candidates(all, "0", "人499号和人2号", ["498"]).slice(0, 6);
+  expect(picked.map((r) => r.id)).toEqual(["498", "499", "1", "3", "4", "5"]);
+  expect(candidates(all, "0", "@owner.a499", [])[0]!.id).toBe("499");
+});
+
+it("each slot has its own measured ask, a shared name gets both handles and only a person can ask for quiet", () => {
+  const two = candidates(roster, "9", "同名", []).slice(0, 2);
+  const q = groupQuestions(two, false);
+  expect(q.map((r) => r.key)).toEqual(["ask_0", "ask_1"]);
+  expect(q.every((r, i) => r.instructions.includes(roster[i]!.handle))).toBe(true);
+  expect(groupQuestions(two, true).map((r) => r.key)).toEqual(["hush", "ask_0", "ask_1"]);
+});
+
+it("a new question goes first, earlier debts survive once, equal yeses keep their order and a plain answer lets the rest go round", () => {
+  const three = candidates(roster, "9", "", []).slice(0, 3);
+  expect(waitingAfter(three, [], answers(0.5, 1, 0.5), false)).toEqual(["1", "0", "2"]);
+  expect(waitingAfter(three, ["0", "2"], answers(0, 0, 0.9), false)).toEqual(["2", "0"]);
+  expect(waitingAfter(three, ["0"], answers(0, 0, 0), false)).toEqual(["0"]);
+  expect(waitingAfter(three, [], answers(0.49, 0, 0), false)).toEqual([]);
+});
+
+it("a stop, a missing answer or an outage is silence, even with replies waiting", () => {
+  const two = candidates(roster, "9", "", []).slice(0, 2);
+  expect(waitingAfter(two, ["0"], answers(1, 1).set("hush", { type: "noul", p: 0.5 }), true)).toEqual([]);
+  expect(waitingAfter(two, ["0"], answers(1), false)).toEqual([]);
+  expect(waitingAfter(two, ["0"], null, false)).toEqual([]);
+});

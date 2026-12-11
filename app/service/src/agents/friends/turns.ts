@@ -3,7 +3,7 @@ import type { Config } from "../../config.ts";
 import { VISIBLE_JOIN } from "../../conversations/store.ts";
 import type { Queryable, Tx } from "../../db.ts";
 import { attachmentsOf, type MessageBody } from "../../messages/model.ts";
-import { friendSpent } from "../../metering/others.ts";
+import { FRIEND_TURN_SQL, friendSpent } from "../../metering/others.ts";
 import { pairOwnerDisabledSql } from "../../principals/active.ts";
 import { handleOf } from "../../principals/store.ts";
 import { friendSpeaks, type FriendRefusal } from "../../social/friend-chat.ts";
@@ -78,21 +78,12 @@ export async function queueTurn(t: Tx, config: RunLimits & Pick<Config, "friends
   const active = await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1", [agent.id, conversationId]);
   if ((active.rowCount ?? 0) > 0) return { waits: "active" };
   // The owner's account, last (the lock order): what is read under it is what every other friend-chat turn of this owner sees.
-  await lockAccount(t, agent.ownerId);
-  const busy = await t.query<{ friend: boolean; visitor: boolean }>(
-    `select exists (select 1 from agent_runs r where r.owner_id = $1 and r.friendship_id is not null and r.status in ('queued', 'running')) as friend,
-            exists (select 1 from agent_runs r where r.owner_id = $1 and r.purpose = 'reply' and r.lane = 'others' and r.status = 'queued') as visitor`,
-    [agent.ownerId],
-  );
-  // Used up for today, as far as settled use says (admission decides with what is reserved): the turn is not made at all.
-  if (await friendSpent(t, config, agent.ownerId, new Date())) {
+  const room = await friendRoom(t, config, agent.ownerId);
+  if (room === "spent") {
     await t.query("update agent_friendships set turn_agent = null, turn_kind = null, turn_at = null, turn_key = null where id = $1", [friendshipId]);
     return { spent: { ownerId: agent.ownerId, agentId: agent.id, conversationId } };
   }
-  if (busy.rows[0]!.friend) return { waits: "friend_run" };
-  if (busy.rows[0]!.visitor) return { waits: "visitor" };
-  const minute = { ...config, agentOthersRunsPerMinute: Math.max(1, Math.floor(config.agentOthersRunsPerMinute * config.friends.share)) };
-  if (await overLaneLimit(t, agent.ownerId, "proactive", minute, { waiting: false })) return { waits: "pace" };
+  if (room) return { waits: room };
   const opener = turn.turn_kind === "turn" ? null : turn.turn_kind;
   const made = await t.query<RunRow>(
     `insert into agent_runs as r (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by, caller_id, lane, asker_ids, call_seqs,
@@ -105,6 +96,22 @@ export async function queueTurn(t: Tx, config: RunLimits & Pick<Config, "friends
   if (!made.rows[0]) return drop("taken");
   await t.query("update agent_friendships set turn_agent = null, turn_kind = null, turn_at = null, turn_key = null where id = $1", [friendshipId]);
   return { queued: { ownerId: agent.ownerId, conversationId, run: toWireRun(made.rows[0]) } };
+}
+
+/** The same place for a pair and a group. The owner's account stays locked through the insert, so two workers cannot each see
+ * the other's place as free. The settled share is advisory here: admission reserves the actual cost under that same lock. */
+export async function friendRoom(t: Tx, config: RunLimits & Pick<Config, "friends">, ownerId: string): Promise<"spent" | "friend_run" | "visitor" | "pace" | null> {
+  await lockAccount(t, ownerId);
+  const busy = await t.query<{ friend: boolean; visitor: boolean }>(
+    `select exists (select 1 from agent_runs r where r.owner_id = $1 and ${FRIEND_TURN_SQL} and r.status in ('queued', 'running')) as friend,
+            exists (select 1 from agent_runs r where r.owner_id = $1 and r.purpose = 'reply' and r.lane = 'others' and r.status = 'queued') as visitor`,
+    [ownerId],
+  );
+  if (await friendSpent(t, config, ownerId, new Date())) return "spent";
+  if (busy.rows[0]!.friend) return "friend_run";
+  if (busy.rows[0]!.visitor) return "visitor";
+  const minute = { ...config, agentOthersRunsPerMinute: Math.max(1, Math.floor(config.agentOthersRunsPerMinute * config.friends.share)) };
+  return await overLaneLimit(t, ownerId, "proactive", minute, { waiting: false }) ? "pace" : null;
 }
 
 /** The friendships whose turn is due at `now` (null: the database's clock), the longest waiting first (no lock: each is decided again under its own, `queueTurn`). */
