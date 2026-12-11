@@ -370,10 +370,14 @@ describe("the desk session: the worker's two requests", () => {
     let answer: { status?: number; body?: unknown } = {};
     const net = network(() => answer);
     const c = chat([A], net.fetch);
-    for (const [status, refused] of [[403, "paused"], [403, "not_allowed"], [429, "limited"], [400, "invalid"]] as const) {
+    for (const [status, refused] of [[403, "paused"], [403, "not_allowed"], [429, "limited"], [400, "invalid"], [409, "order"]] as const) {
       answer = { status, body: { refused } };
-      assert.deepEqual(await c.turn(turnOp()), { refused });
+      assert.deepEqual(await c.turn(turnOp({ more: 1 })), { refused });
     }
+    // `order` only with its own status; never a word a chat read or send hears.
+    answer = { status: 400, body: { refused: "order" } };
+    assert.deepEqual(await c.turn(turnOp({ more: 1 })), { refused: "unavailable" });
+    assert.equal(refusalOf(409, { refused: "order" }), "unavailable");
     answer = { body: { seqs: ["1"] } };
     assert.deepEqual(await c.turn(turnOp()), { refused: "unavailable" });
     const sent = net.asked.length;

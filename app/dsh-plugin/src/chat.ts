@@ -64,9 +64,15 @@ export function refusalOf(status: number, body: unknown): Refusal {
   const said = isRecord(body) ? body.refused : undefined;
   return REFUSED[status]?.find((r) => r === said) ?? "unavailable";
 }
-/** A desk request's refusal: the chat's, and the site's 403 `paused` for an Agent its owner paused (a turn waits; a start says so). */
+/**
+ * A desk request's refusal: the chat's, the site's 403 `paused` for an Agent its owner paused (a turn waits; a start says so), and its
+ * 409 `order` for a continuation whose predecessor it has not recorded (the turn is sent again from its first part).
+ */
 export function deskRefusalOf(status: number, body: unknown): DeskRefusal {
-  return status === 403 && isRecord(body) && body.refused === "paused" ? "paused" : refusalOf(status, body);
+  const said = isRecord(body) ? body.refused : undefined;
+  if (status === 403 && said === "paused") return "paused";
+  if (status === 409 && said === "order") return "order";
+  return refusalOf(status, body);
 }
 
 // ---- what the page may ask -------------------------------------------------------------------------------------------------------

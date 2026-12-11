@@ -87,11 +87,12 @@ export function sendOutcome(v: unknown): Outcome<number> {
 // ---- the desk session (docs/design/2026-12-12-dsh-native-session.md) ------------------------------------------------------------------
 
 /**
- * What a desk request came to when the site did not answer with the thing asked for: the chat's refusals, and two of its own —
- * `paused` (the site's word for an Agent its owner paused: a turn waits for it, a start says it) and `gone` (no key here for the binding a
- * turn was made under: disconnected here, or paired again — that turn can never be sent).
+ * What a desk request came to when the site did not answer with the thing asked for: the chat's refusals, and three of its own —
+ * `paused` (the site's word for an Agent its owner paused: a turn waits for it, a start says it), `order` (the site's word for a
+ * continuation whose predecessor it has not recorded: the turn goes again from its first part) and `gone` (the key list here, read, has no
+ * key for the binding a turn was made under: disconnected here, or paired again — that turn can never be sent).
  */
-export const DESK_REFUSALS = [...REFUSALS, "paused", "gone"] as const;
+export const DESK_REFUSALS = [...REFUSALS, "paused", "order", "gone"] as const;
 export type DeskRefusal = (typeof DESK_REFUSALS)[number];
 
 /** The desk refusal `v` says (one that is none of them: `unavailable`); null when it says none. */
