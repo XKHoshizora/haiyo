@@ -1,5 +1,5 @@
 import type { Answer, Question } from "../../judge/client.ts";
-import { answeredAll, askQuestion, HUSH, hushQuestion, YES } from "./continue.ts";
+import { answeredAll, askQuestion, EARLIER_HEADING, FIRST_MESSAGE, HUSH, hushQuestion, LATEST_HEADING, lineOf, YES, type TranscriptLine } from "./continue.ts";
 
 export interface Candidate {
   id: string;
@@ -22,6 +22,12 @@ export function candidates<T extends Candidate>(all: T[], writer: string, text: 
   return all.filter((m) => !m.unavailable && m.id !== writer)
     .map((m) => ({ ...m, label: counts.get(m.name) === 1 ? m.name : `${m.name}（@${m.handle}）` }))
     .sort((a, b) => Number(named.has(b.id)) - Number(named.has(a.id)) || a.last - b.last);
+}
+
+/** The bench calls this same wording. Only the candidates are listed: the judge does not see a 500-member directory. */
+export function groupState(options: readonly { label: string }[], lines: { earlier: TranscriptLine[]; latest: TranscriptLine }): string {
+  const before = lines.earlier.map(lineOf).join("\n") || FIRST_MESSAGE;
+  return `这是 Agent 群，主人也会插话。问大家就是问每位助手。候选助手：${options.map((m) => m.label).join("、")}。\n\n${EARLIER_HEADING}\n${before}\n\n${LATEST_HEADING}\n${lineOf(lines.latest)}`;
 }
 
 const key = (slot: number) => `ask_${slot}`;

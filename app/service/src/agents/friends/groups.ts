@@ -10,8 +10,8 @@ import type { FriendRefusal } from "../../social/friend-chat.ts";
 import { RUN_COLUMNS, toWireRun, type RunRow } from "../runs.ts";
 import { labelName, labelSafe } from "../runtime/prompt.ts";
 import { lockAgent } from "../store.ts";
-import { continueLines, EARLIER_HEADING, FIRST_MESSAGE, LATEST_HEADING, lineOf } from "./continue.ts";
-import { candidates, GROUP_OPTIONS, groupQuestions, waitingAfter, type Candidate } from "./group-decision.ts";
+import { continueLines } from "./continue.ts";
+import { candidates, GROUP_OPTIONS, groupQuestions, groupState, waitingAfter, type Candidate } from "./group-decision.ts";
 import { askFriendJudge, reserveFriendCalls } from "./judge.ts";
 import { tellFriendSpent } from "./spent.ts";
 import { friendRoom, type Queued } from "./turns.ts";
@@ -91,8 +91,7 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   if (options.length === 0 || await reserveFriendCalls(deps, message.owner, 1, "continue") !== null) return null;
   const lines = await continueLines(db, id, seq, config.proactive);
   if (!lines) return null;
-  const before = lines.earlier.map(lineOf).join("\n") || FIRST_MESSAGE;
-  const state = `这是 Agent 群，主人也会插话。问大家就是问每位助手。候选助手：${options.map((m) => m.label).join("、")}。\n\n${EARLIER_HEADING}\n${before}\n\n${LATEST_HEADING}\n${lineOf(lines.latest)}`;
+  const state = groupState(options, lines);
   const answers = await askFriendJudge(deps, state, groupQuestions(options, message.human));
   const waiting = waitingAfter(options, message.waiting, answers, message.human);
   return db.tx(async (t) => {
