@@ -93,7 +93,7 @@ describe("the shipped bundles", { skip: built ? false : "dist/ not built — run
     // The two states, rendered from the page's own parts.
     const status = { connected: true, online: true, route: { provider: "p", model: "m" }, answersToday: 3, site: "https://haiyo.org", notice: null };
     const text = words({ type: findComponent(factory!, react, "Connected"), props: { status, refresh: () => {} }, children: [] }).join("\n");
-    for (const line of ["在线", "今天回答了 3 次", "打开 Haiyo", "在这台电脑上断开", "Haiyo 的对话用不了这台电脑上的任何工具和文件", "只有你自己找它，它才回答；别人的话先成为留言，由你放行", "回答由你在这里选的模型线路生成；你装的其他插件能看到这些调用"]) {
+    for (const line of ["在线", "今天回答了 3 次", "打开 Haiyo", "在这台电脑上断开", "Haiyo 的对话用不了这台电脑上的任何工具和文件", "只有你自己找 Agent 时才会回答；别人的话先成为留言，由你放行", "回答由你在这里选的模型线路生成；你装的其他插件能看到这些调用"]) {
       assert.ok(text.includes(line), line);
     }
     const start = words({ type: findComponent(factory!, react, "NotConnected"), props: { status: { ...status, connected: false }, refresh: () => {} }, children: [] }).join("\n");

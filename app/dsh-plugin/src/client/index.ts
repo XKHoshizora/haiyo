@@ -96,7 +96,7 @@ const SAY = {
   open: "打开 Haiyo",
   lines: [
     "Haiyo 的对话用不了这台电脑上的任何工具和文件",
-    "只有你自己找它，它才回答；别人的话先成为留言，由你放行",
+    "只有你自己找 Agent 时才会回答；别人的话先成为留言，由你放行",
     "回答由你在这里选的模型线路生成；你装的其他插件能看到这些调用",
   ],
   disconnect: "在这台电脑上断开",
@@ -130,7 +130,8 @@ const SAY = {
 
 const token = (name: string, fallback: string): string => `var(--dsw-alias-${name}, ${fallback})`;
 const LOOK = {
-  page: { padding: "28px 32px", maxWidth: 560, color: token("label-primary", "inherit"), fontSize: 14, lineHeight: 1.7 },
+  // No fixed width: the page follows the window (the owner, 2026-12-12). Only running prose keeps a readable measure.
+  page: { padding: "28px 32px", color: token("label-primary", "inherit"), fontSize: 14, lineHeight: 1.7 },
   title: { fontSize: 20, fontWeight: 600, margin: "0 0 16px" },
   row: { display: "flex", alignItems: "center", gap: 8, margin: "0 0 14px", flexWrap: "wrap" },
   muted: { color: token("label-secondary", "inherit"), margin: "0 0 14px" },
@@ -169,7 +170,7 @@ const LOOK = {
   link: { color: token("brand-primary", "#4d6bfe") },
   // The chat: the three lines' panel (the owner's dark theme has a wallpaper behind a translucent page), the list scrolling inside it.
   chat: { margin: "18px 0 0", padding: "12px 16px", borderRadius: 10, background: token("bg-layer-1", "transparent") },
-  list: { maxHeight: 360, overflowY: "auto", margin: "0 0 10px", paddingRight: 4 },
+  list: { maxHeight: "max(240px, calc(100vh - 470px))", overflowY: "auto", margin: "0 0 10px", paddingRight: 4 },
   earlier: { textAlign: "center", margin: "0 0 8px" },
   message: { margin: "0 0 10px" },
   who: { fontWeight: 600 },
