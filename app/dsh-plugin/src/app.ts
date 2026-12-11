@@ -9,7 +9,7 @@ import { claimPairing, codeOf, osOf, waitForConfirmation, type Claim, type Claim
 import type { OpenSocket } from "../../connector/src/protocol/ws.ts";
 import { OwnChat, type ChatFetch } from "./chat.ts";
 import { DshProduct, PRODUCT_ID, type ModelCall } from "./product.ts";
-import { isRecord, pageFail, pageOk, routeOf, type PageName, type PageResult, type Route, type WorkerConfig } from "./protocol.ts";
+import { isRecord, pageFail, pageOk, routeOf, type DeskName, type PageName, type PageResult, type Route, type WorkerConfig } from "./protocol.ts";
 import type { FetchLike } from "./site.ts";
 import { StateFile } from "./state.ts";
 
@@ -97,6 +97,8 @@ export class WorkerApp {
     this.chat = new OwnChat({
       site: this.site,
       keys: () => this.keys(),
+      // (The desk session) a turn's exact binding: a store that cannot be read now throws — a passing failure, not a binding gone.
+      exactKey: (connectionId, generation) => this.store.load(this.site).find((k) => k.product === PRODUCT_ID && k.connectionId === connectionId && k.generation === generation) ?? null,
       ...(d.chatFetch === undefined ? {} : { fetch: d.chatFetch }),
       ...(d.now === undefined ? {} : { now: d.now }),
       log: (text) => d.log("info", text),
@@ -141,6 +143,17 @@ export class WorkerApp {
         default:
           return pageFail("haiyo/unknown");
       }
+    } catch {
+      return pageFail("haiyo/internal");
+    }
+  }
+
+  /** One of the main thread's desk requests (docs/design/2026-12-12-dsh-native-session.md); never rejects. */
+  async desk(name: DeskName | string, payload: unknown): Promise<PageResult> {
+    try {
+      if (name === "self") return pageOk(await this.chat.self(payload));
+      if (name === "turn") return pageOk(await this.chat.turn(payload));
+      return pageFail("haiyo/unknown");
     } catch {
       return pageFail("haiyo/internal");
     }

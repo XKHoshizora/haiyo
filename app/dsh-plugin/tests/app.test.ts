@@ -247,6 +247,33 @@ describe("the worker's side", () => {
     assert.deepEqual(readdirSync(dir), []);
   });
 
+  test("the desk's two requests (the main thread's, no page call has their names): who the Agent is, and a turn under its exact key from the store — a store that cannot be read is a passing failure, not a binding gone", async () => {
+    const { newKey } = await import("../../connector/src/protocol/key.ts");
+    const made: StoredKey = { site: SITE, connectionId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", generation: 2, privateKey: newKey(), product: "deepseek_harness" };
+    store.keys = [made, { ...made, connectionId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", product: "claude_code" }];
+    const asked: Array<{ url: string; payload: Record<string, unknown> }> = [];
+    const { a } = app(undefined, async (url, init) => {
+      const payload = JSON.parse((JSON.parse(init.body) as { payload: string }).payload) as Record<string, unknown>;
+      asked.push({ url, payload });
+      const body = url.endsWith("/turn") ? { seqs: [7, 8] } : url.endsWith("/self") ? { name: "小海", persona: "", appellation: null, ownerName: "星空", notes: "" } : { agents: [{ agentId: "a-1", name: "小海" }] };
+      return { status: 200, text: async () => JSON.stringify(body) };
+    });
+    assert.deepEqual(value(await a.desk("self", { agentId: "a-1" })), { name: "小海", persona: "", appellation: null, ownerName: "星空", notes: "", connectionId: made.connectionId, generation: 2 });
+    const turn = { connectionId: made.connectionId, generation: 2, agentId: "a-1", turn: "s-1/1", more: 0, endedAt: "2026-12-12T09:00:00.000Z", said: "你好", answer: null };
+    assert.deepEqual(value(await a.desk("turn", turn)), { seqs: [7, 8] });
+    // Of another product, or another generation: no key for that binding here.
+    assert.deepEqual(value(await a.desk("turn", { ...turn, connectionId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd" })), { refused: "gone" });
+    assert.deepEqual(value(await a.desk("turn", { ...turn, generation: 1 })), { refused: "gone" });
+    store.load = () => {
+      throw new Error("locked");
+    };
+    assert.deepEqual(value(await a.desk("turn", turn)), { refused: "unavailable" });
+    assert.equal((await a.desk("nope", {})).ok, false);
+    assert.equal((await a.page("self", { agentId: "a-1" })).ok, false, "not a page call");
+    assert.deepEqual(asked.map((x) => new URL(x.url).pathname), ["/api/connector/chat/read", "/api/connector/chat/self", "/api/connector/chat/turn"]);
+    assert.deepEqual(readdirSync(dir), [], "nothing written by the worker");
+  });
+
   test("an unknown page call, or one that throws inside, is a failure — never a rejection", async () => {
     const { a } = app();
     assert.equal((await a.page("nope", {})).ok, false);

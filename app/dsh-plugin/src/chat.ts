@@ -1,6 +1,23 @@
 import { sign } from "node:crypto";
 import type { StoredKey } from "../../connector/src/protocol/key.ts";
-import { isId, isSeq, readAnswerOf, readOutcome, sendOutcome, type ChatAgent, type ReadAnswer, type Refusal, type Refused, type SendAnswer } from "./chat-shape.ts";
+import {
+  isId,
+  isSeq,
+  readAnswerOf,
+  readOutcome,
+  selfAnswerOf,
+  sendOutcome,
+  turnAnswerOf,
+  type ChatAgent,
+  type DeskRefusal,
+  type ReadAnswer,
+  type Refusal,
+  type Refused,
+  type SelfReply,
+  type SendAnswer,
+  type TurnAnswer,
+} from "./chat-shape.ts";
+import { TURN_BODY_MAX, turnBodyBytes, turnFields } from "./desk-wire.ts";
 import { isRecord } from "./protocol.ts";
 
 /**
@@ -10,11 +27,18 @@ import { isRecord } from "./protocol.ts";
  * and the operation; `sig` the pairing key's Ed25519 signature of `haiyo-connector-chat\n<path>\n<payload>`. Only the configured site's
  * origin is ever asked (a redirect is a failure, never followed), no cookie is sent, each page call ends within `CHAT_MS`. Nothing is
  * written to disk; nothing of a request or an answer is logged — an outcome's code only.
+ *
+ * THE DESK SESSION's two (docs/design/2026-12-12-dsh-native-session.md), asked by the main thread, never by the page, signed the same
+ * way: `/chat/self` (who the Agent is, through the connection it came from — the same key selection as a read) and `/chat/turn` (a
+ * finished desk turn, signed with EXACTLY the connection and generation it was made under — third review ruling 6: never the Agent's key
+ * of now, which may be another binding's).
  */
 
 export const CHAT_READ_PATH = "/api/connector/chat/read";
 export const CHAT_SEND_PATH = "/api/connector/chat/send";
-export type ChatPath = typeof CHAT_READ_PATH | typeof CHAT_SEND_PATH;
+export const CHAT_SELF_PATH = "/api/connector/chat/self";
+export const CHAT_TURN_PATH = "/api/connector/chat/turn";
+export type ChatPath = typeof CHAT_READ_PATH | typeof CHAT_SEND_PATH | typeof CHAT_SELF_PATH | typeof CHAT_TURN_PATH;
 /** One page call's bound: every request it makes (a list of the Agents first included) ends within it. */
 export const CHAT_MS = 10_000;
 
@@ -39,6 +63,10 @@ const REFUSED: Readonly<Record<number, readonly Refusal[]>> = { 400: ["invalid"]
 export function refusalOf(status: number, body: unknown): Refusal {
   const said = isRecord(body) ? body.refused : undefined;
   return REFUSED[status]?.find((r) => r === said) ?? "unavailable";
+}
+/** A desk request's refusal: the chat's, and the site's 403 `paused` for an Agent its owner paused (a turn waits; a start says so). */
+export function deskRefusalOf(status: number, body: unknown): DeskRefusal {
+  return status === 403 && isRecord(body) && body.refused === "paused" ? "paused" : refusalOf(status, body);
 }
 
 // ---- what the page may ask -------------------------------------------------------------------------------------------------------
@@ -68,15 +96,48 @@ export function sendOpOf(v: unknown): SendOp | null {
   return { agentId: v.agentId, clientTxn: v.clientTxn, text: v.text };
 }
 
+/** `self` as the main thread asks it: the Agent alone; null when it is not one. */
+export function selfOpOf(v: unknown): { agentId: string } | null {
+  return isRecord(v) && isId(v.agentId) ? { agentId: v.agentId } : null;
+}
+
+/** One continuation of a desk turn as the main thread asks it: the binding it was made under, and the request's own fields. */
+export interface TurnOp {
+  connectionId: string;
+  generation: number;
+  agentId: string;
+  turn: string;
+  more: number;
+  endedAt: string;
+  said: string;
+  answer: string | null;
+}
+/** A turn's identity (`<session id>/<turn id>`): a few hundred characters at most. */
+const isTurnId = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 400;
+
+/** A turn's continuation as asked; null when it is not one. */
+export function turnOpOf(v: unknown): TurnOp | null {
+  if (!isRecord(v) || !isId(v.connectionId) || !isSeq(v.generation) || !isId(v.agentId) || !isTurnId(v.turn) || !isSeq(v.more)) return null;
+  if (typeof v.endedAt !== "string" || typeof v.said !== "string" || (v.answer !== null && typeof v.answer !== "string")) return null;
+  return { connectionId: v.connectionId, generation: v.generation, agentId: v.agentId, turn: v.turn, more: v.more, endedAt: v.endedAt, said: v.said, answer: v.answer };
+}
+
 // ---- the requests ------------------------------------------------------------------------------------------------------------------
 
-type Posted = { ok: true; body: unknown } | { ok: false; why: Refusal };
+type Posted<R = Refusal> = { ok: true; body: unknown } | { ok: false; why: R };
+type Refuse<R> = (status: number, body: unknown) => R;
 
 export interface ChatOptions {
   /** The configured site's origin: the only place asked. */
   site: string;
   /** The keys kept here for that site, of this plugin's product (read at every call: a disconnect or a new pairing counts at once). */
   keys(): StoredKey[];
+  /**
+   * The key kept here for exactly this connection and generation, or null when there is none (a desk turn's binding). THROWS when the
+   * key store cannot be read now — a passing failure, never "gone" (which would leave that binding's turns unsent for good).
+   * Absent: looked up in `keys()`.
+   */
+  exactKey?(connectionId: string, generation: number): StoredKey | null;
   fetch?: ChatFetch;
   now?: () => Date;
   /** A page call's bound (default `CHAT_MS`). */
@@ -89,7 +150,8 @@ export class OwnChat {
   private readonly o: ChatOptions;
   /** Which connection each Agent came from, as the last list said (memory only; a list is made again when one is missing). */
   private readonly via = new Map<string, string>();
-  private lastRead: Refusal | "ok" = "ok";
+  /** The last outcome said of the polled kinds (a read; a desk turn retried with a back-off): each said once while it lasts. */
+  private readonly last = new Map<"read" | "turn", string>();
 
   constructor(o: ChatOptions) {
     this.o = o;
@@ -126,14 +188,73 @@ export class OwnChat {
     }
   }
 
-  /** One request about `agentId`, signed with the key of the connection it came from (an Agent no connection here has: `not_allowed`). */
-  private async ask(agentId: string, path: ChatPath, op: Record<string, unknown>, signal: AbortSignal): Promise<Posted> {
+  /**
+   * `self` (the desk's start): who the Agent is, read through the connection it came from — and that connection and its generation, which
+   * the main thread keeps with the session (every turn of it is sent under them). Never rejects.
+   */
+  async self(payload: unknown): Promise<SelfReply | { refused: DeskRefusal }> {
+    try {
+      const op = selfOpOf(payload);
+      if (op === null) return { refused: "invalid" };
+      const signal = AbortSignal.timeout(this.o.ms ?? CHAT_MS);
+      let used: StoredKey | null = null;
+      const r = await this.ask(op.agentId, CHAT_SELF_PATH, { agentId: op.agentId }, signal, deskRefusalOf, (k) => void (used = k));
+      const who = r.ok ? selfAnswerOf(r.body) : null;
+      const key = used as StoredKey | null;
+      if (!r.ok) return this.told("self", { refused: r.why });
+      if (who === null || key === null) return this.told("self", { refused: "unavailable" });
+      return this.told("self", { ...who, connectionId: key.connectionId, generation: key.generation });
+    } catch {
+      return { refused: "unavailable" };
+    }
+  }
+
+  /**
+   * `turn`: one continuation of a finished desk turn, signed with the key of exactly the connection and generation the turn was made under
+   * (none kept here any more: `gone`). Its body is measured before anything is signed: one over the route's limit is never sent (the main
+   * thread cuts a turn so none is). Never rejects.
+   */
+  async turn(payload: unknown): Promise<TurnAnswer | { refused: DeskRefusal }> {
+    try {
+      const op = turnOpOf(payload);
+      if (op === null) return { refused: "invalid" };
+      const fields = turnFields(op, op);
+      if (turnBodyBytes(op.connectionId, op.generation, fields) > TURN_BODY_MAX) return this.told("turn", { refused: "invalid" });
+      let key: StoredKey | null;
+      try {
+        key = this.o.exactKey ? this.o.exactKey(op.connectionId, op.generation) : (this.o.keys().find((k) => k.connectionId === op.connectionId && k.generation === op.generation) ?? null);
+      } catch {
+        return this.told("turn", { refused: "unavailable" });
+      }
+      if (key === null) return this.told("turn", { refused: "gone" });
+      const r = await this.post(key, CHAT_TURN_PATH, fields, AbortSignal.timeout(this.o.ms ?? CHAT_MS), deskRefusalOf);
+      if (!r.ok) return this.told("turn", { refused: r.why });
+      const answer = turnAnswerOf(r.body);
+      return this.told("turn", answer ?? { refused: "unavailable" });
+    } catch {
+      return { refused: "unavailable" };
+    }
+  }
+
+  /**
+   * One request about `agentId`, signed with the key of the connection it came from (an Agent no connection here has: `not_allowed`);
+   * `refuse` maps the site's refusal, `using` is told the key it was signed with.
+   */
+  private async ask<R extends string = Refusal>(
+    agentId: string,
+    path: ChatPath,
+    op: Record<string, unknown>,
+    signal: AbortSignal,
+    refuse: Refuse<R> = refusalOf as Refuse<string> as Refuse<R>,
+    using?: (k: StoredKey) => void,
+  ): Promise<Posted<R | Refusal>> {
     const key = await this.keyFor(agentId, signal);
     // (review 2026-12-11) Not found because the list itself failed in passing (a timeout, a limit, after a worker restart): that failure,
     // never `not_allowed` — which ends the open chat for good.
     if (typeof key === "string") return { ok: false, why: key };
     if (key === null) return { ok: false, why: "not_allowed" };
-    const r = await this.post(key, path, op, signal);
+    using?.(key);
+    const r = await this.post(key, path, op, signal, refuse);
     // Refused for this connection: found again by the next list (paired again, it may be another connection's now).
     if (!r.ok && r.why === "not_allowed") this.via.delete(agentId);
     return r;
@@ -179,8 +300,8 @@ export class OwnChat {
     return "refused" in listed && listed.refused !== "not_allowed" ? listed.refused : null;
   }
 
-  /** One signed request to the configured site: its answer's body, or what it came to. Never rejects. */
-  private async post(key: StoredKey, path: ChatPath, op: Record<string, unknown>, signal: AbortSignal): Promise<Posted> {
+  /** One signed request to the configured site: its answer's body, or what it came to (`refuse` maps a refusal). Never rejects. */
+  private async post<R extends string = Refusal>(key: StoredKey, path: ChatPath, op: Record<string, unknown>, signal: AbortSignal, refuse: Refuse<R> = refusalOf as Refuse<string> as Refuse<R>): Promise<Posted<R | "unavailable">> {
     try {
       const body = signedBody(key, path, op, this.o.now?.() ?? new Date());
       const fetchFn = this.o.fetch ?? (globalThis.fetch as unknown as ChatFetch);
@@ -191,17 +312,22 @@ export class OwnChat {
       } catch {
         json = null;
       }
-      return res.status === 200 ? { ok: true, body: json } : { ok: false, why: refusalOf(res.status, json) };
+      return res.status === 200 ? { ok: true, body: json } : { ok: false, why: refuse(res.status, json) };
     } catch {
       return { ok: false, why: "unavailable" };
     }
   }
 
-  /** `answer`, its outcome's code logged: a send's refusal each time, a read's only when it changed (a poll failing on is said once). */
-  private told<T extends ReadAnswer | SendAnswer | Refused>(kind: "read" | "send", answer: T): T {
-    const outcome: Refusal | "ok" = "refused" in answer ? (answer as Refused).refused : "ok";
-    if (kind === "send" ? outcome !== "ok" : outcome !== this.lastRead) this.o.log?.(`chat ${kind} ${outcome}`);
-    if (kind === "read") this.lastRead = outcome;
+  /**
+   * `answer`, its outcome's code logged: a send's or a start's refusal each time; a read's or a turn's only when it changed (a poll, or a
+   * turn retried with a back-off, failing on is said once).
+   */
+  private told<T extends object>(kind: "read" | "send" | "self" | "turn", answer: T): T {
+    const outcome = "refused" in answer ? String((answer as { refused: unknown }).refused) : "ok";
+    if (kind === "read" || kind === "turn") {
+      if (outcome !== (this.last.get(kind) ?? "ok")) this.o.log?.(`chat ${kind} ${outcome}`);
+      this.last.set(kind, outcome);
+    } else if (outcome !== "ok") this.o.log?.(`chat ${kind} ${outcome}`);
     return answer;
   }
 }

@@ -6,8 +6,9 @@ import { createPublicKey, verify, type KeyObject } from "node:crypto";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import { describe, test } from "node:test";
 import { newKey, publicKeyOf, type StoredKey } from "../../connector/src/protocol/key.ts";
-import { CHAT_READ_PATH, CHAT_SEND_PATH, chatMessage, OwnChat, readOpOf, refusalOf, sendOpOf, signedBody, type ChatFetch } from "../src/chat.ts";
+import { CHAT_READ_PATH, CHAT_SELF_PATH, CHAT_SEND_PATH, CHAT_TURN_PATH, chatMessage, OwnChat, readOpOf, refusalOf, sendOpOf, signedBody, type ChatFetch } from "../src/chat.ts";
 import { readAnswerOf, readOutcome, refusalIn, sendOutcome } from "../src/chat-shape.ts";
+import { turnBodyBytes, turnFields } from "../src/desk-wire.ts";
 
 const SITE = "https://haiyo.test";
 const NOW = new Date("2026-12-11T08:00:00.000Z");
@@ -240,14 +241,21 @@ describe("the owner's own chat: the worker's requests", () => {
         { seq: -1, from: "owner", text: "bad seq", at: "x", attachments: [] },
         { seq: 4, from: "system", text: "a notice", at: "x", attachments: [] },
         { seq: 5, from: "owner", text: 7, at: "x" },
+        { seq: 6, from: "owner", text: "桌面上问的", at: "2026-12-11T08:01:00.000Z", attachments: [], desk: true },
+        { seq: 7, from: "agent", text: "not a mark", at: "2026-12-11T08:01:00.000Z", attachments: [], desk: "yes" },
       ],
       older: "yes",
       latest: 5.5,
       extra: true,
     });
+    // The desk mark: carried when the site says it (`desk: true`), else none — a site from before it says nothing.
     assert.deepEqual(answer, {
       agents: [{ agentId: "a-1", name: "小海" }],
-      messages: [{ seq: 3, from: "agent", text: "好的", at: "2026-12-11T08:00:00.000Z", attachments: ["plan.pdf"] }],
+      messages: [
+        { seq: 3, from: "agent", text: "好的", at: "2026-12-11T08:00:00.000Z", attachments: ["plan.pdf"], desk: false },
+        { seq: 6, from: "owner", text: "桌面上问的", at: "2026-12-11T08:01:00.000Z", attachments: [], desk: true },
+        { seq: 7, from: "agent", text: "not a mark", at: "2026-12-11T08:01:00.000Z", attachments: [], desk: false },
+      ],
       older: false,
       latest: null,
     });
@@ -280,6 +288,125 @@ describe("the owner's own chat: the worker's requests", () => {
     assert.deepEqual(logs, ["chat send limited", "chat read unavailable", "chat read ok"]);
     const sigs = net.asked.map((x) => x.body.sig);
     for (const l of logs) for (const bad of ["秘密", "小海", "a-1", TXN, k.connectionId, ...sigs]) assert.ok(!l.includes(bad), l);
+  });
+});
+
+describe("the desk session: the worker's two requests", () => {
+  const A = keyOf("aaaaaaaa-0000-4000-8000-000000000001", 3);
+  const B = keyOf("bbbbbbbb-0000-4000-8000-000000000002", 1);
+  const turnOp = (over: Record<string, unknown> = {}) => ({ connectionId: A.connectionId, generation: 3, agentId: "a-1", turn: "s-1/7", more: 0, endedAt: "2026-12-12T09:00:00.000Z", said: "你好", answer: "你好呀", ...over });
+
+  test("self: through the connection the Agent came from, signed for its path; who the Agent is, with that connection and generation", async () => {
+    // Two connections here; the Agent comes through A.
+    const net = network((x) =>
+      x.payload.agentId === undefined
+        ? { body: { agents: x.payload.connectionId === A.connectionId ? [{ agentId: "a-1", name: "小海" }] : [] } }
+        : { body: { name: "小海", persona: "简短", appellation: "老板", ownerName: "星空", notes: "- 笔记", extra: "dropped" } },
+    );
+    const c = chat([B, A], net.fetch);
+    assert.deepEqual(await c.self({ agentId: "a-1" }), { name: "小海", persona: "简短", appellation: "老板", ownerName: "星空", notes: "- 笔记", connectionId: A.connectionId, generation: 3 });
+    const asked = net.asked.at(-1)!;
+    assert.equal(asked.url, `${SITE}${CHAT_SELF_PATH}`);
+    assert.deepEqual(asked.payload, { connectionId: A.connectionId, generation: 3, at: NOW.toISOString(), agentId: "a-1" });
+    assert.equal(signedBy(A, CHAT_SELF_PATH, asked.body), true);
+    assert.equal(signedBy(A, CHAT_READ_PATH, asked.body), false);
+    // The same key selection as a read: an Agent of no connection here is not_allowed (nothing but the lists asked).
+    net.asked.length = 0;
+    assert.deepEqual(await c.self({ agentId: "nobody" }), { refused: "not_allowed" });
+    assert.ok(net.asked.every((x) => x.payload.agentId === undefined));
+    assert.deepEqual(await c.self({ agentId: "" }), { refused: "invalid" });
+  });
+
+  test("self refused as the site says — its 403 `paused` its own word; an answer not of the contract's shape is unavailable", async () => {
+    let answer: { status?: number; body?: unknown } = {};
+    const net = network((x) => (x.payload.agentId === undefined ? { body: { agents: [{ agentId: "a-1", name: "小海" }] } } : answer));
+    const c = chat([A], net.fetch);
+    for (const [status, refused] of [[403, "paused"], [403, "not_allowed"], [403, "account"], [429, "limited"], [400, "invalid"]] as const) {
+      answer = { status, body: { refused } };
+      assert.deepEqual(await c.self({ agentId: "a-1" }), { refused });
+    }
+    answer = { status: 429, body: { refused: "paused" } };
+    assert.deepEqual(await c.self({ agentId: "a-1" }), { refused: "unavailable" });
+    answer = { body: { name: "小海", persona: 5 } };
+    assert.deepEqual(await c.self({ agentId: "a-1" }), { refused: "unavailable" });
+  });
+
+  test("turn: signed with exactly the turn's connection and generation — never the key the Agent comes through now; the site's seqs back", async () => {
+    const net = network(() => ({ body: { seqs: [41, 42] } }));
+    // The Agent is listed through B now; the turn was made under A (generation 3): it goes under A.
+    const c = new OwnChat({ site: SITE, keys: () => [B, A], fetch: net.fetch, now: () => NOW });
+    assert.deepEqual(await c.turn(turnOp({ extra: "never sent" })), { seqs: [41, 42] });
+    assert.equal(net.asked.length, 1, "no list asked: the binding is the turn's own");
+    const asked = net.asked[0]!;
+    assert.equal(asked.url, `${SITE}${CHAT_TURN_PATH}`);
+    assert.deepEqual(asked.payload, { connectionId: A.connectionId, generation: 3, at: NOW.toISOString(), agentId: "a-1", turn: "s-1/7", more: 0, endedAt: "2026-12-12T09:00:00.000Z", said: "你好", answer: "你好呀" });
+    assert.equal(signedBy(A, CHAT_TURN_PATH, asked.body), true);
+    // The signature's `at` is the request's own; the turn's time is `endedAt`.
+    assert.notEqual(asked.payload.at, asked.payload.endedAt);
+    assert.deepEqual(await c.turn(turnOp({ answer: null, more: 2 })), { seqs: [41, 42] });
+    assert.equal(net.asked[1]!.payload.answer, null);
+  });
+
+  test("turn: no key here for that connection, or for that generation of it — `gone`, nothing asked; a key store that cannot be read now — `unavailable`", async () => {
+    const net = network(() => ({ body: { seqs: [1] } }));
+    const c = chat([A], net.fetch);
+    assert.deepEqual(await c.turn(turnOp({ generation: 2 })), { refused: "gone" });
+    assert.deepEqual(await c.turn(turnOp({ connectionId: B.connectionId, generation: 1 })), { refused: "gone" });
+    assert.equal(net.asked.length, 0);
+    const unreadable = new OwnChat({
+      site: SITE,
+      keys: () => [],
+      exactKey: () => {
+        throw new Error("the store is locked");
+      },
+      fetch: net.fetch,
+    });
+    assert.deepEqual(await unreadable.turn(turnOp()), { refused: "unavailable" });
+    const exact = new OwnChat({ site: SITE, keys: () => [], exactKey: (cid, g) => (cid === A.connectionId && g === 3 ? A : null), fetch: net.fetch, now: () => NOW });
+    assert.deepEqual(await exact.turn(turnOp()), { seqs: [1] });
+  });
+
+  test("turn: refused as the site says (`paused` its own word); not of the contract's shape, or a body over the route's limit, never sent", async () => {
+    let answer: { status?: number; body?: unknown } = {};
+    const net = network(() => answer);
+    const c = chat([A], net.fetch);
+    for (const [status, refused] of [[403, "paused"], [403, "not_allowed"], [429, "limited"], [400, "invalid"]] as const) {
+      answer = { status, body: { refused } };
+      assert.deepEqual(await c.turn(turnOp()), { refused });
+    }
+    answer = { body: { seqs: ["1"] } };
+    assert.deepEqual(await c.turn(turnOp()), { refused: "unavailable" });
+    const sent = net.asked.length;
+    for (const bad of [undefined, {}, turnOp({ more: -1 }), turnOp({ turn: "" }), turnOp({ said: 5 }), turnOp({ answer: 5 }), turnOp({ generation: "3" }), turnOp({ said: "字".repeat(90_000) })]) {
+      assert.deepEqual(await c.turn(bad), { refused: "invalid" }, JSON.stringify(bad)?.slice(0, 80));
+    }
+    assert.equal(net.asked.length, sent);
+  });
+
+  test("the body the main thread measures is, to the byte, the body the worker signs — quotes, backslashes, controls, emoji and a lone surrogate included", () => {
+    const k = keyOf("cccccccc-0000-4000-8000-000000000003", 12);
+    const texts = ["", "plain", '引"号\\和\n换行\t', "\u0001\u001f\u007f", "😀🎉", "\ud800 lone", "a".repeat(1000)];
+    for (const said of texts) {
+      for (const answer of [null, ...texts]) {
+        for (const more of [0, 9, 10, 123]) {
+          const fields = turnFields({ agentId: "a-1", turn: "s-1/2", endedAt: NOW.toISOString() }, { more, said, answer });
+          assert.equal(turnBodyBytes(k.connectionId, k.generation, fields), Buffer.byteLength(signedBody(k, CHAT_TURN_PATH, fields, NOW), "utf8"), JSON.stringify([said, answer, more]));
+        }
+      }
+    }
+  });
+
+  test("nothing of a desk request is logged: codes only, a turn failing on said once", async () => {
+    const logs: string[] = [];
+    let down = true;
+    const net = network((x) => (down ? { status: 503 } : x.payload.agentId !== undefined && x.url.endsWith("/self") ? { status: 403, body: { refused: "paused" } } : x.url.endsWith("/turn") ? { body: { seqs: [1] } } : { body: { agents: [{ agentId: "a-1", name: "小海" }] } }));
+    const c = chat([A], net.fetch, { log: (t) => void logs.push(t) });
+    for (let i = 0; i < 3; i++) await c.turn(turnOp({ said: "秘密的话" }));
+    down = false;
+    await c.turn(turnOp({ said: "秘密的话" }));
+    await c.self({ agentId: "a-1" });
+    assert.deepEqual(logs, ["chat turn unavailable", "chat turn ok", "chat self paused"]);
+    for (const l of logs) for (const bad of ["秘密", "小海", "a-1", "s-1", A.connectionId]) assert.ok(!l.includes(bad), l);
   });
 });
 

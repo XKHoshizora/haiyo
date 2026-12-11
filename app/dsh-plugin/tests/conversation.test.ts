@@ -5,7 +5,7 @@ import { describe, test } from "node:test";
 import type { ChatRow } from "../src/chat-shape.ts";
 import { EMPTY_TALK, FAILS_SAID, isSendKey, mergeRows, newTxn, nextCursor, readNote, readOp, sending, talk, when, type Talk, type TalkEvent } from "../src/client/conversation.ts";
 
-const row = (seq: number, from: "owner" | "agent" = "agent", text = `row ${seq}`): ChatRow => ({ seq, from, text, at: "2026-12-11T08:00:00.000Z", attachments: [] });
+const row = (seq: number, from: "owner" | "agent" = "agent", text = `row ${seq}`): ChatRow => ({ seq, from, text, at: "2026-12-11T08:00:00.000Z", attachments: [], desk: false });
 const run = (events: TalkEvent[], from: Talk = EMPTY_TALK): Talk => events.reduce(talk, from);
 const seqs = (t: Talk): number[] => t.rows.map((r) => r.seq);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;

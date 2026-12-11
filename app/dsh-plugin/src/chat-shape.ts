@@ -24,6 +24,8 @@ export interface ChatRow {
   text: string;
   at: string;
   attachments: string[];
+  /** Said at the desk, in a DeepSeek Harness session of the Agent (docs/design/2026-12-12-dsh-native-session.md): the page marks it. */
+  desk: boolean;
 }
 /** A read's answer. Without an Agent asked for only `agents` is meaningful. */
 export interface ReadAnswer {
@@ -44,7 +46,8 @@ export const isSeq = (v: unknown): v is number => typeof v === "number" && Numbe
 function rowOf(v: unknown): ChatRow | null {
   if (!isRecord(v) || !isSeq(v.seq) || (v.from !== "owner" && v.from !== "agent") || typeof v.text !== "string" || typeof v.at !== "string") return null;
   const attachments = Array.isArray(v.attachments) ? v.attachments.filter((a): a is string => typeof a === "string") : [];
-  return { seq: v.seq, from: v.from, text: v.text, at: v.at, attachments };
+  // (A site from before the desk mark says none: such a row was not said at the desk.)
+  return { seq: v.seq, from: v.from, text: v.text, at: v.at, attachments, desk: v.desk === true };
 }
 
 /** A read answer in the contract's shape (an entry that is not one left out); null when it is not one at all. */
@@ -79,4 +82,70 @@ export function sendOutcome(v: unknown): Outcome<number> {
   const why = refusalIn(v);
   if (why !== null) return { ok: false, why };
   return isRecord(v) && isSeq(v.seq) ? { ok: true, value: v.seq } : { ok: false, why: "unavailable" };
+}
+
+// ---- the desk session (docs/design/2026-12-12-dsh-native-session.md) ------------------------------------------------------------------
+
+/**
+ * What a desk request came to when the site did not answer with the thing asked for: the chat's refusals, and two of its own —
+ * `paused` (the site's word for an Agent its owner paused: a turn waits for it, a start says it) and `gone` (no key here for the binding a
+ * turn was made under: disconnected here, or paired again — that turn can never be sent).
+ */
+export const DESK_REFUSALS = [...REFUSALS, "paused", "gone"] as const;
+export type DeskRefusal = (typeof DESK_REFUSALS)[number];
+
+/** The desk refusal `v` says (one that is none of them: `unavailable`); null when it says none. */
+export function deskRefusalIn(v: unknown): DeskRefusal | null {
+  if (!isRecord(v) || v.refused === undefined) return null;
+  return DESK_REFUSALS.find((r) => r === v.refused) ?? "unavailable";
+}
+
+/** Who the Agent is, as `/chat/self` says it: what the desk session's one prompt section is made of. */
+export interface SelfAnswer {
+  name: string;
+  persona: string;
+  /** How the Agent calls its owner; null when the owner set none. */
+  appellation: string | null;
+  ownerName: string;
+  /** The site's own notes passage for the owner's own chat (empty when there is nothing, or memory is off). */
+  notes: string;
+}
+/** …and the binding it was read through, as the worker hands it to the main thread (the snapshot keeps both). */
+export interface SelfReply extends SelfAnswer {
+  connectionId: string;
+  generation: number;
+}
+
+/** `/chat/self`'s answer in the contract's shape; null when it is not one. */
+export function selfAnswerOf(v: unknown): SelfAnswer | null {
+  if (!isRecord(v)) return null;
+  const { name, persona, appellation, ownerName, notes } = v;
+  if (typeof name !== "string" || name.trim() === "" || typeof persona !== "string" || typeof ownerName !== "string" || typeof notes !== "string") return null;
+  if (appellation !== null && typeof appellation !== "string") return null;
+  return { name, persona, appellation, ownerName, notes };
+}
+
+/** A self reply as the worker hands it on; null when it is not one. */
+export function selfReplyOf(v: unknown): SelfReply | null {
+  const who = selfAnswerOf(v);
+  if (who === null || !isRecord(v) || !isId(v.connectionId) || !isSeq(v.generation)) return null;
+  return { ...who, connectionId: v.connectionId, generation: v.generation };
+}
+
+/** `/chat/turn`'s answer: the `seq`s the site stored the turn's messages at. */
+export interface TurnAnswer {
+  seqs: number[];
+}
+export function turnAnswerOf(v: unknown): TurnAnswer | null {
+  return isRecord(v) && Array.isArray(v.seqs) && v.seqs.every(isSeq) ? { seqs: [...(v.seqs as number[])] } : null;
+}
+
+export type DeskOutcome<T> = { ok: true; value: T } | { ok: false; why: DeskRefusal };
+
+/** A desk answer's outcome, decoded with `of`: its value, or why not (a shape that is none: `unavailable`). */
+export function deskOutcome<T>(v: unknown, of: (v: unknown) => T | null): DeskOutcome<T> {
+  const why = deskRefusalIn(v);
+  if (why !== null) return { ok: false, why };
+  const value = of(v);
+  return value === null ? { ok: false, why: "unavailable" } : { ok: true, value };
 }

@@ -46,6 +46,10 @@ export interface ModelReply {
 export const PAGE_NAMES = ["status", "pair-start", "pair-status", "routes", "set-route", "disconnect", "chat-read", "chat-send"] as const;
 export type PageName = (typeof PAGE_NAMES)[number];
 
+/** What the main thread asks the worker for the desk session (never the page: these have no route). */
+export const DESK_NAMES = ["self", "turn"] as const;
+export type DeskName = (typeof DESK_NAMES)[number];
+
 /** A page call's answer, as DSH's connection carries it (`server-response.result`). */
 export type PageResult = { ok: true; value: unknown } | { ok: false; error: { code: string; message: string; details: Record<string, never> } };
 export const pageOk = (value: unknown): PageResult => ({ ok: true, value });
@@ -59,11 +63,12 @@ export type ToMain =
   | { op: "reply"; id: number; result: PageResult }
   | { op: "log"; level: "info" | "warn"; text: string };
 
-/** Main thread → worker. */
+/** Main thread → worker. A `desk` request is answered with `reply`, as a page call is. */
 export type ToWorker =
   | ({ op: "llm-result"; id: number } & ModelReply)
   | { op: "default-route-result"; id: number; route: Route | null }
-  | { op: "page"; id: number; name: PageName; payload: unknown };
+  | { op: "page"; id: number; name: PageName; payload: unknown }
+  | { op: "desk"; id: number; name: DeskName; payload: unknown };
 
 /** What the worker is started with. */
 export interface WorkerConfig {
