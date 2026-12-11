@@ -177,18 +177,21 @@ export function runChild(launcher: Launcher, job: ChildJob, bytes: Uint8Array, s
       const died = (why: string) => resolve({ how: "died", why });
       if (ending === "overflow") return died("too much output");
       if (spawnError !== null) return died(`spawn ${spawnError}`);
-      // How it ended says more than a header it never finished: a start that failed ends on a signal or a status of its own.
-      const ended = killedBy !== null ? `signal ${killedBy}` : code !== 0 && code !== null ? `exit ${code}` : null;
+      // The header ends at the first newline, but the page that follows it has no end mark of its own. Even a complete
+      // header and readable bytes can be the beginning of a longer page when the child ran out of memory or was killed.
+      // Only a clean exit tells us the page is all there. A refusal written by the reader exits cleanly too.
+      if (killedBy !== null) return died(`signal ${killedBy}`);
+      if (code !== 0) return died(code === null ? "no exit status" : `exit ${code}`);
       const out = Buffer.concat(chunks);
       const line = out.indexOf(0x0a);
-      if (line < 0) return died(ended ?? "no header");
+      if (line < 0) return died("no header");
       let header: unknown;
       try {
         header = JSON.parse(out.subarray(0, line).toString("utf8"));
       } catch {
-        return died(ended ?? "a header that is not JSON");
+        return died("a header that is not JSON");
       }
-      if (typeof header !== "object" || header === null || Array.isArray(header)) return died(ended ?? "a header that is not an object");
+      if (typeof header !== "object" || header === null || Array.isArray(header)) return died("a header that is not an object");
       resolve({ how: "answered", header: header as Record<string, unknown>, body: out.subarray(line + 1) });
     });
     child.stdin.end(Buffer.concat([Buffer.from(`${JSON.stringify({ ...job, bytes: bytes.length })}\n`), bytes]));
