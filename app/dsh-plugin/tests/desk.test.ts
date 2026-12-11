@@ -646,7 +646,7 @@ describe("the desk session, on the main thread", () => {
       // Its first part all white space (the visible word only in a continuation): the site would refuse it — not sent.
       turnOf(d, "s-1", 2, `${" ".repeat(300_000)}尾`, null);
       await flush(60);
-      assert.deepEqual(site.turns, []);
+      assert.equal(site.turns.length, 0);
       assert.deepEqual(d.status().agents["a-1"], { sessions: 1, waiting: 0, stuck: 1, writeFailed: false });
     });
 
@@ -773,6 +773,80 @@ describe("the desk session, on the main thread", () => {
       assert.deepEqual(site.stored, ["一", "答一", "二", "答二"]);
       assert.equal(site.turns.filter((t) => t.turn === "s-1/2").length, 2);
       assert.deepEqual(waitingFile().waiting, []);
+    });
+
+    test("a waiting list that exists but cannot be read or parsed is left as it is — never written over — and said; read again before any save, and once it can be, what waited there goes first, then what came meanwhile", async () => {
+      const d0 = desk();
+      await d0.start({ agentId: "a-1" });
+      site.next.push(() => pageOk({ refused: "unavailable" }));
+      turnOf(d0, "s-1", 1, "一", null);
+      await flush();
+      d0.dispose();
+      const file = join(dir, "desk-waiting.json");
+      const good = readFileSync(file, "utf8");
+      assert.ok(good.includes("一"));
+      site.turns.length = 0;
+      for (const broken of ["{not json", "[1, 2]"]) {
+        writeFileSync(file, broken);
+        const d = desk();
+        await flush();
+        assert.equal(d.status().writeFailed, true, broken);
+        turnOf(d, "s-1", 2, "二", null);
+        await flush();
+        assert.equal(readFileSync(file, "utf8"), broken, "never written over");
+        assert.equal(site.turns.length, 0, "nothing sent while what waited before is unknown");
+        assert.equal(d.status().agents["a-1"]!.writeFailed, true);
+        d.dispose();
+      }
+      // Readable again (put back as it was): read before anything is written — its turn first, then the one that came meanwhile.
+      const d2 = desk();
+      turnOf(d2, "s-1", 3, "三", null);
+      await flush();
+      assert.equal(site.turns.length, 0);
+      writeFileSync(file, good);
+      assert.equal(d2.status().writeFailed, false);
+      await flush();
+      assert.deepEqual(site.turns.map((t) => [t.turn, t.said]), [
+        ["s-1/1", "一"],
+        ["s-1/3", "三"],
+      ]);
+      assert.deepEqual(waitingFile().waiting, []);
+    });
+
+    test("a waiting list that is a folder, not a file: never written over, said; only a missing file is a fresh start", async () => {
+      mkdirSync(join(dir, "desk-waiting.json"));
+      const d = desk();
+      await d.start({ agentId: "a-1" });
+      turnOf(d, "s-1", 1, "一", null);
+      await flush();
+      assert.equal(d.status().writeFailed, true);
+      assert.equal(site.turns.length, 0);
+      rmSync(join(dir, "desk-waiting.json"), { recursive: true });
+      // Gone now: a fresh start — and what came meanwhile goes.
+      assert.equal(d.status().writeFailed, false);
+      await flush();
+      assert.deepEqual(site.turns.map((t) => t.said), ["一"]);
+    });
+
+    test("the sessions file that exists but cannot be read: left as it is; a start says `write` and makes nothing remembered; read again later, its sessions come back — with their sections", async () => {
+      const d0 = desk();
+      await d0.start({ agentId: "a-1" });
+      d0.dispose();
+      const file = join(dir, "desk-sessions.json");
+      const good = readFileSync(file, "utf8");
+      writeFileSync(file, "{not json");
+      const live = new FakeAgent("s-1");
+      dsh.agents.set("s-1", live);
+      const d = desk();
+      assert.equal(live.sections.length, 0);
+      assert.equal(d.status().writeFailed, true);
+      assert.deepEqual(await d.start({ agentId: "a-1" }), { ok: false, why: "write" });
+      assert.equal(readFileSync(file, "utf8"), "{not json");
+      writeFileSync(file, good);
+      const s = d.status();
+      assert.equal(s.writeFailed, false);
+      assert.equal(s.agents["a-1"]!.sessions, 1);
+      assert.equal(live.active.length, 1, "the section restored once it is known");
     });
 
     test("a write that fails is said (and the turn still sent); said no more once one succeeds", async () => {

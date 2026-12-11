@@ -1,6 +1,6 @@
 import { isId, isSeq } from "./chat-shape.ts";
 import { isRecord } from "./protocol.ts";
-import { readWhole, writeWhole } from "./state.ts";
+import { readKept, writeWhole } from "./state.ts";
 
 /**
  * THE DESK SESSIONS THIS COMPUTER STARTED (docs/design/2026-12-12-dsh-native-session.md §2), on the main thread: for each native session
@@ -10,7 +10,8 @@ import { readWhole, writeWhole } from "./state.ts";
  *
  * Kept in `<dataDir>/desk-sessions.json`, written whole, only at a start: the owner's own words about his Agent, on his computer, in the
  * plugin's own folder — never in a log. A write that fails is answered `false` and nothing changes in memory either: a session that could
- * not be remembered is not one of these (the start says so and opens nothing).
+ * not be remembered is not one of these (the start says so and opens nothing). Only a MISSING file is a fresh start: one that is there
+ * and cannot be read or parsed is never written over — it is read again before any write (`retry`), and until then `failed` says so.
  */
 
 /** One desk session, as its start found the Agent. */
@@ -33,18 +34,34 @@ function snapshotOf(v: unknown): Snapshot | null {
 
 export class SnapshotFile {
   private readonly path: string;
-  private sessions: Map<string, Snapshot>;
+  private sessions = new Map<string, Snapshot>();
+  private loaded = false;
 
   constructor(path: string) {
     this.path = path;
-    this.sessions = new Map();
-    const v = readWhole(path);
-    if (isRecord(v) && isRecord(v.sessions)) {
-      for (const [id, s] of Object.entries(v.sessions)) {
+    this.retry();
+  }
+
+  /** The file is there and could not be read: what it holds is unknown here (and it is not written over). */
+  get failed(): boolean {
+    return !this.loaded;
+  }
+
+  /** Reads the file once more when it could not be read: true once what it holds is known. */
+  retry(): boolean {
+    if (this.loaded) return true;
+    const r = readKept(this.path);
+    if (r.state === "failed" || (r.state === "read" && !(isRecord(r.value) && isRecord(r.value.sessions)))) return false;
+    const sessions = new Map<string, Snapshot>();
+    if (r.state === "read") {
+      for (const [id, s] of Object.entries((r.value as { sessions: Record<string, unknown> }).sessions)) {
         const snap = snapshotOf(s);
-        if (isId(id) && snap !== null) this.sessions.set(id, snap);
+        if (isId(id) && snap !== null) sessions.set(id, snap);
       }
     }
+    this.sessions = sessions;
+    this.loaded = true;
+    return true;
   }
 
   get(sessionId: string): Snapshot | undefined {
@@ -55,13 +72,15 @@ export class SnapshotFile {
     return [...this.sessions.entries()];
   }
 
-  /** Remembers `sessionId`: true once it is on disk; false — and not remembered — when it could not be written. */
+  /** Remembers `sessionId`: true once it is on disk; false — and not remembered — when it could not be written (or the file not read). */
   put(sessionId: string, snapshot: Snapshot): boolean {
+    if (!this.retry()) return false;
     return this.save(new Map(this.sessions).set(sessionId, snapshot));
   }
 
   /** Forgets `sessionId` (a start undone at its last step): true once that is on disk. */
   remove(sessionId: string): boolean {
+    if (!this.retry()) return false;
     const next = new Map(this.sessions);
     next.delete(sessionId);
     return this.save(next);

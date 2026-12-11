@@ -90,3 +90,22 @@ export function readWhole(path: string): unknown {
     return undefined;
   }
 }
+
+/**
+ * The JSON at `path`, telling apart the two ways of having none (the desk's files, src/desk-store.ts and src/desk-queue.ts): `missing` —
+ * no such file, a fresh start — and `failed` — a file is there and cannot be read or parsed now (locked, a folder, cut short): what it
+ * holds is unknown, so it must not be written over.
+ */
+export function readKept(path: string): { state: "missing" } | { state: "failed" } | { state: "read"; value: unknown } {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (e) {
+    return (e as { code?: unknown } | null)?.code === "ENOENT" ? { state: "missing" } : { state: "failed" };
+  }
+  try {
+    return { state: "read", value: JSON.parse(text) as unknown };
+  } catch {
+    return { state: "failed" };
+  }
+}

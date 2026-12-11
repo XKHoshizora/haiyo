@@ -112,6 +112,12 @@ export class Desk {
 
   /** At load: the section on every remembered session whose agent is live already; what waited is sent. Never throws. */
   load(): void {
+    this.restore();
+    this.queue.start();
+  }
+
+  /** The section on every remembered session whose agent is live (once per live agent). */
+  private restore(): void {
     try {
       const agents = this.service("agents");
       for (const [sessionId, snapshot] of this.snapshots.all()) {
@@ -125,7 +131,6 @@ export class Desk {
     } catch {
       this.o.log("warn", "desk sections not restored");
     }
-    this.queue.start();
   }
 
   /** The plugin goes: no more requests; every section it put on a live agent taken away again (a later load puts it back). */
@@ -143,9 +148,18 @@ export class Desk {
     this.gathered.clear();
   }
 
-  /** `desk-status`: per Agent, its desk sessions, turns waiting and turns that stayed only in DeepSeek Harness. */
+  /**
+   * `desk-status`: per Agent, its desk sessions, turns waiting and turns that stayed only in DeepSeek Harness; `writeFailed` when either
+   * file here could not be read or written. A file that could not be read is read again first (the page asks every few seconds): known
+   * at last, its sessions get their sections and what waited in it is sent.
+   */
   status(): { agents: Record<string, DeskCounts>; writeFailed: boolean } {
-    const writeFailed = this.queue.writeFailed;
+    if (!this.disposed) {
+      const known = !this.snapshots.failed;
+      if (this.snapshots.retry() && !known) this.restore();
+      this.queue.retry();
+    }
+    const writeFailed = this.queue.writeFailed || this.queue.failed || this.snapshots.failed;
     const agents: Record<string, DeskCounts> = {};
     const entry = (agentId: string): DeskCounts => (agents[agentId] ??= { sessions: 0, waiting: 0, stuck: 0, writeFailed });
     for (const [, s] of this.snapshots.all()) entry(s.agentId).sessions += 1;

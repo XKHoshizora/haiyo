@@ -1,7 +1,7 @@
 import { deskOutcome, isId, isSeq, turnAnswerOf, type DeskRefusal } from "./chat-shape.ts";
 import { partsOf, turnFields, visible, type WireTurn } from "./desk-wire.ts";
 import { isRecord, type PageResult } from "./protocol.ts";
-import { readWhole, writeWhole } from "./state.ts";
+import { readKept, writeWhole } from "./state.ts";
 import { realClock, type Clock } from "./supervisor.ts";
 
 /**
@@ -23,7 +23,9 @@ import { realClock, type Clock } from "./supervisor.ts";
  *  - Given up, and counted for the page (「只留在了 DeepSeek Harness」), kept as that count only (the turn itself is in the native
  *    session): a turn the site will never take (`invalid`); a turn whose first part shows nothing (the site refuses such a first part); and
  *    every waiting turn of a binding THIS computer knows is gone — its key list read, no key for that connection and generation (`gone`).
- *  - A write that fails is said on the page (`writeFailed`): until one succeeds, what waits is in memory only.
+ *  - A write that fails is said on the page (`writeFailed`): until one succeeds, what waits is in memory only. Only a MISSING file is an
+ *    empty list: one that is there and cannot be read or parsed is never written over, and nothing is sent until it is read (its turns are
+ *    older) — it is read again before any write (`retry`, also each time the page asks how things stand), and `failed` says so meanwhile.
  */
 
 /** A turn as it waits: the wire's turn and how many of its continuations the site has taken. */
@@ -73,6 +75,8 @@ export class DeskQueue {
   private stuck: Record<string, number> = {};
   private readonly lanes = new Map<string, Lane>();
   private stopped = true;
+  /** The file's content is known (it was read, or there is none). */
+  private loaded = false;
   /** The last write did not reach the disk. */
   writeFailed = false;
 
@@ -80,19 +84,54 @@ export class DeskQueue {
     this.o = o;
     this.clock = o.clock ?? realClock;
     this.times = { longMs: SENDING.longMs, ...(o.times ?? SENDING) };
-    const v = readWhole(o.path);
-    if (isRecord(v)) {
-      for (const t of Array.isArray(v.waiting) ? v.waiting : []) {
-        const w = waitingOf(t);
-        if (w !== null) this.waiting.push(w);
-      }
-      if (isRecord(v.stuck)) for (const [agentId, n] of Object.entries(v.stuck)) if (isId(agentId) && isSeq(n) && n > 0) this.stuck[agentId] = n;
-    }
+    this.load();
   }
 
-  /** Sending begins (what waited since the last run of the app included), every binding in its own lane. */
+  /** The file is there and could not be read: nothing is sent or written until it can be (`retry`). */
+  get failed(): boolean {
+    return !this.loaded;
+  }
+
+  /**
+   * Reads the file once more when it could not be read — then what it held goes first, before what came meanwhile (newer), the result is
+   * written and sending begins. True once the file's content is known. Never writes over a file it could not read.
+   */
+  retry(): boolean {
+    if (this.loaded) return true;
+    if (!this.load()) return false;
+    this.save();
+    this.kickAll();
+    return true;
+  }
+
+  /**
+   * The file into memory — only a missing file is an empty list; one there that cannot be read or parsed (or is not a list's shape) leaves
+   * `loaded` false. Turns added before it could be read come after its own.
+   */
+  private load(): boolean {
+    const r = readKept(this.o.path);
+    if (r.state === "failed" || (r.state === "read" && !isRecord(r.value))) return false;
+    const v = r.state === "read" ? (r.value as Record<string, unknown>) : {};
+    const waiting: WaitingTurn[] = [];
+    for (const t of Array.isArray(v.waiting) ? v.waiting : []) {
+      const w = waitingOf(t);
+      if (w !== null) waiting.push(w);
+    }
+    const stuck: Record<string, number> = { ...this.stuck };
+    if (isRecord(v.stuck)) for (const [agentId, n] of Object.entries(v.stuck)) if (isId(agentId) && isSeq(n) && n > 0) stuck[agentId] = (stuck[agentId] ?? 0) + n;
+    this.waiting = [...waiting, ...this.waiting];
+    this.stuck = stuck;
+    this.loaded = true;
+    return true;
+  }
+
+  /** Sending begins (what waited since the last run of the app included), every binding in its own lane — once the file is known. */
   start(): void {
     this.stopped = false;
+    this.kickAll();
+  }
+
+  private kickAll(): void {
     for (const binding of new Set(this.waiting.map(bindingOf))) this.kick(binding);
   }
 
@@ -105,11 +144,13 @@ export class DeskQueue {
     }
   }
 
-  /** A finished turn, appended and written, then sent in its binding's order. */
+  /** A finished turn, appended and written, then sent in its binding's order (the file read again first, when it could not be). */
   add(turn: WireTurn): void {
     this.waiting.push({ ...turn, sent: 0 });
-    this.save();
-    this.kick(bindingOf(turn));
+    if (this.retry()) {
+      this.save();
+      this.kick(bindingOf(turn));
+    }
   }
 
   /** Per Agent: turns waiting, and turns that stayed only in DeepSeek Harness. */
@@ -129,6 +170,8 @@ export class DeskQueue {
 
   /** The binding's sending, unless it is under way or its retry is due later. */
   private kick(binding: string): void {
+    // (What waited in a file not read yet is older than anything here: nothing is sent before it is known.)
+    if (!this.loaded) return;
     const lane = this.lane(binding);
     if (this.stopped || lane.running || lane.timer !== null) return;
     void this.drain(binding, lane).catch(() => {
@@ -236,6 +279,7 @@ export class DeskQueue {
   }
 
   private save(): void {
+    if (!this.loaded) return;
     const ok = writeWhole(this.o.path, { waiting: this.waiting, stuck: this.stuck });
     if (!ok && !this.writeFailed) this.o.log?.("warn", "desk waiting list not written");
     this.writeFailed = !ok;
