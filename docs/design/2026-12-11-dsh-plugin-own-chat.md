@@ -1,54 +1,66 @@
 # The Haiyo page in DeepSeek Harness shows and writes the owner's own chat with the Agent
 
-Status: design for review (2026-12-11). Not built. Adds to `2026-12-11-dsh-desktop-plugin.md` (revision 2, built and walked live).
-Owner's decision (2026-12-11): the page should show the conversation and take input — the narrow form: **only the owner's own
-one-to-one chat with this Agent** — and "the record must stay, like the conversations in the app's sidebar".
+Status: **revision 2 (2026-12-11), to be built.** Owner's decision (2026-12-11): the page shows the conversation and takes input —
+only the owner's own one-to-one chat with this Agent — and the record stays (it is Haiyo's own conversation, the same one the web
+and the phone show; nothing is added to the app's workspace list). Adds to `2026-12-11-dsh-desktop-plugin.md` (built, walked live).
+
+Revision 1 put three new frames and a push on the connector's socket; its review (REWORK, 8 BLOCKs) found most of them in what a
+second live transport drags in: revocation tied to a socket's life, the run frames' budget shared with scrolling, a raw event
+stream to filter, replay holes after a reconnect. **Revision 2 has no socket frames and no push**: the page asks, the site answers.
 
 ## What the owner gets
 
-On the 「Haiyo」 page, under the status line: the chat with the Agent — earlier messages (scroll up for more), new ones as they
-arrive, a box to type in. What he types is his message in Haiyo, exactly as if typed on the web or the phone; the Agent's answer is
-made by his DeepSeek Harness as any run. Close the app, open it tomorrow: the whole chat is there, because **the record is
-Haiyo's** — the same conversation he sees on the web and the phone, never a second copy that could differ.
+Under the page's status line: his chat with the Agent — earlier messages (more on scrolling up), new ones within a few seconds, a
+box to type in (Enter sends). What he types is his message in Haiyo exactly as from the web; the Agent's answer is a run like any
+other. Tomorrow the whole chat is there, because the page reads Haiyo's record each time.
 
-Not a session of the app: nothing is added to the app's own workspace list (a DSH session is what revision 1's review rejected —
-resumable with the app's tools, readable by the reference plugin). The page is where the chat lives in the app; the sidebar's
-「Haiyo」 entry opens it.
+## How
 
-## How (the smallest thing that does it)
+1. **The grant is one boolean on the Agent's binding** — `external_agents.owner_chat`, default false — set only by the owner on
+   the web, by a request that says so, for a product whose route is `plugin`:
+   - a new Agent: the card's last step before creation shows the line 「允许在 DeepSeek Harness 的 Haiyo 页面里查看和发送你和 {name}
+     的单聊」 (a ticked box he can untick); creation carries `ownerChat` as shown.
+   - pairing an existing Agent again: the same line on 确认; the new binding takes what that 确认 carried — never the old value.
+   Rows that exist, a request that omits it, and every other product: false. (Review 2.)
+2. **Two signed requests, no socket** (`POST /api/connector/chat/read`, `/send`): the body names the connection and its
+   generation and is signed with the pairing key over method, path, a timestamp (±60 s) and the body's hash — the pairing status
+   call's scheme. **Each request passes one check, fresh, in the site**: the connection is live at that generation, the signature
+   holds, the Agent is bound to this connection now, `owner_chat` is true, and the conversation is
+   `agent_conversations.conversation_id` of that Agent and the connection's owner (one per Agent by the schema, made with the
+   Agent; missing → refused). 断开, delete or pairing again changes a row that check reads, so the next request is refused —
+   nothing to close. (Review 3.)
+   - `read {agentId?, after?, before?}` → `{agents: [{agentId, name}], messages, older, latest}`. `agents`: this connection's
+     granted bindings — how the page learns which chat is its own, also for an Agent made after the plugin connected or paused
+     (review 7); with none, the page says 「重新配对后可以在这里聊天」. With `agentId`: at most 30 rows — `before` for older pages,
+     `after` for what is new since the page's newest (`latest` is the cursor); the page polls `after` every 3 s while it is
+     open and at once after a send, so a sleep, a lost answer or a restart leaves no hole (review 8).
+   - `send {agentId, clientTxn, text}` → `{seq}` or `{refused: why}`.
+3. **One projection** for every row the page ever gets (review 6): of that conversation, under the owner's current visibility,
+   only ordinary messages spoken by the owner or the Agent — `seq`, who (owner | agent), the display text, the time, attachments
+   by name. System notices, reasoning, memory cards, receipts and errand reports are not rows of it (they stay on the web).
+4. **A send is the web's send** (review 4): the HTTP route's operation — account eligibility and current terms, the validated
+   normalised text, the owner's send budget on the same limiter instance, store + trigger in one transaction, publish after — is
+   extracted and called by both; the sender is the binding's owner; `clientTxn` makes a repeat return the first `seq` and start
+   no second run. Reads spend the owner's list budget. Nothing of it touches the socket's frame budget (review 5).
+5. **In the plugin**: the worker signs and makes the two requests for the page; nothing is stored on the computer (a draft lives
+   in the page's memory). The page: agent picker only when the connection has more than one granted Agent, the list, the box.
 
-1. **The right is given at pairing, by the owner, on the web, in words.** The pairing card's 确认 step, for a product that connects
-   by plugin, says one line more: 「同时允许在 DeepSeek Harness 的 Haiyo 页面里查看和发送你和这个 Agent 的单聊」. 确认 records it on the
-   connection (`external_connections.owner_chat = true`). No second login, no token of the owner's on the computer. A connection
-   paired before this has it false: its page shows no chat and says 「重新配对后可以在这里聊天」.
-2. **It travels on the connector's socket, already authenticated by the pairing key** — three frames, nothing else new:
-   - `chat.read {agentId, before?}` → `chat.page {messages, more}`: at most 30 messages of **the owner's own conversation with that
-     Agent** (the `own` place), newest last; text, sender (owner | agent), time, and attachments by name only.
-   - `chat.send {agentId, clientTxn, text}` → `chat.sent {seq}` | `chat.refused {why}`: posted through the site's one message path
-     as the owner — so the run it starts is the owner's own act, the same standing as the web.
-   - `chat.new {agentId, message}`: pushed to the socket when a message lands in that conversation.
-3. **The fence, on the site, per frame**: the socket's connection has `owner_chat`; `agentId` is an Agent bound to this connection;
-   the conversation is that Agent's `own` conversation with the connection's owner — looked up by the site, never named by the
-   plugin. Nothing else is reachable: no group, no 留言, no other Agent, no contact list, no settings. Text only, at most the web's
-   message length; the site's ordinary send limits apply. 断开 on the web, deleting the Agent or pairing again ends it at once (the
-   socket is closed 4401 as today).
-4. **In the plugin**: the worker relays the three frames between the socket and the page; it stores no message (the page asks the
-   site each time it opens; an unsent draft lives in the page's memory only). The page: a plain message list and a text box,
-   Enter to send, the Agent called by its name (the site sends the Agent's name with `chat.page` — the one name the plugin learns).
+## What the owner is told (review 1)
 
-## What it costs, said plainly
-
-The pairing key on the computer now also reads and writes **that one conversation** as the owner. A program run as the same
-Windows user that copies the key file can do the same until the owner disconnects on the web. Everything else of his account
-stays out of its reach. The plugin's README and the pairing line say so.
+The grant reads and writes that one conversation and nothing else of his account. What a **run** carries is unchanged and not part
+of this grant: an answer his DeepSeek Harness makes is given what any run of this Agent is given — the conversation, his 留言
+summary, attachments the Agent may read — wherever he typed. The pairing line says the first; the page's existing three lines
+cover the second. The key file on the computer, copied by another program run as him, can now also read and write that one
+conversation until he disconnects on the web — said in the README.
 
 ## Not in this
 
-Groups, 留言, other conversations; sending files or pictures from the page (shown by name); message edit / recall; unread badges
-in the app's sidebar; the command-line connector (no page).
+Groups, 留言, other conversations; sending files or pictures from the page; edit / recall; unread badges in the app; live push
+(a few seconds' poll instead); the command-line connector.
 
 ## Build order
 
-1. Site: the column, the 确认 line, the three frames with the fence and its tests (another connection's Agent, another owner's
-   conversation, `owner_chat` false, a group id — all refused). 2. Plugin: relay + page. 3. Live walk in the owner's app on the
-   acceptance site: pair anew, read history, send, see the answer arrive, restart the app and see the record.
+1. Site: migration (the column), the shared send operation, the two routes with the one check and the projection; tests: another
+   connection's Agent, another owner, grant false, a stale generation, a bad or old signature, a system notice in the
+   conversation (absent), a repeated `clientTxn` (one message, one run), the send budget shared with the web.
+2. Web: the line on creation and on 确认 for a plugin product. 3. Plugin: the two calls, the page. 4. Live walk in the owner's app.
