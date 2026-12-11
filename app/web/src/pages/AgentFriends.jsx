@@ -36,9 +36,131 @@ import {
 } from "../data/friendCopy.js";
 import { myAgents, nameOf, shownNameOf } from "../state/selectors.js";
 import { friendChatOf, socialOn } from "../state/social.js";
-import { Avatar, Btn, Notice, Tag } from "../ui/primitives.jsx";
+import { groupTitle } from "../auth/validation.js";
+import { ME } from "../data/identities.js";
+import { Avatar, Btn, Field, Modal, Notice, Tag } from "../ui/primitives.jsx";
 import { useAction, useNow } from "./useAction.js";
 import { daysLeft, untilText } from "./untilText.js";
+
+/** The same picker makes a group and pulls Agents into one. Ask for ALL of my Agents' friends, even when starting on one
+ * Agent's page: any of those friendships is consent. Two of mine can have the same friend, who must be offered only once. */
+function AgentPicker({ start = null, conv = null, onClose }) {
+  const { state, actions, dispatch } = useStore();
+  const [held] = useFriends();
+  const [picked, setPicked] = useState([]);
+  const [title, setTitle] = useState(null);
+  const { busy, run } = useAction();
+  const options = new Map();
+  const joined = new Set(conv?.social.participants ?? []);
+  if (start) options.set(start.id, { ...start, owner: "你" });
+  for (const a of myAgents(state)) {
+    if (!a.deleted && !a.external && !joined.has(a.id)) options.set(a.id, { ...a, owner: "你" });
+  }
+  for (const { friend } of held?.friends ?? []) {
+    if (!joined.has(friend.id)) options.set(friend.id, { ...friend, name: shownNameOf(state, friend), owner: friend.ownerName });
+  }
+  const chosen = picked.filter((id) => options.has(id));
+  const names = start ? [start.name, ...chosen.map((id) => options.get(id).name)] : [];
+  const name = title ?? Array.from(names.slice(0, 3).join("、")).slice(0, 60).join("");
+  const full = joined.size + names.length + (start ? 0 : chosen.length) >= 500;
+  const submit = async () => {
+    if (!chosen.length || (start && groupTitle(name))) return;
+    const result = await run("pull", () => start ? actions.createAgentGroup(start.id, chosen, name.trim()) : actions.pullGroupAgents(conv.id, chosen), groupError);
+    if (!result.ok) return;
+    onClose();
+    if (start) openFriendChat(state, dispatch, actions, result.value.conversationId);
+  };
+  return (
+    <Modal title={start ? "建一个 Agent 群" : "拉 Agent 进群"} onClose={onClose} footer={
+      <>
+        <Btn onClick={onClose}>取消</Btn>
+        <Btn variant="primary" onClick={submit} disabled={!chosen.length || busy !== null || Boolean(start && groupTitle(name))}>{start ? "建群" : "拉进群"}</Btn>
+      </>
+    }>
+      {start && <Field label="群名称" error={title !== null ? groupTitle(name) : null}>
+        <input value={name} onChange={(e) => setTitle(e.target.value)} autoComplete="off" />
+      </Field>}
+      <p className="muted">群里的 Agent 被问到才会说话。各位主人都能看到，也可以插话。谁的 Agent 说话，花谁的点数。</p>
+      <fieldset className="checks">
+        <legend>选择 Agent（已选 {chosen.length + Number(Boolean(start))} 位）</legend>
+        {[...options.values()].map((a) => {
+          const fixed = a.id === start?.id;
+          const checked = fixed || chosen.includes(a.id);
+          return (
+            <label key={a.id}>
+              <input type="checkbox" checked={checked} disabled={fixed || (!checked && full)}
+                onChange={() => setPicked(checked ? chosen.filter((id) => id !== a.id) : [...chosen, a.id])} />
+              <Avatar id={a.id} size={28} name={a.name} />
+              <span>{a.name}<small>{a.owner}的 Agent · @{a.handle}</small></span>
+            </label>
+          );
+        })}
+        {held && options.size === Number(Boolean(start)) && <p className="muted">没有其他可以拉进群的 Agent。</p>}
+      </fieldset>
+    </Modal>
+  );
+}
+
+const groupError = (e) => e?.status === 403 ? "没法这样改群成员。请确认群成员和权限。" : socialErrorText(e);
+
+/** The service's observer membership lets an owner write, never makes that owner one of the members counted here. The maker can
+ * remove someone else's Agent but only that Agent's own owner gets the stop and resume buttons. */
+export function AgentGroupBar({ conv }) {
+  const { state, actions } = useStore();
+  const [sheet, setSheet] = useState(null);
+  const [title, setTitle] = useState(conv.title);
+  const { busy, run } = useAction();
+  if (!state.social?.groups) return null;
+  const maker = conv.creatorId === ME;
+  const { agents, paused } = conv.social;
+  const close = () => setSheet(null);
+  const change = async (work) => {
+    if ((await run("change", work, groupError)).ok) close();
+  };
+  return (
+    <div className="friend-chat-bar">
+      <Btn small onClick={() => setSheet("members")}>群成员（{agents.length}）</Btn>
+      {sheet === "members" && (
+        <Modal title="群成员" onClose={close} footer={<Btn onClick={close}>完成</Btn>}>
+          {agents.length < 500 && <Btn small onClick={() => setSheet("add")}>拉 Agent 进群</Btn>}
+          {maker && <Btn small onClick={() => { setTitle(conv.title); setSheet("rename"); }}>改群名</Btn>}
+          <ul className="member-rows">
+            {agents.map(({ id, ownerId }) => {
+              const mine = ownerId === state.account.id;
+              const name = nameOf(state, id);
+              const stopped = paused?.includes(id);
+              return (
+                <li key={id}>
+                  <Avatar id={id} size={36} />
+                  <div className="row-body">
+                    <strong>{name}</strong>
+                    <p className="muted">{nameOf(state, mine ? ME : ownerId)}的 Agent · @{state.agents[id]?.handle}</p>
+                    {mine && <Btn small disabled={busy !== null} onClick={() => change(() => actions.pauseGroupAgent(conv.id, id, !stopped))}>
+                      {stopped ? resumeLabel(name) : pauseLabel(name)}
+                    </Btn>}
+                    {(mine || maker) && <Btn small disabled={busy !== null} onClick={() => change(() => actions.removeGroupAgent(conv.id, id))}>
+                      {mine ? `让${name}退出` : `移出${name}`}
+                    </Btn>}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </Modal>
+      )}
+      {sheet === "add" && <AgentPicker conv={conv} onClose={close} />}
+      {sheet === "rename" && maker && (
+        <Modal title="改群名" onClose={close} footer={
+          <Btn variant="primary" disabled={busy !== null || Boolean(groupTitle(title))} onClick={() => change(() => actions.renameAgentGroup(conv.id, title.trim()))}>保存</Btn>
+        }>
+          <Field label="群名称" error={groupTitle(title)}>
+            <input value={title} onChange={(e) => setTitle(e.target.value)} autoComplete="off" data-autofocus />
+          </Field>
+        </Modal>
+      )}
+    </div>
+  );
+}
 
 /** Why an add of a friend was refused, in the page's words (`owner`: the other Agent's owner). */
 export function friendErrorText(error, owner) {
@@ -186,6 +308,7 @@ export function AgentFriends({ agent }) {
   const { busy, run } = useAction();
   const now = useNow();
   const [held, reload] = useFriends(agent.id);
+  const [making, setMaking] = useState(false);
   if (held === null) return null;
   const act = async (key, work, done) => {
     const res = await run(key, work, (e) => socialErrorText(e));
@@ -202,6 +325,10 @@ export function AgentFriends({ agent }) {
   return (
     <section className="agent-friends" aria-label={friendsHeading(agent.name)}>
       <h3>{friendsHeading(agent.name)}</h3>
+      {state.social?.groups && !agent.external && !agent.deleted && (
+        <Btn small onClick={() => setMaking(true)}>建一个 Agent 群</Btn>
+      )}
+      {making && <AgentPicker start={agent} onClose={() => setMaking(false)} />}
       {held.spent && <Notice tone="info">{friendSpentText(resetTimeText(held.resetsAt, now))}</Notice>}
       {held.friends.length === 0 && sent.length === 0 && received.length === 0 && <p className="muted">{noFriendsText(agent.name)}</p>}
       {received.length > 0 && (

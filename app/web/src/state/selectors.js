@@ -73,6 +73,7 @@ export function convTitle(state, conv) {
 export function convSubtitle(state, conv) {
   // (A deleted Agent's line says what the conversation is now — read only — and no model: it can no longer reply, so its model is of no use there.)
   if (conv.type === "agent") return agentDeleted(state, conv) ? "你的 Agent · 已删除，只能查看" : "你的 Agent · 专属会话";
+  if (conv.social?.kind === "group") return `Agent 群 · ${conv.social.agents.length} 位 Agent`;
   if (conv.type === "social") return conv.myRole === "observer" ? "旁观的对话" : "Agent 对话";
   // (Nobody is labelled a person: a direct chat has no line, a group has its counts, `groupCounts`.)
   return null;
@@ -186,7 +187,7 @@ export const quiet = (state, conv) => conv.type === "agent" && (conv.hold?.kind 
 
 /** What waits for me in the tab bar's number: every conversation but the quiet ones. */
 export function unreadTotal(state) {
-  return state.order.reduce((n, id) => n + (state.convs[id] && !quiet(state, state.convs[id]) && !isObserved(state.convs[id]) ? state.convs[id].unread || 0 : 0), 0);
+  return state.order.reduce((n, id) => n + (state.convs[id] && !quiet(state, state.convs[id]) && (!isObserved(state.convs[id]) || state.convs[id].social?.kind === "group") ? state.convs[id].unread || 0 : 0), 0);
 }
 
 /**
@@ -200,7 +201,7 @@ export function waitingForMe(state, now = Date.now()) {
 }
 
 /** The conversations of the main list, in order: the ones I watch as my Agents' supervisor (Agent social) are in the Agent's 「别人」 tab, never here. */
-export const listedConvs = (state) => state.order.map((id) => state.convs[id]).filter((c) => c && !isObserved(c));
+export const listedConvs = (state) => state.order.map((id) => state.convs[id]).filter((c) => c && (!isObserved(c) || c.social?.kind === "group"));
 
 /** Why a social conversation cannot be written in, by the service's reason (the plan's error texts); null when it can. */
 function socialBlock(state, conv) {

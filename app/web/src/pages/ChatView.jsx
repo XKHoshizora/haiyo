@@ -3,7 +3,7 @@ import { useUp } from "../state/appHistory.js";
 import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
 import { convTitle, convSubtitle, drawnTextOf, groupCounts, isAgent, nameOf, publishBlock } from "../state/selectors.js";
-import { FriendChatBar } from "./AgentFriends.jsx";
+import { AgentGroupBar, FriendChatBar } from "./AgentFriends.jsx";
 import { disclosureOf, errandBanner, isObserved, isSocialConv, pictureConv, socialEnds, socialOn, supervisionText } from "../state/social.js";
 import { END } from "../data/errandCopy.js";
 import { composerQuestion } from "../state/question.js";
@@ -654,7 +654,7 @@ export function ChatView({ conv }) {
     onDragOver: (e) => {
       if (!hasFiles(e)) return;
       e.preventDefault();
-      if (!sendBlock) setDropping(true); // a chat that cannot send does not invite the drop (it still answers it with the hold notice)
+      if (!sendBlock && conv.social?.kind !== "group") setDropping(true); // a chat that cannot send does not invite the drop (it still answers it with the hold notice)
     },
     onDragLeave: (e) => {
       if (!e.currentTarget.contains(e.relatedTarget)) setDropping(false);
@@ -663,7 +663,7 @@ export function ChatView({ conv }) {
       if (!hasFiles(e)) return;
       e.preventDefault();
       setDropping(false);
-      stageAndSay(droppedFiles(e.dataTransfer));
+      if (conv.social?.kind !== "group") stageAndSay(droppedFiles(e.dataTransfer));
     },
   };
 
@@ -832,6 +832,7 @@ export function ChatView({ conv }) {
       </ImageViewerProvider>
 
       {isObserved(conv) && <ErrandBanner key={conv.id} conv={conv} />}
+      {isObserved(conv) && conv.social?.kind === "group" && <AgentGroupBar key={conv.id} conv={conv} />}
       {isObserved(conv) && conv.social?.kind === "friends" && <FriendChatBar key={`friends:${conv.id}`} conv={conv} />}
       {paused && <Notice tone="pause">{AGENT_PAUSED_TEXT}</Notice>}
       {group && conv.agentsTalking && <HaltBar key={conv.id} conv={conv} />}

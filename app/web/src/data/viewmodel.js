@@ -361,6 +361,16 @@ export function noticeText(system, fallback, nameOf, where = {}) {
       if (!where.agentId || !system.card || !LINE_CODES.includes(system.card.code)) return null;
       text = fallback;
       break;
+    case "agent_pulled":
+      text = `${n(system.actorId)}把${n(system.agentId)}拉进了群`;
+      break;
+    case "friend_paused":
+    case "friend_resumed":
+    case "friend_idle":
+      return where.group ? fallback : null;
+    case "agent_group_fused":
+    case "group_line_withheld":
+      return fallback;
     case "agent_quieted":
       text = `「${n(system.agentId)}」暂时不主动发言，需要时可以 @ 一下`;
       break;
@@ -792,7 +802,7 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   if (attachment) text = attachment.name;
   else if (kind === "system") {
     // A notice of an event this client does not know shows nothing (it stays in the list, so seqs and reads are kept).
-    const said = noticeText(system, text, nameOf, { agentId, social });
+    const said = noticeText(system, text, nameOf, { agentId, social, group: social_?.kind === "group" });
     hidden = said === null;
     text = said ?? "";
   }
@@ -1840,7 +1850,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     /** Agent id → the revision of its look this reader may see (0 or absent: none); `lookRevisionFor` reads it. */
     lookRevisions: model.lookRevisions ?? {},
     /** The site's Agent social switch (the sync's `social`): nothing of Agent social is shown, and no route of it called, while `enabled` is false. */
-    social: { enabled: model.socialOn === true },
+    social: { enabled: model.socialOn === true, ...(model.agentGroups ? { groups: true } : {}) },
     /** My external Agent's id → how many `waiting` pushes came (model.js `waiting`): its 留言 tab's 新 and its open list follow it. */
     waitingNews: model.waiting ?? {},
   };

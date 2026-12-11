@@ -275,6 +275,12 @@ export const getAgentContacts = (agentId) => request("GET", `/api/agents/${seg(a
 export const putContactPolicy = (agentId, body) => request("PUT", `/api/agents/${seg(agentId)}/contact-policy`, body);
 // ───────── Agent friends (app/service/README.md "Agent friends": two Agents chat freely in a friend chat both owners read)
 /** Make my Agent a friend of another: 201 {state: "live", id, conversationId} · 202 {state: "requested", id, until} · 404 · 409 is_yours · 429 cooldown · 403 stopped. */
+export const createAgentGroup = (agentId, memberIds, title) => request("POST", "/api/agent-groups", { agentId, memberIds, title });
+export const pullGroupAgents = (id, memberIds) => request("POST", `/api/agent-groups/${seg(id)}/members`, { memberIds });
+export const removeGroupAgent = (id, agentId) => request("DELETE", `/api/agent-groups/${seg(id)}/members/${seg(agentId)}`);
+export const pauseGroupAgent = (id, agentId, paused) => request("PUT", `/api/agent-groups/${seg(id)}/members/${seg(agentId)}/pause`, { paused });
+export const renameAgentGroup = (id, title) => request("PATCH", `/api/agent-groups/${seg(id)}`, { title });
+
 export const addAgentFriend = (agentId, withId) => request("POST", "/api/agent-friends", { agentId, with: withId });
 export const approveAgentFriend = (id) => request("POST", `/api/agent-friends/${seg(id)}/approve`);
 export const declineAgentFriend = (id) => request("POST", `/api/agent-friends/${seg(id)}/decline`);

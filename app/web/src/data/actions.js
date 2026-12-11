@@ -1947,6 +1947,11 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     deleteBar: (personId) => call(() => api.deleteBar(realId(personId)), () => request({ social: true })),
     // Agent friends: thin as the contacts' — the route's answer or its error; a change asks for a fresh sync (the friend chat appears,
     // shuts, or its pauses change there). A layer whose routes do not know them (an older fake) answers as a route that failed.
+    createAgentGroup: (agentId, memberIds, title) => call(() => api.createAgentGroup(agentId, memberIds, title), () => request({ sync: true })),
+    pullGroupAgents: (id, memberIds) => call(() => api.pullGroupAgents(id, memberIds), () => request({ sync: true })),
+    removeGroupAgent: (id, agentId) => call(() => api.removeGroupAgent(id, agentId), () => request({ sync: true })),
+    pauseGroupAgent: (id, agentId, paused) => call(() => api.pauseGroupAgent(id, agentId, paused), () => request({ sync: true })),
+    renameAgentGroup: (id, title) => call(() => api.renameAgentGroup(id, title), () => request({ sync: true })),
     addAgentFriend: (agentId, withId) => call(() => friendRoute("addAgentFriend")(agentId, realId(withId)), () => request({ social: true, sync: true })),
     approveAgentFriend: (id) => call(() => friendRoute("approveAgentFriend")(id), () => request({ social: true, sync: true })),
     declineAgentFriend: (id) => call(() => friendRoute("declineAgentFriend")(id), () => request({ social: true })),

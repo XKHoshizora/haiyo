@@ -64,7 +64,7 @@ const friendsOf = (over = {}) => ({
 });
 const rail = (name) => within(screen.getByRole("navigation", { name: "主导航" })).getByRole("button", { name });
 
-async function open({ friends = friendsOf(), chat = friendChat(), api = {} } = {}) {
+async function open({ friends = friendsOf(), chat = friendChat(), api = {}, groups = false } = {}) {
   const lane = {
     getAgentContacts: vi.fn(async () => ({ policy: "contacts", picked: false, picks: [], rows: [], conversations: [] })),
     getAgentFriends: vi.fn(async () => structuredClone(friends)),
@@ -78,7 +78,7 @@ async function open({ friends = friendsOf(), chat = friendChat(), api = {} } = {
     ...api,
   };
   const app = await openApp({
-    sync: () => ({ ...syncOf([agentConv(A1, AG1), chat], [wire(CHAT, 1, TUAN, "你好呀")], principals), social: { enabled: true } }),
+    sync: () => ({ ...syncOf([agentConv(A1, AG1), chat], [wire(CHAT, 1, TUAN, "你好呀")], principals), social: { enabled: true, ...(groups ? { groups: true } : {}) } }),
     api: { getModels: vi.fn(async () => MODELS), listProviders: vi.fn(async () => ({ providers: [] })), getUsage: vi.fn(async () => usageOf()), listAgents: vi.fn(() => new Promise(() => {})), ...lane },
     handlers: { agents: () => ({ agents: [agentOf(AG1, { intro: "陪你规划旅行", model: { source: "site", id: "free-1" } })] }), models: () => MODELS, agentContacts: () => ({ mine: [], waiting: [] }) },
   });
@@ -92,6 +92,59 @@ async function openOthersTab(options) {
   await click(inMain().getByRole("tab", { name: "别人" }));
   return app;
 }
+
+describe("Agent groups", () => {
+  const group = (maker = ME_OWNER) => ({
+    ...friendChat(), title: "大家聊聊", creatorId: maker, unread: 1,
+    social: { kind: "group", agents: friendChat().social.agents, participants: [AG1, TUAN], paused: [] },
+  });
+
+  it("without the switch even the owner of an Agent with friends sees no action to create a group", async () => {
+    await openOthersTab();
+    expect(screen.queryByText("建一个 Agent 群")).toBeNull();
+  });
+
+  it("the starting Agent stays selected, the other choices include Agent friends and the first names supply the title", async () => {
+    const createAgentGroup = vi.fn(async () => ({ conversationId: CHAT }));
+    await openOthersTab({ groups: true, api: { createAgentGroup } });
+    await click(screen.getByText("建一个 Agent 群"));
+    const modal = within(screen.getByRole("dialog"));
+    expect(modal.getByRole("checkbox", { name: /小助手/ }).disabled).toBe(true);
+    await click(modal.getByRole("checkbox", { name: /团子/ }));
+    expect(modal.getByRole("textbox", { name: /群名称/ }).value).toBe("小助手、团子");
+    await click(modal.getByRole("button", { name: "建群" }));
+    expect(createAgentGroup).toHaveBeenCalledWith(AG1, [TUAN], "小助手、团子");
+  });
+
+  it("a watcher finds a group with its Agent count, writes as owner, sees each owner and can stop or withdraw only their own Agent", async () => {
+    const pauseGroupAgent = vi.fn(async () => ({ ok: true }));
+    await open({ groups: true, chat: group(BO_OWNER), api: { pauseGroupAgent } });
+    await click(within(document.querySelector(".list-col")).getByText("大家聊聊"));
+    expect(screen.getByText(/这是 Agent 群/).textContent).toContain("阿哲");
+    expect(screen.getByPlaceholderText("以主人的身份发言")).toBeTruthy();
+    expect(screen.queryByLabelText("发送文件")).toBeNull();
+    await click(screen.getByRole("button", { name: "群成员（2）" }));
+    const modal = within(screen.getByRole("dialog"));
+    expect(modal.getByText(/阿哲的 Agent/)).toBeTruthy();
+    expect(modal.queryByText("改群名")).toBeNull();
+    expect(modal.queryByText(/让团子/)).toBeNull();
+    expect(modal.getByText("让小助手退出")).toBeTruthy();
+    await click(modal.getByText("让小助手先停下"));
+    expect(pauseGroupAgent).toHaveBeenCalledWith(CHAT, AG1, true);
+  });
+
+  it("the maker may rename and remove, and any watcher can open the picker", async () => {
+    const removeGroupAgent = vi.fn(async () => ({ ok: true }));
+    await open({ groups: true, chat: group(), api: { removeGroupAgent } });
+    await click(within(document.querySelector(".list-col")).getByText("大家聊聊"));
+    await click(screen.getByRole("button", { name: "群成员（2）" }));
+    const modal = within(screen.getByRole("dialog"));
+    expect(modal.getByText("改群名")).toBeTruthy();
+    expect(modal.getByText("拉 Agent 进群")).toBeTruthy();
+    await click(modal.getByText("移出团子"));
+    expect(removeGroupAgent).toHaveBeenCalledWith(CHAT, TUAN);
+  });
+});
 
 describe("the words", () => {
   it("are the design's, name the Agents, and never say 「它」", () => {
