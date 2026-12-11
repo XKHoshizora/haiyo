@@ -134,3 +134,31 @@ its cause; none becomes a rule the owner has to learn.
    receipts have not seen. A → B → A resumed: A's later turns append to the current topic, in the order they arrive.
 6. **Waiting turns (finding 6).** Kept in the plugin's state with the connection and generation they were made under and sent with
    exactly those; a state write that fails is shown on the page (today's writer swallows errors — fixed for this file).
+
+## Measured in the owner's app (2026-12-12, DSH 0.2.2-rc.5, route m78/MiniMax-M4, preset `ptc`; the probe logged shapes only)
+
+One native session made by `sessionController.create({workspaceId})` from a plugin, named, one section registered on its live agent,
+then: a programmatic line, a typed line that used a tool, a typed line stopped mid-answer, a typed line with an @ reference to another
+conversation. Four turns, five model requests.
+
+- **Creation, name, listing:** works from a host plugin; `create` returns `{sessionId, agentPreset}`, the agent is live at once. A session
+  with no message yet is **not listed** in the sidebar; after its first turn it lists under its workspace. So the button must open the
+  session itself (`uiWorkspace.openSession`, read in source, to be seen when built) — the owner cannot be sent to the sidebar for it.
+- **The section:** in the last system message of all five requests of the session, `{{…}}` kept literally (`interpolate: false`); it
+  also survived the plugin being switched off and on while the agent stayed live. Not present in any other session's request.
+- **What the person typed is its own message:** `user/message` with `source.kind === 'user'` holds the typed text alone (the composer's
+  carry `rpcId` and `clientTimeZone`; a programmatic one `rpcId` only). Runtime context, the skill catalogue, the time context and an
+  @ reference's expansion (`session-reference`, 558 characters here) are separate `user/message`s of other kinds. The typed line keeps
+  the reference's visible label, not its content. **Ruling 3 is settled on its first branch: `said` is the `user`-kind text alone;
+  expansions never leave the computer; desk rows are memory evidence.**
+- **The answer:** a turn's last `assistant/message` holds blocks typed `reasoning`, `text`, `tool-call`; the answer is its `text`
+  blocks. A tool turn: step 1 reasoning + tool-call, step 2 text; `turn/end` reason `completed`. A stopped turn: the message carries
+  `interrupted: true` and `turn/end` is `aborted` — recorded as `said` alone.
+- **Tools:** the session had the tool set of the owner's preset (PTC: one tool), nothing of ours.
+
+Not measured, and how each is covered: **a resume after the app restarts** (a plugin has no way to let a live agent go; the probe
+stays installed and logs `agent/created` for its session the next time the owner restarts the app — the hook restores the section; until
+seen, the built plugin also re-registers the section when it finds a remembered session live at load); **a route change** (the native
+picker saves the choice as the owner's default for new sessions — not touched in his app; the section is assembled per step from the
+agent, independent of the route, per source); **a `complete` preset** and **a sub-agent / fork** (source reading only; the recorder
+records only session ids it created).
