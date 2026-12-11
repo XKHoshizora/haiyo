@@ -235,9 +235,10 @@ function pluginCopy(product) {
     /**
      * The owner's chat with the Agent in the app (docs/design/2026-12-11-dsh-plugin-own-chat.md §How 1; since 2026-12-12 one conversation
      * at the desk and on Haiyo, docs/design/2026-12-12-dsh-native-session.md): the one line beside the ticked box, on the last step before
-     * the Agent is made and on the 确认 of pairing it again — the Agent by its name. Only a plugin product has it.
+     * the Agent is made and on the 确认 of pairing it again — the Agent by its name: what it already allows (the app's page reads and
+     * writes this chat), then what it adds (the chat there comes here). Only a plugin product has it.
      */
-    ownerChat: (agent) => `允许在 ${product} 里和 ${agent} 聊天，并把那里的对话同步到这里`,
+    ownerChat: (agent) => `允许 ${product} 查看和发送你和 ${agent} 的单聊，并把你在那里和 ${agent} 的对话同步到这里`,
   };
 }
 
