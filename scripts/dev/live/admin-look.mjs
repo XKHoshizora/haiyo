@@ -23,8 +23,12 @@
 // 5. Every screen of app/admin/src/screens: 设置密码, 登录, 绑定验证器, 邀请码 (an invite made; two people sign up with it through the
 //    people's own routes), 找人, the person page (the personal-account link mailed and confirmed: 关联 → /link-account), 发放点数 with
 //    the second factor (and the 撤销这笔 / 收回点数 dialogs), 外部服务 (the 手机推送 row and its dialog, empty), 站点模型 (a price
-//    changed in 编辑, SAVED with the second factor, the row afterwards with 后台改过 and 恢复), and signing in again with a code.
-//    Screenshots go to .work/admin-look/<nn>-<what>-<1280|390>.png. What shows a secret (the authenticator's QR code and key, the
+//    changed in 编辑, SAVED with the second factor, the row afterwards with 后台改过 and 恢复), 停用账号 → 已停用 on the page and in
+//    找人 → 恢复账号 (each SENT with the second factor), 举报 (four reports of the first person's Agents made by the second person
+//    through the people's own routes, SOCIAL on: 驳回举报, the three queues, 查看举报材料, 停用这个 Agent, 恢复 Agent — each SENT with
+//    the second factor), and signing in again with a code.
+//    Screenshots go to .work/admin-look/<nn>-<what>[-bottom]-<1280|390>.png (`-bottom`: the same screen scrolled to its end, where it
+//    is longer than the window). What shows a secret (the authenticator's QR code and key, the
 //    backup codes, an invite code) is masked in the picture; no password or code is ever typed before a screenshot is taken. At 390 px
 //    the walk also checks that nothing of the page scrolls sideways, and stops if something does.
 // 6. Everything it started is stopped (its own child processes only, by their handles), the browser closed, the machine-wide
@@ -51,7 +55,7 @@ const OUT = path.join(ROOT, ".work", "admin-look");
 const RUN = path.join(OUT, "run");
 const LOCK = process.env.HAIYO_E2E_LOCK?.trim() || path.join(os.tmpdir(), "haiyo-e2e-lock");
 const KEEP = process.argv.includes("--keep");
-const SHOT_NAME = /^\d\d-[a-z0-9-]+-(1280|390)\.png$/;
+const SHOT_NAME = /^\d\d\d?-[a-z0-9-]+-(1280|390)\.png$/;
 /** What marks a database as this script's own (a comment on it): only such a database is ever dropped. */
 const MARK = "admin-look throwaway (scripts/dev/live/admin-look.mjs)";
 const SIZES = [
@@ -244,6 +248,8 @@ function serviceEnvironment({ databaseUrl, port }) {
     PORT: String(port),
     HOST: "127.0.0.1",
     REGISTRATION_MODE: "invite",
+    // Agents reachable by other people, so that one person can report another's Agent (POST /api/reports).
+    SOCIAL: JSON.stringify({ enabled: true }),
     MAIL_MODE: "outbox",
     SWEEP_INTERVAL_MINUTES: "0",
     SITE_MODELS: JSON.stringify(models),
@@ -373,6 +379,40 @@ async function signUpPerson(app, databaseUrl, { handle, name, email, password, i
   if (verify.status >= 400) throw new Error(`verifying @${handle}'s address was answered ${verify.status}`);
 }
 
+/**
+ * A person signed in on the people's site: `call(method, path, body)` → the answer's JSON, with a cookie jar of its own (each value kept
+ * as a secret) and the site's Origin on every write. A refusal names the route, the status and the error code alone.
+ */
+async function personSession(app, { email, password }) {
+  const jar = new Map();
+  const call = async (method, p, body) => {
+    const headers = { accept: "application/json" };
+    if (body !== undefined) headers["content-type"] = "application/json";
+    if (method !== "GET") headers.origin = app;
+    if (jar.size > 0) headers.cookie = [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
+    const r = await fetch(new URL(p, app), { method, headers, body: body === undefined ? undefined : JSON.stringify(body), redirect: "manual" });
+    for (const c of r.headers.getSetCookie?.() ?? []) {
+      const pair = c.split(";")[0];
+      const at = pair.indexOf("=");
+      if (at <= 0) continue;
+      const value = secret(pair.slice(at + 1).trim());
+      if (value === "" || /max-age=0/i.test(c)) jar.delete(pair.slice(0, at).trim());
+      else jar.set(pair.slice(0, at).trim(), value);
+    }
+    const text = await r.text();
+    let json = null;
+    try {
+      json = text ? JSON.parse(text) : null;
+    } catch {
+      json = null;
+    }
+    if (r.status < 200 || r.status >= 300) throw new Error(`${method} ${p} was answered ${r.status} ${typeof json?.error === "string" ? json.error : ""}`);
+    return json;
+  };
+  await call("POST", "/api/auth/sign-in/email", { email, password });
+  return call;
+}
+
 // ───────── the browser
 
 function takeLock() {
@@ -457,21 +497,46 @@ function sidewaysScrollers(page) {
   });
 }
 
+/**
+ * Scrolls what scrolls up and down on the screen — the page's own area and an open dialog's wrapper — to its end or back to its top;
+ * whether anything was longer than its window.
+ */
+function scrollAll(page, to) {
+  return page.evaluate((to) => {
+    let longer = false;
+    for (const el of [document.querySelector("[data-testid=page]"), ...document.querySelectorAll(".ant-modal-wrap")]) {
+      if (!el || el.scrollHeight <= el.clientHeight + 1) continue;
+      longer = true;
+      el.scrollTop = to === "bottom" ? el.scrollHeight : 0;
+    }
+    return longer;
+  }, to);
+}
+
 let shotNo = 0;
 /**
  * The current screen at both sizes (`only`: one of them), masked where it shows a secret; one line per file, then its title. At a
- * phone's width nothing of the page may scroll sideways (every list is cards there): the walk stops if something does.
+ * phone's width nothing of the page may scroll sideways (every list is cards there): the walk stops if something does. `bottom`: where
+ * the screen is longer than the window, a second picture of it scrolled to its end (`<nn>-<what>-bottom-<size>.png`).
  */
-async function shoot(page, what, { mask = [], only = null } = {}) {
+async function shoot(page, what, { mask = [], only = null, bottom = false } = {}) {
   shotNo += 1;
   const stem = `${String(shotNo).padStart(2, "0")}-${what}`;
   let title = "";
   for (const size of SIZES.filter((s) => only === null || s.tag === only)) {
     await page.setViewportSize({ width: size.width, height: size.height });
     await quiet(page);
+    if (bottom) await scrollAll(page, "top");
     const file = path.join(OUT, `${stem}-${size.tag}.png`);
     await page.screenshot({ path: file, animations: "disabled", caret: "hide", mask: mask.map((m) => m(page)) });
     say(`wrote ${rel(file)}`);
+    if (bottom && (await scrollAll(page, "bottom"))) {
+      await page.waitForTimeout(200);
+      const lower = path.join(OUT, `${stem}-bottom-${size.tag}.png`);
+      await page.screenshot({ path: lower, animations: "disabled", caret: "hide", mask: mask.map((m) => m(page)) });
+      say(`wrote ${rel(lower)}`);
+      await scrollAll(page, "top");
+    }
     if (title === "") title = await visibleTitle(page);
     if (size.tag === "390") {
       const sideways = await sidewaysScrollers(page);
@@ -590,8 +655,30 @@ async function walk(page, { setupLink, op, app, databaseUrl }) {
     { handle: "mika_look", name: "Mika", email: "mika@adminlook.example.test" },
     { handle: "ren_look", name: "任然", email: "ren@adminlook.example.test" },
   ];
-  for (const p of people) await signUpPerson(app, databaseUrl, { ...p, password: secret(randomBytes(15).toString("base64url")), inviteCode });
+  for (const p of people) {
+    p.password = secret(randomBytes(15).toString("base64url"));
+    await signUpPerson(app, databaseUrl, { ...p, inviteCode });
+  }
   say(`signed up @${people[0].handle} and @${people[1].handle} with the invite`);
+
+  // Four Agents of the first person (no model: nothing is called), each reported by the second through the people's own route — one
+  // note with markup and a second line, which 查看举报材料 must show as plain text.
+  const owner = await personSession(app, people[0]);
+  const agentIds = [];
+  for (const [namePart, name] of [["helper", "小助手"], ["painter", "画画"], ["quiz", "出题"], ["news", "新闻"]]) {
+    agentIds.push((await owner("POST", "/api/agents", { namePart, name })).id);
+  }
+  const reporter = await personSession(app, people[1]);
+  const reportIds = [];
+  for (const [i, reason, note] of [
+    [0, "spam", "一直发广告链接，让我去别的网站买东西。"],
+    [1, "harassment", "说话很难听。<b>这里有尖括号</b> & 符号，应当原样显示。\n这是第二行。"],
+    [2, "privacy", undefined],
+    [3, "other", "不确定是不是问题，先报一下。"],
+  ]) {
+    reportIds.push((await reporter("POST", "/api/reports", { agentId: agentIds[i], reason, ...(note === undefined ? {} : { note }) })).id);
+  }
+  say(`@${people[1].handle} reported ${reportIds.length} Agents of @${people[0].handle}`);
 
   // The menu as a drawer, on a phone's width only.
   await page.setViewportSize({ width: 390, height: 844 });
@@ -671,6 +758,99 @@ async function walk(page, { setupLink, op, app, databaseUrl }) {
   await page.getByRole("tab", { name: "操作记录" }).click();
   await page.locator(".ant-table-row", { hasText: "发放点数" }).first().waitFor();
   await shoot(page, "person-audit");
+
+  // 停用账号 on this (enabled) person: the confirmation with what it would end, SENT with the second factor, the receipt; the page and
+  // 找人 saying 已停用 (and the notice mail's state, the audit's row); then 恢复账号, SENT the same way, and the page afterwards.
+  const done = async () => {
+    await dialog.getByRole("button", { name: label("完成") }).click();
+    await dialog.waitFor({ state: "detached" });
+    await quiet(page);
+  };
+  await page.getByRole("tab", { name: "点数流水" }).click();
+  await shoot(page, "disable-person-before");
+  await page.getByRole("button", { name: label("停用账号") }).click();
+  await dialog.getByText(/会立刻结束/).waitFor();
+  await shoot(page, "disable-dialog", { bottom: true });
+  await prove(dialog, op);
+  await dialog.getByRole("button", { name: label("确认停用") }).click();
+  await receipt(dialog);
+  await shoot(page, "disable-done");
+  await done();
+  await page.locator("[data-testid=page] .ant-tag", { hasText: "已停用" }).first().waitFor();
+  await shoot(page, "disabled-person", { bottom: true });
+  await page.getByRole("tab", { name: "操作记录" }).click();
+  await page.locator(".ant-table-row", { hasText: "停用账号" }).first().waitFor();
+  await shoot(page, "disabled-person-audit");
+  await find(people[1].email);
+  await shoot(page, "disabled-lookup");
+  await page.getByRole("button", { name: label("打开") }).first().click();
+  await page.getByRole("button", { name: label("恢复账号") }).waitFor();
+  await page.getByRole("button", { name: label("恢复账号") }).click();
+  await dialog.waitFor();
+  await shoot(page, "restore-dialog", { bottom: true });
+  await prove(dialog, op);
+  await dialog.getByRole("button", { name: label("确认恢复") }).click();
+  await receipt(dialog);
+  await shoot(page, "restore-done");
+  await done();
+  await page.getByRole("button", { name: label("停用账号") }).waitFor();
+  await shoot(page, "restored-person");
+
+  // 举报: 驳回举报 of the fourth report first (so one is handled), the three queues, 查看举报材料 of the note with markup, 停用这个 Agent
+  // by the first report, and 恢复 Agent from the handled queue — every decision SENT with the second factor.
+  const reportRow = (id) => page.locator(`.ant-table-row[data-row-key="${id}"]`);
+  await menu(page, "举报");
+  await reportRow(reportIds[3]).waitFor();
+  await shoot(page, "reports-open-four", { bottom: true });
+  await reportRow(reportIds[3]).getByRole("button", { name: label("驳回举报") }).click();
+  await dialog.waitFor();
+  await shoot(page, "report-dismiss-dialog", { bottom: true });
+  await prove(dialog, op);
+  await dialog.getByRole("button", { name: label("确认驳回") }).click();
+  await receipt(dialog);
+  await shoot(page, "report-dismiss-done");
+  await done();
+  await reportRow(reportIds[3]).waitFor({ state: "detached" });
+  await shoot(page, "reports-open", { bottom: true });
+  await page.getByRole("tab", { name: "已处理" }).click();
+  await reportRow(reportIds[3]).waitFor();
+  await shoot(page, "reports-handled");
+  await page.getByRole("tab", { name: "形象举报" }).click();
+  await page.getByText("没有待处理的形象举报").first().waitFor();
+  await shoot(page, "reports-looks");
+  await page.getByRole("tab", { name: "待处理" }).click();
+  await reportRow(reportIds[1]).waitFor();
+  await reportRow(reportIds[1]).getByRole("button", { name: label("查看举报材料") }).click();
+  await dialog.waitFor();
+  await shoot(page, "report-material-dialog", { bottom: true });
+  await prove(dialog, op);
+  await dialog.getByRole("button", { name: label("确认查看") }).click();
+  await receipt(dialog);
+  await dialog.getByText(/这里有尖括号/).waitFor();
+  await shoot(page, "report-material-shown", { bottom: true });
+  await done();
+  await reportRow(reportIds[0]).getByRole("button", { name: label("停用这个 Agent") }).click();
+  await dialog.waitFor();
+  await shoot(page, "report-disable-agent-dialog", { bottom: true });
+  await prove(dialog, op);
+  await dialog.getByRole("button", { name: label("确认停用") }).click();
+  await receipt(dialog);
+  await shoot(page, "report-disable-agent-done");
+  await done();
+  await reportRow(reportIds[0]).waitFor({ state: "detached" });
+  await page.getByRole("tab", { name: "已处理" }).click();
+  await reportRow(reportIds[0]).getByRole("button", { name: label("恢复 Agent") }).waitFor();
+  await shoot(page, "reports-handled-after", { bottom: true });
+  await reportRow(reportIds[0]).getByRole("button", { name: label("恢复 Agent") }).click();
+  await dialog.waitFor();
+  await shoot(page, "report-enable-agent-dialog", { bottom: true });
+  await prove(dialog, op);
+  await dialog.getByRole("button", { name: label("确认恢复") }).click();
+  await receipt(dialog);
+  await shoot(page, "report-enable-agent-done");
+  await done();
+  await reportRow(reportIds[0]).getByRole("button", { name: label("恢复 Agent") }).waitFor({ state: "detached" });
+  await shoot(page, "reports-handled-restored", { bottom: true });
 
   // 外部服务: the list, the 手机推送 row's dialog (更换, or 填写 while it has no key), empty; a chat-model row's, for comparison.
   await menu(page, "外部服务");
