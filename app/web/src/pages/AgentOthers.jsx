@@ -236,7 +236,7 @@ export function AgentOthersTab({ agent }) {
       ) : (
         <ul className="rows social-convs" aria-label={`${agent.name}和别人的对话`}>
           {observed.map((c) => {
-            const other = (c.social?.participants ?? []).find((id) => id !== agent.id);
+            const other = (c.social?.participants ?? []).find((id) => id !== agent.id) ?? agent.id;
             return (
               <li key={c.id}>
                 <button type="button" className="row" onClick={() => dispatch({ type: "nav/openConv", convId: c.id })}>

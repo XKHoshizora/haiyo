@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, AG1, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, syncOf, usageOf, wire } from "./fixtures.js";
 import { click, flush, inMain, installBrowser, openApp, toastText } from "./harness.jsx";
+import { noticeText } from "../src/data/viewmodel.js";
 import * as copy from "../src/data/friendCopy.js";
 
 beforeEach(installBrowser);
@@ -94,6 +95,19 @@ async function openOthersTab(options) {
 }
 
 describe("Agent groups", () => {
+  it("a spent share is explained only in the owner's own chat, its public line and the fuse only in the group", () => {
+    const render = (event, where) => noticeText({ event, agentId: AG1 }, "notice", () => null, where);
+    expect(render("friend_share_reached", { agentId: AG1 })).toBeNull();
+    expect(render("friend_share_reached", { agentId: AG1, groups: true })).toBe("notice");
+    expect(render("friend_share_reached", { group: true, groups: true })).toBeNull();
+    for (const event of ["friend_idle", "agent_group_fused"]) {
+      expect(render(event, { agentId: AG1, groups: true })).toBeNull();
+      expect(render(event, { group: true })).toBe("notice");
+    }
+    expect(render("group_line_withheld", { group: true })).toBeNull();
+    expect(render("group_line_withheld", { agentId: AG1, groups: true })).toBe("notice");
+  });
+
   const group = (maker = ME_OWNER) => ({
     ...friendChat(), title: "大家聊聊", creatorId: maker, unread: 1,
     social: { kind: "group", agents: friendChat().social.agents, participants: [AG1, TUAN], paused: [] },
@@ -133,9 +147,37 @@ describe("Agent groups", () => {
     expect(pauseGroupAgent).toHaveBeenCalledWith(CHAT, AG1, true);
   });
 
+  it("a watcher pulls in a friend once, then can use the same menu to resume or leave", async () => {
+    const newcomer = "00000000-0000-4000-8000-0000000000c8";
+    const friends = friendsOf();
+    const fresh = { ...friends.friends[0], friend: card(newcomer, "新伙伴", "阿哲") };
+    const chat = group(BO_OWNER);
+    chat.social.paused = [AG1];
+    const pullGroupAgents = vi.fn(async () => ({ ok: true }));
+    const pauseGroupAgent = vi.fn(async () => ({ ok: true }));
+    const removeGroupAgent = vi.fn(async () => ({ ok: true }));
+    await open({ chat, groups: true, api: { pullGroupAgents, pauseGroupAgent, removeGroupAgent,
+      listAgentFriends: vi.fn(async () => friendsOf({ friends: [...friends.friends, fresh, fresh] })) } });
+    await click(within(document.querySelector(".list-col")).getByText("大家聊聊"));
+    const members = () => click(screen.getByRole("button", { name: "群成员（2）" }));
+    await members();
+    await click(screen.getByText("拉 Agent 进群"));
+    expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+    await click(screen.getByRole("checkbox", { name: /新伙伴/ }));
+    await click(screen.getByText("拉进群"));
+    expect(pullGroupAgents).toHaveBeenCalledWith(CHAT, [newcomer]);
+    await members();
+    await click(screen.getByText(/继续聊/, { selector: "button" }));
+    expect(pauseGroupAgent).toHaveBeenCalledWith(CHAT, AG1, false);
+    await members();
+    await click(screen.getByText("让小助手退出"));
+    expect(removeGroupAgent).toHaveBeenCalledWith(CHAT, AG1);
+  });
+
   it("the maker may rename and remove, and any watcher can open the picker", async () => {
     const removeGroupAgent = vi.fn(async () => ({ ok: true }));
-    await open({ groups: true, chat: group(), api: { removeGroupAgent } });
+    const renameAgentGroup = vi.fn(async () => ({ ok: true }));
+    await open({ groups: true, chat: group(), api: { removeGroupAgent, renameAgentGroup } });
     await click(within(document.querySelector(".list-col")).getByText("大家聊聊"));
     await click(screen.getByRole("button", { name: "群成员（2）" }));
     const modal = within(screen.getByRole("dialog"));
@@ -143,6 +185,11 @@ describe("Agent groups", () => {
     expect(modal.getByText("拉 Agent 进群")).toBeTruthy();
     await click(modal.getByText("移出团子"));
     expect(removeGroupAgent).toHaveBeenCalledWith(CHAT, TUAN);
+    await click(screen.getByRole("button", { name: "群成员（2）" }));
+    await click(screen.getByText("改群名"));
+    fireEvent.change(screen.getByRole("textbox", { name: /群名称/ }), { target: { value: "新群聊" } });
+    await click(within(screen.getByRole("dialog")).getByText("保存"));
+    expect(renameAgentGroup).toHaveBeenCalledWith(CHAT, "新群聊");
   });
 });
 

@@ -832,7 +832,7 @@ export function ChatView({ conv }) {
       </ImageViewerProvider>
 
       {isObserved(conv) && <ErrandBanner key={conv.id} conv={conv} />}
-      {isObserved(conv) && conv.social?.kind === "group" && <AgentGroupBar key={conv.id} conv={conv} />}
+      {isObserved(conv) && conv.social?.kind === "group" && <AgentGroupBar key={`agent-group:${conv.id}`} conv={conv} />}
       {isObserved(conv) && conv.social?.kind === "friends" && <FriendChatBar key={`friends:${conv.id}`} conv={conv} />}
       {paused && <Notice tone="pause">{AGENT_PAUSED_TEXT}</Notice>}
       {group && conv.agentsTalking && <HaltBar key={conv.id} conv={conv} />}

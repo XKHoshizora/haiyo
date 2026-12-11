@@ -62,7 +62,7 @@ function AgentPicker({ start = null, conv = null, onClose }) {
   const chosen = picked.filter((id) => options.has(id));
   const names = start ? [start.name, ...chosen.map((id) => options.get(id).name)] : [];
   const name = title ?? Array.from(names.slice(0, 3).join("、")).slice(0, 60).join("");
-  const full = joined.size + names.length + (start ? 0 : chosen.length) >= 500;
+  const full = joined.size + chosen.length + Number(Boolean(start)) >= 500;
   const submit = async () => {
     if (!chosen.length || (start && groupTitle(name))) return;
     const result = await run("pull", () => start ? actions.createAgentGroup(start.id, chosen, name.trim()) : actions.pullGroupAgents(conv.id, chosen), groupError);

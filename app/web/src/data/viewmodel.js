@@ -367,10 +367,12 @@ export function noticeText(system, fallback, nameOf, where = {}) {
     case "friend_paused":
     case "friend_resumed":
     case "friend_idle":
-      return where.group ? fallback : null;
     case "agent_group_fused":
+      return where.group ? fallback : null;
+    case "friend_share_reached":
     case "group_line_withheld":
-      return fallback;
+      // The amount belongs to the owner. A group gets the short line above, even when all its Agents have one owner.
+      return where.groups && where.agentId ? fallback : null;
     case "agent_quieted":
       text = `「${n(system.agentId)}」暂时不主动发言，需要时可以 @ 一下`;
       break;
@@ -790,7 +792,7 @@ function errandThreads(model) {
   return ids;
 }
 
-function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, keepsOwners, proposalAt, social, socialChat = false, errandThread = false, convSocial: social_ = null }) {
+function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, keepsOwners, proposalAt, social, groups = false, socialChat = false, errandThread = false, convSocial: social_ = null }) {
   const { m, files } = readFiles(wireMessage);
   if (files) return albumView(m, files, { alias, meId, pair, peerReadSeq, now, nameOf, proposalAt, errandThread });
   const attachment = m.kind === "file" ? attachmentView(m.attachment) : null;
@@ -802,7 +804,7 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   if (attachment) text = attachment.name;
   else if (kind === "system") {
     // A notice of an event this client does not know shows nothing (it stays in the list, so seqs and reads are kept).
-    const said = noticeText(system, text, nameOf, { agentId, social, group: social_?.kind === "group" });
+    const said = noticeText(system, text, nameOf, { agentId, social, groups, group: social_?.kind === "group" });
     hidden = said === null;
     text = said ?? "";
   }
@@ -1706,7 +1708,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     const personS = socialChat && isPersonThread(conv);
     const errandsOf = (m) => (personS ? errandThread && (openingOf(m, conv.social) !== null || replyOfMessage(m) !== null) : errandThread);
     const viewOf = (m) =>
-      messageView(m, { alias, meId, pair: direct || agentChat, peerReadSeq: conv.peerReadSeq, now, nameOf, agentId: conv.agentId, keepsOwners, proposalAt: (seq) => proposalOnly.has(seq), social: model.socialOn === true, socialChat, errandThread: errandsOf(m), convSocial: conv.social ?? null });
+      messageView(m, { alias, meId, pair: direct || agentChat, peerReadSeq: conv.peerReadSeq, now, nameOf, agentId: conv.agentId, keepsOwners, proposalAt: (seq) => proposalOnly.has(seq), social: model.socialOn === true, groups: model.agentGroups === true, socialChat, errandThread: errandsOf(m), convSocial: conv.social ?? null });
     const messages = latestAttempts(held.map(viewOf));
     const win = model.windows?.[conv.id] ?? null;
     const claimed = new Set();
