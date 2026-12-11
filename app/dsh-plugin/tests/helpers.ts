@@ -8,6 +8,7 @@ import type { Envelope, RunMcp } from "../../connector/src/protocol/frames.ts";
 import type { WsSocket } from "../../connector/src/protocol/ws.ts";
 import type { RunInput } from "../../connector/src/products/product.ts";
 import type { ModelReply, ModelRequest } from "../src/protocol.ts";
+import type { Clock } from "../src/supervisor.ts";
 
 export const TOKEN = "hy-run-token-THIS-MUST-NEVER-BE-WRITTEN-0123456789";
 
@@ -129,6 +130,39 @@ export function fakeSocket() {
     onClose: (fn) => void (onClose = fn),
   };
   return { socket, sent, deliver: (frame: unknown) => onMessage?.(JSON.stringify(frame)), close: (code: number) => onClose?.({ code, clean: true }) };
+}
+
+/** A clock the test moves: `advance(ms)` runs every timer due by then, in order, as if that long went by. */
+export class FakeClock implements Clock {
+  t = 0;
+  private seq = 0;
+  private timers = new Map<number, { at: number; fn: () => void }>();
+  now(): number {
+    return this.t;
+  }
+  setTimeout(fn: () => void, ms: number): unknown {
+    const id = ++this.seq;
+    this.timers.set(id, { at: this.t + ms, fn });
+    return id;
+  }
+  clearTimeout(h: unknown): void {
+    this.timers.delete(h as number);
+  }
+  /** How many timers are set now. */
+  get pending(): number {
+    return this.timers.size;
+  }
+  advance(ms: number): void {
+    const end = this.t + ms;
+    for (;;) {
+      const due = [...this.timers.entries()].filter(([, x]) => x.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
+      if (due === undefined) break;
+      this.timers.delete(due[0]);
+      this.t = due[1].at;
+      due[1].fn();
+    }
+    this.t = end;
+  }
 }
 
 export async function until(pred: () => boolean, what: string, ms = 5_000): Promise<void> {

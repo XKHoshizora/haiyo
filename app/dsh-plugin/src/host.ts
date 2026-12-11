@@ -1,6 +1,7 @@
 import { Worker } from "node:worker_threads";
+import { Desk } from "./desk.ts";
 import { defaultRouteOf, listRoutes, providersOf, streamOnce, type LlmService } from "./llm.ts";
-import { isRecord, PAGE_NAMES, pageFail, pageOk, routeOf, siteOf, type ModelReply, type ModelRequest, type PageName, type PageResult, type WorkerConfig } from "./protocol.ts";
+import { isRecord, PAGE_NAMES, pageFail, pageOk, routeOf, siteOf, type DeskName, type ModelReply, type ModelRequest, type PageName, type PageResult, type WorkerConfig } from "./protocol.ts";
 import { realClock, Supervisor, type Clock, type WorkerLike } from "./supervisor.ts";
 
 /**
@@ -9,7 +10,10 @@ import { realClock, Supervisor, type Clock, type WorkerLike } from "./supervisor
  *  (b) run the worker's model requests — ONE `llm.stream` attempt each (`streamOnce`), aborted on the worker's word;
  *  (c) list the owner's routes for the page (`llm.listProviders()`, `listModels(provider)`, the app's current default);
  *  (d) serve the page's calls at `/api/haiyo/<name>` (DSH's connection applies its browser checks before any of them runs) — each handed
- *      to the worker, answered within a bound.
+ *      to the worker, answered within a bound;
+ *  (e) the desk session (src/desk.ts, docs/design/2026-12-12-dsh-native-session.md): DSH's sessions are reached from this thread, so the
+ *      start, the prompt section, the recorder and the waiting list are here — the key and the signing stay in the worker, asked as the
+ *      page's calls are (`op: "desk"`).
  * EVERY listener, timer, promise and handler here is caught: one uncaught fault in a plugin's callback ends the owner's whole app. Logs
  * carry types, ids, counts and codes only — never a message, an answer, a key, a token or a code.
  */
@@ -28,6 +32,8 @@ export interface HostContext {
   get(name: string): unknown;
   effect(fn: () => () => void, label?: string): unknown;
   inject(names: string[], fn: (child: HostContext & Record<string, unknown>) => unknown): unknown;
+  /** An event of the app (`agent/created`, `session/event`); the listener goes with the plugin. */
+  on?(name: string, listener: (...args: any[]) => unknown, options?: Record<string, unknown>): unknown;
   logger?: { info?(m: string): void; warn?(m: string): void };
 }
 
@@ -36,6 +42,9 @@ export interface HostDeps {
   clock?: Clock;
   pageMs?: number;
   supervision?: { firstMs: number; maxMs: number; stableMs: number };
+  /** The desk's waiting list's back-off (the tests shorten it). */
+  sending?: { firstMs: number; maxMs: number };
+  now?: () => Date;
 }
 
 /**
@@ -63,7 +72,7 @@ function say(ctx: HostContext, level: "info" | "warn", text: string): void {
 }
 
 /** The Host half with its worker and clock given (the tests give stand-ins). Returns what the tests look at; null when inactive. */
-export function createHost(ctx: HostContext, config: unknown, deps: HostDeps): { supervisor: Supervisor } | null {
+export function createHost(ctx: HostContext, config: unknown, deps: HostDeps): { supervisor: Supervisor; desk: Desk } | null {
   const log = (level: "info" | "warn", text: string): void => say(ctx, level, text);
   let dataDir: string | undefined;
   try {
@@ -170,8 +179,8 @@ export function createHost(ctx: HostContext, config: unknown, deps: HostDeps): {
       .catch(() => {});
   }
 
-  /** A page call handed to the worker, answered within `pageMs`. */
-  function askWorker(name: PageName, payload: unknown): Promise<PageResult> {
+  /** A page call (or one of the desk's requests) handed to the worker, answered within `pageMs`. */
+  function askWorker(name: PageName | DeskName, payload: unknown, op: "page" | "desk" = "page"): Promise<PageResult> {
     return new Promise((resolve) => {
       const id = ++pageSeq;
       const timer = clock.setTimeout(() => answer(pageFail("haiyo/timeout")), pageMs);
@@ -181,14 +190,26 @@ export function createHost(ctx: HostContext, config: unknown, deps: HostDeps): {
         resolve(r);
       };
       waiting.set(id, answer);
-      if (!supervisor.post({ op: "page", id, name, payload })) answer(pageFail("haiyo/restarting"));
+      if (!supervisor.post({ op, id, name, payload })) answer(pageFail("haiyo/restarting"));
     });
   }
 
-  /** One page call, answered on the main thread (routes) or by the worker. Never rejects. */
+  const desk = new Desk({
+    get: (n) => ctx.get(n),
+    ask: (name, payload) => askWorker(name, payload, "desk"),
+    dataDir,
+    clock,
+    log,
+    ...(deps.sending === undefined ? {} : { times: deps.sending }),
+    ...(deps.now === undefined ? {} : { now: deps.now }),
+  });
+
+  /** One page call, answered on the main thread (routes, the desk) or by the worker. Never rejects. */
   async function answerPage(name: PageName, payload: unknown): Promise<PageResult> {
     try {
       if (name === "routes") return pageOk(await listRoutes(llm(), defaultRoute()));
+      if (name === "desk-start") return pageOk(await desk.start(payload));
+      if (name === "desk-status") return pageOk(desk.status());
       if (name === "set-route") {
         const route = routeOf(payload);
         // Only a provider DSH has registered (its catalogue is advisory: any model name of it is passed on).
@@ -216,6 +237,14 @@ export function createHost(ctx: HostContext, config: unknown, deps: HostDeps): {
     };
   }, "haiyo-dsh.worker");
 
+  // The desk session: the app's two events (each listener never throws), then the sections of sessions already live and what waited.
+  listen(ctx, "agent/created", (payload: unknown) => desk.onAgentCreated(payload), log);
+  listen(ctx, "session/event", (session: unknown, ev: unknown) => desk.onSessionEvent(session, ev), log, { global: true });
+  ctx.effect(() => {
+    desk.load();
+    return () => desk.dispose();
+  }, "haiyo-dsh.desk");
+
   try {
     ctx.inject(["connection"], (child) => {
       try {
@@ -227,7 +256,33 @@ export function createHost(ctx: HostContext, config: unknown, deps: HostDeps): {
   } catch {
     log("warn", "page calls not registered");
   }
-  return { supervisor };
+  return { supervisor, desk };
+}
+
+/**
+ * `ctx.on(name, listener, options)`, its listener caught; with `options` refused (another version of the app), once more without them —
+ * `session/event` is then heard for what the plugin's own context hears, which the recorder only ever narrows further.
+ */
+function listen(ctx: HostContext, name: string, listener: (...args: any[]) => void, log: (level: "info" | "warn", text: string) => void, options?: Record<string, unknown>): void {
+  const caught = (...args: unknown[]): void => {
+    try {
+      listener(...args);
+    } catch {
+      // this event only
+    }
+  };
+  if (typeof ctx.on !== "function") return log("warn", `no events; ${name} not heard`);
+  try {
+    ctx.on(name, caught, options);
+    return;
+  } catch {
+    if (options === undefined) return log("warn", `${name} not heard`);
+  }
+  try {
+    ctx.on(name, caught);
+  } catch {
+    log("warn", `${name} not heard`);
+  }
 }
 
 /** DSH's connection: exact routes under its `/api`, its browser checks applied before the handler runs. */

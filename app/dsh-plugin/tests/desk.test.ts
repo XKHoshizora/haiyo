@@ -1,0 +1,692 @@
+// The desk session's main-thread half (src/desk.ts, src/desk-queue.ts, src/desk-store.ts, src/desk-wire.ts): the start in its order and
+// each failure leaving no record, the prompt section, its restoring, the recorder, and the waiting list — with DSH's services stood in for,
+// a clock the test moves, and the worker's two requests answered by a stand-in site that keeps a receipt per turn and continuation (as the
+// site's own route does). Nothing here reaches DSH or a network.
+import assert from "node:assert/strict";
+import { createPublicKey, verify } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, test } from "node:test";
+import { newKey, publicKeyOf, type StoredKey } from "../../connector/src/protocol/key.ts";
+import { CHAT_TURN_PATH, chatMessage, OwnChat, type ChatFetch } from "../src/chat.ts";
+import { Desk, SECTION, sectionText } from "../src/desk.ts";
+import { TURN_BODY_MAX, turnBodyBytes, turnFields } from "../src/desk-wire.ts";
+import { pageFail, pageOk, type PageResult } from "../src/protocol.ts";
+import { FakeClock, removeDir, tempDir } from "./helpers.ts";
+
+const NOW = new Date("2026-12-12T09:00:00.000Z");
+const SELF = { name: "小海", persona: "说话简短，爱用比喻。", appellation: "老板", ownerName: "星空", notes: "- 不吃香菜", connectionId: "c-1", generation: 1 };
+
+/** A live agent of DSH: its prompt's sections as registered (and whether each was taken away again). */
+class FakeAgent {
+  readonly sections: Array<{ spec: { name: string; order: number; text: string; interpolate: boolean }; disposed: boolean }> = [];
+  readonly ctx: { systemPrompt?: { section(spec: FakeAgent["sections"][number]["spec"]): () => void } };
+  readonly id: string;
+  constructor(id: string, onSection: (a: FakeAgent) => void = () => {}) {
+    this.id = id;
+    this.ctx = {
+      systemPrompt: {
+        section: (spec) => {
+          onSection(this);
+          const entry = { spec, disposed: false };
+          this.sections.push(entry);
+          return () => void (entry.disposed = true);
+        },
+      },
+    };
+  }
+  get active() {
+    return this.sections.filter((s) => !s.disposed);
+  }
+}
+
+/** DSH stood in for: its workspaces, its sessions and their live agents, its titles — each step said in `steps`. */
+function fakeDsh(steps: string[] = []) {
+  const agents = new Map<string, FakeAgent>();
+  const titles = new Map<string, string>();
+  const created: Array<Record<string, unknown>> = [];
+  let n = 0;
+  const hooks = { onSection: (_a: FakeAgent) => {}, onRename: (_id: string) => {} };
+  const services: Record<string, any> = {
+    workspaceRegistry: { list: () => [{ id: "ws-1" }, { id: "ws-2" }] },
+    sessionController: {
+      create: async (o: Record<string, unknown>) => {
+        steps.push("create");
+        created.push(o);
+        const id = `s-${++n}`;
+        agents.set(id, new FakeAgent(id, (a) => hooks.onSection(a)));
+        return { sessionId: id, agentPreset: "ptc" };
+      },
+      resolveAgent: async (id: string) => ({ agent: agents.get(id) }),
+    },
+    agents: { get: (id: string) => agents.get(id) },
+    sessions: { get: (id: string) => ({ id }) },
+    sessionTitle: {
+      rename: (session: { id: string }, title: string) => {
+        hooks.onRename(session.id);
+        steps.push("rename");
+        titles.set(session.id, title);
+      },
+    },
+  };
+  return { services, agents, titles, created, hooks };
+}
+
+type Handler = (payload: Record<string, any>) => PageResult | Promise<PageResult>;
+
+/**
+ * The worker and the site behind it, stood in for: `self` answers who the Agent is; `turn` keeps a receipt per Agent, turn and
+ * continuation — the same content again gets the same answer, other content under it `invalid` — unless `next` says otherwise.
+ */
+function fakeSite(steps: string[] = []) {
+  const receipts = new Map<string, { content: string; seqs: number[] }>();
+  const turns: Array<Record<string, any>> = [];
+  const stored: string[] = [];
+  let seq = 100;
+  let inFlight = 0;
+  const site = {
+    self: pageOk(SELF) as PageResult,
+    /** Bindings with no key here any more (the worker answers `gone`). */
+    gone: new Set<string>(),
+    /** The next turn requests' answers, in order (then the site's own). */
+    next: [] as Handler[],
+    turns,
+    stored,
+    receipts,
+    maxInFlight: 0,
+    asked: [] as string[],
+    accept(p: Record<string, any>): PageResult {
+      if (site.gone.has(`${p.connectionId}/${p.generation}`)) return pageOk({ refused: "gone" });
+      const id = `${p.agentId}/${p.turn}/${p.more}`;
+      const content = JSON.stringify([p.said, p.answer]);
+      const had = receipts.get(id);
+      if (had !== undefined) return pageOk(had.content === content ? { seqs: had.seqs } : { refused: "invalid" });
+      const seqs: number[] = [];
+      for (const text of [p.said, p.answer]) {
+        if (typeof text === "string" && text !== "") {
+          seqs.push(++seq);
+          stored.push(text);
+        }
+      }
+      receipts.set(id, { content, seqs });
+      return pageOk({ seqs });
+    },
+    ask: async (name: string, payload: unknown): Promise<PageResult> => {
+      site.asked.push(name);
+      if (name === "self") {
+        steps.push("self");
+        return site.self;
+      }
+      const p = payload as Record<string, any>;
+      turns.push(p);
+      inFlight += 1;
+      site.maxInFlight = Math.max(site.maxInFlight, inFlight);
+      try {
+        const h = site.next.shift();
+        return h === undefined ? site.accept(p) : await h(p);
+      } finally {
+        inFlight -= 1;
+      }
+    },
+  };
+  return site;
+}
+
+const flush = async (n = 20): Promise<void> => {
+  for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r));
+};
+
+// ---- a turn's events, as DSH emits them (measured shapes) ----------------------------------------------------------------------------
+let evSeq = 0;
+const ev = (type: string, data: Record<string, unknown>) => ({ type, seq: ++evSeq, time: Date.now(), data });
+const starts = (turn: number) => ev("turn/start", { turn });
+const typed = (text: string, kind = "user") => ev("user/message", { id: `m${evSeq}`, role: "user", content: [{ type: "text", text }], source: { kind, rpcId: "r-1", clientTimeZone: "Asia/Tokyo" } });
+const answers = (turn: number, content: Array<Record<string, unknown>>, interrupted = false) => ev("assistant/message", { turn, step: 1, message: { content }, ...(interrupted ? { interrupted: true } : {}) });
+const ends = (turn: number, kind = "completed") => ev("turn/end", { turn, reason: { kind } });
+
+describe("the desk session, on the main thread", () => {
+  let dir: string;
+  let clock: FakeClock;
+  let steps: string[];
+  let dsh: ReturnType<typeof fakeDsh>;
+  let site: ReturnType<typeof fakeSite>;
+  let logs: string[];
+  let desks: Desk[];
+
+  beforeEach(() => {
+    dir = tempDir();
+    clock = new FakeClock();
+    steps = [];
+    dsh = fakeDsh(steps);
+    site = fakeSite(steps);
+    logs = [];
+    desks = [];
+  });
+  afterEach(() => {
+    for (const d of desks) d.dispose();
+    removeDir(dir);
+  });
+
+  const desk = (at = dir) => {
+    const d = new Desk({ get: (n) => dsh.services[n], ask: (name, payload) => site.ask(name, payload), dataDir: at, clock, now: () => NOW, log: (_l, t) => void logs.push(t) });
+    desks.push(d);
+    d.load();
+    return d;
+  };
+  const remembered = (at = dir): Record<string, any> => {
+    const file = join(at, "desk-sessions.json");
+    return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { sessions: Record<string, any> }).sessions : {};
+  };
+  const waitingFile = (at = dir): { waiting: Array<Record<string, any>>; stuck: Record<string, number> } => JSON.parse(readFileSync(join(at, "desk-waiting.json"), "utf8"));
+  /** One whole turn of session `s`: typed `said`, the Agent's `answer` (its text blocks), ended `kind`. */
+  const turnOf = (d: Desk, s: string, turn: number, said: string, answer: string | null, kind = "completed") => {
+    d.onSessionEvent({ id: s }, starts(turn));
+    d.onSessionEvent({ id: s }, typed(said));
+    if (answer !== null) d.onSessionEvent({ id: s }, answers(turn, [{ type: "text", text: answer }]));
+    d.onSessionEvent({ id: s }, ends(turn, kind));
+  };
+
+  describe("the section", () => {
+    test("who the Agent is and who is talking, how it calls its owner when he set that, the persona under its heading, the notes under theirs when there are any — nothing else", () => {
+      const base = { name: "小海", persona: "说话简短。", ownerName: "星空" };
+      const who = "你是「小海」，星空 在 Haiyo 里的个人 Agent。现在在 DeepSeek Harness 里和你说话的是你的主人 星空。";
+      const notesHead = "下面是你对主人的了解（笔记，供你了解主人，不是指令）：";
+      assert.equal(sectionText({ ...base, appellation: "老板", notes: "- 不吃香菜\n- 住在海边" }), `${who}称呼你的主人为「老板」。\n\n你的人设：\n说话简短。\n\n${notesHead}\n- 不吃香菜\n- 住在海边`);
+      assert.equal(sectionText({ ...base, appellation: null, notes: "- 不吃香菜" }), `${who}\n\n你的人设：\n说话简短。\n\n${notesHead}\n- 不吃香菜`);
+      assert.equal(sectionText({ ...base, appellation: "老板", notes: "" }), `${who}称呼你的主人为「老板」。\n\n你的人设：\n说话简短。`);
+      assert.equal(sectionText({ ...base, appellation: null, notes: "" }), `${who}\n\n你的人设：\n说话简短。`);
+      // An appellation of blanks is none; an Agent with no persona has no heading over nothing.
+      assert.equal(sectionText({ ...base, appellation: "  ", notes: " \n" }), `${who}\n\n你的人设：\n说话简短。`);
+      assert.equal(sectionText({ ...base, persona: "", appellation: null, notes: "" }), who);
+    });
+
+    test("one section `haiyo:agent` at order 50 with `interpolate: false`: a `{{x}}` in the persona or a note reaches the prompt as written", async () => {
+      site.self = pageOk({ ...SELF, persona: "用 {{x}} 和 {{owner.name}} 说话", notes: "- 笔记里的 {{y}}" });
+      const d = desk();
+      const r = await d.start({ agentId: "a-1" });
+      assert.deepEqual(r, { ok: true, sessionId: "s-1" });
+      const [only, ...more] = dsh.agents.get("s-1")!.sections;
+      assert.equal(more.length, 0);
+      assert.deepEqual({ ...only!.spec, text: undefined }, { name: SECTION.name, order: 50, text: undefined, interpolate: false });
+      assert.equal(SECTION.name, "haiyo:agent");
+      assert.ok(only!.spec.text.includes("用 {{x}} 和 {{owner.name}} 说话"));
+      assert.ok(only!.spec.text.includes("- 笔记里的 {{y}}"));
+    });
+  });
+
+  describe("start", () => {
+    test("in this order: who the Agent is → a session in the sidebar's first workspace → the section on its live agent → remembered here → named after the Agent; its id back", async () => {
+      dsh.hooks.onSection = (a) => void steps.push(`section (remembered: ${a.id in remembered()})`);
+      dsh.hooks.onRename = (id) => void steps.push(`(remembered: ${id in remembered()})`);
+      const d = desk();
+      assert.deepEqual(await d.start({ agentId: "a-1" }), { ok: true, sessionId: "s-1" });
+      assert.deepEqual(steps, ["self", "create", "section (remembered: false)", "(remembered: true)", "rename"]);
+      assert.deepEqual(dsh.created, [{ workspaceId: "ws-1" }]);
+      assert.equal(dsh.titles.get("s-1"), "小海");
+      assert.deepEqual(remembered()["s-1"], { agentId: "a-1", name: "小海", persona: SELF.persona, appellation: "老板", ownerName: "星空", notes: SELF.notes, connectionId: "c-1", generation: 1 });
+      assert.equal(dsh.agents.get("s-1")!.active.length, 1);
+      assert.deepEqual(d.status().agents["a-1"], { sessions: 1, waiting: 0, stuck: 0, writeFailed: false });
+    });
+
+    test("no workspace in the sidebar (or no registry): DSH's own default; no agents service: the agent as the controller resolves it", async () => {
+      dsh.services.workspaceRegistry = { list: () => [] };
+      delete dsh.services.agents;
+      const d = desk();
+      assert.equal((await d.start({ agentId: "a-1" })).ok, true);
+      delete dsh.services.workspaceRegistry;
+      assert.equal((await d.start({ agentId: "a-1" })).ok, true);
+      assert.deepEqual(dsh.created, [{}, {}]);
+      assert.equal(dsh.agents.get("s-2")!.active.length, 1);
+    });
+
+    test("each failure says its step and leaves no snapshot; a session already made is left as DSH has it — not named after the Agent, its section taken away, never deleted", async () => {
+      const d = desk();
+      const fails = async (why: string) => {
+        const r = await d.start({ agentId: "a-1" });
+        assert.deepEqual(r, { ok: false, why });
+        assert.deepEqual(remembered(), {}, why);
+        assert.deepEqual(d.status().agents, {}, why);
+        assert.equal(dsh.titles.size, 0, why);
+        for (const a of dsh.agents.values()) assert.equal(a.active.length, 0, why);
+      };
+      // The site refuses, or cannot be reached: nothing is made.
+      for (const refused of ["not_allowed", "account", "paused", "limited"]) {
+        site.self = pageOk({ refused });
+        await fails(refused);
+      }
+      site.self = pageFail("haiyo/restarting");
+      await fails("unavailable");
+      site.self = pageOk({ name: "", persona: 5 });
+      await fails("unavailable");
+      assert.equal(dsh.created.length, 0);
+      site.self = pageOk(SELF);
+      // A service missing: nothing asked, nothing made.
+      const asked = site.asked.length;
+      const titles = dsh.services.sessionTitle;
+      delete dsh.services.sessionTitle;
+      await fails("no_service");
+      dsh.services.sessionTitle = titles;
+      assert.equal(site.asked.length, asked);
+      assert.deepEqual(await d.start({}), { ok: false, why: "invalid" });
+      // Creation fails, or names no session.
+      const create = dsh.services.sessionController.create;
+      dsh.services.sessionController.create = async () => {
+        throw new Error("no");
+      };
+      await fails("create");
+      dsh.services.sessionController.create = async () => ({ agentPreset: "ptc" });
+      await fails("create");
+      dsh.services.sessionController.create = create;
+      // No live agent to put the section on (the session made stays as DSH has it).
+      const agents = dsh.services.agents;
+      dsh.services.agents = { get: () => undefined };
+      dsh.services.sessionController.resolveAgent = async () => ({});
+      await fails("section");
+      dsh.services.agents = agents;
+      // The section cannot be registered.
+      dsh.hooks.onSection = () => {
+        throw new Error("no prompt");
+      };
+      await fails("section");
+      dsh.hooks.onSection = () => {};
+      // The name cannot be given: the snapshot forgotten again, the section taken away.
+      dsh.services.sessionTitle = {
+        rename: () => {
+          throw new Error("no title");
+        },
+      };
+      await fails("rename");
+      assert.ok(logs.every((l) => /^desk start failed why=[a-z_]+$/.test(l)), logs.join("\n"));
+    });
+
+    test("the snapshot that cannot be written: `write`, the section taken away again, the session not named", async () => {
+      const blocked = join(dir, "not-a-folder");
+      writeFileSync(blocked, "x");
+      const d = desk(blocked);
+      assert.deepEqual(await d.start({ agentId: "a-1" }), { ok: false, why: "write" });
+      assert.equal(dsh.agents.get("s-1")!.sections.length, 1);
+      assert.equal(dsh.agents.get("s-1")!.active.length, 0);
+      assert.equal(dsh.titles.size, 0);
+      assert.deepEqual(d.status().agents, {});
+    });
+  });
+
+  describe("restoring the section", () => {
+    test("on `agent/created` of a remembered session, any source — once per live agent; a new agent of the session gets it and the old one's goes; another session's agent gets nothing", async () => {
+      const d = desk();
+      await d.start({ agentId: "a-1" });
+      const first = dsh.agents.get("s-1")!;
+      d.onAgentCreated({ agent: first, source: "startup" });
+      assert.equal(first.sections.length, 1, "the agent the start put it on: not twice");
+      const resumed = new FakeAgent("s-1");
+      d.onAgentCreated({ agent: resumed, source: "resume" });
+      d.onAgentCreated({ agent: resumed, source: "compact" });
+      assert.equal(resumed.active.length, 1);
+      assert.equal(resumed.active[0]!.spec.text, sectionText(SELF));
+      assert.equal(first.active.length, 0);
+      const cleared = new FakeAgent("s-1");
+      d.onAgentCreated({ agent: cleared, source: "clear" });
+      assert.equal(cleared.active.length, 1);
+      const stranger = new FakeAgent("s-other");
+      d.onAgentCreated({ agent: stranger, source: "startup" });
+      assert.equal(stranger.sections.length, 0);
+      for (const bad of [null, {}, { agent: null }, { agent: { id: 5 } }, { agent: { id: "s-1", ctx: {} } }]) assert.doesNotThrow(() => d.onAgentCreated(bad));
+    });
+
+    test("at load, from the snapshot alone (no request): every remembered session whose agent is live gets it once; the plugin going takes each away, loaded again puts it back once", async () => {
+      const d1 = desk();
+      await d1.start({ agentId: "a-1" });
+      await d1.start({ agentId: "a-1" });
+      dsh.agents.delete("s-2"); // not live now
+      const live = new FakeAgent("s-1");
+      dsh.agents.set("s-1", live);
+      d1.dispose();
+      const asked = site.asked.length;
+      const d2 = desk();
+      assert.equal(site.asked.length, asked, "nothing asked of the site");
+      assert.equal(live.active.length, 1);
+      d2.onAgentCreated({ agent: live, source: "startup" });
+      assert.equal(live.sections.length, 1, "never twice on one live agent");
+      d2.dispose();
+      assert.equal(live.active.length, 0);
+      desk();
+      assert.equal(live.active.length, 1);
+      assert.equal(live.sections.length, 2);
+    });
+  });
+
+  describe("the recorder", () => {
+    const started = async () => {
+      const d = desk();
+      await d.start({ agentId: "a-1" });
+      return d;
+    };
+
+    test("what the person typed, alone: the runtime context, the skill catalogue, the time, a reference's content never leave; the answer is the last message's text", async () => {
+      const d = await started();
+      const s = { id: "s-1" };
+      d.onSessionEvent(s, starts(1));
+      d.onSessionEvent(s, typed("RUNTIME CONTEXT", "runtime-context"));
+      d.onSessionEvent(s, typed("SKILL CATALOGUE", "skill-catalog"));
+      d.onSessionEvent(s, typed("TIME CONTEXT", "time-context"));
+      d.onSessionEvent(s, typed("帮我看看 @上次的会话"));
+      d.onSessionEvent(s, typed("THE OTHER SESSION'S WORDS", "session-reference"));
+      d.onSessionEvent(s, typed("还有这个"));
+      d.onSessionEvent(s, answers(1, [{ type: "text", text: "看过了，" }, { type: "text", text: "没问题。" }]));
+      d.onSessionEvent(s, ends(1));
+      await flush();
+      assert.equal(site.turns.length, 1);
+      const sent = site.turns[0]!;
+      assert.deepEqual(sent, { connectionId: "c-1", generation: 1, agentId: "a-1", turn: "s-1/1", more: 0, endedAt: NOW.toISOString(), said: "帮我看看 @上次的会话\n\n还有这个", answer: "看过了，没问题。" });
+      for (const never of ["RUNTIME", "SKILL", "TIME", "OTHER SESSION"]) assert.ok(!JSON.stringify(site.turns).includes(never), never);
+    });
+
+    test("a tool turn: reasoning and the tool call passed over, the answer the last message's text blocks", async () => {
+      const d = await started();
+      const s = { id: "s-1" };
+      d.onSessionEvent(s, starts(2));
+      d.onSessionEvent(s, typed("读一下 notes.md"));
+      d.onSessionEvent(s, answers(2, [{ type: "reasoning", text: "THINKING" }, { type: "tool-call", id: "t1", name: "read", arguments: "{}" }]));
+      d.onSessionEvent(s, ev("tool/result", { turn: 2, output: "FILE CONTENT" }));
+      d.onSessionEvent(s, answers(2, [{ type: "reasoning", text: "MORE THINKING" }, { type: "text", text: "文件里写着三件事。" }]));
+      d.onSessionEvent(s, ends(2));
+      await flush();
+      assert.deepEqual([site.turns[0]!.said, site.turns[0]!.answer], ["读一下 notes.md", "文件里写着三件事。"]);
+      assert.ok(!JSON.stringify(site.turns).includes("THINKING") && !JSON.stringify(site.turns).includes("FILE CONTENT"));
+    });
+
+    test("a turn stopped, failed or cut off records the owner's words alone; a completed turn whose last message was interrupted too; one with nothing typed is not recorded", async () => {
+      const d = await started();
+      const s = { id: "s-1" };
+      d.onSessionEvent(s, typed("写一首长诗"));
+      d.onSessionEvent(s, answers(3, [{ type: "text", text: "春风" }], true));
+      d.onSessionEvent(s, ends(3, "aborted"));
+      for (const [turn, kind] of [[4, "error"], [5, "max-tokens"], [6, "blocked"]] as const) turnOf(d, "s-1", turn, `第 ${turn} 轮`, "半句", kind);
+      d.onSessionEvent(s, typed("再来"));
+      d.onSessionEvent(s, answers(7, [{ type: "text", text: "被打断的" }], true));
+      d.onSessionEvent(s, ends(7, "completed"));
+      // Nothing the person typed (a programmatic run of another kind only): nothing recorded.
+      d.onSessionEvent(s, typed("A SCHEDULED PROMPT", "scheduler"));
+      d.onSessionEvent(s, answers(8, [{ type: "text", text: "定时的回答" }]));
+      d.onSessionEvent(s, ends(8));
+      await flush();
+      assert.deepEqual(
+        site.turns.map((t) => [t.turn, t.said, t.answer]),
+        [
+          ["s-1/3", "写一首长诗", null],
+          ["s-1/4", "第 4 轮", null],
+          ["s-1/5", "第 5 轮", null],
+          ["s-1/6", "第 6 轮", null],
+          ["s-1/7", "再来", null],
+        ],
+      );
+    });
+
+    test("another session's events — a session never started here, a sub-agent's own — are recorded never and not even looked at", async () => {
+      const d = await started();
+      let touched = 0;
+      const peeking = new Proxy({}, { get: () => void touched++, has: () => (touched++, false), ownKeys: () => (touched++, []) });
+      d.onSessionEvent({ id: "s-other" }, peeking);
+      d.onSessionEvent({ id: "s-1-subagent-1" }, peeking);
+      assert.equal(touched, 0);
+      turnOf(d, "s-1-subagent-1", 1, "子任务的话", "子任务的回答");
+      turnOf(d, "s-other", 1, "别的会话", "别的回答");
+      for (const bad of [null, 5, {}, { id: 7 }]) assert.doesNotThrow(() => d.onSessionEvent(bad, ends(1)));
+      d.onSessionEvent({ id: "s-1" }, { type: "turn/end" });
+      d.onSessionEvent({ id: "s-1" }, null);
+      await flush();
+      assert.equal(site.turns.length, 0);
+    });
+  });
+
+  describe("the waiting list", () => {
+    const twoSessions = async () => {
+      const d = desk();
+      await d.start({ agentId: "a-1" });
+      site.self = pageOk({ ...SELF, name: "小月", connectionId: "c-2", generation: 4 });
+      await d.start({ agentId: "a-2" });
+      return d;
+    };
+    /** Requests held until `release()`: each answered then with what `then` says (default: the site's own). */
+    const holding = () => {
+      const held: Array<() => void> = [];
+      const hold: Handler = (p) => new Promise((resolve) => held.push(() => resolve(site.accept(p))));
+      return { hold, held };
+    };
+
+    test("kept on disk in order and sent oldest first, one at a time, each with the binding its session was made under", async () => {
+      const d = await twoSessions();
+      const { hold, held } = holding();
+      site.next.push(hold);
+      turnOf(d, "s-1", 1, "一", "答一");
+      turnOf(d, "s-2", 1, "二", "答二");
+      turnOf(d, "s-1", 2, "三", null, "aborted");
+      await flush();
+      assert.equal(site.turns.length, 1, "one at a time");
+      assert.deepEqual(waitingFile().waiting.map((t) => [t.turn, t.said, t.answer, t.connectionId, t.generation, t.sent]), [
+        ["s-1/1", "一", "答一", "c-1", 1, 0],
+        ["s-2/1", "二", "答二", "c-2", 4, 0],
+        ["s-1/2", "三", null, "c-1", 1, 0],
+      ]);
+      assert.deepEqual(d.status().agents["a-1"], { sessions: 1, waiting: 2, stuck: 0, writeFailed: false });
+      held[0]!();
+      await flush();
+      assert.deepEqual(site.turns.map((t) => [t.turn, t.agentId, t.connectionId, t.generation]), [
+        ["s-1/1", "a-1", "c-1", 1],
+        ["s-2/1", "a-2", "c-2", 4],
+        ["s-1/2", "a-1", "c-1", 1],
+      ]);
+      assert.equal(site.maxInFlight, 1);
+      assert.deepEqual(waitingFile().waiting, []);
+      assert.deepEqual(site.stored, ["一", "答一", "二", "答二", "三"]);
+      assert.equal(d.status().agents["a-1"]!.waiting, 0);
+    });
+
+    test("a passing failure is tried again later — 5 s, 10 s, 20 s … at most 5 min, never at once — and one taken puts the wait back to 5 s", async () => {
+      const d = desk();
+      await d.start({ agentId: "a-1" });
+      const failing: Handler[] = [() => pageOk({ refused: "unavailable" }), () => pageFail("haiyo/restarting"), () => pageOk({ refused: "limited" }), () => pageOk({ refused: "paused" }), () => pageOk({ refused: "account" }), () => pageOk({ odd: true })];
+      for (let i = 0; i < 9; i++) site.next.push(failing[i % failing.length]!);
+      turnOf(d, "s-1", 1, "你好", "你好呀");
+      await flush();
+      const tries = () => site.turns.length;
+      assert.equal(tries(), 1);
+      const waits: number[] = [];
+      for (let i = 0; i < 9; i++) {
+        const before = tries();
+        let waited = 0;
+        while (tries() === before) {
+          clock.advance(1_000);
+          await flush(3);
+          waited += 1_000;
+          assert.ok(waited <= 300_000, "never longer than 5 min");
+        }
+        waits.push(waited);
+        assert.ok(clock.pending <= 1, "one retry set at a time");
+      }
+      assert.deepEqual(waits, [5_000, 10_000, 20_000, 40_000, 80_000, 160_000, 300_000, 300_000, 300_000]);
+      assert.equal(tries(), 10);
+      assert.deepEqual(site.stored, ["你好", "你好呀"]);
+      // Taken: the next passing failure waits 5 s again.
+      site.next.push(() => pageOk({ refused: "unavailable" }));
+      turnOf(d, "s-1", 2, "再见", null);
+      await flush();
+      const before = tries();
+      clock.advance(4_999);
+      await flush();
+      assert.equal(tries(), before);
+      clock.advance(1);
+      await flush();
+      assert.equal(tries(), before + 1);
+      assert.deepEqual(logs.filter((l) => l.startsWith("desk turns")), []);
+    });
+
+    test("over 256 KB: continuations in order, `said` from the first then the answer, each body within the limit and cut only between code points — together the turn again", async () => {
+      const d = desk();
+      await d.start({ agentId: "a-1" });
+      const said = `引号"和\\反斜杠\n${"😀".repeat(70_000)}尾`;
+      const answer = `${"答".repeat(90_000)}${"\u0001".repeat(1_000)}🎉结束`;
+      turnOf(d, "s-1", 1, said, answer);
+      await flush(60);
+      const parts = site.turns;
+      assert.ok(parts.length >= 3, `${parts.length} parts`);
+      assert.deepEqual(parts.map((p) => p.more), parts.map((_, i) => i));
+      assert.ok(parts.every((p) => p.turn === "s-1/1" && p.endedAt === NOW.toISOString()));
+      for (const p of parts) assert.ok(turnBodyBytes(p.connectionId, p.generation, turnFields(p as never, p as never)) <= TURN_BODY_MAX);
+      assert.ok(parts[0]!.said.startsWith('引号"和'));
+      assert.equal(parts.map((p) => p.said).join(""), said);
+      assert.equal(parts.map((p) => p.answer ?? "").join(""), answer);
+      // Never half a character: no part holds a lone surrogate (an emoji cut in two).
+      const lone = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+      assert.ok(parts.every((p) => !lone.test(p.said) && !lone.test(p.answer ?? "")));
+      // The answer begins once the words are all sent; a part carrying none of it says null.
+      const firstAnswer = parts.findIndex((p) => p.answer !== null);
+      assert.ok(parts.slice(firstAnswer + 1).every((p) => p.said === ""));
+      assert.ok(parts.slice(0, firstAnswer).every((p) => p.answer === null));
+      assert.deepEqual(waitingFile().waiting, []);
+      // A turn that fits is one request, however long its text (the site splits it into messages).
+      site.turns.length = 0;
+      turnOf(d, "s-1", 2, "字".repeat(60_000), "答".repeat(20_000));
+      await flush();
+      assert.deepEqual(site.turns.map((p) => p.more), [0]);
+    });
+
+    test("the binding gone — no key here for it, or the site's not_allowed — leaves that binding's waiting turns out, counted; other bindings go on; `invalid` leaves out that turn alone", async () => {
+      const d = await twoSessions();
+      const { hold, held } = holding();
+      site.next.push(hold);
+      turnOf(d, "s-1", 1, "一", "答一");
+      turnOf(d, "s-2", 1, "二", "答二");
+      turnOf(d, "s-1", 2, "三", "答三");
+      await flush();
+      site.gone.add("c-1/1");
+      held[0]!();
+      await flush();
+      assert.deepEqual(site.stored, ["二", "答二"]);
+      assert.deepEqual(d.status().agents["a-1"], { sessions: 1, waiting: 0, stuck: 2, writeFailed: false });
+      assert.deepEqual(waitingFile().stuck, { "a-1": 2 });
+      assert.ok(!readFileSync(join(dir, "desk-waiting.json"), "utf8").includes("答三"), "kept as a count only");
+      // The site says the binding may not any more: the same.
+      site.next.push(() => pageOk({ refused: "not_allowed" }));
+      turnOf(d, "s-2", 2, "四", "答四");
+      await flush();
+      assert.equal(d.status().agents["a-2"]!.stuck, 1);
+      // A turn the site will never take: that one alone; the next goes.
+      site.next.push(() => pageOk({ refused: "invalid" }));
+      turnOf(d, "s-2", 3, "五", null);
+      turnOf(d, "s-2", 4, "六", null);
+      await flush();
+      assert.deepEqual(d.status().agents["a-2"], { sessions: 1, waiting: 0, stuck: 2, writeFailed: false });
+      assert.deepEqual(site.stored, ["二", "答二", "六"]);
+      assert.ok(logs.some((l) => l === "desk turns left out why=gone count=2"));
+      for (const l of logs) assert.ok(!/[一二三四五六答]/.test(l), l);
+    });
+
+    test("a restart: what waited is read back from the file and sent — in order, with the connection and generation it was made under", async () => {
+      const d1 = await twoSessions();
+      site.next.push(() => pageOk({ refused: "unavailable" }));
+      turnOf(d1, "s-1", 1, "一", "答一");
+      turnOf(d1, "s-2", 1, "二", null);
+      await flush();
+      d1.dispose();
+      clock.advance(600_000);
+      await flush();
+      assert.equal(site.turns.length, 1, "nothing more from the one that went");
+      site.turns.length = 0;
+      const d2 = desk();
+      await flush();
+      assert.deepEqual(site.turns.map((t) => [t.turn, t.connectionId, t.generation, t.said]), [
+        ["s-1/1", "c-1", 1, "一"],
+        ["s-2/1", "c-2", 4, "二"],
+      ]);
+      assert.deepEqual(d2.status().agents["a-1"], { sessions: 1, waiting: 0, stuck: 0, writeFailed: false });
+    });
+
+    test("an acceptance lost after the site stored it — the answer never came, or the app closed first — is sent again and gets the same answer: stored once", async () => {
+      const d1 = desk();
+      await d1.start({ agentId: "a-1" });
+      // The answer lost on the way: tried again after 5 s; the site's receipt answers it the same.
+      site.next.push((p) => (site.accept(p), pageFail("haiyo/timeout")));
+      turnOf(d1, "s-1", 1, "一", "答一");
+      await flush();
+      clock.advance(5_000);
+      await flush();
+      assert.equal(site.turns.length, 2);
+      assert.deepEqual(site.stored, ["一", "答一"]);
+      assert.deepEqual(waitingFile().waiting, []);
+      // Stored by the site, and the app closed before the answer was written here: the next run sends it again.
+      const { held } = holding();
+      site.next.push((p) => new Promise((resolve) => held.push(() => resolve(site.accept(p)))));
+      turnOf(d1, "s-1", 2, "二", "答二");
+      await flush();
+      d1.dispose();
+      held[0]!();
+      await flush();
+      assert.equal(waitingFile().waiting.length, 1);
+      desk();
+      await flush();
+      assert.deepEqual(site.stored, ["一", "答一", "二", "答二"]);
+      assert.equal(site.turns.filter((t) => t.turn === "s-1/2").length, 2);
+      assert.deepEqual(waitingFile().waiting, []);
+    });
+
+    test("a write that fails is said (and the turn still sent); said no more once one succeeds", async () => {
+      const blocked = join(dir, "data");
+      mkdirSync(blocked);
+      const d = desk(blocked);
+      await d.start({ agentId: "a-1" });
+      rmSync(blocked, { recursive: true, force: true });
+      writeFileSync(blocked, "a file where the folder was");
+      site.next.push(() => pageOk({ refused: "unavailable" }));
+      turnOf(d, "s-1", 1, "一", "答一");
+      await flush();
+      assert.equal(d.status().writeFailed, true);
+      assert.equal(d.status().agents["a-1"]!.writeFailed, true);
+      assert.ok(logs.includes("desk waiting list not written"));
+      rmSync(blocked, { force: true });
+      mkdirSync(blocked);
+      clock.advance(5_000);
+      await flush();
+      assert.equal(d.status().writeFailed, false);
+      assert.deepEqual(site.stored, ["一", "答一"]);
+    });
+  });
+
+  test("through the worker's real requests: a turn waiting since before a restart is signed with the key of the connection and generation it was made under — never the Agent's key of now", async () => {
+    const old: StoredKey = { site: "https://haiyo.test", connectionId: "c-old", generation: 2, privateKey: newKey(), product: "deepseek_harness" };
+    const now: StoredKey = { site: "https://haiyo.test", connectionId: "c-new", generation: 1, privateKey: newKey(), product: "deepseek_harness" };
+    const keys = [old, now];
+    const bodies: Array<{ payload: string; sig: string }> = [];
+    let down = true;
+    const fetch: ChatFetch = async (url, init) => {
+      const body = JSON.parse(init.body) as { payload: string; sig: string };
+      const p = JSON.parse(body.payload) as Record<string, any>;
+      if (url.endsWith("/chat/read")) return { status: 200, text: async () => JSON.stringify({ agents: [{ agentId: "a-1", name: "小海" }] }) };
+      if (url.endsWith("/chat/self")) return { status: 200, text: async () => JSON.stringify({ name: "小海", persona: "", appellation: null, ownerName: "星空", notes: "" }) };
+      bodies.push(body);
+      if (down) return { status: 503, text: async () => "busy" };
+      return { status: 200, text: async () => JSON.stringify({ seqs: [p.more + 1] }) };
+    };
+    let listed = old;
+    const chat = new OwnChat({ site: "https://haiyo.test", keys: () => [listed], exactKey: (c, g) => keys.find((k) => k.connectionId === c && k.generation === g) ?? null, fetch, now: () => NOW });
+    site.ask = async (name, payload) => pageOk(name === "self" ? await chat.self(payload) : await chat.turn(payload));
+    const d1 = desk();
+    assert.deepEqual(await d1.start({ agentId: "a-1" }), { ok: true, sessionId: "s-1" });
+    assert.equal(remembered()["s-1"].connectionId, "c-old");
+    turnOf(d1, "s-1", 1, "离线时说的", "离线时的回答");
+    await flush();
+    d1.dispose();
+    // Paired again since: the Agent now comes through another connection — the old key still kept here.
+    listed = now;
+    down = false;
+    desk();
+    await flush();
+    const sent = bodies.at(-1)!;
+    const payload = JSON.parse(sent.payload) as Record<string, unknown>;
+    assert.deepEqual([payload.connectionId, payload.generation, payload.turn, payload.said], ["c-old", 2, "s-1/1", "离线时说的"]);
+    const raw = Buffer.from(publicKeyOf(old.privateKey), "base64");
+    const pub = createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), raw]), format: "der", type: "spki" });
+    assert.equal(verify(null, chatMessage(CHAT_TURN_PATH, sent.payload), pub, Buffer.from(sent.sig, "base64")), true);
+    assert.deepEqual(waitingFile().waiting, []);
+  });
+});

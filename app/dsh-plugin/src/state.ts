@@ -59,15 +59,34 @@ export class StateFile {
     return { route: null, day: "", answers: 0 };
   }
 
-  /** Never throws: a state that cannot be written is kept in memory for this run of the app. */
+  /** Never throws: a state that cannot be written is kept in memory for this run of the app (a route and a count: nothing to say). */
   private write(): void {
-    try {
-      mkdirSync(dirname(this.path), { recursive: true });
-      const tmp = `${this.path}.new`;
-      writeFileSync(tmp, `${JSON.stringify(this.state)}\n`);
-      renameSync(tmp, this.path);
-    } catch {
-      // kept in memory
-    }
+    writeWhole(this.path, this.state);
+  }
+}
+
+/**
+ * `value` as the whole of the JSON file at `path`, through a file beside it (a reader never sees half of it). Never throws: whether it was
+ * written is the answer — the desk's files (src/desk-store.ts) say a failed write on the page (third review ruling 6); this file's own
+ * writer keeps what it could not write in memory, as it always did.
+ */
+export function writeWhole(path: string, value: unknown): boolean {
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    const tmp = `${path}.new`;
+    writeFileSync(tmp, `${JSON.stringify(value)}\n`);
+    renameSync(tmp, path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The JSON at `path`; undefined when there is none yet, or it cannot be read or parsed (a fresh start). */
+export function readWhole(path: string): unknown {
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) as unknown;
+  } catch {
+    return undefined;
   }
 }

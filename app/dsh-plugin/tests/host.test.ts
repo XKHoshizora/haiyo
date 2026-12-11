@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { createHost, type HostContext } from "../src/host.ts";
 import type { PageResult, WorkerConfig } from "../src/protocol.ts";
-import { Supervisor, type Clock } from "../src/supervisor.ts";
+import { Supervisor } from "../src/supervisor.ts";
+import { FakeClock, removeDir, tempDir } from "./helpers.ts";
 
 class FakeWorker extends EventEmitter {
   posted: Array<Record<string, any>> = [];
@@ -25,34 +26,6 @@ class FakeWorker extends EventEmitter {
   fault(): void {
     this.emit("error", new Error("boom"));
     this.emit("exit", 1);
-  }
-}
-
-class FakeClock implements Clock {
-  t = 0;
-  private seq = 0;
-  private timers = new Map<number, { at: number; fn: () => void }>();
-  now(): number {
-    return this.t;
-  }
-  setTimeout(fn: () => void, ms: number): unknown {
-    const id = ++this.seq;
-    this.timers.set(id, { at: this.t + ms, fn });
-    return id;
-  }
-  clearTimeout(h: unknown): void {
-    this.timers.delete(h as number);
-  }
-  advance(ms: number): void {
-    const end = this.t + ms;
-    for (;;) {
-      const due = [...this.timers.entries()].filter(([, x]) => x.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
-      if (due === undefined) break;
-      this.timers.delete(due[0]);
-      this.t = due[1].at;
-      due[1].fn();
-    }
-    this.t = end;
   }
 }
 
@@ -154,6 +127,9 @@ describe("the Host half", () => {
   let disposers: Array<() => void>;
   let services: Record<string, unknown>;
   let logs: string[];
+  /** The app's events the Host half listens to, with the options it gave; `refuseOptions`: an app whose `on` takes none. */
+  let heard: Map<string, { listener: (...args: unknown[]) => unknown; options: unknown }>;
+  let refuseOptions: boolean;
 
   beforeEach(() => {
     escaped.length = 0;
@@ -165,6 +141,8 @@ describe("the Host half", () => {
     routes = new Map();
     disposers = [];
     logs = [];
+    heard = new Map();
+    refuseOptions = false;
     services = {
       dshHomePath: (sub: string) => join("C:/dsh-home-for-tests", sub),
       agentDefaultModel: { currentSelection: () => ({ provider: "deepseek-account", model: "deepseek-v4", reasoningEffort: "high" }) },
@@ -195,6 +173,11 @@ describe("the Host half", () => {
       get: (name) => services[name],
       effect: (fn) => void disposers.push(fn()),
       inject: (_names, fn) => fn({ ...c, connection: { fetch: { register: (r: { path: string; fetch(r: Request): Promise<Response> }) => void routes.set(r.path, r) } } } as never),
+      on: (name, listener, options) => {
+        if (refuseOptions && options !== undefined) throw new TypeError("no options here");
+        heard.set(name, { listener, options });
+        return () => {};
+      },
       logger: { info: (m) => void logs.push(m), warn: (m) => void logs.push(m) },
     };
     return c;
@@ -335,11 +318,13 @@ describe("the Host half", () => {
     assert.deepEqual(workers[0]!.posted.at(-1), { op: "default-route-result", id: 3, route: { provider: "deepseek-account", model: "deepseek-v4" } });
   });
 
-  test("the page's calls: all eight registered; one is carried to the worker and its answer back in DSH's envelope", async () => {
+  test("the page's calls: all ten registered; one is carried to the worker and its answer back in DSH's envelope", async () => {
     host();
     assert.deepEqual([...routes.keys()].sort(), [
       "/api/haiyo/chat-read",
       "/api/haiyo/chat-send",
+      "/api/haiyo/desk-start",
+      "/api/haiyo/desk-status",
       "/api/haiyo/disconnect",
       "/api/haiyo/pair-start",
       "/api/haiyo/pair-status",
@@ -361,6 +346,65 @@ describe("the Host half", () => {
     assert.deepEqual((await sent).body.result, { ok: true, value: { refused: "limited" } });
     // Nothing of it reached the app's log.
     assert.ok(logs.every((l) => !l.includes("你好") && !l.includes("a-1")));
+  });
+
+  test("the desk: desk-start and desk-status answered on the main thread — the worker asked only as a `desk` request (who the Agent is; a finished turn), never as a page call; the app's two events heard, session/event for every session", async () => {
+    const dir = tempDir();
+    try {
+      services.dshHomePath = (sub: string) => join(dir, sub);
+      const agent = { id: "s-1", ctx: { systemPrompt: { section: () => () => {} } } };
+      services.sessionController = { create: async () => ({ sessionId: "s-1", agentPreset: "ptc" }) };
+      services.agents = { get: (id: string) => (id === "s-1" ? agent : undefined) };
+      services.sessions = { get: (id: string) => ({ id }) };
+      services.sessionTitle = { rename: () => {} };
+      host();
+      assert.deepEqual([...heard.keys()].sort(), ["agent/created", "session/event"]);
+      assert.deepEqual(heard.get("session/event")!.options, { global: true });
+      const started = page("desk-start", { agentId: "a-1" });
+      for (let i = 0; i < 100 && !workers[0]!.posted.some((m) => m.op === "desk"); i++) await new Promise((r) => setTimeout(r, 2));
+      const self = workers[0]!.posted.find((m) => m.op === "desk")!;
+      assert.deepEqual({ name: self.name, payload: self.payload }, { name: "self", payload: { agentId: "a-1" } });
+      workers[0]!.emit("message", { op: "reply", id: self.id, result: { ok: true, value: { name: "小海", persona: "", appellation: null, ownerName: "星空", notes: "", connectionId: "c-1", generation: 1 } } });
+      assert.deepEqual((await started).body.result, { ok: true, value: { ok: true, sessionId: "s-1" } });
+      const posted = workers[0]!.posted.length;
+      const status = await page("desk-status");
+      assert.deepEqual(status.body.result.value.agents["a-1"], { sessions: 1, waiting: 0, stuck: 0, writeFailed: false });
+      assert.equal(workers[0]!.posted.length, posted, "the counts are the main thread's own");
+      // A turn of that session, heard from the app: a `turn` request to the worker, under the session's binding.
+      const onEvent = heard.get("session/event")!.listener;
+      onEvent({ id: "s-1" }, { type: "user/message", seq: 1, time: 0, data: { role: "user", content: [{ type: "text", text: "你好" }], source: { kind: "user" } } });
+      onEvent({ id: "s-1" }, { type: "turn/end", seq: 2, time: 0, data: { turn: 1, reason: { kind: "aborted" } } });
+      await tick();
+      const turn = workers[0]!.posted.find((m) => m.op === "desk" && m.name === "turn")!;
+      assert.deepEqual([turn.payload.connectionId, turn.payload.generation, turn.payload.turn, turn.payload.said, turn.payload.answer], ["c-1", 1, "s-1/1", "你好", null]);
+      assert.ok(!workers[0]!.posted.some((m) => m.op === "page"));
+      // Whatever the app hands the listeners, nothing escapes.
+      const throwing = {
+        get type(): string {
+          throw new Error("x");
+        },
+      };
+      assert.doesNotThrow(() => onEvent({ id: "s-1" }, throwing));
+      assert.doesNotThrow(() => heard.get("agent/created")!.listener({ get agent(): unknown { throw new Error("x"); } }));
+      assert.ok(logs.every((l) => !l.includes("你好") && !l.includes("小海") && !l.includes("s-1")));
+    } finally {
+      for (const d of disposers.splice(0)) d();
+      await tick();
+      removeDir(dir);
+    }
+  });
+
+  test("an app whose `on` takes no options: session/event heard without them; one with no events at all: said, and the rest goes on", () => {
+    refuseOptions = true;
+    host();
+    assert.deepEqual([...heard.entries()].map(([n, h]) => [n, h.options]).sort(), [
+      ["agent/created", undefined],
+      ["session/event", undefined],
+    ]);
+    const c = ctx();
+    delete c.on;
+    assert.notEqual(createHost(c, {}, { spawn: () => (workers.push(new FakeWorker()), workers.at(-1)!), clock }), null);
+    assert.ok(logs.includes("haiyo-dsh: no events; session/event not heard"));
   });
 
   test("routes are listed on the main thread: each provider with its models, and the app's default", async () => {

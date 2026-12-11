@@ -42,8 +42,11 @@ export interface ModelReply {
   usage?: Record<string, number>;
 }
 
-/** The page's calls (`/api/haiyo/<name>`); `chat-read` and `chat-send` are the owner's own chat (docs/design/2026-12-11-dsh-plugin-own-chat.md). */
-export const PAGE_NAMES = ["status", "pair-start", "pair-status", "routes", "set-route", "disconnect", "chat-read", "chat-send"] as const;
+/**
+ * The page's calls (`/api/haiyo/<name>`); `chat-read` and `chat-send` are the owner's own chat (docs/design/2026-12-11-dsh-plugin-own-chat.md);
+ * `desk-start` and `desk-status` the desk session (docs/design/2026-12-12-dsh-native-session.md), both answered on the main thread.
+ */
+export const PAGE_NAMES = ["status", "pair-start", "pair-status", "routes", "set-route", "disconnect", "chat-read", "chat-send", "desk-start", "desk-status"] as const;
 export type PageName = (typeof PAGE_NAMES)[number];
 
 /** What the main thread asks the worker for the desk session (never the page: these have no route). */
