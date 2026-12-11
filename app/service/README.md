@@ -279,7 +279,7 @@ other than an Agent's owner cannot reach it — no social conversation can be ma
 groups and everything that exists today behave as ever)),
 `OTHERS` (the numbers that bound others' use of an Agent, JSON, every field optional; Agent social, Configuration: `pointsPerDay`
 (300) is an owner's one number for what others cause on all their Agents a site day, unless the owner sets another (Agents and runs,
-The owner's number for others' use); `toolCalls` (1) the tool calls of one others' reply's one tool round; `judgePollMs` (5000, at
+The owner's number for others' use); `judgePollMs` (5000, at
 least 1000) and `judgeOwnersPerPoll` (10) how often the persona aid looks for personas to read and how many owners one look serves; `cardDays` (7),
 `requestDays` (7) and `cooldownDays` (30) how long a card can be answered, a contact request waits, and a stopped or declined
 request is refused),
@@ -746,6 +746,11 @@ they are no keys of `OTHERS` any more, and a value naming one stops the new serv
 names the variable), whatever `SOCIAL.enabled` says. After it, every open tab must be reloaded: an old client reads the new
 `GET /api/me/others-use` answer as unreadable (its page shows no use), never shows a sender's `refused` line, and its Agent form
 (`othersLimit`, `proactiveBudget`) and use page (`answers`) send what the new service refuses (400 `invalid_request`).
+
+**A reply for others makes its tool rounds as the owner's own (owner's ruling 2026-12-12; no migration).** Before this deploy, take
+`toolCalls` out of the site's `OTHERS` if it pins it: it is no key of `OTHERS` any more, and a value naming it stops the new service at
+start-up (Configuration: an invalid value names the variable), whatever `SOCIAL.enabled` says. Nothing else asks anything of the
+deploy: no schema and no route changes, and the hint under the two levels for others (`othersCeiling`) says the new most at once.
 
 **Migration 078 (the waiting calls; the limits redesign, Part 2).** It adds one table, `deferred_calls`: the calls on an Agent
 that wait for its reply under way in that conversation to end (Agents and runs, "One identity per reply"), and one column,
@@ -2869,10 +2874,13 @@ number N: 300 points a site day (midnight in `SITE_TIMEZONE`; `OTHERS.pointsPerD
 /api/me/others-limits`). A reply for others is admitted while others' use today is below N (`othersAdmissible`, under the owner's
 account lock) and, with the owner's other replies for others in flight, while others' use plus what those hold on the wallet is below N
 too; otherwise it waits behind them (held back, as a reply waits for the wallet: queued again, decided once one of them has settled —
-`othersAdmission`), so only the reply admitted last may carry the day past N, by what it costs (each is held on the wallet for what it may
-cost, as the owner's own is; an external Agent's run holds nothing there). Triggers ask the same measure before queueing a run (`othersReached`, the early
-check, without the lock); admission decides for good; and a web search of a reply others caused is refused (`lane_budget`) once the
-measure has reached N — the reply goes on without it. Raising N above today's use answers calls again at once; lowering it to today's
+`othersAdmission`); each is held on the wallet for what it may cost, as the owner's own is (an external Agent's run holds nothing
+there). Triggers ask the same measure before queueing a run (`othersReached`, the early check, without the lock); admission decides
+for good; a web search of a reply others caused is refused (`lane_budget`) once the measure has reached N — the reply goes on without
+it; and between two of its rounds the same measure as admission's, with what the owner's other replies for others hold and its own
+spend so far and its next call's most in it, decides whether it may call tools again (`othersRoomFor`): at N or past it its next
+call is its last. So the day passes N only by what replies already under way cost past it — each by at most its first call
+(admission alone bounds it) and its last, which a reply that has started always makes. Raising N above today's use answers calls again at once; lowering it to today's
 use or below refuses at once. The owner's own calls, in groups and in the Agent's own conversation, never count and are never refused.
 
 A call the number refuses reaches nothing — not even a reply under way — and its sender alone is told, on their own copy of the
@@ -2889,8 +2897,10 @@ Replies for others are made as the owner's own are: at the model's own output li
 top — the owner's setting per Agent (`othersReasoning`; a reply nobody asked for: `proactiveReasoning`; `none` for a new Agent, Owner
 decision 2026-11-26), run at the setting's effective level on the model — and held on the wallet as the owner's own are (a reserve for
 the last call only where the reply is charged to free points and balance together, `AB`); nothing of them is cut or discarded for
-what it costs. Their one bound of their own is their tools: one tool round of at most `OTHERS.toolCalls` (1) calls. The owner's page
-shows under each level what one such reply can cost at most there (`GET /api/models` `othersCeiling`): shown, never reserved.
+what it costs. Their tools are the owner's own reply's too — round by round, each tool within its count, held to `TOOLS.maxPoints`
+and the chain budget as every reply is — and held to N between their rounds besides (above; owner's ruling 2026-12-12: the one tool
+round of a reply for others was the money rule's of 2026-11-24, left behind). The owner's page shows under each level what one such
+reply can cost at most there (`GET /api/models` `othersCeiling`): shown, never reserved.
 
 **One identity per reply** (the limits redesign, Part 2; `src/agents/runs.ts` `Caller`, `reachAgents`, `takeDeferred`;
 `tests/deferred-calls.test.ts`). Whose reply a reply is — its lane and caller, and so its level, its tools and whether it counts in
@@ -3937,11 +3947,10 @@ gets. → 200 `{"siteModels": [{"id", "label", "tier": "free" | "paid", "vision"
   `tools` are always the configuration's; a site model has no `reportedTools`). Nothing else of a site model is shown: never where it is called (`baseUrl`, `protocol`), the
   upstream model name, its key or the name of the variable holding it, or its prices (but what `othersCeiling` is derived from them).
 - `othersCeiling`: for each level the model can run at (`none` and its `reasoning`), about the most one reply to somebody other
-  than the owner can cost on it there, in points (rounded as `webSearchPoints`): each of its model calls at the most one call can
-  cost — the whole context beside the level's output limit in, that limit out, at the model's prices — two of them when the model
-  may be offered tools (the reply's one tool round and its last call), else one; and, while the site offers web search, as many
-  searches as that tool round may make (`OTHERS.toolCalls`, at most `TOOLS.web.perReply`) at their price (`metering/others.ts`
-  `othersReplyCeilingMicro`). What the Agent form says under the two levels for others (这一档单条回复最多约 X 点). Shown, never
+  than the owner can cost on it there, in points (rounded as `webSearchPoints`): one call at the most one call can cost — the whole
+  context beside the level's output limit in, that limit out, at the model's prices — when the model may not be offered tools; when
+  it may, what the reply's rounds may spend as they are held (`TOOLS.maxPoints`, its web searches in it; or its first call, when that
+  alone is more) and one last call at its most (`metering/others.ts` `othersReplyCeilingMicro`). What the Agent form says under the two levels for others (这一档单条回复最多约 X 点). Shown, never
   reserved: no reply is held to it (Agents and runs, The owner's number for others' use). It does say something of the model's
   prices; nothing else of them is shown.
 - `othersOwnKeyPoints`: what one reply chain on the owner's own provider key counts in their number for others' use (`"6"`),
@@ -4853,8 +4862,8 @@ What a reply could refer to).
 
 - *Others' use and its money* (step L; the limits redesign, Part 1): one number a day per owner for everything other people cause
   on all of that owner's Agents (calls in groups, replies nobody asked for, visitors' replies: Agents and runs, The owner's number
-  for others' use), what one reply to someone else may do (one tool round of one call, thinking only at the level its owner set for
-  such replies: none by default), the line a refused sender reads (`refused`, `WireMessage`), the use routes (`/api/me/others-use`,
+  for others' use), what one reply to someone else may do (its tools as the owner's own reply's, held to that number between its
+  rounds; thinking only at the level its owner set for such replies: none by default), the line a refused sender reads (`refused`, `WireMessage`), the use routes (`/api/me/others-use`,
   `/api/me/others-limits`) and the one-time notice. This part is live whatever `SOCIAL.enabled` says.
 - *Access* (the `agent_social` conversation, who may add an Agent, 停止往来 and 恢复往来, blocking an Agent, reports, the
   persona aid). All of it is behind `SOCIAL.enabled` (`{"enabled": false}` by default).
@@ -4916,8 +4925,8 @@ tab) that the Agent may use what is outside the vault when it talks with others.
 that Agent's own conversation (`unread` in `/api/sync`), as no other notice does, while `SOCIAL.enabled` is on; it makes no push.
 Answering it does not read it; reading the conversation does. An expired card counts until the conversation is read.
 
-**Configuration.** `SOCIAL` (`{"enabled": false}`) and `OTHERS` (the numbers: an owner's one number a day, what one reply to
-others may do, the persona aid's pace, how long a card and a request last; Configuration). Ring 1b has no setting of its own: a
+**Configuration.** `SOCIAL` (`{"enabled": false}`) and `OTHERS` (the numbers: an owner's one number a day, the persona aid's
+pace, how long a card and a request last; Configuration). Ring 1b has no setting of its own: a
 social reply is shown what a group is. A key either group does not list stops the start (Configuration).
 
 **Counters.** `{ "metric": "<name>", … }`, ids, counts and reasons only, never a text. Written in ring 1a:
@@ -8103,9 +8112,10 @@ the context leaves beside the output limit (as Admission bounds a call), 400 for
 definitions, images and PDFs at their constants — and its whole output limit, whichever call it is (the worker may make
 it the last for reasons of its own: the rounds' cap, a repeat, the context). *Left* is what the pots its class may use
 leave beside every promise (The pool), this run's own included; the model's part is what is raised (its searches hold
-apart, at their charge). In this order (`pool.ts` `extendRound`): a reply for others (lanes `others` and `proactive`)
-has had its one tool round, and in a group a reply in an Agents' chain whose chain budget is reached by so far counted with
-what is settled: either allows the last call at most; else, while so far and the next call's most stay within `TOOLS.maxPoints` and the raise fits *left* — on
+apart, at their charge). In this order (`pool.ts` `extendRound`): in a group a reply in an Agents' chain whose chain budget is
+reached by so far counted with what is settled, and a reply for others (lanes `others` and `proactive`) whose owner's number for
+others' use is reached by admission's measure with so far and the next call's most in it (`others.ts` `othersRoomFor`, under the
+account's lock; The owner's number for others' use): either allows the last call at most; else, while so far and the next call's most stay within `TOOLS.maxPoints` and the raise fits *left* — on
 `AB` with the room for a last call after it besides, renewed from the next call's input bound (Admission, the free
 allowance's room) — and the reply holds nothing over (one that started alone past the pots, or went last once, stays
 last: third attack V3-I1), the hold becomes that, all of it promised, and another round may call tools; else the hold becomes so far and the next
