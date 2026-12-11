@@ -709,7 +709,7 @@ describe("DeepSeek Harness, connected through its desktop plugin (the site's FOR
   });
 
   describe("its page's own chat (docs/design/2026-12-11-dsh-plugin-own-chat.md): one ticked box, sent as shown", () => {
-    const LINE = `允许在 DeepSeek Harness 的 ${PRODUCT_NAME} 页面里查看和发送你和 代码助手 的单聊`;
+    const LINE = "允许在 DeepSeek Harness 里和 代码助手 聊天，并把那里的对话同步到这里";
     const box = () => within(page()).queryByRole("checkbox", { name: LINE });
 
     it("its line: the product by its label, the Agent by its name; the command-line products have none", () => {

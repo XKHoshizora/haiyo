@@ -348,13 +348,14 @@ function advance(list, seq) {
  * (`ack`: what its reply said before it looked something up — the answer after it counts). One notice counts too: the persona aid's card
  * (`persona_fact` with the `card` only its Agent's owner is sent), a question that waits for me, while the site's Agent social switch is on
  * (`social`; off, the card is not drawn); and an errand's notices for their owner (托办: B's card, an errand's line, the vault card, each
- * with the `card` only its owner is sent; plan A8b). The service counts by the same rule (sync/read.ts).
+ * with the `card` only its owner is sent; plan A8b). Never what was said at the desk (`desk`: a turn of my DeepSeek Harness session with
+ * my Agent, recorded in its conversation — I was there). The service counts by the same rule (sync/read.ts).
  */
 const ERRAND_UNREAD = new Set(["errand_received", "errand_line", "errand_vault"]);
 const countsAsUnread = (m, meId, social) =>
   m.kind === "system"
     ? (social === true && m.system?.event === "persona_fact" && Boolean(m.system.card)) || (ERRAND_UNREAD.has(m.system?.event) && Boolean(m.system.card))
-    : m.ack !== true && m.senderId !== null && m.senderId !== meId;
+    : m.ack !== true && m.desk !== true && m.senderId !== null && m.senderId !== meId;
 
 function unreadAfterReading(conv, list, meId, oldRead, newRead, social) {
   if (newRead >= conv.position) return 0;
@@ -617,7 +618,8 @@ export function applyAgentLook(state, agentId, look) {
  * it is delivered by the outbox, not posted by a run the owner is shown, so it neither ends nor hides a reply being written (fix round 1,
  * finding 3).
  */
-const fromAgent = (conv, m) => conv.type === "agent" && Boolean(conv.agentId) && m.senderId === conv.agentId && m.kind !== "system" && m.report !== true;
+// (An answer said at the desk, `desk`, is no reply of a run here: it was recorded without one.)
+const fromAgent = (conv, m) => conv.type === "agent" && Boolean(conv.agentId) && m.senderId === conv.agentId && m.kind !== "system" && m.report !== true && m.desk !== true;
 
 /**
  * Messages arrived while the conversation's run is running; is one of them its reply (one run at a time, posted before

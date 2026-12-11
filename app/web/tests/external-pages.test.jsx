@@ -604,24 +604,24 @@ describe("my external Agent's page", () => {
     expect(failed.textContent).not.toMatch(/终端|窗口|那一行/);
   });
 
-  it("a DeepSeek Harness Agent's 连接 card says whether its page's own chat is allowed, and how to allow it; a command-line Agent's says nothing of it", async () => {
+  it("a DeepSeek Harness Agent's 连接 card says whether chatting with it in DeepSeek Harness is allowed, and how to allow it; a command-line Agent's says nothing of it", async () => {
     const DSH_LOCAL = { ...LOCAL, product: "deepseek_harness", route: "plugin", billing: "subscription", billingSeen: "unknown", processor: null, version: null };
     const card = () => document.querySelector('.main-col [aria-label="连接"]').textContent;
     await openPage({ ...DSH_LOCAL, ownerChat: true });
-    expect(card()).toContain("插件页面里的单聊");
+    expect(card()).toContain("在 DeepSeek Harness 里聊天");
     expect(card()).toContain("已允许");
     expect(card()).not.toContain("未允许");
     cleanup();
     await openPage({ ...DSH_LOCAL, ownerChat: false });
-    expect(card()).toContain("插件页面里的单聊");
+    expect(card()).toContain("在 DeepSeek Harness 里聊天");
     expect(card()).toContain("未允许（重新连接时可以打开）");
     cleanup();
     // A service from before the grant (no field): no row, nothing guessed.
     await openPage(DSH_LOCAL);
-    expect(card()).not.toContain("插件页面里的单聊");
+    expect(card()).not.toContain("在 DeepSeek Harness 里聊天");
     cleanup();
     await openPage({ ...LOCAL, ownerChat: false });
-    expect(card()).not.toContain("插件页面里的单聊");
+    expect(card()).not.toContain("在 DeepSeek Harness 里聊天");
   });
 
   it("a hosted assistant: 托管在 its company, no device, no online state", async () => {

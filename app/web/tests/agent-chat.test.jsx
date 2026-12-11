@@ -205,6 +205,23 @@ describe("the header and the list row", () => {
     expect(storedLi(3).querySelector(".receipt").textContent.trim()).toBe("已发送");
   });
 
+  it("what was said at the desk carries one small quiet mark 「在 DeepSeek Harness」 next to its time, mine and the Agent's alike; under mine no 已发送 and no reason it would go unanswered (it was answered there)", async () => {
+    await openAgentChat({
+      agent: { replyMode: "mention" },
+      messages: [...BASE, wire(A1, 3, ME_ID, "桌面上问的", { desk: true }), wire(A1, 4, AG1, "桌面上答的", { desk: true })],
+    });
+    const marks = (seq) => [...storedLi(seq).querySelectorAll(".msg-meta .tag")].filter((t) => t.textContent === "在 DeepSeek Harness");
+    expect([1, 2, 3, 4].map((seq) => marks(seq).length)).toEqual([0, 0, 1, 1]);
+    // Next to its time: the mark and the time stand side by side in the line over the bubble.
+    for (const seq of [3, 4]) {
+      const [mark] = marks(seq);
+      expect([mark.previousElementSibling?.tagName, mark.nextElementSibling?.tagName]).toContain("TIME");
+      expect(mark.classList.contains("tag-muted")).toBe(true);
+    }
+    expect(storedLi(3).querySelector(".receipt")).toBeNull();
+    expect(storedLi(2).querySelector(".receipt").textContent.trim()).toBe("已发送 · 没点名，小助手不会回复");
+  });
+
   it("a message of mine that the Agent will not answer says why under 已发送: paused, or not named in 只在点名时回复", async () => {
     const receipt = (seq) => storedLi(seq).querySelector(".receipt").textContent.trim();
     await openAgentChat({ agent: { paused: true } });

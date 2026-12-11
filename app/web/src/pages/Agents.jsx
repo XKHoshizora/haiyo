@@ -126,8 +126,11 @@ export const CONNECTION_COPY = Object.freeze({
   disconnected: (agent) => `已断开。${agent} 不再回复，正在回复的已取消。想再用，按「重新连接」。`,
   doorbellRotated: "门铃 key 已更换。",
   reconnected: (machine) => `已重新连接到「${machine}」。`,
-  /** A plugin product's own chat in its app's page (docs/design/2026-12-11-dsh-plugin-own-chat.md): one row, granted or not, and how to grant it. */
-  ownerChatRow: "插件页面里的单聊",
+  /**
+   * The owner's chat with the Agent inside the plugin product's app (docs/design/2026-12-11-dsh-plugin-own-chat.md; one conversation at the
+   * desk and here since docs/design/2026-12-12-dsh-native-session.md): one row, granted or not, and how to grant it.
+   */
+  ownerChatRow: "在 DeepSeek Harness 里聊天",
   ownerChatOn: "已允许",
   ownerChatOff: "未允许（重新连接时可以打开）",
 });

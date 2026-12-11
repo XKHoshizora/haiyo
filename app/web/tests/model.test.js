@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as M from "../src/data/model.js";
-import { ANN, BO, D1, G1, ME_ID, direct, group, notice, range, syncOf, wire } from "./fixtures.js";
+import { A1, AG1, ANN, BO, D1, G1, ME_ID, agentConv, direct, group, notice, range, syncOf, wire } from "./fixtures.js";
 
 const seqs = (state, id) => (state.messages[id] || []).map((m) => m.seq);
 
@@ -111,6 +111,18 @@ describe("applyMessage: the seq rule", () => {
     expect(mine.state.conversations[D1].unread).toBe(3);
     const sys = M.applyMessage(mine.state, notice(D1, 6, "通知", { event: "unblocked", actorId: ANN, principalId: ME_ID }));
     expect(sys.state.conversations[D1]).toMatchObject({ position: 6, unread: 3 });
+  });
+
+  it("a message said at the desk (`desk`) counts unread for nobody, whoever wrote it — the owner was there; the next ordinary one does", () => {
+    let s = M.applySync(M.initial(), syncOf([agentConv(A1, AG1, { lastSeq: 2, readSeq: 2 })], range(A1, 1, 2)));
+    s = M.applyMessage(s, wire(A1, 3, ME_ID, "桌面上问的", { desk: true })).state;
+    s = M.applyMessage(s, wire(A1, 4, AG1, "桌面上答的", { desk: true })).state;
+    expect(s.conversations[A1]).toMatchObject({ position: 4, unread: 0 });
+    s = M.applyMessage(s, wire(A1, 5, AG1, "网页上答的")).state;
+    expect(s.conversations[A1]).toMatchObject({ position: 5, unread: 1 });
+    // Read up to the desk rows: what was unread before them is still counted by the same rule.
+    s = M.setRead(s, A1, 4);
+    expect(s.conversations[A1].unread).toBe(1);
   });
 
   it("a message pushed again with the refusal the service sent is applied, whoever sent it — also one whose sender this client knows nothing of yet (T2 fix 2, R5)", () => {

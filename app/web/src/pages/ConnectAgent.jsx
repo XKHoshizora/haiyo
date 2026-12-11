@@ -233,10 +233,11 @@ function pluginCopy(product) {
     selfCheckFailed: (agent) => `${unchecked}，${agent} 这次没有回复。请关掉电脑上的 ${product} 再重新打开，然后按「重试」。`,
     selfCheckFailedNow: (agent) => `${unchecked}，${agent} 现在不能回复。请关掉电脑上的 ${product} 再重新打开。`,
     /**
-     * The plugin page's own chat (docs/design/2026-12-11-dsh-plugin-own-chat.md §How 1): the one line beside the ticked box, on the last
-     * step before the Agent is made and on the 确认 of pairing it again — the Agent by its name. Only a plugin product has it.
+     * The owner's chat with the Agent in the app (docs/design/2026-12-11-dsh-plugin-own-chat.md §How 1; since 2026-12-12 one conversation
+     * at the desk and on Haiyo, docs/design/2026-12-12-dsh-native-session.md): the one line beside the ticked box, on the last step before
+     * the Agent is made and on the 确认 of pairing it again — the Agent by its name. Only a plugin product has it.
      */
-    ownerChat: (agent) => `允许在 ${product} 的 ${PRODUCT_NAME} 页面里查看和发送你和 ${agent} 的单聊`,
+    ownerChat: (agent) => `允许在 ${product} 里和 ${agent} 聊天，并把那里的对话同步到这里`,
   };
 }
 

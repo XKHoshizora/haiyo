@@ -351,6 +351,11 @@ function Body({ msg, conv, agent, onJump, arrives = null, redrawing = false }) {
 export const STALE_MENTION_TEXT = "有一个 @ 的对象已经不在这里了，改一下再发。";
 /** Why 编辑 on a failed album waits: what it gives back goes into an empty composer only. */
 export const REVISE_WAITS_TEXT = "输入框清空后才能编辑";
+/**
+ * The small mark by the time of a message said at the desk (`desk`; docs/design/2026-12-12-dsh-native-session.md): my words or my Agent's
+ * answer in my DeepSeek Harness session with it, recorded here — the one conversation, wherever it was said.
+ */
+export const DESK_MARK = "在 DeepSeek Harness";
 
 /** How the line under a reply says the thinking level its run was sent: the Agent form's words. */
 const levelWords = (level) => (level === "none" ? "不思考" : `思考：${levelLabel(level)}`);
@@ -498,8 +503,11 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
   const supervisor = supervisorLabel(state, conv, msg.from);
   // A message of a person's question thread (`errandReplyOf`): one quiet tag saying whose question it belongs to; none on any other.
   const thread = threadTagOf(state, conv, msg);
+  // Said at the desk (`desk`: in my own conversation with my Agent, a turn of my DeepSeek Harness session with it): one small quiet mark
+  // by its time — and, under mine, no 已发送 nor a reason it would go unanswered (it was answered there, or stopped there).
+  const desk = conv.type === "agent" && msg.desk === true ? <Tag tone="muted">{DESK_MARK}</Tag> : null;
   // Read state in direct chats and in an Agent's (by its marker); "sending" is shown wherever it happens.
-  const showReceipt = mine && (conv.type === "human" || conv.type === "agent");
+  const showReceipt = mine && (conv.type === "human" || conv.type === "agent") && desk === null;
   // Why my message to my own Agent may get no reply (shown after 已发送, nothing else changes): it is paused, or it
   // answers only when named and this message did not name it (its stored mentions, as the service decided at send).
   const ownAgent = mine && conv.type === "agent" ? state.agents[conv.agentId] : null;
@@ -532,6 +540,7 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
       <div className="msg-main" {...bubbleMenu.bind}>
         <div className="msg-meta">
           {/* My own (right-aligned) messages read time then name, so the name stays next to the avatar. */}
+          {mine && desk}
           {mine && stamp}
           <strong>{senderName(state, msg.from)}</strong>
           {supervisor && <Tag tone="muted">{supervisor}</Tag>}
@@ -540,6 +549,7 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
           {agent && <span className="owner">主人：{nameOf(state, ownerOf(state, msg.from))}</span>}
           {thread && <Tag tone="muted">{thread}</Tag>}
           {!mine && stamp}
+          {!mine && desk}
         </div>
         {thinking && <Thinking text={msg.reasoning} startOpen={thinkingOpen} />}
         {/* A reply that is only a persona proposal has no text: its card alone, no empty bubble. One that also carries a picture shows the
