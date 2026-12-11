@@ -33,6 +33,8 @@ const COMMAND_LABELS = {
   "operator.confirmLink": "确认关联",
   "person.lookup": "找人",
   "person.view": "打开个人页",
+  "person.disable": "停用账号",
+  "person.restore": "恢复账号",
 };
 export const commandLabel = (name) => COMMAND_LABELS[name] ?? name;
 

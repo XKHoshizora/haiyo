@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, Button, Form, Input, Select, Typography } from "antd";
+import { Alert, Button, Form, Input, Select, Tag, Typography } from "antd";
 import { useApi } from "../kit/api.js";
 import { DataTable } from "../kit/DataTable.jsx";
 import { navigate } from "../kit/router.js";
@@ -70,7 +70,7 @@ export function LookupScreen() {
             dataSource={found}
             pagination={false}
             columns={[
-              { title: "用户名", dataIndex: "handle", render: (h) => <Typography.Text strong>@{h}</Typography.Text> },
+              { title: "用户名", dataIndex: "handle", render: (h, p) => <Typography.Text strong>@{h} {p.disabled ? <Tag color="red">已停用</Tag> : null}</Typography.Text> },
               { title: "ID", dataIndex: "id", render: (id) => <Typography.Text type="secondary">{id}</Typography.Text> },
               { title: "", key: "open", render: (_, p) => <Button type="link" onClick={() => navigate(`/people/${p.id}`)}>打开</Button> },
             ]}

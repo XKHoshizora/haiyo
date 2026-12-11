@@ -8,6 +8,7 @@ import { commandLabel, formatDay, formatTime, ledgerLabel, outcomeLabel } from "
 import { navigate } from "../kit/router.js";
 import { signed } from "../kit/points.js";
 import { useCan } from "../kit/session.js";
+import { AccountDialog, disableMailLabel, disableResult } from "./AccountDialog.jsx";
 import { GrantDialog, LinkAccountDialog, ReverseDialog, TakeBackDialog } from "./PointsDialogs.jsx";
 
 /**
@@ -26,12 +27,13 @@ export function PersonScreen({ id }) {
   const close = () => setDialog(null);
 
   if (summary.isPending) return <Spin style={{ display: "block", marginTop: 64 }} />;
-  if (summary.isError) {
+  if (summary.isError && !summary.data) {
     const missing = summary.error?.code === "not_found";
     return <Result status={missing ? "404" : "warning"} title={missing ? "没有这个人" : summary.error?.line} extra={<Button onClick={() => navigate("/people")}>返回找人</Button>} />;
   }
   const p = summary.data;
-  const canGrant = can("points.grant") && p.grantLeft !== null && !p.ownAccount;
+  // Only a grant is refused on a disabled account. The service still allows a correction (take-back or reversal).
+  const canGrant = can("points.grant") && p.grantLeft !== null && !p.ownAccount && !p.disabled;
   const tabs = [
     { key: "ledger", label: "点数流水", children: <LedgerTab id={id} canReverse={can("points.reverse")} onReverse={(entry) => setDialog({ kind: "reverse", entry })} /> },
     { key: "usage", label: "用量", children: <UsageTab id={id} /> },
@@ -40,19 +42,25 @@ export function PersonScreen({ id }) {
 
   return (
     <div>
+      {summary.isError ? <Alert type="error" showIcon title={summary.error.line} action={<Button onClick={refresh}>刷新</Button>} /> : null}
       <Space style={{ margin: "16px 0" }} wrap>
         <Button type="link" onClick={() => navigate("/people")} style={{ paddingLeft: 0 }}>找人</Button>
         <Typography.Text type="secondary">›</Typography.Text>
         <Typography.Title level={4} style={{ margin: 0 }}>@{p.handle}</Typography.Title>
+        {p.disabled ? <Tag color="red">已停用</Tag> : null}
         {p.ownAccount ? <Tag color="blue">我的个人账号</Tag> : null}
         {canGrant ? <Button type="primary" onClick={() => setDialog({ kind: "grant" })}>发放点数</Button> : null}
         {can("points.takeBack") ? <Button onClick={() => setDialog({ kind: "takeBack" })}>收回点数</Button> : null}
+        {can("people.disable") ? (
+          <Button danger={!p.disabled} onClick={() => setDialog({ kind: "account", restore: p.disabled })}>{p.disabled ? "恢复账号" : "停用账号"}</Button>
+        ) : null}
       </Space>
-      <Descriptions bordered size="small" column={{ xs: 1, md: 2 }}>
+      <Descriptions bordered size="small" column={{ xs: 1, md: 2 }} styles={{ content: { overflowWrap: "anywhere", minWidth: 0 } }}>
         <Descriptions.Item label="名字">{p.displayName}</Descriptions.Item>
         <Descriptions.Item label="邮箱">
           {p.email} {p.emailVerified ? <Tag color="green">已验证</Tag> : <Tag>未验证</Tag>}
         </Descriptions.Item>
+        {p.disabled ? <Descriptions.Item label="停用通知邮件">{disableMailLabel(p.disableMail)}</Descriptions.Item> : null}
         <Descriptions.Item label="加入">{formatDay(p.joinedAt)}</Descriptions.Item>
         <Descriptions.Item label="邀请码">{p.invite ?? "无"}</Descriptions.Item>
         <Descriptions.Item label="等级">{p.tier}</Descriptions.Item>
@@ -69,6 +77,8 @@ export function PersonScreen({ id }) {
       ) : null}
       <Tabs style={{ marginTop: 16 }} items={tabs} destroyOnHidden />
 
+      {/* The decision stays the one that was opened while its receipt refreshes the page to the opposite state. */}
+      {dialog?.kind === "account" ? <AccountDialog person={p} restore={dialog.restore} onReceipt={refresh} onClose={close} /> : null}
       {dialog?.kind === "grant" ? <GrantDialog person={p} onReceipt={refresh} onClose={close} /> : null}
       {dialog?.kind === "takeBack" ? <TakeBackDialog person={p} onReceipt={refresh} onClose={close} /> : null}
       {dialog?.kind === "reverse" ? <ReverseDialog person={p} entry={dialog.entry} onReceipt={refresh} onClose={close} /> : null}
@@ -152,7 +162,15 @@ function AuditTab({ id }) {
   const columns = [
     { title: "时间", dataIndex: "at", render: formatTime },
     { title: "操作", dataIndex: "command", render: commandLabel },
-    { title: "结果", dataIndex: "outcome", render: outcomeLabel },
+    {
+      title: "结果",
+      dataIndex: "outcome",
+      render: (outcome, row) => {
+        if (outcome === "ok" && row.command === "person.disable") return disableResult(row.fields);
+        if (outcome === "ok" && row.command === "person.restore") return row.fields.wasDisabled ? "已恢复" : "账号原本就未停用";
+        return outcomeLabel(outcome);
+      },
+    },
     { title: "操作人", dataIndex: "operator", render: (v) => v ?? "维护命令" },
     { title: "原因", dataIndex: "reasonCategory", render: (v) => (v ? reasonLabel(v) : "") },
     { title: "工单号", dataIndex: "caseRef", render: (v) => v ?? "" },

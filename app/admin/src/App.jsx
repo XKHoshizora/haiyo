@@ -75,7 +75,7 @@ function SignedIn({ path, linkToken }) {
 
   let screen;
   if (path === "/link-account") screen = <LinkAccountScreen token={linkToken} />;
-  else if (personId) screen = <PersonScreen id={personId} />;
+  else if (personId && permissions.includes("people.read")) screen = <PersonScreen key={personId} id={personId} />;
   else if (path === "/people" && permissions.includes("people.read")) screen = <LookupScreen />;
   else if (path === "/invites" && permissions.includes("invites.manage")) screen = <InvitesScreen />;
   else if (path === "/services" && permissions.includes("site.secrets")) screen = <ServicesScreen />;

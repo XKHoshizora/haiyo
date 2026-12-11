@@ -12,6 +12,8 @@ const SUMMARY = {
   displayName: "Mika Test",
   email: "mika@example.test",
   emailVerified: true,
+  disabled: false,
+  disableMail: null,
   joinedAt: "2026-12-01T03:00:00.000Z",
   invite: "3fa9c2e1",
   tier: "free",
@@ -132,6 +134,117 @@ describe("找人", () => {
     await openMika(server);
     expect(screen.queryByRole("tab", { name: "操作记录" })).toBeNull();
     expect(server.to("GET", `/api/admin/people/${MIKA}/audit`)).toHaveLength(0);
+  });
+});
+
+describe("停用账号 and 恢复账号", () => {
+  it("asks for the numbers before confirming, proves that decision, then uses the committed numbers on the receipt and in 操作记录; restoring needs its own proof", async () => {
+    let disabled = false;
+    const rows = [];
+    const ended = { running: 1, queued: 4, errands: 0 };
+    const decide = (command, fields, result) => ({ body }) => {
+      disabled = command === "person.disable";
+      rows.unshift({ id: command, at: SUMMARY.joinedAt, command, outcome: "ok", fields, reasonCategory: body.reasonCategory, caseRef: body.caseRef });
+      return receipt(body, command, { personId: MIKA, ...result });
+    };
+    const server = peopleServer({
+      [`GET /api/admin/people/${MIKA}`]: () => ({ json: { ...SUMMARY, disabled, disableMail: disabled ? "queued" : null } }),
+      [`GET /api/admin/people/${MIKA}/audit`]: () => ({ json: { rows, next: null } }),
+      [`GET /api/admin/people/${MIKA}/disable-preview`]: () => ({ json: { personId: MIKA, disabled, running: 3, queued: 2, errands: 2 } }),
+      "POST /api/admin/commands/person.disable": decide("person.disable", { ...ended, sessions: 2, alreadyDisabled: false }, { ended, sessions: 2, alreadyDisabled: false }),
+      "POST /api/admin/commands/person.restore": decide("person.restore", { wasDisabled: true }, { wasDisabled: true }),
+    });
+    await openMika(server);
+    fireEvent.click(screen.getByRole("tab", { name: "操作记录" }));
+    expect(await screen.findByText("还没有操作记录")).toBeTruthy();
+    expect(server.to("GET", `/api/admin/people/${MIKA}/disable-preview`)).toHaveLength(0);
+    click("停用账号");
+    expect(await screen.findByText("会立刻结束：3 个正在进行的回复、2 个排队的回复、2 个进行中的托办；恢复账号后它们不会自动继续。")).toBeTruthy();
+    expect(screen.getByText("停用 @mika 的账号")).toBeTruthy();
+    expect(screen.getByText("会让 @mika 退出登录，其他人将无法联系这个账号和名下的 Agent。已有的聊天记录会保留。系统会尝试发送停用通知邮件。")).toBeTruthy();
+    expect(screen.queryByText("试用补充")).toBeNull();
+    expect(screen.queryByText("补偿问题")).toBeNull();
+    fireEvent.click(screen.getByLabelText("测试"));
+    type("工单号", "R-1");
+    prove();
+    click("确认停用");
+    const actual = "已结束 1 个正在进行的回复、4 个排队的回复、0 个进行中的托办、2 个登录会话";
+    expect(await screen.findByText(new RegExp(`已停用 @mika 的账号 · ${actual} · 操作号 [0-9a-f]{4}…`))).toBeTruthy();
+    const sent = server.to("POST", "/api/admin/commands/person.disable")[0].body;
+    expect(sent).toMatchObject({ input: { personId: MIKA }, reasonCategory: "test", caseRef: "R-1" });
+    expect(server.to("POST", "/api/admin/auth/two-factor/verify-totp")[0].body.proof).toEqual({ command: "person.disable", ...sent });
+    click("完成");
+    expect(await screen.findByText("已停用")).toBeTruthy();
+    expect(screen.getByText("等待发送")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "发放点数" })).toBeNull();
+    expect(screen.getByRole("button", { name: "收回点数" })).toBeTruthy();
+    expect(within((await screen.findByText("R-1")).closest("tr")).getByText("停用账号")).toBeTruthy();
+    expect(screen.getByText(actual)).toBeTruthy();
+    click("恢复账号");
+    expect(await screen.findByText("恢复 @mika 的账号")).toBeTruthy();
+    expect(screen.getByText("恢复后，@mika 需要重新登录。已结束的回复和托办不会自动继续，单独停用的 Agent 不会恢复。")).toBeTruthy();
+    type("密码", "test-password");
+    type("验证码", "123456");
+    click("确认恢复");
+    expect(await screen.findByText(/已恢复 @mika 的账号 · 操作号 [0-9a-f]{4}…/)).toBeTruthy();
+    const back = server.to("POST", "/api/admin/commands/person.restore")[0].body;
+    expect(back).toMatchObject({ input: { personId: MIKA }, reasonCategory: "other" });
+    expect(server.to("POST", "/api/admin/auth/two-factor/verify-totp")[1].body.proof).toEqual({ command: "person.restore", ...back });
+    expect(back.operationId).not.toBe(sent.operationId);
+    click("完成");
+    expect(await screen.findByRole("button", { name: "发放点数" })).toBeTruthy();
+    expect(screen.queryByText("停用通知邮件")).toBeNull();
+    expect(screen.getByText("恢复账号").closest("tr")).toBeTruthy();
+    expect(server.to("GET", `/api/admin/people/${MIKA}/disable-preview`)).toHaveLength(1);
+  });
+
+  it("on a phone, the lookup card and the person page say 已停用 even to someone who cannot change that", async () => {
+    window.innerWidth = 390;
+    const server = peopleServer({
+      "GET /api/admin/people": () => ({ json: { people: [{ id: MIKA, handle: "mika", disabled: true }] } }),
+      [`GET /api/admin/people/${MIKA}`]: () => ({ json: { ...SUMMARY, disabled: true, disableMail: "sent" } }),
+    }, ["people.read"]);
+    renderApp(server, "/people");
+    await lookFor("mika@example.test");
+    expect((await screen.findByText("已停用")).closest(".ant-card")).toBeTruthy();
+    click("打开");
+    expect(await screen.findByText("已发出")).toBeTruthy();
+    expect(screen.getByText("已停用")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "恢复账号" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "停用账号" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "操作记录" })).toBeNull();
+  });
+
+  it.each([["failed", "发送失败"], ["expired", "已过期，未发出"], ["capped", "超过发送上限，未发出"], ["outbox", "仅保存在发件箱，未发出"], [null, "没有这次停用的邮件记录"]])("the notice says what is known for %s", async (disableMail, line) => {
+    renderApp(peopleServer({ [`GET /api/admin/people/${MIKA}`]: () => ({ json: { ...SUMMARY, disabled: true, disableMail } }) }), `/people/${MIKA}`);
+    expect(await screen.findByText(line)).toBeTruthy();
+  });
+
+  it("a failed preview never offers a proof or a guessed zero; on retry the account is disabled already", async () => {
+    let attempt = 0;
+    const server = peopleServer({
+      [`GET /api/admin/people/${MIKA}/disable-preview`]: () => ++attempt === 1 ? { status: 429, json: { error: "rate_limited" } } : { json: { personId: MIKA, disabled: true } },
+    });
+    await openMika(server);
+    click("停用账号");
+    expect(await screen.findByText("操作太频繁了，请过一分钟再试")).toBeTruthy();
+    expect(screen.queryByTestId("proof")).toBeNull();
+    click("重试");
+    expect(await screen.findByText("这个账号已停用，请刷新个人页。")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "确认停用" })).toBeNull();
+    expect(server.to("POST", "/api/admin/commands/person.disable")).toHaveLength(0);
+  });
+
+  it("without people.disable neither the button nor the direct page without people.read can ask for a preview", async () => {
+    const server = peopleServer({}, ["people.read"]);
+    const { unmount } = renderApp(server, `/people/${MIKA}`);
+    await screen.findByText("+500");
+    expect(screen.queryByRole("button", { name: "停用账号" })).toBeNull();
+    unmount();
+    const denied = peopleServer({}, ["people.disable"]);
+    renderApp(denied, `/people/${MIKA}`);
+    expect(await screen.findByText("你的角色暂时没有可以使用的功能")).toBeTruthy();
+    expect(denied.to("GET", `/api/admin/people/${MIKA}`)).toHaveLength(0);
   });
 });
 

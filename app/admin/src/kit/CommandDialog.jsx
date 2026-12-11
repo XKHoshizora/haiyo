@@ -80,6 +80,8 @@ function requestOf(values, operationId, toInput, fixedReason) {
 export function CommandDialog({
   command,
   danger = "normal",
+  requireProof = danger !== "normal",
+  reasons = REASONS,
   target = null,
   title,
   initialValues = {},
@@ -125,7 +127,7 @@ export function CommandDialog({
   const proofKey = (body) => canonical(proofOf(body));
   const current = requestOf(values, operationRef.current ?? "", toInput, fixedReason);
   const proofHeld = provedRef.current !== null && current !== null && provedRef.current.key === proofKey(current) && Date.now() - provedRef.current.at < PROOF_REUSE_MS;
-  const needsProof = danger !== "normal" && !proofHeld;
+  const needsProof = requireProof && !proofHeld;
 
   async function send(body, checking = false) {
     // Kept for a reload: never a secret field (the whole request, secrets included, is in memory alone: `pending`).
@@ -227,7 +229,7 @@ export function CommandDialog({
             {fixedReason ? null : (
               <>
                 <Form.Item label="原因" name="reasonCategory" rules={[{ required: true, message: "请选择原因" }]}>
-                  <Radio.Group options={REASONS} />
+                  <Radio.Group options={reasons} />
                 </Form.Item>
                 <Form.Item label="工单号" name="caseRef" extra={CASE_REF_HINT} rules={[{ pattern: CASE_REF, message: CASE_REF_HINT }]}>
                   <Input maxLength={32} autoComplete="off" />
