@@ -46,6 +46,7 @@ describe("the registry: one entry per named command", () => {
     "person.disable": { personId: randomUUID() },
     "person.restore": { personId: randomUUID() },
     "agent.disable": { reportId: randomUUID() },
+    "agent.enable": { agentId: randomUUID() },
     "report.dismiss": { reportId: randomUUID() },
     "report.material": { reportId: randomUUID() },
     "account.grant": { principalId: randomUUID(), points: "5" },

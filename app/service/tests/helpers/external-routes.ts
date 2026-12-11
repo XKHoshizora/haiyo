@@ -22,3 +22,10 @@ export const WHEN_WIRED = [
   "POST /api/mcp/run",
   "GET /api/mcp/run",
 ] as const;
+
+/** Wired by ADMIN_ORIGIN alone, even with external Agents off. Kept apart from WHEN_WIRED: that app has no admin host. */
+export const WHEN_ADMIN_REPORTS = [
+  "GET /api/admin/reports",
+  "GET /api/admin/reports/:id/material",
+  "GET /api/admin/reports/:id/picture",
+] as const;

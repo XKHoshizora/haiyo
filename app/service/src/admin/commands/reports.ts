@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { announceEnded } from "../../agents/group-leave.ts";
 import type { Queryable } from "../../db.ts";
-import { closeReport } from "../../social/reports.ts";
+import { closeReport, enableAgent } from "../../social/reports.ts";
 import { CommandRefused, type Command } from "../registry.ts";
 
 /**
@@ -52,6 +52,32 @@ export const agentDisable: Command<ReportInput> = {
       targetIds: [`report:${r.closed}`, `principal:${r.agentId}`],
       fields: { agentGone: disabled === null, wasDisabled: disabled?.wasDisabled ?? false, queued, running },
     };
+  },
+};
+
+/**
+ * 恢复 Agent: lift the Agent's own ban, never reopen a report or enable the owner. The page names only the stable id, not a
+ * handle (which can change). Hold the live Agent, take the handle here for the CLI's enableAgent, and insist it enabled exactly
+ * that id or roll the whole transaction back. Both sides of this moderation switch require the operation's own proof.
+ */
+export const agentEnable: Command<{ agentId: string }> = {
+  name: "agent.enable",
+  permission: "agents.moderate",
+  danger: "stops-someone",
+  input: z.strictObject({ agentId: z.uuid() }),
+  reasons: REASONS,
+  target: (input) => `principal:${input.agentId}`,
+  audit: { wasDisabled: "bool" },
+  async run(t, _ctx, input) {
+    const { rows } = await t.query<{ id: string; handle: string; disabled: boolean }>(
+      `select p.id, o.handle::text || '.' || p.handle::text as handle, a.disabled_at is not null as disabled
+         from agents a join principals p on p.id = a.principal_id join principals o on o.id = p.owner_id
+        where a.principal_id = $1 and a.deleted_at is null for update of a`,
+      [input.agentId],
+    );
+    const agent = rows[0];
+    if (!agent || (await enableAgent(t, agent.handle))?.agentId !== agent.id) throw new CommandRefused(404, "not_found");
+    return { result: { agentId: agent.id, wasDisabled: agent.disabled }, targetIds: [`principal:${agent.id}`], fields: { wasDisabled: agent.disabled } };
   },
 };
 

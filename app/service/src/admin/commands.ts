@@ -11,7 +11,7 @@ import type { OperatorAuth } from "./auth.ts";
 import { accountGrant, accountReverse, accountTakeBack, operatorConfirmLink, operatorLinkAccount } from "./commands/accounts.ts";
 import { inviteCreate, inviteRevoke } from "./commands/invites.ts";
 import { disablePreview, personDisable, personRestore } from "./commands/people.ts";
-import { agentDisable, materialGrant, reportDismiss, reportMaterial, reportMaterialOf } from "./commands/reports.ts";
+import { agentDisable, agentEnable, materialGrant, reportDismiss, reportMaterial, reportMaterialOf } from "./commands/reports.ts";
 import { secretClear, secretSet, secretTest } from "./commands/secrets.ts";
 import { siteModelClear, siteModelSet } from "./commands/site-models.ts";
 import { publishSiteModels } from "../site-models.ts";
@@ -49,6 +49,7 @@ export const COMMANDS: Registry = {
   [personDisable.name]: personDisable,
   [personRestore.name]: personRestore,
   [agentDisable.name]: agentDisable,
+  [agentEnable.name]: agentEnable,
   [reportDismiss.name]: reportDismiss,
   [reportMaterial.name]: reportMaterial,
   [accountGrant.name]: accountGrant,

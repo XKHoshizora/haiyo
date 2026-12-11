@@ -431,6 +431,7 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `GET /api/admin/people/:id/usage` | `people.read`: 用量, the last 30 accounting days → `{since, days}` |
 | `GET /api/admin/people/:id/audit` `?before&limit` | `audit.read`: 操作记录, the audit rows naming the person, newest first, by pages → `{rows, next}` |
 | `GET /api/admin/people/:id/disable-preview` | `people.disable`: what 停用账号 would end now, read before it is confirmed — `{personId, disabled, running, queued, errands}` (404 for no person); numbers only, no audit row |
+| `GET /api/admin/reports` `?queue&after&limit` | `reports.read`: `open` (default) or `looks`, oldest waiting first, or `handled` (Agent reports, last decision first). After a report id, 50 by default, at most 100 → `{rows: [{id, agentId, reporterId, reason, createdAt, outcome, disabled, agentGone}], next}` |
 | `GET /api/admin/reports/:id/material` | `?operation=<id>`, `reports.material`: a report's note `{kind: agent \| look, note, hasPicture}`, only within 5 minutes of this operator's `report.material` of that report, the operation named (else 403 `material_not_granted`); `no-store` |
 | `GET /api/admin/reports/:id/picture` | `?operation=<id>`, likewise: a look report's reported picture, the site's own WebP, while it is still the Agent's picture (else 404) |
 
@@ -470,7 +471,7 @@ danger (`normal`, `money`, `stops-someone`), the reason categories it takes, its
 `run(t, ctx, input)` on the dispatcher's transaction. Today: `invite.create` `{uses?, ttlHours?}` and `invite.revoke`
 `{prefix}` (permission `invites.manage`, `normal`; ordinary invites only); `person.disable` and `person.restore`
 `{personId}` (`people.disable`; the disable `stops-someone`; **停用账号**, below); `agent.disable` `{reportId}`
-(`agents.moderate`, `stops-someone`), `report.dismiss` `{reportId}` (`agents.moderate`) and `report.material`
+and `agent.enable` `{agentId}` (`agents.moderate`, `stops-someone`), `report.dismiss` `{reportId}` (`agents.moderate`) and `report.material`
 `{reportId}` (`reports.material`; **the report queue**, below); the money commands and the personal-account link
 (below). The admin app and the CLI both send
 `POST /api/admin/commands/<name>` with `{operationId (a UUID made when the dialog first submits, kept until a receipt is
@@ -540,6 +541,9 @@ come from the session, never from the request.
 `disabled` and disables its Agent in the same transaction (`closeReport`, the one path of `agent:disable` and
 `reports:close`: the replies others asked of it stop, its owner's own go on) — receipt `{reportId, agentId, outcome,
 agentGone, wasDisabled, ended: {queued, running}}`. `report.dismiss {reportId}` closes it `dismissed` and does nothing else.
+**恢复 Agent**: `agent.enable {agentId}` lifts the live Agent's own ban (`{agentId, wasDisabled}`, 404 `not_found` if gone).
+The report's outcome stays. A look row (`reason: "look"`) offers material alone. The page asks for password and code on every
+one of these actions and on both account actions, including the dispatcher's ordinary commands.
 **查看举报材料**: `report.material {reportId}` (an Agent report or a look report) writes its audit row `{kind, hasNote,
 hasPicture}` and hands out nothing; for 5 minutes after it committed, that operator alone reads the note
 (`…/material?operation=<id>`) and a look report's reported picture (`…/picture?operation=<id>`). No word of a note is in

@@ -15,6 +15,7 @@ import type { OperatorAuth } from "../auth.ts";
 import { can, type Permission } from "../permissions.ts";
 import { requireOperator, type OperatorSession } from "../sessions.ts";
 import { lookupPeople, personAudit, personLedger, personSummary, personUsage, type LookupBy } from "./people.ts";
+import { REPORT_QUEUES, reportPage } from "./reports.ts";
 
 /**
  * The back office's reads (docs/design/2026-12-07-admin-foundation.md §2c "Reads", §2h; task B2), admin host only:
@@ -62,6 +63,20 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
 
   const typed = app.withTypeProvider<ZodTypeProvider>();
   const personParams = z.object({ id: z.uuid() });
+
+  // 举报: the list alone. Even the owner opens the material separately, after report.material commits (commands.ts).
+  typed.get(
+    "/api/admin/reports",
+    {
+      config: surface,
+      schema: { params: z.object({}), querystring: z.strictObject({ queue: z.enum(REPORT_QUEUES).optional(), after: z.uuid().optional(), limit: PAGE.limit }) },
+    },
+    async (req, reply) => {
+      const s = await allowed(req, "reports.read");
+      void reply.header("cache-control", "no-store");
+      return read(s, (t) => reportPage(t, req.query.queue ?? "open", req.query.after ?? null, req.query.limit ?? DEFAULT_LIMIT));
+    },
+  );
 
   // 找人: an exact lookup by ONE of e-mail, handle or id (a person, never an Agent). Audited with its count alone.
   typed.get(

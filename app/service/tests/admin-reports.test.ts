@@ -92,6 +92,58 @@ describe("the registry", () => {
   });
 });
 
+describe("举报", () => {
+  it("lists only ids, reason, time and state, oldest open first even across a tie, then what has been handled; reports.read alone opens the list", async () => {
+    const o = await enrolledOwner(app, db);
+    const w = await world();
+    const ids = [await report(w.visitor, w.agent.id, NOTE), await report(w.owner, w.agent.id)].sort();
+    await db.query("update agent_reports set created_at = now() where agent_id = $1", [w.agent.id]);
+    const list = (query = "") => o.b.call("GET", `/api/admin/reports${query}`);
+    const first = await list("?limit=1");
+    expect(first.status).toBe(200);
+    expect(first.json).toEqual({
+      rows: [{ id: ids[0], agentId: w.agent.id, reporterId: expect.any(String), reason: "spam", createdAt: expect.any(String), outcome: null, disabled: false, agentGone: false }],
+      next: ids[0],
+    });
+    // Even if the first report is closed while the page is open, the second one is still next.
+    await proven(o, "agent.disable", { reportId: ids[0] });
+    expect((await list(`?after=${first.json.next}&limit=1`)).json).toMatchObject({ rows: [{ id: ids[1], disabled: true }], next: null });
+    expect((await list("?queue=handled")).json).toMatchObject({ rows: [{ id: ids[0], disabled: true, outcome: "disabled" }], next: null });
+    await db.query("update agents set deleted_at = now() where principal_id = $1", [w.agent.id]);
+    expect((await list()).json.rows[0].agentGone).toBe(true);
+    for (const q of ["?queue=all", "?after=bad", "?limit=101", "?note=true"]) expect((await list(q)).status).toBe(400);
+    await db.query("update operators set role = 'support' where id = $1", [o.operatorId]);
+    for (const q of ["", "?queue=handled", "?queue=looks"]) expect((await list(q)).status).toBe(403);
+  }, 120_000);
+});
+
+describe("agent.enable {agentId}", () => {
+  it("lifts only the live Agent's disable, once, with a proof and a receipt; the decision on the report stands", async () => {
+    const o = await enrolledOwner(app, db);
+    const w = await world();
+    const id = await report(w.visitor, w.agent.id);
+    await proven(o, "agent.disable", { reportId: id });
+    const command = "agent.enable";
+    const b = body({ agentId: w.agent.id });
+    expect(COMMANDS[command]).toMatchObject({ permission: "agents.moderate", danger: "stops-someone" });
+    expect((await send(o.b, command, body({ reportId: id }))).status).toBe(400);
+    expect((await send(o.b, command, b)).json.error).toBe("proof_required");
+    expect((await o.prove({ command, ...b })).status).toBe(200);
+    const done = await send(o.b, command, b);
+    expect(done.json.receipt.result).toEqual({ agentId: w.agent.id, wasDisabled: true });
+    expect((await audit()).at(-1)).toEqual({ command, outcome: "ok", target_ids: [`principal:${w.agent.id}`], fields: { wasDisabled: true } });
+    expect(await reportRow(id)).toEqual({ handled: true, outcome: "disabled" });
+    expect(await reach(db, w.visitor.id, w.agent.id, "social", on)).toBe("ok");
+    expect((await send(o.b, command, b)).json).toEqual({ replayed: true, receipt: done.json.receipt });
+    expect((await proven(o, command, b.input)).json.receipt.result.wasDisabled).toBe(false);
+    await db.query("update agents set deleted_at = now(), disabled_at = now() where principal_id = $1", [w.agent.id]);
+    expect((await proven(o, command, b.input)).status).toBe(404);
+    expect((await proven(o, command, { agentId: w.owner.id })).status).toBe(404);
+    await db.query("update operators set role = 'support' where id = $1", [o.operatorId]);
+    expect((await send(o.b, command, b)).status).toBe(403);
+  }, 120_000);
+});
+
 describe("agent.disable {reportId}", () => {
   it("closes the report `disabled` and disables its Agent in one transaction: others' replies stop, the owner's own go on, reach is gone; once", async () => {
     const owner = await enrolledOwner(app, db);
@@ -203,6 +255,12 @@ describe("report.material (查看举报材料)", () => {
     const rep = await api(people, co, "POST", `/api/agents/${w.agent.id}/look/report`, { revision, note: NOTE });
     expect(rep.status).toBe(201);
     const id = rep.json.id as string;
+    // The picture and the note have only the recorded way in. An Agent decision could never close this report (migration 089).
+    expect((await owner.b.call("GET", "/api/admin/reports")).json.rows).toEqual([]);
+    expect((await owner.b.call("GET", "/api/admin/reports?queue=looks")).json).toEqual({
+      rows: [{ id, agentId: w.agent.id, reporterId: co.id, createdAt: expect.any(String), reason: "look", outcome: null, disabled: false, agentGone: false }],
+      next: null,
+    });
 
     const operationId = randomUUID();
     const opened = await send(owner.b, "report.material", body({ reportId: id }, operationId));
