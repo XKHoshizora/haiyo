@@ -153,7 +153,7 @@ import type { Judge } from "../judge/client.ts";
 import { friendChatOf, friendSpeaks } from "../social/friend-chat.ts";
 import { fuseAfterPost } from "./friends/continue.ts";
 import { agentGroupSystemText } from "./runtime/prompt.ts";
-import { groupPosted, groupRoster, groupSpeaks, groupWithheld } from "./friends/groups.ts";
+import { groupPosted, groupRoster, groupSpeaks, groupWithheld, skipGroupHead } from "./friends/groups.ts";
 import { friendGuard } from "./friends/guard.ts";
 import { tellFriendSpent } from "./friends/spent.ts";
 import { chatLines, friendFacts, lineWithheld } from "./friends/turns.ts";
@@ -2629,6 +2629,7 @@ export class DbAgentPort implements AgentPort {
         // transaction — no call, nothing held or charged — and after commit its owner alone is told once a day, the chat once that the
         // Agent cannot go on for now (agents/friends/spent.ts).
         if (first.friend !== undefined && (err instanceof FriendShareSpent || err instanceof OthersLimit)) {
+          if (first.friend.friendshipId === null) await skipGroupHead(t, run, first.friend.revision);
           return { end: ENDED_AT_ADMISSION, recordedEnd: await this.endHere(t, run, ENDED_QUIETLY), friendSpent: true };
         }
         // Its owner's number or its asker's: ended here (`admissionRefused`, shared with an external run's, S1).
@@ -2842,18 +2843,19 @@ export class DbAgentPort implements AgentPort {
       const refused = await groupSpeaks(t, config, run, row.agent_group_revision);
       if (refused) return { end: this.friendEnded(refused, "begin") };
       turn = { friendshipId: null, revision: row.agent_group_revision, friendId: null };
+      this.flagsOf(run.id).friend = turn;
       roster = await groupRoster(t, run.conversationId);
     } else {
       if (row.friendship_id === null || row.friendship_revision === null) return { end: ACCESS_ENDED };
       const chat = await friendChatOf(t, run.conversationId, agent.id);
       if (chat === null) return { end: ACCESS_ENDED };
       turn = { friendshipId: row.friendship_id, revision: row.friendship_revision, friendId: chat.friendId };
+      this.flagsOf(run.id).friend = turn;
       const refused = await friendSpeaks(t, config, { ...run, ...turn });
       if (refused !== null) return { end: this.friendEnded(refused, "begin") };
       friend = await friendFacts(t, chat.friendId);
       if (friend === null) return { end: REMOVED };
     }
-    this.flagsOf(run.id).friend = turn;
     if (!(await currentMembership(t, run.conversationId, agent.id))) return { end: REMOVED };
     const level = levelOf(agent, state.lane, true);
     let resolved: Resolved | null;

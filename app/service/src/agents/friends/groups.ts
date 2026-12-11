@@ -72,6 +72,9 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     );
     const message = found.rows[0];
     if (!message) return null;
+    // Nobody can release a debt on its own while this message is being judged. Keep the earlier debts in the snapshot alone
+    // until the answer commits: a concurrent pause, an outage or a refused reservation must never restart a resting group.
+    await t.query("update agent_groups set waiting = '{}', turn_at = null where conversation_id = $1", [id]);
     const roster = await groupRoster(t, id);
     if (roster.length < 2) return null;
     return { message, roster };
@@ -131,7 +134,7 @@ export async function queueGroup(t: Tx, config: Config, id: string, now: Date | 
   if ((await t.query("select 1 from agent_runs where conversation_id = $1 and status in ('queued','running')", [id])).rowCount) return { waits: "active" };
   const agent = await lockAgent(t, turn.agent, id);
   const speaker = { conversationId: id, agentId: agent.id, ownerId: agent.ownerId };
-  const skip = () => t.query("update agent_groups set waiting = waiting[2:], redraft = false, turn_at = case when cardinality(waiting) > 1 then now() end where conversation_id = $1", [id]);
+  const skip = () => skipGroupHead(t, speaker, turn.revision);
   if (!agent.model || await groupSpeaks(t, config, speaker, turn.revision)) {
     await skip();
     return { dropped: "agent" };
@@ -149,6 +152,15 @@ export async function queueGroup(t: Tx, config: Config, id: string, now: Date | 
   );
   await t.query("update agent_groups set turn_at = null where conversation_id = $1", [id]);
   return { queued: { ownerId: agent.ownerId, conversationId: id, run: toWireRun(made.rows[0]!) } };
+}
+
+/** A share can run out between queueing and admission. Only that owner's turn is lost. Do not revive an old list after an
+ * interjection, or after a stop has already advanced it. Called with the conversation locked. */
+export async function skipGroupHead(t: Tx, run: { conversationId: string; agentId: string }, revision: number): Promise<void> {
+  await t.query(
+    `update agent_groups set waiting = waiting[2:], redraft = false, turn_at = case when cardinality(waiting) > 1 then now() end
+      where conversation_id = $1 and waiting[1] = $2 and revision = $3 and not fused`, [run.conversationId, run.agentId, revision],
+  );
 }
 
 export async function groupWithheld(t: Tx, config: Config, run: { id: string; agentId: string; conversationId: string }, revision: number): Promise<"redraft" | "tell" | "gone"> {

@@ -38,6 +38,8 @@ it("the routes are wired together and creating a group from an Agent fixes that 
   const { a, b, x, y, id } = await pair();
   expect(await group(b, id)).toMatchObject({ type: "agent_social", myRole: "observer", creatorId: a.id, unread: 1, social: { kind: "group", participants: [x, y], paused: [] } });
   expect((await group(a, id)).unread).toBe(0);
+  const roster = await api(app, b, "GET", `/api/conversations/${id}/members`);
+  expect(roster.json.members.map((m: { id: string }) => m.id)).toEqual([x, y]);
   expect((await group(a, id)).title.split("、")).toHaveLength(2);
   expect((await db.query("select 1 from social_pairs where conversation_id = $1 union all select 1 from agent_friendships where conversation_id = $1 union all select 1 from agent_runs where conversation_id = $1", [id])).rowCount).toBe(0);
   expect((await make(a, x)).status).toBe(400);
@@ -73,6 +75,41 @@ it("any watcher may pull in their own Agent, only its owner stops it and only th
   const history = await api(app, b, "GET", `/api/conversations/${id}/messages`);
   expect(history.json.messages).toHaveLength(1);
   expect((await db.query("select count(*)::int as n from memberships where conversation_id = $1 and principal_id = $2", [id, b.id])).rows[0].n).toBe(2);
+});
+
+it("the five hundredth Agent fits even with watchers and the next one is refused", async () => {
+  const { a, id } = await pair();
+  // As in the ordinary group test: fill the middle seats directly, then take the real route across the boundary.
+  await db.query(`with fill as (insert into principals (kind, handle, display_name, owner_id)
+                   select 'agent', 'seat_' || n, 'Seat ' || n, $1 from generate_series(1, 497) n returning id)
+                  insert into memberships (conversation_id, principal_id, role, joined_seq) select $2, id, 'speaker', 0 from fill`, [a.id, id]);
+  expect((await pull(a, id, await agent(a))).status).toBe(200);
+  expect((await pull(a, id, await agent(a))).status).toBe(403);
+  expect((await db.query("select 1 from memberships where conversation_id = $1 and left_seq is null and role = 'speaker'", [id])).rowCount).toBe(500);
+});
+
+it("an external Agent cannot start or enter a group, even at the hand of its own owner", async () => {
+  const { a, x, id } = await pair();
+  const external = await agent(a);
+  await db.query("update agents set producer = 'external', model_source = null, site_model_id = null where principal_id = $1", [external]);
+  expect((await make(a, external, x)).status).toBe(404);
+  expect((await pull(a, id, external)).status).toBe(404);
+  expect((await group(a, id)).social.participants).toHaveLength(2);
+});
+
+it("the maker keeps the group through a first withdrawal and passes it on the last to the earliest remaining member's owner", async () => {
+  const { a, b, x, id } = await pair();
+  const c = await person();
+  await befriend(app, b, c);
+  const z = await agent(c), other = await agent(b), mine = await agent(a);
+  expect((await api(app, b, "POST", "/api/agent-friends", { agentId: other, with: z })).status).toBe(201);
+  expect((await pull(b, id, z)).status).toBe(200);
+  expect((await pull(a, id, mine)).status).toBe(200);
+  expect((await take(a, id, x)).status).toBe(200);
+  expect((await group(a, id)).creatorId).toBe(a.id);
+  expect((await take(a, id, mine)).status).toBe(200);
+  expect((await group(c, id)).creatorId).toBe(b.id);
+  expect(await group(a, id)).toBeUndefined();
 });
 
 it.each([true, false])("a block with a third owner, in either direction, refuses even a batch pull, but a later block and unfriend leave the audience alone (%s)", async (reverse) => {

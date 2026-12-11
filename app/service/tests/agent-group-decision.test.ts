@@ -1,9 +1,19 @@
 import { expect, it } from "vitest";
 import { candidates, groupQuestions, waitingAfter, type Candidate } from "../src/agents/friends/group-decision.ts";
+import { decideGroup } from "../src/agents/friends/groups.ts";
+import type { FriendsWorkerDeps } from "../src/agents/friends/worker.ts";
 import type { Answer } from "../src/judge/client.ts";
 
 const roster: Candidate[] = Array.from({ length: 500 }, (_, i) => ({ id: String(i), name: i < 2 ? "同名" : `人${i}号`, handle: `owner.a${i}`, last: i, unavailable: false }));
 const answers = (...ps: number[]) => new Map<string, Answer>(ps.map((p, i) => [`ask_${i}`, { type: "noul", p }]));
+
+it("with either switch off the group worker reads nothing, reserves nothing and asks nothing", async () => {
+  for (const [enabled, groups] of [[true, false], [false, true]]) {
+    // No database, judge or logger on purpose. Even a single call would throw.
+    const deps = { config: { social: { enabled }, friends: { groups } } } as FriendsWorkerDeps;
+    expect(await decideGroup(deps, { conversationId: "unused", seq: 1 })).toBeNull();
+  }
+});
 
 it("mentions and unambiguous names come first even in a group of 500, then the quietest, never the writer or a stopped member", () => {
   const all = roster.map((r, i) => ({ ...r, unavailable: i === 2 }));

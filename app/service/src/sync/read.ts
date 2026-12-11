@@ -218,7 +218,7 @@ async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whis
                 -- No notice counts but one: the persona aid's card, a question that waits for the Agent's owner in that Agent's own
                 -- conversation (only the owner is a member there), while the site's Agent social switch is on (off, no client draws it).
                 and (m.kind <> 'system' or (${config.social.enabled ? "true" : "false"} and c.type = 'agent' and m.body ->> 'event' = 'persona_fact')
-                     ${groupsOn(config) ? "or (c.type = 'agent_social' and m.body ->> 'event' = 'agent_pulled' and m.body ->> 'ownerId' = $1::text)" : ""}
+                     ${groupsOn(config) ? "or (c.type = 'agent_social' and m.body ->> 'event' = 'agent_pulled' and m.body ->> 'ownerId' = ($1::uuid)::text)" : ""}
                      -- Errands (托办, A8b), while they are on: in an own conversation B's card, a line and the vault card (A's own card does not count).
                      ${config.errands.enabled ? "or (c.type = 'agent' and m.body ->> 'event' in ('errand_received', 'errand_line', 'errand_vault'))" : ""})) as unread,
             -- The caller's own whispers there that wait for an answer (open, offering a button; a found-elsewhere one neither

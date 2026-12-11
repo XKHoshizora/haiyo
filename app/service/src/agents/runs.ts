@@ -486,7 +486,7 @@ export type RunLimits = Pick<
   Config,
   "agentRunsPerMinute" | "agentOthersRunsPerMinute" | "agentCallerRunsPerMinute" | "siteTimezone" | "siteModels" | "others" | "social" | "errands"
 > &
-  WithExternal;
+  WithExternal & Partial<Pick<Config, "friends">>;
 
 /**
  * Of `agent_runs`: a reply started in the last minute — not one a limit refused (`rate_limited`), which started nothing
@@ -2426,7 +2426,7 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
   // No pair: the friend chat of two Agent friends (social/friend-chat.ts), where only an owner's message does anything.
   if (parts.length === 0) {
     const pair = await ownerInFriendChat(t, lock, message);
-    if (pair.friendChat || lock.membership.role !== "observer" || !(config as Partial<Config>).friends?.groups) return pair;
+    if (pair.friendChat || lock.membership.role !== "observer" || !config.friends?.groups) return pair;
     // A person speaking supersedes even a decision that has not come back yet. The group owns one draft, whoever was writing it.
     const reset = await t.query("update agent_groups set revision = revision + 1, waiting = '{}', fused = false, turn_at = null, redraft = false where conversation_id = $1", [conversationId]);
     if (!reset.rowCount) return pair;

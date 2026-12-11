@@ -489,6 +489,7 @@ export async function listMembers(q: Queryable, readerId: string, conversationId
        join principals p on p.id = ms.principal_id
        ${AGENT_PROFILE_JOIN}
       where me.conversation_id = $1 and me.principal_id = $2 and me.left_seq is null
+       ${config.social && groupsOn({ ...config, social: config.social }) ? "and (ms.role = 'speaker' or not exists (select 1 from agent_groups g where g.conversation_id = c.id))" : ""}
       order by ms.joined_seq, ms.id`,
     [conversationId, readerId],
   );

@@ -18,10 +18,11 @@ export function candidates<T extends Candidate>(all: T[], writer: string, text: 
   for (const m of all) counts.set(m.name, (counts.get(m.name) ?? 0) + 1);
   const handles = new Set(text.toLowerCase().match(/@[a-z0-9_-]+(?:\.[a-z0-9_-]+)*/g) ?? []);
   const named = new Set(mentions);
+  // When more than six names occur, a picked mention is the one unambiguous address even if the other names are in prose.
   for (const m of all) if (handles.has("@" + m.handle.toLowerCase()) || (counts.get(m.name) === 1 && text.includes(m.name))) named.add(m.id);
   return all.filter((m) => !m.unavailable && m.id !== writer)
     .map((m) => ({ ...m, label: counts.get(m.name) === 1 ? m.name : `${m.name}（@${m.handle}）` }))
-    .sort((a, b) => Number(named.has(b.id)) - Number(named.has(a.id)) || a.last - b.last);
+    .sort((a, b) => Number(mentions.includes(b.id)) - Number(mentions.includes(a.id)) || Number(named.has(b.id)) - Number(named.has(a.id)) || a.last - b.last);
 }
 
 /** The bench calls this same wording. Only the candidates are listed: the judge does not see a 500-member directory. */
