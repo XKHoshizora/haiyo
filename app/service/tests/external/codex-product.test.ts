@@ -55,11 +55,12 @@ describe("Codex on a subscription (FORMS, 2026-12-11)", () => {
     expect(formOf("codex", "key")).toBeNull();
     expect(BOUNDS_KEY_LAUNCH.codex).toBe(false);
     expect(externalOffersOf(["codex"])).toEqual([{ product: "codex", forms: { subscription: "full" } }]);
-    // What the connect card is offered: Claude Code as before, then Codex on a subscription.
+    // What the connect card is offered: Claude Code as before, then Codex on a subscription (then DeepSeek Harness's plugin, 2026-12-11).
     const owner = await signUp(app, `cdxm${tag()}`);
     expect((await call(owner, "GET", "/api/models")).json.externalOffers).toEqual([
       { product: "claude_code", forms: { subscription: "full", key: "full" } },
       { product: "codex", forms: { subscription: "full" } },
+      { product: "deepseek_harness", forms: { subscription: "full" } },
     ]);
     // Its processor is OpenAI whatever a self-check reads (the connector's launch fixes the vendor).
     expect(companyLine("阿克", { product: "codex", processor: null })).toBe("阿克 是外接的 Codex，阿克 读到的内容会交给 OpenAI 处理和保存。");

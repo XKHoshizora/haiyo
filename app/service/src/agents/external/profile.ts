@@ -109,11 +109,27 @@ export const EXTERNAL_FRIEND_CHAT = false;
  * leaving no process, the owner's personal `~/.codex` untouched; its tool self-check runs before every launch. NO KEY FORM: the key launch
  * (K1, K2) was not run — nothing measured bounds its cost (`BOUNDS_KEY_LAUNCH` false would make a key `owner_only`), so a key is not
  * offered at all until it is.
+ *
+ * DeepSeek Harness on a subscription is `full` (2026-12-11), opened for its desktop plugin (docs/design/2026-12-11-dsh-desktop-plugin.md
+ * revision 2): a run is the plugin's own model call through DSH's model service with exactly the site's tools — no session, no tool of the
+ * app, nothing kept in it; measured in the owner's app on 2026-12-11 (the system text reached the model, the site's one tool offered, called
+ * and its answer read, the app's session count unchanged). It spends the owner's own DSH set-up — whichever route he picked there, his
+ * DeepSeek login or a provider he configured — so only a subscription's standing: anyone else's call is a 留言 he releases, and NO KEY FORM
+ * (no key of his passes through the site; there is no second payer). The row is the PLUGIN's: an ACP or headless connector for DSH, if one is
+ * ever built, takes a product id of its own rather than this row (the design's ruling 8).
  */
 export const FORMS: Readonly<Partial<Record<Product, Readonly<Partial<Record<ExternalStanding["billing"], Form>>>>>> = {
   claude_code: { subscription: "full", key: "full" },
   codex: { subscription: "full" },
+  deepseek_harness: { subscription: "full" },
 };
+
+/**
+ * How a new external Agent of `product` is connected (`external_agents.route`, its 连接 card's 连接方式): DeepSeek Harness through its desktop
+ * plugin (docs/design/2026-12-11-dsh-desktop-plugin.md — to the site a connector, with the connector's own pairing, key and socket), every
+ * other product through the command-line connector.
+ */
+export const routeOf = (product: Product): "cli" | "plugin" => (product === "deepseek_harness" ? "plugin" : "cli");
 
 /**
  * Whether each product's connector launch on its owner's API key is BOUNDED and REPORTS ITS COST (docs/design/2026-12-10-connector-several-

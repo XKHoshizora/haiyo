@@ -1,8 +1,9 @@
 // External Agents (design 2026-12-01 revision 4, §8.1; wiring 2026-12-08 §3 "For the owner", task W1): 创建 Agent → 「连接我自己的 Agent」.
 // The card against the service's routes (agents/external/contracts.ts — `OWNER_PAIRINGS_PATH`, `OwnerPairingView`, `ownerConfirm`,
 // `externalAgentCreate`, `TestTurn`; api/routes.js carries them): (1) the product — what the site offers (`externalOffers`: its `FORMS`, the
-// one gate that opens a product; Claude Code alone today), the hosted assistants are not listed; (2) a code, and the ONE line to run on the
-// computer, with a copy button; (3) once a connector claimed the code, the machine's name and the same six digits the computer shows —
+// one gate that opens a product), the hosted assistants are not listed; (2) a code, and the ONE line to run on the computer, with a copy
+// button — for a product connected through a plugin in its own desktop app (`PRODUCT_META.via`), where in that app the code is typed, and no
+// line; (3) once a connector claimed the code, the machine's name and the same six digits the computer shows —
 // 确认 sends them (`check`) with the product chosen here (`product`: the site binds the connection to it, docs/design/2026-12-10-connector-
 // several-products.md §2) and only it binds; then the profile, what the Agent may answer (the form the site offers, worded from it), the
 // owner's notice (§8.3) and 知道了, which makes the Agent; then the test turn: 可回复, or why not and what to do. `PairingStep` is also the
@@ -56,13 +57,20 @@ export const CONNECT_FORGET_COMMAND = (origin = window.location.origin) => `${CO
 
 /**
  * What each product is, beside what the site offers of it: `processor`, who reads what it is given (§8.3's {公司}); `vendor`, whose
- * subscription or API key it runs on. Codex since 2026-12-11 (the service's `FORMS`: on a subscription alone — the card then asks no billing
- * question and says nothing of a key).
+ * subscription or API key it runs on; `via`, how it connects — `terminal`: the command-line connector, a line run in a terminal on the
+ * computer; `plugin`: a plugin with a page inside the product's own desktop app, where the code is typed and which keeps the Agent online
+ * while the app is open (no line, no window: `connectCopyOf`). Codex since 2026-12-11 (the service's `FORMS`: on a subscription alone — the
+ * card then asks no billing question and says nothing of a key). DeepSeek Harness since 2026-12-11, through its desktop plugin
+ * (docs/design/2026-12-11-dsh-desktop-plugin.md: on a subscription alone; it answers on whichever model route the owner picked in the
+ * plugin's page, so its processor is that route's provider, said as such).
  */
 const PRODUCT_META = Object.freeze({
-  claude_code: Object.freeze({ vendor: "Anthropic", processor: "Anthropic" }),
-  codex: Object.freeze({ vendor: "OpenAI", processor: "OpenAI" }),
+  claude_code: Object.freeze({ vendor: "Anthropic", processor: "Anthropic", via: "terminal" }),
+  codex: Object.freeze({ vendor: "OpenAI", processor: "OpenAI", via: "terminal" }),
+  deepseek_harness: Object.freeze({ vendor: "DeepSeek Harness", processor: "你在 DeepSeek Harness 里选的模型服务商", via: "plugin" }),
 });
+/** How `product` connects (`PRODUCT_META.via`); a product this card does not know connects as every product did before plugins: a terminal. */
+export const connectsVia = (product) => (Object.hasOwn(PRODUCT_META, product) ? PRODUCT_META[product].via : "terminal");
 /** The one product there was before products: what a site binds a connection to when 确认 names none. */
 const PRODUCT_BEFORE_PRODUCTS = "claude_code";
 const FORM_NAMES = new Set(["full", "owner_only"]);
@@ -194,29 +202,73 @@ export const CONNECT_COPY = Object.freeze({
     `电脑上的 ${product} 没有通过 ${PRODUCT_NAME} 的安全检查，${agent} 现在不能回复。请关掉电脑上运行那一行的窗口，再运行下面那一行。`,
 });
 
+/**
+ * The lines that differ for a product connected through a plugin inside its own desktop app (`via: "plugin"`: DeepSeek Harness), under
+ * CONNECT_COPY's names and arguments: the code is typed in the plugin's 「{PRODUCT_NAME}」 page, and the app being open is what keeps the
+ * Agent online — nothing is run, no window is named. `product`: the product's name. (The safety check is the command-line connector's: it
+ * does not happen to a plugin, but if it is ever reported its lines say the plugin's way too.)
+ */
+function pluginCopy(product) {
+  const again = `请重新获取配对码，再在 ${product} 的 ${PRODUCT_NAME} 页面里输入新的配对码。`;
+  const unchecked = `电脑上的 ${product} 没有通过 ${PRODUCT_NAME} 的安全检查`;
+  return {
+    run: `在电脑上打开 ${product}，在左边点「${PRODUCT_NAME}」（没有的话先在「插件市场」里装上 ${PRODUCT_NAME} 插件），点「连接 ${PRODUCT_NAME}」，输入下面的配对码，然后会显示 6 位数字：`,
+    waiting: `等你在 ${product} 里输入配对码…`,
+    expired: `配对码已过期。${again}`,
+    void: `这个配对码已失效：可能有另一台电脑也用了它。${again}`,
+    confirmRefused: `没有连接成功：电脑上的数字和这里的可能已经不一样了，或者配对码已失效。${again}`,
+    notThis: `没有连接。${again}`,
+    restart: (agent) => `${agent} 在 ${product} 开着时在线。电脑上的 ${product} 关掉了，重新打开它就行，不用再配对。`,
+    testNext: `请确认电脑上的 ${product} 还开着，再按「重试」。`,
+    /** No subscription of a vendor's: the owner's own set-up in the app, on the model route picked in the plugin's page; its terms. */
+    fullHow: (agent) =>
+      `${agent} 用你自己的 ${product} 回复（你在 ${PRODUCT_NAME} 插件页面里选的那条模型线路）。你找 ${agent}，${agent} 直接回复。别人找 ${agent}（在群里 @${agent}，或单独给 ${agent} 发消息），会先给你留言，你在 ${agent} 的「留言」里同意后，${agent} 再回复。${product} 的条款不允许把服务借给别人用。`,
+    /**
+     * §8.3 for a plugin: `company` is a phrase (PRODUCT_META's `processor`), not a name, so it follows 交给 directly; what lies beyond the
+     * site is the app's other plugins, which can see its model calls (the design's §7) — no product memory, a run leaving nothing in the app.
+     */
+    connected: (agent, _product, company) =>
+      `${agent} 由你自己的 ${product} 回复，和 ${PRODUCT_NAME} 里的 Agent 一样能看到对话、用你的记忆。${agent} 读到的内容会交给${company}；你在 ${product} 里装的其他插件也能看到这些内容，${PRODUCT_NAME} 管不到那边，也删不掉。`,
+    selfCheckFailed: (agent) => `${unchecked}，${agent} 这次没有回复。请关掉电脑上的 ${product} 再重新打开，然后按「重试」。`,
+    selfCheckFailedNow: (agent) => `${unchecked}，${agent} 现在不能回复。请关掉电脑上的 ${product} 再重新打开。`,
+  };
+}
+
+/** The card's lines for `product`: CONNECT_COPY, with a plugin product's own (`pluginCopy`) where it connects through a plugin. */
+export const connectCopyOf = (product) =>
+  connectsVia(product) === "plugin" ? Object.freeze({ ...CONNECT_COPY, ...pluginCopy(productLabel(product) ?? product) }) : CONNECT_COPY;
+
 const FORM_WORDS = { full: "全部功能", owner_only: "仅主人" };
 
 
-/** Why a test turn failed, as the card says it: the site's own words for a code it knows, else the plain sentence — then what to do. */
-function testFailureLine(code, agent, product, vendor) {
-  if (code === "self_check_failed") return CONNECT_COPY.selfCheckFailed(agent, product);
-  if (code === "key_refused") return CONNECT_COPY.keyRefused(agent, vendor);
+/**
+ * Why a test turn failed, as the card says it: the site's own words for a code it knows, else the plain sentence — then what to do, in
+ * `words` (`connectCopyOf` the product).
+ */
+function testFailureLine(code, agent, product, vendor, words) {
+  if (code === "self_check_failed") return words.selfCheckFailed(agent, product);
+  if (code === "key_refused") return words.keyRefused(agent, vendor);
   const known = typeof code === "string" && Object.hasOwn(EXTERNAL_COPY.failed, code);
-  return `${known ? externalFailureLine(code, agent, product, false) : CONNECT_COPY.testFailed}${CONNECT_COPY.testNext}`;
+  return `${known ? externalFailureLine(code, agent, product, false) : words.testFailed}${words.testNext}`;
 }
 
 /**
- * Once paired: how Agent `agent` is brought back online, and the line with no code (`CONNECT_RESTART_COMMAND`) — for an Agent on its owner's
- * own API key (`withKey`) the line with `--key`, the window asking for the key again (it keeps none): with how to stop the window that runs
- * the line now (`running`), else how to run it in a terminal.
+ * Once paired: how Agent `agent` of `product` is brought back online. Through the command-line connector, the line with no code
+ * (`CONNECT_RESTART_COMMAND`) — for an Agent on its owner's own API key (`withKey`) the line with `--key`, the window asking for the key again
+ * (it keeps none): with how to stop the window that runs the line now (`running`), else how to run it in a terminal. Through a plugin
+ * (`via: "plugin"`), no line: its app open again is all (`connectCopyOf`'s `restart`).
  */
-export function RestartLine({ agent, withKey = false, vendor = "Anthropic", running = false }) {
+export function RestartLine({ agent, product = PRODUCT_BEFORE_PRODUCTS, withKey = false, vendor = "Anthropic", running = false }) {
+  const runsLine = connectsVia(product) === "terminal";
+  const keyed = withKey && runsLine;
   return (
     <div className="connect-restart">
-      <p className="muted">{withKey ? (running ? CONNECT_COPY.keyRun(vendor) : CONNECT_COPY.keyStart(vendor)) : CONNECT_COPY.restart(agent)}</p>
-      <pre className="connect-command">
-        <code>{withKey ? CONNECT_KEY_COMMAND() : CONNECT_RESTART_COMMAND()}</code>
-      </pre>
+      <p className="muted">{keyed ? (running ? CONNECT_COPY.keyRun(vendor) : CONNECT_COPY.keyStart(vendor)) : connectCopyOf(product).restart(agent)}</p>
+      {runsLine && (
+        <pre className="connect-command">
+          <code>{keyed ? CONNECT_KEY_COMMAND() : CONNECT_RESTART_COMMAND()}</code>
+        </pre>
+      )}
     </div>
   );
 }
@@ -224,10 +276,10 @@ export function RestartLine({ agent, withKey = false, vendor = "Anthropic", runn
 // ───────── (2) and (3): the code, the one line, the six digits — also the 连接 card's 重新连接
 
 /**
- * The pairing of a computer: a code and the one line to run there, then — once a connector claimed it — the machine's name and the same six
- * digits on both screens and the owner's 确认, which sends them (`check`) and is the only act that binds. `product`: what is connected (named
- * in the lines; a computer that has not got it is said, never offered to confirm); `agentId`: an Agent that exists, paired again.
- * `onPaired({connectionId, machine, os})`: bound. Every refusal is said, with a way on.
+ * The pairing of a computer: a code and the one line to run there (through a plugin: where in its app the code is typed, no line), then —
+ * once a connector claimed it — the machine's name and the same six digits on both screens and the owner's 确认, which sends them (`check`)
+ * and is the only act that binds. `product`: what is connected (named in the lines; a computer that has not got it is said, never offered to
+ * confirm); `agentId`: an Agent that exists, paired again. `onPaired({connectionId, machine, os})`: bound. Every refusal is said, with a way on.
  */
 export function PairingStep({ product, agentId = null, routes = CONNECT_ROUTES, pollMs = 2000, onPaired }) {
   const [pairing, setPairing] = useState(null); // {code, expiresAt}
@@ -238,6 +290,9 @@ export function PairingStep({ product, agentId = null, routes = CONNECT_ROUTES, 
   const alive = useRef(true);
   const timer = useRef(null);
   const label = productLabel(product) ?? product;
+  const words = connectCopyOf(product);
+  /** The one line to run, with its copy button: a product connected through the command line only. */
+  const runsLine = connectsVia(product) === "terminal";
 
   const stopPolling = () => {
     if (timer.current !== null) clearTimeout(timer.current);
@@ -289,8 +344,8 @@ export function PairingStep({ product, agentId = null, routes = CONNECT_ROUTES, 
           setClaim(view.claim);
           return;
         }
-        if (view?.state === "expired") return lost(CONNECT_COPY.expired);
-        if (view?.state === "void") return lost(CONNECT_COPY.void);
+        if (view?.state === "expired") return lost(words.expired);
+        if (view?.state === "void") return lost(words.void);
       } catch (err) {
         if (stopped || !alive.current) return;
         setLine({ tone: "alert", text: commonErrorText(err) });
@@ -334,7 +389,7 @@ export function PairingStep({ product, agentId = null, routes = CONNECT_ROUTES, 
       // The connection made: 确认's answer if it carries it, else the pairing as it stands now.
       const connectionId = typeof answer?.connectionId === "string" ? answer.connectionId : await confirmedAs();
       if (connectionId === null) {
-        if (alive.current) lost(CONNECT_COPY.confirmRefused);
+        if (alive.current) lost(words.confirmRefused);
         return;
       }
       paired(connectionId);
@@ -346,31 +401,35 @@ export function PairingStep({ product, agentId = null, routes = CONNECT_ROUTES, 
       if (!alive.current) return;
       // A refused 确认 (a wrong check, another session, expired, claimed twice — all refused alike, and the code is void with it): a new code.
       // Anything else (the network, the service): said, the claim kept, 确认 can be pressed again.
-      if (err?.status === 404 || err?.status === 410 || ["not_found", "expired", "void"].includes(err?.code)) lost(CONNECT_COPY.confirmRefused);
+      if (err?.status === 404 || err?.status === 410 || ["not_found", "expired", "void"].includes(err?.code)) lost(words.confirmRefused);
       else setLine({ tone: "alert", text: commonErrorText(err) });
     } finally {
       if (alive.current) setBusy(false);
     }
   };
-  const notThis = () => start({ tone: "status", text: CONNECT_COPY.notThis });
+  const notThis = () => start({ tone: "status", text: words.notThis });
 
   return (
     <section className="connect-pairing" aria-label="配对">
       {pairing && !claim && (
         <>
-          <p>{CONNECT_COPY.run}</p>
-          <pre className="connect-command">
-            <code>{CONNECT_COMMAND()}</code>
-          </pre>
-          <div className="stack-actions">
-            <Btn small onClick={copy}>
-              {CONNECT_COPY.copy}
-            </Btn>
-          </div>
-          {copied !== null && (
-            <p className="field-msg" role={copied ? "status" : "alert"}>
-              {copied ? CONNECT_COPY.copied : CONNECT_COPY.copyFailed}
-            </p>
+          <p>{words.run}</p>
+          {runsLine && (
+            <>
+              <pre className="connect-command">
+                <code>{CONNECT_COMMAND()}</code>
+              </pre>
+              <div className="stack-actions">
+                <Btn small onClick={copy}>
+                  {CONNECT_COPY.copy}
+                </Btn>
+              </div>
+              {copied !== null && (
+                <p className="field-msg" role={copied ? "status" : "alert"}>
+                  {copied ? CONNECT_COPY.copied : CONNECT_COPY.copyFailed}
+                </p>
+              )}
+            </>
           )}
           <p className="connect-code">
             {CONNECT_COPY.code}
@@ -378,7 +437,7 @@ export function PairingStep({ product, agentId = null, routes = CONNECT_ROUTES, 
           </p>
           <p className="muted">{CONNECT_COPY.codeValid}</p>
           <p className="muted" role="status">
-            {CONNECT_COPY.waiting}
+            {words.waiting}
           </p>
         </>
       )}
@@ -454,6 +513,7 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
 
   const chosen = offered.find((p) => p.product === product) ?? null;
   const label = productLabel(product) ?? "";
+  const words = connectCopyOf(product);
   // The billings the service offers the product (`FORMS`): one is taken as it is; of two the owner answers §8.2's question.
   const billings = chosen ? Object.keys(chosen.forms) : [];
   const [picked, setPicked] = useState(null);
@@ -679,7 +739,7 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
               ))}
               <p className="muted">{CONNECT_COPY.billingNote}</p>
             </fieldset>
-            {picked === "key" && <RestartLine agent={name} withKey running vendor={chosen.vendor} />}
+            {picked === "key" && <RestartLine agent={name} product={product} withKey running vendor={chosen.vendor} />}
             <div className="form-actions">
               <Btn variant="primary" disabled={picked === null} onClick={next}>
                 下一步
@@ -696,7 +756,7 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
             </p>
             {form !== "full" && billing !== "key" && <Notice tone="info">{CONNECT_COPY.ownerOnlyLine(name)}</Notice>}
             {billing === "subscription" && form === "owner_only" && <p className="muted">{CONNECT_COPY.ownerOnlyHow(name, label, chosen.vendor)}</p>}
-            {billing === "subscription" && form === "full" && <p className="muted">{CONNECT_COPY.fullHow(name, label, chosen.vendor)}</p>}
+            {billing === "subscription" && form === "full" && <p className="muted">{words.fullHow(name, label, chosen.vendor)}</p>}
             {billing === "key" && form === "full" && <p className="muted">{CONNECT_COPY.keyHow(name, chosen.vendor)}</p>}
             {billing === "key" && form === "owner_only" && <p className="muted">{CONNECT_COPY.keyOwnerOnlyHow(name, chosen.vendor)}</p>}
             <div className="form-actions">
@@ -709,7 +769,7 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
 
         {step === "notices" && chosen && (
           <section aria-label="请先读一下">
-            <Notice tone="info">{CONNECT_COPY.connected(name, label, chosen.processor)}</Notice>
+            <Notice tone="info">{words.connected(name, label, chosen.processor)}</Notice>
             {said && (
               <p className="field-msg" role={said.tone}>
                 {said.text}
@@ -740,7 +800,7 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
             ) : test.state === "failed" ? (
               <>
                 <p className="field-msg" role="alert">
-                  {test.text ?? testFailureLine(test.code, agentName, label, chosen?.vendor ?? "Anthropic")}
+                  {test.text ?? testFailureLine(test.code, agentName, label, chosen?.vendor ?? "Anthropic", words)}
                 </p>
                 <div className="form-actions">
                   {/* (A refused key is not tried again: the key in the window is what to change — key billing D6.) */}
@@ -757,7 +817,7 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
                 {CONNECT_COPY.testing}
               </p>
             )}
-            <RestartLine agent={agentName} withKey={billing === "key"} running vendor={chosen?.vendor} />
+            <RestartLine agent={agentName} product={product} withKey={billing === "key"} running vendor={chosen?.vendor} />
           </section>
         )}
       </div>

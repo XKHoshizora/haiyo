@@ -1,0 +1,6 @@
+# haiyo-dsh: one Host row. `site` is the Haiyo this plugin pairs with (an https origin; http only on this computer).
+- insert:
+    - id: haiyo-dsh
+      name: haiyo-dsh
+      config:
+        site: 'https://haiyo.org'

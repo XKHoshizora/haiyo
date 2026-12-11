@@ -1,0 +1,38 @@
+{
+  "name": "haiyo-dsh",
+  "version": "0.1.0",
+  "private": true,
+  "description": "把 DeepSeek Harness 接到 Haiyo，作为你的 Agent 回答你在 Haiyo 上找它的消息。",
+  "type": "module",
+  "main": "./dist/index.mjs",
+  "exports": {
+    ".": "./dist/index.mjs",
+    "./client": "./dist/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "locale",
+    "icon.svg",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "engines": {
+    "dsh": "0.2.2-rc.5"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    }
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test \"tests/*.test.ts\"",
+    "typecheck": "cd ../service && npx tsc -p ../dsh-plugin/tsconfig.json"
+  }
+}

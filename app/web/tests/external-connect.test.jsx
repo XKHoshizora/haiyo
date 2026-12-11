@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { elapse, flush, installBrowser } from "./harness.jsx";
 import { StoreProvider } from "../src/data/store.jsx";
-import { CONNECT_COMMAND, CONNECT_COPY, CONNECT_KEY_COMMAND, CONNECT_RESTART_COMMAND, ConnectAgent, PairingStep, offeredFrom } from "../src/pages/ConnectAgent.jsx";
+import { CONNECT_COMMAND, CONNECT_COPY, CONNECT_KEY_COMMAND, CONNECT_RESTART_COMMAND, ConnectAgent, PairingStep, connectCopyOf, connectsVia, offeredFrom } from "../src/pages/ConnectAgent.jsx";
 import { AgentForm } from "../src/pages/AgentForm.jsx";
 import { FIELD_MAX, INTRO_MAX, profileProblems } from "../src/pages/agentProfile.js";
 import { PRODUCT_NAME } from "../src/brand.js";
@@ -95,6 +95,8 @@ function openCard(d = double(), offers = undefined) {
 const WITH_KEY = [{ product: "claude_code", forms: { subscription: "full", key: "full" } }];
 /** What the site offers since Codex was opened on a subscription (2026-12-11: profile.ts `FORMS`). */
 const WITH_CODEX = [...WITH_KEY, { product: "codex", forms: { subscription: "full" } }];
+/** …and since DeepSeek Harness's desktop plugin was opened on a subscription (2026-12-11). */
+const WITH_DSH = [...WITH_CODEX, { product: "deepseek_harness", forms: { subscription: "full" } }];
 async function toPaired(d) {
   press("Claude Code");
   await until(() => expect(text()).toContain("电脑上显示的是"));
@@ -491,14 +493,22 @@ describe("the profile, what it may answer, the notice, the test turn", () => {
 
 describe("what the card offers is the site's (key billing D8)", () => {
   it("each product it knows, with the billings and forms the site sends; nothing else; a site that says nothing: a subscription, as before", () => {
-    expect(offeredFrom(WITH_KEY)).toEqual([{ product: "claude_code", forms: { subscription: "full", key: "full" }, vendor: "Anthropic", processor: "Anthropic" }]);
+    expect(offeredFrom(WITH_KEY)).toEqual([{ product: "claude_code", forms: { subscription: "full", key: "full" }, vendor: "Anthropic", processor: "Anthropic", via: "terminal" }]);
     // Codex, known since 2026-12-11: shown when the site offers it, with OpenAI as its vendor and processor.
     expect(offeredFrom(WITH_CODEX)).toEqual([
-      { product: "claude_code", forms: { subscription: "full", key: "full" }, vendor: "Anthropic", processor: "Anthropic" },
-      { product: "codex", forms: { subscription: "full" }, vendor: "OpenAI", processor: "OpenAI" },
+      { product: "claude_code", forms: { subscription: "full", key: "full" }, vendor: "Anthropic", processor: "Anthropic", via: "terminal" },
+      { product: "codex", forms: { subscription: "full" }, vendor: "OpenAI", processor: "OpenAI", via: "terminal" },
     ]);
+    // DeepSeek Harness, known since 2026-12-11: connected through its desktop plugin; its processor the route the owner picked there.
+    expect(offeredFrom(WITH_DSH).at(-1)).toEqual({
+      product: "deepseek_harness",
+      forms: { subscription: "full" },
+      vendor: "DeepSeek Harness",
+      processor: "你在 DeepSeek Harness 里选的模型服务商",
+      via: "plugin",
+    });
     expect(offeredFrom([{ product: "opencode", forms: { subscription: "full" } }, { product: "claude_code", forms: { key: "unconfined", vendor: "full" } }, null])).toEqual([]);
-    expect(offeredFrom(null)).toEqual([{ product: "claude_code", forms: { subscription: "full" }, vendor: "Anthropic", processor: "Anthropic" }]);
+    expect(offeredFrom(null)).toEqual([{ product: "claude_code", forms: { subscription: "full" }, vendor: "Anthropic", processor: "Anthropic", via: "terminal" }]);
   });
 });
 
@@ -530,6 +540,197 @@ describe("Codex on a subscription alone (the site's FORMS since 2026-12-11)", ()
     // The line that brings the computer back: without --key.
     expect(page().querySelector(".connect-command").textContent).toBe(CONNECT_RESTART_COMMAND());
     noKey();
+  });
+});
+
+describe("DeepSeek Harness, connected through its desktop plugin (the site's FORMS since 2026-12-11; docs/design/2026-12-11-dsh-desktop-plugin.md)", () => {
+  const DSH = "DeepSeek Harness";
+  const words = connectCopyOf("deepseek_harness");
+  /** Nothing of a terminal anywhere on the card: no command block, no copy button, no line, window or terminal named. */
+  const noTerminal = () => {
+    expect(page().querySelector(".connect-command")).toBeNull();
+    expect(within(page()).queryByRole("button", { name: "复制" })).toBeNull();
+    expect(text()).not.toMatch(/终端|窗口|那一行|新的一行|Ctrl\+C|haiyo-connect|node app/);
+  };
+  const plugin = (views = [open, claimed({ products: ["deepseek_harness"] })], tests = undefined) =>
+    openCard(double({ views, ...(tests ? { tests } : {}) }), WITH_DSH);
+  async function toDshTest(d) {
+    press(DSH);
+    await until(() => expect(text()).toContain("电脑上显示的是"));
+    press("确认");
+    await until(() => expect(page().querySelector("form")).not.toBeNull());
+    await fillProfile();
+    await until(() => expect(text()).toContain("能回复谁"));
+    press("下一步");
+    await until(() => expect(within(page()).getByRole("button", { name: "知道了" })).toBeTruthy());
+    press("知道了");
+    return d;
+  }
+
+  it("its lines, as the owner reads them: where in the app the code is typed, what keeps the Agent online, what it means — none of a terminal", () => {
+    expect(connectsVia("deepseek_harness")).toBe("plugin");
+    expect(words.run).toBe(
+      `在电脑上打开 DeepSeek Harness，在左边点「${PRODUCT_NAME}」（没有的话先在「插件市场」里装上 ${PRODUCT_NAME} 插件），点「连接 ${PRODUCT_NAME}」，输入下面的配对码，然后会显示 6 位数字：`,
+    );
+    expect(words.waiting).toBe("等你在 DeepSeek Harness 里输入配对码…");
+    const again = `请重新获取配对码，再在 DeepSeek Harness 的 ${PRODUCT_NAME} 页面里输入新的配对码。`;
+    for (const k of ["expired", "void", "confirmRefused", "notThis"]) expect(words[k].endsWith(again)).toBe(true);
+    expect(words.expired).toBe(`配对码已过期。${again}`);
+    expect(words.restart("代码助手")).toBe("代码助手 在 DeepSeek Harness 开着时在线。电脑上的 DeepSeek Harness 关掉了，重新打开它就行，不用再配对。");
+    expect(words.fullHow("代码助手")).toBe(
+      `代码助手 用你自己的 DeepSeek Harness 回复（你在 ${PRODUCT_NAME} 插件页面里选的那条模型线路）。你找 代码助手，代码助手 直接回复。别人找 代码助手（在群里 @代码助手，或单独给 代码助手 发消息），会先给你留言，你在 代码助手 的「留言」里同意后，代码助手 再回复。DeepSeek Harness 的条款不允许把服务借给别人用。`,
+    );
+    expect(words.fullHow("代码助手")).not.toMatch(/订阅|封号/);
+    // The notice at connect: the processor is a phrase, read straight after 交给; no memory of the app's (a run leaves nothing there).
+    const notice = words.connected("代码助手", DSH, "你在 DeepSeek Harness 里选的模型服务商");
+    expect(notice).toContain("代码助手 读到的内容会交给你在 DeepSeek Harness 里选的模型服务商；");
+    expect(notice).not.toContain("也可能有自己的记忆");
+    // Every line it may say, by the Agent's name, of no terminal.
+    const lines = [
+      ...["run", "waiting", "expired", "void", "confirmRefused", "notThis", "testNext"].map((k) => words[k]),
+      ...["restart", "fullHow", "selfCheckFailed", "selfCheckFailedNow"].map((k) => words[k]("代码助手", DSH)),
+      notice,
+    ];
+    for (const line of lines) expect(line).not.toMatch(/终端|窗口|那一行|新的一行|Ctrl\+C/);
+    // (「它」 is said only of the app — 重新打开它 — and of the code, as for every product — 也用了它 — never of the Agent.)
+    for (const line of lines) expect(line.replace("重新打开它", "").replace("也用了它", "")).not.toContain("它");
+  });
+
+  it("listed third; the code and where to type it — no line, no copy button; 确认 names DeepSeek Harness; 全部功能 in its words; the notice; made on the subscription; back online by opening the app", async () => {
+    // Open: the code to type in the plugin's page, how long it holds, what the card waits for — no line, no copy button.
+    plugin([open]);
+    expect([...page().querySelectorAll(".member-rows strong")].map((x) => x.textContent)).toEqual(["Claude Code", "Codex", DSH]);
+    press(DSH);
+    await until(() => expect(text()).toContain(words.run));
+    expect(text()).toContain(`连接 ${DSH}`);
+    expect(document.querySelector(".connect-code").textContent).toBe(`配对码：${CODE}`);
+    expect(text()).toContain(CONNECT_COPY.codeValid);
+    expect(within(page()).getByRole("status").textContent).toContain(words.waiting);
+    noTerminal();
+    cleanup();
+    const d = plugin();
+    press(DSH);
+    await until(() => expect(text()).toContain("电脑上显示的是 048213 吗？"));
+    noTerminal();
+    press("确认");
+    await until(() => expect(page().querySelector("form")).not.toBeNull());
+    expect(d.sent.find(([k]) => k === "confirm")).toEqual(["confirm", CODE, { check: "048213", product: "deepseek_harness" }]);
+    await fillProfile();
+    // One billing offered: no question — straight to what it may answer.
+    await until(() => expect(text()).toContain("能回复谁"));
+    expect(text()).not.toContain(CONNECT_COPY.billingQuestion("代码助手"));
+    expect(text()).toContain("全部功能");
+    expect(text()).toContain(words.fullHow("代码助手"));
+    expect(text()).not.toContain(CONNECT_COPY.fullHow("代码助手", DSH, "DeepSeek Harness"));
+    expect(text()).not.toMatch(/订阅|封号|key/i);
+    expect(text()).not.toContain("它");
+    noTerminal();
+    press("下一步");
+    await until(() => expect(text()).toContain(words.connected("代码助手", DSH, "你在 DeepSeek Harness 里选的模型服务商")));
+    expect(text()).not.toContain("它");
+    noTerminal();
+    press("知道了");
+    await until(() => expect(text()).toContain(CONNECT_COPY.done("代码助手")));
+    expect(d.sent.find(([k]) => k === "create")).toEqual(["create", { connectionId: CONN, product: "deepseek_harness", billing: "subscription", namePart: "coder", name: "代码助手" }]);
+    // What brings it back online: the app opened again — no line.
+    expect(page().querySelector(".connect-restart").textContent).toBe(words.restart("代码助手"));
+    expect(text()).not.toContain(CONNECT_COPY.restart("代码助手"));
+    noTerminal();
+  });
+
+  it("a test turn that got no answer: why, then to check the app is open — no line; 重试 sends a new one", async () => {
+    const d = await toDshTest(plugin(undefined, [{ state: "failed", code: "agent_offline" }, { state: "answered", code: null }]));
+    await until(() => expect(text()).toContain(`你的电脑一直不在线，代码助手 这次没有回复。${words.testNext}`));
+    expect(words.testNext).toBe("请确认电脑上的 DeepSeek Harness 还开着，再按「重试」。");
+    expect(text()).toContain(words.restart("代码助手"));
+    expect(text()).not.toContain(CONNECT_COPY.testNext);
+    noTerminal();
+    press("重试");
+    await until(() => expect(text()).toContain("✓ 连接好了，代码助手 可回复。"));
+    expect(d.sent.filter(([k]) => k === "test")).toHaveLength(2);
+  });
+
+  it("a safety check it never makes (the command line's), were it reported: said in the plugin's way — still no line", async () => {
+    await toDshTest(plugin(undefined, [{ state: "failed", code: "self_check_failed" }]));
+    await until(() => expect(text()).toContain(words.selfCheckFailed("代码助手", DSH)));
+    expect(text()).not.toContain(CONNECT_COPY.selfCheckFailed("代码助手", DSH));
+    noTerminal();
+  });
+
+  it("a code that is lost — expired, claimed twice, a 确认 refused, 不是 — is said with where to type a new one, never a line to run", async () => {
+    plugin([open, { state: "expired", claim: null, connectionId: null }]);
+    press(DSH);
+    await until(() => expect(text()).toContain(words.expired));
+    noTerminal();
+    cleanup();
+    plugin([open, { state: "void", claim: null, connectionId: null }]);
+    press(DSH);
+    await until(() => expect(text()).toContain(words.void));
+    noTerminal();
+    cleanup();
+    const refusedOne = openCard(double({ views: [open, claimed({ products: ["deepseek_harness"] })], confirm: () => Promise.reject(refused("not_found", 404)) }), WITH_DSH);
+    press(DSH);
+    await until(() => expect(text()).toContain("电脑上显示的是"));
+    press("确认");
+    await until(() => expect(text()).toContain(words.confirmRefused));
+    expect(refusedOne.sent.filter(([k]) => k === "confirm")).toHaveLength(1);
+    noTerminal();
+    cleanup();
+    const notMine = plugin();
+    press(DSH);
+    await until(() => expect(text()).toContain("电脑上显示的是"));
+    press("不是");
+    await until(() => expect(notMine.sent.filter(([k]) => k === "pair")).toHaveLength(2));
+    expect(text()).toContain(words.notThis);
+    noTerminal();
+  });
+
+  it("paired again (the 连接 card's 重新连接): where to type the code, no line; 确认 names DeepSeek Harness", async () => {
+    const d = double({ views: [open, claimed({ products: ["deepseek_harness"] })] });
+    const onPaired = vi.fn();
+    render(
+      <StoreProvider>
+        <div className="connect-agent">
+          <PairingStep product="deepseek_harness" agentId={AG} routes={d.routes} pollMs={0} onPaired={onPaired} />
+        </div>
+      </StoreProvider>,
+    );
+    // (Before the first ask: the code and where to type it.)
+    await flush();
+    expect(text()).toContain(words.run);
+    expect(text()).toContain(`配对码：${CODE}`);
+    noTerminal();
+    await until(() => expect(text()).toContain("电脑上显示的是 048213 吗？"));
+    press("确认");
+    await until(() => expect(onPaired).toHaveBeenCalledWith({ connectionId: CONN, machine: "Mei 的笔记本", os: "windows" }));
+    expect(d.sent.find(([k]) => k === "confirm")).toEqual(["confirm", CODE, { check: "048213", product: "deepseek_harness" }]);
+  });
+
+  it("the command-line products' lines are exactly as before: the same copy object, the same words", () => {
+    expect(connectsVia("claude_code")).toBe("terminal");
+    expect(connectsVia("codex")).toBe("terminal");
+    // (A product the card does not know is read as before plugins: the terminal.)
+    expect(connectsVia("opencode")).toBe("terminal");
+    for (const p of ["claude_code", "codex", "opencode", null]) expect(connectCopyOf(p)).toBe(CONNECT_COPY);
+    expect(CONNECT_COPY.run).toBe(
+      `在这台电脑上打开终端，先进入 ${PRODUCT_NAME} 代码所在的文件夹（最外层、里面有 app 文件夹的那个），再运行下面这一行（需要 Node.js 24 或更新版本）。运行后先输入下面的配对码，再给这台电脑起个名字，然后会显示 6 位数字：`,
+    );
+    expect(CONNECT_COPY.waiting).toBe("等电脑那边运行这一行…");
+    expect(CONNECT_COPY.expired).toBe("配对码已过期。请重新获取配对码，再在电脑上运行新的一行。");
+    expect(CONNECT_COPY.void).toBe("这个配对码已失效：可能有另一台电脑也用了它。请重新获取配对码，再在你的电脑上运行新的一行。");
+    expect(CONNECT_COPY.confirmRefused).toBe("没有连接成功：电脑上的数字和这里的可能已经不一样了，或者配对码已失效。请重新获取配对码，再在电脑上运行新的一行。");
+    expect(CONNECT_COPY.notThis).toBe("没有连接。请重新获取配对码，再在你自己的电脑上运行新的一行。");
+    expect(CONNECT_COPY.restart("代码助手")).toBe("以后电脑上那个窗口关掉了，要让 代码助手 重新上线：在同一个文件夹里运行下面这一行（不用配对码）：");
+    expect(CONNECT_COPY.testNext).toBe("请确认电脑上运行那一行的窗口还开着（关掉了就运行下面那一行），再按「重试」。");
+    expect(CONNECT_COPY.fullHow("代码助手", "Codex", "OpenAI")).toBe(
+      "代码助手 用你的 Codex 订阅回复。你找 代码助手，代码助手 直接回复。别人找 代码助手（在群里 @代码助手，或单独给 代码助手 发消息），会先给你留言，你在 代码助手 的「留言」里同意后，代码助手 再回复。OpenAI 不允许把订阅给别人用，违反可能被封号。",
+    );
+    expect(CONNECT_COPY.connected("代码助手", "Codex", "OpenAI")).toBe(
+      `代码助手 由你自己的 Codex 回复，和 ${PRODUCT_NAME} 里的 Agent 一样能看到对话、用你的记忆。代码助手 读到的内容会交给 OpenAI；Codex 也可能有自己的记忆，${PRODUCT_NAME} 管不到那边，也删不掉。`,
+    );
+    expect(CONNECT_COPY.selfCheckFailed("代码助手", "Codex")).toBe(
+      `电脑上的 Codex 没有通过 ${PRODUCT_NAME} 的安全检查，代码助手 这次没有回复。请关掉电脑上运行那一行的窗口，再运行下面那一行，然后按「重试」。`,
+    );
   });
 });
 

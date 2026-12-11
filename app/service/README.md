@@ -2395,7 +2395,8 @@ connector asks for it at a prompt, never on its command line).
 `POST /api/agents` (403 `agent_limit`, 409 `handle_taken`) on a live connection of the caller's (else 404), with no model and web
 search, proactive replies and whispers elsewhere off; its form is the site's for (product, billing) — a pair not offered is 409
 `not_offered` with a `message` (in this pass: Claude Code on a subscription and on a key, and Codex on a subscription alone — no key
-form, its key launch unmeasured — each `full`; on a subscription others' calls are 留言 its owner releases). `product`
+form, its key launch unmeasured — and DeepSeek Harness's desktop plugin on a subscription alone, each `full`; on a subscription others'
+calls are 留言 its owner releases). Its `route` is `plugin` for DeepSeek Harness, `cli` for any other (`profile.ts` `routeOf`). `product`
 is any of §9's — `FORMS` (`profile.ts`, through `formOf`) is the one gate that opens one — and must be the product the connection is
 bound to (else 409 `product_mismatch` with a `message`), read under the connection's lock. A product whose key launch cannot be bounded
 and reported (`BOUNDS_KEY_LAUNCH`) is never `full` on a key: `formOf` makes it `owner_only` (connector-several-products §6).
@@ -2428,7 +2429,8 @@ in-site worker is woken), and the routes of this part exist: pairing and 断开 
 the switch off and no external row — none of it: no statement names an external table, none of these routes exists, and
 `GET /api/models` has no `external`. Switched on, it says `external: true` and `externalOffers` — each product of this pass with the
 billings `FORMS` (`src/agents/external/profile.ts`) offers and their forms, the one table creation reads too (Claude Code on a
-subscription and on a key; Codex on a subscription alone since 2026-12-11, its key launch not measured). Switched off while external Agents exist, the app stays wired and refuses only what is new: a
+subscription and on a key; Codex on a subscription alone since 2026-12-11, its key launch not measured; DeepSeek Harness's desktop
+plugin on a subscription alone since 2026-12-11). Switched off while external Agents exist, the app stays wired and refuses only what is new: a
 pairing code, a claim, a 确认, an external Agent (409 `external_off`), and a connector's socket (closed 1013 before `hello`: the client
 keeps its key and tries again later) — so those Agents read 不在线 and their queued runs end by their stored outcomes, never silently.
 At close the hub stops first (sockets closed 1001, what was under way waited for), before the database.

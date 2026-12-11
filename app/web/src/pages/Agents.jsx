@@ -19,7 +19,7 @@ import { MemoryRoom, useMemoryRoom } from "./MemoryRoom.jsx";
 import { MemoryHearsay } from "./MemoryHearsay.jsx";
 import { LearnedStrip } from "./LearnedStrip.jsx";
 import { AgentOthersTab } from "./AgentOthers.jsx";
-import { CONNECT_COPY, CONNECT_FORGET_COMMAND, CONNECT_ROUTES, PairingStep, RestartLine } from "./ConnectAgent.jsx";
+import { CONNECT_COPY, CONNECT_FORGET_COMMAND, CONNECT_ROUTES, PairingStep, RestartLine, connectCopyOf, connectsVia } from "./ConnectAgent.jsx";
 import { AgentLook } from "./LookPicture.jsx";
 import { Plus, ChevronLeft, Pencil, Pause, Play, Trash2 } from "../icons.js";
 
@@ -182,9 +182,12 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
   }, []);
   const company = x.processor ?? EXTERNAL_COPY.someCompany(x.productLabel);
   const state = [x.bound === undefined ? null : x.bound ? "已连接" : "未连接", local && x.online !== undefined ? (x.online ? "在线" : "不在线") : null].filter(Boolean);
+  // A plugin product spends its owner’s own set-up of the app (whichever route was picked there): no subscription to name, nothing to detect.
   const billing = hosted
     ? `${x.productLabel} 的账号`
-    : [BILLING_LABELS[x.billing], x.billingSeen ? `检测到：${SEEN_LABELS[x.billingSeen]}` : null].filter(Boolean).join(" · ");
+    : connectsVia(x.product) === "plugin"
+      ? `你自己的 ${x.productLabel}`
+      : [BILLING_LABELS[x.billing], x.billingSeen ? `检测到：${SEEN_LABELS[x.billingSeen]}` : null].filter(Boolean).join(" · ");
   const doorbelled = hosted && x.product === "grok";
   const rows = [
     ["产品", x.version ? `${x.productLabel} ${x.version}` : x.productLabel],
@@ -258,13 +261,13 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
       {x.form && x.form !== "full" && <Notice tone="info">{EXTERNAL_COPY.ownerOnly(agent.name)}</Notice>}
       <KV rows={rows} />
       {local && x.online === false && <p className="muted">{EXTERNAL_COPY.asleep(agent.name)}</p>}
-      {local && x.bound === true && x.checkFailed === true && <Notice tone="warn">{CONNECT_COPY.selfCheckFailedNow(agent.name, x.productLabel)}</Notice>}
+      {local && x.bound === true && x.checkFailed === true && <Notice tone="warn">{connectCopyOf(x.product).selfCheckFailedNow(agent.name, x.productLabel)}</Notice>}
       {local && x.bound === true && x.keyRefused === true && <Notice tone="warn">{CONNECT_COPY.keyRefused(agent.name, "Anthropic")}</Notice>}
       {local && x.bound === true && (x.online === false || x.checkFailed === true || x.keyRefused === true) && open !== "reconnect" && (
-        <RestartLine agent={agent.name} withKey={x.billing === "key"} running={x.online === true} />
+        <RestartLine agent={agent.name} product={x.product} withKey={x.billing === "key"} running={x.online === true} />
       )}
       {x.billing === "key" && x.billingSeen === "subscription" && <Notice tone="warn">{EXTERNAL_COPY.billingMismatch(x.productLabel, agent.name)}</Notice>}
-      {local && x.billing === "key" && (
+      {local && x.billing === "key" && connectsVia(x.product) === "terminal" && (
         <div className="connect-forget">
           <p className="muted">{CONNECT_COPY.keyKept}</p>
           <pre className="connect-command connect-forget-command">

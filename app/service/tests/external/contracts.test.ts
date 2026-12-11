@@ -76,20 +76,25 @@ describe("the connector's two pairing requests", () => {
 });
 
 describe("forms come from the site, by (product, billing)", () => {
-  it("Claude Code on a subscription is full (the E1 addendum, 2026-12-07); and on its owner's own key since E1k passed (2026-12-07); Codex on a subscription alone since its real-machine check (2026-12-11), never on a key; no other product is offered", () => {
+  it("Claude Code on a subscription is full (the E1 addendum, 2026-12-07); and on its owner's own key since E1k passed (2026-12-07); Codex on a subscription alone since its real-machine check (2026-12-11), never on a key; DeepSeek Harness's desktop plugin on a subscription alone (2026-12-11), never on a key; no other product is offered", () => {
     expect(formOf("claude_code", "subscription")).toBe("full");
     expect(formOf("claude_code", "key")).toBe("full");
     expect(formOf("codex", "subscription")).toBe("full");
     expect(formOf("codex", "key")).toBeNull();
     expect(formOf("codex", "vendor")).toBeNull();
-    for (const p of PRODUCTS) if (p !== "claude_code" && p !== "codex") for (const b of ["subscription", "key", "vendor"] as const) expect(formOf(p, b)).toBeNull();
-    expect(Object.keys(FORMS)).toEqual(["claude_code", "codex"]);
+    expect(formOf("deepseek_harness", "subscription")).toBe("full");
+    expect(formOf("deepseek_harness", "key")).toBeNull();
+    expect(formOf("deepseek_harness", "vendor")).toBeNull();
+    const opened = new Set(["claude_code", "codex", "deepseek_harness"]);
+    for (const p of PRODUCTS) if (!opened.has(p)) for (const b of ["subscription", "key", "vendor"] as const) expect(formOf(p, b)).toBeNull();
+    expect(Object.keys(FORMS)).toEqual(["claude_code", "codex", "deepseek_harness"]);
   });
 
-  it("what the connect card may offer is read from the same table (key billing D8): the key since the controller's flip; Codex on a subscription alone", () => {
+  it("what the connect card may offer is read from the same table (key billing D8): the key since the controller's flip; Codex and DeepSeek Harness on a subscription alone", () => {
     expect(externalOffersOf(PRODUCTS)).toEqual([
       { product: "claude_code", forms: { subscription: "full", key: "full" } },
       { product: "codex", forms: { subscription: "full" } },
+      { product: "deepseek_harness", forms: { subscription: "full" } },
     ]);
     // A product FORMS lists nothing for is not offered at all.
     expect(externalOffersOf(["hermes"])).toEqual([]);

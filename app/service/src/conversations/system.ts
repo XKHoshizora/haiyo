@@ -42,19 +42,21 @@ export interface ExternalNoticeMeta {
 
 /**
  * §3.5: the vendor that is the processor whatever the product's configuration says — of a hosted assistant (the vendor runs it), of a
- * key-only product (Antigravity, DeepSeek Harness: a key of that vendor), and of Claude Code (the connector launches Claude Code with a
+ * key-only product (Antigravity: a key of that vendor), and of Claude Code (the connector launches Claude Code with a
  * scrubbed environment — `app/connector/src/cli/claude.ts` `launchEnv` / `KEEP` drops `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`,
  * `CLAUDE_CODE_USE_BEDROCK|VERTEX|FOUNDRY`, etc., and `launchArgs` passes `--setting-sources ""` — so every run through the connector
  * reaches Anthropic's own API), and of Codex (2026-12-11: the connector launches it with the same scrubbed environment —
  * `app/connector/src/cli/codex.ts` `codexEnv` drops `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `CODEX_*` — `--ignore-user-config` (no
  * `model_provider` of the home's config.toml), a forced ChatGPT login, and only the site's MCP server — so every run through the connector
  * reaches OpenAI; the real-machine check's planted `model_provider` was without effect).
+ * NOT DeepSeek Harness (2026-12-11, its desktop plugin: docs/design/2026-12-11-dsh-desktop-plugin.md §4): a run goes to whichever route
+ * the owner picked in his app — his DeepSeek login or any provider he configured there (measured on MiniMax) — so no vendor is fixed: its
+ * company is what was read, else 「DeepSeek Harness 背后的公司和模型服务商」.
  */
 const VENDORS: Readonly<Partial<Record<Product, string>>> = {
   antigravity: "Google",
   claude_code: "Anthropic",
   codex: "OpenAI",
-  deepseek_harness: "DeepSeek",
   dots: "OpenAI",
   grok: "xAI",
   muse: "Meta",

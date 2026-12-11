@@ -154,10 +154,12 @@ describe("the app with EXTERNAL on, the real connector, a fake claude", () => {
     expect((app.deps.config as { external?: unknown }).external).toBeDefined();
     const models = (await call(owner, "GET", "/api/models")).json;
     expect(models.external).toBe(true);
-    // What the connect card may offer comes from FORMS (key billing D8): Claude Code on a subscription and a key; Codex on a subscription.
+    // What the connect card may offer comes from FORMS (key billing D8): Claude Code on a subscription and a key; Codex and DeepSeek
+    // Harness on a subscription.
     expect(models.externalOffers).toEqual([
       { product: "claude_code", forms: { subscription: "full", key: "full" } },
       { product: "codex", forms: { subscription: "full" } },
+      { product: "deepseek_harness", forms: { subscription: "full" } },
     ]);
     // Every route of this part is served, and only these are beyond the default app's (tests/readme.test.ts).
     const served = new Set(app.routeList.filter((r) => !r.derived).map((r) => `${r.method} ${r.url}`));

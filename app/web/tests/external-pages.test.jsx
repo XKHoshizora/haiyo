@@ -11,7 +11,7 @@ import { A1, AG1, AG2, ANN, G1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, a
 import { click, elapse, flush, installBrowser, openApp, push } from "./harness.jsx";
 import { StoreProvider, emptyState } from "../src/data/store.jsx";
 import { AgentCard } from "../src/pages/AgentCard.jsx";
-import { CONNECT_COPY, CONNECT_FORGET_COMMAND, CONNECT_KEY_COMMAND, CONNECT_RESTART_COMMAND } from "../src/pages/ConnectAgent.jsx";
+import { CONNECT_COPY, CONNECT_FORGET_COMMAND, CONNECT_KEY_COMMAND, CONNECT_RESTART_COMMAND, connectCopyOf } from "../src/pages/ConnectAgent.jsx";
 import { CONNECTION_COPY } from "../src/pages/Agents.jsx";
 
 beforeEach(() => installBrowser());
@@ -582,6 +582,26 @@ describe("my external Agent's page", () => {
     await flush();
     const row = inList().getByText("小助手", { selector: ".row-name" }).closest("button");
     expect(within(row).getByText("可回复", { selector: ".tag" })).toBeTruthy();
+  });
+
+  it("a DeepSeek Harness Agent (connected through its desktop plugin): 连接方式 插件; offline, its app opened again brings it back — no line, no window, nothing to run", async () => {
+    const DSH_LOCAL = { ...LOCAL, product: "deepseek_harness", route: "plugin", billing: "subscription", billingSeen: "unknown", processor: null, version: null, online: false };
+    const words = connectCopyOf("deepseek_harness");
+    await openPage(DSH_LOCAL);
+    const card = document.querySelector('.main-col [aria-label="连接"]');
+    for (const text of ["DeepSeek Harness", "插件", "Mei 的笔记本", "已连接 · 不在线", "全部功能", "电脑睡眠或关机时，小助手 不在线。"]) expect(card.textContent).toContain(text);
+    expect(card.textContent).toContain(words.restart("小助手"));
+    expect(card.textContent).not.toContain(CONNECT_COPY.restart("小助手"));
+    expect(card.querySelector(".connect-command")).toBeNull();
+    expect(card.textContent).not.toMatch(/命令行|终端|窗口|那一行|Ctrl\+C/);
+    cleanup();
+    // Its safety check (the command line's — never reported for a plugin), were it reported: the plugin's way, still no line.
+    await openPage({ ...DSH_LOCAL, online: true, checkFailed: true });
+    const failed = document.querySelector('.main-col [aria-label="连接"]');
+    expect(failed.textContent).toContain(words.selfCheckFailedNow("小助手", "DeepSeek Harness"));
+    expect(failed.textContent).not.toContain(CONNECT_COPY.selfCheckFailedNow("小助手", "DeepSeek Harness"));
+    expect(failed.querySelector(".connect-command")).toBeNull();
+    expect(failed.textContent).not.toMatch(/终端|窗口|那一行/);
   });
 
   it("a hosted assistant: 托管在 its company, no device, no online state", async () => {

@@ -36,7 +36,7 @@ import {
   type TestTurn,
 } from "./contracts.ts";
 import { PRODUCT_BEFORE_PRODUCTS, standingSql, type Product } from "./kind.ts";
-import { externalOffersOf, formOf } from "./profile.ts";
+import { externalOffersOf, formOf, routeOf } from "./profile.ts";
 import { PER_ADDRESS_PER_MINUTE, signedBy } from "./socket.ts";
 
 /**
@@ -497,10 +497,10 @@ export function registerPairingRoutes(app: FastifyInstance, o: PairingDeps): voi
       // usually connected already when the Agent is made, and its next `ready` may be far off. Else unknown until a launch is read.
       await t.query(
         `insert into external_agents (agent_id, connection_id, product, family, route, billing, form, billing_seen)
-         select $1, $2, $3, 'local', 'cli', $4, $5,
+         select $1, $2, $3, 'local', $6, $4, $5,
                 case when $4 <> 'key' then 'unknown' when xc.capabilities -> 'key' = 'true'::jsonb then 'key' else 'subscription' end
            from external_connections xc where xc.id = $2`,
-        [made.agent.id, b.connectionId, b.product, b.billing, form],
+        [made.agent.id, b.connectionId, b.product, b.billing, form, routeOf(b.product)],
       );
       return made;
     });
