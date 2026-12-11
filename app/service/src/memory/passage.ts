@@ -69,6 +69,17 @@ async function ownRoomNotes(q: Queryable, agent: NotesAgent): Promise<{ owner: S
 }
 
 /**
+ * What the owner's desk session with the Agent is given of its memory (agents/external/chat.ts `/chat/self`; docs/design/2026-12-12-dsh-
+ * native-session.md §How 1): the owner's own place's two rooms exactly as a reply there is given them (`ownRoomNotes`: nothing with memory
+ * off, none about the owner when it does not use the shared ones, the locked ones included — it is the owner's own chat), and NEVER the
+ * room 听说的: a heard thing is nobody's word to the owner, and the session it goes to has the computer's tools. A heard thing the owner
+ * confirmed is an owner note already: the owner's confirmation is the boundary.
+ */
+export async function loadOwnRooms(q: Queryable, agent: NotesAgent): Promise<PromptNotes> {
+  return { ...(await ownRoomNotes(q, agent)), hearsay: [] };
+}
+
+/**
  * The references of the notes among `notes` (what `fitNotes` kept of a passage) that are new at `now`: written or last changed within
  * `freshDays` days. What a reply of the owner's own conversation records (`agent_runs.shown_notes`): only the new ones, so the row
  * stays small, and only they can later be marked used (memory/used.ts).

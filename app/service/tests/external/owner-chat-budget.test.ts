@@ -8,16 +8,18 @@ import { useApp } from "../helpers/harness.ts";
 /**
  * The plugin page's own chat spends the owner's OWN budgets of the web (docs/design/2026-12-11-dsh-plugin-own-chat.md §How 4): a send the
  * web's send budget (120 a minute per principal × RATE_LIMIT_SCALE), a read the web's message-list budget — the SAME limiter instances
- * (messages/routes.ts `registerMessageRoutes` hands them over), so one way in used up is the other refused, either way round. At scale 0.4:
- * 48 of each a minute. (The scale's other numbers stay out of the way: 4 registrations a minute from this file's one address — the four
- * owners —, 12 owner writes, 480 requests in all, this file making about 260.)
+ * (messages/routes.ts `registerMessageRoutes` hands them over), so one way in used up is the other refused, either way round. A desk turn
+ * (docs/design/2026-12-12-dsh-native-session.md, ruling 1) spends the same send budget, once. At scale 0.5: 60 of each a minute. (The
+ * scale's other numbers stay out of the way: 5 registrations a minute from this file's one address — the five owners —, 15 owner writes,
+ * 600 requests in all, this file making about 360.)
  */
-const SCALE = 0.4;
+const SCALE = 0.5;
 const { app, db } = useApp({ env: { ...SITE_ENV, EXTERNAL: JSON.stringify({ enabled: true }), RATE_LIMIT_SCALE: String(SCALE) }, agentWorker: false });
 const BUDGET = Math.round(120 * SCALE);
 
 const READ = "/api/connector/chat/read";
 const SEND = "/api/connector/chat/send";
+const TURN = "/api/connector/chat/turn";
 const LIMITED = { status: 429, json: { refused: "limited" } };
 
 const call = async (actor: Actor, method: "GET" | "POST", url: string, body?: unknown) => {
@@ -82,5 +84,18 @@ describe("the owner's budgets are the web's own: one limiter each, whichever way
     expect(await webList(y)).toMatchObject({ status: 429, json: { error: "rate_limited" } });
     // (Sends are a budget of their own: the page can still send.)
     expect((await pageSend(y, 1)).status).toBe(200);
+  }, 60_000);
+
+  it("a desk turn spends one send of the web's own budget, once, at its first admission — the same turn again spends nothing; used up, a new turn is `{refused: limited}`", async () => {
+    const x = await owner();
+    for (let i = 1; i < BUDGET; i += 1) expect((await webSend(x, i)).status).toBe(201);
+    const fields = { agentId: x.agentId, turn: "s/1", more: 0, endedAt: new Date().toISOString(), said: "桌面上问的", answer: "桌面上答的" };
+    const first = await page(x, TURN, fields);
+    expect(first.status).toBe(200);
+    // The budget is used up by that turn: its repeat is still answered (it spends nothing), anything new is refused.
+    expect(await page(x, TURN, fields)).toEqual(first);
+    expect(await page(x, TURN, { ...fields, turn: "s/2" })).toEqual(LIMITED);
+    expect(await webSend(x, BUDGET)).toMatchObject({ status: 429, json: { error: "rate_limited" } });
+    expect((await db.query("select 1 from messages where conversation_id = $1 and body ->> 'desk' = 'true'", [x.conversationId])).rowCount).toBe(2);
   }, 60_000);
 });

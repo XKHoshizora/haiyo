@@ -110,9 +110,14 @@ export interface SendDone {
  * the plugin page's send call it; nothing else stores a person's message.
  */
 export type SendOperation = (req: FastifyRequest, by: SendBy, conversationId: string, input: SendInput) => Promise<SendDone>;
-/** What the message routes share with the other ways in: the send, and the budget the message list's reads spend. */
+/** What the message routes share with the other ways in: the send, its budget, and the budget the message list's reads spend. */
 export interface MessageOperations {
   send: SendOperation;
+  /**
+   * The send's own budget (what `send` spends first): for a way in that stores a person's words without the send — a desk turn
+   * (agents/external/chat.ts `/chat/turn`, docs/design/2026-12-12-dsh-native-session.md ruling 1), charged once at its first admission.
+   */
+  sendLimit: PrincipalLimit;
   /** The reads of the message list (`GET /api/conversations/:id/messages`): one budget per principal, whichever way the read came. */
   listLimit: PrincipalLimit;
 }
@@ -367,5 +372,5 @@ export function registerMessageRoutes(app: FastifyInstance): MessageOperations {
     },
   );
 
-  return { send: sendAs, listLimit };
+  return { send: sendAs, sendLimit, listLimit };
 }

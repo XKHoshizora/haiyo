@@ -190,6 +190,7 @@ describe("the migrations this pass adds, and the switch", () => {
       keyBilling: "111_external_key_billing",
       connectionProduct: "125_external_connection_product",
       ownerChat: "126_external_owner_chat",
+      deskTurns: "127_external_desk_turns",
     });
   });
 

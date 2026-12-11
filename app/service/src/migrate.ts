@@ -142,6 +142,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "125's Down drops external_connections.product (the product each paired computer's connection is bound to) and its trigger: every connection reads as Claude Code's again, as the code before 125 reads all of them. It REFUSES while a live connection is bound to any other product, or while any Agent of another product is not deleted, its connection revoked or not (the code before 125 would offer that product's runs to a connector from before, and pair such an Agent again as Claude Code's): 断开 those connections and delete those Agents first. No other row changes. It must be undone before 124.",
   "126_external_owner_chat":
     "126's Down drops external_agents.owner_chat: every owner's grant to the Haiyo page in DeepSeek Harness (showing and writing their own chat with that Agent) is lost, and the page's chat is refused — the code before 126 has no such routes; an owner who wants it again pairs the Agent again after the code is back. No message, Agent or connection changes. It must be undone before 125.",
+  "127_external_desk_turns":
+    "127's Down drops the table external_desk_turns: the receipts of the turns said at the desk in DeepSeek Harness and recorded in the owner's chat with the Agent. The messages they were stored as stay. A plugin that sends such a turn again (its acceptance not yet noted on the computer) has it stored a second time, and a desk session already seen starts a new topic once more; the code before 127 has no such route. No other row changes. It must be undone before 126.",
 };
 
 /**

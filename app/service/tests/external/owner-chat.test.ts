@@ -1,11 +1,10 @@
-import { randomUUID, sign } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { claim, makeKey, status, type StubPost } from "../../../connector-stub/pair.mjs";
+import { makeKey } from "../../../connector-stub/pair.mjs";
 import { authorizeOwnerChat, holdOwnerChat } from "../../src/agents/external/chat.ts";
-import { insertMessage } from "../../src/messages/model.ts";
-import { signUp, type Actor } from "../helpers/actors.ts";
 import { SITE_ENV } from "../helpers/agents.ts";
 import { useApp } from "../helpers/harness.ts";
+import { ownerChatKit } from "../helpers/owner-chat.ts";
 
 /**
  * The Haiyo page in DeepSeek Harness shows and writes the owner's own chat with the Agent (docs/design/2026-12-11-dsh-plugin-own-chat.md
@@ -22,78 +21,10 @@ const READ = "/api/connector/chat/read";
 const SEND = "/api/connector/chat/send";
 const NOT_ALLOWED = { status: 403, json: { refused: "not_allowed" } };
 
-const call = async (actor: Actor, method: "GET" | "POST" | "DELETE", url: string, body?: unknown) => {
-  const res = await app.inject({ method, url, headers: { cookie: actor.cookie }, ...(body === undefined ? {} : { payload: body as object }) });
-  return { status: res.statusCode, json: res.body ? JSON.parse(res.body) : null };
-};
-const post: StubPost = async (path, body) => {
-  const res = await app.inject({ method: "POST", url: path, payload: body as object });
-  return { status: res.statusCode, json: res.body ? JSON.parse(res.body) : null };
-};
-
-let n = 0;
-const tag = () => `${++n}x${Math.floor(Math.random() * 1e6)}`;
-const person = (): Promise<Actor> => signUp(app, `oc${tag()}`);
-
-type Key = ReturnType<typeof makeKey>;
-interface Paired {
-  connectionId: string;
-  generation: number;
-  key: Key;
-}
-/** A computer paired through the real routes: claims `products`, 确认 binds `product` (with what else `confirm` carries). */
-async function pair(a: Actor, o: { products?: string[]; product?: string; agentId?: string; confirm?: Record<string, unknown> } = {}): Promise<Paired> {
-  const made = await call(a, "POST", "/api/external/pairings", o.agentId === undefined ? {} : { agentId: o.agentId });
-  expect(made.status).toBe(201);
-  const key = makeKey();
-  const c = await claim(post, { code: made.json.code, key, machine: "书房的电脑", os: "windows", products: o.products ?? ["deepseek_harness"] });
-  if (!c.ok) throw new Error(`claim refused ${c.status}`);
-  const ok = await call(a, "POST", `/api/external/pairings/${made.json.code}/confirm`, { check: c.check, product: o.product ?? "deepseek_harness", ...o.confirm });
-  expect(ok.status).toBe(200);
-  const s = await status(post, made.json.code, key);
-  if (!s.ok || s.state !== "confirmed") throw new Error("pairing not confirmed");
-  return { connectionId: ok.json.connectionId as string, generation: s.generation, key };
-}
-interface Made {
-  id: string;
-  conversationId: string;
-  name: string;
-}
-/** An external Agent on `p` (DeepSeek Harness unless said), its creation carrying `ownerChat` when given. */
-async function agentOn(a: Actor, p: Paired, o: { ownerChat?: boolean; product?: string; name?: string } = {}): Promise<Made> {
-  const name = o.name ?? `深深${n}`;
-  const made = await call(a, "POST", "/api/external/agents", {
-    connectionId: p.connectionId,
-    product: o.product ?? "deepseek_harness",
-    billing: "subscription",
-    namePart: `oc${Math.floor(Math.random() * 1e6)}`,
-    name,
-    ...(o.ownerChat === undefined ? {} : { ownerChat: o.ownerChat }),
-  });
-  expect(made.status, JSON.stringify(made.json)).toBe(201);
-  return { id: made.json.id, conversationId: made.json.conversationId, name };
-}
-const grantOf = async (agentId: string): Promise<boolean> => (await db.query<{ g: boolean }>("select owner_chat as g from external_agents where agent_id = $1", [agentId])).rows[0]!.g;
-
-/** The wire contract's signed message, built here from its words: `haiyo-connector-chat\n<path>\n<payload>`, UTF-8. */
-const signedBy = (key: Key, path: string, payload: string): string => sign(null, Buffer.from(`haiyo-connector-chat\n${path}\n${payload}`, "utf8"), key.privateKey).toString("base64");
-/** A request's body: `fields` (with the connection, its generation and now), signed by `p`'s key unless `o` says otherwise. */
-function body(path: string, p: Paired, fields: Record<string, unknown>, o: { key?: Key; at?: string; generation?: number; connectionId?: string } = {}) {
-  const payload = JSON.stringify({ connectionId: o.connectionId ?? p.connectionId, generation: o.generation ?? p.generation, at: o.at ?? new Date().toISOString(), ...fields });
-  return { payload, sig: signedBy(o.key ?? p.key, path, payload) };
-}
-async function raw(path: string, b: unknown) {
-  const res = await app.inject({ method: "POST", url: path, payload: b as object });
-  return { status: res.statusCode, json: res.body ? JSON.parse(res.body) : null };
-}
+const { call, person, pair, agentOn, grantOf, body, raw, put, messageCount } = ownerChatKit(app, db);
+type Paired = Parameters<typeof agentOn>[1];
 const read = (p: Paired, fields: Record<string, unknown> = {}, o: Parameters<typeof body>[3] = {}) => raw(READ, body(READ, p, fields, o));
 const send = (p: Paired, fields: Record<string, unknown>, o: Parameters<typeof body>[3] = {}) => raw(SEND, body(SEND, p, fields, o));
-
-/** A message stored straight in conversation `conversationId` (what the site's other writers store). Its seq. */
-async function put(conversationId: string, senderId: string, kind: "text" | "file" | "system", b: Record<string, unknown>): Promise<number> {
-  return db.tx(async (t) => (await insertMessage(t, conversationId, senderId, kind, b, null)).seq);
-}
-const messageCount = async (conversationId: string) => Number((await db.query<{ n: string }>("select count(*) as n from messages where conversation_id = $1", [conversationId])).rows[0]!.n);
 
 describe("the grant: one boolean on the binding, set only by the owner's request for a plugin product", () => {
   it("at creation: as the request said, for DeepSeek Harness (its route is `plugin`); absent or false: none; the owner's view says which", async () => {
@@ -280,12 +211,12 @@ describe("the one projection", () => {
     expect(r.json.latest).toBe(s4);
     const rows = r.json.messages as Array<Record<string, unknown>>;
     expect(rows.map(({ at: _at, ...rest }) => rest)).toEqual([
-      { seq: s1, from: "owner", text: "你好", attachments: [] },
-      { seq: s2, from: "agent", text: "回答", attachments: [] },
-      { seq: s3, from: "owner", text: "说明", attachments: ["计划.txt"] },
-      { seq: s4, from: "agent", text: "", attachments: ["图.png"] },
+      { seq: s1, from: "owner", text: "你好", attachments: [], desk: false },
+      { seq: s2, from: "agent", text: "回答", attachments: [], desk: false },
+      { seq: s3, from: "owner", text: "说明", attachments: ["计划.txt"], desk: false },
+      { seq: s4, from: "agent", text: "", attachments: ["图.png"], desk: false },
     ]);
-    for (const row of rows) expect(Object.keys(row).sort()).toEqual(["at", "attachments", "from", "seq", "text"]);
+    for (const row of rows) expect(Object.keys(row).sort()).toEqual(["at", "attachments", "desk", "from", "seq", "text"]);
     for (const row of rows) expect(new Date(row.at as string).toISOString()).toBe(row.at);
     expect(JSON.stringify(r.json)).not.toMatch(/想法|记住了|人格卡片|转述|另一个会话/);
   });
@@ -400,7 +331,7 @@ describe("a send is the web's send", () => {
     const x = await agentOn(a, p, { ownerChat: true });
     const signed = body(SEND, p, { agentId: x.id, clientTxn: "h1", text: "你好" });
     const access = await authorizeOwnerChat(db, { path: SEND, ...signed }, { connectionId: p.connectionId, generation: p.generation, at: new Date().toISOString(), agentId: x.id });
-    expect(access?.agent).toEqual({ agentId: x.id, name: x.name, conversationId: x.conversationId });
+    expect(access?.agent).toEqual({ agentId: x.id, name: x.name, conversationId: x.conversationId, product: "deepseek_harness", paused: false });
     // Held while nothing changed: it passes.
     await db.tx(async (t) => holdOwnerChat(access!, access!.agent!)(t));
     // The grant taken away after the check (as a 确认 again without it would): the hold refuses, in the send's own transaction.

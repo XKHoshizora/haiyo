@@ -99,6 +99,19 @@ export const CONNECTOR_STATUS_PATH = "/api/connector/pair/status";
  */
 export const CONNECTOR_CHAT_READ_PATH = "/api/connector/chat/read";
 export const CONNECTOR_CHAT_SEND_PATH = "/api/connector/chat/send";
+/**
+ * One conversation at the desk and on Haiyo (docs/design/2026-12-12-dsh-native-session.md revision 3 and the third review's rulings): two
+ * more requests of the same kind, the same check, the same refusals — and `{refused: "paused"}` (403) once the check passed, for an Agent
+ * its owner paused (no session is started for it, no turn is recorded).
+ * self `{agentId}` → `{name, persona, appellation, ownerName, notes}`: who the Agent is, for the desk session's one prompt section —
+ * `appellation` as the site's prompt shows it (null: none), `notes` the site's own passage for the owner's own chat ("" with none).
+ * turn `{agentId, turn, more, endedAt, said, answer}` → `{seqs}`: a finished desk turn recorded whole — `turn` `<session id>/<turn id>`,
+ * `more` the continuation (0 first), `endedAt` when it ended at the desk (ISO; the payload's `at` stays the signature's time, refreshed on
+ * every send), `said` the owner's typed words, `answer` the Agent's last answer or null (stopped, failed, cut off). `seqs`: the messages it
+ * was stored as, in order; the same content again is the same answer, other content under the same turn and `more` `{refused: "invalid"}`.
+ */
+export const CONNECTOR_CHAT_SELF_PATH = "/api/connector/chat/self";
+export const CONNECTOR_CHAT_TURN_PATH = "/api/connector/chat/turn";
 /** What the page's key signs: the request's path exactly and the payload string byte for byte, UTF-8. */
 export const connectorChatMessage = (path: string, payload: string): Buffer => Buffer.from(`haiyo-connector-chat\n${path}\n${payload}`, "utf8");
 /** How far a request's `at` may be from the site's clock, either way. */
@@ -311,6 +324,8 @@ export const EXTERNAL_MIGRATIONS = {
   connectionProduct: "125_external_connection_product",
   /** The plugin page's own chat §How 1: `external_agents.owner_chat`, the grant on the Agent's binding. */
   ownerChat: "126_external_owner_chat",
+  /** One conversation at the desk and on Haiyo, ruling 1: `external_desk_turns`, the receipts of the desk turns recorded. */
+  deskTurns: "127_external_desk_turns",
 } as const;
 
 /** A form as creation stores it (`external_agents.form`), from `formOf` — never from what a connector reports. */
