@@ -451,6 +451,16 @@ export const notAcknowledgement = (m: string): string => `(${m}.body -> 'ack') i
  */
 export const notReport = (m: string): string => `((${m}.body -> 'report') is distinct from 'true'::jsonb)`;
 
+/**
+ * SQL: message `m` (a `messages` alias, spliced in) was not said at the desk (`body.desk`: a turn of the owner's native DeepSeek Harness
+ * session with the Agent, recorded in the Agent's own conversation by agents/external/chat.ts — the owner's words and the Agent's answer
+ * alike; docs/design/2026-12-12-dsh-native-session.md, ruling 4). Such a message is part of the conversation like any other — shown, given
+ * to later replies, summarised, searched by its owner — except where a reader leaves it out with this: unread (the owner was there when
+ * it was said), and whatever hands text on to someone else (an errand's opening, `search_own_words`: ruling 2 — a desk line can hold a
+ * quote or a file of that computer, rendered as text).
+ */
+export const notDesk = (m: string): string => `((${m}.body -> 'desk') is distinct from 'true'::jsonb)`;
+
 export interface MessageRow {
   id: string;
   conversation_id: string;
@@ -604,6 +614,12 @@ const wireShape = {
   ack: z.literal(true).optional(),
   /** An Agent's reply that was cut: by the model's output limit, the reply time limit, or at 8 000 characters. */
   truncated: z.literal(true).optional(),
+  /**
+   * Said at the desk (`notDesk`): a message of the owner's or of the Agent's in the Agent's own conversation, recorded from the owner's
+   * native DeepSeek Harness session with it — to every reader of it (only the owner reads that conversation), for the small mark the web
+   * shows. Never counted unread, never pushed. Absent on every other message.
+   */
+  desk: z.literal(true).optional(),
   /**
    * A person's message, to its sender only (absent for everyone else, and when nothing was refused): the Agents a LIMIT kept a call of
    * it from, and why (`call_refusals`, agents/runs.ts `recordRefusal`) — the owner's daily number for others' use reached

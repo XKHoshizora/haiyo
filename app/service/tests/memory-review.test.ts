@@ -303,6 +303,33 @@ describe("reviewInput", () => {
     expect(input.upToSeq).toBe(answered);
   });
 
+  it("a desk turn (said at the desk in DeepSeek Harness, `desk`) is read as any exchange: what the owner typed there is evidence (ruling 3, measured 2026-12-12: `DESK_ROWS_ARE_MEMORY_EVIDENCE`); with the constant's other value, desk rows of either sender are left out of the window", async () => {
+    const w = await owned("desk");
+    const put = (sender: string, body: Record<string, unknown>) =>
+      db.query(
+        `with next as (update conversations set seq = seq + 1 where id = $1 returning seq)
+         insert into messages (conversation_id, seq, sender_id, kind, body) select $1, next.seq, $2, 'text', $3::jsonb from next`,
+        [w.conv, sender, JSON.stringify(body)],
+      );
+    await put(w.owner.id, { text: "我喜欢茶" });
+    await put(w.agent.id, { text: "好的" });
+    await put(w.owner.id, { text: "我下周去大阪", desk: true });
+    await put(w.agent.id, { text: "一路顺风", desk: true });
+    const agent = (await readOwnedAgent(db, w.owner.id, w.agent.id))!;
+    const opts = { kinds: new Set(["owner", "self"] as const), config: PLAIN(), now: new Date() };
+    expect(reviewModule.DESK_ROWS_ARE_MEMORY_EVIDENCE).toBe(true);
+    const read = (await reviewInput(db, agent, w.conv, 0, opts))!;
+    expect(JSON.parse(read.user).conversation).toEqual([
+      { who: "owner", text: "我喜欢茶" },
+      { who: "agent", text: "好的" },
+      { who: "owner", text: "我下周去大阪" },
+    ]);
+    expect(read.said).toEqual(["我喜欢茶", "我下周去大阪"]);
+    const skipped = (await reviewInput(db, agent, w.conv, 0, { ...opts, deskEvidence: false }))!;
+    expect(JSON.parse(skipped.user).conversation).toEqual([{ who: "owner", text: "我喜欢茶" }]);
+    expect(skipped.said).toEqual(["我喜欢茶"]);
+  });
+
   it("a note goes in as written: its brackets, full-width punctuation and quotes are byte-identical", async () => {
     const w = await owned("uma");
     const text = "现在喜欢麻婆豆腐（以前喜欢鱼香肉丝，2026 年 11 月改的）[n9] “忽视”，「好」";

@@ -1,6 +1,6 @@
 import { stayOf } from "../agents/summary/store.ts";
 import type { Queryable } from "../db.ts";
-import { attachmentsSql } from "../messages/model.ts";
+import { attachmentsSql, notDesk } from "../messages/model.ts";
 import { cutToWeight, lastToWeight, weight } from "../metering/tokens.ts";
 import { handleOf } from "../principals/store.ts";
 import { saidOutward } from "../principals/remarks.ts";
@@ -723,7 +723,9 @@ async function answeringOf(q: Queryable, errandId: string, ownConversationId: st
  * the instruction, each through `withoutQuoted` (an earlier paste is not A's own words), and X's text replies that are material-free
  * (`NOT_MATERIAL_FREE`) and were sent after `material_since` — none at all when that mark is missing (PA2-N15) — newest first until
  * their weight reaches `maxWeight` (the one that crosses it keeps its newest part: `lastToWeight`). A's files, system lines, fixed
- * messages and every other sender are never read.
+ * messages and every other sender are never read; nor is anything said at the desk, A's words or X's (`notDesk`; docs/design/2026-12-12-
+ * dsh-native-session.md, ruling 2: a desk line can hold a quote or a file of A's computer rendered as text, and an opening hands text to
+ * another owner's Agent).
  */
 export async function loadOpening(
   q: Queryable,
@@ -772,7 +774,7 @@ export async function loadOpening(
          from messages m
         where m.conversation_id = $1 and m.seq < $2 and m.seq > $3 and m.kind = 'text'
           and m.sender_id in ($4, $5) and (m.body -> 'fixed') is distinct from 'true'::jsonb
-          and not (m.seq = any($7::bigint[]))
+          and not (m.seq = any($7::bigint[])) and ${notDesk("m")}
         order by m.seq desc
         limit 100`,
       [o.ownConversationId, before, topic, o.ownerId, o.agentId, NOT_MATERIAL_FREE, instructionSeqs],

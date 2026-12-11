@@ -1,6 +1,6 @@
 import { VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
-import { attachmentsSql, MESSAGE_COLUMNS, notReport, toStored, type MessageRow, type WireMessage } from "./model.ts";
+import { attachmentsSql, MESSAGE_COLUMNS, notDesk, notReport, toStored, type MessageRow, type WireMessage } from "./model.ts";
 import { principalsOf, type SyncPrincipal } from "./principals.ts";
 import { postingRun, toWireFor, type ReadConfig } from "./read.ts";
 import { handleOf } from "../principals/store.ts";
@@ -141,6 +141,11 @@ export interface SearchRowsOptions {
   /** Errands: only messages this principal sent (`messages.sender_id`). Absent: any sender (as `from` says). */
   sentBy?: string;
   /**
+   * Errands (`search_own_words`): never a message said at the desk (`body.desk`, messages/model.ts `notDesk`; docs/design/2026-12-12-dsh-
+   * native-session.md, ruling 2). Absent or false: the statement's text is exactly what it was without it.
+   */
+  withoutDesk?: boolean;
+  /**
    * Only text messages (`and m.kind = 'text'`, in the statement, so `limit` counts what is left): never a file message's caption or a
    * file's name (`search_own_words`, design 2026-12-01 §3). Absent or false: text and file messages, as `matchOn` says.
    */
@@ -272,7 +277,9 @@ export async function searchRows(q: Queryable, readerId: string, o: SearchRowsOp
                                 or (a.above is not null and m.sender_id <> a.agent_id and m.seq > a.above and m.seq <= a.covers_seq)))${
       // Errands' two options: absent, the statement's text is exactly what it was without them.
       o.withoutReports ? `\n        and ${notReport("m")}` : ""
-    }${o.withoutThreads ? "\n        and m.errand_reply_of is null" : ""}${o.sentBy !== undefined ? "\n        and m.sender_id = $16::uuid" : ""}${o.textOnly ? "\n        and m.kind = 'text'" : ""}
+    }${o.withoutThreads ? "\n        and m.errand_reply_of is null" : ""}${o.sentBy !== undefined ? "\n        and m.sender_id = $16::uuid" : ""}${o.textOnly ? "\n        and m.kind = 'text'" : ""}${
+      o.withoutDesk ? `\n        and ${notDesk("m")}` : ""
+    }
       order by m.created_at desc, m.conversation_id desc, m.seq desc
       limit $11`,
     [

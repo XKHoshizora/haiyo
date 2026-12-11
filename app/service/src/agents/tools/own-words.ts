@@ -15,7 +15,8 @@ import { QUERY_TOO_LONG, QUERY_TOO_SHORT, SEARCH_BUSY, SEARCH_TIMEOUT } from "./
  * every row's kind checked again: a file's name or caption — one file's or an album's — is not searched), any age up to what the run covers, and of each hit only what is left once its quoted and block-quoted spans are dropped
  * (`withoutQuoted`: an earlier paste is not the owner's own words). A hit whose text no longer holds the words once they are dropped is
  * no hit: the search pages back until `SEARCH_RESULTS_MAX` real hits are found or the conversation is read (at most `OWN_WORDS_PAGES`
- * pages of `OWN_WORDS_PAGE`). Never a report, never anything the Agent or anyone else wrote. Its results carry no number (nothing of
+ * pages of `OWN_WORDS_PAGE`). Never a report, never what was said at the desk (`withoutDesk`), never anything the Agent or anyone else
+ * wrote. Its results carry no number (nothing of
  * the opening cites), and it has no activity kind (nothing of the opening is shown to its owner). Nothing here logs what it was asked
  * or gave.
  */
@@ -77,6 +78,9 @@ export async function searchOwnWords(deps: ToolDeps, scope: RunScope, input: { q
           // Text messages only, in the statement (design 2026-12-01 §3): a file message's caption — an album's too — is never the
           // owner's own words, and file rows no longer fill the pages.
           textOnly: true,
+          // Never what the owner said at the desk (docs/design/2026-12-12-dsh-native-session.md, ruling 2): a desk line can hold a quote
+          // or a file of that computer rendered as text, and what this finds goes to another owner's Agent.
+          withoutDesk: true,
           limit,
         });
       let upTo = scope.heardTo;

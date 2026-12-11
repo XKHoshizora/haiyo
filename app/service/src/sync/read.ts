@@ -5,7 +5,7 @@ import { m2Wire } from "../errands/deliver.ts";
 import { personCloseSql, personSql } from "../errands/store.ts";
 import type { ErrandState, Side } from "../errands/types.ts";
 import { onSnapshot, type Db, type Tx } from "../db.ts";
-import { MESSAGE_COLUMNS, notAcknowledgement, toStored, type MessageRow, type StoredMessage, type WireMessage } from "../messages/model.ts";
+import { MESSAGE_COLUMNS, notAcknowledgement, notDesk, toStored, type MessageRow, type StoredMessage, type WireMessage } from "../messages/model.ts";
 import { mentionedIn, readPrincipals, type SyncPrincipal } from "../messages/principals.ts";
 import { toWireFor, type ReadConfig } from "../messages/read.ts";
 import { friendChatShapes, type FriendChatShape } from "../social/friend-chat.ts";
@@ -196,6 +196,9 @@ async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whis
             ac.agent_id, ag.paused as agent_paused, ag.deleted_at is not null as agent_deleted, agm.read_seq as agent_read_seq,
             (select count(*) from messages m ${VISIBLE_JOIN}
               where m.conversation_id = c.id and m.seq > me.read_seq and m.sender_id <> $1 and ${notAcknowledgement("m")}
+                -- Nor what was said at the desk (body.desk: the owner was there; their read marker is not moved for it, which would pass
+                -- over unread replies on Haiyo before it — docs/design/2026-12-12-dsh-native-session.md, ruling 4).
+                and ${notDesk("m")}
                 -- No notice counts but one: the persona aid's card, a question that waits for the Agent's owner in that Agent's own
                 -- conversation (only the owner is a member there), while the site's Agent social switch is on (off, no client draws it).
                 and (m.kind <> 'system' or (${config.social.enabled ? "true" : "false"} and c.type = 'agent' and m.body ->> 'event' = 'persona_fact')

@@ -411,6 +411,12 @@ describe("what is pushed and to whom", () => {
     expect(countsForPush(m({ body: { text: "收到", ack: true } }))).toBe(false);
   });
 
+  test("countsForPush: a message said at the desk (`desk`, docs/design/2026-12-12-dsh-native-session.md ruling 4) is never pushed, whoever wrote it — the owner was there", () => {
+    const m = (body: Record<string, unknown>): StoredMessage => ({ id: "1", conversationId: "c", seq: 1, senderId: "s", kind: "text", body, clientTxn: null, createdAt: new Date(), mentions: null, asksAgent: false });
+    expect(countsForPush(m({ text: "桌面上答的", desk: true }))).toBe(false);
+    expect(countsForPush(m({ text: "网页上答的" }))).toBe(true);
+  });
+
   test("a block either way between the sender and a member: that member's phone gets nothing; the others' do", async () => {
     const a = await signUp(app, "block_a");
     const b = await signUp(app, "block_b");

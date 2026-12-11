@@ -2,7 +2,7 @@ import { personZone } from "../accounts/zone.ts";
 import type { Config } from "../config.ts";
 import { VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Queryable } from "../db.ts";
-import { notAcknowledgement, notReport } from "../messages/model.ts";
+import { notAcknowledgement, notDesk, notReport } from "../messages/model.ts";
 import { cleanText } from "./clean.ts";
 import { languageRule, type MemoryLanguage } from "./language.ts";
 import { getMemoryLanguage, listAgentNotes, listOwnerNotes, notesFor, roomOf, type Note, type NoteKind } from "./store.ts";
@@ -36,6 +36,17 @@ export const EXPLICIT = new RegExp([REMEMBER, ASKS_TO_FORGET, ASKS_TO_LOCK].map(
  * report is ever delivered, so it reads exactly what it read).
  */
 export const UNSPOKEN = `coalesce(m.body ->> 'text', '') <> '' and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notAcknowledgement("m")} and ${notReport("m")}`;
+
+/**
+ * Whether what was said at the desk (`body.desk`: a turn of the owner's native DeepSeek Harness session with the Agent, recorded in the
+ * Agent's own conversation — messages/model.ts `notDesk`) is memory evidence: read by a review exactly as any exchange, under its rule that
+ * only what the owner said or confirmed is evidence, and a recorded turn wakes the review after commit as a reply does
+ * (agents/external/chat.ts). docs/design/2026-12-12-dsh-native-session.md, ruling 3: it is, when DeepSeek Harness keeps what the person
+ * typed apart from what it expands (quote chips, file references) — measured in the owner's app on 2026-12-12: the typed text is a
+ * `user/message` of its own (source kind `user`), every reference a message of another kind, so `said` is the typed text alone. Were that
+ * ever to change, false here is the other branch, whole: a review's window skips desk rows of either sender and no turn wakes it.
+ */
+export const DESK_ROWS_ARE_MEMORY_EVIDENCE = true;
 
 /** A note the review model can name (`n1`…): where it is, what it says and whether it is in the vault. */
 export interface RefNote {
@@ -78,6 +89,8 @@ export interface ReviewOpts {
   kinds: ReadonlySet<NoteKind>;
   config: Pick<Config, "memory" | "siteTimezone">;
   now: Date;
+  /** Whether desk rows are read (`DESK_ROWS_ARE_MEMORY_EVIDENCE`, which this is unless a test says otherwise). */
+  deskEvidence?: boolean;
 }
 
 /**
@@ -187,7 +200,7 @@ export async function readReview(
             (select max(x.seq)::text from messages x where x.conversation_id = $2) as newest
        from messages m ${VISIBLE_JOIN}
       where m.conversation_id = $2 and m.seq > $3 and m.kind in ('text', 'file') and m.sender_id in ($1, $4)
-        and ${UNSPOKEN}
+        and ${UNSPOKEN}${(opts.deskEvidence ?? DESK_ROWS_ARE_MEMORY_EVIDENCE) ? "" : ` and ${notDesk("m")}`}
       order by m.seq desc limit $5`,
     [agent.id, conversationId, afterSeq, agent.ownerId, memory.reviewMessages],
   );

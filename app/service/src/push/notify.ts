@@ -144,10 +144,11 @@ export type WaitingRequest = { friendRequestId: string } | { agentId: string; su
 /**
  * Whether a stored message is one a push is for: what counts as unread does (sync/read.ts `unread`, the web client's
  * `countsAsUnread`) — not a system notice, not an Agent's acknowledgement (`body.ack`, messages/model.ts
- * `notAcknowledgement`). An Agent's reply, in its owner's own conversation or in a group, counts; so does a person's message.
+ * `notAcknowledgement`), not a message said at the desk (`body.desk`, `notDesk`: the owner was at the computer when it was said). An
+ * Agent's reply, in its owner's own conversation or in a group, counts; so does a person's message.
  */
 export function countsForPush(m: StoredMessage): boolean {
-  return m.kind !== "system" && m.body.ack !== true;
+  return m.kind !== "system" && m.body.ack !== true && m.body.desk !== true;
 }
 
 /** What has been counted since the last `flush` (README "Push notifications", Counters in the log). */

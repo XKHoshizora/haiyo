@@ -129,6 +129,27 @@ describe("the opening's world ends at the instruction (ruling 2)", () => {
   });
 });
 
+describe("an errand never carries what was said at the desk (docs/design/2026-12-12-dsh-native-session.md, ruling 2)", () => {
+  it("a desk row of EITHER sender — the owner's words, which may hold a quote or a file reference, and the Agent's answer, which may quote a local file — is in neither the opening's history nor what search_own_words finds; the ordinary rows around them are", async () => {
+    const r = rig();
+    const e = await drafting("Dk");
+    await markSince("2000-01-01T00:00:00Z");
+    await say(e.own, e.errand.ownerId, { text: "WEB_OWNER 周六的事" });
+    await say(e.own, e.x, { text: "WEB_AGENT 好的" });
+    await say(e.own, e.errand.ownerId, { text: "DESK_OWNER 看看 C:\\私人\\病历.txt 里写的", desk: true });
+    await say(e.own, e.x, { text: "DESK_AGENT 病历里写着你住院了", desk: true });
+    await instruction(e, "去跟对方说一声，我们周六见。");
+    await queueOpening(e);
+    r.gateway.callTools([{ name: SEARCH_OWN_WORDS, input: { query: "DESK_OWNER" } }, { name: SEARCH_OWN_WORDS, input: { query: "WEB_OWNER" } }]).reply("你好，周六见。");
+    expect(await r.worker.runOnce()).toBe(true);
+    const [first, second] = r.gateway.calls;
+    const history = sent(first!);
+    expect([history.includes("WEB_OWNER"), history.includes("WEB_AGENT"), history.includes("DESK_OWNER"), history.includes("DESK_AGENT")]).toEqual([true, true, false, false]);
+    const results = JSON.stringify(second!.steps);
+    expect([results.includes("WEB_OWNER 周六的事"), results.includes("病历")]).toEqual([true, false]);
+  });
+});
+
 describe("the instruction is never truncated, reordered or merged (ruling 3)", () => {
   it("is the opening's one turn, whole and alone, even right after an earlier message of A's; the history is data in the system text", async () => {
     const r = rig();
