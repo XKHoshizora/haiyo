@@ -97,6 +97,8 @@ const SAY = {
     "回答由你在这里选的模型线路生成；你装的其他插件能看到这些调用",
   ],
   disconnect: "在这台电脑上断开",
+  disconnectAsk: "断开后，这个 Agent 在 Haiyo 里会显示不在线；要再用，需要重新配对。确定断开吗？",
+  disconnectYes: "断开",
 };
 
 // ---- look (theme tokens only) ------------------------------------------------------------------------------------------------------
@@ -109,8 +111,9 @@ const LOOK = {
   muted: { color: token("label-secondary", "inherit"), margin: "0 0 14px" },
   error: { color: token("state-error-primary", "#d93025"), margin: "0 0 14px" },
   primary: {
-    background: token("brand-primary", "#4d6bfe"),
-    color: token("label-on-color", "#fff"),
+    // Fixed colours, not theme tokens: found live 2026-12-11, a theme whose brand token is white left the label white on white.
+    background: "#4d6bfe",
+    color: "#fff",
     border: "none",
     borderRadius: 8,
     padding: "6px 16px",
@@ -306,8 +309,11 @@ function Connected(props: { status: Status; refresh: () => void }) {
       () => setBusy(false),
     );
   };
+  // Asked once more before it is done: a disconnect here needs a new pairing to undo (found live: pressed by mistake).
+  const [asking, setAsking] = useState(false);
   const disconnect = (): void => {
     if (busy) return;
+    setAsking(false);
     setBusy(true);
     call("disconnect").then(
       () => {
@@ -339,7 +345,14 @@ function Connected(props: { status: Status; refresh: () => void }) {
     h("p", { style: { margin: "0 0 14px" } }, SAY.answers(status.answersToday)),
     h("a", { href: status.site, target: "_blank", rel: "noreferrer", style: LOOK.link }, SAY.open),
     h("div", { style: LOOK.lines }, ...SAY.lines.map((l) => h("p", { key: l, style: { margin: "4px 0" } }, l))),
-    h("button", { type: "button", style: LOOK.plain, disabled: busy, onClick: disconnect }, SAY.disconnect),
+    asking
+      ? h(
+          "div",
+          null,
+          h("p", { style: { margin: "0 0 10px" } }, SAY.disconnectAsk),
+          h("div", { style: LOOK.row }, h("button", { type: "button", style: LOOK.primary, disabled: busy, onClick: disconnect }, SAY.disconnectYes), h("button", { type: "button", style: LOOK.plain, onClick: () => setAsking(false) }, SAY.cancel)),
+        )
+      : h("button", { type: "button", style: LOOK.plain, disabled: busy, onClick: () => setAsking(true) }, SAY.disconnect),
   );
 }
 
