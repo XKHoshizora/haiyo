@@ -160,6 +160,9 @@ describe("/chat/turn: a finished desk turn recorded whole in the Agent's own con
     expect(texts.slice(0, 2).join("")).toBe(said);
     expect(texts.slice(2).join("")).toBe(answer);
     expect(rows.every((m) => m.body.desk === true)).toBe(true);
+    // Not even trimmed: where a turn too large for one request was split, its white space is part of the text.
+    const edge = await turn(p, x.id, { said: "第一段的结尾\n\n", answer: "  续上的回答" });
+    expect((await stored(x.conversationId, edge.json.seqs)).map((m) => m.body.text)).toEqual(["第一段的结尾\n\n", "  续上的回答"]);
   });
 
   it("the same turn again (signed anew): the same answer, nothing stored twice; other words under the same turn and continuation: `{refused: invalid}`; the next continuation is its own", async () => {

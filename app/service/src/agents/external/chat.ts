@@ -11,7 +11,7 @@ import { DESK_ROWS_ARE_MEMORY_EVIDENCE } from "../../memory/review.ts";
 import { attachmentsOf, insertMessage, MESSAGE_COLUMNS, notReport, toStored, type MessageRow, type StoredMessage } from "../../messages/model.ts";
 import { accountIneligible, sendBody, type MessageOperations } from "../../messages/routes.ts";
 import { MESSAGE_TEXT_MAX } from "../../messages/send.ts";
-import { cleanModelText, hasVisibleText, uuidParam } from "../../schemas.ts";
+import { hasVisibleText, stripUnsafeText, uuidParam } from "../../schemas.ts";
 import { accountEligible } from "../../session.ts";
 import { resetTopic } from "../conversation.ts";
 import { fitNotes, labelSafe, notesPassage, passageBudget, shownAppellation } from "../runtime/prompt.ts";
@@ -287,12 +287,13 @@ interface Recorded {
 }
 
 /**
- * A text as a desk message holds it: what message text may not hold removed (`cleanModelText`, as for any model output: the page cannot
- * send it again), trimmed; "" when nothing visible is left. Then `pieces`: never cut — split into consecutive pieces of `MESSAGE_TEXT_MAX`
- * characters (code points: a character is never broken), which together are the text.
+ * A text as a desk message holds it: what message text may not hold removed (`stripUnsafeText`, as for any model output: the computer
+ * cannot be asked to send it again) and nothing else — not even trimmed: a turn too large for one request goes on in the next, and the
+ * white space where it was split is part of the text; "" when nothing visible is left. Then `pieces`: never cut — split into consecutive
+ * pieces of `MESSAGE_TEXT_MAX` characters (code points: a character is never broken), which together are the text.
  */
 const deskText = (s: string | null): string => {
-  const text = s === null ? "" : cleanModelText(s);
+  const text = s === null ? "" : stripUnsafeText(s);
   return hasVisibleText(text) ? text : "";
 };
 const pieces = (text: string): string[] => {
