@@ -129,6 +129,9 @@ export class OwnChat {
   /** One request about `agentId`, signed with the key of the connection it came from (an Agent no connection here has: `not_allowed`). */
   private async ask(agentId: string, path: ChatPath, op: Record<string, unknown>, signal: AbortSignal): Promise<Posted> {
     const key = await this.keyFor(agentId, signal);
+    // (review 2026-12-11) Not found because the list itself failed in passing (a timeout, a limit, after a worker restart): that failure,
+    // never `not_allowed` — which ends the open chat for good.
+    if (typeof key === "string") return { ok: false, why: key };
     if (key === null) return { ok: false, why: "not_allowed" };
     const r = await this.post(key, path, op, signal);
     // Refused for this connection: found again by the next list (paired again, it may be another connection's now).
@@ -163,15 +166,17 @@ export class OwnChat {
   }
 
   /** The key of the connection `agentId` came from; when it is not known here (no list since this worker started), a list first. */
-  private async keyFor(agentId: string, signal: AbortSignal): Promise<StoredKey | null> {
+  private async keyFor(agentId: string, signal: AbortSignal): Promise<StoredKey | Refusal | null> {
     const find = (): StoredKey | null => {
       const connectionId = this.via.get(agentId);
       return connectionId === undefined ? null : (this.o.keys().find((k) => k.connectionId === connectionId) ?? null);
     };
     const known = find();
     if (known !== null) return known;
-    await this.list(signal);
-    return find();
+    const listed = await this.list(signal);
+    const found = find();
+    if (found !== null) return found;
+    return "refused" in listed && listed.refused !== "not_allowed" ? listed.refused : null;
   }
 
   /** One signed request to the configured site: its answer's body, or what it came to. Never rejects. */

@@ -242,7 +242,10 @@ export function registerPage(child: Record<string, unknown>, answer: (name: Page
   const stops: unknown[] = [];
   for (const name of PAGE_NAMES) {
     try {
-      stops.push(registry.register({ path: `/api/haiyo/${name}`, methods: ["POST"], requestBody: "buffered", fetch: (request) => pageCall(name, request, answer) }));
+      const stop: unknown = registry.register({ path: `/api/haiyo/${name}`, methods: ["POST"], requestBody: "buffered", fetch: (request) => pageCall(name, request, answer) });
+      // A promise of a disposer that rejects is caught here, at once (an unhandled rejection in the Host ends the app).
+      if (stop !== null && typeof stop === "object" && typeof (stop as { then?: unknown }).then === "function") (stop as Promise<unknown>).then(undefined, () => log("warn", `page call ${name} not registered`));
+      stops.push(stop);
     } catch {
       log("warn", `page call ${name} not registered`);
     }

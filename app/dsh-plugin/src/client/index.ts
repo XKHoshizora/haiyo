@@ -464,7 +464,9 @@ function Chat() {
             const r = readOutcome(v);
             // `not_allowed`: no connection here may chat — as when none is granted (a new pairing grants it).
             if (r.ok || r.why === "not_allowed") {
-              known = true;
+              // (review 2026-12-11) Settled only once an Agent is there: with none, the next tick asks again — an Agent made, or
+              // granted, after this page opened is found without reopening it.
+              known = r.ok && r.value.agents.length > 0;
               setAgents({ list: r.ok ? r.value.agents : [], fails: 0, why: null });
             } else setAgents((a) => ({ ...a, fails: a.fails + 1, why: r.why }));
           },

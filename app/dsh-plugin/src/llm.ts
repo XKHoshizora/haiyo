@@ -52,7 +52,7 @@ export async function streamOnce(llm: LlmService, request: ModelRequest, signal:
         finish = typeof chunk.reason.kind === "string" ? chunk.reason.kind : null;
         replayState = chunk.replayState;
         const f = chunk.reason.failure;
-        if (isRecord(f) && typeof f.code === "string") failure = { code: f.code.slice(0, 64) };
+        if (isRecord(f) && typeof f.code === "string") failure = { code: /^[A-Z0-9_]{1,40}$/.test(f.code) ? f.code : "OTHER" };
       }
     }
   } catch {

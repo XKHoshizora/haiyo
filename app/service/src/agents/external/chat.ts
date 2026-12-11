@@ -2,7 +2,7 @@ import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from
 import { hasZodFastifySchemaValidationErrors, type ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { VISIBLE_JOIN } from "../../conversations/store.ts";
-import type { Queryable, Tx } from "../../db.ts";
+import { onSnapshot, type Queryable, type Tx } from "../../db.ts";
 import { AppError, isBusy } from "../../errors.ts";
 import { attachmentsOf, MESSAGE_COLUMNS, notReport, toStored, type MessageRow, type StoredMessage } from "../../messages/model.ts";
 import { accountIneligible, sendBody, type MessageOperations } from "../../messages/routes.ts";
@@ -150,7 +150,7 @@ export interface OwnerChatPage {
  * conversation `$2`, an ordinary message (`text` or `file`: never a `system` notice, whatever its `sender_id`), spoken by the owner (`$1`)
  * or the Agent (`$3`), and not an errand's report (`notReport`).
  */
-const PROJECTED = `${VISIBLE_JOIN} where m.conversation_id = $2 and m.kind in ('text', 'file') and m.sender_id in ($1, $3) and ${notReport("m")}`;
+const PROJECTED = `${VISIBLE_JOIN} where m.conversation_id = $2 and m.kind in ('text', 'file') and m.sender_id in ($1, $3) and ${notReport("m")} and (btrim(coalesce(m.body ->> 'text', '')) <> '' or m.body ? 'attachment' or m.body ? 'attachments')`;
 
 /** What the page is given of one message: no reasoning, no card, no receipt, no picture — the display text and the files' names. */
 const rowOf = (m: StoredMessage, ownerId: string): OwnerChatRow => ({
@@ -185,8 +185,9 @@ export async function ownerChatPage(
     const page = rows.slice(0, OWNER_CHAT_PAGE).map(toStored);
     const below = page[0]?.seq ?? cursor.after + 1;
     const older = await q.query<{ older: boolean }>(`select exists (select 1 from messages m ${PROJECTED} and m.seq < $4) as older`, [...params, below]);
-    const top = rows.length > OWNER_CHAT_PAGE ? page.at(-1)!.seq : await newest();
-    return { messages: page.map((m) => rowOf(m, chat.ownerId)), older: older.rows[0]?.older === true, latest: Math.max(top ?? cursor.after, cursor.after) };
+    // (review 2026-12-11) The cursor is the last row RETURNED, else the one asked from — never a newest read by another statement, which a
+    // message landing between the two would let the page skip.
+    return { messages: page.map((m) => rowOf(m, chat.ownerId)), older: older.rows[0]?.older === true, latest: page.at(-1)?.seq ?? cursor.after };
   }
   const { rows } = await q.query<MessageRow>(
     `select ${MESSAGE_COLUMNS} from messages m ${PROJECTED} and ($4::bigint is null or m.seq < $4::bigint) order by m.seq desc limit $5`,
@@ -265,15 +266,20 @@ export function registerOwnerChatRoutes(app: FastifyInstance, messages: MessageO
 
   api.post(CONNECTOR_CHAT_READ_PATH, route, async (req) => {
     const op = payloadOf(req.body.payload, readOp);
-    const access = await admitted(CONNECTOR_CHAT_READ_PATH, req.body, op);
-    // The account's gates, as the web's own reads have them (a send's are the send operation's own).
-    if (!(await accountEligible(db, access.ownerId, legalRequired()))) throw accountIneligible();
-    // The owner's budget of the web's message list: one budget, whichever way the owner reads.
-    await messages.listLimit(req, access.ownerId);
-    const agents = access.agents.map(({ agentId, name }) => ({ agentId, name }));
-    if (access.agent === null) return { agents, messages: [], older: false, latest: null };
-    const page = await ownerChatPage(db, { ownerId: access.ownerId, agentId: access.agent.agentId, conversationId: access.agent.conversationId }, { after: op.after, before: op.before });
-    return { agents, ...page };
+    // (review 2026-12-11) ONE SNAPSHOT for the check, the account and the rows: a 断开 or a new pairing that commits between them can
+    // never leave an old connection a message written after it.
+    const answer = await onSnapshot(db, async (t) => {
+      const access = await authorizeOwnerChat(t, { path: CONNECTOR_CHAT_READ_PATH, payload: req.body.payload, sig: req.body.sig }, op);
+      if (access === null) throw notAllowed();
+      if (!(await accountEligible(t, access.ownerId, legalRequired()))) throw accountIneligible();
+      const agents = access.agents.map(({ agentId, name }) => ({ agentId, name }));
+      if (access.agent === null) return { ownerId: access.ownerId, body: { agents, messages: [], older: false, latest: null } };
+      const page = await ownerChatPage(t, { ownerId: access.ownerId, agentId: access.agent.agentId, conversationId: access.agent.conversationId }, { after: op.after, before: op.before });
+      return { ownerId: access.ownerId, body: { agents, ...page } };
+    });
+    // The owner's list budget, spent before anything is said (a refusal here answers nothing of the snapshot).
+    await messages.listLimit(req, answer.ownerId);
+    return answer.body;
   });
 
   api.post(CONNECTOR_CHAT_SEND_PATH, route, async (req) => {
