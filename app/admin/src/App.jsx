@@ -12,6 +12,7 @@ import { SetupPasswordScreen } from "./screens/SetupPassword.jsx";
 import { InvitesScreen } from "./screens/Invites.jsx";
 import { LookupScreen } from "./screens/Lookup.jsx";
 import { PersonScreen } from "./screens/Person.jsx";
+import { ReportsScreen } from "./screens/Reports.jsx";
 import { LinkAccountScreen } from "./screens/LinkAccount.jsx";
 import { ServicesScreen } from "./screens/Services.jsx";
 import { SiteModelsScreen } from "./screens/SiteModels.jsx";
@@ -32,6 +33,7 @@ export function AdminApp({ fetchImpl }) {
 const MENU = [
   { key: "/invites", label: "邀请码", permission: "invites.manage" },
   { key: "/people", label: "找人", permission: "people.read" },
+  { key: "/reports", label: "举报", permission: "reports.read" },
   { key: "/services", label: "外部服务", permission: "site.secrets" },
   { key: "/site-models", label: "站点模型", permission: "site.models" },
 ];
@@ -77,6 +79,7 @@ function SignedIn({ path, linkToken }) {
   if (path === "/link-account") screen = <LinkAccountScreen token={linkToken} />;
   else if (personId && permissions.includes("people.read")) screen = <PersonScreen key={personId} id={personId} />;
   else if (path === "/people" && permissions.includes("people.read")) screen = <LookupScreen />;
+  else if (path === "/reports" && permissions.includes("reports.read")) screen = <ReportsScreen />;
   else if (path === "/invites" && permissions.includes("invites.manage")) screen = <InvitesScreen />;
   else if (path === "/services" && permissions.includes("site.secrets")) screen = <ServicesScreen />;
   else if (path === "/site-models" && permissions.includes("site.models")) screen = <SiteModelsScreen />;

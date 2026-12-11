@@ -173,6 +173,8 @@ const LINES = {
   operation_mismatch: "这个操作号已经用在另一项操作上，请关闭对话框重新开始",
   unknown_command: "后台和服务器版本不一致，请刷新页面",
   ambiguous: "这个编号对应不止一个邀请码，请多输入几位",
+  already_handled: "这条举报已经处理过了，请刷新列表",
+  material_not_granted: "本次查看已失效，请重新查看举报材料",
   // The operators' sign-in (Better Auth's codes, lower-cased by app/service/src/admin/routes.ts).
   invalid_email_or_password: "邮箱或密码不对",
   invalid_password: "密码不对",

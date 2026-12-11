@@ -1,0 +1,98 @@
+import { useState } from "react";
+import { Alert, Spin, Typography } from "antd";
+import { useApi } from "../kit/api.js";
+import { operationShort } from "../kit/copy.js";
+import { DecisionDialog } from "../kit/DecisionDialog.jsx";
+
+/**
+ * Each decision says what it changes (§2d). Disabling takes the REPORT id, so closing it and stopping the Agent cannot
+ * come apart. Restoring takes the Agent id alone. Never tell the operator the Agent was stopped if it was gone already
+ * (or stopped since the queue was read): what happened is the receipt's to say.
+ */
+const ACTIONS = {
+  "agent.disable": {
+    title: "停用这个 Agent",
+    submit: "确认停用",
+    consequence: "会同时处理这条举报。这个 Agent 只有主人能用。给其他人的回复会停止，排队的也会取消。",
+    result: ({ agentGone, wasDisabled, ended }) => {
+      if (agentGone) return "这个 Agent 已删除，已处理举报";
+      const line = wasDisabled ? "这个 Agent 原已停用，已处理举报" : "已停用这个 Agent 并处理举报";
+      return `${line} · 已结束 ${ended.running} 个正在进行的回复、${ended.queued} 个排队的回复`;
+    },
+  },
+  "agent.enable": {
+    title: "恢复 Agent",
+    submit: "确认恢复",
+    consequence: "只解除这个 Agent 的停用。不会恢复主人的账号，也不会改变举报的处理结果。",
+    result: ({ wasDisabled }) => wasDisabled ? "已恢复 Agent" : "这个 Agent 原本就未停用",
+  },
+  "report.dismiss": {
+    title: "驳回举报",
+    submit: "确认驳回",
+    consequence: "只驳回这条举报，Agent 的状态不变。",
+    result: () => "已驳回举报",
+  },
+  "report.material": {
+    title: "查看举报材料",
+    submit: "确认查看",
+    consequence: "这次查看会记入操作记录。只能查看举报人提交的说明和被举报的形象图片。",
+    result: () => "已记录本次查看",
+  },
+};
+
+export function ReportDialog({ command, row, onReceipt, onClose }) {
+  const api = useApi();
+  const [material, setMaterial] = useState(null);
+  const action = ACTIONS[command];
+  const restore = command === "agent.enable";
+  const read = command === "report.material";
+
+  // §2f: there is no request for material until the recorded action answers. Use the receipt's report and operation for BOTH
+  // reads. Keep the answer only in this dialog (no query cache, no storage), never opening it again on a focus or a re-render.
+  const recorded = ({ receipt }) => {
+    const base = `/api/admin/reports/${encodeURIComponent(receipt.result.reportId)}`;
+    const grant = `?operation=${encodeURIComponent(receipt.operationId)}`;
+    api.get(`${base}/material${grant}`).then(
+      (m) => setMaterial({ ...m, picture: m.kind === "look" && m.hasPicture ? `${base}/picture${grant}` : null }),
+      (err) => setMaterial({ error: err.line }),
+    );
+  };
+  return (
+    <DecisionDialog
+      command={command}
+      danger={read || command === "report.dismiss" ? "normal" : "stops-someone"}
+      target={restore ? row.agentId : row.id}
+      title={action.title}
+      fields={
+        <Typography.Paragraph style={{ overflowWrap: "anywhere" }}>
+          {restore ? null : <>举报 ID：{row.id}<br /></>}
+          Agent ID：{row.agentId}
+        </Typography.Paragraph>
+      }
+      toInput={() => restore ? { agentId: row.agentId } : { reportId: row.id }}
+      consequence={action.consequence}
+      submitText={() => action.submit}
+      receiptLine={({ receipt }) => `${action.result(receipt.result)} · ${operationShort(receipt.operationId)}`}
+      receiptExtra={read ? () => <Material value={material} /> : null}
+      onReceipt={read ? recorded : onReceipt}
+      onClose={onClose}
+    />
+  );
+}
+
+/** A note is plain text, including any markup. The picture can disappear even between the two reads: never try a newer one. */
+function Material({ value }) {
+  const [missing, setMissing] = useState(false);
+  if (!value) return <Spin />;
+  if (value.error) return <Alert type="error" showIcon title={value.error} />;
+  return (
+    <div style={{ minWidth: 0, maxWidth: "100%", textAlign: "left" }}>
+      <Typography.Paragraph style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{value.note || "举报人没有填写说明"}</Typography.Paragraph>
+      {value.kind === "look" ? (
+        value.picture && !missing ? (
+          <img src={value.picture} alt="被举报的形象图片" referrerPolicy="no-referrer" style={{ maxWidth: "100%", height: "auto" }} onError={() => setMissing(true)} />
+        ) : <Typography.Text type="secondary">被举报的形象图片已无法查看</Typography.Text>
+      ) : null}
+    </div>
+  );
+}
