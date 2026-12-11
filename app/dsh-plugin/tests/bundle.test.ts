@@ -135,15 +135,15 @@ describe("the shipped bundles", { skip: built ? false : "dist/ not built — run
     });
     let tree = await p.settle();
     let words = texts(tree);
-    for (const w of ["你", "小海", "09:05", "早", "早上好\n今天有什么安排？", "〔plan.pdf〕", "更早的消息", "发送"]) assert.ok(words.includes(w), w);
+    for (const w of ["小海", "09:05", "早", "早上好\n今天有什么安排？", "〔plan.pdf〕", "更早的消息", "发送"]) assert.ok(words.includes(w), w);
     assert.equal(findAll(tree, (n) => n.type === "select").length, 0, "one Agent: no picker");
     assert.deepEqual(p.chatCalls(), [
       ["chat-read", {}],
       ["chat-read", { agentId: "a-1" }],
     ]);
     assert.equal(textarea(tree).props.placeholder, "发消息给 小海");
-    // The chat sits on the same panel as the three lines (readable over the owner's wallpaper); 发送 keeps its fixed colours.
-    assert.equal(findAll(tree, (n) => n.props.style?.background === "var(--dsw-alias-bg-layer-1, transparent)").length, 2);
+    // The box sits on its own panel at the bottom of the page (as the app's own conversation box does); 发送 keeps its fixed colours.
+    assert.equal(findAll(tree, (n) => n.props.style?.background === "var(--dsw-alias-bg-layer-1, rgba(127,127,127,.12))" && findAll([n], (m) => m.type === "textarea").length === 1).length, 1);
     assert.deepEqual([button(tree, "发送").props.style.background, button(tree, "发送").props.style.color], ["#4d6bfe", "#fff"]);
     assert.equal(button(tree, "发送").props.disabled, true, "nothing typed: 发送 cannot be pressed");
 

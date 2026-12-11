@@ -105,7 +105,6 @@ const SAY = {
   chat: {
     none: "重新配对后可以在这里聊天",
     pick: "选择 Agent",
-    you: "你",
     earlier: "更早的消息",
     box: (name: string) => `发消息给 ${name}`,
     send: "发送",
@@ -130,8 +129,18 @@ const SAY = {
 
 const token = (name: string, fallback: string): string => `var(--dsw-alias-${name}, ${fallback})`;
 const LOOK = {
-  // No fixed width: the page follows the window (the owner, 2026-12-12). Only running prose keeps a readable measure.
-  page: { padding: "28px 32px", color: token("label-primary", "inherit"), fontSize: 14, lineHeight: 1.7 },
+  // The page takes the whole window, as the app's own conversation page does (the owner, 2026-12-12): its height is what is left under
+  // it (`useFill`), a centred column of the app's own measure, the status in one strip on top, the messages filling the middle and
+  // scrolling there, the box held at the bottom.
+  page: { padding: "18px 32px 12px", boxSizing: "border-box", display: "flex", flexDirection: "column", color: token("label-primary", "inherit"), fontSize: 14, lineHeight: 1.7 },
+  column: { width: "100%", maxWidth: 880, margin: "0 auto", flex: 1, minHeight: 0, display: "flex", flexDirection: "column" },
+  fill: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column" },
+  head: { display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap", margin: "0 0 8px" },
+  headTitle: { fontSize: 18, fontWeight: 600, margin: 0 },
+  headEnd: { marginLeft: "auto", display: "flex", alignItems: "center", gap: 14 },
+  status: { display: "flex", alignItems: "center", gap: 6 },
+  small: { fontSize: 13, color: token("label-secondary", "inherit") },
+  foot: { fontSize: 12, lineHeight: 1.5, textAlign: "center", color: token("label-tertiary", "#999"), margin: "8px 0 0" },
   title: { fontSize: 20, fontWeight: 600, margin: "0 0 16px" },
   row: { display: "flex", alignItems: "center", gap: 8, margin: "0 0 14px", flexWrap: "wrap" },
   muted: { color: token("label-secondary", "inherit"), margin: "0 0 14px" },
@@ -166,13 +175,14 @@ const LOOK = {
   },
   check: { fontSize: 28, fontWeight: 600, letterSpacing: 6, margin: "0 0 10px" },
   dot: (on: boolean) => ({ width: 8, height: 8, borderRadius: 4, background: on ? token("state-success-primary", "#1e8e3e") : token("label-tertiary", "#999") }),
-  lines: { margin: "18px 0", padding: "12px 16px", borderRadius: 10, background: token("bg-layer-1", "transparent"), color: token("label-secondary", "inherit") },
   link: { color: token("brand-primary", "#4d6bfe") },
-  // The chat: the three lines' panel (the owner's dark theme has a wallpaper behind a translucent page), the list scrolling inside it.
-  chat: { margin: "18px 0 0", padding: "12px 16px", borderRadius: 10, background: token("bg-layer-1", "transparent") },
-  list: { maxHeight: "max(240px, calc(100vh - 470px))", overflowY: "auto", margin: "0 0 10px", paddingRight: 4 },
+  list: { flex: 1, minHeight: 0, overflowY: "auto", padding: "8px 4px 8px 0" },
   earlier: { textAlign: "center", margin: "0 0 8px" },
-  message: { margin: "0 0 10px" },
+  message: { margin: "0 0 14px" },
+  // The owner's own words: a bubble on the right, as in the app's own conversations.
+  mine: { margin: "0 0 14px", display: "flex", flexDirection: "column", alignItems: "flex-end" },
+  bubble: { maxWidth: "78%", padding: "8px 14px", borderRadius: 16, background: token("bg-layer-2", "rgba(127,127,127,.18)") },
+  composer: { display: "flex", alignItems: "flex-end", gap: 10, padding: "10px 12px", borderRadius: 16, border: `1px solid ${token("border-l2", "rgba(127,127,127,.35)")}`, background: token("bg-layer-1", "rgba(127,127,127,.12)") },
   who: { fontWeight: 600 },
   time: { marginLeft: 8, fontSize: 12, color: token("label-tertiary", "#999") },
   text: { whiteSpace: "pre-wrap", wordBreak: "break-word" },
@@ -190,21 +200,45 @@ const LOOK = {
     cursor: "pointer",
   },
   box: {
-    background: token("bg-layer-2", "transparent"),
+    background: "transparent",
     color: token("label-primary", "inherit"),
-    border: `1px solid ${token("border-l2", "rgba(127,127,127,.35)")}`,
-    borderRadius: 8,
-    padding: "6px 10px",
+    border: "none",
+    outline: "none",
+    padding: "4px 2px",
     fontSize: 14,
     fontFamily: "inherit",
     lineHeight: 1.6,
-    width: "100%",
+    flex: 1,
+    minWidth: 0,
     boxSizing: "border-box",
-    resize: "vertical",
+    resize: "none",
     display: "block",
   },
-  sendRow: { display: "flex", justifyContent: "flex-end", marginTop: 8 },
 };
+
+/** What `useFill` measures: the page's own element. */
+interface Box {
+  getBoundingClientRect?: () => { top: number };
+}
+/**
+ * The page's height: the window's, less what is above the page — measured, since the host's slot gives the page no height of its own.
+ * Unknown (no window, another host): null, and the page is as tall as what is in it.
+ */
+function useFill(): [{ current: Box | null }, number | null] {
+  const ref = useRef<Box | null>(null);
+  const [height, setHeight] = useState<number | null>(null);
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+    const measure = (): void => {
+      const top = ref.current?.getBoundingClientRect?.().top;
+      if (typeof top === "number" && typeof window.innerHeight === "number") setHeight(Math.max(360, Math.floor(window.innerHeight - top)));
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, []);
+  return [ref, height];
+}
 /** The fixed-colour button (`LOOK.primary`), faded while it cannot be pressed. */
 const primaryWhen = (on: boolean) => ({ ...LOOK.primary, opacity: on ? 1 : 0.5, cursor: on ? "pointer" : "default" });
 
@@ -237,13 +271,15 @@ function HaiyoPage() {
     const timer = setInterval(refresh, 5_000);
     return () => clearInterval(timer);
   }, [refresh]);
+  const [page, height] = useFill();
+  const title = h("h1", { style: LOOK.title }, "Haiyo");
   const body =
     status === null
-      ? h("p", { style: LOOK.muted }, broken ? SAY.notReady : SAY.loading)
+      ? [title, h("p", { style: LOOK.muted }, broken ? SAY.notReady : SAY.loading)]
       : status.connected
-        ? h(Connected, { status, refresh })
-        : h(NotConnected, { status, refresh });
-  return h("div", { style: LOOK.page }, h("h1", { style: LOOK.title }, "Haiyo"), body);
+        ? [h(Connected, { status, refresh })] // its own strip carries the title
+        : [title, h(NotConnected, { status, refresh })];
+  return h("div", { ref: page, style: { ...LOOK.page, ...(height === null ? {} : { height }) } }, h("div", { style: LOOK.column }, ...body));
 }
 
 type Step = { at: "start" } | { at: "code" } | { at: "compare"; check: string };
@@ -402,14 +438,23 @@ function Connected(props: { status: Status; refresh: () => void }) {
         );
   return h(
     "div",
-    null,
-    h("div", { style: LOOK.row }, h("span", { style: LOOK.dot(status.online) }), h("span", null, status.online ? SAY.online : SAY.offline)),
+    { style: LOOK.fill },
+    // One strip: what the page is, whether it is on, the route, today's count; to the right, Haiyo's web and the way out.
+    h(
+      "div",
+      { style: LOOK.head },
+      h("h1", { style: LOOK.headTitle }, "Haiyo"),
+      h("span", { style: LOOK.status }, h("span", { style: LOOK.dot(status.online) }), h("span", null, status.online ? SAY.online : SAY.offline)),
+      h("span", { style: LOOK.status }, h("span", { style: LOOK.small }, SAY.route), picker),
+      h("span", { style: LOOK.small }, SAY.answers(status.answersToday)),
+      h(
+        "span",
+        { style: LOOK.headEnd },
+        h("a", { href: status.site, target: "_blank", rel: "noreferrer", style: { ...LOOK.link, fontSize: 13 } }, SAY.open),
+        asking ? null : h("button", { type: "button", style: LOOK.quiet, disabled: busy, onClick: () => setAsking(true) }, SAY.disconnect),
+      ),
+    ),
     notice === null ? null : h("p", { style: LOOK.muted }, notice),
-    h("div", { style: LOOK.row }, h("span", null, SAY.route), picker),
-    h("p", { style: { margin: "0 0 14px" } }, SAY.answers(status.answersToday)),
-    h("a", { href: status.site, target: "_blank", rel: "noreferrer", style: LOOK.link }, SAY.open),
-    h(Chat, null),
-    h("div", { style: LOOK.lines }, ...SAY.lines.map((l) => h("p", { key: l, style: { margin: "4px 0" } }, l))),
     asking
       ? h(
           "div",
@@ -417,7 +462,9 @@ function Connected(props: { status: Status; refresh: () => void }) {
           h("p", { style: { margin: "0 0 10px" } }, SAY.disconnectAsk),
           h("div", { style: LOOK.row }, h("button", { type: "button", style: LOOK.primary, disabled: busy, onClick: disconnect }, SAY.disconnectYes), h("button", { type: "button", style: LOOK.plain, onClick: () => setAsking(false) }, SAY.cancel)),
         )
-      : h("button", { type: "button", style: LOOK.plain, disabled: busy, onClick: () => setAsking(true) }, SAY.disconnect),
+      : null,
+    h("div", { style: LOOK.fill }, h(Chat, null)),
+    h("div", { style: LOOK.foot }, ...SAY.lines.map((l) => h("div", { key: l }, l))),
   );
 }
 
@@ -498,7 +545,7 @@ function Chat() {
   const current = list.find((a) => a.agentId === picked) ?? list[0]!;
   return h(
     "div",
-    { style: LOOK.chat },
+    { style: LOOK.fill },
     list.length > 1
       ? h(
           "div",
@@ -666,44 +713,56 @@ function Conversation(props: { agentId: string; name: string }) {
   const note = readNote(t);
   return h(
     "div",
-    null,
-    t.rows.length > 0 || t.pending.length > 0
-      ? h(
-          "div",
-          { ref: list, style: LOOK.list, onScroll },
-          t.older ? h("div", { style: LOOK.earlier }, h("button", { type: "button", style: LOOK.quiet, disabled: olderBusy, onClick: earlier }, olderBusy ? SAY.loading : SAY.chat.earlier)) : null,
-          ...t.rows.map((r) => rowView(r, name, now)),
-          ...t.pending.map((p) => pendingView(p, blocked, retry, remove)),
-        )
-      : null,
+    { style: LOOK.fill },
+    // Always there, rows or none: it is what holds the box at the bottom of the window.
+    h(
+      "div",
+      { ref: list, style: LOOK.list, onScroll },
+      t.older ? h("div", { style: LOOK.earlier }, h("button", { type: "button", style: LOOK.quiet, disabled: olderBusy, onClick: earlier }, olderBusy ? SAY.loading : SAY.chat.earlier)) : null,
+      ...t.rows.map((r) => rowView(r, name, now)),
+      ...t.pending.map((p) => pendingView(p, blocked, retry, remove)),
+    ),
     note === null ? null : h("p", { style: LOOK.note }, SAY.chat.note[note]),
-    h("textarea", {
-      style: LOOK.box,
-      rows: 3,
-      value: draft,
-      placeholder: SAY.chat.box(name),
-      disabled: t.closed,
-      onChange: (e: { target: { value: string } }) => setDraft(e.target.value),
-      onCompositionStart: () => void (composing.current = true),
-      onCompositionEnd: () => void (composing.current = false),
-      onKeyDown: (e: Parameters<typeof isSendKey>[0] & { preventDefault(): void }) => {
-        if (!isSendKey(e, composing.current)) return;
-        e.preventDefault();
-        send();
-      },
-    }),
-    h("div", { style: LOOK.sendRow }, h("button", { type: "button", style: primaryWhen(canSend), disabled: !canSend, onClick: send }, SAY.chat.send)),
+    h(
+      "div",
+      { style: LOOK.composer },
+      h("textarea", {
+        style: LOOK.box,
+        rows: 2,
+        value: draft,
+        placeholder: SAY.chat.box(name),
+        disabled: t.closed,
+        onChange: (e: { target: { value: string } }) => setDraft(e.target.value),
+        onCompositionStart: () => void (composing.current = true),
+        onCompositionEnd: () => void (composing.current = false),
+        onKeyDown: (e: Parameters<typeof isSendKey>[0] & { preventDefault(): void }) => {
+          if (!isSendKey(e, composing.current)) return;
+          e.preventDefault();
+          send();
+        },
+      }),
+      h("button", { type: "button", style: primaryWhen(canSend), disabled: !canSend, onClick: send }, SAY.chat.send),
+    ),
   );
 }
 
-/** A row: who (「你」 or the Agent's name), when, the text as written, its attachments by name. */
+/** A row: the owner's own in a bubble on the right, the Agent's under its name; when, the text as written, its attachments by name. */
 function rowView(r: ChatRow, name: string, now: Date) {
+  const files = r.attachments.length === 0 ? null : h("div", { style: LOOK.files }, r.attachments.map((a) => `〔${a}〕`).join(" "));
+  if (r.from === "owner") {
+    return h(
+      "div",
+      { key: `r${r.seq}`, style: LOOK.mine },
+      h("div", { style: LOOK.bubble }, r.text === "" ? null : h("div", { style: LOOK.text }, r.text), files),
+      h("div", null, h("span", { style: LOOK.time }, when(r.at, now))),
+    );
+  }
   return h(
     "div",
     { key: `r${r.seq}`, style: LOOK.message },
-    h("div", null, h("span", { style: LOOK.who }, r.from === "owner" ? SAY.chat.you : name), h("span", { style: LOOK.time }, when(r.at, now))),
+    h("div", null, h("span", { style: LOOK.who }, name), h("span", { style: LOOK.time }, when(r.at, now))),
     r.text === "" ? null : h("div", { style: LOOK.text }, r.text),
-    r.attachments.length === 0 ? null : h("div", { style: LOOK.files }, r.attachments.map((a) => `〔${a}〕`).join(" ")),
+    files,
   );
 }
 
@@ -718,8 +777,8 @@ function pendingView(p: Pending, blocked: boolean, retry: (p: Pending) => void, 
         : h("button", { type: "button", style: LOOK.quiet, disabled: blocked, onClick: () => retry(p) }, SAY.chat.retry);
   return h(
     "div",
-    { key: `p${p.clientTxn}`, style: LOOK.message },
-    h("div", { style: LOOK.pending }, h("div", null, h("span", { style: LOOK.who }, SAY.chat.you)), h("div", { style: LOOK.text }, p.text)),
+    { key: `p${p.clientTxn}`, style: LOOK.mine },
+    h("div", { style: { ...LOOK.bubble, ...LOOK.pending } }, h("div", { style: LOOK.text }, p.text)),
     why === null ? null : h("div", { style: LOOK.failed }, h("span", null, SAY.chat.failed[why]), action),
   );
 }
