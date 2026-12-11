@@ -640,8 +640,9 @@ const socialSchema = z.strictObject({
 
 /**
  * What bounds an Agent's use by people other than its owner (`OTHERS`; README "Agent social", One number): the owner's one daily number,
- * the one real tool call such a reply may make, the pace of the persona aid and how long its card and a contact request last. Constants
- * the controller tunes. Times in days or ms. (Ring 1b, option A, has no notes judge: a social reply is shown what a group is.)
+ * the pace of the persona aid and how long its card and a contact request last. (Such a reply's tools are bounded as the owner's own
+ * reply's: `TOOLS`, and this number between its rounds.) Constants the controller tunes. Times in days or ms. (Ring 1b, option A, has
+ * no notes judge: a social reply is shown what a group is.)
  */
 export interface OthersConfig {
   /**
@@ -649,8 +650,6 @@ export interface OthersConfig {
    * others.ts `othersUseToday`); an account's own number replaces it.
    */
   pointsPerDay: number;
-  /** Real tool calls in a whole others' reply, all tools together (its one tool round). */
-  toolCalls: number;
   /** How often the persona aid's worker looks for work, in ms (memory/judge.ts). */
   judgePollMs: number;
   /** Owners one poll of it serves at most. */
@@ -665,7 +664,6 @@ export interface OthersConfig {
 
 const othersSchema = z.strictObject({
   pointsPerDay: positive(300, 100_000),
-  toolCalls: positive(1, 10),
   // At least a second: below it the worker would poll the database in a tight loop.
   judgePollMs: z.number().int().min(1000).max(3_600_000).default(5000),
   judgeOwnersPerPoll: positive(10, 1000),

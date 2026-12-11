@@ -691,15 +691,16 @@ describe("the money of a reply that offers tools", () => {
     expect(await recordsOf(run.id)).toMatchObject([{ source: "provider", cost: "0", free: "0", balance: "0", input: 900_000, output: 9000 }]);
   });
 
-  it("a provider's model in an others' lane: extend answers final whatever others' use is (its one tool round has been made) — nothing held, its owner's account never waited on", async () => {
+  it("a provider's model in an others' lane: extend answers ok while the owner's number leaves room (its own nominal count in it), final once others' use reaches it — nothing held, its owner's account never waited on", async () => {
     const owner = await signUp(app, "ownbudget");
     const member = await signUp(app, "ownbudgetmember");
     const g = await group(app, owner, "饭搭子", [member, await signUp(app, "ownbudgetthird")]);
     const provider = (await api(app, owner, "POST", "/api/providers", providerBody({ models: [{ name: "mine" }] }))).json;
     const model = { source: "provider", providerId: provider.id as string, model: "mine" } as const;
-    // Someone else's call, in the others' lane; the owner's number a point.
+    // Someone else's call, in the others' lane; the owner's number seven points: the reply's own chain counts six (the nominal of
+    // a reply on the owner's own key), so one point is left.
     const agent = await mustCreateAgent(app, owner, { handle: "ownchef", name: "ownchef", model, persona: "简短地回答。" });
-    expect((await api(app, owner, "PUT", "/api/me/others-limits", { points: "1" })).status).toBe(200);
+    expect((await api(app, owner, "PUT", "/api/me/others-limits", { points: "7" })).status).toBe(200);
     await db.query("insert into memberships (conversation_id, principal_id, role, joined_seq) select $1, $2, 'speaker', seq from conversations where id = $1", [g, agent.id]);
     await grant(db, owner.id, 20n * POINT);
     await say(member, g, "@ownchef 附近有什么好吃的？");
@@ -724,9 +725,10 @@ describe("the money of a reply that offers tools", () => {
       }
     };
 
-    // An others' reply has one tool round (B2a): the next call is the last, the owner's number reached or not.
-    expect(await extend()).toBe("final");
+    // However much it has used (its model costs nothing): another round while the number leaves room.
+    expect(await extend()).toBe("ok");
     expect(await holdOf(ticket.id)).toBe(0n);
+    // Others' use reaches the number meanwhile (a reply settled for a point): the next call is the last.
     await paidReply(db, { agentId: agent.id, ownerId: owner.id, conversationId: g, lane: "others", micro: POINT });
     expect(await extend()).toBe("final");
     expect(await holdOf(ticket.id)).toBe(0n);

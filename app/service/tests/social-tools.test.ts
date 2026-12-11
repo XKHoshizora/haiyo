@@ -239,19 +239,24 @@ describe("the own conversation's tools never see a social conversation (the quer
   });
 });
 
-describe("a social run is offered tools only under the others' bounds", () => {
-  it("one real call; a second call in the same turn is answered with the note, and the hold covers it (the social reply is bounded as an others' reply)", async () => {
+describe("a social run uses its tools as any reply for others: round by round, in its own conversation alone", () => {
+  it("both calls of a turn run, and a second round follows; every search stays in this conversation (the social reply is bounded as an others' reply: the owner's number, its own bound)", async () => {
     const x = await world();
     await say(x.v, x.s1, "帮我查");
-    gateway.callTools([
-      { name: SEARCH_MESSAGES, input: { query: "VISITOR-CANARY" } },
-      { name: SEARCH_MESSAGES, input: { query: "OWN-CANARY" } },
-    ]).reply("好的。");
+    gateway
+      .callTools([
+        { name: SEARCH_MESSAGES, input: { query: "VISITOR-CANARY" } },
+        { name: SEARCH_MESSAGES, input: { query: "OWN-CANARY" } },
+      ])
+      .callTools([{ name: SEARCH_MESSAGES, input: { query: "GROUP-CANARY" } }])
+      .reply("好的。");
     expect(await toolWorker().runOnce()).toBe(true);
-    const results = outputs(gateway.calls.at(-1)!) as Array<Record<string, unknown>>;
-    expect(results).toHaveLength(2);
-    expect(results[0]).toHaveProperty("results");
-    expect(results[1]).toHaveProperty("note");
-    expect(leaked(gateway.calls.at(-1)!).filter((t) => t !== "TAIL-VISITOR")).toEqual([]);
+    const last = gateway.calls.at(-1)!;
+    expect(last.toolChoice).not.toBe("none");
+    const results = outputs(last) as Array<Record<string, unknown>>;
+    expect(results).toHaveLength(3);
+    for (const r of results) expect(r).toHaveProperty("results");
+    // Nothing but this conversation's own words: the owner's and the group's never.
+    expect(leaked(last).filter((t) => t !== "TAIL-VISITOR")).toEqual([]);
   });
 });

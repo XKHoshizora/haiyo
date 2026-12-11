@@ -799,13 +799,14 @@ describe("the Agent social configuration (SOCIAL, OTHERS)", () => {
     expect(loadConfig({ ...base, SOCIAL: "" }).social).toEqual({ enabled: false });
     expect(loadConfig({ ...base, SOCIAL: '{"enabled":true}' }).social).toEqual({ enabled: true });
     // (Ring 1b, option A: no notes judge; what is left paces the persona aid and bounds requests.)
-    expect(loadConfig({ ...base }).others).toEqual({ pointsPerDay: 300, toolCalls: 1, judgePollMs: 5000, judgeOwnersPerPoll: 10, cardDays: 7, requestDays: 7, cooldownDays: 30 });
-    expect(loadConfig({ ...base, OTHERS: '{"pointsPerDay":30}' }).others).toMatchObject({ pointsPerDay: 30, toolCalls: 1 });
+    expect(loadConfig({ ...base }).others).toEqual({ pointsPerDay: 300, judgePollMs: 5000, judgeOwnersPerPoll: 10, cardDays: 7, requestDays: 7, cooldownDays: 30 });
+    expect(loadConfig({ ...base, OTHERS: '{"pointsPerDay":30}' }).others).toMatchObject({ pointsPerDay: 30 });
   });
 
   test("a number out of range, an unknown key, a wrong type and bad JSON are refused naming the variable", () => {
-    // The numbers of the limits before the one number (limits redesign, Part 1) are unknown keys now: refused at start, as any other.
-    for (const bad of ['{"judgePollMs":999}', '{"toolCalls":0}', '{"toolCalls":1.5}', '{"pointsPerDay":"300"}', '{"surprise":1}', '{"answersPerDay":50}', '{"outputTokens":800}', '{"overCapNotes":3}', "[]", "nope"]) expect(() => loadConfig({ ...base, OTHERS: bad }), bad).toThrow(/OTHERS/);
+    // The numbers of the limits before the one number (limits redesign, Part 1), and the one tool round of a reply for others (owner's
+    // ruling 2026-12-12), are unknown keys now: refused at start, as any other.
+    for (const bad of ['{"judgePollMs":999}', '{"toolCalls":1}', '{"pointsPerDay":"300"}', '{"surprise":1}', '{"answersPerDay":50}', '{"outputTokens":800}', '{"overCapNotes":3}', "[]", "nope"]) expect(() => loadConfig({ ...base, OTHERS: bad }), bad).toThrow(/OTHERS/);
     for (const bad of ['{"enabled":"yes"}', '{"enabled":1}', '{"surprise":true}', "nope"]) expect(() => loadConfig({ ...base, SOCIAL: bad }), bad).toThrow(/SOCIAL/);
   });
 

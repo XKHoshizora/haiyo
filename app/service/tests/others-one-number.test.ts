@@ -5,6 +5,7 @@ import { recoverRuns } from "../src/agents/port-impl.ts";
 import { maybeTrigger } from "../src/agents/runs.ts";
 import { lockForWrite } from "../src/conversations/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
+import { OVER_CAP } from "../src/agents/runtime/loop.ts";
 import { NOTHING, type RunEnd } from "../src/agents/runtime/port.ts";
 import { admit, admitRun, HeldBack } from "../src/metering/admit.ts";
 import { OWN_KEY_NOMINAL_MICRO, othersByPerson, othersReplyCeilingMicro, othersUseToday, OthersLimit } from "../src/metering/others.ts";
@@ -340,14 +341,15 @@ describe("a reply to someone else is made as the owner's own is, at the Agent's 
     expect(truncated.rowCount).toBe(0);
   });
 
-  it("a first turn asking for more tools than it may run keeps its text: one call runs, the rest are answered with a note, and its words are its acknowledgement", async () => {
+  it("a first turn asking for more tools than it may run keeps its text: the search runs its count (six), the rest are answered with a note, and its words are its acknowledgement", async () => {
     const box = boxOf();
     const k = await othersKitchen(app, db, { box });
     const q = (query: string) => ({ name: "search", input: { query } });
-    k.gateway.callTools([q("a"), q("b"), q("c"), q("d"), q("e"), q("f")], { text: "我查一下。" }).reply("川菜。");
+    k.gateway.callTools([q("a"), q("b"), q("c"), q("d"), q("e"), q("f"), q("g"), q("h")], { text: "我查一下。" }).reply("川菜。");
     await k.ask();
     expect(await k.worker.runOnce()).toBe(true);
-    expect(box.ran).toHaveLength(1);
+    expect(box.ran).toHaveLength(6);
+    expect((k.gateway.calls[1]!.steps ?? []).flatMap((s) => s.results.map((r) => r.output)).slice(6)).toEqual([{ note: OVER_CAP }, { note: OVER_CAP }]);
     expect(k.gateway.calls).toHaveLength(2);
     expect(await k.posted()).toEqual(["我查一下。", "川菜。"]);
     expect(lines.some((l) => l.includes("others_turn_discarded"))).toBe(false);

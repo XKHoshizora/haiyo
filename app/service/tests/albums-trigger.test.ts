@@ -266,15 +266,18 @@ describe("§6.5: a reply with three tool rounds over an album of images", () => 
     }
   });
 
-  it("a member's album in a group (others' use: one tool round, `OTHERS.toolCalls`): one usage record for its two calls, settled on the owner — the debit, today's others' total and the member's own line are that one record", async () => {
+  it("a member's album in a group (others' use): one usage record for its three calls, settled on the owner — the debit, today's others' total and the member's own line are that one record", async () => {
     const w = await world();
     const before = await wallet(w.owner.id);
     await album(w.mia, w.g, ["a.png", "b.png"], `${w.at} 这些图里是什么？`);
     const first = gateway.calls.length;
-    gateway.callTools([{ name: "clock", input: { n: 1 }, id: "m1" }]).reply("都是一个像素。");
+    gateway
+      .callTools([{ name: "clock", input: { n: 1 }, id: "m1" }])
+      .callTools([{ name: "clock", input: { n: 2 }, id: "m2" }])
+      .reply("都是一个像素。");
     expect(await toolWorker().runOnce()).toBe(true);
-    // A reply for others has one tool round (worker.ts): the call that asked for the tool, then its last — each carrying both images.
-    expect(gateway.calls.slice(first).map(imagesOf)).toEqual([2, 2]);
+    // A reply for others makes its tool rounds as the owner's own does: two rounds, then its answer — each call carrying both images.
+    expect(gateway.calls.slice(first).map(imagesOf)).toEqual([2, 2, 2]);
     const run = (
       await db.query<{ id: string; lane: string; caller: string }>(
         "select id, lane, caller_id as caller from agent_runs where agent_id = $1 and conversation_id = $2 and purpose = 'reply' order by created_at desc limit 1",
@@ -284,8 +287,8 @@ describe("§6.5: a reply with three tool rounds over an album of images", () => 
     expect([run.lane, run.caller]).toEqual(["others", w.mia.id]);
     const usage = await recordOf(run.id);
     const charged = usage.free + usage.paid;
-    // At least the two images on each of the two calls, at the model's price.
-    expect(charged).toBeGreaterThanOrEqual(2n * 2n * BigInt(IMAGE_TOKENS) * THINKER_INPUT);
+    // At least the two images on each of the three calls, at the model's price.
+    expect(charged).toBeGreaterThanOrEqual(3n * 2n * BigInt(IMAGE_TOKENS) * THINKER_INPUT);
     const after = await wallet(w.owner.id);
     expect({ balance: before.balance - after.balance, free: after.free - before.free }).toEqual({ balance: usage.paid, free: usage.free });
     const now = new Date();

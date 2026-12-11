@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyBaseLogger } from "fastify";
-import { MICRO_PER_POINT, siteDay } from "../accounts/store.ts";
+import { lockAccount, MICRO_PER_POINT, siteDay } from "../accounts/store.ts";
 import { ianaZone, personZone, UNKNOWN_ZONE } from "../accounts/zone.ts";
 import type { BlobStore } from "../attachments/blob.ts";
 import type { Config, Protocol } from "../config.ts";
@@ -14,7 +14,7 @@ import { placeOf, placeOfType, type Place } from "../social/place.ts";
 import type { ConversationType } from "../conversations/store.ts";
 import { lookSeenSql, reach, socialOnSql } from "../social/reach.ts";
 import { endWayClosed, errandReach } from "../errands/ground.ts";
-import { friendAdmissible, FriendShareSpent, OthersLimit, othersLimitOf, othersWanted } from "../metering/others.ts";
+import { friendAdmissible, FriendShareSpent, OthersLimit, othersLimitOf, othersRoomFor, othersWanted } from "../metering/others.ts";
 import { ADMITTED_PRICE_SQL, admittedPrice, assertCount, costMicro, isCount, maxCostMicro, type Price } from "../metering/prices.ts";
 import { deliverReminder, remindInSettlement } from "../metering/reminders.ts";
 import { settle } from "../metering/settle.ts";
@@ -954,7 +954,7 @@ interface FirstPlan {
    */
   tools: { refs: RunRefs; heardTo: number; timeZone: string; shown?: readonly string[]; ownerAsked?: boolean; guard?: ErrandGuard } | null;
   told: boolean;
-  /** A reply somebody other than its owner caused: made at the Agent's level for such replies, with one tool round of one real call. */
+  /** A reply somebody other than its owner caused: made at the Agent's level for such replies. */
   forOthers: boolean;
   /** A social run: the notes it was shown, to be written to the run with its admission (B7c); a run of the owner's own conversation: the new notes it carried (T0.2). */
   social: { shown: readonly ShownNote[]; own?: boolean } | null;
@@ -2139,9 +2139,9 @@ export class DbAgentPort implements AgentPort {
       }
       // A reply somebody other than its owner caused: every social run (its caller is never the owner: `runAccess`), and any other run
       // not in lane `own` (fixed as its row was made). Decided here by the place, so no social run is the owner's own whatever its row
-      // says. It is made as the owner's own reply is — the model's output limit, context and wallet holds alike, nothing cut for cost —
-      // at the Agent's level for such replies (`othersReasoning`, or `proactiveReasoning` for one nobody asked for), with one tool round
-      // of one real call.
+      // says. It is made as the owner's own reply is — the model's output limit, context, wallet holds and tool rounds alike, nothing
+      // cut for cost — at the Agent's level for such replies (`othersReasoning`, or `proactiveReasoning` for one nobody asked for); its
+      // rounds are held to its owner's number for others' use besides (`extend`).
       const forOthers = social || state.lane !== "own";
       // A reply `告诉他们` queued (Task 8): what its whisper found elsewhere, read now as its owner may read it now
       // (Redesign D: a hit she can no longer read is left out), shown to it as material in its system text
@@ -2720,8 +2720,6 @@ export class DbAgentPort implements AgentPort {
               ? null
               : {
                   perTool: offer.perTool,
-                  // A reply for others: one real call, in one tool round.
-                  ...(forOthers ? { callsCap: config.others.toolCalls } : {}),
                   kinds: offer.kinds,
                   // (Pictures in chat: `generate_image` answers its own repeats.)
                   ...(offer.repeatsToTool ? { repeatsToTool: offer.repeatsToTool } : {}),
@@ -4318,15 +4316,21 @@ export class DbAgentPort implements AgentPort {
    * what settlement would charge now, before its cap — and the most the next call can cost is `nextInputTokens` (the
    * worker's bound of everything that call sends — the last call's line, every step and the tools' definitions included —
    * whichever call it is: tool round or last) and the whole output limit. In this order:
-   * 1. a reply somebody other than its owner caused has had its one tool round, and the chain budget reached by what the
-   *    reply has cost so far (runs.ts `budgetReachedWith`) makes the answer at most "final";
-   * 2. so far and the next call's most within `TOOLS.maxPoints` (its searches at what they are charged), step 1 not
-   *    reached, the raise fitting beside every promise on the owner's pots and the reply holding nothing over (admit.ts
-   *    `raiseHold`, the pool): the model's part of the hold raised to that — "ok";
+   * 1. so far and the next call's most (its searches at what they are charged) past `TOOLS.maxPoints`, the chain budget
+   *    reached by what the reply has cost so far (runs.ts `budgetReachedWith`), or — for a reply somebody other than its
+   *    owner caused (lanes `others`, `proactive`: every reply admission holds to the owner's number) — the owner's number for
+   *    others' use reached by admission's own measure with so far and the next call's most in it (metering/others.ts
+   *    `othersRoomFor`, under the owner's account lock), makes the answer at most "final" — the owner's own reply and one for
+   *    others take the same path, the number alone added for the latter (owner's ruling 2026-12-12);
+   * 2. step 1 not reached, the raise fitting beside every promise on the owner's pots and the reply holding nothing over
+   *    (admit.ts `raiseHold`, the pool): the model's part of the hold raised to so far and the next call's most — "ok";
    * 3. else that part raised to so far and the next call's most, past what is left if it must, also below zero — "final":
    *    a reply that has started is never refused for money (Task H); short of it, it only stops calling tools.
-   * "stop" only for a run no longer running, or one this process did not begin. A hold is never lowered. A provider's model costs nothing: nothing is held, and the answer is "ok", or "final" once a
-   * budget of its lane is reached with the web searches it held (its rounds and its context bound it otherwise, in the worker).
+   * "stop" only for a run no longer running, or one this process did not begin. A hold is never lowered. A provider's model costs
+   * nothing: nothing is held, and the answer is "ok", or "final" once a budget of its lane is reached with the web searches it held —
+   * its chain budget, or, for a reply for others, the owner's number with what its searches were charged as its spend (read without
+   * the account's lock: it raises no hold, and a search is decided under the lock at its pre-hold) — its rounds and its context bound it
+   * otherwise, in the worker.
    */
   async extend(run: RunTicket, spent: Usage | null, estimated: Estimated, nextInputTokens: number): Promise<"ok" | "final" | "stop"> {
     assertCount("extend: estimated.inputChars", estimated.inputChars);
@@ -4365,9 +4369,14 @@ export class DbAgentPort implements AgentPort {
         // The prices the reply was admitted at (as settlement prices it, metering/prices.ts `admittedPrice`): a price changed in the back
         // office since reaches only replies that start after it.
         const price = money.price === null ? null : (admittedPrice(row) ?? money.price);
-        // A provider's model costs nothing but the searches its tool held: those count with its lane. A reply for others has had its
-        // one tool round: the next call is its last, whatever the money says.
-        if (price === null || row.charge_to === null) return state.lane !== "own" ? "final" : (await budgetReachedWith(t, lane, agent, searchedCharge)) ? "final" : "ok";
+        // A reply somebody other than its owner caused: held to the owner's number for others' use as admission holds it.
+        const forOthers = state.lane !== "own";
+        // A provider's model costs nothing but the searches its tool held: those count with its lane, and for a reply for others
+        // with the owner's number (no lock: nothing is held here).
+        if (price === null || row.charge_to === null) {
+          if (await budgetReachedWith(t, lane, agent, searchedCharge)) return "final";
+          return !forOthers || (await othersRoomFor(t, config, run.ownerId, run.id, searchedCharge, new Date())) ? "ok" : "final";
+        }
         const reported = spent !== null && isCount(spent.inputTokens) && isCount(spent.outputTokens);
         const cost = costMicro(price, reported ? spent.inputTokens : estimated.inputChars, reported ? spent.outputTokens : estimated.outputChars);
         const held = BigInt(row.hold);
@@ -4385,11 +4394,15 @@ export class DbAgentPort implements AgentPort {
         // round can add, at most the whole of a call (`roomGrowth`); short of it on `AB`, the next call is the last.
         const renewed =
           reserve === 0n ? 0n : costMicro(price, Math.min(nextInputTokens + money.growthTokens, money.roomCapTokens), money.maxOutputTokens);
-        // A reply for others has had its one tool round: its next call is its last, held as the owner's own last call is.
-        const tools =
-          state.lane === "own" &&
-          sofar + searchedCharge + next <= BigInt(config.tools.maxPoints) * MICRO_PER_POINT &&
-          !(await budgetReachedWith(t, lane, agent, sofar + searchedCharge));
+        // Another tool round within the reply's own bound and its chain budget — and, for a reply for others, while the owner's number
+        // leaves room for what it has spent and its next call's most, read under the account's lock (the one `raiseHold` takes next,
+        // in the same order), so two of the owner's replies between rounds at once each see the other's hold.
+        const spend = sofar + searchedCharge;
+        let tools = spend + next <= BigInt(config.tools.maxPoints) * MICRO_PER_POINT && !(await budgetReachedWith(t, lane, agent, spend));
+        if (tools && forOthers) {
+          await lockAccount(t, run.ownerId);
+          tools = await othersRoomFor(t, config, run.ownerId, run.id, spend + next, new Date());
+        }
         const answer = await raiseHold(
           t,
           config,

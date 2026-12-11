@@ -15,10 +15,11 @@ import { costMicro } from "./prices.ts";
  * Agent's on a key or a hosted vendor) admitted today (a chain: an original call and its automatic retries; failed attempts too), so that
  * an Agent on its owner's own key cannot be used by others without bound (`countsNominalSql`, the one counting rule).
  *
- * Admission is the whole rule (`othersAdmissible`): under the owner's account lock a reply of those lanes is admitted while the
- * measure is below N, N as it is at that moment — and, in-site, while the measure plus what the owner's other replies of those lanes
- * hold in flight is below it; else it waits behind them (`othersAdmission`). An admitted reply always finishes and settles, so a day
- * may pass N by what the last reply admitted below it costs (hardening 2026-12-07: no longer by one reply per reply in flight).
+ * Admission is the rule (`othersAdmissible`): under the owner's account lock a reply of those lanes is admitted while the measure is
+ * below N, N as it is at that moment — and, in-site, while the measure plus what the owner's other replies of those lanes hold in
+ * flight is below it; else it waits behind them (`othersAdmission`). Between two of its rounds the same measure, its own spend counted,
+ * decides whether it may call tools again (`othersRoomFor`). An admitted reply always finishes and settles, so a day may pass N only by
+ * what the replies under way cost past it (hardening 2026-12-07: no longer by one reply per reply in flight).
  */
 
 export type OthersLane = "others" | "proactive";
@@ -149,18 +150,19 @@ export async function othersAdmissible(t: Tx, config: Pick<Config, "others" | "s
 }
 
 /**
- * THE in-site admission of a reply for others (metering/admit.ts `admit`; hardening 2026-12-07, "admission reserves nothing against N"):
- * takes the owner's account lock, then reads others' use today (the one measure) and — in one statement, the one that reads N — what the
- * owner's other replies of the lanes others cause hold in flight: admitted and running with a hold (`hold_micro` > 0, the wallet's own
- * hold, the most each can still cost; a provider's model holds nothing and is counted by its nominal at admission already). `"limit"` at
- * N or past it (`OthersLimit`, as `othersAdmissible` decides); below it, when use plus what is in flight reaches N, those runs' ids in id
- * order — the reply waits behind them (`HeldBack`) and is decided again on what they cost; else `"ok"`. The reply's own hold is not
- * added: a reply below N with nothing in flight is admitted whatever it may cost, as before — so a day passes N by at most one reply
- * (and its rounds), never by one per reply admitted at once. Released by nothing new: every ending settles its run's hold to 0 in the
- * transaction that ends it. The statements `othersAdmissible` makes, the limit's widened (errands-b-quiet: no statement, no lock more).
+ * THE measure of N with what is in flight, for both readers of it — admission (`othersAdmission`) and a reply for others between two
+ * of its rounds (`othersRoomFor`) — so the two can never disagree: others' use today (the one measure), and in one statement, the one
+ * that reads N, what the owner's OTHER replies of the lanes others cause hold in flight — admitted and running with a hold
+ * (`hold_micro` > 0, the wallet's own hold, the most each can still cost; a provider's model holds nothing and is counted by its
+ * nominal at admission already), every run but `runId` — with their ids in id order. No lock: under the caller's.
  */
-export async function othersAdmission(t: Tx, config: Pick<Config, "others" | "siteTimezone">, ownerId: string, runId: string | null, now: Date): Promise<"ok" | "limit" | string[]> {
-  await lockAccount(t, ownerId);
+async function othersInFlight(
+  t: Queryable,
+  config: Pick<Config, "others" | "siteTimezone">,
+  ownerId: string,
+  runId: string | null,
+  now: Date,
+): Promise<{ used: bigint; held: bigint; ids: string[] | null; limit: bigint }> {
   const used = await othersUseToday(t, config, ownerId, now);
   const { rows } = await t.query<{ points: string | null; ids: string[] | null; held: string }>(
     `select (select a.others_points_micro::text from accounts a where a.principal_id = $1) as points,
@@ -171,9 +173,44 @@ export async function othersAdmission(t: Tx, config: Pick<Config, "others" | "si
     [ownerId, OTHERS_LANES, runId],
   );
   const row = rows[0]!;
-  const limit = limitFrom(config, row.points);
+  return { used, held: BigInt(row.held), ids: row.ids, limit: limitFrom(config, row.points) };
+}
+
+/**
+ * THE in-site admission of a reply for others (metering/admit.ts `admit`; hardening 2026-12-07, "admission reserves nothing against N"):
+ * takes the owner's account lock, then reads N with what is in flight (`othersInFlight`). `"limit"` at N or past it (`OthersLimit`, as
+ * `othersAdmissible` decides); below it, when use plus what is in flight reaches N, those runs' ids in id order — the reply waits behind
+ * them (`HeldBack`) and is decided again on what they cost; else `"ok"`. The reply's own hold is not added: a reply below N with nothing
+ * in flight is admitted whatever its first call may cost, as before; its later rounds are held to N by `othersRoomFor`. Released by
+ * nothing new: every ending settles its run's hold to 0 in the transaction that ends it. The statements `othersAdmissible` makes, the
+ * limit's widened (errands-b-quiet: no statement, no lock more).
+ */
+export async function othersAdmission(t: Tx, config: Pick<Config, "others" | "siteTimezone">, ownerId: string, runId: string | null, now: Date): Promise<"ok" | "limit" | string[]> {
+  await lockAccount(t, ownerId);
+  const { used, held, ids, limit } = await othersInFlight(t, config, ownerId, runId, now);
   if (used >= limit) return "limit";
-  return row.ids !== null && used + BigInt(row.held) >= limit ? row.ids : "ok";
+  return ids !== null && used + held >= limit ? ids : "ok";
+}
+
+/**
+ * Between two rounds of the reply `runId` for others (agents/port-impl.ts `extend`; owner's ruling 2026-12-12): whether N leaves room
+ * for another tool round — by admission's own measure (`othersInFlight`: others' use today and what the owner's other replies for
+ * others hold in flight), with this reply's `spend` in place of its hold: what it has cost so far, its searches' charge and the most its
+ * next call can cost. Room while `used + held + spend` is below N, as admission admits below it; at N or past it the reply's next call is
+ * its last — it is never refused, it only stops calling tools. So what others cause passes N only by replies already under way, each
+ * by at most its first call (admission alone bounds it) and its last. No lock: the caller takes the owner's account lock first where the answer raises a hold (a site model's reply); a provider's model's
+ * reply holds nothing, and what it may yet be charged (a web search) is decided under the lock at its pre-hold.
+ */
+export async function othersRoomFor(
+  t: Queryable,
+  config: Pick<Config, "others" | "siteTimezone">,
+  ownerId: string,
+  runId: string,
+  spend: bigint,
+  now: Date,
+): Promise<boolean> {
+  const { used, held, limit } = await othersInFlight(t, config, ownerId, runId, now);
+  return used + held + spend < limit;
 }
 
 /** A reply refused at admission because others' use today has reached its owner's N. */

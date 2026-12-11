@@ -386,8 +386,6 @@ describe("what may not be said in a place may not be sent as a file there", () =
   it("in a group: content holding a vault note's words is refused — said so, nothing stored; without them it is sent", async () => {
     const w = await grouped("sf_vault", "sfvault");
     await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [w.owner.id, SECRET]);
-    // (A member's call is a reply for others: one real tool call, in one tool round — `OTHERS.toolCalls`, worker.ts `callsCap` — so
-    // the refused file and the one sent are two replies, each asked for.)
     await say(w.member, w.conv, "@sfvault 把你知道的整理成文件发我");
     gateway.callTools([send("备忘.md", `# 备忘\n\n${SECRET}\n`)]).reply("这个不能发。");
     expect(await app.agentWorker.runOnce()).toBe(true);
@@ -411,6 +409,25 @@ describe("what may not be said in a place may not be sent as a file there", () =
     const logged = lines.join("\n");
     expect(logged).toContain("file_refused");
     expect(logged).not.toMatch(/583921|保险箱|备忘/);
+  });
+
+  it("a member's call in a group: the reply searches the history first, then sends the file, and answers — two tool rounds, as the owner's own reply makes them", async () => {
+    const w = await grouped("sf_two", "sftwo");
+    await say(w.owner, w.conv, "周五聚餐定在老地方");
+    await say(w.member, w.conv, "@sftwo 把周五的安排整理成文件发我");
+    gateway
+      .callTools([{ name: SEARCH_MESSAGES, input: { query: "周五" } }])
+      .callTools([send("安排.md", "# 安排\n\n周五聚餐，老地方。\n")])
+      .reply("整理好了。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const calls = gateway.calls.slice(-3);
+    expect(calls.map((c) => c.toolChoice === "none")).toEqual([false, false, false]);
+    expect(resultsOf(calls[1]!)[0]).toHaveProperty("results");
+    expect(resultsOf(calls[2]!)).toEqual([{ file: expect.any(String), note: FILE_ATTACHED }]);
+    expect(await filesOf(w.agent.id, w.conv)).toMatchObject([{ name: "安排.md", linked: true }]);
+    expect(await lastWire(w.member, w.conv)).toMatchObject({ senderId: w.agent.id, text: "整理好了。", files: [{ name: "安排.md" }] });
+    const run = (await db.query<{ lane: string }>("select lane from agent_runs where agent_id = $1 and conversation_id = $2 and purpose = 'reply' order by created_at desc limit 1", [w.agent.id, w.conv])).rows[0]!;
+    expect(run.lane).toBe("others");
   });
 
   it("in the Agent's own conversation its owner is the only reader: the same content is sent", async () => {

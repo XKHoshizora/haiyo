@@ -805,7 +805,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       if (kind === "web" && input !== null && typeof input === "object" && typeof input.query === "string") return { ...input, query: queryForm(input.query) };
       return kind === "file" && input !== null && typeof input === "object" && typeof input.file === "string" ? { ...input, file: fileNumber(input.file) } : c.input;
     };
-    const guard = new LoopGuard({ maxRounds: limits.maxRounds, perTool: bounds.perTool, same, ...(bounds.callsCap !== undefined ? { maxCalls: bounds.callsCap } : {}) });
+    const guard = new LoopGuard({ maxRounds: limits.maxRounds, perTool: bounds.perTool, same });
     // No token-shaped string is streamed, as the stored reply keeps none (its citations are beside its text); a reply
     // offered the web search holds its `〔w1〕` too.
     const web = Object.values(bounds.kinds).includes("web");
@@ -1102,8 +1102,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         ending = { last: { finished: CUT_SHORT, failure: null, why: null }, noAnswer: next === "stop" ? ENDED_ELSEWHERE : BUSY };
         break;
       }
-      // A reply for others has one tool round, whatever it ran: the next call is its last.
-      final = next === "final" || guard.exhausted() || guard.mustEnd() || unusable || stepsTokens >= room || bounds.callsCap !== undefined;
+      final = next === "final" || guard.exhausted() || guard.mustEnd() || unusable || stepsTokens >= room;
     }
 
     // The picture calls it abandoned, settled before anything of its end: each one's signal is aborted, so its vendor request ends at

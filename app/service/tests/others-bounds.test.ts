@@ -1,20 +1,24 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { FINAL_LINE, OVER_CAP, REPEATED, UNUSABLE } from "../src/agents/runtime/loop.ts";
+import type { Config } from "../src/config.ts";
 import type { ModelCall, ModelGateway, ToolCall } from "../src/models/gateway.ts";
 import { isRunEnd, type Prepared } from "../src/agents/runtime/port.ts";
+import { api } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
+import { paidReply } from "./helpers/metering.ts";
 import { scriptedGateway } from "./helpers/models.ts";
-import { BIG_MODEL, OTHERS_ENV, PAID_MODEL } from "./helpers/others.ts";
+import { BIG_MODEL, OTHERS_ENV, PAID_MODEL, POINT, seedRun, setOwnerLimit } from "./helpers/others.ts";
 import { boxOf, othersKitchen, SEARCH } from "./helpers/others-kitchen.ts";
 import { closeAllSockets } from "./helpers/ws.ts";
 
 /**
- * The outsider tool allowance (the limits redesign keeps it): a reply somebody other than the Agent's owner caused makes one real
- * tool call in the whole reply, the further calls of its one tool round answered with a note, one tool round whatever it ran; the
- * owner's own replies (lane `own`) as before. Everything else of such a reply is the owner's own reply's: its output limit at the
- * Agent's level for others, its wallet holds raised a call at a time, nothing it wrote dropped (the old fixed two-call hold, its
- * 800-token output and its discarded first turn are gone). On the real port and database, with the scripted gateway; the others'
- * lane is the member's @ call in a group.
+ * A reply somebody other than the Agent's owner caused uses its tools as the owner's own reply does (owner's ruling 2026-12-12: the
+ * one-round rule was the 2026-11-24 money rule's, left behind): round by round, each tool within its own count, while the reply's own
+ * bound (`TOOLS.maxPoints`), its chain budget and the owner's one number for others' use leave room — that number by admission's own
+ * measure, its own spend so far and its next call's most counted (port-impl.ts `extend`, metering/others.ts `othersRoomFor`). Short of
+ * it, it stops calling tools and answers: a reply that has started is never refused. Everything else of such a reply is the owner's
+ * own reply's too: its output limit at the Agent's level for others, its wallet holds raised a call at a time, nothing it wrote
+ * dropped. On the real port and database, with the scripted gateway; the others' lane is the member's @ call in a group.
  */
 
 const lines: string[] = [];
@@ -31,7 +35,10 @@ const q = (query: string) => ({ name: "search", input: { query } });
 const resultsOf = (call: ModelCall) => (call.steps ?? []).flatMap((s) => s.results.map((r) => r.output));
 const U = (inputTokens: number, outputTokens: number) => ({ inputTokens, outputTokens });
 
-describe("the outsider tool allowance", () => {
+/** The app's configuration with `TOOLS.maxPoints` at `points`. */
+const maxPoints = (points: number): Config => ({ ...app.deps.config, tools: { ...app.deps.config.tools, maxPoints: points } });
+
+describe("an others' reply's tools", () => {
   it("every call of it is made at the Agent's level for others with the model's own output limit, as the owner's own is at the owner's level", async () => {
     const k = await othersKitchen(app, db, { box: boxOf(), agent: { model: BIG_MODEL, reasoning: "low" } });
     k.gateway.reply("好。").reply("好。");
@@ -45,43 +52,34 @@ describe("the outsider tool allowance", () => {
     expect(k.gateway.calls[1]!.maxOutputTokens).toBeGreaterThan(4096);
   });
 
-  it("one call: it runs, and the next request is the last", async () => {
+  it("two tool rounds, as the owner's own reply makes them: both calls of the first run, then the second round's, and the third request answers", async () => {
     const box = boxOf();
     const k = await othersKitchen(app, db, { box });
-    k.gateway.callTools([q("a")], { usage: U(900, 40) }).reply("川菜。", { usage: U(1100, 20) });
+    k.gateway.callTools([q("a"), q("b")], { usage: U(900, 40) }).callTools([q("c")], { usage: U(1100, 30) }).reply("川菜。", { usage: U(1300, 20) });
     await k.ask();
     expect(await k.worker.runOnce()).toBe(true);
-    expect(box.ran).toHaveLength(1);
-    expect(k.gateway.calls).toHaveLength(2);
-    expect(isFinal(k.gateway.calls[1]!)).toBe(true);
+    expect(box.ran.map((c) => c.input)).toEqual([{ query: "a" }, { query: "b" }, { query: "c" }]);
+    expect(k.gateway.calls).toHaveLength(3);
+    expect(k.gateway.calls.map(isFinal)).toEqual([false, false, false]);
+    expect(resultsOf(k.gateway.calls[2]!)).toEqual([{ hits: [] }, { hits: [] }, { hits: [] }]);
     expect(await k.posted()).toEqual(["川菜。"]);
     expect(await k.lastRun()).toMatchObject({ status: "done", lane: "others", hold: "0" });
   });
 
-  it("one call and three more: the first runs, the other three are answered with the over-cap note, and the next request is the last", async () => {
+  it("each tool within its own count, as the owner's own: a repeat is answered REPEATED, an unknown tool UNUSABLE, a call past the tool's count OVER_CAP; the others run", async () => {
     const box = boxOf();
     const k = await othersKitchen(app, db, { box });
-    k.gateway.callTools([q("a"), q("b"), q("c"), q("d")], { usage: U(900, 60) }).reply("川菜。", { usage: U(1300, 20) });
+    // (The kitchen's search runs six times a reply.)
+    const more = ["b", "c", "d", "e", "f", "g"].map(q);
+    k.gateway.callTools([q("a"), q("a"), { name: "nope", input: {} }, ...more], { usage: U(900, 60) }).reply("好。", { usage: U(1300, 20) });
     await k.ask();
     expect(await k.worker.runOnce()).toBe(true);
-    expect(box.ran).toHaveLength(1);
-    expect(box.ran[0]!.input).toEqual({ query: "a" });
-    expect(resultsOf(k.gateway.calls[1]!)).toEqual([{ hits: [] }, { note: OVER_CAP }, { note: OVER_CAP }, { note: OVER_CAP }]);
-    expect(isFinal(k.gateway.calls[1]!)).toBe(true);
-    expect(await k.lastRun()).toMatchObject({ status: "done", hold: "0" });
+    expect(box.ran).toHaveLength(6);
+    expect(resultsOf(k.gateway.calls[1]!)).toEqual([{ hits: [] }, { note: REPEATED }, { error: UNUSABLE }, ...Array.from({ length: 5 }, () => ({ hits: [] })), { note: OVER_CAP }]);
+    expect(isFinal(k.gateway.calls[1]!)).toBe(false);
   });
 
-  it("a repeat is answered REPEATED, an unknown tool UNUSABLE, a further call OVER_CAP: the notes are counted among the three", async () => {
-    const box = boxOf();
-    const k = await othersKitchen(app, db, { box });
-    k.gateway.callTools([q("a"), q("a"), { name: "nope", input: {} }, q("b")], { usage: U(900, 60) }).reply("好。", { usage: U(1300, 20) });
-    await k.ask();
-    expect(await k.worker.runOnce()).toBe(true);
-    expect(box.ran).toHaveLength(1);
-    expect(resultsOf(k.gateway.calls[1]!)).toEqual([{ hits: [] }, { note: REPEATED }, { error: UNUSABLE }, { note: OVER_CAP }]);
-  });
-
-  it("a garbled first call is UNUSABLE, the first usable call after it runs, and the tool phase still ends", async () => {
+  it("a garbled first call is UNUSABLE, the usable call after it runs, and the next request may call tools again", async () => {
     const box = boxOf();
     const k = await othersKitchen(app, db, { box });
     k.gateway.callTools([{ name: "nope", input: {} }, q("a")], { usage: U(900, 60) }).reply("好。", { usage: U(1300, 20) });
@@ -89,24 +87,25 @@ describe("the outsider tool allowance", () => {
     expect(await k.worker.runOnce()).toBe(true);
     expect(resultsOf(k.gateway.calls[1]!)).toEqual([{ error: UNUSABLE }, { hits: [] }]);
     expect(box.ran).toHaveLength(1);
-    expect(isFinal(k.gateway.calls[1]!)).toBe(true);
-    expect(metric("others_round_raise")).toHaveLength(0);
+    expect(isFinal(k.gateway.calls[1]!)).toBe(false);
   });
 
-  it("a garbled call alone is the whole tool round: the second request is the last, and calls in it are not run", async () => {
+  it("TOOLS.maxPoints: once so far and the next call's most would pass it, the next call is the last — and it is made: the reply answers", async () => {
+    // On the paid model (3 000 / 15 000 a token) its first round alone costs 3.6 points, past a one-point bound.
     const box = boxOf();
-    const k = await othersKitchen(app, db, { box });
-    k.gateway.callTools([{ name: "nope", input: {} }], { usage: U(900, 60) }).callTools([q("a")], { text: "答案。", usage: U(1300, 20) });
+    const k = await othersKitchen(app, db, { box, agent: { model: PAID_MODEL }, config: maxPoints(1) });
+    k.gateway.callTools([q("a")], { usage: U(900, 60) }).callTools([q("b")], { text: "川菜。", usage: U(1300, 20) });
     await k.ask();
     expect(await k.worker.runOnce()).toBe(true);
     expect(k.gateway.calls).toHaveLength(2);
     expect(isFinal(k.gateway.calls[1]!)).toBe(true);
-    expect(box.ran).toHaveLength(0);
-    expect(await k.posted()).toEqual(["答案。"]);
-    expect(await k.lastRun()).toMatchObject({ status: "done", hold: "0" });
+    // A call in the last round is not run: its text is the answer.
+    expect(box.ran).toHaveLength(1);
+    expect(await k.posted()).toEqual(["川菜。"]);
+    expect(await k.lastRun()).toMatchObject({ status: "done", lane: "others", hold: "0" });
   });
 
-  it("the owner's own reply is as before: three calls run, and the next request is not yet the last", async () => {
+  it("the owner's own reply is as ever: three calls run, and the next request is not yet the last", async () => {
     const box = boxOf([SEARCH]);
     const k = await othersKitchen(app, db, { box });
     k.gateway.callTools([q("a"), q("b"), q("c")], { usage: U(900, 60) }).reply("好。", { usage: U(1300, 20) });
@@ -115,6 +114,85 @@ describe("the outsider tool allowance", () => {
     expect(box.ran).toHaveLength(3);
     expect(isFinal(k.gateway.calls[1]!)).toBe(false);
     expect(await k.lastRun()).toMatchObject({ status: "done", lane: "own" });
+  });
+});
+
+describe("the owner's one number between an others' reply's rounds (admission's measure, its own spend counted)", () => {
+  // On the paid model, `extend(U(1000, 100), …, 1000)`: so far 1000 × 3 000 + 100 × 15 000 = 4.5 points, the next call's most
+  // 1000 × 3 000 + 800 × 15 000 = 15 points — 19.5 points, within TOOLS.maxPoints (20).
+  const SPEND = 4_500_000n + 15_000_000n;
+  const none = { inputChars: 0, outputChars: 0 };
+  /** An others' reply on the paid model, begun on its port: the kitchen, its ticket, and its port's `extend` as above. */
+  async function begun() {
+    const k = await othersKitchen(app, db, { box: boxOf(), agent: { model: PAID_MODEL } });
+    await k.ask();
+    const ticket = (await k.port.claimNext())!;
+    const prepared = await k.port.begin(ticket);
+    expect(isRunEnd(prepared)).toBe(false);
+    expect((prepared as Prepared).toolRun).not.toHaveProperty("callsCap");
+    return { k, ticket, extend: () => k.port.extend(ticket, U(1000, 100), none, 1000) };
+  }
+  const holdOf = async (runId: string) => BigInt((await db.query<{ h: string }>("select hold_micro::text as h from agent_runs where id = $1", [runId])).rows[0]!.h);
+
+  it("another tool round while settled use, the others' replies in flight and its own spend stay below the number; at it, the last call", async () => {
+    const { k, extend } = await begun();
+    // The default 300 points: room.
+    expect(await extend()).toBe("ok");
+    // Exactly what its spend would reach: at the number is reached, as at admission.
+    await setOwnerLimit(db, k.owner.id, SPEND);
+    expect(await extend()).toBe("final");
+    await setOwnerLimit(db, k.owner.id, SPEND + 1n);
+    expect(await extend()).toBe("ok");
+    // Settled use counts: a reply of the owner's for others settled meanwhile takes the last micro-point.
+    await paidReply(db, { agentId: k.agent.id, ownerId: k.owner.id, conversationId: k.agent.conversationId, lane: "others", micro: 1n });
+    expect(await extend()).toBe("final");
+  });
+
+  it("another of the owner's others' replies in flight counts by what it holds, as at admission; its own hold never counts against it", async () => {
+    const { k, ticket, extend } = await begun();
+    await setOwnerLimit(db, k.owner.id, SPEND + 6n * POINT);
+    // Its own hold, raised to its spend, is not counted beside that spend.
+    expect(await extend()).toBe("ok");
+    expect(await holdOf(ticket.id)).toBeGreaterThanOrEqual(SPEND);
+    expect(await extend()).toBe("ok");
+    // Another reply of the owner's for others, running and holding six points: together they reach the number.
+    await seedRun(db, { ownerId: k.owner.id, agent: { agentId: k.agent.id, conversationId: k.agent.conversationId }, lane: "others", hold: 6n * POINT, admittedAt: new Date() });
+    expect(await extend()).toBe("final");
+    // The owner's own reply holding as much never counts: the number is others' use alone.
+    await db.query("update agent_runs set lane = 'own' where owner_id = $1 and conversation_id = $2 and status = 'running'", [k.owner.id, k.agent.conversationId]);
+    expect(await extend()).toBe("ok");
+  });
+
+  it("reached by its own spending mid-reply: the next call is its last and the reply finishes, charged in full; the next call of another person is refused as ever", async () => {
+    // TOOLS.maxPoints far above: only the number stops it. Five points: its first round (4.5) and the next call's most pass it.
+    const gateway = scriptedGateway().callTools([q("a")], { usage: U(1000, 100) }).callTools([q("b")], { text: "川菜。", usage: U(1500, 30) });
+    const box = boxOf();
+    const k = await othersKitchen(app, db, { box, gateway, agent: { model: PAID_MODEL }, config: maxPoints(1000) });
+    expect((await api(app, k.owner, "PUT", "/api/me/others-limits", { points: "5" })).status).toBe(200);
+    await k.ask();
+    expect(await k.worker.runOnce()).toBe(true);
+    expect(gateway.calls).toHaveLength(2);
+    expect(isFinal(gateway.calls[1]!)).toBe(true);
+    expect(box.ran).toHaveLength(1);
+    expect(await k.posted()).toEqual(["川菜。"]);
+    const run = await k.lastRun();
+    expect(run).toMatchObject({ status: "done", lane: "others", hold: "0" });
+    // Charged what both calls used, past the number: nothing was cut for it.
+    expect(await k.charged(run.id)).toBe(1000n * 3000n + 100n * 15_000n + 1500n * 3000n + 30n * 15_000n);
+    // The day's number reached: the member's next call reaches nothing, as ever.
+    const sent = await api(app, k.member, "POST", `/api/conversations/${k.g}/messages`, { text: "@chef 再问一次？", clientTxn: `ob-again-${k.g}` });
+    expect(sent.json.message.refused).toEqual([{ agentId: k.agent.id, reason: "others_limit" }]);
+    expect(await k.worker.runOnce()).toBe(false);
+    expect(gateway.calls).toHaveLength(2);
+  });
+
+  it("the same reply with the number far off: the next call may call tools", async () => {
+    const gateway = scriptedGateway().callTools([q("a")], { usage: U(1000, 100) }).reply("川菜。", { usage: U(1500, 30) });
+    const k = await othersKitchen(app, db, { box: boxOf(), gateway, agent: { model: PAID_MODEL }, config: maxPoints(1000) });
+    await k.ask();
+    expect(await k.worker.runOnce()).toBe(true);
+    expect(isFinal(gateway.calls[1]!)).toBe(false);
+    expect(await k.posted()).toEqual(["川菜。"]);
   });
 });
 
@@ -183,15 +261,16 @@ describe("what an others' reply writes and holds", () => {
     expect(r.box.ran).toHaveLength(1);
   });
 
-  it("25 calls in the first turn: one runs, the others are answered with the note, its words are its acknowledgement, and the next request is the last", async () => {
+  it("25 calls in the first turn: six run (the search's count), the others are answered with the note, its words are its acknowledgement; past TOOLS.maxPoints, the next request is the last", async () => {
+    // (Its first round, 900 × 3 000 + 700 × 15 000 = 13.2 points, and the next call's most, 12 points of output alone, pass 20.)
     const scripted = scriptedGateway()
       .callTools(Array.from({ length: 25 }, (_, i) => q(`q${i}`)), { text: "先查一下。", usage: U(900, 700) })
       .reply("答案。", { usage: U(1300, 20) });
     const r = await runOthers(scripted);
-    expect(r.box.ran).toHaveLength(1);
+    expect(r.box.ran).toHaveLength(6);
     expect(scripted.calls).toHaveLength(2);
     expect(isFinal(scripted.calls[1]!)).toBe(true);
-    expect(resultsOf(scripted.calls[1]!).filter((o) => JSON.stringify(o) === JSON.stringify({ note: OVER_CAP }))).toHaveLength(24);
+    expect(resultsOf(scripted.calls[1]!).filter((o) => JSON.stringify(o) === JSON.stringify({ note: OVER_CAP }))).toHaveLength(19);
     expect(await r.k.posted()).toEqual(["先查一下。", "答案。"]);
     expect(r.final).toMatchObject({ status: "done", hold: "0" });
     expect(metric("others_turn_discarded")).toHaveLength(0);
@@ -199,15 +278,22 @@ describe("what an others' reply writes and holds", () => {
     expect((await db.query("select input_tokens::int as i, output_tokens::int as o from usage_records where run_id = $1", [r.runId])).rows).toEqual([{ i: 900 + 1300, o: 700 + 20 }]);
   });
 
-  it("a model that calls tools on every request: one tool round, the last request's calls ignored, a posted reply, exactly two calls, inside two seconds", async () => {
+  it("a model that calls tools on every request: bounded as the owner's own reply is — at most TOOLS.maxRounds rounds that called tools, then its last call, whose calls are ignored; the search run its count; a posted reply, inside two seconds", async () => {
+    // (On the free model, cheap: the rounds' cap and the room for them end it, not the money.)
     const gateway = rogue([25]);
-    const r = await runOthers(gateway);
-    expect(gateway.calls).toHaveLength(2);
-    expect(isFinal(gateway.calls[1]!)).toBe(true);
-    expect(r.box.ran).toHaveLength(1);
-    expect(await r.k.posted()).toEqual(["先查一下。", "答案。"]);
-    expect(r.tookMs).toBeLessThan(2000);
-    expect(r.final).toMatchObject({ status: "done", hold: "0" });
+    const box = boxOf();
+    const k = await othersKitchen(app, db, { box, gateway });
+    await k.ask();
+    const started = Date.now();
+    expect(await k.worker.runOnce()).toBe(true);
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(gateway.calls.length).toBeGreaterThan(2);
+    expect(gateway.calls.length).toBeLessThanOrEqual(app.deps.config.tools.maxRounds + 1);
+    expect(gateway.calls.map(isFinal)).toEqual([...Array.from({ length: gateway.calls.length - 1 }, () => false), true]);
+    expect(box.ran).toHaveLength(6);
+    // Its first words are its acknowledgement; what it wrote in each later request is its answer, nothing of it dropped.
+    expect(await k.posted()).toEqual(["先查一下。", Array.from({ length: gateway.calls.length - 1 }, () => "答案。").join("\n\n")]);
+    expect(await k.lastRun()).toMatchObject({ status: "done", lane: "others", hold: "0" });
   });
 
   it("the last request refused 422, with usage reported or not: asked once more without tools, as the owner's own is", async () => {
@@ -219,18 +305,6 @@ describe("what an others' reply writes and holds", () => {
       expect(await r.k.posted()).toEqual(["好。"]);
       expect(r.final).toMatchObject({ status: "done", hold: "0" });
     }
-  });
-
-  it("its port answers a round with the last call: one tool round, whatever the money", async () => {
-    const k = await othersKitchen(app, db, { box: boxOf() });
-    await k.ask();
-    const ticket = (await k.port.claimNext())!;
-    const prepared = await k.port.begin(ticket);
-    expect(isRunEnd(prepared)).toBe(false);
-    expect((prepared as Prepared).toolRun).toMatchObject({ callsCap: 1 });
-    const none = { inputChars: 0, outputChars: 0 };
-    expect(await k.port.extend(ticket, U(900, 60), none, 1000)).toBe("final");
-    expect(metric("others_round_raise")).toHaveLength(0);
   });
 
   it("the owner's own reply refused 422 on a later round is still asked once more without tools, as before", async () => {

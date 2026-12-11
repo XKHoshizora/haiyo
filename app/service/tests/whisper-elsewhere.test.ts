@@ -324,8 +324,8 @@ describe("a search in a group that finds nothing there", () => {
   it("at most one whisper a reply, and at most 3 open for the owner in a group: more are not made", async () => {
     const w = await world();
     const hook = createElsewhere(elsewhereDeps());
-    // Called by the Agent's owner: a reply of its own has several tool rounds (a reply a member called for has one, plan B2a), so
-    // two searches that find nothing here in one reply are what the once-a-reply cap is held to.
+    // Called by the Agent's owner: two searches that find nothing here, in two tool rounds of one reply, are what the once-a-reply
+    // cap is held to.
     await say(w.owner, w.g, "@olive_bot 两件事");
     gateway
       .callTools([{ name: SEARCH_MESSAGES, input: { query: "蓝鲸计划" } }])

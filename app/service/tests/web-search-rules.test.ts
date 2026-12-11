@@ -495,16 +495,26 @@ describe("each lane's own budget sees the search: before it is spent, and after"
     expect([metricLines("web_refused_lane_budget"), metricLines("web_refused_no_points")]).toEqual([[], []]);
   });
 
-  it("between rounds a provider model's reply for someone else has had its one tool round: the next call is its last", async () => {
+  it("between rounds a provider model's reply for someone else goes on as the owner's own while the owner's number leaves room for its chain and what its searches were charged; once they reach it, the next call is its last", async () => {
     const gateway = scriptedGateway();
     const { owner, agent } = await owned("bge", "provider");
     const { g, mia } = await groupWith(owner, "bge", [agent.id]);
     const engine = fakeEngine();
     const { worker } = webWorker(gateway, engine);
+    // Seven points: its chain's six and one search's 0.77035 leave room.
+    expect((await api(app, owner, "PUT", "/api/me/others-limits", { points: "7" })).status).toBe(200);
     await say(mia, g, `@${agent.handle} 北京天气？`);
     await searchRun(worker, gateway);
-    expect(gateway.calls[1]!.toolChoice).toBe("none");
-    expect(gateway.calls[1]!.system.endsWith(FINAL_LINE)).toBe(true);
+    expect(gateway.calls[1]!.toolChoice).not.toBe("none");
+    expect(gateway.calls[1]!.system.endsWith(FINAL_LINE)).toBe(false);
+    // The next reply: the day so far is the two chains' twelve and the first search; the number one search more. Its search is made
+    // (below the number before it), and what it was charged reaches the number: its next call is its last.
+    await db.query("update accounts set others_points_micro = $2 where principal_id = $1", [owner.id, (12_000_000n + 2n * PRICE).toString()]);
+    await say(mia, g, `@${agent.handle} 上海呢？`);
+    expect(await searchRun(worker, gateway, ["上海 天气"])).toMatchObject([{ results: expect.any(Array) }]);
+    expect(engine.queries).toEqual([QUERY, "上海 天气"]);
+    expect(gateway.calls[3]!.toolChoice).toBe("none");
+    expect(gateway.calls[3]!.system.endsWith(FINAL_LINE)).toBe(true);
   });
 });
 
