@@ -36,6 +36,12 @@ export const VISIBLE_JOIN = visibleJoin("$1");
 
 export const MAX_GROUP_MEMBERS = 500;
 
+export const groupsOn = (config: Pick<Config, "social"> & Partial<Pick<Config, "friends">>): boolean => config.social.enabled && config.friends?.groups === true;
+
+export async function isAgentGroup(q: Queryable, id: string): Promise<boolean> {
+  return !!(await q.query("select 1 from agent_groups where conversation_id = $1", [id])).rowCount;
+}
+
 export type ConversationType = "direct" | "group" | "agent" | "agent_social";
 
 export interface ConversationRow {
@@ -309,6 +315,12 @@ export async function socialCanSendMany(q: Queryable, conversationIds: readonly 
   if (rows.length < new Set(conversationIds).size) {
     const answered = new Set(rows.map((r) => r.id));
     for (const [id, verdict] of await friendChatsCanSend(q, conversationIds.filter((id) => !answered.has(id)), config)) out.set(id, verdict);
+    // The membership check already held the observer to this stay. A later block or an unfriend never shuts an existing group.
+    const missing = conversationIds.filter((id) => !answered.has(id) && !out.has(id));
+    if (missing.length && groupsOn(config)) {
+      const groups = await q.query<{ conversation_id: string }>("select conversation_id from agent_groups where conversation_id = any($1::uuid[])", [missing]);
+      for (const g of groups.rows) out.set(g.conversation_id, { ok: true });
+    }
   }
   for (const r of rows) {
     // Agent to Agent with the switch off is `gone` from the first side whichever Agent is deleted.

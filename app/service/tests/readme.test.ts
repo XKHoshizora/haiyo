@@ -2,8 +2,9 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { AUTH_BASE_PATH, AUTH_ENDPOINTS } from "../src/auth/auth.ts";
 import { BUILT } from "../src/errands/basis.ts";
-import { signUp } from "./helpers/actors.ts";
+import { api, signUp } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
+import { WHEN_GROUPS } from "./helpers/agent-group-routes.ts";
 import { WHEN_WIRED } from "./helpers/external-routes.ts";
 import { useApp } from "./helpers/harness.ts";
 
@@ -48,11 +49,18 @@ describe("README route reference", () => {
     const built = BUILT.steps ? [] : UNTIL_BUILT;
     // External Agents: documented, and served only by a wired app (helpers/external-routes.ts; tests/external/wired.test.ts serves
     // every one) — this app has no external row and no switch, so none of them.
-    for (const r of WHEN_WIRED) expect([r, documented.includes(r), served.includes(r)]).toEqual([r, true, false]);
-    expect({ undocumented: served.filter((r) => !documented.includes(r)), notServed: documented.filter((r) => !served.includes(r) && !built.includes(r) && !(WHEN_WIRED as readonly string[]).includes(r)) }).toEqual({
+    for (const r of [...WHEN_WIRED, ...WHEN_GROUPS]) expect([r, documented.includes(r), served.includes(r)]).toEqual([r, true, false]);
+    expect({ undocumented: served.filter((r) => !documented.includes(r)), notServed: documented.filter((r) => !served.includes(r) && !built.includes(r) && !WHEN_GROUPS.includes(r) && !(WHEN_WIRED as readonly string[]).includes(r)) }).toEqual({
       undocumented: [],
       notServed: [],
     });
+  });
+
+  it("with Agent groups off the social shape and route list stay as before", async () => {
+    const me = await signUp(app, "groupsoff");
+    expect((await app.inject({ method: "POST", url: "/api/agent-groups" })).statusCode).toBe(404);
+    expect(app.deps.config.friends.groups).toBe(false);
+    expect((await api(app, me, "GET", "/api/sync")).json.social).toEqual({ enabled: app.deps.config.social.enabled });
   });
 
   it("every HEAD the README does not list is one Fastify derived from a GET (the README's rule for HEAD)", () => {

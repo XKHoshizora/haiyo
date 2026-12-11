@@ -1,4 +1,4 @@
-import { socialCanSendMany, VISIBLE_JOIN, type ConversationType } from "../conversations/store.ts";
+import { groupsOn, socialCanSendMany, VISIBLE_JOIN, type ConversationType } from "../conversations/store.ts";
 import type { Config } from "../config.ts";
 import { BUILT, type Built } from "../errands/basis.ts";
 import { m2Wire } from "../errands/deliver.ts";
@@ -29,7 +29,7 @@ type Role = "speaker" | "observer";
 /** What a social conversation (`agent_social`) shows of itself to everyone who is in it. Lane A fills it (A3b). */
 export interface SyncSocial {
   /** The two participants (`social_pairs`), lower id first. */
-  participants: [string, string];
+  participants: string[];
   /** The participating Agents and their owners; nothing owner-only (no `paused`, no `deleted`: attack I12). */
   agents: Array<{ id: string; ownerId: string }>;
   /**
@@ -37,7 +37,8 @@ export interface SyncSocial {
    * it stands: live or ended, and whose side its owner stopped (both owners read that in the chat already). Absent on every other
    * social conversation (the errand conversation of the same two Agents included).
    */
-  kind?: "friends";
+  kind?: "friends" | "group";
+  paused?: string[];
   friendship?: FriendChatShape["friendship"];
 }
 
@@ -112,7 +113,7 @@ export type { SyncPrincipal };
 
 export interface SyncView {
   /** The site's Agent social switch (`SOCIAL.enabled`): a client shows nothing of Agent social while it is off. */
-  social: { enabled: boolean };
+  social: { enabled: boolean; groups?: true };
   conversations: SyncConversation[];
   /** Every principal the response mentions: members, the caller, and anyone named in a visible message. */
   principals: SyncPrincipal[];
@@ -158,6 +159,21 @@ async function socialShapes(t: Tx, ids: readonly string[]): Promise<Map<string, 
   }
   // One with no pair is the pair chat of two Agent friends: read only when one is among them (no statement more for anyone else).
   if (out.size < new Set(ids).size) for (const [id, shape] of await friendChatShapes(t, ids.filter((id) => !out.has(id)))) out.set(id, shape);
+  if (out.size < new Set(ids).size) {
+    const groups = await t.query<{ id: string; agent: string; owner_id: string; group_stopped: boolean }>(
+      `select g.conversation_id as id, p.id as agent, p.owner_id, m.group_stopped
+         from agent_groups g join memberships m on m.conversation_id = g.conversation_id and m.left_seq is null and m.role = 'speaker'
+         join principals p on p.id = m.principal_id where g.conversation_id = any($1::uuid[]) order by m.joined_seq, m.id`,
+      [ids.filter((id) => !out.has(id))],
+    );
+    for (const r of groups.rows) {
+      const shape: SyncSocial = out.get(r.id) ?? { kind: "group", participants: [], agents: [], paused: [] };
+      shape.agents.push({ id: r.agent, ownerId: r.owner_id });
+      shape.participants.push(r.agent);
+      if (r.group_stopped) shape.paused!.push(r.agent);
+      out.set(r.id, shape);
+    }
+  }
   return out;
 }
 
@@ -202,6 +218,7 @@ async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whis
                 -- No notice counts but one: the persona aid's card, a question that waits for the Agent's owner in that Agent's own
                 -- conversation (only the owner is a member there), while the site's Agent social switch is on (off, no client draws it).
                 and (m.kind <> 'system' or (${config.social.enabled ? "true" : "false"} and c.type = 'agent' and m.body ->> 'event' = 'persona_fact')
+                     ${groupsOn(config) ? "or (c.type = 'agent_social' and m.body ->> 'event' = 'agent_pulled' and m.body ->> 'ownerId' = $1::text)" : ""}
                      -- Errands (托办, A8b), while they are on: in an own conversation B's card, a line and the vault card (A's own card does not count).
                      ${config.errands.enabled ? "or (c.type = 'agent' and m.body ->> 'event' in ('errand_received', 'errand_line', 'errand_vault'))" : ""})) as unread,
             -- The caller's own whispers there that wait for an answer (open, offering a button; a found-elsewhere one neither
@@ -268,7 +285,7 @@ async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whis
       id: c.id,
       type: c.type,
       title: c.title,
-      ...(c.type === "group" ? { creatorId: c.creator_id } : {}),
+      ...(c.type === "group" || social?.kind === "group" ? { creatorId: c.creator_id } : {}),
       ...(c.avatar_version !== null ? { avatarVersion: c.avatar_version } : {}),
       myRole: c.role,
       closed: c.closed,
@@ -426,7 +443,7 @@ export async function syncView(db: Db, me: string, config: SyncConfig, built: Bu
     const principals = await readPrincipals(t, mentioned, { id: me, config });
 
     return {
-      social: { enabled: config.social.enabled },
+      social: { enabled: config.social.enabled, ...(groupsOn(config) ? { groups: true as const } : {}) },
       conversations: out,
       principals,
       messages,

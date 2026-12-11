@@ -1,5 +1,5 @@
 import type { Config } from "../config.ts";
-import { assertCanSend, lockForWrite, VISIBLE_JOIN } from "../conversations/store.ts";
+import { groupsOn, isAgentGroup, assertCanSend, lockForWrite, VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
 import { AppError, type AttachmentState } from "../errors.ts";
 import type { AttachmentRef } from "../messages/model.ts";
@@ -47,6 +47,7 @@ export async function usedBytes(q: Queryable, uploaderId: string): Promise<numbe
 export async function insertAttachment(t: Tx, a: NewAttachment, quotaBytes: number, config: Pick<Config, "social">): Promise<AttachmentRef> {
   const lock = await lockForWrite(t, a.conversationId, a.uploaderId);
   await assertCanSend(t, lock, config);
+  if (lock.conversation.type === "agent_social" && groupsOn(config) && await isAgentGroup(t, a.conversationId)) throw new AppError(403, "forbidden");
   await t.query("select pg_advisory_xact_lock($1::int, hashtext($2::text))", [QUOTA_LOCK_CLASS, a.uploaderId]);
   if ((await usedBytes(t, a.uploaderId)) + a.size > quotaBytes) throw quotaExceeded();
   await releaseBlob(t, a.blobKey);
