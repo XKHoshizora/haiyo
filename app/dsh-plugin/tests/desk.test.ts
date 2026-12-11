@@ -101,6 +101,10 @@ function fakeSite(steps: string[] = []) {
       const content = JSON.stringify([p.said, p.answer]);
       const had = receipts.get(id);
       if (had !== undefined) return pageOk(had.content === content ? { seqs: had.seqs } : { refused: "invalid" });
+      // The route's rules: a continuation only after its predecessor; a first part must show something (a continuation may be blank).
+      if (p.more > 0 && !receipts.has(`${p.agentId}/${p.turn}/${p.more - 1}`)) return pageOk({ refused: "order" });
+      const shows = (s: unknown) => typeof s === "string" && /[^\s\p{Cc}\p{Default_Ignorable_Code_Point}\u{2800}]/u.test(s);
+      if (p.more === 0 && !shows(p.said) && !shows(p.answer)) return pageOk({ refused: "invalid" });
       const seqs: number[] = [];
       for (const text of [p.said, p.answer]) {
         if (typeof text === "string" && text !== "") {
@@ -515,7 +519,7 @@ describe("the desk session, on the main thread", () => {
       return { hold, held };
     };
 
-    test("kept on disk in order and sent oldest first, one at a time, each with the binding its session was made under", async () => {
+    test("kept on disk in order and sent oldest first within each binding, one at a time — each with the binding its session was made under; another binding is never held up", async () => {
       const d = await twoSessions();
       const { hold, held } = holding();
       site.next.push(hold);
@@ -523,12 +527,12 @@ describe("the desk session, on the main thread", () => {
       turnOf(d, "s-2", 1, "二", "答二");
       turnOf(d, "s-1", 2, "三", null, "aborted");
       await flush();
-      assert.equal(site.turns.length, 1, "one at a time");
       assert.deepEqual(waitingFile().waiting.map((t) => [t.turn, t.said, t.answer, t.connectionId, t.generation, t.sent]), [
         ["s-1/1", "一", "答一", "c-1", 1, 0],
-        ["s-2/1", "二", "答二", "c-2", 4, 0],
         ["s-1/2", "三", null, "c-1", 1, 0],
       ]);
+      // s-1's first is on its way: s-1's second waits behind it; s-2's went meanwhile.
+      assert.deepEqual(site.turns.map((t) => t.turn), ["s-1/1", "s-2/1"]);
       assert.deepEqual(d.status().agents["a-1"], { sessions: 1, waiting: 2, stuck: 0, writeFailed: false });
       held[0]!();
       await flush();
@@ -537,10 +541,27 @@ describe("the desk session, on the main thread", () => {
         ["s-2/1", "a-2", "c-2", 4],
         ["s-1/2", "a-1", "c-1", 1],
       ]);
-      assert.equal(site.maxInFlight, 1);
       assert.deepEqual(waitingFile().waiting, []);
-      assert.deepEqual(site.stored, ["一", "答一", "二", "答二", "三"]);
+      assert.deepEqual(site.stored, ["二", "答二", "一", "答一", "三"]);
       assert.equal(d.status().agents["a-1"]!.waiting, 0);
+    });
+
+    test("a binding that waits — paused, not allowed now, unreachable — holds up no other binding's turns; its own wait in their order", async () => {
+      const d = await twoSessions();
+      for (const refused of ["paused", "not_allowed", "unavailable"]) {
+        site.turns.length = 0;
+        site.next.push(() => pageOk({ refused }));
+        turnOf(d, "s-1", 10 + site.stored.length, `一 ${refused}`, null);
+        turnOf(d, "s-2", 10 + site.stored.length, `二 ${refused}`, null);
+        turnOf(d, "s-1", 20 + site.stored.length, `三 ${refused}`, null);
+        await flush();
+        assert.deepEqual(site.turns.map((t) => t.said), [`一 ${refused}`, `二 ${refused}`], refused);
+        assert.deepEqual(d.status().agents["a-1"]!.waiting, 2, refused);
+        clock.advance(30 * 60_000);
+        await flush();
+        assert.deepEqual(site.turns.map((t) => t.said), [`一 ${refused}`, `二 ${refused}`, `一 ${refused}`, `三 ${refused}`], refused);
+        assert.deepEqual([d.status().agents["a-1"]!.waiting, d.status().agents["a-1"]!.stuck], [0, 0], refused);
+      }
     });
 
     test("a passing failure is tried again later — 5 s, 10 s, 20 s … at most 5 min, never at once — and one taken puts the wait back to 5 s", async () => {
@@ -612,24 +633,75 @@ describe("the desk session, on the main thread", () => {
       assert.deepEqual(site.turns.map((p) => p.more), [0]);
     });
 
-    test("a continuation that would hold nothing the site shows (white space where a long text was cut) is not sent — the site would refuse it, and the turn with it; the rest numbered on without a gap", async () => {
+    test("every continuation is sent with its own number, one of white space alone included — the turn's text whole; a turn whose first part shows nothing is not sent, and counted as left only in DeepSeek Harness", async () => {
       const d = desk();
       await d.start({ agentId: "a-1" });
-      turnOf(d, "s-1", 1, `头${" ".repeat(300_000)}`, null);
+      const said = `头${" ".repeat(300_000)}`;
+      turnOf(d, "s-1", 1, said, null);
       await flush(60);
-      assert.deepEqual(site.turns.map((p) => p.more), [0]);
-      assert.ok(site.turns[0]!.said.startsWith("头"));
+      assert.deepEqual(site.turns.map((p) => p.more), [0, 1]);
+      assert.equal(site.turns[1]!.said.trim(), "");
+      assert.equal(site.turns.map((p) => p.said).join(""), said);
       site.turns.length = 0;
-      turnOf(d, "s-1", 2, `头${"​".repeat(70_000)}${" ".repeat(100_000)}尾`, `${"\n".repeat(70_000)}答`);
+      // Its first part all white space (the visible word only in a continuation): the site would refuse it — not sent.
+      turnOf(d, "s-1", 2, `${" ".repeat(300_000)}尾`, null);
       await flush(60);
-      assert.ok(site.turns.length >= 2);
-      assert.deepEqual(site.turns.map((p) => p.more), site.turns.map((_, i) => i));
-      assert.ok(site.turns.every((p) => /[^\s\p{Cc}\p{Default_Ignorable_Code_Point}]/u.test(`${p.said}${p.answer ?? ""}`)));
-      assert.ok(site.turns.at(-1)!.answer!.endsWith("答"));
+      assert.deepEqual(site.turns, []);
+      assert.deepEqual(d.status().agents["a-1"], { sessions: 1, waiting: 0, stuck: 1, writeFailed: false });
+    });
+
+    test("a continuation refused `order` (its predecessor not recorded there): the turn sent again from its first part — the site's receipts answer the repeats — then on; `order` again for that turn waits like a passing failure, never a loop", async () => {
+      const d = desk();
+      await d.start({ agentId: "a-1" });
+      const said = "字".repeat(150_000);
+      site.next.push((p) => site.accept(p), () => pageOk({ refused: "order" }));
+      turnOf(d, "s-1", 1, said, null);
+      await flush(60);
+      assert.deepEqual(site.turns.map((p) => p.more), [0, 1, 0, 1]);
+      assert.equal(site.stored.join(""), said, "stored once");
+      assert.deepEqual(waitingFile().waiting, []);
+      // Refused `order` twice for one turn: the second time it waits, as any passing failure does.
+      site.turns.length = 0;
+      site.next.push((p) => site.accept(p), () => pageOk({ refused: "order" }), (p) => site.accept(p), () => pageOk({ refused: "order" }));
+      turnOf(d, "s-1", 2, said, null);
+      await flush(60);
+      assert.deepEqual(site.turns.map((p) => p.more), [0, 1, 0, 1]);
+      assert.equal(d.status().agents["a-1"]!.waiting, 1);
+      clock.advance(4_999);
+      await flush();
+      assert.equal(site.turns.length, 4);
+      clock.advance(1);
+      await flush(60);
+      assert.deepEqual(site.turns.map((p) => p.more), [0, 1, 0, 1, 1]);
+      assert.deepEqual(waitingFile().waiting, []);
+    });
+
+    test("`not_allowed` gives nothing up (it may be this computer's clock): the binding's turns wait — 5 min, then longer, at most 30 min — and go when the site takes them", async () => {
+      const d = desk();
+      await d.start({ agentId: "a-1" });
+      site.next.push(() => pageOk({ refused: "not_allowed" }), () => pageOk({ refused: "not_allowed" }), () => pageOk({ refused: "not_allowed" }), () => pageOk({ refused: "not_allowed" }), () => pageOk({ refused: "not_allowed" }));
+      turnOf(d, "s-1", 1, "一", "答一");
+      await flush();
+      const tries = () => site.turns.length;
+      const waits: number[] = [];
+      for (let i = 0; i < 5; i++) {
+        const before = tries();
+        let waited = 0;
+        while (tries() === before) {
+          clock.advance(60_000);
+          await flush(3);
+          waited += 60_000;
+          assert.ok(waited <= 60 * 60_000, "tried again within the hour");
+        }
+        waits.push(waited / 60_000);
+        assert.deepEqual([d.status().agents["a-1"]!.stuck], [0]);
+      }
+      assert.deepEqual(waits, [5, 10, 20, 30, 30]);
+      assert.deepEqual(site.stored, ["一", "答一"]);
       assert.deepEqual(d.status().agents["a-1"], { sessions: 1, waiting: 0, stuck: 0, writeFailed: false });
     });
 
-    test("the binding gone — no key here for it, or the site's not_allowed — leaves that binding's waiting turns out, counted; other bindings go on; `invalid` leaves out that turn alone", async () => {
+    test("the binding gone — the key list here, read, has no key for its connection and generation — leaves that binding's waiting turns out, counted; other bindings go on; `invalid` leaves out that turn alone", async () => {
       const d = await twoSessions();
       const { hold, held } = holding();
       site.next.push(hold);
@@ -644,17 +716,12 @@ describe("the desk session, on the main thread", () => {
       assert.deepEqual(d.status().agents["a-1"], { sessions: 1, waiting: 0, stuck: 2, writeFailed: false });
       assert.deepEqual(waitingFile().stuck, { "a-1": 2 });
       assert.ok(!readFileSync(join(dir, "desk-waiting.json"), "utf8").includes("答三"), "kept as a count only");
-      // The site says the binding may not any more: the same.
-      site.next.push(() => pageOk({ refused: "not_allowed" }));
-      turnOf(d, "s-2", 2, "四", "答四");
-      await flush();
-      assert.equal(d.status().agents["a-2"]!.stuck, 1);
       // A turn the site will never take: that one alone; the next goes.
       site.next.push(() => pageOk({ refused: "invalid" }));
       turnOf(d, "s-2", 3, "五", null);
       turnOf(d, "s-2", 4, "六", null);
       await flush();
-      assert.deepEqual(d.status().agents["a-2"], { sessions: 1, waiting: 0, stuck: 2, writeFailed: false });
+      assert.deepEqual(d.status().agents["a-2"], { sessions: 1, waiting: 0, stuck: 1, writeFailed: false });
       assert.deepEqual(site.stored, ["二", "答二", "六"]);
       assert.ok(logs.some((l) => l === "desk turns left out why=gone count=2"));
       for (const l of logs) assert.ok(!/[一二三四五六答]/.test(l), l);
@@ -662,14 +729,14 @@ describe("the desk session, on the main thread", () => {
 
     test("a restart: what waited is read back from the file and sent — in order, with the connection and generation it was made under", async () => {
       const d1 = await twoSessions();
-      site.next.push(() => pageOk({ refused: "unavailable" }));
+      site.next.push(() => pageOk({ refused: "unavailable" }), () => pageOk({ refused: "unavailable" }));
       turnOf(d1, "s-1", 1, "一", "答一");
       turnOf(d1, "s-2", 1, "二", null);
       await flush();
       d1.dispose();
       clock.advance(600_000);
       await flush();
-      assert.equal(site.turns.length, 1, "nothing more from the one that went");
+      assert.equal(site.turns.length, 2, "nothing more from the one that went");
       site.turns.length = 0;
       const d2 = desk();
       await flush();

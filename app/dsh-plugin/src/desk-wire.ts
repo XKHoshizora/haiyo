@@ -72,18 +72,12 @@ function bytesOf(cp: string): number {
 
 /**
  * The requests a turn takes, in order: one when it fits; else continuations, each body at most `max` bytes, `said` from part 0 on, then
- * `answer`, never cut inside a code point. A part that carries no answer text says `answer: null` (nothing of the Agent's in it). A
- * continuation that would hold nothing visible (white space where a long text was cut) is not sent — the site would refuse it, and the
- * turn with it — and the rest are numbered on without a gap (a smaller number only shortens a body). A turn with nothing in it takes none.
- * Throws only when the fixed fields alone leave no room (never for a turn the recorder makes).
+ * `answer`, never cut inside a code point. A part that carries no answer text says `answer: null` (nothing of the Agent's in it). Every
+ * part is sent with its own number — one of white space alone too (the site keeps it: it is part of the text); only a FIRST part must show
+ * something (the waiting list leaves out a turn whose first part does not). A turn with nothing in it takes none. Throws only when the
+ * fixed fields alone leave no room (never for a turn the recorder makes).
  */
 export function partsOf(t: WireTurn, max = TURN_BODY_MAX): TurnPart[] {
-  return cut(t, max)
-    .filter((p) => visible(p.said) || visible(p.answer))
-    .map((p, more) => ({ ...p, more }));
-}
-
-function cut(t: WireTurn, max: number): TurnPart[] {
   const said = Array.from(t.said);
   const answer = t.answer === null ? null : Array.from(t.answer);
   if (said.length === 0 && (answer === null || answer.length === 0)) return [];
