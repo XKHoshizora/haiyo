@@ -17,9 +17,10 @@ import { scriptedGateway } from "./helpers/models.ts";
 import { closeAllSockets } from "./helpers/ws.ts";
 
 /**
- * Lane B, B3 (plan): an owner's others' points counted at the web search's pre-hold, the run's own hold included (D19: the
- * model part of the reply is counted before the lane's number, as `tools/web/hold.ts` counts it today), under the account lock;
- * the round raises nothing; the triggers' early check counts what is held too. The price of a search is 0.77 points here.
+ * Lane B, B3 (plan): an owner's others' points at the web search's pre-hold, by admission's one measure under the account lock
+ * (metering/others.ts `othersRoomFor`: settled use, the owner's other replies for others in flight, and the reply's own spend — its
+ * model as its hold shows it, its searches and this one); a reply whose search is refused goes on; the triggers' early check counts
+ * what is settled. The price of a search is 0.77 points here.
  */
 
 const lines: string[] = [];
@@ -68,11 +69,14 @@ const refusal = (p: Promise<unknown>) =>
   );
 
 describe("the pre-hold under the owner's number", () => {
+  // Admission's one measure (metering/others.ts `othersRoomFor`): settled use today + what the owner's other replies for others hold in
+  // flight + this reply's own spend — its model as its hold shows it (8.387 here), its searches so far (none) and this search (0.77) —
+  // below the number (20). Here 9.157 of its own: held while settled use is below 10.843, refused from it on.
   for (const lane of ["others", "proactive"] as const) {
-    it(`only what is used counts (lane ${lane}): 19.9 settled, with the run's own hold of 8.387 and the search's 0.77 beside it, is held below 20; at 20 settled it is refused`, async () => {
+    it(`what counts is settled use, the other replies' holds and its own spend with this search (lane ${lane}): 10.842999 settled beside its 8.387 and the 0.77 is held below 20; 10.843 reaches it and is refused`, async () => {
       for (const [settled, expected] of [
-        [19_900_000n, "held"],
-        [20_000_000n, "lane_budget"],
+        [10_842_999n, "held"],
+        [10_843_000n, "lane_budget"],
       ] as const) {
         const owner = await newOwner();
         const [a, b] = await agentsOf(app, db, owner, 2);
@@ -85,14 +89,19 @@ describe("the pre-hold under the owner's number", () => {
     });
   }
 
-  it("another running reply's hold does not count either, a proactive one beside an others' one", async () => {
-    const owner = await newOwner();
-    const [a, b] = await agentsOf(app, db, owner, 2);
-    await setOwnerLimit(db, owner.id, 20n * POINT);
-    const mine = await seedRun(db, { ownerId: owner.id, agent: a!, lane: "others", hold: 8_387_000n, admittedAt: NOON });
-    await seedRun(db, { ownerId: owner.id, agent: b!, lane: "proactive", hold: 10_900_000n, admittedAt: NOON });
-    // 8.387 + 10.9 held, and a search of 0.77: 20.057, but nothing of it is used yet.
-    expect(await refusal(preHold({ runId: mine, ownerId: owner.id, agent: a!, lane: "others" }))).toBe("held");
+  it("another running reply for others counts by what it holds, a proactive one beside an others' one: 10.8 held beside its 9.157 is below 20, 10.9 reaches it; an own reply's hold never counts", async () => {
+    for (const [lane, held, expected] of [
+      ["proactive", 10_800_000n, "held"],
+      ["proactive", 10_900_000n, "lane_budget"],
+      ["own", 10_900_000n, "held"],
+    ] as const) {
+      const owner = await newOwner();
+      const [a, b] = await agentsOf(app, db, owner, 2);
+      await setOwnerLimit(db, owner.id, 20n * POINT);
+      const mine = await seedRun(db, { ownerId: owner.id, agent: a!, lane: "others", hold: 8_387_000n, admittedAt: NOON });
+      await seedRun(db, { ownerId: owner.id, agent: b!, lane, hold: held, admittedAt: NOON });
+      expect([lane, held, await refusal(preHold({ runId: mine, ownerId: owner.id, agent: a!, lane: "others" }))]).toEqual([lane, held, expected]);
+    }
   });
 });
 

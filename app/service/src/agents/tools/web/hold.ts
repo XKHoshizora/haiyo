@@ -171,7 +171,12 @@ export async function holdSearch(
     /** The room the reply keeps on the free allowance for its last call (port-impl.ts `RunMoney.reserveMicro`). */
     reserveMicro: bigint;
   },
-  now: Date,
+  /**
+   * The moment the search is decided at, which decides the site day it is counted in. A function (what port-impl.ts passes: the wall
+   * clock) is asked once the owner's account is held, before the owner's number or pots are read, so a search just past the site's
+   * midnight is held against the new day, as admission's moment is (metering/admit.ts `admitRun`). A date is taken as given (tests).
+   */
+  now: Date | (() => Date),
 ): Promise<HeldSearch> {
   const web = config.tools.web;
   const { rows } = await t.query<{ source: string | null; charge_to: ChargeTo | null; money_rule: number; hold: string; web: string; web_charge: string }>(
@@ -193,18 +198,17 @@ export async function holdSearch(
   if (await budgetReachedWith(t, { conversationId: o.run.conversationId, ...o.lane }, o.agent, spent)) {
     throw new SearchRefused("lane_budget");
   }
+  // The owner's account held (the lock the pots take next), then the moment the search is decided at.
+  await lockAccount(t, o.run.ownerId);
+  const at = typeof now === "function" ? now() : now;
   // A reply somebody other than the owner caused: while the owner's one number leaves room for this search by admission's own
   // measure, the reply's own spend in it as its hold shows it — the same that holds its rounds (port-impl.ts `extend`), so the searches
-  // of one round, all made before the next is asked about, cannot carry it past the number either. Read under the account's lock,
-  // the moment taken once it is held.
-  if (o.lane.lane !== "own") {
-    await lockAccount(t, o.run.ownerId);
-    if (!(await othersRoomFor(t, config, o.run.ownerId, o.run.id, spent, new Date()))) throw new SearchRefused("lane_budget");
-  }
-  const { pots } = await lockPots(t, config, o.run.ownerId, now);
+  // of one round, all made before the next is asked about, cannot carry it past the number either.
+  if (o.lane.lane !== "own" && !(await othersRoomFor(t, config, o.run.ownerId, o.run.id, spent, at))) throw new SearchRefused("lane_budget");
+  const { pots } = await lockPots(t, config, o.run.ownerId, at);
   if (tool(pots, await readParts(t, o.run.ownerId, null, ledgerOn(config)), { run: o.run.id, cls: "AB", x: price }) === null) throw new SearchRefused("no_points");
   // Last of the rows it takes: the site's (see above).
-  const day = siteDay(now, config.siteTimezone);
+  const day = siteDay(at, config.siteTimezone);
   const estimate = BigInt(web.costMicroUsdPerSearch);
   const fuse = fuseMicroUsd(web);
   const taken = await takeFuse(t, day, estimate, fuse);

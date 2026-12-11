@@ -4293,7 +4293,7 @@ export class DbAgentPort implements AgentPort {
             threadSearchesPerSide: config.errands.threadSearchesPerSide,
           });
         }
-        return preHoldSearch(t, config, { run, agent, lane: { lane: state.lane, coversSeq: Number(state.covers_seq ?? 0) }, reserveMicro: money.reserveMicro }, new Date());
+        return preHoldSearch(t, config, { run, agent, lane: { lane: state.lane, coversSeq: Number(state.covers_seq ?? 0) }, reserveMicro: money.reserveMicro }, () => new Date());
       });
       if (held.at80) fuseLine(this.deps.log);
       return held;
