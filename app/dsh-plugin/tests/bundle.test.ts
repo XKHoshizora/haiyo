@@ -68,7 +68,9 @@ describe("the shipped bundles", { skip: built ? false : "dist/ not built — run
     });
     assert.equal(plugin.name, "haiyo-dsh-client");
     const plain = (v: unknown) => JSON.parse(JSON.stringify(v));
-    assert.deepEqual(plain(plugin.inject), ["slots", "connection", "uiWorkspace"]);
+    // DSH's workspace is not required: without it the page, the pairing and the chat load as ever (it is asked for when the button is pressed).
+    assert.deepEqual(plain(plugin.inject), ["slots", "connection"]);
+    assert.ok(!plain(plugin.inject).includes("uiWorkspace"));
     const registered: Array<[Record<string, unknown>, unknown]> = [];
     const slots = {
       inject: (_name: string, fn: () => unknown) => fn(),
@@ -306,11 +308,11 @@ describe("the shipped bundles", { skip: built ? false : "dist/ not built — run
 
   // ---- the desk session, the page's side -----------------------------------------------------------------------------------------
 
-  /** Every text of the page that says 「它」 — with the one phrase about DeepSeek Harness itself (「在它那里」: the app) taken out. */
-  const saysIt = (words: string[]) => words.map((w) => w.replace("按你在它那里的设置", "")).filter((w) => w.includes("它"));
+  /** Every text of the page that says 「它」: there must be none (an Agent is named; the app is named too). */
+  const saysIt = (words: string[]) => words.filter((w) => w.includes("它"));
   const oneAgent = (rows: unknown[] = []) => (x: Record<string, any>) => (x.agentId === undefined ? { agents: [{ agentId: "a-1", name: "小海" }] } : { messages: rows, older: false, latest: null });
-  const ABOUT = "小海 在这里能用这台电脑上的工具和文件。你在这里说的话和 小海 最后的回答会同步到 Haiyo，回答里引用的文件内容也在其中；过程不会。这段对话由 DeepSeek Harness 按你在它那里的设置保管。";
-  const WRITE_FAILED = "插件没能在这台电脑上保存记录；现在关掉 DeepSeek Harness 的话，还没同步的对话会只留在 DeepSeek Harness";
+  const ABOUT = "小海 在这里能用这台电脑上的工具和文件。你在这里说的话和 小海 最后的回答会同步到 Haiyo，回答里引用的文件内容也在其中；过程不会。这段对话由 DeepSeek Harness 按你在那里的设置保管。";
+  const WRITE_FAILED = "同步记录读写失败，对话暂时只留在 DeepSeek Harness";
 
   test("per Agent: 「在这里和 {name} 聊天」 in the fixed colours, what it means beside it, the turns waiting and those left only in DeepSeek Harness; the line over the chat; a desk row marked; one line at the foot naming the Agent — and 「它」 never for an Agent", async () => {
     const at = new Date().toISOString();
@@ -355,7 +357,7 @@ describe("the shipped bundles", { skip: built ? false : "dist/ not built — run
     assert.equal(p.timers.size, 0, "nothing left running");
   });
 
-  test("the button: the session made, then opened in the app's own window; each failure in plain words; if the app would not open it, where to find it", async () => {
+  test("the button: the session made, then opened in the app's own window; each failure in plain words; if the app would not open it, 「再打开一次」 opens that same session", async () => {
     const opened: string[] = [];
     let start: unknown = { ok: true, sessionId: "s-9" };
     let openFails = false;
@@ -401,9 +403,44 @@ describe("the shipped bundles", { skip: built ? false : "dist/ not built — run
     openFails = true;
     button(tree, "在这里和 小海 聊天").props.onClick();
     tree = await p.settle();
-    assert.ok(texts(tree).includes("已创建，在左边的会话列表里可以找到"));
+    // An empty session is not in DSH's sidebar: the owner is never sent there — the same session is opened again from here.
+    assert.ok(!texts(tree).some((w) => w.includes("会话列表")));
+    assert.ok(texts(tree).includes("这段对话已经建好，但没能打开"));
+    button(tree, "再打开一次").props.onClick();
+    tree = await p.settle();
+    assert.ok(texts(tree).includes("这段对话已经建好，但没能打开"), "still failing: still offered");
+    openFails = false;
+    button(tree, "再打开一次").props.onClick();
+    tree = await p.settle();
+    assert.deepEqual(opened, ["s-9", "s-10"]);
+    assert.equal(p.deskCalls().filter(([n]) => n === "desk-start").length, failures.length + 2, "no second session made");
+    assert.ok(!texts(tree).includes("再打开一次"));
     assert.deepEqual(saysIt(texts(tree)), []);
     p.unmount();
+  });
+
+  test("an Agent no longer listed — disconnected, deleted, its grant withdrawn — still has its counts shown, named as this computer kept it: on the chat's page and on the page to connect again", async () => {
+    let list: unknown = { agents: [{ agentId: "a-1", name: "小海" }], messages: [], older: false, latest: null };
+    let status: unknown = CONNECTED;
+    const desk = { agents: { "a-1": { sessions: 1, waiting: 1, stuck: 0 }, "a-9": { sessions: 2, waiting: 2, stuck: 3 } }, names: { "a-1": "小海", "a-9": "旧海" }, writeFailed: false };
+    const p = mount({ ...BASE, status: () => status, "chat-read": (x) => (x.agentId === undefined ? list : { messages: [], older: false, latest: null }), "desk-status": () => desk });
+    let words = texts(await p.settle());
+    for (const w of ["有 1 轮对话还没同步到 Haiyo", "有 2 轮和 旧海 的对话还没同步到 Haiyo", "有 3 轮和 旧海 的对话只留在了 DeepSeek Harness"]) assert.ok(words.includes(w), w);
+    p.unmount();
+    // No Agent may chat from here any more: the counts stay, each named.
+    list = { refused: "not_allowed" };
+    const q = mount({ ...BASE, "chat-read": () => list, "desk-status": () => desk });
+    words = texts(await q.settle());
+    for (const w of ["重新配对后可以在这里聊天", "有 1 轮和 小海 的对话还没同步到 Haiyo", "有 2 轮和 旧海 的对话还没同步到 Haiyo", "有 3 轮和 旧海 的对话只留在了 DeepSeek Harness"]) assert.ok(words.includes(w), w);
+    q.unmount();
+    // Not connected at all: the same, on the page to connect again; a count of an Agent whose name was never kept, named so.
+    status = { ...CONNECTED, connected: false };
+    const r = mount({ ...BASE, status: () => status, "desk-status": () => ({ ...desk, agents: { ...desk.agents, "a-0": { waiting: 4, stuck: 0 } }, writeFailed: true }) });
+    words = texts(await r.settle());
+    for (const w of ["连接 Haiyo", "有 1 轮和 小海 的对话还没同步到 Haiyo", "有 3 轮和 旧海 的对话只留在了 DeepSeek Harness", "有 4 轮和你的 Agent 的对话还没同步到 Haiyo", WRITE_FAILED]) assert.ok(words.includes(w), w);
+    assert.deepEqual(saysIt(words), []);
+    r.unmount();
+    assert.equal(r.timers.size, 0);
   });
 
   test("without the app's workspace to open a session in, the button makes nothing — it says this version cannot", async () => {
@@ -496,7 +533,14 @@ function mount(handlers: Record<string, Handler>, o: { uiWorkspace?: unknown } =
     inject: (_n: string, fn: () => unknown) => fn(),
     register: (e: Record<string, unknown>, c: unknown) => (e.name === "main" && (Page = c), () => {}),
   };
-  plugin.apply({ slots, connection: { rpc }, ...("uiWorkspace" in o ? { uiWorkspace: o.uiWorkspace } : {}), effect: (fn: () => unknown) => fn(), inject: (_n: string[], fn: (c: unknown) => unknown) => fn({ slots }) });
+  // DSH's context: its workspace reached through `get` (as a service not injected is), present only when `o` gives it.
+  plugin.apply({
+    slots,
+    connection: { rpc },
+    get: (name: string) => (name === "uiWorkspace" ? o.uiWorkspace : undefined),
+    effect: (fn: () => unknown) => fn(),
+    inject: (_n: string[], fn: (c: unknown) => unknown) => fn({ slots }),
+  });
   const root = r.react.createElement(Page, null);
   return {
     handlers,
