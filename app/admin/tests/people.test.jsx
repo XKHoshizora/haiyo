@@ -235,6 +235,46 @@ describe("停用账号 and 恢复账号", () => {
     expect(server.to("POST", "/api/admin/commands/person.disable")).toHaveLength(0);
   });
 
+  it.each([false, true])("the account has already changed by the time the proof arrives (restore %s); the receipt and the audit row say so", async (restore) => {
+    const command = restore ? "person.restore" : "person.disable";
+    const counts = { running: 0, queued: 0, errands: 0 };
+    const fields = restore ? { wasDisabled: false } : { ...counts, alreadyDisabled: true, sessions: 0 };
+    const result = restore ? fields : { alreadyDisabled: true, ended: counts, sessions: 0 };
+    const server = peopleServer({
+      [`GET /api/admin/people/${MIKA}`]: () => ({ json: { ...SUMMARY, disabled: restore } }),
+      [`GET /api/admin/people/${MIKA}/disable-preview`]: () => ({ json: { personId: MIKA, disabled: false, ...counts } }),
+      [`GET /api/admin/people/${MIKA}/audit`]: () => ({ json: { rows: [{ id: "1", command, at: SUMMARY.joinedAt, outcome: "ok", fields }], next: null } }),
+      [`POST /api/admin/commands/${command}`]: ({ body }) => receipt(body, command, { personId: MIKA, ...result }),
+    });
+    await openMika(server);
+    click(restore ? "恢复账号" : "停用账号");
+    await screen.findByTestId("proof");
+    prove();
+    click(restore ? "确认恢复" : "确认停用");
+    expect(await screen.findByText(restore ? /@mika 的账号原本就未停用 · 操作号/ : /@mika 的账号原已停用 · 已结束 0 个正在进行的回复/)).toBeTruthy();
+    click("完成");
+    fireEvent.click(screen.getByRole("tab", { name: "操作记录" }));
+    expect(await screen.findByText(restore ? "账号原本就未停用" : /账号原已停用，已结束 0 个正在进行的回复/)).toBeTruthy();
+  });
+
+  it("a wrong proof stops the disable and a new opening counts again", async () => {
+    let n = 0;
+    const server = peopleServer({
+      [`GET /api/admin/people/${MIKA}/disable-preview`]: () => ({ json: { personId: MIKA, disabled: false, running: ++n, queued: 0, errands: 0 } }),
+      "POST /api/admin/auth/two-factor/verify-totp": () => ({ status: 401, json: { error: "invalid_code" } }),
+    });
+    await openMika(server);
+    click("停用账号");
+    expect(await screen.findByText(/会立刻结束：1 个正在进行的回复/)).toBeTruthy();
+    prove();
+    click("确认停用");
+    expect(await screen.findByText("验证码不对或已过期，请重新输入")).toBeTruthy();
+    expect(server.to("POST", "/api/admin/commands/person.disable")).toHaveLength(0);
+    click("取消");
+    click("停用账号");
+    expect(await screen.findByText(/会立刻结束：2 个正在进行的回复/)).toBeTruthy();
+  });
+
   it("without people.disable neither the button nor the direct page without people.read can ask for a preview", async () => {
     const server = peopleServer({}, ["people.read"]);
     const { unmount } = renderApp(server, `/people/${MIKA}`);

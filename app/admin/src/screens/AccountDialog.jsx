@@ -54,7 +54,7 @@ export function AccountDialog({ person, restore, onReceipt, onClose }) {
       receiptLine={({ receipt: { result, operationId } }) => {
         const line = restore
           ? result.wasDisabled ? `已恢复 @${person.handle} 的账号` : `@${person.handle} 的账号原本就未停用`
-          : `${result.alreadyDisabled ? `@${person.handle} 的账号` : `已停用 @${person.handle} 的账号`} · ${disableResult({ ...result, ...result.ended })}`;
+          : `${result.alreadyDisabled ? `@${person.handle} 的账号原已停用` : `已停用 @${person.handle} 的账号`} · ${disableResult({ ...result.ended, sessions: result.sessions })}`;
         return `${line} · ${operationShort(operationId)}`;
       }}
       onReceipt={onReceipt}

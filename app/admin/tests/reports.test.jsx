@@ -145,6 +145,18 @@ describe("举报", () => {
     expect(calls[1].body).toEqual(calls[0].body);
   });
 
+  it("an open report on a disabled Agent can still be handled; when another operator has lifted the ban the receipt says so", async () => {
+    const server = reports({
+      [`GET ${BASE}`]: () => page([{ ...ROW, disabled: true }]),
+      "POST /api/admin/commands/agent.enable": ({ body }) => receipt(body, "agent.enable", { agentId: ROW.agentId, wasDisabled: false }),
+    });
+    expect(await screen.findByText("已停用")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "按停用处理" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "停用这个 Agent" })).toBeNull();
+    await confirm(server, await open("恢复 Agent"), "确认恢复", "agent.enable");
+    expect(await screen.findByText(/这个 Agent 原本就未停用 · 操作号/)).toBeTruthy();
+  });
+
   it("a decision already made in another tab is said plainly", async () => {
     const server = reports({ "POST /api/admin/commands/report.dismiss": () => ({ status: 409, json: { error: "already_handled" } }) });
     await confirm(server, await open("驳回举报"), "确认驳回", "report.dismiss");
