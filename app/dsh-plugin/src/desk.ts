@@ -95,6 +95,8 @@ export class Desk {
   /** The section registered per remembered session: on which live agent, and how to take it away. */
   private readonly live = new Map<string, { agent: object; dispose: () => void }>();
   private readonly gathered = new Map<string, Gathered>();
+  /** The plugin went: a start still under way puts nothing anywhere, an event late in arriving is not heard. */
+  private disposed = false;
 
   constructor(o: DeskOptions) {
     this.o = o;
@@ -128,6 +130,7 @@ export class Desk {
 
   /** The plugin goes: no more requests; every section it put on a live agent taken away again (a later load puts it back). */
   dispose(): void {
+    this.disposed = true;
     this.queue.stop();
     for (const { dispose } of this.live.values()) {
       try {
@@ -165,8 +168,10 @@ export class Desk {
       const sessions = this.service("sessions");
       if (!has(controller, "create") || !has(titles, "rename") || !has(sessions, "get")) return this.failed("no_service");
 
+      // (After every wait below: the plugin may have gone meanwhile — then nothing more is put anywhere.)
       // 1. Who the Agent is, and the binding that said so (the worker restarting or too slow: a passing failure).
       const asked = await this.o.ask("self", { agentId });
+      if (this.disposed) return this.failed("internal");
       const told = asked.ok ? deskOutcome(asked.value, selfReplyOf) : ({ ok: false, why: "unavailable" } as const);
       if (!told.ok) return this.failed(told.why);
       const self = told.value;
@@ -175,11 +180,13 @@ export class Desk {
       // 2. The session, by DSH's own creation path (what 「新会话」 does), in the first workspace of the sidebar.
       step = "create";
       const sessionId = await this.create(controller as SessionController);
+      if (this.disposed) return this.failed("internal");
       if (sessionId === null) return this.failed("create");
 
       // 3. The one section, on the live agent that creation made.
       step = "section";
       const agent = await this.liveAgent(sessionId, controller as SessionController);
+      if (this.disposed) return this.failed("internal");
       if (agent === null || !this.attach(sessionId, agent, snapshot)) return this.failed("section");
 
       // 4. Remembered here — or the section goes again and nothing is opened.
@@ -211,7 +218,7 @@ export class Desk {
   /** `agent/created {agent, source}`: a remembered session's new live agent (any source) gets the section. Never throws. */
   onAgentCreated(payload: unknown): void {
     try {
-      if (!isRecord(payload) || typeof payload.agent !== "object" || payload.agent === null) return;
+      if (this.disposed || !isRecord(payload) || typeof payload.agent !== "object" || payload.agent === null) return;
       const id = (payload.agent as LiveAgent).id;
       if (typeof id !== "string") return;
       const snapshot = this.snapshots.get(id);
@@ -227,6 +234,7 @@ export class Desk {
    */
   onSessionEvent(session: unknown, ev: unknown): void {
     try {
+      if (this.disposed) return;
       const sessionId = typeof session === "object" && session !== null ? (session as { id?: unknown }).id : undefined;
       if (typeof sessionId !== "string") return;
       const snapshot = this.snapshots.get(sessionId);
@@ -237,8 +245,9 @@ export class Desk {
       switch (ev.type) {
         case "user/message": {
           // What the person typed — and only that: the runtime context, the skill catalogue, the time, a reference's content are
-          // messages of other kinds (measured), and never leave the computer.
-          if (!isRecord(data.source) || data.source.kind !== "user") return;
+          // messages of other kinds (measured), and never leave the computer. A submission made for someone else (its source names a
+          // principal) is not the owner's words either, whatever its kind.
+          if (!isRecord(data.source) || data.source.kind !== "user" || data.source.principal !== undefined) return;
           const text = textOf(data.content);
           if (text !== "") g().said.push(text);
           return;

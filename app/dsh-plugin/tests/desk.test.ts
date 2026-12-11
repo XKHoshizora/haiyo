@@ -299,6 +299,46 @@ describe("the desk session, on the main thread", () => {
       assert.ok(logs.every((l) => /^desk start failed why=[a-z_]+$/.test(l)), logs.join("\n"));
     });
 
+    test("the plugin going while a start is under way: what comes back after it — who the Agent is, the session made, its live agent — puts no section on it, remembers nothing, names nothing", async () => {
+      for (const late of ["self", "create", "agent"] as const) {
+        const d = desk();
+        let release: () => void = () => {};
+        const gate = new Promise<void>((r) => (release = r));
+        const ask = site.ask;
+        const create = dsh.services.sessionController.create;
+        const resolveAgent = dsh.services.sessionController.resolveAgent;
+        const agents = dsh.services.agents;
+        if (late === "self") site.ask = async (name, payload) => (await gate, ask(name, payload));
+        if (late === "create") dsh.services.sessionController.create = async (o: Record<string, unknown>) => (await gate, create(o));
+        if (late === "agent") {
+          dsh.services.agents = { get: () => undefined };
+          dsh.services.sessionController.resolveAgent = async (id: string) => (await gate, resolveAgent(id));
+        }
+        const started = d.start({ agentId: "a-1" });
+        await flush();
+        d.dispose();
+        release();
+        assert.equal((await started).ok, false, late);
+        for (const a of dsh.agents.values()) assert.equal(a.sections.length, 0, late);
+        assert.deepEqual(remembered(), {}, late);
+        assert.equal(dsh.titles.size, 0, late);
+        site.ask = ask;
+        dsh.services.sessionController.create = create;
+        dsh.services.sessionController.resolveAgent = resolveAgent;
+        dsh.services.agents = agents;
+      }
+      // Nor does a gone plugin hear its events.
+      const d = desk();
+      await d.start({ agentId: "a-1" });
+      d.dispose();
+      const resumed = new FakeAgent("s-4");
+      d.onAgentCreated({ agent: resumed, source: "resume" });
+      turnOf(d, "s-4", 1, "关掉之后说的", "回答");
+      await flush();
+      assert.equal(resumed.sections.length, 0);
+      assert.equal(site.turns.length, 0);
+    });
+
     test("the snapshot that cannot be written: `write`, the section taken away again, the session not named", async () => {
       const blocked = join(dir, "not-a-folder");
       writeFileSync(blocked, "x");
@@ -424,6 +464,23 @@ describe("the desk session, on the main thread", () => {
           ["s-1/10", "在吗", null],
         ],
       );
+    });
+
+    test("a message submitted for someone else (its source names a principal) is never the owner's words, though its kind is `user`", async () => {
+      const d = await started();
+      const s = { id: "s-1" };
+      d.onSessionEvent(s, starts(1));
+      d.onSessionEvent(s, ev("user/message", { id: "m-x", role: "user", content: [{ type: "text", text: "SOMEONE ELSE'S WORDS" }], source: { kind: "user", principal: "p-other", rpcId: "r-2" } }));
+      d.onSessionEvent(s, typed("我自己说的"));
+      d.onSessionEvent(s, answers(1, [{ type: "text", text: "好的" }]));
+      d.onSessionEvent(s, ends(1));
+      // Only words for someone else in a turn: nothing of it recorded.
+      d.onSessionEvent(s, ev("user/message", { id: "m-y", role: "user", content: [{ type: "text", text: "ONLY SOMEONE ELSE" }], source: { kind: "user", principal: "p-other" } }));
+      d.onSessionEvent(s, answers(2, [{ type: "text", text: "回答别人" }]));
+      d.onSessionEvent(s, ends(2));
+      await flush();
+      assert.deepEqual(site.turns.map((t) => [t.turn, t.said, t.answer]), [["s-1/1", "我自己说的", "好的"]]);
+      assert.ok(!JSON.stringify(site.turns).includes("SOMEONE ELSE"));
     });
 
     test("another session's events — a session never started here, a sub-agent's own — are recorded never and not even looked at", async () => {
