@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { deskOutcome, isId, selfReplyOf, type DeskRefusal } from "./chat-shape.ts";
 import { DeskQueue } from "./desk-queue.ts";
 import { SnapshotFile, type Snapshot } from "./desk-store.ts";
+import { visible } from "./desk-wire.ts";
 import { isRecord, type DeskName, type PageResult } from "./protocol.ts";
 import { realClock, type Clock } from "./supervisor.ts";
 
@@ -265,10 +266,11 @@ export class Desk {
     const turnId = data.turn;
     if (g === undefined || (typeof turnId !== "string" && !(typeof turnId === "number" && Number.isFinite(turnId)))) return;
     const said = g.said.join("\n\n");
-    if (said.trim() === "") return;
+    // (Nothing the site would show — white space, a zero-width character — is nothing typed.)
+    if (!visible(said)) return;
     // The answer only of a turn that completed and was not cut off: a stopped, failed or cut-off turn records the owner's words alone.
     const completed = isRecord(data.reason) && data.reason.kind === "completed";
-    const answer = completed && g.last !== null && !g.last.interrupted && g.last.text.trim() !== "" ? g.last.text : null;
+    const answer = completed && g.last !== null && !g.last.interrupted && visible(g.last.text) ? g.last.text : null;
     this.queue.add({
       agentId: snapshot.agentId,
       connectionId: snapshot.connectionId,

@@ -405,10 +405,13 @@ describe("the desk session, on the main thread", () => {
       d.onSessionEvent(s, typed("再来"));
       d.onSessionEvent(s, answers(7, [{ type: "text", text: "被打断的" }], true));
       d.onSessionEvent(s, ends(7, "completed"));
-      // Nothing the person typed (a programmatic run of another kind only): nothing recorded.
+      // Nothing the person typed (a programmatic run of another kind only), or nothing the site would show: nothing recorded.
       d.onSessionEvent(s, typed("A SCHEDULED PROMPT", "scheduler"));
       d.onSessionEvent(s, answers(8, [{ type: "text", text: "定时的回答" }]));
       d.onSessionEvent(s, ends(8));
+      turnOf(d, "s-1", 9, " ​\n", "回答");
+      // An answer of white space only is no answer.
+      turnOf(d, "s-1", 10, "在吗", " \n ");
       await flush();
       assert.deepEqual(
         site.turns.map((t) => [t.turn, t.said, t.answer]),
@@ -418,6 +421,7 @@ describe("the desk session, on the main thread", () => {
           ["s-1/5", "第 5 轮", null],
           ["s-1/6", "第 6 轮", null],
           ["s-1/7", "再来", null],
+          ["s-1/10", "在吗", null],
         ],
       );
     });
@@ -549,6 +553,23 @@ describe("the desk session, on the main thread", () => {
       turnOf(d, "s-1", 2, "字".repeat(60_000), "答".repeat(20_000));
       await flush();
       assert.deepEqual(site.turns.map((p) => p.more), [0]);
+    });
+
+    test("a continuation that would hold nothing the site shows (white space where a long text was cut) is not sent — the site would refuse it, and the turn with it; the rest numbered on without a gap", async () => {
+      const d = desk();
+      await d.start({ agentId: "a-1" });
+      turnOf(d, "s-1", 1, `头${" ".repeat(300_000)}`, null);
+      await flush(60);
+      assert.deepEqual(site.turns.map((p) => p.more), [0]);
+      assert.ok(site.turns[0]!.said.startsWith("头"));
+      site.turns.length = 0;
+      turnOf(d, "s-1", 2, `头${"​".repeat(70_000)}${" ".repeat(100_000)}尾`, `${"\n".repeat(70_000)}答`);
+      await flush(60);
+      assert.ok(site.turns.length >= 2);
+      assert.deepEqual(site.turns.map((p) => p.more), site.turns.map((_, i) => i));
+      assert.ok(site.turns.every((p) => /[^\s\p{Cc}\p{Default_Ignorable_Code_Point}]/u.test(`${p.said}${p.answer ?? ""}`)));
+      assert.ok(site.turns.at(-1)!.answer!.endsWith("答"));
+      assert.deepEqual(d.status().agents["a-1"], { sessions: 1, waiting: 0, stuck: 0, writeFailed: false });
     });
 
     test("the binding gone — no key here for it, or the site's not_allowed — leaves that binding's waiting turns out, counted; other bindings go on; `invalid` leaves out that turn alone", async () => {
