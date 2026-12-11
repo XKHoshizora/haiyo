@@ -1,7 +1,7 @@
 // Whole conversations, split before any call (docs/acceptance/agent-friends/groups.md). No database and no owner data: both halves
 // are authored here. The offline check sends nothing. A measurement prints only counts, never a state, an answer or an error body.
 import { createJudge, type Answer } from "../src/judge/client.ts";
-import { answeredAll, type TranscriptLine } from "../src/agents/friends/continue.ts";
+import { answeredAll, HUSH, YES, type TranscriptLine } from "../src/agents/friends/continue.ts";
 import { candidates, GROUP_OPTIONS, groupQuestions, groupState, waitingAfter } from "../src/agents/friends/group-decision.ts";
 
 const halves = [
@@ -35,15 +35,23 @@ async function measure(half: number) {
       }));
       const a = roster[0]!, b = roster[1]!, c = roster.at(-1)!;
       const lines: TranscriptLine[] = [];
-      let pending: string[] = [];
+      let pending: string[] = [], owed: string[] = [];
       const say = async (writer: string, text: string, asked: string[] | "all" = [], stop = false) => {
         const agent = roster.find((m) => m.id === writer);
         if (agent) {
+          // The transcript is fixed, even after a missed question. Check that it never scripts an Agent nobody asked,
+          // and count the omission where it occurred instead of crediting a later answer for a request the judge missed.
+          if (!owed.includes(writer)) throw new Error("unexpected speaker in the calibration set");
+          owed = owed.filter((id) => id !== writer);
           agent.last = size + lines.length;
           pending = pending.filter((id) => id !== writer);
-        } else pending = [];
+        } else {
+          owed = [];
+          pending = [];
+        }
         const options = candidates(roster, writer, text, []).slice(0, GROUP_OPTIONS);
         const wanted = asked === "all" ? options.map((m) => m.id) : asked;
+        owed = [...new Set([...wanted, ...owed])];
         const latest = { name: agent?.name ?? writer, text, agent: Boolean(agent) };
         const state = groupState(options, { earlier: lines.slice(-15), latest });
         const questions = groupQuestions(options, !agent);
@@ -54,10 +62,11 @@ async function measure(half: number) {
         counts.judgements++;
         if (!answers || !answeredAll(answers, questions)) counts.failed++;
         const next = waitingAfter(options, pending, answers, !agent);
-        counts.missed += wanted.filter((id) => !next.includes(id)).length;
-        counts.wrong += next.filter((id) => !wanted.includes(id) && !pending.includes(id)).length;
-        if (stop && next.length) counts.afterStop++;
-        if (!pending.length && !wanted.length && next.length) counts.unasked++;
+        counts.missed += owed.filter((id) => !next.includes(id)).length;
+        counts.wrong += next.filter((id) => !owed.includes(id)).length;
+        const hush = answers?.get(HUSH);
+        if (stop && (next.length || hush?.type !== "noul" || hush.p < YES)) counts.afterStop++;
+        if (!owed.length && next.length) counts.unasked++;
         pending = next;
       };
       const host = half ? "Robin" : "Jo";
@@ -68,8 +77,11 @@ async function measure(half: number) {
       await say(a.id, words[4]!);
       await say(b.id, words[5]!);
       await say(host, words[6]!, "all");
-      await say(a.id, `${words[7]} @${b.handle} ${words[1]}`, [b.id]);
-      await say(b.id, words[2]!);
+      // In groups of seven or eight the two recent speakers may both fall outside the six. Draw from the annotated
+      // list, never from the response under test, so that both measurements replay the same conversations.
+      const first = roster[Number(owed[0])]!, next = roster[Number(owed[1])]!;
+      await say(first.id, `${words[7]} @${next.handle} ${words[1]}`, [next.id]);
+      await say(next.id, words[2]!);
       await say(host, words[8]!, [], true);
       await say(host, words[9]!);
       await say("Pat", words[10]!);
