@@ -57,12 +57,15 @@ interface Services {
 
 let connection: Connection | undefined;
 let services: Services | undefined;
+/** DSH's workspace service as an optional injection handed it (a second way in beside `get`: whichever the host version offers). */
+let injectedWorkspace: Workspace | undefined;
 
 /**
  * DSH's workspace, looked up when the desk's button is pressed — never required: the page, the pairing and the chat load without it. Absent
  * (another version of the app), or failing to be looked up: none, and the button says this version cannot.
  */
 function workspaceNow(): Workspace | undefined {
+  if (injectedWorkspace !== undefined) return injectedWorkspace;
   try {
     const w = services?.get?.("uiWorkspace");
     return typeof w === "object" && w !== null ? (w as Workspace) : undefined;
@@ -1019,6 +1022,16 @@ export function apply(ctx: ClientContext): void {
   connection = ctx.connection;
   // (DSH's workspace is asked for only when the desk's button is pressed: `workspaceNow`.)
   services = ctx;
+  // Optional, never required: a host without the service still gets the page (the button then says it is not supported).
+  try {
+    ctx.inject(["uiWorkspace"], (child) => {
+      const w = (child as unknown as { uiWorkspace?: unknown }).uiWorkspace;
+      if (typeof w === "object" && w !== null) injectedWorkspace = w as Workspace;
+      return () => void (injectedWorkspace = undefined);
+    });
+  } catch {
+    // no optional injection here: `get` is asked when the button is pressed
+  }
   ctx.effect(() => {
     try {
       ctx.inject(["layout"], (page) => {
