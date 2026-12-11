@@ -1,9 +1,9 @@
 import { ledgerOn } from "../../../images/settings.ts";
-import { MICRO_PER_POINT, siteDay } from "../../../accounts/store.ts";
+import { lockAccount, MICRO_PER_POINT, siteDay } from "../../../accounts/store.ts";
 import type { Config } from "../../../config.ts";
 import type { Db, Tx } from "../../../db.ts";
 import type { ChargeTo } from "../../../metering/admit.ts";
-import { othersAdmissible } from "../../../metering/others.ts";
+import { othersRoomFor } from "../../../metering/others.ts";
 import { fuseCost, inBand, searchCharge, tool } from "../../../metering/pool.ts";
 import { classOf, lockPots, readParts } from "../../../metering/wallet.ts";
 import { budgetReachedWith, type Lane } from "../../runs.ts";
@@ -150,9 +150,9 @@ export async function recordSearchCost(db: Db, held: HeldSearch, actual: bigint 
  * 2. the money, each bound its own refusal (`RefusedBy`): the model part of the reply so far at its bound (a site model's
  *    hold, less the room kept on `AB` for a last call, `reserveMicro`, and less its searches; 0 for a provider's model),
  *    with what its searches are charged so far and this one's price, within `TOOLS.maxPoints` (`reply_cap`); no chain budget
- *    reached (runs.ts `budgetReachedWith`; `lane_budget`), and for a reply somebody other than the owner caused, others' use
- *    of the owner's Agents today still below the owner's one number (metering/others.ts `othersAdmissible`, the measure
- *    admission decides by, under the account lock; `lane_budget`); and the price held whole on the owner's pots beside every promise (pool.ts
+ *    reached (runs.ts `budgetReachedWith`; `lane_budget`), and for a reply somebody other than the owner caused, room left by
+ *    the owner's one number for that same spend beside others' use today and what the owner's other replies for others hold
+ *    (metering/others.ts `othersRoomFor`, admission's measure, under the account lock; `lane_budget`); and the price held whole on the owner's pots beside every promise (pool.ts
  *    `tool`, class `AB` whatever the model's tier — the allowance first at settlement —, under the account lock: so a
  *    search is never paid by forgiveness; `no_points`);
  * 3. today's money fuse of the whole site (`takeFuse`, at the configured estimate) — past it, refused (`site_fuse`, and
@@ -193,8 +193,14 @@ export async function holdSearch(
   if (await budgetReachedWith(t, { conversationId: o.run.conversationId, ...o.lane }, o.agent, spent)) {
     throw new SearchRefused("lane_budget");
   }
-  // A reply somebody other than the owner caused: while others' use of the owner's Agents today is below the owner's one number.
-  if (o.lane.lane !== "own" && !(await othersAdmissible(t, config, o.run.ownerId, now))) throw new SearchRefused("lane_budget");
+  // A reply somebody other than the owner caused: while the owner's one number leaves room for this search by admission's own
+  // measure, the reply's own spend in it as its hold shows it — the same that holds its rounds (port-impl.ts `extend`), so the searches
+  // of one round, all made before the next is asked about, cannot carry it past the number either. Read under the account's lock,
+  // the moment taken once it is held.
+  if (o.lane.lane !== "own") {
+    await lockAccount(t, o.run.ownerId);
+    if (!(await othersRoomFor(t, config, o.run.ownerId, o.run.id, spent, new Date()))) throw new SearchRefused("lane_budget");
+  }
   const { pots } = await lockPots(t, config, o.run.ownerId, now);
   if (tool(pots, await readParts(t, o.run.ownerId, null, ledgerOn(config)), { run: o.run.id, cls: "AB", x: price }) === null) throw new SearchRefused("no_points");
   // Last of the rows it takes: the site's (see above).

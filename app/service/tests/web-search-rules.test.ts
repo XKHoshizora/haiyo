@@ -13,7 +13,7 @@ import { holdSearch, recordSearchCost, SearchRefused, SITE_SCOPE } from "../src/
 import { WEB_LANE_BUDGET, WEB_NO_MONEY, WEB_QUERY_PRIVATE, WEB_REPLY_CAP, WEB_SITE_DAY } from "../src/agents/tools/web/tool.ts";
 import type { Config, WebSearchConfig } from "../src/config.ts";
 import { admitRun } from "../src/metering/admit.ts";
-import { OthersLimit, othersUseToday } from "../src/metering/others.ts";
+import { othersUseToday } from "../src/metering/others.ts";
 import { settle } from "../src/metering/settle.ts";
 import { webEngineOf } from "../src/app.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
@@ -495,7 +495,7 @@ describe("each lane's own budget sees the search: before it is spent, and after"
     expect([metricLines("web_refused_lane_budget"), metricLines("web_refused_no_points")]).toEqual([[], []]);
   });
 
-  it("between rounds a provider model's reply for someone else goes on as the owner's own while the owner's number leaves room for its chain and what its searches were charged; once they reach it, the next call is its last", async () => {
+  it("between rounds a provider model's reply for someone else goes on as the owner's own while the owner's number leaves room for its chain and what its searches were charged; once they reach it, its search is refused and its next call is its last", async () => {
     const gateway = scriptedGateway();
     const { owner, agent } = await owned("bge", "provider");
     const { g, mia } = await groupWith(owner, "bge", [agent.id]);
@@ -507,12 +507,12 @@ describe("each lane's own budget sees the search: before it is spent, and after"
     await searchRun(worker, gateway);
     expect(gateway.calls[1]!.toolChoice).not.toBe("none");
     expect(gateway.calls[1]!.system.endsWith(FINAL_LINE)).toBe(false);
-    // The next reply: the day so far is the two chains' twelve and the first search; the number one search more. Its search is made
-    // (below the number before it), and what it was charged reaches the number: its next call is its last.
-    await db.query("update accounts set others_points_micro = $2 where principal_id = $1", [owner.id, (12_000_000n + 2n * PRICE).toString()]);
+    // The next reply, the number twelve: admitted below it (the first chain's six and its search), then its own chain's six reach it —
+    // its search is refused (it would carry the day further past), and its next call is its last.
+    await db.query("update accounts set others_points_micro = $2 where principal_id = $1", [owner.id, (12n * POINT).toString()]);
     await say(mia, g, `@${agent.handle} 上海呢？`);
-    expect(await searchRun(worker, gateway, ["上海 天气"])).toMatchObject([{ results: expect.any(Array) }]);
-    expect(engine.queries).toEqual([QUERY, "上海 天气"]);
+    expect(await searchRun(worker, gateway, ["上海 天气"])).toEqual([{ error: WEB_LANE_BUDGET }]);
+    expect(engine.queries).toEqual([QUERY]);
     expect(gateway.calls[3]!.toolChoice).toBe("none");
     expect(gateway.calls[3]!.system.endsWith(FINAL_LINE)).toBe(true);
   });
@@ -542,33 +542,72 @@ describe("the pre-hold under the owner's one number", () => {
     });
   const webOf = async (id: string) => (await db.query<{ n: number; m: string; c: string | null }>("select web_searches as n, web_micro::text as m, charge_to as c from agent_runs where id = $1", [id])).rows[0]!;
 
-  it("a search of a reply for others is refused once others' use of the owner's Agents today has reached the owner's number: settled charges count, a running reply's held search does not", async () => {
+  /** Sets the owner's number for others' use to `micro` (as the use page's PUT stores it). */
+  const numberOf = (ownerId: string, micro: bigint) => db.query("update accounts set others_points_micro = $2 where principal_id = $1", [ownerId, micro.toString()]);
+
+  it("a search of a reply for others is held to the owner's number by admission's own measure: settled use, what the owner's other replies for others hold, and its own spend — its model as its hold shows it, its searches so far and this one", async () => {
     const owner = await signUp(app, "bgnum");
     await grant(db, owner.id, 10n * POINT);
     const agent = await meteredAgent(app, db, owner, PAID);
     const g1 = await group(app, owner, "一", [await signUp(app, "bgnum_a"), await signUp(app, "bgnum_b")]);
     const g2 = await group(app, owner, "二", [await signUp(app, "bgnum_c"), await signUp(app, "bgnum_d")]);
-    // Both replies are admitted before the number is lowered: since 2026-12-09 admission counts what the owner's other replies for
-    // others hold in flight (metering/others.ts `othersAdmission`), so under a number of 1 the second would be held back behind the
-    // first. The search's own pre-hold still counts settled use only — what this test is about.
-    const admitted = { others: await admittedIn(owner.id, agent, g1, "others"), proactive: await admittedIn(owner.id, agent, g2, "proactive") };
-    expect((await api(app, owner, "PUT", "/api/me/others-limits", { points: "1" })).status).toBe(200);
-    for (const lane of ["others", "proactive"] as const) {
-      const r = { runId: admitted[lane], ownerId: owner.id, agentId: agent.agentId, conversationId: lane === "others" ? g1 : g2, lane };
-      // Its own search, held: nothing is settled yet, so the next one is held too (holds are no use).
-      await preHold(r, {}, webConfig());
-      await preHold(r, {}, webConfig());
-      expect([lane, (await webOf(r.runId)).n]).toEqual([lane, 2]);
-    }
-    // A point settled today: every search of a reply for others is refused now, the owner's own is not.
+    // Each reply is admitted holding two points for its model (10 000 tokens in, 1 000 out).
+    const others = await admittedIn(owner.id, agent, g1, "others");
+    const r = { runId: others, ownerId: owner.id, agentId: agent.agentId, conversationId: g1, lane: "others" as const };
+    // One point left beside its model's two: one search (0.77035) fits; a second, with the first held, does not.
+    await numberOf(owner.id, 3n * POINT);
+    await preHold(r, {}, webConfig());
+    await expect(preHold(r, {}, webConfig())).rejects.toMatchObject({ by: "lane_budget" });
+    expect(await webOf(others)).toMatchObject({ n: 1, m: PRICE.toString() });
+    // Another of the owner's replies for others in flight counts by what it holds (2 + 0.77035): 2.77035 + 2 + 0.77035 is within 6, not
+    // within 5.5.
+    await numberOf(owner.id, 10n * POINT);
+    const proactive = await admittedIn(owner.id, agent, g2, "proactive");
+    const p = { runId: proactive, ownerId: owner.id, agentId: agent.agentId, conversationId: g2, lane: "proactive" as const };
+    await numberOf(owner.id, 5_500_000n);
+    await expect(preHold(p, {}, webConfig())).rejects.toMatchObject({ by: "lane_budget" });
+    await numberOf(owner.id, 6n * POINT);
+    await preHold(p, {}, webConfig());
+    expect((await webOf(proactive)).n).toBe(1);
+    // Settled use counts: the next search of either would come to 2.77035 + 3.5407 = 6.31105, within 7 — a point settled today
+    // carries it past, and it is refused; the owner's own reply's search never is.
+    await numberOf(owner.id, 7n * POINT);
     await paidReply(db, { agentId: agent.agentId, ownerId: owner.id, conversationId: g1, lane: "proactive", micro: POINT });
-    for (const lane of ["others", "proactive"] as const) {
-      const id = (await db.query<{ id: string }>("select id from agent_runs where conversation_id = $1 and lane = $2 and status = 'running'", [lane === "others" ? g1 : g2, lane])).rows[0]!.id;
-      await expect(preHold({ runId: id, ownerId: owner.id, agentId: agent.agentId, conversationId: lane === "others" ? g1 : g2, lane }, {}, webConfig())).rejects.toMatchObject({ by: "lane_budget" });
-    }
+    for (const x of [r, p]) await expect(preHold(x, {}, webConfig())).rejects.toMatchObject({ by: "lane_budget" });
+    await numberOf(owner.id, POINT);
     const own = { runId: await admittedIn(owner.id, agent, agent.conversationId, "own"), ownerId: owner.id, agentId: agent.agentId, conversationId: agent.conversationId, lane: "own" as const };
     await preHold(own, {}, webConfig());
     expect((await webOf(own.runId)).n).toBe(1);
+  });
+
+  it("on a provider's model too: one point left beside its chain's six, one search fits and a second does not", async () => {
+    const owner = await signUp(app, "bgprov");
+    await grant(db, owner.id, 10n * POINT);
+    const provider = (await api(app, owner, "POST", "/api/providers", providerBody({ models: [{ name: "own-1", contextTokens: 32000 }] }))).json;
+    const agent = await meteredAgent(app, db, owner, { source: "provider", providerId: provider.id, model: "own-1" });
+    const g = await group(app, owner, "三", [await signUp(app, "bgprov_a"), await signUp(app, "bgprov_b")]);
+    const r = { runId: await admittedIn(owner.id, agent, g, "others"), ownerId: owner.id, agentId: agent.agentId, conversationId: g, lane: "others" as const };
+    await numberOf(owner.id, 7n * POINT);
+    await preHold(r, {}, webConfig());
+    await expect(preHold(r, {}, webConfig())).rejects.toMatchObject({ by: "lane_budget" });
+    expect(await webOf(r.runId)).toEqual({ n: 1, m: PRICE.toString(), c: null });
+  });
+
+  it("two searches in one round of a member's call, one point left: the first is made, the second refused as over the number (its line, its metric), and the reply goes on", async () => {
+    const gateway = scriptedGateway();
+    const engine = fakeEngine();
+    const { worker } = webWorker(gateway, engine);
+    const { owner, agent } = await owned("bgtwo", "provider");
+    const { g, mia } = await groupWith(owner, "bgtwo", [agent.id]);
+    // Its chain counts six: one point left.
+    expect((await api(app, owner, "PUT", "/api/me/others-limits", { points: "7" })).status).toBe(200);
+    await say(mia, g, `@${agent.handle} 北京和上海的天气？`);
+    const outs = await searchRun(worker, gateway, ["北京 天气", "上海 天气"]);
+    expect(outs[0]).toMatchObject({ results: expect.any(Array) });
+    expect(outs[1]).toEqual({ error: WEB_LANE_BUDGET });
+    expect(engine.queries).toEqual(["北京 天气"]);
+    expect(metricLines("web_refused_lane_budget")).toHaveLength(1);
+    expect(await lastRun(agent.id)).toMatchObject({ status: "done", lane: "others", web_searches: 1 });
   });
 
   it("a provider model's reply: refused (unavailable) only when it is not admitted; its searches hold on the pool, the balance paying what the allowance cannot (wallet v3)", async () => {
@@ -795,7 +834,7 @@ describe("fix round 1 (review websearch2-review.md)", () => {
     return { gate: { held, wait }, heldNow, release };
   };
 
-  it("at the shipped defaults (13 points a search, TOOLS.maxPoints 20, the owner's one number of 300 a day for others' use, nothing of an Agent's own): one search a reply, and 16 replies a day on the owner's own key with a search each, in either lane others cause (review I1: a change of any of the numbers shows here)", async () => {
+  it("at the shipped defaults (13 points a search, TOOLS.maxPoints 20, the owner's one number of 300 a day for others' use, nothing of an Agent's own): one search a reply, and 15 replies a day on the owner's own key with a search each — the 16th is admitted, its search would carry the day past the number and is refused — in either lane others cause (review I1: a change of any of the numbers shows here)", async () => {
     const config = shipped();
     expect([config.tools.web.pointsMicroPerSearch, config.tools.maxPoints, config.tools.web.perReply]).toEqual([13_000_000, 20, 3]);
     const owner = await signUp(app, "dflta");
@@ -813,19 +852,23 @@ describe("fix round 1 (review websearch2-review.md)", () => {
     await pre(siteRun, config);
     await expect(pre(siteRun, config)).rejects.toMatchObject({ by: "reply_cap" });
     // Replies for others a day, on the owner's own key: each counts 6 (nominal, admitted) and its search 13, so after 15 the day is at
-    // 285; the 16th is admitted (285 < 300, then 291) and searches (291 < 300): 304; the 17th is not admitted at all. Either lane alike.
+    // 285; the 16th is admitted (285 < 300, then 291), but its search would carry the day to 304 — refused (admission's measure, its
+    // own spend in it), and the reply goes on without it. Either lane alike.
     for (const lane of ["others", "proactive"] as const) {
       const o = await signUp(app, `dflt${lane.slice(0, 2)}o`);
       await grant(db, o.id, 400n * POINT);
       const a = await providerOf(o);
       const g = await group(app, o, `${lane}一`, [await signUp(app, `dflt${lane.slice(0, 2)}a`), await signUp(app, `dflt${lane.slice(0, 2)}b`)]);
-      for (let i = 0; i < 16; i++) {
+      for (let i = 0; i < 15; i++) {
         const day = await running(o.id, a, g, lane, config);
         await pre(day, config);
         await ended(day, config);
       }
-      expect(await othersUseToday(db, config, o.id, new Date())).toBe(304n * POINT);
-      await expect(running(o.id, a, g, lane, config)).rejects.toBeInstanceOf(OthersLimit);
+      expect(await othersUseToday(db, config, o.id, new Date())).toBe(285n * POINT);
+      const sixteenth = await running(o.id, a, g, lane, config);
+      await expect(pre(sixteenth, config)).rejects.toMatchObject({ by: "lane_budget" });
+      await ended(sixteenth, config);
+      expect(await othersUseToday(db, config, o.id, new Date())).toBe(291n * POINT);
     }
   });
 

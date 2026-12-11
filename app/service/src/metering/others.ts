@@ -141,8 +141,7 @@ export async function othersReached(q: Queryable, config: Pick<Config, "others" 
 
 /**
  * THE admission rule for a reply somebody other than the owner caused: takes the owner's account lock, then true while others' use
- * today is below N (both read under it). Also what a reply nobody asked for is decided by where it is acted on, and a web search of
- * such a reply before it is made.
+ * today is below N (both read under it). Also what a reply nobody asked for is decided by where it is acted on.
  */
 export async function othersAdmissible(t: Tx, config: Pick<Config, "others" | "siteTimezone">, ownerId: string, now: Date): Promise<boolean> {
   await lockAccount(t, ownerId);
@@ -150,8 +149,8 @@ export async function othersAdmissible(t: Tx, config: Pick<Config, "others" | "s
 }
 
 /**
- * THE measure of N with what is in flight, for both readers of it — admission (`othersAdmission`) and a reply for others between two
- * of its rounds (`othersRoomFor`) — so the two can never disagree: others' use today (the one measure), and in one statement, the one
+ * THE measure of N with what is in flight, for every reader of it — admission (`othersAdmission`), and a reply for others between two
+ * of its rounds and before each of its web searches (`othersRoomFor`) — so they can never disagree: others' use today (the one measure), and in one statement, the one
  * that reads N, what the owner's OTHER replies of the lanes others cause hold in flight — admitted and running with a hold
  * (`hold_micro` > 0, the wallet's own hold, the most each can still cost; a provider's model holds nothing and is counted by its
  * nominal at admission already), every run but `runId` — with their ids in id order. No lock: under the caller's.
@@ -193,13 +192,15 @@ export async function othersAdmission(t: Tx, config: Pick<Config, "others" | "si
 }
 
 /**
- * Between two rounds of the reply `runId` for others (agents/port-impl.ts `extend`; owner's ruling 2026-12-12): whether N leaves room
- * for another tool round — by admission's own measure (`othersInFlight`: others' use today and what the owner's other replies for
- * others hold in flight), with this reply's `spend` in place of its hold: what it has cost so far, its searches' charge and the most its
- * next call can cost. Room while `used + held + spend` is below N, as admission admits below it; at N or past it the reply's next call is
- * its last — it is never refused, it only stops calling tools. So what others cause passes N only by replies already under way, each
- * by at most its first call (admission alone bounds it) and its last. No lock: the caller takes the owner's account lock first where the answer raises a hold (a site model's reply); a provider's model's
- * reply holds nothing, and what it may yet be charged (a web search) is decided under the lock at its pre-hold.
+ * Whether N leaves room for more of the reply `runId` for others (owner's ruling 2026-12-12) — by admission's own measure
+ * (`othersInFlight`: others' use today and what the owner's other replies for others hold in flight), with this reply's `spend` in
+ * place of its hold. Asked between two of its rounds (agents/port-impl.ts `extend`: what it has cost so far, its searches' charge and
+ * the most its next call can cost) and before each of its web searches (agents/tools/web/hold.ts `holdSearch`: its model as its hold
+ * shows it, its searches so far and this one's price). Room while `used + held + spend` is below N, as admission admits below it; at N
+ * or past it the reply's next call is its last, or the search is refused — the reply is never refused, it only stops calling tools. So
+ * what others cause passes N only by replies already under way, each by at most its first call (admission alone bounds it) and its
+ * last. No lock: the caller takes the owner's account lock first where the answer raises a hold (a site model's round, every search);
+ * between the rounds of a provider's model's reply nothing is held, and what it may yet be charged is decided under the lock.
  */
 export async function othersRoomFor(
   t: Queryable,
