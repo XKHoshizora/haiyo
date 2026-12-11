@@ -1,3 +1,4 @@
+import { groupSpeaks } from "./friends/groups.ts";
 import { friendSpeaks } from "../social/friend-chat.ts";
 import { friendBasisNow } from "./friends/guard.ts";
 import { randomUUID } from "node:crypto";
@@ -468,7 +469,7 @@ export async function postAsAgent(
    * `text`, the text its guard was run on, and only while the guard's items are still `basis` (the guard's record of them). Absent:
    * every other reply, exactly as before.
    */
-  friend?: { friendshipId: string; revision: number; text?: string; basis?: string },
+  friend?: { friendshipId: string | null; revision: number; text?: string; basis?: string },
 ): Promise<PostedReply | null | ErrandRefused | { refused: "access_ended"; friendBasis?: true }> {
   if (!(built ?? BUILT).steps) routed = undefined;
   // A run that serves an errand (`errand_id`, written once with its row): its post takes the conversation's row, then BOTH of its
@@ -1151,11 +1152,13 @@ async function friendRefusal(
   agent: AgentRow,
   runId: string,
   conversationId: string,
-  friend: { friendshipId: string; revision: number; basis?: string },
+  friend: { friendshipId: string | null; revision: number; basis?: string },
   config: Pick<Config, "social">,
 ): Promise<"access_ended" | "friend_basis" | null> {
   // The friendship's row held to the commit (review #1): an ending from outside is ordered wholly before this post or wholly after it.
-  const refused = await friendSpeaks(t, config, { conversationId, agentId: agent.id, friendshipId: friend.friendshipId, revision: friend.revision }, true);
+  const refused = friend.friendshipId === null
+    ? await groupSpeaks(t, config, { conversationId, agentId: agent.id }, friend.revision)
+    : await friendSpeaks(t, config, { conversationId, agentId: agent.id, friendshipId: friend.friendshipId, revision: friend.revision }, true);
   if (refused !== null) {
     await t.query("update agent_runs set interrupted = coalesce(interrupted, 'access_ended') where id = $1", [runId]);
     return "access_ended";

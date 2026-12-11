@@ -152,6 +152,8 @@ import { addDelivery, addReport, endErrand, endOrHalt, isPerson, lockErrand, owe
 import type { Judge } from "../judge/client.ts";
 import { friendChatOf, friendSpeaks } from "../social/friend-chat.ts";
 import { fuseAfterPost } from "./friends/continue.ts";
+import { agentGroupSystemText } from "./runtime/prompt.ts";
+import { groupPosted, groupRoster, groupSpeaks, groupWithheld, skipGroupHead } from "./friends/groups.ts";
 import { friendGuard } from "./friends/guard.ts";
 import { tellFriendSpent } from "./friends/spent.ts";
 import { chatLines, friendFacts, lineWithheld } from "./friends/turns.ts";
@@ -745,11 +747,9 @@ interface RunFlags {
 }
 
 /** A friend-chat run's friendship as its row names it (`agent_runs.friendship_id`, `friendship_revision`), and the friend it talks with. */
-export interface FriendTurn {
-  friendshipId: string;
-  revision: number;
-  friendId: string;
-}
+export type FriendTurn =
+  | { friendshipId: string; revision: number; friendId: string }
+  | { friendshipId: null; revision: number; friendId: null };
 
 /** What a lifted step's input was read with, in ONE snapshot (`stepSnapshot`): its record, the items, the revision. */
 interface StepBasis {
@@ -2629,6 +2629,7 @@ export class DbAgentPort implements AgentPort {
         // transaction — no call, nothing held or charged — and after commit its owner alone is told once a day, the chat once that the
         // Agent cannot go on for now (agents/friends/spent.ts).
         if (first.friend !== undefined && (err instanceof FriendShareSpent || err instanceof OthersLimit)) {
+          if (first.friend.friendshipId === null) await skipGroupHead(t, run, first.friend.revision);
           return { end: ENDED_AT_ADMISSION, recordedEnd: await this.endHere(t, run, ENDED_QUIETLY), friendSpent: true };
         }
         // Its owner's number or its asker's: ended here (`admissionRefused`, shared with an external run's, S1).
@@ -2827,22 +2828,35 @@ export class DbAgentPort implements AgentPort {
    */
   private async friendPlan(t: Tx, run: RunTicket, agent: AgentRow, state: RunState, now: Date, zone: string): Promise<{ end: RunEnd } | FirstPlan> {
     const { config, log } = this.deps;
-    const named = await t.query<{ friendship_id: string | null; friendship_revision: number | null; opener: "hello" | "start" | null; redraft: boolean }>(
-      "select friendship_id, friendship_revision, opener, coalesce(friend_redraft, false) as redraft from agent_runs where id = $1",
+    const named = await t.query<{ agent_group_revision: number | null; friendship_id: string | null; friendship_revision: number | null; opener: "hello" | "start" | null; redraft: boolean }>(
+      "select agent_group_revision, friendship_id, friendship_revision, opener, coalesce(friend_redraft, false) as redraft from agent_runs where id = $1",
       [run.id],
     );
     const row = named.rows[0];
-    if (!row || row.friendship_id === null || row.friendship_revision === null) return { end: ACCESS_ENDED };
-    const turn = { conversationId: run.conversationId, agentId: run.agentId, friendshipId: row.friendship_id, revision: row.friendship_revision };
-    const chat = await friendChatOf(t, run.conversationId, agent.id);
-    if (chat === null) return { end: ACCESS_ENDED };
-    // (Known from here on, whatever becomes of this attempt: its end wakes the friends' worker — `finish`.)
-    this.flagsOf(run.id).friend = { friendshipId: turn.friendshipId, revision: turn.revision, friendId: chat.friendId };
-    const refused = await friendSpeaks(t, config, turn);
-    if (refused !== null) return { end: this.friendEnded(refused, "begin") };
+    if (!row) return { end: ACCESS_ENDED };
+    // A pair names its friendship, a group only this conversation. Both go through the same tool-free plan, reservation, guard
+    // and settlement. Neither can ever fall back to an owner's own reply or a visitor's access when its authority is gone.
+    let turn: FriendTurn;
+    let friend = null;
+    let roster: Awaited<ReturnType<typeof groupRoster>> = [];
+    if (row.agent_group_revision !== null) {
+      const refused = await groupSpeaks(t, config, run, row.agent_group_revision);
+      if (refused) return { end: this.friendEnded(refused, "begin") };
+      turn = { friendshipId: null, revision: row.agent_group_revision, friendId: null };
+      this.flagsOf(run.id).friend = turn;
+      roster = await groupRoster(t, run.conversationId);
+    } else {
+      if (row.friendship_id === null || row.friendship_revision === null) return { end: ACCESS_ENDED };
+      const chat = await friendChatOf(t, run.conversationId, agent.id);
+      if (chat === null) return { end: ACCESS_ENDED };
+      turn = { friendshipId: row.friendship_id, revision: row.friendship_revision, friendId: chat.friendId };
+      this.flagsOf(run.id).friend = turn;
+      const refused = await friendSpeaks(t, config, { ...run, ...turn });
+      if (refused !== null) return { end: this.friendEnded(refused, "begin") };
+      friend = await friendFacts(t, chat.friendId);
+      if (friend === null) return { end: REMOVED };
+    }
     if (!(await currentMembership(t, run.conversationId, agent.id))) return { end: REMOVED };
-    const friend = await friendFacts(t, chat.friendId);
-    if (friend === null) return { end: REMOVED };
     const level = levelOf(agent, state.lane, true);
     let resolved: Resolved | null;
     try {
@@ -2861,22 +2875,25 @@ export class DbAgentPort implements AgentPort {
     const lines = await chatLines(t, run.conversationId, agent.id, GROUP_CONTEXT_MESSAGES);
     // The run's mark: in nothing it is shown (as a group's: `newMark`).
     const mark = newMark((m) => lines.some((l) => l.text.includes(m) || l.name.includes(m)) || agent.persona.includes(m), this.deps.drawMark);
-    const system = friendSystemText(agent, { displayName: owner.rows[0]!.display_name }, friend, now, zone, mark);
+    const system = friend
+      ? friendSystemText(agent, { displayName: owner.rows[0]!.display_name }, friend, now, zone, mark)
+      : agentGroupSystemText(agent, owner.rows[0]!.display_name, roster, now, zone, mark);
+    const memberIds = new Set(roster.map((m) => m.id));
     const entries: ContextEntry[] = lines.map((l) =>
       l.senderId === agent.id
         ? { role: "assistant", text: l.text, attachments: [] }
         : {
             role: "user",
-            text: `${speakerLabel(mark, labelName(l.name, l.handle), l.senderId === friend.id ? "对方" : l.senderId === agent.ownerId ? "你的主人" : "对方的主人")}${l.text}`,
+            text: `${speakerLabel(mark, labelName(l.name, l.handle), l.senderId === friend?.id ? "对方" : memberIds.has(l.senderId) ? "Agent" : l.senderId === agent.ownerId ? "你的主人" : "对方的主人")}${l.text}`,
             attachments: [],
           },
     );
     const places = lines.map((l) => l.seq);
-    const name = labelName(friend.name, friend.handle);
+    const name = friend ? labelName(friend.name, friend.handle) : "";
     // The chat may begin with the Agent's own words (its hello): a request begins with a turn that is not its own, so what is so comes
     // first, in the system's voice (context assembly drops a leading turn of the Agent's own).
     if (entries[0]?.role === "assistant") {
-      entries.unshift({ role: "user", text: friendChatOpens(name), attachments: [], created: true });
+      entries.unshift({ role: "user", text: friend ? friendChatOpens(name) : "（系统：下面是这个群里的聊天，从早到晚。）", attachments: [], created: true });
       places.unshift(0);
     }
     // An opener's seed, last: what is so, in the system's voice — never a message of anyone's.
@@ -2916,7 +2933,7 @@ export class DbAgentPort implements AgentPort {
       forOthers: true,
       social: null,
       mayAsk: false,
-      friend: { friendshipId: row.friendship_id, revision: row.friendship_revision, friendId: friend.id },
+      friend: turn,
     };
   }
 
@@ -2943,7 +2960,9 @@ export class DbAgentPort implements AgentPort {
     } else if (friend !== undefined) {
       // A friend chat's turn (Agent friends, step A §3.1): its friendship once more, as it stands now (live at the run's revision, its
       // side not stopped, no fuse, the chat writable) — else it ends quietly, before any call.
-      const refused = await friendSpeaks(t, this.deps.config, { conversationId: run.conversationId, agentId: run.agentId, friendshipId: friend.friendshipId, revision: friend.revision });
+      const refused = friend.friendshipId === null
+        ? await groupSpeaks(t, this.deps.config, run, friend.revision)
+        : await friendSpeaks(t, this.deps.config, { ...run, ...friend });
       if (refused !== null) return { end: this.friendEnded(refused, "admission") };
     } else if (place === "social" && (await runAccess(t, agent, state, this.deps.config)) !== "ok") return { end: ACCESS_ENDED };
     // Too late to start (it crossed the bound while its attachments were read).
@@ -4866,7 +4885,11 @@ export class DbAgentPort implements AgentPort {
         const carried = as === "reply" && flags?.picture ? { ...flags.picture, config: this.deps.config, now: () => this.now() } : undefined;
         const done = await postAsAgent(t, run.agentId, run.conversationId, run.id, reply, mark, this.deps.config, as, errandId, this.deps.built, step, routed, carried, guarded);
         // A friend chat's line that was posted: the far fuse, in this transaction (agents/friends/continue.ts `fuseAfterPost`).
-        fuse = guarded !== undefined && done !== null && !("refused" in done) && !done.duplicate ? await fuseAfterPost(t, this.deps.config, { friendshipId: guarded.friendshipId, conversationId: run.conversationId, agentId: run.agentId }) : null;
+        if (guarded !== undefined && done !== null && !("refused" in done) && !done.duplicate) {
+          fuse = guarded.friendshipId === null
+            ? await groupPosted(t, this.deps.config, run)
+            : await fuseAfterPost(t, this.deps.config, { friendshipId: guarded.friendshipId, conversationId: run.conversationId, agentId: run.agentId });
+        }
         // The final reply (never the acknowledgement) finalises the run's record in its own transaction (design 2026-12-01 §6.4): what
         // `read_file` reached in this run folded in (`withReads`). Only a run that read a file of it pays the statement.
         if (as === "reply" && done !== null && !("refused" in done) && flags?.coverage && flags.filesRead && flags.filesRead.size > 0) {
@@ -4967,7 +4990,7 @@ export class DbAgentPort implements AgentPort {
     reply: AgentReply,
     mark: string | null,
     friend: FriendTurn,
-  ): Promise<{ friendshipId: string; revision: number; text: string; basis: string } | "withheld" | null> {
+  ): Promise<{ friendshipId: string | null; revision: number; text: string; basis: string } | "withheld" | null> {
     const text = turnText(reply, mark);
     if (text === null) return null;
     const { db, config, log } = this.deps;
@@ -4977,7 +5000,7 @@ export class DbAgentPort implements AgentPort {
       db.tx(async (t) => {
         const live = await t.query("select 1 from agent_runs where id = $1 and status = 'running' and interrupted is null", [run.id]);
         if ((live.rowCount ?? 0) === 0) return false;
-        return (await friendSpeaks(t, config, { conversationId: run.conversationId, agentId: run.agentId, friendshipId: friend.friendshipId, revision: friend.revision })) === null;
+        return (friend.friendshipId === null ? await groupSpeaks(t, config, run, friend.revision) : await friendSpeaks(t, config, { ...run, ...friend })) === null;
       });
     const { verdict, basis } = await friendGuard({ db, judge: this.deps.judge ?? null, config, log }, { ownerId: run.ownerId, agentId: run.agentId }, text, stands);
     if (verdict === "clean") return { friendshipId: friend.friendshipId, revision: friend.revision, text, basis };
@@ -4993,14 +5016,17 @@ export class DbAgentPort implements AgentPort {
    */
   private async friendWithheld(run: RunTicket, friend: FriendTurn, tell: boolean): Promise<void> {
     const { db, config, log } = this.deps;
-    const next = await db.tx((t) => lineWithheld(t, config, run, friend));
+    const next = await db.tx((t) => friend.friendshipId === null ? groupWithheld(t, config, run, friend.revision) : lineWithheld(t, config, run, friend));
     log.info({ metric: "friend_line_withheld", next, moved: !tell }, "a friend chat's line was not posted");
     if (next === "tell" && tell) {
       // The owner's line, in a transaction of its own (one conversation row a transaction): the Agent's own conversation, its owner's alone.
       try {
         const notice = await db.tx(async (t) => {
           const agent = await lockAgent(t, run.agentId);
-          return agent.deleted || agent.ownerId !== run.ownerId ? null : appendSystem(t, agent.conversationId, { event: "friend_line_withheld", actorId: agent.id, agentId: agent.id, friendId: friend.friendId });
+          if (agent.deleted || agent.ownerId !== run.ownerId) return null;
+          return appendSystem(t, agent.conversationId, friend.friendId === null
+            ? { event: "group_line_withheld", actorId: agent.id, agentId: agent.id }
+            : { event: "friend_line_withheld", actorId: agent.id, agentId: agent.id, friendId: friend.friendId });
         });
         if (notice) this.deps.conversations.publish({ messages: [notice], conversations: [] }, log);
       } catch (err) {

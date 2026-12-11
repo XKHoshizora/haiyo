@@ -35,10 +35,11 @@ export const conversationEntrySchema = z.object({
   // Social conversations only: the two participants and their Agents with their owners (nothing owner-only).
   social: z
     .object({
-      participants: z.tuple([z.string(), z.string()]),
+      participants: z.array(z.string()),
       agents: z.array(z.object({ id: z.string(), ownerId: z.string() })),
       // Agent friends (step A): only on the pair chat of two Agent friends — its kind, and the friendship as it stands.
-      kind: z.literal("friends").optional(),
+      kind: z.enum(["friends", "group"]).optional(),
+      paused: z.array(z.string()).optional(),
       friendship: z.object({ id: z.string(), state: z.enum(["requested", "live", "ended"]), paused: z.array(z.string()) }).optional(),
     })
     .optional(),
@@ -79,7 +80,7 @@ export const conversationEntrySchema = z.object({
 const syncResponse = z.object({
   me: z.object({ id: z.string(), handle: z.string(), displayName: z.string(), avatarVersion: z.number(), email: z.string() }),
   // The site's Agent social switch.
-  social: z.object({ enabled: z.boolean() }),
+  social: z.object({ enabled: z.boolean(), groups: z.literal(true).optional() }),
   conversations: z.array(conversationEntrySchema),
   principals: z.array(syncPrincipalSchema),
   messages: z.array(wireMessageSchema),

@@ -354,7 +354,8 @@ function advance(list, seq) {
 const ERRAND_UNREAD = new Set(["errand_received", "errand_line", "errand_vault"]);
 const countsAsUnread = (m, meId, social) =>
   m.kind === "system"
-    ? (social === true && m.system?.event === "persona_fact" && Boolean(m.system.card)) || (ERRAND_UNREAD.has(m.system?.event) && Boolean(m.system.card))
+    ? (social === true && m.system?.event === "agent_pulled" && m.system.ownerId === meId && m.senderId !== meId) ||
+      (social === true && m.system?.event === "persona_fact" && Boolean(m.system.card)) || (ERRAND_UNREAD.has(m.system?.event) && Boolean(m.system.card))
     : m.ack !== true && m.desk !== true && m.senderId !== null && m.senderId !== meId;
 
 function unreadAfterReading(conv, list, meId, oldRead, newRead, social) {
@@ -371,7 +372,7 @@ function metadata(entry) {
     type: entry.type,
     title: entry.title ?? null,
     // A direct chat has no creator role, whatever the entry says.
-    creatorId: isGroup ? entry.creatorId ?? null : null,
+    creatorId: isGroup || entry.social?.kind === "group" ? entry.creatorId ?? null : null,
     // A group's avatar: its change counter, or null for a group without one (the service sends it only when there is one).
     avatarVersion: isGroup && isVersion(entry.avatarVersion) ? entry.avatarVersion : null,
     myRole: entry.myRole,
@@ -792,6 +793,7 @@ export function applySync(state, sync) {
     owner: meId,
     synced: true,
     socialOn: sync.social?.enabled === true,
+    agentGroups: sync.social?.enabled === true && sync.social?.groups === true,
     principals,
     avatarVersions,
     conversations,

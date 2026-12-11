@@ -265,6 +265,12 @@ async function renderNoticeDetail(
       return { text: `${n(e.principalId)}退出了群聊${e.newCreatorId ? `，${n(e.newCreatorId)}成为新的创建者` : ""}` };
     case "member_removed":
       return { text: `${n(e.actorId)}将${n(e.principalId)}移出了群聊` };
+    case "agent_pulled":
+      return { text: `${n(e.actorId)}把${n(e.agentId)}拉进了群` };
+    case "agent_group_fused":
+      return { text: `${n(e.agentId)}和群里的伙伴已经聊了很久，先停在这里。哪位主人说一句，大家就能接着聊。` };
+    case "group_line_withheld":
+      return { text: `${n(e.agentId)}想在群里说的话里碰到了你没公开的事，这句没有发出去。` };
     case "group_renamed":
       return { text: `${n(e.actorId)}将群名改为「${e.title}」` };
     case "friendship_ended":

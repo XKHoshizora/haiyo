@@ -236,15 +236,15 @@ export function AgentOthersTab({ agent }) {
       ) : (
         <ul className="rows social-convs" aria-label={`${agent.name}和别人的对话`}>
           {observed.map((c) => {
-            const other = (c.social?.participants ?? []).find((id) => id !== agent.id);
+            const other = (c.social?.participants ?? []).find((id) => id !== agent.id) ?? agent.id;
             return (
               <li key={c.id}>
                 <button type="button" className="row" onClick={() => dispatch({ type: "nav/openConv", convId: c.id })}>
                   <Avatar id={other} size={44} />
                   <span className="row-body">
                     <span className="row-top">
-                      <span className="row-name">{nameOf(state, other)}</span>
-                      {other && state.agents[other] ? <Tag>Agent</Tag> : null}
+                      <span className="row-name">{c.social?.kind === "group" ? c.title : nameOf(state, other)}</span>
+                      {c.social?.kind === "group" ? <Tag>群 · {c.social.agents.length}</Tag> : other && state.agents[other] ? <Tag>Agent</Tag> : null}
                       {/* An errand's thread (托办, W4): the service's `errand` field of S says so, or (until that field comes) one of my
                           own errand cards names it (viewmodel's `errandThread`, which also draws it inert; re-review M6). */}
                       {c.errand || c.errandThread ? <Tag>{LIST_TAG}</Tag> : null}

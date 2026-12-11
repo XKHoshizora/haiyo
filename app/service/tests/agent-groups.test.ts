@@ -1,0 +1,175 @@
+import { expect, it } from "vitest";
+import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../src/messages/model.ts";
+import { countsForPush } from "../src/push/notify.ts";
+import { connect } from "./helpers/ws.ts";
+import { leaveAgentGroups } from "../src/social/agent-groups.ts";
+import { hermetic } from "./errands-b-config.ts";
+import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
+import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
+import { WHEN_GROUPS } from "./helpers/agent-group-routes.ts";
+import { useApp } from "./helpers/harness.ts";
+
+// Real memberships matter here. Testing just the list the picker draws would miss a watcher who is still receiving messages, or a
+// returning owner reading a stay they left behind. Every assertion below uses the same door a client uses, apart from the transaction
+// that a future account closure must share with the deletion of the person's Agents.
+const { app, db } = useApp({ ...hermetic(SITE_ENV, { social: { enabled: true }, friends: { groups: true } }), agentWorker: false });
+let n = 0;
+const person = () => signUp(app, `watch${++n}`);
+const agent = async (a: Actor) => (await mustCreateAgent(app, a, { handle: `inside${++n}`, name: `成员${n}`, model: { source: "site", id: "fast" } })).id as string;
+const make = (a: Actor, agentId: string, ...memberIds: string[]) => api(app, a, "POST", "/api/agent-groups", { agentId, memberIds });
+const group = async (a: Actor, id: string) => (await api(app, a, "GET", "/api/sync")).json.conversations.find((c: { id: string }) => c.id === id);
+const pull = (a: Actor, id: string, ...memberIds: string[]) => api(app, a, "POST", `/api/agent-groups/${id}/members`, { memberIds });
+const take = (a: Actor, id: string, x: string) => api(app, a, "DELETE", `/api/agent-groups/${id}/members/${x}`);
+const pause = (a: Actor, id: string, x: string, paused: boolean) => api(app, a, "PUT", `/api/agent-groups/${id}/members/${x}/pause`, { paused });
+const rename = (a: Actor, id: string) => api(app, a, "PATCH", `/api/agent-groups/${id}`, { title: "新群聊" });
+const say = (a: Actor, id: string) => api(app, a, "POST", `/api/conversations/${id}/messages`, { text: "好", clientTxn: `talk${++n}` });
+async function pair() {
+  const a = await person(), b = await person();
+  await befriend(app, a, b);
+  const x = await agent(a), y = await agent(b);
+  expect((await make(a, x, y)).status).toBe(403);
+  const f = await api(app, a, "POST", "/api/agent-friends", { agentId: x, with: y });
+  expect(f.status).toBe(201);
+  const made = await make(a, x, y);
+  expect(made.status).toBe(201);
+  return { a, b, x, y, friendship: f.json.id, id: made.json.conversationId as string };
+}
+
+it("the routes are wired together and creating a group from an Agent fixes that Agent in it, counts only Agents and owes no hello", async () => {
+  const routes = app.routeList.map((r) => `${r.method} ${r.url}`);
+  for (const r of WHEN_GROUPS) expect(routes).toContain(r);
+  const { a, b, x, y, id } = await pair();
+  expect(await group(b, id)).toMatchObject({ type: "agent_social", myRole: "observer", creatorId: a.id, unread: 1, social: { kind: "group", participants: [x, y], paused: [] } });
+  expect((await group(a, id)).unread).toBe(0);
+  const roster = await api(app, b, "GET", `/api/conversations/${id}/members`);
+  expect(roster.json.members.map((m: { id: string }) => m.id)).toEqual([x, y]);
+  expect((await group(a, id)).title.split("、")).toHaveLength(2);
+  expect((await db.query("select 1 from social_pairs where conversation_id = $1 union all select 1 from agent_friendships where conversation_id = $1 union all select 1 from agent_runs where conversation_id = $1", [id])).rowCount).toBe(0);
+  expect((await make(a, x)).status).toBe(400);
+  expect((await make(a, x, x)).status).toBe(400);
+  expect((await make(a, y, x)).status).toBe(404);
+  expect((await make(a, x, ...Array(500).fill(y))).status).toBe(400);
+  expect((await pull(a, id, y)).status).toBe(400);
+  expect((await say(await person(), id)).status).toBe(404);
+  expect((await say(b, id)).status).toBe(201);
+  expect((await api(app, a, "POST", `/api/conversations/${id}/messages`, { attachmentId: x, clientTxn: "album" })).status).toBe(400);
+});
+
+it("any watcher may pull in their own Agent, only its owner stops it and only the maker can remove another owner's Agent or rename", async () => {
+  const { a, b, x, y, id } = await pair();
+  const z = await agent(b);
+  expect((await pull(b, id, z)).status).toBe(200);
+  expect((await pause(a, id, y, true)).status).toBe(403);
+  expect((await pause(b, id, y, true)).status).toBe(200);
+  expect((await group(a, id)).social.paused).toEqual([y]);
+  expect((await pause(b, id, y, false)).status).toBe(200);
+  expect((await group(b, id)).social.paused).toEqual([]);
+  expect((await take(b, id, x)).status).toBe(403);
+  expect((await rename(b, id)).status).toBe(403);
+  expect((await rename(a, id)).status).toBe(200);
+  expect((await take(a, id, y)).status).toBe(200);
+  expect((await group(b, id)).social.participants).toEqual([x, z]);
+  expect((await take(b, id, z)).status).toBe(200);
+  expect(await group(b, id)).toBeUndefined();
+  expect((await say(b, id)).status).toBe(404);
+  expect((await say(a, id)).status).toBe(201);
+  expect((await pull(a, id, y)).status).toBe(200);
+  expect((await group(b, id)).unread).toBe(1);
+  const history = await api(app, b, "GET", `/api/conversations/${id}/messages`);
+  expect(history.json.messages).toHaveLength(1);
+  expect((await db.query("select count(*)::int as n from memberships where conversation_id = $1 and principal_id = $2", [id, b.id])).rows[0].n).toBe(2);
+});
+
+it("the pull gives an unread dot without a phone push, live delivery ends on the last withdrawal and search starts over on return", async () => {
+  const { a, b, y, id } = await pair();
+  const pulls = await db.query<MessageRow>(`select ${MESSAGE_COLUMNS} from messages m where m.conversation_id = $1 and m.body ->> 'event' = 'agent_pulled'`, [id]);
+  expect(pulls.rowCount).toBe(2);
+  expect(pulls.rows.map(toStored).filter(countsForPush)).toHaveLength(0);
+  const socket = await connect(app, b);
+  try {
+    const q = `stay${++n}search`;
+    const write = () => api(app, a, "POST", `/api/conversations/${id}/messages`, { text: q, clientTxn: `stay${++n}` });
+    const hits = async () => (await api(app, b, "GET", `/api/search?q=${q}`)).json.messages.length;
+    const received = () => socket.events.filter((e) => e.type === "message" && e.message?.conversationId === id && e.message?.kind === "text").length;
+    expect((await write()).status).toBe(201);
+    await expect.poll(received).toBe(1);
+    expect(await hits()).toBe(1);
+    expect((await take(b, id, y)).status).toBe(200);
+    await expect.poll(() => socket.events.some((e) => e.type === "gone" && e.id === id)).toBe(true);
+    expect((await write()).status).toBe(201);
+    expect(await hits()).toBe(0);
+    expect((await pull(a, id, y)).status).toBe(200);
+    expect(await hits()).toBe(0);
+    expect((await write()).status).toBe(201);
+    // Waiting for the later event makes this a check of the intervening absence too, without sleeping for a quiet socket.
+    await expect.poll(received).toBe(2);
+    expect(await hits()).toBe(1);
+  } finally {
+    socket.close();
+    await socket.closed;
+  }
+});
+
+it("the five hundredth Agent fits even with watchers and the next one is refused", async () => {
+  const { a, id } = await pair();
+  // As in the ordinary group test: fill the middle seats directly, then take the real route across the boundary.
+  await db.query(`with fill as (insert into principals (kind, handle, display_name, owner_id)
+                   select 'agent', 'seat_' || n, 'Seat ' || n, $1 from generate_series(1, 497) n returning id)
+                  insert into memberships (conversation_id, principal_id, role, joined_seq) select $2, id, 'speaker', 0 from fill`, [a.id, id]);
+  expect((await pull(a, id, await agent(a))).status).toBe(200);
+  expect((await pull(a, id, await agent(a))).status).toBe(403);
+  expect((await db.query("select 1 from memberships where conversation_id = $1 and left_seq is null and role = 'speaker'", [id])).rowCount).toBe(500);
+});
+
+it("an external Agent cannot start or enter a group, even at the hand of its own owner", async () => {
+  const { a, x, id } = await pair();
+  const external = await agent(a);
+  await db.query("update agents set producer = 'external', model_source = null, site_model_id = null where principal_id = $1", [external]);
+  expect((await make(a, external, x)).status).toBe(404);
+  expect((await pull(a, id, external)).status).toBe(404);
+  expect((await group(a, id)).social.participants).toHaveLength(2);
+});
+
+it("the maker keeps the group through a first withdrawal and passes it on the last to the earliest remaining member's owner", async () => {
+  const { a, b, x, id } = await pair();
+  const c = await person();
+  await befriend(app, b, c);
+  const z = await agent(c), other = await agent(b), mine = await agent(a);
+  expect((await api(app, b, "POST", "/api/agent-friends", { agentId: other, with: z })).status).toBe(201);
+  expect((await pull(b, id, z)).status).toBe(200);
+  expect((await pull(a, id, mine)).status).toBe(200);
+  expect((await take(a, id, x)).status).toBe(200);
+  expect((await group(a, id)).creatorId).toBe(a.id);
+  expect((await take(a, id, mine)).status).toBe(200);
+  expect((await group(c, id)).creatorId).toBe(b.id);
+  expect(await group(a, id)).toBeUndefined();
+});
+
+it.each([true, false])("a block with a third owner, in either direction, refuses even a batch pull, but a later block and unfriend leave the audience alone (%s)", async (reverse) => {
+  const { a, b, x, y, id, friendship } = await pair();
+  const c = await person(), z = await agent(c);
+  await befriend(app, a, c);
+  expect((await api(app, a, "POST", "/api/agent-friends", { agentId: x, with: z })).status).toBe(201);
+  expect((await api(app, reverse ? b : c, "PUT", `/api/blocks/${reverse ? c.id : b.id}`)).status).toBe(200);
+  expect((await pull(a, id, await agent(a), z)).status).toBe(403);
+  expect((await make(a, x, y, z)).status).toBe(403);
+  expect((await api(app, a, "DELETE", `/api/agent-friends/${friendship}`)).status).toBe(200);
+  expect((await api(app, a, "PUT", `/api/blocks/${b.id}`)).status).toBe(200);
+  expect((await group(b, id)).social.participants).toEqual([x, y]);
+  expect((await say(b, id)).status).toBe(201);
+});
+
+it("deletion transfers the group to the longest present Agent's owner and the last departure closes it in the deleting transaction", async () => {
+  const { a, b, x, y, id } = await pair();
+  expect((await api(app, a, "DELETE", `/api/agents/${x}`)).status).toBe(200);
+  expect(await group(a, id)).toBeUndefined();
+  expect(await group(b, id)).toMatchObject({ creatorId: b.id, social: { participants: [y] } });
+  await expect(db.tx(async (t) => {
+    await leaveAgentGroups(t, { ownerId: b.id });
+    expect((await t.query("select 1 from memberships where conversation_id = $1 and left_seq is null", [id])).rowCount).toBe(0);
+    throw new Error("roll back the closure");
+  })).rejects.toThrow("roll back the closure");
+  expect(await group(b, id)).toBeDefined();
+  await db.tx((t) => leaveAgentGroups(t, { ownerId: b.id }));
+  expect((await db.query("select 1 from conversations where id = $1 and closed_at is not null", [id])).rowCount).toBe(1);
+});

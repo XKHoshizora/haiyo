@@ -73,6 +73,7 @@ import { createProviderProbe, PROBE_GUARD, type ProviderProbe } from "./provider
 import { registerProviderRoutes } from "./providers/routes.ts";
 import { createSocialEvents, type SocialEvents } from "./social/events.ts";
 import { registerAgentContactRoutes } from "./social/agent-contact-routes.ts";
+import { registerAgentGroups } from "./social/agent-groups.ts";
 import { registerFriendshipRoutes } from "./social/friendship-routes.ts";
 import { createFriendsWorker, type FriendsWorker } from "./agents/friends/worker.ts";
 import { askOfExternalRun } from "./errands/ask.ts";
@@ -1209,6 +1210,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   registerSocialRoutes(app);
   registerAgentContactRoutes(app);
   registerFriendshipRoutes(app);
+  registerAgentGroups(app);
   registerErrandRoutes(app);
   registerConversationRoutes(app);
   // (The send and the message list's budget are shared with the plugin page's own chat, below: one operation, one budget each.)

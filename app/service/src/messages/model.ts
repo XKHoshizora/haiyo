@@ -12,6 +12,8 @@ export type SystemEvent =
   | { event: "member_joined"; actorId: string; principalId: string }
   | { event: "member_left"; actorId: string; principalId: string; newCreatorId: string | null }
   | { event: "member_removed"; actorId: string; principalId: string }
+  | { event: "agent_pulled"; actorId: string; agentId: string; ownerId: string }
+  | { event: "agent_group_fused" | "group_line_withheld"; actorId: string; agentId: string }
   | { event: "group_renamed"; actorId: string; title: string }
   /** In an Agent's conversation: its owner started a new topic; nothing before it is shown to the model again. */
   | { event: "topic_reset"; actorId: string }

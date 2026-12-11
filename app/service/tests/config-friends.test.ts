@@ -16,6 +16,7 @@ const base = {
 describe("FRIENDS", () => {
   test("the defaults: half of the one number, the far fuse at 200, both judgements closed, the friends' judge bucket as designed", () => {
     expect(loadConfig({ ...base }).friends).toEqual({
+      groups: false,
       share: 0.5,
       fuse: 200,
       turnDelayMs: 8000,
@@ -29,6 +30,7 @@ describe("FRIENDS", () => {
       startShare: 0.05,
       pollMs: 5000,
     });
+    expect(loadConfig({ ...base, FRIENDS: '{"groups":true}' }).friends).toMatchObject({ groups: true, continues: false });
     expect(loadConfig({ ...base, FRIENDS: "" }).friends.continues).toBe(false);
     expect(loadConfig({ ...base, FRIENDS: '{"continues":true,"startAt":0.9}' }).friends).toMatchObject({ continues: true, startAt: 0.9, share: 0.5 });
   });

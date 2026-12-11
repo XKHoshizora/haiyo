@@ -136,7 +136,7 @@ export function ChatList() {
               <span className="row-body">
                 <span className="row-top">
                   <span className="row-name">{convTitle(state, c)}</span>
-                  {(c.type === "agent" || isSocialConv(c)) && !quiet(state, c) && <Tag>Agent</Tag>}
+                  {c.social?.kind === "group" ? <Tag>群 · {c.social.agents.length}</Tag> : (c.type === "agent" || isSocialConv(c)) && !quiet(state, c) && <Tag>Agent</Tag>}
                   {c.type === "agent" && quiet(state, c) && <Tag tone="muted">已删除</Tag>}
                   <time>{c.at}</time>
                 </span>

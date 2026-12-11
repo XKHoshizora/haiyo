@@ -73,9 +73,9 @@ export function DetailsPanel({ conv }) {
         </div>
         {named && <RemarkRow id={named} />}
 
-        <h3>发言成员</h3>
+        <h3>{conv.social?.kind === "group" ? "群成员" : "发言成员"}</h3>
         <ul className="side-list">
-          {conv.members.map((id) => {
+          {(conv.social?.kind === "group" ? conv.social.participants : conv.members).map((id) => {
             const mark = markOf(id);
             const face = (
               <>

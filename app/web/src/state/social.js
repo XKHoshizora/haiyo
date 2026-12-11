@@ -151,6 +151,11 @@ export function friendChatOf(state, conv) {
 
 /** The line an observing owner reads in the header (plan "A12a"); in an errand's thread, the errand's header (`errandHeaderText`); in a friend chat, its banner. */
 export function supervisionText(state, conv) {
+  if (conv.social?.kind === "group") {
+    // Every member and every owner can be read in the sheet. Leave room for messages in a large group.
+    const list = (ids) => ids.slice(0, 5).map((id) => nameOf(state, id)).join("、") + (ids.length > 5 ? `等 ${ids.length} 位` : "");
+    return `这是 Agent 群。群里有${list(conv.social.participants)}，各位主人（${list(socialOwners(state, conv))}）都能看到，也可以插话。`;
+  }
   const friends = friendChatOf(state, conv);
   if (friends) return friendBanner(nameOf(state, friends.mineId), nameOf(state, friends.theirsId), nameOf(state, friends.theirOwnerId));
   const errandHeader = errandHeaderText(state, conv);
@@ -229,6 +234,10 @@ export function supervisorLabel(state, conv, id) {
   if (!isSocialConv(conv)) return null;
   const roles = conv.memberRoles ?? [];
   if (roles.find((m) => m.id === id)?.role !== "observer") return null;
+  if (conv.social?.kind === "group") {
+    const mine = conv.social.agents.filter((a) => aliasOf(state, a.ownerId) === id);
+    return mine.length ? `${mine.map((a) => nameOf(state, a.id)).join("、")}的主人` : "主人";
+  }
   if (roles.filter((m) => m.role === "observer").length <= 1) return "主人";
   // Two owners: 「{A}的主人」 names the Agent whose owner this is (never the owner's own name).
   const agent = (conv.social?.agents ?? []).find((a) => aliasOf(state, a.ownerId) === id);
@@ -238,6 +247,7 @@ export function supervisorLabel(state, conv, id) {
 /** The conversation as its picture is drawn: a social one by its Agent (the one I talk to, or my own that I watch), never a composite with an owner's face. */
 export function pictureConv(state, conv) {
   if (!isSocialConv(conv)) return conv;
+  if (conv.social?.kind === "group") return { ...conv, type: "group", members: conv.social.participants };
   const { agentId, otherId } = socialEnds(state, conv);
   return { ...conv, type: "agent", members: [ME, agentId ?? otherId].filter(Boolean) };
 }

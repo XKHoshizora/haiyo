@@ -48,6 +48,8 @@ export async function tellFriendSpent(
     publish(
       await db.tx(async (t) => {
         if (!(await lockConversation(t, spent.conversationId))) return null;
+        // A departure may have committed between the refusal and this notice. Never tell the new audience about a former member.
+        if (!(await t.query("select 1 from memberships where conversation_id = $1 and principal_id = $2 and left_seq is null", [spent.conversationId, spent.agentId])).rowCount) return null;
         if (await toldSince(t, spent.conversationId, day, "friend_idle", spent.agentId)) return null;
         return appendSystem(t, spent.conversationId, { event: "friend_idle", actorId: spent.agentId, agentId: spent.agentId });
       }),

@@ -36,6 +36,7 @@ import { draftLookDescription, lookWriterReady } from "./look-writer.ts";
 import { reportLook } from "./look-moderation.ts";
 import { aboutItem, ABOUT_MAX, agentField, agentIntro, agentPersona, confirmProposal, discardProposal, draftPersona, proposedPersona, recordNotKept } from "./persona.ts";
 import { endWhatPauseMissed, interruptRuns, wireRunSchema } from "./runs.ts";
+import { leaveAgentGroups, publishGroupChange } from "../social/agent-groups.ts";
 import { endFriendshipsOfAgent } from "../social/friendships.ts";
 import { hasVerticalSpace } from "./runtime/prompt.ts";
 import {
@@ -666,7 +667,8 @@ export function registerAgentRoutes(
         const droppedFiles: string[] = [];
         // A delete: what each connected person who knows the Agent could see of its look before (read under its lock).
         let lookBefore: LookAudience = new Map();
-        const { agent, external, changed, interrupted, whispers, friends } = await db.tx(async (t) => {
+        const { agent, external, changed, interrupted, whispers, friends, groups } = await db.tx(async (t) => {
+          const groups = "deleted" in change ? await leaveAgentGroups(t, { ownerId: me.id, agentId: req.params.id }) : [];
           const { agent: current, external } = await lockOwned(t, me.id, req.params.id);
           // A deleted Agent stays deleted: deleting again is a no-op, anything else is refused.
           if (current.deleted && !("deleted" in change)) throw deletedError();
@@ -693,7 +695,7 @@ export function registerAgentRoutes(
           if ("deleted" in change) await t.query("delete from agent_appellations where agent_id = $1", [current.id]);
           // So are its open whispers, everywhere (src/whispers/): none is left with buttons that lead nowhere.
           const whispers = "deleted" in change ? await expireOfAgent(t, current.id) : [];
-          return { agent: { ...current, ...("deleted" in change ? { deleted: true } : change) }, external, changed, interrupted, whispers, friends };
+          return { agent: { ...current, ...("deleted" in change ? { deleted: true } : change) }, external, changed, interrupted, whispers, friends, groups };
         });
         if (interrupted) {
           // Before answering: from now on nothing of those runs reaches the owner, and their calls are abandoned. A told
@@ -709,6 +711,7 @@ export function registerAgentRoutes(
           app.realtime.pushAgentChanged(me.id, agent.id);
         }
         pushWhispers(app.realtime, whispers);
+        for (const change of groups) await publishGroupChange(app, change);
         // The pair chats of the friendships its deletion ended shut for both owners, whose friends lists change.
         if (friends && friends.ended > 0) {
           conversations.publish({ messages: [], conversations: friends.chats.map((c) => ({ conversationId: c.conversationId, principalIds: c.ownerIds })) }, req.log);
