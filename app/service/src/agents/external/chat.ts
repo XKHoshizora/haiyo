@@ -356,12 +356,14 @@ export async function recordDeskTurn(t: Tx, access: OwnerChatAccess, binding: Ow
   if (row.paused) throw agentPaused();
   // A remote first part reuses the send's seq. Lock this job after the binding and before the account. An uncertain handout may
   // still have a perfectly good receipt. Nothing here can hand it out again, or link an unhanded request or another generation.
-  const job = turn.requestId === undefined ? null : (await t.query<{ seq: string; turn: string | null; text: string }>(
-    `select j.seq,j.turn,m.body ->> 'text' as text from external_desk_jobs j join messages m on m.conversation_id = j.conversation_id and m.seq = j.seq
+  const session = turn.turn.slice(0, turn.turn.indexOf("/"));
+  const job = turn.requestId === undefined ? null : (await t.query<{ seq: string; turn: string | null; text: string; opener: string | null }>(
+    `select j.seq,j.turn,s.session as opener,m.body ->> 'text' as text from external_desk_jobs j join messages m on m.conversation_id = j.conversation_id and m.seq = j.seq
+      left join external_desk_sessions s on s.agent_id = j.agent_id and s.connection_id = j.connection_id and s.generation = j.generation and s.topic = j.topic
       where j.connection_id = $1 and j.generation = $2 and j.agent_id = $3 and j.owner_id = $4 and j.conversation_id = $5
         and j.request_id = $6 and j.handed_at is not null and m.sender_id = j.owner_id and m.client_txn = j.request_id for update of j`,
     [access.connectionId, access.generation, binding.agentId, access.ownerId, binding.conversationId, turn.requestId])).rows[0];
-  if (turn.requestId !== undefined && (!job || (job.turn !== null && job.turn !== turn.turn))) throw new AppError(400, "invalid_request");
+  if (turn.requestId !== undefined && (!job || (job.opener !== null && job.opener !== session) || (job.turn !== null && job.turn !== turn.turn))) throw new AppError(400, "invalid_request");
   if (!(await accountEligible(t, access.ownerId, rules.legalRequired))) throw accountIneligible();
   const receipt = (more: number) =>
     t.query<{ hash: string; seqs: string[]; request_id: string | null; last_part: boolean | null }>("select hash, request_id, last_part, seqs::text[] as seqs from external_desk_turns where connection_id = $1 and agent_id = $2 and turn = $3 and more = $4", [
@@ -381,7 +383,6 @@ export async function recordDeskTurn(t: Tx, access: OwnerChatAccess, binding: Ow
     if (before.last_part || before.request_id !== (turn.requestId ?? null)) throw new AppError(400, "invalid_request");
   }
   if (turn.more === 0 && !job) await rules.charge();
-  const session = turn.turn.slice(0, turn.turn.indexOf("/"));
   // A window opened by today's Host already has its boundary even if the phone wrote the first line. Older Hosts
   // only announced sessions by recording their first turn. Remember that exact reset too, never infer one from adjacency.
   const seen = await t.query(`select 1 from external_desk_sessions where agent_id = $1 and session = $2

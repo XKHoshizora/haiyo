@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { personDisable } from "../../src/admin/commands/people.ts";
 import type { CommandContext } from "../../src/admin/registry.ts";
-import { exchangeDesk } from "../../src/agents/external/desk.ts";
+import { exchangeDesk, expireDesk } from "../../src/agents/external/desk.ts";
 import { lockAgent } from "../../src/agents/store.ts";
 
 import { SITE_ENV } from "../helpers/agents.ts";
@@ -221,6 +221,35 @@ describe("one delivery, by request id, in order, or an honest reason under the m
     expect(done.json.seqs).toHaveLength(2);
     expect(done.json.seqs[0]).toBe(first.json.message.seq);
     expect((await view()).jobs[0].state).toBe("mixed");
+  });
+
+  it("a sweep skips a locked job instead of waiting on a handout while holding other jobs", async () => {
+    const { agent, desk, send } = await setup();
+    await desk({ enabled: true, epoch: 0 });
+    await send("held");
+    await send("free");
+    await db.query("update external_desk_jobs set created_at = now() - interval '13 hours' where agent_id = $1", [agent.id]);
+    await db.tx(async (t) => {
+      await t.query("select 1 from external_desk_jobs where agent_id = $1 and request_id = 'held' for update", [agent.id]);
+      await db.tx(async (other) => {
+        await other.query("set local lock_timeout = '500ms'");
+        await expireDesk(other);
+      });
+      const jobs = await t.query("select state from external_desk_jobs where agent_id = $1 order by seq", [agent.id]);
+      expect(jobs.rows.map((j) => j.state)).toEqual(["waiting", "expired"]);
+    });
+  });
+
+  it("a receipt cannot attach a handout to another session even with the same request and words", async () => {
+    const { agent, pc, desk, send, take } = await setup();
+    await desk({ open: "original" });
+    await desk({ enabled: true, epoch: 0 });
+    await send("one");
+    await take();
+    const record = (turn: string) => signed("/api/connector/chat/turn", pc, { agentId: agent.id, requestId: "one", turn, more: 0,
+      last: true, endedAt: new Date().toISOString(), said: "1", answer: "2" });
+    expect((await record("other/1")).status).toBe(400);
+    expect((await record("original/1")).status).toBe(200);
   });
 
   it("a status read returns only the requested messages on screen", async () => {

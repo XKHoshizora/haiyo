@@ -103,10 +103,16 @@ export async function queueDesk(t: Tx, m: StoredMessage, text: string, login: st
 /** Terminal changes take job rows alone and never seek an earlier lock. In particular a lost reply cannot turn handed back into waiting. */
 export async function expireDesk(q: Queryable, id: string | null = null, seqs: number[] | null = null): Promise<void> {
   await q.query(
-    `update external_desk_jobs set command = null, state = case when state = 'waiting' then 'expired' else 'uncertain' end
-      where ($1::uuid is null or agent_id = $1) and ($3::bigint[] is null or seq = any($3))
-        and ((state = 'waiting' and created_at <= clock_timestamp() - $2 * interval '1 hour')
-          or (state in ${active} and lease_until <= clock_timestamp()))`, [id, DEADLINES.ownHours, seqs]);
+    // The background sweep has no binding lock. Waiting on one busy job while holding a second can deadlock with
+    // a take that locked the head first. Leave busy rows for their binding's own expiry check or the next sweep.
+    `with due as (
+       select agent_id, request_id from external_desk_jobs
+        where ($1::uuid is null or agent_id = $1) and ($3::bigint[] is null or seq = any($3))
+          and ((state = 'waiting' and created_at <= clock_timestamp() - $2 * interval '1 hour')
+            or (state in ${active} and lease_until <= clock_timestamp()))
+        for update ${id === null ? "skip locked" : ""}
+     ) update external_desk_jobs j set command = null, state = case when j.state = 'waiting' then 'expired' else 'uncertain' end
+       from due where j.agent_id = due.agent_id and j.request_id = due.request_id`, [id, DEADLINES.ownHours, seqs]);
 }
 
 /** The old computer cannot confirm anything after detach. An old handout is uncertain, never a command for its successor. */
@@ -259,7 +265,7 @@ export function registerDeskRoutes(app: FastifyInstance, hub: HubControl): void 
       const { b } = await binding(t, x);
       await expireDesk(t, x.agentId, seqs);
       const jobs = await t.query(`select seq::text, request_id as "requestId", case when mixed then 'mixed' else state end as state from external_desk_jobs
-        where conversation_id = $1 and owner_id = $2 and seq = any($3::bigint[]) and (state <> 'done' or mixed) order by seq`, [x.conversationId, me.id, seqs]);
+        where conversation_id = $1 and owner_id = $2 and seq = any($3::bigint[]) and (state <> 'done' or mixed) order by external_desk_jobs.seq`, [x.conversationId, me.id, seqs]);
       return { enabled: b?.desk_enabled ?? false, mode: b?.desk_mode ?? null, jobs: jobs.rows.map((r) => ({ ...r, seq: Number(r.seq) })) };
     });
   });
@@ -281,8 +287,15 @@ export function registerDeskRoutes(app: FastifyInstance, hub: HubControl): void 
     });
   }
   const unsubscribe = onSessionEnded(app, (_owner, login) => {
-    void db.query(`update external_desk_jobs set state = case when state = 'waiting' then 'signed_out' else 'stopping' end, command = null
-      where login = $1 and state in ('waiting','handed','claimed') returning agent_id`, [login])
+    // Sign-out can span several Agents. Serialize with each of their handouts before taking any job, in one
+    // binding order across logins. The login is already gone and this callback never seeks an Agent lock.
+    void db.tx(async (t) => {
+      await t.query(`select xa.agent_id from external_agents xa where exists
+        (select 1 from external_desk_jobs j where j.agent_id = xa.agent_id and j.login = $1 and j.state in ('waiting','handed','claimed'))
+        order by xa.agent_id for update of xa`, [login]);
+      return t.query(`update external_desk_jobs set state = case when state = 'waiting' then 'signed_out' else 'stopping' end, command = null
+        where login = $1 and state in ('waiting','handed','claimed') returning agent_id`, [login]);
+    })
       .then(({ rows }) => { for (const id of new Set<string>(rows.map((r) => r.agent_id))) hub.deskWake?.(id); })
       .catch(() => app.log.warn("desk sign-out wake failed"));
   });

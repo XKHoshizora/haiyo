@@ -332,6 +332,7 @@ export const EXTERNAL_MIGRATIONS = {
   /** One conversation at the desk and on Haiyo, ruling 1: `external_desk_turns`, the receipts of the desk turns recorded. */
   deskTurns: "127_external_desk_turns",
   deskJobs: "132_external_desk_jobs",
+  deskSessions: "133_desk_sessions",
 } as const;
 
 /** A form as creation stores it (`external_agents.form`), from `formOf` — never from what a connector reports. */
