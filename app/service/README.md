@@ -7572,7 +7572,8 @@ re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata
   answered from that record, whatever they ask, and **nothing is ever sent to the vendor twice** (no idempotency key is
   documented). The loop hands the tool its own repeats (`ToolRun.repeatsToTool`; 3 calls a reply at most). 「再来一张」 is a new
   message, so a new picture.
-- **The record** (`image_generations.state`): `reserved` (the quote fits the owner's pots, and the site's fuse has room for it) →
+- **The record** (`image_generations.state`): `reserved` (something is left of the owner's pots for it — the quote, or the last of
+  them —, and the site's fuse has room for it) →
   `dispatched` (written just before the one request, with the site's money fuse taken for it on the site day it is sent —
   `records.ts` `dispatch`) → `stored` (the re-encoded bytes are in the blob store, written through the pending-blob
   journal, with an unlinked attachment row of the Agent's, under the run's locks) → `captured` (the reply's post linked it and
@@ -7580,11 +7581,14 @@ re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata
   `void` (reserved, never sent), `refused` (the vendor's moderation; `refusal_class`), `failed` (the vendor answered with an
   error or nothing usable, or the picture could not be decoded or stored), `unknown` (no answer in time, an abort, a crash after
   the request left — never asked again), `discarded` (stored, but its reply could not be posted). Situations that reserve nothing
-  — a vault hit, not enough points, the breaker, the fuse, too little time left — make NO record, so the same message may be
+  — a vault hit, no points left, the breaker, the fuse, too little time left — make NO record, so the same message may be
   tried again; the breaker opening or the fuse filling between the reservation and the request ends the record `void` (nothing
   sent, the model told 暂时用不了).
 - **Money.** The quote is its OWN promise on the owner's pots (`AB`: the allowance first, then the balance), beside every running
-  reply's hold: `wallet.ts` `readParts` adds every open record of a running run, admitted whole or refused (`pool.ts` `tool`). It
+  reply's hold: `wallet.ts` `readParts` adds every open record of a running run, admitted by `pool.ts` `tool` — the quote whole
+  when it fits beside every promise, else the last of what the pots leave (the owner's ruling of 2026-12-13: while anything is left
+  the next spend goes through, the last may cost more than is left, and no remainder is left that nothing can use; `reserved_micro`
+  is what was reserved), refused only when nothing is left. It
   is not the reply's hold, not `web_micro`, and outside `TOOLS.maxPoints`. It is charged once, by `capture`, inside
   `postAsAgent`'s transaction — the allowance of the site day AT CAPTURE (the post's clock read once the owner's account row is
   locked: a post that waited for its locks across midnight pays from the new day) first, then the balance, which may go below zero as in
@@ -7637,7 +7641,7 @@ re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata
   `model.costMicroUsd` when it leaves, on the site day it leaves (a reservation that never leaves spends nothing), one of unknown
   outcome included (WARN `image_fuse_80` at 80 %).
 - **What the model is told** is material, never a sentence to post (`tools/image.ts`): the picture's number in the run and that it
-  cannot see it; that the description held a locked note; that the owner's points do not cover it (in a group, nothing of the
+  cannot see it; that the description held a locked note; that nothing is left of the owner's points for it (in a group, nothing of the
   owner's money); the vendor's refusal with its category; that drawing is unavailable; that it was not made. A later call of the
   same reply hears what its first was told of the reply's own record — the same reason, the owner's note unchanged — and, while that
   record is still open and its first call is really still running (abandoned, still storing), that the picture is still being drawn;
@@ -8139,7 +8143,9 @@ took beyond them, *over* (promised to nobody): on the run row `hold_micro` is th
 `hold_over_micro` the model part's over, and the model's promise is the rest (`wallet.ts` `partsOf`, the one place a
 row becomes parts; checks keep the three in bounds). A new part is promised at most what keeps every promise covered:
 an `AB` part needs A + B⁺ to cover every promise, a `B` part B⁺ the `B` ones too (`pool.ts` `room`; the single-pot sums
-capped at their pot). *At settlement*, per class within the run, what the run used up to its promise of that class is
+capped at their pot). A priced tool call (a web search, a picture) is promised its price when that fits, else the last of
+that room, and refused only when none is left (`pool.ts` `tool`; the owner's ruling of 2026-12-13: while anything is left the
+next spend goes through — never over). *At settlement*, per class within the run, what the run used up to its promise of that class is
 charged — `B` from the balance, `AB` the allowance first (what of A the old code's open rows do not hold), then the
 balance — and what passed its promise is the tier's: a free-tier over is forgiven — *what could not be reserved at the
 time is the site's*, even when the pots have points again by the time it settles (Q2) —, a paid-tier over is the paid
@@ -8299,8 +8305,9 @@ before its cost lands.
 `settle.ts`; migrations `064_web_search.sql`, `065_web_search_rules.sql`, `066_wallet_pool.sql`; `tests/web-search.test.ts`,
 `tests/web-search-rules.test.ts`, `tests/money-wallet.test.ts`). A search is part of the reply's cost, paid from the
 owner's points; there is no count per owner — the points are the bound. A search is held at
-`TOOLS.web.pointsMicroPerSearch` (one value, retuned when the engine changes) **before** the engine is called, and charged
-its actual once the engine says what the call cost (below), in one transaction in the lock order — the run's
+`TOOLS.web.pointsMicroPerSearch` (one value, retuned when the engine changes) — or at the last of the owner's points, when less
+than that is left — **before** the engine is called, and charged its actual once the engine says what the call cost (below), at
+most what was held, in one transaction in the lock order — the run's
 conversation row, its Agent's and its own (`lockRun`), then the owner's account, and last the site's money fuse (the one
 row every pre-hold shares, never held while an account is waited for):
 1. the run must be admitted by this code (`money_rule` 1): on a site model, or on a provider's model — whose model costs
@@ -8312,9 +8319,11 @@ row every pre-hold shares, never held while an account is waited for):
    `others` and `proactive`), room left by the owner's number for that spend less this search's price — what is already spent:
    while anything is left the search is made and may carry the day past the number — beside others' use today and what the
    owner's other replies for others hold (`others.ts` `othersRoomFor`, admission's measure, under the owner's account lock: what
-   is settled, the nominal points of the owner's own key, and those holds); and the price held
-   whole on the pool, class `AB` whatever the model's tier, beside every promise (`pool.ts` `tool`) — so a search is
-   never paid by forgiveness —; else refused, its hold as it was. Such a hold counts as any hold: a reply of the owner's
+   is settled, the nominal points of the owner's own key, and those holds); and on the pool, class `AB` whatever the model's
+   tier, beside every promise (`pool.ts` `tool`), the price held whole when it fits, else the last of what the pots leave —
+   the owner's ruling of 2026-12-13: while anything is left the next spend goes through and may cost more than is left (the
+   rest of its price forgiven at settlement), so no remainder is left that nothing can use, and afterwards the owner sees 0 —;
+   refused only when nothing is left, its hold as it was. Such a hold counts as any hold: a reply of the owner's
    may be held back at admission behind a provider model's reply that holds its searches (Money that does not block),
    and settles under the account lock, so the reply is claimed once it ends;
 3. the site's money fuse (`web_search_days`, scope `site`, the site day as everywhere): what the day's searches cost the
@@ -8322,7 +8331,8 @@ row every pre-hold shares, never held while an account is waited for):
    past `siteUsdPerDay` is refused (one statement; two connections racing for its last search are put in order by the
    row's lock); the metric `web_site_fuse` (`share: 80`) says it once a site day when 80 % of it is first reached
    (`warned_80`). This is the operator's cost insurance, not a rule for users: a user's bound is their points;
-4. `agent_runs.web_searches + 1`, and `web_micro`, `web_charge_micro` and `hold_micro` each `+ price`, in one statement.
+4. `agent_runs.web_searches + 1`, `web_charge_micro + price` (the search's cost as recorded), and `web_micro` and `hold_micro`
+   each + what was held (the price, or the last of the pots: the most the owner is charged for it), in one statement.
 *The actual* (`hold.ts` `recordSearchCost`; design-wallet-v3.md §5): when the engine says what the call cost (Exa's
 `costDollars`, rounded up to a micro-USD) and that is inside the trusted band — from a tenth of the estimate (rounded up)
 to ten times it —, the owner's charge for the search is lowered to the price scaled by it, rounded up and never above
@@ -8335,7 +8345,8 @@ goes on. Past the pre-hold the count and the charge stand whatever happens — t
 nothing, the reply stopped, the service closing, the worker dropping the call's outcome: the vendor was called. Extension
 counts the searches at their charge with what the reply has spent, outside the model's clip (a provider model's reply:
 with its lane's budgets, so one whose searches reached a budget makes its next call its last); settlement charges the
-model's cost up to its part of the hold and the searches at `web_charge_micro` by the pool's rule (The pool: on `AB`,
+model's cost up to its part of the hold and the searches at `web_charge_micro` up to what was held for them (`web_micro`; the rest
+forgiven, `forgiven_micro`) by the pool's rule (The pool: on `AB`,
 the allowance first; a provider model's searches alone), records `cost_micro` as the model's cost and the searches'
 charge, and the usage record keeps `web_searches` and `web_micro` — the searches' charge — so every lane budget, which
 sums what was charged, counts a search once it is settled,
@@ -8419,6 +8430,9 @@ allowance — and recorded as such (`forgiven_micro`):
   round, a draft) — what could not be reserved at the time is the site's, even when the pots have points again by the
   time it settles (The pool); by the old rule (a run the old code admitted), whatever of an allowance charge exceeds what
   is left of that day's allowance (not moved to the balance, nor to the next day);
+- what a web search or a picture costs beyond what was held for it: one that found less than its price left on the pots
+  is held the last of them and goes through (the owner's ruling of 2026-12-13), charged at most that — the pots end at 0,
+  never below for it (a picture keeps no usage record: its `image_generations` row says what was reserved and charged);
 - all of it when the reply could not be stored for the service's own reasons (run error `busy`: the record keeps the
   true cost), and for a run recovered at start-up (settled on no tokens at all: whatever the upstream reported died with
   the process).

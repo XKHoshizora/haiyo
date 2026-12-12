@@ -322,12 +322,12 @@ describe("a provider model's reply pays for its searches from the owner's points
     expect(await freeUsed(owner.id)).toBe(FREE_DAY);
   });
 
-  it("neither: what is left of the allowance and the balance together cannot cover the price — refused before the engine (an error the model words); the reply goes on and costs nothing", async () => {
+  it("neither: nothing left of the allowance or the balance — refused before the engine (an error the model words); the reply goes on and costs nothing", async () => {
     const gateway = scriptedGateway();
     const engine = fakeEngine();
     const { worker } = webWorker(gateway, engine);
     const { owner, agent, own } = await owned("pvc", "provider", 0n);
-    await setFreeUsed(owner.id, FREE_DAY - PRICE + 1n);
+    await setFreeUsed(owner.id, FREE_DAY);
     await say(owner, own, "天气？");
     expect(await searchRun(worker, gateway, [QUERY], "查不了。")).toEqual([{ error: WEB_NO_MONEY }]);
     // Owner-neutral, about this reply only: nothing of anyone's points the model could pass on to a group (review M3).
@@ -341,6 +341,35 @@ describe("a provider model's reply pays for its searches from the owner's points
     expect([run.status, run.charge_to, run.web_searches]).toEqual(["done", null, 0]);
     expect(await recordOf(run.id)).toMatchObject({ cost: "0", free: "0", balance: "0", web_searches: 0 });
     expect(await siteCount()).toBe(0);
+  });
+
+  it("the last of the points (owner's ruling 2026-12-13): 0.2 of the allowance and 0.3 of the balance left, less than the price — the search is made and charged the 0.5, both pots at 0 and never below, the rest of its price forgiven (recorded); the next search, in the same reply or the next, finds nothing and is refused", async () => {
+    const gateway = scriptedGateway();
+    const engine = fakeEngine();
+    const { worker } = webWorker(gateway, engine);
+    const { owner, agent, own } = await owned("pvl", "provider", 300_000n);
+    await setFreeUsed(owner.id, FREE_DAY - 200_000n);
+    await say(owner, own, "天气？");
+    // Two searches in one reply: one takes the last 0.5; the other finds nothing.
+    const outs = await searchRun(worker, gateway, ["北京 天气", "上海 天气"]);
+    expect(outs.filter((o) => "results" in o)).toHaveLength(1);
+    expect(outs.filter((o) => !("results" in o))).toEqual([{ error: WEB_NO_MONEY }]);
+    expect(engine.queries).toHaveLength(1);
+    expect(metricLines("web_refused_no_points")).toHaveLength(1);
+    const run = await lastRun(agent.id);
+    expect([run.status, run.charge_to, run.web_searches]).toEqual(["done", null, 1]);
+    // Its cost recorded whole; charged the 0.5 left, the allowance first; the rest forgiven.
+    expect(await recordOf(run.id)).toMatchObject({ source: "provider", cost: PRICE.toString(), free: "200000", balance: "300000", forgiven: (PRICE - 500_000n).toString(), web_searches: 1, web_micro: PRICE.toString() });
+    expect([await freeUsed(owner.id), await balanceOf(owner.id)]).toEqual([FREE_DAY, 0n]);
+    // What the owner reads: the search's line and the reply's via say what was charged — the 0.5.
+    expect((await api(app, owner, "GET", "/api/usage")).json.recentWeb).toEqual([{ agentId: agent.id, searches: 1, points: "0.5" }]);
+    expect((await api(app, owner, "GET", `/api/conversations/${own}/messages`)).json.messages.at(-1).via).toMatchObject({ points: "0.5", webSearches: 1 });
+    // The next reply's search: nothing left — refused before the engine; the reply goes on and costs nothing.
+    await say(owner, own, "再查一次");
+    expect(await searchRun(worker, gateway)).toEqual([{ error: WEB_NO_MONEY }]);
+    expect(engine.queries).toHaveLength(1);
+    expect(await recordOf((await lastRun(agent.id)).id)).toMatchObject({ cost: "0", free: "0", balance: "0", web_searches: 0 });
+    expect([await freeUsed(owner.id), await balanceOf(owner.id)]).toEqual([FREE_DAY, 0n]);
   });
 
   it("the count and the charge stand: the engine failing, the reply stopped while the engine runs", async () => {
@@ -379,26 +408,29 @@ describe("a provider model's reply pays for its searches from the owner's points
 });
 
 describe("no cap per owner: the points are the bound", () => {
-  it("25 searches of one owner in a day all run while points last (crossing 10); the 26th, with nothing left to pay it, is refused", { timeout: 120_000 }, async () => {
+  it("26 searches of one owner in a day all run while points last (crossing 10) — the 26th on the last 0.74125, less than its price —; the 27th, with nothing left to pay it, is refused", { timeout: 120_000 }, async () => {
     const gateway = scriptedGateway();
     const engine = fakeEngine();
     const { worker } = webWorker(gateway, engine);
     // 25 × 0.77035 = 19.25875 of the 3 + 17 the two pots hold: the free allowance pays its 3 points first, the balance
-    // the other 16.25875; the 26th finds 0.74125 left, less than its price.
+    // the other 16.25875; the 26th finds 0.74125 left, less than its price — made on it (owner's ruling 2026-12-13), the rest forgiven.
     const { owner, agent, own } = await owned("capd", "provider", 17n * POINT);
-    for (let n = 1; n <= 25; n++) {
+    for (let n = 1; n <= 26; n++) {
       await say(owner, own, `第${n}次`);
       expect((await searchRun(worker, gateway))[0], `search ${n}`).toMatchObject({ results: expect.any(Array) });
     }
-    expect(engine.queries).toHaveLength(25);
+    expect(engine.queries).toHaveLength(26);
+    const last = 20n * POINT - 25n * PRICE;
+    expect(last).toBe(741_250n);
+    expect(await recordOf((await lastRun(agent.id)).id)).toMatchObject({ cost: PRICE.toString(), free: "0", balance: last.toString(), forgiven: (PRICE - last).toString(), web_micro: PRICE.toString() });
     await say(owner, own, "再查一次");
     expect(await searchRun(worker, gateway)).toEqual([{ error: WEB_NO_MONEY }]);
-    expect(engine.queries).toHaveLength(25);
+    expect(engine.queries).toHaveLength(26);
     expect(await freeUsed(owner.id)).toBe(FREE_DAY);
-    expect(await balanceOf(owner.id)).toBe(17n * POINT - (25n * PRICE - FREE_DAY));
+    expect(await balanceOf(owner.id)).toBe(0n);
     // Nothing is counted for the owner: only the site's fuse has a row.
     expect((await db.query("select 1 from web_search_days where scope = $1", [owner.id])).rowCount).toBe(0);
-    expect((await api(app, owner, "GET", "/api/usage")).json.recentWeb).toEqual([{ agentId: agent.id, searches: 25, points: "19.25875" }]);
+    expect((await api(app, owner, "GET", "/api/usage")).json.recentWeb).toEqual([{ agentId: agent.id, searches: 26, points: "20" }]);
   });
 
   it("three a reply: the 4th is answered with the cap's note, never searched", async () => {
@@ -883,7 +915,7 @@ describe("fix round 1 (review websearch2-review.md)", () => {
     }
   });
 
-  it("two provider-model replies of one owner racing for the last of the free allowance at their first search: one takes it, the other finds the balance or nothing (neither carries a class: wallet v3)", async () => {
+  it("two provider-model replies of one owner racing for the last of the free allowance at their first search: one takes its price, the other the last of it; then nothing is left, until the balance (neither carries a class: wallet v3)", async () => {
     const owner = await signUp(app, "pvrace");
     const a = await providerOf(owner);
     const b = await providerOf(owner);
@@ -894,23 +926,32 @@ describe("fix round 1 (review websearch2-review.md)", () => {
     const { gate, heldNow, release } = gated();
     const first = pre(ra, config, gate);
     await heldNow;
-    const second = pre(rb, config).then(
-      () => "held",
-      (err: unknown) => (err instanceof SearchRefused ? err.by : String(err)),
-    );
+    const refused = (p: Promise<unknown>) =>
+      p.then(
+        () => "held",
+        (err: unknown) => (err instanceof SearchRefused ? err.by : String(err)),
+      );
+    const second = refused(pre(rb, config));
     await new Promise((r) => setTimeout(r, 100));
     release();
     await first;
-    // B waited on the owner's account; it then saw A's hold on what was left of the allowance, and there is no balance.
-    expect(await second).toBe("no_points");
-    const of = async (id: string) => (await db.query<{ c: string | null; n: number }>("select charge_to as c, web_searches as n from agent_runs where id = $1", [id])).rows[0]!;
+    // B waited on the owner's account; it then saw A's hold of a whole price, and held only what A left of the allowance — half a price
+    // (owner's ruling 2026-12-13: while anything is left the next spend goes through). There is no balance.
+    expect(await second).toBe("held");
+    const of = async (id: string) =>
+      (await db.query<{ c: string | null; n: number; web: string }>("select charge_to as c, web_searches as n, web_micro::text as web from agent_runs where id = $1", [id])).rows[0]!;
+    const half = (3n * PRICE) / 2n - PRICE;
     expect([await of(ra.runId), await of(rb.runId)]).toEqual([
-      { c: null, n: 1 },
-      { c: null, n: 0 },
+      { c: null, n: 1, web: PRICE.toString() },
+      { c: null, n: 1, web: half.toString() },
     ]);
+    // Nothing left: either reply's next search is refused, nothing counted.
+    expect([await refused(pre(ra, config)), await refused(pre(rb, config))]).toEqual(["no_points", "no_points"]);
+    expect([(await of(ra.runId)).n, (await of(rb.runId)).n]).toEqual([1, 1]);
+    // A point on the balance: held whole.
     await grant(db, owner.id, POINT);
     await pre(rb, config);
-    expect(await of(rb.runId)).toEqual({ c: null, n: 1 });
+    expect(await of(rb.runId)).toEqual({ c: null, n: 2, web: (half + PRICE).toString() });
   });
 
   it("a price of 0: a provider model's search runs (held at no charge); a fuse of 0, or of less than one search: web search is not offered at all (review M1, re-review N3)", async () => {

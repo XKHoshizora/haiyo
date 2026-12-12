@@ -178,7 +178,7 @@ describe("rows → parts (V3.2)", () => {
 });
 
 describe("migration 066 (V3.2, V3.5)", () => {
-  it("its checks: over never negative, web and over within the hold while it stands, the searches' charge within their price; a settled row's zeroed hold passes", async () => {
+  it("its checks: over never negative, web and over within the hold while it stands, the searches' charge never negative (since 132 it may pass what is held); a settled row's zeroed hold passes", async () => {
     const owner = await signUp(app, "walletchecks");
     const fast = await meteredAgent(app, db, owner, FREE);
     const run = await runningRun(db, owner.id, fast);
@@ -187,7 +187,9 @@ describe("migration 066 (V3.2, V3.5)", () => {
     await expect(set("hold_over_micro = -1")).rejects.toMatchObject({ code: "23514", constraint: "agent_runs_hold_parts" });
     await expect(set("hold_over_micro = 14")).rejects.toMatchObject({ code: "23514", constraint: "agent_runs_hold_parts" });
     await expect(set("web_micro = 29")).rejects.toMatchObject({ code: "23514", constraint: "agent_runs_hold_parts" });
-    await expect(set("web_charge_micro = 27")).rejects.toMatchObject({ code: "23514", constraint: "agent_runs_web_charge" });
+    // (Migration 132: a search held for less than its price — the last of the pots — is recorded at its charge, above what is held.)
+    await set("web_charge_micro = 27");
+    await set("web_charge_micro = 20");
     await expect(set("web_charge_micro = -1")).rejects.toMatchObject({ code: "23514", constraint: "agent_runs_web_charge" });
     await expect(set("money_rule = 2")).rejects.toMatchObject({ code: "23514" });
     // Settled: the hold zeroed, what was held beside it kept as the record.
@@ -300,11 +302,11 @@ describe("the queue's prediction is admission's own class rule (V3.6, review M1)
 });
 
 describe("two connections (V3.6)", () => {
-  it("two pre-holds racing for the last of the allowance and the balance together: one is held, the other refused", async () => {
+  it("two pre-holds racing for the last of the allowance and the balance together: the first held whole, the second the last point the first left (not three); a third, nothing left, refused", async () => {
     const owner = await signUp(app, "lastpool");
     const [a, b] = [await providerAgent(owner), await providerAgent(owner)];
     const config = withWeb(app.deps.config, { pointsMicroPerSearch: 2_000_000 });
-    // 1 point of the allowance and 2 of the balance: one search of 2 fits them together, not two.
+    // 1 point of the allowance and 2 of the balance: one search of 2 fits them together, and one point more.
     await setUsed(owner.id, 2n * POINT);
     await grant(db, owner.id, 2n * POINT);
     const [ra, rb] = [await admittedReply(owner, a, config), await admittedReply(owner, b, config)];
@@ -315,14 +317,23 @@ describe("two connections (V3.6)", () => {
     await new Promise((r) => setTimeout(r, 100));
     release();
     await first;
-    expect(await second).toBe("no_points");
-    expect([(await runOf(ra)).web, (await runOf(rb)).web]).toEqual(["2000000", "0"]);
-    // Settled, the allowance first: 1 point from it, 1 from the balance.
+    // The second waited on the account, then saw the first's 2: it holds the 1 left (owner's ruling 2026-12-13), its price its charge.
+    expect(await second).toBe("held");
+    expect([(await runOf(ra)).web, (await runOf(rb)).web]).toEqual(["2000000", "1000000"]);
+    expect([(await runOf(ra)).charge, (await runOf(rb)).charge]).toEqual(["2000000", "2000000"]);
+    expect(await refusedBy(preHold(owner, b, rb, config))).toBe("no_points");
+    expect(await refusedBy(preHold(owner, a, ra, config))).toBe("no_points");
+    expect([(await runOf(ra)).web, (await runOf(rb)).web]).toEqual(["2000000", "1000000"]);
+    // Settled, the allowance first: the first 1 point from it, 1 from the balance; the second the last point of the balance, the rest of
+    // its price forgiven — both pots at 0, never below.
     await finishWith(ra, config, null);
-    expect((await recordOf(ra))[0]).toMatchObject({ free: "1000000", balance: "1000000", forgiven: "0" });
+    expect((await recordOf(ra))[0]).toMatchObject({ cost: "2000000", free: "1000000", balance: "1000000", forgiven: "0" });
+    await finishWith(rb, config, null);
+    expect((await recordOf(rb))[0]).toMatchObject({ cost: "2000000", free: "0", balance: "1000000", forgiven: "1000000" });
+    expect([await usedToday(owner.id), await balanceOf(owner.id)]).toEqual([3n * POINT, 0n]);
   });
 
-  it("a pre-hold against another run's round: whichever takes the account first, the other sees its hold", async () => {
+  it("a pre-hold against another run's round: whichever takes the account first, the other sees its hold — a search after the round holds only what the round left", async () => {
     for (const searchFirst of [true, false]) {
       const owner = await signUp(app, `roundvs${searchFirst ? "s" : "m"}`);
       const fast = await meteredAgent(app, db, owner, FREE);
@@ -355,9 +366,14 @@ describe("two connections (V3.6)", () => {
         expect(await second).toBe("final");
         expect(await runOf(reply)).toMatchObject({ hold: (3n * POINT).toString(), over: POINT.toString() });
       } else {
+        // The round took 5 more (7 promised of the 15): the search holds the 8 left of its 13 (owner's ruling 2026-12-13), not 13.
         expect(firstAnswer).toBe("ok");
-        expect(await second).toBe("no_points");
+        expect(await second).toBe("held");
         expect(await runOf(reply)).toMatchObject({ hold: (7n * POINT).toString(), over: "0" });
+        expect(await runOf(provider)).toMatchObject({ hold: (8n * POINT).toString(), web: (8n * POINT).toString(), charge: (13n * POINT).toString() });
+        // Nothing left now: another reply's search is refused.
+        const other = await providerAgent(owner);
+        expect(await refusedBy(preHold(owner, other, await admittedReply(owner, other, config), config))).toBe("no_points");
       }
     }
   });

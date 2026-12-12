@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { GENERATE_IMAGE, IMAGE_MADE } from "../src/agents/tools/image.ts";
+import { GENERATE_IMAGE, IMAGE_MADE, imageNoPoints } from "../src/agents/tools/image.ts";
 import { FILE_ATTACHED, IMAGE_AFTER_FILE, imageMessageFull, SEND_FILE } from "../src/agents/tools/send-file.ts";
 import type { ImageEngine, ImageOutcome } from "../src/images/engine.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
@@ -13,7 +13,7 @@ import { closeAllSockets } from "./helpers/ws.ts";
 /**
  * 重新生成 and a reply that carries a FILE it wrote (`send_file`; agents/runs.ts `redrawPicture`'s "latest attempt" rule). A later reply
  * for the same owner message leaves the failed card nothing to do only when it shows a card of its own — its picture, or its failed
- * card. A file is not a picture: a later reply that drew nothing (points short) and wrote a file leaves the card the one to press,
+ * card. A file is not a picture: a later reply that drew nothing (no points left) and wrote a file leaves the card the one to press,
  * exactly as the same reply without the file does; a later reply that drew its picture — with a file beside it or not — does not.
  * The setup is tests/image-redraw.test.ts's (real routes, port, worker and database; the scripted chat model; a FAKE image engine),
  * with the site's switch at an album's 10 so that a reply may carry a picture and a file. On the same setup (the one send_file test file
@@ -79,14 +79,16 @@ async function failedOnce(name: string) {
 }
 
 describe("重新生成 after a later reply that carries a file", () => {
-  it("a later reply that drew NOTHING (points short) but wrote a file is not an attempt that drew: the failed card is still the one to press", async () => {
+  it("a later reply that drew NOTHING (no points left) but wrote a file is not an attempt that drew: the failed card is still the one to press", async () => {
     const { owner, agent, conv, asked, failed } = await failedOnce("sr_file");
-    // Points short for a picture (4 left, a picture is 6), not for the reply itself.
-    await used(owner.id, 36_000_000);
+    // No points left for a picture, though one micro-point for the reply itself to start on: its own hold takes it (a picture finding
+    // anything left is drawn on it: owner's ruling 2026-12-13). Started past its pots, the reply's next call is its last: it draws and
+    // writes in one round.
+    await used(owner.id, 39_999_999);
     expect((await redraw(owner, conv, failed.seq)).status).toBe(201);
-    gateway.callTools([draw]).callTools([write]).reply("今天画不了，说明先发你。");
+    gateway.callTools([draw, write]).reply("今天画不了，说明先发你。");
     await app.agentWorker.runOnce();
-    expect(resultsOf(gateway.calls.at(-1)!)).toEqual([{ file: expect.any(String), note: FILE_ATTACHED }]);
+    expect(resultsOf(gateway.calls.at(-1)!)).toEqual([{ error: imageNoPoints("6") }, { file: expect.any(String), note: FILE_ATTACHED }]);
     const short = (await fromAgent(owner, conv, agent.id)).at(-1);
     // What made "has an attachment" the wrong question: this reply's body HAS one — the file — and no picture.
     expect(short).toMatchObject({ pictureNote: { status: "no_points" }, pictureFor: asked, files: [{ name: "说明.md", inline: false }] });

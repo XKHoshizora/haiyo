@@ -206,6 +206,9 @@ const MULTIATTACH_KNOWN: ReadonlyArray<readonly [now: string, before: string, wh
   [" limit $7) p order by p.seq::bigint desc", " limit $7", "multiattach T2 fix 2: the wrapped page keeps its order"],
   // T2, agents/port-impl.ts `begin`: the admission's update.
   ["ratio_key = $3, attachment_coverage = $4::jsonb where id = $1", "ratio_key = $3 where id = $1", "multiattach T2 fix 1: the admission's update also writes the coverage record (no statement more)"],
+  // Migration 132, metering/settle.ts: the usage record also says what its searches were charged — in the same insert.
+  [", debt_micro, web_charged_micro) values", ", debt_micro) values", "migration 132: the usage record's insert also writes what its searches were charged (no statement more)"],
+  [", $19, $20) returning id::text", ", $19) returning id::text", "migration 132: the same insert, its values"],
   // T5 (step 1, design §4.3), messages/send.ts and messages/model.ts `insertMessage`: a person's send is held to the request its clientTxn
   // was first used for. The lookup of an earlier use returns the stored fingerprint, and the insert writes it — in the SAME two statements
   // (no statement more, no lock more: measured equal after the separate update of the first version was folded into the insert).

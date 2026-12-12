@@ -173,9 +173,15 @@ export function extendRound(
   return { answer: "final", add: { run: o.run, cls: o.cls, promised, over: toFinal - promised } };
 }
 
-/** A priced tool's hold `x` of class `cls` (v3 §3): held whole when it fits the unscaled room, else refused. */
+/**
+ * A priced tool's hold `x` of class `cls` (v3 §3, as the owner ruled 2026-12-13: while anything is left the next spend goes through, so
+ * no remainder is left that nothing can use): promised what fits of `x` in the unscaled room — all of it, or the last of the room — and
+ * refused only when no room is left. What of the price the promise does not cover is charged to nobody (the site's: the callers charge
+ * at most what was promised).
+ */
 export function tool(pots: Pots, parts: readonly Part[], o: { run: string; cls: PayClass; x: bigint }): Part | null {
-  return o.x <= room(pots, parts, o.cls) ? { run: o.run, cls: o.cls, promised: o.x, over: 0n } : null;
+  const left = room(pots, parts, o.cls);
+  return left > 0n ? { run: o.run, cls: o.cls, promised: min(o.x, left), over: 0n } : null;
 }
 
 /** What becomes of a charge above its promise (v3 §4): forgiven by the site, or a debt on the balance. */

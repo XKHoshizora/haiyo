@@ -33,7 +33,7 @@ export const classOf = (chargeTo: "free" | "balance"): PayClass => (chargeTo ===
  *   `promisedLoad`); a provider run of the old code that searched carries its searches' source so (migration 065);
  * - rule 1: the model's part, of its tier class (`classOf`), promised `hold − web − over` and over `hold_over_micro` —
  *   none for a provider's model, whose model costs nothing — and the searches' part, class `AB` whatever the model's tier
- *   (Q3), promised `web_micro`: tools are held whole or refused, never over.
+ *   (Q3), promised `web_micro`: a tool is held at its price or the last of the room (pool.ts `tool`), never over.
  */
 export function partsOf(row: PoolRow): Part[] {
   if (row.holdMicro <= 0n || row.chargeTo === "memory") return [];

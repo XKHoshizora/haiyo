@@ -24,7 +24,8 @@ export { storeGenerated } from "../attachments/store.ts";
  *               · unknown
  *
  * - `reserve`: the quote held as its OWN promise on the owner's pots (class `AB`, beside every running reply's hold: wallet.ts
- *   `readParts` adds every open record), admitted by the pool's tool rule (pool.ts `tool`: whole or refused) — not the reply's hold,
+ *   `readParts` adds every open record), admitted by the pool's tool rule (pool.ts `tool`: the quote whole when it fits, else the last
+ *   of the room; refused only when none is left — owner's ruling 2026-12-13) — not the reply's hold,
  *   not `web_micro`, outside `TOOLS.maxPoints` — once the site's money fuse (`image_days`) is seen to have room for it (read, not
  *   taken: a reservation that never leaves spends nothing of it).
  * - `dispatch`: just before the one request the record ever makes — `dispatched`, and the site's money fuse taken for it, on the site
@@ -186,8 +187,10 @@ export type Reserved = { record: PictureRecord } | { refused: "no_points"; freeL
  * Reserves one picture for the owner message `triggerSeq`, in the caller's transaction, which already holds the run's locks in the
  * project's order (its conversation row, its Agent's row, its own: port-impl.ts `lockRun`) — then here the owner's account
  * (`lockPots`):
- * 1. the quote must fit WHOLE beside every promise on the owner's pots — every running reply's hold and every other open picture
- *    (pool.ts `tool`, class `AB`) — else `no_points`, with what is left of the day's allowance and the balance;
+ * 1. beside every promise on the owner's pots — every running reply's hold and every other open picture (pool.ts `tool`, class `AB`) —
+ *    the quote is reserved whole when it fits, else the last of what they leave (owner's ruling 2026-12-13: while anything is left the
+ *    next spend goes through; `reserved_micro` is what was reserved, all `capture` charges); with nothing left, `no_points`, with what is
+ *    left of the day's allowance and the balance;
  * 2. the site's money fuse of the site day must have room for its estimated cost (`fuseHasRoom`: read here, taken by `dispatch` when
  *    the request leaves — so a reservation that never leaves spends nothing of it, and a request sent after midnight counts on the day
  *    it was sent: IMG-7) — else `site_fuse`;
@@ -203,13 +206,15 @@ export async function reserve(
 ): Promise<Reserved> {
   const { pots } = await lockPots(t, config, o.ownerId, now);
   const parts = await readParts(t, o.ownerId, null, true);
-  if (tool(pots, parts, { run: pictureKey("new"), cls: "AB", x: o.quote.pointsMicro }) === null) return { refused: "no_points", freeLeftMicro: pots.A, balanceMicro: pots.B };
+  // Reserved: the quote, or the last of what the pots have left (pool.ts `tool`); refused only when nothing is left.
+  const part = tool(pots, parts, { run: pictureKey("new"), cls: "AB", x: o.quote.pointsMicro });
+  if (part === null) return { refused: "no_points", freeLeftMicro: pots.A, balanceMicro: pots.B };
   if (!(await fuseHasRoom(t, siteDay(now, config.siteTimezone), o.quote.costMicroUsd, o.fuseMicroUsd))) return { refused: "site_fuse" };
   const { rows } = await t.query<Row>(
     `insert into image_generations (owner_id, agent_id, conversation_id, trigger_seq, n, requester_id, run_id, state, model, price_version, reserved_micro, subject, greeting)
      values ($1, $2, $3, $4, $10, $1, $5, 'reserved', $6, $7, $8, $9, $11)
      returning ${COLUMNS()}`,
-    [o.ownerId, o.agentId, o.conversationId, o.triggerSeq, o.runId, o.quote.model, o.quote.priceVersion, o.quote.pointsMicro.toString(), Array.from(o.subject).slice(0, 30).join(""), o.n ?? 1, o.greeting === true],
+    [o.ownerId, o.agentId, o.conversationId, o.triggerSeq, o.runId, o.quote.model, o.quote.priceVersion, part.promised.toString(), Array.from(o.subject).slice(0, 30).join(""), o.n ?? 1, o.greeting === true],
   );
   return { record: toRecord(rows[0]!) };
 }

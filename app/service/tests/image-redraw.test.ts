@@ -161,9 +161,11 @@ describe("a press of 重新生成", () => {
     expect([res.status, res.json.error]).toEqual([400, "invalid_request"]);
   });
 
-  it("not after a held-back description or a shortage of points (no card, nothing was drawn), nor on a reply that did not draw", async () => {
+  it("not after a held-back description or no points left (no card, nothing was drawn), nor on a reply that did not draw", async () => {
     const { owner, agent, conv } = await owned("rd_points");
-    await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, (now() at time zone 'Asia/Shanghai')::date, 36000000)", [owner.id]);
+    // The day's 40 used but for one micro-point, which the reply's own hold takes: nothing left for a picture (one finding anything left
+    // is drawn on it: owner's ruling 2026-12-13).
+    await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, (now() at time zone 'Asia/Shanghai')::date, 39999999)", [owner.id]);
     await say(owner, conv, "画一只猫");
     drawing("今天画不了。");
     await app.agentWorker.runOnce();
@@ -171,6 +173,8 @@ describe("a press of 重新生成", () => {
     expect(short.pictureNote).toMatchObject({ status: "no_points" });
     expect(short.pictureFailed).toBeUndefined();
     expect((await redraw(owner, conv, short.seq)).json.error).toBe("invalid_request");
+    // (The day's allowance back for the next reply: the one before took the last micro-point.)
+    await db.query("update free_usage set used_micro = 0 where owner_id = $1", [owner.id]);
     await say(owner, conv, "那随便说点什么");
     gateway.reply("好的。");
     await app.agentWorker.runOnce();
@@ -178,15 +182,16 @@ describe("a press of 重新生成", () => {
     expect((await redraw(owner, conv, plain.seq)).json.error).toBe("invalid_request");
   });
 
-  it("a press whose reply drew nothing (points short) leaves the card the latest: pressed again, it draws — reserved and charged as a first", async () => {
+  it("a press whose reply drew nothing (no points left) leaves the card the latest: pressed again, it draws — reserved and charged as a first", async () => {
     const { owner, agent, conv, asked, failed } = await failedOnce("rd_short");
     const used = (micro: number) =>
       db.query(
         "insert into free_usage (owner_id, day, used_micro) values ($1, (now() at time zone 'Asia/Shanghai')::date, $2) on conflict (owner_id, day) do update set used_micro = excluded.used_micro",
         [owner.id, micro],
       );
-    // Points short for a picture (4 left, a picture is 6), not for the reply itself.
-    await used(36_000_000);
+    // No points left for a picture, though one micro-point for the reply itself to start on (its own hold takes it; a picture finding
+    // anything left is drawn on it: owner's ruling 2026-12-13).
+    await used(39_999_999);
     expect((await redraw(owner, conv, failed.seq)).status).toBe(201);
     drawing("今天画不了。");
     await app.agentWorker.runOnce();

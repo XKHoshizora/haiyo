@@ -194,12 +194,29 @@ describe("a look at creation", () => {
 
   it("an owner without room for a picture still gets the Agent", async () => {
     const a = await created();
-    await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, $2, 90000000)", [a.owner.id, siteDay(new Date(), app.deps.config.siteTimezone)]);
+    // The day's 100 used but for one micro-point, which the greeting's own hold takes: nothing left for a picture (one finding anything
+    // left is drawn on it: owner's ruling 2026-12-13 — the next test).
+    await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, $2, 99999999)", [a.owner.id, siteDay(new Date(), app.deps.config.siteTimezone)]);
     picture();
     await run();
     expect((await read(a)).firstLook).toBe("no_points");
     expect((await read(a)).look).toBeNull();
     expect(draws).toBe(0);
+  });
+
+  it("an owner with less than the picture's price left gets the look drawn on what is left, charged exactly that (owner's ruling 2026-12-13)", async () => {
+    const a = await created();
+    await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, $2, 90000000)", [a.owner.id, siteDay(new Date(), app.deps.config.siteTimezone)]);
+    picture();
+    await run();
+    expect((await read(a)).firstLook).toBe("done");
+    expect((await read(a)).look?.revision).toBe(1);
+    expect(draws).toBe(1);
+    // Charged once, what was reserved: less than the 25 of a picture — at most the 10 left, the greeting's own hold beside it.
+    const rows = (await db.query<{ charged: string; reserved: string }>("select (free_micro + balance_micro)::text as charged, reserved_micro::text as reserved from image_generations where owner_id = $1 and state = 'captured'", [a.owner.id])).rows;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.charged).toBe(rows[0]!.reserved);
+    expect(BigInt(rows[0]!.charged) > 0n && BigInt(rows[0]!.charged) <= 10_000_000n).toBe(true);
   });
 
   it("only the first confirmation carries the question and the price, and the judge's yes on the real question sets the reply picture without a tap", async () => {

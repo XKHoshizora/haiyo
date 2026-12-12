@@ -23,7 +23,7 @@ const ENV = { ...SITE_ENV, FREE_DAILY_POINTS: "40", SITE_TIMEZONE: "Asia/Shangha
 const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 /** What each fake engine was sent: the prompt and its pictures' fingerprints, in order. */
 const words = { prompts: [] as string[], answer: null as ImageOutcome | null };
-const edits = { calls: [] as Array<{ prompt: string; inputs: Array<{ sha: string; mime: string }> }>, options: [] as string[][], answer: null as ImageOutcome | null };
+const edits = { calls: [] as Array<{ prompt: string; inputs: Array<{ sha: string; mime: string }> }>, options: [] as string[][], answer: null as ImageOutcome | null, during: null as (() => Promise<void>) | null };
 const engine: ImageEngine = {
   model: "gpt-image-2.6-sunburst",
   async generate(prompt, o) {
@@ -39,6 +39,7 @@ const editEngine: ImageEngine = {
   async generate(prompt, o) {
     edits.calls.push({ prompt, inputs: (o.inputs ?? []).map((i) => ({ sha: sha(i.bytes), mime: i.mime })) });
     edits.options.push(Object.keys(o).sort());
+    await edits.during?.();
     return edits.answer ?? { kind: "made", bytes: await plainPng(64, 48, "#112233") };
   },
 };
@@ -54,6 +55,7 @@ afterEach(() => {
   edits.calls.length = 0;
   edits.options.length = 0;
   edits.answer = null;
+  edits.during = null;
   lines.length = 0;
   (gateway.calls as ModelCall[]).length = 0;
 });
@@ -322,22 +324,46 @@ describe("the price: one picture's, as before, plus an amount per picture sent �
     expect(BigInt(await spent()) - fuse).toBe(14000n);
   });
 
-  it("points that cover one picture but not the pictures sent with it: the quote said is the whole one, nothing is reserved or sent; a failed attempt is not charged", async () => {
+  it("points that cover one picture but not the pictures sent with it: drawn on what is left, charged exactly that (owner's ruling 2026-12-13); with nothing left the quote said is the whole one, nothing is reserved or sent; a failed attempt is not charged", async () => {
     const w = await owned("ii_short");
     await sendFile(w.owner, w.conv, "a.png", await plainPng(40, 60, "#101010"));
     await sendFile(w.owner, w.conv, "b.png", await plainPng(60, 40, "#f0f0f0"));
-    // Of the day's 40 points, 32.2 are used: what is left (under 8, the replies' own holds aside) covers one picture and one sent, not two sent.
+    // Of the day's 40 points, 32.2 are used: what is left (under 8, the reply's own hold aside) covers one picture and one sent, not two
+    // sent — the drawing is made on it.
     await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, (now() at time zone 'Asia/Shanghai')::date, 32200000)", [w.owner.id]);
+    // While the engine draws: the picture's reservation and the reply's own hold are all of the 7.8 left.
+    const seen: Array<{ hold: bigint; reserved: bigint }> = [];
+    edits.during = async () => {
+      const { rows } = await db.query<{ hold: string; reserved: string }>(
+        `select (select hold_micro::text from agent_runs where conversation_id = $1 and status = 'running') as hold,
+                (select reserved_micro::text from image_generations where conversation_id = $1 and state = 'dispatched') as reserved`,
+        [w.conv],
+      );
+      seen.push({ hold: BigInt(rows[0]!.hold), reserved: BigInt(rows[0]!.reserved) });
+    };
     await reply(w, "合成一张", { "a.png": "f1", "b.png": "f2" }, { prompt: "把两张合成一张", images: ["f1", "f2"] });
+    edits.during = null;
+    expect(edits.calls).toHaveLength(1);
+    expect(seen).toHaveLength(1);
+    const { hold, reserved } = seen[0]!;
+    expect([hold > 0n, reserved > 0n, reserved < 8_000_000n, hold + reserved]).toEqual([true, true, true, 7_800_000n]);
+    const made = await records(w.conv);
+    expect(made).toHaveLength(1);
+    expect(made[0]).toMatchObject({ state: "captured", charged: reserved.toString() });
+    // Nothing left now (the day's 40 used but for one micro-point, which the next reply's own hold takes): the quote said is the whole
+    // one — one picture and two sent —, nothing is reserved or sent.
+    await db.query("update free_usage set used_micro = 39999999 where owner_id = $1", [w.owner.id]);
+    await reply(w, "再合成一张", { "a.png": "f1", "b.png": "f2" }, { prompt: "把两张再合成一张", images: ["f1", "f2"] });
     expect(resultOf(gateway.calls.at(-1)!)).toEqual({ error: imageNoPoints("8") });
-    expect(edits.calls).toEqual([]);
-    expect(await records(w.conv)).toEqual([]);
+    expect(edits.calls).toHaveLength(1);
+    expect(await records(w.conv)).toHaveLength(1);
     const note = (await api(app, w.owner, "GET", `/api/conversations/${w.conv}/messages`)).json.messages.at(-1).pictureNote;
     expect(note).toMatchObject({ status: "no_points", quote: "8" });
-    // One picture fits; the vendor fails: nothing is charged.
+    // One picture fits again (the allowance back); the vendor fails: nothing is charged.
+    await db.query("update free_usage set used_micro = 0 where owner_id = $1", [w.owner.id]);
     edits.answer = { kind: "failed", reason: "status", http: 500 };
     await reply(w, "那只用第一张，改成黑白", {}, { prompt: "改成黑白", images: ["f1"] });
-    expect(await records(w.conv)).toMatchObject([{ state: "failed", charged: "0" }]);
+    expect((await records(w.conv)).at(-1)).toMatchObject({ state: "failed", charged: "0" });
   });
 });
 

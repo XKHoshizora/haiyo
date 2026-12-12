@@ -435,14 +435,24 @@ describe("a blob store that does not answer holds the call no longer than its ow
 });
 
 describe("nothing is reserved and the vendor is not asked", () => {
-  it("when the owner's points do not cover the quote: the pots are said, no record is made (the message may be tried again)", async () => {
+  it("when nothing is left of the owner's points: the pots are said, no record is made (the message may be tried again)", async () => {
     const w = await world("ip_points");
     // (Today by the pipeline's clock, this process's — not the database host's, which runs ahead: a day apart around midnight.)
-    await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, $2::date, 5000000)", [w.owner.id, siteDay(new Date(), app.deps.config.siteTimezone)]);
+    await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, $2::date, 10000000)", [w.owner.id, siteDay(new Date(), app.deps.config.siteTimezone)]);
     const { engine, calls } = fakeEngine({ kind: "made", bytes: await plainPng(8, 8) });
-    expect(await drawPicture(pictures(engine).p, request(w))).toEqual({ kind: "no_points", freeLeftMicro: 5_000_000n, balanceMicro: 0n });
+    expect(await drawPicture(pictures(engine).p, request(w))).toEqual({ kind: "no_points", freeLeftMicro: 0n, balanceMicro: 0n });
     expect(calls).toHaveLength(0);
     expect(await recordOf(w)).toBeNull();
+  });
+
+  it("(not here) when something is left but less than the quote: the picture is drawn, reserved the last of the points (owner's ruling 2026-12-13)", async () => {
+    const w = await world("ip_points_last");
+    await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, $2::date, 5000000)", [w.owner.id, siteDay(new Date(), app.deps.config.siteTimezone)]);
+    const { engine, calls } = fakeEngine({ kind: "made", bytes: await plainPng(8, 8) });
+    expect(await drawPicture(pictures(engine).p, request(w))).toMatchObject({ kind: "made" });
+    expect(calls).toHaveLength(1);
+    // 5 of the day's 10 left, the quote 6: reserved the 5.
+    expect(await recordOf(w)).toMatchObject({ state: "stored", reservedMicro: 5_000_000n });
   });
 
   it("when the site's money fuse is used up", async () => {

@@ -13,7 +13,8 @@ import { WEB_LANE_BUDGET, WEB_NO_MONEY, WEB_REPLY_CAP, WEB_SITE_DAY, WEB_UNAVAIL
 
 /**
  * The web search's pre-hold (lane websearch; the product owner's rules, lane websearch2; README "Metering", A web search's
- * price): a search is held at `TOOLS.web.pointsMicroPerSearch` before the engine is called, in one transaction in the
+ * price): a search is held at `TOOLS.web.pointsMicroPerSearch` — or at the last of the owner's points, when less than that is left
+ * (owner's ruling 2026-12-13) — before the engine is called, in one transaction in the
  * project's lock order — the run's conversation row, its Agent's row and its own (the caller's `lockRun`), then the
  * owner's account (wallet.ts `lockPots`), and only then the site's money fuse — the one row every pre-hold shares, held for the
  * short rest of the transaction and never while an account is waited for (no other path takes it, so the order stays
@@ -25,7 +26,7 @@ import { WEB_LANE_BUDGET, WEB_NO_MONEY, WEB_REPLY_CAP, WEB_SITE_DAY, WEB_UNAVAIL
  * Which bound refused a search at the pre-hold — each its own words for the model and its own metric (port-impl.ts
  * `holdSearch`), so what bites after go-live can be read off the log: the reply's `TOOLS.maxPoints` (`reply_cap`), a
  * budget of its lane (`lane_budget`: the others' daily, the proactive daily, the chain budget), the owner's points
- * (`no_points`: the source cannot cover the price), the site's money fuse (`site_fuse`); `unavailable`: the run is not one
+ * (`no_points`: nothing is left of them beside every promise), the site's money fuse (`site_fuse`); `unavailable`: the run is not one
  * a search can be held for.
  * Errands milestone 2 (R6, D11; `errandSearch`), an errand run's search once steps are built: `errand` — the errand no longer admits
  * the run (an End committed meanwhile, the run interrupted, its revision no longer the errand's); `step_searches` — the run's own
@@ -112,7 +113,7 @@ export async function takeFuse(t: Tx, day: string, estimate: bigint, fuse: bigin
  * After the engine answered a search the pre-hold held (`held`), by what the engine said the call cost the site
  * (`actual`, Exa's `costDollars`; undefined: it said nothing), believed inside the trusted band — from a tenth of the
  * estimate (rounded up) to ten times it (pool.ts `inBand`, design-wallet-v3.md §5):
- * - the owner's charge for it (`web_charge_micro`, the price until now) is lowered to the price scaled by the actual,
+ * - the owner's charge for it (`web_charge_micro`, the price until now; settlement charges at most what was held for it) is lowered to the price scaled by the actual,
  *   rounded up, never above the price (pool.ts `searchCharge`) — only while its hold stands (`running`, not settled: a
  *   settled run keeps what it was charged, its `hold_micro` zeroed), under its row's lock;
  * - the day's money in the site's fuse takes the actual in place of the estimate, never below 0 (pool.ts `fuseCost`).
@@ -155,13 +156,14 @@ export async function recordSearchCost(db: Db, held: HeldSearch, actual: bigint 
  *    with what its searches are charged so far and this one's price, within `TOOLS.maxPoints` (`reply_cap`); no chain budget
  *    reached (runs.ts `budgetReachedWith`; `lane_budget`), and for a reply somebody other than the owner caused, the owner's one number not
  *    reached by that spend less this search's price (the last spend may pass it) beside others' use today and what the owner's other replies for others hold
- *    (metering/others.ts `othersRoomFor`, admission's measure, under the account lock; `lane_budget`); and the price held whole on the owner's pots beside every promise (pool.ts
- *    `tool`, class `AB` whatever the model's tier — the allowance first at settlement —, under the account lock: so a
- *    search is never paid by forgiveness; `no_points`);
+ *    (metering/others.ts `othersRoomFor`, admission's measure, under the account lock; `lane_budget`); and on the owner's pots beside every
+ *    promise (pool.ts `tool`, class `AB` whatever the model's tier — the allowance first at settlement —, under the account lock) the
+ *    price held whole when it fits, else the last of what they leave (owner's ruling 2026-12-13: while anything is left the next spend
+ *    goes through; the rest of the price is forgiven at settlement); refused only when nothing is left (`no_points`);
  * 3. today's money fuse of the whole site (`takeFuse`, at the configured estimate) — past it, refused (`site_fuse`, and
  *    all of the above given back);
- * 4. `web_searches + 1`, `web_micro + price`, `web_charge_micro + price` and `hold_micro + price` on the run, in one
- *    statement.
+ * 4. `web_searches + 1`, `web_charge_micro + price` (the search's cost as recorded), and `web_micro` and `hold_micro` each + what was
+ *    held (the price, or the last of the pots: the most the owner is charged for it, settle.ts) on the run, in one statement.
  * Throws `SearchRefused` for a refusal (the caller's transaction then rolls back); else what the fuse held (`HeldSearch`).
  */
 export async function holdSearch(
@@ -212,7 +214,9 @@ export async function holdSearch(
   // This search's price aside (owner's ruling 2026-12-13): the last spend may pass the number, never be refused for what it would cost.
   if (o.lane.lane !== "own" && !(await othersRoomFor(t, config, o.run.ownerId, o.run.id, spent - price, at))) throw new SearchRefused("lane_budget");
   const { pots } = await lockPots(t, config, o.run.ownerId, at);
-  if (tool(pots, await readParts(t, o.run.ownerId, null, ledgerForMoney(config)), { run: o.run.id, cls: "AB", x: price }) === null) throw new SearchRefused("no_points");
+  // Held: the price, or the last of what the pots have left (pool.ts `tool`); refused only when nothing is left.
+  const part = tool(pots, await readParts(t, o.run.ownerId, null, ledgerForMoney(config)), { run: o.run.id, cls: "AB", x: price });
+  if (part === null) throw new SearchRefused("no_points");
   // Last of the rows it takes: the site's (see above).
   const day = siteDay(at, config.siteTimezone);
   const estimate = BigInt(web.costMicroUsdPerSearch);
@@ -220,10 +224,11 @@ export async function holdSearch(
   const taken = await takeFuse(t, day, estimate, fuse);
   if (taken === null) throw new SearchRefused("site_fuse");
   await t.query(
-    `update agent_runs set web_searches = web_searches + 1, web_micro = web_micro + $2::bigint, web_charge_micro = web_charge_micro + $2::bigint,
-            hold_micro = hold_micro + $2::bigint
+    // `web_charge_micro` is the search's price (its cost as recorded); `web_micro`, what is held for it and the most the owner pays of it.
+    `update agent_runs set web_searches = web_searches + 1, web_micro = web_micro + $3::bigint, web_charge_micro = web_charge_micro + $2::bigint,
+            hold_micro = hold_micro + $3::bigint
       where id = $1`,
-    [o.run.id, price.toString()],
+    [o.run.id, price.toString(), part.promised.toString()],
   );
   return { day, estimateMicroUsd: estimate, at80: taken.at80, runId: o.run.id, priceMicro: price };
 }

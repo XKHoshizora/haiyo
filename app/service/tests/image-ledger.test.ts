@@ -82,7 +82,7 @@ const post = (w: World, text: string, picture: { recordId: string; attachment: A
   db.tx((t) => postAsAgent(t, w.agentId, w.conv, w.runId, reply(text), null, app.deps.config, "reply", null, undefined, undefined, undefined, picture ? { ...picture, config: app.deps.config, now: () => now } : undefined));
 
 describe("reserve", () => {
-  it("holds the quote as its own promise on the owner's pots: counted by the pool while open, gone when it ends; nothing written when it does not fit", async () => {
+  it("holds the quote as its own promise on the owner's pots: counted by the pool while open, gone when it ends; one that finds less than its quote left holds the last of it; nothing written when nothing is left", async () => {
     const w = await world("il_reserve");
     const record = await mustReserve(w);
     expect(record).toMatchObject({ state: "reserved", reservedMicro: 6_000_000n, triggerSeq: w.seq, runId: w.runId, subject: "画一只淋雨的橘猫" });
@@ -90,21 +90,36 @@ describe("reserve", () => {
     // The pool reads it beside the runs' holds — only with the switch's flag; without it the statement is the one from before pictures.
     expect(await readParts(db, w.owner.id, null, true)).toEqual([{ run: w.runId, cls: "AB", promised: 6_000_000n, over: 0n }]);
     expect(await readParts(db, w.owner.id, null)).toEqual([]);
-    const left = await db.tx(async (t) => room((await lockPots(t, app.deps.config, w.owner.id, NOON)).pots, await readParts(t, w.owner.id, null, true), "AB"));
-    expect(left).toBe(4_000_000n); // 10 free points, 6 promised
+    const roomNow = () => db.tx(async (t) => room((await lockPots(t, app.deps.config, w.owner.id, NOON)).pots, await readParts(t, w.owner.id, null, true), "AB"));
+    expect(await roomNow()).toBe(4_000_000n); // 10 free points, 6 promised
 
-    // A second picture (another message) does not fit beside it: refused, with the pots as they are, and nothing is written.
+    // A second picture (another message) finds 4 left beside it, less than its quote: it holds those 4 (owner's ruling 2026-12-13: while
+    // anything is left the next spend goes through), and nothing is left after it.
     const other = { ...w, seq: w.seq + 100 };
-    const refused = await reserveFor(other);
-    expect(refused).toEqual({ refused: "no_points", freeLeftMicro: 10_000_000n, balanceMicro: 0n });
-    expect((await db.query("select count(*)::int as n from image_generations")).rows[0].n).toBe(1);
+    const second = await reserveFor(other);
+    if (!("record" in second)) throw new Error("the second picture was refused");
+    expect(second.record).toMatchObject({ state: "reserved", reservedMicro: 4_000_000n, triggerSeq: w.seq + 100 });
+    const open = await openPictureParts(db, w.owner.id);
+    expect(open).toHaveLength(2);
+    expect(open).toEqual(
+      expect.arrayContaining([
+        { run: w.runId, cls: "AB", promised: 6_000_000n, over: 0n },
+        { run: w.runId, cls: "AB", promised: 4_000_000n, over: 0n },
+      ]),
+    );
+    expect(await roomNow()).toBe(0n);
+    // A third finds nothing left: refused, with the pots as they are, and nothing is written.
+    const third = { ...w, seq: w.seq + 200 };
+    expect(await reserveFor(third)).toEqual({ refused: "no_points", freeLeftMicro: 10_000_000n, balanceMicro: 0n });
+    expect((await db.query("select count(*)::int as n from image_generations")).rows[0].n).toBe(2);
     // (The site's money fuse is not taken by a reservation: by its dispatch, on the day it is sent — IMG-7.)
     expect((await db.query("select dispatched, spent_micro_usd::text as spent from image_days")).rows).toEqual([]);
 
-    // Ended without a picture: the promise is gone, and the second fits.
+    // Ended without a picture: the promise is gone, and the third fits whole (the 6 freed).
     expect(await closeRecord(db, record.id, "void")).toBe(true);
-    expect(await openPictureParts(db, w.owner.id)).toEqual([]);
-    expect("record" in (await reserveFor(other))).toBe(true);
+    expect(await openPictureParts(db, w.owner.id)).toEqual([{ run: w.runId, cls: "AB", promised: 4_000_000n, over: 0n }]);
+    const after = await reserveFor(third);
+    expect("record" in after && after.record.reservedMicro).toBe(6_000_000n);
   });
 
   it("admission counts an open picture as its run's hold: a reply that does not fit beside it waits behind that run, and starts once the picture has ended", async () => {
@@ -231,6 +246,24 @@ describe("capture: in the transaction that posts the reply", () => {
     // And a capture called once more by hand is refused, changing nothing.
     await expect(db.tx((t) => capture(t, app.deps.config, record.id, posted.message.id, NOON))).rejects.toBeInstanceOf(PictureNotStored);
     expect(await balanceOf(w.owner.id)).toBe("0");
+  });
+
+  it("the last of the points (owner's ruling 2026-12-13): 2 of the allowance and 1 of the balance left, a picture of 6 is reserved the 3 and charged exactly those — both pots at 0, never below —; the next picture finds nothing and is refused, nothing written", async () => {
+    const w = await world("il_last");
+    await grant(db, w.owner.id, 1_000_000n);
+    await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, $2::date, 8000000)", [w.owner.id, siteDay(NOON, "Asia/Shanghai")]);
+    const record = await mustReserve(w);
+    expect(record).toMatchObject({ state: "reserved", reservedMicro: 3_000_000n });
+    const picture = await store(w, record);
+    const posted = await post(w, "画好了。", { recordId: record.id, attachment: picture });
+    if (posted === null || "refused" in posted) throw new Error("not posted");
+    expect(await stateOf(record.id)).toEqual({ state: "captured", free: "2000000", balance: "1000000", refusal_class: null, closed: true });
+    expect(await freeUsed(w.owner.id)).toEqual([{ day: siteDay(NOON, "Asia/Shanghai"), used: "10000000" }]);
+    expect(await balanceOf(w.owner.id)).toBe("0");
+    expect((await db.query("select delta_micro::text as delta from balance_ledger where owner_id = $1 and reason = 'usage'", [w.owner.id])).rows).toEqual([{ delta: "-1000000" }]);
+    // The next picture (another message): nothing left — refused with the pots as they are, no record.
+    expect(await reserveFor({ ...w, seq: w.seq + 100 })).toEqual({ refused: "no_points", freeLeftMicro: 0n, balanceMicro: 0n });
+    expect((await db.query("select count(*)::int as n from image_generations where owner_id = $1", [w.owner.id])).rows[0].n).toBe(1);
   });
 
   it("a picture alone is a reply: with no words at all the message is posted with the picture, and charged", async () => {

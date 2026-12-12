@@ -83,6 +83,35 @@ describe("the check for a new part (v3 §2)", () => {
     expect(room(pots(6, 2), [part("q", "B", 5)], "AB")).toBe(P(6)); // 6 + 2 − min(5, 2)
   });
 
+  it("the owner's ruling (2026-12-13) — while anything is left the next spend goes through: 5 points left, a search of 13 is promised the 5; afterwards nothing is left, and the next is refused", () => {
+    const at = pots(2, 3);
+    expect(tool(at, [], { run: "s", cls: "AB", x: P(13) })).toEqual(part("s", "AB", 5));
+    const parts = [part("s", "AB", 5)];
+    expect(room(at, parts, "AB")).toBe(0n);
+    expect(tool(at, parts, { run: "s", cls: "AB", x: P(13) })).toBeNull();
+    expect(tool(at, parts, { run: "t", cls: "AB", x: 1n })).toBeNull();
+    // Charged at most what was promised (settle.ts: the rest of the price is the site's): the allowance first, then the balance, both
+    // at 0 — never below for this.
+    expect(settle(at, parts, "s", [{ cls: "AB", cost: P(5) }], own)).toEqual({ pots: pots(0, 0), fromA: P(2), fromB: P(3), debt: 0n, forgiven: 0n });
+    // One micro-point left is still something: promised that.
+    expect(tool({ A: 1n, B: 0n }, [], { run: "s", cls: "AB", x: P(13) })).toEqual({ run: "s", cls: "AB", promised: 1n, over: 0n });
+    // A price that fits is promised whole, as before.
+    expect(tool(at, [], { run: "s", cls: "AB", x: P(4) })).toEqual(part("s", "AB", 4));
+  });
+
+  it("the last of the room is what other running work has not been promised: beside a reply holding 3 of 5, a search of 13 is promised 2; beside one holding all of it, refused", () => {
+    const at = pots(5, 0);
+    expect(tool(at, [part("f", "AB", 3)], { run: "s", cls: "AB", x: P(13) })).toEqual(part("s", "AB", 2));
+    expect(tool(at, [part("f", "AB", 5)], { run: "s", cls: "AB", x: P(13) })).toBeNull();
+    // A lone reply's over is promised to nobody: it takes no room from the search, and gives it none.
+    expect(tool(at, [part("f", "AB", 3, 10)], { run: "s", cls: "AB", x: P(13) })).toEqual(part("s", "AB", 2));
+    // A paid reply's promise of 4 on a balance of 6, the allowance used up: 2 of the balance are left for the search.
+    expect(tool(pots(0, 6), [part("p", "B", 4)], { run: "p", cls: "AB", x: P(13) })).toEqual(part("p", "AB", 2));
+    // A balance below zero leaves the allowance alone to the search.
+    expect(tool(pots(3, -4), [], { run: "s", cls: "AB", x: P(13) })).toEqual(part("s", "AB", 3));
+    expect(tool(pots(0, -4), [], { run: "s", cls: "AB", x: P(13) })).toBeNull();
+  });
+
   it("the share scales the capacities at a start, never the cap; later rounds and tools use the real pots", () => {
     const at = pots(10, 10);
     const parts = [part("x", "AB", 4)];
@@ -336,7 +365,7 @@ describe("the invariants, over random sequences (third attack V3.3)", () => {
     const rand = mulberry32(20261122);
     const n = (top: number): bigint => BigInt(Math.floor(rand() * top));
     const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)]!;
-    const seen = { lonely: 0, paidBeside: 0, overStarts: 0, roundsOnOver: 0, debts: 0, deficitUp: 0, old: 0, oldRaised: 0, resets: 0, adjustments: 0, orders: 0 };
+    const seen = { lonely: 0, paidBeside: 0, overStarts: 0, roundsOnOver: 0, debts: 0, deficitUp: 0, old: 0, oldRaised: 0, resets: 0, adjustments: 0, orders: 0, toolsLast: 0, toolsRefused: 0 };
     for (let seq = 0; seq < SEQUENCES; seq++) {
       const overlap = seq % 3 === 0; // old code still running beside the new: it admits, raises and settles rows of its own
       const A0 = n(30);
@@ -355,6 +384,7 @@ describe("the invariants, over random sequences (third attack V3.3)", () => {
       for (let step = 0; step < steps; step++) {
         const where = `${seq}:${step}`;
         const before = deficit(at, parts);
+        const splitBefore = split(at, parts) !== null;
         const beforeOnA = overOnA(at, parts);
         let sink = 0n; // what this step may add to the deficit
         let sinkOnA = 0n; // what this step may add to old code's own overrun of the allowance (old code's steps only)
@@ -461,13 +491,27 @@ describe("the invariants, over random sequences (third attack V3.3)", () => {
           parts.push(r.add);
           promise = true;
         } else if (roll < 0.62 && newRuns.length > 0) {
-          // A priced tool of a new-code run (a provider model's too): held whole exactly when the pots still cover every
-          // promise with it as they did without it.
+          // A priced tool of a new-code run (a provider model's too), as the owner ruled 2026-12-13 — while anything is left the
+          // next spend goes through: refused exactly when not one micro-point more keeps the pots covering every promise as they
+          // did; else promised its price whole when that fits, or the most that fits (one micro-point more would not), never over.
           const run = pick(newRuns);
           const x = 1n + n(13);
           const held = tool(at, parts, { run, cls: "AB", x });
-          expect([where, held !== null]).toEqual([where, deficit(at, [...parts, { run, cls: "AB", promised: x, over: 0n }]) === before]);
-          if (held !== null) {
+          const anyFits = deficit(at, [...parts, { run, cls: "AB", promised: 1n, over: 0n }]) === before;
+          expect([where, held !== null]).toEqual([where, anyFits]);
+          if (held === null) {
+            seen.toolsRefused++;
+          } else {
+            expect([where, held.run, held.cls, held.over, held.promised > 0n && held.promised <= x]).toEqual([where, run, "AB", 0n, true]);
+            const whole = deficit(at, [...parts, { run, cls: "AB", promised: x, over: 0n }]) === before;
+            expect([where, held.promised === x]).toEqual([where, whole]);
+            expect([where, deficit(at, [...parts, held])]).toEqual([where, before]);
+            if (!whole) {
+              expect([where, deficit(at, [...parts, { ...held, promised: held.promised + 1n }]) > before]).toEqual([where, true]);
+              seen.toolsLast++;
+            }
+            // Promises never exceed the pots: a split of every promise that existed before still exists with it.
+            if (split(at, parts) !== null) expect([where, split(at, [...parts, held]) !== null]).toEqual([where, true]);
             parts.push(held);
             promise = true;
           }
@@ -525,6 +569,8 @@ describe("the invariants, over random sequences (third attack V3.3)", () => {
         // covered a debt leaves nothing for a later step to hide behind).
         const after = deficit(at, parts);
         if (promise) expect([where, after]).toEqual([where, before]);
+        // A promise of new code's never takes the promises past the pots: a split that existed still exists.
+        if (promise && splitBefore) expect([where, split(at, parts) !== null]).toEqual([where, true]);
         expect([where, after <= before + sink]).toEqual([where, true]);
         if (after > before) seen.deficitUp++;
         sinks += sink;
@@ -563,6 +609,8 @@ describe("the invariants, over random sequences (third attack V3.3)", () => {
     expect(seen.resets).toBeGreaterThan(1000);
     expect(seen.adjustments).toBeGreaterThan(1000);
     expect(seen.orders).toBeGreaterThan(500);
+    expect(seen.toolsLast).toBeGreaterThan(800);
+    expect(seen.toolsRefused).toBeGreaterThan(1000);
   });
 });
 

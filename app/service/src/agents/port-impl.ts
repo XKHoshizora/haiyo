@@ -4444,8 +4444,8 @@ export class DbAgentPort implements AgentPort {
         }
         const cost = costSoFarMicro(price, spent, estimated);
         const held = BigInt(row.hold);
-        // The web searches its tool held, at their price (tools/web/hold.ts): a part of the hold of their own, apart from the
-        // model's, which is what is raised here (0 for a reply that made none: every number as before).
+        // The web searches its tool held — each at its price, or the last of the owner's points (tools/web/hold.ts) —: a part of the
+        // hold of their own, apart from the model's, which is what is raised here (0 for a reply that made none: every number as before).
         const searched = BigInt(row.web);
         // The room kept for a last call on `AB` (`RunMoney.reserveMicro`): this call is within it.
         const reserve = row.charge_to !== "memory" && classOf(row.charge_to) === "AB" ? money.reserveMicro : 0n;

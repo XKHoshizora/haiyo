@@ -11,7 +11,7 @@ export const WEB_QUERY_PRIVATE = "这个搜索词里有不能发到外面的内�
 export const WEB_BUSY = "现在联网搜索的人太多了，过一会儿再试。";
 export const WEB_SITE_DAY = "联网搜索今天暂时用不了了。";
 /**
- * Refused because the pots cannot cover the search (hold.ts `no_points`). Owner-neutral, about this reply only (design v2
+ * Refused because nothing is left on the pots for the search (hold.ts `no_points`). Owner-neutral, about this reply only (design v2
  * M1, review M3): nothing of anyone's points, which the model could pass on to a group; the bound stays in the metric
  * (`web_refused_no_points`).
  */

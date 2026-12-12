@@ -328,7 +328,7 @@ export async function admitRun(
  * Extension: a reply that offers tools makes a call per round (agents/runtime/worker.ts), and before each call after its
  * first the model's part of the hold of its run — admitted on a site model by the pool's rule (`money_rule` 1), still
  * running, its row locked by the caller — is raised; never lowered. `wanted` are the model part's targets (its searches
- * aside: they hold apart, at their price): `ok` what the reply has spent and the most of the next call, and on `AB` the
+ * aside: they hold apart, each its price or the last of the pots): `ok` what the reply has spent and the most of the next call, and on `AB` the
  * room kept for the last call; `final` what it has spent and the most of the next call. By the pool (pool.ts
  * `extendRound`, design-wallet-v3.md §3):
  * - "ok": `toolsAllowed` (the caller's cap and lane budgets), the raise to `wanted.ok` fits beside every promise, and the

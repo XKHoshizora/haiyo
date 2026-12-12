@@ -148,6 +148,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "129's Down REFUSES while a greeting picture is recorded (trigger_seq zero) or a first picture is being drawn. Otherwise it drops agent_first_looks, forgetting any offer of a portrait. Looks and pictures stay. It must be undone before 128.",
   "130_agent_group_judgement":
     "130's Down refuses while a group has a judgement waiting or in flight. Let the friends worker finish it first. Otherwise it drops the lease and its reservation mark. It must be undone before 129.",
+  "132_search_held_short":
+    "132's Down drops usage_records.web_charged_micro (what a record's searches were charged; the usage page then reads older figures by the old formula) and restores the check that a run's search charge is at most what is held for it, lowering the charge of a run in flight whose search was held short to what is held: it is charged that much either way. It must be undone before 131.",
   "131_group_look_shown":
     "131's Down drops agent_runs.group_look_shown: whether an answer being written in a group was shown the look. A run in flight at that moment is prepared again by the next worker, which decides afresh; nothing said or charged changes. It must be undone before 130.",
   "127_external_desk_turns":
