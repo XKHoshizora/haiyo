@@ -191,6 +191,24 @@ describe("the desk session, on the main thread", () => {
   };
 
   describe("the section", () => {
+    test("the braces the owner put in a persona stay literal on the next live agent after a restart too", async () => {
+      // A resume has no answer from the site to fall back on. Check what was registered on the new live agent, including DSH's
+      // interpolation switch: the section's text alone can look right right up to the moment DSH builds the next request.
+      const persona = "保留 {{…}} 和 {{owner.name}}。";
+      site.self = pageOk({ ...SELF, persona });
+      const d = desk();
+      assert.ok((await d.start({ agentId: "a-1" })).ok);
+      d.dispose();
+      dsh.agents.clear();
+      const resumed = desk();
+      const agent = new FakeAgent("s-1");
+      resumed.onAgentCreated({ agent, source: "resume" });
+      assert.equal(agent.active.length, 1);
+      assert.equal(agent.active[0]!.spec.interpolate, false);
+      assert.equal(agent.active[0]!.spec.text.includes(persona), true);
+      assert.deepEqual(site.asked, ["self"]);
+    });
+
     test("who the Agent is and who is talking, how it calls its owner when he set that, the persona under its heading, the notes under theirs when there are any — nothing else", () => {
       const base = { name: "小海", persona: "说话简短。", ownerName: "星空" };
       const who = "你是「小海」，星空 在 Haiyo 里的个人 Agent。现在在 DeepSeek Harness 里和你说话的是你的主人 星空。";
@@ -414,6 +432,28 @@ describe("the desk session, on the main thread", () => {
   });
 
   describe("the recorder", () => {
+    test("two sessions of one Agent can be in the same turn number and finish in reverse order", async () => {
+      // Even the binding and turn number agree. Only the native session tells whose last answer and whose steering line these are.
+      // Ending the second turn first must leave the first one's accumulated words and its answer alone.
+      const d = desk();
+      for (let i = 0; i < 2; i++) assert.ok((await d.start({ agentId: "a-1" })).ok);
+      const a = { id: "s-1" };
+      const b = { id: "s-2" };
+      d.onSessionEvent(a, starts(1));
+      d.onSessionEvent(a, typed("甲"));
+      d.onSessionEvent(b, starts(1));
+      d.onSessionEvent(b, typed("乙"));
+      d.onSessionEvent(a, typed("补充"));
+      d.onSessionEvent(a, answers(1, [{ type: "text", text: "甲答" }]));
+      d.onSessionEvent(b, answers(1, [{ type: "text", text: "乙答" }]));
+      d.onSessionEvent(b, ends(1));
+      d.onSessionEvent(a, ends(1));
+      await flush();
+      assert.deepEqual(site.turns.map((t) => t.turn), ["s-2/1", "s-1/1"]);
+      assert.equal(site.turns[0]!.said === "乙" && site.turns[0]!.answer === "乙答", true);
+      assert.equal(site.turns[1]!.said === "甲\n\n补充" && site.turns[1]!.answer === "甲答", true);
+    });
+
     const started = async () => {
       const d = desk();
       await d.start({ agentId: "a-1" });
@@ -739,6 +779,37 @@ describe("the desk session, on the main thread", () => {
       assert.deepEqual(site.stored, ["二", "答二", "六"]);
       assert.ok(logs.some((l) => l === "desk turns left out why=gone count=2"));
       for (const l of logs) assert.ok(!/[一二三四五六答]/.test(l), l);
+    });
+
+    test("after a restart a missing key leaves only its own turns behind and the other binding drains in order", async () => {
+      // Close with both first requests still out. Only the next worker knows which key went away. The oldest turn of that binding
+      // tells it so once, and neither the next turn nor a second restart should cost another request or count the loss twice.
+      const d = await twoSessions();
+      const { hold } = holding();
+      site.next.push(hold, hold);
+      for (const turn of [1, 2]) {
+        turnOf(d, "s-1", turn, "甲", null);
+        turnOf(d, "s-2", turn, "乙", null);
+      }
+      assert.equal(waitingFile().waiting.length, 4);
+      d.dispose();
+      site.turns.length = 0;
+      site.gone.add("c-1/1");
+      const resumed = desk();
+      await flush();
+      assert.deepEqual(site.turns.filter((t) => t.connectionId === "c-1").map((t) => t.turn), ["s-1/1"]);
+      assert.deepEqual(site.turns.filter((t) => t.connectionId === "c-2").map((t) => [t.turn, t.generation]), [["s-2/1", 4], ["s-2/2", 4]]);
+      assert.equal(site.stored.length, 2);
+      assert.equal(site.stored.every((t) => t === "乙"), true);
+      assert.equal(waitingFile().waiting.length, 0);
+      resumed.dispose();
+      const again = desk();
+      await flush();
+      assert.equal(site.turns.length, 3);
+      assert.deepEqual(again.status().agents, {
+        "a-1": { sessions: 1, waiting: 0, stuck: 2, writeFailed: false },
+        "a-2": { sessions: 1, waiting: 0, stuck: 0, writeFailed: false },
+      });
     });
 
     test("a restart: what waited is read back from the file and sent — in order, with the connection and generation it was made under", async () => {
