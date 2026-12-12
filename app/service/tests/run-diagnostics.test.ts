@@ -1,0 +1,83 @@
+import { describe, expect, it, vi } from "vitest";
+import { diagnosticsOf, runDiagnostics, writeDiagnostics } from "../src/agents/diagnostics.ts";
+import type { Queryable } from "../src/db.ts";
+
+const run = { id: "r", agentId: "a", ownerId: "o", conversationId: "c" };
+const example = {
+  version: 1,
+  window_tokens: 16000,
+  window_basis: "default",
+  output_cap: 9024,
+  thinking_allowance: 6976,
+  reasoning_asked: "max",
+  reasoning_sent: "max",
+  system_tokens: 800,
+  history_budget: 400,
+  tool_reservation: 5000,
+  shown_entries: 1,
+  summary_backlog: 10,
+  summary_carried: false,
+  tools_offered: 2,
+  tools_removed_for_room: false,
+  drawing: "offered",
+  tool_rounds: 0,
+  forced_final: null,
+  plain_fallback: false,
+} as const;
+
+describe("what may be kept of a reply", () => {
+  it("the written record has exactly the keys of version one, even when the source has more", async () => {
+    const record = diagnosticsOf({ ...example, drawing: "offered", extra: true } as Parameters<typeof diagnosticsOf>[0]);
+    const query = vi.fn(async (_sql: string, _values: unknown[]) => ({}));
+    const warn = vi.fn();
+    await writeDiagnostics({ query } as unknown as Queryable, { warn }, run, "1", record);
+    expect(warn).not.toHaveBeenCalled();
+    expect(query).toHaveBeenCalledTimes(1);
+    const written = JSON.parse(String(query.mock.calls[0]![1][0]));
+    expect(Object.keys(runDiagnostics.shape).sort()).toEqual(Object.keys(example).sort());
+    expect(Object.keys(written).sort()).toEqual(Object.keys(example).sort());
+    expect(written).toEqual(example);
+    expect(runDiagnostics.safeParse(written).success).toBe(true);
+  });
+
+  it("each key is required and each count, switch and choice is checked before the record can leave the service", () => {
+    const valid = (value: unknown) => runDiagnostics.safeParse(value).success;
+    for (const [key, value] of Object.entries(example)) {
+      const rest: Record<string, unknown> = { ...example };
+      delete rest[key];
+      expect(valid(rest)).toBe(false);
+      for (const other of ["outside", [], {}, undefined, ...(typeof value === "number" ? [true, -1, 1.5, Infinity, NaN] : [1])]) {
+        expect(valid({ ...example, [key]: other })).toBe(false);
+      }
+      if (key !== "forced_final") expect(valid({ ...example, [key]: null })).toBe(false);
+    }
+    expect(valid({ ...example, version: 2 })).toBe(false);
+    expect(valid({ ...example, extra: 1 })).toBe(false);
+    expect(valid({ ...example, ["__proto__"]: 0 })).toBe(false);
+    const levels = ["none", "low", "medium", "high", "xhigh", "max"];
+    // Pin the lists themselves too. Checking a few unknown values would still let a later change add a new
+    // allowed value to this version of the record silently.
+    const shape = runDiagnostics.shape;
+    for (const [key, schema, values] of [
+      ["window_basis", shape.window_basis, ["site", "saved", "catalogue", "default"]],
+      ["reasoning_asked", shape.reasoning_asked, levels],
+      ["reasoning_sent", shape.reasoning_sent, levels],
+      ["drawing", shape.drawing, ["unavailable", "removed_for_room", "offered", "omitted_by_gateway", "invoked"]],
+      ["forced_final", shape.forced_final.unwrap(), ["spend", "rounds", "repeat", "malformed", "room"]],
+    ] as const) {
+      expect(schema.options).toEqual(values);
+      for (const value of values) expect(valid({ ...example, [key]: value })).toBe(true);
+      expect(valid({ ...example, [key]: "unknown" })).toBe(false);
+    }
+  });
+
+  it("a bad key or value never reaches SQL and even a database error supplies nothing to the one log line", async () => {
+    for (const extra of [{ extra: 1 }, { shown_entries: "outside" }, { drawing: "unknown" }, {}]) {
+      const warn = vi.fn();
+      const query = vi.fn(async () => { throw Object.assign(new Error("outside"), { code: "outside" }); });
+      await writeDiagnostics({ query } as unknown as Queryable, { warn }, run, "1", { ...example, ...extra });
+      expect(query).toHaveBeenCalledTimes(Object.keys(extra).length === 0 ? 1 : 0);
+      expect(warn.mock.calls).toEqual([[{ code: "run_diagnostics_failed" }]]);
+    }
+  });
+});

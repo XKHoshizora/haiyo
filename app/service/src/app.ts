@@ -117,6 +117,7 @@ import { registerHostSplit } from "./admin/host.ts";
 import { registerAdminRoutes } from "./admin/routes.ts";
 import { adminSweep } from "./admin/audit.ts";
 import { registerAdminClient } from "./admin/files.ts";
+import { sweepDiagnostics } from "./agents/diagnostics.ts";
 import { mailPolicy, sweepMail } from "./auth/mailer.ts";
 
 /** Everything the app needs from outside; tests override pieces (e.g. raised rate limits). */
@@ -377,6 +378,7 @@ export interface BuildOptions {
  */
 export async function changeSweep(deps: Pick<Deps, "db">, config: Config, log: FastifyBaseLogger, hub: Pick<Hub, "pushWhisper"> | null): Promise<{ unsent: number; abandoned: number }> {
   await sweepMemoryChanges(deps.db).catch((err: unknown) => log.warn({ code: (err as { code?: string }).code }, "memory change sweep failed; trying again next interval"));
+  await sweepDiagnostics(deps.db).catch(() => log.warn({ code: "run_diagnostics_sweep_failed" }));
   const expired = await expireWhispers(deps.db, new Date(), { elsewhereTtlHours: config.whispers.elsewhereTtlHours }).catch((err: unknown) => {
     log.warn({ code: (err as { code?: string }).code }, "whisper sweep failed; trying again next interval");
     return [];

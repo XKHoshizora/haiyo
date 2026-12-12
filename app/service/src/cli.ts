@@ -1,3 +1,4 @@
+import { sweepDiagnostics } from "./agents/diagnostics.ts";
 import { ledgerRead } from "./images/records.ts";
 import { config as loadDotenv } from "dotenv";
 import { createBlobStore } from "./attachments/blob.ts";
@@ -202,6 +203,8 @@ if (command === "migrate") {
     console.log(`swept ${unsent} unsent attachment(s) older than ${olderThan} minutes and ${abandoned} abandoned blob(s)`);
     // The record of what memory changed too (kept 30 days): the server does this on its own timer as well.
     const changes = await sweepMemoryChanges(db);
+    const cleared = await sweepDiagnostics(db);
+    console.log(`cleared ${cleared} reply record(s) older than 30 days`);
     console.log(`swept ${changes.deleted} memory change record(s) older than ${CHANGE_KEEP_DAYS} days and discarded ${changes.discarded} that nobody answered`);
     // And the whispers left open (the server does this on the same timer; their owners are told at their next sync), and the old answered ones.
     const whispers = await expireWhispers(db, new Date(), { elsewhereTtlHours: config.whispers.elsewhereTtlHours });
