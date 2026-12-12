@@ -1,3 +1,4 @@
+import { DeskRunner, type DeskBinding } from "./desk-runner.ts";
 import { join } from "node:path";
 import { deskOutcome, isId, selfReplyOf, type DeskRefusal } from "./chat-shape.ts";
 import { DeskQueue } from "./desk-queue.ts";
@@ -83,12 +84,14 @@ export interface DeskOptions {
 
 /** What a remembered session's current turn has gathered so far. */
 interface Gathered {
+  requestId?: string;
   said: string[];
   /** The text blocks of the latest assistant message, and whether it was cut off. */
   last: { text: string; interrupted: boolean } | null;
 }
 
 export class Desk {
+  readonly remote: DeskRunner;
   readonly queue: DeskQueue;
   private readonly o: DeskOptions;
   private readonly snapshots: SnapshotFile;
@@ -100,6 +103,7 @@ export class Desk {
 
   constructor(o: DeskOptions) {
     this.o = o;
+    this.remote = new DeskRunner(o, (binding, session) => this.resume(binding, session));
     this.snapshots = new SnapshotFile(join(o.dataDir, "desk-sessions.json"));
     this.queue = new DeskQueue({
       path: join(o.dataDir, "desk-waiting.json"),
@@ -114,6 +118,7 @@ export class Desk {
   load(): void {
     this.restore();
     this.queue.start();
+    this.remote.load();
   }
 
   /** The section on every remembered session whose agent is live (once per live agent). */
@@ -136,6 +141,7 @@ export class Desk {
   /** The plugin goes: no more requests; every section it put on a live agent taken away again (a later load puts it back). */
   dispose(): void {
     this.disposed = true;
+    this.remote.dispose();
     this.queue.stop();
     for (const { dispose } of this.live.values()) {
       try {
@@ -173,6 +179,22 @@ export class Desk {
       entry(agentId).stuck += c.stuck;
     }
     return { agents, names, writeFailed };
+  }
+
+  /** Only a session remembered under this exact binding can be a target. A known id missing after restart is resolved through
+   * the controller (sessions.get does not know it yet). Failure to resume is never permission to create a different session. */
+  private async resume(binding: DeskBinding, session: string | null): Promise<string | null> {
+    if (!this.snapshots.retry() || this.disposed) return null;
+    if (!session) {
+      const made = await this.start({ agentId: binding.agentId });
+      if (!made.ok) return null;
+      session = made.sessionId;
+    }
+    const s = this.snapshots.get(session);
+    if (!s || s.agentId !== binding.agentId || s.connectionId !== binding.connectionId || s.generation !== binding.generation) return null;
+    const agent = await this.liveAgent(session, this.service("sessionController") as SessionController);
+    if (this.disposed || !agent || (agent as LiveAgent).id !== session || !this.attach(session, agent, s)) return null;
+    return session;
   }
 
   /** `desk-start {agentId}`. Never rejects. */
@@ -261,12 +283,15 @@ export class Desk {
       if (!isRecord(ev) || typeof ev.type !== "string" || !isRecord(ev.data)) return;
       const data = ev.data;
       const g = (): Gathered => this.gathered.get(sessionId) ?? this.gathered.set(sessionId, { said: [], last: null }).get(sessionId)!;
+      if (ev.type === "turn/start") this.remote.event(sessionId, ev.type);
       switch (ev.type) {
         case "user/message": {
           // What the person typed — and only that: the runtime context, the skill catalogue, the time, a reference's content are
           // messages of other kinds (measured), and never leave the computer. A submission made for someone else (its source names a
           // principal) is not the owner's words either, whatever its kind.
           if (!isRecord(data.source) || data.source.kind !== "user" || data.source.principal !== undefined) return;
+          const requestId = this.remote.event(sessionId, ev.type, data.source.rpcId);
+          if (requestId) g().requestId = requestId;
           const text = textOf(data.content);
           if (text !== "") g().said.push(text);
           return;
@@ -278,7 +303,9 @@ export class Desk {
           return;
         }
         case "turn/end":
-          return this.finish(sessionId, snapshot, data);
+          this.finish(sessionId, snapshot, data);
+          this.remote.event(sessionId, ev.type);
+          return;
         default:
           return;
       }
@@ -304,6 +331,7 @@ export class Desk {
       connectionId: snapshot.connectionId,
       generation: snapshot.generation,
       turn: `${sessionId}/${String(turnId)}`,
+      ...(g.requestId ? { requestId: g.requestId, end: completed ? "completed" : isRecord(data.reason) && data.reason.kind === "aborted" ? "stopped" : "failed" } : {}),
       endedAt: (this.o.now?.() ?? new Date()).toISOString(),
       said,
       answer,

@@ -138,7 +138,7 @@ const SAY = {
     writeFailed: "同步记录读写失败，对话暂时只留在 DeepSeek Harness",
     unopened: "这段对话已经建好，但没能打开",
     reopen: "再打开一次",
-    over: (name: string) => `下面是你和 ${name} 在 Haiyo 上的整段聊天；从这里或网页、手机发的话，${name} 还用不了这台电脑`,
+    over: (name: string) => `下面是你和 ${name} 在 Haiyo 上的整段聊天。从下面的输入框发消息，${name} 只聊天。`,
     badge: "在 DeepSeek Harness",
     why: (why: unknown, name: string): string => {
       switch (why) {
@@ -649,6 +649,7 @@ const DESK_POLL_MS = 5_000;
 
 /** `desk-status` as the page reads it: per Agent, its counts, and the name this computer kept for it (anything missing is none). */
 interface DeskStatus {
+  remote?: { enabled: string[]; mode: "ask" | "full" | null };
   agents?: Record<string, { waiting?: unknown; stuck?: unknown } | undefined>;
   names?: Record<string, unknown>;
   writeFailed?: unknown;
@@ -726,6 +727,16 @@ function Desk(props: { agents: ChatAgent[] }) {
       },
     );
   };
+  const toggle = async (a: ChatAgent, enabled: boolean): Promise<void> => {
+    if (busy !== null) return;
+    setBusy(a.agentId);
+    setSaid(null);
+    const reply = await call<{ ok: boolean }>("desk-switch", { agentId: a.agentId, enabled }).catch(() => null);
+    if (!live.current) return;
+    setBusy(null);
+    refresh();
+    if (!reply?.ok) setSaid({ agentId: a.agentId, text: enabled ? "还没能打开，请稍后再试。" : "电脑上已停下，还没能通知 Haiyo。" });
+  };
   const reopen = (): void => {
     const w = workspaceNow();
     if (unopened !== null && typeof w?.openSession === "function") show(w, unopened.agentId, unopened.sessionId);
@@ -745,6 +756,11 @@ function Desk(props: { agents: ChatAgent[] }) {
         h("button", { type: "button", style: { ...primaryWhen(busy === null), ...LOOK.deskButton }, disabled: busy !== null, onClick: () => open(a) }, busy === a.agentId ? SAY.desk.starting : SAY.desk.start(a.name)),
         h("span", { style: LOOK.deskAbout }, SAY.desk.about(a.name)),
       ),
+      h("label", { style: LOOK.deskLine },
+        h("input", { type: "checkbox", role: "switch", checked: counts?.remote?.enabled.includes(a.agentId) ?? false,
+          disabled: busy !== null || counts === null, onChange: (e: { target: { checked: boolean } }) => void toggle(a, e.target.checked) }),
+        `让手机和网页也能让 ${a.name} 在这台电脑上干活`),
+      line(counts?.remote?.mode === "full" ? `现在 ${a.name} 不问就能做任何事` : counts?.remote?.mode === "ask" ? "现在有些操作会先问你" : "还没读到 DeepSeek Harness 的权限设置。"),
       waiting > 0 ? line(SAY.desk.waiting(waiting)) : null,
       stuck > 0 ? line(SAY.desk.stuck(stuck)) : null,
       said?.agentId === a.agentId ? h("p", { style: { ...LOOK.error, margin: "0 0 6px" } }, said.text) : null,

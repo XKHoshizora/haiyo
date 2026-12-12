@@ -85,7 +85,7 @@ if (port !== null && site !== null && dataDir !== null) {
       const id = m.id;
       void app.page(m.name, m.payload).then((result) => send({ op: "reply", id, result }));
     } else if (m.op === "desk" && typeof m.name === "string") {
-      // (The desk session) the main thread's two signed requests: who the Agent is, and a finished turn.
+      // (The desk session) the Host's requests for a profile, a recording or a desk exchange.
       const id = m.id;
       void app.desk(m.name, m.payload).then((result) => send({ op: "reply", id, result }));
     }
