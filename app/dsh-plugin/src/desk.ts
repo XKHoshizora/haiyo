@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { DeskRunner, type DeskBinding } from "./desk-runner.ts";
 import { deskOutcome, isId, selfReplyOf, type DeskRefusal } from "./chat-shape.ts";
 import { DeskQueue } from "./desk-queue.ts";
 import { SnapshotFile, type Snapshot } from "./desk-store.ts";
@@ -83,12 +84,17 @@ export interface DeskOptions {
 
 /** What a remembered session's current turn has gathered so far. */
 interface Gathered {
+  /** The turn its start named (a turn begun before the plugin heard it has none). */
+  turn?: unknown;
+  /** The request id of the line from the phone this turn holds, when it holds one. */
+  requestId?: string;
   said: string[];
   /** The text blocks of the latest assistant message, and whether it was cut off. */
   last: { text: string; interrupted: boolean } | null;
 }
 
 export class Desk {
+  readonly remote: DeskRunner;
   readonly queue: DeskQueue;
   private readonly o: DeskOptions;
   private readonly snapshots: SnapshotFile;
@@ -100,10 +106,17 @@ export class Desk {
 
   constructor(o: DeskOptions) {
     this.o = o;
+    this.remote = new DeskRunner(o, {
+      resume: (binding, session) => this.resume(binding, session),
+      create: (binding) => this.make(binding),
+      replay: (id, ev) => this.onSessionEvent({ id }, ev),
+      waiting: (id) => this.queue.holds(id),
+    });
     this.snapshots = new SnapshotFile(join(o.dataDir, "desk-sessions.json"));
     this.queue = new DeskQueue({
       path: join(o.dataDir, "desk-waiting.json"),
       ask: (payload) => o.ask("turn", payload),
+      recorded: (turn, topic) => this.remote.recorded(turn, topic),
       clock: o.clock ?? realClock,
       log: o.log,
       ...(o.times === undefined ? {} : { times: o.times }),
@@ -114,6 +127,7 @@ export class Desk {
   load(): void {
     this.restore();
     this.queue.start();
+    this.remote.load();
   }
 
   /** The section on every remembered session whose agent is live (once per live agent). */
@@ -136,6 +150,7 @@ export class Desk {
   /** The plugin goes: no more requests; every section it put on a live agent taken away again (a later load puts it back). */
   dispose(): void {
     this.disposed = true;
+    this.remote.dispose();
     this.queue.stop();
     for (const { dispose } of this.live.values()) {
       try {
@@ -175,8 +190,41 @@ export class Desk {
     return { agents, names, writeFailed };
   }
 
-  /** `desk-start {agentId}`. Never rejects. */
+  /** A session remembered under this exact binding, brought back with its section (after a restart sessions.get does not know it
+   * yet: the controller resolves it). Null when it is another binding's, or not live. */
+  private async resume(binding: DeskBinding, session: string): Promise<string | null> {
+    if (!this.snapshots.retry() || this.disposed) return null;
+    const s = this.snapshots.get(session);
+    if (!s || s.agentId !== binding.agentId || s.connectionId !== binding.connectionId || s.generation !== binding.generation) return null;
+    const agent = await this.liveAgent(session, this.service("sessionController") as SessionController);
+    if (this.disposed || !agent || (agent as LiveAgent).id !== session || !this.attach(session, agent, s)) return null;
+    return session;
+  }
+
+  /** A session for a line from the phone, made exactly as the button makes one. Null unless it was made under this same binding. */
+  private async make(binding: DeskBinding): Promise<string | null> {
+    const made = await this.createSession({ agentId: binding.agentId });
+    if (!made.ok) return null;
+    const s = this.snapshots.get(made.sessionId);
+    return s && s.connectionId === binding.connectionId && s.generation === binding.generation ? made.sessionId : null;
+  }
+
+  /** `desk-start {agentId}`: as in step 1, and the session made is the one to use from the phone from now on. Never rejects; nothing
+   * after the window exists can fail it, and the site is not told anything (its topic moves with the first turn recorded). */
   async start(payload: unknown): Promise<StartAnswer> {
+    const made = await this.createSession(payload);
+    if (made.ok) {
+      const s = this.snapshots.get(made.sessionId);
+      try {
+        if (s) this.remote.opened(s, made.sessionId);
+      } catch {
+        // remembered or not, the window is there
+      }
+    }
+    return made;
+  }
+
+  private async createSession(payload: unknown): Promise<StartAnswer> {
     let step: StartWhy = "internal";
     try {
       const agentId = isRecord(payload) && isId(payload.agentId) ? payload.agentId : null;
@@ -262,13 +310,23 @@ export class Desk {
       const data = ev.data;
       const g = (): Gathered => this.gathered.get(sessionId) ?? this.gathered.set(sessionId, { said: [], last: null }).get(sessionId)!;
       switch (ev.type) {
+        case "turn/start":
+          // A turn begins afresh (a replayed history too). The runner hears it: a turn after ours ends our claim.
+          this.gathered.set(sessionId, { turn: data.turn, said: [], last: null });
+          this.remote.event(sessionId, ev.type, data.turn);
+          return;
         case "user/message": {
           // What the person typed — and only that: the runtime context, the skill catalogue, the time, a reference's content are
           // messages of other kinds (measured), and never leave the computer. A submission made for someone else (its source names a
           // principal) is not the owner's words either, whatever its kind.
           if (!isRecord(data.source) || data.source.kind !== "user" || data.source.principal !== undefined) return;
+          const turn = g();
+          // A line sent from the phone is the owner's typing like any other: it is recorded with the rest. Its request id goes on the
+          // receipt so the site knows the line it already holds.
+          const requestId = this.remote.event(sessionId, ev.type, turn.turn, data.source.rpcId);
+          if (requestId !== undefined) turn.requestId ??= requestId;
           const text = textOf(data.content);
-          if (text !== "") g().said.push(text);
+          if (text !== "") turn.said.push(text);
           return;
         }
         case "assistant/message": {
@@ -278,7 +336,9 @@ export class Desk {
           return;
         }
         case "turn/end":
-          return this.finish(sessionId, snapshot, data);
+          this.finish(sessionId, snapshot, data);
+          this.remote.event(sessionId, ev.type, data.turn);
+          return;
         default:
           return;
       }
@@ -290,6 +350,9 @@ export class Desk {
   /** A turn of a remembered session ended: recorded (when the person said something in it), and the next one starts afresh. */
   private finish(sessionId: string, snapshot: Snapshot, data: Record<string, unknown>): void {
     const g = this.gathered.get(sessionId);
+    // A late end cannot consume the next turn's occurrence. Older native recordings that had no start event
+    // still finish by the id on their end, just as they did before the switch.
+    if (g?.turn !== undefined && data.turn !== g.turn) return;
     this.gathered.delete(sessionId);
     const turnId = data.turn;
     if (g === undefined || (typeof turnId !== "string" && !(typeof turnId === "number" && Number.isFinite(turnId)))) return;
@@ -304,6 +367,7 @@ export class Desk {
       connectionId: snapshot.connectionId,
       generation: snapshot.generation,
       turn: `${sessionId}/${String(turnId)}`,
+      ...(g.requestId ? { requestId: g.requestId, end: completed ? "completed" : isRecord(data.reason) && data.reason.kind === "aborted" ? "stopped" : "failed" } : {}),
       endedAt: (this.o.now?.() ?? new Date()).toISOString(),
       said,
       answer,

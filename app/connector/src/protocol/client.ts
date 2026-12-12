@@ -263,6 +263,10 @@ export class ConnectorClient {
         return this.onHello(f);
       case "ready":
         return this.onReady(f);
+      case "desk.wake":
+        // A hint for the desktop plugin only. Neither an offer nor a heartbeat, it cannot enter the run loop.
+        if (this.ready && f.socketSeq === this.socketSeq && typeof f.agentId === "string") this.emit({ type: "desk.wake", agentId: f.agentId });
+        return;
       case "run.offer":
         // (§2) Not before this socket's `ready` named the paired product: an offer that comes first waits for it.
         if (this.pairedProduct !== undefined && !this.productHeld) return void this.early.push(f);

@@ -318,13 +318,14 @@ describe("the Host half", () => {
     assert.deepEqual(workers[0]!.posted.at(-1), { op: "default-route-result", id: 3, route: { provider: "deepseek-account", model: "deepseek-v4" } });
   });
 
-  test("the page's calls: all ten registered; one is carried to the worker and its answer back in DSH's envelope", async () => {
+  test("the page's calls: all eleven registered; one is carried to the worker and its answer back in DSH's envelope", async () => {
     host();
     assert.deepEqual([...routes.keys()].sort(), [
       "/api/haiyo/chat-read",
       "/api/haiyo/chat-send",
       "/api/haiyo/desk-start",
       "/api/haiyo/desk-status",
+      "/api/haiyo/desk-switch",
       "/api/haiyo/disconnect",
       "/api/haiyo/pair-start",
       "/api/haiyo/pair-status",
@@ -366,6 +367,8 @@ describe("the Host half", () => {
       assert.deepEqual({ name: self.name, payload: self.payload }, { name: "self", payload: { agentId: "a-1" } });
       workers[0]!.emit("message", { op: "reply", id: self.id, result: { ok: true, value: { name: "小海", persona: "", appellation: null, ownerName: "星空", notes: "", connectionId: "c-1", generation: 1 } } });
       assert.deepEqual((await started).body.result, { ok: true, value: { ok: true, sessionId: "s-1" } });
+      // Opening the window asks the site nothing more: its topic moves with the first turn recorded, as in step 1.
+      assert.ok(!workers[0]!.posted.some((m) => m.op === "desk" && m.name === "exchange"));
       const posted = workers[0]!.posted.length;
       const status = await page("desk-status");
       assert.deepEqual(status.body.result.value.agents["a-1"], { sessions: 1, waiting: 0, stuck: 0, writeFailed: false });

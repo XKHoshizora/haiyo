@@ -730,6 +730,9 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .msg-foot { display: flex; align-items: center; gap: 10px; min-height: 18px; font-size: 12.5px; color: var(--ink-3); }
 .receipt, .failed { display: inline-flex; align-items: center; gap: 3px; }
 .failed { color: var(--danger); font-weight: 600; }
+.desk-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; font-size: 12px; }
+.desk-line button { color: var(--purple-text); padding: 6px 8px; font: inherit; background: none; border: none; cursor: pointer; }
+.desk-line button:disabled { opacity: .55; cursor: wait; }
 .msg-action {
   display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px; border-radius: 6px; font-size: 12px;
   border: 1px solid var(--line); background: rgba(var(--glass-rgb), 0.7); opacity: 0;

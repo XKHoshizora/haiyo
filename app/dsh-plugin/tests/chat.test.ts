@@ -6,7 +6,7 @@ import { createPublicKey, verify, type KeyObject } from "node:crypto";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import { describe, test } from "node:test";
 import { newKey, publicKeyOf, type StoredKey } from "../../connector/src/protocol/key.ts";
-import { CHAT_READ_PATH, CHAT_SELF_PATH, CHAT_SEND_PATH, CHAT_TURN_PATH, chatMessage, OwnChat, readOpOf, refusalOf, sendOpOf, signedBody, type ChatFetch } from "../src/chat.ts";
+import { CHAT_DESK_PATH, CHAT_READ_PATH, CHAT_SELF_PATH, CHAT_SEND_PATH, CHAT_TURN_PATH, chatMessage, OwnChat, readOpOf, refusalOf, sendOpOf, signedBody, type ChatFetch } from "../src/chat.ts";
 import { readAnswerOf, readOutcome, refusalIn, sendOutcome } from "../src/chat-shape.ts";
 import { turnBodyBytes, turnFields } from "../src/desk-wire.ts";
 
@@ -51,6 +51,62 @@ const chat = (keys: StoredKey[], fetch: ChatFetch, over: { ms?: number; log?: (t
   new OwnChat({ site: SITE, keys: () => keys, fetch, now: () => NOW, ...over });
 
 describe("the owner's own chat: the worker's requests", () => {
+  test("a temporary key read failure leaves the poll retryable and the next poll signs with the same key", async () => {
+    const k = keyOf("c-1", 4);
+    const net = network(() => ({ body: { enabled: true } }));
+    let reads = 0;
+    const c = new OwnChat({ site: SITE, keys: () => [], fetch: net.fetch, exactKey: () => {
+      if (++reads === 1) throw new Error("read");
+      return k;
+    } });
+    const op = { agentId: "a-1", connectionId: k.connectionId, generation: 4, take: true, epoch: 1, mode: "ask" };
+    assert.deepEqual(await c.exchange(op), { refused: "unavailable" });
+    assert.equal(net.asked.length, 0);
+    await c.exchange(op);
+    assert.equal(net.asked.length, 1);
+    assert.ok(signedBy(k, CHAT_DESK_PATH, net.asked[0]!.body));
+  });
+
+  test("a handout poll is signed once on the exact binding and neither an ordinary page send nor another generation can stand in", async () => {
+    const k = keyOf("c-1", 4);
+    const net = network(() => ({ body: { enabled: true, epoch: 1, topic: 0, renewed: false, deliver: null } }));
+    const c = chat([k], net.fetch);
+    const op = { agentId: "a-1", connectionId: k.connectionId, generation: 4, take: true, epoch: 1, mode: "ask" };
+    await c.exchange({ ...op, generation: 3 });
+    assert.equal(net.asked.length, 0);
+    await c.exchange(op);
+    assert.equal(net.asked.length, 1);
+    const a = net.asked[0]!;
+    assert.equal(a.init.redirect, "error");
+    assert.ok(signedBy(k, CHAT_DESK_PATH, a.body));
+    assert.ok(!signedBy(k, CHAT_SEND_PATH, a.body));
+    assert.equal(a.payload.take, true);
+    await c.turn({ ...op, requestId: TXN, turn: "s/1", more: 0, endedAt: NOW.toISOString(), said: "1", answer: null, last: true, end: "stopped" });
+    assert.equal(net.asked[1]!.payload.requestId, TXN);
+    assert.equal(net.asked[1]!.payload.last, true);
+    assert.equal(net.asked[1]!.payload.end, "stopped");
+  });
+
+  test("a desk exchange refused not_allowed forgets the connection it was found through, as a chat request does: the next one finds the Agent again", async () => {
+    const a = keyOf("c-a");
+    const b = keyOf("c-b");
+    let moved = false;
+    const net = network((x) => {
+      const mine = x.payload.connectionId === (moved ? b : a).connectionId;
+      if (x.url.endsWith(CHAT_READ_PATH)) return { body: { agents: mine ? [{ agentId: "a-1", name: "小海" }] : [] } };
+      return mine ? { body: { enabled: true } } : { status: 403, body: { refused: "not_allowed" } };
+    });
+    const c = chat([a, b], net.fetch);
+    const op = { agentId: "a-1", enabled: true, counter: 1, mode: "ask" };
+    await c.exchange(op);
+    // Paired again: the Agent comes through the other connection now.
+    moved = true;
+    assert.deepEqual(await c.exchange(op), { refused: "not_allowed" });
+    await c.exchange(op);
+    const desks = net.asked.filter((q) => q.url.endsWith(CHAT_DESK_PATH));
+    assert.deepEqual(desks.map((q) => q.payload.connectionId), [a.connectionId, a.connectionId, b.connectionId]);
+  });
+
   test("the bytes signed are exactly the kind, the path and the payload; the signature holds with the public key the site keeps — for that path only", () => {
     const k = keyOf("11111111-1111-4111-8111-111111111111", 4);
     const body = JSON.parse(signedBody(k, CHAT_READ_PATH, { agentId: "a-1", after: 7 }, NOW)) as { payload: string; sig: string };

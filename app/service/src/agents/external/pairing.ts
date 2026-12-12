@@ -1,3 +1,4 @@
+import { detachDesk } from "./desk.ts";
 import { randomInt, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
@@ -192,6 +193,7 @@ interface Detached {
  * old binding's.
  */
 async function detach(t: Tx, agentId: string, connectionId: string, to: string | null, from: ReadonlyArray<"queued" | "running">, ownerChat = false): Promise<Detached> {
+  await detachDesk(t, agentId);
   const taken = await t.query<{ id: string; owner_id: string; conversation_id: string; status: "queued" | "running"; offer_id: string | null }>(
     `select id, owner_id, conversation_id, status, offer_id::text as offer_id from agent_runs
       where agent_id = $1 and producer = 'external' and status = any($2::text[]) order by created_at, id`,

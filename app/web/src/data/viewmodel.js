@@ -913,7 +913,10 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   if (m.ack === true) view.ack = true;
   // Said at the desk (`desk`: mine or my Agent's, recorded from my DeepSeek Harness session with it): its small mark by the time
   // (pages/Messages.jsx). No key on any other message, so an old view is unchanged.
-  if (m.kind === "text" && m.desk === true) view.desk = true;
+  if (m.kind === "text" && m.desk === true) {
+    view.desk = true;
+    if (m.deskJob === true) view.deskJob = true;
+  }
   if (kind === "image") view.src = attachment.url;
   // An Agent's reply that carries a picture: still a `text` message, with `picture` (pages/Messages.jsx draws it inside the reply, over
   // its words; ui/ImageViewer.jsx steps through it). Never in an errand's thread, where the other side's words are drawn inert. No key on

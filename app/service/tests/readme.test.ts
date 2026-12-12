@@ -49,6 +49,7 @@ describe("README route reference", () => {
     const built = BUILT.steps ? [] : UNTIL_BUILT;
     // External Agents: documented, and served only by a wired app (helpers/external-routes.ts; tests/external/wired.test.ts serves
     // every one) — this app has no external row and no switch, so none of them.
+    expect(WHEN_WIRED.filter((r) => r.includes("/desk"))).toHaveLength(4);
     for (const r of [...WHEN_WIRED, ...WHEN_GROUPS]) expect([r, documented.includes(r), served.includes(r)]).toEqual([r, true, false]);
     expect({ undocumented: served.filter((r) => !documented.includes(r)), notServed: documented.filter((r) => !served.includes(r) && !built.includes(r) && !WHEN_GROUPS.includes(r) && !(WHEN_WIRED as readonly string[]).includes(r)) }).toEqual({
       undocumented: [],

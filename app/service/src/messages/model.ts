@@ -638,6 +638,8 @@ const wireShape = {
    * shows. Never counted unread, never pushed. Absent on every other message.
    */
   desk: z.literal(true).optional(),
+  /** A sent owner line whose status can be read. Native transcript rows have no job and need no polling. */
+  deskJob: z.literal(true).optional(),
   /**
    * A person's message, to its sender only (absent for everyone else, and when nothing was refused): the Agents a LIMIT kept a call of
    * it from, and why (`call_refusals`, agents/runs.ts `recordRefusal`) — the owner's daily number for others' use reached

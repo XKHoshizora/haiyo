@@ -168,10 +168,14 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   const staleness = (token) =>
     token.epoch !== epoch() ? "stopped" : token.stay !== stayOf(getModel(), token.conversationId) ? "stale" : null;
 
-  async function deliver(clientTxn) {
+  async function deliver(clientTxn, first = false) {
     const p = getModel().pending[clientTxn];
     const token = tokenFor(p.conversationId);
     const body = { clientTxn };
+    // Only this screen knows a delivery is the first of its key. In my own chat with an Agent it says so (`fresh`): only such a
+    // send can be run on the computer. A retry never says it, so a line that never reached the site cannot become a command by
+    // being tried again after the computer's switch changed; one that did arrive gets its original decision back by its key.
+    if (first && getModel().conversations[p.conversationId]?.type === "agent") body.fresh = true;
     if (p.attachment) body.attachmentId = p.attachment.id;
     if (p.text) body.text = p.text;
     if (p.replyToSeq !== null && p.replyToSeq !== undefined) body.replyToSeq = p.replyToSeq;
@@ -213,12 +217,13 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   /** What I send goes to the end of the conversation: a detached window is left first. */
   const toNewest = (conversationId) => setModel(closeWindow(getModel(), conversationId));
 
-  function send(conversationId, { text = "", replyToSeq = null, attachment = null, mentions = [], errandReplyOf = null }) {
+  function send(conversationId, { text = "", replyToSeq = null, attachment = null, mentions = [], errandReplyOf = null, clientTxn: given = null }) {
     if (!getModel().conversations[conversationId]) return refused("not_found");
     toNewest(conversationId);
-    const clientTxn = uuid();
+    // (A key given by the caller names the send itself: the one resend of a line the computer did not run, on any screen.)
+    const clientTxn = given ?? uuid();
     setModel(markSending(getModel(), { clientTxn, conversationId, text, replyToSeq, attachment, mentions, at: now(), errandReplyOf }));
-    return deliver(clientTxn);
+    return deliver(clientTxn, true);
   }
 
   /**
@@ -227,11 +232,11 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
    * `mentions`: those picked from the @ list (`{id, start, length}` in `text` as given), sent as ranges of the text as
    * it is sent (data/mentions.js `cleanWithMentions`, the same rules). Resolves {ok, clientTxn, duplicate?, error?}.
    */
-  function sendText(conversationId, text, { replyToSeq = null, mentions = [] } = {}) {
+  function sendText(conversationId, text, { replyToSeq = null, mentions = [], clientTxn = null } = {}) {
     const cleaned = typeof text === "string" ? cleanWithMentions(text, mentions) : { text: "", mentions: [] };
     const body = messageText(wellFormed(cleaned.text));
     if (!hasVisibleText(body)) return refused("invalid_request");
-    return send(conversationId, { text: body, replyToSeq, mentions: body === cleaned.text ? cleaned.mentions : [] });
+    return send(conversationId, { text: body, replyToSeq, mentions: body === cleaned.text ? cleaned.mentions : [], clientTxn });
   }
 
   // ───────── file messages: upload (at most MAX_UPLOADS at once, the rest wait in order), then send
@@ -1844,6 +1849,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
 
   const actions = {
     ...agentActions,
+    readDesk: (id, seqs) => attempt(() => api.readDesk(id, seqs), { text: commonErrorText }),
+    controlDesk: (id, action, requestId) => attempt(() => api.controlDesk(id, action, requestId), { text: commonErrorText }),
     sendText,
     sendFile,
     cancelUpload,

@@ -86,6 +86,8 @@ function fakeSite(steps: string[] = []) {
   let inFlight = 0;
   const site = {
     self: pageOk(SELF) as PageResult,
+    /** The topic the site says a recorded turn landed in. */
+    topic: 0,
     /** Bindings with no key here any more (the worker answers `gone`). */
     gone: new Set<string>(),
     /** The next turn requests' answers, in order (then the site's own). */
@@ -100,7 +102,7 @@ function fakeSite(steps: string[] = []) {
       const id = `${p.agentId}/${p.turn}/${p.more}`;
       const content = JSON.stringify([p.said, p.answer]);
       const had = receipts.get(id);
-      if (had !== undefined) return pageOk(had.content === content ? { seqs: had.seqs } : { refused: "invalid" });
+      if (had !== undefined) return pageOk(had.content === content ? { seqs: had.seqs, topic: site.topic } : { refused: "invalid" });
       // The route's rules: a continuation only after its predecessor; a first part must show something (a continuation may be blank).
       if (p.more > 0 && !receipts.has(`${p.agentId}/${p.turn}/${p.more - 1}`)) return pageOk({ refused: "order" });
       const shows = (s: unknown) => typeof s === "string" && /[^\s\p{Cc}\p{Default_Ignorable_Code_Point}\u{2800}]/u.test(s);
@@ -113,7 +115,7 @@ function fakeSite(steps: string[] = []) {
         }
       }
       receipts.set(id, { content, seqs });
-      return pageOk({ seqs });
+      return pageOk({ seqs, topic: site.topic });
     },
     ask: async (name: string, payload: unknown): Promise<PageResult> => {
       site.asked.push(name);
@@ -177,6 +179,891 @@ describe("the desk session, on the main thread", () => {
     d.load();
     return d;
   };
+  /**
+   * A real Desk with its files, the site's desk exchange stood in for (one switch with its counter and epoch, a waiting list of request
+   * ids, one handout) and DSH's inbox. The native queue holds somebody else's item first, with an id that is not a request id: a stop
+   * that reused the request id, or cancelled because a session is merely running, would disturb somebody else's input.
+   */
+  function remote() {
+    const ctl = dsh.services.sessionController;
+    const queue: Array<{ id: string; rpcId: string }> = [{ id: "local", rpcId: "other" }];
+    const changes: string[] = [];
+    const prompts: Array<{ requestId: string; sessionId: string }> = [];
+    const s = {
+      enabled: false,
+      epoch: 0,
+      counter: 0,
+      topic: 0,
+      generation: 1,
+      serverNow: 0,
+      leaseUntil: 45_000,
+      waiting: [] as string[],
+      handed: null as string | null,
+      renew: true,
+      down: false,
+      /** What the session's state says: a turn under way in it. */
+      running: true,
+      reports: [] as string[],
+      claims: [] as string[],
+      switches: [] as Array<{ enabled: boolean; counter: number; kept: number }>,
+      exchanges: [] as Array<Record<string, any>>,
+      /** Answers a request itself instead (a refusal), or null for the site's own answer. */
+      refuse: (_op: Record<string, any>): PageResult | null => null,
+      /** The site takes the request, then the answer is lost. */
+      lose: (_op: Record<string, any>): boolean => false,
+    };
+    dsh.services.permissionPreset = { mode: "full-access" };
+    ctl.prompt = (op: any, signal: AbortSignal) => {
+      assert.ok(signal && !signal.aborted);
+      assert.equal(op.mode, "queue");
+      assert.deepEqual(op.content, [{ type: "text", text: `text of ${op.requestId}` }]);
+      // The attempt is on disk before anything is submitted.
+      assert.equal(JSON.parse(readFileSync(join(dir, "desk-remote.json"), "utf8"))["a-1"].attempt.requestId, op.requestId);
+      queue.push({ id: `q-${op.requestId}`, rpcId: op.requestId });
+      prompts.push({ requestId: op.requestId, sessionId: op.sessionId });
+      return { accepted: true };
+    };
+    ctl.state = (_op: unknown, signal: AbortSignal) => {
+      assert.ok(signal && !signal.aborted);
+      return { running: s.running, queue };
+    };
+    ctl.updateQueue = (op: any, signal: AbortSignal) => {
+      assert.ok(signal && !signal.aborted);
+      assert.equal(op.action.kind, "remove");
+      changes.push(op.itemId);
+      queue.splice(queue.findIndex((i) => i.id === op.itemId), 1);
+      return { accepted: true };
+    };
+    ctl.cancel = (op: any) => {
+      changes.push(`cancel ${op.sessionId}`);
+    };
+    const normal = site.ask;
+    site.ask = async (name, payload) => {
+      const op = payload as Record<string, any>;
+      if (name === "turn" && op.requestId && op.last && s.handed === op.requestId) s.handed = null;
+      if (name !== "exchange") return normal(name, payload);
+      s.exchanges.push(op);
+      if (s.down) return pageFail("haiyo/timeout");
+      const over = s.refuse(op);
+      if (over) return over;
+      let deliver = null;
+      let renewed = false;
+      if (typeof op.enabled === "boolean") {
+        const kept = JSON.parse(readFileSync(join(dir, "desk-remote.json"), "utf8"))["a-1"]?.counter;
+        s.switches.push({ enabled: op.enabled, counter: op.counter, kept });
+        if (op.counter > s.counter) {
+          s.counter = op.counter;
+          if (op.enabled !== s.enabled) {
+            s.enabled = op.enabled;
+            s.epoch++;
+          }
+        }
+      }
+      if (op.take && op.epoch === s.epoch && s.enabled && !s.handed && s.waiting.length) {
+        s.handed = s.waiting.shift()!;
+        deliver = { requestId: s.handed, text: `text of ${s.handed}` };
+      }
+      if (op.requestId) {
+        if (op.report && op.report !== "claimed") {
+          s.reports.push(op.report);
+          if (s.handed === op.requestId) s.handed = null;
+        } else {
+          if (op.report) s.claims.push(op.requestId);
+          renewed = s.renew && s.handed === op.requestId;
+        }
+      }
+      if (s.lose(op)) return pageFail("haiyo/timeout");
+      return pageOk({ connectionId: "c-1", generation: s.generation, enabled: s.enabled, epoch: s.epoch, counter: s.counter, topic: s.topic,
+        renewed, serverNow: s.serverNow, leaseUntil: s.leaseUntil, deliver });
+    };
+    return { s, queue, changes, prompts, send: (...ids: string[]) => void s.waiting.push(...ids) };
+  }
+  const on = async (d: Desk) => assert.equal(await d.remote.toggle({ agentId: "a-1", enabled: true }), true);
+  /** Our line, as DSH claims it into a turn: the owner's user message carrying our request id as its rpcId. */
+  const line = (id: string) => ev("user/message", { id: `m${evSeq}`, role: "user", content: [{ type: "text", text: `text of ${id}` }], source: { kind: "user", rpcId: id } });
+  /** What the owner typed in the window meanwhile: the same kind of message, with the window's own rpcId. */
+  const native = (text: string) => ev("user/message", { id: `m${evSeq}`, role: "user", content: [{ type: "text", text }], source: { kind: "user", rpcId: `n${evSeq}` } });
+  /** Our line taken from the site and submitted into the native queue. */
+  const submitted = async (f: ReturnType<typeof remote>, d: Desk, id = "r-1") => {
+    f.send(id);
+    d.remote.wake("a-1");
+    await flush();
+    assert.equal(f.prompts.at(-1)?.requestId, id);
+  };
+
+  describe("the switch, counted", () => {
+    test("off by default; each change carries the next number of this computer's own counter, on disk before it is sent", async () => {
+      const f = remote();
+      const d = desk();
+      d.remote.wake("a-1");
+      await flush();
+      assert.equal(f.s.exchanges.length, 0);
+      await on(d);
+      assert.equal(await d.remote.toggle({ agentId: "a-1", enabled: false }), true);
+      await on(d);
+      assert.deepEqual(f.s.switches, [{ enabled: true, counter: 1, kept: 1 }, { enabled: false, counter: 2, kept: 2 }, { enabled: true, counter: 3, kept: 3 }]);
+      assert.deepEqual(d.remote.status(), { enabled: ["a-1"], mode: "full" });
+    });
+
+    test("an enable whose answer is lost is taken back by a greater number, so a late copy of it can never land after the off", async () => {
+      const f = remote();
+      f.s.lose = (op) => op.enabled === true;
+      const d = desk();
+      assert.equal(await d.remote.toggle({ agentId: "a-1", enabled: true }), false);
+      assert.deepEqual(d.remote.status().enabled, []);
+      clock.advance(15_000);
+      await flush();
+      assert.deepEqual([f.s.enabled, f.s.counter], [false, 2]);
+      // The first enable, delayed on the wire, arrives now.
+      await site.ask("exchange", { agentId: "a-1", connectionId: "c-1", generation: 1, mode: null, enabled: true, counter: 1 });
+      assert.equal(f.s.enabled, false);
+    });
+
+    test("an off the site did not hear is told again after a restart, with the same number", async () => {
+      const f = remote();
+      const d = desk();
+      await on(d);
+      f.s.down = true;
+      assert.equal(await d.remote.toggle({ agentId: "a-1", enabled: false }), false);
+      assert.equal(f.s.enabled, true);
+      f.s.down = false;
+      // A crash has no dispose hook: the next Host loads the files as another process would.
+      desk();
+      await flush();
+      assert.deepEqual(f.s.switches.at(-1), { enabled: false, counter: 2, kept: 2 });
+      assert.equal(f.s.enabled, false);
+    });
+
+    test("a site holding a greater number than this computer (its file gone) is followed, never ignored", async () => {
+      const f = remote();
+      f.s.counter = 9;
+      await on(desk());
+      assert.deepEqual(f.s.switches.map((x) => x.counter), [10]);
+      assert.equal(f.s.enabled, true);
+    });
+
+    test("off is off: an off the site ignores (a stale file here, numbered at or below the site's) is numbered above it and sent again, never followed back on", async () => {
+      const f = remote();
+      const d = desk();
+      await on(d);
+      // Another window (or this computer's file restored from before) took the site's counter to 5, enabled.
+      f.s.counter = 5;
+      assert.equal(await d.remote.toggle({ agentId: "a-1", enabled: false }), true);
+      assert.deepEqual(f.s.switches.map((x) => [x.enabled, x.counter]), [[true, 1], [false, 2], [false, 6]]);
+      assert.equal(f.s.enabled, false);
+      assert.deepEqual(d.remote.status().enabled, []);
+    });
+
+    test("two windows: the one with no lane (no file) still asks the site on off; the one whose counter equals the site's numbers above it", async () => {
+      const f = remote();
+      const a = desk();
+      await on(a);
+      const other = tempDir();
+      try {
+        // Window B never kept anything here: its off must still reach the site.
+        const b = desk(other);
+        assert.equal(await b.remote.toggle({ agentId: "a-1", enabled: false }), true);
+        assert.equal(f.s.enabled, false);
+        assert.deepEqual(f.s.switches.at(-1), { enabled: false, counter: 2, kept: 1 });
+        // A on again (3). Window C reads what B kept (2): its off, numbered 3, equals the site's and is ignored, then sent above.
+        await on(a);
+        const c = desk(other);
+        assert.equal(await c.remote.toggle({ agentId: "a-1", enabled: false }), true);
+        assert.equal(f.s.enabled, false);
+        assert.deepEqual(f.s.switches.slice(-2).map((x) => [x.enabled, x.counter]), [[false, 3], [false, 4]]);
+      } finally {
+        removeDir(other);
+      }
+    });
+
+    test("an enable whose first question is delayed past an off is never numbered: it cannot land above the off", async () => {
+      const f = remote();
+      const d = desk();
+      await on(d);
+      const ask = site.ask;
+      let release!: () => void;
+      const held = new Promise<void>((r) => (release = r));
+      site.ask = async (name, payload) => {
+        const op = payload as Record<string, any>;
+        if (name === "exchange" && op.enabled === undefined && op.take === undefined && op.requestId === undefined) await held;
+        return ask(name, payload);
+      };
+      const late = d.remote.toggle({ agentId: "a-1", enabled: true });
+      await flush();
+      assert.equal(await d.remote.toggle({ agentId: "a-1", enabled: false }), true);
+      release();
+      assert.equal(await late, false);
+      await flush();
+      assert.equal(f.s.enabled, false);
+      assert.deepEqual(f.s.switches.map((x) => [x.enabled, x.counter]), [[true, 1], [false, 2]]);
+    });
+
+    test("two tabs enabling at once: the earlier never takes the later one's enable back", async () => {
+      const f = remote();
+      const d = desk();
+      await on(d);
+      assert.equal(await d.remote.toggle({ agentId: "a-1", enabled: false }), true);
+      const [, second] = await Promise.all([d.remote.toggle({ agentId: "a-1", enabled: true }), d.remote.toggle({ agentId: "a-1", enabled: true })]);
+      assert.equal(second, true);
+      clock.advance(15_000);
+      await flush();
+      assert.equal(f.s.enabled, true);
+      assert.deepEqual(d.remote.status().enabled, ["a-1"]);
+      assert.deepEqual(f.s.switches.map((x) => [x.enabled, x.counter]), [[true, 1], [false, 2], [true, 3]]);
+    });
+
+    test("turning the switch off stops our line at once and tells the site", async () => {
+      const f = remote();
+      const d = desk();
+      await on(d);
+      await submitted(f, d);
+      assert.equal(await d.remote.toggle({ agentId: "a-1", enabled: false }), true);
+      await flush();
+      assert.deepEqual(f.changes, ["q-r-1"]);
+      assert.deepEqual(f.s.reports, ["stopped"]);
+      assert.equal(f.s.enabled, false);
+    });
+
+    test("a passing refusal of a signed poll never forgets an enabled switch", async () => {
+      const f = remote();
+      let refused = false;
+      f.s.refuse = (op) => (op.take && !refused ? ((refused = true), pageOk({ refused: "not_allowed" })) : null);
+      const d = desk();
+      f.send("r-1");
+      await on(d);
+      await flush();
+      assert.equal(f.prompts.length, 0);
+      clock.advance(15_000);
+      await flush();
+      assert.equal(f.prompts.length, 1);
+    });
+
+    test("a take always carries the epoch the site confirmed to this computer", async () => {
+      const f = remote();
+      await on(desk());
+      await flush();
+      assert.deepEqual(f.s.exchanges.filter((op) => op.take).map((op) => op.epoch), [1]);
+    });
+  });
+
+  describe("the session to use: the computer's choice", () => {
+    test("opening the window tells the site nothing, survives a restart before its first turn, and the phone's line goes there", async () => {
+      const f = remote();
+      const first = desk();
+      assert.ok((await first.start({ agentId: "a-1" })).ok);
+      assert.deepEqual(site.asked, ["self"]);
+      assert.equal(f.s.exchanges.length, 0);
+      first.dispose();
+      const second = desk();
+      await on(second);
+      await submitted(f, second);
+      assert.deepEqual(f.prompts, [{ requestId: "r-1", sessionId: "s-1" }]);
+      assert.equal(dsh.created.length, 1);
+    });
+
+    test("a start whose remembering cannot be written still answers with the window it made", async () => {
+      remote();
+      mkdirSync(join(dir, "desk-remote.json.new"));
+      const d = desk();
+      assert.deepEqual(await d.start({ agentId: "a-1" }), { ok: true, sessionId: "s-1" });
+      assert.equal(d.remote.writeFailed, true);
+    });
+
+    test("none remembered: one is made as the button makes it and the next line of that topic goes there too; a newer topic gets a new one", async () => {
+      const f = remote();
+      const d = desk();
+      await on(d);
+      await submitted(f, d, "r-1");
+      assert.equal(dsh.created.length, 1);
+      assert.equal(dsh.titles.get("s-1"), "小海");
+      const s = { id: "s-1" };
+      f.queue.pop();
+      d.onSessionEvent(s, starts(1));
+      d.onSessionEvent(s, line("r-1"));
+      d.onSessionEvent(s, ends(1));
+      await flush();
+      await submitted(f, d, "r-2");
+      assert.deepEqual(f.prompts.map((p) => p.sessionId), ["s-1", "s-1"]);
+      f.queue.pop();
+      d.onSessionEvent(s, starts(2));
+      d.onSessionEvent(s, line("r-2"));
+      d.onSessionEvent(s, ends(2));
+      await flush();
+      // 「开始新话题」 on the site: the next line opens a new native session.
+      f.s.topic = 7;
+      await submitted(f, d, "r-3");
+      assert.deepEqual(f.prompts.map((p) => p.sessionId), ["s-1", "s-1", "s-2"]);
+      assert.equal(dsh.created.length, 2);
+    });
+
+    test("a window not yet in a topic joins the one its first recorded turn landed in", async () => {
+      const f = remote();
+      const d = desk();
+      assert.ok((await d.start({ agentId: "a-1" })).ok);
+      site.topic = 9;
+      turnOf(d, "s-1", 1, "你好", "嗯");
+      await flush();
+      await on(d);
+      f.s.topic = 9;
+      await submitted(f, d, "r-1");
+      f.queue.pop();
+      turnOf(d, "s-1", 2, "text of r-1", null);
+      await flush();
+      f.s.topic = 10;
+      await submitted(f, d, "r-2");
+      assert.deepEqual(f.prompts.map((p) => p.sessionId), ["s-1", "s-2"]);
+    });
+
+    test("a window whose first turn came from the phone follows its first typed turn into the topic the site starts there, and the next line goes there", async () => {
+      const f = remote();
+      const d = desk();
+      assert.ok((await d.start({ agentId: "a-1" })).ok);
+      await on(d);
+      f.s.topic = 4;
+      site.topic = 4;
+      await submitted(f, d, "r-1");
+      f.queue.pop();
+      const s = { id: "s-1" };
+      d.onSessionEvent(s, starts(1));
+      d.onSessionEvent(s, line("r-1"));
+      d.onSessionEvent(s, ends(1));
+      await flush();
+      // The owner's first turn typed in that window: the site starts its topic there (step 1's divider), 9.
+      site.topic = 9;
+      d.onSessionEvent(s, starts(2));
+      d.onSessionEvent(s, native("在电脑上接着说"));
+      d.onSessionEvent(s, answers(2, [{ type: "text", text: "好" }]));
+      d.onSessionEvent(s, ends(2));
+      await flush();
+      f.s.topic = 9;
+      await submitted(f, d, "r-2");
+      assert.deepEqual(f.prompts.map((p) => p.sessionId), ["s-1", "s-1"]);
+      assert.equal(dsh.created.length, 1);
+    });
+
+    test("a window not yet in a topic takes no line while its first turn is on its way to the site: that turn's topic decides, a newer topic's line gets a new session", async () => {
+      const f = remote();
+      const d = desk();
+      assert.ok((await d.start({ agentId: "a-1" })).ok);
+      let release!: () => void;
+      const held = new Promise<void>((r) => (release = r));
+      // The answer to its first typed turn is slow; it started topic 3 there.
+      site.next.push(async (p) => {
+        await held;
+        site.topic = 3;
+        return site.accept(p);
+      });
+      turnOf(d, "s-1", 1, "你好", "嗯");
+      await flush();
+      // Meanwhile 「开始新话题」 on the site (5), and a line from the phone in it.
+      f.s.topic = 5;
+      f.send("p-1");
+      await on(d);
+      await flush();
+      assert.equal(f.prompts.length, 0);
+      release();
+      await flush();
+      assert.deepEqual(f.prompts, [{ requestId: "p-1", sessionId: "s-2" }]);
+    });
+  });
+
+  describe("stop is stop", () => {
+    test("our line still queued is removed by its queue item, never by its request id, and reported stopped", async () => {
+      const f = remote();
+      const d = desk();
+      await on(d);
+      await submitted(f, d);
+      f.s.renew = false;
+      d.remote.wake("a-1");
+      await flush();
+      assert.deepEqual(f.changes, ["q-r-1"]);
+      assert.deepEqual(f.s.reports, ["stopped"]);
+      assert.deepEqual(f.queue.map((i) => i.id), ["local"]);
+    });
+
+    test("a removal whose report is lost is reported again on the next beat — nothing removed or cancelled twice, and no next line before it", async () => {
+      const f = remote();
+      const d = desk();
+      await on(d);
+      await submitted(f, d);
+      let lost = true;
+      f.s.refuse = (op) => (op.report === "stopped" && lost ? ((lost = false), pageFail("haiyo/timeout")) : null);
+      f.s.renew = false;
+      f.send("r-2");
+      d.remote.wake("a-1");
+      await flush();
+      assert.deepEqual(f.changes, ["q-r-1"]);
+      assert.deepEqual(f.s.reports, []);
+      assert.equal(f.prompts.length, 1);
+      f.s.renew = true;
+      clock.advance(15_000);
+      await flush();
+      assert.deepEqual(f.s.reports, ["stopped"]);
+      assert.deepEqual(f.changes, ["q-r-1"]);
+      assert.deepEqual(f.prompts.map((p) => p.requestId), ["r-1", "r-2"]);
+    });
+
+    test("our line begun cancels that session's turn, whatever else the owner typed in it, and the turn is recorded whole with the request id", async () => {
+      const f = remote();
+      const d = desk();
+      await on(d);
+      await submitted(f, d);
+      f.queue.pop();
+      const s = { id: "s-1" };
+      d.onSessionEvent(s, starts(3));
+      d.onSessionEvent(s, native("在电脑上补一句"));
+      d.onSessionEvent(s, line("r-1"));
+      await flush();
+      assert.ok(f.s.claims.includes("r-1"));
+      f.s.renew = false;
+      d.remote.wake("a-1");
+      await flush();
+      assert.deepEqual(f.changes, ["cancel s-1"]);
+      assert.deepEqual(f.s.reports, ["stopped"]);
+      d.onSessionEvent(s, ends(3, "aborted"));
+      await flush();
+      assert.deepEqual(site.turns.map((t) => [t.turn, t.said, t.requestId, t.end, t.last]), [["s-1/3", "在电脑上补一句\n\ntext of r-1", "r-1", "stopped", true]]);
+      assert.equal(f.changes.length, 1);
+    });
+
+    test("a line stopped between leaving the queue and appearing in its turn is cancelled on sight", async () => {
+      const f = remote();
+      const d = desk();
+      await on(d);
+      await submitted(f, d);
+      f.queue.pop();
+      f.s.renew = false;
+      d.remote.wake("a-1");
+      await flush();
+      assert.deepEqual(f.changes, []);
+      assert.deepEqual(f.s.reports, ["stopped"]);
+      const s = { id: "s-1" };
+      d.onSessionEvent(s, starts(5));
+      d.onSessionEvent(s, line("r-1"));
+      assert.deepEqual(f.changes, ["cancel s-1"]);
+      d.onSessionEvent(s, ends(5, "aborted"));
+      await flush();
+      assert.equal(site.turns[0]?.requestId, "r-1");
+    });
+
+    test("a stop that loses the race to a whole turn cancels nothing: the native turn after it stays untouched", async () => {
+      const f = remote();
+      const d = desk();
+      await on(d);
+      await submitted(f, d);
+      const s = { id: "s-1" };
+      dsh.services.sessionController.updateQueue = async () => {
+        f.queue.pop();
+        d.onSessionEvent(s, starts(12));
+        d.onSessionEvent(s, line("r-1"));
+        d.onSessionEvent(s, ends(12));
+        d.onSessionEvent(s, starts(13));
+        return { accepted: false };
+      };
+      f.s.renew = false;
+      d.remote.wake("a-1");
+      await flush();
+      assert.deepEqual(f.changes, []);
+      assert.equal(site.turns[0]?.requestId, "r-1");
+    });
+
+    test("a stop aborts an outstanding submission and removes its own splice even before the prompt call settles", async () => {
+      const f = remote();
+      let aborted = false;
+      const ctl = dsh.services.sessionController;
+      const submit = ctl.prompt;
+      ctl.prompt = (op: any, signal: AbortSignal) => {
+        submit(op, signal);
+        return new Promise((resolve) => signal.addEventListener("abort", () => {
+          aborted = true;
+          resolve({ accepted: true });
+        }));
+      };
+      const d = desk();
+      await on(d);
+      f.send("r-1");
+      d.remote.wake("a-1");
+      await flush();
+      await d.remote.toggle({ agentId: "a-1", enabled: false });
+      await flush();
+      assert.equal(aborted, true);
+      assert.deepEqual(f.changes, ["q-r-1"]);
+      assert.equal(f.prompts.length, 1);
+    });
+
+    test("a late end from a different turn cannot take the active claim's receipt", async () => {
+      const f = remote();
+      const d = desk();
+      await on(d);
+      await submitted(f, d);
+      f.queue.pop();
+      const s = { id: "s-1" };
+      d.onSessionEvent(s, starts(5));
+      d.onSessionEvent(s, line("r-1"));
+      d.onSessionEvent(s, ends(4));
+      d.onSessionEvent(s, ends(5));
+      await flush();
+      assert.deepEqual(site.turns.map((t) => t.turn), ["s-1/5"]);
+    });
+  });
+
+  describe("after a restart: three outcomes, never a second submission", () => {
+    /** The first Host: our line taken and submitted. It crashes (no dispose); `history` is what the next Host can read of s-1. */
+    async function crashed(f: ReturnType<typeof remote>, history: unknown[]) {
+      dsh.services.sessions.get = (id: string) => ({ id, events: history });
+      const first = desk();
+      await on(first);
+      f.send("r-1");
+      first.remote.wake("a-1");
+      await flush();
+      const old = dsh.agents.get("s-1");
+      dsh.agents.clear();
+      let resumes = 0;
+      dsh.services.sessionController.resolveAgent = () => {
+        resumes++;
+        return { agent: old };
+      };
+      return { resumes: () => resumes };
+    }
+
+    test("still queued: carried on — the session brought back, the attempt renewed, nothing submitted again", async () => {
+      const f = remote();
+      const r = await crashed(f, []);
+      assert.equal(f.prompts.length, 1);
+      const from = f.s.exchanges.length;
+      desk();
+      await flush();
+      assert.equal(r.resumes(), 1);
+      assert.equal(f.prompts.length, 1);
+      assert.deepEqual(f.changes, []);
+      assert.ok(f.s.exchanges.slice(from).some((op) => op.requestId === "r-1" && op.report === undefined));
+      assert.deepEqual(f.s.reports, []);
+    });
+
+    test("begun: that turn is followed to its end and recorded with its request id, nothing cancelled", async () => {
+      const f = remote();
+      const history: unknown[] = [];
+      await crashed(f, history);
+      f.queue.pop();
+      history.push(starts(8), native("2"), line("r-1"));
+      const second = desk();
+      await flush();
+      assert.ok(f.s.claims.includes("r-1"));
+      assert.deepEqual(f.s.reports, []);
+      const s = { id: "s-1" };
+      second.onSessionEvent(s, answers(8, [{ type: "text", text: "好了" }]));
+      second.onSessionEvent(s, ends(8));
+      await flush();
+      assert.deepEqual(site.turns.map((t) => [t.turn, t.said, t.answer, t.requestId, t.end]), [["s-1/8", "2\n\ntext of r-1", "好了", "r-1", "completed"]]);
+      assert.deepEqual(f.changes, []);
+      await submitted(f, second, "r-2");
+      assert.equal(f.prompts.length, 2);
+    });
+
+    test("begun and ended while away: recorded at once, and the native turn that followed is left alone", async () => {
+      const f = remote();
+      const history: unknown[] = [];
+      await crashed(f, history);
+      f.queue.pop();
+      history.push(starts(8), line("r-1"), ends(8), starts(9), native("2"));
+      desk();
+      await flush();
+      assert.deepEqual(site.turns.map((t) => [t.turn, t.requestId]), [["s-1/8", "r-1"]]);
+      assert.deepEqual(f.changes, []);
+      assert.deepEqual(f.s.reports, []);
+    });
+
+    test("a later turn begun with no end of ours in the history: uncertain, nothing cancelled, nothing half recorded", async () => {
+      const f = remote();
+      const history: unknown[] = [];
+      await crashed(f, history);
+      f.queue.pop();
+      history.push(starts(4), line("r-1"), starts(5));
+      const second = desk();
+      await flush();
+      assert.deepEqual(f.changes, []);
+      assert.deepEqual(f.s.reports, ["uncertain"]);
+      second.onSessionEvent({ id: "s-1" }, native("3"));
+      second.onSessionEvent({ id: "s-1" }, ends(5));
+      await flush();
+      assert.deepEqual(site.turns.map((t) => [t.turn, t.said, t.requestId]), [["s-1/5", "3", undefined]]);
+    });
+
+    test("neither queued nor begun (a crash after saving the attempt, before the prompt): uncertain, cleared, and the next line is taken", async () => {
+      const f = remote();
+      const ctl = dsh.services.sessionController;
+      const prompt = ctl.prompt;
+      // The process dies inside the call: the attempt is on disk, nothing reached the inbox.
+      ctl.prompt = () => new Promise(() => {});
+      await crashed(f, []);
+      ctl.prompt = prompt;
+      const second = desk();
+      await flush();
+      assert.deepEqual(f.s.reports, ["uncertain"]);
+      assert.equal(JSON.parse(readFileSync(join(dir, "desk-remote.json"), "utf8"))["a-1"].attempt, undefined);
+      await submitted(f, second, "r-2");
+      assert.deepEqual(f.prompts.map((p) => p.requestId), ["r-2"]);
+    });
+
+    test("begun, no end in the history and the session running nothing now (the turn died with the app): uncertain and cleared, never renewed on", async () => {
+      const f = remote();
+      const history: unknown[] = [];
+      await crashed(f, history);
+      f.queue.pop();
+      history.push(starts(8), line("r-1"));
+      f.s.running = false;
+      const second = desk();
+      await flush();
+      assert.deepEqual(f.s.reports, ["uncertain"]);
+      assert.deepEqual(f.s.claims, []);
+      assert.equal(JSON.parse(readFileSync(join(dir, "desk-remote.json"), "utf8"))["a-1"].attempt, undefined);
+      await submitted(f, second, "r-2");
+      assert.deepEqual(f.changes, []);
+    });
+
+    test("the session's state unreadable after a restart: nothing is declared, the attempt kept, and the next beat looks again and carries on", async () => {
+      const f = remote();
+      await crashed(f, []);
+      const ctl = dsh.services.sessionController;
+      const state = ctl.state;
+      ctl.state = () => Promise.reject(new Error("timeout"));
+      desk();
+      await flush();
+      assert.deepEqual(f.s.reports, []);
+      assert.equal(JSON.parse(readFileSync(join(dir, "desk-remote.json"), "utf8"))["a-1"].attempt.requestId, "r-1");
+      ctl.state = state;
+      clock.advance(15_000);
+      await flush();
+      assert.deepEqual(f.s.reports, []);
+      assert.equal(f.prompts.length, 1);
+      assert.ok(f.s.exchanges.some((op) => op.requestId === "r-1" && op.report === undefined));
+      assert.equal(JSON.parse(readFileSync(join(dir, "desk-remote.json"), "utf8"))["a-1"].attempt.requestId, "r-1");
+    });
+  });
+
+  describe("a prompt that throws", () => {
+    test("before the line reached the queue: the session's queue says so — uncertain, cleared, never submitted again, and the next line is taken", async () => {
+      const f = remote();
+      const ctl = dsh.services.sessionController;
+      const prompt = ctl.prompt;
+      let calls = 0;
+      ctl.prompt = () => {
+        calls++;
+        throw new Error("rpc failed");
+      };
+      const d = desk();
+      await on(d);
+      f.send("r-1");
+      d.remote.wake("a-1");
+      await flush();
+      assert.equal(calls, 1);
+      assert.deepEqual(f.s.reports, ["uncertain"]);
+      ctl.prompt = prompt;
+      await submitted(f, d, "r-2");
+      assert.equal(calls, 1);
+      assert.deepEqual(f.prompts.map((p) => p.requestId), ["r-2"]);
+    });
+
+    test("after the line reached the queue: carried on as queued, nothing declared, nothing submitted again", async () => {
+      const f = remote();
+      const ctl = dsh.services.sessionController;
+      const prompt = ctl.prompt;
+      ctl.prompt = (op: any, signal: AbortSignal) => {
+        prompt(op, signal);
+        throw new Error("answer lost");
+      };
+      const d = desk();
+      await on(d);
+      f.send("r-1");
+      d.remote.wake("a-1");
+      await flush();
+      assert.deepEqual(f.s.reports, []);
+      clock.advance(15_000);
+      await flush();
+      assert.deepEqual(f.s.reports, []);
+      assert.equal(f.prompts.length, 1);
+      assert.deepEqual(f.queue.map((i) => i.rpcId), ["other", "r-1"]);
+    });
+  });
+
+  describe("a later turn that is not ours", () => {
+    test("ends our claim (its end was never heard): a stop or a failed renewal afterwards cancels nothing of the native turn", async () => {
+      const f = remote();
+      const d = desk();
+      await on(d);
+      await submitted(f, d);
+      f.queue.pop();
+      const s = { id: "s-1" };
+      d.onSessionEvent(s, starts(3));
+      d.onSessionEvent(s, line("r-1"));
+      await flush();
+      // Turn 3's end never reached the plugin; the owner's next turn begins in the window.
+      d.onSessionEvent(s, starts(4));
+      d.onSessionEvent(s, native("我自己来"));
+      await flush();
+      assert.deepEqual(f.s.reports, ["uncertain"]);
+      f.s.renew = false;
+      assert.equal(await d.remote.toggle({ agentId: "a-1", enabled: false }), true);
+      clock.advance(60_000);
+      await flush();
+      assert.deepEqual(f.changes, []);
+    });
+  });
+
+  describe("one lane per binding, owned", () => {
+    test("a new binding found by the button tears the old lane down: its queued line removed, its timers never acting again", async () => {
+      const f = remote();
+      const d = desk();
+      await on(d);
+      await submitted(f, d);
+      // Paired again: the site now speaks for generation 2, and the button finds it.
+      site.self = pageOk({ ...SELF, generation: 2 });
+      f.s.generation = 2;
+      assert.deepEqual(await d.start({ agentId: "a-1" }), { ok: true, sessionId: "s-2" });
+      await flush();
+      assert.deepEqual(f.changes, ["q-r-1"]);
+      assert.deepEqual(d.remote.status().enabled, []);
+      const from = f.s.exchanges.length;
+      clock.advance(120_000);
+      await flush();
+      assert.deepEqual(f.changes, ["q-r-1"]);
+      assert.deepEqual(f.s.exchanges.slice(from).filter((op) => op.generation === 1), []);
+      const kept = JSON.parse(readFileSync(join(dir, "desk-remote.json"), "utf8"))["a-1"];
+      assert.deepEqual([kept.generation, kept.on, kept.session, kept.attempt], [2, false, { id: "s-2", topic: null }, undefined]);
+    });
+
+    test("an old lane's begun line is cancelled once at the teardown; the native turn after it is never touched by that lane's lease", async () => {
+      const f = remote();
+      const d = desk();
+      await on(d);
+      await submitted(f, d);
+      f.queue.pop();
+      const s = { id: "s-1" };
+      d.onSessionEvent(s, starts(1));
+      d.onSessionEvent(s, line("r-1"));
+      await flush();
+      site.self = pageOk({ ...SELF, generation: 2 });
+      f.s.generation = 2;
+      assert.ok((await d.start({ agentId: "a-1" })).ok);
+      await flush();
+      assert.deepEqual(f.changes, ["cancel s-1"]);
+      d.onSessionEvent(s, ends(1, "aborted"));
+      // The owner goes on in that window by hand.
+      d.onSessionEvent(s, starts(2));
+      d.onSessionEvent(s, native("继续"));
+      clock.advance(120_000);
+      await flush();
+      assert.deepEqual(f.changes, ["cancel s-1"]);
+    });
+
+    test("a line torn down between leaving the queue and appearing in its turn is cancelled on sight, though its lane is gone", async () => {
+      const f = remote();
+      const d = desk();
+      await on(d);
+      await submitted(f, d);
+      // DSH took it from the queue; its user message has not come yet.
+      f.queue.pop();
+      site.self = pageOk({ ...SELF, generation: 2 });
+      f.s.generation = 2;
+      assert.ok((await d.start({ agentId: "a-1" })).ok);
+      await flush();
+      assert.deepEqual(f.changes, []);
+      const s = { id: "s-1" };
+      d.onSessionEvent(s, starts(5));
+      d.onSessionEvent(s, line("r-1"));
+      assert.deepEqual(f.changes, ["cancel s-1"]);
+      // Once: the owner's next turn there is his own.
+      d.onSessionEvent(s, ends(5, "aborted"));
+      d.onSessionEvent(s, starts(6));
+      d.onSessionEvent(s, native("继续"));
+      await flush();
+      assert.deepEqual(f.changes, ["cancel s-1"]);
+    });
+
+    test("a binding gone from this computer drops its lane", async () => {
+      const f = remote();
+      f.s.refuse = (op) => (op.take ? pageOk({ refused: "gone" }) : null);
+      const d = desk();
+      await on(d);
+      await flush();
+      assert.deepEqual(d.remote.status().enabled, []);
+      assert.deepEqual(JSON.parse(readFileSync(join(dir, "desk-remote.json"), "utf8")), {});
+    });
+
+    test("a disposed Host acts no more and leaves its attempt on disk for the next one", async () => {
+      const f = remote();
+      let settle!: (v: { accepted: boolean }) => void;
+      const ctl = dsh.services.sessionController;
+      const prompt = ctl.prompt;
+      ctl.prompt = (op: any, signal: AbortSignal) => {
+        prompt(op, signal);
+        return new Promise((resolve) => (settle = resolve));
+      };
+      const d = desk();
+      await on(d);
+      f.send("r-1");
+      d.remote.wake("a-1");
+      await flush();
+      d.dispose();
+      const file = join(dir, "desk-remote.json");
+      const kept = readFileSync(file, "utf8");
+      settle({ accepted: false });
+      clock.advance(120_000);
+      await flush();
+      assert.equal(readFileSync(file, "utf8"), kept);
+      assert.equal(JSON.parse(kept)["a-1"].attempt.requestId, "r-1");
+      assert.deepEqual(f.changes, []);
+      assert.deepEqual(f.s.reports, []);
+    });
+  });
+
+  describe("the lease", () => {
+    test("when the attempt cannot be saved the controller receives nothing", async () => {
+      const f = remote();
+      const d = desk();
+      await on(d);
+      dsh.hooks.onRename = () => mkdirSync(join(dir, "desk-remote.json.new"));
+      f.send("r-1");
+      d.remote.wake("a-1");
+      await flush();
+      assert.equal(d.remote.writeFailed, true);
+      assert.equal(f.prompts.length, 0);
+      assert.deepEqual(f.s.reports, ["failed"]);
+    });
+
+    test("an hour of renewals keeps the task alive then the site's last lease expires even with a different clock", async () => {
+      const f = remote();
+      f.s.serverNow = 80_000;
+      f.s.leaseUntil = 125_000;
+      const d = desk();
+      await on(d);
+      await submitted(f, d);
+      for (let beat = 0; beat < 240; beat++) {
+        clock.advance(15_000);
+        await flush();
+      }
+      site.ask = () => new Promise(() => {});
+      clock.advance(44_999);
+      await flush();
+      assert.deepEqual(f.changes, []);
+      clock.advance(1);
+      await flush();
+      assert.deepEqual(f.changes, ["q-r-1"]);
+    });
+
+    test("a silent site cannot keep a line queued, and an unrelated native turn is never cancelled", async () => {
+      const f = remote();
+      const d = desk();
+      await on(d);
+      await submitted(f, d);
+      d.onSessionEvent({ id: "s-1" }, starts(4));
+      site.ask = () => new Promise(() => {});
+      clock.advance(45_001);
+      await flush();
+      assert.deepEqual(f.changes, ["q-r-1"]);
+    });
+  });
+
   const remembered = (at = dir): Record<string, any> => {
     const file = join(at, "desk-sessions.json");
     return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { sessions: Record<string, any> }).sessions : {};
@@ -967,13 +1854,14 @@ describe("the desk session, on the main thread", () => {
       const p = JSON.parse(body.payload) as Record<string, any>;
       if (url.endsWith("/chat/read")) return { status: 200, text: async () => JSON.stringify({ agents: [{ agentId: "a-1", name: "小海" }] }) };
       if (url.endsWith("/chat/self")) return { status: 200, text: async () => JSON.stringify({ name: "小海", persona: "", appellation: null, ownerName: "星空", notes: "" }) };
+      if (url.endsWith("/chat/desk")) return { status: 200, text: async () => JSON.stringify({ topic: 1, epoch: 0, enabled: false, renewed: false, deliver: null }) };
       bodies.push(body);
       if (down) return { status: 503, text: async () => "busy" };
       return { status: 200, text: async () => JSON.stringify({ seqs: [p.more + 1] }) };
     };
     let listed = old;
     const chat = new OwnChat({ site: "https://haiyo.test", keys: () => [listed], exactKey: (c, g) => keys.find((k) => k.connectionId === c && k.generation === g) ?? null, fetch, now: () => NOW });
-    site.ask = async (name, payload) => pageOk(name === "self" ? await chat.self(payload) : await chat.turn(payload));
+    site.ask = async (name, payload) => pageOk(name === "self" ? await chat.self(payload) : name === "exchange" ? await chat.exchange(payload) : await chat.turn(payload));
     const d1 = desk();
     assert.deepEqual(await d1.start({ agentId: "a-1" }), { ok: true, sessionId: "s-1" });
     assert.equal(remembered()["s-1"].connectionId, "c-old");

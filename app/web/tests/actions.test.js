@@ -3,10 +3,15 @@ import { createDataLayer } from "../src/data/store.jsx";
 import { toView } from "../src/data/viewmodel.js";
 import { ME } from "../src/data/identities.js";
 import {
+  A1,
+  AG1,
   ANN,
   D1,
   G1,
   ME_ID,
+  agentConv,
+  agentPrincipal,
+  PRINCIPALS,
   apiError,
   deferred,
   direct,
@@ -89,6 +94,32 @@ describe("sending (Review Focus 2)", () => {
     answer.resolve({ message: wire(D1, 4, ME_ID, "hi"), duplicate: false });
     await sending;
     expect(messages(D1).map((m) => m.id)).toEqual(["m1", "m2", "m3", "m4"]);
+  });
+
+  it("only the first delivery of a line in my own chat with an Agent says it is fresh: never its retry, nor a direct chat", async () => {
+    const api = fakeApi();
+    api.sendMessage.mockRejectedValueOnce(apiError(0, "network_error"));
+    const sync = () => syncOf([direct(D1, ANN, { lastSeq: 3, readSeq: 3 }), agentConv(A1, AG1, { lastSeq: 0, readSeq: 0 })], range(D1, 1, 3), [...PRINCIPALS, { ...agentPrincipal(), ownerId: ME_ID }]);
+    const { actions } = await loaded({ api, transport: fakeTransport({ sync }) });
+    await actions.sendText(A1, "1");
+    // Nothing reached the site. A line that never arrived must not become a command for the computer by being tried again.
+    api.sendMessage.mockResolvedValueOnce({ message: wire(A1, 1, ME_ID, "1"), duplicate: false });
+    await actions.retrySend("tx-1");
+    api.sendMessage.mockResolvedValueOnce({ message: wire(D1, 4, ME_ID, "2"), duplicate: false });
+    await actions.sendText(D1, "2");
+    expect(api.sendMessage.mock.calls.map(([, body]) => body)).toEqual([
+      { clientTxn: "tx-1", text: "1", fresh: true },
+      { clientTxn: "tx-1", text: "1" },
+      { clientTxn: "tx-2", text: "2" },
+    ]);
+  });
+
+  it("a send may be given its own key: the one resend of a line names that line", async () => {
+    const api = fakeApi();
+    api.sendMessage.mockResolvedValueOnce({ message: wire(D1, 4, ME_ID, "1"), duplicate: false });
+    const { actions } = await loaded({ api });
+    await actions.sendText(D1, "1", { clientTxn: "resend-2" });
+    expect(api.sendMessage).toHaveBeenCalledWith(D1, { clientTxn: "resend-2", text: "1" });
   });
 
   it("a lost response marks it failed with its clientTxn; retry reuses the clientTxn and duplicate:true resolves it to one message", async () => {

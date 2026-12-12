@@ -44,13 +44,13 @@ export interface ModelReply {
 
 /**
  * The page's calls (`/api/haiyo/<name>`); `chat-read` and `chat-send` are the owner's own chat (docs/design/2026-12-11-dsh-plugin-own-chat.md);
- * `desk-start` and `desk-status` the desk session (docs/design/2026-12-12-dsh-native-session.md), both answered on the main thread.
+ * `desk-start`, `desk-status` and `desk-switch` the native session and its switch, all answered on the main thread.
  */
-export const PAGE_NAMES = ["status", "pair-start", "pair-status", "routes", "set-route", "disconnect", "chat-read", "chat-send", "desk-start", "desk-status"] as const;
+export const PAGE_NAMES = ["status", "pair-start", "pair-status", "routes", "set-route", "disconnect", "chat-read", "chat-send", "desk-start", "desk-status", "desk-switch"] as const;
 export type PageName = (typeof PAGE_NAMES)[number];
 
 /** What the main thread asks the worker for the desk session (never the page: these have no route). */
-export const DESK_NAMES = ["self", "turn"] as const;
+export const DESK_NAMES = ["self", "turn", "exchange"] as const;
 export type DeskName = (typeof DESK_NAMES)[number];
 
 /** A page call's answer, as DSH's connection carries it (`server-response.result`). */
@@ -60,6 +60,7 @@ export const pageFail = (code: string): PageResult => ({ ok: false, error: { cod
 
 /** Worker → main thread. */
 export type ToMain =
+  | { op: "desk-wake"; agentId?: string }
   | { op: "llm"; id: number; options: ModelRequest }
   | { op: "abort"; id: number }
   | { op: "default-route"; id: number }

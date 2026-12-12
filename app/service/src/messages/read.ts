@@ -471,7 +471,11 @@ function toWire(
   if (msg.kind === "text") {
     // Said at the desk (`desk`, agents/external/chat.ts — the owner's words or the Agent's answer, stored so by nobody else): the mark, to
     // every reader of it.
-    if (msg.body.desk === true) wire.desk = true;
+    if (msg.body.desk === true) {
+      wire.desk = true;
+      // Only the owner's sent line has a transaction. A native transcript has the same mark but no job to follow.
+      if (msg.clientTxn !== null) wire.deskJob = true;
+    }
     // Only an Agent's reply carries these (postAsAgent); nobody can send them. Its reasoning only to whom it is for.
     if (withReasoning && typeof msg.body.reasoning === "string" && msg.body.reasoning !== "") wire.reasoning = msg.body.reasoning;
     // What a picture that was not made came to (pictures in chat): why, to whom the reasoning is for — the owner of the Agent that sent

@@ -50,11 +50,11 @@ const inMain = () => within(document.querySelector(".main-col"));
 const inList = () => within(document.querySelector(".list-col"));
 
 /** My Agent 小助手 (`external`: its owner's view of it, none for an in-site one), its conversation, and `run` as `GET .../run` answers. */
-async function openApp1({ external = LOCAL, run = null, extra = [], extraMessages = [], principals = [], fields = () => ({}), handlers = {}, api = {} } = {}) {
+async function openApp1({ desk = false, external = LOCAL, run = null, extra = [], extraMessages = [], principals = [], fields = () => ({}), handlers = {}, api = {} } = {}) {
   // (`fields()`: read at each answer, so a test changes the record and an `agent` push brings it.)
   const record = () => ({ ...agentOf(AG1, external ? { model: null, external } : { model: { source: "site", id: "free-1" } }), ...fields() });
   const conv = agentConv(A1, AG1, { lastSeq: 2, readSeq: 2 });
-  const messages = [wire(A1, 1, AG1, "你好"), wire(A1, 2, ME_ID, "在吗"), ...extraMessages];
+  const messages = [wire(A1, 1, AG1, "你好"), wire(A1, 2, ME_ID, "在吗", { desk: !!desk, deskJob: desk === true }), ...extraMessages];
   return openApp({
     sync: () => ({ ...syncOf([conv, ...extra], messages, [...PRINCIPALS, { ...agentPrincipal(), ownerId: ME_ID }, ...principals]), social: { enabled: true } }),
     api: {
@@ -71,6 +71,136 @@ const openOwnChat = async (options) => {
   await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
   return app;
 };
+
+describe("the desk in my own chat", () => {
+  const external = { ...LOCAL, route: "plugin", product: "deepseek_harness", ownerChat: true };
+  const status = (state, resent = false) => ({ enabled: true, mode: "full", jobs: [{ seq: 2, requestId: "one", state, resent }] });
+
+  it("a native transcript alone never polls and a completed job stops polling after its last read", async () => {
+    const readDesk = vi.fn(async () => ({ enabled: true, jobs: [] }));
+    await openOwnChat({ external, desk: "native", api: { readDesk } });
+    await elapse(16_000);
+    expect(readDesk).not.toHaveBeenCalled();
+    cleanup();
+    await openOwnChat({ external, desk: true, api: { readDesk } });
+    expect(readDesk).toHaveBeenCalledTimes(1);
+    await elapse(16_000);
+    expect(readDesk).toHaveBeenCalledTimes(1);
+  });
+
+  it("an ordinary screen never asks for status and only an intersecting desk line starts polling", async () => {
+    const readDesk = vi.fn(async () => status("claimed"));
+    await openOwnChat({ external, api: { readDesk } });
+    await elapse(16_000);
+    expect(readDesk).not.toHaveBeenCalled();
+    cleanup();
+    let show;
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(cb) { this.cb = cb; }
+      observe(node) {
+        if (node.dataset.deskSeq) show = (visible) => this.cb([{ target: node, isIntersecting: visible }]);
+      }
+      disconnect() {}
+      unobserve() {}
+    });
+    try {
+      await openOwnChat({ external, desk: true, api: { readDesk } });
+      expect(readDesk).not.toHaveBeenCalled();
+      show(true);
+      await flush();
+      expect(readDesk).toHaveBeenCalledWith(A1, [2]);
+      const count = readDesk.mock.calls.length;
+      show(false);
+      await flush();
+      await elapse(16_000);
+      expect(readDesk).toHaveBeenCalledTimes(count);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("the line belongs to my message, one send stays, and withdrawing or stopping only names that request", async () => {
+    let step = "waiting";
+    const readDesk = vi.fn(async () => status(step));
+    const controlDesk = vi.fn(async () => { step = "withdrawn"; return { ok: true }; });
+    await openOwnChat({ external, desk: true, api: { readDesk, controlDesk } });
+    const line = () => timeline().querySelector(".desk-line");
+    expect(line()?.closest("li")?.classList.contains("mine")).toBe(true);
+    expect(line()?.textContent).toContain("等电脑上线");
+    expect(screen.getByText("现在 小助手 不问就能做任何事")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "发送" })).toHaveLength(1);
+    await click(within(line()).getByText("撤回"));
+    expect(controlDesk).toHaveBeenCalledWith(A1, "withdraw", "one");
+    expect(line()?.textContent).toContain("已撤回");
+    // Withdrawn is the line's last word: nothing is read for it any more.
+    const reads = readDesk.mock.calls.length;
+    await elapse(16_000);
+    expect(readDesk).toHaveBeenCalledTimes(reads);
+  });
+
+  it("a line the computer is working on polls and its stop names only that request", async () => {
+    let step = "waiting";
+    const readDesk = vi.fn(async () => status(step));
+    const controlDesk = vi.fn(async () => { step = "stopping"; return { ok: true }; });
+    await openOwnChat({ external, desk: true, api: { readDesk, controlDesk } });
+    const line = () => timeline().querySelector(".desk-line");
+    step = "claimed";
+    await elapse(2_010);
+    expect(line()?.textContent).toContain("小助手 正在电脑上处理");
+    await click(within(line()).getByText("停止"));
+    expect(controlDesk).toHaveBeenCalledWith(A1, "stop", "one");
+    expect(line()?.textContent).toContain("正在停止");
+  });
+
+  it("a stop says only what is known: 正在停止 until the computer has done it, then that what was done stays done", async () => {
+    let step = "stopping";
+    await openOwnChat({ external, desk: true, api: { readDesk: async () => status(step) } });
+    const line = () => timeline().querySelector(".desk-line")?.textContent ?? "";
+    expect(line()).toContain("正在停止");
+    expect(line()).not.toContain("已停止");
+    expect(within(timeline()).queryByRole("button", { name: "停止" })).toBeNull();
+    step = "stopped";
+    await elapse(2_010);
+    expect(line()).toContain("已停止，已完成的操作不会撤销");
+  });
+
+  it("an ended line is polled no more; a lost handout offers a look, never a retry, and the receipt arriving removes the line", async () => {
+    const readDesk = vi.fn(async () => status("uncertain"));
+    const app = await openOwnChat({ external, desk: true, api: { readDesk } });
+    const line = () => timeline().querySelector(".desk-line");
+    expect(line()?.textContent).toContain("不确定电脑有没有做");
+    expect(line()?.textContent).toContain("查看对话");
+    expect(line()?.textContent).not.toContain("重新发送");
+    const reads = readDesk.mock.calls.length;
+    await elapse(60_000);
+    expect(readDesk).toHaveBeenCalledTimes(reads);
+    readDesk.mockResolvedValue({ enabled: true, mode: "ask", jobs: [] });
+    // The computer's receipt: the answer arrives as a message.
+    await push(app.transport, { type: "message", message: wire(A1, 3, AG1, "做好了", { desk: true }) });
+    await flush();
+    expect(readDesk.mock.calls.length).toBeGreaterThan(reads);
+    expect(line()).toBeNull();
+    expect(screen.getByText("现在有些操作会先问你")).toBeTruthy();
+  });
+
+  for (const state of ["topic", "expired"]) {
+    it(`the one resend after ${state} sends the original owner text under a key named after that line`, async () => {
+      const sendMessage = vi.fn(() => new Promise(() => {}));
+      await openOwnChat({ external, desk: true, api: { readDesk: async () => status(state), sendMessage } });
+      await click(within(timeline()).getByText("重新发送"));
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+      expect(sendMessage.mock.calls[0][0]).toBe(A1);
+      expect(sendMessage.mock.calls[0][1]).toMatchObject({ clientTxn: `resend-${A1}-2`, fresh: true });
+      expect(sendMessage.mock.calls[0][1].text === wire(A1, 2, ME_ID, "在吗").text).toBe(true);
+    });
+  }
+
+  it("a line already resent on another screen offers no second resend", async () => {
+    await openOwnChat({ external, desk: true, api: { readDesk: async () => status("expired", true) } });
+    expect(timeline().querySelector(".desk-line")?.textContent).toContain("没发出：电脑一直没上线 · 已重新发送");
+    expect(within(timeline()).queryByText("重新发送")).toBeNull();
+  });
+});
 
 describe("my external Agent's own conversation (§2.5)", () => {
   it("queued while my computer is offline: no reply being written, the offline line", async () => {

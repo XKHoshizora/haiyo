@@ -330,13 +330,14 @@ describe("the shipped bundles", { skip: built ? false : "dist/ not built — run
     );
     const tree = await p.settle();
     const words = texts(tree);
+    assert.ok(JSON.stringify(tree).includes("让手机和网页也能让 小海 在这台电脑上干活"));
     const start = button(tree, "在这里和 小海 聊天");
     assert.deepEqual([start.props.style.background, start.props.style.color], ["#4d6bfe", "#fff"]);
     for (const w of [
       ABOUT,
       "有 2 轮对话还没同步到 Haiyo",
       "有 1 轮对话只留在了 DeepSeek Harness",
-      "下面是你和 小海 在 Haiyo 上的整段聊天；从这里或网页、手机发的话，小海 还用不了这台电脑",
+      "下面是你和 小海 在 Haiyo 上的整段聊天。从下面的输入框发消息，小海 只聊天。",
       "别人在 Haiyo 上找 小海，用不了这台电脑的任何工具和文件；别人的话先成为留言，由你放行。回答由你在这里选的模型线路生成；你装的其他插件能看到这些调用",
     ]) {
       assert.ok(words.includes(w), w);

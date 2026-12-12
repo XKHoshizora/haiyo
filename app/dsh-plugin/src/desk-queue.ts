@@ -39,7 +39,9 @@ export type SendingTimes = { firstMs: number; maxMs: number; longMs?: number };
 function waitingOf(v: unknown): WaitingTurn | null {
   if (!isRecord(v) || !isId(v.agentId) || !isId(v.connectionId) || !isSeq(v.generation) || typeof v.turn !== "string" || v.turn === "") return null;
   if (typeof v.endedAt !== "string" || typeof v.said !== "string" || (v.answer !== null && typeof v.answer !== "string") || !isSeq(v.sent)) return null;
-  return { agentId: v.agentId, connectionId: v.connectionId, generation: v.generation, turn: v.turn, endedAt: v.endedAt, said: v.said, answer: v.answer, sent: v.sent };
+  const linked = typeof v.requestId === "string" && (v.end === "completed" || v.end === "failed" || v.end === "stopped")
+    ? { requestId: v.requestId, end: v.end as WireTurn["end"] } : {};
+  return { ...linked, agentId: v.agentId, connectionId: v.connectionId, generation: v.generation, turn: v.turn, endedAt: v.endedAt, said: v.said, answer: v.answer, sent: v.sent };
 }
 
 /** The binding a turn was made under: this Agent on this connection, of this generation. */
@@ -53,6 +55,8 @@ export interface QueueOptions {
   times?: SendingTimes;
   /** Codes and counts only. */
   log?(level: "info" | "warn", text: string): void;
+  /** A part of `turn` taken by the site, which said the topic the turn landed in. */
+  recorded?(turn: WireTurn, topic: number): void;
 }
 
 /** One binding's sending: under way, or waiting for its retry, and how long the next wait is. */
@@ -153,6 +157,11 @@ export class DeskQueue {
     }
   }
 
+  /** Whether a turn of this native session waits here still (the site has not answered it yet). */
+  holds(sessionId: string): boolean {
+    return this.waiting.some((t) => t.turn.slice(0, t.turn.indexOf("/")) === sessionId);
+  }
+
   /** Per Agent: turns waiting, and turns that stayed only in DeepSeek Harness. */
   counts(): Map<string, { waiting: number; stuck: number }> {
     const out = new Map<string, { waiting: number; stuck: number }>();
@@ -219,8 +228,15 @@ export class DeskQueue {
     }
     // Stopped meanwhile: whatever came back is for the next instance to find out again (the site answers a repeat the same).
     if (this.stopped) return "stop";
-    const outcome: { ok: true } | { ok: false; why: DeskRefusal } = r.ok ? deskOutcome(r.value, turnAnswerOf) : { ok: false, why: "unavailable" };
+    const outcome = r.ok ? deskOutcome(r.value, turnAnswerOf) : ({ ok: false, why: "unavailable" } as { ok: false; why: DeskRefusal });
     if (outcome.ok) {
+      if (outcome.value.topic !== undefined) {
+        try {
+          this.o.recorded?.(head, outcome.value.topic);
+        } catch {
+          // the recording stands
+        }
+      }
       head.sent += 1;
       if (head.sent >= parts.length) return this.done(head, lane);
       this.save();

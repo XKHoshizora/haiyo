@@ -113,6 +113,7 @@ export const CONNECTOR_CHAT_SEND_PATH = "/api/connector/chat/send";
  * predecessor, then this again. A first part (`more` 0) must say something visible in `said` or `answer`; a continuation may be white space.
  */
 export const CONNECTOR_CHAT_SELF_PATH = "/api/connector/chat/self";
+export const CONNECTOR_CHAT_DESK_PATH = "/api/connector/chat/desk";
 export const CONNECTOR_CHAT_TURN_PATH = "/api/connector/chat/turn";
 /** What the page's key signs: the request's path exactly and the payload string byte for byte, UTF-8. */
 export const connectorChatMessage = (path: string, payload: string): Buffer => Buffer.from(`haiyo-connector-chat\n${path}\n${payload}`, "utf8");
@@ -285,6 +286,8 @@ export interface HubControl {
   revoke(connectionId: string, o?: { agentId?: string; offers?: readonly string[] }): Promise<void>;
   /** A run was queued: offered now on the live sockets (X2), not at the next sweep. Never throws; without a socket, nothing. */
   wake(): void;
+  /** A hint only. The socket carries neither text nor the right to run anything. */
+  deskWake?(agentId: string): void;
   /**
    * External Agent `agentId` was made on connection `connectionId` (its creation committed): served by the connection's live socket here
    * from now on, as if its `ready` had listed it — online at once, not only after the connector connects again (the live run of
@@ -328,6 +331,7 @@ export const EXTERNAL_MIGRATIONS = {
   ownerChat: "126_external_owner_chat",
   /** One conversation at the desk and on Haiyo, ruling 1: `external_desk_turns`, the receipts of the desk turns recorded. */
   deskTurns: "127_external_desk_turns",
+  deskJobs: "133_external_desk_jobs",
 } as const;
 
 /** A form as creation stores it (`external_agents.form`), from `formOf` — never from what a connector reports. */
