@@ -210,7 +210,7 @@ function startNewStay(state, conversationId) {
     staged: without(state.staged ?? {}, conversationId),
   };
   const conv = next.conversations[conversationId];
-  if (conv) next = putConversation(next, backToConfirmedRead({ ...conv, readsInFlight: 0 }, next.messages[conversationId] ?? [], next.me?.id, next.socialOn));
+  if (conv) next = putConversation(next, backToConfirmedRead({ ...conv, readsInFlight: 0 }, next));
   const sending = Object.values(next.pending).filter((p) => p.conversationId === conversationId && p.status === "sending");
   if (sending.length === 0) return next;
   const pending = { ...next.pending };
@@ -352,16 +352,32 @@ function advance(list, seq) {
  * my Agent, recorded in its conversation — I was there). The service counts by the same rule (sync/read.ts).
  */
 const ERRAND_UNREAD = new Set(["errand_received", "errand_line", "errand_vault"]);
-const countsAsUnread = (m, meId, social) =>
+const countsAsUnread = (m, meId, social, groups) =>
   m.kind === "system"
-    ? (social === true && m.system?.event === "agent_pulled" && m.system.ownerId === meId && m.senderId !== meId) ||
+    ? (groups === true && m.system?.event === "agent_pulled" && m.system.ownerId === meId && m.system.actorId !== meId) ||
       (social === true && m.system?.event === "persona_fact" && Boolean(m.system.card)) || (ERRAND_UNREAD.has(m.system?.event) && Boolean(m.system.card))
     : m.ack !== true && m.desk !== true && m.senderId !== null && m.senderId !== meId;
 
-function unreadAfterReading(conv, list, meId, oldRead, newRead, social) {
-  if (newRead >= conv.position) return 0;
-  const nowRead = list.filter((m) => m.seq > oldRead && m.seq <= newRead && countsAsUnread(m, meId, social)).length;
+// A pair an owner supervises still has its inside count. A group the owner watches has only the seq
+// of the last change. Keep that seq through an optimistic read: a failed request can bring the mark
+// back even when what set it is older than the messages held on this device.
+const groupSeat = (c) => c.type === "group" || c.social?.kind === "group";
+const watchesGroup = (c) => c.myRole === "observer" && groupSeat(c);
+const attentionAfter = (c) => Math.max(c.joinedSeq ?? 0, c.attentionAfterSeq ?? 0);
+const asksForAttention = (conv, m, state, read) =>
+  m.seq > Math.max(read, attentionAfter(conv)) && countsAsUnread(m, state.me?.id, state.socialOn, state.agentGroups);
+
+function unreadAfterReading(conv, list, state, oldRead, newRead) {
+  if (watchesGroup(conv) || newRead >= Math.max(conv.position, conv.countedThrough ?? 0)) return 0;
+  const nowRead = list.filter((m) => m.seq <= newRead && asksForAttention(conv, m, state, oldRead)).length;
   return Math.max(0, conv.unread - nowRead);
+}
+
+function seatReading(entry) {
+  // An older sync gave a watcher a count. It can still say that something changed, never how many.
+  return watchesGroup(entry)
+    ? { unread: 0, watchSeq: entry.watchSeq ?? (entry.unread > 0 ? entry.lastSeq : 0) }
+    : { unread: entry.unread, watchSeq: 0 };
 }
 
 function metadata(entry) {
@@ -376,6 +392,9 @@ function metadata(entry) {
     // A group's avatar: its change counter, or null for a group without one (the service sends it only when there is one).
     avatarVersion: isGroup && isVersion(entry.avatarVersion) ? entry.avatarVersion : null,
     myRole: entry.myRole,
+    seatVersion: entry.seatVersion ?? 1,
+    joinedSeq: entry.joinedSeq ?? 0,
+    attentionAfterSeq: attentionAfter(entry),
     closed: Boolean(entry.closed),
     peerId: isGroup || isAgent ? null : entry.peerId ?? null,
     // An Agent's conversation: the Agent, and whether it is paused or deleted.
@@ -717,6 +736,12 @@ function putConversation(state, conv, list) {
 export function applySync(state, sync) {
   const meId = sync.me.id;
   const sameOwner = state.owner === null || state.owner === meId;
+  // A reconnect can miss both gone and the next invitation. A new join loses the old windows,
+  // pending reads and private material just as gone would. A different seat on the same stay keeps them.
+  for (const entry of sync.conversations) {
+    const prev = state.conversations[entry.id];
+    if (prev && entry.joinedSeq > prev.joinedSeq) state = applyGone(state, entry.id);
+  }
   const windows = new Map();
   for (const m of sync.messages) {
     const list = windows.get(m.conversationId) ?? [];
@@ -731,7 +756,9 @@ export function applySync(state, sync) {
     if (isVersion(p.avatarVersion)) avatarVersions[p.id] = p.avatarVersion;
   }
   if (isVersion(sync.me.avatarVersion)) avatarVersions[meId] = sync.me.avatarVersion;
-  const viewer = { ...state, me: sync.me, principals };
+  const socialOn = sync.social?.enabled === true;
+  const agentGroups = socialOn && sync.social?.groups === true;
+  const viewer = { ...state, me: sync.me, principals, socialOn, agentGroups };
 
   const conversations = {};
   const messages = {};
@@ -757,7 +784,7 @@ export function applySync(state, sync) {
       readSeq: entry.readSeq,
       serverReadSeq: entry.readSeq,
       readsInFlight,
-      unread: entry.unread,
+      ...seatReading(entry),
       peerReadSeq: entry.peerReadSeq ?? null,
       position,
       hasOlder,
@@ -766,7 +793,7 @@ export function applySync(state, sync) {
     if (readsInFlight > 0 && prev.readSeq > entry.readSeq) {
       // My read request is not answered yet: keep showing its marker until it is (markReadDone).
       conv.readSeq = prev.readSeq;
-      conv.unread = unreadAfterReading(conv, list, meId, entry.readSeq, prev.readSeq, sync.social?.enabled === true);
+      conv.unread = unreadAfterReading(conv, list, viewer, entry.readSeq, prev.readSeq);
     }
     if (prev?.peerReadSeq != null && (conv.peerReadSeq === null || prev.peerReadSeq > conv.peerReadSeq)) conv.peerReadSeq = prev.peerReadSeq;
     conversations[entry.id] = conv;
@@ -792,8 +819,8 @@ export function applySync(state, sync) {
     me: sync.me,
     owner: meId,
     synced: true,
-    socialOn: sync.social?.enabled === true,
-    agentGroups: sync.social?.enabled === true && sync.social?.groups === true,
+    socialOn,
+    agentGroups,
     principals,
     avatarVersions,
     conversations,
@@ -843,8 +870,12 @@ export function applyMessage(state, wire, { pushed = true } = {}) {
   if (wire.seq > conv.position + 1) return { state, gap: { conversationId: id, from: conv.position } };
   const list = mergeBySeq(state.messages[id] ?? [], withoutOthersPrivate(state, conv.type, [wire]));
   const position = advance(list, wire.seq);
-  const unread = conv.unread + (wire.seq > conv.readSeq && countsAsUnread(wire, state.me?.id, state.socialOn) ? 1 : 0);
-  const next = notePosted(putConversation(state, { ...conv, position, lastSeq: Math.max(conv.lastSeq, position), unread }, list), id, [wire], pushed);
+  const updated = { ...conv, position, lastSeq: Math.max(conv.lastSeq, position) };
+  if (wire.seq > (conv.countedThrough ?? 0) && asksForAttention(conv, wire, state, conv.readSeq)) {
+    if (watchesGroup(conv)) updated.watchSeq = wire.seq;
+    else updated.unread++;
+  }
+  const next = notePosted(putConversation(state, updated, list), id, [wire], pushed);
   // (Only a push is in order with the run pushes: a catch-up page may hold a leave from before the Agent came back.)
   return { state: awaitOpening(settleFailedAlbums(pushed ? dropLeaver(next, id, wire) : next, id), conv, wire) };
 }
@@ -889,7 +920,11 @@ export function applyCatchup(state, response) {
     if (!conv || wire.seq <= conv.position) continue;
     if (wire.seq > conv.position + 1) {
       const later = (next.messages[conv.id] ?? []).filter((m) => m.seq >= wire.seq);
-      next = startNewStay(putConversation(next, { ...conv, position: wire.seq - 1, hasOlder: false }, later), conv.id);
+      const joinedSeq = wire.seq - 1;
+      const fresh = groupSeat(conv) ? {
+        joinedSeq, attentionAfterSeq: joinedSeq, seatVersion: 1, readSeq: 0, serverReadSeq: 0, unread: 0, watchSeq: 0, countedThrough: 0,
+      } : {};
+      next = startNewStay(putConversation(next, { ...conv, ...fresh, position: joinedSeq, hasOlder: false }, later), conv.id);
     }
     next = applyMessage(next, wire, { pushed: false }).state;
   }
@@ -925,25 +960,39 @@ export function applyGone(state, conversationId) {
 }
 
 /**
- * Refreshes one held conversation's metadata (from `GET /api/conversations/:id`). Position, unread and
- * held messages stay: the pushes are the authority on those. Read markers only move forward.
+ * Refreshes one held conversation's metadata (from `GET /api/conversations/:id`). Within a seat, pushes
+ * own the count. A different seat replaces it, even when no message accompanied the change. The answer
+ * can be ahead of the pushes (countedThrough prevents counting those twice), or behind (include the
+ * messages already here beyond that answer). Neither is a reason to move the history position.
  */
 export function applyConversation(state, entry) {
   const prev = state.conversations[entry.id];
   if (!prev) return state;
+  if (entry.joinedSeq < prev.joinedSeq || entry.seatVersion < prev.seatVersion) return state;
   const readSeq = Math.max(prev.readSeq, entry.readSeq ?? 0);
   const list = state.messages[entry.id] ?? [];
   const peerReadSeq = entry.peerReadSeq == null ? prev.peerReadSeq : Math.max(prev.peerReadSeq ?? 0, entry.peerReadSeq);
-  const next = putConversation(state, {
+  const conv = {
     ...prev,
     ...metadata(entry),
     createdAt: entry.createdAt ?? prev.createdAt,
     lastSeq: Math.max(prev.lastSeq, entry.lastSeq ?? 0),
     readSeq,
     serverReadSeq: Math.max(prev.serverReadSeq, entry.readSeq ?? 0),
-    unread: readSeq > prev.readSeq ? unreadAfterReading(prev, list, state.me?.id, prev.readSeq, readSeq, state.socialOn) : prev.unread,
     peerReadSeq,
-  });
+  };
+  if (conv.seatVersion !== prev.seatVersion || conv.myRole !== prev.myRole || conv.attentionAfterSeq !== prev.attentionAfterSeq) {
+    Object.assign(conv, seatReading(entry), { countedThrough: entry.lastSeq });
+    if (readSeq > entry.readSeq) conv.unread = unreadAfterReading(conv, list, state, entry.readSeq, readSeq);
+    for (const m of list) {
+      if (m.seq <= entry.lastSeq || !asksForAttention(conv, m, state, readSeq)) continue;
+      if (watchesGroup(conv)) conv.watchSeq = m.seq;
+      else conv.unread++;
+    }
+  } else if (readSeq > prev.readSeq) {
+    conv.unread = unreadAfterReading(prev, list, state, prev.readSeq, readSeq);
+  }
+  const next = putConversation(state, conv);
   // An Agent no longer among the members has no reply here any more. (S's word on its errand: no opening waits for it now.)
   return noneAwaiting(pruneGroupSlots(next, entry.id), entry.id);
 }
@@ -1455,7 +1504,7 @@ export function setCanSend(state, conversationId, canSend) {
 /** Moves the shown marker forward to `seq` (never back) and recomputes unread. */
 function showRead(state, conv, seq, fields = {}) {
   const forward = seq > conv.readSeq;
-  const unread = forward ? unreadAfterReading(conv, state.messages[conv.id] ?? [], state.me?.id, conv.readSeq, seq, state.socialOn) : conv.unread;
+  const unread = forward ? unreadAfterReading(conv, state.messages[conv.id] ?? [], state, conv.readSeq, seq) : conv.unread;
   return putConversation(state, { ...conv, ...fields, readSeq: forward ? seq : conv.readSeq, unread });
 }
 
@@ -1485,13 +1534,14 @@ export function markReadDone(state, conversationId, confirmed) {
     return showRead(state, conv, confirmed, { readsInFlight, serverReadSeq: Math.max(conv.serverReadSeq, confirmed) });
   }
   if (readsInFlight > 0) return putConversation(state, { ...conv, readsInFlight });
-  return putConversation(state, backToConfirmedRead({ ...conv, readsInFlight }, state.messages[conversationId] ?? [], state.me?.id, state.socialOn));
+  return putConversation(state, backToConfirmedRead({ ...conv, readsInFlight }, state));
 }
 
 /** The shown read marker falls back to the one the service confirmed; what it covered counts as unread again. */
-function backToConfirmedRead(conv, list, meId, social) {
+function backToConfirmedRead(conv, state) {
   if (conv.readSeq <= conv.serverReadSeq) return conv;
-  const unreadAgain = list.filter((m) => m.seq > conv.serverReadSeq && m.seq <= conv.readSeq && countsAsUnread(m, meId, social)).length;
+  const list = state.messages[conv.id] ?? [];
+  const unreadAgain = watchesGroup(conv) ? 0 : list.filter((m) => m.seq <= conv.readSeq && asksForAttention(conv, m, state, conv.serverReadSeq)).length;
   return { ...conv, readSeq: conv.serverReadSeq, unread: conv.unread + unreadAgain };
 }
 

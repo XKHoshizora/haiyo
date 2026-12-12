@@ -185,9 +185,12 @@ export function lastPreview(state, conv) {
  */
 export const quiet = (state, conv) => conv.type === "agent" && (conv.hold?.kind === "agentDeleted" || conv.agent?.deleted === true);
 
-/** What waits for me in the tab bar's number: neither quiet histories nor conversations I only watch, even a group with its own row. */
+/** One rule for a row's number, the unread filter and the tab. An owner can watch either kind of group.
+ * Pair observers still have their inside count, but no row here and no contribution to the icon. */
+export const listUnread = (state, conv) => conv && conv.myRole !== "observer" && !quiet(state, conv) ? conv.unread || 0 : 0;
+
 export function unreadTotal(state) {
-  return state.order.reduce((n, id) => n + (state.convs[id] && !quiet(state, state.convs[id]) && !isObserved(state.convs[id]) ? state.convs[id].unread || 0 : 0), 0);
+  return state.order.reduce((n, id) => n + listUnread(state, state.convs[id]), 0);
 }
 
 /**
@@ -200,7 +203,7 @@ export function waitingForMe(state, now = Date.now()) {
   return incomingRequests(state).filter((r) => !isPast(r.expiresAt, now)).length + agentContactsOf(state).waiting.filter((w) => !isPast(w.until, now)).length;
 }
 
-/** The conversations of the main list, in order: the ones I watch as my Agents' supervisor (Agent social) are in the Agent's 「别人」 tab, never here. */
+/** Watched groups stay here. A pair I supervise is only in the Agent's 「别人」 tab. */
 export const listedConvs = (state) => state.order.map((id) => state.convs[id]).filter((c) => c && (!isObserved(c) || c.social?.kind === "group"));
 
 /** Why a social conversation cannot be written in, by the service's reason (the plan's error texts); null when it can. */

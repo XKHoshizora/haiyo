@@ -109,8 +109,19 @@ describe("Agent groups", () => {
   });
 
   const group = (maker = ME_OWNER) => ({
-    ...friendChat(), title: "大家聊聊", creatorId: maker, unread: 1,
+    ...friendChat(), title: "大家聊聊", creatorId: maker, readSeq: 0, watchSeq: 1,
     social: { kind: "group", agents: friendChat().social.agents, participants: [AG1, TUAN], paused: [] },
+  });
+
+  it.each(["observer", "speaker"])("only a member gets a number and a place in the unread filter, a watcher gets a quiet mark (%s)", async (myRole) => {
+    const watching = myRole === "observer";
+    const chat = { ...group(), myRole, watchSeq: watching ? 1 : undefined, unread: watching ? 0 : 1 };
+    await open({ groups: true, chat });
+    const row = screen.getByText(chat.title).closest("button");
+    expect(Boolean(within(row).queryByRole("img", { name: "有新动态" }))).toBe(watching);
+    expect(row.querySelector(".badge")?.textContent).toBe(watching ? undefined : "1");
+    await click(screen.getByText("未读"));
+    expect(Boolean(screen.queryByText(chat.title))).toBe(!watching);
   });
 
   it("without the switch even the owner of an Agent with friends sees no action to create a group", async () => {

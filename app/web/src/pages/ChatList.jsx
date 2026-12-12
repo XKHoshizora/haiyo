@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { PRODUCT_NAME } from "../brand.js";
 import { useStore } from "../data/store.jsx";
-import { quiet, convTitle, entity, lastPreview, listedConvs, TYPE_LABEL, otherMember } from "../state/selectors.js";
+import { quiet, convTitle, entity, lastPreview, listedConvs, listUnread, TYPE_LABEL, otherMember } from "../state/selectors.js";
 import { isSocialConv, pictureConv } from "../state/social.js";
 import { ConvAvatar, IconBtn, LoadingRow, Tag } from "../ui/primitives.jsx";
 import { isEscape } from "../ui/keys.js";
@@ -94,7 +94,7 @@ export function ChatList() {
 
   // (The conversations I only watch as my Agents' owner are the Agent's, in its 「别人」 tab: never in this list.)
   const rows = listedConvs(state)
-    .filter((c) => (filter === "unread" ? c.unread > 0 && !quiet(state, c) : filter === "group" ? c.type === "group" : true))
+    .filter((c) => (filter === "unread" ? listUnread(state, c) > 0 : filter === "group" ? c.type === "group" : true))
     .filter((c) => matches(state, c, q));
 
   return (
@@ -142,7 +142,8 @@ export function ChatList() {
                 </span>
                 <span className="row-sub">
                   <span className="row-preview">{lastPreview(state, c)}</span>
-                  {c.unread > 0 && !quiet(state, c) && <span className="badge inline">{c.unread}</span>}
+                  {listUnread(state, c) > 0 && <span className="badge inline">{c.unread}</span>}
+                  {c.hasNew && <span className="watch-dot" role="img" aria-label="有新动态" title="有新动态" />}
                   {/* My whispers there that wait for me (悄悄话): a small dot, gone once none is open and offering a button. */}
                   {c.openWhispers > 0 && <span className="whisper-dot" role="img" aria-label="有只给你的悄悄话" title="有只给你的悄悄话" />}
                 </span>
