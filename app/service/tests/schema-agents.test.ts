@@ -316,7 +316,7 @@ describe("agent, provider, metering and run tables", () => {
       const indexes = await db.query<{ indexname: string; indexdef: string }>(
         `select indexname, indexdef from pg_indexes where tablename = 'agent_runs' and indexdef like '%UNIQUE%'`,
       );
-      expect(indexes.rows.map((r) => r.indexname).sort()).toEqual(["agent_runs_one_active_per_agent_conversation", "agent_runs_opener_key_idx", "agent_runs_pkey"]);
+      expect(indexes.rows.map((r) => r.indexname).sort()).toEqual(["agent_runs_one_active_per_agent_conversation", "agent_runs_one_group_turn", "agent_runs_opener_key_idx", "agent_runs_pkey"]);
     });
 
     test("interrupted is null, agent_paused, agent_deleted, agent_removed or halted", async () => {
