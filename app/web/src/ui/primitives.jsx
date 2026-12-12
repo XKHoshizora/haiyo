@@ -185,7 +185,7 @@ export function Reason({ children }) {
  * to its opener (`returnTo()` when the opener went away, as a menu's item does), Esc, Back and the backdrop close it through
  * `onClose`; `locked` while it may not be left (a save under way).
  */
-export function Modal({ title, onClose, children, footer, wide, returnTo = null, locked = false }) {
+export function Modal({ title, onClose, children, footer, wide, returnTo = null, locked = false, describedBy }) {
   const backdrop = useRef(null);
   const anchor = useRef(null);
   const titleId = useId();
@@ -207,7 +207,7 @@ export function Modal({ title, onClose, children, footer, wide, returnTo = null,
       <span ref={anchor} hidden />
       {createPortal(
         <div className="modal-backdrop" ref={backdrop} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-          <div className={`modal ${wide ? "modal-wide" : ""}`} role="dialog" aria-modal="true" aria-labelledby={titleId}>
+          <div className={`modal ${wide ? "modal-wide" : ""}`} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={describedBy}>
             <header className="modal-head">
               <h2 id={titleId}>{title}</h2>
               <IconBtn label="关闭" onClick={onClose}>

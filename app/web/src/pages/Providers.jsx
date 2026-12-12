@@ -918,7 +918,8 @@ function InterfaceRow({ protocol, ticked, last, own, ownError, address, detected
 const noRun = async () => ({ ok: false, error: { code: "busy_here" } });
 
 /** The one question before a save that would send a live Agent's next turns elsewhere (409 `route_change`, design §6, §9). */
-function RouteChangeModal({ changes, saving, onConfirm, onCancel }) {
+function RouteChangeModal({ changes, saving, onConfirm, onCancel, returnTo }) {
+  const description = useId();
   // While its 保存 is on its way the save may still commit: nothing closes the question then (取消, 关闭, the backdrop; Escape and
   // Back are held by `locked`).
   const dismiss = () => {
@@ -929,6 +930,8 @@ function RouteChangeModal({ changes, saving, onConfirm, onCancel }) {
       title="确认保存"
       onClose={dismiss}
       locked={saving}
+      describedBy={description}
+      returnTo={returnTo}
       footer={
         <>
           <Btn data-autofocus disabled={saving} onClick={dismiss}>取消</Btn>
@@ -938,7 +941,7 @@ function RouteChangeModal({ changes, saving, onConfirm, onCancel }) {
         </>
       }
     >
-      <p style={{ overflowWrap: "anywhere" }}>{routeChangeText(changes)}</p>
+      <p id={description} style={{ overflowWrap: "anywhere" }}>{routeChangeText(changes)}</p>
     </Modal>
   );
 }
@@ -954,6 +957,10 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   const defaults = state.providerDefaults;
   const { busy, run } = useAction();
   const formRef = useRef(null);
+  // The question opens after a round trip. The button that saved may have lost focus while disabled, and 完成's dialog
+  // is gone altogether. Remember which action asked, so cancelling returns to that action on the form in both cases.
+  const saveRef = useRef(null);
+  const syncRef = useRef(null);
   const keyRef = useRef(null);
   const interfacesId = useId();
   // What was typed here before (an accidental Back, a way out and in again): in memory only, keyed by the page's address.
@@ -1469,7 +1476,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     const code = res.error?.error?.code;
     if (code === "route_change") {
       pendingSave.current = { patch, kind };
-      setQuestion({ changes: res.error.error.changes ?? [] });
+      setQuestion({ changes: res.error.error.changes ?? [], kind });
       if (kind === "sync") closeSync();
       return undefined;
     }
@@ -1606,7 +1613,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   };
 
   const syncButton = (
-    <Btn small disabled={busy !== null || unsaved} reason="新的接口地址或密钥还没保存" onClick={openSync}>
+    <Btn ref={syncRef} small disabled={busy !== null || unsaved} reason="新的接口地址或密钥还没保存" onClick={openSync}>
       同步模型
     </Btn>
   );
@@ -1740,7 +1747,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
         {refusal && refusal.code !== "name_taken" && refusal.code !== "key_required" && <Notice tone="warn">{refusal.text}</Notice>}
         <div className="form-actions">
           <Btn onClick={cancel}>取消</Btn>
-          <Btn variant="primary" type="submit" disabled={busy !== null}>
+          <Btn ref={saveRef} variant="primary" type="submit" disabled={busy !== null}>
             {busy === "save" ? "保存中…" : editing ? "保存" : "保存并选择模型"}
           </Btn>
         </div>
@@ -1761,7 +1768,15 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
           gone={syncNotice?.gone ?? []}
         />
       )}
-      {question && <RouteChangeModal changes={question.changes} saving={busy === "confirm"} onConfirm={confirmQuestion} onCancel={cancelQuestion} />}
+      {question && (
+        <RouteChangeModal
+          changes={question.changes}
+          saving={busy === "confirm"}
+          onConfirm={confirmQuestion}
+          onCancel={cancelQuestion}
+          returnTo={() => (question.kind === "sync" ? syncRef.current : saveRef.current)}
+        />
+      )}
     </section>
   );
 }

@@ -2209,8 +2209,14 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
     it("取消 sends nothing more and keeps the form as it was", async () => {
       const patchProvider = refusingOnce();
       await tickChatAndSave(patchProvider);
-      await click(within(dialog()).getByRole("button", { name: "取消" }));
+      const question = dialog();
+      expect(document.getElementById(question.getAttribute("aria-describedby"))?.textContent === QUESTION).toBe(true);
+      // jsdom gives nothing a layout. Let just the button we expect the layer to return to pass focusRules' visibility check.
+      const opener = inMain().getByRole("button", { name: "保存", hidden: true });
+      opener.getClientRects = () => [opener.getBoundingClientRect()];
+      await click(within(question).getByRole("button", { name: "取消" }));
       expect(dialog()).toBeNull();
+      expect(document.activeElement === opener).toBe(true);
       expect(patchProvider).toHaveBeenCalledTimes(1);
       expect(interfaceBox("OpenAI Chat Completions").checked).toBe(true);
       expect(inMain().getByRole("button", { name: "保存" })).toBeTruthy();
@@ -2295,6 +2301,18 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
       expect(patchProvider.mock.calls[1][1].listingRev).toBe(4);
       expect(dialog()).toBeNull();
       expect(toastText()).toBe("已保存 2 个模型");
+    });
+
+    it("cancelling the route question after 完成 returns to 同步模型 on the form, even though the first dialog is gone", async () => {
+      const patchProvider = vi.fn(async () => provider());
+      patchProvider.mockRejectedValueOnce(apiError(409, "route_change", null, { changes: [] }));
+      await openSync({ listProviderModels: vi.fn(async () => answer(3)), patchProvider });
+      await done();
+      const opener = inMain().getByRole("button", { name: "同步模型", hidden: true });
+      opener.getClientRects = () => [opener.getBoundingClientRect()];
+      await click(within(dialog()).getByRole("button", { name: "取消" }));
+      expect(document.activeElement === opener).toBe(true);
+      expect(patchProvider).toHaveBeenCalledTimes(1);
     });
 
     it("route_change on 完成: the question takes the dialog's place; 保存 applies it with confirm", async () => {
@@ -2916,8 +2934,12 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
       expect(interfaceRow("Anthropic Messages").textContent).not.toContain("已检测到");
     });
 
-    it("14. a saved address the form's own check would refuse (here http, as a test service's; or a migrated one longer than the field takes) is not checked while it is unchanged: a rename saves; changed, it is checked", async () => {
-      const LOCAL = "http://127.0.0.1:4100";
+    // The migration could append a version to an address already at the old field's limit. The service still knows that
+    // address: renaming must neither validate it as fresh input nor send it again. An edit meets today's rule in both cases.
+    it.each([
+      ["a local test address", "http://127.0.0.1:4100"],
+      ["a migrated address", "https://relay.example/".padEnd(1000, "a") + "/v1"],
+    ])("14. a rename leaves %s alone and an edit checks it", async (_, LOCAL) => {
       const app = await openEdit(relayOf({ baseUrl: LOCAL, endpoints: [ep("openai_chat", `${LOCAL}/v1`), ep("anthropic", `${LOCAL}/claude`, true)] }));
       type("地址", `${LOCAL}/v2`);
       await save();
