@@ -283,6 +283,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
   "miaSync": {
     "conversations": [
       {
+        "attentionAfterSeq": 0,
         "canSend": {
           "ok": true,
         },
@@ -290,6 +291,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
         "createdAt": "<ts>",
         "creatorId": "<id2>",
         "id": "<id8>",
+        "joinedSeq": 0,
         "lastSeq": 5,
         "members": [
           {
@@ -315,6 +317,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
         ],
         "myRole": "speaker",
         "readSeq": 0,
+        "seatVersion": 1,
         "title": "金色读书会",
         "type": "group",
         "unread": 1,
@@ -1358,6 +1361,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
         "unread": 2,
       },
       {
+        "attentionAfterSeq": 0,
         "canSend": {
           "ok": true,
         },
@@ -1365,6 +1369,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
         "createdAt": "<ts>",
         "creatorId": "<id2>",
         "id": "<id8>",
+        "joinedSeq": 0,
         "lastSeq": 5,
         "members": [
           {
@@ -1390,6 +1395,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
         ],
         "myRole": "speaker",
         "readSeq": 0,
+        "seatVersion": 1,
         "title": "金色读书会",
         "type": "group",
         "unread": 2,
