@@ -44,6 +44,7 @@ export const sendBody = z
     attachmentId: uuidParam.optional(),
     replyToSeq: positiveInt.optional(),
     clientTxn: clientTxnParam,
+    retry: z.boolean().optional(),
     // Mentions picked from the @ list (Task M): ranges of `text` as stored; checked against it and the members in the
     // send (400 `bad_mentions`). More than a hundred is no list a client makes.
     mentions: z.array(z.strictObject({ id: uuidParam, start: z.number().int(), length: z.number().int() })).max(100).optional(),

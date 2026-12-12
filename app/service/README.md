@@ -2521,7 +2521,7 @@ minutes from handout. Missing renewal stops local work. An unconfirmed handout i
 
 Signed-in owner only. Returns `{enabled,mode,jobs:[{seq,requestId,state}]}` without caching. The ordinary send's fresh plain text in
 this own chat while enabled is queued for at most twelve hours, in sequence order, one active at a time. Quotes, forwards, attachments,
-picked mentions, errand chips and the plugin page's ordinary send keep today's route. A retry keeps the stored decision. The desk uses
+picked mentions, errand chips and the plugin page's ordinary send keep today's route. A repeat keeps the stored decision. Send `retry:true` on a retry of `/messages` with the same `clientTxn`. Without a stored decision it goes to ordinary chat. The desk uses
 the owner's DeepSeek Harness, with no site run or points. Completed receipts leave this list.
 
 #### `POST /api/conversations/:id/desk/withdraw`

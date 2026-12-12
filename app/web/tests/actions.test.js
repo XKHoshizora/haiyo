@@ -91,6 +91,17 @@ describe("sending (Review Focus 2)", () => {
     expect(messages(D1).map((m) => m.id)).toEqual(["m1", "m2", "m3", "m4"]);
   });
 
+  it("a send lost before storage and retried after the computer was enabled still identifies the earlier attempt", async () => {
+    const api = fakeApi();
+    api.sendMessage.mockRejectedValueOnce(apiError(0, "network_error"));
+    const { actions } = await loaded({ api });
+    await actions.sendText(D1, "1");
+    // Nothing reached the site. Only the sender can tell it that this delivery is a retry.
+    api.sendMessage.mockResolvedValueOnce({ message: wire(D1, 4, ME_ID, "1"), duplicate: false });
+    await actions.retrySend("tx-1");
+    expect(api.sendMessage.mock.calls.map(([, body]) => [body.clientTxn, !!body.retry])).toEqual([["tx-1", false], ["tx-1", true]]);
+  });
+
   it("a lost response marks it failed with its clientTxn; retry reuses the clientTxn and duplicate:true resolves it to one message", async () => {
     const api = fakeApi();
     api.sendMessage.mockRejectedValueOnce(apiError(0, "network_error"));
@@ -101,7 +112,7 @@ describe("sending (Review Focus 2)", () => {
     transport.socket.emit({ type: "message", message: wire(D1, 4, ME_ID, "hi") });
     api.sendMessage.mockResolvedValueOnce({ message: wire(D1, 4, ME_ID, "hi"), duplicate: true });
     await expect(actions.retrySend("tx-1")).resolves.toMatchObject({ ok: true, clientTxn: "tx-1" });
-    expect(api.sendMessage).toHaveBeenLastCalledWith(D1, { clientTxn: "tx-1", text: "hi" });
+    expect(api.sendMessage).toHaveBeenLastCalledWith(D1, { clientTxn: "tx-1", text: "hi", retry: true });
     expect(messages(D1).map((m) => m.id)).toEqual(["m1", "m2", "m3", "m4"]);
   });
 
@@ -228,7 +239,7 @@ describe("reading and history", () => {
 
     api.sendMessage.mockResolvedValueOnce({ message: wire(G1, 62, ME_ID, "hi"), duplicate: false });
     await expect(actions.retrySend("tx-1")).resolves.toMatchObject({ ok: true, clientTxn: "tx-1" });
-    expect(api.sendMessage).toHaveBeenLastCalledWith(G1, { clientTxn: "tx-1", text: "hi" });
+    expect(api.sendMessage).toHaveBeenLastCalledWith(G1, { clientTxn: "tx-1", text: "hi", retry: true });
   });
 
   it("stop() forgets an older-history request in flight: after start() it is asked again", async () => {

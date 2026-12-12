@@ -168,10 +168,12 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   const staleness = (token) =>
     token.epoch !== epoch() ? "stopped" : token.stay !== stayOf(getModel(), token.conversationId) ? "stale" : null;
 
-  async function deliver(clientTxn) {
+  async function deliver(clientTxn, retry = false) {
     const p = getModel().pending[clientTxn];
     const token = tokenFor(p.conversationId);
-    const body = { clientTxn };
+    // If the first request never arrived, only this screen knows it predates a change to the computer's switch.
+    // Keep the same key so a request that did arrive gets its original decision back.
+    const body = { clientTxn, ...(retry ? { retry: true } : {}) };
     if (p.attachment) body.attachmentId = p.attachment.id;
     if (p.text) body.text = p.text;
     if (p.replyToSeq !== null && p.replyToSeq !== undefined) body.replyToSeq = p.replyToSeq;
@@ -398,12 +400,12 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       return queueUpload(clientTxn, p.conversationId);
     }
     setModel(markSending(getModel(), { clientTxn, conversationId: p.conversationId }));
-    return p.file ? deliverFile(clientTxn) : deliver(clientTxn);
+    return p.file ? deliverFile(clientTxn, true) : deliver(clientTxn, true);
   }
 
   /** Sending an uploaded file again: as `deliver`, and the file is let go once it is sent. */
-  async function deliverFile(clientTxn) {
-    const result = await deliver(clientTxn);
+  async function deliverFile(clientTxn, retry = false) {
+    const result = await deliver(clientTxn, retry);
     if (result.ok) files.delete(clientTxn);
     return result;
   }

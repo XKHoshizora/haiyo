@@ -21,8 +21,9 @@ import { DEADLINES } from "./sweep.ts";
  */
 export function plainDeskInput(input: unknown): boolean {
   if (!input || typeof input !== "object" || !("text" in input) || typeof input.text !== "string" || !input.text) return false;
+  if ("retry" in input && input.retry !== false) return false;
   if ("mentions" in input && (!Array.isArray(input.mentions) || input.mentions.length > 0)) return false;
-  return Object.keys(input).every((k) => k === "clientTxn" || k === "text" || k === "mentions");
+  return Object.keys(input).every((k) => k === "clientTxn" || k === "text" || k === "retry" || k === "mentions");
 }
 
 type Target = { agentId: string; ownerId: string; conversationId: string };

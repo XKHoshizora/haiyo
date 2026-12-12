@@ -28,6 +28,24 @@ async function setup() {
 }
 
 describe("a command can only be the plain text of one new owner send", () => {
+  it("a plain send lost before storage stays ordinary on retry after enable and stored decisions survive either switch change", async () => {
+    const { agent, send, desk, count } = await setup();
+    // Lose the first request before it can be stored. The site cannot distinguish that from a fresh send without the sender's bit.
+    const first = { clientTxn: "lost", text: "1" };
+    expect(await count()).toBe(0);
+    await desk({ enabled: true, epoch: 0 });
+    const retried = await send(first.clientTxn, { retry: true });
+    expect(retried.status).toBe(201);
+    expect(retried.json.message.desk).not.toBe(true);
+    expect((await send(first.clientTxn)).status).toBe(200);
+    expect(await count()).toBe(0);
+    expect((await db.query("select 1 from agent_runs where agent_id = $1", [agent.id])).rowCount).toBe(1);
+    await send("stored");
+    await desk({ enabled: false, epoch: 1 });
+    expect((await send("stored", { retry: true })).json.message.desk).toBe(true);
+    expect(await count()).toBe(1);
+  });
+
   it("off by default, a retry stays ordinary across enable, and neither the ordinary plugin chat nor a quote, forward or picked mention becomes a job", async () => {
     const { owner, agent, pc, send, desk, view, count, take } = await setup();
     expect((await view()).enabled).toBe(false);
