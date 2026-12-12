@@ -999,7 +999,9 @@ before 117.
 in order: what a 重新生成 follows (a drawing made from pictures is redrawn with pictures — the Agent is told their numbers in order
 when its call lists none — and one from words with words) and what the picture's card shows small (Pictures;
 `docs/design/2026-12-09-pictures-see-pictures.md`) (`tests/migration-121-image-generation-inputs.test.ts`). A new table, read by
-a 重新生成 and, while `IMAGES.edit` has an engine, by the card: it needs no stop. Its Down drops it — which pictures each drawing was made from is lost:
+a 重新生成 and by the card even after the edit engine is removed. Apply 121 before starting these readers. For rollback,
+first roll back every process that reads the table for a card or a redraw, then run Down. Removing the engine leaves
+both readers in use. Down loses the record of which pictures each drawing was made from.
 `node dist/cli.js migrate:down --name 121_image_generation_inputs --i-understand-this-deletes-data --in-production`. It must be
 undone before 120.
 

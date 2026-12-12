@@ -527,6 +527,16 @@ describe("the picture's card is told which pictures it was made from — to whoe
     expect((await api(app, w.owner, "POST", `/api/conversations/${w.conv}/members`, { principalId: late.id })).status).toBe(201);
     await reply(w, "@iifrom 这张改成黑白", { "theirs.png": "f1" }, { prompt: "把这张改成黑白", images: ["f1"] });
     for (const who of [w.owner, w.member]) expect((await lastOf(who, w.conv)).attachment.from).toEqual([{ id: theirs.id, name: "theirs.png" }]);
+    // The engine is withdrawn after the post. Read again, through the same route, on both sides of the join.
+    const edit = app.deps.config.images.edit;
+    const engine = edit.engine;
+    try {
+      edit.engine = null;
+      expect((await lastOf(w.member, w.conv)).attachment.from.map((f: { id: string }) => f.id)).toEqual([theirs.id]);
+      expect((await lastOf(late, w.conv)).attachment.from).toBeUndefined();
+    } finally {
+      edit.engine = engine;
+    }
     const seen = await lastOf(late, w.conv);
     expect(seen.attachment).toMatchObject({ inline: true });
     expect(seen.attachment.from).toBeUndefined();

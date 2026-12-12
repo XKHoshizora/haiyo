@@ -660,9 +660,9 @@ export async function toWireForReaders(
     }
   }
   // The pictures a reply's picture was made from (design 2026-12-09; migration 121), to whoever can see those pictures: one more
-  // query, only when a message here carries a picture AND the site names an engine that takes pictures (else the queries are the
-  // ones they were, on a schema with or without the table).
-  const madeFrom = pictured.length > 0 && config.images != null && config.images.edit.engine !== null ? await inputsSeenBy(q, readers, pictured.map((p) => p.attachmentId), visibleJoin("r.reader_id")) : null;
+  // query only when a message here carries a picture. Today's engine decides what can be drawn next. What was sent
+  // to an earlier engine is part of that drawing's record, still subject to each reader's access to each source.
+  const madeFrom = pictured.length > 0 ? await inputsSeenBy(q, readers, pictured.map((p) => p.attachmentId), visibleJoin("r.reader_id")) : null;
   const pictureOfMessage = new Map(pictured.map((p) => [p.id, p.attachmentId]));
   /** reader|message → what the run that posted a social reply could refer to, for the owner of the Agent that sent it. */
   const notesFor = await shownNotesOf(q, shown.rows, new Map(msgs.map((m) => [m.id, m.senderId])));
