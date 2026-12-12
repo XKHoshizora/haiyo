@@ -3,7 +3,7 @@ import { DEFAULT_TOOLS, type ToolsConfig } from "../../config.ts";
 import { LookedUp, type LookupFields } from "../../messages/lookups.ts";
 import { isCount } from "../../metering/prices.ts";
 import { estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weightWithin } from "../../metering/tokens.ts";
-import { mayThink, ModelError, type ModelCall, type ModelGateway, type ToolCall, type ToolResult } from "../../models/gateway.ts";
+import { mayThink, ModelError, type ModelCall, type ModelEvent, type ModelGateway, type ToolCall, type ToolResult } from "../../models/gateway.ts";
 import { cleanModelText, hasVisibleText } from "../../schemas.ts";
 import { creditAfterCut, cutResult, FINAL_LINE, fitsSchema, isRefusal, LoopGuard, OVER_CAP, REPEATED, UNUSABLE, withFinalLine } from "./loop.ts";
 import {
@@ -362,6 +362,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     say: (kind: "text" | "reasoning", delta: string) => void,
     shutdown: AbortSignal,
     timeoutMs: number,
+    first?: Prepared["diagnostics"],
   ): Promise<Round> {
     const controller = new AbortController();
     let why: Interruption | null = null;
@@ -383,12 +384,15 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     let failure: RunErrorCode | null = null;
     let status: number | undefined;
     let opened = false;
+    let stream: AsyncIterable<ModelEvent> | undefined;
+    let sent: boolean | undefined;
     let spoke = false;
     let lowered = false;
     try {
       if (why === null) {
         opened = true;
-        for await (const event of models.stream({ ...request, signal: controller.signal })) {
+        stream = models.stream({ ...request, signal: controller.signal }, first ? (tools) => { sent = tools; } : undefined);
+        for await (const event of stream) {
           if (event.type === "finish") {
             const { usage, truncated, toolCalls, assistant } = event;
             finished = { usage, truncated, toolCalls, assistant, toolsRefused: event.toolsRefused === true };
@@ -429,6 +433,23 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       clearInterval(stopCheck);
       clearTimeout(deadline);
       shutdown.removeEventListener("abort", onShutdown);
+    }
+    // A gateway can throw before returning a stream. Leave the accounting of the attempt alone: only a
+    // stream we actually obtained can tell us what was shown. The gateway knows at open if a remembered
+    // refusal kept the tools back. Without that observation a finish can still tell us; a failure cannot.
+    // A later refusal and retry inside this call do not change the number offered on its first attempt.
+    if (first && stream) {
+      const { record, entries, drawing } = first;
+      record.shown_entries = entries;
+      record.reasoning_sent = request.reasoning;
+      record.tools_offered = sent === false ? 0 : request.tools?.length ?? 0;
+      record.drawing = drawing;
+      if (drawing === "offered") {
+        if (sent === false || finished?.toolsRefused) record.drawing = "omitted_by_gateway";
+        else if (sent === undefined && (!finished || failure !== null)) record.drawing = "unknown";
+      }
+      record.tool_rounds = 0;
+      record.plain_fallback = false;
     }
     return { finished, failure, ...(status === undefined ? {} : { status }), why: why as Interruption | null, opened, said: spoke, ...(lowered ? { lowered } : {}) };
   }
@@ -722,7 +743,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     // A reply that offers no tools: one call, as before tools existed.
     const out = new ReplyStream((delta) => port.emit(run, delta));
     // Its one call: within a reply's time, or, to a model that may think, only within the far ceiling.
-    const round = await call(run, prepared.call, (kind, delta) => out.add(kind, delta), shutdown, mayThink(prepared.call) ? ceilingMs : opts.runTimeoutMs);
+    const round = await call(run, prepared.call, (kind, delta) => out.add(kind, delta), shutdown, mayThink(prepared.call) ? ceilingMs : opts.runTimeoutMs, prepared.diagnostics);
     const usage = round.finished?.usage ?? null;
     // A call never made (a stop or pause landed between `begin` and it) costs nothing, not even its input.
     const fallback = round.opened ? { inputChars: prepared.inputChars, outputChars: out.outputChars() } : NOTHING;
@@ -825,7 +846,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     let trace: readonly ToolTrace[] = [];
     let stepsTokens = 0;
     const tally = { rounds: 0, calls: 0, ran: 0, repeats: 0, over: 0, garbled: 0, failed: 0, plain: false };
-    const diagnostics = prepared.diagnostics;
+    const diagnostics = prepared.diagnostics?.record;
     let forced: RunDiagnostics["forced_final"] = null;
     let final = false;
     /** The upstream refused a later round: the reply is asked for once more as one without tools (`prepared.call`). */
@@ -919,6 +940,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         },
         shutdown,
         Math.max(0, patient ? ceiling - Date.now() : Math.min(opts.runTimeoutMs, deadline - Date.now())),
+        diagnostics?.shown_entries === null ? prepared.diagnostics : undefined,
       );
       if (patient) deadline += Date.now() - calledAt;
       const { finished } = round;
@@ -927,7 +949,6 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       if (diagnostics && round.opened) {
         if (plain) diagnostics.plain_fallback = true;
         else if (final) diagnostics.forced_final = forced;
-        if (finished?.toolsRefused && diagnostics.drawing === "offered") diagnostics.drawing = "omitted_by_gateway";
       }
       if (round.said) progress = true;
       // The steps this request carried reached the model, which answered (it finished, or said something before it was stopped): the

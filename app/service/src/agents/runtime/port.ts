@@ -20,8 +20,11 @@ export interface RunTicket {
 
 /** A run ready for its model call: the call (everything but its abort signal), its input size, and the tools it offers. */
 export interface Prepared {
-  /** Kept by the port for after settlement. The worker observes its tool rounds here, never on the request. */
-  readonly diagnostics?: RunDiagnostics;
+  /**
+   * Count entries before neighbouring ones merge into a turn. Keep that count and the plan's offer beside
+   * the record until the worker opens the first stream. Neither the record nor those facts go on the request.
+   */
+  readonly diagnostics?: { record: RunDiagnostics; entries: number; drawing: "unavailable" | "removed_for_room" | "offered" };
   /** Holds a provider's key in plaintext: hand it to the gateway and nowhere else. Never carries `tools` itself. */
   readonly call: Omit<ModelCall, "signal">;
   /**

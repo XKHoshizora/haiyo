@@ -3,7 +3,7 @@ import { REASONING_LEVELS } from "../config.ts";
 import type { Queryable } from "../db.ts";
 
 /**
- * What one admitted reply was given (docs/design/2026-12-13-run-diagnostics.md). The keys are as private as the values:
+ * What one reply was planned to receive and what it saw (docs/design/2026-12-13-run-diagnostics.md). The keys are as private as the values:
  * a map keyed by tool, for instance, could keep words somebody wrote. No open strings or nested records. Validate at both
  * doors, including a read of a row written by another version of the service. An absent or unreadable record says nothing.
  */
@@ -15,24 +15,33 @@ export const runDiagnostics = z.strictObject({
   output_cap: count,
   thinking_allowance: count,
   reasoning_asked: z.enum(REASONING_LEVELS),
-  reasoning_sent: z.enum(REASONING_LEVELS),
+  reasoning_sent: z.enum(REASONING_LEVELS).nullable(),
   system_tokens: count,
   history_budget: count,
   tool_reservation: count,
-  shown_entries: count,
+  shown_entries: count.nullable(),
   summary_backlog: count,
   summary_carried: z.boolean(),
-  tools_offered: count,
+  tools_offered: count.nullable(),
   tools_removed_for_room: z.boolean(),
-  drawing: z.enum(["unavailable", "removed_for_room", "offered", "omitted_by_gateway", "invoked"]),
-  tool_rounds: count,
+  drawing: z.enum(["unavailable", "removed_for_room", "offered", "omitted_by_gateway", "invoked", "unknown"]).nullable(),
+  tool_rounds: count.nullable(),
   forced_final: z.enum(["spend", "rounds", "repeat", "malformed", "room"]).nullable(),
-  plain_fallback: z.boolean(),
+  plain_fallback: z.boolean().nullable(),
+}).refine((r) => {
+  // No first stream means no observations at all. Once it opens only the reason may still be null: most
+  // replies finish without being forced, including a reply with no tools to begin with.
+  const opened = r.shown_entries !== null;
+  return [r.reasoning_sent, r.tools_offered, r.drawing, r.tool_rounds, r.plain_fallback].every((v) => (v !== null) === opened)
+    && (opened || r.forced_final === null);
 });
 export type RunDiagnostics = z.infer<typeof runDiagnostics>;
 
-/** One small object shared by the port and the worker, never the model call. Only the last four observations can change. */
-export function diagnosticsOf(plan: Omit<RunDiagnostics, "version" | "tool_rounds" | "forced_final" | "plain_fallback">): RunDiagnostics {
+/**
+ * An owner can stop the reply between admission and its first call. Even zero tools or rounds would claim
+ * something about a call that never took place. Only the worker opening the stream can fill those fields in.
+ */
+export function diagnosticsOf(plan: Omit<RunDiagnostics, "version" | "reasoning_sent" | "shown_entries" | "tools_offered" | "drawing" | "tool_rounds" | "forced_final" | "plain_fallback">): RunDiagnostics {
   return {
     version: 1,
     window_tokens: plan.window_tokens,
@@ -40,27 +49,27 @@ export function diagnosticsOf(plan: Omit<RunDiagnostics, "version" | "tool_round
     output_cap: plan.output_cap,
     thinking_allowance: plan.thinking_allowance,
     reasoning_asked: plan.reasoning_asked,
-    reasoning_sent: plan.reasoning_sent,
+    reasoning_sent: null,
     system_tokens: plan.system_tokens,
     history_budget: plan.history_budget,
     tool_reservation: plan.tool_reservation,
-    shown_entries: plan.shown_entries,
+    shown_entries: null,
     summary_backlog: plan.summary_backlog,
     summary_carried: plan.summary_carried,
-    tools_offered: plan.tools_offered,
+    tools_offered: null,
     tools_removed_for_room: plan.tools_removed_for_room,
-    drawing: plan.drawing,
-    tool_rounds: 0,
+    drawing: null,
+    tool_rounds: null,
     forced_final: null,
-    plain_fallback: false,
+    plain_fallback: null,
   };
 }
 
 /**
  * Called without awaiting it, after the settlement and all its announcements. Only the very row version the settlement
  * returned may take the record. A rewrite can leave even the owner and the time of settlement unchanged; xmin still
- * changes. Losing a record to another edit is harmless. Nothing here can retry a
- * settlement or a call. Never log a validation issue (even its path), a database error or a code taken from one.
+ * changes. Losing a record to another edit is harmless. Nothing here can retry a settlement or a call. Never log
+ * a validation issue (even its path), a database error or a code taken from one.
  */
 export async function writeDiagnostics(db: Queryable, log: { warn(details: { code: string }): void }, id: string, revision: string, value: unknown): Promise<void> {
   try {

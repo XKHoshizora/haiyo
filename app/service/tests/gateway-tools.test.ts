@@ -630,6 +630,20 @@ describe.each(PROTOCOLS)("%s", (protocol) => {
       return rest;
     };
 
+    it("the first attempt reports a remembered omission even when the stream never finishes", async () => {
+      const upstreamId = `provider:opening-${protocol}`;
+      const sent: boolean[] = [];
+      const open = () => gateway.stream(call(protocol, { tools: TOOLS, upstreamId }), (tools) => { sent.push(tools); });
+      stub.answer(refusing(400, REFUSAL[protocol]));
+      await collect(open());
+      expect(sent).toEqual([true]);
+      stub.reset();
+      stub.answer(refusing(400, REFUSAL[protocol], true));
+      expect(await failure(open())).toBeInstanceOf(ModelError);
+      expect(toolsSent()).toEqual([false]);
+      expect(sent).toEqual([true, false]);
+    });
+
     it("a 400 naming them: asked once more without them, toolsRefused; that upstream's next call goes without them at once", async () => {
       stub.answer(refusing(400, REFUSAL[protocol]));
       const upstreamId = `provider:no-tools-${protocol}`;

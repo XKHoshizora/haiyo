@@ -42,7 +42,7 @@ const no = () => {};
 const nothing = async () => {};
 
 /** Eleven entries that merge into one turn. The last fits beside the reservation, the next one cannot. */
-async function run(models: ScriptedGateway, options: { window?: number; rounds?: number; next?: "final" | "stop" | "busy" | "interrupt"; image?: boolean } = {}) {
+async function run(models: ScriptedGateway, options: { window?: number; rounds?: number; next?: "final" | "stop" | "busy" | "interrupt"; image?: boolean; stop?: boolean; ordinary?: boolean } = {}) {
   const model = await resolve(options.window);
   const system = { rest: "界".repeat(1000), passage: "" };
   const reserved = 2000;
@@ -52,21 +52,21 @@ async function run(models: ScriptedGateway, options: { window?: number; rounds?:
   const context = plan.build();
   const diagnostics = diagnosticsOf({
     window_tokens: model.contextTokens, window_basis: model.windowBasis, output_cap: model.call.maxOutputTokens, thinking_allowance: model.thinkingAllowance,
-    reasoning_asked: "max", reasoning_sent: model.reasoning, system_tokens: systemTokens(system), history_budget: budget, tool_reservation: reserved,
-    shown_entries: context.stamps.length, summary_backlog: 0, summary_carried: false, tools_offered: 1, tools_removed_for_room: false, drawing: "offered",
+    reasoning_asked: "max", system_tokens: systemTokens(system), history_budget: budget, tool_reservation: reserved,
+    summary_backlog: 0, summary_carried: false, tools_removed_for_room: false,
   });
   const prepared: Prepared = {
-    diagnostics,
+    diagnostics: { record: diagnostics, entries: context.stamps.length, drawing: options.ordinary ? "unavailable" : "offered" },
     call: { ...model.call, reasoning: model.reasoning, system: system.rest, messages: context.messages },
-    tools: [tool],
+    tools: options.ordinary ? [] : [tool],
     inputChars: context.tokens + systemTokens(system),
-    toolRun: {
+    toolRun: options.ordinary ? null : {
       perTool: {}, kinds: { t: options.image ? "image" : "search" }, contextTokens: model.contextTokens, fixedTokens: 0, ratio: 1, planRatio: 1,
       planned: context.tokens + systemTokens(system), limit: systemTokens(system) + reserved + budget,
     },
   };
   let extended = 0;
-  let stopped = false;
+  let stopped = options.stop ?? false;
   const port: AgentPort = {
     claimNext: async () => ({ id: "r", agentId: "a", ownerId: "o", conversationId: "c" }),
     begin: async () => prepared,
@@ -93,6 +93,47 @@ async function run(models: ScriptedGateway, options: { window?: number; rounds?:
 }
 
 describe("a reply at the highest level", () => {
+  it.each([true, false])("a stop between admission and the first stream leaves only the plan with or without tools (ordinary: %s)", async (ordinary) => {
+    const models = scriptedGateway();
+    const { diagnostics } = await run(models, { stop: true, ordinary });
+    expect(models.calls.length).toBe(0);
+    expect(diagnostics).toMatchObject({
+      window_tokens: 16_000, output_cap: 9024, reasoning_asked: "max", summary_backlog: 0, summary_carried: false,
+      reasoning_sent: null, shown_entries: null, tools_offered: null, drawing: null, tool_rounds: null, forced_final: null, plain_fallback: null,
+    });
+  });
+
+  it("a gateway that could not even open the stream leaves the observations empty", async () => {
+    const models = scriptedGateway();
+    models.stream = () => { throw new Error(); };
+    const { diagnostics } = await run(models);
+    expect(diagnostics).toMatchObject({
+      reasoning_sent: null, shown_entries: null, tools_offered: null, drawing: null, tool_rounds: null, forced_final: null, plain_fallback: null,
+    });
+  });
+
+  it("a first stream without tools still shows entries and has zero rounds even if it fails", async () => {
+    const { diagnostics } = await run(scriptedGateway().fail("provider_unavailable"), { ordinary: true });
+    expect(diagnostics).toMatchObject({
+      reasoning_sent: "max", shown_entries: 1, tools_offered: 0, drawing: "unavailable", tool_rounds: 0, forced_final: null, plain_fallback: false,
+    });
+  });
+
+  it.each([false, true, undefined])("a failed stream records only what the gateway knew at open about sending tools (%s)", async (sent) => {
+    const models = scriptedGateway().fail("provider_unavailable");
+    const stream = models.stream;
+    models.stream = (request, opening) => {
+      if (sent !== undefined) opening?.(sent);
+      return stream(request);
+    };
+    const { diagnostics } = await run(models);
+    expect(models.calls.length).toBe(1);
+    expect(diagnostics).toMatchObject({
+      shown_entries: 1, reasoning_sent: "max", tool_rounds: 0, tools_offered: sent === false ? 0 : 1,
+      drawing: sent === undefined ? "unknown" : sent ? "offered" : "omitted_by_gateway",
+    });
+  });
+
   it.each([undefined, 1_050_000])("the same messages and tool round at a window of %s", async (window) => {
     const models = scriptedGateway().callTools([{ name: "t", input: { a: "字".repeat(4000) } }]).reply("1");
     const { diagnostics, extended } = await run(models, { window });

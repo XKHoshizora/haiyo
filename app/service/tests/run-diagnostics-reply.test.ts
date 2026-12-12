@@ -3,6 +3,7 @@ import { runDiagnostics } from "../src/agents/diagnostics.ts";
 import { createAgentPort, type Toolbox } from "../src/agents/port-impl.ts";
 import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import type { Db } from "../src/db.ts";
+import * as admission from "../src/metering/admit.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import * as hints from "../src/providers/hints.ts";
 import { api, signUp } from "./helpers/actors.ts";
@@ -55,6 +56,24 @@ async function queue(catalogue: boolean) {
 const read = async (id: string) => (await db.query("select diagnostics from agent_runs where id = $1", [id])).rows[0].diagnostics;
 
 describe("what the reply was shown", () => {
+  it.each(["busy", "refused"])("a run ended before its first call keeps its plan when admission is %s", async (reason) => {
+    const id = await queue(false);
+    // One goes back to the worker to finish, the other ends inside admission's own transaction. Neither
+    // should need to open a stream for the plan it already made to survive.
+    const admit = vi.spyOn(admission, "admitRun").mockRejectedValueOnce(reason === "busy" ? new Error() : new admission.AccountDisabled());
+    expect(await worker(app.deps.db).runOnce()).toBe(true);
+    expect(admit.mock.calls.length).toBe(1);
+    const record = await vi.waitFor(async () => runDiagnostics.parse(await read(id)));
+    expect(record).toMatchObject({
+      window_basis: "default", window_tokens: 16_000, output_cap: 9024, thinking_allowance: 6976, reasoning_asked: "max",
+      summary_backlog: 0, summary_carried: false, tools_removed_for_room: false,
+      reasoning_sent: null, shown_entries: null, tools_offered: null, drawing: null, tool_rounds: null, forced_final: null, plain_fallback: null,
+    });
+    expect(record.system_tokens).toBeGreaterThan(0);
+    expect(record.history_budget).toBeGreaterThan(0);
+    expect(record.tool_reservation).toBeGreaterThan(0);
+  });
+
   it.each([false, true])("the same conversation and one tool round with the catalogue window available: %s", async (catalogue) => {
     const id = await queue(catalogue);
     expect(await worker(app.deps.db).runOnce()).toBe(true);

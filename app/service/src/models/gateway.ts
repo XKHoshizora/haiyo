@@ -203,9 +203,10 @@ export interface ModelGateway {
    * and is this round's alone; `truncated` when the model stopped for length; `toolCalls` and `assistant` for the next
    * round). A failure is a thrown `ModelError` — also an answer cut off at the output limit before any text or tool
    * call, having only thought (`thinking_exhausted`, carrying the reported usage). When `call.signal` aborts, the
-   * iterator stops at once by throwing `call.signal.reason`.
+   * iterator stops at once by throwing `call.signal.reason`. Where known, tell the caller once whether the first
+   * attempt is sending tools. A remembered refusal can leave them out even on a stream that never finishes.
    */
-  stream(call: ModelCall): AsyncIterable<ModelEvent>;
+  stream(call: ModelCall, opening?: (tools: boolean) => void): AsyncIterable<ModelEvent>;
   /** The provider's model list (the provider probe's `GET {baseUrl}/models`); a failure is a thrown `ModelError`. */
   listModels(p: Pick<ModelCall, "protocol" | "baseUrl" | "apiKey">): Promise<string[]>;
 }
@@ -620,7 +621,7 @@ export function createModelGateway(options: GatewayOptions): ModelGateway {
   const probe = createProviderProbe(guardedFetch({ ...guard, ...PROBE_GUARD }));
   const refusals = new Refusals();
   return {
-    stream: (call) => streamCall(call, keyBound(silenceAllowed(call), call.keyOrigins), refusals),
+    stream: (call, opening) => streamCall(call, keyBound(silenceAllowed(call), call.keyOrigins), refusals, opening),
     async listModels(p) {
       try {
         return await probe.listModels(p);
@@ -921,7 +922,7 @@ const sendsReplay = (call: ModelCall, sent: readonly OptionalField[], lowered: b
  * that is the request the conversation makes with no replay, and it gets all of the above as any call does — its own
  * refusal of a field included. Nothing is remembered of the first one, nor is any field taken for refused by it.
  */
-async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refusals: Refusals): AsyncGenerator<ModelEvent> {
+async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refusals: Refusals, opening?: (tools: boolean) => void): AsyncGenerator<ModelEvent> {
   try {
     call.signal.throwIfAborted();
     const left = refusals.of(call.upstreamId);
@@ -934,6 +935,7 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
     let retry = false;
     for (;;) {
       const sent = optionalFields(call, left);
+      if (!retry && !lowered) opening?.(sent.includes("tools"));
       const toolsRefused = offersTools(call) && !sent.includes("tools");
       const native = sendsReplay(call, sent, lowered);
       let started = false;

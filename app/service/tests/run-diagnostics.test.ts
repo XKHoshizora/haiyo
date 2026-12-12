@@ -27,6 +27,21 @@ const example = {
 } as const;
 
 describe("what may be kept of a reply", () => {
+  it("a plan alone says nothing about what reached a first call, even how many rounds it took", () => {
+    const record = diagnosticsOf(example);
+    expect(record).toEqual({
+      ...example, reasoning_sent: null, shown_entries: null, tools_offered: null, drawing: null, tool_rounds: null, forced_final: null, plain_fallback: null,
+    });
+    expect(runDiagnostics.safeParse(record).success).toBe(true);
+    for (const field of ["reasoning_sent", "shown_entries", "tools_offered", "drawing", "tool_rounds", "forced_final", "plain_fallback"] as const) {
+      expect(runDiagnostics.safeParse({ ...record, [field]: example[field] ?? "room" }).success).toBe(false);
+    }
+  });
+
+  it("an opened call can leave the offer of drawing unknown", () => {
+    expect(runDiagnostics.safeParse({ ...example, drawing: "unknown" }).success).toBe(true);
+  });
+
   it("neither direction of the migration installs or needs a trigger to touch other runs", () => {
     // Even an update that leaves a null record null would lock a running reply, out of lockActiveRuns' order.
     // Checking the value after erasure alone would miss that lock.
@@ -35,7 +50,8 @@ describe("what may be kept of a reply", () => {
   });
 
   it("the written record has exactly the keys of version one, even when the source has more", async () => {
-    const record = diagnosticsOf({ ...example, drawing: "offered", extra: true } as Parameters<typeof diagnosticsOf>[0]);
+    const record = diagnosticsOf({ ...example, extra: true } as Parameters<typeof diagnosticsOf>[0]);
+    Object.assign(record, { reasoning_sent: "max", shown_entries: 1, tools_offered: 2, drawing: "offered", tool_rounds: 0, plain_fallback: false });
     const query = vi.fn(async (_sql: string, _values: unknown[]) => ({}));
     const warn = vi.fn();
     await writeDiagnostics({ query } as unknown as Queryable, { warn }, runId, "1", record);
@@ -71,18 +87,18 @@ describe("what may be kept of a reply", () => {
     for (const [key, schema, values] of [
       ["window_basis", shape.window_basis, ["site", "saved", "catalogue", "default"]],
       ["reasoning_asked", shape.reasoning_asked, levels],
-      ["reasoning_sent", shape.reasoning_sent, levels],
-      ["drawing", shape.drawing, ["unavailable", "removed_for_room", "offered", "omitted_by_gateway", "invoked"]],
+      ["reasoning_sent", shape.reasoning_sent.unwrap(), levels],
+      ["drawing", shape.drawing.unwrap(), ["unavailable", "removed_for_room", "offered", "omitted_by_gateway", "invoked", "unknown"]],
       ["forced_final", shape.forced_final.unwrap(), ["spend", "rounds", "repeat", "malformed", "room"]],
     ] as const) {
       expect(schema.options).toEqual(values);
       for (const value of values) expect(valid({ ...example, [key]: value })).toBe(true);
-      expect(valid({ ...example, [key]: "unknown" })).toBe(false);
+      expect(valid({ ...example, [key]: "unknown" })).toBe(key === "drawing");
     }
   });
 
   it("a bad key or value never reaches SQL and even a database error supplies nothing to the one log line", async () => {
-    for (const extra of [{ extra: 1 }, { shown_entries: "outside" }, { drawing: "unknown" }, {}]) {
+    for (const extra of [{ extra: 1 }, { shown_entries: "outside" }, { drawing: "outside" }, {}]) {
       const warn = vi.fn();
       const query = vi.fn(async () => { throw Object.assign(new Error("outside"), { code: "outside" }); });
       await writeDiagnostics({ query } as unknown as Queryable, { warn }, runId, "1", { ...example, ...extra });

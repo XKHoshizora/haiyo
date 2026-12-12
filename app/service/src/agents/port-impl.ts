@@ -411,10 +411,12 @@ const PLANS_AT_MOST = 5;
  * model, the level it runs at, and whether it may search the web.
  */
 interface PlanBasis {
+  asked: AgentRow["reasoning"];
   calls: string;
   settings: string;
 }
-const basisOf = (state: Pick<RunState, "call_seqs">, agent: AgentRow, level: string): PlanBasis => ({
+const basisOf = (state: Pick<RunState, "call_seqs">, agent: AgentRow, level: AgentRow["reasoning"]): PlanBasis => ({
+  asked: level,
   calls: (state.call_seqs ?? []).map(Number).sort((a, b) => a - b).join(","),
   settings: JSON.stringify([agent.model, level, agent.webSearch]),
 });
@@ -631,7 +633,7 @@ const isHello = (state: Pick<RunState, "greets">, agent: { persona: string }, pl
  * forgotten the run.
  */
 interface RunFlags {
-  /** The admitted plan's own record. A stale plan, a refusal and a recovery never get one. */
+  /** The last plan we made, even if admission ended the reply. A stale plan is discarded with its record. */
   diagnostics?: RunDiagnostics;
   /** The price that went with the one invitation in the system text, for the message that carries it. */
   lookOffer?: string;
@@ -2517,6 +2519,27 @@ export class DbAgentPort implements AgentPort {
       first = planned;
     } else first = opened;
 
+    // This is the plan after making room, before even reading the attachments. A stop, a failed read or
+    // admission itself can end the run here. Keep only what is already known: leftOut is the backlog the loader
+    // saw, never a total inferred from the stamps. A stale plan below takes its estimates away with it.
+    const { resolved, loaded, offer, removed } = first;
+    const planned = planRatio(first.ratio);
+    const systemEstimate = systemTokens(loaded.system, planned);
+    const diagnostics = diagnosticsOf({
+      window_tokens: resolved.contextTokens,
+      window_basis: resolved.windowBasis,
+      output_cap: resolved.call.maxOutputTokens,
+      thinking_allowance: resolved.thinkingAllowance,
+      reasoning_asked: first.basis.asked,
+      system_tokens: systemEstimate,
+      history_budget: loaded.budget,
+      tool_reservation: first.reserved,
+      summary_backlog: loaded.leftOut?.messages ?? 0,
+      summary_carried: loaded.summary !== null,
+      tools_removed_for_room: removed !== undefined,
+    });
+    mine.diagnostics = diagnostics;
+
     const deadline = AbortSignal.timeout(config.agentRunTimeoutMs);
     let context: BuiltContext;
     try {
@@ -2537,7 +2560,7 @@ export class DbAgentPort implements AgentPort {
     ): Promise<
       | { end: RunEnd; told?: Told; queued?: Announced; recordedEnd?: Recorded | null; errandEnded?: ErrandNext | null; friendSpent?: true }
       | { stale: true }
-      | { prepared: Prepared; asked: AgentRow["reasoning"]; systemEstimate: number; read: number | null; money: RunMoney; wasMarked: boolean; coverage: AttachmentCoverage | null; shownChars?: ReadonlyMap<string, number> }
+      | { prepared: Prepared; read: number | null; money: RunMoney; wasMarked: boolean; coverage: AttachmentCoverage | null; shownChars?: ReadonlyMap<string, number> }
     > => {
       const { agent, state, errand } = await this.lockRun(t, run);
       const halted = this.halted(run, agent, state);
@@ -2571,7 +2594,7 @@ export class DbAgentPort implements AgentPort {
       // THE admission checks every run meets before it is admitted (`admissionChecks`, shared with an external run's, S1).
       const unadmissible = await this.admissionChecks(t, run, agent, state, errand, this.flags.get(run.id)?.place, closing, first.friend);
       if (unadmissible) return unadmissible;
-      const { resolved, loaded, covers, key, ratio, offer, reserved } = first;
+      const { covers, key, ratio, reserved } = first;
       // The tools the reply is offered (step 1): `read_file` and the search in their album wording when what the call renders holds an album
       // (tools/index.ts `withAlbumWording`: the same bytes, so the same reservation and hold); else as before albums (de3c6525), byte for
       // byte. And the text it is sent when its tools are not, with the album's sentence on the same condition, as its own system text has
@@ -2754,14 +2777,10 @@ export class DbAgentPort implements AgentPort {
       // (An errand's opening moves no read marker: nothing of it is shown to its owner, B4a; nor does a report, which leaves no trace in S, B9.)
       const marked = state.errand_step === "opening" || state.errand_step === "report" ? null : await markRead(t, agent.id, run.conversationId, covers);
       const reasoning = resolved.reasoning;
-      const planned = planRatio(ratio);
       // An acknowledgement already stands for what it answers (an earlier attempt's: a retry): it posts none.
       const standing = tools.length > 0 ? await standingAcknowledgement(t, run.conversationId, run.agentId, run.id) : null;
       const acknowledged = standing !== null;
-      const systemEstimate = systemTokens(loaded.system, planned);
       return {
-        asked,
-        systemEstimate,
         prepared: {
           call: {
             ...resolved.call,
@@ -2804,7 +2823,10 @@ export class DbAgentPort implements AgentPort {
         ...(context.shownChars === undefined ? {} : { shownChars: context.shownChars }),
       };
     });
-    if ("stale" in result) return STALE_PLAN;
+    if ("stale" in result) {
+      delete mine.diagnostics;
+      return STALE_PLAN;
+    }
     if ("end" in result) {
       // Held back: its owner is told it is queued again (the other members of a group, told it is replying, nothing more);
       // this attempt's flags go, unless a later attempt has flags of its own already; it is counted.
@@ -2844,32 +2866,14 @@ export class DbAgentPort implements AgentPort {
     flags.toldMaterial = first.told;
     if (first.step !== undefined) flags.step = first.step;
     if (first.friend !== undefined) flags.friend = first.friend;
-    const { resolved } = first;
     flags.model = resolved.source === "site" ? { source: "site", id: resolved.name } : { source: "provider", providerId: resolved.providerId!, name: resolved.name, protocol: resolved.call.protocol, toolsUnknown: resolved.toolsUnknown === true };
     // In its own conversation, where what its call shows begins (`RunScope.shownFrom`): known once its context is built.
     flags.tools = result.prepared.tools.length > 0 && first.tools !== null ? { ...first.tools, shownFrom: flags.place !== "own" ? null : context.shownFrom } : null;
-    // Take just the scalars the final plan knows. Its stamps include what people wrote and files they sent; even
-    // their places can identify messages. A stamp counts an entry before neighbouring ones merge into a single turn.
-    // leftOut is the backlog the loader saw before reading attachments, never a total inferred from those stamps.
-    const { loaded, offer, removed } = first;
-    flags.diagnostics = diagnosticsOf({
-      window_tokens: resolved.contextTokens,
-      window_basis: resolved.windowBasis,
-      output_cap: resolved.call.maxOutputTokens,
-      thinking_allowance: resolved.thinkingAllowance,
-      reasoning_asked: result.asked,
-      reasoning_sent: resolved.reasoning,
-      system_tokens: result.systemEstimate,
-      history_budget: loaded.budget,
-      tool_reservation: first.reserved,
-      shown_entries: context.stamps.length,
-      summary_backlog: loaded.leftOut?.messages ?? 0,
-      summary_carried: loaded.summary !== null,
-      tools_offered: result.prepared.tools.length,
-      tools_removed_for_room: removed !== undefined,
-      drawing: removed?.draw ? "removed_for_room" : offer?.draw ? "offered" : "unavailable",
-    });
-    return { ...result.prepared, diagnostics: flags.diagnostics };
+    // A stamp is an entry before merging. Stamps themselves carry what people wrote and files they sent.
+    return {
+      ...result.prepared,
+      diagnostics: { record: diagnostics, entries: context.stamps.length, drawing: removed?.draw ? "removed_for_room" : offer?.draw ? "offered" : "unavailable" },
+    };
   }
 
   /**
@@ -5308,7 +5312,9 @@ export class DbAgentPort implements AgentPort {
   private async afterEndedHere(run: RunTicket, recorded: Recorded | null): Promise<void> {
     const flags = this.flags.get(run.id);
     this.flags.delete(run.id);
-    if (recorded) await this.afterRecorded(run, recorded, { leftOut: flags?.leftOut ?? null, social: flags !== undefined ? flags.place === "social" : recorded.social === true });
+    if (!recorded) return;
+    await this.afterRecorded(run, recorded, { leftOut: flags?.leftOut ?? null, social: flags !== undefined ? flags.place === "social" : recorded.social === true });
+    if (flags?.diagnostics && recorded.revision) void writeDiagnostics(this.deps.db, this.deps.log, run.id, recorded.revision, flags.diagnostics);
   }
 
   /**
