@@ -390,16 +390,33 @@ describe("ADMIN_ORIGIN unset: ADMIN_DIST changes nothing", () => {
   });
 });
 
-describe("README: the back office's route table is what the app serves with ADMIN_ORIGIN set", () => {
-  it("every admin route and every operator auth endpoint, and nothing else", () => {
+describe("README: the back office's route table is what the app serves with ADMIN_ORIGIN set, and nothing of it without", () => {
+  /** The rows of the README's back-office table, `METHOD /path` (sorted). */
+  const documented = () => {
     const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
     const section = readme.slice(readme.indexOf("## Back office"), readme.indexOf("## Deployment"));
-    const documented = [...section.matchAll(/^\| `([A-Z]+) (\/api\/admin[^`\s]*)`/gm)].map((m) => `${m[1]} ${m[2]}`).sort();
+    return [...section.matchAll(/^\| `([A-Z]+) (\/api\/admin[^`\s]*)`/gm)].map((m) => `${m[1]} ${m[2]}`).sort();
+  };
+  const declared = (target: FastifyInstance) => target.routeList.filter((r) => !r.derived).map((r) => `${r.method} ${r.url}`);
+
+  it("every admin route and every operator auth endpoint, and nothing else", () => {
     const served = [
       ...app.routeList.filter((r) => r.url.startsWith("/api/admin") && !r.derived && r.url !== `${ADMIN_AUTH_BASE_PATH}/*`).map((r) => `${r.method} ${r.url}`),
       ...ADMIN_AUTH_ENDPOINTS.map((e) => e.replace(" ", ` ${ADMIN_AUTH_BASE_PATH}`)),
     ].sort();
-    expect(documented).toEqual(served);
+    expect(documented()).toEqual(served);
+  });
+
+  it("without ADMIN_ORIGIN not one row of the table is a route (the report queue and its material included)", async () => {
+    const plain = await buildWith({ admin: null });
+    try {
+      const rows = documented();
+      expect(rows).toEqual(expect.arrayContaining(["GET /api/admin/reports", "GET /api/admin/reports/:id/material", "GET /api/admin/reports/:id/picture"]));
+      expect(declared(plain).filter((r) => r.includes("/api/admin"))).toEqual([]);
+      expect(rows.filter((r) => declared(plain).includes(r))).toEqual([]);
+    } finally {
+      await plain.close();
+    }
   });
 });
 

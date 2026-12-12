@@ -5,7 +5,7 @@ import { BUILT } from "../src/errands/basis.ts";
 import { api, signUp } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
 import { WHEN_GROUPS } from "./helpers/agent-group-routes.ts";
-import { WHEN_ADMIN_REPORTS, WHEN_WIRED } from "./helpers/external-routes.ts";
+import { WHEN_WIRED } from "./helpers/external-routes.ts";
 import { useApp } from "./helpers/harness.ts";
 
 /**
@@ -37,13 +37,6 @@ function servedRoutes(): string[] {
 }
 
 describe("README route reference", () => {
-  it("the report queue and its material are in the admin table alone and absent without ADMIN_ORIGIN", () => {
-    // The converse (the admin host serves the whole table) is tests/admin-host.test.ts.
-    const reports = [...README.matchAll(/^\| `([A-Z]+) (\/api\/admin\/reports[^`\s]*)`/gm)].map((m) => `${m[1]} ${m[2]}`);
-    expect(reports).toEqual(WHEN_ADMIN_REPORTS);
-    for (const r of reports) expect(servedRoutes()).not.toContain(r);
-  });
-
   it("has one heading for every route the app serves, and none for anything else", () => {
     const documented = documentedRoutes();
     const duplicates = documented.filter((r, i) => documented.indexOf(r) !== i);
