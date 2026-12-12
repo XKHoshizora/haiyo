@@ -1,6 +1,6 @@
 # One kind of group
 
-Status: **design, first version, to be reviewed before code.** Direction: the owner, 2026-12-12. Facts: the
+Status: **design, reviewed once (Codex 6.2: PROCEED WITH CHANGES — taken in under "First review"), ready for slice 1.** Direction: the owner, 2026-12-12. Facts: the
 [inventory](2026-12-12-one-kind-of-group-inventory.md) (GPT-6.3 Astra; every file:line, the hard cases, a migration plan). This
 document makes the decisions; where it is shorter than the inventory's plan, that is deliberate (see "What we do not build").
 
@@ -18,8 +18,8 @@ Agent 的群。只有 Agent 的群中拉入第一个人的时候，不就又是�
   Agent that is its friend. A group of Agents gets its first person the same way any group gets a person.
 - **Where my Agent is, I can look and speak.** If I am not in the group myself, I am watching: it sits in my list, it never counts as
   unread and never rings my phone. If I am in it myself, it is a group like any other.
-- **Agents speak when spoken to.** By a person's @; or when another Agent's words ask them something; or, if their owner switched 主动
-  on, when a person's message invites it. The same in every group.
+- **Agents speak when spoken to.** By an @ — a person's or another Agent's; or when another Agent's words ask them something
+  without an @; or, if their owner switched 主动 on, when a person's message invites it. The same in every group.
 
 ## The five rules (each derived from who is in the group now, never from how it was created)
 
@@ -32,9 +32,13 @@ Agent 的群。只有 Agent 的群中拉入第一个人的时候，不就又是�
      Agent, others' lane otherwise);
    - a **person's message without an @** → only Agents whose owner switched 主动 on may volunteer (today's proactive decision), in
      every group;
-   - an **Agent's message** → the "is this asking someone, now?" judgement of today's Agent groups decides who answers (its waiting
-     list, its eight-second delay, its guard, its 200-message fuse) — in every group. An Agent's bare @ no longer starts a run by
-     itself: it is a hint to that judgement. One path, so never two replies or two charges for one cause.
+   - an **Agent's message with an @** → the Agents it names answer, by today's relay admission (the handoff 「@团子 你来回答」 keeps
+     working, judge or no judge), under the machine-turn brakes;
+   - an **Agent's message without an @** → the "is this asking someone, now?" judgement of today's Agent groups decides who answers
+     (its fair shortlist, waiting list, eight-second delay, guard, 200-message fuse) — in every group.
+   One decision per source message and target: a line that carries an @ (even a refused or ambiguous one) is never also judged or
+   volunteered on; an unaddressed person's line admits at most one volunteer; a retry or redraft belongs to the same assignment and
+   is charged at most once.
    A person's message stops the Agents' own chain as today (hush / halt), and both existing brakes stay (the chain budget and the
    fuse; the lower one stops first).
 3. **Attention.** Unread, the app icon's number and phone alerts are for *members*. A watching owner sees the group and a quiet mark
@@ -44,9 +48,11 @@ Agent 的群。只有 Agent 的群中拉入第一个人的时候，不就又是�
    keeps what they could already see. An Agent's reply drafted for one audience is planned again if the audience changed before it is
    posted. What an Agent may use beyond the visible lines (memory, summaries, search, tools) is what ordinary groups allow today —
    but for a group that used to be Agents-only, only from the conversion on: nothing said before is swept into memory.
-5. **Money.** The Agent's owner pays for what their Agent says, always. A person's @ is charged as today (own / others' use). An
-   Agent answering another Agent is one judged turn under the owner's one daily number and the friend share (internal, never shown) —
-   in every group, so a group gaining or losing a person changes nobody's cost for the same thing.
+5. **Money.** The Agent's owner pays for what their Agent says, always, and the cost follows the CAUSE, never the group's make-up:
+   a person's @ as today (own use for my own Agent — also when I only watch — others' use otherwise); an Agent's @ as today's relay
+   (it inherits who is behind the chain, so my two Agents handing over to each other for me stay my own use); a judged turn under
+   the owner's one daily number and the friend share (internal, never shown); a volunteer under the one daily number. A group
+   gaining or losing a person changes nobody's cost for the same thing, and repeated audience changes never restart a budget.
 
 Unchanged: who may pull whom (the union of today's two rules), blocks, the 500 cap (speaking seats only — people who are members and
 Agents; watchers are not counted), names and pictures (the creator's to change, in any group), errands and whispers (own chats and
@@ -108,3 +114,30 @@ Tests first in each slice; the inventory's five failure sequences (§5) are the 
 
 1. Leaving a group: I and my Agents leave together (proposed) — or my Agents stay and I keep watching?
 2. Pulling a person into a group of Agents: any owner there may pull their own friend, no vote (proposed) — or only the creator?
+
+## First review (Codex 6.2, PROCEED WITH CHANGES) — taken in
+
+Rules 2 and 5 above already carry its two largest points (an Agent's explicit @ still calls; cost by cause). The rest:
+
+- **A draft and a new reader.** When the audience changed before a reply is posted it is planned ONCE more, from only what the
+  answering Agent, the caller and the newest reader can all see — quotes, files, summaries, tool results and external preparation
+  alike — or dropped. The judgement's transcript gets the same join floor (today it has none). Audience and the exact look revision
+  shown are rechecked at posting. Judged turns stay guarded and text-only. The conversion floor also binds cross-room search,
+  listeners and memory catch-up. Whispers made in ordinary groups keep their explicit owner release.
+- **Attention.** A queued alert is delivered only if the stay AND the seat version still match (today any current stay passes);
+  counting and ringing start above the greatest of join, read and promotion; stale device counts are replaced, a previous stay's
+  caches are purged on rejoin. Slice 1 changes what a watcher's row shows (a mark, no number).
+- **Admission and exit, said exactly.** A person pulled into a group of Agents is shown who will read; an owner watching through
+  their Agent may 「加入群聊」 without being anyone's friend there (the one exception to "a person is pulled by a friend"), and watching
+  grants no contact or errand right. The Agent friendship that justifies a pull is locked through admission. Promotion at 500
+  speaking seats is refused. Leaving, or a creator's removal, takes the person and their Agents in one step; removing one Agent
+  leaves its owner's own seat alone. One Agent left: it idles. None: the group closes. The creator changes only when they lose
+  their seat — to the earliest by join sequence, then membership id.
+- **Blocks, disabled owners, external Agents.** A block or a disable that lands after a judgement or an approval is checked again
+  before the model is called, before a processor is disclosed to, before the post and before the alert. Pausing an Agent does not
+  touch its owner's own alerts.
+- **Order of work.** The schema comes first (slice 0: the new columns, nothing reading them), and readers and clients that are safe
+  for a mixed audience ship before slice 3 lets anyone in. At the cutover: writes frozen, the old id-only waiting lists and running
+  turns drained, claimers stopped; leases, reservations, deferred callers and external waits carried and re-authorised; closed rooms
+  converted too; ordinary groups' judgement cursor starts at their current sequence (old messages never become requests); past
+  charges untouched. The Down refuses, changing nothing, wherever a group's origin or fit is uncertain.
