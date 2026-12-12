@@ -1,6 +1,6 @@
 import type { FastifyBaseLogger } from "fastify";
 import { siteDay } from "../accounts/store.ts";
-import { judgementsOn } from "../agents/proactive/decide.ts";
+import { judgementsOn, lockJudgementsOn } from "../agents/proactive/decide.ts";
 import type { Config } from "../config.ts";
 import type { Db, Queryable } from "../db.ts";
 import type { Answer, Judge, Question } from "../judge/client.ts";
@@ -244,7 +244,7 @@ async function reserve(deps: ErrandJudgeDeps, ownerId: string, day: string, dail
     return await deps.db.tx(async (t) => {
       // Before each call: its owner still there to work for (B34 review B4) — a pass under way when they are disabled asks nothing more.
       if (!(await ownerActive(t, ownerId))) return "disabled";
-      await t.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`errand-judge:${day}`]);
+      await lockJudgementsOn(t, day);
       const mine = await t.query<{ n: number }>("select coalesce(sum(calls), 0)::int as n from errand_judge_usage where owner_id = $1 and day = $2::date", [ownerId, day]);
       if (mine.rows[0]!.n + n > E.judgePerOwnerDay) return "owner";
       if ((await errandJudgementsOn(t, day)) + n > E.judgeShare * dailyLimit) return "share";

@@ -1,11 +1,14 @@
 import pg from "pg";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { siteDay } from "../src/accounts/store.ts";
 import { reserveFriendCalls } from "../src/agents/friends/judge.ts";
+import { reserveCalls } from "../src/errands/judge.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
+import { backendPid, waitersBehind } from "./helpers/locks.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 
 /**
@@ -182,6 +185,32 @@ describe("#9 a withheld line after its owner spoke writes no redraft", () => {
 });
 
 describe("#7 the friends' judge calls are in the site's one daily total", () => {
+  it("an errand taking the day's last judgement leaves none for a friend call already waiting on it", async () => {
+    const p = await friends();
+    const deps = { db, judge, config: app.deps.config, log: app.log };
+    // Hold the day still across both admissions, leaving PostgreSQL and the wait for its locks on their real clocks.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const day = siteDay(new Date(), deps.config.siteTimezone);
+      await db.query("insert into judge_usage (day, calls) values ($1::date, $2) on conflict (day) do update set calls = $2", [day, JUDGE.dailyLimit - 1]);
+      const { friend, waited } = await db.tx(async (t) => {
+        const pid = await backendPid(t);
+        // Keep the errand's reservation uncommitted. With separate locks the friend could see the last unit still
+        // free and wait only at the increment. With one lock it waits before reading the total. Either way, prove it
+        // really waited on this transaction, then commit before asking for its answer.
+        expect(await reserveCalls({ ...deps, db: { ...db, tx: (fn) => fn(t) } }, p.a.id, 1, "intent")).toBeNull();
+        const friend = reserveFriendCalls(deps, p.b.id, 1, "guard");
+        return { friend, waited: await waitersBehind(db, pid) };
+      });
+      expect(await friend).toBe("site");
+      expect(waited).toBe(true);
+      expect((await db.query("select calls from judge_usage where day = $1::date", [day])).rows).toEqual([{ calls: JUDGE.dailyLimit }]);
+      expect((await db.query("select 1 from friend_judge_usage where day = $1::date", [day])).rowCount).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("each reserved call is counted in judge_usage too, and the site's limit holds over everyone's calls", async () => {
     const p = await friends();
     const deps = { db, judge, config: app.deps.config, log: app.log };

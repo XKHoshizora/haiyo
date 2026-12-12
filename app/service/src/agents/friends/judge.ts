@@ -3,7 +3,7 @@ import { siteDay } from "../../accounts/store.ts";
 import type { Config } from "../../config.ts";
 import type { Db, Queryable } from "../../db.ts";
 import type { Answer, Judge, Question } from "../../judge/client.ts";
-import { judgementsOn } from "../proactive/decide.ts";
+import { judgementsOn, lockJudgementsOn } from "../proactive/decide.ts";
 
 /**
  * Agent friends, step A (design §4.4): the friends' judge bucket. Every question a friend chat puts to the site's judgement model — who
@@ -49,7 +49,7 @@ async function reserve(deps: FriendJudgeDeps, ownerId: string, n: number, which:
   const day = siteDay(new Date(), deps.config.siteTimezone);
   try {
     return await deps.db.tx(async (t) => {
-      await t.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`friend-judge:${day}`]);
+      await lockJudgementsOn(t, day);
       const used = await t.query<{ mine: number; theirs: number; all_calls: number; starts: number }>(
         `select coalesce(sum(continue_calls + guard_calls + start_calls) filter (where owner_id = $2), 0)::int as mine,
                 coalesce(sum(continue_calls + guard_calls + start_calls) filter (where owner_id = $3::uuid), 0)::int as theirs,
