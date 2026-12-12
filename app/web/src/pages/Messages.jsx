@@ -567,6 +567,7 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
         {/* 用上了: the newly learned note this reply of my own Agent was the first to use (mine alone, in my own conversation with it). */}
         {ownChat && agent && <UsedNotes key={`used:${conv.id}:${msg.id}`} msg={msg} />}
         {ownChat && msg.proposal && <ProposalCard msg={msg} conv={conv} />}
+        {ownChat && agent && msg.lookOffer && <p className="muted msg-coverage">画一张会从你的点数里扣约 {msg.lookOffer} 点。画好后会直接设为形象，看得到资料的人也能看到。</p>}
         {thinking && msg.via && <ReplyVia via={msg.via} agentId={!ownChat && state.agents[msg.from]?.loaded ? msg.from : null} />}
         {/* What the reply's model looked at of the files of my messages (`coverage`, sent to me alone when they were mine): ONE quiet
             line for the whole reply, however many of my files it covers (styles/album.css), above the foot's row. */}

@@ -862,6 +862,8 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   // quiet line under it (pages/Messages.jsx draws it under an Agent's reply). No key on any other message, so an old view is unchanged.
   // What a picture that was not made came to (`pictureNote`: the service sends it to the Agent's owner alone): the fact, for the one
   // quiet line under the reply (pages/Messages.jsx). No key on any other message.
+  // The price at the time the question was asked, never today's in its place. Only the owner's own copy has it.
+  if (m.kind === "text" && typeof m.lookOffer === "string" && /^\d{1,9}(\.\d)?$/.test(m.lookOffer) && keepsOwners(m.senderId)) view.lookOffer = m.lookOffer;
   if (m.kind === "text" && m.pictureNote !== undefined && keepsOwners(m.senderId)) {
     const line = pictureNoteLine(m.pictureNote, now);
     if (line !== null) view.pictureNote = { line, usage: m.pictureNote.status === "no_points" };

@@ -88,6 +88,13 @@ const menuOf = async (seq) => {
 };
 
 describe("设为形象 in the chat", () => {
+  it("the invitation carries the price that was offered even if today's catalogue no longer offers pictures", async () => {
+    await openChat([wire(A1, 1, AG1, "试试？", { lookOffer: "26.5" })], vi.fn());
+    await flush();
+    expect(row(1)?.textContent.includes("26.5 点")).toBe(true);
+    expect(row(1)?.textContent.includes("直接设为形象")).toBe(true);
+  });
+
   it("sends the message, never bytes; once the picture is the look the toast says 「已设为小助手的形象」", async () => {
     const answer = deferred();
     const setAgentLookFromMessage = vi.fn(() => answer.promise);
