@@ -1,0 +1,236 @@
+import type { FastifyInstance } from "fastify";
+import type { ZodTypeProvider } from "fastify-type-provider-zod";
+import { z } from "zod";
+import { onSessionEnded } from "../../auth/auth.ts";
+import type { Queryable, Tx } from "../../db.ts";
+import { AppError, notFound } from "../../errors.ts";
+import { perPrincipalLimit } from "../../limits.ts";
+import type { StoredMessage } from "../../messages/model.ts";
+import type { SendInput } from "../../messages/send.ts";
+import { uuidParam } from "../../schemas.ts";
+import { accountEligible, requirePrincipal } from "../../session.ts";
+import { lockAgent } from "../store.ts";
+import type { OwnerChatAccess } from "./chat.ts";
+import type { HubControl } from "./contracts.ts";
+import { DEADLINES } from "./sweep.ts";
+
+/**
+ * The only entrance (messages/routes.ts) has the original structure AND a person's session, and has already decided this isn't a
+ * repeated clientTxn. A stored text body cannot tell us whether it was a forward. Keep unknown chips on today's ordinary path too.
+ * Never call this from a trigger: even an own run can be carrying somebody else's words in a 留言.
+ */
+export const plainDeskInput = (input: SendInput): boolean =>
+  !!input.text && !input.mentions?.length && Object.keys(input).every((k) => k === "clientTxn" || k === "text" || k === "mentions");
+
+type Target = { agentId: string; ownerId: string; conversationId: string };
+type Binding = { connection_id: string; generation: string; desk_enabled: boolean; desk_epoch: string; desk_mode: "ask" | "full" | null };
+const refused = () => new AppError(403, "not_allowed");
+const active = "('handed','claimed','stopping')";
+
+async function own(t: Tx, conversationId: string, ownerId: string): Promise<Target | null> {
+  const { rows } = await t.query<{ agent_id: string }>("select agent_id from agent_conversations where conversation_id = $1 and owner_id = $2", [conversationId, ownerId]);
+  return rows[0] ? { conversationId, ownerId, agentId: rows[0].agent_id } : null;
+}
+
+/**
+ * The conversation, then its Agent (lockAgent), then the exact granted binding and connection. Nothing the connector said before
+ * these locks proves the owner, generation or grant under them. A job belongs after the binding and before the account. The switch
+ * and polls serialize on the binding even with two requests in flight. Read the clock after waiting, not at transaction start.
+ */
+async function binding(t: Tx, x: Target) {
+  const a = await lockAgent(t, x.agentId, x.conversationId);
+  const { rows } = await t.query<Binding>(
+    `select xa.connection_id, xc.generation, xa.desk_enabled, xa.desk_epoch, xa.desk_mode
+       from external_agents xa join external_connections xc on xc.id = xa.connection_id
+       join agent_conversations ac on ac.agent_id = xa.agent_id and ac.owner_id = xc.owner_id
+       join agents a on a.principal_id = xa.agent_id and a.producer = 'external'
+      where xa.agent_id = $1 and xc.owner_id = $2 and ac.conversation_id = $3 and xa.owner_chat and xc.revoked_at is null
+        and xa.product = 'deepseek_harness' and xc.product = xa.product and xc.kind in ('connector','plugin')
+      for update of xa for share of xc`,
+    [x.agentId, x.ownerId, x.conversationId],
+  );
+  return { b: rows[0], available: !a.deleted && !a.paused && !a.operatorDisabled && a.ownerId === x.ownerId };
+}
+
+async function topic(t: Tx, id: string): Promise<number> {
+  const r = await t.query("select max(seq) as boundary from messages where conversation_id = $1 and kind = 'system' and body ->> 'event' = 'topic_reset'", [id]);
+  return Number(r.rows[0].boundary);
+}
+
+/** A session is the issuing login, never just any surviving login of that owner. Sign-out deletes it. */
+async function signedIn(t: Tx, owner: string, login: string, legal: boolean): Promise<boolean> {
+  const live = await t.query(
+    `select 1 from "session" s join principals p on p.auth_user_id = s."userId" join "user" u on u.id = s."userId"
+      where p.id = $1 and s.id = $2 and s."expiresAt" > clock_timestamp() for share of p,u,s`, [owner, login]);
+  return live.rowCount === 1 && await accountEligible(t, owner, legal);
+}
+
+/**
+ * The owner line is the send's own message throughout. Keep its idempotency, visibility and sequence number. The existing desk mark
+ * also keeps this line out of errand openers and search_own_words from the first read. No trigger, run, point hold or usage record.
+ */
+export async function queueDesk(t: Tx, m: StoredMessage, text: string, login: string, legal: boolean): Promise<string | null> {
+  const x = await own(t, m.conversationId, m.senderId);
+  if (!x) return null;
+  const { b, available } = await binding(t, x);
+  if (!b?.desk_enabled) return null;
+  const current = await topic(t, m.conversationId);
+  await t.query(
+    `insert into external_desk_jobs (agent_id,owner_id,conversation_id,seq,request_id,login,connection_id,generation,epoch,topic,command)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+    [x.agentId, x.ownerId, x.conversationId, m.seq, m.clientTxn, login, b.connection_id, b.generation, b.desk_epoch, current, text]);
+  if (!await signedIn(t, x.ownerId, login, legal)) throw refused();
+  if (!available) await t.query("update external_desk_jobs set state = 'off', command = null where agent_id = $1 and request_id = $2", [x.agentId, m.clientTxn]);
+  await t.query(`update messages set body = body || '{"desk":true}'::jsonb where conversation_id = $1 and seq = $2`, [x.conversationId, m.seq]);
+  m.body.desk = true;
+  return x.agentId;
+}
+
+/** Terminal changes take job rows alone and never seek an earlier lock. In particular a lost reply cannot turn handed back into waiting. */
+export async function expireDesk(q: Queryable, id: string | null = null): Promise<void> {
+  await q.query(
+    `update external_desk_jobs set command = null, state = case when state = 'waiting' then 'expired' else 'uncertain' end
+      where ($1::uuid is null or agent_id = $1)
+        and ((state = 'waiting' and created_at <= clock_timestamp() - $2 * interval '1 hour')
+          or (state in ${active} and lease_until <= clock_timestamp()))`, [id, DEADLINES.ownHours]);
+}
+
+/** The old computer cannot confirm anything after detach. An old handout is uncertain, never a command for its successor. */
+export async function detachDesk(t: Tx, id: string): Promise<void> {
+  await t.query("update external_agents set desk_enabled = false, desk_mode = null, desk_epoch = desk_epoch + 1 where agent_id = $1", [id]);
+  await t.query(`update external_desk_jobs set state = case when state = 'waiting' then 'off' else 'uncertain' end, command = null
+    where agent_id = $1 and (state = 'waiting' or state in ${active})`, [id]);
+}
+
+export const requestId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+export const exchangeFields = {
+  agentId: uuidParam,
+  mode: z.enum(["ask", "full"]).nullable(),
+  enabled: z.boolean().optional(),
+  epoch: z.number().int().nonnegative().optional(),
+  take: z.literal(true).optional(),
+  requestId: requestId.optional(),
+  report: z.enum(["claimed", "failed", "stopped"]).optional(),
+};
+const exchangeSchema = z.object(exchangeFields);
+type Exchange = z.infer<typeof exchangeSchema>;
+
+/**
+ * One signed exchange. Inspecting the switch, changing it, taking work and renewing/reporting a named attempt are distinct. A poll
+ * without a request id cannot keep a lost handout alive. A wake only shortens the wait for this check. Only the transaction changing
+ * waiting to handed returns text, and Fastify doesn't get that result until COMMIT. A lost response spends the handout.
+ */
+export async function exchangeDesk(t: Tx, access: OwnerChatAccess, op: Exchange, legal: boolean) {
+  const x = { agentId: op.agentId, ownerId: access.ownerId, conversationId: access.agent!.conversationId };
+  const { b, available } = await binding(t, x);
+  if (!b || b.connection_id !== access.connectionId || Number(b.generation) !== access.generation) throw refused();
+  if ((op.enabled !== undefined) !== (op.epoch !== undefined) || (op.report && !op.requestId) ||
+      Number(!!op.take) + Number(!!op.requestId) + Number(op.enabled !== undefined) > 1) throw new AppError(400, "invalid_request");
+  const id = x.agentId;
+  if (op.enabled !== undefined && op.epoch === Number(b.desk_epoch) && b.desk_enabled !== op.enabled) {
+    b.desk_enabled = op.enabled;
+    b.desk_epoch = String(Number(b.desk_epoch) + 1);
+    await t.query("update external_agents set desk_enabled = $2, desk_epoch = $3 where agent_id = $1", [id, op.enabled, b.desk_epoch]);
+  }
+  if (op.mode !== b.desk_mode) await t.query("update external_agents set desk_mode = $2 where agent_id = $1", [id, op.mode]);
+  await expireDesk(t, id);
+  const current = await topic(t, x.conversationId);
+  // A reset invalidates waiting lines. A turn already running may finish in its original session, but its receipt must never
+  // establish a new topic. Revocation, including loss of the issuing sign-in, stops even a claimed turn.
+  await t.query(
+    `update external_desk_jobs j set command = null, state = case
+       when state <> 'waiting' then 'stopping'
+       when j.topic <> $2 then 'topic'
+       when not exists (select 1 from "session" s where s.id = j.login and s."expiresAt" > clock_timestamp()) then 'signed_out'
+       else 'off' end
+     where agent_id = $1 and state in ('waiting','handed','claimed') and
+       (not $3 or connection_id <> $4 or generation <> $5 or epoch <> $6 or (state = 'waiting' and j.topic <> $2)
+        or not exists (select 1 from "session" s where s.id = j.login and s."expiresAt" > clock_timestamp()))`,
+    [id, current, b.desk_enabled && available, b.connection_id, b.generation, b.desk_epoch]);
+  const result = { enabled: b.desk_enabled, epoch: Number(b.desk_epoch), topic: current, renewed: false,
+    deliver: null as null | { requestId: string; text: string; session: string | null } };
+  if (!op.take && !op.requestId) {
+    if (op.enabled === true && (!available || !await accountEligible(t, x.ownerId, legal))) throw refused();
+    return result;
+  }
+  const job = (await t.query<{ state: string; login: string; request_id: string; command: string }>(
+    `select state,login,request_id,command from external_desk_jobs where agent_id = $1 and connection_id = $2 and generation = $3
+       and (state in ${active} or state = 'waiting') order by (state <> 'waiting') desc, seq limit 1 for update`,
+    [id, b.connection_id, b.generation])).rows[0];
+  if (!job || (op.take ? job.state !== "waiting" : job.request_id !== op.requestId || job.state === "waiting")) return result;
+  const key = [id, job.request_id];
+  if (op.report === "failed" || op.report === "stopped") {
+    await t.query("update external_desk_jobs set state = $3 where agent_id = $1 and request_id = $2", [...key, op.report]);
+    return result;
+  }
+  if (job.state === "stopping") return result;
+  if (!await signedIn(t, x.ownerId, job.login, legal)) {
+    await t.query("update external_desk_jobs set command = null, state = case when state = 'waiting' then 'signed_out' else 'stopping' end where agent_id = $1 and request_id = $2", key);
+    return result;
+  }
+  if (op.take) {
+    const handed = await t.query(
+      `update external_desk_jobs set command = null, state = 'handed', handed_at = clock_timestamp(), lease_until = clock_timestamp() + $3 * interval '1 second'
+        where agent_id = $1 and request_id = $2 and state = 'waiting' and created_at > clock_timestamp() - $4 * interval '1 hour'`,
+      [...key, DEADLINES.leaseSeconds, DEADLINES.ownHours]);
+    if (!handed.rowCount) return result;
+    // Step 1's first recorded turn follows its topic notice immediately. This also finds sessions created before the switch existed.
+    const opener = await t.query(`select session from external_desk_turns where agent_id = $1 and connection_id = $2 and seqs[1] = $3 and request_id is null limit 1`,
+      [id, b.connection_id, current + 1]);
+    result.deliver = { requestId: job.request_id, text: job.command, session: opener.rows[0]?.session ?? null };
+  } else {
+    const renewed = await t.query(
+      `update external_desk_jobs set state = case when $3 then 'claimed' else state end,
+        lease_until = least(clock_timestamp() + $4 * interval '1 second', handed_at + $5 * interval '1 second')
+        where agent_id = $1 and request_id = $2 and lease_until > clock_timestamp() and handed_at + $5 * interval '1 second' > clock_timestamp()`,
+      [...key, op.report === "claimed", DEADLINES.leaseSeconds, DEADLINES.replySeconds]);
+    result.renewed = renewed.rowCount === 1;
+  }
+  return result;
+}
+
+/** The same owner on any screen can act. Only that conversation's job is addressed. Neither endpoint ever constructs a new send. */
+export function registerDeskRoutes(app: FastifyInstance, hub: HubControl): void {
+  const api = app.withTypeProvider<ZodTypeProvider>();
+  const { db } = app.deps;
+  const limit = perPrincipalLimit(app, 120);
+  const schema = { params: z.object({ id: uuidParam }), querystring: z.object({}) };
+  api.get("/api/conversations/:id/desk", { schema }, async (req, reply) => {
+    const me = await requirePrincipal(req);
+    await limit(req, me.id);
+    reply.header("cache-control", "no-store");
+    return db.tx(async (t) => {
+      const x = await own(t, req.params.id, me.id);
+      if (!x) throw notFound();
+      const { b } = await binding(t, x);
+      await expireDesk(t, x.agentId);
+      const jobs = await t.query(`select seq::text, request_id as "requestId", state from external_desk_jobs
+        where conversation_id = $1 and owner_id = $2 and state <> 'done' order by seq`, [x.conversationId, me.id]);
+      return { enabled: b?.desk_enabled ?? false, mode: b?.desk_mode ?? null, jobs: jobs.rows.map((r) => ({ ...r, seq: Number(r.seq) })) };
+    });
+  });
+  for (const action of ["withdraw", "stop"]) {
+    api.post(`/api/conversations/:id/desk/${action}`, { schema: { ...schema, body: z.strictObject({ requestId }) } }, async (req) => {
+      const me = await requirePrincipal(req);
+      await limit(req, me.id);
+      const agent = await db.tx(async (t) => {
+        const x = await own(t, req.params.id, me.id);
+        if (!x) throw notFound();
+        await binding(t, x);
+        await expireDesk(t, x.agentId);
+        await t.query(`update external_desk_jobs set state = case when state = 'waiting' then 'withdrawn' else 'stopping' end, command = null
+          where conversation_id = $1 and owner_id = $2 and request_id = $3 and state in ('waiting','handed','claimed')`, [x.conversationId, me.id, req.body.requestId]);
+        return x.agentId;
+      });
+      hub.deskWake?.(agent);
+      return { ok: true };
+    });
+  }
+  const unsubscribe = onSessionEnded(app, (_owner, login) => {
+    void db.query(`update external_desk_jobs set state = case when state = 'waiting' then 'signed_out' else 'stopping' end, command = null
+      where login = $1 and state in ('waiting','handed','claimed') returning agent_id`, [login])
+      .then(({ rows }) => { for (const id of new Set<string>(rows.map((r) => r.agent_id))) hub.deskWake?.(id); })
+      .catch(() => app.log.warn("desk sign-out wake failed"));
+  });
+  app.addHook("onClose", async () => unsubscribe());
+}

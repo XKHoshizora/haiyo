@@ -164,7 +164,7 @@ describe("the app with EXTERNAL on, the real connector, a fake claude", () => {
     // Every route of this part is served, and only these are beyond the default app's (tests/readme.test.ts).
     const served = new Set(app.routeList.filter((r) => !r.derived).map((r) => `${r.method} ${r.url}`));
     for (const r of WHEN_WIRED) expect([r, served.has(r)]).toEqual([r, true]);
-    expect([...served].filter((r) => /external|connector|\/mcp\//.test(r)).sort()).toEqual([...WHEN_WIRED].sort());
+    expect([...served].filter((r) => /external|connector|\/mcp\/|\/desk(?:\/|$)/.test(r)).sort()).toEqual([...WHEN_WIRED].sort());
     // A pairing code's routes are the only ones whose path parameter is a secret the log redacts (app.ts `redactUrl`): the owner's two
     // (the connector's status question carries its code in the body since EXT-3).
     expect([...served].filter((r) => r.includes(":code")).length).toBe(2);

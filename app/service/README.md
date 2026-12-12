@@ -2508,7 +2508,35 @@ rooms 关于我 and the Agent's own notes, locked ones included, as the `own` pl
 For the plugin's native session at the owner's desk. Beyond the check above: the binding's product is the Agent's and routes as the
 plugin; a paused Agent is 403 `{"refused": "paused"}`.
 
+#### `POST /api/connector/chat/desk`
+
+Signed as for `/chat/self`, only by the live DeepSeek Harness binding with the owner's chat grant. Alongside the common fields and
+`agentId`, send the observed `mode` (ask, full or null if unknown). Inspect with no other fields, change the switch with
+`{enabled, epoch}` against the last epoch, poll with `{take:true}`, or renew one `requestId` with an optional `report` (claimed, failed,
+stopped). Returns `{enabled,epoch,topic,renewed,deliver}`. Only a successful first handout returns a non-null
+`deliver:{requestId,text,session}` (session may be null). A socket `desk.wake` only suggests polling. Lease 45 seconds, at most five
+minutes from handout. Missing renewal stops local work. An unconfirmed handout is uncertain and is never issued again.
+
+#### `GET /api/conversations/:id/desk`
+
+Signed-in owner only. Returns `{enabled,mode,jobs:[{seq,requestId,state}]}` without caching. The ordinary send's fresh plain text in
+this own chat while enabled is queued for at most twelve hours, in sequence order, one active at a time. Quotes, forwards, attachments,
+picked mentions, errand chips and the plugin page's ordinary send keep today's route. A retry keeps the stored decision. The desk uses
+the owner's DeepSeek Harness, with no site run or points. Completed receipts leave this list.
+
+#### `POST /api/conversations/:id/desk/withdraw`
+
+Signed-in owner, `{requestId}` (the message's clientTxn). Withdraw while waiting. A handout that raced the tap receives a stop.
+Returns `{ok:true}`. Read the status again for the outcome.
+
+#### `POST /api/conversations/:id/desk/stop`
+
+Same ownership, body and answer. Stop only that handout, leaving later lines alone. Work already done is not undone.
+
 #### `POST /api/connector/chat/turn`
+
+For a handed desk job each part also carries `requestId`, `last` and optionally `end` (completed, stopped or failed). Its first receipt
+reuses the sent owner's seq. No second send budget, topic boundary or owner message.
 payload `{connectionId, generation, at, agentId, turn, more, endedAt, said, answer}` (no session; body up to 262 144 bytes; the owner's
 send budget, once per turn) → `{seqs}`: one finished turn of the native session, recorded in the owner's own conversation with that Agent —
 the owner's line(s) and, when there is an answer, the Agent's, split into consecutive messages when long (never cut), each marked `desk`

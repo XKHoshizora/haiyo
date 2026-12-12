@@ -16,7 +16,8 @@ import { accountEligible } from "../../session.ts";
 import { resetTopic } from "../conversation.ts";
 import { fitNotes, labelSafe, notesPassage, passageBudget, shownAppellation } from "../runtime/prompt.ts";
 import { lockAgent, readOwnedAgent, type AgentRow } from "../store.ts";
-import { CHAT_SKEW_MS, CONNECTOR_CHAT_READ_PATH, CONNECTOR_CHAT_SELF_PATH, CONNECTOR_CHAT_SEND_PATH, CONNECTOR_CHAT_TURN_PATH, connectorChatMessage } from "./contracts.ts";
+import { exchangeDesk, exchangeFields, requestId } from "./desk.ts";
+import { CHAT_SKEW_MS, CONNECTOR_CHAT_DESK_PATH, CONNECTOR_CHAT_READ_PATH, CONNECTOR_CHAT_SELF_PATH, CONNECTOR_CHAT_SEND_PATH, CONNECTOR_CHAT_TURN_PATH, connectorChatMessage } from "./contracts.ts";
 import { PRODUCTS, type Product } from "./kind.ts";
 import { profileOf, routeOf } from "./profile.ts";
 import { signedBy } from "./socket.ts";
@@ -48,7 +49,7 @@ import { signedBy } from "./socket.ts";
  * (`deskSelf`: the saved fields and the notes of the owner's own chat, never 听说的), and `CONNECTOR_CHAT_TURN_PATH`, a finished turn of
  * that session recorded whole as the owner's and the Agent's messages marked `desk` (`recordDeskTurn`: no run, once per turn, a new desk
  * session a new topic). Both are refused for an Agent its owner paused (`{refused: "paused"}`) and for any binding not of a product
- * connected through a plugin. Words written by anyone but the owner never travel the other way: nothing here sends the computer a message.
+ * connected through a plugin. Words written by anyone but the owner never travel the other way: only the separately signed desk exchange can hand out a new owner send.
  *
  * Nothing is logged here but codes: no text, payload, signature or name.
  */
@@ -292,6 +293,9 @@ export interface DeskTurn {
   said: string;
   answer: string;
   hash: string;
+  requestId?: string;
+  last?: boolean;
+  end?: "completed" | "stopped" | "failed";
 }
 /** What recording a turn came to: the seqs it is (or was) stored as; the messages stored now and the topic's notice (none on a repeat). */
 interface Recorded {
@@ -350,9 +354,17 @@ export async function recordDeskTurn(t: Tx, access: OwnerChatAccess, binding: Ow
   const { row } = await lockOwnerChat(t, access, binding, true);
   if (row.deleted) throw notAllowed();
   if (row.paused) throw agentPaused();
+  // A remote first part reuses the send's seq. Lock this job after the binding and before the account. An uncertain handout may
+  // still have a perfectly good receipt. Nothing here can hand it out again, or link an unhanded request or another generation.
+  const job = turn.requestId === undefined ? null : (await t.query<{ seq: string; turn: string | null; text: string }>(
+    `select j.seq,j.turn,m.body ->> 'text' as text from external_desk_jobs j join messages m on m.conversation_id = j.conversation_id and m.seq = j.seq
+      where j.connection_id = $1 and j.generation = $2 and j.agent_id = $3 and j.owner_id = $4 and j.conversation_id = $5
+        and j.request_id = $6 and j.handed_at is not null and m.sender_id = j.owner_id and m.client_txn = j.request_id for update of j`,
+    [access.connectionId, access.generation, binding.agentId, access.ownerId, binding.conversationId, turn.requestId])).rows[0];
+  if (turn.requestId !== undefined && (!job || (job.turn !== null && job.turn !== turn.turn))) throw new AppError(400, "invalid_request");
   if (!(await accountEligible(t, access.ownerId, rules.legalRequired))) throw accountIneligible();
   const receipt = (more: number) =>
-    t.query<{ hash: string; seqs: string[] }>("select hash, seqs::text[] as seqs from external_desk_turns where connection_id = $1 and agent_id = $2 and turn = $3 and more = $4", [
+    t.query<{ hash: string; seqs: string[]; request_id: string | null; last_part: boolean | null }>("select hash, request_id, last_part, seqs::text[] as seqs from external_desk_turns where connection_id = $1 and agent_id = $2 and turn = $3 and more = $4", [
       access.connectionId,
       binding.agentId,
       turn.turn,
@@ -360,21 +372,37 @@ export async function recordDeskTurn(t: Tx, access: OwnerChatAccess, binding: Ow
     ]);
   const prior = (await receipt(turn.more)).rows[0];
   if (prior) {
-    if (prior.hash !== turn.hash) throw new AppError(400, "invalid_request");
+    if (prior.hash !== turn.hash || prior.request_id !== (turn.requestId ?? null)) throw new AppError(400, "invalid_request");
     return { seqs: prior.seqs.map(Number), stored: [], notice: null };
   }
-  if (turn.more > 0 && (await receipt(turn.more - 1)).rows.length === 0) throw new AppError(409, "turn_order");
-  if (turn.more === 0) await rules.charge();
+  if (turn.more > 0) {
+    const before = (await receipt(turn.more - 1)).rows[0];
+    if (!before) throw new AppError(409, "turn_order");
+    if (before.last_part || before.request_id !== (turn.requestId ?? null)) throw new AppError(400, "invalid_request");
+  }
+  if (turn.more === 0 && !job) await rules.charge();
   const session = turn.turn.slice(0, turn.turn.indexOf("/"));
   const seen = await t.query("select 1 from external_desk_turns where agent_id = $1 and session = $2 limit 1", [binding.agentId, session]);
-  const notice = (seen.rowCount ?? 0) > 0 ? null : (await resetTopic(t, access.ownerId, binding.conversationId)).notice;
+  const notice = job || (seen.rowCount ?? 0) > 0 ? null : (await resetTopic(t, access.ownerId, binding.conversationId)).notice;
   const stored: StoredMessage[] = [];
-  for (const text of pieces(turn.said)) stored.push(await insertMessage(t, binding.conversationId, access.ownerId, "text", { text, desk: true }, null));
+  let said = turn.said;
+  if (job && turn.more === 0) {
+    // The recorder joins additional typed lines with a blank line. Preserve those, but never append the send a second time.
+    if (said !== job.text && !said.startsWith(job.text + "\n\n")) throw new AppError(400, "invalid_request");
+    said = said.slice(job.text.length + 2);
+  }
+  for (const text of pieces(said)) stored.push(await insertMessage(t, binding.conversationId, access.ownerId, "text", { text, desk: true }, null));
   for (const text of pieces(turn.answer)) stored.push(await insertMessage(t, binding.conversationId, binding.agentId, "text", { text, desk: true }, null));
   const seqs = stored.map((m) => m.seq);
+  if (job) {
+    if (turn.more === 0) seqs.unshift(Number(job.seq));
+    const end = turn.end === "stopped" || turn.end === "failed" ? turn.end : "done";
+    await t.query("update external_desk_jobs set turn = $3, state = case when $4 then $5 else state end where agent_id = $1 and request_id = $2",
+      [binding.agentId, turn.requestId, turn.turn, turn.last, end]);
+  }
   await t.query(
-    "insert into external_desk_turns (connection_id, agent_id, turn, more, session, hash, seqs, ended_at) values ($1, $2, $3, $4, $5, $6, $7::bigint[], $8)",
-    [access.connectionId, binding.agentId, turn.turn, turn.more, session, turn.hash, seqs, turn.endedAt],
+    "insert into external_desk_turns (connection_id, agent_id, turn, more, session, hash, seqs, ended_at, request_id, last_part) values ($1, $2, $3, $4, $5, $6, $7::bigint[], $8, $9, $10)",
+    [access.connectionId, binding.agentId, turn.turn, turn.more, session, turn.hash, seqs, turn.endedAt, turn.requestId ?? null, turn.last ?? null],
   );
   return { seqs, stored, notice };
 }
@@ -402,7 +430,10 @@ const turnOp = z.object({
   endedAt: z.iso.datetime({ offset: true }),
   said: z.string(),
   answer: z.string().nullable(),
-});
+  requestId: requestId.optional(),
+  last: z.boolean().optional(),
+  end: z.enum(["completed","stopped","failed"]).optional(),
+}).refine((op) => op.requestId === undefined ? op.last === undefined && op.end === undefined : op.last !== undefined);
 
 /** The payload's fields by `schema`, or 400 `invalid_request` (a payload that is not JSON, or not this request's shape). */
 function payloadOf<T extends z.ZodType>(payload: string, schema: T): z.output<T> {
@@ -464,6 +495,12 @@ export function registerOwnerChatRoutes(app: FastifyInstance, messages: MessageO
     if (access === null) throw notAllowed();
     return access;
   }
+
+  api.post(CONNECTOR_CHAT_DESK_PATH, route, async (req) => {
+    const op = payloadOf(req.body.payload, z.strictObject({ ...claimFields, ...exchangeFields }));
+    const access = await admitted(CONNECTOR_CHAT_DESK_PATH, req.body, op, true);
+    return db.tx((t) => exchangeDesk(t, access, op, legalRequired()));
+  });
 
   api.post(CONNECTOR_CHAT_READ_PATH, route, async (req) => {
     const op = payloadOf(req.body.payload, readOp);
@@ -527,7 +564,9 @@ export function registerOwnerChatRoutes(app: FastifyInstance, messages: MessageO
     const access = await admitted(CONNECTOR_CHAT_TURN_PATH, req.body, op, true);
     const agent = access.agent!;
     const rules = { legalRequired: legalRequired(), charge: () => messages.sendLimit(req, access.ownerId) };
-    const turn = { turn: op.turn, more: op.more, endedAt: op.endedAt, said, answer, hash: turnHash(op.said, op.answer) };
+    const hash = op.requestId === undefined ? turnHash(op.said, op.answer)
+      : createHash("sha256").update(JSON.stringify([op.said, op.answer, op.requestId, op.last, op.end])).digest("hex");
+    const turn = { turn: op.turn, more: op.more, endedAt: op.endedAt, said, answer, hash, requestId: op.requestId, last: op.last, end: op.end };
     const done = await db.tx((t) => recordDeskTurn(t, access, agent, turn, rules));
     if (done.stored.length > 0) {
       app.deps.conversations.publish({ messages: done.notice === null ? done.stored : [done.notice, ...done.stored], conversations: [] }, req.log);

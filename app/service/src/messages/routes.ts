@@ -1,6 +1,8 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { plainDeskInput, queueDesk } from "../agents/external/desk.ts";
+import type { HubControl } from "../agents/external/contracts.ts";
 import { actOnTriggered, afterWaiting, maybeTrigger, noneTriggered, type Triggered } from "../agents/runs.ts";
 import { toPersonBuilt } from "../errands/built.ts";
 import type { PostDeps } from "../errands/opening.ts";
@@ -35,8 +37,9 @@ const sendResult = z.object({
  * A text message's send as the web's route takes it (`POST /api/conversations/:id/messages`): ITS rules for a message's text — what the web
  * refuses, every other sender of the same operation refuses (agents/external/chat.ts parses `{text, clientTxn}` with it).
  */
+// Keep unrecognised structure through the route decision. Today's send ignores it as before.
 export const sendBody = z
-  .object({
+  .looseObject({
     // A caption may be empty or invisible; a text message must show something (the refinement below).
     text: messageText(0, MESSAGE_TEXT_MAX).optional(),
     attachmentId: uuidParam.optional(),
@@ -125,7 +128,7 @@ export interface MessageOperations {
 /** 403 `account_ineligible`: the person a send without a session is for may not act now (disabled, terms not accepted, …). */
 export const accountIneligible = (): AppError => new AppError(403, "account_ineligible");
 
-export function registerMessageRoutes(app: FastifyInstance): MessageOperations {
+export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | null): MessageOperations {
   const { db, config, conversations, reads, searches, proactive } = app.deps;
   const api = app.withTypeProvider<ZodTypeProvider>();
 
@@ -151,7 +154,8 @@ export function registerMessageRoutes(app: FastifyInstance): MessageOperations {
    * proactive note.
    */
   const sendAs: SendOperation = async (req, by, conversationId, input) => {
-    const me = { id: "session" in by ? (await requirePrincipal(req)).id : by.ownerId };
+    const me = "session" in by ? await requirePrincipal(req) : { id: by.ownerId, sessionId: null };
+    const plain = hub && me.sessionId !== null && plainDeskInput(input);
     if (!("session" in by) && !(await accountEligible(db, me.id, config.legal.required))) throw accountIneligible();
     await sendLimit(req, me.id);
 
@@ -183,12 +187,15 @@ export function registerMessageRoutes(app: FastifyInstance): MessageOperations {
         const thread = sent.duplicate || gate === null ? null : await (gate as PersonSend).after(t, sent.message);
         // A message of the person thread runs no trigger (B): P's reply is never the visitor's path, and A's interjection ended this card's
         // step only (`after`), never X's ordinary replies in S or the calls waiting there.
+        // Only THIS entrance has the sending login and original structure. Never run this test on the rendered message or on a retry.
+        const desk = plain && !sent.duplicate && thread === null && sent.lock.conversation.type === "agent"
+          ? await queueDesk(t, sent.message, input.text!, me.sessionId!, config.legal.required) : null;
         const triggered: Triggered =
-          sent.duplicate ? noneTriggered() : thread !== null ? { ...noneTriggered(), runs: thread.cancelled, stopped: thread.stopped } : await maybeTrigger(t, sent.lock, sent.message, config, app.deps.built);
+          sent.duplicate || desk !== null ? noneTriggered() : thread !== null ? { ...noneTriggered(), runs: thread.cancelled, stopped: thread.stopped } : await maybeTrigger(t, sent.lock, sent.message, config, app.deps.built);
         // (P7b: rendered by the app's `built`, as the gate above reads it — not the constant's, when a deployment's `built` differs.)
         const [rendered] = await toWireFor(t, me.id, [sent.message], config, app.deps.built);
         if (!rendered) throw new Error("sendMessage: sender cannot read the message it just stored");
-        return { ...sent, wire: rendered, triggered, thread };
+        return { ...sent, wire: rendered, triggered, thread, desk };
       });
     } catch (err) {
       // (One life: a reply refused because the card is due to close — its deadline, its way, X's side, a switch — closes it now, in a
@@ -197,7 +204,8 @@ export function registerMessageRoutes(app: FastifyInstance): MessageOperations {
       if (lost !== null) await closePersonNow(errandPostDeps(), lost);
       throw err;
     }
-    const { message, duplicate, wire, triggered, lock, thread } = sentAll;
+    const { message, duplicate, wire, triggered, lock, thread, desk } = sentAll;
+    if (desk) hub?.deskWake?.(desk);
     // (H: a card whose turns changed — P's reply, A's interjection — is delivered again: its version was raised and its push marked.)
     if (thread !== null && (thread.queued !== null || thread.changed)) app.deps.errands.afterCommit(thread.errandId, thread.queued ? { queued: thread.queued } : {});
     if (!duplicate) conversations.publish({ messages: [message, ...triggered.notices], conversations: [] }, req.log);

@@ -54,6 +54,7 @@ import { createProactiveScheduler, type ProactiveScheduler } from "./agents/proa
 import { actOnTriggered, afterWaiting } from "./agents/runs.ts";
 import { registerRunRoutes } from "./agents/run-routes.ts";
 import type { WithExternal } from "./agents/external/authority.ts";
+import { registerDeskRoutes } from "./agents/external/desk.ts";
 import { registerOwnerChatRoutes } from "./agents/external/chat.ts";
 import { registerPairingRoutes } from "./agents/external/pairing.ts";
 import { profileOf } from "./agents/external/profile.ts";
@@ -1230,7 +1231,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   registerErrandRoutes(app);
   registerConversationRoutes(app);
   // (The send and the message list's budget are shared with the plugin page's own chat, below: one operation, one budget each.)
-  const messageOperations = registerMessageRoutes(app);
+  const messageOperations = registerMessageRoutes(app, externalHub);
   registerAttachmentRoutes(app);
   registerAccountRoutes(app);
   registerOthersRoutes(app);
@@ -1284,6 +1285,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     registerPairingRoutes(app, { hub: externalHub });
     // The plugin page's own chat (docs/design/2026-12-11-dsh-plugin-own-chat.md): two signed requests, the web's send and list budget.
     registerOwnerChatRoutes(app, messageOperations);
+    registerDeskRoutes(app, externalHub);
     registerRunMcp(app, {
       db: deps.db,
       blobs: deps.blobs,
