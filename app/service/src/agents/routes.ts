@@ -33,8 +33,8 @@ import { createAgent, queueConfirmation, resetTopic } from "./conversation.ts";
 import { leaveGroupsOfDeleted } from "./group-leave.ts";
 import { discardLookFiles, dropLook, LOOK_MAX_BYTES, LOOK_MIME, LOOK_SIZES, lookFileFor, lookViewsOf, readLookFile, saveLookDescription, type LookSize, type LookView } from "./look-store.ts";
 import { FIRST_LOOK_STATES, firstLookStatus, inviteFirstLook, lookPrice, requestFirstLook } from "./first-look.ts";
-import { setLook } from "./set-look.ts";
-import { draftLookDescription, lookWriterReady } from "./look-writer.ts";
+import { ownLook as ownLookOf, setLook } from "./set-look.ts";
+import { draftLookDescription } from "./look-writer.ts";
 import { reportLook } from "./look-moderation.ts";
 import { aboutItem, ABOUT_MAX, agentField, agentIntro, agentPersona, confirmProposal, discardProposal, draftPersona, proposedPersona, recordNotKept } from "./persona.ts";
 import { endWhatPauseMissed, interruptRuns, wireRunSchema } from "./runs.ts";
@@ -382,7 +382,7 @@ export function registerAgentRoutes(
   const webNow = (): boolean => siteOffersWebSearch(config, app.deps.webEngine);
   const api = app.withTypeProvider<ZodTypeProvider>();
   /** The owner's view of a look, with whether the writer can draft its description now (read at each answer, as the draft route reads it). */
-  const ownLook = (look: LookView | null | undefined): z.infer<typeof lookView> => (look ? { ...look, writer: lookWriterReady(config) } : null);
+  const ownLook = (look: LookView | null | undefined): z.infer<typeof lookView> => ownLookOf(config, look);
   /** The owner's view of `agent` (an external one's `external`, S8, as the route read it). */
   const viewOf = async (agent: AgentRow, external?: ExternalView) =>
     toView(

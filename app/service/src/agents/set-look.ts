@@ -3,9 +3,12 @@ import { AppError } from "../errors.ts";
 import { drawingOnMessage } from "../images/records.ts";
 import type { LookAudience } from "../sync/hub.ts";
 import { firstLookFailed } from "./first-look.ts";
-import { LOOK_MAX_BYTES, lookFilesOf, lookViewOf, readLookFile, storeLookFiles, swapLook } from "./look-store.ts";
+import { LOOK_MAX_BYTES, lookFilesOf, lookViewOf, readLookFile, storeLookFiles, swapLook, type LookView } from "./look-store.ts";
 import { lookWriterReady } from "./look-writer.ts";
 import { lockOwnedAgent } from "./store.ts";
+
+/** The owner's view of a look: the stored view and whether 看图重写 can be served (every route that answers with a look). */
+export const ownLook = (config: Parameters<typeof lookWriterReady>[0], look: LookView | null | undefined) => (look ? { ...look, writer: lookWriterReady(config) } : null);
 
 /**
  * THE way a picture becomes a look (designs 2026-12-07, 10 and 13). An upload, 设为形象 and a first portrait meet before even
@@ -36,8 +39,7 @@ export async function setLook(app: FastifyInstance, log: FastifyBaseLogger, owne
   app.realtime.pushAgentChanged(ownerId, id);
   await app.realtime.pushLookChanged(id, before);
   if (job === "queued") app.lookWriter.wake();
-  const look = lookViewOf(row);
-  return { look: look ? { ...look, writer: lookWriterReady(app.deps.config) } : null };
+  return { look: ownLook(app.deps.config, lookViewOf(row)) };
 }
 
 /**
