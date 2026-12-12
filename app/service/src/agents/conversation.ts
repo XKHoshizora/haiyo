@@ -377,7 +377,23 @@ export async function postPictureAlone(
 }
 
 /**
- * The one way an Agent's reply becomes a message: under `lockAgent` on the
+ * Hardening LOOK2: a group prompt that carried its Agent's look (`agent_runs.group_look_shown`) is posted only while that look is
+ * still shown and every person reading the group may see it (social/reach.ts `lookReadersSql`). Asked by `postAsAgent` only for
+ * such a run, under its locks.
+ */
+async function lookStillReadable(t: Tx, runId: string, config: Pick<Config, "social">): Promise<boolean> {
+  const { rows } = await t.query<{ ok: boolean }>(
+    `select exists (
+       select 1 from agent_looks lk where lk.agent_id = agent_runs.agent_id and lk.state = 'shown'
+         and ${lookReadersSql(socialOnSql(config))}) as ok
+       from agent_runs where id = $1`,
+    [runId],
+  );
+  return rows[0]?.ok === true;
+}
+
+/**
+ *The one way an Agent's reply becomes a message: under `lockAgent` on the
  * run's conversation — its row, then the `agents` row, which pause and delete lock too — so once a pause or delete has
  * committed, nothing more is posted: 409 `agent_paused` / `agent_deleted`, also for a run that pause or delete marked
  * `interrupted` after the Agent was resumed (and so for the other marks: `agent_removed`, `halted`). Nor is a run posted
@@ -529,14 +545,11 @@ export async function postAsAgent(
     errand_turn: number | null;
     errand_revision: number | null;
     errand_thread_seq: string | null;
-    look_allowed: boolean;
+    group_look_shown: boolean;
     producer?: "site" | "external";
   }>(
     `select status, interrupted, lane, caller_id, covers_seq::text as covers, whisper_id is not null as told, origin_seq is not null as origin, greets, confirms,
-            case when group_look_shown then exists (
-              select 1 from agent_looks lk where lk.agent_id = agent_runs.agent_id and lk.state = 'shown'
-                and ${lookReadersSql(socialOnSql(config))}) else true end as look_allowed,
-            errand_id, errand_step, errand_turn, errand_revision, errand_thread_seq::text as errand_thread_seq${extOn ? ", producer" : ""}
+            group_look_shown, errand_id, errand_step, errand_turn, errand_revision, errand_thread_seq::text as errand_thread_seq${extOn ? ", producer" : ""}
        from agent_runs where id = $1 and agent_id = $2 and conversation_id = $3`,
     [runId, agentId, conversationId],
   );
@@ -578,7 +591,9 @@ export async function postAsAgent(
   // The conversation is locked now. Somebody who joined since preparation can read the entire reply, including
   // any description the model turned into its own words. There is no safe span to cut out. Use the same refusal
   // as a lost audience, for an acknowledgement too. A prompt without the passage has no such restriction.
-  if (!run.rows[0].look_allowed) throw new AppError(409, "access_ended");
+  // (Its own statement, made only for such a prompt: a statement that names `memberships` waits behind whatever holds that table,
+  // as a message's fan-out may — no other post should.)
+  if (run.rows[0].group_look_shown && !(await lookStillReadable(t, runId, config))) throw new AppError(409, "access_ended");
   const refusedNow = calls?.refused ?? new Set<string>();
 
   // A reply offered tools: every token-shaped string goes first, from all it says — its text, its reasoning, its search

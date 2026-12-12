@@ -9,7 +9,7 @@ import { VISIBLE_JOIN, visibleJoin } from "../src/conversations/store.ts";
 import { attachmentsSql, notReport } from "../src/messages/model.ts";
 import { postingRun } from "../src/messages/read.ts";
 import { remarksSaidSql } from "../src/principals/remarks.ts";
-import { lookReadersSql, lookSeenSql, ownerDisabledSql } from "../src/social/reach.ts";
+import { lookSeenSql, ownerDisabledSql } from "../src/social/reach.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -272,21 +272,18 @@ const DISABLE_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: s
 ];
 const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
   // Hardening LOOK2 (migration 131): whether a group reply's prompt carried its Agent's look is written in the admission's one update of
-  // its run, and the post's one run read answers whether every person reading the group may still see that look — a column more written,
-  // a column more read (subqueries in the select list take no row lock); no statement more, no lock more (the counts above unchanged).
-  // (First: written with today's text, `lookReadersSql` spelled by call — this file's switch is on — before the entries below rewrite
-  // the rest of those two statements.)
+  // its run, and read back by the post's one run read — a column more written, a column more read; no statement more, no lock more (the
+  // counts above unchanged). The readers are asked in a statement of their own only for a prompt that carried it: none of these paths.
+  // (First: written with today's text, before the entries below rewrite the rest of those two statements.)
   [
     "shown_notes end, group_look_shown = $7 where id = $1",
     "shown_notes end where id = $1",
     "hardening LOOK2: the admission's update also records whether a group prompt carried the look (port-impl.ts step 3, agent_runs.group_look_shown)",
   ],
   [
-    ` ${shapeOf(`case when group_look_shown then exists (
-              select 1 from agent_looks lk where lk.agent_id = agent_runs.agent_id and lk.state = 'shown'
-                and ${lookReadersSql("true")}) else true end as look_allowed,`)}`,
-    "",
-    "hardening LOOK2: the post's run read also returns whether the look a group prompt carried may still be seen by every reader (agents/conversation.ts `postAsAgent`)",
+    "greets, confirms, group_look_shown, errand_id,",
+    "greets, confirms, errand_id,",
+    "hardening LOOK2: the post's run read also returns whether its group prompt carried the look (agents/conversation.ts `postAsAgent`)",
   ],
   // 备注名, slice 2 (design 2026-12-09): in the Agent's own conversation the statement that reads its owner's name also returns whom the
   // names its owner gave people mean (principals/remarks.ts `remarksSaidSql`) — one column, no statement more, no lock.
