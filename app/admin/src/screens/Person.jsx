@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, Button, Descriptions, Result, Space, Spin, Tabs, Tag, Typography } from "antd";
+import { Alert, Button, Descriptions, Modal, Result, Space, Spin, Tabs, Tag, Typography } from "antd";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../kit/api.js";
 import { reasonLabel } from "../kit/copy.js";
@@ -153,6 +153,87 @@ function UsageTab({ id }) {
     <>
       <Typography.Paragraph type="secondary">最近 30 天，按记账日；没有用量的日子不列出。单位：点。</Typography.Paragraph>
       <DataTable rowKey="day" size="small" loading={query.isPending} columns={columns} dataSource={query.data?.days ?? []} pagination={false} locale={{ emptyText: "最近 30 天没有用量" }} />
+      {query.data?.days.length ? <ReplyLines id={id} /> : null}
+    </>
+  );
+}
+
+/** Keep the daily totals as they are. Several replies can settle in the same minute, so the line also says which run it is. */
+function ReplyLines({ id }) {
+  const query = usePages(id, "usage/runs");
+  const [run, setRun] = useState(null);
+  const columns = [
+    { title: "结算时间", dataIndex: "at", render: formatTime },
+    { title: "回复编号", dataIndex: "id" },
+    { title: "", key: "open", render: (_, row) => <Button size="small" onClick={() => setRun(row.id)}>查看记录</Button> },
+  ];
+  return (
+    <>
+      <Typography.Title level={5} style={{ marginTop: 24 }}>模型回复</Typography.Title>
+      <Paged query={query} columns={columns} empty="最近 30 天没有模型回复" />
+      {run ? <ReplyRecord person={id} run={run} onClose={() => setRun(null)} /> : null}
+    </>
+  );
+}
+
+const WINDOW = { site: "站点设置", saved: "保存的设置", catalogue: "模型目录", default: "默认值" };
+const LEVEL = { none: "关闭", low: "低", medium: "中", high: "高", xhigh: "很高", max: "最高" };
+const DRAWING = {
+  unavailable: "未提供画图工具",
+  removed_for_room: "空间不足，已移除画图工具",
+  offered: "已提供画图工具",
+  omitted_by_gateway: "网关没有发送画图工具",
+  invoked: "已调用画图工具",
+};
+const FINAL = { spend: "达到费用上限", rounds: "达到轮数上限", repeat: "重复调用工具", malformed: "工具请求格式有误", room: "剩余空间不足" };
+
+/** The record can arrive after the reply or go away while the page is open. Read it on demand each time. */
+function ReplyRecord({ person, run, onClose }) {
+  const api = useApi();
+  const query = useQuery({ queryKey: ["person", person, "reply", run], queryFn: () => api.get(`/api/admin/runs/${run}/diagnostics`), gcTime: 0 });
+  const record = query.data?.diagnostics;
+  return (
+    <Modal open title="这次回复看到了什么" onCancel={onClose} footer={null}>
+      {query.isPending ? (
+        <Spin />
+      ) : query.isError ? (
+        <Alert type="error" showIcon title={query.error.line} />
+      ) : record ? (
+        <RecordTable record={record} />
+      ) : (
+        <Alert type="info" showIcon title="没有这次回复的记录" />
+      )}
+    </Modal>
+  );
+}
+
+function RecordTable({ record: r }) {
+  const yes = (value) => value ? "是" : "否";
+  const number = (value) => value.toLocaleString("zh-CN");
+  const rows = [
+    ["上下文总容量", number(r.window_tokens)],
+    ["容量依据", WINDOW[r.window_basis]],
+    ["输出上限", number(r.output_cap)],
+    ["为思考增加的额度", number(r.thinking_allowance)],
+    ["设定的思考强度", LEVEL[r.reasoning_asked]],
+    ["实际思考强度", LEVEL[r.reasoning_sent]],
+    ["系统提示预计占用", number(r.system_tokens)],
+    ["对话可用空间", number(r.history_budget)],
+    ["为工具预留的空间", number(r.tool_reservation)],
+    ["首次展示的对话条数", number(r.shown_entries)],
+    ["待总结的消息数", number(r.summary_backlog)],
+    ["带上了之前的总结", yes(r.summary_carried)],
+    ["首次提供的工具数", number(r.tools_offered)],
+    ["因空间不足移除了全部工具", yes(r.tools_removed_for_room)],
+    ["画图", DRAWING[r.drawing]],
+    ["调用工具的轮数", number(r.tool_rounds)],
+    ["强制结束工具调用的原因", r.forced_final === null ? "没有强制结束" : FINAL[r.forced_final]],
+    ["被拒绝后改为不用工具重试", yes(r.plain_fallback)],
+  ];
+  return (
+    <>
+      <Typography.Paragraph type="secondary">容量和额度按 token 计算。系统提示、对话和工具占用的空间为估算值。</Typography.Paragraph>
+      <Descriptions bordered column={1} size="small" items={rows.map(([label, children]) => ({ key: label, label, children }))} />
     </>
   );
 }

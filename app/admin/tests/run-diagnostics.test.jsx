@@ -1,0 +1,57 @@
+import { fireEvent, screen, within } from "@testing-library/react";
+import { expect, it } from "vitest";
+import { PersonScreen } from "../src/screens/Person.jsx";
+import { fakeServer } from "./fake-server.js";
+import { renderSignedIn } from "./render.jsx";
+
+const person = "11111111-1111-4111-8111-111111111111";
+const id = "22222222-2222-4222-8222-222222222222";
+const page = `/api/admin/people/${person}`;
+const path = `/api/admin/runs/${id}/diagnostics`;
+const at = "2026-12-13T00:00:00.000Z";
+const record = {
+  version: 1, window_tokens: 16000, window_basis: "default", output_cap: 9024, thinking_allowance: 6976, reasoning_asked: "max", reasoning_sent: "high",
+  system_tokens: 813, history_budget: 400, tool_reservation: 5000, shown_entries: 1, summary_backlog: 10, summary_carried: false,
+  tools_offered: 2, tools_removed_for_room: false, drawing: "offered", tool_rounds: 1, forced_final: "room", plain_fallback: false,
+};
+
+async function open(diagnostics) {
+  const server = fakeServer({
+    [`GET ${page}`]: () => ({ json: { id: person, free: { used: "0", allowance: "1" }, joinedAt: at, grantLeft: null } }),
+    [`GET ${page}/ledger`]: () => ({ json: { rows: [], next: null } }),
+    [`GET ${page}/usage`]: () => ({ json: { since: at, days: [{ day: "2026-12-13", runs: 1 }] } }),
+    [`GET ${page}/usage/runs`]: () => ({ json: { rows: [{ id, at }], next: null } }),
+    [`GET ${path}`]: () => ({ json: { diagnostics } }),
+  });
+  renderSignedIn(server, <PersonScreen id={person} />);
+  fireEvent.click(await screen.findByRole("tab", { name: "用量" }));
+  expect(await screen.findByText("2026-12-13")).toBeTruthy();
+  const button = await screen.findByRole("button", { name: "查看记录" });
+  expect(screen.getByText(id)).toBeTruthy();
+  expect(server.to("GET", path)).toHaveLength(0);
+  fireEvent.click(button);
+  const dialog = await screen.findByRole("dialog");
+  expect(server.to("GET", path)).toHaveLength(1);
+  return within(dialog);
+}
+
+it.each([1024, 390])("the reply line at %i pixels opens only the selected record and explains the room in Chinese", async (width) => {
+  window.innerWidth = width;
+  const dialog = await open(record);
+  expect(await dialog.findByText("剩余空间不足")).toBeTruthy();
+  for (const text of ["16,000", "默认值", "9,024", "6,976", "最高", "高", "813", "400", "5,000", "已提供画图工具", "首次展示的对话条数", "待总结的消息数"]) {
+    expect(dialog.getByText(text)).toBeTruthy();
+  }
+});
+
+it("an unknown reply has no invented counts or reason", async () => {
+  const dialog = await open(null);
+  expect(await dialog.findByText("没有这次回复的记录")).toBeTruthy();
+  expect(dialog.queryByText("首次展示的对话条数")).toBeNull();
+});
+
+it("a reply that had room for no tools was never forced to end a tool round", async () => {
+  const dialog = await open({ ...record, tools_offered: 0, tools_removed_for_room: true, drawing: "removed_for_room", tool_rounds: 0, forced_final: null });
+  expect(await dialog.findByText("空间不足，已移除画图工具")).toBeTruthy();
+  expect(dialog.getByText("没有强制结束")).toBeTruthy();
+});
