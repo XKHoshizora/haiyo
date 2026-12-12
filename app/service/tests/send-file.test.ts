@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createToolbox, CURRENT_TIME, READ_FILE, SEARCH_MESSAGES } from "../src/agents/tools/index.ts";
 import { contentPlaceholder } from "../src/agents/tools/send-file-words.ts";
 import { FILE_ATTACHED, FILE_BAD_NAME, FILE_EMPTY, FILE_NOT_HERE, FILE_ONE_ONLY, fileBadKind, fileMessageFull, mimeOf, SEND_FILE, SEND_FILE_EXTENSIONS, sendFileSpec } from "../src/agents/tools/send-file.ts";
+import { sweepOrphans } from "../src/attachments/store.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -456,6 +457,30 @@ describe("a reply that does not post leaves no file behind", () => {
     const mine = await db.query("select 1 from messages where conversation_id = $1 and sender_id = $2", [w.conv, w.agent.id]);
     expect(mine.rowCount).toBe(0);
     expect((await db.query("select status, error from agent_runs where agent_id = $1 and conversation_id = $2", [w.agent.id, w.conv])).rows).toEqual([{ status: "failed", error: "provider_unavailable" }]);
+  });
+
+  it("an hour-old file of a reply still writing survives the sweep and goes with its post", async () => {
+    const w = await owned("sf_old");
+    await say(w.owner, w.conv, "发一份报告");
+    gateway.callTools([send("报告.txt", REPORT)]);
+    const hold = gateway.hangAfter("写好了");
+    const working = app.agentWorker.runOnce();
+    await hold.reached;
+    let swept: number;
+    try {
+      // Turn the clock on both rows together: the file was written after this run started. No message claims it yet and the
+      // worker holds no database lock while the last model call is in flight, exactly when a sweep used to take its bytes.
+      await db.query("update agent_runs set created_at = created_at - interval '2 hours', started_at = started_at - interval '2 hours' where agent_id = $1 and status = 'running'", [w.agent.id]);
+      await db.query("update attachments set created_at = created_at - interval '2 hours' where uploader_id = $1 and message_id is null", [w.agent.id]);
+      swept = await sweepOrphans({ db, blobs: app.deps.blobs }, 60);
+    } finally {
+      await hold.release("。");
+      await working;
+    }
+    expect(swept).toBe(0);
+    const files = await filesOf(w.agent.id, w.conv);
+    expect(files).toHaveLength(1);
+    expect(files[0]!.linked).toBe(true);
   });
 
   it("stopped after the file was stored: nobody could fetch it while the reply wrote; the stopped reply carries it, as a stopped reply carries the picture it drew — no row is left that no message carries", async () => {

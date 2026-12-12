@@ -269,9 +269,16 @@ export async function sweepOrphans(
   o: { keepStoredPictures?: boolean } = {},
 ): Promise<number> {
   const { rows } = await deps.db.query<{ id: string; conversation_id: string; uploader_id: string }>(
-    `select id, conversation_id, uploader_id from attachments
-      where message_id is null and created_at < now() - $1::double precision * interval '1 minute'
-      order by created_at`,
+    // A file written by send_file is held only by its running reply until the post. Its last call may outlive the sweep's
+    // hour. Pass over just the documents this reply could have stored, from its start on: older orphans of the same Agent
+    // still go, as do this run's on the next sweep if it dies. An explicit retirement by the worker need never wait for that.
+    `select a.id, a.conversation_id, a.uploader_id from attachments a
+      where a.message_id is null and a.created_at < now() - $1::double precision * interval '1 minute'
+        and (a.inline or not exists (
+          select 1 from agent_runs r where r.agent_id = a.uploader_id and r.conversation_id = a.conversation_id
+            and r.purpose = 'reply' and r.status = 'running' and r.started_at <= a.created_at
+        ))
+      order by a.created_at`,
     [olderThanMinutes],
   );
   let swept = 0;
