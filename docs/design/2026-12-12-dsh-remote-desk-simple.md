@@ -114,3 +114,24 @@ The surface stands (one switch, one button, waiting, no pairing, the card). What
 2. **Submission and stop** — submit once by request id; competing native input; stop removes a queued input or cancels only its own turn.
 3. **Recording** — crash across turn end; one owner line, one topic boundary; receipts linked to the job.
 4. **Approvals** — the returning handler, one resolver for the computer and the phone; parallel and nested calls; lapse; 这次对话都允许.
+
+## Measured in the owner's app (2026-12-12, DeepSeek Harness 0.2.2-rc.5, probe RUN7 / RUN8, shapes only)
+
+Slice 1 and the first half of slice 2 — all as the design needs:
+
+- **After an app restart** the remembered session is not live and `sessions.get` does not know it, but
+  `sessionController.resolveAgent(sessionId)` brings it back (`agent/created`, source `resume`); the section added again on that event
+  is in the next model request (marker present, literal braces kept). Three restarts, three resumes.
+- **One request id sent twice** (`prompt({requestId, sessionId, mode: "queue", content}, signal)`, both answered `{accepted}`): the
+  second splice REPLACES the first (`agent/inbox/spliced` with `removedCount`); one `user/message` (source `user`, with `rpcId`), one
+  turn, one model request. Submission by request id is once — at least until the input is claimed.
+- **A second line queued behind a running first** shows in `sessionController.state({sessionId}, signal)` as
+  `queue: [{id, placement, rpcId, content}]` (also `cursor`, `active`, `running`, `pendingInput`).
+- **Taking it back:** `sessionController.updateQueue({sessionId, itemId, action: {kind: "remove"}}, signal)` → `{accepted}`, queue 1 → 0,
+  a splice with an `outcome`; only the first line ran (one user message, one turn; no turn for the removed one). The item is found by
+  `id` (the queue item's), not by request id — the Host must read the queue and match its `rpcId` to our request id first.
+- Both `state` and `updateQueue` REQUIRE the signal argument (without it: a TypeError on `throwIfAborted`).
+- The probe session runs on the owner's default route (seen: provider `m78`); nothing about the model is ours to set.
+
+Not measured yet: resume while a turn is in flight at the restart; competing native input typed in the window while ours is queued;
+stop (`cancel`) of a claimed turn; everything about approvals (slice 4).
