@@ -1,6 +1,7 @@
 import { formatPoints, nextSiteMidnight } from "../../accounts/store.ts";
 import { dateWords } from "../../accounts/zone.ts";
-import type { Db } from "../../db.ts";
+import type { Db, Tx } from "../../db.ts";
+import { agreesToLook, bindPortrait, firstLookQuestion, lookPrice, type Portrait } from "../first-look.ts";
 import type { BlobStore } from "../../attachments/blob.ts";
 import { findDownloadable } from "../../attachments/store.ts";
 import { refusalWords } from "../../images/engine.ts";
@@ -47,6 +48,24 @@ import { fileNumber, type RunRefs } from "./refs.ts";
  */
 
 export const GENERATE_IMAGE = "generate_image";
+
+/**
+ * Only for the turn immediately answering the offer. A different drawing the owner asks for there is still an ordinary
+ * picture, never published by being in the right conversation at the right time. The worker checks the schema it offered.
+ */
+export function answeringLook(spec: ToolSpec): ToolSpec {
+  return {
+    ...spec,
+    parameters: {
+      ...spec.parameters,
+      properties: {
+        ...(spec.parameters.properties as object),
+        as_look: { type: "boolean", description: "主人这一条明确同意画你自己并直接设为形象才填 true。另请画其他图填 false。没有要求画图就不要调用。" },
+      },
+      required: ["prompt", "as_look"],
+    },
+  };
+}
 /** The longest description sent to the vendor, in characters (design §7). */
 export const PROMPT_MAX = 1000;
 /**
@@ -202,6 +221,8 @@ export function pictureWithheldText(note: PictureNote, name: string, zone: strin
 
 /** What a run that may draw gives its tool call (port-impl.ts `tool`): the owner's message it answers and the run's own hands. */
 export interface DrawScope {
+  /** Only the priced greeting or the reply immediately following the one invitation, as the port read it under its locks. */
+  portrait?: Portrait;
   /** The owner's message the picture is for (runs.ts `ownerCallOf`): the record's key, and what releases a vault note the owner typed. */
   triggerSeq: number;
   /** The owner pressed 重新生成 for it (the run's `redraw_seq`): the next attempt may be made (images/pipeline.ts `DrawRequest.redraw`). */
@@ -424,7 +445,7 @@ async function carriesOthers(judge: Judge, ownerText: string, others: readonly s
  * One call of `generate_image` for `scope`'s reply. Never rejects for a call it cannot answer (`{ error }`, or `{ note }` for a picture
  * an earlier reply already carried); a failure of the database rejects (the worker answers the model with its own error).
  */
-export async function generateImageTool(deps: { pictures: Pictures | null | undefined; db: Db; judge?: Judge | null }, scope: Scope, input: { prompt?: unknown; images?: unknown }, signal: AbortSignal): Promise<ToolOutcome> {
+export async function generateImageTool(deps: { pictures: Pictures | null | undefined; db: Db; judge?: Judge | null }, scope: Scope, input: { prompt?: unknown; images?: unknown; as_look?: unknown }, signal: AbortSignal): Promise<ToolOutcome> {
   const p = deps.pictures;
   const draw = scope.draw;
   if (!p || !draw || typeof input.prompt !== "string") return error(UNUSABLE);
@@ -433,11 +454,21 @@ export async function generateImageTool(deps: { pictures: Pictures | null | unde
   // `images`: a list (none and an empty one are the same: words only) — and only where the site has an engine that takes pictures.
   const list = input.images === undefined || input.images === null ? [] : input.images;
   if (!Array.isArray(list) || (list.length > 0 && p.edit === null)) return error(UNUSABLE);
+  // A tool call cannot grant itself the right to set a look. The greeting already has its owner's press. In conversation the
+  // Agent must have understood the answer as agreement AND the owner's own words have to bear that out. Never quote or send an
+  // extra reference picture for a portrait: what the owner agreed to was the one picture's price.
+  if (draw.portrait?.kind === "answer" ? typeof input.as_look !== "boolean" : input.as_look !== undefined) return error(UNUSABLE);
+  const portrait = draw.portrait?.kind === "create" || input.as_look === true ? draw.portrait : undefined;
+  if (portrait && (scope.place !== "own" || draw.redraw || list.length > 0 || portrait.points !== lookPrice(p))) return error(UNUSABLE);
   // One picture per owner message: a message that has its record is answered from it, whatever is asked now — but for the owner's
   // 重新生成 (`redraw`) after an attempt that may be tried again (another run's: this run's own record answers its own second call).
   const known = await recordFor(deps.db, { agentId: scope.agentId, conversationId: scope.conversationId, triggerSeq: draw.triggerSeq });
   const again = draw.redraw === true && known !== null && known.runId !== scope.id && REDRAWABLE.has(known.state);
   if (known !== null && !again) return fromRecord(scope, draw, known);
+  if (portrait?.kind === "answer") {
+    const question = await firstLookQuestion(deps.db, scope, draw.triggerSeq);
+    if (!(await agreesToLook(deps.judge, draw.ownerText, signal, question))) return error("没有确认主人同意画并设为形象。没有画，也没有扣点数。不要再提形象。");
+  }
   // (Said, never cut: a description is sent whole or not at all.)
   if (Array.from(prompt).length > PROMPT_MAX) return error(IMAGE_PROMPT_LONG);
   if (vaultHit(prompt, draw.ownerText, await vaultItems(deps.db, scope.ownerId, scope.agentId))) {
@@ -495,6 +526,7 @@ export async function generateImageTool(deps: { pictures: Pictures | null | unde
     until: draw.until,
     signal,
     locked: draw.locked,
+    ...(portrait ? { authorize: (t: Tx) => bindPortrait(t, scope.agentId, scope.id, draw.triggerSeq, portrait) } : {}),
     ...(draw.progress ? { progress: (value: number) => draw.progress!(value) } : {}),
   });
   switch (out.kind) {

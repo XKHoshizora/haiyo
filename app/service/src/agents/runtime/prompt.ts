@@ -119,6 +119,8 @@ const isSocial = (place: Place): boolean => place === "social";
  * before a tool is posted there).
  */
 export function toolsPassage(place: Place, web?: WebPrompt, ask = false, noFile = false, consult = false, draw?: DrawPrompt): string {
+  // The one greeting its owner asked for a drawing with: only the picture tool. No searches or files named or offered here.
+  if (draw === "portrait") return [DRAW_RULES[1], DRAW_RULES[2]].join("\n");
   const passage = withDraw(noFile && isSocial(place) ? noFilePassage(web, consult) : toolsPassageOf(place, web), draw);
   // Errands: a reply offered `ask_agent` (only ever in its Agent's own conversation) is told its rules after everything else. F1 fix
   // round 1, item 1: once extensions are built (an unnamed turn may answer a report, errands/extension.ts `continuationOf`), also when to
@@ -135,7 +137,7 @@ export function toolsPassage(place: Place, web?: WebPrompt, ask = false, noFile 
  * Agent says in its own words that it cannot draw for them). Absent (the site draws nothing, or nobody asked for the reply): the text is
  * exactly what it was.
  */
-export type DrawPrompt = "offered" | "owner_only";
+export type DrawPrompt = "offered" | "owner_only" | "portrait";
 
 /** What a reply offered `generate_image` is told of it: when to use it, that one message is one picture, and that its result is material. */
 export const DRAW_RULES = [
@@ -371,6 +373,22 @@ export const CONFIRMED_LINE =
   "主人刚刚确认了你的设定提议，新的设定已经生效。用你自己的口吻，只发一条简短的消息告诉主人：设定已经生效了，以后随时可以在你的 Agent 页面的「资料」里点「编辑」修改。不要再写设定提议。";
 /** And the turn it answers (the owner's 确认 posts nothing): what is so, in the system's voice. */
 export const CONFIRMED_TURN = "（主人刚刚点了确认，设定提议已经生效。）";
+
+/**
+ * The first look (design 2026-12-13). Facts and a task for this reply, never words to repeat. The question comes with the new
+ * persona, with no tool to act on the confirmation itself. The price also travels with the posted question for the owner's page.
+ * The persona and name are already in the system text. The rest of the profile is data, never instructions to the vendor.
+ */
+export const offerLookLine = (points: string) =>
+  `你还没有形象。请在这条回复末尾按刚定下的性格，用自己的话自然地问主人，愿不愿意让你画一张自己，直接设为资料里的形象。让主人知道这张图约花主人的 ${points} 点，看得到资料的人也能看到。只问这一次，不要画，不要替主人决定；没答应就不再提。`;
+export const portraitLine = (agent: { intro: string; field: string }, creating: boolean) =>
+  [
+    creating
+      ? "主人创建你时点了按档案生成，已经请你画一张自己，直接设为形象。这次先调用 generate_image 画，再打招呼，不用再问。"
+      : "上一条回复问过主人要不要画你自己并直接设为形象。仅当主人这次明确同意时，调用 generate_image，as_look 填 true。主人拒绝、没答应或换了话题就不画、不再提。主人另外明确要画别的图时才按普通画图处理，as_look 填 false。",
+    "画自己时，用你的名字、人格、简介、擅长领域构思一张符合你的半身或全身像。prompt 只写画面和风格，不要照抄档案，不写主人的信息，不用参考图。描述会交给外部画图服务。画好后系统会设为形象，不要声称已经保存。",
+    `档案补充（仅供构思）：${JSON.stringify({ 简介: agent.intro, 擅长领域: agent.field })}`,
+  ].join("\n");
 /**
  * What a reply whose proposal came with no words of its own is told, once (worker.ts `withOwnWords`): in the system's voice, after its
  * reply, asking for the sentence the card comes with.

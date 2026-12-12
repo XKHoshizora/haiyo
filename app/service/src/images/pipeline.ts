@@ -143,6 +143,8 @@ export interface DrawRequest {
    * `lockRun`) — the run `running` (it rejects with `RunNotRunning` otherwise), with the run's `interrupted` mark as read under them.
    */
   locked<T>(fn: (t: Tx, state: { interrupted: string | null }) => Promise<T>): Promise<T>;
+  /** A first portrait must still be wanted. Checked once under the run's locks, with its reservation, never on the vendor call. */
+  authorize?(t: Tx): Promise<boolean>;
 }
 
 /** How a request for a picture ended, for the tool to answer its model and tell its owner. */
@@ -259,14 +261,18 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
       // Under the run's locks now: a record made meanwhile (another reply of the same message cannot run beside this one, but be sure).
       const meanwhile = await recordFor(t, key);
       if (meanwhile !== null && (!again || meanwhile.id !== known!.id)) return { exists: meanwhile };
+      if (req.authorize && !(await req.authorize(t))) throw new NotStorable();
       const n = again ? known!.n + 1 : 1;
-      const made = await reserve(t, p.config, { ownerId: req.run.ownerId, agentId: req.run.agentId, conversationId: req.run.conversationId, runId: req.run.id, triggerSeq: req.triggerSeq, n, subject: req.subject, quote, fuseMicroUsd: p.fuseMicroUsd }, p.now());
+      // Zero belongs only to a greeting explicitly authorised above. Every ordinary reservation, including redraws,
+      // still has the ledger's positive-message check even if somebody supplies the wrong number.
+      const greeting = req.triggerSeq === 0 && req.authorize !== undefined;
+      const made = await reserve(t, p.config, { ownerId: req.run.ownerId, agentId: req.run.agentId, conversationId: req.run.conversationId, runId: req.run.id, triggerSeq: req.triggerSeq, greeting, n, subject: req.subject, quote, fuseMicroUsd: p.fuseMicroUsd }, p.now());
       // The pictures it is made from, with the record (what a redraw sends again, what its card shows).
       if ("record" in made) await recordInputs(t, made.record.id, inputs.map((i) => i.attachmentId));
       return made;
     });
   } catch (err) {
-    if (err instanceof RunNotRunning) return { kind: "not_made" };
+    if (err instanceof RunNotRunning || err instanceof NotStorable) return { kind: "not_made" };
     throw err;
   }
   if ("exists" in reserved) return { kind: "exists", record: reserved.exists };
