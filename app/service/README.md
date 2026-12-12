@@ -3758,7 +3758,8 @@ speech, image or video model…).
 | `pdf` | `gpt-4o`, `gpt-4.1`, `gpt-5`, `gpt-6`, `claude` or `gemini` |
 | `reasoning` | `gpt-5`, `gpt-6`, `gemini-2.5`, `gemini-3`, `thinking`, `reason`, `deepseek-r`, `qwq`, `-m2` or `-m3` (MiniMax's M series); or it starts with `o1`, `o3` or `o4` (so does its last `/` part: `openai/o3`); or `claude`, except `claude-2`, `claude-3-haiku`, `claude-3-opus`, `claude-3-sonnet`, `claude-3-5`, `claude-3.5` and `claude-instant` |
 
-**The hourly catalogue refresh**. Each service process starts on both vendored files. Once ready, it fetches
+**The hourly catalogue refresh**. Each service process starts on both vendored files. Once ready, each waits
+a random part of the first minute so a rollout spreads the first downloads out. The process then fetches
 `https://models.dev/models.json` and `https://models.dev/api.json` in the background, one after the other, without
 credentials. The outbound guard checks the addresses, refuses redirects and limits each response to 40 MiB. It
 allows 30 seconds without progress and the pair has 60 seconds in all. No request waits for a refresh.

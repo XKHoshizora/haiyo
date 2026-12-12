@@ -264,6 +264,8 @@ export interface BuildOptions {
   allowInsecureLocal?: boolean;
   /** Tests only: supplying a fetcher asks for the catalogue timer too. No test downloads a real catalogue. */
   catalogFetch?: typeof fetch;
+  /** Let a test start that first fetch on the next turn without waiting up to a minute for it. */
+  catalogRandom?: () => number;
   /**
    * Tests only: `false` turns the reply worker's background loop off (no polling, no wake-ups); replies then run only
    * when the test calls `app.agentWorker.runOnce()` or `drain()`.
@@ -1358,6 +1360,6 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   await registerAdminClient(app);
 
   // Register last so the first download waits for the other readiness hooks and its timer stops first on close.
-  registerCatalogRefresh(app, config.catalogRefresh, underTest, options.catalogFetch);
+  registerCatalogRefresh(app, config.catalogRefresh, underTest, options.catalogFetch, options.catalogRandom);
   return app;
 }

@@ -174,14 +174,46 @@ describe("the catalogue timer", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
+  it("spreads the first downloads across the minute after readiness even when replicas start together", async () => {
+    vi.useFakeTimers();
+    const first = Fastify();
+    const second = Fastify();
+    const early = vi.fn<typeof fetch>(async () => new Response(null, { status: 503 }));
+    const late = vi.fn<typeof fetch>(async () => new Response(null, { status: 503 }));
+    registerCatalogRefresh(first, config, true, early, () => 0.25);
+    registerCatalogRefresh(second, config, true, late, () => 0.75);
+    await Promise.all([first.ready(), second.ready()]);
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(early).not.toHaveBeenCalled();
+    expect(late).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(early).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(late).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(late).toHaveBeenCalledTimes(1);
+    await Promise.all([first.close(), second.close()]);
+  });
+
+  it("cancels the first download if the app closes during the initial wait", async () => {
+    vi.useFakeTimers();
+    const app = Fastify();
+    const fetcher = vi.fn<typeof fetch>();
+    registerCatalogRefresh(app, config, true, fetcher, () => 0.5);
+    await app.ready();
+    await vi.advanceTimersByTimeAsync(1);
+    await app.close();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
   it("lets the app start, tries again with jitter after failure and stops when the app closes", async () => {
     vi.useFakeTimers();
     const app = Fastify();
     const fetcher = vi.fn<typeof fetch>(async () => new Response(null, { status: 503 }));
-    registerCatalogRefresh(app, config, true, fetcher);
+    registerCatalogRefresh(app, config, true, fetcher, () => 0);
     await app.ready();
     expect(fetcher).not.toHaveBeenCalled();
-    vi.spyOn(Math, "random").mockReturnValue(0);
     await vi.advanceTimersByTimeAsync(0);
     expect(fetcher).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(intervalMs * 0.95 - 1);
@@ -197,7 +229,7 @@ describe("the catalogue timer", () => {
     vi.useFakeTimers();
     const app = Fastify();
     const fetcher = vi.fn<typeof fetch>(serve(nextModels, nextApi));
-    registerCatalogRefresh(app, config, true, fetcher);
+    registerCatalogRefresh(app, config, true, fetcher, () => 0);
     await app.ready();
     await vi.advanceTimersByTimeAsync(0);
     expect(modelHints(added).known).toBe(true);
@@ -215,7 +247,7 @@ describe("the catalogue timer", () => {
     const app = Fastify();
     const warn = vi.spyOn(app.log, "warn");
     const fetcher = vi.fn<typeof fetch>(() => new Promise<Response>(() => {}));
-    registerCatalogRefresh(app, config, true, fetcher);
+    registerCatalogRefresh(app, config, true, fetcher, () => 0);
     await app.ready();
     await vi.advanceTimersByTimeAsync(0);
     await app.close();

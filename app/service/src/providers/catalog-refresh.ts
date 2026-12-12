@@ -181,21 +181,22 @@ export async function refreshCatalog(fetcher: typeof fetch, log: { warn(fields: 
 }
 
 /**
- * Each process keeps its own pair. Start on the next turn after readiness, never on the path to serving a request.
- * One guarded connection of its own (no user's key, no slot taken from a reply), one attempt at a time. A fresh
- * wait each time spreads instances out even if they all started together. Tests opt in by giving a fetcher.
+ * Each process keeps its own pair. A rollout can make every instance ready together, before the hourly jitter
+ * has had a chance to spread them out. Serve the vendored pair while waiting a random part of the first minute.
+ * One guarded connection of its own (no user's key, no slot taken from a reply), one attempt at a time. Tests
+ * opt in by giving a fetcher and can choose each wait without changing the random draws of the rest of the app.
  */
-export function registerCatalogRefresh(app: FastifyInstance, config: Config["catalogRefresh"], underTest: boolean, fetcher?: typeof fetch): void {
+export function registerCatalogRefresh(app: FastifyInstance, config: Config["catalogRefresh"], underTest: boolean, fetcher?: typeof fetch, random = Math.random): void {
   if (!config.enabled || (underTest && !fetcher)) return;
   const get = fetcher ?? guardedFetch({ calls: createSlots(1), timeoutMs: 30_000, maxResponseBytes: LIMITS.maxBytes });
   const stop = new AbortController();
   let timer: NodeJS.Timeout | undefined;
   const tick = async () => {
     await refreshCatalog(get, app.log, stop.signal);
-    if (!stop.signal.aborted) timer = setTimeout(tick, Math.round(config.intervalMs * (0.95 + Math.random() * 0.1))).unref();
+    if (!stop.signal.aborted) timer = setTimeout(tick, Math.round(config.intervalMs * (0.95 + random() * 0.1))).unref();
   };
   app.addHook("onReady", async () => {
-    timer = setTimeout(tick, 0).unref();
+    timer = setTimeout(tick, Math.floor(random() * 60_000)).unref();
   });
   app.addHook("onClose", async () => {
     clearTimeout(timer);

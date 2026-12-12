@@ -7,7 +7,7 @@ import { useApp } from "./helpers/harness.ts";
  * too: readiness must not wait for a download, and even with the worker off the catalogue belongs to the app.
  */
 const fetcher = vi.fn<typeof fetch>(() => new Promise<Response>(() => {}));
-const { app } = useApp({ agentWorker: false, env: { CATALOG_REFRESH: '{"enabled":true}' }, catalogFetch: fetcher });
+const { app } = useApp({ agentWorker: false, env: { CATALOG_REFRESH: '{"enabled":true}' }, catalogFetch: fetcher, catalogRandom: () => 0 });
 
 it("the service is ready while its first catalogue download is still waiting", async () => {
   await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
