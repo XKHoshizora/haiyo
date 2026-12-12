@@ -141,3 +141,18 @@ Rules 2 and 5 above already carry its two largest points (an Agent's explicit @ 
   turns drained, claimers stopped; leases, reservations, deferred callers and external waits carried and re-authorised; closed rooms
   converted too; ordinary groups' judgement cursor starts at their current sequence (old messages never become requests); past
   charges untouched. The Down refuses, changing nothing, wherever a group's origin or fit is uncertain.
+
+## The owner's rulings on the first version (2026-12-13) — these replace what is above where they differ
+
+1. **Leaving is the leaver's choice.** 「退出群聊」 for someone with Agents in the group asks one thing: 「我和我的 Agent 一起退出」 or
+   「只有我退出，Agent 留下」 (then they keep watching). Someone with no Agent there just leaves.
+2. **Removing someone is the remover's choice.** 「连同 TA 的 Agent 一起移出」 or 「只移出本人」 (their Agents stay and they watch).
+3. **No strictness about a draft and a new reader.** The "plan once more or drop" rule of the first review is NOT built: a reply
+   under way is posted as it was planned, whoever joined meanwhile — as a person's own message would be.
+4. **An Agent is not held to what was said after it joined.** The restriction is removed: asked about earlier talk (「总结一下上面的
+   讨论」), an Agent can read it. How far (controller's ruling, the one line that keeps this from being a way around a person's own
+   view): for a person's request, the Agent may read what THAT PERSON can see in the group; for a turn nobody in particular asked for
+   (a volunteer, a judged turn), what its own stay shows, as today. People are unchanged: a newcomer sees from their arrival on.
+   Still kept, silently: nothing said in a group before it was converted is swept into memory after the fact.
+5. **The least to make a group, said in one sentence: pick at least two** (people or Agents; when only Agents are picked, one is
+   mine). With me in it that is three who can speak, as in WeChat; with only Agents it is two Agents and their owners watching.
