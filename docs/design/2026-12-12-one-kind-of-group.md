@@ -157,7 +157,9 @@ Rules 2 and 5 above already carry its two largest points (an Agent's explicit @ 
 5. **The least to make a group, said in one sentence: pick at least two** (people or Agents; when only Agents are picked, one is
    mine). With me in it that is three who can speak, as in WeChat; with only Agents it is two Agents and their owners watching.
 6. **Picking one opens the conversation with them** (as WeChat does): one person → my chat with them; one Agent → my chat with
-   it (or its card when it is someone else's and I have no chat with it yet). No group is made. Two or more → a group.
+   it — also someone else's Agent I have never talked to (owner's ruling: 「还没聊过也应该打开对话」): the conversation opens; where that
+   Agent's owner must first allow it, the open conversation shows that and the one tap that asks, in place of the composer — never
+   a card or a refusal instead of the conversation. No group is made. Two or more → a group.
 7. **Rule 4's line is confirmed:** for a person's request an Agent reads what that person can see.
 8. **An alert belongs to the moment the message was sent.** Whoever was a member when a message was posted is alerted for it, even
    if they left, were removed or became a watcher before the alert went out — 「那一刻我还在群里，理应收到消息提醒」. So the first
