@@ -144,8 +144,8 @@ describe("sendFile", () => {
     await expect(actions.retrySend("tx-1")).resolves.toMatchObject({ ok: true, clientTxn: "tx-1" });
     expect(up.uploadAttachment).toHaveBeenCalledTimes(1);
     expect(sendMessage).toHaveBeenCalledTimes(2);
-    expect(sendMessage.mock.calls[1]).toEqual(sendMessage.mock.calls[0]);
-    expect(sendMessage.mock.calls[1][1]).toEqual({ clientTxn: "tx-1", attachmentId: ATT(1).id });
+    expect(sendMessage.mock.calls[1][0]).toEqual(sendMessage.mock.calls[0][0]);
+    expect(sendMessage.mock.calls[1][1]).toEqual({ ...sendMessage.mock.calls[0][1], retry: true });
   });
 
   it("cannot_send on upload fails the file and shows the hold", async () => {

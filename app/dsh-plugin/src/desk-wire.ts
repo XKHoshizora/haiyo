@@ -14,6 +14,8 @@ export const TURN_BODY_MAX = 256_000;
 
 /** A finished desk turn: whose, under which binding it was made, which turn, when it ended, what was said and answered. */
 export interface WireTurn {
+  requestId?: string;
+  end?: "completed" | "stopped" | "failed";
   agentId: string;
   connectionId: string;
   generation: number;
@@ -26,6 +28,7 @@ export interface WireTurn {
 
 /** One request's share of a turn. */
 export interface TurnPart {
+  last?: boolean;
   more: number;
   said: string;
   answer: string | null;
@@ -35,13 +38,14 @@ export interface TurnPart {
  * The operation's fields, in the order they are signed (after the connection, its generation and the signature's time — `signedBody`).
  * The turn's own time is `endedAt`: the payload's `at` is the signature's, which the site checks is fresh, and a turn may wait for days.
  */
-export const turnFields = (t: Pick<WireTurn, "agentId" | "turn" | "endedAt">, p: TurnPart) => ({
+export const turnFields = (t: Pick<WireTurn, "agentId" | "turn" | "endedAt" | "requestId" | "end">, p: TurnPart) => ({
   agentId: t.agentId,
   turn: t.turn,
   more: p.more,
   endedAt: t.endedAt,
   said: p.said,
   answer: p.answer,
+  ...(t.requestId ? { requestId: t.requestId, end: t.end, last: p.last ?? false } : {}),
 });
 
 /** A signature's time as `toISOString` writes every time of these years: 24 characters. */
@@ -111,6 +115,9 @@ export function partsOf(t: WireTurn, max = TURN_BODY_MAX): TurnPart[] {
     }
     if (i === s0 && a === null) throw new Error("a turn's fixed fields leave no room");
     parts.push({ more, said: said.slice(s0, i).join(""), answer: a });
-    if (i === said.length && (answer === null || j === answer.length)) return parts;
+    if (i === said.length && (answer === null || j === answer.length)) {
+      if (t.requestId) parts[parts.length - 1]!.last = true;
+      return parts;
+    }
   }
 }

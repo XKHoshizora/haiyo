@@ -13,6 +13,7 @@ import { asksOf, incomingErrands, launchBillingOf, othersErrands, type WaitingNo
 import { CHECK_FAILURES, CLOSE_REVOKED, CLOSE_TRY_LATER, type CancelReason, type HubControl, type IssueToken, type LaunchReport, type RenderRun, type RunOfferFrame } from "./contracts.ts";
 import { profileOf, type ExternalProfile } from "./profile.ts";
 import { canReply, PRODUCT_BEFORE_PRODUCTS, type Product } from "./kind.ts";
+import { expireDesk } from "./desk.ts";
 import { AGENT_ERROR, CAPPED, DEADLINES, KEY_REFUSED, leaveAsWaiting, postSecondsOf, stampDeadlines, sweepExternal, SWEEP_EVERY_MS, type CancelRun } from "./sweep.ts";
 import { issueRunToken } from "./tokens.ts";
 import { runPartyDisabledSql } from "../../principals/active.ts";
@@ -195,6 +196,17 @@ class NotRendered extends Error {
 }
 
 export class ExternalHub implements HubControl {
+  deskWake(agentId: string): void {
+    for (const [socket, ids] of this.agents) {
+      if (!ids.has(agentId)) continue;
+      try {
+        socket.send({ type: "desk.wake", agentId, socketSeq: socket.socketSeq });
+      } catch {
+        // The signed poll will find the same work after reconnect. A missed hint cannot fail a committed send.
+      }
+    }
+  }
+
   private readonly sessions = new Map<string, Session>();
   /** Each socket's Agents as its `ready` listed them, less those detached since (`revoke` with an Agent): what `online(agentId)` reads. */
   private readonly agents = new Map<Session, Set<string>>();
@@ -799,6 +811,7 @@ export class ExternalHub implements HubControl {
               [connectionId, agentId],
             )
           ).rowCount ?? 0;
+    if (agentId) this.deskWake(agentId);
     const whole = agentId === undefined || serves === 0;
     // The offers to cancel: those the caller read under the binding's lock (review #6: never what a replacement accepted after its
     // commit); else its running runs now — the Agent's (by its id), or the connection's.
@@ -859,6 +872,7 @@ export class ExternalHub implements HubControl {
   async sweep(): Promise<number> {
     const pass = (async () => {
       const ended = await sweepExternal(this.deps.db, this.deps.port, this.deps.config.external, { log: this.deps.log, cancel: this.cancel });
+      await expireDesk(this.deps.db);
       await this.offerEach();
       return ended;
     })();

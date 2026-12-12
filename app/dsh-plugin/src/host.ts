@@ -135,6 +135,8 @@ export function createHost(ctx: HostContext, config: unknown, deps: HostDeps): {
     if (!isRecord(m) || typeof m.op !== "string") return;
     const id = typeof m.id === "number" ? m.id : null;
     switch (m.op) {
+      case "desk-wake":
+        return desk.remote.wake(typeof m.agentId === "string" ? m.agentId : undefined);
       case "llm":
         if (id !== null && isRecord(m.options)) runModel(id, m.options as unknown as ModelRequest);
         return;
@@ -209,7 +211,11 @@ export function createHost(ctx: HostContext, config: unknown, deps: HostDeps): {
     try {
       if (name === "routes") return pageOk(await listRoutes(llm(), defaultRoute()));
       if (name === "desk-start") return pageOk(await desk.start(payload));
-      if (name === "desk-status") return pageOk(desk.status());
+      if (name === "desk-switch") return pageOk({ ok: await desk.remote.toggle(payload) });
+      if (name === "desk-status") {
+        const status = desk.status();
+        return pageOk({ ...status, remote: desk.remote.status(), writeFailed: status.writeFailed || desk.remote.writeFailed });
+      }
       if (name === "set-route") {
         const route = routeOf(payload);
         // Only a provider DSH has registered (its catalogue is advisory: any model name of it is passed on).

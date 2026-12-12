@@ -34,6 +34,7 @@ export type Notice = "revoked" | "replaced" | "too_old" | "product";
 export type PairView = { state: "idle" | "waiting" | "connected" | "void" | "expired" } | { state: "failed"; why: "paired_other" | "not_private" };
 
 export interface AppDeps {
+  deskWake?(agentId?: string): void;
   config: WorkerConfig;
   /** The model bridge to the main thread, and the app's current default route there. */
   model: ModelCall;
@@ -151,6 +152,7 @@ export class WorkerApp {
   /** One of the main thread's desk requests (docs/design/2026-12-12-dsh-native-session.md); never rejects. */
   async desk(name: DeskName | string, payload: unknown): Promise<PageResult> {
     try {
+      if (name === "exchange") return pageOk(await this.chat.exchange(payload));
       if (name === "self") return pageOk(await this.chat.self(payload));
       if (name === "turn") return pageOk(await this.chat.turn(payload));
       return pageFail("haiyo/unknown");
@@ -198,6 +200,7 @@ export class WorkerApp {
 
   private onClientEvent(k: StoredKey, client: ConnectorClient, e: ClientEvent): void {
     if (this.clients.get(k.connectionId) !== client) return;
+    if (e.type === "ready" || e.type === "desk.wake") this.d.deskWake?.(typeof e.agentId === "string" ? e.agentId : undefined);
     if (e.type === "answered") this.state.countAnswer();
     else if (e.type === "run_failed") this.d.log("info", `run failed code=${String(e.code)}`);
     else if (e.type === "ready" || e.type === "socket_closed") this.d.log("info", `socket ${e.type}${typeof e.code === "number" ? ` code=${e.code}` : ""}`);

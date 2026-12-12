@@ -67,7 +67,7 @@ if (port !== null && site !== null && dataDir !== null) {
   } catch {
     // the key store says so when it cannot keep a key
   }
-  const app = new WorkerApp({ config: { site, dataDir }, model, defaultRoute, log });
+  const app = new WorkerApp({ config: { site, dataDir }, model, defaultRoute, log, deskWake: (agentId) => send({ op: "desk-wake", agentId }) });
 
   port.on("message", (m: unknown) => {
     if (!isRecord(m) || typeof m.id !== "number") return;
@@ -85,7 +85,7 @@ if (port !== null && site !== null && dataDir !== null) {
       const id = m.id;
       void app.page(m.name, m.payload).then((result) => send({ op: "reply", id, result }));
     } else if (m.op === "desk" && typeof m.name === "string") {
-      // (The desk session) the main thread's two signed requests: who the Agent is, and a finished turn.
+      // (The desk session) the Host's requests for a profile, a recording or a desk exchange.
       const id = m.id;
       void app.desk(m.name, m.payload).then((result) => send({ op: "reply", id, result }));
     }

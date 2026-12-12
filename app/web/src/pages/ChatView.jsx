@@ -15,6 +15,7 @@ import { AgentModelSwitch } from "./ModelPicker.jsx";
 import { MarkdownView, NEWEST_NEAR } from "../ui/markdownView.jsx";
 import { withoutBidiControls } from "../ui/markdownRules.js";
 import { REVEAL_FINISH_MS } from "../ui/reveal.js";
+import { DeskFact, useDesk } from "./Desk.jsx";
 import { MessageItem } from "./Messages.jsx";
 import { GrowContext, ImageViewerProvider } from "../ui/ImageViewer.jsx";
 import {
@@ -222,6 +223,7 @@ export function ChatView({ conv }) {
   const subtitle = convSubtitle(state, conv);
   const counts = groupCounts(state, conv);
   const agent = agentChat ? state.agents[conv.agentId] ?? null : null;
+  const remote = useDesk(!showHits && agent?.external?.product === "deepseek_harness" ? conv.id : null, listRef, conv.messages);
   const run = agentChat && !detached ? conv.run : null;
   // An external Agent's reply shows as being written only once its run is running (§2.5, `runActive`); its owner reads where it is meanwhile.
   const replying = isReplying(run, Boolean(agent?.external));
@@ -717,6 +719,7 @@ export function ChatView({ conv }) {
         </div>
       </header>
 
+      <DeskFact desk={remote} name={agent?.name} />
       {isSocialConv(conv) && (
         // Who watches this conversation (design §2): a participant always reads the disclosure, the supervising owner what their words become.
         <p className="social-note" role="note" data-testid="social-note">
@@ -786,7 +789,7 @@ export function ChatView({ conv }) {
               ) : whisper ? (
                 <Whisper key={`w:${whisper.id}`} whisper={whisper} conv={conv} />
               ) : (
-                <MessageItem key={msg.id} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={arrivals.get(msg.id) ?? null} pictureRedrawing={Boolean(msg.pictureFailed) && redrawing.has(`${msg.from}:${msg.pictureFor}`)} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : quote} onJump={jumpTo} />
+                <MessageItem key={msg.id} remote={remote} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={arrivals.get(msg.id) ?? null} pictureRedrawing={Boolean(msg.pictureFailed) && redrawing.has(`${msg.from}:${msg.pictureFor}`)} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : quote} onJump={jumpTo} />
               ),
             )}
             {failedRun && <RunStatusLine key={failedRun.id} conv={conv} run={failedRun} />}

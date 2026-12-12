@@ -122,6 +122,7 @@ function fakeSite(steps: string[] = []) {
         return site.self;
       }
       const p = payload as Record<string, any>;
+      if (name === "exchange") return pageOk({ connectionId: p.connectionId, generation: p.generation, topic: 1, epoch: 0, enabled: false, renewed: false, deliver: null });
       turns.push(p);
       inFlight += 1;
       site.maxInFlight = Math.max(site.maxInFlight, inFlight);
@@ -177,6 +178,458 @@ describe("the desk session, on the main thread", () => {
     d.load();
     return d;
   };
+  /**
+   * A real Desk, including its waiting file. Native queue ids are deliberately different from request ids. The first item belongs
+   * to the native window. Reusing that id or cancelling merely because a session is running would disturb somebody else's input.
+   */
+  function remote() {
+    const ctl = dsh.services.sessionController;
+    const queue = [{ id: "local", rpcId: "other" }];
+    const changes: string[] = [];
+    const reports: string[] = [];
+    let n = 0;
+    let next = "r-1";
+    let renew = true;
+    let enabled = false;
+    let epoch = 0;
+    let topic = 0;
+    let session: string | null = null;
+    dsh.services.permissionPreset = { mode: "full-access" };
+    ctl.prompt = (op: any, signal: AbortSignal) => {
+      assert.ok(signal && !signal.aborted);
+      assert.equal(op.mode, "queue");
+      assert.equal(op.content.length, 1);
+      assert.equal(op.content[0].type, "text");
+      const kept = JSON.parse(readFileSync(join(dir, "desk-remote.json"), "utf8"));
+      assert.equal(kept["a-1"].attempt.requestId, op.requestId);
+      queue.push({ id: "queued", rpcId: op.requestId });
+      n++;
+      return { accepted: true };
+    };
+    ctl.state = (_op: unknown, signal: AbortSignal) => {
+      assert.ok(signal && !signal.aborted);
+      return { running: true, queue };
+    };
+    ctl.updateQueue = (op: any, signal: AbortSignal) => {
+      assert.ok(signal && !signal.aborted);
+      assert.equal(op.action.kind, "remove");
+      changes.push(op.itemId);
+      queue.splice(queue.findIndex((i) => i.id === op.itemId), 1);
+      return { accepted: true };
+    };
+    ctl.cancel = () => { changes.push("cancel"); };
+    const normal = site.ask;
+    site.ask = async (name, payload) => {
+      if (name !== "exchange") return normal(name, payload);
+      const op = payload as any;
+      if (typeof op.enabled === "boolean") {
+        enabled = op.enabled;
+        epoch++;
+      }
+      if (op.report) reports.push(op.report);
+      const deliver = op.take && enabled && next ? { requestId: next, text: "1", session } : null;
+      if (deliver) next = "";
+      return pageOk({ connectionId: "c-1", generation: 1, epoch, topic, enabled, serverNow: 0, leaseUntil: 45_000, renewed: !!op.requestId && renew, deliver });
+    };
+    return { queue, changes, reports, count: () => n, stop: () => { renew = false; },
+      again: (id: string, boundary: number, target: string | null = null) => { next = id; topic = boundary; session = target; } };
+  }
+
+  test("the session opened on the computer survives restart before its first turn and receives the phone send", async () => {
+    const f = remote();
+    const first = desk();
+    assert.ok((await first.start({ agentId: "a-1" })).ok);
+    first.dispose();
+    const second = desk();
+    await second.remote.toggle({ agentId: "a-1", enabled: true });
+    await flush();
+    assert.equal(f.count(), 1);
+    assert.equal(dsh.created.length, 1);
+  });
+
+  test("a reset forgets the opener on disk even when the old session records first and no phone send is waiting", async () => {
+    const f = remote();
+    const d = desk();
+    await d.remote.toggle({ agentId: "a-1", enabled: true });
+    await flush();
+    f.queue.pop();
+    f.again("", 7);
+    turnOf(d, "s-1", 1, "1", null);
+    await flush();
+    turnOf(d, "s-1", 2, "2", null);
+    await flush();
+    const saved = JSON.parse(readFileSync(join(dir, "desk-remote.json"), "utf8"))["a-1"];
+    assert.equal(saved.topic, 7);
+    assert.equal(saved.sessionId, undefined);
+    f.again("r-2", 7);
+    d.remote.wake("a-1");
+    await flush();
+    assert.equal(dsh.created.length, 2);
+  });
+
+  test("a crash after the site enables and before its reply reconciles to off on the next load", async () => {
+    remote();
+    const ask = site.ask;
+    const changes: boolean[] = [];
+    site.ask = async (name, payload) => {
+      const result = await ask(name, payload);
+      const op = payload as any;
+      if (name === "exchange" && typeof op.enabled === "boolean") {
+        changes.push(op.enabled);
+        if (op.enabled) return new Promise(() => {});
+      }
+      return result;
+    };
+    void desk().remote.toggle({ agentId: "a-1", enabled: true });
+    await flush();
+    desk();
+    await flush();
+    assert.deepEqual(changes, [true, false]);
+  });
+
+  test("a passing refusal of a signed poll never forgets an enabled switch", async () => {
+    const f = remote();
+    const ask = site.ask;
+    let refused = false;
+    site.ask = (name, payload) => {
+      if (name === "exchange" && (payload as any).take && !refused) {
+        refused = true;
+        return Promise.resolve(pageOk({ refused: "not_allowed" }));
+      }
+      return ask(name, payload);
+    };
+    const d = desk();
+    await d.remote.toggle({ agentId: "a-1", enabled: true });
+    await flush();
+    assert.equal(f.count(), 0);
+    clock.advance(15_000);
+    await flush();
+    assert.equal(f.count(), 1);
+  });
+
+  test("a failed off is retried while a claimed turn still waits for its end", async () => {
+    const f = remote();
+    const d = desk();
+    await d.remote.toggle({ agentId: "a-1", enabled: true });
+    await flush();
+    f.queue.pop();
+    d.onSessionEvent({ id: "s-1" }, starts(1));
+    d.onSessionEvent({ id: "s-1" }, typed("1"));
+    await flush();
+    const ask = site.ask;
+    let offs = 0;
+    site.ask = (name, payload) => {
+      if (name === "exchange" && (payload as any).enabled === false && ++offs === 1) return Promise.resolve(pageOk({ refused: "unavailable" }));
+      return ask(name, payload);
+    };
+    await d.remote.toggle({ agentId: "a-1", enabled: false });
+    await flush();
+    clock.advance(15_000);
+    await flush();
+    assert.equal(offs, 2);
+    assert.deepEqual(f.changes, ["cancel"]);
+  });
+
+  test("a take always carries the epoch the Host enabled even if the site changes before it arrives", async () => {
+    remote();
+    const ask = site.ask;
+    const epochs: number[] = [];
+    site.ask = async (name, payload) => {
+      if (name === "exchange" && (payload as any).take) epochs.push((payload as any).epoch);
+      return ask(name, payload);
+    };
+    await desk().remote.toggle({ agentId: "a-1", enabled: true });
+    await flush();
+    assert.deepEqual(epochs, [1]);
+  });
+
+  test("the switch is off by default, full access is a fact, one wake submits once and stopping removes only our queue item by id", async () => {
+    const f = remote();
+    const d = desk();
+    d.remote.wake("a-1");
+    await flush();
+    assert.equal(f.count(), 0);
+    assert.equal(await d.remote.toggle({ agentId: "a-1", enabled: true }), true);
+    d.remote.wake("a-1");
+    await flush();
+    assert.equal(f.count(), 1);
+    assert.equal(d.remote.mode(), "full");
+    f.stop();
+    d.remote.wake("a-1");
+    await flush();
+    assert.deepEqual(f.changes, ["queued"]);
+    assert.deepEqual(f.reports, ["stopped"]);
+    assert.equal(f.queue.length, 1);
+  });
+
+  test("only the matching user event owns cancellation, and the recorder carries that request once through the last part", async () => {
+    const f = remote();
+    const d = desk();
+    await d.remote.toggle({ agentId: "a-1", enabled: true });
+    await flush();
+    f.queue.pop();
+    const s = { id: "s-1" };
+    d.onSessionEvent(s, starts(1));
+    d.onSessionEvent(s, typed("1"));
+    await flush();
+    assert.ok(f.reports.includes("claimed"));
+    await d.remote.toggle({ agentId: "a-1", enabled: false });
+    await flush();
+    assert.deepEqual(f.changes, ["cancel"]);
+    d.onSessionEvent(s, ends(1, "aborted"));
+    d.onSessionEvent(s, starts(2));
+    await flush();
+    assert.equal(site.turns[0]?.requestId, "r-1");
+    assert.equal(site.turns[0]?.last, true);
+    assert.equal(site.turns[0]?.end, "stopped");
+    assert.equal(f.changes.length, 1);
+  });
+
+  test("a restart resumes the remembered session, reconciles a persisted attempt without resubmission, and a changed topic creates another", async () => {
+    const f = remote();
+    const first = desk();
+    await first.remote.toggle({ agentId: "a-1", enabled: true });
+    await flush();
+    const old = dsh.agents.get("s-1");
+    dsh.agents.clear();
+    let resumes = 0;
+    dsh.services.sessionController.resolveAgent = () => { resumes++; return { agent: old }; };
+    // A crash has no dispose hook. Keep the first clock still and load the files as another process would.
+    const second = desk();
+    await flush();
+    assert.equal(resumes, 1);
+    assert.equal(f.count(), 1);
+    assert.deepEqual(f.changes, ["queued"]);
+    f.again("r-2", 3);
+    second.remote.wake("a-1");
+    await flush();
+    assert.equal(dsh.created.length, 2);
+    assert.equal(f.count(), 2);
+  });
+
+  for (const nativeFirst of [true, false]) {
+    test(nativeFirst ? "native input before the desk claim leaves the turn running and records only the matched occurrence"
+      : "native input after the desk claim also keeps the turn out of cancellation", async () => {
+      const f = remote();
+      const d = desk();
+      await d.remote.toggle({ agentId: "a-1", enabled: true });
+      await flush();
+      const s = { id: "s-1" };
+      f.queue.pop();
+      d.onSessionEvent(s, starts(3));
+      const local = typed("2");
+      (local.data.source as any).rpcId = "local";
+      for (const e of nativeFirst ? [local, typed("1")] : [typed("1"), local]) d.onSessionEvent(s, e);
+      await flush();
+      f.stop();
+      d.remote.wake("a-1");
+      await flush();
+      d.onSessionEvent(s, ends(3));
+      await flush();
+      assert.equal(f.changes.length, 0);
+      assert.ok(f.reports.includes("mixed"));
+      assert.equal(site.turns.length, 1);
+      assert.equal(site.turns[0]?.requestId, "r-1");
+      assert.ok(site.turns[0]?.said === "1");
+    });
+  }
+
+  test("a mixed claim is left alone on unload too", async () => {
+    const f = remote();
+    const d = desk();
+    await d.remote.toggle({ agentId: "a-1", enabled: true });
+    await flush();
+    f.queue.pop();
+    const s = { id: "s-1" };
+    d.onSessionEvent(s, starts(1));
+    d.onSessionEvent(s, typed("1"));
+    const native = typed("1");
+    (native.data.source as any).rpcId = "other";
+    d.onSessionEvent(s, native);
+    d.dispose();
+    assert.equal(f.changes.length, 0);
+  });
+
+  test("stop in the gap between claim and the user event retains its target until that turn ends", async () => {
+    const f = remote();
+    const d = desk();
+    await d.remote.toggle({ agentId: "a-1", enabled: true });
+    await flush();
+    const s = { id: "s-1" };
+    d.onSessionEvent(s, starts(5));
+    f.queue.pop();
+    f.stop();
+    d.remote.wake("a-1");
+    await flush();
+    assert.equal(f.changes.length, 0);
+    d.onSessionEvent(s, typed("1"));
+    await flush();
+    assert.deepEqual(f.changes, ["cancel"]);
+    d.onSessionEvent(s, ends(5, "aborted"));
+    await flush();
+    assert.equal(site.turns[0]?.requestId, "r-1");
+  });
+
+  test("a restart with a gap before the next native turn never cancels it on the previous request's proof", async () => {
+    const f = remote();
+    const events: unknown[] = [];
+    dsh.services.sessions.get = (id: string) => ({ id, events });
+    await desk().remote.toggle({ agentId: "a-1", enabled: true });
+    await flush();
+    f.queue.pop();
+    events.push(starts(4), typed("1"), starts(5));
+    desk();
+    await flush();
+    assert.equal(f.changes.length, 0);
+    assert.equal(site.turns.length, 0);
+  });
+
+  test("a late end from a different turn cannot take the active claim's receipt", async () => {
+    const f = remote();
+    const d = desk();
+    await d.remote.toggle({ agentId: "a-1", enabled: true });
+    await flush();
+    f.queue.pop();
+    const s = { id: "s-1" };
+    d.onSessionEvent(s, starts(5));
+    d.onSessionEvent(s, typed("1"));
+    d.onSessionEvent(s, ends(4));
+    d.onSessionEvent(s, ends(5));
+    await flush();
+    assert.equal(site.turns.length, 1);
+    assert.equal(site.turns[0]?.turn, "s-1/5");
+  });
+
+  for (const ended of [false, true]) {
+    test(ended ? "restart reconciles a turn ended while away without cancelling the next native turn"
+      : "restart reconciles a claimed request with the live turn in that session before cancelling", async () => {
+      const f = remote();
+      const events: unknown[] = [];
+      dsh.services.sessions.get = (id: string) => ({ id, events });
+      const first = desk();
+      await first.remote.toggle({ agentId: "a-1", enabled: true });
+      await flush();
+      f.queue.pop();
+      const s = { id: "s-1" };
+      events.push(starts(8), typed("1"));
+      for (const e of events) first.onSessionEvent(s, e);
+      await flush();
+      // No dispose on crash. While the Host was away the native app may have finished and taken a different input.
+      if (ended) events.push(ends(8), starts(9), typed("2"));
+      const second = desk();
+      await flush();
+      assert.deepEqual(f.changes, ended ? [] : ["cancel"]);
+      if (!ended) second.onSessionEvent(s, ends(8, "aborted"));
+      await flush();
+      assert.equal(site.turns[0]?.requestId, "r-1");
+      assert.equal(site.turns[0]?.turn, "s-1/8");
+      assert.equal(f.count(), 1);
+    });
+  }
+
+  test("a stop aborts an outstanding submission and removes its own splice even before the prompt call settles", async () => {
+    const f = remote();
+    let aborted = false;
+    const ctl = dsh.services.sessionController;
+    const submit = ctl.prompt;
+    ctl.prompt = (op: any, signal: AbortSignal) => {
+      submit(op, signal);
+      return new Promise((resolve) => signal.addEventListener("abort", () => {
+        aborted = true;
+        resolve({ accepted: true });
+      }));
+    };
+    const d = desk();
+    await d.remote.toggle({ agentId: "a-1", enabled: true });
+    await flush();
+    await d.remote.toggle({ agentId: "a-1", enabled: false });
+    await flush();
+    assert.equal(aborted, true);
+    assert.deepEqual(f.changes, ["queued"]);
+    assert.equal(f.count(), 1);
+  });
+
+  test("a stop racing removal cancels only a matching claim and the following native turn stays untouched", async () => {
+    const f = remote();
+    const d = desk();
+    await d.remote.toggle({ agentId: "a-1", enabled: true });
+    await flush();
+    const s = { id: "s-1" };
+    dsh.services.sessionController.updateQueue = async () => {
+      f.queue.pop();
+      d.onSessionEvent(s, starts(12));
+      d.onSessionEvent(s, typed("1"));
+      d.onSessionEvent(s, ends(12));
+      d.onSessionEvent(s, starts(13));
+      return { accepted: false };
+    };
+    f.stop();
+    d.remote.wake("a-1");
+    await flush();
+    assert.equal(f.changes.length, 0);
+    assert.equal(site.turns[0]?.requestId, "r-1");
+  });
+
+  test("when the attempt cannot be saved the controller receives nothing", async () => {
+    const f = remote();
+    const d = desk();
+    dsh.hooks.onRename = () => mkdirSync(join(dir, "desk-remote.json.new"));
+    await d.remote.toggle({ agentId: "a-1", enabled: true });
+    await flush();
+    assert.equal(d.remote.writeFailed, true);
+    assert.equal(f.count(), 0);
+    assert.ok(f.reports.includes("failed"));
+  });
+
+  test("a disposed Host may remove its splice but can never overwrite the next Host's attempt file", async () => {
+    const f = remote();
+    const d = desk();
+    await d.remote.toggle({ agentId: "a-1", enabled: true });
+    await flush();
+    d.dispose();
+    const file = join(dir, "desk-remote.json");
+    writeFileSync(file, "{}");
+    await flush();
+    assert.deepEqual(f.changes, ["queued"]);
+    assert.equal(readFileSync(file, "utf8") === "{}", true);
+  });
+
+  test("an hour of renewals keeps the task alive then the site's last lease expires even with a different clock", async () => {
+    const f = remote();
+    const ask = site.ask;
+    site.ask = async (name, payload) => {
+      const result = await ask(name, payload);
+      if (name === "exchange" && result.ok) Object.assign(result.value as object, { serverNow: 80_000, leaseUntil: 125_000 });
+      return result;
+    };
+    const d = desk();
+    await d.remote.toggle({ agentId: "a-1", enabled: true });
+    await flush();
+    for (let beat = 0; beat < 240; beat++) {
+      clock.advance(15_000);
+      await flush();
+    }
+    site.ask = () => new Promise(() => {});
+    clock.advance(44_999);
+    await flush();
+    assert.equal(f.changes.length, 0);
+    clock.advance(1);
+    await flush();
+    assert.deepEqual(f.changes, ["queued"]);
+  });
+
+  test("a silent site cannot keep an input queued and an unrelated native turn is never cancelled", async () => {
+    const f = remote();
+    const d = desk();
+    await d.remote.toggle({ agentId: "a-1", enabled: true });
+    await flush();
+    d.onSessionEvent({ id: "s-1" }, starts(4));
+    site.ask = () => new Promise(() => {});
+    clock.advance(45_001);
+    await flush();
+    assert.deepEqual(f.changes, ["queued"]);
+  });
+
   const remembered = (at = dir): Record<string, any> => {
     const file = join(at, "desk-sessions.json");
     return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { sessions: Record<string, any> }).sessions : {};
@@ -206,7 +659,7 @@ describe("the desk session, on the main thread", () => {
       assert.equal(agent.active.length, 1);
       assert.equal(agent.active[0]!.spec.interpolate, false);
       assert.equal(agent.active[0]!.spec.text.includes(persona), true);
-      assert.deepEqual(site.asked, ["self"]);
+      assert.deepEqual(site.asked, ["self", "exchange"]);
     });
 
     test("who the Agent is and who is talking, how it calls its owner when he set that, the persona under its heading, the notes under theirs when there are any — nothing else", () => {
@@ -967,13 +1420,14 @@ describe("the desk session, on the main thread", () => {
       const p = JSON.parse(body.payload) as Record<string, any>;
       if (url.endsWith("/chat/read")) return { status: 200, text: async () => JSON.stringify({ agents: [{ agentId: "a-1", name: "小海" }] }) };
       if (url.endsWith("/chat/self")) return { status: 200, text: async () => JSON.stringify({ name: "小海", persona: "", appellation: null, ownerName: "星空", notes: "" }) };
+      if (url.endsWith("/chat/desk")) return { status: 200, text: async () => JSON.stringify({ topic: 1, epoch: 0, enabled: false, renewed: false, deliver: null }) };
       bodies.push(body);
       if (down) return { status: 503, text: async () => "busy" };
       return { status: 200, text: async () => JSON.stringify({ seqs: [p.more + 1] }) };
     };
     let listed = old;
     const chat = new OwnChat({ site: "https://haiyo.test", keys: () => [listed], exactKey: (c, g) => keys.find((k) => k.connectionId === c && k.generation === g) ?? null, fetch, now: () => NOW });
-    site.ask = async (name, payload) => pageOk(name === "self" ? await chat.self(payload) : await chat.turn(payload));
+    site.ask = async (name, payload) => pageOk(name === "self" ? await chat.self(payload) : name === "exchange" ? await chat.exchange(payload) : await chat.turn(payload));
     const d1 = desk();
     assert.deepEqual(await d1.start({ agentId: "a-1" }), { ok: true, sessionId: "s-1" });
     assert.equal(remembered()["s-1"].connectionId, "c-old");

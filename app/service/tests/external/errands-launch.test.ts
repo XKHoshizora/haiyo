@@ -235,6 +235,8 @@ describe("X's one final report, offered by the hub (the owner's act authorises i
     expect(offers(sock).map((f) => f.runId)).toEqual([final]);
     expect(offers(sock)[0]).toMatchObject({ billing: "subscription", budgetUsd: null });
     expect(await asksOf(final)).toEqual([{ kind: "owner_errand", by: th.a.id }]);
+    // An actual errand run and the envelope just offered, even authorised by the owner, have no desk handout.
+    expect((await db.query("select 1 from external_desk_jobs where agent_id = $1", [th.x])).rowCount).toBe(0);
   });
 
   it("on a key: offered as a strict `key` launch — Y's words never reach the login (F4: it was `owner`)", async () => {

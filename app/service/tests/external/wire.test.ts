@@ -821,6 +821,7 @@ describe("the run routes (`agents/run-routes.ts`)", () => {
         const r = await retry({ runId, agentId: x.id });
         expect([r.status, r.json.run.status]).toEqual([201, "queued"]);
         expect((await db.query("select caller_id, lane from agent_runs where id = $1", [r.json.run.id])).rows).toEqual([{ caller_id: visitor.id, lane: "others" }]);
+        expect((await db.query("select 1 from external_desk_jobs where agent_id = $1", [x.id])).rowCount).toBe(0);
       });
     } finally {
       delete (app.deps.config as WithExternal).external;

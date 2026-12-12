@@ -1,3 +1,4 @@
+import { hubControl } from "./external/contracts.ts";
 import { turnSpeaks, type FriendTurn } from "./friends/groups.ts";
 import { friendBasisNow } from "./friends/guard.ts";
 import { randomUUID } from "node:crypto";
@@ -1300,6 +1301,13 @@ export async function resetTopic(t: Tx, ownerId: string, conversationId: string)
   const agent = await lockAgent(t, agentId, conversationId);
   if (agent.deleted) throw new AppError(403, "cannot_send", { reason: "agent_deleted" });
   const notice = await appendSystem(t, conversationId, { event: "topic_reset", actorId: ownerId });
+  // This conversation and Agent are locked. A waiting second line belongs to the old topic just as much as the first one.
+  if (hubControl()) {
+    // Sign-out can be marking these same jobs under their binding without taking the Agent. Serialize here too,
+    // before touching any of them, so a reset cannot lock the rows in the opposite order.
+    await t.query("select agent_id from external_agents where agent_id = $1 for update", [agentId]);
+    await t.query("update external_desk_jobs set state = 'topic', command = null where agent_id = $1 and state = 'waiting'", [agentId]);
+  }
   await forgetSummaries(t, conversationId, [agentId]);
   return { notice, agentId };
 }

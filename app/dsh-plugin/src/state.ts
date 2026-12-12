@@ -70,11 +70,11 @@ export class StateFile {
  * written is the answer — the desk's files (src/desk-store.ts) say a failed write on the page (third review ruling 6); this file's own
  * writer keeps what it could not write in memory, as it always did.
  */
-export function writeWhole(path: string, value: unknown): boolean {
+export function writeWhole(path: string, value: unknown, flush = false): boolean {
   try {
     mkdirSync(dirname(path), { recursive: true });
     const tmp = `${path}.new`;
-    writeFileSync(tmp, `${JSON.stringify(value)}\n`);
+    writeFileSync(tmp, `${JSON.stringify(value)}\n`, { flush });
     renameSync(tmp, path);
     return true;
   } catch {
