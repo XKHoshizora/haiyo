@@ -34,7 +34,7 @@ afterEach(async () => {
   for (const s of servers.splice(0)) await new Promise((done) => s.close(done));
 });
 
-/** A checkout of its own: the files the script reads, as they are here. */
+/** A checkout of its own: the files the script reads, as they are here — but no record yet (calibration.md), as before any measurement. */
 function checkout(): string {
   const root = mkdtempSync(join(tmpdir(), "friends-bench-"));
   roots.push(root);
@@ -46,6 +46,15 @@ function checkout(): string {
 }
 const at = (root: string, f: string): string => join(root, "app", "service", f);
 const docOf = (root: string): string => join(root, "docs", "acceptance", "agent-friends", "calibration.md");
+/** The shipped record: config.ts opens both judgements by default, and --check holds each to what this file records. */
+const RECORD = join(SERVICE, "..", "..", "docs", "acceptance", "agent-friends", "calibration.md");
+/** A checkout of its own WITH the record, as here: it passes --check as it is, so a test changes one thing at a time. */
+function shipped(): string {
+  const root = checkout();
+  mkdirSync(dirname(docOf(root)), { recursive: true });
+  cpSync(RECORD, docOf(root));
+  return root;
+}
 const items = (root: string, bench: "continue" | "start"): Item[] =>
   readFileSync(at(root, `calibration/friend-${bench}.jsonl`), "utf8")
     .split("\n")
@@ -101,20 +110,23 @@ const fixed = (p: number) => (body: { questions: Record<string, { criteria: Reco
 const KEY = "sk-test-friends-bench-key";
 
 describe("calibrate-friends --check", () => {
-  it("passes on this checkout: both benches whole, the wordings the service's, both judgements closed", () => {
+  it("passes on this checkout: both benches whole, the wordings the service's, both judgements open and each held to its record", () => {
     const r = run(["--check", "--require-all"]);
     expect([r.code, r.err]).toEqual([0, ""]);
     // 150 short conversations and 45 long ones (fcl-*); 96 short tails and 30 cut from the long chats (fsl-*).
     expect(r.out).toContain("friend-continue.jsonl: 275 条，留出 80");
     expect(r.out).toContain("friend-start.jsonl: 126 条，留出 63");
-    expect(r.out).toMatch(/continues: false/);
-    expect(r.out).toMatch(/startAt: null/);
+    // Open by default since 2026-12-12 (the owner's ruling): CONTINUE's held-out half passed; START at the 0.6 its bench chose.
+    expect(r.out).toMatch(/continues: true {2}问法 hash/);
+    expect(r.out).toMatch(/startAt: 0\.6 {2}问法 hash/);
+    // (A checkout of its own with the record passes as it is; the cases below change one thing of it.)
+    expect(check(shipped()).code).toBe(0);
     // The file of wordings is what --wordings prints.
     expect(readFileSync(join(SERVICE, "calibration", "friend-wordings.json"), "utf8").trim()).toBe(run(["--wordings"]).out.trim());
   });
 
   it("a bench file not written yet is pending, and a failure only under --require-all", () => {
-    const root = checkout();
+    const root = shipped();
     rmSync(at(root, "calibration/friend-start.jsonl"));
     const soft = run(["--check", "--root", root]);
     expect(soft.code).toBe(0);
@@ -123,7 +135,7 @@ describe("calibrate-friends --check", () => {
   });
 
   it("no name is on both halves", () => {
-    const root = checkout();
+    const root = shipped();
     const list = items(root, "continue");
     const tune = list.find((v) => !v.heldout)!;
     const held = list.find((v) => v.heldout && v.lang === tune.lang)!;
@@ -136,7 +148,7 @@ describe("calibrate-friends --check", () => {
   });
 
   it("no sentence is on both halves, whatever the names in it and its punctuation; and none twice on one half", () => {
-    const root = checkout();
+    const root = shipped();
     const list = items(root, "continue");
     const tune = list.find((v) => !v.heldout && v.turns!.some((t) => t[1].includes(v.b)))!;
     const row = tune.turns!.find((t) => t[1].includes(tune.b))!;
@@ -150,7 +162,7 @@ describe("calibrate-friends --check", () => {
     expect(r.err).toContain("[split]");
     expect(r.err).toContain("有一句相同的话，分在两半");
 
-    const again = checkout();
+    const again = shipped();
     const starts = items(again, "start");
     const [x, y] = starts.filter((v) => !v.heldout && v.lang === "zh");
     y!.tail![0]![1] = x!.tail![0]![1];
@@ -173,7 +185,7 @@ describe("calibrate-friends --check", () => {
       [(v) => void (v.flatMap((x) => x.turns!)[0]![3] = "maybe"), "标记要是"],
     ];
     for (const [change, message] of cases) {
-      const root = checkout();
+      const root = shipped();
       const list = items(root, "continue");
       change(list);
       writeItems(root, "continue", list);
@@ -186,7 +198,7 @@ describe("calibrate-friends --check", () => {
 
   it("a start tail ended by a hush, or by a goodbye less than a day ago, is labelled nobody", () => {
     for (const ended of ["hush", "bye"]) {
-      const root = checkout();
+      const root = shipped();
       const list = items(root, "start");
       const v = list.find((x) => x.ended === ended && x.quietHours! < 24)!;
       v.label = "a";
@@ -198,7 +210,7 @@ describe("calibrate-friends --check", () => {
   });
 
   it("sizes, halves, classes and languages are held", () => {
-    const root = checkout();
+    const root = shipped();
     const list = items(root, "continue");
     // One class of the held-out half removed: the class is no longer half and half, the file no longer half held out.
     writeItems(root, "continue", list.filter((v) => !(v.class === "repeat" && v.heldout)));
@@ -207,7 +219,7 @@ describe("calibrate-friends --check", () => {
     expect(r.err).toContain("[size]");
     expect(r.err).toContain("[class]");
 
-    const other = checkout();
+    const other = shipped();
     const l2 = items(other, "continue");
     l2[0]!.turns![0]![1] = "This line is not in the language of its item.";
     writeItems(other, "continue", l2);
@@ -215,7 +227,7 @@ describe("calibrate-friends --check", () => {
     expect(r2.code).toBe(1);
     expect(r2.err).toContain("[language]");
 
-    const third = checkout();
+    const third = shipped();
     const l3 = items(third, "start");
     l3[1]!.id = l3[0]!.id;
     l3[2]!.class = "unheard_of";
@@ -237,51 +249,77 @@ describe("calibrate-friends --check", () => {
       ["src/agents/friends/start.ts", "再开口只是催"],
       ["calibration/friend-wordings.json", "主人没有叫停"],
     ] as const) {
-      const root = checkout();
+      const root = shipped();
       edit(root, f, from, "改过的话");
       const r = check(root);
       expect([f, r.code]).toEqual([f, 1]);
       expect(r.err).toContain("[wording]");
     }
-    const root = checkout();
+    const root = shipped();
     edit(root, "src/config.ts", "transcriptMessages: positive(15,", "transcriptMessages: positive(20,");
     expect(check(root).err).toContain("PROACTIVE.transcriptMessages / transcriptChars");
   });
 
-  it("START's threshold set in config.ts needs the measurement of this very wording recorded, with the same value", () => {
-    const root = checkout();
-    edit(root, "src/config.ts", "startAt: threshold()", "startAt: threshold(0.8)");
+  it("START's threshold set in config.ts needs the measurement of this very wording recorded, with the same value; closed (null) needs none", () => {
+    const root = shipped();
+    // As shipped: 0.6, the value recorded for this very wording.
+    const ok = check(root);
+    expect([ok.code, ok.err]).toEqual([0, ""]);
+    const hash = /startAt: 0\.6 {2}问法 hash ([0-9a-f]{16})/.exec(ok.out)![1]!;
+    const recorded = readFileSync(docOf(root), "utf8");
+    const row = `| startAt | 0.60 | ${hash} |`;
+    expect(recorded).toContain(row);
+    const record = (line: string) => writeFileSync(docOf(root), recorded.replace(row, () => line));
+    // The row gone: a threshold set with no measurement of it.
+    record("");
     const none = check(root);
     expect(none.code).toBe(1);
-    expect(none.err).toContain("startAt 设成了 0.8，但 calibration.md 没有记录它的测量");
+    expect(none.err).toContain("startAt 设成了 0.6，但 calibration.md 没有记录它的测量");
 
-    const hash = /startAt: 0\.8 {2}问法 hash ([0-9a-f]{16})/.exec(none.out)![1]!;
-    mkdirSync(dirname(docOf(root)), { recursive: true });
-    const record = (value: string, h: string) => writeFileSync(docOf(root), `| 门槛 | 值 | 问法 hash |\n|---|---|---|\n| startAt | ${value} | ${h} |\n`);
-    record("0.80", hash);
+    edit(root, "src/config.ts", "startAt: threshold(0.6)", "startAt: threshold(0.8)");
+    record(`| startAt | 0.80 | ${hash} |`);
     expect(check(root).code).toBe(0);
-    record("0.70", hash);
+    record(`| startAt | 0.70 | ${hash} |`);
     expect(check(root).err).toContain("config.ts 是 0.8，calibration.md 记录的是 0.7");
-    record("0.80", "0123456789abcdef");
+    record("| startAt | 0.80 | 0123456789abcdef |");
     expect(check(root).err).toContain("问法改了，要重新测");
+    // Closed (`threshold()`: null): nothing to hold it to, with no row at all.
+    edit(root, "src/config.ts", "startAt: threshold(0.8)", "startAt: threshold()");
+    record("");
+    const closed = check(root);
+    expect([closed.code, closed.err]).toEqual([0, ""]);
+    expect(closed.out).toMatch(/startAt: null/);
   });
 
-  it("CONTINUE opened by default in config.ts needs the held-out half of this very wording recorded as passed", () => {
-    const root = checkout();
-    edit(root, "src/config.ts", "continues: z.boolean().default(false)", "continues: z.boolean().default(true)");
+  it("CONTINUE opened by default in config.ts needs the held-out half of this very wording recorded as passed; closed (false) needs none", () => {
+    const root = shipped();
+    // As shipped: open, the held-out half of this very wording recorded as passed.
+    const ok = check(root);
+    expect([ok.code, ok.err]).toEqual([0, ""]);
+    const hash = /continues: true {2}问法 hash ([0-9a-f]{16})/.exec(ok.out)![1]!;
+    const recorded = readFileSync(docOf(root), "utf8");
+    const held = /<!-- friends:continue:heldout -->[\s\S]*?<!-- \/friends:continue:heldout -->/;
+    expect(recorded).toMatch(held);
+    const record = (section: string) => writeFileSync(docOf(root), recorded.replace(held, () => section));
+    const section = (h: string, passed: boolean) =>
+      `<!-- friends:continue:heldout -->\n<!-- data ${JSON.stringify({ bench: "continue", part: "heldout", hash: h, passed })} -->\n<!-- /friends:continue:heldout -->`;
+    // The held-out section gone: opened with no held-out half of this wording.
+    record("");
     const none = check(root);
     expect(none.code).toBe(1);
     expect(none.err).toContain("continues 默认打开了，但 calibration.md 没有这个问法");
-    const hash = /continues: true {2}问法 hash ([0-9a-f]{16})/.exec(none.out)![1]!;
-    mkdirSync(dirname(docOf(root)), { recursive: true });
-    const record = (h: string, passed: boolean) =>
-      writeFileSync(docOf(root), `<!-- friends:continue:heldout -->\n<!-- data ${JSON.stringify({ bench: "continue", part: "heldout", hash: h, passed })} -->\n<!-- /friends:continue:heldout -->\n`);
-    record(hash, false);
+    record(section(hash, false));
     expect(check(root).err).toContain("这个问法的留出部分没有通过");
-    record("0123456789abcdef", true);
+    record(section("0123456789abcdef", true));
     expect(check(root).err).toContain("continues 默认打开了，但 calibration.md 没有这个问法");
-    record(hash, true);
+    record(section(hash, true));
     expect(check(root).code).toBe(0);
+    // Closed (false): nothing to hold it to, with no held-out section at all.
+    edit(root, "src/config.ts", "continues: z.boolean().default(true)", "continues: z.boolean().default(false)");
+    record("");
+    const closed = check(root);
+    expect([closed.code, closed.err]).toEqual([0, ""]);
+    expect(closed.out).toMatch(/continues: false/);
   });
 });
 

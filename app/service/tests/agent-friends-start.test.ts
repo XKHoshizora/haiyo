@@ -12,13 +12,20 @@ import { scriptedGateway } from "./helpers/models.ts";
  * Agent friends, step A task 6 (design §4.3): START — an Agent opens a new exchange by itself in a quiet friend chat. A worker leases
  * ONE quiet pair at a time, reserves one unit of START's own capacity before it asks, asks ONE choice for the pair (so the two ends
  * never both start), and queues the opener only if, under the friendship's lock, nothing moved since the lease. `nobody`, a failure
- * and a refusal are no opener; the wait doubles after each "nobody". Here the threshold is SET (0.6) to test the rule; as shipped it is
- * null: closed — no lease, no call. Real Postgres, a scripted model and a scripted judge. Synthetic people only.
+ * and a refusal are no opener; the wait doubles after each "nobody". Here the threshold is SET (0.6) to test the rule — the value
+ * shipped since 2026-12-12 (its bench's); null closes it: no lease, no call. CONTINUE (who speaks after a message, open as shipped) is
+ * not this file's subject and is CLOSED for the whole file, so that the judge's calls and the friends' count here are START's alone.
+ * Real Postgres, a scripted model and a scripted judge. Synthetic people only.
  */
 const JUDGE = { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 500, dailyLimit: 1000 };
 const gateway = scriptedGateway();
 const judge = scriptedJudge();
-const { app, db } = useApp({ ...hermetic({ ...SITE_ENV }, { social: { enabled: true }, judge: JUDGE as never }), models: gateway, judge, agentWorker: false });
+const { app, db } = useApp({
+  ...hermetic({ ...SITE_ENV }, { social: { enabled: true }, judge: JUDGE as never, friends: { continues: false } }),
+  models: gateway,
+  judge,
+  agentWorker: false,
+});
 
 const FAST = { source: "site", id: "fast" } as const;
 type A = { id: string; conversationId: string };
@@ -65,7 +72,7 @@ const say = async (who: Actor, conv: string, text: string) => {
   await app.friends.idle();
 };
 
-describe("closed, as shipped", () => {
+describe("closed: social off, or no threshold", () => {
   it("with social off even a measured start takes no pair and a lease already taken asks nothing", async () => {
     const restore = open();
     try {
@@ -88,15 +95,21 @@ describe("closed, as shipped", () => {
     }
   });
 
-  it("with no threshold no pair is leased and nothing is asked, however quiet", async () => {
-    const p = await friends();
-    await quiet(p, 100);
-    judge.answer(byName({ 团子: 1 }));
-    const from = judge.calls.length;
-    expect(await app.friends.tick()).toBe(0);
-    expect(starts(from)).toEqual([]);
-    expect(await row(p.id)).toMatchObject({ start_lease_token: null, turn_agent: null, start_backoff: 0 });
-    expect((await db.query("select 1 from friend_judge_usage")).rowCount).toBe(0);
+  it("with no threshold (`startAt: null`) no pair is leased and nothing is asked, however quiet", async () => {
+    // Closed here explicitly: the shipped default is 0.6.
+    const restore = open({ startAt: null });
+    try {
+      const p = await friends();
+      await quiet(p, 100);
+      judge.answer(byName({ 团子: 1 }));
+      const from = judge.calls.length;
+      expect(await app.friends.tick()).toBe(0);
+      expect(starts(from)).toEqual([]);
+      expect(await row(p.id)).toMatchObject({ start_lease_token: null, turn_agent: null, start_backoff: 0 });
+      expect((await db.query("select 1 from friend_judge_usage")).rowCount).toBe(0);
+    } finally {
+      restore();
+    }
   });
 });
 

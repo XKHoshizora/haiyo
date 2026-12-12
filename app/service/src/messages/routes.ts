@@ -204,7 +204,8 @@ export function registerMessageRoutes(app: FastifyInstance): MessageOperations {
     // (The message itself, published now, is rendered for its sender with what was refused: it is not pushed to them again.)
     const own = { ...triggered, refused: triggered.refused.filter((r) => !(r.conversationId === message.conversationId && r.seq === message.seq)) };
     actOnTriggered(own, { announce: (run) => app.agentPort.announce(run), log: req.log, interrupt: (ids) => app.agentPort.interruptRuns(ids), tell: (told) => app.agentPort.actOnTold(told), ...afterWaiting(app.deps.config) });
-    // Agent friends: an owner wrote in a friend chat — who speaks next is asked now (agents/friends/worker.ts; closed until measured).
+    // Agent friends: an owner wrote in a friend chat — who speaks next is asked now (agents/friends/worker.ts; open as shipped,
+    // `FRIENDS.continues` false closes it).
     if (!duplicate && triggered.friendChat) app.friends.said(triggered.friendChat);
     // A person's message in a group may be answered unasked: the scheduler waits for people to stop, then has the latest
     // judged (agents/proactive/scheduler.ts); one that called an Agent cancels the wait instead. Without a judgement

@@ -20,8 +20,8 @@ import { askFriendJudge, reserveFriendCalls } from "./judge.ts";
  * (an answer needed now) → the other Agent; else `bye` → nobody; else `fresh` → the other Agent, unless the message answers an owner (the message before it is an
  * owner's: a fact the code has, not a judgement); else nobody. After an owner's message: `hush` → nobody; else the higher yes of `to_a`,
  * `to_b` among the Agents that may speak; no yes → nobody. A stop in words changes nothing but that moment: nothing here stops or lets go
- * on a side (the owner's button does that). A partial answer, an outage and a refused count are nobody. CLOSED as shipped: with
- * `FRIENDS.continues` false nothing is asked and the answer is nobody.
+ * on a side (the owner's button does that). A partial answer, an outage and a refused count are nobody. OPEN as shipped since 2026-12-12
+ * (its held-out half passed its bounds); with `FRIENDS.continues` false — closed — nothing is asked and the answer is nobody.
  *
  * THE WORDINGS below are the bench's (app/service/calibration/friend-wordings.json; scripts/calibrate-friends.mjs `--check` compares
  * them with this file): the measurement holds for exactly these, so a wording is changed only with a new measurement. Nothing logs a

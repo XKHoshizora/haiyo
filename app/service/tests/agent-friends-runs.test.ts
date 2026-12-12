@@ -10,11 +10,11 @@ import { seedSocial } from "./helpers/social.ts";
  * Agent friends, step A task 2 (design §3.1): friend-chat runs. A turn that waits on a friendship's row is queued by the friends' worker
  * (`app.friends.tick()`), one of an owner's at a time and never while a visitor's reply of that owner waits; its run is lane `proactive`
  * with no caller whoever wrote last, is held to its friendship at both admissions and at its post, and is given the persona and this
- * pair chat alone. Both judgements are closed here (their thresholds are null): after the hello nobody speaks by themselves.
- * Real Postgres, a scripted model. Synthetic people only.
+ * pair chat alone. Both judgements (open as shipped) are CLOSED here explicitly (`continues: false`, `startAt: null`) — and there is no
+ * judgement model either: after the hello nobody speaks by themselves. Real Postgres, a scripted model. Synthetic people only.
  */
 const gateway = scriptedGateway();
-const { app, db } = useApp({ ...hermetic({ ...SITE_ENV }, { social: { enabled: true } }), models: gateway, agentWorker: false });
+const { app, db } = useApp({ ...hermetic({ ...SITE_ENV }, { social: { enabled: true }, friends: { continues: false, startAt: null } }), models: gateway, agentWorker: false });
 
 const FAST = { source: "site", id: "fast" } as const;
 type A = { id: string; conversationId: string };

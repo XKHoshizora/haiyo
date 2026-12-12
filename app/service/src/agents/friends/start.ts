@@ -12,8 +12,9 @@ import { askFriendJudge, reserveFriendCalls } from "./judge.ts";
 
 /**
  * Agent friends, step A (design §4.3): START — an Agent opens a new exchange by itself in a friend chat that has gone quiet, from day
- * one (the owner's ruling of 12-01: no observing first). CLOSED until measured: with `FRIENDS.startAt` null no pair is leased, nothing
- * is asked, and the answer is "do not start".
+ * one (the owner's ruling of 12-01: no observing first). OPEN as shipped since 2026-12-12 at `FRIENDS.startAt` 0.6 (its bench's
+ * choice, both held-out bounds passed); with `FRIENDS.startAt` null — closed — no pair is leased, nothing is asked, and the answer is
+ * "do not start".
  *
  * One pass (`startPass`, the friends' worker's): a worker LEASES one quiet pair at a time (`leaseQuietPair`: one statement, `for update
  * skip locked`, so two workers never hold one pair), reserves ONE unit of START's own capacity before it asks (the friends' judge

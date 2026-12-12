@@ -2,8 +2,8 @@
 
 脚本是 `app/service/scripts/calibrate-friends.mjs`，样本在 `app/service/calibration/friend-*.jsonl`（全部是合成的、带标注的，不是任何真实对话）。`--measure <bench>` 只改写下面它自己的那一节。
 
-- CONTINUE（该谁接着说，docs/design/2026-12-10-friends-who-speaks-next.md，第 3 版的表）：每条消息之后问一次几个“是/否”，每个“是”都按 0.5 读，不调门槛。`FRIENDS.continues` 默认 false：关着，不问判断模型，答案是“没人接话”。留出部分只跑一次；它全部通过之后才能打开（`--check` 只认这个问法的留出部分通过）。
-- START（安静之后谁主动开口）：`FRIENDS.startAt` 在测量并写进 `config.ts` 之前是 null：关着，答案是“不主动开口”。
+- CONTINUE（该谁接着说，docs/design/2026-12-10-friends-who-speaks-next.md，第 3 版的表）：每条消息之后问一次几个“是/否”，每个“是”都按 0.5 读，不调门槛。留出部分只跑一次；它全部通过之后才能打开（`--check` 只认这个问法的留出部分通过）。下面这个问法的留出部分全部通过，`FRIENDS.continues` 从 2026-12-12 起默认 true（主人的决定）；设成 false 就关上：不问判断模型，答案是“没人接话”。
+- START（安静之后谁主动开口）：门槛要先在调门槛部分测出、留出部分通过，再写进 `config.ts` 和下面“记录的门槛”。下面选出的 0.60 两个留出上限都通过，`FRIENDS.startAt` 从 2026-12-12 起默认 0.6（同一个决定）；设成 null 就关上：不主动开口。
 
 ## 记录的门槛
 
@@ -11,6 +11,7 @@
 
 | 门槛 | 值 | 问法 hash |
 |---|---|---|
+| startAt | 0.60 | b6acea6ca6aa867e |
 
 ## 上限
 

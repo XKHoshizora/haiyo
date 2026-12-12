@@ -884,11 +884,14 @@ export interface FriendsConfig {
   turnDelayMs: number;
   /**
    * Whether CONTINUE (who speaks next, after every message: yes/no questions about the latest message, every yes at 0.5 — the design of
-   * 2026-12-10) is asked at all; false as shipped: closed — nothing is asked and nobody speaks after the hello. Opened only once its
-   * held-out half has passed its bounds (docs/acceptance/agent-friends/calibration.md).
+   * 2026-12-10) is asked at all; true as shipped since 2026-12-12 (its held-out half passed its bounds,
+   * docs/acceptance/agent-friends/calibration.md); false closes it: nothing is asked and nobody speaks after the hello.
    */
   continues: boolean;
-  /** START's threshold (whether an Agent opens a new exchange in a quiet friend chat); null: closed — nobody. Set from its bench alone. */
+  /**
+   * START's threshold (whether an Agent opens a new exchange in a quiet friend chat); 0.6 as shipped since 2026-12-12 (its bench's choice,
+   * both held-out bounds passed); null closes it — nobody.
+   */
   startAt: number | null;
   /**
    * START's pace (internal, no rule on a chat): a quiet friend chat is looked at this many hours after its last message (6), and after
@@ -921,10 +924,12 @@ export const friendsSchema = z
     share: z.number().gt(0).max(1).default(0.5),
     fuse: z.number().int().min(2).max(10_000).default(200),
     turnDelayMs: z.number().int().min(0).max(600_000).default(8000),
-    continues: z.boolean().default(false),
+    // Open by default (owner's ruling 2026-12-12: 「这个功能既然做完了就打开」): its held-out half passed its bounds (calibration.md).
+    continues: z.boolean().default(true),
     // (CONTINUE's threshold before the redesign: who speaks next is yes/no questions read at 0.5 now, opened by `continues`.)
     continueAt: removedKey("continueAt", "who speaks next is yes/no questions read at 0.5 (design 2026-12-10); open it with continues: true", { by: "the friends' who-speaks-next redesign", from: "FRIENDS" }),
-    startAt: threshold(),
+    // Measured (calibration.md: 0.60, both held-out bounds passed) and open by default (the same ruling).
+    startAt: threshold(0.6),
     startQuietHours: positive(6, 24 * 30),
     startMaxHours: positive(72, 24 * 90),
     startLeaseMs: z.number().int().min(5000).max(3_600_000).default(60_000),

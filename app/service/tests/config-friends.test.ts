@@ -3,8 +3,9 @@ import { loadConfig } from "../src/config.ts";
 
 /**
  * Agent friends' configuration (`FRIENDS`; design 2026-12-07, step A; who speaks next, design 2026-12-10): every number has its stated
- * reason in config.ts; both judgements are closed as shipped — CONTINUE (`continues` false) until its held-out half passes, START (`startAt`
- * null) until its threshold is measured on its bench (docs/acceptance/agent-friends/calibration.md).
+ * reason in config.ts; both judgements are open as shipped since 2026-12-12 (the owner's ruling) — CONTINUE (`continues` true: its held-out
+ * half passed its bounds), START (`startAt` 0.6: the threshold its bench chose, both held-out bounds passed;
+ * docs/acceptance/agent-friends/calibration.md). `continues: false` and `startAt: null` still close them.
  */
 const base = {
   DATABASE_URL: "postgres://x/y",
@@ -14,15 +15,15 @@ const base = {
 } as const;
 
 describe("FRIENDS", () => {
-  test("the defaults: half of the one number, the far fuse at 200, both judgements closed, the friends' judge bucket as designed", () => {
+  test("the defaults: half of the one number, the far fuse at 200, both judgements open (START at its measured 0.6), the friends' judge bucket as designed", () => {
     expect(loadConfig({ ...base }).friends).toEqual({
       groups: false,
       groupAt: 0.5,
       share: 0.5,
       fuse: 200,
       turnDelayMs: 8000,
-      continues: false,
-      startAt: null,
+      continues: true,
+      startAt: 0.6,
       startQuietHours: 6,
       startMaxHours: 72,
       startLeaseMs: 60_000,
@@ -31,9 +32,13 @@ describe("FRIENDS", () => {
       startShare: 0.05,
       pollMs: 5000,
     });
-    expect(loadConfig({ ...base, FRIENDS: '{"groups":true,"groupAt":0.8}' }).friends).toMatchObject({ groups: true, groupAt: 0.8, continues: false });
-    expect(loadConfig({ ...base, FRIENDS: "" }).friends.continues).toBe(false);
-    expect(loadConfig({ ...base, FRIENDS: '{"continues":true,"startAt":0.9}' }).friends).toMatchObject({ continues: true, startAt: 0.9, share: 0.5 });
+    expect(loadConfig({ ...base, FRIENDS: '{"groups":true,"groupAt":0.8}' }).friends).toMatchObject({ groups: true, groupAt: 0.8, continues: true, startAt: 0.6 });
+    expect(loadConfig({ ...base, FRIENDS: "" }).friends).toMatchObject({ continues: true, startAt: 0.6 });
+    // An operator still closes either, or both: `continues: false` (nobody speaks after the hello), `startAt: null` (nobody opens).
+    expect(loadConfig({ ...base, FRIENDS: '{"continues":false,"startAt":null}' }).friends).toMatchObject({ continues: false, startAt: null, share: 0.5 });
+    expect(loadConfig({ ...base, FRIENDS: '{"continues":false}' }).friends).toMatchObject({ continues: false, startAt: 0.6 });
+    expect(loadConfig({ ...base, FRIENDS: '{"startAt":null}' }).friends).toMatchObject({ continues: true, startAt: null });
+    expect(loadConfig({ ...base, FRIENDS: '{"startAt":0.9}' }).friends).toMatchObject({ continues: true, startAt: 0.9, share: 0.5 });
   });
 
   test("a number out of range, an unknown key and bad JSON are refused naming the variable; START's share is within the friends'", () => {

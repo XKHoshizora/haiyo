@@ -12,8 +12,8 @@ import { scriptedGateway } from "./helpers/models.ts";
  * ONE call of plain yes/no questions about the latest message, read by two tables at 0.5 (the design's revision 3) — and the far fuse
  * (2026-12-07 §4.2). After an Agent's message: bye → nobody; else ask → the other Agent; else fresh → the other Agent unless the message
  * answers an owner (the one before it is an owner's); else nobody. After an owner's message: hush → nobody; else the higher yes of to_a,
- * to_b among the Agents that may speak. A stop in words stops nobody: only the owner's button does. As shipped it is closed
- * (`FRIENDS.continues` false): never asked (the first case). No answer, a partial one, an outage and a refused count are nobody. Real
+ * to_b among the Agents that may speak. A stop in words stops nobody: only the owner's button does. As shipped it is open (since
+ * 2026-12-12); `FRIENDS.continues` false closes it: never asked (the first case). No answer, a partial one, an outage and a refused count are nobody. Real
  * Postgres, a scripted model and a scripted judge. Synthetic people only.
  */
 const JUDGE = { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 500, dailyLimit: 1000 };
@@ -88,15 +88,32 @@ const noHello = (p: Pair) => db.query("update agent_friendships set turn_agent =
 const asked = (from: number) => judge.calls.slice(from).filter((c) => c.questions.some((q) => q.key === "ask" || q.key === "hush"));
 const keysOf = (call: { questions: readonly Question[] }) => call.questions.map((q) => q.key);
 
-describe("closed, as shipped", () => {
+describe("closed: FRIENDS.continues false", () => {
   it("with FRIENDS.continues false the judgement is never asked: after the hello nobody speaks, and nothing is counted", async () => {
+    // Open as shipped: closed here explicitly (the rest of this file's numbers as `open` sets them).
+    const restore = open({ continues: false });
+    try {
+      const p = await friends();
+      answers({ ask: 1, bye: 0, fresh: 1 });
+      const from = judge.calls.length;
+      await turn("团子你好。");
+      expect(asked(from)).toEqual([]);
+      expect(await waiting(p.id)).toMatchObject({ turn_agent: null });
+      expect((await db.query("select 1 from friend_judge_usage where continue_calls > 0")).rowCount).toBe(0);
+    } finally {
+      restore();
+    }
+  });
+
+  it("as shipped (no override) it is open: after the hello the other Agent is asked about, and a yes queues its turn", async () => {
+    expect(app.deps.config.friends.continues).toBe(true);
     const p = await friends();
     answers({ ask: 1, bye: 0, fresh: 1 });
     const from = judge.calls.length;
     await turn("团子你好。");
-    expect(asked(from)).toEqual([]);
-    expect(await waiting(p.id)).toMatchObject({ turn_agent: null });
-    expect((await db.query("select 1 from friend_judge_usage where continue_calls > 0")).rowCount).toBe(0);
+    expect(asked(from).map(keysOf)).toEqual([["ask", "bye", "fresh"]]);
+    expect(await waiting(p.id)).toMatchObject({ turn_agent: p.y.id, turn_kind: "turn" });
+    expect((await db.query<{ n: number }>("select sum(continue_calls)::int as n from friend_judge_usage where owner_id = $1", [p.a.id])).rows).toEqual([{ n: 1 }]);
   });
 });
 

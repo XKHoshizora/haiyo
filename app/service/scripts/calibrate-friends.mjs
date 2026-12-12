@@ -12,10 +12,10 @@
 //        asked (after an Agent's message the label is the other Agent or nobody; after an owner's, either Agent or nobody); the
 //        wordings below (and CONTINUE's keys, its 0.5 and its cut of the latest message) equal src/agents/friends/continue.ts and
 //        start.ts (read as text, never imported) and calibration/friend-wordings.json; the transcript limits equal config.ts's
-//        PROACTIVE defaults; START's threshold, when config.ts's FRIENDS sets one (`startAt`; null — closed — as shipped), equals the
-//        value calibration.md records for the wording's hash; and CONTINUE, when config.ts's FRIENDS opens it by default (`continues`;
-//        false — closed — as shipped), has its held-out half PASSED for the wording's hash in calibration.md. A bench file not written
-//        yet is "missing (pending)": a pass, unless --require-all.
+//        PROACTIVE defaults; START's threshold, when config.ts's FRIENDS sets one (`startAt`; 0.6 as shipped since 2026-12-12, null
+//        closes it), equals the value calibration.md records for the wording's hash; and CONTINUE, when config.ts's FRIENDS opens it by
+//        default (`continues`; true as shipped since 2026-12-12, false closes it), has its held-out half PASSED for the wording's hash in
+//        calibration.md. A bench file not written yet is "missing (pending)": a pass, unless --require-all.
 //   JUDGE_URL=... JUDGE_KEY=... [JUDGE_MODEL=jev-latest] node scripts/calibrate-friends.mjs --measure <continue|start>
 //        [--heldout] [--concurrency <n>] [--json <path>] [--dry-run]
 //        asks the judgement model in the production form and writes docs/acceptance/agent-friends/calibration.md.
@@ -43,8 +43,8 @@
 //   [--root <repository root>]                          another checkout (tests); default: this script's own
 //
 // The URL, key and model come from the environment only. A key is never printed, nor a judge's answer: a failed call is named by its
-// HTTP status or its error's class only. Opening is the controller's: this script measures and records; config.ts's FRIENDS.continues
-// stays false and FRIENDS.startAt null (closed) until someone opens them, and --check then holds each to its record.
+// HTTP status or its error's class only. Opening is the controller's: this script measures and records, and never changes config.ts's
+// FRIENDS.continues or FRIENDS.startAt (both opened by hand on 2026-12-12, the owner's ruling); --check holds each to its record.
 // Side effects: stdout; calibration.md under --measure; the file given to --json; friend-wordings.json under --wordings --write.
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -502,7 +502,7 @@ function runCheck(args) {
   errors.push(...wordingCheck(p), ...thresholdCheck(p))
   const set = configDefaults(p)
   lines.push(`continues: ${set.continues === false ? 'false（关着）' : set.continues}  问法 hash ${wordingHash('continue')}`)
-  lines.push(`startAt: ${set.startAt === null ? 'null（关着，没有测量）' : set.startAt}  问法 hash ${wordingHash('start')}`)
+  lines.push(`startAt: ${set.startAt === null ? 'null（关着）' : set.startAt}  问法 hash ${wordingHash('start')}`)
   for (const l of lines) console.log(l)
   if (errors.length > 0) {
     for (const e of errors) console.error(e)
@@ -691,8 +691,8 @@ function skeleton() {
     '',
     '脚本是 `app/service/scripts/calibrate-friends.mjs`，样本在 `app/service/calibration/friend-*.jsonl`（全部是合成的、带标注的，不是任何真实对话）。`--measure <bench>` 只改写下面它自己的那一节。',
     '',
-    '- CONTINUE（该谁接着说，docs/design/2026-12-10-friends-who-speaks-next.md，第 3 版的表）：每条消息之后问一次几个“是/否”，每个“是”都按 0.5 读，不调门槛。`FRIENDS.continues` 默认 false：关着，不问判断模型，答案是“没人接话”。留出部分只跑一次；它全部通过之后才能打开（`--check` 只认这个问法的留出部分通过）。',
-    '- START（安静之后谁主动开口）：`FRIENDS.startAt` 在测量并写进 `config.ts` 之前是 null：关着，答案是“不主动开口”。',
+    '- CONTINUE（该谁接着说，docs/design/2026-12-10-friends-who-speaks-next.md，第 3 版的表）：每条消息之后问一次几个“是/否”，每个“是”都按 0.5 读，不调门槛。`FRIENDS.continues` 为 false 时关着：不问判断模型，答案是“没人接话”。留出部分只跑一次；它全部通过之后才能默认打开（`--check` 只认这个问法的留出部分通过）。',
+    '- START（安静之后谁主动开口）：`FRIENDS.startAt` 为 null 时关着：答案是“不主动开口”。门槛测出、留出部分通过之后，才写进 `config.ts` 和下面“记录的门槛”。',
     '',
     '## 记录的门槛',
     '',

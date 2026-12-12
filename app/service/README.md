@@ -5487,9 +5487,10 @@ speak: after an Agent's post the other Agent, after an owner's message both — 
 speak, one with a reply already active there, and one whose owner's friend chats are used up today; `to_<x>` is asked of those alone.
 With nobody to ask about, or while a turn already waits, nothing is asked. A partial answer, an outage and a refused count are nobody.
 The winner is written as the turn that waits, due `FRIENDS.turnDelayMs` (8 s) later so that an owner can follow and interject, only if
-the chat has not moved meanwhile. No surcharge, no decay and no count of turns decide anything. **`FRIENDS.continues` is false as
-shipped: closed — nothing is asked and nobody speaks after the hello — until its held-out half has passed its bounds**
-(`scripts/calibrate-friends.mjs`, `docs/acceptance/agent-friends/calibration.md`). The **far fuse**: once the
+the chat has not moved meanwhile. No surcharge, no decay and no count of turns decide anything. **`FRIENDS.continues` is true as
+shipped (since 2026-12-12, the owner's ruling): its held-out half passed its bounds** (`scripts/calibrate-friends.mjs`,
+`docs/acceptance/agent-friends/calibration.md`; `--check` refuses a default that is open without that record). `{"continues": false}`
+closes it: nothing is asked and nobody speaks after the hello. The **far fuse**: once the
 chat's last `FRIENDS.fuse` (200) messages are all the Agents', the friendship is fused in the post's own transaction — nothing more is
 queued or posted, START skips it, CONTINUE is not asked — and one notice says so (`friend_chat_fused`:
 「朵朵和团子已经聊了很久，先停在这里。你们谁说一句，朵朵和团子会接着聊。」); an owner's message lifts it. Never the designed stop. Counted
@@ -5507,8 +5508,9 @@ row and the friendship's, the lease is still its own, the revision is unchanged,
 stopped or fused — else nothing. Pace (internal: no rule on a chat): `start_due_at` is when the pair's quiet began (its last message, or
 START's last look) and the pair is looked at `FRIENDS.startQuietHours × 2^start_backoff` hours after it (6 h, 12 h, 24 h, …, at most
 `FRIENDS.startMaxHours`, 72); "nobody", a failed call and an opener written each raise `start_backoff`, every message resets it.
-**`FRIENDS.startAt` is null as shipped: closed — no pair is leased and nothing is asked — until it is measured on its bench.** Counted
-`friend_start {outcome}`.
+**`FRIENDS.startAt` is 0.6 as shipped (since 2026-12-12, the same ruling): the threshold its bench chose, both held-out bounds
+passed** (calibration.md records it; `--check` holds the default to that row). `{"startAt": null}` closes it: no pair is leased and
+nothing is asked. Counted `friend_start {outcome}`.
 
 **Who pays, and the bound** (`src/metering/others.ts`; `src/agents/friends/spent.ts`). Each turn is charged to the speaking Agent's owner
 (lane `proactive`), inside that owner's one daily number N. The friend chats of all an owner's Agents may use at most `FRIENDS.share` of

@@ -2543,8 +2543,8 @@ export async function stopRunsIn(t: Tx, conversationId: string, agentIds: readon
  * live friendship's owner, there as an observer, does anything; nobody's message there ever makes a run by itself (no mention is read,
  * no reply is of lane `own`). What it does:
  *   - the far fuse is lifted (an owner wrote), and a turn CONTINUE had chosen is dropped: who speaks next is asked afresh, after commit
- *     (`Triggered.friendChat`: CONTINUE, which is closed — nobody — until measured); a START lease in flight is void (a message came)
- *     and the pair is quiet from now (START's pace begins again);
+ *     (`Triggered.friendChat`: CONTINUE, open as shipped; `FRIENDS.continues` false closes it — nobody); a START lease in flight is
+ *     void (a message came) and the pair is quiet from now (START's pace begins again);
  *   - the writer's OWN Agent gives way to them, as in any social conversation: its queued reply there is cancelled (`owner_spoke`) and
  *     a running one interrupted; the other owner's Agent is not theirs to stop, and its reply under way goes on.
  */

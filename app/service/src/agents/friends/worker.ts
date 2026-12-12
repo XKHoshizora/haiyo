@@ -17,8 +17,9 @@ import { dueTurns, queueTurn } from "./turns.ts";
  *  - The turns that wait on a friendship's row are queued as runs (`tick`; turns.ts `queueTurn`: one of an owner's at a time, never
  *    while a visitor's reply of that owner waits).
  *  - After a message in a friend chat — an Agent's post (`posted`), an owner's message (`said`) — who speaks next is asked (CONTINUE,
- *    continue.ts; closed as shipped: nobody).
- *  - One quiet pair a pass is looked at for a new exchange (START, start.ts; closed until measured: nobody).
+ *    continue.ts; open as shipped, `FRIENDS.continues` false closes it: nobody).
+ *  - One quiet pair a pass is looked at for a new exchange (START, start.ts; open as shipped at `FRIENDS.startAt` 0.6, null closes it:
+ *    nobody).
  * `wake()` after a commit that made a turn wait, or freed an owner; in the background it also looks every `FRIENDS.pollMs`, which is
  * what picks up a turn whose delay has passed and whatever a restart interrupted. With no timer (tests) nothing happens by itself:
  * `tick()` does one pass by hand.
@@ -104,8 +105,8 @@ export function createFriendsWorker(deps: FriendsWorkerDeps): FriendsWorker {
   }
 
   /**
-   * One pass: first ONE quiet pair is looked at for a new exchange (start.ts `startPass`: closed — no statement — until `FRIENDS.startAt`
-   * is set), then the turns that wait are queued (an opener START just wrote among them). A failed look is logged and is nobody opening.
+   * One pass: first ONE quiet pair is looked at for a new exchange (start.ts `startPass`: closed — no statement — while `FRIENDS.startAt`
+   * is null), then the turns that wait are queued (an opener START just wrote among them). A failed look is logged and is nobody opening.
    */
   const pass = async (now: Date | null): Promise<number> => {
     try {

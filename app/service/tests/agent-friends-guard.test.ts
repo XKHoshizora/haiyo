@@ -12,12 +12,19 @@ import { scriptedGateway } from "./helpers/models.ts";
  * the friends' judge bucket. Items: the speaking Agent's owner's vault notes, the Agent's own vault notes and its hearsay (nothing is
  * released in a friend chat). `guardHit` (free), then `reveals` (the site judge, FAIL CLOSED) on the friends' count, never errands'. A hit:
  * nothing posted, one redraft told only that the line touched something not to be said; a second: the exchange rests and the speaker's
- * owner alone is told. Real Postgres, a scripted model and a scripted judge. Synthetic people only.
+ * owner alone is told. The friends' two judgements (CONTINUE after a post, START in a quiet chat; open as shipped) are not this file's
+ * subject and are CLOSED for the whole file, so that every judge call and every unit counted here is the guard's. Real Postgres, a
+ * scripted model and a scripted judge. Synthetic people only.
  */
 const JUDGE = { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 500, dailyLimit: 1000 };
 const gateway = scriptedGateway();
 const judge = scriptedJudge();
-const { app, db } = useApp({ ...hermetic({ ...SITE_ENV }, { social: { enabled: true }, judge: JUDGE as never }), models: gateway, judge, agentWorker: false });
+const { app, db } = useApp({
+  ...hermetic({ ...SITE_ENV }, { social: { enabled: true }, judge: JUDGE as never, friends: { continues: false, startAt: null } }),
+  models: gateway,
+  judge,
+  agentWorker: false,
+});
 
 const FAST = { source: "site", id: "fast" } as const;
 type A = { id: string; conversationId: string };
