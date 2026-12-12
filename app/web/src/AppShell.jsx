@@ -48,13 +48,6 @@ function Rail({ phone, onePane }) {
   // instant its row and its card read 已过期 and stop offering an answer.)
   const now = useNow();
   const numbers = { chat: unreadTotal(state), contacts: waitingForMe(state, now) };
-  // In the iOS shell the app icon shows the two together (the service's `unreadTotal` is the same number): said once this account has
-  // synced — never before, so a previous account's or an empty page's number is not shown — and at every change, 0 included.
-  const icon = numbers.chat + numbers.contacts;
-  const synced = state.synced;
-  useEffect(() => {
-    if (synced) setBadge(icon);
-  }, [synced, icon]);
   // Where two panes show, a section is the last address seen in it (its list if it was left on the list). Where one pane shows, it is
   // always its list: the page last seen there may be a conversation opened from another section, which fills the screen and has no
   // tab bar — a tab that opened it again would keep the list out of reach. A push like any other; the address says what is drawn.
@@ -179,6 +172,22 @@ const LAPSED_ASKS = 3;
  * clock further off waits for the next ordinary fetch). One fetch per tick however many ran out; nothing while the first sync is not in or
  * the connection is not live (a reconnect fetches social anyway). Renders nothing: only it re-reads the clock each minute, not the shell.
  */
+/**
+ * In the iOS shell the app icon shows the two tab numbers together (the service's `unreadTotal` is the same number): said once this
+ * account has synced (`state.loaded`) — never before, so an empty page's number is not shown — and at every change, 0 included. Always
+ * mounted (the rail is not: a phone inside a conversation shows no tab bar), so a read made there reaches the icon at once.
+ */
+function IconNumber() {
+  const { state } = useStore();
+  const now = useNow();
+  const icon = unreadTotal(state) + waitingForMe(state, now);
+  const loaded = state.loaded;
+  useEffect(() => {
+    if (loaded) setBadge(icon);
+  }, [loaded, icon]);
+  return null;
+}
+
 function RefetchLapsed() {
   const { state, actions } = useStore();
   const now = useNow();
@@ -362,6 +371,7 @@ export default function Shell() {
       {/* A share link's Agent (`/a/<id>`): its card over the list (pages/AgentCard.jsx). */}
       <SharedAgent />
       <RefetchLapsed />
+      <IconNumber />
     </div>
   );
 }

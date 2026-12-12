@@ -118,6 +118,7 @@ export async function pushOnResume(api) {
  * the shell again whenever the app comes back (`pushOnResume`): a push may have changed the icon behind the page's back.
  */
 let wanted = null;
+const BADGE_MAX = 99_999;
 
 function sendBadge() {
   if (!inShell() || !active || cleared || wanted === null) return;
@@ -134,8 +135,10 @@ function sendBadge() {
 export function setBadge(n) {
   // (A session that is ending says nothing more: its number must not be remembered for the account that signs in next.)
   if (cleared || !Number.isInteger(n) || n < 0) return;
-  if (n === wanted) return;
-  wanted = n;
+  // (The shell takes at most 99 999 and refuses more as malformed.)
+  const shown = Math.min(n, BADGE_MAX);
+  if (shown === wanted) return;
+  wanted = shown;
   sendBadge();
 }
 
