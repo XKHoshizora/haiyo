@@ -24,7 +24,8 @@ import { freshRefs, loadNotes, type ShownNote } from "../memory/passage.ts";
 import { count } from "../memory/stats.ts";
 import { markRead, type ReadEvents } from "../messages/read.ts";
 import type { ToolCall, ToolSpec } from "../models/gateway.ts";
-import { KeyOriginError, resolveModel, type Resolved } from "../models/resolve.ts";
+import { KeyOriginError, resolveForRun, type Resolved, type ResolvedRun } from "../models/resolve.ts";
+import { diagnosticsOf, writeDiagnostics, type RunDiagnostics } from "./diagnostics.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { toldHits, toldPassage } from "./tools/elsewhere.ts";
 import { RunRefs } from "./tools/refs.ts";
@@ -630,6 +631,8 @@ const isHello = (state: Pick<RunState, "greets">, agent: { persona: string }, pl
  * forgotten the run.
  */
 interface RunFlags {
+  /** The admitted plan's own record. A stale plan, a refusal and a recovery never get one. */
+  diagnostics?: RunDiagnostics;
   /** The price that went with the one invitation in the system text, for the message that carries it. */
   lookOffer?: string;
   /** Its owner asked it to stop, or its Agent's pause, delete or leaving the run's group interrupted it. */
@@ -942,12 +945,14 @@ interface FirstPlan {
   portrait?: Portrait;
   /** What the plan was made for (its calls left, the Agent's settings): step 3 admits it only for the same. */
   basis: PlanBasis;
-  resolved: Resolved;
+  resolved: ResolvedRun;
   loaded: LoadedContext;
   covers: number;
   key: string;
   ratio: number;
   offer: Offer | null;
+  /** The final offer alone cannot say whether the plan had to give up tools to make room for the newest message. */
+  removed?: { draw: boolean };
   reserved: number;
   withoutTools: string | null;
   /**
@@ -978,8 +983,8 @@ interface FirstPlan {
  */
 interface StepPending {
   basis: PlanBasis;
-  resolved: Resolved;
-  pageModel: Resolved;
+  resolved: ResolvedRun;
+  pageModel: ResolvedRun;
   key: string;
   ratio: number;
   covers: number;
@@ -1480,8 +1485,8 @@ export class DbAgentPort implements AgentPort {
   private readonly preparer = randomUUID();
   private wakeWorker: () => void = () => {};
   /** An in-site run's plan source (`planIn`): its resolved model (`resolveModel`), its learned ratio (`ratioKey`, `readRatio`), `Resolved.tools`. */
-  private readonly siteModel: PlanSource<Resolved> = {
-    resolve: (t, agent, level) => resolveModel(t, this.deps.config, { ...agent, reasoning: level }),
+  private readonly siteModel: PlanSource<ResolvedRun> = {
+    resolve: (t, agent, level) => resolveForRun(t, this.deps.config, { ...agent, reasoning: level }),
     ratio: async (t, m) => {
       const key = ratioKey(m);
       return { key, ratio: await readRatio(t, key) };
@@ -2436,6 +2441,7 @@ export class DbAgentPort implements AgentPort {
         return { loaded, refs };
       };
       const definitions = offer === null ? 0 : estimateTokens(JSON.stringify(offer.tools), planned * TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
+      let removed: FirstPlan["removed"];
       let reserved = definitions;
       let { loaded, refs } = await planOf(offer !== null, reserved);
       if (refs !== null && holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) {
@@ -2447,6 +2453,7 @@ export class DbAgentPort implements AgentPort {
       if (refs !== null && !holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) {
         // With the tools reserved the conversation would not get the room a call needs at least: none are offered, and
         // the reply is planned, and made, as one that offers none (its system text saying so).
+        removed = { draw: offer?.draw === true };
         offer = null;
         reserved = 0;
         ({ loaded, refs } = await planOf(false, 0));
@@ -2484,7 +2491,7 @@ export class DbAgentPort implements AgentPort {
       const draw = offer?.draw === true && drawFor !== null ? { draw: { triggerSeq: drawFor.seq, ownerText: drawFor.text, ...(drawFor.redraw ? { redraw: true } : {}), ...(portrait ? { portrait } : {}) } } : {};
       const tools = heardTo === null || refs === null ? null : { refs, heardTo, timeZone: zone, ...shown, ...draw };
       const groupLook = place === "group" && look !== "" ? { groupLook: true as const } : {};
-      return { basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, reserved, withoutTools, tools, told: told !== null, forOthers, social: socialNotes, mayAsk: ask, lookOffer: lookOffer?.points, portrait, ...groupLook };
+      return { basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, removed, reserved, withoutTools, tools, told: told !== null, forOthers, social: socialNotes, mayAsk: ask, lookOffer: lookOffer?.points, portrait, ...groupLook };
     }
   }
 
@@ -2530,7 +2537,7 @@ export class DbAgentPort implements AgentPort {
     ): Promise<
       | { end: RunEnd; told?: Told; queued?: Announced; recordedEnd?: Recorded | null; errandEnded?: ErrandNext | null; friendSpent?: true }
       | { stale: true }
-      | { prepared: Prepared; read: number | null; money: RunMoney; wasMarked: boolean; coverage: AttachmentCoverage | null; shownChars?: ReadonlyMap<string, number> }
+      | { prepared: Prepared; asked: AgentRow["reasoning"]; systemEstimate: number; read: number | null; money: RunMoney; wasMarked: boolean; coverage: AttachmentCoverage | null; shownChars?: ReadonlyMap<string, number> }
     > => {
       const { agent, state, errand } = await this.lockRun(t, run);
       const halted = this.halted(run, agent, state);
@@ -2554,7 +2561,10 @@ export class DbAgentPort implements AgentPort {
         const { answers: _answers, ...left } = kept;
         Object.assign(state, left);
       }
-      if (!sameBasis(first.basis, basisOf(state, agent, levelOf(agent, state.lane, first.forOthers)))) {
+      // The Agent's choice for this lane, even on an errand step that always runs at none. Only a plan made for
+      // this choice can reach admission. The level the call actually runs at is resolved.reasoning.
+      const asked = levelOf(agent, state.lane, first.forOthers);
+      if (!sameBasis(first.basis, basisOf(state, agent, asked))) {
         log.info({ metric: "stale_plan" }, "agent run: its calls or its Agent's settings changed while it was prepared; its plan is made again");
         return { stale: true };
       }
@@ -2748,7 +2758,10 @@ export class DbAgentPort implements AgentPort {
       // An acknowledgement already stands for what it answers (an earlier attempt's: a retry): it posts none.
       const standing = tools.length > 0 ? await standingAcknowledgement(t, run.conversationId, run.agentId, run.id) : null;
       const acknowledged = standing !== null;
+      const systemEstimate = systemTokens(loaded.system, planned);
       return {
+        asked,
+        systemEstimate,
         prepared: {
           call: {
             ...resolved.call,
@@ -2779,7 +2792,7 @@ export class DbAgentPort implements AgentPort {
                   // The plan's limit: the system text, the reservation (step 1) and the conversation's budget before a
                   // group's cap — what the rounds may fill is what is left of it.
                   limit:
-                    systemTokens(loaded.system, planned) +
+                    systemEstimate +
                     reserved +
                     contextBudget(resolved.contextTokens, resolved.call.maxOutputTokens, loaded.system, planned, reserved),
                 },
@@ -2835,7 +2848,28 @@ export class DbAgentPort implements AgentPort {
     flags.model = resolved.source === "site" ? { source: "site", id: resolved.name } : { source: "provider", providerId: resolved.providerId!, name: resolved.name, protocol: resolved.call.protocol, toolsUnknown: resolved.toolsUnknown === true };
     // In its own conversation, where what its call shows begins (`RunScope.shownFrom`): known once its context is built.
     flags.tools = result.prepared.tools.length > 0 && first.tools !== null ? { ...first.tools, shownFrom: flags.place !== "own" ? null : context.shownFrom } : null;
-    return result.prepared;
+    // Take just the scalars the final plan knows. Its stamps include what people wrote and files they sent; even
+    // their places can identify messages. A stamp counts an entry before neighbouring ones merge into a single turn.
+    // leftOut is the backlog the loader saw before reading attachments, never a total inferred from those stamps.
+    const { loaded, offer, removed } = first;
+    flags.diagnostics = diagnosticsOf({
+      window_tokens: resolved.contextTokens,
+      window_basis: resolved.windowBasis,
+      output_cap: resolved.call.maxOutputTokens,
+      thinking_allowance: resolved.thinkingAllowance,
+      reasoning_asked: result.asked,
+      reasoning_sent: resolved.reasoning,
+      system_tokens: result.systemEstimate,
+      history_budget: loaded.budget,
+      tool_reservation: first.reserved,
+      shown_entries: context.stamps.length,
+      summary_backlog: loaded.leftOut?.messages ?? 0,
+      summary_carried: loaded.summary !== null,
+      tools_offered: result.prepared.tools.length,
+      tools_removed_for_room: removed !== undefined,
+      drawing: removed?.draw ? "removed_for_room" : offer?.draw ? "offered" : "unavailable",
+    });
+    return { ...result.prepared, diagnostics: flags.diagnostics };
   }
 
   /**
@@ -2901,9 +2935,9 @@ export class DbAgentPort implements AgentPort {
     if (turn.kind === "pair" && friend === null) return { end: REMOVED };
     if (!(await currentMembership(t, run.conversationId, agent.id))) return { end: REMOVED };
     const level = levelOf(agent, state.lane, true);
-    let resolved: Resolved | null;
+    let resolved: ResolvedRun | null;
     try {
-      resolved = await resolveModel(t, config, { ...agent, reasoning: level });
+      resolved = await resolveForRun(t, config, { ...agent, reasoning: level });
     } catch (err) {
       if (err instanceof KeyOriginError) return { end: KEY_NOT_FOR_ORIGIN };
       if (!(err instanceof KeyUnreadableError)) throw err;
@@ -3522,7 +3556,7 @@ export class DbAgentPort implements AgentPort {
         }
       }
       const loaded = loadedWith(systemWith(null, history), 0);
-      if (whole(loaded)) return { ...plain, loaded, offer: null, reserved: 0, withoutTools: null, tools: null };
+      if (whole(loaded)) return { ...plain, loaded, offer: null, removed: offer ? { draw: offer.draw === true } : undefined, reserved: 0, withoutTools: null, tools: null };
     }
     return { end: TOO_SMALL };
   }
@@ -3538,16 +3572,16 @@ export class DbAgentPort implements AgentPort {
   private async stepPlan(t: Tx, run: RunTicket, agent: AgentRow, state: RunState, errand: ErrandRow, extension: boolean, timeZone: string): Promise<{ end: RunEnd } | { pending: StepPending }> {
     const { config, log } = this.deps;
     if (run.agentId !== errand.initiatorId || errand.conversationId === null) return { end: ACCESS_ENDED };
-    let found: Resolved | null;
+    let found: ResolvedRun | null;
     try {
-      found = await resolveModel(t, config, { ...agent, reasoning: "none" });
+      found = await resolveForRun(t, config, { ...agent, reasoning: "none" });
     } catch (err) {
       if (!(err instanceof KeyUnreadableError)) throw err;
       log.error({ err, runId: run.id }, "agent run: the provider's saved key cannot be opened (PROVIDER_KEY_SECRET changed, or the value was moved or damaged)");
       return { end: KEY_UNREADABLE };
     }
     if (!found) return { end: MODEL_GONE };
-    const resolved: Resolved = { ...found, call: { ...found.call, maxOutputTokens: Math.min(found.call.maxOutputTokens, config.errands.stepOutputTokens) } };
+    const resolved: ResolvedRun = { ...found, call: { ...found.call, maxOutputTokens: Math.min(found.call.maxOutputTokens, config.errands.stepOutputTokens) } };
     const key = ratioKey(resolved);
     const ratio = await readRatio(t, key);
     // (R6, D5/D11: the guarded web search where X has it — `where.web`, as every reply's offer says it; the toolbox decides.)
@@ -3674,7 +3708,7 @@ export class DbAgentPort implements AgentPort {
           if (fits(loaded)) return { ...plain, loaded, offer: p.offer, reserved, withoutTools: without.text, tools: { refs, heardTo: p.covers, timeZone: p.timeZone, ...searching } };
         }
         const loaded = loadedWith(without, 0, mark);
-        if (fits(loaded)) return { ...plain, loaded, offer: null, reserved: 0, withoutTools: null, tools: null };
+        if (fits(loaded)) return { ...plain, loaded, offer: null, removed: p.offer ? { draw: p.offer.draw === true } : undefined, reserved: 0, withoutTools: null, tools: null };
         // (R7 fix round 1, finding 6 — D7, O3: an extension is given the WHOLE thread or nothing: never a part of it, so it never answers
         // with an earlier condition silently missing. It ends `context_too_small` — `too_long`, which A reads, X's final still owed.)
         if (p.extension) return { end: TOO_SMALL };
@@ -5197,6 +5231,8 @@ export class DbAgentPort implements AgentPort {
     if (friend) this.deps.friends?.wake();
     if (!result) return;
     await this.afterRecorded(run, result, { leftOut, social: known !== undefined ? known.place === "social" : result.social === true });
+    // Only this settlement's own commit, never a run we merely announced after somebody else ended it.
+    if (known?.diagnostics && result.revision) void writeDiagnostics(this.deps.db, this.deps.log, run, result.revision, known.diagnostics);
   }
 
   /**
@@ -5434,8 +5470,8 @@ export class DbAgentPort implements AgentPort {
       // takes it (`errandAfterEnd`), before what waited. Nothing owed: no statement more; errands off: the statement is as it was.
       const askOwed = config.errands.enabled && errand === null && !owes;
       // (External only, `KEY_COST_AT_END`: a key launch that ends with no cost reported counts its budget. In-site: the statement as it was.)
-      const updated = await t.query<RunRow & { owes_here?: boolean }>(
-        `update agent_runs as r set status = $2, error = $3, resets_at = $4, finished_at = now()${external ? KEY_COST_AT_END : ""} where r.id = $1 returning ${RUN_COLUMNS}${askOwed ? `, ${owedHereSql(this.deps.built)}` : ""}`,
+      const updated = await t.query<RunRow & { revision: string; owes_here?: boolean }>(
+        `update agent_runs as r set status = $2, error = $3, resets_at = $4, finished_at = now()${external ? KEY_COST_AT_END : ""} where r.id = $1 returning ${RUN_COLUMNS}, r.xmin::text as revision${askOwed ? `, ${owedHereSql(this.deps.built)}` : ""}`,
         [run.id, kept.status, error, resetsAt],
       );
       const owedHere = owes || updated.rows[0]?.owes_here === true;
@@ -5451,7 +5487,7 @@ export class DbAgentPort implements AgentPort {
       return {
         ended,
         next,
-
+        revision: updated.rows[0]!.revision,
         interrupted: state.rows[0].interrupted !== null,
         reply: reply ? Number(reply.seq) : null,
         retried,
@@ -5539,6 +5575,8 @@ export class DbAgentPort implements AgentPort {
 
 /** What `finish`'s transaction leaves to do once it has committed. */
 interface Recorded {
+  /** The version our settlement wrote. Absent when the run had already ended elsewhere. */
+  revision?: string;
   ended: Announced;
   /** The reply queued for what waited behind it (runs.ts `takeDeferred`), and what deciding it told: notices to publish, people to push. */
   next: Next;

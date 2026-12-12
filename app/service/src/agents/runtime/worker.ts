@@ -1,3 +1,4 @@
+import type { RunDiagnostics } from "../diagnostics.ts";
 import { DEFAULT_TOOLS, type ToolsConfig } from "../../config.ts";
 import { LookedUp, type LookupFields } from "../../messages/lookups.ts";
 import { isCount } from "../../metering/prices.ts";
@@ -824,6 +825,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     let trace: readonly ToolTrace[] = [];
     let stepsTokens = 0;
     const tally = { rounds: 0, calls: 0, ran: 0, repeats: 0, over: 0, garbled: 0, failed: 0, plain: false };
+    const diagnostics = prepared.diagnostics;
+    let forced: RunDiagnostics["forced_final"] = null;
     let final = false;
     /** The upstream refused a later round: the reply is asked for once more as one without tools (`prepared.call`). */
     let plain = false;
@@ -919,6 +922,13 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       );
       if (patient) deadline += Date.now() - calledAt;
       const { finished } = round;
+      // A stop can still win after the hold, even inside call(). Count only what actually opened, once per worker
+      // call: the gateway can make attempts of its own. A plain retry of a refused final carries no tool choice.
+      if (diagnostics && round.opened) {
+        if (plain) diagnostics.plain_fallback = true;
+        else if (final) diagnostics.forced_final = forced;
+        if (finished?.toolsRefused && diagnostics.drawing === "offered") diagnostics.drawing = "omitted_by_gateway";
+      }
       if (round.said) progress = true;
       // The steps this request carried reached the model, which answered (it finished, or said something before it was stopped): the
       // file characters given in them are credited now (`AgentPort.credit`) — never on a failed or refused round, never by the
@@ -984,6 +994,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
 
       guard.roundDone();
       tally.rounds++;
+      if (diagnostics) diagnostics.tool_rounds = tally.rounds;
       const results: ToolResult[] = [];
       const roundTrace: ToolTrace[] = [];
       const roundPages: FileCredit[] = [];
@@ -1019,6 +1030,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
               shown = kind;
               port.activity(run, kind);
             }
+            if (diagnostics && kind === "image") diagnostics.drawing = "invoked";
             const ran = await runTool(run, toolCall, shutdown, patient ? Math.min(deadline, ceiling) : deadline, kind === "image", { usage: meter.usage(), estimated: meter.estimated() });
             if (ran.abandoned) abandoned.push({ tool: toolCall.name, settled: ran.abandoned });
             if (ran.interrupted !== null) {
@@ -1105,7 +1117,9 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         ending = { last: { finished: CUT_SHORT, failure: null, why: null }, noAnswer: next === "stop" ? ENDED_ELSEWHERE : BUSY };
         break;
       }
-      final = next === "final" || guard.exhausted() || guard.mustEnd() || unusable || stepsTokens >= room;
+      // The first test that ends tool use, in the same short-circuit order. This is only a decision so far.
+      forced = next === "final" ? "spend" : guard.exhausted() ? "rounds" : guard.mustEnd() ? "repeat" : unusable ? "malformed" : stepsTokens >= room ? "room" : null;
+      final = forced !== null;
     }
 
     // The picture calls it abandoned, settled before anything of its end: each one's signal is aborted, so its vendor request ends at

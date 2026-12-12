@@ -1,3 +1,4 @@
+import type { RunDiagnostics } from "../diagnostics.ts";
 import type { LookupFields } from "../../messages/lookups.ts";
 import type { ModelCall, ToolCall, ToolSpec } from "../../models/gateway.ts";
 
@@ -19,6 +20,8 @@ export interface RunTicket {
 
 /** A run ready for its model call: the call (everything but its abort signal), its input size, and the tools it offers. */
 export interface Prepared {
+  /** Kept by the port for after settlement. The worker observes its tool rounds here, never on the request. */
+  readonly diagnostics?: RunDiagnostics;
   /** Holds a provider's key in plaintext: hand it to the gateway and nowhere else. Never carries `tools` itself. */
   readonly call: Omit<ModelCall, "signal">;
   /**

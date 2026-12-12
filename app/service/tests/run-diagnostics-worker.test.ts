@@ -1,0 +1,149 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { diagnosticsOf } from "../src/agents/diagnostics.ts";
+import { ContextPlan, contextBudget } from "../src/agents/runtime/context.ts";
+import type { AgentPort, Prepared } from "../src/agents/runtime/port.ts";
+import { systemTokens } from "../src/agents/runtime/prompt.ts";
+import { createAgentWorker } from "../src/agents/runtime/worker.ts";
+import { DEFAULT_REASONING_ALLOWANCE } from "../src/config.ts";
+import type { Queryable } from "../src/db.ts";
+import { resolveForRun, resolveModel } from "../src/models/resolve.ts";
+import * as hints from "../src/providers/hints.ts";
+import * as providers from "../src/providers/store.ts";
+import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
+
+afterEach(() => vi.restoreAllMocks());
+
+/**
+ * Fix the catalogue itself: the same listing, saved with the default, before and after the catalogue knew its window.
+ * The provider has only one interface and explicitly lists the highest level. Nothing here depends on the daily snapshot.
+ */
+async function resolve(window?: number, saved = 16_000) {
+  const baseUrl = "https://example.test";
+  const protocol = "openai_chat";
+  vi.spyOn(providers, "loadProviderForCall").mockResolvedValue({
+    baseUrl, protocol, apiKey: "", keyStamp: "", keyOrigins: [baseUrl],
+    interfaces: { baseUrl, baseAsTyped: false, endpoints: [{ protocol, baseUrl: null }] },
+    models: [{ name: "m", contextTokens: saved, vision: false, pdf: false, reasoning: true, reasoningLevels: ["max"] }],
+  });
+  vi.spyOn(hints, "modelHints").mockReturnValue({ vision: false, pdf: false, reasoning: true, chat: true, known: window !== undefined, contextTokens: window });
+  const config = { siteModels: [], providerKeySecret: "", providerDefaultContextTokens: 16_000, providerDefaultMaxOutputTokens: 2048, reasoningAllowanceTokens: DEFAULT_REASONING_ALLOWANCE };
+  const agent = { ownerId: "o", model: { source: "provider", providerId: "p", model: "m" }, reasoning: "max" } as const;
+  const model = (await resolveForRun({} as Queryable, config, agent))!;
+  const ordinary = (await resolveModel({} as Queryable, config, agent))!;
+  expect(model.call.maxOutputTokens).toBe(ordinary.call.maxOutputTokens);
+  expect(Object.keys(model.call)).toEqual(Object.keys(ordinary.call));
+  expect(Object.hasOwn(ordinary, "windowBasis")).toBe(false);
+  return model;
+}
+
+const tool = { name: "t", description: "", parameters: { type: "object", properties: { a: { type: "string" } } } };
+const call = { name: tool.name, input: {} };
+const no = () => {};
+const nothing = async () => {};
+
+/** Eleven entries that merge into one turn. The last fits beside the reservation, the next one cannot. */
+async function run(models: ScriptedGateway, options: { window?: number; rounds?: number; next?: "final" | "stop" | "busy" | "interrupt"; image?: boolean } = {}) {
+  const model = await resolve(options.window);
+  const system = { rest: "界".repeat(1000), passage: "" };
+  const reserved = 2000;
+  const budget = contextBudget(model.contextTokens, model.call.maxOutputTokens, system, 1, reserved);
+  const plan = new ContextPlan(Array.from({ length: 11 }, () => ({ role: "user", text: "字".repeat(3000), attachments: [] } as const)), budget);
+  plan.keepOlder();
+  const context = plan.build();
+  const diagnostics = diagnosticsOf({
+    window_tokens: model.contextTokens, window_basis: model.windowBasis, output_cap: model.call.maxOutputTokens, thinking_allowance: model.thinkingAllowance,
+    reasoning_asked: "max", reasoning_sent: model.reasoning, system_tokens: systemTokens(system), history_budget: budget, tool_reservation: reserved,
+    shown_entries: context.stamps.length, summary_backlog: 0, summary_carried: false, tools_offered: 1, tools_removed_for_room: false, drawing: "offered",
+  });
+  const prepared: Prepared = {
+    diagnostics,
+    call: { ...model.call, reasoning: model.reasoning, system: system.rest, messages: context.messages },
+    tools: [tool],
+    inputChars: context.tokens + systemTokens(system),
+    toolRun: {
+      perTool: {}, kinds: { t: options.image ? "image" : "search" }, contextTokens: model.contextTokens, fixedTokens: 0, ratio: 1, planRatio: 1,
+      planned: context.tokens + systemTokens(system), limit: systemTokens(system) + reserved + budget,
+    },
+  };
+  let extended = 0;
+  let stopped = false;
+  const port: AgentPort = {
+    claimNext: async () => ({ id: "r", agentId: "a", ownerId: "o", conversationId: "c" }),
+    begin: async () => prepared,
+    emit: no, acknowledge: async () => "posted", post: async () => "posted", finish: nothing, release: nothing, progressed: nothing,
+    shouldStop: () => stopped, activity: no, toolsWorked: nothing, toolsUnusable: nothing,
+    tool: async () => ({ activity: "search", output: {} }),
+    extend: async () => {
+      extended++;
+      if (options.next === "busy") throw new Error();
+      if (options.next === "interrupt") {
+        stopped = true;
+        return "final";
+      }
+      return options.next ?? "ok";
+    },
+  };
+  const worker = createAgentWorker({
+    port, models, runTimeoutMs: 60_000, maxRunsInFlight: 1, background: false, log: { info: no, warn: no, error: no },
+    tools: { maxRounds: options.rounds ?? 8, resultMaxWeight: 3000, runTimeoutMs: 120_000 },
+  });
+  expect(await worker.runOnce()).toBe(true);
+  expect(models.calls.some((request) => Object.hasOwn(request, "diagnostics"))).toBe(false);
+  return { diagnostics, extended };
+}
+
+describe("a reply at the highest level", () => {
+  it.each([undefined, 1_050_000])("the same messages and tool round at a window of %s", async (window) => {
+    const models = scriptedGateway().callTools([{ name: "t", input: { a: "字".repeat(4000) } }]).reply("1");
+    const { diagnostics, extended } = await run(models, { window });
+    expect(extended).toBe(1);
+    expect(models.calls.length).toBe(2);
+    expect(models.calls[1]!.tools?.length).toBe(1);
+    expect(models.calls[1]!.toolChoice).toBe(window ? undefined : "none");
+    expect(diagnostics).toMatchObject({
+      window_tokens: window ?? 16_000, window_basis: window ? "catalogue" : "default", thinking_allowance: window ? 48_000 : 6976, output_cap: window ? 50_048 : 9024,
+      reasoning_asked: "max", reasoning_sent: "max", shown_entries: window ? 11 : 1, tool_rounds: 1, forced_final: window ? null : "room",
+    });
+    if (!window) expect(diagnostics.history_budget).toBe(3578);
+  });
+
+  it("a site model sizes the allowance for the lower level it could actually send", async () => {
+    const resolved = await resolveForRun({} as Queryable, {
+      siteModels: [{
+        id: "s", label: "s", tier: "free", protocol: "openai_chat", baseUrl: "https://example.test", apiKeyEnv: "S", model: "m",
+        inputMicroPerToken: 1, outputMicroPerToken: 1, maxOutputTokens: 2048, contextTokens: 64_000, vision: false, pdf: false, reasoning: ["low"], tools: false,
+      }],
+      siteKeys: { siteKey: () => "" }, providerKeySecret: "", providerDefaultMaxOutputTokens: 2048, reasoningAllowanceTokens: DEFAULT_REASONING_ALLOWANCE,
+    }, { ownerId: "o", model: { source: "site", id: "s" }, reasoning: "max" });
+    expect([resolved?.windowBasis, resolved?.reasoning, resolved?.thinkingAllowance]).toEqual(["site", "low", 2000]);
+  });
+
+  it("a saved size stays saved and a catalogue size equal to the default still came from the catalogue", async () => {
+    expect((await resolve(16_000)).windowBasis).toBe("catalogue");
+    expect((await resolve(64_000, 64_000)).windowBasis).toBe("saved");
+  });
+
+  it.each(["final", "stop", "busy", "interrupt"] as const)("the next hold answered %s and only a request that opened counts", async (next) => {
+    const models = scriptedGateway().callTools([call, call, call]).reply("1");
+    const { diagnostics, extended } = await run(models, { rounds: 1, next });
+    expect(extended).toBe(1);
+    expect(models.calls.length).toBe(next === "final" ? 2 : 1);
+    expect(diagnostics.forced_final).toBe(next === "final" ? "spend" : null);
+  });
+
+  it("the round cap wins over repetition, repetition over malformed calls, and malformed calls over room", async () => {
+    const bad = { name: "other", input: {} };
+    const again = () => scriptedGateway().callTools([call, call, call, bad, bad]).reply("1");
+    expect((await run(again(), { rounds: 1 })).diagnostics.forced_final).toBe("rounds");
+    expect((await run(again())).diagnostics.forced_final).toBe("repeat");
+    expect((await run(scriptedGateway().callTools([{ name: "t", input: { a: "字".repeat(4000) } }, bad, bad]).reply("1"))).diagnostics.forced_final).toBe("malformed");
+  });
+
+  it("a gateway omission is distinct from dispatch, and the plain retry cannot overwrite an opened final", async () => {
+    expect((await run(scriptedGateway().refuseTools("1"))).diagnostics.drawing).toBe("omitted_by_gateway");
+    const models = scriptedGateway().callTools([call]).fail("provider_unavailable", { status: 400 }).reply("1");
+    const { diagnostics } = await run(models, { rounds: 1, image: true });
+    expect(diagnostics).toMatchObject({ drawing: "invoked", forced_final: "rounds", plain_fallback: true, tool_rounds: 1 });
+    expect(models.calls[2]!.tools === undefined).toBe(true);
+  });
+});

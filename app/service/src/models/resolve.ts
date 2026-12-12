@@ -172,8 +172,15 @@ export const sentLevel = (protocol: ModelCall["protocol"], level: ReasoningLevel
  * never stored: the default is a guess for a model nothing is known of, and a large model held to it loses its history and its tools
  * at a high thinking level (2026-12-13: gpt-6.3-astra, 1,050,000 in the catalogue, ran at 16,000). A size its owner set stays.
  */
+function providerWindow(config: { providerDefaultContextTokens?: number }, model: { name: string; contextTokens: number }) {
+  // A number on its own cannot tell us which branch won: the catalogue can give exactly the default too.
+  if (model.contextTokens !== config.providerDefaultContextTokens) return { contextTokens: model.contextTokens, windowBasis: "saved" as const };
+  const contextTokens = modelHints(model.name).contextTokens;
+  return contextTokens == null ? { contextTokens: model.contextTokens, windowBasis: "default" as const } : { contextTokens, windowBasis: "catalogue" as const };
+}
+
 export const providerContext = (config: { providerDefaultContextTokens?: number }, model: { name: string; contextTokens: number }): number =>
-  model.contextTokens === config.providerDefaultContextTokens ? (modelHints(model.name).contextTokens ?? model.contextTokens) : model.contextTokens;
+  providerWindow(config, model).contextTokens;
 
 /**
  * The levels of a model that reasons and lists none of its own: every level — but on Chat Completions `max` only when the catalogue
@@ -201,9 +208,19 @@ export const sendableLevels = (protocol: ModelCall["protocol"], levels: readonly
  * half of the room it has at `none`. A context no larger than the reply's limit gets no allowance.
  */
 export function outputLimit(replyLimit: number, contextTokens: number, level: ReasoningLevel, allowance: ReasoningAllowance): number {
-  if (level === "none") return replyLimit;
+  return outputAtLevel(replyLimit, contextTokens, level, allowance).maxOutputTokens;
+}
+
+/** Count the addition here. Subtracting the reply limit later would lose it on a run with a cap of its own. */
+function outputAtLevel(replyLimit: number, contextTokens: number, level: ReasoningLevel, allowance: ReasoningAllowance) {
   const room = Math.max(0, Math.floor((contextTokens - replyLimit) / 2));
-  return replyLimit + Math.min(allowance[level], room);
+  const thinkingAllowance = level === "none" ? 0 : Math.min(allowance[level], room);
+  return { maxOutputTokens: replyLimit + thinkingAllowance, thinkingAllowance };
+}
+
+export interface ResolvedRun extends Resolved {
+  windowBasis: "site" | "saved" | "catalogue" | "default";
+  thinkingAllowance: number;
 }
 
 /**
@@ -230,6 +247,18 @@ export async function resolveModel(
   config: Pick<Config, "siteModels" | "providerKeySecret" | "providerDefaultMaxOutputTokens" | "reasoningAllowanceTokens"> & Partial<Pick<Config, "providerDefaultContextTokens">> & WithSiteKeys,
   agent: Pick<AgentRow, "model" | "ownerId"> & { reasoning?: ReasoningLevel },
 ): Promise<Resolved | null> {
+  const model = await resolveForRun(q, config, agent);
+  if (model === null) return null;
+  const { windowBasis, thinkingAllowance, ...resolved } = model;
+  return resolved;
+}
+
+/** The same resolution with its two planning facts, carried beside the call only as far as a reply's admission. */
+export async function resolveForRun(
+  q: Queryable,
+  config: Parameters<typeof resolveModel>[1],
+  agent: Parameters<typeof resolveModel>[2],
+): Promise<ResolvedRun | null> {
   const choice = agent.model;
   if (choice === null) return null;
   const wanted = agent.reasoning ?? "none";
@@ -240,15 +269,18 @@ export async function resolveModel(
     const { site, apiKey } = callable;
     const reasoningAllowed = sendableLevels(site.protocol, site.reasoning);
     const reasoning = callLevel(reasoningAllowed, wanted);
+    const output = outputAtLevel(site.maxOutputTokens, site.contextTokens, reasoning, config.reasoningAllowanceTokens);
     return {
       source: "site",
+      windowBasis: "site",
+      thinkingAllowance: output.thinkingAllowance,
       name: site.id,
       call: {
         protocol: site.protocol,
         baseUrl: site.baseUrl,
         apiKey,
         model: site.model,
-        maxOutputTokens: outputLimit(site.maxOutputTokens, site.contextTokens, reasoning, config.reasoningAllowanceTokens),
+        maxOutputTokens: output.maxOutputTokens,
         thinkingSwitch: site.thinkingSwitch === true,
         // It lists a level other than `none` (which is no thinking level), or takes the thinking switch.
         thinks: site.reasoning.some((level) => level !== "none") || site.thinkingSwitch === true,
@@ -292,8 +324,12 @@ export async function resolveModel(
   const lists: readonly ReasoningLevel[] | undefined = listed.reasoningLevels;
   const reasoningAllowed: readonly ReasoningLevel[] = !listed.reasoning ? ["none"] : sendableLevels(via, lists ?? unlistedLevels(via, choice.model));
   const reasoning = callLevel(reasoningAllowed, wanted);
+  const window = providerWindow(config, listed);
+  const output = outputAtLevel(config.providerDefaultMaxOutputTokens, window.contextTokens, reasoning, config.reasoningAllowanceTokens);
   return {
     source: "provider",
+    windowBasis: window.windowBasis,
+    thinkingAllowance: output.thinkingAllowance,
     name: listed.name,
     call: {
       protocol: via,
@@ -301,14 +337,14 @@ export async function resolveModel(
       apiKey: provider.apiKey,
       keyOrigins: provider.keyOrigins,
       model: listed.name,
-      maxOutputTokens: outputLimit(config.providerDefaultMaxOutputTokens, providerContext(config, listed), reasoning, config.reasoningAllowanceTokens),
+      maxOutputTokens: output.maxOutputTokens,
       thinkingSwitch: listed.reasoning,
       thinks: listed.reasoning,
       // Its interface and its address too (design §8): what an upstream refused is its own on each interface, and forgotten when
       // the provider is pointed elsewhere.
       upstreamId: providerUpstream(choice.providerId, via, baseUrl),
     },
-    contextTokens: providerContext(config, listed),
+    contextTokens: window.contextTokens,
     vision: listed.vision,
     pdf: listed.pdf,
     reasoningAllowed,
