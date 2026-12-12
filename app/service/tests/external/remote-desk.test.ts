@@ -253,6 +253,36 @@ describe("one delivery, by request id, in order, or an honest reason under the m
     expect((await db.query("select 1 from external_desk_jobs where handed_at is not null and agent_id = $1", [agent.id])).rowCount).toBe(0);
   });
 
+  it("opening the native session chooses it for a phone send before any turn is recorded", async () => {
+    const { desk, send, take, view } = await setup();
+    const opened = await desk({ open: "s" });
+    expect(opened.status).toBe(200);
+    expect((await desk({ open: "s" })).json.topic).toBe(opened.json.topic);
+    await desk({ enabled: true, epoch: 0 });
+    await send("first");
+    expect((await take()).json.deliver.session).toBe("s");
+    expect((await view()).jobs[0].state).toBe("handed");
+  });
+
+  it("the first receipt after reset from an already recorded session cannot open that topic", async () => {
+    const { agent, pc, owner, base, desk, send, take } = await setup();
+    const record = (n: number) => signed("/api/connector/chat/turn", pc, { agentId: agent.id, turn: "s/" + n, more: 0,
+      endedAt: new Date().toISOString(), said: "1", answer: null });
+    await desk({ open: "s" });
+    expect((await record(1)).status).toBe(200);
+    const reset = await call(owner, "POST", base + "/topic", {});
+    expect((await record(2)).json.seqs[0]).toBe(reset.json.message.seq + 1);
+    await desk({ enabled: true, epoch: 0 });
+    await send("new");
+    const got = await take();
+    expect(got.json.topic).toBe(reset.json.message.seq);
+    expect(got.json.deliver.session).toBeNull();
+    expect((await desk({ requestId: "new", open: "fresh" })).json.renewed).toBe(true);
+    await desk({ requestId: "new", report: "failed" });
+    await send("next");
+    expect((await take()).json.deliver.session).toBe("fresh");
+  });
+
   it("a turn begun at the desk fixes the target, a stop or a stale poll can never renew the next request", async () => {
     const { pc, agent, desk, send, take } = await setup();
     await signed("/api/connector/chat/turn", pc, { agentId: agent.id, turn: "s/1", more: 0, endedAt: new Date().toISOString(), said: "1", answer: null });

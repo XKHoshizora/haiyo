@@ -149,6 +149,26 @@ export class DeskRunner {
     return lane && !same(result, lane) ? null : result;
   }
 
+  /** The native button chooses a window before the first turn, including while the switch is off. Persist the same boundary
+   * the site committed. A phone-created window joins the existing topic in the last check before submission instead. */
+  async opened(binding: DeskBinding, sessionId: string): Promise<boolean> {
+    const { agentId, generation, connectionId } = binding;
+    const r = await this.exchange(agentId, { open: sessionId, generation, connectionId });
+    if (!r || !same(r, binding) || this.disposed) return false;
+    const old = this.lanes.get(agentId);
+    const lane = old && same(old, r) ? old : { agentId, generation, connectionId, enabled: false, epoch: r.epoch, topic: r.topic };
+    Object.assign(lane, { topic: r.topic, sessionId });
+    this.lanes.set(agentId, lane);
+    return this.save();
+  }
+
+  private boundary(lane: Lane, r: Exchange): void {
+    if (r.topic <= lane.topic || this.disposed) return;
+    lane.topic = r.topic;
+    delete lane.sessionId;
+    this.save();
+  }
+
   async toggle(payload: unknown): Promise<boolean> {
     if (!isRecord(payload) || !isId(payload.agentId) || typeof payload.enabled !== "boolean" || this.disposed) return false;
     const { agentId, enabled } = payload;
@@ -250,7 +270,10 @@ export class DeskRunner {
       const r = await this.exchange(id, { requestId: a.requestId, ...(this.claimed.has(a) ? { report: "claimed" } : {}) }, lane);
       if (a !== lane.attempt || this.stopping.has(a) || this.disposed) return;
       if (this.clock.now() >= lease.until || (r && (!r.enabled || !r.renewed || r.epoch !== lane.epoch))) return this.stop(lane, a);
-      if (r) this.renew(lane, a, expiry(r, sent));
+      if (r) {
+        this.boundary(lane, r);
+        this.renew(lane, a, expiry(r, sent));
+      }
       return;
     }
     if (!lane.enabled) {
@@ -264,6 +287,7 @@ export class DeskRunner {
       this.save();
       return;
     }
+    this.boundary(lane, r);
     const d = r.deliver;
     const until = expiry(r, sent);
     if (!d || this.clock.now() >= until) return;
@@ -279,8 +303,8 @@ export class DeskRunner {
     }
     // Resolution may have taken a while. Ask again before submission, even if no stop hint reached us.
     const checked = this.clock.now();
-    const check = await this.exchange(id, { requestId: d.requestId }, lane);
-    if (!check?.renewed || !check.enabled || check.epoch !== lane.epoch || !lane.enabled || this.disposed ||
+    const check = await this.exchange(id, { requestId: d.requestId, open: sessionId }, lane);
+    if (!check?.renewed || check.topic !== r.topic || !check.enabled || check.epoch !== lane.epoch || !lane.enabled || this.disposed ||
         this.clock.now() >= Math.min(until, expiry(check, checked)) || this.lanes.get(id) !== lane) {
       if (!this.disposed) await this.exchange(id, { requestId: d.requestId, report: "stopped" }, lane);
       return;

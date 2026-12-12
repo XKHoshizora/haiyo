@@ -2512,8 +2512,8 @@ plugin; a paused Agent is 403 `{"refused": "paused"}`.
 
 Signed as for `/chat/self`, only by the live DeepSeek Harness binding with the owner's chat grant. Alongside the common fields and
 `agentId`, send the observed `mode` (ask, full or null if unknown). Inspect with no other fields, change the switch with
-`{enabled, epoch}` against the last epoch, poll with `{take:true,epoch}`, or renew one `requestId` with an optional `report` (claimed, failed,
-stopped). Returns `{enabled,epoch,topic,renewed,leaseUntil,serverNow,deliver}`. Only a successful first handout returns a non-null
+`{open:sessionId}` to start the native window’s topic, `{enabled, epoch}` against the last epoch, poll with `{take:true,epoch}`, or renew one `requestId` with an optional `report` (claimed, failed,
+stopped). Returns `{enabled,epoch,topic,renewed,leaseUntil,serverNow,deliver}`. Before submission renew with `{requestId,open:sessionId}` to bind the window to the sending topic. Only a successful first handout returns a non-null
 `deliver:{requestId,text,session}` (session may be null). A socket `desk.wake` only suggests polling. Successful handout and renewal return the actual expiry and site clock in UTC milliseconds (otherwise null).
 Each renewal grants another 45 seconds, with no limit on total task time. Missing renewal stops local work. An unconfirmed handout is uncertain and is never issued again.
 
@@ -2542,8 +2542,7 @@ send budget, once per turn) → `{seqs}`: one finished turn of the native sessio
 the owner's line(s) and, when there is an answer, the Agent's, split into consecutive messages when long (never cut), each marked `desk`
 in its body, in one transaction under the conversation → Agent → binding locks, **starting no run**. Once per `turn` + `more` (a
 receipt holds a hash of both texts as sent: the same again returns the first `seqs`, another content is 400 `invalid`); `more > 0`
-without its predecessor is 409 `{"refused": "order"}`. A session id (the part of `turn` before `/`) not seen before starts a new topic
-first. Desk messages are not counted unread, never pushed, and left out of what an errand's opener and `search_own_words` read; the web
+without its predecessor is 409 `{"refused": "order"}`. Only a legacy session not announced at opening starts a topic on its first receipt. Desk messages are not counted unread, never pushed, and left out of what an errand's opener and `search_own_words` read; the web
 shows them with a small mark. Same account, product, pause and grant checks as `/chat/self`, read again inside the transaction.
 
 

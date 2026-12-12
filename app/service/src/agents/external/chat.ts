@@ -382,8 +382,13 @@ export async function recordDeskTurn(t: Tx, access: OwnerChatAccess, binding: Ow
   }
   if (turn.more === 0 && !job) await rules.charge();
   const session = turn.turn.slice(0, turn.turn.indexOf("/"));
-  const seen = await t.query("select 1 from external_desk_turns where agent_id = $1 and session = $2 limit 1", [binding.agentId, session]);
+  // A window opened by today's Host already has its boundary even if the phone wrote the first line. Older Hosts
+  // only announced sessions by recording their first turn. Remember that exact reset too, never infer one from adjacency.
+  const seen = await t.query(`select 1 from external_desk_sessions where agent_id = $1 and session = $2
+    union all select 1 from external_desk_turns where agent_id = $1 and session = $2 limit 1`, [binding.agentId, session]);
   const notice = job || (seen.rowCount ?? 0) > 0 ? null : (await resetTopic(t, access.ownerId, binding.conversationId)).notice;
+  if (notice) await t.query("insert into external_desk_sessions (agent_id,connection_id,generation,topic,session) values ($1,$2,$3,$4,$5)",
+    [binding.agentId, access.connectionId, access.generation, notice.seq, session]);
   const stored: StoredMessage[] = [];
   let said = turn.said;
   if (job && turn.more === 0) {
@@ -499,7 +504,30 @@ export function registerOwnerChatRoutes(app: FastifyInstance, messages: MessageO
   api.post(CONNECTOR_CHAT_DESK_PATH, route, async (req) => {
     const op = payloadOf(req.body.payload, z.strictObject({ ...claimFields, ...exchangeFields }));
     const access = await admitted(CONNECTOR_CHAT_DESK_PATH, req.body, op, true);
-    return db.tx((t) => exchangeDesk(t, access, op, legalRequired()));
+    if (!op.open || op.requestId) return db.tx((t) => exchangeDesk(t, access, op, legalRequired()));
+    // The button opens a new native conversation, so its topic starts now. A phone-created window instead joins the
+    // sending topic in exchangeDesk. Repeating the same opening must never move the conversation back after a reset.
+    if (op.enabled !== undefined || op.epoch !== undefined || op.take || op.report) throw new AppError(400, "invalid_request");
+    const agent = access.agent!;
+    const { answer, notice } = await db.tx(async (t) => {
+      const answer = await exchangeDesk(t, access, { agentId: op.agentId, mode: op.mode }, legalRequired());
+      const row = await lockAgent(t, agent.agentId, agent.conversationId);
+      if (row.deleted || row.paused || row.operatorDisabled || !await accountEligible(t, access.ownerId, legalRequired())) throw notAllowed();
+      const key = [agent.agentId, access.connectionId, access.generation, op.open];
+      const known = await t.query("select topic from external_desk_sessions where agent_id = $1 and connection_id = $2 and generation = $3 and session = $4", key);
+      if (known.rows[0]) {
+        if (Number(known.rows[0].topic) !== answer.topic) throw notAllowed();
+        return { answer, notice: null };
+      }
+      const { notice } = await resetTopic(t, access.ownerId, agent.conversationId);
+      await t.query("insert into external_desk_sessions (agent_id,connection_id,generation,session,topic) values ($1,$2,$3,$4,$5)", [...key, notice.seq]);
+      return { answer: { ...answer, topic: notice.seq }, notice };
+    });
+    if (notice) {
+      app.deps.conversations.publish({ messages: [notice], conversations: [] }, req.log);
+      app.deps.memory?.topicReset(agent.agentId, agent.conversationId);
+    }
+    return answer;
   });
 
   api.post(CONNECTOR_CHAT_READ_PATH, route, async (req) => {

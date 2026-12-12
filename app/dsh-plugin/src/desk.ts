@@ -186,7 +186,7 @@ export class Desk {
   private async resume(binding: DeskBinding, session: string | null): Promise<string | null> {
     if (!this.snapshots.retry() || this.disposed) return null;
     if (!session) {
-      const made = await this.start({ agentId: binding.agentId });
+      const made = await this.createSession({ agentId: binding.agentId }, true);
       if (!made.ok) return null;
       session = made.sessionId;
     }
@@ -198,7 +198,11 @@ export class Desk {
   }
 
   /** `desk-start {agentId}`. Never rejects. */
-  async start(payload: unknown): Promise<StartAnswer> {
+  start(payload: unknown): Promise<StartAnswer> {
+    return this.createSession(payload, false);
+  }
+
+  private async createSession(payload: unknown, fromPhone: boolean): Promise<StartAnswer> {
     let step: StartWhy = "internal";
     try {
       const agentId = isRecord(payload) && isId(payload.agentId) ? payload.agentId : null;
@@ -250,6 +254,8 @@ export class Desk {
         this.detach(sessionId);
         return this.failed("rename");
       }
+      if (this.disposed) return this.failed("internal");
+      if (!fromPhone && !await this.remote.opened(snapshot, sessionId)) return this.failed("unavailable");
       return { ok: true, sessionId };
     } catch {
       return this.failed(step);

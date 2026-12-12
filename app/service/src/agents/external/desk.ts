@@ -123,6 +123,7 @@ export const exchangeFields = {
   enabled: z.boolean().optional(),
   epoch: z.number().int().nonnegative().optional(),
   take: z.literal(true).optional(),
+  open: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/).optional(),
   requestId: requestId.optional(),
   report: z.enum(["claimed", "failed", "stopped"]).optional(),
 };
@@ -138,7 +139,7 @@ export async function exchangeDesk(t: Tx, access: OwnerChatAccess, op: Exchange,
   const x = { agentId: op.agentId, ownerId: access.ownerId, conversationId: access.agent!.conversationId };
   const { b, available } = await binding(t, x);
   if (!b || b.connection_id !== access.connectionId || Number(b.generation) !== access.generation) throw refused();
-  if ((op.enabled !== undefined || !!op.take) !== (op.epoch !== undefined) || (op.report && !op.requestId) ||
+  if ((op.enabled !== undefined || !!op.take) !== (op.epoch !== undefined) || (op.report && !op.requestId) || (op.open && (!op.requestId || op.report)) ||
       Number(!!op.take) + Number(!!op.requestId) + Number(op.enabled !== undefined) > 1) throw new AppError(400, "invalid_request");
   const id = x.agentId;
   // A wake can spend a long time on the wire. Even expiring a job or changing the reported mode would be a write by the old
@@ -176,8 +177,8 @@ export async function exchangeDesk(t: Tx, access: OwnerChatAccess, op: Exchange,
     if (op.enabled === true && (!available || !await accountEligible(t, x.ownerId, legal))) throw refused();
     return result;
   }
-  const job = (await t.query<{ state: string; epoch: string; login: string; request_id: string; command: string }>(
-    `select state,epoch,login,request_id,command from external_desk_jobs where agent_id = $1 and connection_id = $2 and generation = $3
+  const job = (await t.query<{ state: string; topic: string; epoch: string; login: string; request_id: string; command: string }>(
+    `select state,topic,epoch,login,request_id,command from external_desk_jobs where agent_id = $1 and connection_id = $2 and generation = $3
        and owner_id = $4 and conversation_id = $5 and (state in ${active} or state = 'waiting') order by (state <> 'waiting') desc, seq limit 1 for update`,
     [id, b.connection_id, b.generation, x.ownerId, x.conversationId])).rows[0];
   if (!job || (op.take ? job.state !== "waiting" || Number(job.epoch) !== op.epoch : job.request_id !== op.requestId || job.state === "waiting")) return result;
@@ -199,11 +200,19 @@ export async function exchangeDesk(t: Tx, access: OwnerChatAccess, op: Exchange,
     if (!handed.rowCount) return result;
     result.leaseUntil = handed.rows[0].lease_until.getTime();
     result.serverNow = handed.rows[0].now.getTime();
-    // Step 1's first recorded turn follows its topic notice immediately. This also finds sessions created before the switch existed.
-    const opener = await t.query(`select session from external_desk_turns where agent_id = $1 and connection_id = $2 and seqs[1] = $3 and request_id is null limit 1`,
-      [id, b.connection_id, current + 1]);
+    const opener = await t.query("select session from external_desk_sessions where agent_id = $1 and connection_id = $2 and generation = $3 and topic = $4",
+      [id, b.connection_id, b.generation, current]);
     result.deliver = { requestId: job.request_id, text: job.command, session: opener.rows[0]?.session ?? null };
   } else {
+    // The Host resolved this exact window before prompting. A reset during resolution must not send the old command
+    // into a new topic. Already running work may still renew and finish in its original window.
+    if (op.open) {
+      if (Number(job.topic) !== current) return result;
+      const target = [id, b.connection_id, b.generation, current, op.open];
+      await t.query("insert into external_desk_sessions (agent_id,connection_id,generation,topic,session) values ($1,$2,$3,$4,$5) on conflict do nothing", target);
+      const exact = await t.query("select 1 from external_desk_sessions where agent_id = $1 and connection_id = $2 and generation = $3 and topic = $4 and session = $5", target);
+      if (!exact.rowCount) return result;
+    }
     const renewed = await t.query(
       `update external_desk_jobs set state = case when $3 then 'claimed' else state end,
         lease_until = clock_timestamp() + $4 * interval '1 second'

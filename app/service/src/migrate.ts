@@ -148,6 +148,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "129's Down REFUSES while a greeting picture is recorded (trigger_seq zero) or a first picture is being drawn. Otherwise it drops agent_first_looks, forgetting any offer of a portrait. Looks and pictures stay. It must be undone before 128.",
   "130_agent_group_judgement":
     "130's Down refuses while a group has a judgement waiting or in flight. Let the friends worker finish it first. Otherwise it drops the lease and its reservation mark. It must be undone before 129.",
+  "133_desk_sessions":
+    "133's Down REFUSES while external_desk_sessions holds a topic's opener. Otherwise it drops the session table. It must be undone before 132.",
   "132_external_desk_jobs":
     "132's Down REFUSES while external_desk_jobs or linked receipts remain. Otherwise it drops the job table, the links in external_desk_turns and the switch, epoch and reported mode on external_agents. Switches come back off. It must be undone before 131.",
   "131_group_look_shown":

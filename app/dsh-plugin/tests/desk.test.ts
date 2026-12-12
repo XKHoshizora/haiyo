@@ -122,6 +122,7 @@ function fakeSite(steps: string[] = []) {
         return site.self;
       }
       const p = payload as Record<string, any>;
+      if (name === "exchange") return pageOk({ connectionId: p.connectionId, generation: p.generation, topic: 1, epoch: 0, enabled: false, renewed: false, deliver: null });
       turns.push(p);
       inFlight += 1;
       site.maxInFlight = Math.max(site.maxInFlight, inFlight);
@@ -233,6 +234,38 @@ describe("the desk session, on the main thread", () => {
     return { queue, changes, reports, count: () => n, stop: () => { renew = false; },
       again: (id: string, boundary: number, target: string | null = null) => { next = id; topic = boundary; session = target; } };
   }
+
+  test("the session opened on the computer survives restart before its first turn and receives the phone send", async () => {
+    const f = remote();
+    const first = desk();
+    assert.ok((await first.start({ agentId: "a-1" })).ok);
+    first.dispose();
+    const second = desk();
+    await second.remote.toggle({ agentId: "a-1", enabled: true });
+    await flush();
+    assert.equal(f.count(), 1);
+    assert.equal(dsh.created.length, 1);
+  });
+
+  test("a reset forgets the opener on disk even when the old session records first and no phone send is waiting", async () => {
+    const f = remote();
+    const d = desk();
+    await d.remote.toggle({ agentId: "a-1", enabled: true });
+    await flush();
+    f.queue.pop();
+    f.again("", 7);
+    turnOf(d, "s-1", 1, "1", null);
+    await flush();
+    turnOf(d, "s-1", 2, "2", null);
+    await flush();
+    const saved = JSON.parse(readFileSync(join(dir, "desk-remote.json"), "utf8"))["a-1"];
+    assert.equal(saved.topic, 7);
+    assert.equal(saved.sessionId, undefined);
+    f.again("r-2", 7);
+    d.remote.wake("a-1");
+    await flush();
+    assert.equal(dsh.created.length, 2);
+  });
 
   test("a take always carries the epoch the Host enabled even if the site changes before it arrives", async () => {
     remote();
@@ -443,7 +476,7 @@ describe("the desk session, on the main thread", () => {
       assert.equal(agent.active.length, 1);
       assert.equal(agent.active[0]!.spec.interpolate, false);
       assert.equal(agent.active[0]!.spec.text.includes(persona), true);
-      assert.deepEqual(site.asked, ["self"]);
+      assert.deepEqual(site.asked, ["self", "exchange"]);
     });
 
     test("who the Agent is and who is talking, how it calls its owner when he set that, the persona under its heading, the notes under theirs when there are any — nothing else", () => {
@@ -1204,13 +1237,14 @@ describe("the desk session, on the main thread", () => {
       const p = JSON.parse(body.payload) as Record<string, any>;
       if (url.endsWith("/chat/read")) return { status: 200, text: async () => JSON.stringify({ agents: [{ agentId: "a-1", name: "小海" }] }) };
       if (url.endsWith("/chat/self")) return { status: 200, text: async () => JSON.stringify({ name: "小海", persona: "", appellation: null, ownerName: "星空", notes: "" }) };
+      if (url.endsWith("/chat/desk")) return { status: 200, text: async () => JSON.stringify({ topic: 1, epoch: 0, enabled: false, renewed: false, deliver: null }) };
       bodies.push(body);
       if (down) return { status: 503, text: async () => "busy" };
       return { status: 200, text: async () => JSON.stringify({ seqs: [p.more + 1] }) };
     };
     let listed = old;
     const chat = new OwnChat({ site: "https://haiyo.test", keys: () => [listed], exactKey: (c, g) => keys.find((k) => k.connectionId === c && k.generation === g) ?? null, fetch, now: () => NOW });
-    site.ask = async (name, payload) => pageOk(name === "self" ? await chat.self(payload) : await chat.turn(payload));
+    site.ask = async (name, payload) => pageOk(name === "self" ? await chat.self(payload) : name === "exchange" ? await chat.exchange(payload) : await chat.turn(payload));
     const d1 = desk();
     assert.deepEqual(await d1.start({ agentId: "a-1" }), { ok: true, sessionId: "s-1" });
     assert.equal(remembered()["s-1"].connectionId, "c-old");
