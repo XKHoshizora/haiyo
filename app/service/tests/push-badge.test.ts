@@ -102,12 +102,13 @@ function tally(n: Notifier): () => Required<Pick<PushStats, "coalesced" | "badge
 }
 
 /** The database, with the phone's ownership check (`stillTheirs`) answered by `answer(i)` at its i-th call (from 1): as stored, none, or a failure. */
-function ownership(answer: (i: number) => "stored" | "none" | "fail") {
+function ownership(answer: (i: number) => "stored" | "none" | "fail", onDetail?: () => Promise<void>) {
   let i = 0;
   const wrapped = new Proxy(db, {
     get(target, prop) {
       if (prop !== "query") return Reflect.get(target, prop);
-      return (text: unknown, params?: unknown[]) => {
+      return async (text: unknown, params?: unknown[]) => {
+        if (typeof text === "string" && text.includes("notification_detail")) await onDetail?.();
         if (typeof text === "string" && text.includes("d.token = $2 and d.principal_id = $3")) {
           const a = answer(++i);
           if (a === "fail") return Promise.reject(Object.assign(new Error("the phone could not be read"), { code: "57014" }));
@@ -280,25 +281,62 @@ describe("part 2: every alert carries the number", () => {
     expect(n.flush()).toMatchObject({ sent: 1, coalesced: 1 });
   });
 
-  test("the number goes only into a payload whose phone was found theirs after the last read: never into a failure's", async () => {
+  test("a read on another device during the setting lookup cancels even a generic alert whose number is not ready", async () => {
+    const { a, b, conversationId } = await pair("during");
+    const other = await anotherSession(b);
+    await phone(b);
+    expect((await api(app, b, "PATCH", "/api/me", { notificationDetail: "none" })).status).toBe(200);
+    // Hold the setting between the two checks. The number finishes only once the sender has either sent or
+    // withdrawn the alert: a test in which it happens to be ready would miss the shortcut at 只提示有新消息.
+    const asked = deferred<void>();
+    const resume = deferred<void>();
+    const number = deferred<number>();
+    const o = ownership(() => "stored", async () => {
+      asked.resolve();
+      await resume.promise;
+    });
+    const { n, post } = own({
+      db: o.db,
+      unreadTotal: () => number.promise,
+      apns: { send: (x) => real!.send(x).finally(() => number.resolve(1)), close: async () => {} },
+    });
+    await post(conversationId, a.id, "1");
+    await asked.promise;
+    try {
+      const seq = (await api(app, other, "GET", `/api/conversations/${conversationId}`)).json.lastSeq;
+      await read(other, conversationId, seq);
+    } finally {
+      resume.resolve();
+    }
+    await n.idle();
+    expect([o.checks(), requests().length]).toEqual([2, 0]);
+    expect(n.flush()).toMatchObject({ sent: 0, stale: 1 });
+  });
+
+  test("a phone that cannot be checked gets nothing, even with no preview and no number", async () => {
     const { a, b, conversationId } = await pair("owned");
     const token = await phone(b);
     const today = { aps: { alert: { title: "Haiyo", body: "你有新消息" }, sound: "default", "thread-id": conversationId }, c: conversationId };
-    const send = async (answer: (i: number) => "stored" | "none" | "fail", number: () => Promise<number> = async () => 5) => {
+    const send = async (answer: (i: number) => "stored" | "none" | "fail", number: () => Promise<number> = async () => 5, onDetail?: () => Promise<void>) => {
       fake.apns!.reset();
-      const o = ownership(answer);
+      const o = ownership(answer, onDetail);
       const { n, post } = own({ db: o.db, unreadTotal: number });
       await post(conversationId, a.id, "x");
       await n.idle();
       return { bodies: to(token).map((r) => JSON.parse(r.body) as object), checks: o.checks(), stats: n.flush() };
     };
-    // The default (named): the final check throws after the number was read — today's payload, no number.
+    // The default (named): no alert if either check throws. Even the generic one gives away the conversation.
     let got = await send((i) => (i === 2 ? "fail" : "stored"));
-    expect(got.bodies).toEqual([today]);
-    expect(got.stats.unreadDetail).toBe(1);
-    // The first check throws: likewise.
+    expect([got.checks, got.bodies.length, got.stats.stale, got.stats.sent]).toEqual([2, 0, 1, 0]);
     got = await send(() => "fail");
+    expect([got.checks, got.bodies.length, got.stats.stale, got.stats.sent]).toEqual([1, 0, 1, 0]);
+    // Failure of the setting itself can still give the generic alert, but only after a successful final check.
+    const noSetting = async () => Promise.reject(new Error("no setting"));
+    got = await send((i) => (i === 2 ? "fail" : "stored"), undefined, noSetting);
+    expect([got.checks, got.bodies.length, got.stats.stale, got.stats.sent]).toEqual([2, 0, 1, 0]);
+    got = await send(() => "stored", undefined, noSetting);
     expect(got.bodies).toEqual([today]);
+    expect([got.checks, got.stats.unreadDetail]).toEqual([2, 1]);
     // 只提示有新消息 (the branch a null alert takes too): with a number, a final check after the setting's read, then the number.
     expect((await api(app, b, "PATCH", "/api/me", { notificationDetail: "none" })).status).toBe(200);
     got = await send(() => "stored");
@@ -308,10 +346,12 @@ describe("part 2: every alert carries the number", () => {
     got = await send((i) => (i === 2 ? "none" : "stored"));
     expect(got.bodies).toEqual([]);
     expect(got.stats.stale).toBe(1);
-    // Without a number, nothing more is read than before: one check.
-    got = await send(() => "stored", async () => Promise.reject(new Error("no number")));
+    const noNumber = async () => Promise.reject(new Error("no number"));
+    got = await send((i) => (i === 2 ? "fail" : "stored"), noNumber);
+    expect([got.checks, got.bodies.length, got.stats.stale, got.stats.sent]).toEqual([2, 0, 1, 0]);
+    got = await send(() => "stored", noNumber);
     expect(got.bodies).toEqual([today]);
-    expect(got.checks).toBe(1);
+    expect(got.checks).toBe(2);
   });
 
   test(`at most ${BADGE_COUNTS_MAX} readings of the number at once: past that an alert goes without one and a correction is skipped (busy)`, async () => {

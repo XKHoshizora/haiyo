@@ -6161,10 +6161,9 @@ app sets it from sync), corrected soon after a read elsewhere, nothing more:
   waits for it). At most `BADGE_COUNTS_MAX` (2) readings are in flight at once, alerts' and corrections' together, so that an
   optional number never crowds the database's pool: one more is not started (that alert goes without `badge`). A message folded
   into a push still out leaves that push its own reading, the latest, and nothing of the earlier. A membership
-  change while a message alert waits replaces its reading too, even for someone who just left. The number is written only into
-  a payload whose phone was found still theirs after the last read of it (at 「只提示有新消息」 that is one check more, made only
-  when there is a number); today's payload sent because something could not be read — the phone's ownership included — has
-  none. The badge is a count under every preview choice (at 「只提示有新消息」 too: the system's setting for badges governs it)
+  change in that conversation while a message alert waits replaces its reading too, even for someone who just left.
+  Every alert passes the same final check, including 「只提示有新消息」 without a number. A failed preview lookup leaves
+  the number out. The badge is a count under every preview choice (at 「只提示有新消息」 too: the system's setting for badges governs it)
   and is inside the 4 KB.
 - **After a read elsewhere** (`POST /api/conversations/:id/read`, after its commit, when the marker moved:
   `Notifier.badgeMayHaveChanged`): per person, in memory, one timer `BADGE_DEBOUNCE_MS` (2 s) after the first such read (later
@@ -6215,8 +6214,10 @@ while one runs shares its answer); a present phone answers within a round trip, 
 one ping per message, or one per round trip in a burst. No answer is cached (a cached "present" could go stale). After a
 probe that ran and had no answer, the push is asked once more before it is sent (one indexed query): not when the
 phone's row changed meanwhile (signed out, moved to another account, registered again), its session ended, or its person
-read up to the message on another device (counted `stale`). The send and each retry also check for a read
-on the original stay, including a stay that ended. A new stay's starting marker cannot cancel the alert.
+read up to the message on another device (counted `stale`). With or without a probe, each send attempt checks the phone
+and, for a message, the read marker on its original stay before and after preparing the preview. This includes direct
+chats, own chats and errand cards. An ended stay keeps its marker. A new stay's starting marker cannot cancel the alert.
+If either check fails or cannot be made, nothing goes out, even when the preview itself would give only the conversation id.
 Current access still governs the detail below. "Present" is decided when the push is decided (after the
 recipients are read), in this process: the hub and the pushes are one instance (Sync and realtime, Single instance only).
 
@@ -6365,9 +6366,9 @@ from their last use, so a phone whose app was not opened for 90 days gets no mor
 **Counters in the log.** Never a token, a conversation's or a request's id, a person or any text. `{"metric": "push",
 "sent", "removed", "present", "coalesced", "stale", "failed": {"<class>": n}}` every 10 minutes when anything was
 counted, and at the stop: pushes APNs took, devices deleted for a dead token, phones skipped as present, pushes not made
-because one was out (or, for requests, the phone's quiet window), pushes no longer wanted after a probe, and pushes given
+because one was out (or, for requests, the phone's quiet window), pushes withdrawn after a probe or at send time, and pushes given
 up by class (`throttled`, `server`, `network`, `timeout`, `auth`, `key_env`, `topic`, `token_rate`, `rejected`,
-`overloaded`, `closed`, `paused`, `no_key` — the pair cleared while a push was on its way); and, only when it happened, `"unreadDetail": n` — pushes that said `你有新消息` because what
+`overloaded`, `closed`, `paused`, `no_key` — the pair cleared while a push was on its way); and, only when it happened, `"unreadDetail": n` — attempts that fell back to a generic preview because what
 they could say (the person's setting, the message, the names) could not be read —, `"badge_sent"` (badge-only pushes APNs
 took), `"badge_skipped_busy"` (not made: the sender less than half free, or no reading of the number could start) and
 `"badge_dropped_cap"` (reads past `BADGE_TIMERS_MAX`):
