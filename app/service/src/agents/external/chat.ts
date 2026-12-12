@@ -17,7 +17,7 @@ import { resetTopic } from "../conversation.ts";
 import { fitNotes, labelSafe, notesPassage, passageBudget, shownAppellation } from "../runtime/prompt.ts";
 import { lockAgent, readOwnedAgent, type AgentRow } from "../store.ts";
 import { exchangeDesk, exchangeFields, requestId } from "./desk.ts";
-import { CHAT_SKEW_MS, CONNECTOR_CHAT_DESK_PATH, CONNECTOR_CHAT_READ_PATH, CONNECTOR_CHAT_SELF_PATH, CONNECTOR_CHAT_SEND_PATH, CONNECTOR_CHAT_TURN_PATH, connectorChatMessage } from "./contracts.ts";
+import { CHAT_SKEW_MS, CONNECTOR_CHAT_DESK_PATH, hubControl, CONNECTOR_CHAT_READ_PATH, CONNECTOR_CHAT_SELF_PATH, CONNECTOR_CHAT_SEND_PATH, CONNECTOR_CHAT_TURN_PATH, connectorChatMessage } from "./contracts.ts";
 import { PRODUCTS, type Product } from "./kind.ts";
 import { profileOf, routeOf } from "./profile.ts";
 import { signedBy } from "./socket.ts";
@@ -407,7 +407,7 @@ export async function recordDeskTurn(t: Tx, access: OwnerChatAccess, binding: Ow
   return { seqs, stored, notice };
 }
 
-// ───────── the four routes
+// ───────── the signed routes
 
 const notAllowed = (): AppError => new AppError(403, "not_allowed");
 /** 403 `agent_paused`: the check passed, and the Agent's owner paused it — no desk session is started for it, no turn recorded. */
@@ -573,6 +573,9 @@ export function registerOwnerChatRoutes(app: FastifyInstance, messages: MessageO
       if (done.notice !== null) app.deps.memory?.topicReset(agent.agentId, agent.conversationId);
       if (DESK_ROWS_ARE_MEMORY_EVIDENCE) app.deps.memory?.noted(agent.agentId, agent.conversationId);
     }
+    // The next line can be handed out only after the final receipt commits. A wake before that commit could find this job still
+    // active and leave the owner waiting for the next beat, even with both screens open.
+    if (turn.requestId && turn.last) hubControl()?.deskWake?.(agent.agentId);
     return { seqs: done.seqs };
   });
 }

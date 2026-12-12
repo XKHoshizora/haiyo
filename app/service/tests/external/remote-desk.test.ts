@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { SITE_ENV } from "../helpers/agents.ts";
 import { group } from "../helpers/actors.ts";
 import { useApp } from "../helpers/harness.ts";
+import { SOCIAL_ON } from "../helpers/social.ts";
 import { ownerChatKit } from "../helpers/owner-chat.ts";
 
 /**
@@ -9,7 +10,7 @@ import { ownerChatKit } from "../helpers/owner-chat.ts";
  * no cookie, the people have cookies but no key. In particular a plugin page send stores the very same kind of owner message, with a
  * clientTxn too. Inferring a command from a stored message, or from a run asking about it, would fail these tests.
  */
-const { app, db } = useApp({ env: { ...SITE_ENV, EXTERNAL: JSON.stringify({ enabled: true }) }, agentWorker: false });
+const { app, db } = useApp({ env: { ...SITE_ENV, EXTERNAL: JSON.stringify({ enabled: true }) }, config: SOCIAL_ON, agentWorker: false });
 const { call, person, pair, agentOn, signed } = ownerChatKit(app, db, "rd");
 const path = "/api/connector/chat/desk";
 
@@ -28,7 +29,7 @@ async function setup() {
 
 describe("a command can only be the plain text of one new owner send", () => {
   it("off by default, a retry stays ordinary across enable, and neither the ordinary plugin chat nor a quote, forward or picked mention becomes a job", async () => {
-    const { agent, pc, send, desk, view, count, take } = await setup();
+    const { owner, agent, pc, send, desk, view, count, take } = await setup();
     expect((await view()).enabled).toBe(false);
     const first = await send("before");
     expect(first.status).toBe(201);
@@ -37,6 +38,8 @@ describe("a command can only be the plain text of one new owner send", () => {
     expect((await send("before")).status).toBe(200);
     expect((await send("quote", { replyToSeq: first.json.message.seq })).status).toBe(201);
     expect((await send("forward", { forwardOf: first.json.message.seq })).status).toBe(201);
+    const file = await db.query("insert into attachments (conversation_id,uploader_id,blob_key,name,size,mime,inline) values ($1,$2,'desk-test','a.txt',1,'text/plain',false) returning id", [agent.conversationId, owner.id]);
+    expect((await send("file", { attachmentId: file.rows[0].id })).status).toBe(201);
     expect((await send("pick", { text: "@" + agent.name, mentions: [{ id: agent.id, start: 0, length: agent.name.length + 1 }] })).status).toBe(201);
     expect((await signed("/api/connector/chat/send", pc, { agentId: agent.id, clientTxn: "page", text: "1" })).status).toBe(200);
     expect((await take()).json.deliver).toBeNull();
@@ -66,7 +69,14 @@ describe("a command can only be the plain text of one new owner send", () => {
 
 describe("one delivery, by request id, in order, or an honest reason under the message", () => {
   it("two polls race for the head, only one gets text, a lost handout is uncertain, and a late receipt reuses the one owner row", async () => {
-    const { pc, agent, send, desk, view, take, count } = await setup();
+    const { owner, pc, agent, send, desk, view, take, count } = await setup();
+    // Compare the owner's account, daily consumption and ledger with what signup left. Not even a zero-cost usage record.
+    const money = async () => (await db.query(
+      `select (select balance_micro from accounts where principal_id = $1) as balance,
+              (select sum(used_micro) from free_usage where owner_id = $1) as used,
+              (select count(*) from balance_ledger where owner_id = $1) as entries,
+              (select count(*) from usage_records where owner_id = $1) as calls`, [owner.id])).rows[0];
+    const before = await money();
     await desk({ enabled: true, epoch: 0 });
     const first = await send("a");
     expect(first.json.message.desk).toBe(true);
@@ -90,6 +100,7 @@ describe("one delivery, by request id, in order, or an honest reason under the m
     expect((await view()).jobs.map((j: any) => j.requestId)).toEqual(["b"]);
     expect((await db.query("select 1 from messages where conversation_id = $1 and body ->> 'desk' = 'true'", [agent.conversationId])).rowCount).toBe(3);
     expect((await db.query("select 1 from agent_runs where agent_id = $1", [agent.id])).rowCount).toBe(0);
+    expect(await money()).toEqual(before);
   });
 
   it("only the owner can withdraw a waiting line and stop names just the running one", async () => {
@@ -126,6 +137,35 @@ describe("one delivery, by request id, in order, or an honest reason under the m
     await pair(owner, { agentId: agent.id, confirm: { ownerChat: true } });
     expect((await view()).jobs.map((j: any) => j.state)).toEqual(["topic", "expired", "off", "off"]);
     expect((await take()).status).toBe(403);
+  });
+
+  it("a changed generation, a lost grant and an ineligible account cannot take a waiting line", async () => {
+    const { owner, pc, agent, desk, send, take } = await setup();
+    await desk({ enabled: true, epoch: 0 });
+    await send("a");
+    await db.query("update external_connections set generation = generation + 1 where id = $1", [pc.connectionId]);
+    expect((await take()).status).toBe(403);
+    await db.query("update external_connections set generation = generation - 1 where id = $1", [pc.connectionId]);
+    await db.query("update external_agents set owner_chat = false where agent_id = $1", [agent.id]);
+    expect((await take()).status).toBe(403);
+    await db.query("update external_agents set owner_chat = true where agent_id = $1", [agent.id]);
+    await db.query("delete from terms_acceptances where principal_id = $1", [owner.id]);
+    expect((await take()).json.deliver).toBeNull();
+    expect((await db.query("select 1 from external_desk_jobs where handed_at is not null and agent_id = $1", [agent.id])).rowCount).toBe(0);
+  });
+
+  it("a turn begun at the desk fixes the target, a stop or a stale poll can never renew the next request", async () => {
+    const { pc, agent, desk, send, take } = await setup();
+    await signed("/api/connector/chat/turn", pc, { agentId: agent.id, turn: "s/1", more: 0, endedAt: new Date().toISOString(), said: "1", answer: null });
+    await desk({ enabled: true, epoch: 0 });
+    await send("a");
+    await send("b");
+    expect((await take()).json.deliver.session).toBe("s");
+    expect((await desk({ requestId: "a", report: "claimed" })).json.renewed).toBe(true);
+    await desk({ requestId: "a", report: "failed" });
+    expect((await take()).json.deliver.requestId).toBe("b");
+    expect((await desk({ requestId: "a" })).json.renewed).toBe(false);
+    expect((await desk({ requestId: "b" })).json.renewed).toBe(true);
   });
 
   it("the issuing login must still exist both at handout and at renewal", async () => {

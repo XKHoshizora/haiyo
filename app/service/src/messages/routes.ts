@@ -37,9 +37,8 @@ const sendResult = z.object({
  * A text message's send as the web's route takes it (`POST /api/conversations/:id/messages`): ITS rules for a message's text — what the web
  * refuses, every other sender of the same operation refuses (agents/external/chat.ts parses `{text, clientTxn}` with it).
  */
-// Keep unrecognised structure through the route decision. Today's send ignores it as before.
 export const sendBody = z
-  .looseObject({
+  .object({
     // A caption may be empty or invisible; a text message must show something (the refinement below).
     text: messageText(0, MESSAGE_TEXT_MAX).optional(),
     attachmentId: uuidParam.optional(),
@@ -99,7 +98,7 @@ const calledAnAgent = (t: Triggered): boolean => t.runs.length > 0 || t.callerLi
  * the conversation's row is taken for the send, to take and check under lock, in the service's order, whatever the caller's authority rests
  * on (it throws to refuse: nothing is stored, a repeat of a `clientTxn` included).
  */
-export type SendBy = { session: true } | { ownerId: string; hold: (t: Tx) => Promise<void> };
+export type SendBy = { session: true; plain?: boolean } | { ownerId: string; hold: (t: Tx) => Promise<void> };
 /** What a send came to: the message stored (or found again: `duplicate`), as its sender reads it once its calls were decided. */
 export interface SendDone {
   message: StoredMessage;
@@ -155,7 +154,7 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
    */
   const sendAs: SendOperation = async (req, by, conversationId, input) => {
     const me = "session" in by ? await requirePrincipal(req) : { id: by.ownerId, sessionId: null };
-    const plain = hub && me.sessionId !== null && plainDeskInput(input);
+    const plain = hub && "session" in by && by.plain;
     if (!("session" in by) && !(await accountEligible(db, me.id, config.legal.required))) throw accountIneligible();
     await sendLimit(req, me.id);
 
@@ -224,15 +223,22 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
     return { message, wire, duplicate };
   };
 
+  // The ordinary schema intentionally strips unknown fields. Notice any extra structure (including a forward from a newer
+  // client) before that happens, but never pass an unvalidated field on to sendMessage. Albums are never in this set.
+  const typed = new WeakSet<FastifyRequest>();
+
   /** A send of the web's: the session's principal; the album route's answer is the same shape as today's. */
   async function send(req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply, input: SendInput) {
-    const { wire, duplicate } = await sendAs(req, { session: true }, req.params.id, input);
+    const { wire, duplicate } = await sendAs(req, { session: true, plain: typed.has(req) }, req.params.id, input);
     return reply.code(duplicate ? 200 : 201).send({ message: wire, duplicate });
   }
 
   api.post(
     "/api/conversations/:id/messages",
     {
+      preValidation: async (req) => {
+        if (plainDeskInput(req.body)) typed.add(req);
+      },
       schema: { params: idParams, querystring: empty, body: sendBody, response: { 200: sendResult, 201: sendResult } },
     },
     (req, reply) => send(req, reply, req.body),

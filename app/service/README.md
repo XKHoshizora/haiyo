@@ -2473,7 +2473,7 @@ serves no other Agent, else this Agent alone detached; its tokens void; the hub 
 
 The plugin page's own chat (docs/design/2026-12-11-dsh-plugin-own-chat.md; `src/agents/external/chat.ts`): the page of a plugin product
 in its desktop app shows and writes the owner's own one-to-one conversation with an Agent bound to that computer — Haiyo's own record, the
-one the web shows. Two signed requests, no session, no cookie, no socket. The body of both is `{payload, sig}`: `payload` a JSON string
+one the web shows. The two page requests and three native desk requests use no session cookie. The body of each is `{payload, sig}`: `payload` a JSON string
 `{connectionId, generation, at, …}` (`at` an ISO time within 60 s of the site's clock), `sig` the connection's key's Ed25519 signature
 (base64) of the UTF-8 bytes of `haiyo-connector-chat\n{path}\n{payload}` — `{path}` the request's path exactly, `{payload}` the string
 byte for byte. Each request passes ONE check, every row read again: the connection live at that generation, the signature its key's,

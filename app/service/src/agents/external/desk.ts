@@ -6,7 +6,7 @@ import type { Queryable, Tx } from "../../db.ts";
 import { AppError, notFound } from "../../errors.ts";
 import { perPrincipalLimit } from "../../limits.ts";
 import type { StoredMessage } from "../../messages/model.ts";
-import type { SendInput } from "../../messages/send.ts";
+import { currentMembership } from "../../conversations/store.ts";
 import { uuidParam } from "../../schemas.ts";
 import { accountEligible, requirePrincipal } from "../../session.ts";
 import { lockAgent } from "../store.ts";
@@ -19,16 +19,22 @@ import { DEADLINES } from "./sweep.ts";
  * repeated clientTxn. A stored text body cannot tell us whether it was a forward. Keep unknown chips on today's ordinary path too.
  * Never call this from a trigger: even an own run can be carrying somebody else's words in a 留言.
  */
-export const plainDeskInput = (input: SendInput): boolean =>
-  !!input.text && !input.mentions?.length && Object.keys(input).every((k) => k === "clientTxn" || k === "text" || k === "mentions");
+export function plainDeskInput(input: unknown): boolean {
+  if (!input || typeof input !== "object" || !("text" in input) || typeof input.text !== "string" || !input.text) return false;
+  if ("mentions" in input && (!Array.isArray(input.mentions) || input.mentions.length > 0)) return false;
+  return Object.keys(input).every((k) => k === "clientTxn" || k === "text" || k === "mentions");
+}
 
 type Target = { agentId: string; ownerId: string; conversationId: string };
 type Binding = { connection_id: string; generation: string; desk_enabled: boolean; desk_epoch: string; desk_mode: "ask" | "full" | null };
 const refused = () => new AppError(403, "not_allowed");
 const active = "('handed','claimed','stopping')";
 
-async function own(t: Tx, conversationId: string, ownerId: string): Promise<Target | null> {
-  const { rows } = await t.query<{ agent_id: string }>("select agent_id from agent_conversations where conversation_id = $1 and owner_id = $2", [conversationId, ownerId]);
+async function own(t: Tx, conversationId: string, ownerId: string, candidate = false): Promise<Target | null> {
+  const { rows } = await t.query<{ agent_id: string }>(
+    `select ac.agent_id from agent_conversations ac where ac.conversation_id = $1 and ac.owner_id = $2${candidate
+      ? " and exists (select 1 from external_agents xa where xa.agent_id = ac.agent_id and xa.product = 'deepseek_harness')" : ""}`,
+    [conversationId, ownerId]);
   return rows[0] ? { conversationId, ownerId, agentId: rows[0].agent_id } : null;
 }
 
@@ -49,6 +55,7 @@ async function binding(t: Tx, x: Target) {
       for update of xa for share of xc`,
     [x.agentId, x.ownerId, x.conversationId],
   );
+  if (rows[0] && !(await currentMembership(t, x.conversationId, x.ownerId))) throw refused();
   return { b: rows[0], available: !a.deleted && !a.paused && !a.operatorDisabled && a.ownerId === x.ownerId };
 }
 
@@ -70,7 +77,8 @@ async function signedIn(t: Tx, owner: string, login: string, legal: boolean): Pr
  * also keeps this line out of errand openers and search_own_words from the first read. No trigger, run, point hold or usage record.
  */
 export async function queueDesk(t: Tx, m: StoredMessage, text: string, login: string, legal: boolean): Promise<string | null> {
-  const x = await own(t, m.conversationId, m.senderId);
+  // Ordinary Agents need no new locks. The initial lookup only finds a candidate. Decide under the locks below.
+  const x = await own(t, m.conversationId, m.senderId, true);
   if (!x) return null;
   const { b, available } = await binding(t, x);
   if (!b?.desk_enabled) return null;
@@ -79,9 +87,9 @@ export async function queueDesk(t: Tx, m: StoredMessage, text: string, login: st
     `insert into external_desk_jobs (agent_id,owner_id,conversation_id,seq,request_id,login,connection_id,generation,epoch,topic,command)
      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
     [x.agentId, x.ownerId, x.conversationId, m.seq, m.clientTxn, login, b.connection_id, b.generation, b.desk_epoch, current, text]);
-  if (!await signedIn(t, x.ownerId, login, legal)) throw refused();
   if (!available) await t.query("update external_desk_jobs set state = 'off', command = null where agent_id = $1 and request_id = $2", [x.agentId, m.clientTxn]);
   await t.query(`update messages set body = body || '{"desk":true}'::jsonb where conversation_id = $1 and seq = $2`, [x.conversationId, m.seq]);
+  if (!(await signedIn(t, x.ownerId, login, legal))) throw refused();
   m.body.desk = true;
   return x.agentId;
 }
@@ -144,9 +152,10 @@ export async function exchangeDesk(t: Tx, access: OwnerChatAccess, op: Exchange,
        when not exists (select 1 from "session" s where s.id = j.login and s."expiresAt" > clock_timestamp()) then 'signed_out'
        else 'off' end
      where agent_id = $1 and state in ('waiting','handed','claimed') and
-       (not $3 or connection_id <> $4 or generation <> $5 or epoch <> $6 or (state = 'waiting' and j.topic <> $2)
+       (not $3 or connection_id <> $4 or generation <> $5 or epoch <> $6 or owner_id <> $7 or conversation_id <> $8
+        or (state = 'waiting' and j.topic <> $2)
         or not exists (select 1 from "session" s where s.id = j.login and s."expiresAt" > clock_timestamp()))`,
-    [id, current, b.desk_enabled && available, b.connection_id, b.generation, b.desk_epoch]);
+    [id, current, b.desk_enabled && available, b.connection_id, b.generation, b.desk_epoch, x.ownerId, x.conversationId]);
   const result = { enabled: b.desk_enabled, epoch: Number(b.desk_epoch), topic: current, renewed: false,
     deliver: null as null | { requestId: string; text: string; session: string | null } };
   if (!op.take && !op.requestId) {
@@ -155,8 +164,8 @@ export async function exchangeDesk(t: Tx, access: OwnerChatAccess, op: Exchange,
   }
   const job = (await t.query<{ state: string; login: string; request_id: string; command: string }>(
     `select state,login,request_id,command from external_desk_jobs where agent_id = $1 and connection_id = $2 and generation = $3
-       and (state in ${active} or state = 'waiting') order by (state <> 'waiting') desc, seq limit 1 for update`,
-    [id, b.connection_id, b.generation])).rows[0];
+       and owner_id = $4 and conversation_id = $5 and (state in ${active} or state = 'waiting') order by (state <> 'waiting') desc, seq limit 1 for update`,
+    [id, b.connection_id, b.generation, x.ownerId, x.conversationId])).rows[0];
   if (!job || (op.take ? job.state !== "waiting" : job.request_id !== op.requestId || job.state === "waiting")) return result;
   const key = [id, job.request_id];
   if (op.report === "failed" || op.report === "stopped") {
@@ -164,7 +173,7 @@ export async function exchangeDesk(t: Tx, access: OwnerChatAccess, op: Exchange,
     return result;
   }
   if (job.state === "stopping") return result;
-  if (!await signedIn(t, x.ownerId, job.login, legal)) {
+  if (!(await signedIn(t, x.ownerId, job.login, legal))) {
     await t.query("update external_desk_jobs set command = null, state = case when state = 'waiting' then 'signed_out' else 'stopping' end where agent_id = $1 and request_id = $2", key);
     return result;
   }
