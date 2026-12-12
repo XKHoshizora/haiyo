@@ -207,6 +207,7 @@ const MULTIATTACH_KNOWN: ReadonlyArray<readonly [now: string, before: string, wh
   // T2, agents/port-impl.ts `begin`: the admission's update.
   ["ratio_key = $3, attachment_coverage = $4::jsonb where id = $1", "ratio_key = $3 where id = $1", "multiattach T2 fix 1: the admission's update also writes the coverage record (no statement more)"],
   // Migration 132, metering/settle.ts: the usage record also says what its searches were charged — in the same insert.
+  ["web_charge_micro::text as web_charge, web_owed_micro::text as web_owed, id,", "web_charge_micro::text as web_charge, id,", "migration 132: settlement's read of the run also takes what its searches owe (no statement more)"],
   [", debt_micro, web_charged_micro) values", ", debt_micro) values", "migration 132: the usage record's insert also writes what its searches were charged (no statement more)"],
   [", $19, $20) returning id::text", ", $19) returning id::text", "migration 132: the same insert, its values"],
   // T5 (step 1, design §4.3), messages/send.ts and messages/model.ts `insertMessage`: a person's send is held to the request its clientTxn

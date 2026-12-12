@@ -181,7 +181,8 @@ export function extendRound(
  */
 export function tool(pots: Pots, parts: readonly Part[], o: { run: string; cls: PayClass; x: bigint }): Part | null {
   const left = room(pots, parts, o.cls);
-  return left > 0n ? { run: o.run, cls: o.cls, promised: min(o.x, left), over: 0n } : null;
+  // (A price of 0 — a configured free search — holds nothing and is never refused.)
+  return left > 0n || o.x === 0n ? { run: o.run, cls: o.cls, promised: min(o.x, left > 0n ? left : 0n), over: 0n } : null;
 }
 
 /** What becomes of a charge above its promise (v3 §4): forgiven by the site, or a debt on the balance. */

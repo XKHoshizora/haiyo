@@ -71,6 +71,8 @@ export interface HeldSearch {
   at80: boolean;
   runId: string;
   priceMicro: bigint;
+  /** What was held for it on the owner's pots: the price, or the last of them (pool.ts `tool`); absent: the price. The most the owner pays of it. */
+  heldMicro?: bigint;
 }
 
 /** The site's money fuse a day, in micro-USD (`TOOLS.web.siteUsdPerDay`). */
@@ -124,15 +126,20 @@ export async function takeFuse(t: Tx, day: string, estimate: bigint, fuse: bigin
 export async function recordSearchCost(db: Db, held: HeldSearch, actual: bigint | undefined, fuse: bigint): Promise<{ ignored: boolean; at80: boolean }> {
   const figure = actual ?? null;
   const ignored = figure !== null && !inBand(held.estimateMicroUsd, figure);
-  const lower = held.priceMicro - searchCharge(held.priceMicro, held.estimateMicroUsd, figure);
+  const charge = searchCharge(held.priceMicro, held.estimateMicroUsd, figure);
+  const lower = held.priceMicro - charge;
+  // What the owner owes of THIS search: the lesser of its charge and what was held for it (never another search's unused hold).
+  const heldFor = held.heldMicro ?? held.priceMicro;
+  const owedLower = heldFor > charge ? heldFor - charge : 0n;
   const delta = fuseCost(held.estimateMicroUsd, figure) - held.estimateMicroUsd;
   if (lower === 0n && delta === 0n) return { ignored, at80: false };
   return db.tx(async (t) => {
     if (lower > 0n) {
       await t.query(
-        `update agent_runs set web_charge_micro = web_charge_micro - $2::bigint
+        `update agent_runs set web_charge_micro = web_charge_micro - $2::bigint,
+                web_owed_micro = case when web_owed_micro is null then null else greatest(0, web_owed_micro - $3::bigint) end
           where id = $1 and status = 'running' and hold_micro > 0 and money_rule = 1 and web_charge_micro >= $2::bigint`,
-        [held.runId, lower.toString()],
+        [held.runId, lower.toString(), owedLower.toString()],
       );
     }
     if (delta === 0n) return { ignored, at80: false };
@@ -226,11 +233,12 @@ export async function holdSearch(
   await t.query(
     // `web_charge_micro` is the search's price (its cost as recorded); `web_micro`, what is held for it and the most the owner pays of it.
     `update agent_runs set web_searches = web_searches + 1, web_micro = web_micro + $3::bigint, web_charge_micro = web_charge_micro + $2::bigint,
-            hold_micro = hold_micro + $3::bigint
+            hold_micro = hold_micro + $3::bigint,
+            web_owed_micro = coalesce(web_owed_micro, web_charge_micro) + $3::bigint
       where id = $1`,
     [o.run.id, price.toString(), part.promised.toString()],
   );
-  return { day, estimateMicroUsd: estimate, at80: taken.at80, runId: o.run.id, priceMicro: price };
+  return { day, estimateMicroUsd: estimate, at80: taken.at80, runId: o.run.id, priceMicro: price, heldMicro: part.promised };
 }
 
 /**

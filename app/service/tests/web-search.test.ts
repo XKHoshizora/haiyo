@@ -561,6 +561,27 @@ describe("the pre-hold's money (the pool: the price, or the last of what is left
     }
   });
 
+  it("two searches in one reply, the first held whole and cheaper in fact, the second held for the last of the points: each owes the lesser of its own charge and its own hold — the first's saving never pays the second's shortfall", async () => {
+    const config = webConfig();
+    // The model's promise takes 2 points of the balance (as above); beside it the price whole and 0.1 more.
+    const start = 2_000_000n + PRICE + 100_000n;
+    const r = await admitted("mona_two", PAID, start, 3n * POINT);
+    const first = await heldSearch(r, config);
+    expect(await runRow(r.runId)).toMatchObject({ web_searches: 1, web_micro: PRICE.toString() });
+    const second = await heldSearch(r, config);
+    expect([second.priceMicro, second.heldMicro]).toEqual([PRICE, 100_000n]);
+    expect(await runRow(r.runId)).toMatchObject({ web_searches: 2, web_micro: (PRICE + 100_000n).toString() });
+    // The first cost the site half its estimate: its charge falls to 385 175. The second says nothing: its price stands, 0.1 held for it.
+    await recordSearchCost(db, first, 1000n, BigInt(COST) * 12n);
+    await recordSearchCost(db, second, undefined, BigInt(COST) * 12n);
+    expect(await chargeOf(r.runId)).toBe((385_175n + PRICE).toString());
+    await db.tx((t) => settle(t, config, r.runId, { inputTokens: 500, outputTokens: 10 }, { inputChars: 0, outputChars: 0 }, "done", new Date(), { log: app.log }));
+    const model = costOf({ inputTokens: 500, outputTokens: 10 });
+    const owed = 385_175n + 100_000n;
+    expect(await recordOf(r.runId)).toMatchObject({ balance: (model + owed).toString(), free: "0", forgiven: (PRICE - 100_000n).toString() });
+    expect(BigInt((await db.query<{ b: string }>("select balance_micro::text as b from accounts where principal_id = $1", [r.owner.id])).rows[0]!.b)).toBe(start - model - owed);
+  });
+
   it("a reply with a search held for less than its price that fails, or is forgiven whole: settles without error — the search charged at most what was held, or nothing", async () => {
     const config = webConfig();
     // Failed with no output: the model costs nothing; the search stands, at what was held.

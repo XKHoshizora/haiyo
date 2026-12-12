@@ -63,6 +63,8 @@ interface SettleRow extends PoolColumns {
   web_searches: number;
   web_micro: string;
   web_charge: string;
+  /** What its searches owe: each the lesser of its charge and what was held for it (migration 132); null: a run without it. */
+  web_owed: string | null;
   /** The unit prices it was admitted at (prices.ts `ADMITTED_PRICE_SQL`); null for a provider's run and one admitted before them. */
   admitted_in: string | null;
   admitted_out: string | null;
@@ -132,7 +134,7 @@ export async function settle(
   assertCount("settle: fallback.outputChars", fallback.outputChars);
   const { rows } = await t.query<SettleRow>(
     `select owner_id, agent_id, purpose, source, model, lane, charge_to, hold_micro::text, input_estimate, ratio_key, web_searches, web_micro::text,
-            web_charge_micro::text as web_charge, id, money_rule, hold_micro::text as hold, web_micro::text as web, hold_over_micro::text as over,
+            web_charge_micro::text as web_charge, web_owed_micro::text as web_owed, id, money_rule, hold_micro::text as hold, web_micro::text as web, hold_over_micro::text as over,
             ${ADMITTED_PRICE_SQL}
        from agent_runs where id = $1 for update`,
     [runId],
@@ -234,7 +236,7 @@ async function settlePooled(t: Tx, config: Pick<Config, "freeDailyMicro" | "site
   // The searches at what they are charged, up to what was held for them (a search that found less than its price left on the pots held
   // only that: tools/web/hold.ts); the rest is forgiven, as `cost − taken` records it.
   const webHeld = min(BigInt(run.web_micro), BigInt(run.hold_micro));
-  const searches = forgiveAll ? 0n : min(webCharge, webHeld);
+  const searches = forgiveAll ? 0n : min(run.web_owed === null ? webCharge : BigInt(run.web_owed), webHeld);
   // One charge per class: the model's of its class, the searches' AB (the same class as a free-tier model's).
   const byClass = new Map<PayClass, bigint>();
   if (modelPart !== null) byClass.set(modelPart.cls, modelCharge);

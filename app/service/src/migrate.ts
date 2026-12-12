@@ -149,7 +149,7 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "130_agent_group_judgement":
     "130's Down refuses while a group has a judgement waiting or in flight. Let the friends worker finish it first. Otherwise it drops the lease and its reservation mark. It must be undone before 129.",
   "132_search_held_short":
-    "132's Down drops usage_records.web_charged_micro (what a record's searches were charged; the usage page then reads older figures by the old formula) and restores the check that a run's search charge is at most what is held for it, lowering the charge of a run in flight whose search was held short to what is held: it is charged that much either way. It must be undone before 131.",
+    "132's Down drops usage_records.web_charged_micro (what a record's searches were charged; the usage page then reads older figures by the old formula) and restores the check that a run's search charge is at most what is held for it, lowering to what is held the recorded search charge of every run whose search was held short — a run in flight is then charged at most that, and a settled one keeps what it paid but its usage line may show part of its model's points as its searches'; it also drops agent_runs.web_owed_micro. Let replies with searches end before undoing it. It must be undone before 131.",
   "131_group_look_shown":
     "131's Down drops agent_runs.group_look_shown: whether an answer being written in a group was shown the look. A run in flight at that moment is prepared again by the next worker, which decides afresh; nothing said or charged changes. It must be undone before 130.",
   "127_external_desk_turns":
