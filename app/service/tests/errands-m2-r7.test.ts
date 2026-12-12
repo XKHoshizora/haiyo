@@ -6,7 +6,8 @@ import { createToolbox, SEARCH_WEB } from "../src/agents/tools/index.ts";
 import type { WebEngine } from "../src/agents/tools/web/engine.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
-import type { Built, QueueClamp } from "../src/errands/basis.ts";
+import { basisHash, type Built, type QueueClamp } from "../src/errands/basis.ts";
+import { guardState } from "../src/errands/guard.ts";
 import { deliver, ownerCardOf } from "../src/errands/deliver.ts";
 import { runEnded } from "../src/errands/engine.ts";
 import { createAcceptExtension, extensionRetryKey } from "../src/errands/extension.ts";
@@ -444,12 +445,19 @@ describe("R7 fix round 1 (errm2-R7-review-codex.md)", () => {
     const w = rig(LIFTED, {
       beforeCall: async () => {
         calls++;
-        if (calls === 1) await db.query("delete from owner_notes where owner_id = $1 and text = $2", [r.a.id, ALWAYS.listed]);
+        // The worker has admitted revision 2 against revision 1's notes. Read what admission wrote before moving those notes:
+        // setting the basis here, as a hand-made run needs, would let the test pass even if admission never wrote it.
+        if (calls === 1) {
+          const saved = (await db.query("select errand_basis from agent_runs where id = $1", [r.run])).rows[0]!;
+          expect(saved.errand_basis === basisHash(await guardState(db, r.errand.id, 1))).toBe(true);
+          await db.query("delete from owner_notes where owner_id = $1 and text = $2", [r.a.id, ALWAYS.listed]);
+        }
         // (A vault note of A's typed meanwhile: an unreleased item more, so the basis moves again.)
         if (calls === 2) await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [r.a.id, "新加的保险箱笔记"]);
+        if (calls === 3) await db.query("delete from owner_notes where owner_id = $1 and text = $2", [r.a.id, NEVER.vault]);
       },
     });
-    w.gateway.reply("第一次").reply("第二次").reply("第三次");
+    w.gateway.reply("第一次").reply("第二次").reply("还在核对。").reply("第三次");
     expect(await w.worker.runOnce()).toBe(true);
     expect(await w.worker.runOnce()).toBe(true);
     // Run 1: free; run 2 (its regeneration, moved again): the engine's rule — the one retry spent, owed and queued again; nothing posted.
@@ -459,6 +467,15 @@ describe("R7 fix round 1 (errm2-R7-review-codex.md)", () => {
       { status: "queued", error: null },
     ]);
     expect((await db.query("select 1 from errand_marks where key = $1", [extensionRetryKey(r.errand.id, 2)])).rowCount).toBe(1);
+    expect(await xMessages(r.s, r.x)).toEqual([ALWAYS.opening]);
+    // Move the retry's input too. It cannot spend a second retry: only its own free regeneration can leave a fourth run.
+    expect(await w.worker.runOnce()).toBe(true);
+    expect(await extensionRuns(r.errand.id)).toEqual([
+      { status: "cancelled", error: "notes_changed" },
+      { status: "cancelled", error: "notes_changed" },
+      { status: "cancelled", error: "notes_changed" },
+      { status: "queued", error: null },
+    ]);
     expect(await xMessages(r.s, r.x)).toEqual([ALWAYS.opening]);
     expect(await w.worker.runOnce()).toBe(true);
     expect(await xMessages(r.s, r.x)).toEqual([ALWAYS.opening, "第三次"]);
@@ -531,13 +548,18 @@ describe("R7 fix round 1 (errm2-R7-review-codex.md)", () => {
   test("finding 9: an extension that searched and cites nothing still keeps the pages it was handed (`plainLinks`); one that did not search keeps none", async () => {
     const r = await extensionReady("nocite", { web: true });
     const w = rig(LIFTED, { results: [{ url: "https://weather.example.test/b", title: "天气", snippet: "晴" }] });
-    w.gateway.callTools([{ name: SEARCH_WEB, input: { query: "成都 天气" } }]).reply("我主人补充一下：五月二号到六号他都有空。");
+    w.gateway.callTools([{ name: SEARCH_WEB, input: { query: "成都 天气" } }]).reply("我主人补充一下：五月二号到六号他都有空。 https://example.test/uncited");
     expect(await w.worker.runOnce()).toBe(true);
     const body = async (s: string, x: string) =>
       (await db.query<{ body: Record<string, unknown> }>("select body from messages where conversation_id = $1 and sender_id = $2 order by seq desc limit 1", [s, x])).rows[0]!.body;
     const searched = await body(r.s, r.x);
     expect(searched.webSources).toEqual([{ n: 1, url: "https://weather.example.test/b", title: "天气" }]);
     expect(searched.webCites).toBeUndefined();
+    const seq = (await db.query("select max(seq) as seq from messages where conversation_id = $1 and sender_id = $2", [r.s, r.x])).rows[0]!.seq;
+    const wire = (await getMessage(db, r.b.id, r.s, Number(seq), app.deps.config, LIFTED))!;
+    expect(wire.text?.includes("https://example.test/uncited")).toBe(true);
+    expect(wire.plainLinks).toBe(true);
+    expect(wire.webCites).toBeUndefined();
     await dropQueued(r.errand.id);
     const q = await extensionReady("noweb");
     const v = rig(LIFTED);
