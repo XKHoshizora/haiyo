@@ -267,7 +267,7 @@ export interface Notifier {
 
 export interface NotifierDeps {
   db: Db;
-  /** Null: push is not configured; nothing is read or sent for it. Closed by `close`. */
+  /** Null: push is not configured. The notifier looks up no phones and sends nothing. Closed by `close`. */
   apns: ApnsClient | null;
   /** Whether a session has an open socket, and whether it answers (src/sync/hub.ts `hasSocketFor`, `probe`). */
   presence: { hasSocketFor(sessionId: string): boolean; probe(sessionId: string, timeoutMs: number): Promise<boolean> };
@@ -583,6 +583,9 @@ interface Badge {
   readonly value: number | undefined;
 }
 
+/** The push out, with the reading of its most recent preparation, shared by all attempts. */
+type Prepared<T extends Phone> = Badge & { t: T; latest?: Badge };
+
 /**
  * Pushes to phones (README "Push notifications"). Listens to every stored message (after its commit, as the hub does) and,
  * for those that count (`countsForPush`), pushes each target phone (`messageTargets`) unless its own session is present: it has an
@@ -797,9 +800,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
    * Each preparation reads each of its people's number once (`badgesOf`): a push made takes its own; one folded into a push out
    * leaves that push its own, the newer, and nothing of the earlier (what it then says is the newer message).
    */
-  function pushesOf<T extends Phone>(kind: PushKind<T>): (client: ApnsClient, read: () => Promise<T[]>) => Promise<void> {
-    /** The pushes out, each with its badge: the one it read, or the one of the latest preparation folded into it. */
-    const out = new Map<string, { t: T; latest?: Badge; readonly value: number | undefined }>();
+  function pushesOf<T extends Phone>(kind: PushKind<T>, out = new Map<string, Prepared<T>>()): (client: ApnsClient, read: () => Promise<T[]>) => Promise<void> {
     async function pushOnce(client: ApnsClient, t: T, badgeOf: (principalId: string) => Badge): Promise<void> {
       const key = `${t.id}:${t.principalId}:${kind.key(t)}`;
       const already = out.get(key);
@@ -813,9 +814,8 @@ export function createNotifier(deps: NotifierDeps): Notifier {
         stats.coalesced++;
         return;
       }
-      const entry = {
+      const entry: Prepared<T> = {
         t,
-        latest: undefined as Badge | undefined,
         get value() {
           return this.latest?.value;
         },
@@ -851,7 +851,19 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     };
   }
 
-  const pushMessages = pushesOf(MESSAGE_PUSH);
+  const messagesOut = new Map<string, Prepared<MessageTarget>>();
+  const pushMessages = pushesOf(MESSAGE_PUSH, messagesOut);
+  // A phone can be waiting for a place in the sender when its person leaves. The membership event
+  // includes the people who just lost their seats. Replace the pending number as for a newer message,
+  // once per person across phones. Never withdraw the alert, start another one or make a send wait.
+  const offMembership = deps.conversations.onMembershipChanged((id, people) => {
+    if (messagesOut.size === 0 || !ready()) return;
+    const affected = new Set(people);
+    const badgeOf = badgesOf();
+    for (const entry of messagesOut.values()) {
+      if (entry.t.conversationId === id && affected.has(entry.t.principalId)) entry.latest = badgeOf(entry.t.principalId);
+    }
+  });
   const pushRequests = pushesOf(REQUEST_PUSH);
   const pushWaiting = pushesOf(WAITING_PUSH);
   /**
@@ -1064,6 +1076,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
   async function stop(): Promise<void> {
     closed = true;
     off();
+    offMembership();
     if (timer) clearInterval(timer);
     for (const held of corrections.values()) held.timer.clear();
     corrections.clear();

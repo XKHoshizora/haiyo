@@ -6136,7 +6136,7 @@ Pushes to the iOS app's phones through APNs (Apple's push service), for messages
 front, and for requests that newly wait for the person's answer (Requests, below). Configured by the Team ID and the
 bundle id (`APPLE_TEAM_ID`, `APPLE_BUNDLE_ID`: the sender is built on them) and a signing key with its Key ID — the pair kept
 on the back office's 外部服务 (slot `push`), else the deployment's `APNS_KEY_ID` + `APNS_KEY_P8` (Configuration); without
-the two ids, or while there is no pair, nothing is pushed (nothing is read for a push either) and nothing else changes.
+the two ids, or while there is no pair, the notifier looks up no phones and sends nothing.
 Phones are registered with Push devices (the HTTP API above), one row of `push_devices` per signed-in session of the app.
 
 **The number.** `GET /api/sync`'s `unreadTotal` and a phone's badge read the same number (`src/sync/unread.ts`) on one
@@ -6160,7 +6160,8 @@ app sets it from sync), corrected soon after a read elsewhere, nothing more:
   in only if it is there when the payload is made: a slow or failed reading sends the alert without `badge` (the alert never
   waits for it). At most `BADGE_COUNTS_MAX` (2) readings are in flight at once, alerts' and corrections' together, so that an
   optional number never crowds the database's pool: one more is not started (that alert goes without `badge`). A message folded
-  into a push still out leaves that push its own reading, the latest, and nothing of the earlier. The number is written only into
+  into a push still out leaves that push its own reading, the latest, and nothing of the earlier. A membership
+  change while a message alert waits replaces its reading too, even for someone who just left. The number is written only into
   a payload whose phone was found still theirs after the last read of it (at 「只提示有新消息」 that is one check more, made only
   when there is a number); today's payload sent because something could not be read — the phone's ownership included — has
   none. The badge is a count under every preview choice (at 「只提示有新消息」 too: the system's setting for badges governs it)

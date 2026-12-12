@@ -80,7 +80,7 @@ function own(o: Partial<NotifierDeps> = {}) {
     );
     events.publish({ messages: rows.map(toStored), conversations: [] }, app.log);
   };
-  return { n, post };
+  return { n, post, events };
 }
 
 /** A promise and what settles it. */
@@ -155,6 +155,34 @@ describe("part 2: every alert carries the number", () => {
     answer.resolve(false);
     await n.idle();
     expect(await syncNumber(b)).toBe(1);
+    expect(to(token).map((r) => badgeOf(r.body))).toEqual([1]);
+    expect(n.flush()).toMatchObject({ sent: 1, stale: 0 });
+  });
+
+  test("a departure while the alert waits for the sender corrects its number and leaves the alert alone", async () => {
+    const { a, b, c } = await pair("queued");
+    const g = await group(app, a, "群聊", [b, c]);
+    const token = await phone(b);
+    const waiting = deferred<void>();
+    const gate = deferred<void>();
+    const numbers: Promise<number>[] = [];
+    const { n, post, events } = own({
+      unreadTotal: (p) => {
+        const number = unreadTotal(db, p, app.deps.config).then((x) => x.total);
+        numbers.push(number);
+        return number;
+      },
+      apns: { send: async (x) => (waiting.resolve(), await gate.promise, real!.send(x)), close: async () => {} },
+    });
+    await post(g, a.id, "1");
+    await waiting.promise;
+    expect(await Promise.all(numbers)).toEqual([2]);
+    // This notifier listens on its own bus. Give it the same after-commit membership change as the app's.
+    expect((await api(app, a, "DELETE", `/api/conversations/${g}/members/${b.id}`)).status).toBe(200);
+    events.publish({ messages: [], conversations: [{ conversationId: g, principalIds: [a.id, b.id, c.id] }] }, app.log);
+    await Promise.all(numbers);
+    gate.resolve();
+    await n.idle();
     expect(to(token).map((r) => badgeOf(r.body))).toEqual([1]);
     expect(n.flush()).toMatchObject({ sent: 1, stale: 0 });
   });
