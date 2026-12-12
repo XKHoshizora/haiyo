@@ -1437,7 +1437,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       return agentActions.loadAgents();
     },
     /**
-     * body: {handle, name, intro?, field?, persona?, replyMode?, groupMentions?, reasoning?, model?} → value: the Agent. Its
+     * body: {namePart, name, intro?, field?, persona?, replyMode?, groupMentions?, reasoning?, model?, lookPoints?} → value: the Agent. Its
      * conversation follows by sync; its greeting's run (`greeting`, when one was queued) is held for it (`noteGreeting`), so the
      * chat shows it being written from its first frame.
      */
@@ -1446,12 +1446,20 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       const ticket = order.send();
       return attempt(() => api.createAgent(body), {
         after: (agent) => {
-          const { greeting, ...view } = agent ?? {};
+          const { greeting, firstLook, ...view } = agent ?? {};
           setModel(noteGreeting(holdAgent(order, getModel(), agent ? view : agent, ticket), view.conversationId, greeting));
           request({ sync: true });
         },
         refetch: () => request({ agents: true, sync: true }),
         text: agentText("create"),
+      });
+    },
+    /** While a new Agent draws: a read of its record. A late answer must not put back a picture removed in another tab. */
+    readFirstLook: (agentId) => {
+      const ticket = order.send();
+      return attempt(() => api.getFirstLook(agentId), {
+        after: ({ firstLook, ...agent }) => agentHeld(agent, ticket),
+        text: commonErrorText,
       });
     },
     patchAgent: (agentId, patch) =>

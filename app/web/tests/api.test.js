@@ -67,6 +67,7 @@ const table = [
   ["listAgents", () => routes.listAgents(), "GET", "/api/agents", undefined],
   ["createAgent", () => routes.createAgent({ handle: "helper", name: "小助手", model: null }), "POST", "/api/agents", { handle: "helper", name: "小助手", model: null }],
   ["getAgent", () => routes.getAgent(ID), "GET", `/api/agents/${ID}`, undefined],
+  ["getFirstLook", () => routes.getFirstLook(ID), "GET", `/api/agents/${ID}?firstLook=1`, undefined],
   ["patchAgent", () => routes.patchAgent(ID, { name: "新", model: null }), "PATCH", `/api/agents/${ID}`, { name: "新", model: null }],
   ["pauseAgent", () => routes.pauseAgent(ID), "POST", `/api/agents/${ID}/pause`, undefined],
   ["resumeAgent", () => routes.resumeAgent(ID), "POST", `/api/agents/${ID}/resume`, undefined],

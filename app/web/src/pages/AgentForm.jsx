@@ -13,7 +13,7 @@ import { useMediaQuery } from "../ui/pointer.js";
 import { ChevronDown, ChevronLeft, Lock, Sparkles } from "../icons.js";
 import { AgentAppellations } from "./AgentAppellations.jsx";
 import { AvatarEditor } from "./AvatarEditor.jsx";
-import { LookDescription, LookField, useLookDescription } from "./LookEditor.jsx";
+import { CreateLook, CreatedLook, LookDescription, LookField, useLookDescription } from "./LookEditor.jsx";
 import { useDecision } from "./AgentChatBits.jsx";
 import { LEVELS, ModelPicker, choiceList, effectiveLevel, modelKey, useModelSources } from "./ModelPicker.jsx";
 import { refusalText, settled, useAction } from "./useAction.js";
@@ -368,6 +368,9 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
   const [cardsOpen] = useState(() => !phoneNow());
   /** The avatar picked for an Agent that does not exist yet (sent right after the create). */
   const [avatarFile, setAvatarFile] = useState(null);
+  /** A local file OR the quote chosen with 按档案生成. Once created the form gives way to the picture's result: no second create. */
+  const [firstLook, setFirstLook] = useState(null);
+  const [createdLook, setCreatedLook] = useState(null);
   /** The service's refusal of the last create or save: {code, text}. */
   const [refusal, setRefusal] = useState(null);
   /** The outcome of the last 帮我起草: {done: true} or {error: text}. */
@@ -498,6 +501,12 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
   const intro = f.intro.trim();
   const field = f.field.trim();
   const persona = personaOf(f.persona);
+  const profile = Boolean(persona || intro || field);
+  const chosen = firstLook?.points && profile && name && choice?.canDraw && state.picturesAvailable && firstLook.points === state.picturePoints;
+  // Clearing the profile, losing the model or seeing another price cancels the press. It cannot come back by itself.
+  useEffect(() => {
+    if (firstLook?.points && !chosen) setFirstLook(null);
+  }, [firstLook, chosen]);
   const ownerAppellation = f.ownerAppellation.trim();
   const errors = {
     name: agentNameProblem(f.name),
@@ -578,6 +587,7 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
     if (refusal?.code === "handle_taken") setRefusal(null);
   };
   const setModel = (key) => {
+    if (key !== f.model && firstLook?.points) setFirstLook(null);
     edited.current.add("model");
     // The level is not touched by it: `f.reasoning` stays the one saved or picked, and what shows (and is sent with a new model) is
     // the level that runs on the model chosen now (`effectiveLevel`, above). So a model picked and the first picked again changes
@@ -630,10 +640,24 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
     for (const key of MEMORY_KEYS) if (f[key] !== MEMORY_DEFAULTS[key]) body[key] = f[key];
     body.reasoning = reasoning;
     body.model = choice.model;
+    if (chosen) body.lookPoints = firstLook.points;
     const res = await run(
       "save",
       async () => {
         const created = await settled(actions.createAgent(body));
+        // Only creation itself can refuse the form. Both files belong to the Agent we already have, and the drawing (if
+        // chosen) to its greeting on the server. Never ask for a second creation because a file or the progress read failed.
+        if (created?.id && (chosen || firstLook?.file)) {
+          const status = firstLook.file ? "uploading" : created.firstLook ?? "unknown";
+          setCreatedLook({ created, status });
+          const avatar = avatarFile ? actions.uploadAgentAvatar(created.id, avatarFile).catch(() => ({ ok: false })) : null;
+          if (firstLook.file) {
+            const uploaded = await actions.uploadAgentLook(created.id, firstLook.file).catch(() => ({ ok: false }));
+            setCreatedLook((before) => ({ ...before, status: uploaded.ok ? "done" : "upload_failed" }));
+          }
+          if (avatar && !(await avatar).ok) setCreatedLook((before) => ({ ...before, avatarText: true }));
+          return { created, showingLook: true };
+        }
         // The avatar can only be sent once the Agent exists; if it fails, the Agent stays created.
         let avatarText = null;
         if (avatarFile && created?.id) {
@@ -645,7 +669,8 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
       () => "",
     );
     if (!res.ok) return refused(res.error);
-    const { created, avatarText } = res.value;
+    const { created, avatarText, showingLook } = res.value;
+    if (showingLook) return;
     if (!created?.id) {
       dispatch({ type: "nav", replace: true, patch: { agentView: "detail", agentId: null, pane: "list" } });
       return;
@@ -721,7 +746,7 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
 
   const submit = async (event) => {
     event.preventDefault();
-    if (busy !== null) return;
+    if (busy !== null || firstLook?.processing) return;
     // Something to fill in still empty: the first of them takes the focus.
     if (missingShown.length > 0) {
       focusMissing();
@@ -797,6 +822,14 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
     if (refusal && refusal.code !== "handle_taken") refusalRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [refusal, limitText]);
 
+  if (createdLook) {
+    const { created } = createdLook;
+    const detail = { agentView: "detail", agentId: created.id, agentTab: "profile", pane: "main" };
+    return <CreatedLook result={createdLook} onChat={() => {
+      dispatch({ type: "nav", replace: true, patch: detail });
+      openAgentChat(state, dispatch, actions, created.conversationId, { replace: true });
+    }} onEdit={() => dispatch({ type: "nav", replace: true, patch: { ...detail, agentView: "edit" } })} />;
+  }
   if (connecting) return <ConnectAgent routes={connectRoutes} onBack={() => setConnecting(false)} />;
   return (
     <section className="page" aria-label={agent ? "编辑 Agent" : "创建 Agent"}>
@@ -873,8 +906,13 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
                   <AvatarEditor id={null} onPick={pickAvatar} disabled={busy !== null} />
                 )}
               </div>
-              {/* The look (形象): once the Agent exists (the picture is stored at once, as the avatar is); its description is the form's. */}
-              {agent && (
+              {/* On creation the choice stays here until the Agent exists. On edit each picture is stored at once. */}
+              {!agent ? (
+                <div className="field">
+                  <span className="field-label">形象</span>
+                  <CreateLook name={name} choice={choice} profile={profile} value={firstLook} onChange={setFirstLook} disabled={busy !== null} />
+                </div>
+              ) : (
                 <div className="field">
                   <span className="field-label">形象</span>
                   <LookField agent={agent} disabled={busy !== null} onOwnChange={look.ownChange} />
@@ -1052,10 +1090,11 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
           <div className="form-status" role="status">
             <Reason>{blockReason}</Reason>
             <Reason>{missingShown.length > 0 ? missingText(missingShown) : ""}</Reason>
+            {chosen && <Reason>{`生成形象会从你的点数里扣约 ${firstLook.points} 点`}</Reason>}
           </div>
           <Btn onClick={back}>取消</Btn>
           {/* The same words throughout, also while it is sent (disabled meanwhile). */}
-          <Btn variant="primary" type="submit" disabled={Boolean(blockReason) || missing.length > 0 || busy !== null} reason={blockReason}>
+          <Btn variant="primary" type="submit" disabled={Boolean(blockReason) || missing.length > 0 || busy !== null || Boolean(firstLook?.processing)} reason={blockReason}>
             {agent ? "保存" : "创建 Agent"}
           </Btn>
         </div>

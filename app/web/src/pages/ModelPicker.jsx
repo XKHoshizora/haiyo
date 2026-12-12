@@ -136,6 +136,7 @@ export function modelChoices(state) {
       label: `${m.label} · ${paid ? "需余额" : "免费"}`,
       name,
       brand: brandOf(m.id) ?? brandOf(m.label),
+      canDraw: m.tools !== false,
       marks,
       terms: [lower(name), lower(m.id)],
       paid,
@@ -170,6 +171,8 @@ export function modelChoices(state) {
         label: tooSmall ? `${m.name}（上下文太小）` : m.name,
         name: m.name,
         brand: brandOf(m.name),
+        // As on the service: a provider model whose tools are still unknown gets to try.
+        canDraw: (m.tools ?? m.learnedTools) !== false,
         marks,
         terms: [lower(m.name), lower(p.name)],
         ...(why ? { unavailable: true, reason: why } : tooSmall ? { reason: "上下文太小" } : {}),

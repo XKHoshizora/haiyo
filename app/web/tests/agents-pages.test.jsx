@@ -974,7 +974,7 @@ describe("the form's cards (the owner's layout, 2026-12-05)", () => {
   const regions = () => within(form()).getAllByRole("region", { hidden: true });
   const regionNames = () => regions().map((r) => r.getAttribute("aria-label") ?? document.getElementById(r.getAttribute("aria-labelledby")).textContent);
   const CARDS = {
-    "Agent 档案": ["头像", "怎么称呼你", "简介", "擅长领域", "人格文档"],
+    "Agent 档案": ["头像", "形象", "怎么称呼你", "简介", "擅长领域", "人格文档"],
     回复方式: ["思考程度", "回复别人时的思考程度", "私聊回复方式"],
     群聊: ["群里谁可以叫这个 Agent", "一次接话最多花费（点）", "主动参与群聊", "话多话少", "主动回复时的思考程度", "群里没找到时悄悄告诉我"],
     能力: ["联网搜索"],

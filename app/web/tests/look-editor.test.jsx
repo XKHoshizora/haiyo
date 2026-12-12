@@ -70,12 +70,13 @@ const typeBox = (value) => fireEvent.change(box(), { target: { value } });
 const save = () => click(inMain().getByRole("button", { name: "保存" }));
 const cardSrcs = () => [...document.querySelectorAll(".main-col img")].map((i) => i.getAttribute("src")).filter((s) => s.includes("/look/"));
 
-describe("the 形象 field (once the Agent exists)", () => {
-  it("the create form does not offer it", async () => {
+describe("the 形象 field", () => {
+  it("the create form offers the picker too, without a description to edit yet", async () => {
     await openOwner(agent());
     await click(within(document.querySelector(".list-col")).getByRole("button", { name: "创建 Agent" }));
-    expect(inMain().queryByText("形象", { selector: ".field-label" })).toBeNull();
-    expect(inMain().queryByLabelText("选择形象图片")).toBeNull();
+    expect(within(field()).getByRole("button", { name: "上传形象" })).toBeTruthy();
+    expect(inMain().getByLabelText("选择形象图片")).toBeTruthy();
+    expect(queryBox()).toBeNull();
   });
 
   it("empty: 上传形象 with the design's hint, no picture, no description box", async () => {

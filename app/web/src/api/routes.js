@@ -137,9 +137,11 @@ export function socketUrl(ticket) {
 
 // ───────── Agents (owner only; app/service/README.md "Agents")
 export const listAgents = () => request("GET", "/api/agents"); // → {agents: [Agent]}, oldest first, deleted ones included
-/** body: {namePart (its handle is `<my handle>.<namePart>`), name, intro?, field?, persona?, replyMode?, groupMentions?, chainBudget?, ownerAppellation?, reasoning?, othersReasoning?, proactiveReasoning?, model?} → Agent */
+/** body: {namePart (its handle is `<my handle>.<namePart>`), name, intro?, field?, persona?, replyMode?, groupMentions?, chainBudget?, ownerAppellation?, reasoning?, othersReasoning?, proactiveReasoning?, model?, lookPoints?} → Agent */
 export const createAgent = (body) => request("POST", "/api/agents", body);
 export const getAgent = (agentId) => request("GET", `/api/agents/${seg(agentId)}`);
+/** The same owner's read, with the outcome of the one drawing chosen on creation. A read can never start another one. */
+export const getFirstLook = (agentId) => request("GET", `/api/agents/${seg(agentId)}?firstLook=1`);
 /**
  * patch: any of {name, intro, field, persona, replyMode, groupMentions, chainBudget, ownerAppellation, reasoning, othersReasoning,
  * proactiveReasoning, model} (`model: null` clears it; `chainBudget` is a decimal string of points; `ownerAppellation` 1–20 characters,

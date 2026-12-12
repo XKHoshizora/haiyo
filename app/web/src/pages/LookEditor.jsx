@@ -1,7 +1,7 @@
 // The owner's side of an Agent's look (形象, design 2026-12-07 §3), in the Agent form's card 「Agent 档案」 under 头像: the picture (pick, the
 // courtesy shrink, upload with its progress, replace, remove) and the description written for the Agent so it knows what it looks like
 // (the box and its states; 看图重写). The picture is stored at once, by itself, as the avatar is; the description is saved with the form's
-// 保存 (AgentForm.jsx holds its text through `useLookDescription`). The look is added once the Agent exists: the 创建 form does not offer it.
+// 保存 (AgentForm.jsx holds its text through `useLookDescription`). The create form holds its choice locally until the Agent exists.
 import React, { useEffect, useId, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { LOOK_NOT_SAVED, LOOK_TEXT } from "../data/errorTexts.js";
@@ -29,6 +29,137 @@ export const LOOK_COPY = Object.freeze({
 /** A picture this browser could not open (the avatar's sentence, when the decoder gave none). */
 const LOOK_UNREADABLE = "这张图片无法读取，请换一张。";
 
+/**
+ * Before creation (design 2026-12-13): one choice held by the form, either the shrunk picture or a press at the price shown.
+ * The picker is the edit field's, including the phone shell. No upload yet, and changing one's mind cannot leave a drawing
+ * behind the picture. A rejected pick never silently goes back to a paid choice.
+ */
+export function CreateLook({ name, choice, profile, value, onChange, disabled }) {
+  const { state } = useStore();
+  const file = value?.file;
+  const [preview, setPreview] = useState(null);
+  const picker = usePhotoPicker({ maxPixel: LOOK_SIDE, onFile: (picked) => prepare(picked) });
+  useEffect(() => {
+    if (!file) return undefined;
+    const url = URL.createObjectURL(file);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  const prepare = async (picked) => {
+    if (disabled) return;
+    onChange({ processing: true });
+    try {
+      onChange({ file: await shrinkLook(picked) });
+    } catch (problem) {
+      picker.unreadable();
+      picker.setError(problem?.text ?? LOOK_UNREADABLE);
+      onChange(null);
+    }
+  };
+  const busy = disabled || Boolean(value?.processing);
+  const who = name || "Agent";
+  const price = state.picturesAvailable && state.picturePoints;
+  const cannot = !price ? "这里暂时不能画图，可以上传图片。" : choice?.canDraw === false ? "当前模型不能画图，可以换个模型，或上传图片。" : "";
+  return (
+    <div className="look-field">
+      {file && preview && <span className="look-picture"><img alt="形象预览" src={preview} /></span>}
+      <div className="stack-actions row-actions">
+        <input ref={picker.inputRef} type="file" accept={PICK_ACCEPT} hidden aria-label="选择形象图片" onChange={picker.choose} />
+        <Btn ref={picker.browseRef} disabled={busy} onClick={() => {
+          if (value?.points) onChange(null);
+          picker.browse();
+        }}>
+          {file ? "更换形象" : "上传形象"}
+        </Btn>
+        {file ? (
+          <Btn disabled={busy} onClick={() => onChange(null)}>移除形象</Btn>
+        ) : value?.points ? (
+          <Btn disabled={busy} onClick={() => onChange(null)}>取消生成</Btn>
+        ) : !cannot && (
+          <Btn disabled={busy || !choice || !profile || !name} onClick={() => {
+            picker.setError("");
+            onChange({ points: price });
+          }}>按档案生成</Btn>
+        )}
+      </div>
+      {picker.error && <p className="field-msg" role="alert">{picker.error}</p>}
+      {value?.processing ? <p className="field-hint" role="status">正在处理图片…</p> : (
+        <>
+          <p className="field-hint">{LOOK_COPY.hint(who)}</p>
+          {!file && <p className="field-hint" role="status">
+            {cannot || (value?.points
+              ? `创建后，${who}会按档案画一张自己并设为形象，从你的点数里扣约 ${price} 点。`
+              : `${!choice || !name ? "先填好名称、选好模型。" : ""}${!profile ? "写几句简介、擅长领域或人格，就能按档案生成。" : ""}让${who}画一张自己，创建后画好就设为形象，从你的点数里扣约 ${price} 点。`)}
+          </p>}
+          {!file && !cannot && <p className="field-hint">画面描述会发给{state.pictureVendor || "画图服务"}。没画成不收画图的点数，聊天照常计费。</p>}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** What is left to do AFTER creation. A posted drawing is paid for even when copying it failed: send the owner to that picture,
+ * never suggest paying to have the same one drawn again. A lost read is a separate state for the same reason. */
+const outcomeLine = (status, name) => ({
+  drawing: `${name}正在画自己的形象，可以先去聊天。`,
+  uploading: "正在上传形象…",
+  done: `已设为${name}的形象。可以在「编辑」里查看或修改描述。`,
+  upload_failed: "形象上传失败，可以在「编辑」里重新上传。",
+  failed: `这张图没画成。可以在聊天里请${name}再画一张，或在「编辑」里上传。`,
+  no_points: `点数不够。可以先上传图片，或等免费额度恢复后在聊天里请${name}画。`,
+  model_cannot_draw: "当前模型不能画图。可以在「编辑」里换个模型，或上传图片。",
+  unavailable: "暂时画不了图。可以在「编辑」里上传，或稍后再去聊天里画。",
+  not_set: "图已画好，没能保存为形象。去聊天里点这张图的「设为形象」，不用再画。",
+  unknown: "还没查到这张图的进度，可以重新查看，或去聊天里看看。",
+})[status];
+
+/**
+ * The creation form gives way to the result as soon as the Agent exists. Only a read is repeated (one in flight, stopped on
+ * leaving). The greeting belongs to the service, so even closing the page while the Agent draws cannot lose its picture.
+ */
+export function CreatedLook({ result, onChat, onEdit }) {
+  const { actions, state } = useStore();
+  const { created, status, avatarText } = result;
+  const [read, setRead] = useState(null);
+  const phase = read ?? status;
+  const name = created.name;
+  const look = state.agents[created.id]?.look;
+  useEffect(() => {
+    if (phase !== "drawing") return undefined;
+    let gone = false;
+    let timer;
+    const check = async () => {
+      const answer = await actions.readFirstLook(created.id);
+      if (gone) return;
+      const next = answer.ok && answer.value?.firstLook;
+      if (next === "drawing") timer = setTimeout(check, 2000);
+      else setRead(next && outcomeLine(next, name) ? next : "unknown");
+    };
+    check();
+    return () => {
+      gone = true;
+      clearTimeout(timer);
+    };
+  }, [actions, created.id, phase, name]);
+  return (
+    <section className="page" aria-label="创建结果">
+      <header className="profile-head"><h2>{name}已创建</h2></header>
+      <div className="page-body form">
+        <div className="look-field">
+          {look?.picture && <AgentLook agentId={created.id} name={name} revision={look.revision} mine />}
+          <p role="status">{outcomeLine(phase, name)}</p>
+          {avatarText && <Notice tone="warn">头像没有上传成功，可以在「编辑」里重新上传。</Notice>}
+          <div className="stack-actions row-actions">
+            {phase === "unknown" && <Btn onClick={() => setRead(null)}>重新查看</Btn>}
+            <Btn variant="primary" onClick={onChat}>去聊天</Btn>
+            <Btn onClick={onEdit}>编辑资料</Btn>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 /** The writer is at work on this revision: the box waits for its text (read-only). */
 export const lookWriting = (look) => Boolean(look?.picture) && (look.job === "queued" || look.job === "running") && look.description === "";
 
@@ -42,7 +173,7 @@ export const lookJobLine = (look) =>
 /**
  * The description as the Agent form holds it (design §3-4): its own field, saved with 保存 together with the revision it is about, and
  * kept apart from the other settings — a new picture (a new revision) makes whatever was typed for the old one void. `agent`: the Agent
- * edited (null: the create form, which has no look); `run`: the form's own action runner (看图重写 is one of its actions, as 帮我起草 is);
+ * edited (null: the create form, which has no description yet); `run`: the form's own action runner (看图重写 is one of its actions, as 帮我起草 is);
  * `asSent(text)`: the text as it would be stored (the persona's rule); `onChangedElsewhere()`: the text I typed changed elsewhere meanwhile.
  *
  * Returns `{picture, revision, box, gone, patch(), refused(code), ownChange(on)}`: whether there is a picture (only then is the box shown), the
