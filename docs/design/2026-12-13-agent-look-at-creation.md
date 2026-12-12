@@ -16,7 +16,7 @@ A change of model or price clears that choice. A site without pictures or a mode
 The create request carries the chosen quote. It returns the Agent straight away. Only that greeting, in the owner's own
 conversation, may use generate_image, words only, once, from the name, persona, intro and field. The Agent writes the visual
 prompt. Keep the ordinary greeting in its own voice. No manufactured message from the owner. The greeting has no owner
-message number, so reserve zero for this one picture (migration 128, greeting only, attempt one). Real numbers start at one.
+message number, so reserve zero for this one picture (migration 129, greeting only, attempt one). Real numbers start at one.
 The owner may leave while the server works. The page shows the Agent already created, drawing or uploading, then the picture
 and a way into chat. It reads the owner's Agent route immediately, then every two seconds while drawing. A lost read
 offers a check, never another drawing. With neither choice the form opens chat as before.

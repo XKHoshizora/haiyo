@@ -1774,10 +1774,10 @@ Only the first proposal confirmed from an empty persona can leave an invitation 
 Agent asks in its own voice. Its message carries `lookOffer` (the price string, owner only). Only the adjacent answer
 can opt in to setting the drawing, never confirmation itself. Other drawings still need 设为形象.
 
-**Migration 128 (`128_first_looks.sql`).** `agent_first_looks` remembers the offer or request (one per Agent), the
+**Migration 129 (`129_first_looks.sql`).** `agent_first_looks` remembers the offer or request (one per Agent), the
 posted question's number, price, drawing run and outcome. Only `image_generations.greeting` allows `trigger_seq`
 zero, with attempt one and no message to redraw. Down refuses while one such record exists or a first picture is in progress. Otherwise
-it forgets invitations and outcomes, keeping every look and charge. Undo before 127.
+it forgets invitations and outcomes, keeping every look and charge. Undo before 128.
 
 #### `PATCH /api/agents/:id`
 

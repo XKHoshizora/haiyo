@@ -144,8 +144,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "126's Down drops external_agents.owner_chat: every owner's grant to the Haiyo page in DeepSeek Harness (showing and writing their own chat with that Agent) is lost, and the page's chat is refused — the code before 126 has no such routes; an owner who wants it again pairs the Agent again after the code is back. No message, Agent or connection changes. It must be undone before 125.",
   "128_agent_groups":
     "128's Down refuses while any Agent group is kept: the earlier server cannot supervise it or count its turns. Otherwise it drops the empty group table, membership stops and the group run revision. It must be undone before 127.",
-  "128_first_looks":
-    "128's Down REFUSES while a greeting picture is recorded (trigger_seq zero) or a first picture is being drawn. Otherwise it drops agent_first_looks, forgetting any offer of a portrait. Looks and pictures stay. It must be undone before 127.",
+  "129_first_looks":
+    "129's Down REFUSES while a greeting picture is recorded (trigger_seq zero) or a first picture is being drawn. Otherwise it drops agent_first_looks, forgetting any offer of a portrait. Looks and pictures stay. It must be undone before 128.",
   "127_external_desk_turns":
     "127's Down REFUSES, saying how many and changing nothing, while a receipt of a desk turn (external_desk_turns) or a message said at the desk in DeepSeek Harness (body.desk) is kept: a site with 127 back would take those turns again, and the code before 127 does not know the mark — it would hand such a message, which can hold a quote or a file of the owner's computer, to an errand's opening and to search_own_words. Delete the desk messages and the receipts first. Otherwise it drops the receipts' table and nothing else. It must be undone before 126.",
 };

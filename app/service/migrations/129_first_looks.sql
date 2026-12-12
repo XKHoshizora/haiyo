@@ -24,7 +24,7 @@ do $$
 begin
   if exists (select 1 from image_generations where trigger_seq = 0)
     or exists (select 1 from agent_first_looks where status = 'drawing') then
-    raise exception '128 Down refused: a greeting picture is recorded or a first picture is still in progress';
+    raise exception '129 Down refused: a greeting picture is recorded or a first picture is still in progress';
   end if;
 end $$;
 
