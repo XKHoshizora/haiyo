@@ -343,7 +343,7 @@ describe("a provider model's reply pays for its searches from the owner's points
     expect(await siteCount()).toBe(0);
   });
 
-  it("the last of the points (owner's ruling 2026-12-13): 0.2 of the allowance and 0.3 of the balance left, less than the price — the search is made and charged the 0.5, both pots at 0 and never below, the rest of its price the site's (not recorded); the next search, in the same reply or the next, finds nothing and is refused", async () => {
+  it("the last of the points (owner's ruling 2026-12-12): 0.2 of the allowance and 0.3 of the balance left, less than the price — the search is made and charged the 0.5, both pots at 0 and never below, the rest of its price the site's (not recorded); the next search, in the same reply or the next, finds nothing and is refused", async () => {
     const gateway = scriptedGateway();
     const engine = fakeEngine();
     const { worker } = webWorker(gateway, engine);
@@ -413,7 +413,7 @@ describe("no cap per owner: the points are the bound", () => {
     const engine = fakeEngine();
     const { worker } = webWorker(gateway, engine);
     // 25 × 0.77035 = 19.25875 of the 3 + 17 the two pots hold: the free allowance pays its 3 points first, the balance
-    // the other 16.25875; the 26th finds 0.74125 left, less than its price — made on it (owner's ruling 2026-12-13) and
+    // the other 16.25875; the 26th finds 0.74125 left, less than its price — made on it (owner's ruling 2026-12-12) and
     // charged and recorded at it; the rest of its price is the site's, recorded nowhere.
     const { owner, agent, own } = await owned("capd", "provider", 17n * POINT);
     for (let n = 1; n <= 26; n++) {
@@ -500,7 +500,7 @@ describe("each lane's own budget sees the search: before it is spent, and after"
     const { owner, agent } = await owned("pvmany", "provider");
     const { g, mia } = await groupWith(owner, "pvmany", [agent.id]);
     // At 7.5 points the chain counts six exactly once. After one search 6.77035 is spent: below the number, so the second is made and
-    // carries the day to 7.5407, past it (owner's ruling 2026-12-13); between the rounds the number is then reached, so the next
+    // carries the day to 7.5407, past it (owner's ruling 2026-12-12); between the rounds the number is then reached, so the next
     // call is the reply's last and no third search can be asked for. No free points left, so the balance
     // shows exactly which part was real money. Model usage is deliberately large enough to expose pricing it as a site model.
     await setFreeUsed(owner.id, FREE_DAY);
@@ -967,7 +967,7 @@ describe("fix round 1 (review websearch2-review.md)", () => {
     await expect(pre(siteRun, config)).rejects.toMatchObject({ by: "reply_cap" });
     // Replies for others a day, on the owner's own key: each counts 6 (nominal, admitted) and its search 13, so after 15 the day is at
     // 285; the 16th is admitted (285 < 300, then 291), and its search is made — 291 is below the number, and a search is never refused
-    // for what it would cost (owner's ruling 2026-12-13) — carrying the day to 304. Past the number: the 17th is not admitted
+    // for what it would cost (owner's ruling 2026-12-12) — carrying the day to 304. Past the number: the 17th is not admitted
     // (admission's measure). Either lane alike.
     for (const lane of ["others", "proactive"] as const) {
       const o = await signUp(app, `dflt${lane.slice(0, 2)}o`);
@@ -1010,7 +1010,7 @@ describe("fix round 1 (review websearch2-review.md)", () => {
     release();
     await first;
     // B waited on the owner's account; it then saw A's hold of a whole price, and held only what A left of the allowance — half a price
-    // (owner's ruling 2026-12-13: while anything is left the next spend goes through). There is no balance.
+    // (owner's ruling 2026-12-12: while anything is left the next spend goes through). There is no balance.
     expect(await second).toBe("held");
     const of = async (id: string) =>
       (await db.query<{ c: string | null; n: number; web: string }>("select charge_to as c, web_searches as n, web_micro::text as web from agent_runs where id = $1", [id])).rows[0]!;

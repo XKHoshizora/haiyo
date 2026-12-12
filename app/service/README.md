@@ -2918,7 +2918,7 @@ for good; and for a reply others caused the same measure as admission's, with wh
 the reply's own spend in it (`othersRoomFor`, under the account lock), decides between two of its rounds whether it may call tools
 again — its spend so far: at N or past it its next call is its last — and before each of its web searches whether that search is
 made — its model as its hold shows it and its searches so far: at N or past it the search is refused (`lane_budget`) and the reply
-goes on without it. Neither counts what the next call or this search may cost (owner's ruling 2026-12-13): while anything is left of
+goes on without it. Neither counts what the next call or this search may cost (owner's ruling 2026-12-12): while anything is left of
 N the next round or search goes through and may carry the day past N, and the owner then sees nothing left — never a remainder that
 nothing can use. So the day passes N only by what replies already under way cost past it — each by at most the one call or search
 that found the last of N (its first call, which admission alone bounds, or a later round or search) and its last call, which a reply
@@ -7591,7 +7591,7 @@ re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata
   sent, the model told 暂时用不了).
 - **Money.** The quote is its OWN promise on the owner's pots (`AB`: the allowance first, then the balance), beside every running
   reply's hold: `wallet.ts` `readParts` adds every open record of a running run, admitted by `pool.ts` `tool` — the quote whole
-  when it fits beside every promise, else the last of what the pots leave (the owner's ruling of 2026-12-13: while anything is left
+  when it fits beside every promise, else the last of what the pots leave (the owner's ruling of 2026-12-12: while anything is left
   the next spend goes through, the last may cost more than is left, and no remainder is left that nothing can use; `reserved_micro`
   is what was reserved), refused only when nothing is left. It
   is not the reply's hold, not `web_micro`, and outside `TOOLS.maxPoints`. It is charged once, by `capture`, inside
@@ -8149,7 +8149,7 @@ took beyond them, *over* (promised to nobody): on the run row `hold_micro` is th
 row becomes parts; checks keep the three in bounds). A new part is promised at most what keeps every promise covered:
 an `AB` part needs A + B⁺ to cover every promise, a `B` part B⁺ the `B` ones too (`pool.ts` `room`; the single-pot sums
 capped at their pot). A priced tool call (a web search, a picture) is promised its price when that fits, else the last of
-that room, and refused only when none is left (`pool.ts` `tool`; the owner's ruling of 2026-12-13: while anything is left the
+that room, and refused only when none is left (`pool.ts` `tool`; the owner's ruling of 2026-12-12: while anything is left the
 next spend goes through — never over). *At settlement*, per class within the run, what the run used up to its promise of that class is
 charged — `B` from the balance, `AB` the allowance first (what of A the old code's open rows do not hold), then the
 balance — and what passed its promise is the tier's: a free-tier over is forgiven — *what could not be reserved at the
@@ -8326,7 +8326,7 @@ row every pre-hold shares, never held while an account is waited for):
    owner's other replies for others hold (`others.ts` `othersRoomFor`, admission's measure, under the owner's account lock: what
    is settled, the nominal points of the owner's own key, and those holds); and on the pool, class `AB` whatever the model's
    tier, beside every promise (`pool.ts` `tool`), the price held whole when it fits, else the last of what the pots leave —
-   the owner's ruling of 2026-12-13: while anything is left the next spend goes through and may cost more than is left (the
+   the owner's ruling of 2026-12-12: while anything is left the next spend goes through and may cost more than is left (the
    rest of its price is the site's: charged to no one and recorded nowhere, not even as forgiven), so no remainder is left
    that nothing can use, and afterwards the owner sees 0 —;
    refused only when nothing is left, its hold as it was. Such a hold counts as any hold: a reply of the owner's
@@ -8445,7 +8445,7 @@ allowance — and recorded as such (`forgiven_micro`):
   the process).
 
 Not forgiveness, and recorded nowhere: what of a web search's or a picture's price was not held for it. One that found less
-than its price left on the pots is held the last of them and goes through (the owner's ruling of 2026-12-13), and is charged
+than its price left on the pots is held the last of them and goes through (the owner's ruling of 2026-12-12), and is charged
 that (a search less, when the engine says it cost less: A web search's price) — the pots end at 0, never below for it. Its
 usage record carries what it was charged (`cost_micro`, `web_micro`), and the rest of its price is the site's (the site's
 fuse counts the search's real cost); a picture keeps no usage record: its `image_generations` row says what was reserved and

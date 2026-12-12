@@ -445,7 +445,7 @@ describe("nothing is reserved and the vendor is not asked", () => {
     expect(await recordOf(w)).toBeNull();
   });
 
-  it("(not here) when something is left but less than the quote: the picture is drawn, reserved the last of the points (owner's ruling 2026-12-13)", async () => {
+  it("(not here) when something is left but less than the quote: the picture is drawn, reserved the last of the points (owner's ruling 2026-12-12)", async () => {
     const w = await world("ip_points_last");
     await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, $2::date, 5000000)", [w.owner.id, siteDay(new Date(), app.deps.config.siteTimezone)]);
     const { engine, calls } = fakeEngine({ kind: "made", bytes: await plainPng(8, 8) });

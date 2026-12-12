@@ -4470,7 +4470,7 @@ export class DbAgentPort implements AgentPort {
         let tools = throughNext <= BigInt(config.tools.maxPoints) * MICRO_PER_POINT && !(await budgetReachedWith(t, lane, agent, chargeable + searchedCharge));
         if (tools && forOthers) {
           await lockAccount(t, run.ownerId);
-          // What it has spent so far only (owner's ruling 2026-12-13): the next call may pass the number, never be refused for what it might cost.
+          // What it has spent so far only (owner's ruling 2026-12-12): the next call may pass the number, never be refused for what it might cost.
           tools = await othersRoomFor(t, config, run.ownerId, run.id, chargeable + searchedCharge, new Date());
         }
         const answer = await raiseHold(

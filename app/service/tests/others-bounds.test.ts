@@ -16,7 +16,7 @@ import { closeAllSockets } from "./helpers/ws.ts";
  * one-round rule was the 2026-11-24 money rule's, left behind): round by round, each tool within its own count, while the reply's own
  * bound (`TOOLS.maxPoints`), its chain budget and the owner's one number for others' use leave room — that number by admission's own
  * measure with its own spend so far counted, never its next call's most (port-impl.ts `extend`, metering/others.ts `othersRoomFor`;
- * owner's ruling 2026-12-13: while anything is left the next call may call tools, and may carry the day past the number). Short of
+ * owner's ruling 2026-12-12: while anything is left the next call may call tools, and may carry the day past the number). Short of
  * it, it stops calling tools and answers: a reply that has started is never refused. Everything else of such a reply is the owner's
  * own reply's too: its output limit at the Agent's level for others, its wallet holds raised a call at a time, nothing it wrote
  * dropped. On the real port and database, with the scripted gateway; the others' lane is the member's @ call in a group.
@@ -121,7 +121,7 @@ describe("an others' reply's tools", () => {
 describe("the owner's one number between an others' reply's rounds (admission's measure, its own spend counted)", () => {
   // On the paid model, `extend(U(1000, 100), …, 1000)`: so far 1000 × 3 000 + 100 × 15 000 = 4.5 points, the next call's most
   // 1000 × 3 000 + 800 × 15 000 = 15 points — 19.5 points, within TOOLS.maxPoints (20). The owner's number counts so far alone
-  // (owner's ruling 2026-12-13): never refused for what the next call may cost.
+  // (owner's ruling 2026-12-12): never refused for what the next call may cost.
   const SPEND = 4_500_000n;
   const NEXT = 15_000_000n;
   const none = { inputChars: 0, outputChars: 0 };

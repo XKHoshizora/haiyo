@@ -174,7 +174,7 @@ export function extendRound(
 }
 
 /**
- * A priced tool's hold `x` of class `cls` (v3 §3, as the owner ruled 2026-12-13: while anything is left the next spend goes through, so
+ * A priced tool's hold `x` of class `cls` (v3 §3, as the owner ruled 2026-12-12: while anything is left the next spend goes through, so
  * no remainder is left that nothing can use): promised what fits of `x` in the unscaled room — all of it, or the last of the room — and
  * refused only when no room is left. What of the price the promise does not cover is charged to nobody (the site's: the callers charge
  * at most what was promised).

@@ -288,7 +288,7 @@ describe("a look at creation", () => {
   it("an owner without room for a picture still gets the Agent", async () => {
     const a = await created();
     // The day's 100 used but for one micro-point, which the greeting's own hold takes: nothing left for a picture (one finding anything
-    // left is drawn on it: owner's ruling 2026-12-13 — the next test).
+    // left is drawn on it: owner's ruling 2026-12-12 — the next test).
     await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, $2, 99999999)", [a.owner.id, siteDay(new Date(), app.deps.config.siteTimezone)]);
     picture();
     await run();
@@ -297,7 +297,7 @@ describe("a look at creation", () => {
     expect(draws).toBe(0);
   });
 
-  it("an owner with less than the picture's price left gets the look drawn on what is left, charged exactly that (owner's ruling 2026-12-13)", async () => {
+  it("an owner with less than the picture's price left gets the look drawn on what is left, charged exactly that (owner's ruling 2026-12-12)", async () => {
     const a = await created();
     await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, $2, 90000000)", [a.owner.id, siteDay(new Date(), app.deps.config.siteTimezone)]);
     picture();

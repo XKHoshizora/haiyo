@@ -206,7 +206,7 @@ describe("the money of a reply that offers tools", () => {
       const input = holdTokens([prepared.call.system, ...textsOf(prepared.call), JSON.stringify(TOOLS)], CONTEXT, MAX_OUT) + TOOL_PREAMBLE_TOKENS;
       const first = callMax(input);
       // The reply's own number counts what it has spent and the next call's most: pick the first whole point above the first call's
-      // bound plus the next call. The owner's number counts only what it has spent (owner's ruling 2026-12-13): the first whole point
+      // bound plus the next call. The owner's number counts only what it has spent (owner's ruling 2026-12-12): the first whole point
       // above the first call's bound. Either way the upstream reports a little more than the first bound, still inside what settlement
       // can charge. Without the room held for the last call the comparison sees only the first bound and both sides of the line get
       // another tool round.
@@ -254,7 +254,7 @@ describe("the money of a reply that offers tools", () => {
       const input = holdTokens([prepared.call.system, ...textsOf(prepared.call), JSON.stringify([WEB_SEARCH])], CONTEXT, MAX_OUT) + TOOL_PREAMBLE_TOKENS;
       const first = callMax(input);
       // The reply's own number counts the search's price with what is spent: the first whole point above the first call's bound and
-      // the search. The owner's number counts only what is spent, never this search's price (owner's ruling 2026-12-13): the first
+      // the search. The owner's number counts only what is spent, never this search's price (owner's ruling 2026-12-12): the first
       // whole point above the first call's bound. Either way the hold less the room passes it.
       const ahead = others ? 0n : price;
       const bound = ((first + ahead) / POINT + 1n) * POINT;

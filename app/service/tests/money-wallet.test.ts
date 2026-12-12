@@ -315,7 +315,7 @@ describe("two connections (V3.6)", () => {
     await new Promise((r) => setTimeout(r, 100));
     release();
     await first;
-    // The second waited on the account, then saw the first's 2: it holds the 1 left (owner's ruling 2026-12-13), and is charged that.
+    // The second waited on the account, then saw the first's 2: it holds the 1 left (owner's ruling 2026-12-12), and is charged that.
     expect(await second).toBe("held");
     expect([(await runOf(ra)).web, (await runOf(rb)).web]).toEqual(["2000000", "1000000"]);
     expect([(await runOf(ra)).charge, (await runOf(rb)).charge]).toEqual(["2000000", "1000000"]);
@@ -364,7 +364,7 @@ describe("two connections (V3.6)", () => {
         expect(await second).toBe("final");
         expect(await runOf(reply)).toMatchObject({ hold: (3n * POINT).toString(), over: POINT.toString() });
       } else {
-        // The round took 5 more (7 promised of the 15): the search holds the 8 left of its 13 (owner's ruling 2026-12-13), not 13, and
+        // The round took 5 more (7 promised of the 15): the search holds the 8 left of its 13 (owner's ruling 2026-12-12), not 13, and
         // is charged those 8.
         expect(firstAnswer).toBe("ok");
         expect(await second).toBe("held");

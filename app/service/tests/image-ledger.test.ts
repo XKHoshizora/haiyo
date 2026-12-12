@@ -93,7 +93,7 @@ describe("reserve", () => {
     const roomNow = () => db.tx(async (t) => room((await lockPots(t, app.deps.config, w.owner.id, NOON)).pots, await readParts(t, w.owner.id, null, true), "AB"));
     expect(await roomNow()).toBe(4_000_000n); // 10 free points, 6 promised
 
-    // A second picture (another message) finds 4 left beside it, less than its quote: it holds those 4 (owner's ruling 2026-12-13: while
+    // A second picture (another message) finds 4 left beside it, less than its quote: it holds those 4 (owner's ruling 2026-12-12: while
     // anything is left the next spend goes through), and nothing is left after it.
     const other = { ...w, seq: w.seq + 100 };
     const second = await reserveFor(other);
@@ -248,7 +248,7 @@ describe("capture: in the transaction that posts the reply", () => {
     expect(await balanceOf(w.owner.id)).toBe("0");
   });
 
-  it("the last of the points (owner's ruling 2026-12-13): 2 of the allowance and 1 of the balance left, a picture of 6 is reserved the 3 and charged exactly those — both pots at 0, never below —; the next picture finds nothing and is refused, nothing written", async () => {
+  it("the last of the points (owner's ruling 2026-12-12): 2 of the allowance and 1 of the balance left, a picture of 6 is reserved the 3 and charged exactly those — both pots at 0, never below —; the next picture finds nothing and is refused, nothing written", async () => {
     const w = await world("il_last");
     await grant(db, w.owner.id, 1_000_000n);
     await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, $2::date, 8000000)", [w.owner.id, siteDay(NOON, "Asia/Shanghai")]);

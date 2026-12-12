@@ -14,7 +14,7 @@ import { WEB_LANE_BUDGET, WEB_NO_MONEY, WEB_REPLY_CAP, WEB_SITE_DAY, WEB_UNAVAIL
 /**
  * The web search's pre-hold (lane websearch; the product owner's rules, lane websearch2; README "Metering", A web search's
  * price): a search is held at `TOOLS.web.pointsMicroPerSearch` — or at the last of the owner's points, when less than that is left
- * (owner's ruling 2026-12-13) — before the engine is called, in one transaction in the
+ * (owner's ruling 2026-12-12) — before the engine is called, in one transaction in the
  * project's lock order — the run's conversation row, its Agent's row and its own (the caller's `lockRun`), then the
  * owner's account (wallet.ts `lockPots`), and only then the site's money fuse — the one row every pre-hold shares, held for the
  * short rest of the transaction and never while an account is waited for (no other path takes it, so the order stays
@@ -169,7 +169,7 @@ export async function recordSearchCost(db: Db, held: HeldSearch, actual: bigint 
  *    reached by that spend less this search's price (the last spend may pass it) beside others' use today and what the owner's other replies for others hold
  *    (metering/others.ts `othersRoomFor`, admission's measure, under the account lock; `lane_budget`); and on the owner's pots beside every
  *    promise (pool.ts `tool`, class `AB` whatever the model's tier — the allowance first at settlement —, under the account lock) the
- *    price held whole when it fits, else the last of what they leave (owner's ruling 2026-12-13: while anything is left the next spend
+ *    price held whole when it fits, else the last of what they leave (owner's ruling 2026-12-12: while anything is left the next spend
  *    goes through; the rest of the price is the site's, charged to no one and recorded nowhere); refused only when nothing is left
  *    (`no_points`);
  * 3. today's money fuse of the whole site (`takeFuse`, at the configured estimate) — past it, refused (`site_fuse`, and
@@ -225,7 +225,7 @@ export async function holdSearch(
   const at = typeof now === "function" ? now() : now;
   // A reply somebody other than the owner caused: while the owner's one number is not reached by admission's own measure, the
   // reply's own spend in it as its hold shows it — the same that holds its rounds (port-impl.ts `extend`).
-  // This search's price aside (owner's ruling 2026-12-13): the last spend may pass the number, never be refused for what it would cost.
+  // This search's price aside (owner's ruling 2026-12-12): the last spend may pass the number, never be refused for what it would cost.
   if (o.lane.lane !== "own" && !(await othersRoomFor(t, config, o.run.ownerId, o.run.id, spent - price, at))) throw new SearchRefused("lane_budget");
   const { pots } = await lockPots(t, config, o.run.ownerId, at);
   // Held: the price, or the last of what the pots have left (pool.ts `tool`); refused only when nothing is left.

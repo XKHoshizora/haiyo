@@ -83,7 +83,7 @@ describe("the check for a new part (v3 §2)", () => {
     expect(room(pots(6, 2), [part("q", "B", 5)], "AB")).toBe(P(6)); // 6 + 2 − min(5, 2)
   });
 
-  it("the owner's ruling (2026-12-13) — while anything is left the next spend goes through: 5 points left, a search of 13 is promised the 5; afterwards nothing is left, and the next is refused", () => {
+  it("the owner's ruling (2026-12-12) — while anything is left the next spend goes through: 5 points left, a search of 13 is promised the 5; afterwards nothing is left, and the next is refused", () => {
     const at = pots(2, 3);
     expect(tool(at, [], { run: "s", cls: "AB", x: P(13) })).toEqual(part("s", "AB", 5));
     const parts = [part("s", "AB", 5)];
@@ -491,7 +491,7 @@ describe("the invariants, over random sequences (third attack V3.3)", () => {
           parts.push(r.add);
           promise = true;
         } else if (roll < 0.62 && newRuns.length > 0) {
-          // A priced tool of a new-code run (a provider model's too), as the owner ruled 2026-12-13 — while anything is left the
+          // A priced tool of a new-code run (a provider model's too), as the owner ruled 2026-12-12 — while anything is left the
           // next spend goes through: refused exactly when not one micro-point more keeps the pots covering every promise as they
           // did; else promised its price whole when that fits, or the most that fits (one micro-point more would not), never over.
           const run = pick(newRuns);

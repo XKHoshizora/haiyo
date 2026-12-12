@@ -388,7 +388,7 @@ describe("the pre-hold's money (the pool: the price, or the last of what is left
   it("a budget of its lane reached (others' use of the owner's Agents at the owner's number; the chain budget in a group): refused, nothing counted", async () => {
     // The owner's number 3 points, and 3 settled today for others' replies: reached — refused. Below it, admission's own measure
     // (metering/others.ts `othersRoomFor`): what is settled and the reply's own 2 held for its model together — never this search's
-    // 0.77035 (owner's ruling 2026-12-13: while anything is left the search is made, though it carries the day past the number).
+    // 0.77035 (owner's ruling 2026-12-12: while anything is left the search is made, though it carries the day past the number).
     const asOthers = async (x: Awaited<ReturnType<typeof admitted>>) => {
       await db.query("update agent_runs set lane = 'others' where id = $1", [x.runId]);
       await setOwnerLimit(db, x.owner.id, 3n * POINT);
@@ -471,7 +471,7 @@ describe("the pre-hold's money (the pool: the price, or the last of what is left
     expect((await runRow(r.runId)).web_searches).toBe(1);
   });
 
-  it("the pool: what the allowance and the balance leave beside every promise — the price whole when it fits, else the last of it (owner's ruling 2026-12-13); refused only when nothing is left; a paid reply's search may take the allowance (Q3)", async () => {
+  it("the pool: what the allowance and the balance leave beside every promise — the price whole when it fits, else the last of it (owner's ruling 2026-12-12); refused only when nothing is left; a paid reply's search may take the allowance (Q3)", async () => {
     // The allowance used up, a balance of 2.5 of which the reply's model is promised 2: 0.5 left, less than the price — held, the 0.5,
     // and that is also its charge (`web_charge_micro`); the rest of the price is the site's, recorded nowhere on the run.
     const r = await admitted("monc", PAID, 2_500_000n, 3n * POINT);

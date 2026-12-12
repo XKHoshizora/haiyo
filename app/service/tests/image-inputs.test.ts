@@ -324,7 +324,7 @@ describe("the price: one picture's, as before, plus an amount per picture sent â
     expect(BigInt(await spent()) - fuse).toBe(14000n);
   });
 
-  it("points that cover one picture but not the pictures sent with it: drawn on what is left, charged exactly that (owner's ruling 2026-12-13); with nothing left the quote said is the whole one, nothing is reserved or sent; a failed attempt is not charged", async () => {
+  it("points that cover one picture but not the pictures sent with it: drawn on what is left, charged exactly that (owner's ruling 2026-12-12); with nothing left the quote said is the whole one, nothing is reserved or sent; a failed attempt is not charged", async () => {
     const w = await owned("ii_short");
     await sendFile(w.owner, w.conv, "a.png", await plainPng(40, 60, "#101010"));
     await sendFile(w.owner, w.conv, "b.png", await plainPng(60, 40, "#f0f0f0"));

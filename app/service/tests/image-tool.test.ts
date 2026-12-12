@@ -95,7 +95,7 @@ const freeUsed = async (ownerId: string) => (await db.query<{ used: string }>("s
 const runOf = async (conv: string) => (await db.query("select status, error from agent_runs where conversation_id = $1 order by created_at desc limit 1", [conv])).rows[0];
 /**
  * Nothing left of the owner's points for a picture (FREE_DAILY_POINTS 20, no balance): the day's allowance used up but for one
- * micro-point, which the reply's own hold takes when it starts — so its picture finds nothing (owner's ruling 2026-12-13: a picture
+ * micro-point, which the reply's own hold takes when it starts — so its picture finds nothing (owner's ruling 2026-12-12: a picture
  * finding anything left is drawn on it).
  */
 const pointsGone = (ownerId: string) =>
@@ -573,7 +573,7 @@ describe("a picture not made, and a reply that then says nothing", () => {
   });
 });
 
-describe("the last of the owner's points (owner's ruling 2026-12-13: while anything is left the next spend goes through)", () => {
+describe("the last of the owner's points (owner's ruling 2026-12-12: while anything is left the next spend goes through)", () => {
   it("points left, but fewer than the quote: the picture is drawn on what is left — reserved and charged exactly that, and the reply says so; no note", async () => {
     const { owner, agent, conv } = await owned("it_points_last");
     await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, (now() at time zone 'Asia/Shanghai')::date, 15000000)", [owner.id]);

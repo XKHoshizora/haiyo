@@ -19,7 +19,7 @@ import { closeAllSockets } from "./helpers/ws.ts";
 /**
  * Lane B, B3 (plan): an owner's others' points at the web search's pre-hold, by admission's one measure under the account lock
  * (metering/others.ts `othersRoomFor`: settled use, the owner's other replies for others in flight, and the reply's own spend so far —
- * its model as its hold shows it and its searches so far, never this one's price: owner's ruling 2026-12-13, while anything is left the
+ * its model as its hold shows it and its searches so far, never this one's price: owner's ruling 2026-12-12, while anything is left the
  * search is made and may carry the day past the number); a reply whose search is refused goes on; the triggers' early check counts
  * what is settled. The price of a search is 0.77 points here.
  */
@@ -73,7 +73,7 @@ const refusal = (p: Promise<unknown>) =>
 describe("the pre-hold under the owner's number", () => {
   // Admission's one measure (metering/others.ts `othersRoomFor`): settled use today + what the owner's other replies for others hold in
   // flight + this reply's own spend so far — its model as its hold shows it (8.387 here) and its searches so far (none), never this
-  // search's price (owner's ruling 2026-12-13) — below the number (20). Here 8.387 of its own: held while settled use is below 11.613,
+  // search's price (owner's ruling 2026-12-12) — below the number (20). Here 8.387 of its own: held while settled use is below 11.613,
   // though the search's 0.77 then carries the day past 20; refused from 11.613 on.
   for (const lane of ["others", "proactive"] as const) {
     it(`what counts is settled use, the other replies' holds and its own spend so far, this search's price aside (lane ${lane}): 11.612999 settled beside its 8.387 is below 20 and the search is held, though its 0.77 carries the day past 20; 11.613 reaches it and is refused`, async () => {
@@ -109,7 +109,7 @@ describe("the pre-hold under the owner's number", () => {
     }
   });
 
-  it("the owner's example (ruling 2026-12-13): a number of 10 with 9 used — 8 settled and the reply's own 1 — a 2-point search is made and the day ends at 11, past the number; the next search finds nothing left and is refused", async () => {
+  it("the owner's example (ruling 2026-12-12): a number of 10 with 9 used — 8 settled and the reply's own 1 — a 2-point search is made and the day ends at 11, past the number; the next search finds nothing left and is refused", async () => {
     const owner = await newOwner();
     const [a, b] = await agentsOf(app, db, owner, 2);
     await setOwnerLimit(db, owner.id, 10n * POINT);

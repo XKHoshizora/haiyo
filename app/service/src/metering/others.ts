@@ -196,7 +196,7 @@ export async function othersAdmission(t: Tx, config: Pick<Config, "others" | "si
  * (`othersInFlight`: others' use today and what the owner's other replies for others hold in flight), with this reply's `spend` in
  * place of its hold. Asked between two of its rounds (agents/port-impl.ts `extend`: what it has cost so far and its searches' charge)
  * and before each of its web searches (agents/tools/web/hold.ts `holdSearch`: its model as its hold shows it and its searches so far).
- * `spend` is what is ALREADY spent, never what the next call or search may cost (owner's ruling 2026-12-13: while anything is left the
+ * `spend` is what is ALREADY spent, never what the next call or search may cost (owner's ruling 2026-12-12: while anything is left the
  * next spend goes through and may pass N; the owner then sees 0 left, not a remainder nothing can use — the wallet's own rule, admit.ts).
  * Room while `used + held + spend` is below N, as admission admits below it; at N
  * or past it the reply's next call is its last, or the search is refused — the reply is never refused, it only stops calling tools. So

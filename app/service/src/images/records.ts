@@ -25,7 +25,7 @@ export { storeGenerated } from "../attachments/store.ts";
  *
  * - `reserve`: the quote held as its OWN promise on the owner's pots (class `AB`, beside every running reply's hold: wallet.ts
  *   `readParts` adds every open record), admitted by the pool's tool rule (pool.ts `tool`: the quote whole when it fits, else the last
- *   of the room; refused only when none is left — owner's ruling 2026-12-13) — not the reply's hold,
+ *   of the room; refused only when none is left — owner's ruling 2026-12-12) — not the reply's hold,
  *   not `web_micro`, outside `TOOLS.maxPoints` — once the site's money fuse (`image_days`) is seen to have room for it (read, not
  *   taken: a reservation that never leaves spends nothing of it).
  * - `dispatch`: just before the one request the record ever makes — `dispatched`, and the site's money fuse taken for it, on the site
@@ -188,7 +188,7 @@ export type Reserved = { record: PictureRecord } | { refused: "no_points"; freeL
  * project's order (its conversation row, its Agent's row, its own: port-impl.ts `lockRun`) — then here the owner's account
  * (`lockPots`):
  * 1. beside every promise on the owner's pots — every running reply's hold and every other open picture (pool.ts `tool`, class `AB`) —
- *    the quote is reserved whole when it fits, else the last of what they leave (owner's ruling 2026-12-13: while anything is left the
+ *    the quote is reserved whole when it fits, else the last of what they leave (owner's ruling 2026-12-12: while anything is left the
  *    next spend goes through; `reserved_micro` is what was reserved, all `capture` charges); with nothing left, `no_points`, with what is
  *    left of the day's allowance and the balance;
  * 2. the site's money fuse of the site day must have room for its estimated cost (`fuseHasRoom`: read here, taken by `dispatch` when

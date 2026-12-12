@@ -82,7 +82,7 @@ describe("重新生成 after a later reply that carries a file", () => {
   it("a later reply that drew NOTHING (no points left) but wrote a file is not an attempt that drew: the failed card is still the one to press", async () => {
     const { owner, agent, conv, asked, failed } = await failedOnce("sr_file");
     // No points left for a picture, though one micro-point for the reply itself to start on: its own hold takes it (a picture finding
-    // anything left is drawn on it: owner's ruling 2026-12-13). Started past its pots, the reply's next call is its last: it draws and
+    // anything left is drawn on it: owner's ruling 2026-12-12). Started past its pots, the reply's next call is its last: it draws and
     // writes in one round.
     await used(owner.id, 39_999_999);
     expect((await redraw(owner, conv, failed.seq)).status).toBe(201);

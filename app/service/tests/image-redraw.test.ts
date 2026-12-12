@@ -164,7 +164,7 @@ describe("a press of 重新生成", () => {
   it("not after a held-back description or no points left (no card, nothing was drawn), nor on a reply that did not draw", async () => {
     const { owner, agent, conv } = await owned("rd_points");
     // The day's 40 used but for one micro-point, which the reply's own hold takes: nothing left for a picture (one finding anything left
-    // is drawn on it: owner's ruling 2026-12-13).
+    // is drawn on it: owner's ruling 2026-12-12).
     await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, (now() at time zone 'Asia/Shanghai')::date, 39999999)", [owner.id]);
     await say(owner, conv, "画一只猫");
     drawing("今天画不了。");
@@ -190,7 +190,7 @@ describe("a press of 重新生成", () => {
         [owner.id, micro],
       );
     // No points left for a picture, though one micro-point for the reply itself to start on (its own hold takes it; a picture finding
-    // anything left is drawn on it: owner's ruling 2026-12-13).
+    // anything left is drawn on it: owner's ruling 2026-12-12).
     await used(39_999_999);
     expect((await redraw(owner, conv, failed.seq)).status).toBe(201);
     drawing("今天画不了。");
