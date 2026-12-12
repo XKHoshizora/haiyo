@@ -156,3 +156,11 @@ Rules 2 and 5 above already carry its two largest points (an Agent's explicit @ 
    Still kept, silently: nothing said in a group before it was converted is swept into memory after the fact.
 5. **The least to make a group, said in one sentence: pick at least two** (people or Agents; when only Agents are picked, one is
    mine). With me in it that is three who can speak, as in WeChat; with only Agents it is two Agents and their owners watching.
+6. **Picking one opens the conversation with them** (as WeChat does): one person → my chat with them; one Agent → my chat with
+   it (or its card when it is someone else's and I have no chat with it yet). No group is made. Two or more → a group.
+7. **Rule 4's line is confirmed:** for a person's request an Agent reads what that person can see.
+8. **An alert belongs to the moment the message was sent.** Whoever was a member when a message was posted is alerted for it, even
+   if they left, were removed or became a watcher before the alert went out — 「那一刻我还在群里，理应收到消息提醒」. So the first
+   review's "the stay and the seat version must still match at delivery" is NOT built, and today's late check (a current stay at
+   delivery) is relaxed to: the phone is still theirs, and they have not read it already. What follows from the seat is only who is
+   alerted for messages posted AFTER a change.
