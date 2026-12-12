@@ -62,8 +62,8 @@ interface Lane {
   /** Being stopped; `halting` while the native half of the stop is under way. */
   stopping?: Attempt;
   halting?: Attempt;
-  /** The attempt last cleared here: its line appearing late is still ours to link, and to cancel on sight when it was stopped. */
-  last?: { requestId: string; sessionId: string; stopped: boolean };
+  /** The attempt last cleared here: its line appearing late is still ours to link. */
+  last?: { requestId: string; sessionId: string };
 }
 interface Exchange extends DeskBinding {
   enabled: boolean;
@@ -94,6 +94,8 @@ const same = (a: DeskBinding, b: DeskBinding) => a.connectionId === b.connection
 const validRequest = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(v);
 const turnKey = (turn: unknown): string => (typeof turn === "number" && Number.isFinite(turn)) || typeof turn === "string" ? String(turn) : "";
 const BEAT = 15_000;
+/** How many lines stopped before they began are remembered, to cancel on sight (in memory: a restart reconciles from the file). */
+const HALTED = 32;
 /** A local lease after a restart, before the site has renewed anything: silence ends the carried-on attempt. */
 const LEASE_MS = 45_000;
 /** Refusals that are the site's answer, not a passing failure. */
@@ -122,6 +124,8 @@ export class DeskRunner {
   private readonly lanes = new Map<string, Lane>();
   /** Per Agent, the number of the last switch call made here (in memory: it only orders calls of this process). */
   private readonly intents = new Map<string, number>();
+  /** Lines stopped here before they began — a torn-down lane's too: should one still appear in its session, it is cancelled on sight. */
+  private readonly halted: Array<{ sessionId: string; requestId: string }> = [];
   private timer: unknown;
   private disposed = false;
   writeFailed = false;
@@ -468,7 +472,7 @@ export class DeskRunner {
       const answer = await this.controller().prompt({ requestId: a.requestId, sessionId, mode: "queue", content: [{ type: "text", text: d.text }] },
         AbortSignal.any([submit.signal, AbortSignal.timeout(30_000)]));
       if (answer?.accepted === false && this.current(lane) && k.attempt === a && a.turn === undefined) {
-        this.clear(lane, a, false);
+        this.clear(lane, a);
         await this.report(lane, a.requestId, "failed");
       }
     } catch {
@@ -521,7 +525,7 @@ export class DeskRunner {
       }
     }
     // Neither queued nor in the session (or its turn is over with no end to record): uncertain, and on to the next line.
-    this.clear(lane, a, false);
+    this.clear(lane, a);
     return this.report(lane, a.requestId, "uncertain");
   }
 
@@ -565,13 +569,13 @@ export class DeskRunner {
   }
 
   /** The attempt is over here: the lease and its proof go, and the next line can be taken. */
-  private clear(lane: Lane, a: Attempt, stopped: boolean): void {
+  private clear(lane: Lane, a: Attempt): void {
     if (lane.kept.attempt !== a) return;
     if (lane.lease) this.clock.clearTimeout(lane.lease.timer);
     delete lane.lease;
     if (lane.stopping === a) delete lane.stopping;
     delete lane.kept.attempt;
-    lane.last = { requestId: a.requestId, sessionId: a.sessionId, stopped };
+    lane.last = { requestId: a.requestId, sessionId: a.sessionId };
     this.save();
     this.wake(lane.kept.agentId);
   }
@@ -593,12 +597,15 @@ export class DeskRunner {
     }
     if (lane.halting === a) delete lane.halting;
     if (!this.current(lane)) return;
-    this.clear(lane, a, true);
+    this.clear(lane, a);
     await this.report(lane, a.requestId, "stopped");
   }
 
   /** The native half of a stop. Never touches the files or the site, so a torn-down lane can still finish it. */
   private async halt(lane: Lane, a: Attempt): Promise<void> {
+    // Not begun: from now on, should it appear (claimed while this goes on, or after), `event` cancels it on sight — whatever
+    // becomes of this lane.
+    if (a.turn === undefined) this.remember(a);
     const ctl = this.controller();
     const signal = AbortSignal.timeout(10_000);
     if (a.turn === undefined) {
@@ -611,9 +618,14 @@ export class DeskRunner {
     }
     // Begun (now, or while the removal was on its way) and not over: the session's current turn, whatever else is in it. Checked
     // with no wait before the call, so a turn that already ended can never take the next turn with it.
-    if (a.turn !== undefined && lane.kept.attempt === a) await ctl.cancel({ sessionId: a.sessionId }, signal);
     // Neither queued nor begun: nothing to stop now. Should the line still appear, `event` cancels it on sight.
-    else if (lane.dead) lane.last = { requestId: a.requestId, sessionId: a.sessionId, stopped: true };
+    if (a.turn !== undefined && lane.kept.attempt === a) await ctl.cancel({ sessionId: a.sessionId }, signal);
+  }
+
+  private remember(a: Attempt): void {
+    if (this.halted.some((h) => h.sessionId === a.sessionId && h.requestId === a.requestId)) return;
+    this.halted.push({ sessionId: a.sessionId, requestId: a.requestId });
+    if (this.halted.length > HALTED) this.halted.shift();
   }
 
   private cancel(sessionId: string): void {
@@ -626,34 +638,44 @@ export class DeskRunner {
 
   /**
    * The recorder's events of a remembered session. A `user/message` carrying our line's rpcId claims the attempt into that turn (and
-   * returns its request id for the receipt); the turn's end finishes it. A line that was stopped before it began is cancelled on sight.
+   * returns its request id for the receipt); the turn's end finishes it. A line that was stopped before it began is cancelled on sight,
+   * once, even when the lane that sent it is gone.
    */
   event(sessionId: string, type: string, turn: unknown, rpcId?: unknown): string | undefined {
+    if (type === "user/message") {
+      if (!validRequest(rpcId)) return undefined;
+      const h = this.halted.findIndex((x) => x.sessionId === sessionId && x.requestId === rpcId);
+      if (h >= 0) this.halted.splice(h, 1);
+      for (const lane of [...this.lanes.values()]) {
+        const a = lane.kept.attempt;
+        if (!this.current(lane) || !a || a.sessionId !== sessionId || a.requestId !== rpcId) continue;
+        if (a.turn === undefined) {
+          a.turn = turnKey(turn);
+          this.save();
+        }
+        if (lane.stopping === a && lane.halting !== a) this.cancel(sessionId);
+        else this.wake(lane.kept.agentId);
+        return a.requestId;
+      }
+      if (h >= 0) {
+        this.cancel(sessionId);
+        return rpcId;
+      }
+      for (const lane of this.lanes.values()) {
+        const l = lane.last;
+        if (this.current(lane) && l && l.sessionId === sessionId && l.requestId === rpcId) return l.requestId;
+      }
+      return undefined;
+    }
     for (const lane of [...this.lanes.values()]) {
       if (!this.current(lane)) continue;
       const a = lane.kept.attempt;
-      if (type === "user/message" && validRequest(rpcId)) {
-        if (a && a.sessionId === sessionId && a.requestId === rpcId) {
-          if (a.turn === undefined) {
-            a.turn = turnKey(turn);
-            this.save();
-          }
-          if (lane.stopping === a && lane.halting !== a) this.cancel(sessionId);
-          else this.wake(lane.kept.agentId);
-          return a.requestId;
-        }
-        const l = lane.last;
-        if (l && l.sessionId === sessionId && l.requestId === rpcId) {
-          if (l.stopped) this.cancel(sessionId);
-          return l.requestId;
-        }
-      }
       if (type === "turn/end" && a && a.sessionId === sessionId && a.turn !== undefined && (a.turn === "" || a.turn === turnKey(turn))) {
-        this.clear(lane, a, lane.stopping === a);
+        this.clear(lane, a);
       }
       // A later turn began and ours was never heard to end: it is over, how is not known. Nothing of ours is cancelled after this.
       if (type === "turn/start" && a && a.sessionId === sessionId && a.turn !== undefined && a.turn !== turnKey(turn)) {
-        this.clear(lane, a, false);
+        this.clear(lane, a);
         void this.report(lane, a.requestId, "uncertain");
       }
     }

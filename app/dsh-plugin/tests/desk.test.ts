@@ -882,6 +882,30 @@ describe("the desk session, on the main thread", () => {
       assert.deepEqual(f.changes, ["cancel s-1"]);
     });
 
+    test("a line torn down between leaving the queue and appearing in its turn is cancelled on sight, though its lane is gone", async () => {
+      const f = remote();
+      const d = desk();
+      await on(d);
+      await submitted(f, d);
+      // DSH took it from the queue; its user message has not come yet.
+      f.queue.pop();
+      site.self = pageOk({ ...SELF, generation: 2 });
+      f.s.generation = 2;
+      assert.ok((await d.start({ agentId: "a-1" })).ok);
+      await flush();
+      assert.deepEqual(f.changes, []);
+      const s = { id: "s-1" };
+      d.onSessionEvent(s, starts(5));
+      d.onSessionEvent(s, line("r-1"));
+      assert.deepEqual(f.changes, ["cancel s-1"]);
+      // Once: the owner's next turn there is his own.
+      d.onSessionEvent(s, ends(5, "aborted"));
+      d.onSessionEvent(s, starts(6));
+      d.onSessionEvent(s, native("继续"));
+      await flush();
+      assert.deepEqual(f.changes, ["cancel s-1"]);
+    });
+
     test("a binding gone from this computer drops its lane", async () => {
       const f = remote();
       f.s.refuse = (op) => (op.take ? pageOk({ refused: "gone" }) : null);
