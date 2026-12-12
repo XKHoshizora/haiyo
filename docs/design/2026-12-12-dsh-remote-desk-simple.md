@@ -135,3 +135,27 @@ Slice 1 and the first half of slice 2 — all as the design needs:
 
 Not measured yet: resume while a turn is in flight at the restart; competing native input typed in the window while ours is queued;
 stop (`cancel`) of a claimed turn; everything about approvals (slice 4).
+
+## Second review of the built slices (Codex 6.2, REWORK) — simplifications (controller's rulings, 2026-12-13)
+
+The service half stands (findings 2, 3, 7, 8, 9, 10 closed). The plugin's runner grew a theory of "whose turn is it" that two rounds
+did not make right. It is replaced by plainer rules:
+
+- **Stop is stop.** Ours still queued → remove our item. Ours claimed or running → cancel that session's current turn, whatever else
+  is in it (the owner pressed stop on their own conversation). No "exclusive turn", no "mixed work continues" state or copy.
+- **Recording is step 1's, untouched.** A turn is recorded as step 1 records it (everything the owner typed in it, natively or
+  through us, and the final answer). A receipt carries our request id when the turn contains our `rpcId`; nothing is dropped.
+- **Recovery has three outcomes.** After a restart, for a persisted attempt: our item is in the queue → carry on; a `user/message`
+  with our `rpcId` is in that session's events after the saved offset → it was claimed, follow that turn; neither → report
+  `uncertain`, clear the attempt, go on taking the next. Never resubmit, never block later sends.
+- **One lane per binding, owned.** Re-pairing or opening by hand tears the old lane down completely (timers cleared) before the new
+  one exists; a timer acts only on the lane instance that set it.
+- **The switch carries a counter.** Each enable/disable from the plugin has a locally increasing number; the service keeps the
+  greatest and ignores older ones, so a delayed enable cannot land after an off.
+- **Opening the native window changes nothing on the site.** As in step 1: the topic resets with the first RECORDED turn of a new
+  session, not at opening. The plugin remembers, per binding, the session to use (the one last opened by the button or made by the
+  runner); a phone send goes there; none remembered → one is made. The site never chooses a session.
+- **Only a send that says it is fresh may become a desk job** (the web sets it on a first send; an old tab, a retry, anything
+  unmarked goes the ordinary way).
+- **Resend is one per ended job** (it names the job; a second tap on another screen answers with the first's result).
+- A session recorded before this feature simply gets no special treatment: the next phone send makes a new session. Accepted.
