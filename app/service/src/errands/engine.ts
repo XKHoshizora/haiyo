@@ -653,8 +653,8 @@ export async function oweTargetFinal(t: Tx, errandId: string, clamp: QueueClamp 
 
 /**
  * A message written in S while a `done` errand there listens (plan B8a; v2 §3.5; milestone 2, R5: both sides), in the message's own
- * transaction, under S's row: null when S holds no such errand (`listening_until` ahead) — the caller goes on as before (the owner's
- * interjection). Otherwise both Agents' rows are locked (`lockAgentsOf`), then the listening errand's (the newest, should there be more),
+ * transaction, under S's row: null when S holds no such errand (`listening_until` ahead of the message's time), also once its row,
+ * waited for, says it no longer does — the caller goes on as before (the owner's interjection). Otherwise both Agents' rows are locked (`lockAgentsOf`), then the listening errand's (the newest, should there be more),
  * and the message is a late one: its writer's side is the side whose owner wrote it (an owner of both sides — the same owner's errand — is
  * no one's other side: nothing), and the OTHER side is owed a `late` report only while that side's late reports are under `lateReports`.
  * Clamped (M1): only X reports (only B's message owes one). Lifted (R5, D12): A's message owes Y a `late` report too (never after an End:
@@ -683,11 +683,14 @@ export async function lateMessage(
   const id = found.id;
   await lockAgentsOf(t, conversationId);
   const e = await lockErrand(t, id);
-  // Still listening, compared in PostgreSQL at full precision (fix round 2, ruling 4: never through a millisecond `Date`).
-  // The first lookup can find a candidate as of the send's start. After waiting for S, the Agents and the errand we
-  // need the time on this side of those locks. PostgreSQL's now() would give us that same transaction start again.
-  const still = e ? (await t.query<{ on: boolean }>("select coalesce(listening_until > clock_timestamp(), false) as on from errands where id = $1", [id])).rows[0]?.on === true : false;
-  if (!e || e.state !== "done" || e.conversationId !== conversationId || !still) return { queued: null };
+  // Still listening, compared in PostgreSQL at full precision (fix round 2, ruling 4: never through a millisecond `Date`), at the
+  // message's own time — its transaction's start, `now()`, which is its `created_at`, the time the report derivation reads it at
+  // (loaders.ts `unreportedSpeech`: `created_at` at or before `listening_until`) — so the two never disagree about it; and on the
+  // errand as it is now that its row is ours: an End or a cut of the listening that committed while this send waited is seen.
+  const still = e ? (await t.query<{ on: boolean }>("select coalesce(listening_until > now(), false) as on from errands where id = $1", [id])).rows[0]?.on === true : false;
+  // No longer a thread listening at the message's time: as if the lookup had found none — the caller goes on with the owner's
+  // ordinary interjection, as for a thread that had stopped listening before the send began.
+  if (!e || e.state !== "done" || e.conversationId !== conversationId || !still) return null;
   const writer: Side | null = e.ownerId === e.targetOwnerId ? null : senderId === e.ownerId ? "initiator" : senderId === e.targetOwnerId ? "target" : null;
   const lifted = reportsBuilt(clamp.built);
   // At M1 (clamped) only the initiator writes reports: only a message of the target's side owes one. Lifted (R5), both sides do.

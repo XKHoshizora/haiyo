@@ -10,7 +10,7 @@ import { closingLine, endCancelled, lateMessage, oweFinals, ownerInThread, oweTa
 import { endThread } from "../src/errands/opening.ts";
 import { sweep, type SweepDeps } from "../src/errands/sweep.ts";
 import { askerAdmissible } from "../src/errands/limits.ts";
-import { coveredSince, loadEndReport, loadReport } from "../src/errands/loaders.ts";
+import { coveredSince, loadEndReport, loadReport, unreportedSpeech } from "../src/errands/loaders.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { addReport, endErrand, lockErrand, oweFinal, oweds, owedKey, queueSummary, queueTurn, readErrand, settleErrand } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
@@ -19,6 +19,7 @@ import { SITE_ENV } from "./helpers/agents.ts";
 import { CLAMPED, seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
+import { backendPid, waitersBehind } from "./helpers/locks.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
 
 /**
@@ -513,26 +514,49 @@ describe("R5: Y's final on done and ended (lifted)", () => {
 });
 
 describe("R5: Y's late reports — after done only, never after ended (lifted)", () => {
-  test("a send begun while listening cannot owe a report after the lock wait crosses the cutoff", async () => {
-    const t0 = await thread("cutoff");
+  /**
+   * A's message sent in S while another transaction holds the errand's row and moves where the listening ends — `by` from the send's
+   * own time (its transaction's start, which is its message's `created_at`) — while the send waits for that row. What the send's
+   * `lateMessage` answers, and whether the report derivation (`unreportedSpeech`) reads that message, are on the same side of it.
+   */
+  async function sentWhileMoved(t0: Thread, by: "- interval '1 microsecond'" | "+ interval '1 microsecond'", txn: string) {
     await db.tx(async (t) => {
       await lockConversation(t, t0.s);
       expect(await settleErrand(t, t0.errand.id, 72, {})).toBe(true);
     });
-    await say(t0.s, t0.a.id, LINES[1]!, "cutoff");
-    await db.tx(async (t) => {
-      await lockConversation(t, t0.s);
-      // Place the cutoff at this statement. The send transaction has already begun and the recheck is still to come,
-      // just as if we had waited for S. Nothing in the test has to beat the clock to get to the other side of it.
-      const cut = await t.query<{ began: boolean }>(
-        "update errands set listening_until = statement_timestamp() where id = $1 returning listening_until > now() as began",
-        [t0.errand.id],
-      );
-      expect(cut.rows[0]!.began).toBe(true);
-      expect(await lateMessage(t, t0.s, t0.a.id, config(), LIFT20)).toEqual({ queued: null });
+    let began!: (at: string) => void;
+    const started = new Promise<string>((resolve) => (began = resolve));
+    const { send } = await db.tx(async (h) => {
+      await h.query("select 1 from errands where id = $1 for update", [t0.errand.id]);
+      const holder = await backendPid(h);
+      const send = db.tx(async (t) => {
+        began((await t.query<{ at: string }>("select now()::text as at")).rows[0]!.at);
+        await lockConversation(t, t0.s);
+        await insertMessage(t, t0.s, t0.a.id, "text", { text: "对了，周六改下午三点。" }, txn);
+        return lateMessage(t, t0.s, t0.a.id, config(), LIFT20);
+      });
+      const at = await started;
+      // The send found the thread listening and now waits for the errand's row.
+      expect(await waitersBehind(db, holder)).toBe(true);
+      await h.query(`update errands set listening_until = $2::timestamptz ${by} where id = $1`, [t0.errand.id, at]);
+      return { send };
     });
+    return send;
+  }
+
+  test("a send that waited while the listening was cut before its own time is an ordinary message: nothing owed, nothing derived", async () => {
+    const t0 = await thread("cutoff");
+    expect(await sentWhileMoved(t0, "- interval '1 microsecond'", "cutoff")).toBeNull();
     expect((await readErrand(db, t0.errand.id))!.targetLate).toBe(0);
     expect(await oweds(db, t0.errand.id)).toEqual([]);
+    expect(await unreportedSpeech(db, t0.errand.id, null, "target")).toBe(false);
+  });
+
+  test("a send that waited while the listening was cut just after its own time still owes the late report the derivation reads", async () => {
+    const t0 = await thread("cutedge");
+    const late = await sentWhileMoved(t0, "+ interval '1 microsecond'", "cutedge");
+    expect(late?.queued?.errand.step).toBe("late");
+    expect(await unreportedSpeech(db, t0.errand.id, null, "target")).toBe(true);
   });
 
   test("A speaks in S while done thread listens: owes and queues Y's late report reading only words after coveredSince; capped at lateReports with no B line; B's own words owe X only", async () => {
