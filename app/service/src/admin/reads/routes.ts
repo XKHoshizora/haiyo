@@ -64,7 +64,8 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
   const typed = app.withTypeProvider<ZodTypeProvider>();
   const personParams = z.object({ id: z.uuid() });
 
-  // 举报: the list alone. Even the owner opens the material separately, after report.material commits (commands.ts).
+  // 举报: the list alone. Even the owner opens the material separately, after report.material commits (commands.ts). Who is involved (the
+  // Agent, its owner, the reporter: names and handles) only to an operator who also holds `people.read` (reads/reports.ts); not audited.
   typed.get(
     "/api/admin/reports",
     {
@@ -74,7 +75,8 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
     async (req, reply) => {
       const s = await allowed(req, "reports.read");
       void reply.header("cache-control", "no-store");
-      return read(s, (t) => reportPage(t, req.query.queue ?? "open", req.query.after ?? null, req.query.limit ?? DEFAULT_LIMIT));
+      const names = can(s.role, "people.read");
+      return read(s, (t) => reportPage(t, req.query.queue ?? "open", req.query.after ?? null, req.query.limit ?? DEFAULT_LIMIT, { names }));
     },
   );
 

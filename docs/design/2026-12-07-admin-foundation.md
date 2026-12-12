@@ -40,7 +40,7 @@ When: **①** first release · **②** during the trial · **③** with payments
 
 | Module | What an operator does | Personal data shown (why) | CLI today | When |
 | --- | --- | --- | --- | --- |
-| People and accounts | Exact lookup by e-mail, handle or id; summary; disable / restore | E-mail and display name on the person page only, to answer that person's mail | `credits:show` | ① |
+| People and accounts | Exact lookup by e-mail, handle or id; summary; disable / restore | E-mail and display name on the person page only, to answer that person's mail (display names also in the reports list since 2026-12-12: below) | `credits:show` | ① |
 | Identity help | Resend verification; send a reset mail to the address on file (the operator never sees a link) | none | `inbox:list` shows bodies with links: not for support | ① |
 | Points and ledger | Top up; bounded take-back; exact reversal; ledger and usage tabs | Amounts only | `credits:grant` | ① |
 | Tiers | Set a tier | none | `tier:set` | ① by CLI, ② screen |
@@ -49,7 +49,7 @@ When: **①** first release · **②** during the trial · **③** with payments
 | Agents | Owner, model, state; disable / enable | Handle; persona never | `agent:*` | ① by CLI, ② screen |
 | Conversations | Counts and times only | Titles and member lists are not shown | none | ② |
 | Errands | End one; later list states | ids | none | ① by CLI, ② screen |
-| Reports and moderation | Agent-report queue; look reports once looks ship; message and picture reports later | Lists: reason, time, ids. Note and picture only via 「查看举报材料」, recorded | `reports:*` | ① |
+| Reports and moderation | Agent-report queue; look reports once looks ship; message and picture reports later | Lists: reason, time, ids; for an operator who also holds `people.read`, the Agent's, its owner's and the reporter's display names and handles (*2026-12-12, owner's ruling*: so an operator sees who is involved without opening each row; the list read stays unaudited, as it shows what `people.read` already opens). Note, picture and conversation only via 「查看举报材料」, recorded | `reports:*` | ① |
 | Incident kit | Live pause of registration and of new site-paid work; incident banner | none | none | ① |
 | Spend and failures | Estimated provider spend per day and model; judge and search counts; failure codes; mail status | none (aggregates) | `mail:status`, `memory:stats` | ① |
 | Selected settings | A declared list of non-secret settings, read-only | none | `models:list` | ① |
@@ -273,6 +273,7 @@ The resolved tree has **139 packages: 129 MIT**, and 10 under other permissive l
 12. Audit integrity — **accepted as ruled**: no completeness promise; per-row hash; log witness; reconciliation; the owner credential is stated plainly. The non-owner role is deferred because migrations run inside the service start, so the trigger is the interim. A daily checkpoint mail is added because Railway keeps logs only 7 or 30 days (§2e).
 13. Field lists, no free text, a separate short-lived security log — **accepted** (§2e).
 14. Report material behind a recorded action; personal data justified per module — **accepted** (§1.2, §2f).
+    *2026-12-12, owner's ruling: the reports list names the Agent, its owner and the reporter for operators with people.read; note, picture and conversation still only via 查看举报材料, recorded.* The names are shown as plain text, never markup, and no link is built from one (a person's page is opened by id).
 15. Incident kit — **accepted** (§2i, §3 B).
 16. HARDEN, react-admin adapter — **accepted** (§2b, §2h).
 17. HARDEN, freeze the tree and ship the admin build early — **accepted** (§3 A, §4.2).

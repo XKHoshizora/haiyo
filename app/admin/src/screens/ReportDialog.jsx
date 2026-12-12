@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, Spin, Typography } from "antd";
+import { Alert, Flex, Spin, Typography } from "antd";
 import { useApi } from "../kit/api.js";
 import { operationShort } from "../kit/copy.js";
 import { DecisionDialog } from "../kit/DecisionDialog.jsx";
@@ -43,6 +43,19 @@ const ACTIONS = {
 /** An open report on an Agent already disabled (by another report, or the command line): the decision only records the outcome. */
 const RECORD_DISABLED = { title: "记为已停用", consequence: "这个 Agent 已经停用；这条举报会记为已停用 Agent。" };
 
+/**
+ * What the decision does and to which Agent: its name when the list carries it (an operator with `people.read`; screens/Reports.jsx),
+ * as text, never markup; its id beneath, as secondary text, whatever the operator may see.
+ */
+function Title({ text, row }) {
+  return (
+    <Flex vertical gap={2} style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+      <span>{text}{row.agent ? <>：{row.agent.name}</> : null}</span>
+      <Typography.Text type="secondary" style={{ fontSize: 12, fontWeight: "normal" }}>Agent ID：{row.agentId}</Typography.Text>
+    </Flex>
+  );
+}
+
 export function ReportDialog({ command, row, onReceipt, onClose }) {
   const api = useApi();
   const [material, setMaterial] = useState(null);
@@ -67,13 +80,8 @@ export function ReportDialog({ command, row, onReceipt, onClose }) {
       // of them asks for the proof all the same (DecisionDialog), and the service refuses each without it.
       danger={command === "agent.disable" && !row.disabled ? "stops-someone" : "normal"}
       target={restore ? row.agentId : row.id}
-      title={action.title}
-      fields={
-        <Typography.Paragraph style={{ overflowWrap: "anywhere" }}>
-          {restore ? null : <>举报 ID：{row.id}<br /></>}
-          Agent ID：{row.agentId}
-        </Typography.Paragraph>
-      }
+      title={<Title text={action.title} row={row} />}
+      fields={restore ? null : <Typography.Paragraph style={{ overflowWrap: "anywhere" }}>举报 ID：{row.id}</Typography.Paragraph>}
       toInput={() => restore ? { agentId: row.agentId } : { reportId: row.id }}
       consequence={action.consequence}
       submitText={() => action.submit}

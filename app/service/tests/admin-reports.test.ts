@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { fsBlobStore } from "../src/attachments/blob.ts";
 import { COMMANDS } from "../src/admin/commands.ts";
+import { ROLE_PERMISSIONS, type Permission, type Role } from "../src/admin/permissions.ts";
 import { reach } from "../src/social/reach.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -93,7 +94,7 @@ describe("the registry", () => {
 });
 
 describe("举报", () => {
-  it("lists only ids, reason, time and state, oldest open first even across a tie, then what has been handled; reports.read alone opens the list", async () => {
+  it("lists ids, reason, time and state (who is involved: below), oldest open first even across a tie, then what has been handled; reports.read alone opens the list", async () => {
     const o = await enrolledOwner(app, db);
     const w = await world();
     const ids = [await report(w.visitor, w.agent.id, NOTE), await report(w.owner, w.agent.id)].sort();
@@ -101,8 +102,9 @@ describe("举报", () => {
     const list = (query = "") => o.b.call("GET", `/api/admin/reports${query}`);
     const first = await list("?limit=1");
     expect(first.status).toBe(200);
+    const who = { agent: expect.any(Object), owner: expect.any(Object), reporter: expect.any(Object) };
     expect(first.json).toEqual({
-      rows: [{ id: ids[0], agentId: w.agent.id, reporterId: expect.any(String), reason: "spam", createdAt: expect.any(String), outcome: null, disabled: false, agentGone: false }],
+      rows: [{ id: ids[0], agentId: w.agent.id, reporterId: expect.any(String), reason: "spam", createdAt: expect.any(String), outcome: null, disabled: false, agentGone: false, ...who }],
       next: ids[0],
     });
     // Even if the first report is closed while the page is open, the second one is still next.
@@ -114,6 +116,52 @@ describe("举报", () => {
     for (const q of ["?queue=all", "?after=bad", "?limit=101", "?note=true"]) expect((await list(q)).status).toBe(400);
     await db.query("update operators set role = 'support' where id = $1", [o.operatorId]);
     for (const q of ["", "?queue=handled", "?queue=looks"]) expect((await list(q)).status).toBe(403);
+  }, 120_000);
+
+  it("names the Agent, its owner and the reporter (display name, handle; the owner's id) to an operator with people.read — and to one without it, only the ids; a deleted Agent or an erased person is null, the ids stay", async () => {
+    const o = await enrolledOwner(app, db);
+    const w = await world();
+    const id = await report(w.visitor, w.agent.id, NOTE);
+    await db.query("update principals set display_name = $2 where id = $1", [w.visitor.id, "<b>举报人</b>"]);
+    const agentName = (await db.query<{ n: string }>("select display_name as n from principals where id = $1", [w.agent.id])).rows[0]!.n;
+    const rows = async (queue = "open") => {
+      const r = await o.b.call("GET", `/api/admin/reports?queue=${queue}`);
+      expect(r.status).toBe(200);
+      expect(JSON.stringify(r.json)).not.toContain("NOTE_CANARY");
+      return r.json.rows as Array<Record<string, unknown>>;
+    };
+    const ids = { id, agentId: w.agent.id, reporterId: w.visitor.id, reason: "spam", createdAt: expect.any(String), outcome: null, disabled: false, agentGone: false };
+    const agent = { name: agentName, handle: `${w.owner.handle}.ry${w.tag}` };
+    const owner = { id: w.owner.id, name: `ro${w.tag}`, handle: w.owner.handle };
+    // A name is handed over as it is (the page shows it as text).
+    expect(await rows()).toEqual([{ ...ids, agent, owner, reporter: { name: "<b>举报人</b>", handle: w.visitor.handle } }]);
+
+    // Without people.read (a role that may read the queue alone): the row as it was, the ids and nothing of who they are.
+    const presets = ROLE_PERMISSIONS as Record<Role, readonly Permission[]>;
+    const kept = presets.moderator;
+    presets.moderator = ["reports.read"];
+    try {
+      await db.query("update operators set role = 'moderator' where id = $1", [o.operatorId]);
+      const alone = await rows();
+      expect(alone).toEqual([ids]);
+      expect(Object.keys(alone[0]!).sort()).toEqual(Object.keys(ids).sort());
+    } finally {
+      presets.moderator = kept;
+      await db.query("update operators set role = 'owner' where id = $1", [o.operatorId]);
+    }
+
+    // Gone: an Agent deleted (its name part is free: the full handle may name another Agent now) — its owner is still named; a person
+    // erased. The ids stay as they were.
+    await db.query("update agents set deleted_at = now() where principal_id = $1", [w.agent.id]);
+    await db.query("insert into erasures (principal_id) values ($1)", [w.visitor.id]);
+    expect(await rows()).toEqual([{ ...ids, agentGone: true, agent: null, owner, reporter: null }]);
+    await db.query("insert into erasures (principal_id) values ($1)", [w.owner.id]);
+    expect(await rows()).toEqual([{ ...ids, agentGone: true, agent: null, owner: null, reporter: null }]);
+    // The handled queue names them likewise.
+    await proven(o, "report.dismiss", { reportId: id });
+    expect(await rows("handled")).toEqual([{ ...ids, outcome: "dismissed", agentGone: true, agent: null, owner: null, reporter: null }]);
+    // Reading the list writes no audit row.
+    expect((await audit()).map((r) => r.command)).toEqual(["report.dismiss"]);
   }, 120_000);
 });
 
@@ -299,7 +347,12 @@ describe("report.material (查看举报材料)", () => {
     // The picture and the note have only the recorded way in. An Agent decision could never close this report (migration 089).
     expect((await owner.b.call("GET", "/api/admin/reports")).json.rows).toEqual([]);
     expect((await owner.b.call("GET", "/api/admin/reports?queue=looks")).json).toEqual({
-      rows: [{ id, agentId: w.agent.id, reporterId: co.id, createdAt: expect.any(String), reason: "look", outcome: null, disabled: false, agentGone: false }],
+      rows: [{
+        id, agentId: w.agent.id, reporterId: co.id, createdAt: expect.any(String), reason: "look", outcome: null, disabled: false, agentGone: false,
+        agent: { name: expect.any(String), handle: `${w.owner.handle}.ry${w.tag}` },
+        owner: { id: w.owner.id, name: `ro${w.tag}`, handle: w.owner.handle },
+        reporter: { name: `rc${w.tag}`, handle: co.handle },
+      }],
       next: null,
     });
 

@@ -86,7 +86,10 @@ describe("举报", () => {
     expect(await screen.findByRole("menuitem", { name: "举报" })).toBeTruthy();
     const row = within((await screen.findByText("垃圾信息或广告")).closest("tr"));
     expect(row.getByText(formatTime(ROW.createdAt))).toBeTruthy();
+    // Without people.read the service names nobody: the columns are the ids, as they were, and nothing opens a person's page.
+    for (const name of ["举报 ID", "Agent ID", "举报人 ID"]) expect(screen.getByRole("columnheader", { name })).toBeTruthy();
     for (const id of [ROW.id, ROW.agentId, ROW.reporterId]) expect(row.getByTitle(id).textContent).toBe(id.slice(0, 8));
+    expect(row.queryAllByRole("link")).toHaveLength(0);
     // No action: only each id's copy control.
     expect(row.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["复制", "复制", "复制"]);
     click("加载更多");
@@ -223,6 +226,93 @@ describe("举报 at a desktop's width", () => {
     expect(screen.queryByText(/隐藏被举报的形象/)).toBeNull();
     tab("形象举报");
     expect(await screen.findByText("形象举报在这里只能查看材料。隐藏被举报的形象后，这条举报就会结案（目前在命令行用 look:hide）。")).toBeTruthy();
+  });
+});
+
+describe("举报: who is involved (people.read)", () => {
+  // Synthetic names; one with markup, which must stay text.
+  const OWNER_ID = "44444444-4444-4444-8444-444444444444";
+  const NAMED = {
+    ...ROW,
+    agent: { name: "<b>小助手</b>", handle: "xiaolin.helper" },
+    owner: { id: OWNER_ID, name: "小林", handle: "xiaolin" },
+    reporter: { name: "阿明", handle: "aming" },
+  };
+  const named = (rows = [NAMED]) => ({ [`GET ${BASE}`]: ({ query }) => page(query.get("queue") === "handled" ? rows.filter((r) => r.disabled) : rows.filter((r) => !r.disabled)) });
+
+  it("the Agent's name opens its owner's page, with its handle and owner beneath; the reporter's opens theirs; names are text; each id is still there to copy", async () => {
+    const copied = [];
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => void copied.push(text) }, configurable: true });
+    reports(named());
+    const row = within((await screen.findByText("垃圾信息或广告")).closest("tr"));
+    for (const name of ["Agent", "举报人"]) expect(screen.getByRole("columnheader", { name })).toBeTruthy();
+    const agent = row.getByRole("link", { name: "<b>小助手</b>" });
+    expect(agent.getAttribute("href")).toBe(`/people/${OWNER_ID}`);
+    expect(document.querySelector("tr b")).toBeNull();
+    expect(row.getByText("@xiaolin.helper")).toBeTruthy();
+    expect(row.getByText("主人：")).toBeTruthy();
+    expect(row.getByRole("link", { name: "小林" }).getAttribute("href")).toBe(`/people/${OWNER_ID}`);
+    expect(row.getByRole("link", { name: "阿明" }).getAttribute("href")).toBe(`/people/${ROW.reporterId}`);
+    expect(row.getByText("@aming")).toBeTruthy();
+    for (const id of [ROW.id, ROW.agentId, ROW.reporterId]) expect(row.getByTitle(id).textContent).toBe(id.slice(0, 8));
+    fireEvent.click(row.getAllByRole("button", { name: "复制" })[2]);
+    await waitFor(() => expect(copied).toEqual([ROW.reporterId]));
+    // A plain click opens the page in place (no reload).
+    fireEvent.click(row.getByRole("link", { name: "阿明" }));
+    await waitFor(() => expect(window.location.pathname).toBe(`/people/${ROW.reporterId}`));
+    expect(await screen.findByText("没有这个人")).toBeTruthy();
+  });
+
+  it("an operator without people.read gets no link, even to a name", async () => {
+    reports(named(), ALL_PERMISSIONS.filter((p) => p !== "people.read"));
+    const row = within((await screen.findByText("垃圾信息或广告")).closest("tr"));
+    expect(row.getByText("<b>小助手</b>")).toBeTruthy();
+    expect(row.queryAllByRole("link")).toHaveLength(0);
+  });
+
+  it("a deleted Agent and erased people are said so; their ids stay", async () => {
+    reports(named([{ ...NAMED, agentGone: true, agent: null, owner: null, reporter: null }]));
+    const row = within((await screen.findByText("垃圾信息或广告")).closest("tr"));
+    expect(row.getByText("Agent 已删除")).toBeTruthy();
+    expect(row.getByText("主人：已注销")).toBeTruthy();
+    expect(row.getByText("已注销")).toBeTruthy();
+    expect(row.queryAllByRole("link")).toHaveLength(0);
+    for (const id of [ROW.id, ROW.agentId, ROW.reporterId]) expect(row.getByTitle(id).textContent).toBe(id.slice(0, 8));
+  });
+
+  it("a phone's card names them too, with the ids to copy", async () => {
+    window.innerWidth = 390;
+    reports(named());
+    const card = within((await screen.findByRole("link", { name: "阿明" })).closest(".ant-card"));
+    expect(document.querySelector(".ant-table")).toBeNull();
+    expect(card.getByRole("link", { name: "<b>小助手</b>" }).getAttribute("href")).toBe(`/people/${OWNER_ID}`);
+    expect(card.getAllByRole("button", { name: "复制" })).toHaveLength(3);
+  });
+
+  const title = () => document.querySelector(".ant-modal-title");
+  it.each([
+    ["驳回举报", NAMED],
+    ["停用这个 Agent", NAMED],
+    ["查看举报材料", NAMED],
+    ["恢复 Agent", { ...NAMED, disabled: true, outcome: "disabled" }],
+  ])("%s: the dialog's title names the Agent (as text), its id beneath", async (label, row) => {
+    reports(named([row]));
+    if (row.disabled) {
+      await screen.findByText("没有待处理的举报");
+      tab("已处理");
+    }
+    await open(label);
+    expect(within(title()).getByText(`${label}：<b>小助手</b>`)).toBeTruthy();
+    expect(title().querySelector("b")).toBeNull();
+    expect(within(title()).getByText(`Agent ID：${ROW.agentId}`)).toBeTruthy();
+  });
+
+  it("without a name (no people.read, or the Agent deleted) the title is the decision and the id", async () => {
+    reports();
+    await open("驳回举报");
+    expect(within(title()).getByText("驳回举报")).toBeTruthy();
+    expect(within(title()).getByText(`Agent ID：${ROW.agentId}`)).toBeTruthy();
+    expect(within(screen.getByRole("dialog")).getByText(`举报 ID：${ROW.id}`)).toBeTruthy();
   });
 });
 

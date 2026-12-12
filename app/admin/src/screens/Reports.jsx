@@ -4,6 +4,7 @@ import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../kit/api.js";
 import { DataTable } from "../kit/DataTable.jsx";
 import { formatTime } from "../kit/format.js";
+import { navigate } from "../kit/router.js";
 import { useCan } from "../kit/session.js";
 import { ReportDialog } from "./ReportDialog.jsx";
 
@@ -24,12 +25,67 @@ const REASONS = { spam: "垃圾信息或广告", harassment: "骚扰", privacy: 
 /** How a look report is closed: not here (no Agent decision can close one), by hiding the reported look (src/cli.ts `look:hide`). */
 export const LOOKS_HINT = "形象举报在这里只能查看材料。隐藏被举报的形象后，这条举报就会结案（目前在命令行用 look:hide）。";
 
-/** An id as its first 8 characters, so that every column and the decisions fit a desktop's width; the whole id in its title and in 复制. */
-const ShortId = ({ id }) => (
-  <Typography.Text title={id} copyable={{ text: id }} style={{ whiteSpace: "nowrap" }}>
+/**
+ * An id as its first 8 characters, so that every column and the decisions fit a desktop's width; the whole id in its title and in 复制.
+ * `small`: beneath a name, as its secondary line.
+ */
+const ShortId = ({ id, small = false }) => (
+  <Typography.Text title={id} copyable={{ text: id }} type={small ? "secondary" : undefined} style={{ whiteSpace: "nowrap", ...(small ? { fontSize: 12 } : {}) }}>
     {id.slice(0, 8)}
   </Typography.Text>
 );
+
+/**
+ * Who is involved (2026-12-12, the owner's ruling): the service names the Agent, its owner and the reporter only to an operator who
+ * also holds `people.read` (app/service/src/admin/reads/reports.ts); without it a row has the ids alone and the columns stay as they
+ * were. A name is the person's own text: shown as text, never as markup, and never part of a link — a link's target is built from an id.
+ */
+const named = (row) => "agent" in row;
+
+/** `id`'s page in 找人, opened in place on a plain click (another tab or window as the browser does with any link). */
+function PersonLink({ id, children }) {
+  const href = `/people/${encodeURIComponent(id)}`;
+  const onClick = (e) => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    navigate(href);
+  };
+  // The size of the line it is in (主人：… is a secondary line).
+  return <Typography.Link href={href} onClick={onClick} style={{ fontSize: "inherit" }}>{children}</Typography.Link>;
+}
+
+/** A name, linked to `personId`'s page when the operator may open it (`people.read`); else as the text around it. */
+const Name = ({ name, personId, link }) => (link && personId ? <PersonLink id={personId}>{name}</PersonLink> : <span>{name}</span>);
+const Secondary = ({ children }) => <Typography.Text type="secondary" style={{ fontSize: 12 }}>{children}</Typography.Text>;
+/** A name's lines, stacked; long ones wrap rather than widen the table (or a phone's card). */
+const Stack = ({ children }) => <Flex vertical style={{ minWidth: 0, maxWidth: 240, overflowWrap: "anywhere" }}>{children}</Flex>;
+
+/** 「Agent」: its name (opening its owner's page — an Agent has none of its own), its handle, its owner; its id to copy. */
+function AgentCell({ row, link }) {
+  if (!named(row)) return <ShortId id={row.agentId} />;
+  const { agent, owner } = row;
+  return (
+    <Stack>
+      {agent ? <Name name={agent.name} personId={owner?.id} link={link} /> : <Typography.Text type="secondary">Agent 已删除</Typography.Text>}
+      {agent ? <Secondary>@{agent.handle}</Secondary> : null}
+      <Secondary>主人：{owner ? <Name name={owner.name} personId={owner.id} link={link} /> : "已注销"}</Secondary>
+      <ShortId id={row.agentId} small />
+    </Stack>
+  );
+}
+
+/** 「举报人」: their name (their page), their handle; their id to copy. */
+function ReporterCell({ row, link }) {
+  if (!named(row)) return <ShortId id={row.reporterId} />;
+  const { reporter } = row;
+  return (
+    <Stack>
+      {reporter ? <Name name={reporter.name} personId={row.reporterId} link={link} /> : <Typography.Text type="secondary">已注销</Typography.Text>}
+      {reporter ? <Secondary>@{reporter.handle}</Secondary> : null}
+      <ShortId id={row.reporterId} small />
+    </Stack>
+  );
+}
 
 /**
  * Two facts, each in its own words: what was decided on the report then (处理结果), and how the Agent is now (Agent 现状) — after
@@ -65,12 +121,13 @@ function Queue({ queue, empty, open }) {
     initialPageParam: null,
     getNextPageParam: (last) => last.next ?? undefined,
   });
+  const people = can("people.read");
   const columns = [
     { title: "原因", dataIndex: "reason", render: (reason) => REASONS[reason] },
     { title: "举报时间", dataIndex: "createdAt", render: formatTime },
     { title: "举报 ID", dataIndex: "id", render: (id) => <ShortId id={id} /> },
-    { title: "Agent ID", dataIndex: "agentId", render: (id) => <ShortId id={id} /> },
-    { title: "举报人 ID", dataIndex: "reporterId", render: (id) => <ShortId id={id} /> },
+    { title: people ? "Agent" : "Agent ID", key: "agent", render: (_, row) => <AgentCell row={row} link={people} /> },
+    { title: people ? "举报人" : "举报人 ID", key: "reporter", render: (_, row) => <ReporterCell row={row} link={people} /> },
   ];
   if (queue === "handled") columns.push({ title: "处理结果", dataIndex: "outcome", render: (v) => OUTCOMES[v] ?? "" });
   const material = can("reports.material");
