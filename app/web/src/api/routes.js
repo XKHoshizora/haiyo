@@ -101,6 +101,8 @@ export const removeMember = (conversationId, principalId) =>
  * body: {clientTxn, text?, attachmentId?, replyToSeq?}; reuse the same clientTxn when retrying. → {message, duplicate} (my copy of the
  * message carries `refused: [{agentId, reason: "others_limit" | "too_often"}]` when a limit kept a call of it from an Agent)
  */
+export const readDesk = (id) => request("GET", `/api/conversations/${seg(id)}/desk`);
+export const controlDesk = (id, action, requestId) => request("POST", `/api/conversations/${seg(id)}/desk/${seg(action)}`, { requestId });
 export const sendMessage = (conversationId, body) => request("POST", `/api/conversations/${seg(conversationId)}/messages`, body);
 /**
  * Two to ten files in one message (design 2026-12-01 §4.2). body: {clientTxn, text?, attachmentIds (2-10, the picker's order),

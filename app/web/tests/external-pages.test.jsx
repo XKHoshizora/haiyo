@@ -72,6 +72,56 @@ const openOwnChat = async (options) => {
   return app;
 };
 
+describe("the desk in my own chat", () => {
+  const external = { ...LOCAL, route: "plugin", product: "deepseek_harness", ownerChat: true };
+  const status = (state) => ({ enabled: true, mode: "full", jobs: [{ seq: 2, requestId: "one", state }] });
+
+  it("the line belongs to my message, one send stays, and withdrawing or stopping only names that request", async () => {
+    let step = "waiting";
+    const readDesk = vi.fn(async () => status(step));
+    const controlDesk = vi.fn(async () => { step = "withdrawn"; return { ok: true }; });
+    await openOwnChat({ external, api: { readDesk, controlDesk } });
+    const line = () => timeline().querySelector(".desk-line");
+    expect(line()?.closest("li")?.classList.contains("mine")).toBe(true);
+    expect(line()?.textContent).toContain("等电脑上线");
+    expect(screen.getByText("现在 小助手 不问就能做任何事")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "发送" })).toHaveLength(1);
+    await click(within(line()).getByText("撤回"));
+    expect(controlDesk).toHaveBeenCalledWith(A1, "withdraw", "one");
+    expect(line()?.textContent).toContain("已撤回");
+    step = "claimed";
+    await elapse(15_010);
+    expect(line()?.textContent).toContain("小助手 正在电脑上处理");
+    await click(within(line()).getByText("停止"));
+    expect(controlDesk).toHaveBeenCalledWith(A1, "stop", "one");
+  });
+
+  it("a lost handout offers a look, never a retry, and the receipt removes the pending line", async () => {
+    const readDesk = vi.fn(async () => status("uncertain"));
+    await openOwnChat({ external, api: { readDesk } });
+    const line = () => timeline().querySelector(".desk-line");
+    expect(line()?.textContent).toContain("不确定电脑有没有做");
+    expect(line()?.textContent).toContain("查看对话");
+    expect(line()?.textContent).not.toContain("重新发送");
+    readDesk.mockResolvedValue({ enabled: true, mode: "ask", jobs: [] });
+    await elapse(15_010);
+    expect(line()).toBeNull();
+    expect(screen.getByText("现在有些操作会先问你")).toBeTruthy();
+  });
+
+  for (const state of ["topic", "expired"]) {
+    it(`a deliberate resend after ${state} sends the original owner text with a fresh transaction`, async () => {
+      const sendMessage = vi.fn(() => new Promise(() => {}));
+      await openOwnChat({ external, api: { readDesk: async () => status(state), sendMessage } });
+      await click(within(timeline()).getByText("重新发送"));
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+      expect(sendMessage.mock.calls[0][0]).toBe(A1);
+      expect(sendMessage.mock.calls[0][1].clientTxn).not.toBe("one");
+      expect(sendMessage.mock.calls[0][1].text === wire(A1, 2, ME_ID, "在吗").text).toBe(true);
+    });
+  }
+});
+
 describe("my external Agent's own conversation (§2.5)", () => {
   it("queued while my computer is offline: no reply being written, the offline line", async () => {
     await openOwnChat({ external: { ...LOCAL, online: false }, run: runOf(R1, "queued") });

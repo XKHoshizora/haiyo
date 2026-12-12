@@ -1,3 +1,4 @@
+import { DeskLine } from "./Desk.jsx";
 import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
@@ -460,7 +461,7 @@ function OthersReachedNotice({ msg }) {
  */
 const lookOfferOpen = (state, conv, msg) => !state.agents[msg.from]?.look && !(conv.messages ?? []).some((m) => m.from === ME && m.seq > msg.seq);
 
-export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkingOpen = false, pictureArrives = null, pictureRedrawing = false }) {
+export function MessageItem({ msg, conv, onReply, onJump, remote = null, flash = false, thinkingOpen = false, pictureArrives = null, pictureRedrawing = false }) {
   const { state, dispatch, actions } = useStore();
   // The menu of a bubble (long-press, right-click, the context-menu key): ui/BubbleMenu.jsx.
   const bubbleMenu = useBubbleMenu(() => messageActions({ state, dispatch, actions, msg, conv, onReply }));
@@ -511,9 +512,10 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
   const thread = threadTagOf(state, conv, msg);
   // Said at the desk (`desk`: in my own conversation with my Agent, a turn of my DeepSeek Harness session with it): one small quiet mark
   // by its time — and, under mine, no 已发送 nor a reason it would go unanswered (it was answered there, or stopped there).
-  const desk = conv.type === "agent" && msg.desk === true ? <Tag tone="muted">{DESK_MARK}</Tag> : null;
+  const desk = conv.type === "agent" && msg.desk === true && !(mine && remote?.jobs.has(msg.seq)) ? <Tag tone="muted">{DESK_MARK}</Tag> : null;
   // Read state in direct chats and in an Agent's (by its marker); "sending" is shown wherever it happens.
-  const showReceipt = mine && (conv.type === "human" || conv.type === "agent") && desk === null;
+  const job = mine && conv.type === "agent" ? remote?.jobs.get(msg.seq) : null;
+  const showReceipt = !job && mine && (conv.type === "human" || conv.type === "agent") && desk === null;
   // Why my message to my own Agent may get no reply (shown after 已发送, nothing else changes): it is paused, or it
   // answers only when named and this message did not name it (its stored mentions, as the service decided at send).
   const ownAgent = mine && conv.type === "agent" ? state.agents[conv.agentId] : null;
@@ -659,6 +661,7 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
               </span>
             )
           )}
+          {job && <DeskLine key={job.requestId} desk={remote} job={job} msg={msg} name={ownAgent.name} onJump={onJump} />}
           {(mine || agent) && (msg.refused ?? []).map((line) => (
             <span key={line} className="muted msg-refused">
               {line}
