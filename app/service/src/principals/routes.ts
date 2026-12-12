@@ -101,15 +101,8 @@ export function registerPrincipalRoutes(app: FastifyInstance): void {
       const { displayName: name, handle, newNotes, memoryModel, dream, memoryLanguage, notificationDetail } = req.body;
       // All or nothing: a model or a handle that is refused changes nothing, the name and the setting included.
       const renamed = await db.tx(async (t): Promise<{ agents: Array<{ id: string; deleted: boolean }> } | null> => {
-        // As an Agent's model is chosen: a site model that exists, or a model on the list of the owner's own provider. Memory the site
-        // pays for runs only on free-tier site models: a paid one is refused as an unknown one is.
-        if (memoryModel !== undefined && memoryModel !== null) {
-          if (paidSiteChoice(app.deps.config, memoryModel)) throw new AppError(400, "invalid_request");
-          // (The one saved already, sent back as it is, stays accepted when it was taken off the shelf since.)
-          const saved = memoryModel.source === "site" ? await getMemoryModel(t, me.id) : null;
-          const kept = saved?.source === "site" && memoryModel.source === "site" && saved.id === memoryModel.id;
-          await assertModelChoice(t, me.id, memoryModel, "none", app.deps.config, kept);
-        }
+        // An owner's provider, as for an Agent's choice: lock its models before the person's row below.
+        if (memoryModel?.source === "provider") await assertModelChoice(t, me.id, memoryModel, "none", app.deps.config);
         // Once a year (`changeHandle`); the Agents' full handles follow by themselves (`handleOf`). It locks the person's row
         // as an update that changes no key does (`for no key update`), before anything below takes their account's (the
         // settings): no foreign key's check on that row — a send of theirs, a settlement, a run queued for them — waits for
@@ -125,6 +118,14 @@ export function registerPrincipalRoutes(app: FastifyInstance): void {
           await lockAccount(t, me.id);
           await lockRoom(t, { kind: "owner", ownerId: me.id });
           await setNewNotes(t, me.id, newNotes);
+        }
+        if (memoryModel?.source === "site") {
+          // A withdrawn model can be kept only. Read the choice under the lock that saves it, after a tab
+          // clearing it has committed. A paid choice is refused even if it was saved when it was free.
+          if (newNotes === undefined) await lockAccount(t, me.id);
+          const saved = await getMemoryModel(t, me.id);
+          if (paidSiteChoice(app.deps.config, memoryModel)) throw new AppError(400, "invalid_request");
+          await assertModelChoice(t, me.id, memoryModel, "none", app.deps.config, saved?.source === "site" && saved.id === memoryModel.id);
         }
         if (memoryModel !== undefined) await setMemoryModel(t, me.id, memoryModel);
         if (dream !== undefined) await setDream(t, me.id, dream);

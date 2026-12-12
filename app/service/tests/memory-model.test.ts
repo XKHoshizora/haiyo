@@ -56,6 +56,30 @@ const freeUsed = async (ownerId: string) => (await db.query("select used_micro::
 const balance = async (ownerId: string) => (await db.query("select balance_micro::text as b from accounts where principal_id = $1", [ownerId])).rows[0]?.b;
 
 describe("the owner's memory model", () => {
+  it("a tab keeping a withdrawn memory model cannot put it back after another tab clears it", async () => {
+    const owner = await signUp(app, "mm_shelf");
+    expect((await setModel(owner, SITE_FREE)).status).toBe(200);
+    const config = app.deps.config;
+    const live = config.siteModels;
+    config.siteModels = live.map((m) => (m.id === SITE_FREE.id ? { ...m, offShelf: true } : m));
+    try {
+      expect((await setModel(owner, SITE_FREE)).status).toBe(200);
+      const { patch, waited } = await db.tx(async (t) => {
+        // Tab one has cleared its choice but not committed. A plain read in tab two can still see the old id. Let tab
+        // two reach the account before committing, so its decision has to stand up to the first tab's actual write.
+        await t.query("update accounts set memory_model = null where principal_id = $1", [owner.id]);
+        const pid = await backendPid(t);
+        const patch = setModel(owner, SITE_FREE);
+        return { patch, waited: await waitersBehind(db, pid) };
+      });
+      expect((await patch).status).toBe(400);
+      expect(waited).toBe(true);
+      expect((await me(owner)).memoryModel).toBeNull();
+    } finally {
+      config.siteModels = live;
+    }
+  });
+
   it("the new notes choice waits for a post that has locked the owner's notes for its last privacy check", async () => {
     const owner = await signUp(app, "room_choice");
     const { patch, waited } = await db.tx(async (t) => {
@@ -63,12 +87,13 @@ describe("the owner's memory model", () => {
       // when the rows are byte for byte the same. Confirm the write waits here, without sleeping or taking the account.
       await lockRoom(t, { kind: "owner", ownerId: owner.id });
       const pid = await backendPid(t);
-      const patch = api(app, owner, "PATCH", "/api/me", { newNotes: "vault" });
+      const patch = api(app, owner, "PATCH", "/api/me", { newNotes: "vault", memoryModel: SITE_FREE });
       return { patch, waited: await waitersBehind(db, pid) };
     });
     expect((await patch).status).toBe(200);
     expect(waited).toBe(true);
     expect((await me(owner)).newNotes).toBe("vault");
+    expect((await me(owner)).memoryModel).toEqual(SITE_FREE);
   });
 
   it("the new notes choice and a memory update at the same time both finish: each takes the account before the owner's notes", async () => {
