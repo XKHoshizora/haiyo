@@ -5951,6 +5951,8 @@ Clients must ignore fields and events they do not know: later batches add more.
                                         // pushed the same way to whoever already knows the Agent (its owner, a co-member, a
                                         // blocker, whoever was served its look while connected), `lookRevision` always
                                         // present (0: none for you now)
+{ "type": "principal", "id": "…", "lookRevision": 0 } // a live change or catch-up withdraws an open look. Close the viewer,
+                                        // leaving the handle and avatar as they were. The opener may have lost access.
 { "type": "remark", "id": "…", "remark": "…" | null }   // your own 备注名 for principal `id` is now this (null: removed), set on
                                         // one of your devices: show it where you show their name. To your sockets alone.
 { "type": "run", "conversationId": "…", "run": Run }   // your Agent's own conversation: a reply of it was queued,

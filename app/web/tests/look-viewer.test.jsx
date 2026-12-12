@@ -109,12 +109,13 @@ describe("the chat header", () => {
     expect([...document.querySelectorAll("img")].some((i) => (i.getAttribute("src") ?? "").includes("/look/"))).toBe(false);
   });
 
-  it("a push of revision 0 (taken away, hidden, no longer mine to see) closes the open viewer, and the avatar is no button any more", async () => {
+  it.each(["change", "withdrawal"])("a push of revision 0 (taken away, hidden, no longer mine to see) closes the open viewer, and the avatar is no button any more (%s)", async (kind) => {
     const app = await openVisitor();
     await openChat("小帮手");
     await click(lookButton());
     expect(viewerImg()).toBeTruthy();
-    await lookPush(app, 0);
+    if (kind === "change") await lookPush(app, 0);
+    else await push(app.transport, { type: "principal", id: AGB, lookRevision: 0 });
     await flush();
     expect(dialog()).toBeNull();
     expect(lookButton()).toBeNull();

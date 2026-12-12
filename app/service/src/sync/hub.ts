@@ -68,6 +68,8 @@ export type PushEvent =
   // `lookRevision`: the revision of an Agent's look this recipient may see. On an avatar or handle change only when > 0 (absent: 0);
   // on a look change (`pushLookChanged`) when what you may see changed, 0 included (none for you now: close any viewer).
   | { type: "principal"; id: string; avatarVersion: number; handle: string; lookRevision?: number }
+  // For a former viewer: a withdrawal alone. Knowing the id once gives no access to a later rename or avatar.
+  | { type: "principal"; id: string; lookRevision: 0; avatarVersion?: never; handle?: never }
   // 备注名: the recipient's own private name for principal `id` changed (null: removed) — to its owner's sockets alone, never anyone else's.
   | { type: "remark"; id: string; remark: string | null }
   // An Agent's own conversation: to its owner. `activity`: what its running reply's tool is doing (`pushActivity`).
@@ -323,10 +325,20 @@ export class Hub {
     return new Map((await this.lookAudienceRows(q, agentId, as)).map((r) => [r.recipient.toLowerCase(), r.look]));
   }
 
+  /** A block can land between the audience read and fanout just as it can while a listener is offline.
+   * Both paths withdraw by known id alone. The handle and avatar at delivery belong only on a positive
+   * revision here. Ordinary profile changes have their own audience and announcement.
+   */
+  private pushLook(agentId: string, r: { recipient: string; version: number; handle: string; look: number }): void {
+    const id = agentId.toLowerCase();
+    if (r.look === 0) this.push(r.recipient, { type: "principal", id, lookRevision: 0 });
+    else this.push(r.recipient, { type: "principal", id, avatarVersion: r.version, handle: r.handle, lookRevision: r.look });
+  }
+
   /**
    * After a committed change of Agent `agentId`'s look (an upload, a removal, its Agent's deletion, a takedown, a release): tells each
    * connected person it concerns (`lookAudience`) the revision of its look THEY may see now — 0: none for them, so an open viewer
-   * closes — with its `avatarVersion` and `handle` as `principal` carries them, but only when that differs from what they could see
+   * closes — with its `avatarVersion` and `handle` only for a positive revision, and only when that differs from what they could see
    * before (`before`, `lookAudience` read before the change): a 0 withdraws only what they could see, and someone whose view did not
    * change (blocked, the look private) learns nothing of it (review finding 2). Someone not in `before` (connected, or served the look,
    * since) is told what they may see. Decided per recipient, in one query at delivery.
@@ -337,7 +349,7 @@ export class Hub {
     try {
       for (const r of await this.lookAudienceRows(this.deps.db, agentId)) {
         if (before.get(r.recipient.toLowerCase()) === r.look) continue;
-        this.push(r.recipient, { type: "principal", id: agentId.toLowerCase(), avatarVersion: r.version, handle: r.handle, lookRevision: r.look });
+        this.pushLook(agentId, r);
       }
     } catch (err) {
       this.deps.log.error({ err, agentId }, "look announcement failed");
@@ -373,7 +385,7 @@ export class Hub {
            join principals p on p.id = v.agent and p.kind = 'agent'`,
         [viewers, agents],
       );
-      for (const r of rows) this.push(r.recipient, { type: "principal", id: r.agent.toLowerCase(), avatarVersion: r.version, handle: r.handle, lookRevision: r.look });
+      for (const r of rows) this.pushLook(r.agent, r);
     } catch (err) {
       this.deps.log.error({ code: (err as { code?: string } | null)?.code ?? null }, "look announcement to its openers failed");
     }

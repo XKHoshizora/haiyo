@@ -305,6 +305,34 @@ describe("pushes: the takedown and the release reach the server from another pro
     expect(sx.events.filter(isLook)).toEqual([]);
   });
 
+  it("a block between reading the audience and announcing a change withdraws only the known look", async () => {
+    const w = await world();
+    const { revision } = await upload(w.owner, w.agent.id);
+    const sc = await connect(app, w.co);
+    expect(await fetchCard(w.co, w.agent.id, revision)).toBe(200);
+    const before = await app.realtime.lookAudience(db, w.agent.id);
+    expect(before.get(w.co.id)).toBe(revision);
+    await db.query("insert into blocks (blocker_id, blocked_id) values ($1, $2)", [w.owner.id, w.co.id]);
+    const from = sc.events.length;
+    await app.realtime.pushLookChanged(w.agent.id, before);
+    const event = await sc.next((e) => e.type === "principal" && "lookRevision" in e, { from });
+    expect(Object.keys(event).sort()).toEqual(["id", "lookRevision", "type"]);
+    expect(event).toMatchObject({ id: w.agent.id, lookRevision: 0 });
+  });
+
+  it("catching up an opener blocked since the read withdraws the look without the current handle or avatar version", async () => {
+    const w = await world();
+    const { revision } = await upload(w.owner, w.agent.id);
+    const sc = await connect(app, w.co);
+    expect(await fetchCard(w.co, w.agent.id, revision)).toBe(200);
+    await db.query("insert into blocks (blocker_id, blocked_id) values ($1, $2)", [w.owner.id, w.co.id]);
+    const from = sc.events.length;
+    await app.realtime.pushLookToOpeners([w.agent.id]);
+    const event = await sc.next((e) => e.type === "principal" && "lookRevision" in e, { from });
+    expect(Object.keys(event).sort()).toEqual(["id", "lookRevision", "type"]);
+    expect(event).toMatchObject({ id: w.agent.id, lookRevision: 0 });
+  });
+
   // Review LOOK-10: a notification sent while the service was not listening is never delivered; once it listens again, whoever was
   // served a look while connected is told the revision they may see now (`Hub.pushLookToOpeners`, the listener's `onRelisten`).
   it("a takedown the service did not hear: made up for once it listens again — whoever opened the look is told 0, a co-member who never opened it hears nothing", async () => {
