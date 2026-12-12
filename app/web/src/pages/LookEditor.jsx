@@ -112,7 +112,11 @@ const outcomeLine = (status, name) => ({
   not_set: "图已画好，没能保存为形象。去聊天里点这张图的「设为形象」，不用再画。",
   superseded: `${name}画的那张在聊天里。你已经自己改过形象，所以保留你的。`,
   unknown: "还没查到这张图的进度，可以重新查看，或去聊天里看看。",
+  slow: `${name}还在画，可以先去聊天，过一会儿再点「重新查看」。`,
 })[status];
+
+/** How long the page keeps asking on its own (every two seconds) before it leaves the next check to the owner. */
+export const FIRST_LOOK_CHECKS = 90;
 
 /**
  * The creation form gives way to the result as soon as the Agent exists. Only a read is repeated (one in flight, stopped on
@@ -129,12 +133,17 @@ export function CreatedLook({ result, onChat, onEdit }) {
     if (phase !== "drawing") return undefined;
     let gone = false;
     let timer;
+    let checks = 0;
     const check = async () => {
+      checks += 1;
       const answer = await actions.readFirstLook(created.id);
       if (gone) return;
       const next = answer.ok && answer.value?.firstLook;
-      if (next === "drawing") timer = setTimeout(check, 2000);
-      else setRead(next && outcomeLine(next, name) ? next : "unknown");
+      if (next === "drawing") {
+        // A greeting still queued behind others can take a while: stop asking after a few minutes and let the owner ask again.
+        if (checks < FIRST_LOOK_CHECKS) timer = setTimeout(check, 2000);
+        else setRead("slow");
+      } else setRead(next && outcomeLine(next, name) ? next : "unknown");
     };
     check();
     return () => {
@@ -151,7 +160,7 @@ export function CreatedLook({ result, onChat, onEdit }) {
           <p role="status">{outcomeLine(phase, name)}</p>
           {avatarText && <Notice tone="warn">头像没有上传成功，可以在「编辑」里重新上传。</Notice>}
           <div className="stack-actions row-actions">
-            {phase === "unknown" && <Btn onClick={() => setRead(null)}>重新查看</Btn>}
+            {(phase === "unknown" || phase === "slow") && <Btn onClick={() => setRead("drawing")}>重新查看</Btn>}
             <Btn variant="primary" onClick={onChat}>去聊天</Btn>
             <Btn onClick={onEdit}>编辑资料</Btn>
           </div>

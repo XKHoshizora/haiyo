@@ -56,7 +56,8 @@ takedown. The same stills, visibility, pushes, writer and editable box follow. D
 No points → say so and offer upload or drawing in chat later. Drawing unavailable or unsupported → upload in 编辑 or
 change models. Other failure or a greeting that never ran → try in chat or upload. A posted picture whose copy failed
 is still in chat and paid for. Point to 设为形象 there, unless the owner set or removed a look of their own meanwhile:
-then theirs stands and the page says so, with nothing to press. None undoes creation. To change one's mind later, draw again
+then theirs stands and the page says so, with nothing to press. The page asks every two seconds for a few minutes, then
+leaves the next check to 重新查看. None undoes creation. To change one's mind later, draw again
 and choose 设为形象, or replace or remove in 编辑.
 
 ## Three objections

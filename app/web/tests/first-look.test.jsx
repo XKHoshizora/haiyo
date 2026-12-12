@@ -8,6 +8,7 @@ import { act, cleanup, fireEvent, screen, within } from "@testing-library/react"
 import { AG1, MODELS, PRINCIPALS, agentOf, apiError, deferred, fakeFile, syncOf, usageOf } from "./fixtures.js";
 import { click, flush, inMain, installBrowser, mainText, openApp } from "./harness.jsx";
 import { fake, resetFake, shrinkLook } from "./avatar-fake.js";
+import { FIRST_LOOK_CHECKS } from "../src/pages/LookEditor.jsx";
 
 beforeEach(() => {
   installBrowser();
@@ -156,6 +157,32 @@ describe("a look when I create an Agent", () => {
     await create();
     expect(mainText()).toContain("你已经自己改过形象");
     expect(mainText()).not.toContain("设为形象");
+  });
+
+  it("when the create answer did not say how the drawing goes, 重新查看 asks", async () => {
+    const getFirstLook = vi.fn(async () => ({ ...agentOf(AG1), firstLook: "done", look }));
+    const createAgent = vi.fn(async (body) => ({ ...agentOf(AG1), ...body }));
+    await open({ api: { createAgent, getFirstLook } });
+    await generate();
+    await create();
+    expect(mainText()).toContain("还没查到");
+    expect(getFirstLook).not.toHaveBeenCalled();
+    await click(button("重新查看"));
+    expect(getFirstLook).toHaveBeenCalledTimes(1);
+    expect(mainText()).toContain("已设为画师的形象");
+  });
+
+  it("stops asking on its own after a few minutes of drawing, and 重新查看 starts again", async () => {
+    const getFirstLook = vi.fn(async () => ({ ...agentOf(AG1), firstLook: "drawing" }));
+    await open({ api: { getFirstLook } });
+    await generate();
+    await create();
+    for (let i = 0; i < FIRST_LOOK_CHECKS + 5; i += 1) await act(async () => vi.advanceTimersByTimeAsync(2000));
+    await flush();
+    expect(getFirstLook).toHaveBeenCalledTimes(FIRST_LOOK_CHECKS);
+    expect(mainText()).toContain("还在画");
+    await click(button("重新查看"));
+    expect(getFirstLook).toHaveBeenCalledTimes(FIRST_LOOK_CHECKS + 1);
   });
 
   it("a lost read can be tried again without a second press to draw or a second creation", async () => {
