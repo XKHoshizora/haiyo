@@ -136,7 +136,7 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
   typed.get("/api/admin/runs/:id/diagnostics", { config: surface, schema: { params: z.object({ id: z.uuid() }), querystring: z.strictObject({}) } }, async (req, reply) => {
     const s = await allowed(req, "people.read");
     void reply.header("cache-control", "no-store");
-    const record = await read(s, (t) => replyDiagnostics(t, req.params.id.toLowerCase()));
+    const record = await read(s, (t) => replyDiagnostics(t, config, req.params.id.toLowerCase()));
     if (!record) throw new AppError(404, "not_found");
     return record;
   });

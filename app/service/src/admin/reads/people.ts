@@ -206,6 +206,15 @@ export async function personUsage(t: Tx, config: Pick<Config, "siteTimezone">, i
 }
 
 /**
+ * A run id alone also names a queued reply. Start both reads at the settlement, which gives the owner,
+ * source and accounting day of the line the operator can open. A retained run whose owner changed can
+ * no longer be opened from either person's usage. Only the list needs a cursor.
+ */
+const REPLY_USAGE = `from usage_records u join agent_runs r on r.id = u.run_id and r.owner_id = u.owner_id
+      where u.purpose = 'reply' and r.purpose = u.purpose and u.source in ('site', 'provider') and u.created_at >= $2
+        and not exists (select 1 from erasures where principal_id = u.owner_id)`;
+
+/**
  * The reply lines under 用量. The accounting rows already have both the owner and a stable order. Page by that
  * order even when two settlements have the same timestamp. The id the operator opens is the run's. Keep a line
  * even when no record arrived: an absent observation is unknown, never a count of zero.
@@ -214,9 +223,8 @@ export async function personReplies(t: Tx, config: Pick<Config, "siteTimezone">,
   const since = siteDayStart(new Date(), config.siteTimezone, USAGE_DAYS - 1);
   const { rows } = await t.query<{ cursor: string; id: string; at: Date }>(
     `select u.id::text as cursor, u.run_id as id, u.created_at as at
-       from usage_records u join agent_runs r on r.id = u.run_id and r.owner_id = u.owner_id
-      where u.owner_id = $1 and u.created_at >= $2 and u.purpose = 'reply' and u.source in ('site', 'provider')
-        and ($3::bigint is null or u.id < $3) and not exists (select 1 from erasures where principal_id = $1)
+       ${REPLY_USAGE}
+        and u.owner_id = $1 and ($3::bigint is null or u.id < $3)
       order by u.id desc limit $4`,
     [id, since, o.before, o.limit + 1],
   );
@@ -225,12 +233,13 @@ export async function personReplies(t: Tx, config: Pick<Config, "siteTimezone">,
 }
 
 /** A record past its thirty days is already unknown, even if the sweep has yet to run. Never return unchecked jsonb. */
-export async function replyDiagnostics(t: Tx, id: string): Promise<{ diagnostics: RunDiagnostics | null } | null> {
+export async function replyDiagnostics(t: Tx, config: Pick<Config, "siteTimezone">, id: string): Promise<{ diagnostics: RunDiagnostics | null } | null> {
+  const since = siteDayStart(new Date(), config.siteTimezone, USAGE_DAYS - 1);
   const { rows } = await t.query<{ diagnostics: unknown }>(
-    `select case when finished_at > now() - interval '30 days' then diagnostics end as diagnostics
-       from agent_runs r where r.id = $1 and r.purpose = 'reply'
-        and not exists (select 1 from erasures where principal_id = r.owner_id)`,
-    [id],
+    `select case when r.finished_at > now() - interval '30 days' then r.diagnostics end as diagnostics
+       ${REPLY_USAGE}
+        and r.id = $1`,
+    [id, since],
   );
   if (!rows[0]) return null;
   const record = runDiagnostics.safeParse(rows[0].diagnostics);
