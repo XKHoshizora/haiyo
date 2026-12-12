@@ -914,7 +914,7 @@ export interface FriendsConfig {
   pollMs: number;
 }
 
-const friendsSchema = z
+export const friendsSchema = z
   .strictObject({
     groups: z.boolean().default(false),
     groupAt: z.number().positive().max(1).default(0.5),

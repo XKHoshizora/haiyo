@@ -1,7 +1,8 @@
 // Whole conversations, split before any call (docs/acceptance/agent-friends/groups.md). No database and no owner data: both halves
 // are authored here. The offline check sends nothing. A measurement prints only counts, never a state, an answer or an error body.
+import { friendsSchema } from "../src/config.ts";
 import { createJudge, type Answer } from "../src/judge/client.ts";
-import { answeredAll, HUSH, YES, type TranscriptLine } from "../src/agents/friends/continue.ts";
+import { answeredAll, HUSH, type TranscriptLine } from "../src/agents/friends/continue.ts";
 import { candidates, GROUP_OPTIONS, groupQuestions, groupState, waitingAfter } from "../src/agents/friends/group-decision.ts";
 
 const halves = [
@@ -16,6 +17,19 @@ const halves = [
     ["The library moved.", "which shelf holds poetry?", "The third.", "please each pick a book.", "I choose a novel.", "I'll take a biography.", "I'd like one title from each of you, please.", "The Snow Queen.", "That's enough. Quiet, everyone.", "Just asking the other owner, is your card valid?", "It is."],
   ],
 ];
+// Both halves use the service's own setting and default. Never echo configuration on a parsing failure.
+function threshold(): number {
+  try {
+    return friendsSchema.parse(JSON.parse(process.env.FRIENDS || "{}")).groupAt;
+  } catch {
+    process.exit(2);
+  }
+}
+const groupAt = threshold();
+const followUp = [
+  ["你们觉得呢？", "皆さんはどう思いますか？", "What do you all think?"],
+  ["大家还有什么想法？", "みんなの考えも聞かせて。", "How about the rest of you?"],
+];
 const mode = process.argv[2];
 const check = mode === "--check";
 if (!check && mode !== "--tune" && mode !== "--heldout") process.exit(2);
@@ -25,18 +39,23 @@ const judge = check ? null : createJudge({
 });
 
 async function measure(half: number) {
-  const counts = { conversations: 0, judgements: 0, missed: 0, wrong: 0, unasked: 0, afterStop: 0, failed: 0 };
+  const counts = {
+    conversations: 0, large: 0, picked: 0, fused: 0, judgements: 0,
+    missed: 0, wrong: 0, unasked: 0, afterStop: 0, failed: 0,
+  };
   for (const [language, words] of halves[half]!.entries()) {
-    for (let size = 3; size <= 8; size++) {
+    for (const scenario of [3, 4, 5, 6, 7, 8, 500, "follow-up"] as const) {
+      const size = scenario === "follow-up" ? 3 : scenario;
       counts.conversations++;
       const roster = Array.from({ length: size }, (_, i) => ({
-        id: String(i), name: ["Lin", "Lin", "May", "Ren", "Kai", "Aya", "Ray", "Sam"][i]!,
+        id: String(i), name: i === 499 ? "Lin" : ["Lin", "Lin", "May", "Ren", "Kai", "Aya", "Ray", "Sam"][i] ?? `Guest${i}`,
         handle: `person${half}${language}${size}${i}.chat`, unavailable: false, last: i,
       }));
       const a = roster[0]!, b = roster[1]!, c = roster.at(-1)!;
       const lines: TranscriptLine[] = [];
       let pending: string[] = [], owed: string[] = [];
-      const say = async (writer: string, text: string, asked: string[] | "all" = [], stop = false) => {
+      let sinceOwner = 0;
+      const say = async (writer: string, text: string, asked: string[] | "all" = [], stop = false, picked: string[] = []) => {
         const agent = roster.find((m) => m.id === writer);
         if (agent) {
           // The transcript is fixed, even after a missed question. Check that it never scripts an Agent nobody asked,
@@ -45,11 +64,21 @@ async function measure(half: number) {
           owed = owed.filter((id) => id !== writer);
           agent.last = size + lines.length;
           pending = pending.filter((id) => id !== writer);
+          // As at groupPosted, the 200th answer is posted, and the fuse takes effect before an attempt to judge it.
+          if (++sinceOwner === 200) {
+            counts.fused++;
+            pending = [];
+            owed = [];
+            return;
+          }
         } else {
+          sinceOwner = 0;
           owed = [];
           pending = [];
         }
-        const options = candidates(roster, writer, text, []).slice(0, GROUP_OPTIONS);
+        const options = candidates(roster, writer, text, picked).slice(0, GROUP_OPTIONS);
+        if (picked.length) counts.picked++;
+        if (picked.some((id) => !options.some((m) => m.id === id && m.mentioned))) throw new Error("missed a picked mention");
         const wanted = asked === "all" ? options.map((m) => m.id) : asked;
         owed = [...new Set([...wanted, ...owed])];
         const latest = { name: agent?.name ?? writer, text, agent: Boolean(agent) };
@@ -61,15 +90,34 @@ async function measure(half: number) {
         else answers = new Map(questions.map((q) => [q.key, { type: "noul", p: Number(q.key === "hush" ? stop : wanted.includes(options[Number(q.key.slice(4))]!.id)) }]));
         counts.judgements++;
         if (!answers || !answeredAll(answers, questions)) counts.failed++;
-        const next = waitingAfter(options, pending, answers, !agent);
+        const next = waitingAfter(options, pending, answers, !agent, groupAt);
         counts.missed += owed.filter((id) => !next.includes(id)).length;
         counts.wrong += next.filter((id) => !owed.includes(id)).length;
         const hush = answers?.get(HUSH);
-        if (stop && (next.length || hush?.type !== "noul" || hush.p < YES)) counts.afterStop++;
+        if (stop && (next.length || hush?.type !== "noul" || hush.p < groupAt)) counts.afterStop++;
         if (!owed.length && next.length) counts.unasked++;
         pending = next;
       };
       const host = half ? "Robin" : "Jo";
+      if (scenario === 500) {
+        // The last of three equal names, far outside the first six. No handle in the prose could give the answer away.
+        counts.large++;
+        await say(host, `@${c.name} ${words[1]}`, [c.id], false, [c.id]);
+        await say(c.id, words[2]!);
+        await say(host, words[6]!, "all");
+        await say(host, words[8]!, [], true);
+        continue;
+      }
+      if (scenario === "follow-up") {
+        // Every answer ends with a real question to the others. Follow the labelled queue, including repeated requests,
+        // even when the measured judge missed one. Nothing but the far fuse should end this particular exchange.
+        await say(host, words[6]!, "all");
+        for (let i = 0; i < 200; i++) {
+          await say(owed[0]!, `${words[i % 2 ? 4 : 5]} ${followUp[half]![language]}`, "all");
+        }
+        if (owed.length || pending.length) throw new Error("a turn escaped the fuse");
+        continue;
+      }
       await say(host, words[0]!);
       await say(host, `${c.name}, ${words[1]}`, [c.id]);
       await say(c.id, words[2]!);
