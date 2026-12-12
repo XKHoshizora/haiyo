@@ -184,6 +184,7 @@ const DRAWING = {
   offered: "已提供画图工具",
   omitted_by_gateway: "网关没有发送画图工具",
   invoked: "已调用画图工具",
+  unknown: "不确定是否提供了画图工具",
 };
 const FINAL = { spend: "达到费用上限", rounds: "达到轮数上限", repeat: "重复调用工具", malformed: "工具请求格式有误", room: "剩余空间不足" };
 
@@ -210,25 +211,28 @@ function ReplyRecord({ person, run, onClose }) {
 function RecordTable({ record: r }) {
   const yes = (value) => value ? "是" : "否";
   const number = (value) => value.toLocaleString("zh-CN");
+  // A null reason alone is quite ordinary on a reply that ran. The entry count tells us whether the
+  // first call opened at all, even when there was no history to show and that count is zero.
+  const opened = r.shown_entries !== null;
   const rows = [
     ["上下文总容量", number(r.window_tokens)],
     ["容量依据", WINDOW[r.window_basis]],
     ["输出上限", number(r.output_cap)],
     ["为思考增加的额度", number(r.thinking_allowance)],
     ["设定的思考强度", LEVEL[r.reasoning_asked]],
-    ["实际思考强度", LEVEL[r.reasoning_sent]],
+    ["实际思考强度", !opened ? "未发出" : LEVEL[r.reasoning_sent]],
     ["系统提示预计占用", number(r.system_tokens)],
     ["对话可用空间", number(r.history_budget)],
     ["为工具预留的空间", number(r.tool_reservation)],
-    ["首次展示的对话条数", number(r.shown_entries)],
+    ["首次展示的对话条数", !opened ? "未发出" : number(r.shown_entries)],
     ["待总结的消息数", number(r.summary_backlog)],
     ["带上了之前的总结", yes(r.summary_carried)],
-    ["首次提供的工具数", number(r.tools_offered)],
+    ["首次提供的工具数", !opened ? "未发出" : number(r.tools_offered)],
     ["因空间不足移除了全部工具", yes(r.tools_removed_for_room)],
-    ["画图", DRAWING[r.drawing]],
-    ["调用工具的轮数", number(r.tool_rounds)],
-    ["强制结束工具调用的原因", r.forced_final === null ? "没有强制结束" : FINAL[r.forced_final]],
-    ["被拒绝后改为不用工具重试", yes(r.plain_fallback)],
+    ["画图", !opened ? "未发出" : DRAWING[r.drawing]],
+    ["调用工具的轮数", !opened ? "未发出" : number(r.tool_rounds)],
+    ["强制结束工具调用的原因", !opened ? "未发出" : r.forced_final === null ? "没有强制结束" : FINAL[r.forced_final]],
+    ["被拒绝后改为不用工具重试", !opened ? "未发出" : yes(r.plain_fallback)],
   ];
   return (
     <>

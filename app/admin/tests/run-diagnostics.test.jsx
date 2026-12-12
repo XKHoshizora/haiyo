@@ -44,6 +44,21 @@ it.each([1024, 390])("the reply line at %i pixels opens only the selected record
   }
 });
 
+it("a plan whose call never opened shows all seven observations as unsent", async () => {
+  const dialog = await open({
+    ...record, reasoning_sent: null, shown_entries: null, tools_offered: null, drawing: null, tool_rounds: null, forced_final: null, plain_fallback: null,
+  });
+  expect(await dialog.findAllByText("未发出")).toHaveLength(7);
+  for (const text of ["16,000", "最高", "400", "5,000", "10"]) expect(dialog.getByText(text)).toBeTruthy();
+  expect(dialog.queryByText("没有强制结束")).toBeNull();
+});
+
+it("an opened stream whose tool offer is unknown is distinct from an unsent reply", async () => {
+  const dialog = await open({ ...record, drawing: "unknown" });
+  expect(await dialog.findByText("不确定是否提供了画图工具")).toBeTruthy();
+  expect(dialog.queryByText("未发出")).toBeNull();
+});
+
 it("an unknown reply has no invented counts or reason", async () => {
   const dialog = await open(null);
   expect(await dialog.findByText("没有这次回复的记录")).toBeTruthy();
