@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { memoryCall, type MemoryCallDeps } from "../src/memory/call.ts";
+import { lockRoom } from "../src/memory/write.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
+import { backendPid, waitersBehind } from "./helpers/locks.ts";
 import { costOf, grant, METER_ENV } from "./helpers/metering.ts";
 import { providerBody } from "./helpers/providers.ts";
 import { scriptedGateway } from "./helpers/models.ts";
@@ -50,6 +52,21 @@ const freeUsed = async (ownerId: string) => (await db.query("select used_micro::
 const balance = async (ownerId: string) => (await db.query("select balance_micro::text as b from accounts where principal_id = $1", [ownerId])).rows[0]?.b;
 
 describe("the owner's memory model", () => {
+  it("the new notes choice waits for a post that has locked the owner's notes for its last privacy check", async () => {
+    const owner = await signUp(app, "room_choice");
+    const { patch, waited } = await db.tx(async (t) => {
+      // This is the owner's lock in lockMemoryOf. The setting alone can change which vault notes must be judged even
+      // when the rows are byte for byte the same. Confirm the write waits here, without sleeping or taking the account.
+      await lockRoom(t, { kind: "owner", ownerId: owner.id });
+      const pid = await backendPid(t);
+      const patch = api(app, owner, "PATCH", "/api/me", { newNotes: "vault" });
+      return { patch, waited: await waitersBehind(db, pid) };
+    });
+    expect((await patch).status).toBe(200);
+    expect(waited).toBe(true);
+    expect((await me(owner)).newNotes).toBe("vault");
+  });
+
   it("is null at first (the site's model, charged to the memory allowance), and usable", async () => {
     const owner = await signUp(app, "mmdefault");
     expect(await me(owner)).toMatchObject({ memoryModel: null, memoryModelUsable: true });

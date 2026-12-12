@@ -9,6 +9,7 @@ import { assertModelChoice } from "../agents/store.ts";
 import { paidSiteChoice } from "../memory/call.ts";
 import { MEMORY_LANGUAGE_CODES } from "../memory/language.ts";
 import { getMemoryModel, setDream, setMemoryLanguage, setMemoryModel, setNewNotes } from "../memory/store.ts";
+import { lockRoom } from "../memory/write.ts";
 import { NOTIFICATION_DETAILS, setNotificationDetail } from "../push/detail.ts";
 import { requirePrincipal } from "../session.ts";
 import { defaultAvatarSvg } from "./avatar.ts";
@@ -114,7 +115,13 @@ export function registerPrincipalRoutes(app: FastifyInstance): void {
         // it, so nothing waits in a circle whichever order those take the two rows in (final review m-7; round 2, N-2).
         const changed = handle !== undefined && (await changeHandle(t, me.id, handle));
         if (name !== undefined) await updateDisplayName(t, me.id, name);
-        if (newNotes !== undefined) await setNewNotes(t, me.id, newNotes);
+        if (newNotes !== undefined) {
+          // An errand's guard reads this choice with the notes: moving it can change which vault items need judging
+          // without changing a single note. Take the owner's room before the account, as a note writer does, so an
+          // extension that already checked its basis under lockMemoryOf can finish on that same choice.
+          await lockRoom(t, { kind: "owner", ownerId: me.id });
+          await setNewNotes(t, me.id, newNotes);
+        }
         if (memoryModel !== undefined) await setMemoryModel(t, me.id, memoryModel);
         if (dream !== undefined) await setDream(t, me.id, dream);
         if (memoryLanguage !== undefined) await setMemoryLanguage(t, me.id, memoryLanguage);
