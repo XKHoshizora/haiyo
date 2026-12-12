@@ -35,7 +35,7 @@ remote session control — ONE conversation; the computer is where {name} works;
    - **What exactly:** the command in a monospace panel when there is one (whole; a long one folds with 「展开」, and can only be
      allowed once it has been unfolded), and/or label–value rows (位置, 大小, 文件数…). An action is never dressed up as a command.
    - **Buttons, while it waits:** [拒绝] · [这次对话都允许] · [允许这一次] (the primary). 「这次对话都允许」 covers the same kind of action
-     until this conversation's topic changes — never "always", never across conversations — so a long task does not ask ten times.
+     until this conversation's topic changes — never "always", never across conversations — so a long task does not ask ten times (kept by the owner's ruling, 2026-12-12).
    - **A dangerous action** (deleting, overwriting, sending out, full access): the tile and the primary button turn red, the buttons
      are named for the act itself ([不删除] · [删除这些文件]), and there is no 「这次对话都允许」.
    - **After the answer the buttons become one line, a receipt, and the card stays in the conversation:** 「已允许 · 正在运行」 →
