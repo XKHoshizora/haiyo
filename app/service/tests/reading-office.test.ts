@@ -127,6 +127,64 @@ describe("Word", () => {
 });
 
 describe("Excel", () => {
+  it("a quoted empty fourth section hides shared, inline and stored text just like an empty fourth section", async () => {
+    const file = xlsx({
+      shared: ["CANARY"],
+      xfs: [0, 164],
+      formats: { 164: '0;-0;0;""' },
+      sheets: [
+        {
+          name: "1",
+          xml:
+            '<sheetData><row><c t="s" s="1"><v>0</v></c><c t="inlineStr" s="1"><is><t>CANARY</t></is></c>' +
+            '<c t="str" s="1"><v>CANARY</v></c></row><row><c><v>5</v></c></row></sheetData>',
+        },
+      ],
+    });
+    const got = await read(file);
+    expect(got.ok).toBe(true);
+    expect(got.text.includes("CANARY")).toBe(false);
+    expect(got.text.includes("2\t5\n")).toBe(true);
+  });
+
+  it("a numeric condition can hide a value on either side of a visible one", async () => {
+    const file = xlsx({
+      xfs: [0, 164, 165],
+      formats: { 164: '[Red][>=17]"";0', 165: '[<0]0;[=0]"";0' },
+      sheets: [
+        {
+          name: "1",
+          xml:
+            '<sheetData><row><c s="1"><v>17</v></c><c s="1"><v>16</v></c><c s="2"><v>0</v></c>' +
+            '<c s="2"><v>-9</v></c><c s="2"><v>9</v></c></row></sheetData>',
+        },
+      ],
+    });
+    const got = await read(file);
+    expect(got.ok).toBe(true);
+    expect(got.text.includes("1\t\t16\t\t-9\t9\n")).toBe(true);
+  });
+
+  it("a cell inherits a blank column or formatted row unless the cell has its own style, even style zero", async () => {
+    const file = xlsx({
+      xfs: [0, 164],
+      formats: { 164: ";;;" },
+      sheets: [
+        {
+          name: "1",
+          xml:
+            '<cols><col min="1" max="2" style="1"/></cols><sheetData>' +
+            '<row><c><v>17</v></c><c s="0"><v>4</v></c><c><v>6</v></c></row>' +
+            '<row s="1" customFormat="1"><c s="0"><v>8</v></c><c r="C2"><v>17</v></c></row>' +
+            '<row s="1" customFormat="0"><c r="C3"><v>3</v></c></row></sheetData>',
+        },
+      ],
+    });
+    const got = await read(file);
+    expect(got.ok).toBe(true);
+    expect(got.text.includes("1\t\t4\t6\n2\t8\n3\t\t\t3\n")).toBe(true);
+  });
+
   const shared = ["名称", "数量", "日期", "备注", "苹果", "多行\n文本\t带\\"];
   const honest = xlsx({
     shared,
