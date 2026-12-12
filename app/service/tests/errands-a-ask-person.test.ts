@@ -91,6 +91,17 @@ beforeEach(async () => {
 const ASKED = "帮我问问小周这周末要不要一起旅行";
 
 describe("an errand asked of a person", () => {
+  test("a stored answer names nobody once the owner may no longer ask, without erasing the decision", async () => {
+    await befriend(app, a, zhou);
+    const { runId, got } = await turn(ASKED);
+    expect(got.state).toBe("person");
+    const again = { runId, agentId: x.id, ownerId: a.id, conversationId: x.own };
+    expect(await tool(config({ onlyOwners: [zhou.id] }))(again)).toEqual({ state: "not_named" });
+    expect((await tool()(again)).state).toBe("person");
+    expect(await count("errand_instructions")).toBe(1);
+    expect(judge.calls.length).toBe(0);
+  });
+
   test("a friend named by display name: person, no handle, no judge, stored as not_named with the record's reason; counted without text", async () => {
     await befriend(app, a, zhou);
     const { got } = await turn(ASKED);

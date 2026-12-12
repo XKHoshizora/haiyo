@@ -665,6 +665,10 @@ async function visibleHandles(deps: AskDeps, ownerId: string, ids: readonly stri
  * its state.
  */
 async function storedAnswer(deps: AskToolDeps, run: Run, row: StoredRow): Promise<ToolAnswer | "again"> {
+  // The reservation's winner and a retry both come here, including a decision found only on the second read.
+  // Its recipients were chosen when the owner could ask. A change to the allowlist must have the same answer
+  // as on a fresh instruction, before even looking up those recipients or dropping an interim decision.
+  if (!ownerMayErrand(deps.config.errands.onlyOwners, run.ownerId)) return { state: "not_named" };
   const toPerson = toPersonBuilt(deps.built);
   if (row.outcome === "in_thread" && row.matched_id !== null) {
     const [peer] = await visibleHandles(deps, run.ownerId, [row.matched_id]);
