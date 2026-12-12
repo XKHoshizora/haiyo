@@ -201,6 +201,8 @@ describe("the desk session, on the main thread", () => {
       handed: null as string | null,
       renew: true,
       down: false,
+      /** What the session's state says: a turn under way in it. */
+      running: true,
       reports: [] as string[],
       claims: [] as string[],
       switches: [] as Array<{ enabled: boolean; counter: number; kept: number }>,
@@ -223,7 +225,7 @@ describe("the desk session, on the main thread", () => {
     };
     ctl.state = (_op: unknown, signal: AbortSignal) => {
       assert.ok(signal && !signal.aborted);
-      return { running: true, queue };
+      return { running: s.running, queue };
     };
     ctl.updateQueue = (op: any, signal: AbortSignal) => {
       assert.ok(signal && !signal.aborted);
@@ -727,6 +729,110 @@ describe("the desk session, on the main thread", () => {
       assert.equal(JSON.parse(readFileSync(join(dir, "desk-remote.json"), "utf8"))["a-1"].attempt, undefined);
       await submitted(f, second, "r-2");
       assert.deepEqual(f.prompts.map((p) => p.requestId), ["r-2"]);
+    });
+
+    test("begun, no end in the history and the session running nothing now (the turn died with the app): uncertain and cleared, never renewed on", async () => {
+      const f = remote();
+      const history: unknown[] = [];
+      await crashed(f, history);
+      f.queue.pop();
+      history.push(starts(8), line("r-1"));
+      f.s.running = false;
+      const second = desk();
+      await flush();
+      assert.deepEqual(f.s.reports, ["uncertain"]);
+      assert.deepEqual(f.s.claims, []);
+      assert.equal(JSON.parse(readFileSync(join(dir, "desk-remote.json"), "utf8"))["a-1"].attempt, undefined);
+      await submitted(f, second, "r-2");
+      assert.deepEqual(f.changes, []);
+    });
+
+    test("the session's state unreadable after a restart: nothing is declared, the attempt kept, and the next beat looks again and carries on", async () => {
+      const f = remote();
+      await crashed(f, []);
+      const ctl = dsh.services.sessionController;
+      const state = ctl.state;
+      ctl.state = () => Promise.reject(new Error("timeout"));
+      desk();
+      await flush();
+      assert.deepEqual(f.s.reports, []);
+      assert.equal(JSON.parse(readFileSync(join(dir, "desk-remote.json"), "utf8"))["a-1"].attempt.requestId, "r-1");
+      ctl.state = state;
+      clock.advance(15_000);
+      await flush();
+      assert.deepEqual(f.s.reports, []);
+      assert.equal(f.prompts.length, 1);
+      assert.ok(f.s.exchanges.some((op) => op.requestId === "r-1" && op.report === undefined));
+      assert.equal(JSON.parse(readFileSync(join(dir, "desk-remote.json"), "utf8"))["a-1"].attempt.requestId, "r-1");
+    });
+  });
+
+  describe("a prompt that throws", () => {
+    test("before the line reached the queue: the session's queue says so — uncertain, cleared, never submitted again, and the next line is taken", async () => {
+      const f = remote();
+      const ctl = dsh.services.sessionController;
+      const prompt = ctl.prompt;
+      let calls = 0;
+      ctl.prompt = () => {
+        calls++;
+        throw new Error("rpc failed");
+      };
+      const d = desk();
+      await on(d);
+      f.send("r-1");
+      d.remote.wake("a-1");
+      await flush();
+      assert.equal(calls, 1);
+      assert.deepEqual(f.s.reports, ["uncertain"]);
+      ctl.prompt = prompt;
+      await submitted(f, d, "r-2");
+      assert.equal(calls, 1);
+      assert.deepEqual(f.prompts.map((p) => p.requestId), ["r-2"]);
+    });
+
+    test("after the line reached the queue: carried on as queued, nothing declared, nothing submitted again", async () => {
+      const f = remote();
+      const ctl = dsh.services.sessionController;
+      const prompt = ctl.prompt;
+      ctl.prompt = (op: any, signal: AbortSignal) => {
+        prompt(op, signal);
+        throw new Error("answer lost");
+      };
+      const d = desk();
+      await on(d);
+      f.send("r-1");
+      d.remote.wake("a-1");
+      await flush();
+      assert.deepEqual(f.s.reports, []);
+      clock.advance(15_000);
+      await flush();
+      assert.deepEqual(f.s.reports, []);
+      assert.equal(f.prompts.length, 1);
+      assert.deepEqual(f.queue.map((i) => i.rpcId), ["other", "r-1"]);
+    });
+  });
+
+  describe("a later turn that is not ours", () => {
+    test("ends our claim (its end was never heard): a stop or a failed renewal afterwards cancels nothing of the native turn", async () => {
+      const f = remote();
+      const d = desk();
+      await on(d);
+      await submitted(f, d);
+      f.queue.pop();
+      const s = { id: "s-1" };
+      d.onSessionEvent(s, starts(3));
+      d.onSessionEvent(s, line("r-1"));
+      await flush();
+      // Turn 3's end never reached the plugin; the owner's next turn begins in the window.
+      d.onSessionEvent(s, starts(4));
+      d.onSessionEvent(s, native("我自己来"));
+      await flush();
+      assert.deepEqual(f.s.reports, ["uncertain"]);
+      f.s.renew = false;
+      assert.equal(await d.remote.toggle({ agentId: "a-1", enabled: false }), true);
+      clock.advance(60_000);
+      await flush();
+      assert.deepEqual(f.changes, []);
     });
   });
 

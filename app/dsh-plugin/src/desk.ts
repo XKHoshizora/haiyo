@@ -310,8 +310,9 @@ export class Desk {
       const g = (): Gathered => this.gathered.get(sessionId) ?? this.gathered.set(sessionId, { said: [], last: null }).get(sessionId)!;
       switch (ev.type) {
         case "turn/start":
-          // A turn begins afresh (a replayed history too).
+          // A turn begins afresh (a replayed history too). The runner hears it: a turn after ours ends our claim.
           this.gathered.set(sessionId, { turn: data.turn, said: [], last: null });
+          this.remote.event(sessionId, ev.type, data.turn);
           return;
         case "user/message": {
           // What the person typed — and only that: the runtime context, the skill catalogue, the time, a reference's content are

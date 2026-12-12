@@ -21,7 +21,10 @@ import { realClock, type Clock } from "./supervisor.ts";
  *  - Stop is stop: our line still queued is removed by its queue item; our line begun cancels that session's current turn, whatever
  *    else is in it. Reported `stopped`.
  *  - After a restart an attempt on disk has three outcomes: still queued → carry on; our `user/message` in that session after the saved
- *    offset → begun, follow that turn to its end; neither → `uncertain`, cleared, and the next line is taken. Never a second submission.
+ *    offset → begun, follow that turn to its end (unless the session runs nothing any more and its end is not there: it died with the
+ *    app); neither → `uncertain`, cleared, and the next line is taken. Never a second submission, and `uncertain` only after the
+ *    session's state was actually read. A prompt that throws is settled the same way.
+ *  - A turn of the session begun after ours, with ours never heard to end, ends our claim: nothing of ours is cancelled after that.
  * No command text is ever kept on disk: after a crash there is nothing to send again, only an attempt to reconcile.
  */
 export interface DeskBinding {
@@ -75,7 +78,7 @@ interface Exchange extends DeskBinding {
 type Answer = Exchange | { refused: string } | null;
 type Controller = {
   prompt(input: { requestId: string; sessionId: string; mode: "queue"; content: { type: "text"; text: string }[] }, signal: AbortSignal): Promise<{ accepted: boolean }>;
-  state(input: { sessionId: string }, signal: AbortSignal): Promise<{ queue: { id: string; rpcId?: string }[] }>;
+  state(input: { sessionId: string }, signal: AbortSignal): Promise<{ queue: { id: string; rpcId?: string }[]; running?: unknown; active?: unknown }>;
   updateQueue(input: { sessionId: string; itemId: string; action: { kind: "remove" } }, signal: AbortSignal): Promise<{ accepted: boolean }>;
   cancel(input: { sessionId: string }, signal?: AbortSignal): unknown;
 };
@@ -98,6 +101,8 @@ const ANSWERED = ["not_allowed", "account", "paused", "invalid"];
 // Charge the whole round trip to the lease. The local and site clocks need never agree. A malformed answer grants no time.
 const expiry = (r: Exchange, sent: number) => isSeq(r.leaseUntil) && isSeq(r.serverNow) ? sent + r.leaseUntil - r.serverNow : sent;
 const isExchange = (a: Answer): a is Exchange => a !== null && !("refused" in a);
+/** Whether the session's state says a turn is under way in it (as measured: `running`, `active`). */
+const busy = (state: { running?: unknown; active?: unknown }): boolean => state.running === true || (state.active !== undefined && state.active !== null && state.active !== false);
 
 function keptOf(id: string, v: unknown): Kept | null {
   if (!isRecord(v) || v.agentId !== id || !isId(id) || !isId(v.connectionId) || !isSeq(v.generation) || typeof v.on !== "boolean" ||
@@ -467,7 +472,13 @@ export class DeskRunner {
         await this.report(lane, a.requestId, "failed");
       }
     } catch {
-      // A thrown prompt may already be in the inbox. Renewal, a stop or the next load decides: never permission to submit again.
+      // A thrown prompt may or may not be in the inbox: settled as after a restart (still queued → carry on; neither queued nor
+      // begun → uncertain), never by submitting again. A stop under way settles it itself.
+      if (this.current(lane) && k.attempt === a && a.turn === undefined && lane.stopping !== a) {
+        if (lane.lease) this.clock.clearTimeout(lane.lease.timer);
+        delete lane.lease;
+        this.wake(k.agentId);
+      }
     } finally {
       if (lane.submit === submit) delete lane.submit;
     }
@@ -483,22 +494,25 @@ export class DeskRunner {
   }
 
   /**
-   * A restart left this attempt on disk with no live lease. Bring its session back, then: still queued → carry on; our line in the
-   * session's events after the saved offset → begun, follow that turn (its events replayed through the recorder, so its end records
-   * it); neither → uncertain, cleared, and the next line is taken.
+   * A restart (or a prompt that threw) left this attempt with no live lease. Bring its session back, then: still queued → carry on; our
+   * line in the session's events after the saved offset → begun, follow that turn (its events replayed through the recorder, so its end
+   * records it); neither → uncertain, cleared, and the next line is taken. The session's state unreadable: nothing is declared, the
+   * next beat looks again.
    */
   private async recover(lane: Lane, a: Attempt): Promise<void> {
     const sessionId = await this.hooks.resume(lane.kept, a.sessionId).catch(() => null);
     if (!this.current(lane) || lane.kept.attempt !== a) return;
-    let queued = false;
     if (sessionId !== null) {
+      let state;
       try {
-        queued = (await this.controller().state({ sessionId }, AbortSignal.timeout(10_000))).queue.some((i) => i.rpcId === a.requestId);
+        state = await this.controller().state({ sessionId }, AbortSignal.timeout(10_000));
       } catch {
-        queued = false;
+        return;
       }
       if (!this.current(lane) || lane.kept.attempt !== a) return;
-      const seen = queued ? "running" : this.follow(lane, a);
+      if (!isRecord(state) || !Array.isArray(state.queue)) return;
+      const queued = state.queue.some((i) => isRecord(i) && i.rpcId === a.requestId);
+      const seen = queued ? "running" : this.follow(lane, a, busy(state));
       // Its end was already in the history: recorded by the replay, which finished it.
       if (seen === "recorded" || lane.kept.attempt !== a) return;
       if (seen === "running") {
@@ -514,9 +528,10 @@ export class DeskRunner {
   /**
    * Replays the turn holding our line, from its start up to the next turn, through the recorder (and so through `event`):
    * `recorded` when its end was there, `running` when it is still going, `over` when a later turn began with no end of ours
-   * in the history, `none` when our line is not in the session at all.
+   * in the history or when nothing runs in the session (`busy` false) and its end is not there, `none` when our line is not in the
+   * session at all.
    */
-  private follow(lane: Lane, a: Attempt): "none" | "running" | "recorded" | "over" {
+  private follow(lane: Lane, a: Attempt, running: boolean): "none" | "running" | "recorded" | "over" {
     const events = this.events(a.sessionId);
     const at = events.findIndex((e) => isSeq(e.seq) && e.seq > a.after && e.type === "user/message" && isRecord(e.data) &&
       isRecord(e.data.source) && e.data.source.kind === "user" && e.data.source.principal === undefined && e.data.source.rpcId === a.requestId);
@@ -527,18 +542,26 @@ export class DeskRunner {
     // Look before replaying anything: a later turn with no end of ours means a hole, and a half turn fed to the recorder would
     // swallow the turn now running.
     let end = events.length;
+    let ended = false;
     for (let i = at + 1; i < events.length; i++) {
       if (events[i]!.type === "turn/start") return "over";
       if (events[i]!.type === "turn/end") {
         end = i + 1;
+        ended = true;
         break;
       }
     }
+    // Begun, its end not in the history, and nothing running in the session: the turn died with the app. Nothing of it is replayed.
+    if (!ended && !running) return "over";
+    // Our turn as the history names it (history without a start: still ours, in a turn the next end closes).
+    if (a.turn === undefined || a.turn === "") {
+      const begun = events[start];
+      a.turn = begun?.type === "turn/start" && isRecord(begun.data) ? turnKey(begun.data.turn) : "";
+      this.save();
+    }
     for (let i = start; i < end; i++) this.hooks.replay(a.sessionId, events[i]);
     if (lane.kept.attempt !== a) return "recorded";
-    // History without a start: still ours, in a turn the next end closes.
-    if (a.turn === undefined) a.turn = "";
-    return end < events.length || events[end - 1]?.type === "turn/end" ? "over" : "running";
+    return ended ? "over" : "running";
   }
 
   /** The attempt is over here: the lease and its proof go, and the next line can be taken. */
@@ -627,6 +650,11 @@ export class DeskRunner {
       }
       if (type === "turn/end" && a && a.sessionId === sessionId && a.turn !== undefined && (a.turn === "" || a.turn === turnKey(turn))) {
         this.clear(lane, a, lane.stopping === a);
+      }
+      // A later turn began and ours was never heard to end: it is over, how is not known. Nothing of ours is cancelled after this.
+      if (type === "turn/start" && a && a.sessionId === sessionId && a.turn !== undefined && a.turn !== turnKey(turn)) {
+        this.clear(lane, a, false);
+        void this.report(lane, a.requestId, "uncertain");
       }
     }
     return undefined;
