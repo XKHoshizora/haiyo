@@ -344,6 +344,53 @@ describe("the desk session, on the main thread", () => {
     assert.equal(f.count(), 2);
   });
 
+  test("stop in the gap between claim and the user event retains its target until that turn ends", async () => {
+    const f = remote();
+    const d = desk();
+    await d.remote.toggle({ agentId: "a-1", enabled: true });
+    await flush();
+    const s = { id: "s-1" };
+    d.onSessionEvent(s, starts(5));
+    f.queue.pop();
+    f.stop();
+    d.remote.wake("a-1");
+    await flush();
+    assert.equal(f.changes.length, 0);
+    d.onSessionEvent(s, typed("1"));
+    await flush();
+    assert.deepEqual(f.changes, ["cancel"]);
+    d.onSessionEvent(s, ends(5, "aborted"));
+    await flush();
+    assert.equal(site.turns[0]?.requestId, "r-1");
+  });
+
+  for (const ended of [false, true]) {
+    test(ended ? "restart reconciles a turn ended while away without cancelling the next native turn"
+      : "restart reconciles a claimed request with the live turn in that session before cancelling", async () => {
+      const f = remote();
+      const events: unknown[] = [];
+      dsh.services.sessions.get = (id: string) => ({ id, events });
+      const first = desk();
+      await first.remote.toggle({ agentId: "a-1", enabled: true });
+      await flush();
+      f.queue.pop();
+      const s = { id: "s-1" };
+      events.push(starts(8), typed("1"));
+      for (const e of events) first.onSessionEvent(s, e);
+      await flush();
+      // No dispose on crash. While the Host was away the native app may have finished and taken a different input.
+      if (ended) events.push(ends(8), starts(9), typed("2"));
+      const second = desk();
+      await flush();
+      assert.deepEqual(f.changes, ended ? [] : ["cancel"]);
+      if (!ended) second.onSessionEvent(s, ends(8, "aborted"));
+      await flush();
+      assert.equal(site.turns[0]?.requestId, "r-1");
+      assert.equal(site.turns[0]?.turn, "s-1/8");
+      assert.equal(f.count(), 1);
+    });
+  }
+
   test("a stop aborts an outstanding submission and removes its own splice even before the prompt call settles", async () => {
     const f = remote();
     let aborted = false;

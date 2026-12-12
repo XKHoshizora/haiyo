@@ -84,6 +84,7 @@ export interface DeskOptions {
 
 /** What a remembered session's current turn has gathered so far. */
 interface Gathered {
+  turn?: unknown;
   requestId?: string;
   said: string[];
   /** The text blocks of the latest assistant message, and whether it was cut off. */
@@ -103,7 +104,7 @@ export class Desk {
 
   constructor(o: DeskOptions) {
     this.o = o;
-    this.remote = new DeskRunner(o, (binding, session) => this.resume(binding, session));
+    this.remote = new DeskRunner(o, (binding, session) => this.resume(binding, session), (id, ev) => this.onSessionEvent({ id }, ev));
     this.snapshots = new SnapshotFile(join(o.dataDir, "desk-sessions.json"));
     this.queue = new DeskQueue({
       path: join(o.dataDir, "desk-waiting.json"),
@@ -289,14 +290,17 @@ export class Desk {
       if (!isRecord(ev) || typeof ev.type !== "string" || !isRecord(ev.data)) return;
       const data = ev.data;
       const g = (): Gathered => this.gathered.get(sessionId) ?? this.gathered.set(sessionId, { said: [], last: null }).get(sessionId)!;
-      if (ev.type === "turn/start") this.remote.event(sessionId, ev.type);
+      if (ev.type === "turn/start") {
+        this.gathered.set(sessionId, { turn: data.turn, said: [], last: null });
+        this.remote.event(sessionId, ev.type, data.turn);
+      }
       switch (ev.type) {
         case "user/message": {
           // What the person typed — and only that: the runtime context, the skill catalogue, the time, a reference's content are
           // messages of other kinds (measured), and never leave the computer. A submission made for someone else (its source names a
           // principal) is not the owner's words either, whatever its kind.
           if (!isRecord(data.source) || data.source.kind !== "user" || data.source.principal !== undefined) return;
-          const requestId = this.remote.event(sessionId, ev.type, data.source.rpcId);
+          const requestId = this.remote.event(sessionId, ev.type, g().turn, data.source.rpcId);
           if (requestId) g().requestId = requestId;
           const text = textOf(data.content);
           if (text !== "") g().said.push(text);
@@ -310,7 +314,7 @@ export class Desk {
         }
         case "turn/end":
           this.finish(sessionId, snapshot, data);
-          this.remote.event(sessionId, ev.type);
+          this.remote.event(sessionId, ev.type, data.turn);
           return;
         default:
           return;

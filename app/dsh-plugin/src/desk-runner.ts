@@ -18,6 +18,8 @@ export interface DeskBinding {
 interface Attempt {
   requestId: string;
   sessionId: string;
+  after: number;
+  turn?: string;
 }
 interface Lane extends DeskBinding {
   enabled: boolean;
@@ -52,6 +54,7 @@ const expiry = (r: Exchange, sent: number) => isSeq(r.leaseUntil) && isSeq(r.ser
 export class DeskRunner {
   private readonly o: DeskOptions;
   private readonly resolve: Resolve;
+  private readonly replay: (session: string, event: unknown) => void;
   private readonly path: string;
   private readonly clock: Clock;
   private readonly lanes = new Map<string, Lane>();
@@ -67,7 +70,8 @@ export class DeskRunner {
   private disposed = false;
   writeFailed = false;
 
-  constructor(o: DeskOptions, resolve: Resolve) {
+  constructor(o: DeskOptions, resolve: Resolve, replay: (session: string, event: unknown) => void) {
+    this.replay = replay;
     this.o = o;
     this.clock = o.clock ?? realClock;
     this.path = join(o.dataDir, "desk-remote.json");
@@ -263,7 +267,10 @@ export class DeskRunner {
       // Restart: there is a persisted attempt but no live lease. Bring back its exact agent and reconcile only. Never reconstruct
       // a prompt, infer a claim from a running session or cancel the turn a person may have started while this plugin was down.
       if (!lease) {
-        if (await this.resolve(lane, a.sessionId)) await this.stop(lane, a);
+        if (await this.resolve(lane, a.sessionId) && !this.disposed && lane.attempt === a) {
+          if (!this.claimed.has(a)) this.reconcile(a);
+          await this.stop(lane, a);
+        }
         return;
       }
       if (sent >= lease.until || !lane.enabled) return this.stop(lane, a);
@@ -309,7 +316,8 @@ export class DeskRunner {
       if (!this.disposed) await this.exchange(id, { requestId: d.requestId, report: "stopped" }, lane);
       return;
     }
-    const attempt = { requestId: d.requestId, sessionId };
+    const last = this.events(sessionId).at(-1);
+    const attempt = { requestId: d.requestId, sessionId, after: isSeq(last?.seq) ? last.seq : 0 };
     lane.topic = r.topic;
     lane.sessionId = sessionId;
     lane.attempt = attempt;
@@ -336,19 +344,53 @@ export class DeskRunner {
     }
   }
 
+  private events(id: string): Record<string, unknown>[] {
+    const sessions = this.o.get("sessions") as { get?(id: string): unknown } | undefined;
+    const s = sessions?.get?.(id);
+    return isRecord(s) && s.id === id && Array.isArray(s.events) ? s.events.filter(isRecord) : [];
+  }
+
+  /**
+   * No live claim survives a crash. Replay just the matching turn of this remembered root through the same recorder. A running
+   * flag or a turn number on disk is insufficient: the person may already be in a later turn. No text goes in the attempt file.
+   * If the history isn't available yet, wait for it or the live event. Never infer removal from a gap in the inbox.
+   */
+  private reconcile(a: Attempt): void {
+    const events = this.events(a.sessionId);
+    const match = events.findIndex((e) => {
+      if (!isSeq(e.seq) || e.seq <= (a.after ?? 0) || e.type !== "user/message" || !isRecord(e.data)) return false;
+      const src = e.data.source;
+      return isRecord(src) && src.kind === "user" && src.principal === undefined && src.rpcId === a.requestId;
+    });
+    if (match < 0) return;
+    let start = match;
+    while (start > 0 && events[start]?.type !== "turn/start") start--;
+    const first = events[start];
+    if (first?.type !== "turn/start" || !isRecord(first.data) || (a.turn !== undefined && a.turn !== String(first.data.turn))) return;
+    for (let i = start; i < events.length; i++) {
+      const e = events[i]!;
+      if (i > start && e.type === "turn/start") break;
+      this.replay(a.sessionId, e);
+      if (e.type === "turn/end") break;
+    }
+  }
+
   /** Only the actual user event in this remembered root establishes ownership. A new turn clears that proof synchronously. */
-  event(sessionId: string, type: string, rpcId?: unknown): string | undefined {
+  event(sessionId: string, type: string, turn: unknown, rpcId?: unknown): string | undefined {
     for (const lane of this.lanes.values()) {
       const a = lane.attempt;
       if (!a || a.sessionId !== sessionId) continue;
       if (type === "turn/start") this.claimed.delete(a);
-      if (type === "user/message" && rpcId === a.requestId) {
+      if (type === "user/message" && rpcId === a.requestId && (typeof turn === "number" || typeof turn === "string")) {
+        if (a.turn !== undefined && a.turn !== String(turn)) return undefined;
+        a.turn = String(turn);
+        this.save();
         this.claimed.add(a);
         if (this.stopping.has(a) || (this.leases.get(a)?.until ?? 0) <= this.clock.now()) void this.stop(lane, a);
         else this.wake(lane.agentId);
         return a.requestId;
       }
-      if (type === "turn/end" && this.claimed.has(a)) {
+      if (type === "turn/end" && this.claimed.has(a) && a.turn === String(turn)) {
         this.finish(lane, a);
         this.wake(lane.agentId);
       }
@@ -395,10 +437,9 @@ export class DeskRunner {
       if (this.claimed.has(a) && lane.attempt === a) {
         this.cancelling.add(a);
         await ctl.cancel({ sessionId });
-      } else if (!item && !this.submitting.has(a)) {
-        // Nothing proves what happened. Do not report success. Let the site's lease mark this handout uncertain.
-        this.finish(lane, a);
       }
+      // No item and no proven turn is also exactly what we see between a claim and its user event. Keep listening,
+      // including on the next load. A missing acknowledgement can become uncertain on the site without losing the target here.
     } catch {
       // The attempt remains on disk. Retry reconciliation on the next beat.
       this.cancelling.delete(a);
