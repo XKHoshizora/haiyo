@@ -470,6 +470,36 @@ describe("the desk session, on the main thread", () => {
     assert.equal(site.turns[0]?.requestId, "r-1");
   });
 
+  test("a restart with a gap before the next native turn never cancels it on the previous request's proof", async () => {
+    const f = remote();
+    const events: unknown[] = [];
+    dsh.services.sessions.get = (id: string) => ({ id, events });
+    await desk().remote.toggle({ agentId: "a-1", enabled: true });
+    await flush();
+    f.queue.pop();
+    events.push(starts(4), typed("1"), starts(5));
+    desk();
+    await flush();
+    assert.equal(f.changes.length, 0);
+    assert.equal(site.turns.length, 0);
+  });
+
+  test("a late end from a different turn cannot take the active claim's receipt", async () => {
+    const f = remote();
+    const d = desk();
+    await d.remote.toggle({ agentId: "a-1", enabled: true });
+    await flush();
+    f.queue.pop();
+    const s = { id: "s-1" };
+    d.onSessionEvent(s, starts(5));
+    d.onSessionEvent(s, typed("1"));
+    d.onSessionEvent(s, ends(4));
+    d.onSessionEvent(s, ends(5));
+    await flush();
+    assert.equal(site.turns.length, 1);
+    assert.equal(site.turns[0]?.turn, "s-1/5");
+  });
+
   for (const ended of [false, true]) {
     test(ended ? "restart reconciles a turn ended while away without cancelling the next native turn"
       : "restart reconciles a claimed request with the live turn in that session before cancelling", async () => {

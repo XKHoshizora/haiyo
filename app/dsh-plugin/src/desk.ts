@@ -337,6 +337,9 @@ export class Desk {
   /** A turn of a remembered session ended: recorded (when the person said something in it), and the next one starts afresh. */
   private finish(sessionId: string, snapshot: Snapshot, data: Record<string, unknown>): void {
     const g = this.gathered.get(sessionId);
+    // A late end cannot consume the next turn's occurrence. Older native recordings that had no start event
+    // still finish by the id on their end, just as they did before the switch.
+    if (g?.turn !== undefined && data.turn !== g.turn) return;
     this.gathered.delete(sessionId);
     const turnId = data.turn;
     if (g === undefined || (typeof turnId !== "string" && !(typeof turnId === "number" && Number.isFinite(turnId)))) return;

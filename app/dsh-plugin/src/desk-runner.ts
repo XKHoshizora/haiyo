@@ -376,12 +376,19 @@ export class DeskRunner {
     while (start > 0 && events[start]?.type !== "turn/start") start--;
     const first = events[start];
     if (first?.type !== "turn/start" || !isRecord(first.data) || (a.turn !== undefined && a.turn !== String(first.data.turn))) return;
-    for (let i = start; i < events.length; i++) {
+    // Inspect both boundaries BEFORE replaying any claim. A later start without our end is a hole in the history.
+    // Replaying up to that start would give stop a live proof for a turn that has already been replaced.
+    let end = events.length;
+    for (let i = start + 1; i < events.length; i++) {
       const e = events[i]!;
-      if (i > start && e.type === "turn/start") break;
-      this.replay(a.sessionId, e);
-      if (e.type === "turn/end") break;
+      if (e.type === "turn/start") return;
+      if (e.type === "turn/end") {
+        if (i < match || !isRecord(e.data) || e.data.turn !== first.data.turn) return;
+        end = i + 1;
+        break;
+      }
     }
+    for (let i = start; i < end; i++) this.replay(a.sessionId, events[i]);
   }
 
   /** Only the actual user event in this remembered root establishes ownership. A new turn clears that proof synchronously. */
