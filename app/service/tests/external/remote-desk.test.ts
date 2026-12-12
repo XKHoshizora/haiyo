@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { personDisable } from "../../src/admin/commands/people.ts";
 import type { CommandContext } from "../../src/admin/registry.ts";
 import { exchangeDesk, expireDesk } from "../../src/agents/external/desk.ts";
+import { resetTopic } from "../../src/agents/conversation.ts";
 import { lockAgent } from "../../src/agents/store.ts";
 
 import { SITE_ENV } from "../helpers/agents.ts";
@@ -222,6 +223,24 @@ describe("one delivery, by request id, in order, or an honest reason under the m
     expect(done.json.seqs).toHaveLength(2);
     expect(done.json.seqs[0]).toBe(first.json.message.seq);
     expect((await view()).jobs[0].state).toBe("mixed");
+  });
+
+  it("a topic reset waits for the binding before touching the same waiting lines as sign-out", async () => {
+    const { agent, owner, desk, send, view } = await setup();
+    await desk({ enabled: true, epoch: 0 });
+    await send("one");
+    await send("two");
+    // The session-ended listener takes this binding before its set of jobs. A reset that jumped straight to the
+    // jobs could take the same two rows in the other order. Only a lock timeout on this binding proves the order.
+    await db.tx(async (t) => {
+      await t.query("select agent_id from external_agents where agent_id = $1 for update", [agent.id]);
+      await expect(db.tx(async (other) => {
+        await other.query("set local lock_timeout = '200ms'");
+        await resetTopic(other, owner.id, agent.conversationId);
+      })).rejects.toMatchObject({ code: "55P03" });
+    });
+    await db.tx((t) => resetTopic(t, owner.id, agent.conversationId));
+    expect((await view()).jobs.map((j: any) => j.state)).toEqual(["topic", "topic"]);
   });
 
   it("a sweep skips a locked job instead of waiting on a handout while holding other jobs", async () => {

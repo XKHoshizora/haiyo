@@ -149,7 +149,7 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "130_agent_group_judgement":
     "130's Down refuses while a group has a judgement waiting or in flight. Let the friends worker finish it first. Otherwise it drops the lease and its reservation mark. It must be undone before 129.",
   "133_desk_sessions":
-    "133's Down REFUSES while external_desk_sessions holds a topic's opener. Otherwise it drops the session table and the mixed turn flag on external_desk_jobs. It must be undone before 132.",
+    "133's Down REFUSES while external_desk_sessions holds a topic's opener or a mixed turn notice remains. Otherwise it drops the session table and the mixed turn flag on external_desk_jobs. It must be undone before 132.",
   "132_external_desk_jobs":
     "132's Down REFUSES while external_desk_jobs or linked receipts remain. Otherwise it drops the job table, the links in external_desk_turns and the switch, epoch and reported mode on external_agents. Switches come back off. It must be undone before 131.",
   "131_group_look_shown":

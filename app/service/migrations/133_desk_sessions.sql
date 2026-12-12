@@ -15,11 +15,11 @@ create table external_desk_sessions (
 alter table external_desk_jobs add column mixed boolean not null default false;
 
 -- Down Migration
-lock table external_desk_sessions in access exclusive mode;
+lock table external_desk_sessions, external_desk_jobs in access exclusive mode;
 do $$
 begin
-  if exists (select 1 from external_desk_sessions) then
-    raise exception '133 Down refused: desk session associations remain';
+  if exists (select 1 from external_desk_sessions) or exists (select 1 from external_desk_jobs where mixed) then
+    raise exception '133 Down refused: desk session associations or mixed turn notices remain';
   end if;
 end $$;
 alter table external_desk_jobs drop column mixed;
