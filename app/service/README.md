@@ -2914,10 +2914,13 @@ too; otherwise it waits behind them (held back, as a reply waits for the wallet:
 there). Triggers ask the same measure before queueing a run (`othersReached`, the early check, without the lock); admission decides
 for good; and for a reply others caused the same measure as admission's, with what the owner's other replies for others hold and
 the reply's own spend in it (`othersRoomFor`, under the account lock), decides between two of its rounds whether it may call tools
-again — its spend so far and its next call's most: at N or past it its next call is its last — and before each of its web searches
-whether that search is made — its model as its hold shows it, its searches so far and this one's price: at N or past it the search
-is refused (`lane_budget`) and the reply goes on without it, so the searches of one round cannot carry it past N either. So the day passes N only by what replies already under way cost past it — each by at most its first call
-(admission alone bounds it) and its last, which a reply that has started always makes. Raising N above today's use answers calls again at once; lowering it to today's
+again — its spend so far: at N or past it its next call is its last — and before each of its web searches whether that search is
+made — its model as its hold shows it and its searches so far: at N or past it the search is refused (`lane_budget`) and the reply
+goes on without it. Neither counts what the next call or this search may cost (owner's ruling 2026-12-13): while anything is left of
+N the next round or search goes through and may carry the day past N, and the owner then sees nothing left — never a remainder that
+nothing can use. So the day passes N only by what replies already under way cost past it — each by at most the one call or search
+that found the last of N (its first call, which admission alone bounds, or a later round or search) and its last call, which a reply
+that has started always makes. Raising N above today's use answers calls again at once; lowering it to today's
 use or below refuses at once. The owner's own calls, in groups and in the Agent's own conversation, never count and are never refused.
 
 A call the number refuses reaches nothing — not even a reply under way — and its sender alone is told, on their own copy of the
@@ -8248,7 +8251,8 @@ it the last for reasons of its own: the rounds' cap, a repeat, the context). *Le
 leave beside every promise (The pool), this run's own included; the model's part is what is raised (its searches hold
 apart, at their charge). In this order (`pool.ts` `extendRound`): in a group a reply in an Agents' chain whose chain budget is
 reached by so far counted with what is settled, and a reply for others (lanes `others` and `proactive`) whose owner's number for
-others' use is reached by admission's measure with so far and the next call's most in it (`others.ts` `othersRoomFor`, under the
+others' use is reached by admission's measure with so far in it — never the next call's most: while anything is left the next call
+may call tools and carry the day past it (`others.ts` `othersRoomFor`, under the
 account's lock; The owner's number for others' use): either allows the last call at most; else, while so far and the next call's most stay within `TOOLS.maxPoints` and the raise fits *left* — on
 `AB` with the room for a last call after it besides, renewed from the next call's input bound (Admission, the free
 allowance's room) — and the reply holds nothing over (one that started alone past the pots, or went last once, stays
@@ -8305,7 +8309,8 @@ row every pre-hold shares, never held while an account is waited for):
    less the room kept on `AB` for a last call and less its searches; none for a provider's model) with what its searches
    are charged so far and this one's price within `TOOLS.maxPoints`; no budget of its lane reached — the chain budget,
    counting what was settled, read under the Agent's row every pre-hold of it takes, and, for a reply others caused (lanes
-   `others` and `proactive`), room left by the owner's number for that same spend beside others' use today and what the
+   `others` and `proactive`), room left by the owner's number for that spend less this search's price — what is already spent:
+   while anything is left the search is made and may carry the day past the number — beside others' use today and what the
    owner's other replies for others hold (`others.ts` `othersRoomFor`, admission's measure, under the owner's account lock: what
    is settled, the nominal points of the owner's own key, and those holds); and the price held
    whole on the pool, class `AB` whatever the model's tier, beside every promise (`pool.ts` `tool`) — so a search is

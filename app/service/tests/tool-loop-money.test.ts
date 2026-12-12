@@ -184,8 +184,11 @@ const callMax = (inputTokens: number) => BigInt(inputTokens) * 100n + BigInt(MAX
 const dearMax = (inputTokens: number) => BigInt(inputTokens) * 1000n + 4096n * 1000n;
 
 describe("the money of a reply that offers tools", () => {
-  for (const limit of ["the reply's own number", "the owner's number for others"] as const) {
-    it(`what settlement can take from the last call's room counts against ${limit}`, async () => {
+  for (const [limit, truth] of [
+    ["the reply's own number", ""],
+    ["the owner's number for others", ": spent so far reaching it, the next call is the last; a token below, another round, though that call's most carries the day past it"],
+  ] as const) {
+    it(`what settlement can take from the last call's room counts against ${limit}${truth}`, async () => {
       const others = limit === "the owner's number for others";
       const { owner, agent, conv } = await owned(others ? "room_others" : "room_own");
       await grant(db, owner.id, 100n * POINT);
@@ -202,28 +205,37 @@ describe("the money of a reply that offers tools", () => {
       expect(isRunEnd(prepared)).toBe(false);
       const input = holdTokens([prepared.call.system, ...textsOf(prepared.call), JSON.stringify(TOOLS)], CONTEXT, MAX_OUT) + TOOL_PREAMBLE_TOKENS;
       const first = callMax(input);
-      // Pick the first whole point above the first call's bound plus the next call. The upstream reports a little
-      // more than the first bound, still inside what settlement can charge. Without the room held for the last call
-      // the comparison sees only the first bound and both sides of the line get another tool round.
+      // The reply's own number counts what it has spent and the next call's most: pick the first whole point above the first call's
+      // bound plus the next call. The owner's number counts only what it has spent (owner's ruling 2026-12-13): the first whole point
+      // above the first call's bound. Either way the upstream reports a little more than the first bound, still inside what settlement
+      // can charge. Without the room held for the last call the comparison sees only the first bound and both sides of the line get
+      // another tool round.
       const next = 1000;
-      const bound = ((first + callMax(next)) / POINT + 1n) * POINT;
+      const ahead = others ? 0n : callMax(next);
+      const bound = ((first + ahead) / POINT + 1n) * POINT;
       if (others) await setOwnerLimit(db, owner.id, bound);
       else config.tools.maxPoints = Number(bound / POINT);
-      const tokens = Number((bound - callMax(next)) / 100n);
+      const tokens = Number((bound - ahead) / 100n);
       const spent = U(tokens + (others ? 0 : 1), 0);
       expect(costOf(spent)).toBeGreaterThan(first);
       expect(costOf(spent)).toBeLessThanOrEqual(await holdOf(ticket.id));
       const none = { inputChars: 0, outputChars: 0 };
-      // N must have something left. The reply's own maximum can be met exactly.
+      // N must have something left: reached by what is spent, the next call is the last. The reply's own maximum can be met exactly.
       expect(await port.extend(ticket, spent, none, next)).toBe("final");
-      expect(await port.extend(ticket, U(spent.inputTokens - 1, 0), none, next)).toBe("ok");
+      // A token below N: something is left, so another tool round — though the next call's most would carry the day past N.
+      const below = U(spent.inputTokens - 1, 0);
+      if (others) expect(costOf(below) + callMax(next)).toBeGreaterThan(bound);
+      expect(await port.extend(ticket, below, none, next)).toBe("ok");
     });
   }
 
   // The same amount at a web search's pre-hold (tools/web/hold.ts): what settlement can charge of the model, the last call's room
   // included, beside the search's price. Before, the search counted the hold less that room and passed.
-  for (const limit of ["the reply's own number", "the owner's number for others"] as const) {
-    it(`a web search counts what settlement can take from the last call's room against ${limit}`, async () => {
+  for (const [limit, truth] of [
+    ["the reply's own number", ""],
+    ["the owner's number for others", ": spent so far reaching it, refused; a token below, made, though its price carries the day past it"],
+  ] as const) {
+    it(`a web search counts what settlement can take from the last call's room against ${limit}${truth}`, async () => {
       const others = limit === "the owner's number for others";
       const { owner, agent, conv } = await owned(others ? "srch_others" : "srch_own");
       await grant(db, owner.id, 100n * POINT);
@@ -241,13 +253,16 @@ describe("the money of a reply that offers tools", () => {
       expect(isRunEnd(prepared)).toBe(false);
       const input = holdTokens([prepared.call.system, ...textsOf(prepared.call), JSON.stringify([WEB_SEARCH])], CONTEXT, MAX_OUT) + TOOL_PREAMBLE_TOKENS;
       const first = callMax(input);
-      // The first whole point above the first call's bound and the search: the hold less the room passes it.
-      const bound = ((first + price) / POINT + 1n) * POINT;
+      // The reply's own number counts the search's price with what is spent: the first whole point above the first call's bound and
+      // the search. The owner's number counts only what is spent, never this search's price (owner's ruling 2026-12-13): the first
+      // whole point above the first call's bound. Either way the hold less the room passes it.
+      const ahead = others ? 0n : price;
+      const bound = ((first + ahead) / POINT + 1n) * POINT;
       if (others) await setOwnerLimit(db, owner.id, bound);
       else config.tools.maxPoints = Number(bound / POINT);
-      // Spent so far with the search, exactly the bound: refused by the owner's number (it leaves room below it) and held by the
-      // reply's own (it may be met exactly); one token more is refused by both.
-      const tokens = Number((bound - price) / 100n);
+      // The reply's own: spent so far with the search exactly the bound is held (it may be met exactly), one token more refused. The
+      // owner's: spent so far exactly the bound is refused (nothing left), one token less held.
+      const tokens = Number((bound - ahead) / 100n);
       const over = U(tokens + (others ? 0 : 1), 0);
       expect(costOf(over)).toBeGreaterThan(first);
       expect(costOf(over)).toBeLessThanOrEqual(await holdOf(ticket.id));
@@ -255,7 +270,10 @@ describe("the money of a reply that offers tools", () => {
       const search = (usage: ReturnType<typeof U>) =>
         port.tool(ticket, { id: "s1", name: SEARCH_WEB, input: { query: "北京 天气" } }, new AbortController().signal, undefined, { usage, estimated: none });
       expect((await search(over)).output).toEqual({ refused: others ? WEB_LANE_BUDGET : WEB_REPLY_CAP });
-      expect((await search(U(over.inputTokens - 1, 0))).output).toEqual({ held: true });
+      const below = U(over.inputTokens - 1, 0);
+      // Something left of the owner's number: the search is made, though its price carries the day past it.
+      if (others) expect(costOf(below) + price).toBeGreaterThan(bound);
+      expect((await search(below)).output).toEqual({ held: true });
     });
   }
 

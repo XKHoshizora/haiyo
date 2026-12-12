@@ -377,7 +377,8 @@ describe("the pre-hold's money (the pool: held whole or refused)", () => {
 
   it("a budget of its lane reached (others' use of the owner's Agents at the owner's number; the chain budget in a group): refused, nothing counted", async () => {
     // The owner's number 3 points, and 3 settled today for others' replies: reached — refused. Below it, admission's own measure
-    // (metering/others.ts `othersRoomFor`): what is settled, the reply's own 2 held for its model and this search's 0.77 together.
+    // (metering/others.ts `othersRoomFor`): what is settled and the reply's own 2 held for its model together — never this search's
+    // 0.77035 (owner's ruling 2026-12-13: while anything is left the search is made, though it carries the day past the number).
     const asOthers = async (x: Awaited<ReturnType<typeof admitted>>) => {
       await db.query("update agent_runs set lane = 'others' where id = $1", [x.runId]);
       await setOwnerLimit(db, x.owner.id, 3n * POINT);
@@ -388,18 +389,19 @@ describe("the pre-hold's money (the pool: held whole or refused)", () => {
     const others = { lane: { lane: "others" as const, coversSeq: 0 } };
     await expect(preHold(r, webConfig(), others)).rejects.toMatchObject({ by: "lane_budget" });
     expect([await runRow(r.runId), await countOf(SITE_SCOPE)]).toEqual([{ hold: (2n * POINT).toString(), web_searches: 0, web_micro: "0" }, 0]);
-    // Below it, but 0.3 settled, the 2 held and the 0.77 reach 3: refused, nothing counted.
+    // Below it by what is settled, but 1 settled and the 2 held reach 3: refused, nothing counted.
     const s = await admitted("laneb");
     await asOthers(s);
-    await paidReply(db, { agentId: s.agent.agentId, ownerId: s.owner.id, conversationId: s.agent.conversationId, lane: "others", micro: 300_000n });
+    await paidReply(db, { agentId: s.agent.agentId, ownerId: s.owner.id, conversationId: s.agent.conversationId, lane: "others", micro: POINT });
     await expect(preHold(s, webConfig(), others)).rejects.toMatchObject({ by: "lane_budget" });
     expect((await runRow(s.runId)).web_searches).toBe(0);
-    // 0.2 settled: 2.97, below 3 — held.
+    // 0.999999 settled: 2.999999, below 3 — held, though its 0.77035 carries the day to 3.770349, past the number.
     const u = await admitted("laneu");
     await asOthers(u);
-    await paidReply(db, { agentId: u.agent.agentId, ownerId: u.owner.id, conversationId: u.agent.conversationId, lane: "others", micro: 200_000n });
+    await paidReply(db, { agentId: u.agent.agentId, ownerId: u.owner.id, conversationId: u.agent.conversationId, lane: "others", micro: POINT - 1n });
     await preHold(u, webConfig(), others);
     expect((await runRow(u.runId)).web_searches).toBe(1);
+    expect(POINT - 1n + BigInt((await runRow(u.runId)).hold)).toBe(3n * POINT + PRICE - 1n);
     // A reply in a group covering more than its latest message from a person (an Agents' chain): its chain budget.
     const c = await admitted("lanec");
     const g = await group(app, c.owner, "链", [await signUp(app, "lanec_mia"), await signUp(app, "lanec_ned")]);

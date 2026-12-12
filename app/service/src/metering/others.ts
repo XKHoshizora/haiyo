@@ -194,12 +194,14 @@ export async function othersAdmission(t: Tx, config: Pick<Config, "others" | "si
 /**
  * Whether N leaves room for more of the reply `runId` for others (owner's ruling 2026-12-12) — by admission's own measure
  * (`othersInFlight`: others' use today and what the owner's other replies for others hold in flight), with this reply's `spend` in
- * place of its hold. Asked between two of its rounds (agents/port-impl.ts `extend`: what it has cost so far, its searches' charge and
- * the most its next call can cost) and before each of its web searches (agents/tools/web/hold.ts `holdSearch`: its model as its hold
- * shows it, its searches so far and this one's price). Room while `used + held + spend` is below N, as admission admits below it; at N
+ * place of its hold. Asked between two of its rounds (agents/port-impl.ts `extend`: what it has cost so far and its searches' charge)
+ * and before each of its web searches (agents/tools/web/hold.ts `holdSearch`: its model as its hold shows it and its searches so far).
+ * `spend` is what is ALREADY spent, never what the next call or search may cost (owner's ruling 2026-12-13: while anything is left the
+ * next spend goes through and may pass N; the owner then sees 0 left, not a remainder nothing can use — the wallet's own rule, admit.ts).
+ * Room while `used + held + spend` is below N, as admission admits below it; at N
  * or past it the reply's next call is its last, or the search is refused — the reply is never refused, it only stops calling tools. So
- * what others cause passes N only by replies already under way, each by at most its first call (admission alone bounds it) and its
- * last. No lock: the caller takes the owner's account lock first where the answer raises a hold (a site model's round, every search);
+ * what others cause passes N only by replies already under way, each by its first call (admission alone bounds it) and by the
+ * one round or search that found the last of N and its last call. No lock: the caller takes the owner's account lock first where the answer raises a hold (a site model's round, every search);
  * between the rounds of a provider's model's reply nothing is held, and what it may yet be charged is decided under the lock.
  */
 export async function othersRoomFor(

@@ -15,7 +15,8 @@ import { closeAllSockets } from "./helpers/ws.ts";
  * A reply somebody other than the Agent's owner caused uses its tools as the owner's own reply does (owner's ruling 2026-12-12: the
  * one-round rule was the 2026-11-24 money rule's, left behind): round by round, each tool within its own count, while the reply's own
  * bound (`TOOLS.maxPoints`), its chain budget and the owner's one number for others' use leave room — that number by admission's own
- * measure, its own spend so far and its next call's most counted (port-impl.ts `extend`, metering/others.ts `othersRoomFor`). Short of
+ * measure with its own spend so far counted, never its next call's most (port-impl.ts `extend`, metering/others.ts `othersRoomFor`;
+ * owner's ruling 2026-12-13: while anything is left the next call may call tools, and may carry the day past the number). Short of
  * it, it stops calling tools and answers: a reply that has started is never refused. Everything else of such a reply is the owner's
  * own reply's too: its output limit at the Agent's level for others, its wallet holds raised a call at a time, nothing it wrote
  * dropped. On the real port and database, with the scripted gateway; the others' lane is the member's @ call in a group.
@@ -119,8 +120,10 @@ describe("an others' reply's tools", () => {
 
 describe("the owner's one number between an others' reply's rounds (admission's measure, its own spend counted)", () => {
   // On the paid model, `extend(U(1000, 100), …, 1000)`: so far 1000 × 3 000 + 100 × 15 000 = 4.5 points, the next call's most
-  // 1000 × 3 000 + 800 × 15 000 = 15 points — 19.5 points, within TOOLS.maxPoints (20).
-  const SPEND = 4_500_000n + 15_000_000n;
+  // 1000 × 3 000 + 800 × 15 000 = 15 points — 19.5 points, within TOOLS.maxPoints (20). The owner's number counts so far alone
+  // (owner's ruling 2026-12-13): never refused for what the next call may cost.
+  const SPEND = 4_500_000n;
+  const NEXT = 15_000_000n;
   const none = { inputChars: 0, outputChars: 0 };
   /** An others' reply on the paid model, begun on its port: the kitchen, its ticket, and its port's `extend` as above. */
   async function begun() {
@@ -134,13 +137,14 @@ describe("the owner's one number between an others' reply's rounds (admission's 
   }
   const holdOf = async (runId: string) => BigInt((await db.query<{ h: string }>("select hold_micro::text as h from agent_runs where id = $1", [runId])).rows[0]!.h);
 
-  it("another tool round while settled use, the others' replies in flight and its own spend stay below the number; at it, the last call", async () => {
+  it("another tool round while settled use, the others' replies in flight and its own spend so far stay below the number, though the next call's most carries the day past it; at it, the last call", async () => {
     const { k, extend } = await begun();
     // The default 300 points: room.
     expect(await extend()).toBe("ok");
-    // Exactly what its spend would reach: at the number is reached, as at admission.
+    // Exactly what it has spent: at the number is reached, as at admission.
     await setOwnerLimit(db, k.owner.id, SPEND);
     expect(await extend()).toBe("final");
+    // A micro-point above: something is left, so another tool round — though its next call's most (15) would carry the day to 19.5.
     await setOwnerLimit(db, k.owner.id, SPEND + 1n);
     expect(await extend()).toBe("ok");
     // Settled use counts: a reply of the owner's for others settled meanwhile takes the last micro-point.
@@ -151,9 +155,10 @@ describe("the owner's one number between an others' reply's rounds (admission's 
   it("another of the owner's others' replies in flight counts by what it holds, as at admission; its own hold never counts against it", async () => {
     const { k, ticket, extend } = await begun();
     await setOwnerLimit(db, k.owner.id, SPEND + 6n * POINT);
-    // Its own hold, raised to its spend, is not counted beside that spend.
+    // Its own hold, raised to its spend and its next call's most — past the number — is not counted beside that spend.
     expect(await extend()).toBe("ok");
-    expect(await holdOf(ticket.id)).toBeGreaterThanOrEqual(SPEND);
+    expect(await holdOf(ticket.id)).toBeGreaterThanOrEqual(SPEND + NEXT);
+    expect(SPEND + NEXT).toBeGreaterThan(SPEND + 6n * POINT);
     expect(await extend()).toBe("ok");
     // Another reply of the owner's for others, running and holding six points: together they reach the number.
     await seedRun(db, { ownerId: k.owner.id, agent: { agentId: k.agent.id, conversationId: k.agent.conversationId }, lane: "others", hold: 6n * POINT, admittedAt: new Date() });
@@ -164,11 +169,11 @@ describe("the owner's one number between an others' reply's rounds (admission's 
   });
 
   it("reached by its own spending mid-reply: the next call is its last and the reply finishes, charged in full; the next call of another person is refused as ever", async () => {
-    // TOOLS.maxPoints far above: only the number stops it. Five points: its first round (4.5) and the next call's most pass it.
+    // TOOLS.maxPoints far above: only the number stops it. 4.5 points: its first round (4.5) reaches it.
     const gateway = scriptedGateway().callTools([q("a")], { usage: U(1000, 100) }).callTools([q("b")], { text: "川菜。", usage: U(1500, 30) });
     const box = boxOf();
     const k = await othersKitchen(app, db, { box, gateway, agent: { model: PAID_MODEL }, config: maxPoints(1000) });
-    expect((await api(app, k.owner, "PUT", "/api/me/others-limits", { points: "5" })).status).toBe(200);
+    expect((await api(app, k.owner, "PUT", "/api/me/others-limits", { points: "4.5" })).status).toBe(200);
     await k.ask();
     expect(await k.worker.runOnce()).toBe(true);
     expect(gateway.calls).toHaveLength(2);

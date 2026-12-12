@@ -4463,13 +4463,14 @@ export class DbAgentPort implements AgentPort {
         const renewed =
           reserve === 0n ? 0n : costMicro(price, Math.min(nextInputTokens + money.growthTokens, money.roomCapTokens), money.maxOutputTokens);
         // Another tool round within the reply's own bound and its chain budget — and, for a reply for others, while the owner's number
-        // leaves room for what it has spent and its next call's most, read under the account's lock (the one `raiseHold` takes next,
+        // is not reached by what it has spent so far, read under the account's lock (the one `raiseHold` takes next,
         // in the same order), so two of the owner's replies between rounds at once each see the other's hold.
         const throughNext = chargeable + searchedCharge + next;
         let tools = throughNext <= BigInt(config.tools.maxPoints) * MICRO_PER_POINT && !(await budgetReachedWith(t, lane, agent, chargeable + searchedCharge));
         if (tools && forOthers) {
           await lockAccount(t, run.ownerId);
-          tools = await othersRoomFor(t, config, run.ownerId, run.id, throughNext, new Date());
+          // What it has spent so far only (owner's ruling 2026-12-13): the next call may pass the number, never be refused for what it might cost.
+          tools = await othersRoomFor(t, config, run.ownerId, run.id, chargeable + searchedCharge, new Date());
         }
         const answer = await raiseHold(
           t,

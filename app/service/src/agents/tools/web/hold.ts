@@ -153,8 +153,8 @@ export async function recordSearchCost(db: Db, held: HeldSearch, actual: bigint 
  *    room kept for a last call included (metering/prices.ts `chargeableModelMicro`, as port-impl.ts `extend` counts it), that whole
  *    part when `spent` is not given; 0 for a provider's model —
  *    with what its searches are charged so far and this one's price, within `TOOLS.maxPoints` (`reply_cap`); no chain budget
- *    reached (runs.ts `budgetReachedWith`; `lane_budget`), and for a reply somebody other than the owner caused, room left by
- *    the owner's one number for that same spend beside others' use today and what the owner's other replies for others hold
+ *    reached (runs.ts `budgetReachedWith`; `lane_budget`), and for a reply somebody other than the owner caused, the owner's one number not
+ *    reached by that spend less this search's price (the last spend may pass it) beside others' use today and what the owner's other replies for others hold
  *    (metering/others.ts `othersRoomFor`, admission's measure, under the account lock; `lane_budget`); and the price held whole on the owner's pots beside every promise (pool.ts
  *    `tool`, class `AB` whatever the model's tier — the allowance first at settlement —, under the account lock: so a
  *    search is never paid by forgiveness; `no_points`);
@@ -207,10 +207,10 @@ export async function holdSearch(
   // The owner's account held (the lock the pots take next), then the moment the search is decided at.
   await lockAccount(t, o.run.ownerId);
   const at = typeof now === "function" ? now() : now;
-  // A reply somebody other than the owner caused: while the owner's one number leaves room for this search by admission's own
-  // measure, the reply's own spend in it as its hold shows it — the same that holds its rounds (port-impl.ts `extend`), so the searches
-  // of one round, all made before the next is asked about, cannot carry it past the number either.
-  if (o.lane.lane !== "own" && !(await othersRoomFor(t, config, o.run.ownerId, o.run.id, spent, at))) throw new SearchRefused("lane_budget");
+  // A reply somebody other than the owner caused: while the owner's one number is not reached by admission's own measure, the
+  // reply's own spend in it as its hold shows it — the same that holds its rounds (port-impl.ts `extend`).
+  // This search's price aside (owner's ruling 2026-12-13): the last spend may pass the number, never be refused for what it would cost.
+  if (o.lane.lane !== "own" && !(await othersRoomFor(t, config, o.run.ownerId, o.run.id, spent - price, at))) throw new SearchRefused("lane_budget");
   const { pots } = await lockPots(t, config, o.run.ownerId, at);
   if (tool(pots, await readParts(t, o.run.ownerId, null, ledgerForMoney(config)), { run: o.run.id, cls: "AB", x: price }) === null) throw new SearchRefused("no_points");
   // Last of the rows it takes: the site's (see above).
