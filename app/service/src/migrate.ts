@@ -148,6 +148,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "129's Down REFUSES while a greeting picture is recorded (trigger_seq zero) or a first picture is being drawn. Otherwise it drops agent_first_looks, forgetting any offer of a portrait. Looks and pictures stay. It must be undone before 128.",
   "130_agent_group_judgement":
     "130's Down refuses while a group has a judgement waiting or in flight. Let the friends worker finish it first. Otherwise it drops the lease and its reservation mark. It must be undone before 129.",
+  "131_group_look_shown":
+    "131's Down drops agent_runs.group_look_shown: whether an answer being written in a group was shown the look. A run in flight at that moment is prepared again by the next worker, which decides afresh; nothing said or charged changes. It must be undone before 130.",
   "127_external_desk_turns":
     "127's Down REFUSES, saying how many and changing nothing, while a receipt of a desk turn (external_desk_turns) or a message said at the desk in DeepSeek Harness (body.desk) is kept: a site with 127 back would take those turns again, and the code before 127 does not know the mark — it would hand such a message, which can hold a quote or a file of the owner's computer, to an errand's opening and to search_own_words. Delete the desk messages and the receipts first. Otherwise it drops the receipts' table and nothing else. It must be undone before 126.",
 };
