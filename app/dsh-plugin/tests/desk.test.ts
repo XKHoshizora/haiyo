@@ -581,6 +581,28 @@ describe("the desk session, on the main thread", () => {
       assert.deepEqual(f.queue.map((i) => i.id), ["local"]);
     });
 
+    test("a removal whose report is lost is reported again on the next beat — nothing removed or cancelled twice, and no next line before it", async () => {
+      const f = remote();
+      const d = desk();
+      await on(d);
+      await submitted(f, d);
+      let lost = true;
+      f.s.refuse = (op) => (op.report === "stopped" && lost ? ((lost = false), pageFail("haiyo/timeout")) : null);
+      f.s.renew = false;
+      f.send("r-2");
+      d.remote.wake("a-1");
+      await flush();
+      assert.deepEqual(f.changes, ["q-r-1"]);
+      assert.deepEqual(f.s.reports, []);
+      assert.equal(f.prompts.length, 1);
+      f.s.renew = true;
+      clock.advance(15_000);
+      await flush();
+      assert.deepEqual(f.s.reports, ["stopped"]);
+      assert.deepEqual(f.changes, ["q-r-1"]);
+      assert.deepEqual(f.prompts.map((p) => p.requestId), ["r-1", "r-2"]);
+    });
+
     test("our line begun cancels that session's turn, whatever else the owner typed in it, and the turn is recorded whole with the request id", async () => {
       const f = remote();
       const d = desk();

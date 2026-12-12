@@ -87,6 +87,26 @@ describe("the owner's own chat: the worker's requests", () => {
     assert.equal(net.asked[1]!.payload.end, "stopped");
   });
 
+  test("a desk exchange refused not_allowed forgets the connection it was found through, as a chat request does: the next one finds the Agent again", async () => {
+    const a = keyOf("c-a");
+    const b = keyOf("c-b");
+    let moved = false;
+    const net = network((x) => {
+      const mine = x.payload.connectionId === (moved ? b : a).connectionId;
+      if (x.url.endsWith(CHAT_READ_PATH)) return { body: { agents: mine ? [{ agentId: "a-1", name: "小海" }] : [] } };
+      return mine ? { body: { enabled: true } } : { status: 403, body: { refused: "not_allowed" } };
+    });
+    const c = chat([a, b], net.fetch);
+    const op = { agentId: "a-1", enabled: true, counter: 1, mode: "ask" };
+    await c.exchange(op);
+    // Paired again: the Agent comes through the other connection now.
+    moved = true;
+    assert.deepEqual(await c.exchange(op), { refused: "not_allowed" });
+    await c.exchange(op);
+    const desks = net.asked.filter((q) => q.url.endsWith(CHAT_DESK_PATH));
+    assert.deepEqual(desks.map((q) => q.payload.connectionId), [a.connectionId, a.connectionId, b.connectionId]);
+  });
+
   test("the bytes signed are exactly the kind, the path and the payload; the signature holds with the public key the site keeps — for that path only", () => {
     const k = keyOf("11111111-1111-4111-8111-111111111111", 4);
     const body = JSON.parse(signedBody(k, CHAT_READ_PATH, { agentId: "a-1", after: 7 }, NOW)) as { payload: string; sig: string };

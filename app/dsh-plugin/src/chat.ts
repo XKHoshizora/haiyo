@@ -242,6 +242,8 @@ export class OwnChat {
     }
     if (!key || typeof key === "string") return { refused: typeof key === "string" ? key : "gone" };
     const r = await this.post(key, CHAT_DESK_PATH, fields, signal, deskRefusalOf);
+    // Refused for the connection it was found through: found again by the next list (as `ask` does).
+    if (!r.ok && r.why === "not_allowed" && this.via.get(payload.agentId) === key.connectionId) this.via.delete(payload.agentId);
     if (!r.ok) return { refused: r.why };
     return isRecord(r.body) ? { ...r.body, connectionId: key.connectionId, generation: key.generation } : { refused: "unavailable" };
   }

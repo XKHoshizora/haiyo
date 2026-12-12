@@ -592,7 +592,11 @@ export class DeskRunner {
     this.wake(lane.kept.agentId);
   }
 
-  /** Stop is stop: removed while queued, else that session's current turn cancelled. Reported `stopped` either way. */
+  /**
+   * Stop is stop: removed while queued, else that session's current turn cancelled. Reported `stopped` either way, and cleared only once
+   * the site has the report: a lost one is sent again on the next beat (the stop, repeated first, finds nothing left to stop; a repeat
+   * of the report for a job already ended changes nothing on the site).
+   */
   private async stop(lane: Lane, a: Attempt): Promise<void> {
     if (!this.current(lane) || lane.kept.attempt !== a || lane.halting === a) return;
     lane.stopping = a;
@@ -608,9 +612,10 @@ export class DeskRunner {
       return;
     }
     if (lane.halting === a) delete lane.halting;
-    if (!this.current(lane)) return;
+    // Ended meanwhile (its end recorded, or a later turn began): the site has its word from there.
+    if (!this.current(lane) || lane.kept.attempt !== a) return;
+    if ((await this.exchange(lane, { requestId: a.requestId, report: "stopped" })) === null) return;
     this.clear(lane, a);
-    await this.report(lane, a.requestId, "stopped");
   }
 
   /** The native half of a stop. Never touches the files or the site, so a torn-down lane can still finish it. */
