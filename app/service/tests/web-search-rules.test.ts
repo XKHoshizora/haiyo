@@ -495,23 +495,24 @@ describe("each lane's own budget sees the search: before it is spent, and after"
     expect([gateway.calls.length, engine.queries.length]).toEqual([2, 1]);
   });
 
-  it("on a personal model key two paid searches fit beside one nominal chain and the third round cannot buy a third", async () => {
+  it("on a personal model key the chain counts six once; the second search is made while the number is not reached and carries the day past it, and the reply's next call is its last", async () => {
     const { owner, agent } = await owned("pvmany", "provider");
     const { g, mia } = await groupWith(owner, "pvmany", [agent.id]);
-    // At eight points the chain counts six exactly once. Two prices fit but three do not. No free points left, so the balance
+    // At 7.5 points the chain counts six exactly once. After one search 6.77035 is spent: below the number, so the second is made and
+    // carries the day to 7.5407, past it (owner's ruling 2026-12-13); between the rounds the number is then reached, so the next
+    // call is the reply's last and no third search can be asked for. No free points left, so the balance
     // shows exactly which part was real money. Model usage is deliberately large enough to expose pricing it as a site model.
     await setFreeUsed(owner.id, FREE_DAY);
     const before = await balanceOf(owner.id);
-    expect((await api(app, owner, "PUT", "/api/me/others-limits", { points: "8" })).status).toBe(200);
+    expect((await api(app, owner, "PUT", "/api/me/others-limits", { points: "7.5" })).status).toBe(200);
     const gateway = scriptedGateway();
     const engine = fakeEngine();
     const { worker } = webWorker(gateway, engine);
-    for (const query of [QUERY, "天津 天气", "上海 天气"]) gateway.callTools([{ name: SEARCH_WEB, input: { query } }], { usage: { inputTokens: 9000, outputTokens: 400 } });
+    for (const query of [QUERY, "天津 天气"]) gateway.callTools([{ name: SEARCH_WEB, input: { query } }], { usage: { inputTokens: 9000, outputTokens: 400 } });
     gateway.reply("查到了两地的天气。");
     await say(mia, g, `@${agent.handle} 天气怎么样？`);
     expect(await worker.runOnce()).toBe(true);
-    expect(gateway.calls.map((c) => outputs(c).length)).toEqual([0, 1, 2, 3]);
-    expect(outputs(gateway.calls[3]!)[2]?.error === WEB_LANE_BUDGET).toBe(true);
+    expect(gateway.calls.map((c) => outputs(c).length)).toEqual([0, 1, 2]);
     expect(engine.queries.length).toBe(2);
     const run = await lastRun(agent.id);
     expect(run).toMatchObject({ source: "provider", lane: "others", status: "done", hold: "0", charge_to: null, web_searches: 2 });
