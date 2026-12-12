@@ -85,6 +85,8 @@ export interface DeskOptions {
 /** What a remembered session's current turn has gathered so far. */
 interface Gathered {
   turn?: unknown;
+  inputs?: number;
+  matched?: string;
   requestId?: string;
   said: string[];
   /** The text blocks of the latest assistant message, and whether it was cut off. */
@@ -299,11 +301,19 @@ export class Desk {
           // What the person typed — and only that: the runtime context, the skill catalogue, the time, a reference's content are
           // messages of other kinds (measured), and never leave the computer. A submission made for someone else (its source names a
           // principal) is not the owner's words either, whatever its kind.
-          if (!isRecord(data.source) || data.source.kind !== "user" || data.source.principal !== undefined) return;
-          const requestId = this.remote.event(sessionId, ev.type, g().turn, data.source.rpcId);
-          if (requestId) g().requestId = requestId;
+          if (!isRecord(data.source) || data.source.kind !== "user") return;
+          const turn = g();
+          turn.inputs = (turn.inputs ?? 0) + 1;
+          const own = data.source.principal === undefined;
+          const requestId = this.remote.event(sessionId, ev.type, turn.turn, own ? data.source.rpcId : undefined, turn.inputs > 1 || !own);
+          if (!own) return;
           const text = textOf(data.content);
-          if (text !== "") g().said.push(text);
+          if (requestId && !turn.requestId) {
+            // Link the actual occurrence. Neither position nor text identifies it when the native window supplied another
+            // line in this same turn. Ordinary native turns still use the recorder's original join below.
+            turn.requestId = requestId;
+            turn.matched = text;
+          } else if (text !== "") turn.said.push(text);
           return;
         }
         case "assistant/message": {
@@ -330,7 +340,7 @@ export class Desk {
     this.gathered.delete(sessionId);
     const turnId = data.turn;
     if (g === undefined || (typeof turnId !== "string" && !(typeof turnId === "number" && Number.isFinite(turnId)))) return;
-    const said = g.said.join("\n\n");
+    const said = g.matched ?? g.said.join("\n\n");
     // (Nothing the site would show — white space, a zero-width character — is nothing typed.)
     if (!visible(said)) return;
     // The answer only of a turn that completed and was not cut off: a stopped, failed or cut-off turn records the owner's words alone.

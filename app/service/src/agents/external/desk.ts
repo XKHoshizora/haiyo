@@ -125,7 +125,7 @@ export const exchangeFields = {
   take: z.literal(true).optional(),
   open: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/).optional(),
   requestId: requestId.optional(),
-  report: z.enum(["claimed", "failed", "stopped"]).optional(),
+  report: z.enum(["claimed", "failed", "stopped", "mixed"]).optional(),
 };
 const exchangeSchema = z.object(exchangeFields);
 type Exchange = z.infer<typeof exchangeSchema>;
@@ -175,6 +175,14 @@ export async function exchangeDesk(t: Tx, access: OwnerChatAccess, op: Exchange,
     deliver: null as null | { requestId: string; text: string; session: string | null } };
   if (!op.take && !op.requestId) {
     if (op.enabled === true && (!available || !await accountEligible(t, x.ownerId, legal))) throw refused();
+    return result;
+  }
+  // A mixed turn may have finished while its stop report was on the wire. Keep that explanation even then, without
+  // changing the outcome or extending authority. Only a handout to the same computer can be the subject of this report.
+  if (op.report === "mixed") {
+    await t.query(`update external_desk_jobs set mixed = true where agent_id = $1 and connection_id = $2 and generation = $3
+      and owner_id = $4 and conversation_id = $5 and request_id = $6 and handed_at is not null`,
+      [id, b.connection_id, b.generation, x.ownerId, x.conversationId, op.requestId]);
     return result;
   }
   const job = (await t.query<{ state: string; topic: string; epoch: string; login: string; request_id: string; command: string }>(
@@ -244,8 +252,8 @@ export function registerDeskRoutes(app: FastifyInstance, hub: HubControl): void 
       if (!x) throw notFound();
       const { b } = await binding(t, x);
       await expireDesk(t, x.agentId);
-      const jobs = await t.query(`select seq::text, request_id as "requestId", state from external_desk_jobs
-        where conversation_id = $1 and owner_id = $2 and state <> 'done' order by seq`, [x.conversationId, me.id]);
+      const jobs = await t.query(`select seq::text, request_id as "requestId", case when mixed then 'mixed' else state end as state from external_desk_jobs
+        where conversation_id = $1 and owner_id = $2 and (state <> 'done' or mixed) order by seq`, [x.conversationId, me.id]);
       return { enabled: b?.desk_enabled ?? false, mode: b?.desk_mode ?? null, jobs: jobs.rows.map((r) => ({ ...r, seq: Number(r.seq) })) };
     });
   });

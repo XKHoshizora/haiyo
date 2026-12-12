@@ -2513,7 +2513,7 @@ plugin; a paused Agent is 403 `{"refused": "paused"}`.
 Signed as for `/chat/self`, only by the live DeepSeek Harness binding with the owner's chat grant. Alongside the common fields and
 `agentId`, send the observed `mode` (ask, full or null if unknown). Inspect with no other fields, change the switch with
 `{open:sessionId}` to start the native window’s topic, `{enabled, epoch}` against the last epoch, poll with `{take:true,epoch}`, or renew one `requestId` with an optional `report` (claimed, failed,
-stopped). Returns `{enabled,epoch,topic,renewed,leaseUntil,serverNow,deliver}`. Before submission renew with `{requestId,open:sessionId}` to bind the window to the sending topic. Only a successful first handout returns a non-null
+stopped, mixed). Returns `{enabled,epoch,topic,renewed,leaseUntil,serverNow,deliver}`. Before submission renew with `{requestId,open:sessionId}` to bind the window to the sending topic. Only a successful first handout returns a non-null
 `deliver:{requestId,text,session}` (session may be null). A socket `desk.wake` only suggests polling. Successful handout and renewal return the actual expiry and site clock in UTC milliseconds (otherwise null).
 Each renewal grants another 45 seconds, with no limit on total task time. Missing renewal stops local work. An unconfirmed handout is uncertain and is never issued again.
 
@@ -2522,7 +2522,7 @@ Each renewal grants another 45 seconds, with no limit on total task time. Missin
 Signed-in owner only. Returns `{enabled,mode,jobs:[{seq,requestId,state}]}` without caching. The ordinary send's fresh plain text in
 this own chat while enabled is queued for at most twelve hours, in sequence order, one active at a time. Quotes, forwards, attachments,
 picked mentions, errand chips and the plugin page's ordinary send keep today's route. A repeat keeps the stored decision. Send `retry:true` on a retry of `/messages` with the same `clientTxn`. Without a stored decision it goes to ordinary chat. The desk uses
-the owner's DeepSeek Harness, with no site run or points. Completed receipts leave this list.
+the owner's DeepSeek Harness, with no site run or points. Completed receipts leave this list except for `mixed`, which explains why a stop left native input running.
 
 #### `POST /api/conversations/:id/desk/withdraw`
 

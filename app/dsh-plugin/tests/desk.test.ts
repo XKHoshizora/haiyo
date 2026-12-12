@@ -344,6 +344,49 @@ describe("the desk session, on the main thread", () => {
     assert.equal(f.count(), 2);
   });
 
+  for (const nativeFirst of [true, false]) {
+    test(nativeFirst ? "native input before the desk claim leaves the turn running and records only the matched occurrence"
+      : "native input after the desk claim also keeps the turn out of cancellation", async () => {
+      const f = remote();
+      const d = desk();
+      await d.remote.toggle({ agentId: "a-1", enabled: true });
+      await flush();
+      const s = { id: "s-1" };
+      f.queue.pop();
+      d.onSessionEvent(s, starts(3));
+      const local = typed("2");
+      (local.data.source as any).rpcId = "local";
+      for (const e of nativeFirst ? [local, typed("1")] : [typed("1"), local]) d.onSessionEvent(s, e);
+      await flush();
+      f.stop();
+      d.remote.wake("a-1");
+      await flush();
+      d.onSessionEvent(s, ends(3));
+      await flush();
+      assert.equal(f.changes.length, 0);
+      assert.ok(f.reports.includes("mixed"));
+      assert.equal(site.turns.length, 1);
+      assert.equal(site.turns[0]?.requestId, "r-1");
+      assert.ok(site.turns[0]?.said === "1");
+    });
+  }
+
+  test("a mixed claim is left alone on unload too", async () => {
+    const f = remote();
+    const d = desk();
+    await d.remote.toggle({ agentId: "a-1", enabled: true });
+    await flush();
+    f.queue.pop();
+    const s = { id: "s-1" };
+    d.onSessionEvent(s, starts(1));
+    d.onSessionEvent(s, typed("1"));
+    const native = typed("1");
+    (native.data.source as any).rpcId = "other";
+    d.onSessionEvent(s, native);
+    d.dispose();
+    assert.equal(f.changes.length, 0);
+  });
+
   test("stop in the gap between claim and the user event retains its target until that turn ends", async () => {
     const f = remote();
     const d = desk();

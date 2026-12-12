@@ -96,6 +96,12 @@ describe("the desk in my own chat", () => {
     expect(controlDesk).toHaveBeenCalledWith(A1, "stop", "one");
   });
 
+  it("when the turn includes computer input the status says why it was left running", async () => {
+    await openOwnChat({ external, api: { readDesk: async () => status("mixed") } });
+    expect(timeline().querySelector(".desk-line")?.textContent).toContain("这一轮里还有你在电脑上输入的内容，没有中断");
+    expect(within(timeline()).queryByRole("button", { name: "停止" })).toBeNull();
+  });
+
   it("a lost handout offers a look, never a retry, and the receipt removes the pending line", async () => {
     const readDesk = vi.fn(async () => status("uncertain"));
     await openOwnChat({ external, api: { readDesk } });

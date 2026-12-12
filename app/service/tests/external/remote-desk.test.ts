@@ -202,6 +202,24 @@ describe("one delivery, by request id, in order, or an honest reason under the m
     expect(await money()).toEqual(before);
   });
 
+  it("a mixed turn reports why stop left it running and links only the desk occurrence even after completion", async () => {
+    const { owner, pc, agent, base, desk, send, take, view } = await setup();
+    await desk({ enabled: true, epoch: 0 });
+    const first = await send("one");
+    await take();
+    await desk({ requestId: "one", report: "claimed" });
+    await call(owner, "POST", base + "/desk/stop", { requestId: "one" });
+    expect((await desk({ requestId: "one", report: "mixed" })).status).toBe(200);
+    expect((await view()).jobs[0].state).toBe("mixed");
+    const fields = { agentId: agent.id, requestId: "one", turn: "s/1", last: true, more: 0, endedAt: new Date().toISOString(), answer: "3" };
+    const record = (said: string) => signed("/api/connector/chat/turn", pc, { ...fields, said });
+    expect((await record("1\n\n2")).status).toBe(400);
+    const done = await record("1");
+    expect(done.json.seqs).toHaveLength(2);
+    expect(done.json.seqs[0]).toBe(first.json.message.seq);
+    expect((await view()).jobs[0].state).toBe("mixed");
+  });
+
   it("only the owner can withdraw a waiting line and stop names just the running one", async () => {
     const { owner, base, send, desk, view, take } = await setup();
     await desk({ enabled: true, epoch: 0 });

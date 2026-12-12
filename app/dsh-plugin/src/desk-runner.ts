@@ -20,6 +20,7 @@ interface Attempt {
   sessionId: string;
   after: number;
   turn?: string;
+  mixed?: boolean;
 }
 interface Lane extends DeskBinding {
   enabled: boolean;
@@ -376,11 +377,20 @@ export class DeskRunner {
   }
 
   /** Only the actual user event in this remembered root establishes ownership. A new turn clears that proof synchronously. */
-  event(sessionId: string, type: string, turn: unknown, rpcId?: unknown): string | undefined {
+  event(sessionId: string, type: string, turn: unknown, rpcId?: unknown, other = false): string | undefined {
     for (const lane of this.lanes.values()) {
       const a = lane.attempt;
       if (!a || a.sessionId !== sessionId) continue;
-      if (type === "turn/start") this.claimed.delete(a);
+      if (type === "turn/start") {
+        this.claimed.delete(a);
+        if (a.turn === undefined) delete a.mixed;
+      }
+      if (type === "user/message" && other && !a.mixed) {
+        // A second occurrence is enough, even if the words look identical. The inbox id is still ours to remove,
+        // but cancellation is session-wide and would take the person's native work with it.
+        a.mixed = true;
+        this.save();
+      }
       if (type === "user/message" && rpcId === a.requestId && (typeof turn === "number" || typeof turn === "string")) {
         if (a.turn !== undefined && a.turn !== String(turn)) return undefined;
         a.turn = String(turn);
@@ -435,6 +445,10 @@ export class DeskRunner {
       }
       if (this.disposed) return;
       if (this.claimed.has(a) && lane.attempt === a) {
+        if (a.mixed) {
+          await this.exchange(lane.agentId, { requestId, report: "mixed" }, lane);
+          return;
+        }
         this.cancelling.add(a);
         await ctl.cancel({ sessionId });
       }
@@ -458,7 +472,7 @@ export class DeskRunner {
       if (this.claimed.has(a)) {
         this.clearLease(a);
         try {
-          if (!this.cancelling.has(a)) void Promise.resolve(this.controller().cancel({ sessionId: a.sessionId })).catch(() => {});
+          if (!a.mixed && !this.cancelling.has(a)) void Promise.resolve(this.controller().cancel({ sessionId: a.sessionId })).catch(() => {});
         } catch {
           // The controller may have gone first. Leave the attempt in place.
         }

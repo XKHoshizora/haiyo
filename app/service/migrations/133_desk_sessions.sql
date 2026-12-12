@@ -11,6 +11,9 @@ create table external_desk_sessions (
   unique (agent_id, connection_id, generation, session)
 );
 
+-- The reason a stop did not interrupt native work outlives the receipt that finishes the job.
+alter table external_desk_jobs add column mixed boolean not null default false;
+
 -- Down Migration
 lock table external_desk_sessions in access exclusive mode;
 do $$
@@ -19,4 +22,5 @@ begin
     raise exception '133 Down refused: desk session associations remain';
   end if;
 end $$;
+alter table external_desk_jobs drop column mixed;
 drop table external_desk_sessions;

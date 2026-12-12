@@ -391,10 +391,11 @@ export async function recordDeskTurn(t: Tx, access: OwnerChatAccess, binding: Ow
     [binding.agentId, access.connectionId, access.generation, notice.seq, session]);
   const stored: StoredMessage[] = [];
   let said = turn.said;
-  if (job && turn.more === 0) {
-    // The recorder joins additional typed lines with a blank line. Preserve those, but never append the send a second time.
-    if (said !== job.text && !said.startsWith(job.text + "\n\n")) throw new AppError(400, "invalid_request");
-    said = said.slice(job.text.length + 2);
+  if (job) {
+    // Only the matched occurrence belongs to this receipt. It fits in the first part (the send's own text limit);
+    // later parts can only continue the answer. A prefix match would silently link other input to this request.
+    if (said !== (turn.more === 0 ? job.text : "")) throw new AppError(400, "invalid_request");
+    said = "";
   }
   for (const text of pieces(said)) stored.push(await insertMessage(t, binding.conversationId, access.ownerId, "text", { text, desk: true }, null));
   for (const text of pieces(turn.answer)) stored.push(await insertMessage(t, binding.conversationId, binding.agentId, "text", { text, desk: true }, null));

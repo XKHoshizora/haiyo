@@ -56,6 +56,7 @@ export function DeskLine({ desk, job, msg, name, onJump }) {
     waiting: ["等电脑上线", "撤回", "withdraw"],
     handed: working,
     claimed: working,
+    mixed: ["这一轮里还有你在电脑上输入的内容，没有中断"],
     stopping: ["正在停止，已完成的操作不会撤销"],
     stopped: ["已停止，已完成的操作不会撤销"],
     topic: ["没发出：话题已经换了", "重新发送", "send"],
