@@ -962,6 +962,8 @@ interface FirstPlan {
   mayAsk: boolean;
   /** Milestone 2, R2: a lifted step's snapshot (`StepBasis`), written to the run with its admission (`errand_basis`). */
   step?: StepBasis;
+  /** X's model as resolved, before the limit on the step's own output. Only the final page is priced from it. */
+  pageModel?: Resolved;
   /** Agent friends: a friend chat's turn (`friendPlan`): its friendship, read again at admission. */
   friend?: FriendTurn;
 }
@@ -973,6 +975,7 @@ interface FirstPlan {
 interface StepPending {
   basis: PlanBasis;
   resolved: Resolved;
+  pageModel: Resolved;
   key: string;
   ratio: number;
   covers: number;
@@ -2582,7 +2585,9 @@ export class DbAgentPort implements AgentPort {
             const covered = await stepCovered(t, config, {
               ownerId: run.ownerId,
               runId: run.id,
-              resolved,
+              // The report has its own ceiling, which can be higher than the step's. Keep the same model and price
+              // snapshot for both. Only the step's actual hold below (and the step call itself) takes the step limit.
+              resolved: first.pageModel ?? resolved,
               // (As admission holds it, metering/admit.ts: the last call's room is reserved on a free-tier model only.)
               stepHoldMicro: maxCostMicro(resolved, held) + (resolved.tier === "free" ? lastCall : 0n),
               stepHeldTokens: held,
@@ -3502,6 +3507,7 @@ export class DbAgentPort implements AgentPort {
         names: n === null ? [] : [n.a, n.b, n.x, n.y].filter((s): s is string => typeof s === "string"),
         basis: basisOf(state, agent, levelOf(agent, state.lane, false)),
         resolved,
+        pageModel: found,
         key,
         ratio,
         covers: Number(state.covers_seq ?? 0),
@@ -3574,7 +3580,7 @@ export class DbAgentPort implements AgentPort {
         refs: null,
       });
       const fits = (loaded: LoadedContext): boolean => holdsNewest(loaded.entries, loaded.budget, loaded.planRatio);
-      const plain = { basis: p.basis, resolved, key: p.key, ratio: p.ratio, covers: p.covers, told: false, forOthers: false, social: null, mayAsk: false, step };
+      const plain = { basis: p.basis, resolved, pageModel: p.pageModel, key: p.key, ratio: p.ratio, covers: p.covers, told: false, forOthers: false, social: null, mayAsk: false, step };
       for (let weight = Number.POSITIVE_INFINITY; ; ) {
         // (P4, N7: a person errand reads its tagged thread alone, and is told of a person on the other side.)
         const person = p.person === true ? { person: true as const } : {};
