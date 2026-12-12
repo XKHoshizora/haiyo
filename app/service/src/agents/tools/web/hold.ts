@@ -61,8 +61,8 @@ export const SITE_SCOPE = "site";
 
 /**
  * What a pre-hold that held tells its caller: the site day its fuse counted, the estimate it held there, whether the day's
- * money reached 80 % of the fuse with it, and the run and the price it was held at (what its charge is lowered from once
- * the engine says what the call cost: `recordSearchCost`).
+ * money reached 80 % of the fuse with it, the run, the search's price and what was held for it (what its charge is until the
+ * engine says what the call cost, and then at most: `recordSearchCost`).
  */
 export interface HeldSearch {
   day: string;
@@ -71,7 +71,10 @@ export interface HeldSearch {
   at80: boolean;
   runId: string;
   priceMicro: bigint;
-  /** What was held for it on the owner's pots: the price, or the last of them (pool.ts `tool`); absent: the price. The most the owner pays of it. */
+  /**
+   * What was held for it on the owner's pots: the price, or the last of them (pool.ts `tool`); absent: the price. What it is charged
+   * (`web_charge_micro`) until the engine says less, and the most the owner pays of it.
+   */
   heldMicro?: bigint;
 }
 
@@ -115,31 +118,32 @@ export async function takeFuse(t: Tx, day: string, estimate: bigint, fuse: bigin
  * After the engine answered a search the pre-hold held (`held`), by what the engine said the call cost the site
  * (`actual`, Exa's `costDollars`; undefined: it said nothing), believed inside the trusted band — from a tenth of the
  * estimate (rounded up) to ten times it (pool.ts `inBand`, design-wallet-v3.md §5):
- * - the owner's charge for it (`web_charge_micro`, the price until now; settlement charges at most what was held for it) is lowered to the price scaled by the actual,
- *   rounded up, never above the price (pool.ts `searchCharge`) — only while its hold stands (`running`, not settled: a
- *   settled run keeps what it was charged, its `hold_micro` zeroed), under its row's lock;
+ * - the owner's charge for it — what was held for it (`heldMicro`: the price, or the last of the owner's points), which the pre-hold
+ *   added to `web_charge_micro` — is lowered to the lesser of that and the price scaled by the actual, rounded up, never above the
+ *   price (pool.ts `searchCharge`): `web_charge_micro` goes down by `max(0, held − charge)`, so each search owes the lesser of its own
+ *   charge and its own hold and one search's saving never pays another's shortfall — only while its hold stands (`running`, not
+ *   settled: a settled run keeps what it was charged, its `hold_micro` zeroed), under its row's lock;
  * - the day's money in the site's fuse takes the actual in place of the estimate, never below 0 (pool.ts `fuseCost`).
- * Outside the band, or with no figure, the price and the estimate stand: a bogus low figure neither undercharges the
+ * Outside the band, or with no figure, what was held and the estimate stand: a bogus low figure neither undercharges the
  * owner nor weakens the fuse. In one transaction, the run's row first and the fuse's last (the pre-hold's order).
  * `ignored`: a figure outside the band; `at80`: the correction marked 80 % of the fuse first today (an upward one only can).
  */
 export async function recordSearchCost(db: Db, held: HeldSearch, actual: bigint | undefined, fuse: bigint): Promise<{ ignored: boolean; at80: boolean }> {
   const figure = actual ?? null;
   const ignored = figure !== null && !inBand(held.estimateMicroUsd, figure);
+  // The owner's charge for THIS search is the lesser of what it is charged (the price scaled by the actual) and what was held for it
+  // (`heldMicro`: the price, or the last of the owner's points) — so one search's saving never pays another's shortfall.
   const charge = searchCharge(held.priceMicro, held.estimateMicroUsd, figure);
-  const lower = held.priceMicro - charge;
-  // What the owner owes of THIS search: the lesser of its charge and what was held for it (never another search's unused hold).
   const heldFor = held.heldMicro ?? held.priceMicro;
-  const owedLower = heldFor > charge ? heldFor - charge : 0n;
+  const lower = heldFor > charge ? heldFor - charge : 0n;
   const delta = fuseCost(held.estimateMicroUsd, figure) - held.estimateMicroUsd;
   if (lower === 0n && delta === 0n) return { ignored, at80: false };
   return db.tx(async (t) => {
     if (lower > 0n) {
       await t.query(
-        `update agent_runs set web_charge_micro = web_charge_micro - $2::bigint,
-                web_owed_micro = case when web_owed_micro is null then null else greatest(0, web_owed_micro - $3::bigint) end
+        `update agent_runs set web_charge_micro = web_charge_micro - $2::bigint
           where id = $1 and status = 'running' and hold_micro > 0 and money_rule = 1 and web_charge_micro >= $2::bigint`,
-        [held.runId, lower.toString(), owedLower.toString()],
+        [held.runId, lower.toString()],
       );
     }
     if (delta === 0n) return { ignored, at80: false };
@@ -166,11 +170,14 @@ export async function recordSearchCost(db: Db, held: HeldSearch, actual: bigint 
  *    (metering/others.ts `othersRoomFor`, admission's measure, under the account lock; `lane_budget`); and on the owner's pots beside every
  *    promise (pool.ts `tool`, class `AB` whatever the model's tier — the allowance first at settlement —, under the account lock) the
  *    price held whole when it fits, else the last of what they leave (owner's ruling 2026-12-13: while anything is left the next spend
- *    goes through; the rest of the price is forgiven at settlement); refused only when nothing is left (`no_points`);
+ *    goes through; the rest of the price is the site's, charged to no one and recorded nowhere); refused only when nothing is left
+ *    (`no_points`);
  * 3. today's money fuse of the whole site (`takeFuse`, at the configured estimate) — past it, refused (`site_fuse`, and
  *    all of the above given back);
- * 4. `web_searches + 1`, `web_charge_micro + price` (the search's cost as recorded), and `web_micro` and `hold_micro` each + what was
- *    held (the price, or the last of the pots: the most the owner is charged for it, settle.ts) on the run, in one statement.
+ * 4. `web_searches + 1`, and `web_micro`, `web_charge_micro` and `hold_micro` each + what was held (the price, or the last of the
+ *    pots): what the search is charged until the engine says less (`recordSearchCost`), so the run's `web_charge_micro` never passes
+ *    its `web_micro` (migration 066's `agent_runs_web_charge`) — on the run, in one statement. The rest of the price is recorded
+ *    nowhere on the run or its usage record (the site's fuse counts the search's real cost).
  * Throws `SearchRefused` for a refusal (the caller's transaction then rolls back); else what the fuse held (`HeldSearch`).
  */
 export async function holdSearch(
@@ -231,12 +238,12 @@ export async function holdSearch(
   const taken = await takeFuse(t, day, estimate, fuse);
   if (taken === null) throw new SearchRefused("site_fuse");
   await t.query(
-    // `web_charge_micro` is the search's price (its cost as recorded); `web_micro`, what is held for it and the most the owner pays of it.
-    `update agent_runs set web_searches = web_searches + 1, web_micro = web_micro + $3::bigint, web_charge_micro = web_charge_micro + $2::bigint,
-            hold_micro = hold_micro + $3::bigint,
-            web_owed_micro = coalesce(web_owed_micro, web_charge_micro) + $3::bigint
+    // What is held for it — the price, or the last of the owner's points — is also what it is charged until the engine says less: the
+    // rest of the price is the site's and is recorded nowhere on the run (the site's fuse counts its real cost).
+    `update agent_runs set web_searches = web_searches + 1, web_micro = web_micro + $2::bigint, web_charge_micro = web_charge_micro + $2::bigint,
+            hold_micro = hold_micro + $2::bigint
       where id = $1`,
-    [o.run.id, price.toString(), part.promised.toString()],
+    [o.run.id, part.promised.toString()],
   );
   return { day, estimateMicroUsd: estimate, at80: taken.at80, runId: o.run.id, priceMicro: price, heldMicro: part.promised };
 }

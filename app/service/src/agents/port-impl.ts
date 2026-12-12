@@ -4429,7 +4429,8 @@ export class DbAgentPort implements AgentPort {
         // Its owner's account was disabled (design §3, boundary Worker: checked before each round): no next call. The disable marked the run
         // (`stopPersonWork`), so its end is recorded as an ended access; this stops a round the mark has not reached in this process.
         if (row.owner_disabled) return "stop";
-        // What its searches are charged so far (tools/web/hold.ts: their actual once the engine said it, else their price).
+        // What its searches are charged so far (tools/web/hold.ts: each what was held for it — its price, or the last of the owner's
+        // points —, lowered to its actual once the engine said it).
         const searchedCharge = BigInt(row.web_charge);
         // The prices the reply was admitted at (as settlement prices it, metering/prices.ts `admittedPrice`): a price changed in the back
         // office since reaches only replies that start after it.

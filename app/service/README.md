@@ -8327,7 +8327,8 @@ row every pre-hold shares, never held while an account is waited for):
    is settled, the nominal points of the owner's own key, and those holds); and on the pool, class `AB` whatever the model's
    tier, beside every promise (`pool.ts` `tool`), the price held whole when it fits, else the last of what the pots leave —
    the owner's ruling of 2026-12-13: while anything is left the next spend goes through and may cost more than is left (the
-   rest of its price forgiven at settlement), so no remainder is left that nothing can use, and afterwards the owner sees 0 —;
+   rest of its price is the site's: charged to no one and recorded nowhere, not even as forgiven), so no remainder is left
+   that nothing can use, and afterwards the owner sees 0 —;
    refused only when nothing is left, its hold as it was. Such a hold counts as any hold: a reply of the owner's
    may be held back at admission behind a provider model's reply that holds its searches (Money that does not block),
    and settles under the account lock, so the reply is claimed once it ends;
@@ -8336,22 +8337,26 @@ row every pre-hold shares, never held while an account is waited for):
    past `siteUsdPerDay` is refused (one statement; two connections racing for its last search are put in order by the
    row's lock); the metric `web_site_fuse` (`share: 80`) says it once a site day when 80 % of it is first reached
    (`warned_80`). This is the operator's cost insurance, not a rule for users: a user's bound is their points;
-4. `agent_runs.web_searches + 1`, `web_charge_micro + price` (the search's cost as recorded), and `web_micro` and `hold_micro`
-   each + what was held (the price, or the last of the pots: the most the owner is charged for it), in one statement.
+4. `agent_runs.web_searches + 1`, and `web_micro`, `web_charge_micro` and `hold_micro` each + what was held (the price, or
+   the last of the pots) — what the search is charged until the engine says less, so a run's `web_charge_micro` never passes
+   its `web_micro` (migration 066's check) — in one statement. The rest of a price held short is recorded nowhere on the run
+   (the site's fuse counts the search's real cost).
 *The actual* (`hold.ts` `recordSearchCost`; design-wallet-v3.md §5): when the engine says what the call cost (Exa's
 `costDollars`, rounded up to a micro-USD) and that is inside the trusted band — from a tenth of the estimate (rounded up)
-to ten times it —, the owner's charge for the search is lowered to the price scaled by it, rounded up and never above
-the price (`web_charge_micro`, only while the run's hold stands), and the fuse takes it in place of the estimate; outside
-the band, or with no figure, the price and the estimate stand (a bogus low figure neither undercharges the owner nor
-weakens the fuse; the metric `web_cost_ignored` says so). The run's row is taken first, the fuse's last.
+to ten times it —, the owner's charge for the search is lowered to the lesser of what was held for it and the price scaled
+by it, rounded up and never above the price (`web_charge_micro`, lowered by what was held less that, only while the run's
+hold stands): each search owes the lesser of its own charge and its own hold, so one search's saving never pays another's
+shortfall. The fuse takes the actual in place of the estimate. Outside the band, or with no figure, what was held and the
+estimate stand (a bogus low figure neither undercharges the owner nor weakens the fuse; the metric `web_cost_ignored` says
+so). The run's row is taken first, the fuse's last.
 The change sweep deletes counter days more than a week old.
 Refused at any step, the transaction rolls back (a counter taken is given back), the engine is not called and the reply
 goes on. Past the pre-hold the count and the charge stand whatever happens — the engine failing, timing out, finding
 nothing, the reply stopped, the service closing, the worker dropping the call's outcome: the vendor was called. Extension
 counts the searches at their charge with what the reply has spent, outside the model's clip (a provider model's reply:
 with its lane's budgets, so one whose searches reached a budget makes its next call its last); settlement charges the
-model's cost up to its part of the hold and the searches at `web_charge_micro` up to what was held for them (`web_micro`; the rest
-forgiven, `forgiven_micro`) by the pool's rule (The pool: on `AB`,
+model's cost up to its part of the hold and the searches at `web_charge_micro` (never above what was held for them,
+`web_micro`: nothing of them is over) by the pool's rule (The pool: on `AB`,
 the allowance first; a provider model's searches alone), records `cost_micro` as the model's cost and the searches'
 charge, and the usage record keeps `web_searches` and `web_micro` — the searches' charge — so every lane budget, which
 sums what was charged, counts a search once it is settled,
@@ -8435,12 +8440,16 @@ allowance — and recorded as such (`forgiven_micro`):
   round, a draft) — what could not be reserved at the time is the site's, even when the pots have points again by the
   time it settles (The pool); by the old rule (a run the old code admitted), whatever of an allowance charge exceeds what
   is left of that day's allowance (not moved to the balance, nor to the next day);
-- what a web search or a picture costs beyond what was held for it: one that found less than its price left on the pots
-  is held the last of them and goes through (the owner's ruling of 2026-12-13), charged at most that — the pots end at 0,
-  never below for it (a picture keeps no usage record: its `image_generations` row says what was reserved and charged);
 - all of it when the reply could not be stored for the service's own reasons (run error `busy`: the record keeps the
   true cost), and for a run recovered at start-up (settled on no tokens at all: whatever the upstream reported died with
   the process).
+
+Not forgiveness, and recorded nowhere: what of a web search's or a picture's price was not held for it. One that found less
+than its price left on the pots is held the last of them and goes through (the owner's ruling of 2026-12-13), and is charged
+that (a search less, when the engine says it cost less: A web search's price) — the pots end at 0, never below for it. Its
+usage record carries what it was charged (`cost_micro`, `web_micro`), and the rest of its price is the site's (the site's
+fuse counts the search's real cost); a picture keeps no usage record: its `image_generations` row says what was reserved and
+charged.
 
 **The debt bound.** However many replies and drafts you start at once — and whatever an upstream reports, since nothing
 is charged above what was held for it (Extension, Forgiveness) — what your calls take a pot below zero is bounded, by a
@@ -8498,7 +8507,7 @@ settlement. An owner with no Agent left at the settlement has nothing recorded (
 in the log (Metrics in the log), never with an owner, an Agent or an amount.
 
 **Records.** Every call appends one usage record (who, which Agent, which source and model, tokens, whether
-`estimated`, the true cost, and how much of it the allowance, the balance and forgiveness took — the three always add up
+`estimated`, the true cost — of a web search held for the last of the points, what it was charged (Forgiveness) —, and how much of it the allowance, the balance and forgiveness took — the three always add up
 to the cost —, outcome, `money_rule`, the rule it was settled by, and `debt_micro`, what of its balance charge was a paid
 reply's own debt; a run that ended before it was admitted leaves a
 record with neither source nor model, costing nothing); the database holds at most one per run. Every change of a balance is one ledger entry: `grant` and `adjust`

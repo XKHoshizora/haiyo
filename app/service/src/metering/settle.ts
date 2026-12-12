@@ -61,8 +61,6 @@ interface SettleRow extends PoolColumns {
   web_searches: number;
   web_micro: string;
   web_charge: string;
-  /** What its searches owe: each the lesser of its charge and what was held for it (migration 132); null: a run without it. */
-  web_owed: string | null;
   /** The unit prices it was admitted at (prices.ts `ADMITTED_PRICE_SQL`); null for a provider's run and one admitted before them. */
   admitted_in: string | null;
   admitted_out: string | null;
@@ -77,8 +75,6 @@ interface Taken {
   debtMicro: bigint;
   /** The searches' part of the cost: their price (rule 0), what they are charged (rule 1). */
   webMicro: bigint;
-  /** Of `freeMicro + balanceMicro`, the searches' (rule 1: at most what was held for them); null by the old rule. */
-  webChargedMicro: bigint | null;
   after: Settled["after"];
 }
 
@@ -98,7 +94,8 @@ interface Taken {
  *   is charged, and that is logged (`log.warn`, with the run and the model). Its web searches' part is added.
  * - Charged, by the pool's rule (`money_rule` 1, `settlePooled`; design-wallet-v3.md §4): the model's cost up to what the
  *   run held for it, the rest forgiven (an upstream that reports more is wrong), and its searches at what they are
- *   charged (`web_charge_micro`: their actual, at most their price). Per class within the run — the model's of its tier
+ *   charged (`web_charge_micro`: each the lesser of its price scaled by its actual and what was held for it — its
+ *   price, or the last of the owner's points —, so never above what was held for them: tools/web/hold.ts). Per class within the run — the model's of its tier
  *   class, the searches' `AB` — what is covered by the run's promise is charged from the class's pots: `B` the balance,
  *   `AB` the allowance first (A's spare beside the old code's open rows on it), then the balance; what is over is the
  *   tier's: a free-tier over forgiven, a paid-tier one a debt on the balance (in others' lanes too while Q4 is open). The
@@ -132,7 +129,7 @@ export async function settle(
   assertCount("settle: fallback.outputChars", fallback.outputChars);
   const { rows } = await t.query<SettleRow>(
     `select owner_id, agent_id, purpose, source, model, lane, charge_to, hold_micro::text, input_estimate, ratio_key, web_searches, web_micro::text,
-            web_charge_micro::text as web_charge, web_owed_micro::text as web_owed, id, money_rule, hold_micro::text as hold, web_micro::text as web, hold_over_micro::text as over,
+            web_charge_micro::text as web_charge, id, money_rule, hold_micro::text as hold, web_micro::text as web, hold_over_micro::text as over,
             ${ADMITTED_PRICE_SQL}
        from agent_runs where id = $1 for update`,
     [runId],
@@ -166,15 +163,13 @@ export async function settle(
 
   const inserted = await t.query<{ id: string }>(
     `insert into usage_records (owner_id, agent_id, run_id, purpose, source, model, input_tokens, output_tokens, estimated,
-                                cost_micro, free_micro, balance_micro, memory_micro, forgiven_micro, outcome, web_searches, web_micro, money_rule, debt_micro,
-                                web_charged_micro)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+                                cost_micro, free_micro, balance_micro, memory_micro, forgiven_micro, outcome, web_searches, web_micro, money_rule, debt_micro)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
      returning id::text`,
     [
       run.owner_id, run.agent_id, runId, run.purpose, run.source, run.model, input, output, !reported || !priced,
       cost.toString(), taken.freeMicro.toString(), taken.balanceMicro.toString(), taken.memoryMicro.toString(), forgivenMicro.toString(), outcome,
       run.web_searches, taken.webMicro.toString(), Number(run.money_rule), taken.debtMicro.toString(),
-      taken.webChargedMicro === null ? null : taken.webChargedMicro.toString(),
     ],
   );
   if (taken.balanceMicro > 0n) await applyLedger(t, run.owner_id, -taken.balanceMicro, "usage", null, inserted.rows[0]!.id);
@@ -214,13 +209,13 @@ export async function useFree(t: Tx, config: Pick<Config, "siteTimezone">, owner
 
 /**
  * The pool's money step (`money_rule` 1; pool.ts `settle`): the run's parts (wallet.ts `partsOf`) charged per class —
- * the model's cost up to its part's hold, the searches at `web_charge_micro` up to what was held for them (`web_micro`) — against the owner's pots beside every
+ * the model's cost up to its part's hold, the searches at `web_charge_micro` — against the owner's pots beside every
  * other running run's parts, under the account lock. A run holding nothing on the pots (not admitted, a provider run
  * without searches) charges nothing and takes no lock.
  */
 async function settlePooled(t: Tx, config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "memory"> & Partial<Pick<Config, "images">>, run: SettleRow, modelCost: bigint, now: Date, forgiveAll: boolean): Promise<Taken> {
   const webCharge = BigInt(run.web_charge);
-  const nothing: Taken = { freeMicro: 0n, balanceMicro: 0n, memoryMicro: 0n, debtMicro: 0n, webMicro: webCharge, webChargedMicro: 0n, after: null };
+  const nothing: Taken = { freeMicro: 0n, balanceMicro: 0n, memoryMicro: 0n, debtMicro: 0n, webMicro: webCharge, after: null };
   if (run.charge_to === "memory") {
     const charged = forgiveAll ? 0n : min(modelCost, BigInt(run.hold_micro));
     return { ...nothing, memoryMicro: await takeMemory(t, config, run.owner_id, charged, now) };
@@ -231,10 +226,7 @@ async function settlePooled(t: Tx, config: Pick<Config, "freeDailyMicro" | "site
   const others = await readParts(t, run.owner_id, run.id, ledgerForMoney(config));
   const modelPart = run.charge_to === null ? null : mine[0]!;
   const modelCharge = forgiveAll || modelPart === null ? 0n : min(modelCost, modelPart.promised + modelPart.over);
-  // The searches at what they are charged, up to what was held for them (a search that found less than its price left on the pots held
-  // only that: tools/web/hold.ts); the rest is forgiven, as `cost − taken` records it.
-  const webHeld = min(BigInt(run.web_micro), BigInt(run.hold_micro));
-  const searches = forgiveAll ? 0n : min(run.web_owed === null ? webCharge : BigInt(run.web_owed), webHeld);
+  const searches = forgiveAll ? 0n : webCharge;
   // One charge per class: the model's of its class, the searches' AB (the same class as a free-tier model's).
   const byClass = new Map<PayClass, bigint>();
   if (modelPart !== null) byClass.set(modelPart.cls, modelCharge);
@@ -242,7 +234,7 @@ async function settlePooled(t: Tx, config: Pick<Config, "freeDailyMicro" | "site
   const charges: Charge[] = [...byClass].map(([cls, cost]) => ({ cls, cost }));
   const s = settlePool(pots, [...others, ...mine], run.id, charges, (cls) => excessRule(cls, run.lane, OTHERS_NEVER_BELOW_ZERO));
   await useFree(t, config, run.owner_id, s.fromA, now);
-  return { freeMicro: s.fromA, balanceMicro: s.fromB, memoryMicro: 0n, debtMicro: s.debt, webMicro: webCharge, webChargedMicro: searches, after: { freeUsedMicro, balanceMicro: pots.B } };
+  return { freeMicro: s.fromA, balanceMicro: s.fromB, memoryMicro: 0n, debtMicro: s.debt, webMicro: webCharge, after: { freeUsedMicro, balanceMicro: pots.B } };
 }
 
 /**
@@ -254,7 +246,7 @@ async function settlePooled(t: Tx, config: Pick<Config, "freeDailyMicro" | "site
  */
 async function settleLegacy(t: Tx, config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "memory">, run: SettleRow, modelCost: bigint, now: Date, forgiveAll: boolean): Promise<Taken> {
   const web = BigInt(run.web_micro);
-  const taken: Taken = { freeMicro: 0n, balanceMicro: 0n, memoryMicro: 0n, debtMicro: 0n, webMicro: web, webChargedMicro: null, after: null };
+  const taken: Taken = { freeMicro: 0n, balanceMicro: 0n, memoryMicro: 0n, debtMicro: 0n, webMicro: web, after: null };
   if (run.charge_to === null) return taken;
   const modelHold = BigInt(run.hold_micro) - web > 0n ? BigInt(run.hold_micro) - web : 0n;
   const charged = forgiveAll ? 0n : min(modelCost, modelHold) + web;

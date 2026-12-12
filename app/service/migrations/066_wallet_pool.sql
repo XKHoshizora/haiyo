@@ -6,7 +6,7 @@
 -- balance only), no new value: 038's check is unchanged.
 -- `hold_over_micro`: of the model's part of `hold_micro`, what was held beyond what the pots could cover then (a reply
 -- that started alone past them, or a last round); `web_charge_micro`: what the run's searches are to be charged — the
--- price at each pre-hold, lowered after the engine to its actual (never above the price (until migration 132 also never above `web_micro`)).
+-- price at each pre-hold, lowered after the engine to its actual (never above the price, so never above `web_micro`).
 -- The model's part promised is `hold_micro − web_micro − hold_over_micro`. Every writer raises `hold_micro` and
 -- `hold_over_micro` in one statement; the checks keep the three in their bounds while a hold stands (`hold_micro` is
 -- zeroed at settlement, the rest kept as the record of what was held). Old code writes none of the new columns: their

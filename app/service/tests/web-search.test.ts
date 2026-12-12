@@ -472,12 +472,12 @@ describe("the pre-hold's money (the pool: the price, or the last of what is left
   });
 
   it("the pool: what the allowance and the balance leave beside every promise — the price whole when it fits, else the last of it (owner's ruling 2026-12-13); refused only when nothing is left; a paid reply's search may take the allowance (Q3)", async () => {
-    // The allowance used up, a balance of 2.5 of which the reply's model is promised 2: 0.5 left, less than the price — held, the 0.5;
-    // its price stays its charge as recorded (`web_charge_micro`), what was held the most it is charged.
+    // The allowance used up, a balance of 2.5 of which the reply's model is promised 2: 0.5 left, less than the price — held, the 0.5,
+    // and that is also its charge (`web_charge_micro`); the rest of the price is the site's, recorded nowhere on the run.
     const r = await admitted("monc", PAID, 2_500_000n, 3n * POINT);
     await preHold(r, webConfig());
     expect(await runRow(r.runId)).toEqual({ hold: (2n * POINT + 500_000n).toString(), web_searches: 1, web_micro: "500000" });
-    expect(await chargeOf(r.runId)).toBe(PRICE.toString());
+    expect(await chargeOf(r.runId)).toBe("500000");
     expect(await countOf(SITE_SCOPE)).toBe(1);
     // Nothing left now: the next is refused, the hold, the count and the fuse as they were.
     await expect(preHold(r, webConfig())).rejects.toMatchObject({ by: "no_points", why: WEB_NO_MONEY });
@@ -487,13 +487,14 @@ describe("the pre-hold's money (the pool: the price, or the last of what is left
     await grant(db, r.owner.id, POINT);
     await preHold(r, webConfig());
     expect(await runRow(r.runId)).toEqual({ hold: (2n * POINT + 500_000n + PRICE).toString(), web_searches: 2, web_micro: (500_000n + PRICE).toString() });
+    expect(await chargeOf(r.runId)).toBe((500_000n + PRICE).toString());
     // The allowance untouched: the same reply's search is held whole on it, though the balance beside the model could not cover it.
     const s = await admitted("moncc", PAID, 2_500_000n);
     await preHold(s, webConfig());
     expect(await runRow(s.runId)).toEqual({ hold: (2n * POINT + PRICE).toString(), web_searches: 1, web_micro: PRICE.toString() });
   });
 
-  it("the free allowance: a search is paid from it up to the last of it — that charged, the rest of the price forgiven (the record says so); with nothing left beside the model's promise, refused", async () => {
+  it("the free allowance: a search is paid from it up to the last of it — that charged and recorded, the rest of the price the site's and not recorded; with nothing left beside the model's promise, refused", async () => {
     // The day's 3, 1 used: the free-tier reply's model is promised the 2 left — nothing for a search.
     const r = await admitted("mond", FREE, 0n, POINT);
     await expect(preHold(r, webConfig())).rejects.toMatchObject({ by: "no_points", why: WEB_NO_MONEY });
@@ -502,18 +503,20 @@ describe("the pre-hold's money (the pool: the price, or the last of what is left
     await setFreeUsed(r.owner.id, 300_000n);
     await preHold(r, webConfig());
     expect(await runRow(r.runId)).toEqual({ hold: (2n * POINT + 700_000n).toString(), web_searches: 1, web_micro: "700000" });
-    // Settled: the model at its cost, the search at what was held for it; its cost is recorded whole and the rest of it is forgiven.
+    expect(await chargeOf(r.runId)).toBe("700000");
+    // Settled: the model at its cost, the search at what was held for it — recorded so (cost and `web_micro`); nothing of the search is
+    // forgiven: the rest of its price is the site's and recorded nowhere.
     const config = webConfig();
     const usage = { inputTokens: 500, outputTokens: 10 };
     await db.tx((t) => settle(t, config, r.runId, usage, { inputChars: 0, outputChars: 0 }, "done", new Date(), { log: app.log }));
     const model = costOf(usage);
     expect(await recordOf(r.runId)).toMatchObject({
-      cost: (model + PRICE).toString(),
+      cost: (model + 700_000n).toString(),
       free: (model + 700_000n).toString(),
       balance: "0",
-      forgiven: (PRICE - 700_000n).toString(),
+      forgiven: "0",
       web_searches: 1,
-      web_micro: PRICE.toString(),
+      web_micro: "700000",
     });
   });
 
@@ -524,34 +527,38 @@ describe("the pre-hold's money (the pool: the price, or the last of what is left
     const usage = { inputTokens: 500, outputTokens: 10 };
     await db.tx((t) => settle(t, config, r.runId, usage, { inputChars: 0, outputChars: 0 }, "done", new Date(), { log: app.log }));
     const model = costOf(usage);
-    expect(await recordOf(r.runId)).toMatchObject({ cost: (model + PRICE).toString(), balance: (model + 500_000n).toString(), free: "0", forgiven: (PRICE - 500_000n).toString() });
+    // The record: the model's cost and what the search was charged (the 0.5 held), nothing forgiven; the rest of its price is not recorded.
+    expect(await recordOf(r.runId)).toMatchObject({ cost: (model + 500_000n).toString(), balance: (model + 500_000n).toString(), free: "0", forgiven: "0", web_micro: "500000" });
     const page = (await api(app, r.owner, "GET", "/api/usage")).json;
     expect(page.recentWeb).toEqual([{ agentId: r.agent.agentId, searches: 1, points: "0.5" }]);
     expect(page.recent).toEqual([expect.objectContaining({ agentId: r.agent.agentId, purpose: "reply", points: formatPoints(model) })]);
   });
 
-  it("a search held for less than its price whose actual comes back lower: charged the lower of the actual's charge and what was held — never more than was held, nothing forgiven that need not be", async () => {
+  it("a search held for less than its price whose actual comes back lower: charged and recorded at the lower of the actual's charge and what was held — never more than was held; the rest of the price the site's, not recorded", async () => {
     const config = webConfig();
     for (const [name, actual, charged] of [
-      // Half the estimate: the charge falls to 385 175, under the 500 000 held — charged that, nothing forgiven.
+      // Half the estimate: the charge falls to 385 175, under the 500 000 held — charged that.
       ["mona_low", 1000n, 385_175n],
-      // Nine tenths: 693 315, above the 500 000 held — charged the 500 000, the rest forgiven.
+      // Nine tenths: 693 315, above the 500 000 held — charged the 500 000; the rest of it is the site's.
       ["mona_mid", 1800n, 500_000n],
       // No figure: the price stands — charged the 500 000 held.
       ["mona_none", undefined, 500_000n],
     ] as const) {
       const r = await admitted(name, PAID, 2_500_000n, 3n * POINT);
       const held = await heldSearch(r, config);
-      expect(held.priceMicro).toBe(PRICE);
+      expect([held.priceMicro, held.heldMicro]).toEqual([PRICE, 500_000n]);
       expect(await runRow(r.runId)).toMatchObject({ web_searches: 1, web_micro: "500000" });
+      expect(await chargeOf(r.runId)).toBe("500000");
       await recordSearchCost(db, held, actual, BigInt(COST) * 12n);
+      // Each the lesser of the actual's charge (the price when the engine says nothing) and what was held.
       const lowered = actual === undefined ? PRICE : searchCharge(PRICE, BigInt(COST), actual);
-      expect([name, await chargeOf(r.runId)]).toEqual([name, lowered.toString()]);
+      expect([name, lowered < 500_000n ? lowered : 500_000n]).toEqual([name, charged]);
+      expect([name, await chargeOf(r.runId)]).toEqual([name, charged.toString()]);
       await db.tx((t) => settle(t, config, r.runId, { inputTokens: 500, outputTokens: 10 }, { inputChars: 0, outputChars: 0 }, "done", new Date(), { log: app.log }));
       const model = costOf({ inputTokens: 500, outputTokens: 10 });
       expect([name, await recordOf(r.runId)]).toMatchObject([
         name,
-        { cost: (model + lowered).toString(), balance: (model + charged).toString(), free: "0", forgiven: (lowered - charged).toString(), web_micro: lowered.toString() },
+        { cost: (model + charged).toString(), balance: (model + charged).toString(), free: "0", forgiven: "0", web_micro: charged.toString() },
       ]);
       // The balance: 2.5 less what was charged, never below 0 for the search.
       expect([name, BigInt((await db.query<{ b: string }>("select balance_micro::text as b from accounts where principal_id = $1", [r.owner.id])).rows[0]!.b)]).toEqual([
@@ -571,30 +578,33 @@ describe("the pre-hold's money (the pool: the price, or the last of what is left
     const second = await heldSearch(r, config);
     expect([second.priceMicro, second.heldMicro]).toEqual([PRICE, 100_000n]);
     expect(await runRow(r.runId)).toMatchObject({ web_searches: 2, web_micro: (PRICE + 100_000n).toString() });
-    // The first cost the site half its estimate: its charge falls to 385 175. The second says nothing: its price stands, 0.1 held for it.
+    // Held as charged: the first's price, the second's 0.1.
+    expect(await chargeOf(r.runId)).toBe((PRICE + 100_000n).toString());
+    // The first cost the site half its estimate: its charge falls to 385 175. The second says nothing: its price stands, but only the 0.1
+    // held for it is owed — the first's unused 385 175 does not pay the rest of the second's price.
     await recordSearchCost(db, first, 1000n, BigInt(COST) * 12n);
     await recordSearchCost(db, second, undefined, BigInt(COST) * 12n);
-    expect(await chargeOf(r.runId)).toBe((385_175n + PRICE).toString());
+    const owed = 385_175n + 100_000n;
+    expect(await chargeOf(r.runId)).toBe(owed.toString());
     await db.tx((t) => settle(t, config, r.runId, { inputTokens: 500, outputTokens: 10 }, { inputChars: 0, outputChars: 0 }, "done", new Date(), { log: app.log }));
     const model = costOf({ inputTokens: 500, outputTokens: 10 });
-    const owed = 385_175n + 100_000n;
-    expect(await recordOf(r.runId)).toMatchObject({ balance: (model + owed).toString(), free: "0", forgiven: (PRICE - 100_000n).toString() });
+    expect(await recordOf(r.runId)).toMatchObject({ cost: (model + owed).toString(), balance: (model + owed).toString(), free: "0", forgiven: "0", web_micro: owed.toString() });
     expect(BigInt((await db.query<{ b: string }>("select balance_micro::text as b from accounts where principal_id = $1", [r.owner.id])).rows[0]!.b)).toBe(start - model - owed);
   });
 
-  it("a reply with a search held for less than its price that fails, or is forgiven whole: settles without error — the search charged at most what was held, or nothing", async () => {
+  it("a reply with a search held for less than its price that fails, or is forgiven whole: settles without error — the search charged what was held, or nothing", async () => {
     const config = webConfig();
-    // Failed with no output: the model costs nothing; the search stands, at what was held.
+    // Failed with no output: the model costs nothing; the search stands, at what was held (the rest of its price is not recorded).
     const f = await admitted("monh_failed", PAID, 2_500_000n, 3n * POINT);
     await preHold(f, config);
     await db.tx((t) => settle(t, config, f.runId, { inputTokens: 500, outputTokens: 0 }, { inputChars: 0, outputChars: 0 }, "failed", new Date(), { log: app.log }));
-    expect(await recordOf(f.runId)).toMatchObject({ cost: PRICE.toString(), balance: "500000", free: "0", forgiven: (PRICE - 500_000n).toString(), web_searches: 1 });
-    // Our own failure (`busy`): all of it forgiven, the search too; the count stands.
+    expect(await recordOf(f.runId)).toMatchObject({ cost: "500000", balance: "500000", free: "0", forgiven: "0", web_searches: 1, web_micro: "500000" });
+    // Our own failure (`busy`): all of it forgiven, the search's 0.5 too; the count stands.
     const b = await admitted("monh_busy", PAID, 2_500_000n, 3n * POINT);
     await preHold(b, config);
     await db.tx((t) => settle(t, config, b.runId, { inputTokens: 500, outputTokens: 10 }, { inputChars: 0, outputChars: 0 }, "failed", new Date(), { forgiveAll: true, log: app.log }));
     const model = costOf({ inputTokens: 500, outputTokens: 10 });
-    expect(await recordOf(b.runId)).toMatchObject({ cost: (model + PRICE).toString(), balance: "0", free: "0", forgiven: (model + PRICE).toString(), web_searches: 1, web_micro: PRICE.toString() });
+    expect(await recordOf(b.runId)).toMatchObject({ cost: (model + 500_000n).toString(), balance: "0", free: "0", forgiven: (model + 500_000n).toString(), web_searches: 1, web_micro: "500000" });
     // Both: the hold released, the balance as it was less what was charged.
     for (const [r, left] of [
       [f, 2_000_000n],

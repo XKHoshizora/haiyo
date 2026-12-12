@@ -13,13 +13,13 @@ const RECENT_DAYS = 7;
 
 /**
  * What a usage record's web searches were charged (lane websearch2): the record's `web_micro` is the searches' charge —
- * their price (an old code's record, `money_rule` 0) or their actual (`web_charge_micro`, the pool's) —, counted here up to
- * what the record charged at all: less when the whole record was forgiven (our own failure), or, by the old rule, ran past
- * the day's free allowance. Since the owner's ruling of 2026-12-13 a search may be held for less
- * than its charge (the last of the owner's points) and is charged only what was held: such a record carries the figure itself
- * (`web_charged_micro`, migration 132; null on older records, read by the formula).
+ * their price (an old code's record, `money_rule` 0) or what they are charged (`web_charge_micro`, the pool's: each search
+ * the lesser of its price scaled by its actual and what was held for it — its price, or the last of the owner's points: tools/web/hold.ts) — and
+ * it is always covered by what the run held for them (never over), so it is that charge up to what the record charged at
+ * all: less only when the whole record was forgiven (our own failure), or, by the old rule, ran past the day's free
+ * allowance.
  */
-const WEB_CHARGED = "coalesce(web_charged_micro, least(web_micro, free_micro + balance_micro))";
+const WEB_CHARGED = "least(web_micro, free_micro + balance_micro)";
 
 const usageResponse = z.object({
   tier: z.string(),

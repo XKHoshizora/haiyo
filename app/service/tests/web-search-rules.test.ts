@@ -343,7 +343,7 @@ describe("a provider model's reply pays for its searches from the owner's points
     expect(await siteCount()).toBe(0);
   });
 
-  it("the last of the points (owner's ruling 2026-12-13): 0.2 of the allowance and 0.3 of the balance left, less than the price — the search is made and charged the 0.5, both pots at 0 and never below, the rest of its price forgiven (recorded); the next search, in the same reply or the next, finds nothing and is refused", async () => {
+  it("the last of the points (owner's ruling 2026-12-13): 0.2 of the allowance and 0.3 of the balance left, less than the price — the search is made and charged the 0.5, both pots at 0 and never below, the rest of its price the site's (not recorded); the next search, in the same reply or the next, finds nothing and is refused", async () => {
     const gateway = scriptedGateway();
     const engine = fakeEngine();
     const { worker } = webWorker(gateway, engine);
@@ -358,8 +358,8 @@ describe("a provider model's reply pays for its searches from the owner's points
     expect(metricLines("web_refused_no_points")).toHaveLength(1);
     const run = await lastRun(agent.id);
     expect([run.status, run.charge_to, run.web_searches]).toEqual(["done", null, 1]);
-    // Its cost recorded whole; charged the 0.5 left, the allowance first; the rest forgiven.
-    expect(await recordOf(run.id)).toMatchObject({ source: "provider", cost: PRICE.toString(), free: "200000", balance: "300000", forgiven: (PRICE - 500_000n).toString(), web_searches: 1, web_micro: PRICE.toString() });
+    // Charged and recorded at the 0.5 left, the allowance first, nothing forgiven; the rest of its price is the site's, recorded nowhere.
+    expect(await recordOf(run.id)).toMatchObject({ source: "provider", cost: "500000", free: "200000", balance: "300000", forgiven: "0", web_searches: 1, web_micro: "500000" });
     expect([await freeUsed(owner.id), await balanceOf(owner.id)]).toEqual([FREE_DAY, 0n]);
     // What the owner reads: the search's line and the reply's via say what was charged — the 0.5.
     expect((await api(app, owner, "GET", "/api/usage")).json.recentWeb).toEqual([{ agentId: agent.id, searches: 1, points: "0.5" }]);
@@ -413,7 +413,8 @@ describe("no cap per owner: the points are the bound", () => {
     const engine = fakeEngine();
     const { worker } = webWorker(gateway, engine);
     // 25 × 0.77035 = 19.25875 of the 3 + 17 the two pots hold: the free allowance pays its 3 points first, the balance
-    // the other 16.25875; the 26th finds 0.74125 left, less than its price — made on it (owner's ruling 2026-12-13), the rest forgiven.
+    // the other 16.25875; the 26th finds 0.74125 left, less than its price — made on it (owner's ruling 2026-12-13) and
+    // charged and recorded at it; the rest of its price is the site's, recorded nowhere.
     const { owner, agent, own } = await owned("capd", "provider", 17n * POINT);
     for (let n = 1; n <= 26; n++) {
       await say(owner, own, `第${n}次`);
@@ -422,7 +423,7 @@ describe("no cap per owner: the points are the bound", () => {
     expect(engine.queries).toHaveLength(26);
     const last = 20n * POINT - 25n * PRICE;
     expect(last).toBe(741_250n);
-    expect(await recordOf((await lastRun(agent.id)).id)).toMatchObject({ cost: PRICE.toString(), free: "0", balance: last.toString(), forgiven: (PRICE - last).toString(), web_micro: PRICE.toString() });
+    expect(await recordOf((await lastRun(agent.id)).id)).toMatchObject({ cost: last.toString(), free: "0", balance: last.toString(), forgiven: "0", web_micro: last.toString() });
     await say(owner, own, "再查一次");
     expect(await searchRun(worker, gateway)).toEqual([{ error: WEB_NO_MONEY }]);
     expect(engine.queries).toHaveLength(26);
