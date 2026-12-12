@@ -1,6 +1,6 @@
 // Development tool: run a checkout's service tests split over several test databases at once.
 // Run FROM the checkout's app/service folder:  node <this file> [-n 3] [vitest args / test files...]
-// Each shard i runs `npx vitest run --shard=i/n <args>` against database "<that checkout's test db>_s<i>" (created if absent).
+// Each shard i runs the local `vitest run --shard=i/n <args>` against database "<that checkout's test db>_s<i>" (created if absent).
 // --tag <letters> picks another set of databases ("<db>_<tag><i>", default tag "s") — use a new tag for a FRESH set
 // (nothing is ever dropped). At most 2 sharded runs happen at once on one machine; further runs wait for a slot.
 // The slots are folders in <OS temp dir>/haiyo-test-slots (HAIYO_TEST_SLOTS names another folder), shared by every
@@ -11,6 +11,7 @@ import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { shardCommand } from "./shard-command.mjs";
 const args = process.argv.slice(2);
 let n = 3, tag = "s";
 for (;;) {
@@ -22,6 +23,7 @@ if (!/^[a-z]{1,4}$/.test(tag)) { console.error("--tag takes 1-4 lowercase letter
 if (!(n >= 2 && n <= 4)) { console.error("usage: shard-tests.mjs [-n 2..4] [vitest args]"); process.exit(2); }
 const cwd = process.cwd();
 const require = createRequire(path.join(cwd, "package.json"));
+const vitest = path.join(path.dirname(require.resolve("vitest/package.json")), "vitest.mjs");
 const line = readFileSync(path.join(cwd, ".env"), "utf8").split(/\r?\n/).find((l) => l.startsWith("TEST_DATABASE_URL="));
 if (!line) { console.error("TEST_DATABASE_URL not found in ./.env (run from app/service)"); process.exit(2); }
 const base = new URL(line.slice("TEST_DATABASE_URL=".length).trim().replace(/^["']|["']$/g, ""));
@@ -56,7 +58,7 @@ if (Date.now() - waitFrom > 6000) console.log(`(waited ${Math.round((Date.now() 
 const started = Date.now();
 const results = await Promise.all(urls.map((url, k) => new Promise((resolve) => {
   const i = k + 1, log = createWriteStream(path.join(cwd, `.shard-${i}.log`));
-  const p = spawn(`npx vitest run --shard=${i}/${n} ${args.join(" ")}`, { cwd, shell: true, env: { ...process.env, TEST_DATABASE_URL: url } });
+  const p = spawn(...shardCommand(vitest, i, n, args), { cwd, env: { ...process.env, TEST_DATABASE_URL: url } });
   let tail = "";
   const on = (d) => { log.write(d); tail = (tail + d).slice(-4000); };
   p.stdout.on("data", on); p.stderr.on("data", on);
