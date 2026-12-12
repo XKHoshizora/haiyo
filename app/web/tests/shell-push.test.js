@@ -358,3 +358,51 @@ describe("one in flight, but never for ever", () => {
     expect(shell.named("push.register")).toHaveLength(1);
   });
 });
+
+describe("the icon's number", () => {
+  const sets = (shell) => shell.named("badge.set").map((c) => c.args.n);
+
+  it("is said once signed in: every change of the number, 0 included, the same number never twice in a row", async () => {
+    const shell = await shellOf({ register: { token: TOKEN, env: "development" } });
+    push.setBadge(4); // (before the phone is bound: kept, sent once it is)
+    expect(sets(shell)).toEqual([]);
+    await push.registerPush(fakePushApi());
+    push.setBadge(3);
+    push.setBadge(3);
+    push.setBadge(0);
+    push.setBadge(-1);
+    push.setBadge(1.5);
+    expect(sets(shell)).toEqual([4, 3, 0]);
+  });
+
+  it("is said again when the app comes back: a push may have changed the icon meanwhile", async () => {
+    const shell = await shellOf({ register: { token: TOKEN, env: "development" } });
+    const api = fakePushApi();
+    await push.registerPush(api);
+    push.setBadge(5);
+    await push.pushOnResume(api);
+    expect(sets(shell)).toEqual([5, 5]);
+  });
+
+  it("after sign-out nothing but the clearing 0 is said, and the next account says its own number", async () => {
+    const shell = await shellOf({ register: { token: TOKEN, env: "development" } });
+    const api = fakePushApi();
+    await push.registerPush(api);
+    push.setBadge(7);
+    await push.unregisterPush(api);
+    push.setBadge(7);
+    await push.pushOnResume(api);
+    expect(sets(shell)).toEqual([7, 0]);
+    await push.registerPush(api);
+    await push.pushOnResume(api);
+    expect(sets(shell)).toEqual([7, 0]); // (nothing of the previous account's is kept)
+    push.setBadge(2);
+    expect(sets(shell)).toEqual([7, 0, 2]);
+  });
+
+  it("outside the shell nothing is asked and nothing throws", async () => {
+    push.setBadge(3);
+    await push.registerPush(fakePushApi());
+    push.setBadge(4);
+  });
+});

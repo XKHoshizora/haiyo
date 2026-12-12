@@ -76,6 +76,7 @@ export async function registerPush(api) {
   if (!inShell() || active) return;
   active = true;
   cleared = false;
+  sendBadge(); // (What the page said before the phone was bound, in this session.)
   const mine = generation;
   try {
     const info = await hello();
@@ -92,6 +93,7 @@ export async function registerPush(api) {
  * attempt): registers silently, once per resume. `denied` (newly): nothing, and whoever watches `hello` (the 设置 line) is told.
  */
 export async function pushOnResume(api) {
+  sendBadge();
   if (!inShell() || !active || refreshing) return;
   refreshing = true;
   const mine = generation;
@@ -111,8 +113,35 @@ export async function pushOnResume(api) {
   }
 }
 
+/**
+ * The number the icon should show (the two tab numbers together), as the page last said it; null: not said in this session. Sent to
+ * the shell again whenever the app comes back (`pushOnResume`): a push may have changed the icon behind the page's back.
+ */
+let wanted = null;
+
+function sendBadge() {
+  if (!inShell() || !active || cleared || wanted === null) return;
+  request("badge.set", { n: wanted }, { timeoutMs: BADGE_MS }).catch(() => {
+    /* said again at the next change or the next resume */
+  });
+}
+
+/**
+ * The icon's number: what the 聊天 and 通讯录 tabs show together, 0 included. Called by the page once this session has synced and at every
+ * change of either number; nothing outside the shell, before sign-in, or once the badge was cleared for a session that is ending (the
+ * next account's first sync says its own number: the previous one's is never kept). Never throws.
+ */
+export function setBadge(n) {
+  // (A session that is ending says nothing more: its number must not be remembered for the account that signs in next.)
+  if (cleared || !Number.isInteger(n) || n < 0) return;
+  if (n === wanted) return;
+  wanted = n;
+  sendBadge();
+}
+
 async function clearBadge() {
   cleared = true;
+  wanted = null;
   try {
     await request("badge.set", { n: 0 }, { timeoutMs: BADGE_MS });
   } catch {

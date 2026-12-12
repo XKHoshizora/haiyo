@@ -10,6 +10,7 @@ import { ONE_COLUMN_MAX } from "./ui/breakpoints.js";
 import { useRouteFocus } from "./ui/routeFocus.js";
 import { useShellFrame } from "./ui/composerKeyboard.js";
 import { screenFrameFor, useVisibleLayer } from "./ui/visualViewport.js";
+import { setBadge } from "./shell/push.js";
 import { useKbdMode } from "./ui/kbdFlags.js";
 import { usePlainShell } from "./ui/plainShell.js";
 import { ToastRegion } from "./ui/Toast.jsx";
@@ -47,6 +48,13 @@ function Rail({ phone, onePane }) {
   // instant its row and its card read 已过期 and stop offering an answer.)
   const now = useNow();
   const numbers = { chat: unreadTotal(state), contacts: waitingForMe(state, now) };
+  // In the iOS shell the app icon shows the two together (the service's `unreadTotal` is the same number): said once this account has
+  // synced — never before, so a previous account's or an empty page's number is not shown — and at every change, 0 included.
+  const icon = numbers.chat + numbers.contacts;
+  const synced = state.synced;
+  useEffect(() => {
+    if (synced) setBadge(icon);
+  }, [synced, icon]);
   // Where two panes show, a section is the last address seen in it (its list if it was left on the list). Where one pane shows, it is
   // always its list: the page last seen there may be a conversation opened from another section, which fills the screen and has no
   // tab bar — a tab that opened it again would keep the list out of reach. A push like any other; the address says what is drawn.
