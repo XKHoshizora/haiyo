@@ -38,9 +38,27 @@ it("a new question goes first, earlier debts survive once, equal yeses keep thei
   expect(waitingAfter(three, [], answers(0.49, 0, 0), false)).toEqual([]);
 });
 
-it("a stop, a missing answer or an outage is silence, even with replies waiting", () => {
+it("only an owner can call a stop, so a failed judgement of an answer leaves earlier requests alone", () => {
   const two = candidates(roster, "9", "", []).slice(0, 2);
   expect(waitingAfter(two, ["0"], answers(1, 1).set("hush", { type: "noul", p: 0.5 }), true)).toEqual([]);
-  expect(waitingAfter(two, ["0"], answers(1), false)).toEqual([]);
-  expect(waitingAfter(two, ["0"], null, false)).toEqual([]);
+  for (const missing of [answers(1), null]) {
+    expect(waitingAfter(two, ["0"], missing, true)).toEqual([]);
+    expect(waitingAfter(two, ["0"], missing, false)).toEqual(["0"]);
+  }
+});
+
+it("a name is a whole word, including in writing without spaces, and punctuation in the name is literal", () => {
+  for (const [name, part, whole] of [["May", "Maybe", "May?"], ["月", "月亮", "月，"], ["A+B", "A+BC", "(A+B)"]] as const) {
+    const members = [roster[0]!, { ...roster[5]!, name }];
+    expect(candidates(members, "9", part, [])[0]!.id).toBe("0");
+    expect(candidates(members, "9", whole, [])[0]!.id).toBe("5");
+    expect(candidates(members, "9", part, ["5"])[0]!.id).toBe("5");
+  }
+});
+
+it("the group's own threshold reads a yes and a stop at the boundary without changing the pair's", () => {
+  const two = candidates(roster, "9", "", []).slice(0, 2);
+  const votes = answers(0.74, 0.75).set("hush", { type: "noul", p: 0.74 });
+  expect(waitingAfter(two, [], votes, true, 0.75)).toEqual(["1"]);
+  expect(waitingAfter(two, [], votes, true, 0.74)).toEqual([]);
 });

@@ -17,6 +17,7 @@ describe("FRIENDS", () => {
   test("the defaults: half of the one number, the far fuse at 200, both judgements closed, the friends' judge bucket as designed", () => {
     expect(loadConfig({ ...base }).friends).toEqual({
       groups: false,
+      groupAt: 0.5,
       share: 0.5,
       fuse: 200,
       turnDelayMs: 8000,
@@ -30,13 +31,13 @@ describe("FRIENDS", () => {
       startShare: 0.05,
       pollMs: 5000,
     });
-    expect(loadConfig({ ...base, FRIENDS: '{"groups":true}' }).friends).toMatchObject({ groups: true, continues: false });
+    expect(loadConfig({ ...base, FRIENDS: '{"groups":true,"groupAt":0.8}' }).friends).toMatchObject({ groups: true, groupAt: 0.8, continues: false });
     expect(loadConfig({ ...base, FRIENDS: "" }).friends.continues).toBe(false);
     expect(loadConfig({ ...base, FRIENDS: '{"continues":true,"startAt":0.9}' }).friends).toMatchObject({ continues: true, startAt: 0.9, share: 0.5 });
   });
 
   test("a number out of range, an unknown key and bad JSON are refused naming the variable; START's share is within the friends'", () => {
-    for (const bad of ['{"share":0}', '{"share":1.2}', '{"fuse":1}', '{"continues":1}', '{"continues":"yes"}', '{"pollMs":10}', '{"surprise":1}', "[]", "nope"]) {
+    for (const bad of ['{"groupAt":0}', '{"groupAt":1.1}', '{"share":0}', '{"share":1.2}', '{"fuse":1}', '{"continues":1}', '{"continues":"yes"}', '{"pollMs":10}', '{"surprise":1}', "[]", "nope"]) {
       expect(() => loadConfig({ ...base, FRIENDS: bad }), bad).toThrow(/FRIENDS/);
     }
     // CONTINUE's old threshold is gone: an environment that still sets it is told what to do instead.
