@@ -40,6 +40,8 @@ The unit tests run inside the Debug app (which does not load the site while test
   universal links, notification payloads, load failures, download file names.
 - `AppearanceTests` — the app follows the phone's light or dark appearance, the launch colour has both, and the
   status bar follows the page's own colour (below).
+- `IconNumberTests`, and in `NotificationIdentityTests` the rewritten notification — a push in front leaves the icon
+  to the page; the notification service extension keeps `aps.badge` exactly (below, "The icon's number").
 
 ## Configurations: which site
 
@@ -132,7 +134,7 @@ The page calls `window.webkit.messageHandlers.haiyo.postMessage({ name, args })`
 |---|---|---|
 | `hello` | `{ events?: ["pause", "resume", "open", "layout"] }` — the events the page handles | `{ bridge: 1, shell, build, os, push, events, calls, layout? }`; `calls` names the calls added after the three of version 1, today `["photo.pick"]`: a page uses one only when it is named (builds 4 and older send no `calls`); `push` is `granted`, `denied` or `notDetermined` (re-register silently when `granted`): the system's answer when it comes within 0.3 s, otherwise the last answer the shell had (`notDetermined` before the first), the real one at the next `hello` — the reply never waits longer, since the page learns `build` from it (right after a boot the system took 21–32 s to answer); `layout` only when the page listed it: as in `haiyo:layout` below, current at the reply. The events take effect when the answer is delivered, not when it is asked |
 | `push.register` | — | asks for notification permission if needed, then `{ token, env }`, `{ denied: true }` or `{ error }`; `env` is the service's word, `sandbox` or `production`, read from the app's own signed profile (`aps-environment`: development → sandbox; a distribution profile, or none as from the App Store → production; the simulator → sandbox), so it is right however the build was signed. Builds up to 0.1.0 (3) said `development` instead of `sandbox` (Debug only). It always answers exactly once: the system's permission prompt has no time limit (the answer waits for the person), then `timeout` if APNs gives no token within 30 s, `busy` with 4 waiting. A page should not give up on it while the prompt may be open |
-| `badge.set` | `{ n }`, a whole number 0–99999 | `{ ok }`: `false` when the system refused (no badge permission yet) |
+| `badge.set` | `{ n }`, a whole number 0–99999 | `{ ok }`: `false` when the system refused (no badge permission yet). The icon's number: what the page's two tab numbers add up to ("The icon's number", below) |
 | `photo.pick` | `{ maxPixel? }`, a whole number 256–4096 (2048 when absent) | the system photo picker, one photo, pictures only; it closes at the tap (WebKit's own file panel takes a single photo through a second 「已选择1张照片」 page on iOS 27, Safari too). `{ name, type: "image/jpeg", data }`: `data` is base64 of a JPEG turned upright (EXIF orientation applied), its long side at most `maxPixel` (never enlarged), HEIC and the rest converted, with no metadata of the original (no location, date or camera; ImageIO writes only the colour space and size); `name` is the photo's own name with `.jpg`, or `photo.jpg`. `{ cancelled: true }` when the picker is closed without a photo; `{ error: "busy" }` while a picker or anything else is shown over the page; `{ error: "unreadable" }` when the photo cannot be read. No photo-library permission is needed: the app sees only the photo picked. For the avatar editor (owner's request, 2026-12-05); the chat keeps WebKit's panel |
 
 Refused messages reject with `forbidden` (not the shell's own origin, or not the main frame), `malformed` or `unknown`.
@@ -231,7 +233,10 @@ Requests for the web lanes (`docs/design/2026-11-24-store-app-draft.md`, S5, S6 
 3. `data/sync.js` — on `haiyo:pause` close the socket without reconnecting; on `haiyo:resume` connect at once and
    repair the gap; add a connect timeout (an iOS 26 WebSocket can hang in CONNECTING after resume).
 4. `haiyo:open` — hand the path to the address-as-truth navigation (`state/location.js`) instead of a reload.
-5. Badge — `badge.set` whenever `unreadTotal` changes.
+5. Badge — `badge.set { n }` with 聊天's number plus 通讯录's (the service's `unreadTotal`, which `GET /api/sync`
+   answers): after every sync answer (launch, resume, reconnect) and whenever either tab number changes, 0 included.
+   After a sign-in as another account, from that account's first sync, never the previous account's number. (Sign-out
+   already clears it.)
 6. Layout — list `layout` in `hello`, start from `hello`'s `layout`, follow `haiyo:layout`: keep content out of `fold`
    (two panes, one each side), and add `corner` to the top-leading controls (audit 2.7.8: `data-fold`, `--fold-*`).
 7. Keyboard — size the app by the layout viewport, `height: 100%` (or `100svh`/`100lvh`), not `100dvh`: in WKWebView
@@ -287,6 +292,23 @@ request to SpringBoard directly), so the look was checked with a temporary probe
 a local notification made by the same `Shared/` code: a direct message shows the avatar with the app's icon as a small
 badge, a group message the sender's name, then the group's name, then the body. The extension itself runs only with a
 real APNs push (a device, or a simulator registered with the APNs sandbox), still to be checked.
+
+## The icon's number
+
+Design `docs/design/2026-12-12-app-icon-number.md` (master). The service puts its unread total on every alert
+(`aps.badge`, when counted in time) and, about a minute after a read elsewhere, sends one badge-only push
+`{"aps":{"badge":n}}`. The page sets the number with `badge.set` (web side, 5 above); the shell adds nothing of its own:
+
+- Not in front, the system applies `aps.badge` itself. Checked on the simulator (2026-12-12, `xcrun simctl push`): an
+  alert with `badge: 3` showed its banner and the icon 3; `{"aps":{"badge":1}}` set the icon to 1 with no banner and
+  nothing kept in Notification Centre (`simctl` reports that as error 2002, "No content that needs to alert"; the
+  badge is applied all the same); `{"aps":{"badge":0}}` cleared it.
+- In front, a push shows nothing and leaves the icon as it is (`PushCenter.foregroundPresentation`; checked the same
+  day): the page keeps it equal to its two tab numbers, so leaving the app shows the right number.
+- The notification service extension keeps `aps.badge` exactly when it turns an alert into a communication
+  notification (`CommunicationIntent.rewrite`, tested; `simctl push` does not run the extension).
+- Permission: `push.register` asks for `.badge` with `.alert` and `.sound`; a person who declined notifications gets
+  no number and no further question.
 
 ## Logging
 

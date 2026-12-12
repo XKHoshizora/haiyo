@@ -1,6 +1,7 @@
 import ImageIO
 import Intents
 import UniformTypeIdentifiers
+import UserNotifications
 import XCTest
 @testable import Haiyo
 
@@ -208,6 +209,23 @@ final class NotificationIdentityTests: XCTestCase {
         XCTAssertEqual(CommunicationIntent.body("阿哲:明天", for: identity(group: group)), "阿哲:明天")
         XCTAssertEqual(CommunicationIntent.body("小林：明天", for: identity(group: group)), "小林：明天")
         XCTAssertEqual(CommunicationIntent.body("阿哲：明天几点出发？", for: identity()), "阿哲：明天几点出发？")
+    }
+
+    /// The icon's number rides on the alert (`aps.badge`, the service's unread total): the rewritten notification keeps
+    /// it exactly, 0 included, and a push without one stays without one (the icon is then left as it is).
+    func testTheRewrittenNotificationKeepsTheIconsNumber() throws {
+        let group = NotificationIdentity.Group(name: "群", avatar: nil, members: 3)
+        for who in [identity(), identity(group: group)] {
+            for badge: NSNumber? in [3, 0, 120, nil] {
+                let original = UNMutableNotificationContent()
+                original.title = "Haiyo"
+                original.body = "阿哲：你有新消息"
+                original.badge = badge
+                let intent = CommunicationIntent.make(who, senderImage: Data([1]), groupImage: Data([2]))
+                let rewritten = try CommunicationIntent.rewrite(original, identity: who, intent: intent)
+                XCTAssertEqual(rewritten.badge, badge, "group: \(who.group != nil), badge: \(String(describing: badge))")
+            }
+        }
     }
 
     // MARK: the avatar

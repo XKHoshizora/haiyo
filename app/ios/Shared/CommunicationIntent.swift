@@ -56,16 +56,22 @@ enum CommunicationIntent {
         let intent = make(identity, senderImage: senderImage, groupImage: groupImage)
         let interaction = INInteraction(intent: intent, response: nil)
         interaction.direction = .incoming
+        do {
+            try await interaction.donate()
+            return try rewrite(original, identity: identity, intent: intent)
+        } catch {
+            return nil
+        }
+    }
+
+    /// The service's notification with the intent's sender and avatars: a group's body without the sender's name in
+    /// front (`body`), everything else as the service wrote it.
+    static func rewrite(_ original: UNNotificationContent, identity: NotificationIdentity, intent: INSendMessageIntent) throws -> UNNotificationContent {
         var base = original
         if identity.group != nil, let mutable = original.mutableCopy() as? UNMutableNotificationContent {
             mutable.body = body(original.body, for: identity)
             base = mutable
         }
-        do {
-            try await interaction.donate()
-            return try base.updating(from: intent)
-        } catch {
-            return nil
-        }
+        return try base.updating(from: intent)
     }
 }

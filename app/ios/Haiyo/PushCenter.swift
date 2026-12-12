@@ -139,13 +139,17 @@ final class PushCenter: NSObject, UNUserNotificationCenterDelegate {
 
     // MARK: UNUserNotificationCenterDelegate
 
-    /// In the foreground the open page already shows the message: no banner, no sound.
+    /// In the foreground the open page already shows the message: no banner, no sound, and the push's `aps.badge`
+    /// leaves the icon as it is, because the page keeps the icon equal to its two tab numbers (`badge.set`). In the
+    /// background the system applies `aps.badge` itself, a badge-only push included.
+    static let foregroundPresentation: UNNotificationPresentationOptions = []
+
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        completionHandler([])
+        completionHandler(Self.foregroundPresentation)
     }
 
     func userNotificationCenter(
