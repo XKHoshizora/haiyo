@@ -252,6 +252,25 @@ async function age(t: Tx, where: string, params: unknown[], by: string): Promise
     params,
   );
 }
+/**
+ * Cross the seven days AFTER the release, dismissal or answer. Giving that work two seconds to finish, then sleeping
+ * 2.2 seconds, let a busy runner cross the deadline before it even made the release. And once a call leaves waiting,
+ * `age` cannot move it: its release, lineage and the original expiry must all stand.
+ *
+ * Give the calls six days on arrival and advance this transaction's reading of the database clock by one day for
+ * the rest of the walk. PostgreSQL still derives every expiry and does every comparison. Check both sides of the
+ * boundary on the rows themselves, including ones the sweep should pass over. No other client sees the step.
+ */
+async function pastExpiry(t: Tx, ...ids: string[]): Promise<Tx> {
+  const query = (sql: string, params?: unknown[]) =>
+    t.query(sql.replaceAll("clock_timestamp()", "(clock_timestamp() + interval '1 day')"), params);
+  const later = new Proxy(t, { get: (target, k) => (k === "query" ? query : Reflect.get(target, k, target)) });
+  const expired = "select id from external_waiting where id = any($1::uuid[]) and expires_at <= clock_timestamp()";
+  expect((await t.query(expired, [ids])).rowCount).toBe(0);
+  expect((await later.query(expired, [ids])).rowCount).toBe(ids.length);
+  return later;
+}
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** The pending start as S2 calls it (the seam that reads the standing under the Agent's row). */
 const pendingStart = (t: Tx, seam: ExternalSeam, agentId: string, conv: string) => startPendingIn(t, agentId, conv, seam);
@@ -825,8 +844,7 @@ describe("a released call's run, its end, and the one active run of a pair", () 
     for (const via of ["end", "sweep"] as const) {
       await withExt(async (t) => {
         const a = await miaCalls(t, w);
-        // Its seven days end two seconds from now (the test's clock, `age`): released before, answered — then waited out below.
-        await age(t, "id = $1", [a.id], "6 days 23:59:58");
+        await age(t, "id = $1", [a.id], "6 days");
         const run = (await release(t, w, SUBSCRIPTION, [a.id])).queued[0]!.run.id;
         await t.query("update agent_runs set status = 'running' where id = $1", [run]);
         await insertMessage(t, w.g, w.x.id, "text", { text: "答复" }, run);
@@ -835,7 +853,7 @@ describe("a released call's run, its end, and the one active run of a pair", () 
         expect((await callsOf(t, w.x.id)).map((c) => [c.id, c.state])).toEqual([[a.id, "answered"]]);
         expect(await listWaiting(t, w.owner.id, w.x.id)).toEqual([]);
         expect(await receiptsFor(t, w.mia.id, w.g)).toEqual([]);
-        await sleep(2200);
+        t = await pastExpiry(t, a.id);
         expect(await expireWaiting(t)).toBe(0);
         expect(await receiptsFor(t, w.mia.id, w.g)).toEqual([]);
         expect((await release(t, w, SUBSCRIPTION, [a.id])).calls[0]!.outcome).toBe("gone");
@@ -919,12 +937,12 @@ describe("expiry: each call its own seven days, never renewed; never silently un
     await withExt(async (t) => {
       const a = await miaCalls(t, w);
       const b = await miaCalls(t, w, "在吗", w.ned);
-      // Both arrived seven days less two seconds ago (the test's clock, `age`); b is ignored before its days are over.
-      await age(t, "agent_id = $1", [w.x.id], "6 days 23:59:58");
+      // Both arrived six days ago. b is ignored before its days are over.
+      await age(t, "agent_id = $1", [w.x.id], "6 days");
       await dismiss(t, w, [b.id]);
       expect(await expireWaiting(t)).toBe(0);
       expect((await receiptsFor(t, w.ned.id, w.g))[0]!.text).toBe("外接助手 暂时不能自动回复，已告诉 主人甲。");
-      await sleep(2200);
+      t = await pastExpiry(t, a.id, b.id);
       expect(await expireWaiting(t)).toBe(1);
       expect((await callsOf(t, w.x.id)).map((c) => [c.id, c.state, c.why])).toEqual([
         [a.id, "expired", "days"],
@@ -1403,11 +1421,11 @@ describe("THE LINEAGE'S CURRENT LIVE ROW IS THE ONLY TOKEN for answering a call 
       await withExt(async (t) => {
         h.standings.set(w.x.id, SUBSCRIPTION);
         const a = await miaCalls(t, w);
-        await age(t, "id = $1", [a.id], "6 days 23:59:58");
+        await age(t, "id = $1", [a.id], "6 days");
         const run1 = (await release(t, w, SUBSCRIPTION, [a.id])).queued[0]!.run.id;
         await fail(t, run1);
         await settleWaitingRun(t, run1);
-        await sleep(2200);
+        t = await pastExpiry(t, a.id);
         if (swept) expect(await expireWaiting(t)).toBe(1);
         const before = await runsOfX(t, w);
         expect(await appError(t, () => retryRun(t, w.owner.id, w.g, run1, configWith(seam)))).toEqual([409, "nothing_to_retry"]);
@@ -1489,9 +1507,9 @@ describe("THE LINEAGE'S CURRENT LIVE ROW IS THE ONLY TOKEN for answering a call 
         h.standings.set(w.x.id, SUBSCRIPTION);
         const owners = await send(t, w.owner, w.g, `${w.at} 你看看`, configWith(seam));
         const a = await miaCalls(t, w);
-        if (why === "lapsed") await age(t, "id = $1", [a.id], "6 days 23:59:58");
+        if (why === "lapsed") await age(t, "id = $1", [a.id], "6 days");
         expect((await release(t, w, SUBSCRIPTION, [a.id])).calls[0]!.outcome).toBe("pending");
-        if (why === "lapsed") await sleep(2200);
+        if (why === "lapsed") t = await pastExpiry(t, a.id);
         else h.standings.set(w.x.id, OWNER_ONLY);
         await finish(t, owners.triggered.runs[0]!.run.id);
         await lockConversation(t, w.g);
