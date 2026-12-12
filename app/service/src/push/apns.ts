@@ -160,8 +160,11 @@ function verdictOf(status: number, reason: string | null): Verdict {
   return REJECTED;
 }
 
-/** `gone`: APNs says the token is dead (410, 400 `BadDeviceToken`); the caller deletes the device. Nothing else is. */
-export type ApnsOutcome = { outcome: "sent" } | { outcome: "gone" } | { outcome: "failed"; why: ApnsFailure };
+/**
+ * `gone`: APNs says the token is dead (410, 400 `BadDeviceToken`); the caller deletes the device. Nothing else is. `withdrawn`: the
+ * payload's maker said there is nothing to send (null) — nothing went to APNs.
+ */
+export type ApnsOutcome = { outcome: "sent" } | { outcome: "gone" } | { outcome: "withdrawn" } | { outcome: "failed"; why: ApnsFailure };
 
 export interface ApnsNotification {
   token: string;
@@ -171,9 +174,9 @@ export interface ApnsNotification {
   /**
    * The JSON payload (at most 4 KB): as it is sent, or what makes it — called once a place is held, right before each attempt, the
    * first and every retry (push/notify.ts: what a push says is decided when it is sent). It must not reject; if it does, the push
-   * is not sent (`rejected`).
+   * is not sent (`rejected`). Null: nothing is to be sent any more — this attempt and every later one are not made (`withdrawn`).
    */
-  payload: string | (() => Promise<string>);
+  payload: string | (() => Promise<string | null>);
 }
 
 /**
@@ -507,12 +510,13 @@ export function createApnsClient(options: ApnsOptions): ApnsClient {
       if (inEffect() === null) return { outcome: "failed", why: "no_key" };
       if (paused(n)) return { outcome: "failed", why: "paused" };
       // What it says, made now: the place is held, and this attempt goes next.
-      let payload: string;
+      let payload: string | null;
       try {
         payload = typeof n.payload === "string" ? n.payload : await n.payload();
       } catch {
         return { outcome: "failed", why: "rejected" };
       }
+      if (payload === null) return { outcome: "withdrawn" };
       if (closed) return { outcome: "failed", why: "closed" };
       // Read again (the payload may have been a while): the pair this attempt is signed with, and its number.
       const cred = inEffect();

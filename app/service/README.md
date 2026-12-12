@@ -6196,7 +6196,8 @@ every fallback above, a system card, a request — carries none of it: its bytes
 
 **What a push says is decided when it is sent**: the APNs client asks for the payload once it holds a place, right before
 each attempt — the first and every retry — and the notifier reads everything then: that the phone is still the one the push was
-decided for (same device, token and account, a lasting session; else `你有新消息`), that account's choice then, the newest
+decided for (same device, token and account, a lasting session; else nothing is sent to it — even `你有新消息` names the first
+account's conversation — counted `stale`, checked again once the alert is made), that account's choice then, the newest
 message the push stands for then (a message folded into it while it waited is the one said), a block either way then between
 the reader and the sender (an Agent's own or its owner's: then `你有新消息`, as before the choice existed), and the message
 through the same reading the app gives that reader then (`messages/read.ts` `toWireForReaders`: THE visibility rule and every

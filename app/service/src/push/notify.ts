@@ -164,7 +164,10 @@ export interface PushStats {
    * or retried), or, about requests, because that phone is in its quiet window (`REQUEST_QUIET_MS`).
    */
   coalesced: number;
-  /** Pushes not made because, after a probe without an answer, they were no longer wanted (`PushKind.stillWanted`). */
+  /**
+   * Pushes not made because, after a probe without an answer, they were no longer wanted (`PushKind.stillWanted`), or because, when
+   * they were to be sent, their phone was no longer the person's (`payloadOf`: signed over, signed out).
+   */
   stale: number;
   /** Pushes not delivered, by class (src/push/apns.ts `ApnsFailure`; only the classes that happened). */
   failed: Partial<Record<ApnsFailure, number>>;
@@ -611,14 +614,15 @@ export function createNotifier(deps: NotifierDeps): Notifier {
    * What the push says, decided when it is SENT: called by the APNs client once its place is held, right before each attempt — the
    * first and every retry (apns.ts `ApnsNotification.payload`) — so nothing read earlier (before a wait for a place, before a retry's
    * wait) is ever sent. Read then, for the phone as it is then: still this phone, this token, the account it was decided for, a session
-   * that lasts (else — signed over to another account, signed out — today's content-free payload); that account's choice then
+   * that lasts (else — signed over to another account, signed out — nothing at all: null, since even today's content-free payload
+   * names the first account's conversation; checked again once the alert is made); that account's choice then
    * (push/detail.ts); and at `full` or `sender` what push/alert.ts says to them then, of what the push stands for then (`t` as folded into
    * since: the newest message; every request). Today's payload at `none`, when nothing more can be said (null), and when anything of it
    * cannot be read — counted (`unreadDetail`), never logged with a name, a text or an id. Never rejects.
    */
-  async function payloadOf<T extends Phone>(kind: PushKind<T>, t: T): Promise<string> {
+  async function payloadOf<T extends Phone>(kind: PushKind<T>, t: T): Promise<string | null> {
     try {
-      if (!(await stillTheirs(t))) return kind.payload(t);
+      if (!(await stillTheirs(t))) return null;
       const detail = await getNotificationDetail(db, t.principalId);
       if (detail === "none") return kind.payload(t);
       const alert = await kind.alert(db, read, t, detail);
@@ -628,8 +632,8 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       const payload = "from" in alert && kind.named ? kind.named(t, alert, await identityOf(alert)) : kind.withAlert(t, alert);
       // A phone can change hands while we read the message, the reader's own remark or the links. The first check
       // spares us all those reads for a registration already gone. Check again after the last of them, on every
-      // attempt, so a change during the work leaves the same content-free alert as a change before it began.
-      return (await stillTheirs(t)) ? payload : kind.payload(t);
+      // attempt, so a change during the work sends nothing, as a change before it began.
+      return (await stillTheirs(t)) ? payload : null;
     } catch {
       stats.unreadDetail = (stats.unreadDetail ?? 0) + 1;
       return kind.payload(t);
@@ -656,6 +660,8 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     // What it says is made by the client when the push goes (after its place is held, again for a retry): `payloadOf`.
     const result = await client.send({ token: t.token, env: t.env, collapseId: kind.collapseId(t), payload: () => payloadOf(kind, t) });
     if (result.outcome === "sent") stats.sent++;
+    // The phone is no longer this person's (signed over, signed out): nothing was sent to it.
+    else if (result.outcome === "withdrawn") stats.stale++;
     else if (result.outcome === "gone") {
       if (await removeDeadDevice(db, t)) stats.removed++;
     } else count(result.why, t.env);

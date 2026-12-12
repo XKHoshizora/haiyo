@@ -150,16 +150,17 @@ test("a phone signed over while the sender's avatar link is made gets nothing of
     events.publish({ messages: rows.map(toStored), conversations: [] }, app.log);
     await notifier.idle();
     expect(moved).toBe(true);
-    expect(to(token)).toHaveLength(1);
-    expect(to(token)[0]!.body === today(conversationId)).toBe(true);
-    expect(notifier.flush().unreadDetail ?? 0).toBe(0);
+    // Not even the generic alert: it would still name the first account's conversation.
+    expect(to(token)).toHaveLength(0);
+    const counted = notifier.flush();
+    expect([counted.unreadDetail ?? 0, counted.stale, counted.sent]).toEqual([0, 1, 0]);
   } finally {
     await notifier.close();
   }
 });
 
 describe("A — what a push says is decided when it is sent", () => {
-  test("a phone signed over to another account while its push waits for a slot: the generic text, nothing of the first account's message", async () => {
+  test("a phone signed over to another account while its push waits for a slot: nothing at all, not even the first account's conversation", async () => {
     const a = await signUp(app, "ns_over_a");
     const b = await signUp(app, "ns_over_b");
     const d = await signUp(app, "ns_over_d");
@@ -171,11 +172,10 @@ describe("A — what a push says is decided when it is sent", () => {
     // The phone is now d's: d signed in on it and registered the same token.
     await phone(d, token);
     await slot.release();
-    expect(to(token)).toHaveLength(1);
-    expect(to(token)[0]!.body).toBe(today(conversationId));
+    expect(to(token)).toHaveLength(0);
   });
 
-  test("a phone signed out while its push waits: the generic text", async () => {
+  test("a phone signed out while its push waits: nothing", async () => {
     const a = await signUp(app, "ns_out_a");
     const b = await signUp(app, "ns_out_b");
     const { conversationId } = await befriend(app, a, b);
@@ -185,7 +185,7 @@ describe("A — what a push says is decided when it is sent", () => {
     await queued();
     expect((await api(app, b, "DELETE", "/api/push/devices/current")).status).toBeLessThan(300);
     await slot.release();
-    for (const r of to(token)) expect(r.body).toBe(today(conversationId));
+    expect(to(token)).toHaveLength(0);
   });
 
   test("the setting changed to none before a retry: the retry says the generic text", async () => {
