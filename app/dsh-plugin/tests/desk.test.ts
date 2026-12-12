@@ -352,6 +352,19 @@ describe("the desk session, on the main thread", () => {
     assert.ok(f.reports.includes("failed"));
   });
 
+  test("a disposed Host may remove its splice but can never overwrite the next Host's attempt file", async () => {
+    const f = remote();
+    const d = desk();
+    await d.remote.toggle({ agentId: "a-1", enabled: true });
+    await flush();
+    d.dispose();
+    const file = join(dir, "desk-remote.json");
+    writeFileSync(file, "{}");
+    await flush();
+    assert.deepEqual(f.changes, ["queued"]);
+    assert.equal(readFileSync(file, "utf8") === "{}", true);
+  });
+
   test("a silent site cannot keep an input queued and an unrelated native turn is never cancelled", async () => {
     const f = remote();
     const d = desk();

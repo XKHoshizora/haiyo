@@ -91,6 +91,9 @@ export class DeskRunner {
   }
 
   private save(): boolean {
+    // An asynchronous queue removal can finish after unload. At that point the next Host may own this path already. Leave the
+    // attempt for that Host to reconcile, even if we have just learned it never ran.
+    if (this.disposed) return false;
     if (!this.writeFailed && !writeWhole(this.path, Object.fromEntries(this.lanes), true)) this.writeFailed = true;
     return !this.writeFailed;
   }
@@ -123,6 +126,7 @@ export class DeskRunner {
   }
 
   private async exchange(agentId: string, fields: Record<string, unknown>, lane?: Lane): Promise<Exchange | null> {
+    if (this.disposed) return null;
     const answer = await this.o.ask("exchange", { agentId, mode: this.mode(), ...fields,
       ...(lane ? { connectionId: lane.connectionId, generation: lane.generation } : {}) });
     const v = answer.ok ? answer.value : null;
@@ -360,6 +364,7 @@ export class DeskRunner {
           return;
         }
       }
+      if (this.disposed) return;
       if (this.claimed.has(a) && lane.attempt === a) {
         this.cancelling.add(a);
         await ctl.cancel({ sessionId });
@@ -378,6 +383,18 @@ export class DeskRunner {
   dispose(): void {
     this.disposed = true;
     if (this.timer !== undefined) this.clock.clearTimeout(this.timer);
-    for (const lane of this.lanes.values()) if (lane.attempt) void this.stop(lane, lane.attempt);
+    for (const lane of this.lanes.values()) {
+      const a = lane.attempt;
+      if (!a) continue;
+      // After unload no further turn/end can revoke our proof. Cancel a known claim synchronously now, never after an await.
+      if (this.claimed.has(a)) {
+        this.clearLease(a);
+        try {
+          if (!this.cancelling.has(a)) void Promise.resolve(this.controller().cancel({ sessionId: a.sessionId })).catch(() => {});
+        } catch {
+          // The controller may have gone first. Leave the attempt in place.
+        }
+      } else void this.stop(lane, a);
+    }
   }
 }
