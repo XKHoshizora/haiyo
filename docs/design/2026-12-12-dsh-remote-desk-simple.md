@@ -6,7 +6,7 @@ cannot do (its source citations stand) but adds too many rules a person would ha
 keys, refusal cards for quotes and files, a 60-second approval window, "no offline". Direction (owner, 2026-12-12): like Claude Code's
 remote session control — ONE conversation; the computer is where {name} works; the web and the phone are windows on it.
 
-## What a person meets — four things, nothing else
+## What a person meets — three things and one fact, nothing else
 
 1. **One switch, on the computer.** In the plugin, beside 「在这里和 {name} 聊天」: 「让手机和网页也能让 {name} 在这台电脑上干活」.
    Off until they turn it on (handing one's computer to remote use is a real personal choice — the one place a switch is right).
@@ -20,13 +20,12 @@ remote session control — ONE conversation; the computer is where {name} works;
    - Quotes, forwards and files go as what they are today for an external Agent's ordinary chat: {name} answers WITHOUT the
      computer's tools for that message. Nothing is refused, no card asks the person to choose.
 
-3. **A new phone or browser is let in with one tap — on a screen that is already in.** The browser the plugin was paired in is in from
-   the start. Any other signed-in screen shows, the first time, 「在已经连上的设备上点一下同意」; the computer (the plugin page) and every
-   screen already in show 「{device} 想让 {name} 在这台电脑上干活」 [同意] [不是我]. No digits to compare, no need to be at the computer if a
-   phone is already in. Sign out, change the password, or remove a device in the list: it is out at once.
-   - What this protects: a stolen password alone cannot command the computer — the thief's new sign-in is not "in".
-   - What it does not: someone holding an unlocked device that is already in. Same as every product of this kind; the switch on the
-     computer is the remedy.
+3. **Any screen signed in to their account can do this — no extra step for a new phone** (owner's ruling 2026-12-12: 「登录就可以
+   指挥」, as Claude Code's remote control and every chat app's own sign-in work). Sign out, change the password, or turn the switch
+   off on the computer: it stops at once.
+   - What this means, said plainly: whoever can sign in to the account can make {name} work on the computer while the switch is on.
+     The account's own protection (保持登录, sign-out on a password change) and the switch on the computer are the remedies; the
+     approval card (4) still stands between a command and anything DeepSeek Harness itself would ask about.
 
 4. **When DeepSeek Harness would ask on the computer, the same question shows in the chat.** A card under {name}'s turn: what {name}
    wants to do (the command or the file, in full), [允许这一次] [拒绝]. It can be answered on any screen that is in, or on the computer
@@ -38,12 +37,11 @@ That is the whole surface. Everything below is how, and is ours to change withou
 
 ## How (decisions, to be attacked in review)
 
-- **Who may command = a flag on the sign-in session**, not a key in the browser. `desk_sessions(session_id, binding)`: written when a
-  screen already in (or the plugin page, over the Host's local route) taps 同意. Every desk send, answer and stop is an ordinary
-  first-party request checked as today (`requirePrincipal`, the owner of that `agent_conversations` row) plus "this session is in".
-  The Host trusts the site for this as it already trusts it for chat. The first draft's per-device P-256 signatures defend against a
-  compromised site as well; we accept that risk for now and write it down (hardening: device keys, if the product grows up).
-- **The invariant stays, structurally:** only a row the owner typed in their OWN chat, sent from a session that is in, is ever handed to
+- **Who may command = the owner, signed in.** Every desk send, answer and stop is an ordinary first-party request checked as today
+  (`requirePrincipal`, the owner of that `agent_conversations` row, the account eligible). No device list, no per-session flag, no key
+  in the browser. The first draft's per-device P-256 signatures and my earlier "one tap on a device already in" are both dropped by
+  the owner's ruling; recorded as a hardening option if the product grows up (device keys or a confirm step).
+- **The invariant stays, structurally:** only a row the owner typed in their OWN chat is ever handed to
   the native session — a separate handout (`desk` job), never a run, an envelope, a 留言, a group, a visitor or an errand. Words by anyone
   else cannot reach a tool-enabled session because no path carries them there.
 - **One job at a time per binding**; a second message sent meanwhile waits behind it in order (it is a chat: people send two lines).
@@ -65,4 +63,4 @@ left waiting; removal of a queued input on stop. Nothing is enabled before these
 
 1. Offline: wait and deliver (proposed) — or tell them and keep the draft?
 2. Unanswered approval: ten minutes then 拒绝 (proposed) — or wait until answered?
-3. New device: one tap on a screen already in (proposed) — or no step at all (any signed-in screen may command)?
+3. ~~New device step~~ — decided 2026-12-12: none; signed in is enough.
