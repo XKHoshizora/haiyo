@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { lockAccount } from "../src/accounts/store.ts";
+import { applyOps } from "../src/memory/apply.ts";
 import { memoryCall, type MemoryCallDeps } from "../src/memory/call.ts";
+import { roomOf } from "../src/memory/store.ts";
 import { lockRoom } from "../src/memory/write.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
+import { mustCreateAgent } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { backendPid, waitersBehind } from "./helpers/locks.ts";
 import { costOf, grant, METER_ENV } from "./helpers/metering.ts";
@@ -64,6 +68,24 @@ describe("the owner's memory model", () => {
     });
     expect((await patch).status).toBe(200);
     expect(waited).toBe(true);
+    expect((await me(owner)).newNotes).toBe("vault");
+  });
+
+  it("the new notes choice and a memory update at the same time both finish: each takes the account before the owner's notes", async () => {
+    const owner = await signUp(app, "room_order");
+    const agent = await mustCreateAgent(app, owner);
+    const who = { ownerId: owner.id, agentId: agent.id as string, sharedNotes: true, kinds: new Set(["owner", "self"] as const) };
+    const opts = { conversationId: agent.conversationId as string, originConversationId: null, status: "applied" as const, vaults: new Map(), duplicates: new Set<string>(), rooms: roomOf(app.deps.config) };
+    let patch!: ReturnType<typeof api>;
+    // A memory update (memory/apply.ts `applyOps`) holds the account; the PATCH arrives and waits; then the update asks for the
+    // owner's notes. Out of order the PATCH would hold those notes already and Postgres would abort one of the two (40P01).
+    await db.tx(async (t) => {
+      await lockAccount(t, owner.id);
+      patch = api(app, owner, "PATCH", "/api/me", { newNotes: "vault" });
+      expect(await waitersBehind(db, await backendPid(t))).toBe(true);
+      expect(await applyOps(t, who, [], new Map(), opts)).toBeNull();
+    });
+    expect((await patch).status).toBe(200);
     expect((await me(owner)).newNotes).toBe("vault");
   });
 

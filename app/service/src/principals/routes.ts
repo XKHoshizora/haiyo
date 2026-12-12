@@ -5,6 +5,7 @@ import { chosenModel } from "../models/choice.ts";
 import { displayName, remarkName, userText, uuidParam } from "../schemas.ts";
 import { AppError, notFound } from "../errors.ts";
 import { perPrincipalLimit } from "../limits.ts";
+import { lockAccount } from "../accounts/store.ts";
 import { assertModelChoice } from "../agents/store.ts";
 import { paidSiteChoice } from "../memory/call.ts";
 import { MEMORY_LANGUAGE_CODES } from "../memory/language.ts";
@@ -117,8 +118,11 @@ export function registerPrincipalRoutes(app: FastifyInstance): void {
         if (name !== undefined) await updateDisplayName(t, me.id, name);
         if (newNotes !== undefined) {
           // An errand's guard reads this choice with the notes: moving it can change which vault items need judging
-          // without changing a single note. Take the owner's room before the account, as a note writer does, so an
-          // extension that already checked its basis under lockMemoryOf can finish on that same choice.
+          // without changing a single note, so the change also waits for the owner's room (a post that checked its basis
+          // under lockMemoryOf finishes on the choice it read). Lock order: the account FIRST, then the owner's room — the
+          // order a memory update takes them (memory/apply.ts `applyOps`: lockAccount, then `loadState`'s rooms); the room
+          // first would wait in a circle with it.
+          await lockAccount(t, me.id);
           await lockRoom(t, { kind: "owner", ownerId: me.id });
           await setNewNotes(t, me.id, newNotes);
         }

@@ -530,6 +530,8 @@ export async function applyOps(
   refs: ReadonlyMap<string, ReadNote>,
   opts: ApplyOpts,
 ): Promise<ApplyResult | null> {
+  // Lock order: the owner's account first, then the rooms (`loadState`) — as PATCH /api/me takes them for the new notes choice
+  // (principals/routes.ts).
   await lockAccount(t, who.ownerId);
   if (!(await ownsAgent(t, who))) return null;
   const state = await loadState(t, who);
