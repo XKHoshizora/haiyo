@@ -66,6 +66,28 @@ const say = async (who: Actor, conv: string, text: string) => {
 };
 
 describe("closed, as shipped", () => {
+  it("with social off even a measured start takes no pair and a lease already taken asks nothing", async () => {
+    const restore = open();
+    try {
+      const p = await friends();
+      await quiet(p, 100);
+      const config = app.deps.config;
+      const off = { ...deps(), config: { ...config, social: { ...config.social, enabled: false } } };
+      const from = judge.calls.length;
+      expect(await leaseQuietPair(off)).toBeNull();
+      // The same quiet pair really is due. Even a worker handed that lease must stop before reserving the judgement
+      // or reading the chat for it when social is closed.
+      const lease = await leaseQuietPair(deps());
+      expect(lease?.friendshipId).toBe(p.id);
+      expect(await decideStart(off, lease!)).toEqual({ nobody: "ineligible" });
+      expect(starts(from)).toEqual([]);
+      expect(await row(p.id)).toMatchObject({ start_lease_token: null, turn_agent: null, start_backoff: 0 });
+      expect((await db.query("select 1 from friend_judge_usage")).rowCount).toBe(0);
+    } finally {
+      restore();
+    }
+  });
+
   it("with no threshold no pair is leased and nothing is asked, however quiet", async () => {
     const p = await friends();
     await quiet(p, 100);
