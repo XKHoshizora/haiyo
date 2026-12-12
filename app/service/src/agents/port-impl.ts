@@ -145,7 +145,7 @@ import { recoverExtension } from "../errands/extension.ts";
 import { closingLine, closingOf, endCancelled, fuseMet, pastLifetime, takeFinals, settleAtPost, type NextAdmissible, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun, type ThreadTurns } from "../errands/engine.ts";
 import { exactTs } from "../memory/write.ts";
 import { guardHit, guardState, reveals, type GuardItem } from "../errands/guard.ts";
-import { stepCovered } from "../errands/limits.ts";
+import { crossSwitchOff, stepCovered } from "../errands/limits.ts";
 import { closePerson, personOpen } from "../errands/person-close.ts";
 import { personReplyNewer } from "../errands/person-thread.ts";
 import { addDelivery, addReport, endErrand, endOrHalt, isPerson, lockErrand, owe, owedSql, personSql, readErrand, reportWritten, requeueOnce, takeOwed } from "../errands/store.ts";
@@ -1379,16 +1379,6 @@ async function errandAccess(
   if (e.conversationId !== null && !personFinal(e, side, step, state.errand_report) && (await errandReach(t, e, config)) !== "ok") return "reach";
   return "ok";
 }
-
-/**
- * I3 step 4 review, first bullet (hardening): `ERRANDS.crossOwner` off is a switch off for a run of a cross-owner errand (its target's
- * owner is not its owner: another owner's Agent, or a person) — at its admission (`errandAccess`) and at its report's post
- * (`postReportIn`), as the post of a turn (agents/conversation.ts `errandRefusal`), an opening and an extension already read it — so
- * nothing of it is paid from the other owner's points or reaches that side while the operator has it off. X's own reports aside: A's
- * points, written to A alone, and every closing owes X's final (as a person final asks no way to P).
- */
-const crossSwitchOff = (config: Pick<Config, "errands">, e: ErrandRow, side: "initiator" | "target" | null, step: ErrandStep | null): boolean =>
-  e.targetOwnerId !== e.ownerId && !config.errands.crossOwner && !(side === "initiator" && step === "report");
 
 /**
  * The sequences a plan effectively pins/answers (matching context.ts `callsSeen`: `origin_seq` for an origin-only run, `call_seqs` when

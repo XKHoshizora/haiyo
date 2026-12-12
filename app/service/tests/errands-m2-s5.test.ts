@@ -582,6 +582,18 @@ const runsOf = async (errandId: string) =>
 const press = (who: Actor, errandId: string, version: number) => post(who, `/api/errands/${errandId}/summary`, { version });
 
 describe("S5: POST /api/errands/:id/summary (lifted)", () => {
+  test("with cross-owner errands off the target cannot start a summary, while the initiator can still get the final", async () => {
+    const s = await endedWithRefused(["initiator", "target"]);
+    const version = await versionOf(s.errand.id);
+    const off = config({ crossOwner: false });
+    const ask = (by: string) => db.tx((t) => summaryPress(t, off, { errandId: s.errand.id, by, version, now: () => new Date(), built: LIFTED }));
+    expect(await ask(b.id)).toBeNull();
+    expect(await runsOf(s.errand.id)).toEqual([]);
+    expect(await versionOf(s.errand.id)).toBe(version);
+    expect(await ask(a.id)).not.toBeNull();
+    expect(await runsOf(s.errand.id)).toEqual([expect.objectContaining({ agent_id: s.x, caller_id: a.id, lane: "own", status: "queued" })]);
+  });
+
   test("A, X's final refused, at the card's version → 200: X's final queued as A's own run to the frozen end; the refusal stands (the button goes with the report); the card's version raised, its push marked, its summary running", async () => {
     const s = await endedWithRefused(["initiator"]);
     const version = await versionOf(s.errand.id);
