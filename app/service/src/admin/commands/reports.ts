@@ -10,9 +10,9 @@ import { CommandRefused, type Command } from "../registry.ts";
  *  - `agent.disable {reportId}`: closes that report `disabled` and disables its Agent in the same transaction (social/reports.ts
  *    `closeReport`, the one path `agent:disable` and `reports:close` take: the replies others asked of it stop); a stop of someone, so it
  *    needs a factor proof. After commit what it stopped is announced.
- *  - `report.dismiss {reportId}`: closes it `dismissed`; nothing else.
+ *  - `report.dismiss {reportId}`: closes it `dismissed`; nothing else. Ordinary, but it needs a factor proof all the same (`proof`).
  *  - `report.material {reportId}` (查看举报材料): records that this operator opens a report's material — an Agent report's note, a look
- *    report's note and the reported look picture — and returns no word of it. The material is handed out only AFTER that row committed, by
+ *    report's note and the reported look picture — and returns no word of it. It needs a factor proof (`proof`). The material is handed out only AFTER that row committed, by
  *    `GET /api/admin/reports/:id/material` and `…/picture` naming that operation (`materialGrant`): the note as text in JSON (the admin app
  *    escapes it), the picture as the site's own re-encoded WebP of the reported revision while it is still the Agent's picture. Nothing of
  *    the material is ever in a receipt, an audit row, the security log or a log line.
@@ -58,12 +58,14 @@ export const agentDisable: Command<ReportInput> = {
 /**
  * 恢复 Agent: lift the Agent's own ban, never reopen a report or enable the owner. The page names only the stable id, not a
  * handle (which can change). Hold the live Agent, take the handle here for the CLI's enableAgent, and insist it enabled exactly
- * that id or roll the whole transaction back. Both sides of this moderation switch require the operation's own proof.
+ * that id or roll the whole transaction back. A restore stops nobody (`normal`), but both sides of this moderation switch require the
+ * operation's own proof (`proof`).
  */
 export const agentEnable: Command<{ agentId: string }> = {
   name: "agent.enable",
   permission: "agents.moderate",
-  danger: "stops-someone",
+  danger: "normal",
+  proof: true,
   input: z.strictObject({ agentId: z.uuid() }),
   reasons: REASONS,
   target: (input) => `principal:${input.agentId}`,
@@ -85,6 +87,7 @@ export const reportDismiss: Command<ReportInput> = {
   name: "report.dismiss",
   permission: "agents.moderate",
   danger: "normal",
+  proof: true,
   input: REPORT,
   reasons: REASONS,
   target: (input) => `report:${input.reportId}`,
@@ -122,6 +125,8 @@ export const reportMaterial: Command<ReportInput> = {
   name: "report.material",
   permission: "reports.material",
   danger: "normal",
+  // A note is more than metadata: a signed-in browser alone never opens one (design Revision 5).
+  proof: true,
   input: REPORT,
   reasons: REASONS,
   target: (input) => `report:${input.reportId}`,

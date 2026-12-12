@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { auditHash, reconcile } from "../src/admin/audit.ts";
-import { COMMANDS, CommandRefused, REASON_CATEGORIES, dispatch, type Registry } from "../src/admin/commands.ts";
+import { COMMANDS, CommandRefused, REASON_CATEGORIES, dispatch, needsProof, type Registry } from "../src/admin/commands.ts";
 import { PERMISSIONS, ROLES } from "../src/admin/permissions.ts";
 import { requireOperator } from "../src/admin/sessions.ts";
 import { hashInviteCode } from "../src/auth/invites.ts";
@@ -83,6 +83,13 @@ describe("the registry: one entry per named command", () => {
     // What people pay (站点模型): the owner's, with a fresh proof.
     expect(COMMANDS["siteModel.set"]).toMatchObject({ permission: "site.models", danger: "money" });
     expect(COMMANDS["siteModel.clear"]).toMatchObject({ permission: "site.models", danger: "money" });
+  });
+
+  it("asks for a fresh proof wherever the page's dialog does: every danger but normal, and the ordinary decisions about a person or a report and the opening of a report's material (`proof`)", () => {
+    expect(Object.keys(COMMANDS).filter((name) => !needsProof(COMMANDS[name]!)).sort()).toEqual(["invite.create", "invite.revoke", "operator.confirmLink", "operator.linkAccount", "secret.test"]);
+    for (const name of ["person.restore", "agent.enable", "report.dismiss", "report.material"]) expect(COMMANDS[name]).toMatchObject({ danger: "normal", proof: true });
+    // (`proof` is for an ordinary command alone: a dangerous one needs its proof already.)
+    for (const c of Object.values(COMMANDS)) if (c.proof !== undefined) expect([c.name, c.danger]).toEqual([c.name, "normal"]);
   });
 });
 

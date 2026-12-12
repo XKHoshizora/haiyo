@@ -19,10 +19,10 @@ import { LOOK_MIME, readLookFile } from "../agents/look-store.ts";
 import { refusalMessage } from "./copy.ts";
 import { bindOperation, inputHash, proofHash, storeReceipt, type Receipt } from "./operations.ts";
 import { can, type Role } from "./permissions.ts";
-import { CommandRefused, type Command, type CommandContext, type CommandResult, type CommandServices, type Registry } from "./registry.ts";
+import { CommandRefused, needsProof, type Command, type CommandContext, type CommandResult, type CommandServices, type Registry } from "./registry.ts";
 import { consumeProof, requireOperator, type OperatorSession } from "./sessions.ts";
 
-export { CommandRefused, REASON_CATEGORIES };
+export { CommandRefused, REASON_CATEGORIES, needsProof };
 export type { Command, CommandContext, CommandResult, Registry };
 
 /**
@@ -33,7 +33,7 @@ export type { Command, CommandContext, CommandResult, Registry };
  *  1. the envelope (strict), the reason the command takes, the command's ONE permission (`can`), its strict input schema;
  *  2. ONE transaction: the session, its operator and the role read AGAIN (a session ended or a permission taken away since the request
  *     came in refuses here, before any receipt or effect); the operation id bound to operator + command + target + input hash (`bindOperation`) — a stored receipt is returned
- *     as it is (the permission was just rechecked), a mismatch refused —; for a `money` / `stops-someone` command the factor proof made for
+ *     as it is (the permission was just rechecked), a mismatch refused —; for a command that `needsProof` (a danger, or `proof`) the factor proof made for
  *     this operation id AND this command as asked (`proofHash`) within 5 minutes, spent (`consumeProof`); the command's `run` on that
  *     transaction; its audit row; its receipt;
  *     its security-log row. The effect, the receipt and the audit row commit together, or not at all;
@@ -207,7 +207,7 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
       }
       // The proof made for THIS command as asked (name, input, reason, case — as the request carries them, the dialog's own), not for the
       // operation id alone: under the same id another amount, person or command finds no proof, before or after a refusal.
-      if (command.danger !== "normal" && !(await consumeProof(t, s.sessionId, opId, proofHash(command.name, digested(command, envelope.data.input), reasonCategory, caseRef)))) {
+      if (needsProof(command) && !(await consumeProof(t, s.sessionId, opId, proofHash(command.name, digested(command, envelope.data.input), reasonCategory, caseRef)))) {
         throw new CommandRefused(403, "proof_required");
       }
       const out = await command.run(t, ctx, input);

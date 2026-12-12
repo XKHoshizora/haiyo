@@ -70,9 +70,9 @@ const makeRun = async (o: { conv: string; agent: string; owner: string; status: 
 const runOf = async (id: string) => (await db.query(`select status, error, interrupted from agent_runs where id = $1`, [id])).rows[0];
 const send = (b: Owner["b"], name: string, body: Record<string, unknown>) => b.call("POST", `/api/admin/commands/${name}`, body);
 const body = (input: Record<string, unknown>, operationId: string = randomUUID()) => ({ operationId, input, reasonCategory: "other", caseRef: "R-1208-2" });
-async function proven(owner: Owner, name: string, input: Record<string, unknown>) {
+async function proven(owner: Owner, name: string, input: Record<string, unknown>, operationId: string = randomUUID()) {
   // The proof for exactly this command as it is sent (the dispatcher's `proofHash`).
-  const b = body(input);
+  const b = body(input, operationId);
   expect((await owner.prove({ command: name, ...b })).status).toBe(200);
   return send(owner.b, name, b);
 }
@@ -80,10 +80,10 @@ const audit = async () => (await db.query("select command, outcome, target_ids, 
 const reportRow = async (id: string) => (await db.query("select handled_at is not null as handled, outcome from agent_reports where id = $1", [id])).rows[0];
 
 describe("the registry", () => {
-  it("agent.disable stops someone (agents.moderate); report.dismiss is ordinary (agents.moderate); report.material is ordinary (reports.material); each takes a report's id and nothing else", () => {
+  it("agent.disable stops someone (agents.moderate); report.dismiss (agents.moderate) and report.material (reports.material) are ordinary but need a fresh proof all the same; each takes a report's id and nothing else", () => {
     expect(COMMANDS["agent.disable"]).toMatchObject({ permission: "agents.moderate", danger: "stops-someone" });
-    expect(COMMANDS["report.dismiss"]).toMatchObject({ permission: "agents.moderate", danger: "normal" });
-    expect(COMMANDS["report.material"]).toMatchObject({ permission: "reports.material", danger: "normal" });
+    expect(COMMANDS["report.dismiss"]).toMatchObject({ permission: "agents.moderate", danger: "normal", proof: true });
+    expect(COMMANDS["report.material"]).toMatchObject({ permission: "reports.material", danger: "normal", proof: true });
     for (const name of ["agent.disable", "report.dismiss", "report.material"]) {
       expect(COMMANDS[name]!.input.safeParse({ reportId: randomUUID() }).success).toBe(true);
       expect(COMMANDS[name]!.input.safeParse({ reportId: randomUUID(), outcome: "disabled" }).success).toBe(false);
@@ -125,7 +125,8 @@ describe("agent.enable {agentId}", () => {
     await proven(o, "agent.disable", { reportId: id });
     const command = "agent.enable";
     const b = body({ agentId: w.agent.id });
-    expect(COMMANDS[command]).toMatchObject({ permission: "agents.moderate", danger: "stops-someone" });
+    // A restore is not a stop (its button is not red), but it asks for the proof as the disable does.
+    expect(COMMANDS[command]).toMatchObject({ permission: "agents.moderate", danger: "normal", proof: true });
     expect((await send(o.b, command, body({ reportId: id }))).status).toBe(400);
     expect((await send(o.b, command, b)).json.error).toBe("proof_required");
     expect((await o.prove({ command, ...b })).status).toBe(200);
@@ -167,7 +168,7 @@ describe("agent.disable {reportId}", () => {
 
     // Handled once: a second disable of the same report, or a dismissal of it, is refused and changes nothing.
     expect(await proven(owner, "agent.disable", { reportId: id })).toMatchObject({ status: 409, json: { error: "already_handled" } });
-    expect(await send(owner.b, "report.dismiss", body({ reportId: id }))).toMatchObject({ status: 409, json: { error: "already_handled" } });
+    expect(await proven(owner, "report.dismiss", { reportId: id })).toMatchObject({ status: 409, json: { error: "already_handled" } });
     expect(await proven(owner, "agent.disable", { reportId: randomUUID() })).toMatchObject({ status: 404, json: { error: "not_found" } });
     // A second report of an Agent disabled already: closed, nothing more stopped, said so.
     const later = await report(w.owner, w.agent.id);
@@ -194,7 +195,10 @@ describe("report.dismiss", () => {
     const w = await world();
     const id = await report(w.visitor, w.agent.id);
     const others = await makeRun({ conv: w.social, agent: w.agent.id, owner: w.owner.id, status: "queued", lane: "others", caller: w.visitor.id });
-    const done = await send(owner.b, "report.dismiss", body({ reportId: id }));
+    // A signed-in browser alone (no fresh password + code for this very request) dismisses nothing.
+    expect(await send(owner.b, "report.dismiss", body({ reportId: id }))).toMatchObject({ status: 403, json: { error: "proof_required" } });
+    expect(await reportRow(id)).toEqual({ handled: false, outcome: null });
+    const done = await proven(owner, "report.dismiss", { reportId: id });
     expect(done).toMatchObject({ status: 200, json: { receipt: { result: { reportId: id, agentId: w.agent.id, outcome: "dismissed" } } } });
     expect(await reportRow(id)).toEqual({ handled: true, outcome: "dismissed" });
     expect((await db.query("select disabled_at from agents where principal_id = $1", [w.agent.id])).rows[0].disabled_at).toBeNull();
@@ -213,9 +217,18 @@ describe("report.material (查看举报材料)", () => {
     const id = await report(w.visitor, w.agent.id, NOTE);
     const none = await owner.b.call("GET", `/api/admin/reports/${id}/material?operation=${randomUUID()}`);
     expect(none).toMatchObject({ status: 403, json: { error: "material_not_granted" } });
+    // A signed-in browser alone records nothing and so opens nothing: no word of the note under that operation, then or later.
+    const unproven = randomUUID();
+    expect(await send(owner.b, "report.material", body({ reportId: id }, unproven))).toMatchObject({ status: 403, json: { error: "proof_required" } });
+    for (const route of ["material", "picture"]) {
+      const r = await owner.b.call("GET", `/api/admin/reports/${id}/${route}?operation=${unproven}`);
+      expect(r).toMatchObject({ status: 403, json: { error: "material_not_granted" } });
+      expect(JSON.stringify(r.json)).not.toContain("NOTE_CANARY");
+    }
+    expect((await audit()).at(-1)).toEqual({ command: "report.material", outcome: "proof_required", target_ids: [], fields: {} });
 
     const operationId = randomUUID();
-    const opened = await send(owner.b, "report.material", body({ reportId: id }, operationId));
+    const opened = await proven(owner, "report.material", { reportId: id }, operationId);
     expect(opened.status).toBe(200);
     expect(opened.json.receipt.result).toEqual({ reportId: id, kind: "agent", agentId: w.agent.id, hasNote: true, hasPicture: false });
     expect(opened.json.once).toBeUndefined();
@@ -240,7 +253,7 @@ describe("report.material (查看举报材料)", () => {
     expect((await owner.b.call("GET", `/api/admin/reports/${id}/material?operation=${operationId}`)).status).toBe(403);
     // Unknown report: 404, recorded as such.
     await db.query("update operators set role = 'owner' where id = $1", [owner.operatorId]);
-    expect(await send(owner.b, "report.material", body({ reportId: randomUUID() }))).toMatchObject({ status: 404, json: { error: "not_found" } });
+    expect(await proven(owner, "report.material", { reportId: randomUUID() })).toMatchObject({ status: 404, json: { error: "not_found" } });
   }, 120_000);
 
   it("a look report: the note and the reported revision's picture (the site's WebP), while it is still the Agent's picture", async () => {
@@ -263,7 +276,7 @@ describe("report.material (查看举报材料)", () => {
     });
 
     const operationId = randomUUID();
-    const opened = await send(owner.b, "report.material", body({ reportId: id }, operationId));
+    const opened = await proven(owner, "report.material", { reportId: id }, operationId);
     expect(opened.json.receipt.result).toEqual({ reportId: id, kind: "look", agentId: w.agent.id, hasNote: true, hasPicture: true });
     expect((await owner.b.call("GET", `/api/admin/reports/${id}/material?operation=${operationId}`)).json).toEqual({ kind: "look", note: NOTE, hasPicture: true });
     const picture = await app.inject({ method: "GET", url: `/api/admin/reports/${id}/picture?operation=${operationId}`, headers: { host: new URL(ADMIN_ENV.ADMIN_ORIGIN).host, cookie: owner.b.cookie } });

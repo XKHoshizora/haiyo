@@ -448,8 +448,8 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
   for delivery (the hourly cap per address: `setup_mail_not_queued`) — that link is the only way in.
 - **Three clocks per session**, on the database's clock (`src/admin/sessions.ts`): the original login ends it after 12
   hours (kept across every replacement); 30 minutes without deliberate activity end it — a request with the header
-  `x-admin-background` (the admin app's own refreshes) does not count; the last factor proof: a dangerous command needs a
-  password + code sign-in made for it within 5 minutes, used once (`consumeProof`, for the dispatcher, A3). A proof is
+  `x-admin-background` (the admin app's own refreshes) does not count; the last factor proof: a dangerous command (and an
+  ordinary one marked `proof`, below) needs a password + code sign-in made for it within 5 minutes, used once (`consumeProof`, for the dispatcher, A3). A proof is
   for ONE command as asked: its operation id and the SHA-256 of the command's name, input, reason and case as the
   request carries them (`proofHash`, canonical JSON; migration 115's `proof_hash`). The same operation id with another
   amount, person, reason or command finds no proof — also after a refusal rolled the operation's binding back.
@@ -467,12 +467,14 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 
 **The dispatcher** (task A3, `src/admin/commands.ts`, `operations.ts`, `audit.ts`). Every operator action is one named command
 of the registry `COMMANDS`, declared once: its one permission, a strict zod schema of its input (unknown fields refused), its
-danger (`normal`, `money`, `stops-someone`), the reason categories it takes, its target, its audit field list and
+danger (`normal`, `money`, `stops-someone`, `site-key`: what it does — it colours the page's button), whether an ordinary
+command needs a factor proof all the same (`proof`), the reason categories it takes, its target, its audit field list and
 `run(t, ctx, input)` on the dispatcher's transaction. Today: `invite.create` `{uses?, ttlHours?}` and `invite.revoke`
 `{prefix}` (permission `invites.manage`, `normal`; ordinary invites only); `person.disable` and `person.restore`
-`{personId}` (`people.disable`; the disable `stops-someone`; **停用账号**, below); `agent.disable` `{reportId}`
-and `agent.enable` `{agentId}` (`agents.moderate`, `stops-someone`), `report.dismiss` `{reportId}` (`agents.moderate`) and `report.material`
-`{reportId}` (`reports.material`; **the report queue**, below); the money commands and the personal-account link
+`{personId}` (`people.disable`; the disable `stops-someone`, the restore `normal` with `proof`; **停用账号**, below);
+`agent.disable` `{reportId}` (`agents.moderate`, `stops-someone`), `agent.enable` `{agentId}` and `report.dismiss` `{reportId}`
+(`agents.moderate`, `normal` with `proof`) and `report.material` `{reportId}` (`reports.material`, `normal` with `proof`; **the
+report queue**, below); the money commands and the personal-account link
 (below). The admin app and the CLI both send
 `POST /api/admin/commands/<name>` with `{operationId (a UUID made when the dialog first submits, kept until a receipt is
 shown), input, reasonCategory (trial | compensation | test | other), caseRef? ([A-Za-z0-9-]{1,32})}`; the actor and role
@@ -480,8 +482,9 @@ come from the session, never from the request.
 - **One transaction**: the session, its operator and the role are read again (a session ended, an operator disabled or a
   permission taken away since the request came in is refused here: 401 / 403, nothing made, no receipt handed out); the
   operation id (one spelling, lower case) is bound to operator + command + target + the hash of the validated input
-  (`admin_operations`); a `money` / `stops-someone` command spends a factor proof made for that operation id within 5
-  minutes (`consumeProof`); `run`; its audit row; its receipt; its security-log row. They commit together or not at all.
+  (`admin_operations`); a command that needs a proof (`needsProof`: a `money`, `stops-someone` or `site-key` one, and an
+  ordinary one marked `proof`) spends a factor proof made for that operation id within 5 minutes (`consumeProof`) — without
+  it, 403 `proof_required` and nothing done; `run`; its audit row; its receipt; its security-log row. They commit together or not at all.
 - **Answers**: 200 `{receipt: {operationId, command, at, auditId, result}, replayed: false, once?}` — `once` (a new invite
   code) is answered this one time, never stored, audited or logged. The same id and input again (a lost answer): 200
   `{receipt, replayed: true}`, the same receipt, no second effect, the permission checked again first. Refusals `{error}`:
@@ -534,7 +537,7 @@ come from the session, never from the request.
   「会立刻结束：{running} 个正在进行的回复、{queued} 个排队的回复、{errands} 个进行中的托办；恢复账号后它们不会自动继续。」 The
   receipt says what was ended under the disable's own locks: `{personId, alreadyDisabled, ended: {running, queued,
   errands}, sessions}`; the audit row `{alreadyDisabled, running, queued, errands, sessions}`.
-- `person.restore {personId}` (`normal`) lifts the person's disable alone: nothing that was ended resumes, and an Agent's
+- `person.restore {personId}` (`normal`, with `proof`: refused without a fresh password + code) lifts the person's disable alone: nothing that was ended resumes, and an Agent's
   own operator ban stays. Receipt `{personId, wasDisabled}`.
 
 **The report queue** (task B4, `src/admin/commands/reports.ts`). `agent.disable {reportId}` closes that Agent report
@@ -542,9 +545,10 @@ come from the session, never from the request.
 `reports:close`: the replies others asked of it stop, its owner's own go on) — receipt `{reportId, agentId, outcome,
 agentGone, wasDisabled, ended: {queued, running}}`. `report.dismiss {reportId}` closes it `dismissed` and does nothing else.
 **恢复 Agent**: `agent.enable {agentId}` lifts the live Agent's own ban (`{agentId, wasDisabled}`, 404 `not_found` if gone).
-The report's outcome stays. A look row (`reason: "look"`) offers material alone. The page asks for password and code on every
-one of these actions and on both account actions, including the dispatcher's ordinary commands.
-**查看举报材料**: `report.material {reportId}` (an Agent report or a look report) writes its audit row `{kind, hasNote,
+The report's outcome stays. A look row (`reason: "look"`) offers material alone. Every one of these actions and both account
+actions need a fresh password + code made for that very request: the dispatcher refuses each without it (403
+`proof_required`), the ordinary ones too (`proof`), and the page asks for it.
+**查看举报材料**: `report.material {reportId}` (an Agent report or a look report; with its proof) writes its audit row `{kind, hasNote,
 hasPicture}` and hands out nothing; for 5 minutes after it committed, that operator alone reads the note
 (`…/material?operation=<id>`) and a look report's reported picture (`…/picture?operation=<id>`). No word of a note is in
 a receipt, an audit row or a log line.

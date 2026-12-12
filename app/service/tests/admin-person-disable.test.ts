@@ -89,9 +89,9 @@ async function until(check: () => Promise<boolean>): Promise<void> {
 }
 
 describe("the registry", () => {
-  it("person.disable is a dangerous command of people.disable; person.restore an ordinary one of the same permission; both take a person's id and nothing else", () => {
+  it("person.disable is a dangerous command of people.disable; person.restore an ordinary one of the same permission that needs a fresh proof all the same; both take a person's id and nothing else", () => {
     expect(COMMANDS["person.disable"]).toMatchObject({ permission: "people.disable", danger: "stops-someone" });
-    expect(COMMANDS["person.restore"]).toMatchObject({ permission: "people.disable", danger: "normal" });
+    expect(COMMANDS["person.restore"]).toMatchObject({ permission: "people.disable", danger: "normal", proof: true });
     for (const name of ["person.disable", "person.restore"]) {
       const c = COMMANDS[name]!;
       expect(PERMISSIONS).toContain(c.permission);
@@ -321,7 +321,11 @@ describe("person.restore", () => {
       [raced, `tok-${raced}`, w.p.id],
     );
 
-    const back = await send(owner.b, "person.restore", { operationId: randomUUID(), input: { personId: w.p.id }, reasonCategory: "other" });
+    // A signed-in browser alone (no fresh password + code for this very request) lifts nothing.
+    expect(await send(owner.b, "person.restore", { operationId: randomUUID(), input: { personId: w.p.id }, reasonCategory: "other" })).toMatchObject({ status: 403, json: { error: "proof_required" } });
+    expect((await db.query("select disabled_at is not null as d from principals where id = $1", [w.p.id])).rows[0]).toEqual({ d: true });
+    expect((await audit()).at(-1)).toMatchObject({ command: "person.restore", outcome: "proof_required", target_ids: [] });
+    const back = await proven(owner, "person.restore", { personId: w.p.id });
     expect(back).toMatchObject({ status: 200, json: { receipt: { result: { personId: w.p.id, wasDisabled: true } } } });
     expect((await db.query("select disabled_at from principals where id = $1", [w.p.id])).rows[0].disabled_at).toBeNull();
     expect((await db.query(`select count(*)::int as n from "session" where id = $1`, [raced])).rows[0].n).toBe(0);
@@ -332,7 +336,7 @@ describe("person.restore", () => {
     const signedIn = await signIn(people, w.p.email, w.p.password);
     expect((await api(people, { cookie: cookieHeaderFrom(signedIn.headers["set-cookie"]) }, "GET", "/api/me")).status).toBe(200);
     // Again: nothing to lift, said so.
-    const again = await send(owner.b, "person.restore", { operationId: randomUUID(), input: { personId: w.p.id }, reasonCategory: "other" });
+    const again = await proven(owner, "person.restore", { personId: w.p.id });
     expect(again.json.receipt.result).toEqual({ personId: w.p.id, wasDisabled: false });
   }, 120_000);
 });

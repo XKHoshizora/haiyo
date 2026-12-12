@@ -51,7 +51,8 @@ export interface CommandServices {
 
 /**
  * `money` (also what people pay: 站点模型's prices), `stops-someone` and `site-key` (a key the whole site calls an outside service with is
- * set or cleared: 外部服务) need a factor proof made for the operation id within 5 minutes (src/admin/sessions.ts `consumeProof`).
+ * set or cleared: 外部服务) need a factor proof made for the operation id within 5 minutes (src/admin/sessions.ts `consumeProof`); so
+ * does an ordinary command marked `proof`. The danger says what the command does (it colours the page's button); `needsProof` decides.
  */
 export type Danger = "normal" | "money" | "stops-someone" | "site-key";
 
@@ -93,6 +94,13 @@ export interface Command<I = any> {
   name: string;
   permission: Permission;
   danger: Danger;
+  /**
+   * An ordinary command (`danger: "normal"`) whose dialog asks for password + code all the same — a decision about a person or a report
+   * that is not a stop (恢复账号, 恢复 Agent, 驳回举报) and the opening of a report's material (查看举报材料, which is more than metadata):
+   * the dispatcher refuses it without a proof made for it, exactly as a dangerous one (`needsProof`). A page never asks for a proof the
+   * service does not check.
+   */
+  proof?: true;
   input: z.ZodType<I>;
   reasons: readonly ReasonCategory[];
   /** What the operation id is bound to besides the input (an id token), or null (something new). */
@@ -109,6 +117,9 @@ export interface Command<I = any> {
 }
 
 export type Registry = Readonly<Record<string, Command>>;
+
+/** Whether `command` is refused without a factor proof made for its operation (src/admin/sessions.ts `consumeProof`): every danger but `normal`, and an ordinary command that says so (`proof`). */
+export const needsProof = (command: Pick<Command, "danger" | "proof">): boolean => command.danger !== "normal" || command.proof === true;
 
 /**
  * A refusal decided by the dispatcher or a command: its HTTP status and code, and the values its sentence names (`left` of
