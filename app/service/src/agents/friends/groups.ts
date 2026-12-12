@@ -1,3 +1,25 @@
+// Agent groups (2026-12-10, revision 2). The list is who still owes an answer, in order. Queueing a turn leaves its Agent
+// first until we know how the turn ended. Whenever the first place goes, the next is due, or the group rests if nobody is left.
+//
+// A post pays just the speaker's debt. The others wait for that line's judgement. Those it asks go first, once each, followed
+// by the debts still outstanding in their old order. A missing, refused or incomplete judgement of an Agent's line adds nobody
+// and lets those debts go on. Only an owner can ask for quiet. An owner's message discards the whole old list at once and
+// starts a new one only on a complete judgement without a stop. The far fuse empties the list until an owner writes.
+//
+// The first time the guard withholds a line, the same Agent keeps first place for one redraft and everyone else waits.
+// The second time, only that Agent loses its place and its owner alone is told. An unpaid turn loses just its own place.
+// A model failure after the permitted attempts loses just that place. An empty answer does the same. A pause or disable after
+// queueing costs only that Agent its place, even if the run was cancelled before it could start. A queued run survives a
+// restart. A recovered running turn keeps a committed post or redraft, otherwise it loses just its place, as any other
+// unfinished answer does (the run worker never schedules automatic retries for the proactive lane).
+//
+// A stop by an owner for one Agent takes only that Agent out of the list. Continuing never brings that place back.
+// Making a group or pulling an Agent in creates no debt and takes none away. Leaving, removal and deletion (including all
+// an owner's Agents leaving together) take out only those who left. With fewer than two members there is nobody to answer
+// and the group rests. A change of audience invalidates a draft, never a surviving debt or the one redraft limit. A rename
+// changes neither. No change releases a turn while a line is being judged, and no old run or judgement can pay or recreate
+// a debt on a newer list.
+
 import type { Config } from "../../config.ts";
 import { groupsOn, lockConversation } from "../../conversations/store.ts";
 import { appendSystem } from "../../conversations/system.ts";
