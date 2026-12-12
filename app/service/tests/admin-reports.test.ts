@@ -211,6 +211,34 @@ describe("report.dismiss", () => {
 });
 
 describe("report.material (查看举报材料)", () => {
+  it("even with a proof the operator gets no material if the opening cannot be recorded", async () => {
+    const owner = await enrolledOwner(app, db);
+    const w = await world();
+    const id = await report(w.visitor, w.agent.id, NOTE);
+    const operationId = randomUUID();
+    const read = (part: string) => owner.b.call("GET", `/api/admin/reports/${id}/${part}?operation=${operationId}`);
+    // Refuse just the successful opening, late enough for the command to have found the report and for the proof to have been
+    // checked. Even a caller who knows the operation id must get neither material route. The refusal's own audit row grants
+    // nothing. Only a committed opening and its receipt may turn the same id into a way to read the note.
+    await db.query("alter table admin_audit add constraint test_refuse_open check (command <> 'report.material' or outcome <> 'ok') not valid");
+    try {
+      const r = await proven(owner, "report.material", { reportId: id }, operationId);
+      expect([r.status, !!r.json.receipt, JSON.stringify(r.json).includes(NOTE)]).toEqual([500, false, false]);
+    } finally {
+      await db.query("alter table admin_audit drop constraint test_refuse_open");
+    }
+    expect((await audit()).at(-1)?.outcome).toBe("failed");
+    for (const part of ["material", "picture"]) {
+      const r = await read(part);
+      expect([r.status, r.json.error, JSON.stringify(r.json).includes(NOTE)]).toEqual([403, "material_not_granted", false]);
+    }
+    const opened = await proven(owner, "report.material", { reportId: id }, operationId);
+    expect(opened.status).toBe(200);
+    expect((await audit()).at(-1)?.outcome).toBe("ok");
+    const note = await read("material");
+    expect([note.status, note.json.note === NOTE]).toEqual([200, true]);
+  });
+
   it("an Agent report: nothing is handed out without the recorded operation; after it, the note to that operator for 5 minutes; never in a receipt, the audit or a log line", async () => {
     const owner = await enrolledOwner(app, db);
     const w = await world();

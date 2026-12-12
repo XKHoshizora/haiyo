@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { auditHash, reconcile } from "../src/admin/audit.ts";
 import { COMMANDS, CommandRefused, REASON_CATEGORIES, dispatch, needsProof, type Registry } from "../src/admin/commands.ts";
-import { PERMISSIONS, ROLES } from "../src/admin/permissions.ts";
+import { PERMISSIONS, ROLES, can } from "../src/admin/permissions.ts";
 import { requireOperator } from "../src/admin/sessions.ts";
 import { hashInviteCode } from "../src/auth/invites.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -91,6 +91,61 @@ describe("the registry: one entry per named command", () => {
     // (`proof` is for an ordinary command alone: a dangerous one needs its proof already.)
     for (const c of Object.values(COMMANDS)) if (c.proof !== undefined) expect([c.name, c.danger]).toEqual([c.name, "normal"]);
   });
+
+  // Take the actual route for every entry, even one whose effect normally needs a live outside service. Stand in for just that
+  // effect, with something to hand back once, so a refusal cannot pass for want of a real target and even an ordinary command
+  // can catch an early answer. Read the row from OUTSIDE the transaction at the first opportunity after commit. Checking the
+  // database only after the answer came back would also pass if the answer had gone first and the audit caught up afterwards.
+  for (const [name, command] of Object.entries(COMMANDS)) {
+    it(`${name} checks the permission and the proof it asks for and commits its audit row before handing anything out`, async () => {
+      const owner = await enrolledOwner(app, db);
+      const body = { operationId: randomUUID(), input: SAMPLE[name]!, reasonCategory: command.reasons[0]! };
+      const events: string[] = [];
+      const values = { int: 1, id: "test", micro: "1", day: "2026-12-12", bool: true };
+      const fields = Object.fromEntries(Object.entries(command.audit).map(([key, kind]) => [key, values[kind]]));
+      let committed: string | undefined;
+      const effect = vi.spyOn(command, "run").mockImplementation(async (_t, ctx) => {
+        events.push("effect");
+        ctx.afterCommit(async () => {
+          const { rows } = await db.query<{ id: string }>(
+            `select a.id::text from admin_operations o join admin_audit a on a.id = o.audit_id
+              where o.id = $1 and a.operation_id = o.id and a.command = $2 and a.actor = $3 and a.outcome = 'ok'
+                and o.receipt is not null`,
+            [body.operationId, name, owner.operatorId],
+          );
+          committed = rows[0]?.id;
+          if (committed) events.push("committed");
+        });
+        return { targetIds: [], fields, result: {}, once: { code: randomUUID() } };
+      });
+      try {
+        // Use the same operation throughout. Neither a permission refusal nor a missing proof may leave a receipt that the next
+        // request could pick up instead of running the command. The role is the operator's CURRENT role, even on the old cookie.
+        const refused = async (role: string, code: string) => {
+          const r = await send(owner.b, name, body);
+          expect([r.status, r.json.error, !!r.json.receipt, !!r.json.once]).toEqual([403, code, false, false]);
+          expect((await audit()).at(-1)).toMatchObject({ operation_id: body.operationId, actor: owner.operatorId, role, command: name, outcome: code, fields: {}, target_ids: [] });
+          expect((await db.query("select 1 from admin_operations where id = $1", [body.operationId])).rowCount).toBe(0);
+          expect(events).toEqual([]);
+        };
+        for (const role of ROLES.filter((r) => !can(r, command.permission))) {
+          await db.query("update operators set role = $2 where id = $1", [owner.operatorId, role]);
+          await refused(role, "forbidden");
+        }
+        await db.query("update operators set role = 'owner' where id = $1", [owner.operatorId]);
+        if (needsProof(command)) {
+          await refused("owner", "proof_required");
+          expect((await owner.prove({ command: name, ...body })).status).toBe(200);
+        }
+        const r = await send(owner.b, name, body);
+        events.push("answer");
+        expect(events).toEqual(["effect", "committed", "answer"]);
+        expect([r.status, r.json.receipt?.auditId === committed, !!r.json.once?.code]).toEqual([200, true, true]);
+      } finally {
+        effect.mockRestore();
+      }
+    });
+  }
 });
 
 describe("invite.create", () => {
