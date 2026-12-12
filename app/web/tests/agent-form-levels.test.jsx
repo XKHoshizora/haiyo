@@ -210,7 +210,7 @@ describe("the Agent's page", () => {
         endpoints,
         models: [{ name: "o9-pro", vision: false, pdf: false, reasoning: true, contextTokens: 64000, reasoningLevels: ["low", "high", "max"], unavailable: "interface_off", declared: ["openai_responses"] }],
       });
-      // Saved levels an interface would change (很高 and 中 are not listed; Chat Completions sends 最高 as 很高), each distinct.
+      // Saved levels an interface would change (很高 and 中 are not listed), each distinct: a model called through no interface shows them as saved.
       const record = agentOf(AG1, {
         model: { source: "provider", providerId: P1, model: "o9-pro" },
         modelUsable: false,
@@ -230,7 +230,8 @@ describe("the Agent's page", () => {
 });
 
 describe("fix round 3, ruling 5: no level is offered or shown that no reply runs at", () => {
-  // The service sends 最高 as 很高 on Chat Completions and Gemini (models/resolve.ts `sentLevel`): there the top of every list is 很高.
+  // The service sends 最高 as 很高 on Gemini (models/resolve.ts `sentLevel`): there the top of every list is 很高. On Chat Completions a model
+  // that lists no levels of its own is offered every level but 最高 (`unlistedLevels`); one that lists 最高 is offered it and runs at it.
   const GPT = { source: "provider", providerId: P1, model: "gpt-x" };
   const edit = async (provider) => {
     const record = agentOf(AG1, { model: GPT, reasoning: "max", othersReasoning: "max", proactive: true, proactiveReasoning: "max" });
@@ -242,7 +243,7 @@ describe("fix round 3, ruling 5: no level is offered or shown that no reply runs
   };
   const UP_TO_XHIGH = ["不思考", "低", "中", "高", "很高"];
 
-  it.each([["openai_chat"], ["gemini"]])("a model of a %s provider: the Agent's own level and both selects end at 很高, a saved 最高 is shown as 很高, on its page too", async (protocol) => {
+  it.each([["openai_chat"], ["gemini"]])("a model of a %s provider listing no levels: the Agent's own level and both selects end at 很高, a saved 最高 is shown as 很高, on its page too", async (protocol) => {
     const page = await edit(providerOf(P1, { protocol }));
     expect(page).toContain("回应别人时思考：很高");
     expect(page).toContain("主动回复时思考：很高");
@@ -253,8 +254,21 @@ describe("fix round 3, ruling 5: no level is offered or shown that no reply runs
     }
   });
 
-  it("a model that lists 高 and 最高 there is offered 高 and 很高", async () => {
+  it("a Chat Completions model that lists every level up to 最高 is offered all six and runs at 最高, on its page too; one listing 高 and 最高 is offered those", async () => {
+    const page = await edit(providerOf(P1, { models: [{ name: "gpt-x", vision: false, pdf: false, reasoning: true, contextTokens: 64000, reasoningLevels: ["low", "medium", "high", "xhigh", "max"] }] }));
+    expect(page).toContain("回应别人时思考：最高");
+    for (const label of ["思考程度", OTHERS, PROACTIVE]) {
+      expect([label, levels(label)]).toEqual([label, [...UP_TO_XHIGH, "最高"]]);
+      expect([label, box(label).value]).toEqual([label, "max"]);
+    }
+    cleanup();
+    installBrowser();
     await edit(providerOf(P1, { models: [{ name: "gpt-x", vision: false, pdf: false, reasoning: true, contextTokens: 64000, reasoningLevels: ["high", "max"] }] }));
+    for (const label of ["思考程度", OTHERS, PROACTIVE]) expect([label, levels(label)]).toEqual([label, ["不思考", "高", "最高"]]);
+  });
+
+  it("a Gemini model that lists 高 and 最高 is offered 高 and 很高 (最高 is sent as 很高 there)", async () => {
+    await edit(providerOf(P1, { protocol: "gemini", models: [{ name: "gpt-x", vision: false, pdf: false, reasoning: true, contextTokens: 64000, reasoningLevels: ["high", "max"] }] }));
     for (const label of ["思考程度", OTHERS, PROACTIVE]) expect([label, levels(label)]).toEqual([label, ["不思考", "高", "很高"]]);
   });
 

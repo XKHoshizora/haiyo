@@ -6,10 +6,10 @@ A reduced snapshot of the [models.dev](https://models.dev) model catalogue (repo
 catalogue itself.
 
 - Source: https://models.dev/models.json (the canonical models) and https://models.dev/api.json (each lab's own entry, for its thinking levels; and each provider's API address and model ids, for provider-catalog.json)
-- Fetched: 2026-11-23
+- Fetched: 2026-12-12
 - Licence: MIT (below)
-- Entries: 640
-- Providers (provider-catalog.json): 294
+- Entries: 697
+- Providers (provider-catalog.json): 298
 
 Each entry: `id` (the model id, lower case), `lab`, `name` (its display name), `vision` (takes images), `pdf` (takes
 PDFs), `reasoning`, `chat` (takes and answers text, and is not an embedding, reranking, speech, transcription, image,

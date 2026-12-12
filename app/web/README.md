@@ -106,8 +106,9 @@ restart spec and the specs that need the model stub (Agents, providers, Markdown
   list and page, the line under a reply, the provider pages — by
   `src/ui/ModelBrand.jsx` (`src/ui/LabLogo.jsx` is it under its old name), the brand read from the model's name by
   `src/ui/modelBrands.js` `brandOf`; a colour file as an `<img>`, a single-colour one as a mask in the text's colour, never
-  inlined; no brand: a generic chip. The model picker (`src/pages/ModelSelect.jsx`: the owner's selector, which takes a mark as
-  one path) is told each mark's silhouette, its path data read from the same files (`src/ui/brandPaths.js`; never their
-  markup), and the page lays the same logos over them in its rail and rows (`ModelBrand`; the site's tab the app's own mark); a
-  provider's tab shows the brand whose official API address it calls (`modelBrands.js` `BRAND_HOSTS`), else its name's.
+  inlined; no brand: a generic chip. The model picker (`src/pages/ModelSelect.jsx`: the owner's selector) is given a colour
+  file as its picture (`iconUrl`, the same bundled file) and a single-colour one as its silhouette (`mark`: its path data read
+  from the same files by `src/ui/brandPaths.js`, never their markup), which it fills in the text's colour (`ModelBrand.jsx`
+  `brandIcon`); the site's source shows the app's own mark; a provider's, the brand whose official API address it calls
+  (`modelBrands.js` `BRAND_HOSTS`), else its name's.
   `node scripts/check-logos.mjs` re-checks every file.

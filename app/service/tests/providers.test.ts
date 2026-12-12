@@ -244,32 +244,34 @@ describe("editing", () => {
 
   it("reportedLevels: what the catalogue says the model supports is shown beside the levels in use, so a model set to every level can go back; absent for a model it does not know or one that does not reason", async () => {
     const owner = await signUp(app, "rhea");
-    // "o3-mini" reasons and the catalogue lists its levels; it is saved with NO levels (every level): the choice made.
+    // "gpt-5.1" reasons and the catalogue lists its levels; it is saved with NO levels (every level): the choice made.
+    // (o1 and o3-mini were the examples until the catalogue of 2026-12-12, which lists no levels for them.)
     const created = await mustCreate(owner, {
       baseUrl: stub.baseUrl(),
-      models: [{ name: "o3-mini", reasoning: true }, { name: "my-own-think", reasoning: true }, { name: "o3-mini-plain" }, { name: "gpt-x" }, { name: "o1-mini", reasoning: true }, { name: "o3-mini-2026-01-31", reasoning: true }],
+      models: [{ name: "gpt-5.1", reasoning: true }, { name: "my-own-think", reasoning: true }, { name: "gpt-5.1-plain" }, { name: "gpt-x" }, { name: "gpt-5.1-mini", reasoning: true }, { name: "gpt-5.1-2026-01-31", reasoning: true }],
     });
     const byName = Object.fromEntries(created.models.map((m: { name: string }) => [m.name, m]));
-    expect(byName["o3-mini"].reasoningLevels).toBeUndefined();
-    expect(byName["o3-mini"].reportedLevels).toEqual(["low", "medium", "high"]);
+    expect(byName["gpt-5.1"].reasoningLevels).toBeUndefined();
+    expect(byName["gpt-5.1"].reportedLevels).toEqual(["low", "medium", "high"]);
     // Not known to the catalogue, or not reasoning: nothing is reported.
     expect(byName["my-own-think"]).not.toHaveProperty("reportedLevels");
     expect(byName["gpt-x"]).not.toHaveProperty("reportedLevels");
+    expect(byName["gpt-5.1-plain"]).not.toHaveProperty("reportedLevels");
     // Only for the model itself (as it is, or without its date), like everything else shown as the catalogue's: a name that
-    // merely starts with a known id is reported no levels (`o1-mini` is not told `o1`'s).
-    expect(entryOf("o1").reasoningLevels).toBeDefined();
-    expect(byName["o1-mini"]).not.toHaveProperty("reportedLevels");
-    expect(byName["o3-mini-2026-01-31"].reportedLevels).toEqual(["low", "medium", "high"]);
-    stub.answer(() => ({ status: 200, body: JSON.stringify({ data: [{ id: "o1-mini" }, { id: "o3-mini" }] }) }));
+    // merely starts with a known id is reported no levels (`gpt-5.1-mini` is not told `gpt-5.1`'s).
+    expect(entryOf("gpt-5.1").reasoningLevels).toBeDefined();
+    expect(byName["gpt-5.1-mini"]).not.toHaveProperty("reportedLevels");
+    expect(byName["gpt-5.1-2026-01-31"].reportedLevels).toEqual(["low", "medium", "high"]);
+    stub.answer(() => ({ status: 200, body: JSON.stringify({ data: [{ id: "gpt-5.1-mini" }, { id: "gpt-5.1" }] }) }));
     const offered = (await api(app, owner, "POST", `/api/providers/${created.id}/models/list`)).json.listed as Array<Record<string, unknown>>;
-    expect(offered.map((m) => [m.name, m.known, m.reasoning, m.reasoningLevels])).toEqual([["o1-mini", true, true, undefined], ["o3-mini", true, true, ["low", "medium", "high"]]]);
+    expect(offered.map((m) => [m.name, m.known, m.reasoning, m.reasoningLevels])).toEqual([["gpt-5.1-mini", true, true, undefined], ["gpt-5.1", true, true, ["low", "medium", "high"]]]);
     // The same after a reload (GET), and after the choice is put back to the levels it reports.
     const listed = (await api(app, owner, "GET", "/api/providers")).json.providers[0].models;
-    expect(listed.find((m: { name: string }) => m.name === "o3-mini").reportedLevels).toEqual(["low", "medium", "high"]);
-    const back = await api(app, owner, "PATCH", `/api/providers/${created.id}`, { models: [{ name: "o3-mini", reasoning: true, reasoningLevels: ["low", "medium", "high"] }] });
+    expect(listed.find((m: { name: string }) => m.name === "gpt-5.1").reportedLevels).toEqual(["low", "medium", "high"]);
+    const back = await api(app, owner, "PATCH", `/api/providers/${created.id}`, { models: [{ name: "gpt-5.1", reasoning: true, reasoningLevels: ["low", "medium", "high"] }] });
     expect(back.json.models[0]).toMatchObject({ reasoningLevels: ["low", "medium", "high"], reportedLevels: ["low", "medium", "high"] });
     // It is not stored and not accepted back: what the service reports is the catalogue's.
-    const refused = await api(app, owner, "PATCH", `/api/providers/${created.id}`, { models: [{ name: "o3-mini", reasoning: true, reportedLevels: ["low"] }] });
+    const refused = await api(app, owner, "PATCH", `/api/providers/${created.id}`, { models: [{ name: "gpt-5.1", reasoning: true, reportedLevels: ["low"] }] });
     expect(refused.status).toBe(400);
   });
 

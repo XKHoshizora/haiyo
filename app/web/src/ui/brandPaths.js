@@ -47,3 +47,10 @@ export function pathOfIcon(data) {
 
 /** The site's own models' mark in the picker: MessageCircle's drawing (src/icons.js), the selector filling it — a speech bubble. */
 export const SITE_MARK = pathOfIcon(messageCircleData);
+
+/**
+ * A model without a brand of its own, in the picker: a chip (the generic mark of src/ui/ModelBrand.jsx) as one filled path — its body
+ * a ring (an outer square drawn clockwise, an inner one counter-clockwise: a hole under the nonzero fill), two pins on each side.
+ */
+export const GENERIC_MARK =
+  "M6 6h12v12H6z M8 8v8h8V8z M9 2h2v4H9z M13 2h2v4h-2z M9 18h2v4H9z M13 18h2v4h-2z M2 9h4v2H2z M2 13h4v2H2z M18 9h4v2h-4z M18 13h4v2h-4z";

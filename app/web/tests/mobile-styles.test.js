@@ -268,22 +268,15 @@ describe("the pages on a phone (the owner's TestFlight screenshots, A to C)", ()
   });
 });
 
-describe("the phone's model sheet (the owner's menu, laid as a sheet by our rules): the list is the one scroller, sized by the sheet", () => {
-  const SHEET = ".model-select .ams-popup.ams-multi";
-  it("under 480px the sheet's height and place come from the visible part (custom properties ModelSelect sets), not from dvh alone", () => {
-    const sheet = merged(rulesFor(rules, SHEET, "(max-width: 480px)"));
-    expect(sheet.height).toContain("--sheet-h");
-    expect(sheet.bottom).toContain("--sheet-bottom");
-    expect(sheet.padding).toContain("--sheet-inset");
+describe("the phone's model sheet (the owner's selector's own, at most 600 px wide): the owner's ruling on its size", () => {
+  it("at most 45 % of the height the selector measures of what is visible (--screen), all of it: its header, its sources, its search and its list", () => {
+    expect(plain(".model-select .ams .ams-popup.ams-sheet.ams-multi")["max-height"]).toBe("calc(var(--screen, 100dvh) * 0.45)");
   });
 
-  it("the list takes what is left of the sheet (it may shrink to nothing) under the rail and the search, which never do", () => {
-    const list = merged(rulesFor(rules, `${SHEET} .ams-pane .ams-list`, "(max-width: 480px)"));
-    expect(list.flex).toBe("1 1 auto");
-    expect(list["min-height"]).toBe("0");
-    expect(list.height).toBe("auto");
-    expect(merged(rulesFor(rules, `${SHEET} .ams-grid`, "(max-width: 480px)"))["grid-template-rows"]).toBe("auto minmax(0, 1fr)");
-    expect(merged(rulesFor(rules, `${SHEET} .ams-pane`, "(max-width: 480px)"))["min-height"]).toBe("0");
+  it("its placement is the selector's own: no rule of the page overrules it (no !important on any of its parts)", () => {
+    const ours = rules.filter((r) => r.selectors.some((x) => x.includes(".model-select") && x.includes(".ams")));
+    expect(ours.length).toBeGreaterThan(0);
+    for (const r of ours) for (const [property, value] of Object.entries(r.decl)) expect(value, `${r.selectors.join(", ")} { ${property} }`).not.toMatch(/!important/);
   });
 });
 

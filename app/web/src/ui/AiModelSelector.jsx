@@ -15,8 +15,9 @@ import { AiModelSelector } from "../vendor/hoshizora-design/ai-model-selector.mj
 import { composing } from "./keys.js";
 
 /**
- * - `options`: the component's own (models, providers, value, levels, effort, labels, closeOnSelect, disabled, variant), data only.
- * - `onValueChange(id, model)`, `onEffortChange(value)`, `onOpenChange(open)`: what the person does (never what `update` does).
+ * - `options`: the component's own (models, providers, value, effort, labels, disabled, variant…), data only — `update` is told only
+ *   those that changed.
+ * - `onValueChange(id, model, effort)`, `onEffortChange(value)`, `onOpenChange(open)`: what the person does (never what `update` does).
  * - `trigger`: attributes of its button ({id, "aria-label", …}; null or undefined: none — its own id stays unless one is given);
  *   `text`: its words (null: the component's own).
  * - `decorate()`: called after each change of its drawing (a MutationObserver on its element), each update and each render of the page:
@@ -24,6 +25,9 @@ import { composing } from "./keys.js";
  * - `busy`: it opens nothing, yet keeps the focus (aria-disabled, aria-busy).
  * - `handle`: a ref given the instance while it lives (`close()`, `isOpen`).
  */
+/** Each option as text, to tell which changed. */
+const partsOf = (options) => Object.fromEntries(Object.entries(options).map(([key, value]) => [key, JSON.stringify(value)]));
+
 export function ModelSelector({ options, trigger = {}, text = null, decorate = null, busy = false, onValueChange, onEffortChange, onOpenChange, handle = null, className = "" }) {
   const host = useRef(null);
   const made = useRef(null);
@@ -51,8 +55,8 @@ export function ModelSelector({ options, trigger = {}, text = null, decorate = n
     const root = host.current;
     const selector = new AiModelSelector(root, {
       ...latest.current.options,
-      onValueChange: (id, model) => {
-        latest.current.onValueChange?.(id, model);
+      onValueChange: (id, model, effort) => {
+        latest.current.onValueChange?.(id, model, effort);
         dress();
       },
       onEffortChange: (value) => latest.current.onEffortChange?.(value),
@@ -62,7 +66,7 @@ export function ModelSelector({ options, trigger = {}, text = null, decorate = n
       },
     });
     made.current = selector;
-    told.current = JSON.stringify(latest.current.options);
+    told.current = partsOf(latest.current.options);
     if (handle) handle.current = selector;
     dress();
     const onKey = (event) => {
@@ -98,11 +102,24 @@ export function ModelSelector({ options, trigger = {}, text = null, decorate = n
     };
   }, []);
 
-  // Told again only when what it shows changed (an `update` rebuilds an open menu, and its search starts again).
+  // Told again only what changed (an `update` rebuilds an open menu, and its search starts again; what it is not told it keeps — a model
+  // chosen in it, a source browsed).
   useLayoutEffect(() => {
-    if (!made.current || told.current === signature) return;
-    told.current = signature;
-    made.current.update(latest.current.options);
+    if (!made.current) return;
+    const before = told.current;
+    const now = partsOf(latest.current.options);
+    const patch = {};
+    for (const key of new Set([...Object.keys(before), ...Object.keys(now)])) if (before[key] !== now[key]) patch[key] = latest.current.options[key];
+    told.current = now;
+    if (Object.keys(patch).length === 0) return;
+    // Upstream gap (an update closes an open menu and opens it again: it would slide out and in): told something new while open (what
+    // can be chosen, arriving after the menu opened saying it is reading), it is redrawn in place — the old menu gone at once, the new
+    // one without its entrance (styles.css `.model-select[data-redraw]`), for two frames.
+    const root = host.current;
+    const redraw = made.current.isOpen;
+    if (redraw) root.setAttribute("data-redraw", "");
+    made.current.update(patch);
+    if (redraw) requestAnimationFrame(() => requestAnimationFrame(() => root.removeAttribute("data-redraw")));
     dress();
   }, [signature]);
   useLayoutEffect(dress);

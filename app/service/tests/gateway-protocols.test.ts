@@ -355,14 +355,15 @@ describe("what each protocol is sent, per level: the call's output limit as it i
       await collect(gateway.stream(call(protocol, { reasoning: level, maxOutputTokens: LIMIT, ...over })));
       return onlyRequest().body;
     };
-    const capped = level === "max" ? "xhigh" : level; // Chat Completions and Gemini have no max
+    const capped = level === "max" ? "xhigh" : level; // Gemini has no max
     const CHAT = ["max_tokens", "max_completion_tokens", "reasoning_effort", "thinking"];
-    expect(pick(await sent("openai_chat"), CHAT)).toEqual(level === "none" ? { max_tokens: LIMIT } : { max_completion_tokens: LIMIT, reasoning_effort: capped });
+    // Chat Completions' reasoning_effort takes max too: every level is sent as it is.
+    expect(pick(await sent("openai_chat"), CHAT)).toEqual(level === "none" ? { max_tokens: LIMIT } : { max_completion_tokens: LIMIT, reasoning_effort: level });
     // The thinking switch: disabled at none; enabled at a level, next to the level's own effort.
     expect(pick(await sent("openai_chat", { thinkingSwitch: true }), CHAT)).toEqual(
       level === "none"
         ? { max_tokens: LIMIT, thinking: { type: "disabled" } }
-        : { max_completion_tokens: LIMIT, reasoning_effort: capped, thinking: { type: "enabled" } },
+        : { max_completion_tokens: LIMIT, reasoning_effort: level, thinking: { type: "enabled" } },
     );
     expect(pick(await sent("openai_chat", { thinkingSwitch: false }), CHAT)).not.toHaveProperty("thinking");
     // The other protocols are sent the same with or without the switch; at none, exactly as before.
@@ -593,13 +594,13 @@ describe("fallback: an assistant turn is text only", () => {
 });
 
 describe("REASONING_PARAMS (one table: provider options per protocol and level)", () => {
-  it("covers every level of every protocol; a level a protocol cannot express is its nearest lower one; none disables or is omitted", () => {
+  it("covers every level of every protocol; Chat Completions sends max as max, Gemini (no max) its nearest lower one, xhigh; none disables or is omitted", () => {
     const openai = (effort: string, summary?: string) => ({ openai: { reasoningEffort: effort, ...(summary ? { reasoningSummary: summary } : {}), forceReasoning: true } });
     const anthropic = (effort: string) => ({ anthropic: { thinking: { type: "adaptive", display: "summarized" }, effort } });
     const gemini = (level: string) => ({ google: { thinkingConfig: { thinkingLevel: level, includeThoughts: true } } });
     expect(REASONING_PARAMS).toEqual({
-      // `reasoning_effort` is refused by OpenAI models that do not reason, and those are sent `none`: it is left out.
-      openai_chat: { none: {}, low: openai("low"), medium: openai("medium"), high: openai("high"), xhigh: openai("xhigh"), max: openai("xhigh") },
+      // `reasoning_effort` is refused by OpenAI models that do not reason, and those are sent `none`: it is left out. It takes `max`.
+      openai_chat: { none: {}, low: openai("low"), medium: openai("medium"), high: openai("high"), xhigh: openai("xhigh"), max: openai("max") },
       openai_responses: {
         none: {},
         low: openai("low", "auto"),

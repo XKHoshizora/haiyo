@@ -1,7 +1,8 @@
 import { afterEach, vi } from "vitest";
 
 // The owner's model selector (src/vendor/hoshizora-design/ai-model-selector.mjs) runs for real in every test. Of what jsdom lacks it needs
-// matchMedia (asked when a menu closes: under reduced motion it is taken away at once, else after a 105 ms fade) and a popover (below).
+// matchMedia (asked when a menu closes: under reduced motion it is taken away at once, else after a short fade; and whether the window is
+// at most 600 px wide, where its menus are sheets), a popover and a modal dialog (below).
 // Where a test has given no matchMedia, a window that matches no media query — what the app took a window without matchMedia to be —
 // except the selector's own reduced-motion question, spelt as it spells it (the app's own, with a space, is not matched): its closed
 // menus go at once, rather than linger, inert and nameless, until a fake clock reaches 105 ms. On the window's prototype, so that a
@@ -23,6 +24,25 @@ if (typeof HTMLElement !== "undefined" && typeof HTMLElement.prototype.showPopov
   };
   HTMLElement.prototype.hidePopover = function hidePopover() {
     this.style.removeProperty("display");
+  };
+}
+
+// On a narrow screen its menus are modal dialogs (`<dialog>`, `showModal()`), which jsdom draws but cannot open: the stand-in opens one (its
+// `open` attribute, which jsdom's own stylesheet shows) and closes it (a `close` event, as a browser sends). Nothing is made inert by it —
+// a browser's modal dialog is; the e2e check that.
+if (typeof HTMLDialogElement !== "undefined" && typeof HTMLDialogElement.prototype.showModal !== "function") {
+  HTMLDialogElement.prototype.showModal = function showModal() {
+    this.setAttribute("open", "");
+    this.dataset.modal = "";
+  };
+  HTMLDialogElement.prototype.show = function show() {
+    this.setAttribute("open", "");
+  };
+  HTMLDialogElement.prototype.close = function close() {
+    if (!this.hasAttribute("open")) return;
+    this.removeAttribute("open");
+    delete this.dataset.modal;
+    this.dispatchEvent(new Event("close"));
   };
 }
 

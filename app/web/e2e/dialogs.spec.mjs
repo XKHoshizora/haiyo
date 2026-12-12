@@ -224,8 +224,8 @@ test("an Agent's dialogs and the model picker's sheet at 402 px", async ({ peopl
   const remove = detail.getByRole("button", { name: "删除 Agent" });
   await contract(page, { open: () => remove.click(), dialog: page.getByRole("dialog", { name: `删除${name}` }), opener: remove, shot: "dialog-delete-agent-402" });
 
-  // The model picker on a phone is a sheet over the page dimmed (the owner's selector laid as one: ModelSelect.jsx), a layer of the app's: the page
-  // around it inert, the focus in it but not in its search (no keyboard over the list), Back closes the sheet only; a tap on the dimmed page closes it too.
+  // The model picker on a phone is the owner's selector's own sheet (a modal dialog: the page behind inert, a mask), the focus in it but not in its
+  // search (no keyboard over the list); Back closes the sheet only, as it closes the app's layers; a tap on its mask closes it too.
   await detail.getByRole("button", { name: "编辑" }).click();
   const trigger = page.getByLabel("模型", { exact: true }).first();
   await trigger.click();
@@ -233,19 +233,23 @@ test("an Agent's dialogs and the model picker's sheet at 402 px", async ({ peopl
   await expect(search).toBeVisible();
   await expect(search).not.toBeFocused();
   expect(await page.evaluate(() => document.querySelector('.ams-popup[id$="-main"]').contains(document.activeElement))).toBe(true);
-  // (The form around the picker is not inert: what is beside the picker is — its name field.)
-  const nameInert = () => page.getByLabel("名称", { exact: true }).first().evaluate((el) => el.closest("[inert]") !== null);
-  expect(await nameInert()).toBe(true);
+  expect(await page.evaluate(() => document.querySelector('.ams-popup[id$="-main"]').matches("dialog:modal"))).toBe(true);
+  // What is beside it (the form's name field) cannot take the focus meanwhile.
+  const nameTakesFocus = () => page.getByLabel("名称", { exact: true }).first().evaluate((el) => {
+    el.focus();
+    return document.activeElement === el;
+  });
+  expect(await nameTakesFocus()).toBe(false);
   await shoot(page, "sheet-model-picker-402");
   const at = page.url();
   await page.goBack();
   await expect(search).toBeHidden();
   expect(page.url()).toBe(at);
-  expect(await nameInert()).toBe(false);
   await trigger.click();
   await expect(search).toBeVisible();
-  await page.locator(".model-select-scrim").click({ position: { x: 200, y: 40 } });
+  await page.mouse.click(200, 40);
   await expect(search).toBeHidden();
+  expect(await nameTakesFocus()).toBe(true);
 });
 
 test("a provider's dialogs at 402 px: 同步模型 and 删除", async ({ people }) => {

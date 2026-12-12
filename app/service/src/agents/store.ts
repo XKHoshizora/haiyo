@@ -4,7 +4,7 @@ import { lockConversation } from "../conversations/store.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import { handleOf } from "../principals/store.ts";
-import { providerRoute, sendableLevels } from "../models/resolve.ts";
+import { providerContext, providerRoute, sendableLevels, unlistedLevels } from "../models/resolve.ts";
 import { lockProviderModels } from "../providers/store.ts";
 import { dropLook } from "./look-store.ts";
 import { forgetSummaries } from "./summary/store.ts";
@@ -322,7 +322,7 @@ export async function assertModelChoice(
   ownerId: string,
   model: AgentModel,
   levels: ReasoningLevel | readonly LevelAsked[],
-  config: Pick<Config, "siteModels" | "providerDefaultMaxOutputTokens">,
+  config: Pick<Config, "siteModels" | "providerDefaultMaxOutputTokens"> & Partial<Pick<Config, "providerDefaultContextTokens">>,
   kept = false,
 ): Promise<void> {
   if (model === null) return;
@@ -342,8 +342,8 @@ export async function assertModelChoice(
     const entry = provider?.models.find((m) => m.name === model.model);
     // Through the interface it is called through (design §3); one no interface can call (unavailable) is no choice.
     const route = provider && entry ? providerRoute(entry, provider.interfaces) : null;
-    if (!entry || route === null || entry.contextTokens <= config.providerDefaultMaxOutputTokens) throw new AppError(400, "invalid_request");
-    listed = entry.reasoning ? (entry.reasoningLevels ?? REASONING_LEVELS) : [];
+    if (!entry || route === null || providerContext(config, entry) <= config.providerDefaultMaxOutputTokens) throw new AppError(400, "invalid_request");
+    listed = entry.reasoning ? (entry.reasoningLevels ?? unlistedLevels(route.via, entry.name)) : [];
     protocol = route.via;
   }
   const offered = sendableLevels(protocol, listed);

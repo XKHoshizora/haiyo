@@ -3,11 +3,13 @@ import { readOwnedAgent } from "../src/agents/store.ts";
 import { queueRun } from "../src/agents/runs.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import type { ModelCall, ModelGateway } from "../src/models/gateway.ts";
+import { resolveModel } from "../src/models/resolve.ts";
 import { api } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { OTHERS_ENV, POINT } from "./helpers/others.ts";
 import { othersKitchen } from "./helpers/others-kitchen.ts";
+import { providerBody } from "./helpers/providers.ts";
 import { closeAllSockets } from "./helpers/ws.ts";
 
 /**
@@ -24,8 +26,10 @@ const BIG = { source: "site", id: "oth_big" } as const;
 const SITE_MODELS = [
   ...(JSON.parse(OTHERS_ENV.SITE_MODELS) as Array<Record<string, unknown>>),
   { ...(JSON.parse(OTHERS_ENV.SITE_MODELS) as Array<Record<string, unknown>>)[1], id: "oth_think", label: "oth_think", model: "upstream-oth_think", reasoning: ["low", "high"] },
-  // On Chat Completions, listing `max`: a level this protocol sends as `xhigh`.
+  // On Chat Completions, listing `max`: a level this protocol sends as it is (its `reasoning_effort` takes `max`).
   { ...(JSON.parse(OTHERS_ENV.SITE_MODELS) as Array<Record<string, unknown>>)[1], id: "oth_top", label: "oth_top", model: "upstream-oth_top", reasoning: ["high", "max"] },
+  // On Gemini, listing `max`: a level this protocol cannot send, sent as `xhigh`.
+  { ...(JSON.parse(OTHERS_ENV.SITE_MODELS) as Array<Record<string, unknown>>)[1], id: "oth_gem", label: "oth_gem", model: "upstream-oth_gem", protocol: "gemini", reasoning: ["high", "max"] },
 ];
 /** The judgement model configured (never called here): without it no reply nobody asked for is made at all. */
 const JUDGE = { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "OTHERS_UPSTREAM_KEY" }], timeoutMs: 4000, dailyLimit: 20_000 };
@@ -153,56 +157,91 @@ describe("a member's call runs at the owner's setting, and the hold is priced at
 });
 
 describe("fix round 3, ruling 5: no list offers a level no reply runs at", () => {
-  it("a Chat Completions model that lists max is listed with xhigh as its top (GET /api/models), and a reply set to max is sent, held and recorded at xhigh", async () => {
-    const k = await othersKitchen(app, db, { agent: { model: { source: "site", id: "oth_top" } }, stored: { othersReasoning: "max" } });
-    const listed = ((await api(app, k.owner, "GET", "/api/models")).json.siteModels as Array<{ id: string; reasoning: string[] }>).find((m) => m.id === "oth_top")!;
-    expect(listed.reasoning).toEqual(["high", "xhigh"]);
+  /** A reply made for somebody else by an Agent on `model` with othersReasoning set to max: what GET /api/models lists it with, and the call and the owner's line. */
+  const atMax = async (model: string) => {
+    const k = await othersKitchen(app, db, { agent: { model: { source: "site", id: model } }, stored: { othersReasoning: "max" } });
+    const listed = ((await api(app, k.owner, "GET", "/api/models")).json.siteModels as Array<{ id: string; reasoning: string[] }>).find((m) => m.id === model)!;
     expect((await api(app, k.owner, "PUT", "/api/me/others-limits", { points: "2000" })).status).toBe(200);
     k.gateway.reply("好。", { usage: { inputTokens: 900, outputTokens: 30 } });
     await k.ask();
     expect(await k.worker.runOnce()).toBe(true);
-    expect(k.gateway.calls[0]).toMatchObject({ reasoning: "xhigh", maxOutputTokens: 800 + allowance().xhigh });
     const reply = ((await api(app, k.owner, "GET", `/api/conversations/${k.g}/messages`)).json.messages as Array<Record<string, unknown>>).find((m) => m.senderId === k.agent.id)!;
-    expect(reply.via).toMatchObject({ reasoning: "xhigh" });
+    return { listed: listed.reasoning, call: k.gateway.calls[0], via: reply.via };
+  };
+
+  it("a Chat Completions model that lists max is listed with max as its top (GET /api/models), and a reply set to max is sent, held and recorded at max", async () => {
+    const { listed, call, via } = await atMax("oth_top");
+    expect(listed).toEqual(["high", "max"]);
+    expect(call).toMatchObject({ reasoning: "max", maxOutputTokens: 800 + allowance().max });
+    expect(via).toMatchObject({ reasoning: "max" });
+  });
+
+  it("a Gemini model that lists max (a level Gemini cannot send) is listed with xhigh as its top (GET /api/models), and a reply set to max is sent, held and recorded at xhigh", async () => {
+    const { listed, call, via } = await atMax("oth_gem");
+    expect(listed).toEqual(["high", "xhigh"]);
+    expect(call).toMatchObject({ reasoning: "xhigh", maxOutputTokens: 800 + allowance().xhigh });
+    expect(via).toMatchObject({ reasoning: "xhigh" });
   });
 });
 
 describe("fix round 4, F4: a save accepts exactly the levels the picker offers", () => {
-  // `oth_top` speaks Chat Completions and lists high and max: the picker offers 不思考, 高 and 很高 (xhigh, what max is sent as).
+  // `oth_gem` speaks Gemini and lists high and max: the picker offers 不思考, 高 and 很高 (xhigh, what max is sent as).
+  // `oth_top` speaks Chat Completions and lists high and max: the picker offers 不思考, 高 and 最高 (sent as it is), not 很高.
+  const GEM = { source: "site", id: "oth_gem" } as const;
   const TOP = { source: "site", id: "oth_top" } as const;
-  const create = (owner: Parameters<typeof api>[1], fields: Record<string, unknown>) => api(app, owner, "POST", "/api/agents", { namePart: `lv${Math.floor(Math.random() * 1e9)}`, name: "档位", model: TOP, ...fields });
+  const create = (owner: Parameters<typeof api>[1], fields: Record<string, unknown>, model: Record<string, unknown> = GEM) =>
+    api(app, owner, "POST", "/api/agents", { namePart: `lv${Math.floor(Math.random() * 1e9)}`, name: "档位", model, ...fields });
+  const KEYS = ["reasoning", "othersReasoning", "proactiveReasoning"];
 
-  it("creating: 很高 is saved for the Agent's own level and both others' levels; a level the picker does not offer (中, and 最高 itself) is 400 for each of the three", async () => {
+  it("creating: on Gemini 很高 is saved for the Agent's own level and both others' levels, and a level the picker does not offer (中, and 最高 itself) is 400; on Chat Completions 最高 is saved and 很高 (not listed) is 400 — for each of the three", async () => {
     const k = await othersKitchen(app, db, {});
     const made = await create(k.owner, { reasoning: "xhigh", othersReasoning: "xhigh", proactiveReasoning: "xhigh" });
     expect(made.status).toBe(201);
     expect(made.json).toMatchObject({ reasoning: "xhigh", othersReasoning: "xhigh", proactiveReasoning: "xhigh" });
-    for (const key of ["reasoning", "othersReasoning", "proactiveReasoning"]) {
-      for (const level of ["medium", "max", "low"]) expect([key, level, (await create(k.owner, { [key]: level })).status]).toEqual([key, level, 400]);
-      for (const level of ["none", "high", "xhigh"]) expect([key, level, (await create(k.owner, { [key]: level })).status]).toEqual([key, level, 201]);
+    for (const key of KEYS) {
+      for (const level of ["medium", "max", "low"]) expect(["gemini", key, level, (await create(k.owner, { [key]: level })).status]).toEqual(["gemini", key, level, 400]);
+      for (const level of ["none", "high", "xhigh"]) expect(["gemini", key, level, (await create(k.owner, { [key]: level })).status]).toEqual(["gemini", key, level, 201]);
+    }
+    // Another owner (an owner's Agents are capped in number).
+    const c = await othersKitchen(app, db, {});
+    const top = await create(c.owner, { reasoning: "max", othersReasoning: "max", proactiveReasoning: "max" }, TOP);
+    expect(top.status).toBe(201);
+    expect(top.json).toMatchObject({ reasoning: "max", othersReasoning: "max", proactiveReasoning: "max" });
+    for (const key of KEYS) {
+      for (const level of ["medium", "xhigh", "low"]) expect(["chat", key, level, (await create(c.owner, { [key]: level }, TOP)).status]).toEqual(["chat", key, level, 400]);
+      for (const level of ["none", "high", "max"]) expect(["chat", key, level, (await create(c.owner, { [key]: level }, TOP)).status]).toEqual(["chat", key, level, 201]);
     }
   });
 
   it("editing: the same for each of the three; and with the model changed in the same save the levels are held to the new model", async () => {
-    const k = await othersKitchen(app, db, { agent: { model: TOP } });
+    const k = await othersKitchen(app, db, { agent: { model: GEM } });
     const patch = (body: Record<string, unknown>) => api(app, k.owner, "PATCH", `/api/agents/${k.agent.id}`, body);
-    for (const key of ["reasoning", "othersReasoning", "proactiveReasoning"]) {
+    for (const key of KEYS) {
       expect([key, (await patch({ [key]: "xhigh" })).status]).toEqual([key, 200]);
       for (const level of ["medium", "max"]) expect([key, level, (await patch({ [key]: level })).status]).toEqual([key, level, 400]);
     }
     expect((await patch({})).json).toMatchObject({ reasoning: "xhigh", othersReasoning: "xhigh", proactiveReasoning: "xhigh" });
+    // To the Chat Completions model in the same save: its 最高 is a choice, 很高 (which it does not list) none.
+    expect((await patch({ model: TOP, reasoning: "xhigh", othersReasoning: "max", proactiveReasoning: "max" })).status).toBe(400);
+    expect((await patch({ model: TOP, reasoning: "max", othersReasoning: "max", proactiveReasoning: "max" })).status).toBe(200);
+    for (const key of KEYS) {
+      expect([key, (await patch({ [key]: "high" })).status]).toEqual([key, 200]);
+      expect([key, (await patch({ [key]: "max" })).status]).toEqual([key, 200]);
+      for (const level of ["medium", "xhigh"]) expect([key, level, (await patch({ [key]: level })).status]).toEqual([key, level, 400]);
+    }
+    expect((await patch({})).json).toMatchObject({ reasoning: "max", othersReasoning: "max", proactiveReasoning: "max" });
     // `oth_think` lists low and high: xhigh is none of its levels.
     expect((await patch({ model: THINK, reasoning: "high", othersReasoning: "xhigh" })).status).toBe(400);
     expect((await patch({ model: THINK, reasoning: "high", othersReasoning: "low" })).status).toBe(200);
   });
 
-  it("最高 saved before (the model's own list has it) stays saveable as it is, is shown the level it runs at, and runs as 很高", async () => {
-    const k = await othersKitchen(app, db, { agent: { model: TOP } });
+  it("最高 saved before on Gemini (the model's own list has it) stays saveable as it is, is shown the level it runs at, and runs as 很高", async () => {
+    const k = await othersKitchen(app, db, { agent: { model: GEM } });
     await db.query("update agents set reasoning = 'max', others_reasoning = 'max', proactive_reasoning = 'max' where principal_id = $1", [k.agent.id]);
     const patch = (body: Record<string, unknown>) => api(app, k.owner, "PATCH", `/api/agents/${k.agent.id}`, body);
     // Sent back unchanged with another field, with and without the model named again: saved.
     expect((await patch({ name: "新名字", reasoning: "max", othersReasoning: "max", proactiveReasoning: "max" })).status).toBe(200);
-    expect((await patch({ model: TOP, reasoning: "max" })).status).toBe(200);
+    expect((await patch({ model: GEM, reasoning: "max" })).status).toBe(200);
     expect((await readOwnedAgent(db, k.owner.id, k.agent.id as string))!).toMatchObject({ reasoning: "max", othersReasoning: "max" });
     expect((await api(app, k.owner, "PUT", "/api/me/others-limits", { points: "2000" })).status).toBe(200);
     k.gateway.reply("好。", { usage: { inputTokens: 900, outputTokens: 30 } });
@@ -212,5 +251,36 @@ describe("fix round 4, F4: a save accepts exactly the levels the picker offers",
     // Once changed away it is not a choice any more.
     expect((await patch({ othersReasoning: "high" })).status).toBe(200);
     expect((await patch({ othersReasoning: "max" })).status).toBe(400);
+  });
+
+  it("最高 on a Chat Completions model that lists it is an ordinary choice: saved, run at 最高, and chosen again after a change away", async () => {
+    const k = await othersKitchen(app, db, { agent: { model: TOP, reasoning: "max", othersReasoning: "max", proactiveReasoning: "max" } });
+    const patch = (body: Record<string, unknown>) => api(app, k.owner, "PATCH", `/api/agents/${k.agent.id}`, body);
+    expect((await readOwnedAgent(db, k.owner.id, k.agent.id as string))!).toMatchObject({ reasoning: "max", othersReasoning: "max", proactiveReasoning: "max" });
+    expect((await api(app, k.owner, "PUT", "/api/me/others-limits", { points: "2000" })).status).toBe(200);
+    k.gateway.reply("好。", { usage: { inputTokens: 900, outputTokens: 30 } });
+    await k.ask();
+    expect(await k.worker.runOnce()).toBe(true);
+    expect(k.gateway.calls[0]).toMatchObject({ reasoning: "max", maxOutputTokens: 800 + allowance().max });
+    expect((await patch({ othersReasoning: "high" })).status).toBe(200);
+    expect((await patch({ othersReasoning: "max" })).status).toBe(200);
+  });
+
+  it("a Chat Completions provider model that reasons and lists no levels: 很高 is its top (最高 is 400, 很高 saved) for each of the three, and a 最高 saved before runs at 很高", async () => {
+    const k = await othersKitchen(app, db, {});
+    const provider = await api(app, k.owner, "POST", "/api/providers", providerBody({ protocol: "openai_chat", models: [{ name: "open-think", vision: false, pdf: false, reasoning: true, contextTokens: 100_000 }] }));
+    expect(provider.status).toBe(201);
+    const OPEN = { source: "provider", providerId: provider.json.id, model: "open-think" };
+    for (const key of KEYS) {
+      expect([key, (await create(k.owner, { [key]: "max" }, OPEN)).status]).toEqual([key, 400]);
+      for (const level of ["none", "low", "medium", "high", "xhigh"]) expect([key, level, (await create(k.owner, { [key]: level }, OPEN)).status]).toEqual([key, level, 201]);
+    }
+    const made = await create(k.owner, { reasoning: "xhigh" }, OPEN);
+    await db.query("update agents set reasoning = 'max' where principal_id = $1", [made.json.id]);
+    expect(await resolveModel(db, app.deps.config, (await readOwnedAgent(db, k.owner.id, made.json.id))!)).toMatchObject({
+      via: "openai_chat",
+      reasoningAllowed: ["none", "low", "medium", "high", "xhigh"],
+      reasoning: "xhigh",
+    });
   });
 });

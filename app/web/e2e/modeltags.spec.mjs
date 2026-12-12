@@ -106,6 +106,9 @@ async function expectMenuRowsFit(page) {
         nameInside: name.getBoundingClientRect().right <= box.right + 0.5 && (!o.querySelector(".model-marks") || o.querySelector(".model-marks").getBoundingClientRect().right <= box.right + 0.5),
         underInside: !under || under.getBoundingClientRect().right <= box.right + 0.5,
         cut: name.scrollWidth > name.clientWidth,
+        // (On a phone's sheet a name may take two lines, clamped: the selector's own rule.)
+        lines: Math.round(name.getBoundingClientRect().height / parseFloat(getComputedStyle(name).lineHeight)),
+        clamped: getComputedStyle(name).webkitLineClamp === "2",
         ellipsis: getComputedStyle(name).textOverflow,
       };
     }),
@@ -169,7 +172,7 @@ async function expectMarksDrawn(page, scope) {
 
 for (const size of [...PHONES, { name: "1280", width: 1280, height: 860 }]) {
   const phone = size.width < 1280;
-  test(`the Agent form's picker at ${size.name} px: the marks are the words under a model's name, a long name cut first, nothing leaves its row${phone ? ", a sheet as wide as the screen" : ""}`, async ({ people }) => {
+  test(`the Agent form's picker at ${size.name} px: the marks of each row, a long name cut first (two lines at most on a phone), nothing leaves its row${phone ? ", a sheet as wide as the screen" : ""}`, async ({ people }) => {
     const ann = await setup(people);
     const page = ann.page;
     await page.setViewportSize({ width: size.width, height: size.height });
@@ -192,7 +195,11 @@ for (const size of [...PHONES, { name: "1280", width: 1280, height: 860 }]) {
     await expectMarks(page, "deepseek-flash", []);
     const rows = await expectMenuRowsFit(page);
     const long = rows.find((r) => r.name === LONG);
-    expect(long.cut, "the long name is cut with an ellipsis").toBe(true);
+    // A long name: cut with an ellipsis on its one line — on a phone's sheet, two lines at most (the selector's clamp).
+    if (phone) {
+      expect(long.clamped, "the long name is clamped to two lines").toBe(true);
+      expect(long.lines, "the long name takes at most two lines").toBeLessThanOrEqual(2);
+    } else expect(long.cut, "the long name is cut with an ellipsis").toBe(true);
     await shot(page, `picker-${size.name}`);
   });
 }
@@ -428,14 +435,14 @@ test("the memory model's picker: at 360 a sheet, at 1280 its menu; the marks of 
     await expect(menuOf(page).locator(".model-legend")).toBeVisible();
     await expectMarks(page, "GPT-6 Luna", ["免费", "看图", "思考", "工具"]);
     await expectMenuRowsFit(page);
-    if (width === 360) await expect(page.locator(".model-select-scrim")).toBeVisible();
+    if (width === 360) expect(await menuOf(page).evaluate((el) => el.matches("dialog.ams-sheet:modal"))).toBe(true);
     await shot(page, `memory-picker-${width}`);
     await page.keyboard.press("Escape");
     await expect(menuOf(page)).toHaveCount(0);
   }
 });
 
-test("the chat header's model switch (its menu on a desktop, a sheet on a phone): the button closes it again, the words under each name, nothing leaving its row", async ({ people }) => {
+test("the chat header's model switch (its menu on a desktop, a sheet on a phone): the button closes it again, the marks of each row, nothing leaving its row", async ({ people }) => {
   const ann = await setup(people, { keepReal: true });
   const page = ann.page;
   const name = `标记${uniq(4)}`;
@@ -446,9 +453,9 @@ test("the chat header's model switch (its menu on a desktop, a sheet on a phone)
     await expect(trigger).toBeVisible();
     await trigger.click();
     await expect(listOf(page)).toBeVisible();
-    // The button again closes the menu — on a phone too, where the dimmed page stands over the button: a press on it is a press outside the menu.
+    // The button again closes the menu — on a phone too, where the sheet's mask stands over the button: a press on it closes the sheet.
     const at = await trigger.evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
-    if (width === 360) expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.className, at)).toBe("model-select-scrim");
+    if (width === 360) expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.matches("dialog.ams-sheet"), at)).toBe(true);
     await page.mouse.click(at.x, at.y);
     await expect(menuOf(page)).toHaveCount(0);
     await trigger.click();

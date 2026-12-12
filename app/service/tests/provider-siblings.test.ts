@@ -107,10 +107,15 @@ describe("the catalogue by host suffix", () => {
     }
   });
 
-  it("an exact catalogue host still wins over a suffix rule (the token-plan hosts keep their own models)", () => {
-    const plan = catalogueModels("https://token-plan.cn-beijing.maas.aliyuncs.com/v1")!;
-    expect(plan).toHaveLength(29);
-    expect(plan).not.toEqual(catalogueModels("https://dashscope.aliyuncs.com/v1"));
+  // The catalogue of 2026-12-13 lists the Aliyun token plan under its new hosts (token-plan.maas.qianwenaiapi.com); the old
+  // cn-beijing host is no catalogue host any more, so it is a maas.aliyuncs.com host like any other. An exact host still wins
+  // over a suffix rule: the plan's own host has its own models, not DashScope's.
+  it("an exact catalogue host still wins over a suffix rule (the token-plan host keeps its own models); a host the catalogue dropped follows its suffix", () => {
+    const dashscope = catalogueModels("https://dashscope.aliyuncs.com/v1")!;
+    expect(catalogueModels("https://token-plan.cn-beijing.maas.aliyuncs.com/v1")).toEqual(dashscope);
+    const plan = catalogueModels("https://token-plan.maas.qianwenaiapi.com/v1")!;
+    expect(plan.length).toBeGreaterThan(0);
+    expect(plan).not.toEqual(dashscope);
   });
 });
 

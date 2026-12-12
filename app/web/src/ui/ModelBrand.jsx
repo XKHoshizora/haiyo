@@ -14,6 +14,7 @@ import openai from "../assets/model-brands/openai.svg";
 import perplexity from "../assets/model-brands/perplexity-color.svg";
 import qwen from "../assets/model-brands/qwen-color.svg";
 import zhipu from "../assets/model-brands/zhipu-color.svg";
+import { brandPath } from "./brandPaths.js";
 
 // The app's one set of brand marks (lobe-icons, MIT: src/assets/model-brands/), by brand (src/ui/modelBrands.js BRANDS),
 // bundled with the page: no mark is ever fetched from another site. A brand lobe-icons draws in colour is an image of its
@@ -36,6 +37,19 @@ const MARKS = Object.freeze({
   qwen: { src: qwen, colour: true },
   zhipu: { src: zhipu, colour: true },
 });
+
+/**
+ * A brand's mark for the owner's model selector (a provider's or a model's): a colour file as its picture (`iconUrl`, the same bundled file
+ * as here); a single-colour one as its silhouette (`mark`, src/ui/brandPaths.js), which the selector fills in the text's colour — as a
+ * picture it would stay black on a dark menu. → {iconUrl} | {mark} | null (no brand, or none of its own).
+ */
+export function brandIcon(brand) {
+  const mark = typeof brand === "string" && Object.hasOwn(MARKS, brand) ? MARKS[brand] : null;
+  if (!mark) return null;
+  if (mark.colour) return { iconUrl: mark.src };
+  const path = brandPath(brand);
+  return path ? { mark: path } : null;
+}
 
 /**
  * A model's brand mark (decorative), `size` px square: the brand's own, or — no brand, or one without a mark — a plain

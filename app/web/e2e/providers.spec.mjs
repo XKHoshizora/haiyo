@@ -283,7 +283,7 @@ test("思考档位 under 高级 for every model that thinks: one the catalogue d
   await expect(listing).toBeVisible();
   await listing.getByRole("button", { name: "关闭" }).click();
   await expect(listing).toBeHidden();
-  for (const model of ["house-think", "o3-mini"]) {
+  for (const model of ["house-think", "gpt-5.1"]) {
     await form.getByLabel("模型名称", { exact: true }).fill(model);
     await form.getByRole("button", { name: "添加模型" }).click();
   }
@@ -325,8 +325,8 @@ test("思考档位 under 高级 for every model that thinks: one the catalogue d
   await levels.getByRole("checkbox", { name: "最高", exact: true }).uncheck();
   await expect(rowOf("house-think")).toContainText("思考档位：低、中、高");
   await shoot("house-think", "unknown-three");
-  await rowOf("o3-mini").getByRole("button", { name: "高级设置：o3-mini" }).click();
-  if (!(await thinks("o3-mini").isChecked())) await thinks("o3-mini").check();
+  await rowOf("gpt-5.1").getByRole("button", { name: "高级设置：gpt-5.1" }).click();
+  if (!(await thinks("gpt-5.1").isChecked())) await thinks("gpt-5.1").check();
   await form.getByRole("button", { name: "保存", exact: true }).click();
   await expect(toast(page, "供应商已保存")).toBeVisible();
 
@@ -336,13 +336,13 @@ test("思考档位 under 高级 for every model that thinks: one the catalogue d
   for (const [label, on] of [["低", true], ["中", true], ["高", true], ["很高", false], ["最高", false]]) {
     expect(await levels.getByRole("checkbox", { name: label, exact: true }).isChecked()).toBe(on);
   }
-  await rowOf("o3-mini").getByRole("button", { name: "高级设置：o3-mini" }).click();
-  const known = rowOf("o3-mini").getByRole("radiogroup", { name: "思考档位：o3-mini" });
+  await rowOf("gpt-5.1").getByRole("button", { name: "高级设置：gpt-5.1" }).click();
+  const known = rowOf("gpt-5.1").getByRole("radiogroup", { name: "思考档位：gpt-5.1" });
   await expect(known).toContainText("资料显示支持：低、中、高。");
   await expect(known.getByRole("radio", { name: "资料里的档位", exact: true })).not.toBeChecked();
   await expect(known.getByRole("radio", { name: "全部档位" })).toBeChecked();
-  await expect(rowOf("o3-mini").getByRole("checkbox", { name: "很高", exact: true })).toHaveCount(0);
-  await shoot("o3-mini", "known");
+  await expect(rowOf("gpt-5.1").getByRole("checkbox", { name: "很高", exact: true })).toHaveCount(0);
+  await shoot("gpt-5.1", "known");
   await form.getByRole("button", { name: "返回" }).click();
 
   // The Agent form offers exactly what is left ticked (and 不思考), and every level for the model saved with 全部档位.
@@ -361,7 +361,7 @@ test("思考档位 under 高级 for every model that thinks: one the catalogue d
   };
   await chooseModelUi(page, agentForm, "house-think");
   expect(await offered()).toEqual(["不思考", "低", "中", "高"]);
-  await chooseModelUi(page, agentForm, "o3-mini");
+  await chooseModelUi(page, agentForm, "gpt-5.1");
   // (Every level its interface has: this provider speaks Chat Completions, where 最高 is sent as 很高, so the list ends there.)
   expect(await offered()).toEqual(["不思考", "低", "中", "高", "很高"]);
   // And the top it offers is one the save takes (fix round 4, F4: the write accepts exactly what the picker offers): picked,

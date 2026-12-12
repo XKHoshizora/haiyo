@@ -10,7 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { AG1, MODELS, P1, PRINCIPALS, SITE_MODELS, agentConv, agentOf, agentPrincipal, apiError, deferred, providerOf, syncOf, usageOf } from "./fixtures.js";
 import { agentLevel, modelChoices, modelLab } from "../src/pages/ModelPicker.jsx";
-import { BRAND_PATHS, SITE_MARK } from "../src/ui/brandPaths.js";
+import { BRAND_PATHS, GENERIC_MARK } from "../src/ui/brandPaths.js";
+import claudeLogo from "../src/assets/model-brands/claude-color.svg";
 import { publicProvider } from "../src/data/model.js";
 import { click, flush, inMain, installBrowser, mainText, openApp } from "./harness.jsx";
 import { optionsOf } from "./select-helpers.js";
@@ -152,23 +153,23 @@ describe("the model picker", () => {
   it("no site model configured: its tab reads 尚未开放", async () => {
     await openForm({ models: NO_SITE });
     await openPicker();
-    expect(groups()[0]).toEqual([SITE, ["(尚未开放)"]]);
+    expect(groups()[0]).toEqual([SITE, "尚未开放"]);
     await click(rowOf("gpt-x"));
     expect(modelBox().textContent).toBe("gpt-x");
   });
 
-  it("every row carries its own brand's mark as one path (none drawn where its brand has none the selector can draw), a provider's tab its provider's; the brand of a choice is read from a site model's id or label, a provider model's name", async () => {
-    await openForm();
+  it("every row carries its own brand's logo — a colour one its picture, a single-colour one its silhouette (filled in the text's colour), none a chip; Haiyo 提供's source the app's own picture; the brand of a choice is read from a site model's id or label, a provider model's name", async () => {
+    await openForm({ models: { ...MODELS, siteModels: [...SITE_MODELS, { id: "claude-site", label: "Claude Mini", tier: "free", vision: false, pdf: false, reasoning: [], contextTokens: 32000, tools: false }] } });
     await openPicker();
-    const markOf = (row) => row.querySelector("svg.ams-icon path")?.getAttribute("d");
+    const markOf = (row) => row.querySelector(".ams-mark svg.ams-icon path")?.getAttribute("d");
     expect(markOf(rowOf("gpt-x"))).toBe(BRAND_PATHS.openai);
-    // 小模型 has no brand: an empty mark keeps its place, so the names line up.
-    expect(markOf(rowOf("小模型"))).toBe("M0 0");
-    // My OpenAI's tab: the brand its name says (我的 aside); Haiyo 提供's: the site's own mark, a speech bubble (MessageCircle's one path).
+    expect(rowOf("Claude Mini").querySelector(".ams-mark img.ams-icon").getAttribute("src")).toBe(claudeLogo);
+    // 小模型 has no brand: a chip, in the place of a logo, so the names line up.
+    expect(markOf(rowOf("小模型"))).toBe(GENERIC_MARK);
+    // My OpenAI's source: the brand its name says (我的 aside); Haiyo 提供's: the app's own picture.
     const tab = (name) => pickerTabs().find((t) => t.getAttribute("aria-label") === name);
     expect(tab(OWN).querySelector("path").getAttribute("d")).toBe(BRAND_PATHS.openai);
-    expect(tab(SITE).querySelector("path").getAttribute("d")).toBe(SITE_MARK);
-    expect(SITE_MARK).toMatch(/^M2\.992 16\.342/);
+    expect(tab(SITE).querySelector("img.ams-icon").getAttribute("src")).toMatch(/assets\/agent-family-mark-v2\.png$/);
     const state = { siteModels: [{ id: "site-1", label: "Claude Mini" }, { id: "free-1", label: "小模型" }] };
     expect(modelLab(state, { source: "site", id: "gpt-4o" })).toBe("openai");
     expect(modelLab(state, { source: "site", id: "site-1" })).toBe("claude");
@@ -187,7 +188,7 @@ describe("the model picker", () => {
     await openPicker();
     const tab = (name) => pickerTabs().find((t) => t.getAttribute("aria-label") === name);
     expect(tab("我的 OpenAI").querySelector("path").getAttribute("d")).toBe(BRAND_PATHS.openai);
-    expect(tab("我的中转站").querySelector("svg")).toBeNull();
+    expect(tab("我的中转站").querySelector(".ams-icon")).toBeNull();
     expect(tab("我的中转站").textContent).toBe("中");
     expect(tab("我的中转站").getAttribute("title")).toBe("我的中转站");
     expect(tab("我的：小站").textContent).toBe("小");
@@ -199,11 +200,11 @@ describe("the model picker", () => {
   it("no provider: that tab says so; a provider without models says it has none", async () => {
     await openForm({ providers: [] });
     await openPicker();
-    expect(groups()[1]).toEqual(["我的供应商", ["(还没有添加供应商)"]]);
+    expect(groups()[1]).toEqual(["我的供应商", "还没有添加供应商"]);
     cleanup();
     await openForm({ providers: [providerOf(P1, { name: "空的", models: [] })] });
     await openPicker();
-    expect(groups()[1]).toEqual(["空的", ["(没有可选的模型)"]]);
+    expect(groups()[1]).toEqual(["空的", "没有可选的模型"]);
   });
 
   it("nothing to choose at all (providers without models included): a notice leading to Settings › 模型供应商", async () => {
@@ -261,7 +262,7 @@ describe("the model picker", () => {
     expect(mainText()).toContain("没能读取你的模型供应商，请重试。");
     await openPicker();
     expect(groups()[0][1]).toEqual(["小模型", "大模型"]);
-    expect(groups()[1]).toEqual(["我的供应商", ["(暂时读取不到)"]]);
+    expect(groups()[1]).toEqual(["我的供应商", "暂时读取不到"]);
     await key(search(), "Escape");
     expect(listbox()).toBeNull();
     listProviders.mockImplementation(async () => ({ providers: [providerOf()] }));
@@ -316,7 +317,7 @@ describe("the model picker", () => {
 });
 
 describe("opening, closing and the keyboard", () => {
-  it("the button says it opens a dialog; opening focuses the search field, Esc closes it and gives the focus back", async () => {
+  it("the button says it opens a dialog; opening focuses its list (the search is a Shift+Tab or a tap away), Esc closes it and gives the focus back", async () => {
     await openForm();
     expect(modelBox().tagName).toBe("BUTTON");
     expect(modelBox().getAttribute("aria-haspopup")).toBe("dialog");
@@ -325,12 +326,12 @@ describe("opening, closing and the keyboard", () => {
     expect(modelBox().getAttribute("aria-expanded")).toBe("true");
     expect(modelBox().getAttribute("aria-controls")).toBe(pickerPanel().id);
     expect(pickerPanel().getAttribute("role")).toBe("dialog");
-    expect(document.activeElement).toBe(search());
+    expect(document.activeElement).toBe(listbox());
     expect(search().getAttribute("aria-label")).toBe("搜索模型");
     expect(search().getAttribute("placeholder")).toBe("搜索模型");
     expect(search().getAttribute("aria-controls")).toBe(listbox().id);
     expect(listbox().getAttribute("aria-label")).toBe("模型");
-    await key(search(), "Escape");
+    await key(listbox(), "Escape");
     expect(listbox()).toBeNull();
     expect(modelBox().getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(modelBox());
@@ -376,31 +377,32 @@ describe("opening, closing and the keyboard", () => {
     modelBox().focus();
     await key(modelBox(), "ArrowDown");
     expect(listbox()).not.toBeNull();
+    expect(document.activeElement).toBe(listbox());
     expect(nameOf(activeRow())).toBe("小模型");
-    expect(search().getAttribute("aria-activedescendant")).toBe(activeRow().id);
-    await key(search(), "ArrowDown");
+    expect(listbox().getAttribute("aria-activedescendant")).toBe(activeRow().id);
+    await key(listbox(), "ArrowDown");
     expect(nameOf(activeRow())).toBe("大模型");
     // Round from the last to the first.
-    await key(search(), "ArrowDown");
+    await key(listbox(), "ArrowDown");
     expect(nameOf(activeRow())).toBe("小模型");
-    // ← with nothing typed: the rail, on the tab shown; ↓ shows the next tab; → back to the search, on its first row.
-    await key(search(), "ArrowLeft");
+    // ←: the rail, on the tab shown; ↓ shows the next tab; → back to the list, on its first row.
+    await key(listbox(), "ArrowLeft");
     expect(document.activeElement.getAttribute("aria-label")).toBe(SITE);
     expect(pickerTabs()[0].closest('[role="tablist"]').getAttribute("aria-orientation")).toBe("vertical");
     await key(document.activeElement, "ArrowDown");
     expect(document.activeElement.getAttribute("aria-label")).toBe(OWN);
     expect(shownTab()).toBe(OWN);
     await key(document.activeElement, "ArrowRight");
-    expect(document.activeElement).toBe(search());
+    expect(document.activeElement).toBe(listbox());
     expect(nameOf(activeRow())).toBe("gpt-x");
-    await key(search(), "ArrowDown");
+    await key(listbox(), "ArrowDown");
     expect(nameOf(activeRow())).toBe("plain");
     // tiny cannot be chosen: ↓ goes round to gpt-x.
-    await key(search(), "ArrowDown");
+    await key(listbox(), "ArrowDown");
     expect(nameOf(activeRow())).toBe("gpt-x");
-    await key(search(), "ArrowUp");
+    await key(listbox(), "ArrowUp");
     expect(nameOf(activeRow())).toBe("plain");
-    await key(search(), "Enter");
+    await key(listbox(), "Enter");
     expect(listbox()).toBeNull();
     expect(modelBox().textContent).toBe("plain");
     expect(document.activeElement).toBe(modelBox());
@@ -653,24 +655,32 @@ describe("one provider, several interfaces", () => {
   const CHANGED = "接口地址改过以后还没有重新同步，不知道这个模型该走哪个接口。请点“同步模型”，或在这个模型的“高级”里选一个接口。";
   const RELAY = "我的中转站";
 
-  it("levels: what the interface the model is called through (via) can send — 很高 on Chat Completions, 最高 on Anthropic Messages", async () => {
+  it("levels: what the interface the model is called through (via) can send — a listed 最高 on Chat Completions and Anthropic Messages, 很高 for it on Gemini; a model listing none, every level (on Chat Completions but 最高)", async () => {
     const provider = relay([
       reasoning("gpt-x", { via: "openai_chat", basis: "declared" }),
       reasoning("claude-sonnet-5-5", { via: "anthropic", basis: "family" }),
+      reasoning("gemini-x", { via: "gemini", basis: "declared" }),
+      reasoning("gpt-unlisted", { via: "openai_chat", basis: "declared", reasoningLevels: undefined }),
+      reasoning("claude-unlisted", { via: "anthropic", basis: "family", reasoningLevels: undefined }),
       { name: "plain", vision: false, pdf: false, reasoning: false, contextTokens: 16000, via: "openai_chat", basis: "default" },
     ]);
-    expect(levelsOf(provider, "gpt-x")).toEqual(["none", "low", "high", "xhigh"]);
+    expect(levelsOf(provider, "gpt-x")).toEqual(["none", "low", "high", "max"]);
     expect(levelsOf(provider, "claude-sonnet-5-5")).toEqual(["none", "low", "high", "max"]);
+    expect(levelsOf(provider, "gemini-x")).toEqual(["none", "low", "high", "xhigh"]);
+    expect(levelsOf(provider, "gpt-unlisted")).toEqual(["none", "low", "medium", "high", "xhigh"]);
+    expect(levelsOf(provider, "claude-unlisted")).toEqual(["none", "low", "medium", "high", "xhigh", "max"]);
     expect(levelsOf(provider, "plain")).toEqual(["none"]);
     await openForm({ providers: [provider] });
     await chooseModel("claude-sonnet-5-5");
     expect(levelOptions()).toEqual(["不思考", "低", "高", "最高"]);
-    await chooseModel("gpt-x");
+    await chooseModel("gemini-x");
     expect(levelOptions()).toEqual(["不思考", "低", "高", "很高"]);
+    await chooseModel("gpt-x");
+    expect(levelOptions()).toEqual(["不思考", "低", "高", "最高"]);
   });
 
-  it("a provider with one interface and no via on its models offers exactly what it offered before", () => {
-    for (const [protocol, top] of [["openai_chat", "xhigh"], ["gemini", "xhigh"], ["anthropic", "max"], ["openai_responses", "max"]]) {
+  it("a provider with one interface and no via on its models offers what that interface sends of its listed levels (最高 as 很高 on Gemini only)", () => {
+    for (const [protocol, top] of [["openai_chat", "max"], ["gemini", "xhigh"], ["anthropic", "max"], ["openai_responses", "max"]]) {
       expect(levelsOf(providerOf(P1, { protocol, models: [reasoning("gpt-x")] }), "gpt-x"), protocol).toEqual(["none", "low", "high", top]);
     }
   });
@@ -715,7 +725,7 @@ describe("one provider, several interfaces", () => {
     expect(inMain().queryByRole("button", { name: "添加模型供应商" })).toBeNull();
     await openPicker();
     expect(groups()).toEqual([
-      [SITE, ["(尚未开放)"]],
+      [SITE, "尚未开放"],
       [RELAY, ["(o9-pro)"]],
     ]);
     const row = rowOf("o9-pro");
@@ -796,12 +806,13 @@ describe("one provider, several interfaces", () => {
     expect(agentLevel(stateOf(relay([off])), agent)).toBe("max");
     // The provider lists Anthropic Messages first now: no interface of it decides a level for a model that has no route.
     expect(agentLevel(stateOf(relay([off], [ENDPOINTS[1], ENDPOINTS[0]])), agent)).toBe("max");
-    // A model that is called through Chat Completions still runs 最高 as 很高.
-    expect(agentLevel(stateOf(relay([reasoning("o9-pro", { via: "openai_chat", basis: "declared" })])), agent)).toBe("xhigh");
+    // A model that is called through Gemini runs 最高 as 很高; through Chat Completions, listing it, at 最高.
+    expect(agentLevel(stateOf(relay([reasoning("o9-pro", { via: "gemini", basis: "declared" })])), agent)).toBe("xhigh");
+    expect(agentLevel(stateOf(relay([reasoning("o9-pro", { via: "openai_chat", basis: "declared" })])), agent)).toBe("max");
   });
 
   it("an unavailable model: each level field shows the level saved for THAT field, whichever interface the provider lists first", () => {
-    // Saved levels that an interface would change (很高 and 中 are not listed; Chat Completions would send 最高 as 很高), each distinct.
+    // Saved levels that an interface would change (很高 and 中 are not listed; Gemini would send 最高 as 很高), each distinct.
     const agent = { model: { source: "provider", providerId: P1, model: "o9-pro" }, reasoning: "xhigh", othersReasoning: "max", proactiveReasoning: "medium" };
     const off = reasoning("o9-pro", { unavailable: "interface_off", declared: ["openai_responses"] });
     for (const endpoints of [ENDPOINTS, [ENDPOINTS[1], ENDPOINTS[0]]]) {
@@ -822,7 +833,7 @@ describe("one provider, several interfaces", () => {
     expect(mainText()).toContain("没能读取你的模型供应商，请重试。");
     expect(modelBox().textContent).toBe("我的中转站 · o9-pro（当前，已不可用）");
     await openPicker();
-    expect(groups()[1]).toEqual(["我的供应商", ["(暂时读取不到)"]]);
+    expect(groups()[1]).toEqual(["我的供应商", "暂时读取不到"]);
     expect(noneChecked()).toBe(true);
   });
 
@@ -849,17 +860,17 @@ describe("the page's decoration of the selector's menu (logos, a thin scrollbar,
     await openForm({ providers });
     await openPicker();
     const tab = (name) => pickerTabs().find((t) => t.getAttribute("aria-label") === name);
-    expect(tab(SITE).querySelector("img.brand-mark")).not.toBeNull();
-    expect(tab(SITE).dataset.logo).toBe("site");
-    expect(tab("主力").querySelector("[data-brand]").dataset.brand).toBe("claude");
-    expect(tab("我的 OpenAI").querySelector("[data-brand]").dataset.brand).toBe("openai");
-    expect(tab("我的中转站").querySelector("[data-brand]")).toBeNull();
+    expect(tab(SITE).querySelector("img.ams-icon").getAttribute("src")).toMatch(/agent-family-mark-v2\.png$/);
+    expect(tab("主力").querySelector("img.ams-icon").getAttribute("src")).toBe(claudeLogo);
+    expect(tab("我的 OpenAI").querySelector("svg.ams-icon path").getAttribute("d")).toBe(BRAND_PATHS.openai);
+    expect(tab("我的中转站").querySelector(".ams-icon")).toBeNull();
     expect(tab("我的中转站").textContent).toBe("中");
     // (Named by the provider's whole name, its logo or initial aside.)
     expect(tab("主力").getAttribute("title")).toBe("主力");
-    expect(rowOf("gpt-x").querySelector(".model-select-logo [data-brand]").dataset.brand).toBe("openai");
-    expect(rowOf("house-a").querySelector(".model-select-logo [data-brand]").dataset.brand).toBe("generic");
-    expect(rowOf("小模型").querySelector(".model-select-logo [data-brand]").dataset.brand).toBe("generic");
+    const markOf = (row) => row.querySelector(".ams-mark svg.ams-icon path")?.getAttribute("d");
+    expect(markOf(rowOf("gpt-x"))).toBe(BRAND_PATHS.openai);
+    expect(markOf(rowOf("house-a"))).toBe(GENERIC_MARK);
+    expect(markOf(rowOf("小模型"))).toBe(GENERIC_MARK);
   });
 
   it("the gear (管理供应商) stands at the foot of the rail, outside its tabs; pressed, the menu closes and Settings › 模型供应商 opens", async () => {
@@ -876,6 +887,23 @@ describe("the page's decoration of the selector's menu (logos, a thin scrollbar,
     expect(modelBox().textContent).toBe("请选择模型");
     await click(gear);
     expect(pickerPanel()).toBeNull();
+    expect(screen.getByRole("heading", { name: "模型供应商" })).toBeTruthy();
+  });
+
+  it("in the Agent form with something filled in, the gear asks first (离开会丢掉已填的内容): 留在这里 keeps the form as it is, 离开 goes", async () => {
+    await openForm();
+    fireEvent.change(inMain().getByLabelText("名称"), { target: { value: "MyBot" } });
+    await openPicker();
+    await click(within(pickerPanel()).getByRole("button", { name: "管理供应商" }));
+    expect(pickerPanel()).toBeNull();
+    const dialog = screen.getByRole("dialog", { name: "离开会丢掉已填的内容" });
+    await click(within(dialog).getByRole("button", { name: "留在这里" }));
+    expect(screen.queryByRole("dialog", { name: "离开会丢掉已填的内容" })).toBeNull();
+    expect(inMain().getByLabelText("名称").value).toBe("MyBot");
+    await openPicker();
+    await click(within(pickerPanel()).getByRole("button", { name: "管理供应商" }));
+    await click(within(screen.getByRole("dialog", { name: "离开会丢掉已填的内容" })).getByRole("button", { name: "离开" }));
+    expect(screen.queryByRole("dialog", { name: "离开会丢掉已填的内容" })).toBeNull();
     expect(screen.getByRole("heading", { name: "模型供应商" })).toBeTruthy();
   });
 
@@ -904,9 +932,9 @@ describe("the page's decoration of the selector's menu (logos, a thin scrollbar,
   });
 });
 
-describe("on a phone (under 480 px): a sheet at the bottom of the screen", () => {
+describe("on a phone (at most 600 px wide): the selector's own sheet rising from the bottom", () => {
   // (And the selector's own reduced-motion question: a closed menu goes at once, tests/setup.js.)
-  const PHONE = ["(max-width: 480px)", "(max-width: 640px)", "(max-width: 860px)", "(max-width: 1280px)", "(prefers-reduced-motion:reduce)"];
+  const PHONE = ["(max-width: 480px)", "(max-width: 600px)", "(max-width: 640px)", "(max-width: 860px)", "(max-width: 1280px)", "(prefers-reduced-motion:reduce)"];
   beforeEach(() => {
     window.matchMedia = (query) => ({ matches: PHONE.includes(query), media: query, addEventListener() {}, removeEventListener() {} });
   });
@@ -914,37 +942,28 @@ describe("on a phone (under 480 px): a sheet at the bottom of the screen", () =>
     delete window.matchMedia;
   });
 
-  it("over the page dimmed (a press there closes it, choosing nothing); the menu is laid by our rules: full width at the bottom, the rail on top, nothing wider than the screen", async () => {
+  it("a modal dialog (the page behind inert, in a browser), the sources a row with the gear at its end; its mask or its close button closes it, choosing nothing; at most 45 % of what is visible tall", async () => {
     await openForm();
     await click(modelBox());
-    const scrim = document.querySelector(".model-select-scrim");
-    expect(scrim).not.toBeNull();
-    expect(scrim.getAttribute("aria-hidden")).toBe("true");
+    const sheet = pickerPanel();
+    expect(sheet.tagName).toBe("DIALOG");
+    expect(sheet.hasAttribute("data-modal")).toBe(true);
+    expect(sheet.classList.contains("ams-sheet")).toBe(true);
     // The menu is the selector's own, in our host (so our rules reach it).
-    expect(pickerPanel().closest(".model-select")).not.toBeNull();
-    expect(pickerPanel().classList.contains("ams-multi")).toBe(true);
-    fireEvent.pointerDown(scrim);
+    expect(sheet.closest(".model-select")).not.toBeNull();
+    expect(pickerTabs()[0].closest('[role="tablist"]').getAttribute("aria-orientation")).toBe("horizontal");
+    expect(within(sheet).getByRole("button", { name: "管理供应商" }).closest(".ams-grid")).not.toBeNull();
+    // A press on its mask (on the dialog, outside its box).
+    fireEvent.click(sheet, { clientX: 10, clientY: -10 });
     await flush();
     expect(listbox()).toBeNull();
-    expect(document.querySelector(".model-select-scrim")).toBeNull();
     expect(modelBox().textContent).toBe("请选择模型");
-
-    // What the stylesheet makes of it under 480 px: its own inline place and width overruled, full width at the bottom; the rail a wrapping row;
-    // nothing with a fixed width wider than a phone.
-    const css = readFileSync(resolve(__dirname, "../src/styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-    const phone = css.slice(css.indexOf("@media (max-width: 480px) {\n  .model-select-scrim"));
-    const rule = (selector) => new RegExp(`\\n\\s*${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`).exec(phone)?.[1] ?? "";
-    const sheet = rule(".model-select .ams-popup.ams-multi, .model-select .ams-popup.ams-side") + rule(".model-select .ams-popup.ams-multi");
-    for (const decl of ["left: 0 !important", "right: 0 !important", "top: auto !important", "width: auto !important", "max-width: none !important"]) expect(sheet).toContain(decl);
-    expect(sheet).toMatch(/bottom: var\(--sheet-bottom, 0px\) !important/);
-    expect(sheet).toMatch(/padding:[^;]*safe-area-inset-bottom/);
-    expect(rule(".model-select .ams-popup.ams-multi .ams-grid")).toContain("grid-template-columns: minmax(0, 1fr)");
-    const railRule = rule(".model-select .ams-popup.ams-multi .ams-rail");
-    expect(railRule).toContain("flex-direction: row");
-    expect(railRule).toContain("flex-wrap: wrap");
-    expect(railRule).toContain("contain: none");
-    const block = phone.slice(0, phone.indexOf("\n}\n"));
-    for (const [, px] of block.matchAll(/(?:^|[;{\s])(?:min-)?width:\s*(\d+)px/g)) expect(Number(px)).toBeLessThanOrEqual(320);
+    await click(modelBox());
+    await click(within(pickerPanel()).getByRole("button", { name: "关闭" }));
+    expect(listbox()).toBeNull();
+    // The owner's ruling: a little less than half of what is visible (the height the selector measures, --screen), all of it.
+    const css = readFileSync(resolve(__dirname, "../src/styles.css"), "utf8");
+    expect(css).toMatch(/\.model-select \.ams \.ams-popup\.ams-sheet\.ams-multi \{ max-height: calc\(var\(--screen, 100dvh\) \* 0\.45\); \}/);
   });
 
   it("a search filters the row of tabs as on a desktop: the sources without a match are hidden", async () => {
@@ -961,7 +980,7 @@ describe("on a phone (under 480 px): a sheet at the bottom of the screen", () =>
     await click(modelBox());
     await click(rowOf("plain"));
     expect(listbox()).toBeNull();
-    expect(document.querySelector(".model-level-sheet")).toBeNull();
+    expect(document.querySelector('.ams-popup[id$="-sub"]')).toBeNull();
     expect(modelBox().textContent).toBe("plain");
   });
 });

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readOwnedAgent } from "../src/agents/store.ts";
 import { REASONING_LEVELS, type Protocol, type ReasoningLevel } from "../src/config.ts";
 import { REASONING_PARAMS, type ModelEvent } from "../src/models/gateway.ts";
-import { callLevel, KeyOriginError, modelsUsable, outputLimit, resolveModel, sendableLevels, sentLevel } from "../src/models/resolve.ts";
+import { callLevel, KeyOriginError, modelsUsable, outputLimit, resolveModel, sendableLevels, sentLevel, unlistedLevels } from "../src/models/resolve.ts";
 import { KeyUnreadableError } from "../src/providers/crypto.ts";
 import { createProvider, type ProviderModel } from "../src/providers/store.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
@@ -168,9 +168,20 @@ describe("resolveModel", () => {
       for (const level of REASONING_LEVELS) expect([protocol, level, REASONING_PARAMS[protocol][sentLevel(protocol, level)]]).toEqual([protocol, level, REASONING_PARAMS[protocol][level]]);
     }
     expect(sendableLevels("gemini", ["low", "max"])).toEqual(["none", "low", "xhigh"]);
-    expect(sendableLevels("openai_chat", REASONING_LEVELS)).toEqual(["none", "low", "medium", "high", "xhigh"]);
+    // Chat Completions takes `max` (since 2026-12-13): a model that lists it runs at it.
+    expect(sendableLevels("openai_chat", ["low", "max"])).toEqual(["none", "low", "max"]);
+    expect(sendableLevels("openai_chat", REASONING_LEVELS)).toEqual([...REASONING_LEVELS]);
     expect(sendableLevels("anthropic", REASONING_LEVELS)).toEqual([...REASONING_LEVELS]);
-    expect([sentLevel("openai_chat", "max"), sentLevel("gemini", "max"), sentLevel("anthropic", "max"), sentLevel("openai_responses", "max")]).toEqual(["xhigh", "xhigh", "max", "max"]);
+    expect([sentLevel("openai_chat", "max"), sentLevel("gemini", "max"), sentLevel("anthropic", "max"), sentLevel("openai_responses", "max")]).toEqual(["max", "xhigh", "max", "max"]);
+    // A model that reasons and lists no levels gets every level, but on Chat Completions not `max` (a compatible vendor may
+    // refuse a value it does not know): its top there is `xhigh`.
+    expect(unlistedLevels("openai_chat", "some-relay-model")).toEqual(["none", "low", "medium", "high", "xhigh"]);
+    // … unless the catalogue says the model itself has `max` (the name as it is; a name that only starts with it does not count).
+    expect(unlistedLevels("openai_chat", "gpt-6.3-astra")).toEqual([...REASONING_LEVELS]);
+    expect(unlistedLevels("openai_chat", "gpt-6.3-astra-relay")).toEqual(["none", "low", "medium", "high", "xhigh"]);
+    for (const protocol of ["openai_responses", "anthropic", "gemini"] as const) expect([protocol, unlistedLevels(protocol, "some-relay-model")]).toEqual([protocol, [...REASONING_LEVELS]]);
+    expect(sendableLevels("openai_chat", unlistedLevels("openai_chat", "some-relay-model"))).toEqual(["none", "low", "medium", "high", "xhigh"]);
+    expect(sendableLevels("gemini", unlistedLevels("gemini", "some-relay-model"))).toEqual(["none", "low", "medium", "high", "xhigh"]);
     await api(app, owner, "PATCH", `/api/agents/${deep.id}`, { reasoning: "xhigh" });
     // The Agent's own level is not rewritten by any of it.
     expect((await readOwnedAgent(db, owner.id, deep.id))?.reasoning).toBe("xhigh");
@@ -374,15 +385,28 @@ describe("resolveModel through a provider's interfaces", () => {
     expect((await createAgent(app, owner, { model: choose("ok") })).status).toBe(201);
   });
 
-  it("the levels are those its interface sends: a model listing max runs at max through Anthropic, at xhigh through OpenAI Chat; a save is held to the same", async () => {
+  it("the levels are those its interface sends: a model listing max runs at max through Anthropic and OpenAI Chat, at xhigh through Gemini; one listing none tops at xhigh through OpenAI Chat only; a save is held to the same", async () => {
     const owner = await signUp(app, "ifc");
     const levels = { reasoning: true, reasoningLevels: ["low", "max"] as Array<"low" | "max">, contextTokens: 100_000 };
-    const made = await make(owner, ["openai_chat", "anthropic"], [entry("deep-a", { ...levels, interface: "anthropic" }), entry("deep-c", { ...levels, interface: "openai_chat" })]);
+    const unlisted = { reasoning: true, contextTokens: 100_000 };
+    const made = await make(owner, ["openai_chat", "anthropic", "gemini"], [
+      entry("deep-a", { ...levels, interface: "anthropic" }),
+      entry("deep-c", { ...levels, interface: "openai_chat" }),
+      entry("deep-g", { ...levels, interface: "gemini" }),
+      entry("any-a", { ...unlisted, interface: "anthropic" }),
+      entry("any-c", { ...unlisted, interface: "openai_chat" }),
+    ]);
+    const save = async (model: string, reasoning: ReasoningLevel) => (await createAgent(app, owner, { model: { source: "provider", providerId: made.id, model }, reasoning })).status;
+    // Listing max: Anthropic and Chat Completions send it as it is; Gemini has no max and is sent xhigh for it.
     expect(await of(owner, made.id, "deep-a", "max")).toMatchObject({ via: "anthropic", reasoningAllowed: ["none", "low", "max"], reasoning: "max" });
-    expect(await of(owner, made.id, "deep-c", "max")).toMatchObject({ via: "openai_chat", reasoningAllowed: ["none", "low", "xhigh"], reasoning: "xhigh" });
-    expect((await createAgent(app, owner, { model: { source: "provider", providerId: made.id, model: "deep-a" }, reasoning: "max" })).status).toBe(201);
-    expect((await createAgent(app, owner, { model: { source: "provider", providerId: made.id, model: "deep-c" }, reasoning: "max" })).status).toBe(400);
-    expect((await createAgent(app, owner, { model: { source: "provider", providerId: made.id, model: "deep-c" }, reasoning: "xhigh" })).status).toBe(201);
+    expect(await of(owner, made.id, "deep-c", "max")).toMatchObject({ via: "openai_chat", reasoningAllowed: ["none", "low", "max"], reasoning: "max" });
+    expect(await of(owner, made.id, "deep-g", "max")).toMatchObject({ via: "gemini", reasoningAllowed: ["none", "low", "xhigh"], reasoning: "xhigh" });
+    // Listing none: every level, but on Chat Completions not max (a compatible vendor may refuse it) — a max asked runs at xhigh.
+    expect(await of(owner, made.id, "any-a", "max")).toMatchObject({ via: "anthropic", reasoningAllowed: [...REASONING_LEVELS], reasoning: "max" });
+    expect(await of(owner, made.id, "any-c", "max")).toMatchObject({ via: "openai_chat", reasoningAllowed: ["none", "low", "medium", "high", "xhigh"], reasoning: "xhigh" });
+    // A save takes exactly what is offered.
+    expect([await save("deep-a", "max"), await save("deep-c", "max"), await save("deep-g", "max"), await save("deep-g", "xhigh")]).toEqual([201, 201, 400, 201]);
+    expect([await save("any-a", "max"), await save("any-c", "max"), await save("any-c", "xhigh")]).toEqual([201, 400, 201]);
   });
 
   it("what was learned of tools is read on via only; the owner's own word wins", async () => {
@@ -431,5 +455,17 @@ describe("resolveModel through a provider's interfaces", () => {
       basis: "owner",
       call: { protocol: "anthropic", baseUrl: "https://api.example.com/api/paas/v4", upstreamId: `provider:${provider.id}:anthropic@https://api.example.com/api/paas/v4` },
     });
+  });
+});
+
+describe("providerContext: a model saved with the default room has the catalogue's", () => {
+  it("the default stands for 'its owner gave none': the catalogue's context when it knows the model, the default when it does not; a size its owner set stays", async () => {
+    const { providerContext } = await import("../src/models/resolve.ts");
+    const config = { providerDefaultContextTokens: 16_000 };
+    expect(providerContext(config, { name: "gpt-6.3-astra", contextTokens: 16_000 })).toBe(1_050_000);
+    expect(providerContext(config, { name: "some-relay-model", contextTokens: 16_000 })).toBe(16_000);
+    expect(providerContext(config, { name: "gpt-6.3-astra", contextTokens: 64_000 })).toBe(64_000);
+    // A caller that knows no default (a partial config) changes nothing.
+    expect(providerContext({}, { name: "gpt-6.3-astra", contextTokens: 16_000 })).toBe(16_000);
   });
 });

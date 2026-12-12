@@ -94,8 +94,32 @@ describe("the wrapper", () => {
     expect(pickerPanel()).not.toBeNull();
     expect(second).not.toHaveBeenCalled();
     fireEvent.keyDown(pickerSearch(), { key: "Enter" });
-    expect(second).toHaveBeenCalledWith("a1", expect.objectContaining({ id: "a1" }));
+    expect(second).toHaveBeenCalledWith("a1", expect.objectContaining({ id: "a1" }), undefined);
     expect(first).not.toHaveBeenCalled();
+  });
+});
+
+describe("its search field", () => {
+  it("keeps its place and its words theirs, focused or not: the selector's own stylesheet changes neither its width nor its alignment on focus, and the page adds no rule of its own to it", () => {
+    render(<ModelSelector options={{ providers: [{ id: "p", name: "P" }], models: [{ id: "a1", provider: "p", name: "A1" }] }} trigger={{}} />);
+    fireEvent.click(trigger());
+    const own = document.getElementById("ams-style").textContent;
+    expect(own).not.toMatch(/\.ams-search input:focus\s*\{/);
+    expect(/\.ams \.ams-search input \{([^}]*)\}/.exec(own)?.[1]).toMatch(/text-align:left/);
+    const page = readFileSync(resolve(__dirname, "../src/styles.css"), "utf8");
+    expect(page).not.toMatch(/\.ams-search/);
+  });
+});
+
+describe("what it is told again", () => {
+  it("only the options that changed: a model chosen in its open menu stays chosen when something else changes (an `update` of everything would put it back)", () => {
+    const options = { models: [{ id: "a1", name: "A1", levels: [{ value: "l", label: "低" }, { value: "h", label: "高" }] }, { id: "b1", name: "B1" }], value: "b1", disabled: false };
+    const { rerender } = render(<ModelSelector options={options} trigger={{}} />);
+    fireEvent.click(trigger());
+    // A1 has levels: chosen, the menu stays open with it checked.
+    fireEvent.click([...pickerPanel().querySelectorAll('[role="option"]')].find((r) => r.textContent.includes("A1")));
+    rerender(<ModelSelector options={{ ...options, labels: { placeholder: "选择" } }} trigger={{}} />);
+    expect(pickerPanel().querySelector('[aria-checked="true"]').textContent).toContain("A1");
   });
 });
 

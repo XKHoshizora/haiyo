@@ -32,7 +32,7 @@ import {
   wire,
 } from "./fixtures.js";
 import { click, dialog, elapse, flush, installBrowser, mainText, openApp, push, toastText } from "./harness.jsx";
-import { checkedRow, confirmLevel, levelPill, levelSlider, pickerList, pickerPanel, pickerRow, pickerRows, pickerSearch, pickerTabs, rowName, showTab, slideTo, sliderLevel } from "./model-select-helpers.js";
+import { checkedRow, confirmLevel, levelPill, levelSlider, pickerEmpty, pickerList, pickerPanel, pickerRow, pickerRows, pickerSearch, pickerTabs, rowName, showTab, slideTo, sliderLevel } from "./model-select-helpers.js";
 import { useWorkers } from "./markdown-worker.js";
 import { forgetRevealed, thinkingLine, thoughtFor, useThinkingSeconds } from "../src/pages/AgentChatBits.jsx";
 import { REPLY_POINTS_KEY, setShowReplyPoints } from "../src/data/prefs.js";
@@ -154,7 +154,7 @@ describe("the header and the list row", () => {
     expect(model.textContent).toBe("gpt-x");
     await click(model);
     expect(pickerList()).toBeTruthy();
-    expect(document.activeElement).toBe(pickerSearch());
+    expect(document.activeElement).toBe(pickerList());
     // Still the conversation: no form opened.
     expect(screen.queryByLabelText("人格文档")).toBeNull();
     expect(model.getAttribute("aria-label")).toBe("模型：gpt-x，点击更改");
@@ -2450,9 +2450,12 @@ describe("Agents in a group (batch 2C)", () => {
   const keepAgent = async (_id, patch) => agentOf(AG1, { model: SITE_FREE, paused: true, ...patch });
   /** What a button's description says (`aria-describedby`). */
   const describedAs = (button) => (button.getAttribute("aria-describedby") ?? "").split(" ").map((id) => document.getElementById(id)?.textContent ?? "").join(" ").trim();
+  /** Esc until the menu is closed (its levels first, when they are open). */
   const closeMenu = async () => {
-    fireEvent.keyDown(pickerSearch(), { key: "Escape" });
-    await flush();
+    for (let i = 0; i < 3 && pickerPanel(); i += 1) {
+      fireEvent.keyDown(document.activeElement, { key: "Escape" });
+      await flush();
+    }
   };
 
   it("a group's header has no model picker; its details panel has one at the right of each Agent of mine, and of nobody else, saying the change is everywhere", async () => {
@@ -2473,11 +2476,13 @@ describe("Agents in a group (batch 2C)", () => {
     expect(button.getAttribute("title")).toBe(`小模型\n${EVERYWHERE}`);
     await click(button);
     expect(checkedRow()).toBe(optionNamed("小模型"));
-    // 大模型 can think: chosen, it is saved at once with the Agent's level as it would run there (不思考), the menu staying open for its level.
+    // 大模型 can think: chosen, its levels open at once; nothing is saved until the menu closes — then with the Agent's level as it would run there (不思考).
     await click(optionNamed("大模型"));
+    expect(levelSlider()).not.toBeNull();
+    expect(patchAgent).not.toHaveBeenCalled();
+    await closeMenu();
     expect(patchAgent).toHaveBeenCalledTimes(1);
     expect(patchAgent).toHaveBeenCalledWith(AG1, { model: SITE_PAID, reasoning: "none" });
-    await closeMenu();
     expect(within(rowOf("小助手")).getByRole("button", { name: /^模型：/ }).textContent).toBe("大模型");
   });
 
@@ -2495,9 +2500,9 @@ describe("Agents in a group (batch 2C)", () => {
     expect(describedAs(button)).toBe(EVERYWHERE);
     await click(button);
     await click(optionNamed("大模型"));
+    await closeMenu();
     expect(patchAgent).toHaveBeenCalledTimes(1);
     expect(patchAgent).toHaveBeenCalledWith(AG1, { model: SITE_PAID, reasoning: "none" });
-    await closeMenu();
     expect(via().textContent).toBe("小模型 · 不思考");
   });
 
@@ -2511,8 +2516,10 @@ describe("Agents in a group (batch 2C)", () => {
     await openGroup([wire(G1, 1, AG1, "周六十点", { via: mine })], { api: { patchAgent }, handlers });
     await click(within(storedLi(1).querySelector(".msg-via")).getByRole("button"));
     await click(optionNamed("大模型"));
+    await closeMenu();
     expect(toastText()).toBe("填写的内容有误，或所选模型、思考程度不可用。");
     // The menu is back on the Agent's model.
+    await click(within(storedLi(1).querySelector(".msg-via")).getByRole("button"));
     expect(checkedRow()).toBe(optionNamed("小模型"));
     await closeMenu();
     expect(storedLi(1).querySelector(".msg-via").textContent).toBe("小模型 · 不思考");
@@ -2529,8 +2536,12 @@ describe("switching the model where I am (my Agent's own conversation)", () => {
   const openDetails = () => click(screen.getByRole("button", { name: "会话资料" }));
   const keep = (record) => vi.fn(async (_id, patch) => ({ ...record, ...patch }));
   const escape = async () => {
-    fireEvent.keyDown(pickerSearch() ?? listbox(), { key: "Escape" });
+    fireEvent.keyDown(document.activeElement, { key: "Escape" });
     await flush();
+  };
+  /** Esc until the menu is closed (its levels first, when they are open). */
+  const closeAll = async () => {
+    for (let i = 0; i < 3 && pickerPanel(); i += 1) await escape();
   };
 
   it("the chat reads no models until the picker opens; then it lists the site's and my providers' models, a tab each, the current one checked", async () => {
@@ -2545,20 +2556,29 @@ describe("switching the model where I am (my Agent's own conversation)", () => {
     expect(rowOf("gpt-x").getAttribute("aria-checked")).toBe("false");
   });
 
-  it("a model that can think, chosen: saved at once with one update of the Agent (its level kept when the new model lists it, else the nearest below); the menu stays open; the button off meanwhile", async () => {
+  it("a model that can think, chosen: its levels open at once beside its pill, at the level it would run at (the Agent's kept when it lists it); nothing is saved yet; the levels put away, it stays chosen; the menu closed, model and level are saved in one update, the button off meanwhile", async () => {
     const record = agentOf(AG1, { model: SITE_PAID, reasoning: "high" });
     const saving = deferred();
     const patchAgent = vi.fn(() => saving.promise);
     await openAgentChat({ agent: { model: SITE_PAID, reasoning: "high" }, providers: [providerOf()], api: { patchAgent } });
     await click(headModel());
     await click(rowOf("gpt-x"));
-    expect(patchAgent).toHaveBeenCalledTimes(1);
-    expect(patchAgent).toHaveBeenCalledWith(AG1, { model: PROVIDER_MODEL, reasoning: "high" });
-    // Open still, gpt-x checked, its pill at the level it is saved with.
+    expect(patchAgent).not.toHaveBeenCalled();
     expect(checkedRow()).toBe(rowOf("gpt-x"));
     expect(levelPill().textContent).toBe("高");
+    expect(levelPill().getAttribute("aria-expanded")).toBe("true");
+    expect(sliderLevel()).toBe("高");
+    expect(document.activeElement).toBe(levelSlider());
+    // Put away (Esc): the menu stays, gpt-x chosen, the focus on its pill.
+    await escape();
+    expect(levelSlider()).toBeNull();
+    expect(checkedRow()).toBe(rowOf("gpt-x"));
+    expect(document.activeElement).toBe(levelPill());
+    expect(patchAgent).not.toHaveBeenCalled();
     await escape();
     expect(listbox()).toBeNull();
+    expect(patchAgent).toHaveBeenCalledTimes(1);
+    expect(patchAgent).toHaveBeenCalledWith(AG1, { model: PROVIDER_MODEL, reasoning: "high" });
     // Off while it saves: it opens nothing, yet keeps the focus.
     expect(headModel().getAttribute("aria-disabled")).toBe("true");
     expect(document.activeElement).toBe(headModel());
@@ -2581,16 +2601,19 @@ describe("switching the model where I am (my Agent's own conversation)", () => {
     expect(headModel().textContent).toBe("小模型");
   });
 
-  it("a level the new model does not list is saved as the nearest one below it that it does (最高 on gpt-x → 高 on 大模型)", async () => {
+  it("a level the new model does not list is the nearest one below it that it does (最高 on gpt-x → 高 on 大模型): its slider opens there, and closing saves it", async () => {
     const record = agentOf(AG1, { model: PROVIDER_MODEL, reasoning: "max" });
     const patchAgent = keep(record);
     await openAgentChat({ agent: { model: PROVIDER_MODEL, reasoning: "max" }, providers: [providerOf()] , api: { patchAgent } });
     await click(headModel());
     await click(rowOf("大模型"));
+    expect(sliderLevel()).toBe("高");
+    await closeAll();
+    expect(patchAgent).toHaveBeenCalledTimes(1);
     expect(patchAgent).toHaveBeenLastCalledWith(AG1, { model: SITE_PAID, reasoning: "high" });
   });
 
-  it("the chosen row's pill: its level's words alone, named as the level; it opens that model's own levels, and a level confirmed is saved with the model in one update and closes the menu", async () => {
+  it("the chosen row's pill: its level's words alone, named as the level, between its name and its radio mark; that model's own levels; a level confirmed saves model and level in one update and closes the menu", async () => {
     const record = agentOf(AG1, { model: SITE_FREE, reasoning: "none" });
     const patchAgent = keep(record);
     await openAgentChat({ providers: [providerOf()], api: { patchAgent } });
@@ -2598,49 +2621,26 @@ describe("switching the model where I am (my Agent's own conversation)", () => {
     // 小模型 has only 不思考: no pill.
     expect(levelPill()).toBeNull();
     await click(rowOf("gpt-x"));
-    expect(patchAgent).toHaveBeenCalledTimes(1);
-    expect(patchAgent).toHaveBeenLastCalledWith(AG1, { model: PROVIDER_MODEL, reasoning: "none" });
     const pill = levelPill();
     expect(pill.closest('[role="option"]')).toBe(rowOf("gpt-x"));
     expect(pill.textContent).toBe("不思考");
     expect(pill.getAttribute("aria-label")).toBe("思考程度: 不思考");
     expect(pill.getAttribute("aria-haspopup")).toBe("dialog");
-    expect(pill.getAttribute("aria-expanded")).toBe("false");
     // In the row: its mark, its name (the words under it), then the pill, then the radio mark.
     const row = rowOf("gpt-x");
     const at = (el) => [...row.querySelectorAll("*")].indexOf(el);
     expect(at(row.querySelector(".ams-name"))).toBeLessThan(at(pill));
     expect(at(pill)).toBeLessThan(at(row.querySelector(".ams-dot")));
-    fireEvent.click(pill);
-    expect(levelPill().getAttribute("aria-expanded")).toBe("true");
-    // gpt-x's own levels: 不思考 … 很高 (Chat Completions has no 最高).
+    // gpt-x's own levels: 不思考 … 很高 (it lists none, and on Chat Completions such a model is not offered 最高).
     expect(levelSlider().getAttribute("max")).toBe("4");
     slideTo(3);
     expect(sliderLevel()).toBe("高");
-    confirmLevel();
-    await flush();
-    expect(patchAgent).toHaveBeenCalledTimes(2);
-    expect(patchAgent).toHaveBeenLastCalledWith(AG1, { model: PROVIDER_MODEL, reasoning: "high" });
-    expect(listbox()).toBeNull();
-  });
-
-  it("a model chosen and a level confirmed within one opening never race: one update at a time, the later one carrying both", async () => {
-    const record = agentOf(AG1, { model: SITE_FREE, reasoning: "none" });
-    const first = deferred();
-    const patchAgent = vi.fn().mockImplementationOnce(() => first.promise).mockImplementation(async (_id, patch) => ({ ...record, ...patch }));
-    await openAgentChat({ providers: [providerOf()], api: { patchAgent } });
-    await click(headModel());
-    await click(rowOf("gpt-x"));
-    fireEvent.click(levelPill());
-    slideTo(4);
-    expect(sliderLevel()).toBe("很高");
+    expect(patchAgent).not.toHaveBeenCalled();
     confirmLevel();
     await flush();
     expect(patchAgent).toHaveBeenCalledTimes(1);
-    await act(async () => first.resolve({ ...record, model: PROVIDER_MODEL }));
-    await flush();
-    expect(patchAgent).toHaveBeenCalledTimes(2);
-    expect(patchAgent).toHaveBeenLastCalledWith(AG1, { model: PROVIDER_MODEL, reasoning: "xhigh" });
+    expect(patchAgent).toHaveBeenLastCalledWith(AG1, { model: PROVIDER_MODEL, reasoning: "high" });
+    expect(listbox()).toBeNull();
   });
 
   it("the current model's pill changes its level alone (the same update: model and level); the level it already runs at sends nothing", async () => {
@@ -2664,33 +2664,34 @@ describe("switching the model where I am (my Agent's own conversation)", () => {
     expect(patchAgent).toHaveBeenCalledWith(AG1, { model: SITE_PAID, reasoning: "high" });
   });
 
-  it("the keyboard: Enter on a row chooses it; → on the chosen row goes to its pill; on the levels, Enter confirms", async () => {
+  it("the keyboard: Enter on a row chooses it and its levels open; Esc puts them away, the focus on its pill, which opens them again; on the levels, Enter confirms", async () => {
     const record = agentOf(AG1, { model: SITE_FREE, reasoning: "none" });
     const patchAgent = keep(record);
     await openAgentChat({ providers: [providerOf()], api: { patchAgent } });
     await click(headModel());
     showTab("我的 OpenAI");
-    fireEvent.keyDown(pickerSearch(), { key: "Enter" });
+    fireEvent.keyDown(listbox(), { key: "Enter" });
     await flush();
-    expect(patchAgent).toHaveBeenLastCalledWith(AG1, { model: PROVIDER_MODEL, reasoning: "none" });
-    fireEvent.keyDown(pickerSearch(), { key: "ArrowRight" });
+    expect(document.activeElement).toBe(levelSlider());
+    await escape();
     expect(document.activeElement).toBe(levelPill());
     fireEvent.click(levelPill());
     expect(document.activeElement).toBe(levelSlider());
     slideTo(1);
     fireEvent.keyDown(levelSlider(), { key: "Enter" });
     await flush();
+    expect(patchAgent).toHaveBeenCalledTimes(1);
     expect(patchAgent).toHaveBeenLastCalledWith(AG1, { model: PROVIDER_MODEL, reasoning: "low" });
     expect(listbox()).toBeNull();
   });
 
-  it("while my providers are being read it says so, and no key chooses a row it does not show", async () => {
+  it("while my providers are being read it says so, and no key chooses anything", async () => {
     const reading = deferred();
     const patchAgent = vi.fn();
     await openAgentChat({ api: { listProviders: vi.fn(() => reading.promise), patchAgent } });
     await click(headModel());
-    expect(pickerRows().map(rowName)).toEqual(["正在读取可用的模型…"]);
-    expect(pickerRows()[0].getAttribute("aria-disabled")).toBe("true");
+    expect(pickerRows()).toEqual([]);
+    expect(pickerEmpty()).toBe("正在读取可用的模型…");
     fireEvent.keyDown(listbox(), { key: "ArrowDown" });
     fireEvent.keyDown(listbox(), { key: "Enter" });
     await flush();
@@ -2718,7 +2719,7 @@ describe("switching the model where I am (my Agent's own conversation)", () => {
     models = () => reading.promise;
     await click(headModel());
     expect(api.getModels).toHaveBeenCalledTimes(2);
-    expect(pickerRows().map(rowName)).toEqual(["正在读取可用的模型…"]);
+    expect(pickerEmpty()).toBe("正在读取可用的模型…");
     await act(async () => reading.resolve({ ...MODELS, siteModels: SITE_MODELS.filter((m) => m.id !== "paid-1"), offShelfModels: [SITE_MODELS[1]] }));
     await flush();
     expect(rowOf("小模型")).toBeTruthy();
@@ -2742,7 +2743,9 @@ describe("switching the model where I am (my Agent's own conversation)", () => {
     await openAgentChat({ providers: [providerOf()], api: { patchAgent } });
     await click(headModel());
     await click(rowOf("大模型"));
+    await closeAll();
     expect(toastText()).toBe("填写的内容有误，或所选模型、思考程度不可用。");
+    await click(headModel());
     expect(checkedRow()).toBe(rowOf("小模型"));
     await escape();
     expect(headModel().textContent).toBe("小模型");
@@ -2756,8 +2759,8 @@ describe("switching the model where I am (my Agent's own conversation)", () => {
     await openAgentChat({ providers: [providerOf()], api: { patchAgent } });
     await click(headModel());
     await click(rowOf("大模型"));
+    await closeAll();
     expect(toastText()).toBe("这个 Agent 已删除。");
-    if (pickerPanel()) await escape();
     expect(document.querySelector(".chat-head .chat-title p").textContent).toBe("你的 Agent · 专属会话 · 小模型");
     expect(patchAgent).toHaveBeenCalledTimes(1);
     cleanup();
@@ -2801,8 +2804,8 @@ describe("switching the model where I am (my Agent's own conversation)", () => {
   });
 });
 
-describe("switching the model on a phone (under 480 px): the menu a sheet, a model's levels — the selector's slider — a second sheet over it", () => {
-  const PHONE = ["(max-width: 480px)", "(max-width: 640px)", "(max-width: 860px)", "(max-width: 1280px)", "(prefers-reduced-motion:reduce)"];
+describe("switching the model on a phone (at most 600 px wide): the selector's own sheets — the menu, then a model's levels over it", () => {
+  const PHONE = ["(max-width: 480px)", "(max-width: 600px)", "(max-width: 640px)", "(max-width: 860px)", "(max-width: 1280px)", "(prefers-reduced-motion:reduce)"];
   beforeEach(() => {
     window.matchMedia = (query) => ({ matches: PHONE.includes(query), media: query, addEventListener() {}, removeEventListener() {} });
   });
@@ -2812,6 +2815,7 @@ describe("switching the model on a phone (under 480 px): the menu a sheet, a mod
   const headModel = () => document.querySelector(".chat-head .chat-title p button");
   const rowOf = (name) => pickerRow(name);
   const keep = (record) => vi.fn(async (_id, patch) => ({ ...record, ...patch }));
+  const levelSheet = () => document.querySelector('.ams-popup[id$="-sub"]');
   const back = async () => {
     await act(async () => {
       window.history.back();
@@ -2820,19 +2824,21 @@ describe("switching the model on a phone (under 480 px): the menu a sheet, a mod
     await flush();
   };
 
-  it("a model that can think, chosen: nothing is saved yet; its levels' slider rises (the model sheet still there, the model checked), at the level it would run at; a level confirmed saves model and level in one update and closes both", async () => {
+  it("a model that can think, chosen: nothing is saved yet; its levels rise as a second sheet (the menu still there, the model checked), at the level it would run at; a level confirmed saves model and level in one update and closes both", async () => {
     const patchAgent = keep(agentOf(AG1, { model: SITE_FREE, reasoning: "none" }));
     await openAgentChat({ agent: { reasoning: "high" }, providers: [providerOf()], api: { patchAgent } });
     await click(headModel());
-    expect(document.querySelector(".model-select-scrim")).not.toBeNull();
+    expect(pickerPanel().tagName).toBe("DIALOG");
+    expect(pickerPanel().hasAttribute("data-modal")).toBe(true);
     await click(rowOf("gpt-x"));
     expect(patchAgent).not.toHaveBeenCalled();
-    // The selector's own slider, its levels gpt-x's (不思考 … 很高), at 高.
-    expect(levelSlider()).not.toBeNull();
+    // The selector's own slider in a sheet of its own, its levels gpt-x's (不思考 … 很高), at 高.
+    expect(levelSheet().tagName).toBe("DIALOG");
+    expect(levelSheet().classList.contains("ams-sheet")).toBe(true);
     expect(levelSlider().getAttribute("max")).toBe("4");
     expect(sliderLevel()).toBe("高");
     expect(document.activeElement).toBe(levelSlider());
-    expect(levelSlider().closest(".ams-popup").textContent).toMatch(/思考程度.*更快.*想得更深/);
+    expect(levelSheet().textContent).toMatch(/思考程度.*更快.*想得更深/);
     expect(pickerPanel()).not.toBeNull();
     expect(checkedRow()).toBe(rowOf("gpt-x"));
     slideTo(2);
@@ -2841,78 +2847,112 @@ describe("switching the model on a phone (under 480 px): the menu a sheet, a mod
     await flush();
     expect(patchAgent).toHaveBeenCalledTimes(1);
     expect(patchAgent).toHaveBeenCalledWith(AG1, { model: PROVIDER_MODEL, reasoning: "medium" });
-    expect(levelSlider()).toBeNull();
+    expect(levelSheet()).toBeNull();
     expect(pickerPanel()).toBeNull();
-    expect(document.querySelector(".model-select-scrim")).toBeNull();
   });
 
-  it("the slider put away (Esc, or a tap on the model sheet beneath): back to the model sheet, the model chosen; closing it then saves the model at the level it would run at, once", async () => {
+  it("the levels put away (Esc, their mask or their close button): back to the menu, the model chosen; closing it then saves the model at the level it would run at, once", async () => {
     const patchAgent = keep(agentOf(AG1, { model: SITE_FREE, reasoning: "max" }));
     await openAgentChat({ agent: { reasoning: "max" }, providers: [providerOf()], api: { patchAgent } });
     await click(headModel());
     await click(rowOf("gpt-x"));
     fireEvent.keyDown(levelSlider(), { key: "Escape" });
     await flush();
-    expect(levelSlider()).toBeNull();
-    expect(pickerPanel()).not.toBeNull();
+    expect(levelSheet()).toBeNull();
     expect(checkedRow()).toBe(rowOf("gpt-x"));
     expect(patchAgent).not.toHaveBeenCalled();
-    // Again (its pill), put away by a tap on the model sheet.
+    // Again (its pill), put away by a press on its mask (the dialog, outside its box).
     fireEvent.click(levelPill());
-    expect(levelSlider()).not.toBeNull();
-    fireEvent.pointerDown(pickerList());
+    fireEvent.click(levelSheet(), { clientX: 10, clientY: -10 });
     await flush();
-    expect(levelSlider()).toBeNull();
+    expect(levelSheet()).toBeNull();
     expect(pickerPanel()).not.toBeNull();
+    // Again, put away by its close button.
+    fireEvent.click(levelPill());
+    await click(within(levelSheet()).getByRole("button", { name: "关闭" }));
+    expect(levelSheet()).toBeNull();
     expect(document.activeElement).toBe(levelPill());
-    // The menu closed (its dimmed page): gpt-x at 很高 (最高 is not sent through Chat Completions), one update.
-    fireEvent.pointerDown(document.querySelector(".model-select-scrim"));
-    await flush();
+    // The menu closed (its own close button): gpt-x at 很高 (listing no levels, it is not offered 最高 on Chat Completions), one update.
+    await click(within(pickerPanel()).getByRole("button", { name: "关闭" }));
     expect(pickerPanel()).toBeNull();
     expect(patchAgent).toHaveBeenCalledTimes(1);
     expect(patchAgent).toHaveBeenCalledWith(AG1, { model: PROVIDER_MODEL, reasoning: "xhigh" });
   });
 
-  it("Back closes the slider first, then the model sheet; while a sheet is up the page behind is inert, and nothing is after", async () => {
+  it("Back closes the levels first, then the menu, as it closes the app's layers; the model chosen is saved when the menu goes", async () => {
     const patchAgent = keep(agentOf(AG1, { model: SITE_FREE, reasoning: "none" }));
     await openAgentChat({ providers: [providerOf()], api: { patchAgent } });
-    const composer = () => document.querySelector(".composer");
     await click(headModel());
-    expect(composer().closest("[inert]")).not.toBeNull();
-    expect(pickerPanel().closest("[inert]")).toBeNull();
-    expect(document.querySelector(".model-select-scrim").closest("[inert]")).toBeNull();
     await click(rowOf("gpt-x"));
-    expect(levelSlider()).not.toBeNull();
+    expect(levelSheet()).not.toBeNull();
     await back();
-    expect(levelSlider()).toBeNull();
+    expect(levelSheet()).toBeNull();
     expect(pickerPanel()).not.toBeNull();
+    expect(patchAgent).not.toHaveBeenCalled();
     await back();
     expect(pickerPanel()).toBeNull();
-    expect(composer().closest("[inert]")).toBeNull();
-    // Put away unanswered, the model chosen is saved at the level it would run at.
+    expect(document.activeElement).toBe(headModel());
     expect(patchAgent).toHaveBeenCalledWith(AG1, { model: PROVIDER_MODEL, reasoning: "none" });
   });
 
-  it("a model with only 不思考: chosen, saved, closed (no slider)", async () => {
+  it("each opening shows the reading in the very sheet it opens — never the last opening's rows first, nor a menu of its own — then the rows in that same sheet", async () => {
+    let models = () => MODELS;
+    await openAgentChat({ providers: [providerOf()], handlers: { models: () => models() } });
+    await click(headModel());
+    expect(rowOf("gpt-x")).toBeTruthy();
+    fireEvent.keyDown(document.activeElement, { key: "Escape" });
+    await flush();
+    expect(pickerPanel()).toBeNull();
+    // The next opening's read held until the test lets it answer; every menu drawn meanwhile recorded as it comes.
+    const reading = deferred();
+    models = () => reading.promise;
+    const drawn = [];
+    const watch = new MutationObserver(() => {
+      for (const el of document.querySelectorAll('.ams-popup[id$="-main"]:not([data-drawn])')) {
+        el.setAttribute("data-drawn", "");
+        drawn.push({ sheet: el.tagName === "DIALOG", rows: el.querySelectorAll('[role="option"]').length, text: el.textContent });
+      }
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
+    fireEvent.click(headModel());
+    await flush();
+    expect(drawn[0].rows).toBe(0);
+    expect(drawn[0].text).toContain("正在读取可用的模型…");
+    expect(drawn[0].sheet).toBe(true);
+    await act(async () => reading.resolve(MODELS));
+    await flush();
+    watch.disconnect();
+    expect(rowOf("gpt-x")).toBeTruthy();
+    expect(drawn.every((d) => d.sheet)).toBe(true);
+    expect(drawn.slice(1).every((d) => d.rows > 0)).toBe(true);
+  });
+
+  it("drawn anew while open (the reading, then the rows), a tap on the chosen row's level chip opens its levels with the menu live behind them (nothing in it inert); a press on their mask puts them away, never the picker", async () => {
+    const patchAgent = keep(agentOf(AG1, { model: PROVIDER_MODEL, reasoning: "high" }));
+    await openAgentChat({ agent: { model: PROVIDER_MODEL, reasoning: "high" }, providers: [providerOf()], api: { patchAgent } });
+    await click(headModel());
+    expect(checkedRow()).toBe(rowOf("gpt-x"));
+    fireEvent.pointerDown(levelPill());
+    fireEvent.click(levelPill());
+    await flush();
+    expect(levelSheet()).not.toBeNull();
+    expect(pickerPanel()).not.toBeNull();
+    expect(pickerPanel().closest("[inert]")).toBeNull();
+    expect(pickerPanel().querySelector("[inert]")).toBeNull();
+    fireEvent.click(levelSheet(), { clientX: 10, clientY: -10 });
+    await flush();
+    expect(levelSheet()).toBeNull();
+    expect(pickerPanel()).not.toBeNull();
+    expect(patchAgent).not.toHaveBeenCalled();
+  });
+
+  it("a model with only 不思考: chosen, saved, closed (no levels)", async () => {
     const patchAgent = keep(agentOf(AG1, { model: SITE_FREE, reasoning: "none" }));
     await openAgentChat({ providers: [providerOf()], api: { patchAgent } });
     await click(headModel());
     await click(rowOf("plain"));
-    expect(levelSlider()).toBeNull();
+    expect(levelSheet()).toBeNull();
     expect(patchAgent).toHaveBeenCalledWith(AG1, { model: { source: "provider", providerId: P1, model: "plain" }, reasoning: "none" });
     expect(pickerPanel()).toBeNull();
-  });
-
-  it("the sheets' place: the model sheet and the slider's both full width at the bottom of what is visible, the slider's stop a thumb's size; the gear at the end of the rail's row", () => {
-    const css = readFileSync(resolve(__dirname, "../src/styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-    const phone = css.slice(css.indexOf("@media (max-width: 480px) {\n  .model-select-scrim"));
-    const rule = (selector) => new RegExp(`\\n\\s*${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`).exec(phone)?.[1] ?? "";
-    const both = rule(".model-select .ams-popup.ams-multi, .model-select .ams-popup.ams-side");
-    for (const decl of ["left: 0 !important", "right: 0 !important", "top: auto !important", "width: auto !important", "max-width: none !important"]) expect(both).toContain(decl);
-    expect(both).toContain("bottom: var(--sheet-bottom, 0px) !important");
-    expect(rule(".model-select .ams-popup.ams-side")).toMatch(/padding:[^;]*safe-area-inset-bottom/);
-    expect(rule(".model-select .ams-slider .ams-thumb")).toContain("width: 36px");
-    expect(rule(".model-select .ams-slider .ams-track")).toContain("height: 48px");
-    expect(rule(".model-select .model-select-manage")).toMatch(/right: 4px; top: 4px;/);
   });
 });

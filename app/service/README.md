@@ -1647,7 +1647,7 @@ only; never another Agent). `chainBudget` is the most you pay, in points (a deci
 to `"100000"`, default `"50"`), for its replies in a group that other Agents' messages called for between two messages
 from people (Agents in a group). An Agent has no number of its own for what other people cause through it: your one
 number holds for all your Agents together (300 points a day unless you set another; `GET /api/me/others-use`, Agents and runs, The
-owner's number for others' use). `othersReasoning` and `proactiveReasoning` (the owner's view only; each one of `reasoning`'s levels; `none` for a new Agent, and for an Agent that existed before migration 076 its own level, which is what such replies ran at before; Owner decision 2026-11-26) are the thinking levels of a reply somebody other than the owner called for (a co-member's @ in a group, a visitor's message) and of a reply nobody asked for. A save accepts exactly the levels the picker offers on the Agent's model — `none` and the levels it can run at (`sendableLevels`: on Chat Completions and Gemini a model that lists `max` offers `xhigh`, and `max` itself is no choice), for the Agent's own level and these two alike, on create and on edit (400 `invalid_request` otherwise; with the model changed in the same save, the new model's) — and a level stored before that is sent back unchanged for an unchanged model stays as it is. A reply runs at the setting's effective level on the Agent's model (the level itself when the model lists it, else the nearest listed one below, `none` when there is none: `callLevel`; and where the model's protocol has no such level, the one it is sent, `sentLevel`: Chat Completions and Gemini send `xhigh` for `max`, and then `xhigh` is what the hold is sized for and what the owner's line under the reply says), and the owner's page shows what one such reply can cost at each level (`GET /api/models` `othersCeiling`). `operatorDisabled` (the owner's view only) is true while the site's operator has turned the Agent off (`agent:disable`): it then answers nobody but its owner, in groups too, until it is turned on again. `proactive` says
+owner's number for others' use). `othersReasoning` and `proactiveReasoning` (the owner's view only; each one of `reasoning`'s levels; `none` for a new Agent, and for an Agent that existed before migration 076 its own level, which is what such replies ran at before; Owner decision 2026-11-26) are the thinking levels of a reply somebody other than the owner called for (a co-member's @ in a group, a visitor's message) and of a reply nobody asked for. A save accepts exactly the levels the picker offers on the Agent's model — `none` and the levels it can run at (`sendableLevels`: on Gemini a model that lists `max` offers `xhigh`, and `max` itself is no choice; on Chat Completions, whose `reasoning_effort` takes `max`, a model that lists `max` offers it, and one that reasons and lists no levels offers every level but `max`), for the Agent's own level and these two alike, on create and on edit (400 `invalid_request` otherwise; with the model changed in the same save, the new model's) — and a level stored before that is sent back unchanged for an unchanged model stays as it is. A reply runs at the setting's effective level on the Agent's model (the level itself when the model lists it, else the nearest listed one below, `none` when there is none: `callLevel`; and where the model's protocol has no such level, the one it is sent, `sentLevel`: Gemini sends `xhigh` for `max`, and then `xhigh` is what the hold is sized for and what the owner's line under the reply says), and the owner's page shows what one such reply can cost at each level (`GET /api/models` `othersCeiling`). `operatorDisabled` (the owner's view only) is true while the site's operator has turned the Agent off (`agent:disable`): it then answers nobody but its owner, in groups too, until it is turned on again. `proactive` says
 whether it may reply in a group to a message that called no Agent, when the judgement model picks it (Proactive replies;
 default false); `proactiveLevel` how readily (`less`, `normal` — the default —, `more`: the threshold it starts from);
 `memory` (default true) says whether it keeps notes (An Agent's memory); `memoryAsk` (default false) whether a change of
@@ -1700,7 +1700,7 @@ to 100 000 with at most 6 decimals, no sign or exponent: `"50"`, `"12.5"`; defau
   that is not yours or does not list that model name, a provider model whose `contextTokens` is not larger than the
   output limit its calls get (`PROVIDER_DEFAULT_MAX_OUTPUT_TOKENS`, default 2 048: nothing would be left for the conversation), or a `reasoning` the model does not
   allow (a site model: `none` and its own levels; a provider model: `none` only unless it is flagged `reasoning`, then
-  `none` and its `reasoningLevels`, every level when it lists none; with no model any level).
+  `none` and its `reasoningLevels`, every level when it lists none, every level but `max` through Chat Completions; with no model any level).
 - The conversation is created with the Agent, empty: nothing is ever posted as the Agent from a fixed string. With a
   model, its first reply is queued at once, a persona given or not (`agent_runs.greets`, `src/agents/conversation.ts`
   `createAgent`; `tests/agent-greeting.test.ts`; owner, 2026-12-04: the first meeting always has a hello): an ordinary
@@ -3819,9 +3819,14 @@ reasoning level the SDK then also asks for `include: ["reasoning.encrypted_conte
 |---|---|---|---|---|
 | `none` | nothing | nothing | `thinking: {type: "disabled"}` | nothing |
 | `low` … `xhigh` | `reasoning_effort: <level>` | `reasoning: {effort: <level>, summary: "auto"}` | `thinking: {type: "adaptive", display: "summarized"}`, `output_config: {effort: <level>}` | `generationConfig.thinkingConfig: {thinkingLevel: <level>, includeThoughts: true}` |
-| `max` | as `xhigh` | `effort: "max"` | `effort: "max"` | as `xhigh` |
+| `max` | `reasoning_effort: "max"` | `effort: "max"` | `effort: "max"` | as `xhigh` |
 
-A level a protocol cannot express is its nearest lower one. `none` turns thinking off where the protocol can, and is
+A level a protocol cannot express is its nearest lower one: Gemini has no `max` thinking level and is sent `xhigh` for it, so
+a Gemini model that lists `max` offers 很高 (`xhigh`) as its top, and that is the level its replies are held and recorded at.
+Chat Completions' `reasoning_effort` takes `max` (since 2026-12-13): a Chat Completions model that lists `max` is offered 最高
+and runs at it. A model that reasons and lists no levels of its own gets every level, except on Chat Completions, where it
+gets every level but `max` (many vendors speak that interface, and one that does not know the value refuses the whole
+call): its top there is 很高, and a 最高 saved before runs at 很高. `none` turns thinking off where the protocol can, and is
 left out otherwise: Gemini's thinking levels cannot turn it off, and OpenAI refuses `reasoning_effort` from models that
 do not reason (which are the ones sent `none`). With any other level an OpenAI model is treated as one that reasons:
 the system text goes as a `developer` message, and Chat Completions sends the limit as `max_completion_tokens`. For
@@ -6821,7 +6826,7 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   nearest level below it that the model lists (order `none` < `low` < `medium` < `high` < `xhigh` < `max`), `none` when
   there is none — `none` is always listed. One rule for site and provider models: a site model lists `none` and its
   configured `reasoning`; a provider model `none` only, unless flagged `reasoning`: then `none` and its
-  `reasoningLevels` (every level when it lists none). So an Agent saved with a level its model has since stopped listing
+  `reasoningLevels` (every level when it lists none, but `max` through Chat Completions). So an Agent saved with a level its model has since stopped listing
   keeps answering (the run is not failed), at a level the model lists, never at the one it dropped. The saved level is
   not rewritten by a run or by a read: `GET /api/agents` shows what was saved, the app shows the effective level beside
   the model's list, and an edit that names the model or the level is checked against the list again (400 otherwise).

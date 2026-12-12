@@ -25,7 +25,7 @@ describe("modelHints: the catalogue first", () => {
     // The lab's levels when it has them; a model whose levels are a toggle or a token budget has none listed.
     expect(modelHints("gemini-2.5-pro")).toEqual(hintsOf(entryOf("gemini-2.5-pro")));
     expect(modelHints("gemini-2.5-pro")).not.toHaveProperty("reasoningLevels");
-    expect(modelHints("o3-mini")).toMatchObject({ known: true, reasoning: true, reasoningLevels: ["low", "medium", "high"] });
+    expect(modelHints("gpt-5.1")).toMatchObject({ known: true, reasoning: true, reasoningLevels: ["low", "medium", "high"] });
     expect(modelHints("minimax/MiniMax-M3")).toMatchObject({ known: true, label: "MiniMax-M3", reasoning: true });
     expect(modelHints("minimax/MiniMax-M3")).not.toHaveProperty("reasoningLevels");
   });
@@ -112,13 +112,13 @@ describe("modelHints: the catalogue first", () => {
     }
   });
 
-  it("the levels need the model itself too: o1-mini gets none from o1, so what is shown as the catalogue's (资料) means one kind of match", () => {
-    // Exact and undated: the entry's levels.
-    expect(entryOf("o1").reasoningLevels).toEqual(["low", "medium", "high"]);
-    for (const name of ["o1", "openai/O1", "o1-latest", "o1-2026-11-01"]) expect([name, modelHints(name).reasoningLevels]).toEqual([name, entryOf("o1").reasoningLevels]);
+  it("the levels need the model itself too: gpt-5.1-mini gets none from gpt-5.1, so what is shown as the catalogue's (资料) means one kind of match", () => {
+    // Exact and undated: the entry's levels. (o1 and o3-mini were the examples until the catalogue of 2026-12-12, which lists no levels for them.)
+    expect(entryOf("gpt-5.1").reasoningLevels).toEqual(["low", "medium", "high"]);
+    for (const name of ["gpt-5.1", "openai/GPT-5.1", "gpt-5.1-latest", "gpt-5.1-2026-11-01"]) expect([name, modelHints(name).reasoningLevels]).toEqual([name, entryOf("gpt-5.1").reasoningLevels]);
     for (const name of ["claude-sonnet-5-5-20261101", "anthropic/claude-sonnet-5-5-latest"]) expect([name, modelHints(name).reasoningLevels]).toEqual([name, entryOf("claude-sonnet-5-5").reasoningLevels]);
     // A prefix: the base lists levels, the variant is told none — while the older hints its owner edits still come from the base.
-    for (const [name, base] of [["o1-mini", "o1"], ["o1-preview", "o1"], ["o3-mini-high", "o3-mini"], ["claude-sonnet-5-5-thinking", "claude-sonnet-5-5"], ["openrouter/openai/gpt-6-sol-free", "gpt-6-sol"]] as const) {
+    for (const [name, base] of [["gpt-5.1-mini", "gpt-5.1"], ["gpt-5.1-preview", "gpt-5.1"], ["gemini-3.5-flash-high", "gemini-3.5-flash"], ["claude-sonnet-5-5-thinking", "claude-sonnet-5-5"], ["openrouter/openai/gpt-6-sol-free", "gpt-6-sol"]] as const) {
       const [hints, entry] = [modelHints(name), entryOf(base)];
       expect([name, SNAPSHOT.some((e) => e.id === name.slice(name.lastIndexOf("/") + 1)), entry.reasoningLevels !== undefined]).toEqual([name, false, true]);
       expect([name, "reasoningLevels" in hints]).toEqual([name, false]);

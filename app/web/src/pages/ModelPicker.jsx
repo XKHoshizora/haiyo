@@ -6,7 +6,6 @@ import { Btn, Notice, Reason } from "../ui/primitives.jsx";
 import { ModelBrand } from "../ui/ModelBrand.jsx";
 import { abilityMarks, reportedOf } from "../ui/ModelMarks.jsx";
 import { brandOf, brandOfAddress, providerBrandOf } from "../ui/modelBrands.js";
-import { SITE_MARK } from "../ui/brandPaths.js";
 import { ModelSelect } from "./ModelSelect.jsx";
 import { refusalText, settled, useAction } from "./useAction.js";
 
@@ -34,16 +33,24 @@ export function effectiveLevel(levels, wanted) {
 
 /**
  * The levels a provider model on `protocol` that lists `listed` can RUN at, 不思考 first: each listed level as its protocol sends it,
- * once. Chat Completions and Gemini have no 最高 (it is sent as 很高), so there the top offered and shown is 很高. The service's rule
- * (app/service/src/models/resolve.ts `sendableLevels`; a site model's list arrives already so from `GET /api/models`): nothing here
- * offers or shows a level no reply is made at. For a provider model `protocol` is the interface it is called through (`via`), which
- * is not always the provider's first one.
+ * once. Gemini has no 最高 (it is sent as 很高), so there the top offered and shown is 很高; Chat Completions takes 最高 (OpenAI's
+ * `reasoning_effort: max`) from a model that lists it. The service's rule (app/service/src/models/resolve.ts `sentLevel`,
+ * `sendableLevels`; a site model's list arrives already so from `GET /api/models`): nothing here offers or shows a level no reply is
+ * made at. For a provider model `protocol` is the interface it is called through (`via`), which is not always the provider's first one.
  */
-const NO_MAX = ["openai_chat", "gemini"];
+const NO_MAX = ["gemini"];
 export function sendableLevels(protocol, listed) {
   const sent = listed.map((level) => (level === "max" && NO_MAX.includes(protocol) ? "xhigh" : level));
   return ALL_LEVELS.filter((l) => l === "none" || sent.includes(l));
 }
+
+/**
+ * The levels of a provider model that reasons and lists none of its own: every level — but on Chat Completions not 最高, which many
+ * vendors' compatible endpoints do not know (one refuses the whole call). The service's rule (models/resolve.ts `unlistedLevels`).
+ */
+// …unless the catalogue says the model itself has 最高 (`reportedLevels`, read by the service each time the model is shown).
+export const unlistedLevels = (protocol, reported) =>
+  protocol === "openai_chat" && !reported?.includes("max") ? ALL_LEVELS.filter((l) => l !== "max") : ALL_LEVELS;
 
 export const PRIVACY_TEXT = "你和这个 Agent 的对话内容，包括发给 Agent 的图片和文件，会发送给所选模型的服务商。";
 
@@ -162,10 +169,10 @@ export function modelChoices(state) {
       const via = m.via ?? p.protocol;
       // Why it cannot be called at all, as the service says it (null: it can).
       const why = modelUnavailableText(m.unavailable, m.declared);
-      // A model that lists the levels it supports offers those (as a site model does), else every level when it reasons. One
-      // that is called through no interface (`via` is none: unavailable) has no level to speak of — no interface's limits
-      // decide it — so its Agent shows the level it was saved with.
-      const levels = why ? null : !m.reasoning ? ["none"] : sendableLevels(via, m.reasoningLevels ?? ALL_LEVELS);
+      // A model that lists the levels it supports offers those (as a site model does), else every level when it reasons (on Chat
+      // Completions but 最高: `unlistedLevels`). One that is called through no interface (`via` is none: unavailable) has no level to
+      // speak of — no interface's limits decide it — so its Agent shows the level it was saved with.
+      const levels = why ? null : !m.reasoning ? ["none"] : sendableLevels(via, m.reasoningLevels ?? unlistedLevels(via, m.reportedLevels));
       // 工具 by the table's one rule (src/ui/ModelMarks.jsx): the owner's own setting, else what was learned on the interface
       // it is called through (what a migrated model's `tools` became: §1), else what the catalogue reports.
       const marks = abilityMarks({ ...reportedOf(m), vision: m.vision, pdf: m.pdf, reasoning: m.reasoning, tools: m.tools ?? m.learnedTools });
@@ -216,7 +223,7 @@ function providerBrand(provider) {
 
 /**
  * The picker's groups (its rail's tabs) in the order the Agent form always had: the site's models, Haiyo 提供 (or what it says
- * when the site's models cannot be read or are none; its tab's logo the app's own, `SITE_MARK` what the selector itself would draw), then one
+ * when the site's models cannot be read or are none; its source's logo the app's own), then one
  * group per provider, 我的供应商 · <name> (its tab named by the provider, with its brand's logo), or one 我的供应商 saying there is none, or
  * that they cannot be read. Only what is offered is listed: a
  * current model no longer offered (a site model taken off the shelf, one gone) has no row; the picker's button still names it.
@@ -224,7 +231,7 @@ function providerBrand(provider) {
  */
 export function pickerGroups(sources) {
   const { site, providers } = sources.choices;
-  const siteGroup = { id: "site", label: SITE_GROUP_LABEL, mark: SITE_MARK, logo: "site", empty: sources.modelsKnown ? "尚未开放" : "暂时读取不到", options: sources.modelsKnown ? site.map(rowOfChoice) : [] };
+  const siteGroup = { id: "site", label: SITE_GROUP_LABEL, logo: "site", empty: sources.modelsKnown ? "尚未开放" : "暂时读取不到", options: sources.modelsKnown ? site.map(rowOfChoice) : [] };
   if (!sources.providersKnown || providers.length === 0) {
     return [siteGroup, { id: "providers", label: "我的供应商", empty: sources.providersKnown ? "还没有添加供应商" : "暂时读取不到", options: [] }];
   }
@@ -334,11 +341,12 @@ export const PROVIDERS_PAGE = { section: "settings", settingsPage: "providers", 
  * The model field of the Agent form: the picker (`ModelSelect`) with its groups, Haiyo 提供 (each model 免费 or 需余额)
  * and 我的供应商 (one per provider, its models); a notice leading to Settings › 模型供应商 when nothing at all can be chosen; the
  * privacy notice beside it. `required`: the form cannot be sent without a model (said to assistive technology). `options`: `choiceList(sources, …)`; `value`: the chosen key; `onChange(key)`. Its
- * gear leads to Settings › 模型供应商, as every picker's (the owner's ruling, 2026-12-13, though leaving drops what the form holds). `focus`: the picker takes the focus once it
+ * gear leads to Settings › 模型供应商, as every picker's — through `onLeave()` where the page has something to keep (the form asks
+ * first when something is filled in). `focus`: the picker takes the focus once it
  * is shown (`openModelChoice` sent me here), then `onFocused()` — called too when what can be chosen is read and no picker
  * is shown (nothing to choose), so the asked focus never waits for a later form.
  */
-export function ModelPicker({ sources, options, value, onChange, required = false, focus = false, onFocused }) {
+export function ModelPicker({ sources, options, value, onChange, required = false, focus = false, onFocused, onLeave = null }) {
   const { dispatch } = useStore();
   const id = useId();
   const chosen = options.find((o) => o.key === value) ?? null;
@@ -372,7 +380,7 @@ export function ModelPicker({ sources, options, value, onChange, required = fals
         current={chosen && { name: chosen.stale ? chosen.label : chosen.name }}
         placeholder="请选择模型"
         groups={groups}
-        onManage={addProvider}
+        onManage={onLeave ?? addProvider}
         onChange={onChange}
       />
     );
@@ -434,8 +442,11 @@ export const everywhereNote = (name) => `换好后，${name}在所有会话里�
 export function AgentModelSwitch({ agentId, shown = null, note = null }) {
   const { state, dispatch, actions } = useStore();
   const agent = state.agents[agentId];
-  // How many times it was opened: each opening reads what can be chosen afresh, and offers nothing until that read answered.
+  // How many times it was opened: each opening reads what can be chosen afresh, and offers nothing until that read answered. Whether it is
+  // open: closed, its menu is told it is reading, so that an opening shows that at once in the menu's own place — never the rows of the
+  // last opening first, nor a menu of its own for the reading (the owner's report: a small popup, then the sheet).
   const [opens, setOpens] = useState(0);
+  const [showing, setShowing] = useState(false);
   const sources = useModelSources({ load: opens > 0, refresh: opens });
   const { run } = useAction();
   // The model being saved (the button says it), and the saves refused (each puts the menu back on the Agent's model).
@@ -516,7 +527,10 @@ export function AgentModelSwitch({ agentId, shown = null, note = null }) {
       save({ model: key === currentKey ? agent.model : next.model, reasoning });
     },
   };
-  const open = () => setOpens((n) => n + 1);
+  const open = () => {
+    setShowing(true);
+    setOpens((n) => n + 1);
+  };
   return (
     <ModelSelect
       id={switchId}
@@ -525,13 +539,14 @@ export function AgentModelSwitch({ agentId, shown = null, note = null }) {
       current={current}
       placeholder="未选模型"
       groups={groups}
-      status={opens > 0 && sources.status === "loading" ? "正在读取可用的模型…" : null}
+      status={!showing || sources.status === "loading" ? "正在读取可用的模型…" : null}
       note={note}
       busy={saving !== null}
       effort={effort}
       reset={refusals}
       onManage={() => dispatch({ type: "nav", patch: PROVIDERS_PAGE })}
       onOpen={open}
+      onClose={() => setShowing(false)}
       onChange={choose}
     />
   );

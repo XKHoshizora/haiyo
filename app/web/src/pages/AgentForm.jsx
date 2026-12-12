@@ -15,7 +15,7 @@ import { AgentAppellations } from "./AgentAppellations.jsx";
 import { AvatarEditor } from "./AvatarEditor.jsx";
 import { CreateLook, CreatedLook, LookDescription, LookField, useLookDescription } from "./LookEditor.jsx";
 import { useDecision } from "./AgentChatBits.jsx";
-import { LEVELS, ModelPicker, choiceList, effectiveLevel, modelKey, useModelSources } from "./ModelPicker.jsx";
+import { LEVELS, ModelPicker, PROVIDERS_PAGE, choiceList, effectiveLevel, modelKey, useModelSources } from "./ModelPicker.jsx";
 import { refusalText, settled, useAction } from "./useAction.js";
 import { CONNECT_COPY, ConnectAgent } from "./ConnectAgent.jsx";
 import { PERSONA_MAX, chars, profileProblems } from "./agentProfile.js";
@@ -376,6 +376,12 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
   /** The outcome of the last 帮我起草: {done: true} or {error: text}. */
   const [draftNote, setDraftNote] = useState(null);
   const [confirmDraft, setConfirmDraft] = useState(false);
+  // Leaving for Settings › 模型供应商 (the model picker's gear) while something is filled in: asked first — what is filled in is not kept.
+  const [leaving, setLeaving] = useState(false);
+  const toProviders = () => {
+    setLeaving(false);
+    dispatch({ type: "nav", patch: PROVIDERS_PAGE });
+  };
   /** 帮我起草 was pressed: the errors of the fields a draft is written from are shown (`DRAFT_FIELDS`). */
   const [draftChecked, setDraftChecked] = useState(false);
   /** The settings the owner changed (typed, chosen, drafted); only these are ever sent when editing. */
@@ -882,6 +888,7 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
                   required
                   focus={state.nav.agentFocus === "model"}
                   onFocused={() => dispatch({ type: "nav", patch: { agentFocus: null } })}
+                  onLeave={() => (edited.current.size > 0 ? setLeaving(true) : toProviders())}
                 />
               )}
             </FormCard>
@@ -1099,6 +1106,20 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
           </Btn>
         </div>
       </form>
+      {leaving && (
+        <Modal
+          title="离开会丢掉已填的内容"
+          onClose={() => setLeaving(false)}
+          footer={
+            <>
+              <Btn data-autofocus onClick={() => setLeaving(false)}>留在这里</Btn>
+              <Btn variant="primary" onClick={toProviders}>离开</Btn>
+            </>
+          }
+        >
+          <p>去管理模型供应商，这里填的不会保存。</p>
+        </Modal>
+      )}
       {confirmDraft && (
         <Modal
           title="替换已写的人格文档？"

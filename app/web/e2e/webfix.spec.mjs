@@ -161,7 +161,7 @@ async function providerWithModels(person, count, prefix) {
   return name;
 }
 
-/** Settings > 记忆宫殿 and the memory model's sheet (the owner's selector laid as a sheet, ModelSelect.jsx), open on the tab `tab` (a provider's name) when given. */
+/** Settings > 记忆宫殿 and the memory model's sheet (the owner's selector's own sheet, at most 600 px wide), open on the tab `tab` (a provider's name) when given. */
 async function openMemoryModelSheet(page, tab = null) {
   await goTo(page, "设置");
   await page.getByRole("button", { name: /记忆宫殿/ }).click();
@@ -244,7 +244,7 @@ const scrollPositions = (page) =>
       .map((el) => `${el.tagName}.${el.className}:${Math.round(el.scrollTop)}`),
   );
 
-test("F3 (Chromium only, it cannot show how iOS hands a gesture on): with the model sheet open a drag on its search row and its rail does not move the page, a drag on its list scrolls the list only, and a touch on the dimmed page closes it with the page as it was", async ({ people }) => {
+test("F3 (Chromium only, it cannot show how iOS hands a gesture on): with the model sheet open a drag on its search row and its rail does not move the page, a drag on its list scrolls the list only, and a tap on its mask closes it with the page as it was", async ({ people }) => {
   test.skip(!canControlService, "needs the local model stub");
   const ann = await people.member("Ann", { contextOptions: { ...BIG_PHONE, viewport: { width: 430, height: 560 } } });
   const prefix = `modelx${uniq(3)}`;
@@ -281,9 +281,13 @@ test("F3 (Chromium only, it cannot show how iOS hands a gesture on): with the mo
     await touchScroll(page, x, y, dy);
     expect(withoutList(await scrollPositions(page))).toEqual(withoutList(before));
   }
-  // (A touch that starts on the dimmed page closes the sheet: last.)
+  // A drag on its mask moves nothing behind either; a tap there closes the sheet (last).
   await touchScroll(page, 200, 60, 300);
+  expect(withoutList(await scrollPositions(page))).toEqual(withoutList(before));
+  await page.touchscreen.tap(200, 60);
   await expect(list).toBeHidden();
+  // (Once the sheet has gone: its slide-out keeps its list a moment.)
+  await expect(page.locator(".ams-popup")).toHaveCount(0);
   expect(await scrollPositions(page)).toEqual(before);
 });
 
@@ -408,7 +412,7 @@ test("F3 (Chromium only): a long plain choice (the memory language) is cut at it
 
 const touchActionOf = (page, selector) => page.locator(selector).first().evaluate((el) => getComputedStyle(el).touchAction);
 
-test("F3 (Chromium, 402x874 touch): the only gesture a layer allows is scrolling its scroller (touch-action per part of the modal, the sheet and the viewer), and the sheet opens without the keyboard", async ({ people }) => {
+test("F3 (Chromium, 402x874 touch): the only gesture a layer allows is scrolling its scroller (touch-action per part of the modal and the viewer), and the model sheet (the selector's own modal) opens without the keyboard", async ({ people }) => {
   const ann = await people.member("Ann", { contextOptions: BIG_PHONE });
   const bo = await people.member("Bo");
   await befriend(ann, bo);
@@ -430,7 +434,8 @@ test("F3 (Chromium, 402x874 touch): the only gesture a layer allows is scrolling
     expect(await touchActionOf(page, ".modal-body")).toBe("pan-y");
     await page.keyboard.press("Escape");
   }
-  // The sheet: Settings > 记忆宫殿 > the memory model. Opened on a touch screen it does not raise the keyboard; a tap on the search field focuses it.
+  // The sheet: Settings > 记忆宫殿 > the memory model — the owner's selector's own (a modal dialog: the page behind inert, its scroll held by the
+  // selector). Opened it does not raise the keyboard (its list takes the focus); a tap on the search field focuses it.
   await goTo(page, "设置");
   await page.getByRole("button", { name: /记忆宫殿/ }).click();
   await page.getByLabel(/用哪个模型整理记忆/).first().click();
@@ -440,18 +445,18 @@ test("F3 (Chromium, 402x874 touch): the only gesture a layer allows is scrolling
   const search = pop.getByRole("combobox", { name: "搜索模型" });
   await expect(search).not.toBeFocused();
   expect(await page.evaluate(() => document.querySelector('.ams-popup[id$="-main"]').contains(document.activeElement)), "the focus is in the sheet").toBe(true);
-  for (const selector of [".model-select-scrim", '.ams-popup[id$="-main"]']) expect(await touchActionOf(page, selector), selector).toBe("none");
-  expect(await touchActionOf(page, '.ams-popup[id$="-main"] .ams-list')).toBe("pan-y");
+  await expect(list).toBeFocused();
+  expect(await page.evaluate(() => document.querySelector('.ams-popup[id$="-main"]').matches("dialog:modal"))).toBe(true);
   await search.click();
   await expect(search).toBeFocused();
 });
 
-test("F3 (desktop): the model picker still focuses its search field when it opens", async ({ people }) => {
+test("F3 (desktop): the model picker focuses its list when it opens (the owner's selector: its search a Shift+Tab or a click away)", async ({ people }) => {
   const ann = await people.member("Ann", { contextOptions: { viewport: { width: 1280, height: 800 } } });
   const page = ann.page;
   await page.goto("/");
   await goTo(page, "设置");
   await page.getByRole("button", { name: /记忆宫殿/ }).click();
   await page.getByLabel(/用哪个模型整理记忆/).first().click();
-  await expect(page.locator('.ams-popup[id$="-main"]').getByRole("combobox", { name: "搜索模型" })).toBeFocused();
+  await expect(page.locator('.ams-popup[id$="-main"]').getByRole("listbox", { name: "模型" })).toBeFocused();
 });

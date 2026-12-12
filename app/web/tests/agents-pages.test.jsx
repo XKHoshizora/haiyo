@@ -1624,7 +1624,7 @@ describe("帮我起草", () => {
 
 describe("思考程度", () => {
   it("lists only the levels the chosen model allows, and is hidden for a model that allows none", async () => {
-    // (A provider whose interface has 最高: on Chat Completions and Gemini the list ends at 很高, tests/agent-form-levels.test.jsx.)
+    // (A provider whose interface has 最高: on Gemini, and on Chat Completions for a model listing no levels, the list ends at 很高, tests/agent-form-levels.test.jsx.)
     await openAgents({ providers: [providerOf(undefined, { protocol: "anthropic" })] });
     await openCreate();
     expect(inMain().queryByLabelText("思考程度")).toBeNull();

@@ -264,7 +264,7 @@ export class ModelError extends AppError {
 type ProviderOptions = NonNullable<Parameters<typeof streamText>[0]["providerOptions"]>;
 type StreamPart = TextStreamPart<ToolSet>;
 
-const openaiChat = (effort: "low" | "medium" | "high" | "xhigh") => ({
+const openaiChat = (effort: "low" | "medium" | "high" | "xhigh" | "max") => ({
   openai: { reasoningEffort: effort, forceReasoning: true } satisfies OpenAILanguageModelChatOptions,
 });
 const openaiResponses = (effort: "low" | "medium" | "high" | "xhigh" | "max") => ({
@@ -292,7 +292,7 @@ export const REASONING_PARAMS: Readonly<Record<Protocol, Readonly<Record<Reasoni
     medium: openaiChat("medium"),
     high: openaiChat("high"),
     xhigh: openaiChat("xhigh"),
-    max: openaiChat("xhigh"),
+    max: openaiChat("max"),
   },
   openai_responses: {
     none: {},

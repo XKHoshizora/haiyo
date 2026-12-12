@@ -2,6 +2,7 @@ import type { AgentRow } from "../agents/store.ts";
 import { REASONING_LEVELS, type Config, type ReasoningAllowance, type ReasoningLevel, type SiteModel } from "../config.ts";
 import type { Queryable } from "../db.ts";
 import { KeyUnreadableError } from "../providers/crypto.ts";
+import { modelHints } from "../providers/hints.ts";
 import { effectiveBaseUrl, keyMaySend, modelRoute, type ProviderInterfaces, type RouteBasis, type RoutableModel } from "../providers/interfaces.ts";
 import { listProviders, loadProviderForCall, ProviderKeyUnreadable, providerInterfaces, toolsOf } from "../providers/store.ts";
 import { chatModelSlot, siteKey, type WithSiteKeys } from "../site-keys.ts";
@@ -157,17 +158,36 @@ export function callLevel(allowed: readonly ReasoningLevel[], wanted: ReasoningL
 }
 
 /**
- * The level a protocol actually sends for `level` (fix round 3, point 3b): Chat Completions has no `max` effort and Gemini no `max`
- * thinking level, and both are sent `xhigh` for it (gateway.ts `REASONING_PARAMS`, which a test holds to this function). The level a
- * call is RESOLVED at is this one, so the hold, the estimate and the owner's line under the reply say what was sent.
+ * The level a protocol actually sends for `level` (fix round 3, point 3b): Gemini has no `max` thinking level and is sent `xhigh`
+ * for it (gateway.ts `REASONING_PARAMS`, which a test holds to this function). The level a call is RESOLVED at is this one, so the
+ * hold, the estimate and the owner's line under the reply say what was sent. (Chat Completions was mapped so too until 2026-12-13:
+ * its `reasoning_effort` now takes `max` — OpenAI's reference — and a model that lists it, gpt-6.3-astra for one, runs at it.)
  */
 export const sentLevel = (protocol: ModelCall["protocol"], level: ReasoningLevel): ReasoningLevel =>
-  level === "max" && (protocol === "openai_chat" || protocol === "gemini") ? "xhigh" : level;
+  level === "max" && protocol === "gemini" ? "xhigh" : level;
+
+/**
+ * The room a provider model is called with. A model saved with the default (`providerDefaultContextTokens`: its owner gave none — a
+ * model added from a listing, or a blank field) has the catalogue's context when the catalogue knows the model, read each time and
+ * never stored: the default is a guess for a model nothing is known of, and a large model held to it loses its history and its tools
+ * at a high thinking level (2026-12-13: gpt-6.3-astra, 1,050,000 in the catalogue, ran at 16,000). A size its owner set stays.
+ */
+export const providerContext = (config: { providerDefaultContextTokens?: number }, model: { name: string; contextTokens: number }): number =>
+  model.contextTokens === config.providerDefaultContextTokens ? (modelHints(model.name).contextTokens ?? model.contextTokens) : model.contextTokens;
+
+/**
+ * The levels of a model that reasons and lists none of its own: every level — but on Chat Completions `max` only when the catalogue
+ * says the model itself has it (providers/hints.ts `modelHints`, the model as named or without its date, never a prefix): that
+ * interface is spoken by many vendors' compatible endpoints, and one that does not know the value refuses the whole call. A model
+ * that LISTS `max` is offered it and sent it.
+ */
+export const unlistedLevels = (protocol: ModelCall["protocol"], model: string): readonly ReasoningLevel[] =>
+  protocol === "openai_chat" && !modelHints(model).reasoningLevels?.includes("max") ? REASONING_LEVELS.filter((level) => level !== "max") : REASONING_LEVELS;
 
 /**
  * The levels a model on `protocol` that lists `levels` can RUN at, `none` first (ruling 5 of fix round 3): each listed level as the
  * protocol sends it, once. This is the list everything shows and chooses from (a form's options, the effective level, `GET /api/models`),
- * so nothing offers a level no reply will be made at: a Chat Completions or Gemini model that lists `max` shows `xhigh` as its top.
+ * so nothing offers a level no reply will be made at: a Gemini model that lists `max` shows `xhigh` as its top.
  */
 export const sendableLevels = (protocol: ModelCall["protocol"], levels: readonly ReasoningLevel[]): ReasoningLevel[] =>
   REASONING_LEVELS.filter((level) => level === "none" || levels.some((listed) => listed !== "none" && sentLevel(protocol, listed) === level));
@@ -207,7 +227,7 @@ export function outputLimit(replyLimit: number, contextTokens: number, level: Re
  */
 export async function resolveModel(
   q: Queryable,
-  config: Pick<Config, "siteModels" | "providerKeySecret" | "providerDefaultMaxOutputTokens" | "reasoningAllowanceTokens"> & WithSiteKeys,
+  config: Pick<Config, "siteModels" | "providerKeySecret" | "providerDefaultMaxOutputTokens" | "reasoningAllowanceTokens"> & Partial<Pick<Config, "providerDefaultContextTokens">> & WithSiteKeys,
   agent: Pick<AgentRow, "model" | "ownerId"> & { reasoning?: ReasoningLevel },
 ): Promise<Resolved | null> {
   const choice = agent.model;
@@ -270,7 +290,7 @@ export async function resolveModel(
   // The levels it lists (every level when it lists none) as `via` sends them, `none` always among them; a model that does not
   // reason has `none` alone.
   const lists: readonly ReasoningLevel[] | undefined = listed.reasoningLevels;
-  const reasoningAllowed: readonly ReasoningLevel[] = !listed.reasoning ? ["none"] : sendableLevels(via, lists ?? REASONING_LEVELS);
+  const reasoningAllowed: readonly ReasoningLevel[] = !listed.reasoning ? ["none"] : sendableLevels(via, lists ?? unlistedLevels(via, choice.model));
   const reasoning = callLevel(reasoningAllowed, wanted);
   return {
     source: "provider",
@@ -281,14 +301,14 @@ export async function resolveModel(
       apiKey: provider.apiKey,
       keyOrigins: provider.keyOrigins,
       model: listed.name,
-      maxOutputTokens: outputLimit(config.providerDefaultMaxOutputTokens, listed.contextTokens, reasoning, config.reasoningAllowanceTokens),
+      maxOutputTokens: outputLimit(config.providerDefaultMaxOutputTokens, providerContext(config, listed), reasoning, config.reasoningAllowanceTokens),
       thinkingSwitch: listed.reasoning,
       thinks: listed.reasoning,
       // Its interface and its address too (design §8): what an upstream refused is its own on each interface, and forgotten when
       // the provider is pointed elsewhere.
       upstreamId: providerUpstream(choice.providerId, via, baseUrl),
     },
-    contextTokens: listed.contextTokens,
+    contextTokens: providerContext(config, listed),
     vision: listed.vision,
     pdf: listed.pdf,
     reasoningAllowed,
