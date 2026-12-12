@@ -267,6 +267,69 @@ describe("the desk session, on the main thread", () => {
     assert.equal(dsh.created.length, 2);
   });
 
+  test("a crash after the site enables and before its reply reconciles to off on the next load", async () => {
+    remote();
+    const ask = site.ask;
+    const changes: boolean[] = [];
+    site.ask = async (name, payload) => {
+      const result = await ask(name, payload);
+      const op = payload as any;
+      if (name === "exchange" && typeof op.enabled === "boolean") {
+        changes.push(op.enabled);
+        if (op.enabled) return new Promise(() => {});
+      }
+      return result;
+    };
+    void desk().remote.toggle({ agentId: "a-1", enabled: true });
+    await flush();
+    desk();
+    await flush();
+    assert.deepEqual(changes, [true, false]);
+  });
+
+  test("a passing refusal of a signed poll never forgets an enabled switch", async () => {
+    const f = remote();
+    const ask = site.ask;
+    let refused = false;
+    site.ask = (name, payload) => {
+      if (name === "exchange" && (payload as any).take && !refused) {
+        refused = true;
+        return Promise.resolve(pageOk({ refused: "not_allowed" }));
+      }
+      return ask(name, payload);
+    };
+    const d = desk();
+    await d.remote.toggle({ agentId: "a-1", enabled: true });
+    await flush();
+    assert.equal(f.count(), 0);
+    clock.advance(15_000);
+    await flush();
+    assert.equal(f.count(), 1);
+  });
+
+  test("a failed off is retried while a claimed turn still waits for its end", async () => {
+    const f = remote();
+    const d = desk();
+    await d.remote.toggle({ agentId: "a-1", enabled: true });
+    await flush();
+    f.queue.pop();
+    d.onSessionEvent({ id: "s-1" }, starts(1));
+    d.onSessionEvent({ id: "s-1" }, typed("1"));
+    await flush();
+    const ask = site.ask;
+    let offs = 0;
+    site.ask = (name, payload) => {
+      if (name === "exchange" && (payload as any).enabled === false && ++offs === 1) return Promise.resolve(pageOk({ refused: "unavailable" }));
+      return ask(name, payload);
+    };
+    await d.remote.toggle({ agentId: "a-1", enabled: false });
+    await flush();
+    clock.advance(15_000);
+    await flush();
+    assert.equal(offs, 2);
+    assert.deepEqual(f.changes, ["cancel"]);
+  });
+
   test("a take always carries the epoch the Host enabled even if the site changes before it arrives", async () => {
     remote();
     const ask = site.ask;

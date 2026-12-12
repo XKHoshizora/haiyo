@@ -60,6 +60,7 @@ export class DeskRunner {
   private readonly clock: Clock;
   private readonly lanes = new Map<string, Lane>();
   private readonly busy = new Set<string>();
+  private readonly enabling = new Set<Lane>();
   private readonly again = new Set<string>();
   private readonly leases = new Map<Attempt, { timer: unknown; until: number }>();
   private readonly stopping = new Set<Attempt>();
@@ -141,10 +142,14 @@ export class DeskRunner {
     if (!isRecord(v) || !isId(v.connectionId) || !isSeq(v.generation) || !isSeq(v.epoch) || !isSeq(v.topic) ||
         typeof v.enabled !== "boolean" || typeof v.renewed !== "boolean") {
       if (lane && isRecord(v) && ["gone","not_allowed","account","paused"].includes(String(v.refused))) {
-        delete lane.pendingOff;
-        lane.enabled = false;
-        this.save();
-        if (lane.attempt) void this.stop(lane, lane.attempt);
+        // A clock skew or a pause can pass. Stop any outstanding work, but only a confirmed missing key means there
+        // is nobody left to poll. In particular a refusal must not swallow an off that is still owed to the site.
+        if (v.refused === "gone") {
+          delete lane.pendingOff;
+          lane.enabled = false;
+          this.save();
+        }
+        if (lane.attempt && !this.stopping.has(lane.attempt)) void this.stop(lane, lane.attempt);
       }
       return null;
     }
@@ -192,19 +197,21 @@ export class DeskRunner {
     if (!info || this.disposed) return false;
     const lane: Lane = { agentId, connectionId: info.connectionId, generation: info.generation, enabled: false, epoch: info.epoch, topic: info.topic,
       ...(old && same(info, old) && old.topic === info.topic && old.sessionId ? { sessionId: old.sessionId } : {}) };
+    // A crash between the site's commit and the reply has no catch block. Put the compensating off and the epoch
+    // the enable would have committed on disk before sending it. Only this live call may turn that record into an on.
+    lane.pendingOff = true;
+    lane.epoch = info.enabled ? info.epoch : info.epoch + 1;
     this.lanes.set(agentId, lane);
     if (!this.save()) return false;
-    const answer = await this.exchange(agentId, { enabled: true, epoch: info.epoch }, lane);
+    this.enabling.add(lane);
+    const answer = await this.exchange(agentId, { enabled: true, epoch: info.epoch }, lane).catch(() => null);
+    this.enabling.delete(lane);
     if (!answer?.enabled || this.disposed || this.lanes.get(agentId) !== lane) {
       // An enable whose answer was lost might have committed. Reconcile toward OFF until the owner explicitly tries again.
-      if (!answer && !info.enabled) {
-        lane.pendingOff = true;
-        lane.epoch = info.epoch + 1;
-        this.save();
-        if (this.timer === undefined) this.beat();
-      }
+      if (!this.disposed && this.timer === undefined) this.beat();
       return false;
     }
+    delete lane.pendingOff;
     lane.enabled = true;
     lane.epoch = answer.epoch;
     if (!this.save()) {
@@ -262,6 +269,10 @@ export class DeskRunner {
   private async poll(lane: Lane): Promise<void> {
     const id = lane.agentId;
     const a = lane.attempt;
+    if (this.enabling.has(lane)) return;
+    // A turn can take time to end after cancellation, or be mixed and finish naturally. The switch must still be
+    // turned off at the site during that wait, or another phone send could enter the queue.
+    if (lane.pendingOff) await this.disable(lane);
     const sent = this.clock.now();
     if (a) {
       const lease = this.leases.get(a);
@@ -284,10 +295,7 @@ export class DeskRunner {
       }
       return;
     }
-    if (!lane.enabled) {
-      if (lane.pendingOff) await this.disable(lane);
-      return;
-    }
+    if (!lane.enabled) return;
     const r = await this.exchange(id, { take: true, epoch: lane.epoch }, lane);
     if (!r || !lane.enabled || this.disposed || this.lanes.get(id) !== lane) return;
     if (!r.enabled || r.epoch !== lane.epoch) {
