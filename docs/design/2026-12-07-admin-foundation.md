@@ -125,6 +125,7 @@ The adapter, which we own:
 
 **g. Money rails.**
 - **Every grant or take-back** carries a reason category (试用补充 / 补偿问题 / 测试 / 其他) and an optional case reference. The target must be an enabled human; an Agent is refused.
+  - *2026-12-12:* a disabled account is refused grants only (「这个账号已停用，不能发放」; the page hides 发放点数). A take-back and 撤销这笔 stay allowed on it: they are corrections of its balance, and a disable must not freeze a mistaken grant in place.
 - **Operation id.** It is made when the dialog first submits and is kept (in memory and `sessionStorage`) until a receipt is shown. It is bound atomically, in `admin_operations`, to operator, command, target and a hash of the validated input. A mismatch is refused, and permission is checked again before any stored receipt is returned.
 - **When the answer is lost,** the UI says 「发出去了没有还不确定，正在核对……」 and fetches the receipt. A created invite code never appears in a receipt; a lost code shows its status and offers 「作废并重新生成」.
 - **Debits are bounded.** Under the wallet's lock order (run row, then account: `wallet.ts` `lockPots`), a take-back is refused beyond the *unreserved* balance: the balance minus what running replies already hold (`readParts`). Usage already incurred still settles.
