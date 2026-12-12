@@ -3763,6 +3763,12 @@ speech, image or video model…).
 credentials. The outbound guard checks the addresses, refuses redirects and limits each response to 40 MiB. It
 allows 30 seconds without progress and the pair has 60 seconds in all. No request waits for a refresh.
 
+Before parsing, the service bounds nesting (32 levels), strings (4 096 UTF-16 code units) and collection sizes.
+Models, providers and provider model ids each have a ceiling of four times their current count or 20 000,
+whichever is smaller. An id may use up to 200 code units and a name 300. All model keys together may use
+100 000, and all provider ids and their model keys together 750 000. These checks run before reduction so
+that many distinct prefixes in a small download cannot force the service to build a large trie.
+
 The service and the daily job share the reduction and change checks (`src/providers/catalog-reduction.ts`). The
 service checks the upstream fields, the two reduced schemas and the hand-kept suffix targets. Against the pair
 currently in use, at least 80 % of the model count, provider count and total number of provider model ids must

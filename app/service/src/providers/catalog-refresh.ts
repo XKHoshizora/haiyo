@@ -28,11 +28,74 @@ class RefreshError extends Error {
 }
 
 /**
+ * Forty MiB of short JSON values can make millions of objects, even in a field the reduction ignores. Count the
+ * room left in each container before JSON.parse allocates any of them. Only the root and api.json's model maps
+ * (three objects deep) need room for whole catalogues. Count a container and each comma against a shared
+ * allowance of 64 per possible record, so a detailed entry can borrow from a short one. JSON.parse still
+ * does all the syntax checking.
+ */
+function checkSize(text: string, records: number, listings: number): void {
+  const left: number[] = [];
+  let values = 64 * (records + listings);
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      // A quoted comma or brace is data. Count an escaped character once, including a \uXXXX code unit.
+      let length = 0;
+      while (++i < text.length && text[i] !== '"') {
+        if (++length > 4096) throw new RefreshError("oversize");
+        if (text[i] === "\\") i += text[i + 1] === "u" ? 5 : 1;
+      }
+    } else if (ch === "{" || ch === "[") {
+      if (left.length >= 32 || --values < 0) throw new RefreshError("oversize");
+      let limit = 256;
+      if (ch === "{" && left.length === 0) limit = records;
+      if (ch === "{" && left.length === 2 && listings) limit = listings;
+      left.push(limit);
+    } else if (ch === "}" || ch === "]") {
+      left.pop();
+    } else if (ch === "," && left.length) {
+      const last = left.length - 1;
+      const remaining = left[last]! - 1;
+      if (--values < 0 || remaining < 1) throw new RefreshError("oversize");
+      left[last] = remaining;
+    }
+  }
+}
+
+/**
+ * Check the raw keys and fields before trimming, splitting, schema validation or sorting. Even a provider with
+ * no API address costs work here. Count every occurrence of an id, however many providers list the same one.
+ * Today's files have about 17 000 characters of lab/id keys and 167 000 of provider and listing ids. Bound
+ * those separately: a character of the former can cost a whole trie node, even when every single id is short.
+ */
+function checkIds(document: Record<string, unknown>, listings: number): void {
+  let characters = listings ? 750_000 : 100_000;
+  function check(id: string, entry: unknown): Record<string, unknown> {
+    characters -= id.length;
+    if (characters < 0 || id.length > 200) throw new RefreshError("oversize");
+    if (!isObject(entry)) throw new RefreshError("schema");
+    if (typeof entry.id === "string" && entry.id.length > 200) throw new RefreshError("oversize");
+    if (typeof entry.name === "string" && entry.name.length > 300) throw new RefreshError("oversize");
+    return entry;
+  }
+  const providers = listings > 0;
+  for (const key of Object.keys(document)) {
+    const entry = check(key, document[key]);
+    if (!providers || !isObject(entry.models)) continue;
+    for (const id of Object.keys(entry.models)) {
+      if (--listings < 0) throw new RefreshError("oversize");
+      check(id, entry.models[id]);
+    }
+  }
+}
+
+/**
  * The guard limits the declared and streamed bytes and cancels the connection on abort. Count the actual bytes
  * here too so an injected transport has exactly the same bound, including a chunked response with no length.
  * Neither the text nor a parse error (which can quote that text) goes to the log.
  */
-async function documentAt(fetcher: typeof fetch, url: string, signal: AbortSignal, maxBytes: number): Promise<unknown> {
+async function documentAt(fetcher: typeof fetch, url: string, signal: AbortSignal, maxBytes: number, records: number, listings = 0): Promise<Record<string, unknown>> {
   signal.throwIfAborted();
   const response = await fetcher(url, { headers: { accept: "application/json" }, redirect: "error", signal });
   if (response.status !== 200 || !response.body || Number(response.headers.get("content-length")) > maxBytes) {
@@ -55,7 +118,12 @@ async function documentAt(fetcher: typeof fetch, url: string, signal: AbortSigna
       text += decoder.decode(value, { stream: true });
     }
     signal.throwIfAborted();
-    return JSON.parse(text + decoder.decode());
+    text += decoder.decode();
+    checkSize(text, records, listings);
+    const document: unknown = JSON.parse(text);
+    if (!isObject(document)) throw new RefreshError("schema");
+    checkIds(document, listings);
+    return document;
   } finally {
     signal.removeEventListener("abort", cancel);
     cancel();
@@ -74,9 +142,12 @@ export async function refreshCatalog(fetcher: typeof fetch, log: { warn(fields: 
   const signal = AbortSignal.any([stop, deadline.signal]);
   const cancelled = new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(new RefreshError("timeout")), { once: true }));
   try {
-    const models = await Promise.race([documentAt(fetcher, MODELS_URL, signal, limits.maxBytes), cancelled]);
-    const api = await Promise.race([documentAt(fetcher, API_URL, signal, limits.maxBytes), cancelled]);
-    if (!isObject(models) || !isObject(api)) throw new RefreshError("schema");
+    // Leave room for growth since the last good pair, but never let successive refreshes raise the ceiling.
+    const current = catalogue();
+    const room = (count: number) => Math.min(4 * count, 20_000);
+    const listings = current.providers.reduce((n, p) => n + p.models.length, 0);
+    const models = await Promise.race([documentAt(fetcher, MODELS_URL, signal, limits.maxBytes, room(current.models.length)), cancelled]);
+    const api = await Promise.race([documentAt(fetcher, API_URL, signal, limits.maxBytes, room(current.providers.length), room(listings)), cancelled]);
     for (const [key, entry] of Object.entries(models)) {
       if (key.indexOf("/") < 1 || !upstreamModel.safeParse(entry).success) throw new RefreshError("schema");
     }

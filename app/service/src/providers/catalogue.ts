@@ -32,38 +32,43 @@ const SUFFIX_RULES = z
   )
   .parse(suffixFile);
 
-/**
- * A listing needs both halves: the host supplies the ids and each id is looked up in the hints. Prepare everything
- * (even the check of the hand-kept suffixes) before publishing either. One assignment changes what all the readers
- * in this process see, and a failed update cannot leave a partly rebuilt trie or an old host with new hints.
- */
-function snapshot(models: unknown, providers: unknown) {
+/** Check even the hand-kept suffix targets before spending a trie node on a pair we would have to discard. */
+function checked(models: unknown, providers: unknown) {
   const entries = z.array(catalogEntry).parse(models);
   const sources = z.array(catalogProvider).parse(providers);
+  for (const rule of SUFFIX_RULES) {
+    if (!sources.some((p) => p.hosts.some((host) => host.toLowerCase() === rule.likeHost))) throw new Error("a listing suffix has no catalogue host");
+  }
+  return { models: entries, providers: sources };
+}
+
+/**
+ * A listing needs both halves: the host supplies the ids and each id is looked up in the hints. Prepare everything
+ * before publishing either. One assignment changes what all the readers in this process see, and a failed update
+ * cannot leave a partly rebuilt trie or an old host with new hints.
+ */
+function snapshot(pair: ReturnType<typeof checked>) {
   // Several providers can share a host. Preserve the first occurrence of each id in snapshot order.
   const byHost = new Map<string, Set<string>>();
-  for (const provider of sources) {
+  for (const provider of pair.providers) {
     for (const host of provider.hosts) {
       const ids = byHost.get(host.toLowerCase()) ?? new Set<string>();
       for (const id of provider.models) ids.add(id);
       byHost.set(host.toLowerCase(), ids);
     }
   }
-  for (const rule of SUFFIX_RULES) {
-    if (!byHost.has(rule.likeHost)) throw new Error("a listing suffix has no catalogue host");
-  }
-  return { models: entries, providers: sources, hints: indexHints(entries), byHost };
+  return { ...pair, hints: indexHints(pair.models), byHost };
 }
 
-let current = snapshot(catalogFile, providerFile);
+let current = snapshot(checked(catalogFile, providerFile));
 export const catalogue = () => current;
 
 /** Compare with the last good pair, including any additions since boot. The same guards protect the daily update. */
 export function replaceCatalogue(models: unknown, providers: unknown): void {
-  const next = snapshot(models, providers);
+  const next = checked(models, providers);
   guardCatalog(current.models, next.models);
   guardProviders(current.providers, next.providers);
-  current = next;
+  current = snapshot(next);
 }
 
 /**

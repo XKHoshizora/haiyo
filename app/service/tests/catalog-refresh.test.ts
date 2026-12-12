@@ -3,9 +3,10 @@ import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../src/config.ts";
 import { providerContext, unlistedLevels } from "../src/models/resolve.ts";
-import { API_URL, MODELS_URL, type CatalogProvider } from "../src/providers/catalog-reduction.ts";
+import { API_URL, MAX_DOWNLOAD_BYTES, MODELS_URL, type CatalogProvider } from "../src/providers/catalog-reduction.ts";
 import { refreshCatalog, registerCatalogRefresh } from "../src/providers/catalog-refresh.ts";
-import { catalogueModels, replaceCatalogue } from "../src/providers/catalogue.ts";
+import { catalogue, catalogueModels, replaceCatalogue } from "../src/providers/catalogue.ts";
+import * as hints from "../src/providers/hint-index.ts";
 import { modelHints } from "../src/providers/hints.ts";
 import { SNAPSHOT } from "./helpers/catalog.ts";
 
@@ -36,6 +37,10 @@ const serve = (first: unknown, second: unknown): typeof fetch => async (url) => 
   if (url === API_URL) return Response.json(second);
   throw new Error("unexpected request");
 };
+const listed = providers.reduce((n, p) => n + p.models.length, 0);
+const moreListings = (count: number, width: number) => ({
+  ...api, extra: { models: Object.fromEntries(Array.from({ length: count }, (_, i) => [String(i).padEnd(width, "x"), {}])) },
+});
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -68,6 +73,41 @@ describe("the catalogue in this process", () => {
     expect(catalogueModels(address)).toEqual([added]);
   });
 
+  it("refuses many long distinct ids before building a trie and keeps the last good pair with one warning", async () => {
+    const warn = vi.fn();
+    await refreshCatalog(serve(nextModels, nextApi), { warn }, new AbortController().signal);
+    expect(warn).not.toHaveBeenCalled();
+    const before = catalogue();
+    const index = vi.spyOn(hints, "indexHints").mockImplementation(() => { throw new Error("unexpected index"); });
+    // Even the reducer accepts each id on its own. Put the number first so almost none of the steps after it
+    // can be shared. The count still fits, and every old entry is there so all the change checks would pass.
+    const extra = Object.fromEntries(Array.from({ length: 2 * SNAPSHOT.length }, (_, i) => [`lab/${String(i).padEnd(96, "x")}`, entry]));
+    const large = { ...nextModels, ...extra };
+    expect(Buffer.byteLength(JSON.stringify(large))).toBeLessThan(MAX_DOWNLOAD_BYTES);
+    const fetcher = vi.fn<typeof fetch>(serve(large, nextApi));
+    await refreshCatalog(fetcher, { warn }, new AbortController().signal);
+    expect(warn.mock.calls).toEqual([[{ metric: "catalog_refresh", code: "oversize", models: before.models.length, providers: before.providers.length }]]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(index).not.toHaveBeenCalled();
+    expect(catalogue() === before).toBe(true);
+    expect(modelHints(added).known).toBe(true);
+    expect(catalogueModels(address)).toEqual([added]);
+  });
+
+  it("runs the change checks before building either replacement index", async () => {
+    const index = vi.spyOn(hints, "indexHints");
+    expect(() => replaceCatalogue([], providers)).toThrow();
+    expect(index).not.toHaveBeenCalled();
+  });
+
+  it("counts escaped characters once and ignores punctuation inside a quoted field", async () => {
+    const warn = vi.fn();
+    const extra = { ...entry, note: '"\\,{}[]\n'.repeat(512) };
+    await refreshCatalog(serve({ ...nextModels, ["added/" + added]: extra }, nextApi), { warn }, new AbortController().signal);
+    expect(warn).not.toHaveBeenCalled();
+    expect(modelHints(added).known).toBe(true);
+  });
+
   it.each([
     ["invalid JSON", "json", async () => new Response("{")],
     ["a bad root", "schema", serve([], {})],
@@ -75,20 +115,31 @@ describe("the catalogue in this process", () => {
     ["a provider losing its address", "schema", serve(models, { ...api, added: { models: { [added]: {} } } })],
     ["a bad provider model", "schema", serve(models, { ...api, added: { api: address, models: { [added]: null } } })],
     ["a missing lab", "schema", serve({ ...models, "/broken": entry }, api)],
+    ["too many models", "oversize", serve(Object.fromEntries(Array.from({ length: 4 * (SNAPSHOT.length + 1) + 1 }, (_, i) => [`lab/${i}`, entry])), api)],
+    ["a long model key", "oversize", serve({ ...models, [`lab/${"x".repeat(201)}`]: entry }, api)],
+    ["a long name before trimming", "oversize", serve({ ...models, "lab/new": { ...entry, name: "x".padEnd(301) } }, api)],
+    ["a long string in a list", "oversize", serve({ ...models, "lab/new": { ...entry, modalities: { input: ["x".repeat(4097)], output: [] } } }, api)],
+    ["a long id in a provider record", "oversize", serve(models, { ...api, extra: { models: { short: { id: "x".repeat(201) } } } })],
+    ["too many providers", "oversize", serve(models, Object.fromEntries(Array.from({ length: 4 * (providers.length + 1) + 1 }, (_, i) => [i, { models: {} }])))],
+    ["a long provider id", "oversize", serve(models, { ...api, ["x".repeat(201)]: { models: {} } })],
+    ["a long provider model id even without an address", "oversize", serve(models, { ...api, extra: { models: { ["x".repeat(201)]: {} } } })],
+    ["too many provider models across addresses", "oversize", serve(models, moreListings(20_001 - listed, 1))],
+    ["too many characters across provider model ids", "oversize", serve(models, moreListings(6000, 128))],
+    ["an oversized list in one entry", "oversize", serve({ ...models, "lab/new": { ...entry, modalities: { input: Array(100_000).fill(""), output: [] } } }, api)],
     ["too few models", "guard", serve({ ["added/" + added]: entry }, api)],
     ["too few providers", "guard", serve(models, {})],
     ["an HTTP error", "http", async () => new Response(null, { status: 503 })],
-    ["an oversized document without a content length", "oversize", async () => new Response("123456789")],
+    ["an oversized document without a content length", "oversize", async () => new Response("123456789"), 8],
     ["a stalled body", "timeout", async () => new Response(new ReadableStream())],
     ["a fetch that never settles", "timeout", () => new Promise<Response>(() => {})],
     ["a network failure", "network", async () => { throw new Error("not for the log"); }],
-  ] as const)("keeps the last good pair and logs once after %s", async (_why, code, fetcher) => {
+  ] as const)("keeps the last good pair and logs once after %s", async (_why, code, fetcher, maxBytes: number = MAX_DOWNLOAD_BYTES) => {
     const warn = vi.fn();
     // A return to the vendored pair would lose the new entries too.
     await refreshCatalog(serve(nextModels, nextApi), { warn }, new AbortController().signal);
     expect(warn).not.toHaveBeenCalled();
     vi.useFakeTimers();
-    const pending = refreshCatalog(fetcher, { warn }, new AbortController().signal, { timeoutMs: 500, maxBytes: code === "oversize" ? 8 : 40 * 1024 * 1024 });
+    const pending = refreshCatalog(fetcher, { warn }, new AbortController().signal, { timeoutMs: 500, maxBytes });
     await vi.advanceTimersByTimeAsync(501);
     await pending;
     expect(warn.mock.calls).toEqual([[{ metric: "catalog_refresh", code, models: SNAPSHOT.length + 1, providers: providers.length + 1 }]]);
