@@ -1,3 +1,4 @@
+import { finishFirstLooks } from "./agents/set-look.ts";
 import { ledgerRead, reconcile as reconcilePictures } from "./images/records.ts";
 import { openaiImages, type ImageEngine } from "./images/engine.ts";
 import { geminiImages } from "./images/gemini.ts";
@@ -1020,6 +1021,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     get pictures() {
       return options.tools === false ? null : deps.pictures;
     },
+    firstPicture: (runId) => finishFirstLooks(app, runId),
   });
   const agentWorker = createAgentWorker({
     port: agentPort,
@@ -1110,12 +1112,16 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
       app.log.warn({ code: (err as { code?: string }).code }, "pictures: reconciliation failed; the next sweep runs it again");
     }
   };
+  // The post already paid for the picture. An unavailable file store or a lost read here may delay a copy but must
+  // never keep the rest of the site from starting, or make the owner pay to draw the picture a second time.
+  const copyFirstLooks = () => finishFirstLooks(app).catch(() => app.log.warn({ metric: "first_look_pending" }, "the next sweep will check for first pictures"));
   const staleRunSweep = {
     run: async (): Promise<number> => {
       const released = await sweepStaleRuns(agentPort, deps.db, config, app.log, (id) => agentWorker.isWorking(id) || draftRuns.has(id) || memoryRuns.has(id));
       // Pictures in chat: with the ledger read, whatever is open of runs that are gone is closed and released (images/records.ts `reconcile`),
       // and the ledger is read again — let go once nothing is open and the switch is off (`ledgerRead`, IMG-16).
       if (agentPort.ledger) await reconciled();
+      await copyFirstLooks();
       return released;
     },
   };
@@ -1167,6 +1173,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     // External Agents: the sweep first (stored outcomes before any offer: a restart changes none), then every 30 s (hub.ts `start`).
     await externalHub?.start();
     if (pictures) await reconciled();
+    await copyFirstLooks();
     if (errandsSweepsItself) sweepErrands();
     // Conversations with replies nobody has reviewed yet, and groups with flags nobody has acted on (a restart delays a review, never loses it), wait for their quiet again.
     const armed = (await memory?.resume()) ?? 0;

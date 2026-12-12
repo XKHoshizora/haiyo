@@ -52,6 +52,14 @@ async function stored(w: World, record: PictureRecord): Promise<AttachmentRef> {
 }
 
 describe("after the switch went off", () => {
+  it("a first picture chosen just before the switch went off still creates the Agent and leaves no drawing", async () => {
+    const owner = await signUp(app, "first_off");
+    const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" }, lookPoints: "25" });
+    expect(agent.firstLook).toBe("unavailable");
+    expect((await api(app, owner, "GET", `/api/agents/${agent.id}?firstLook=1`)).json.firstLook).toBe("unavailable");
+    expect((await db.query("select 1 from image_generations")).rowCount).toBe(0);
+  });
+
   it("/api/usage still lists the days' pictures (IMG-16): what was charged for them is the owner's spending whatever the switch says now", async () => {
     expect(ledgerOn(app.deps.config)).toBe(false);
     const w = await world("iso_usage");

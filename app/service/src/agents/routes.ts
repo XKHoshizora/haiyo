@@ -31,7 +31,9 @@ import { expireOfAgent } from "../whispers/store.ts";
 import { rememberAbout } from "../memory/about.ts";
 import { createAgent, queueConfirmation, resetTopic } from "./conversation.ts";
 import { leaveGroupsOfDeleted } from "./group-leave.ts";
-import { discardLookFiles, dropLook, LOOK_MAX_BYTES, LOOK_MIME, LOOK_SIZES, lookFileFor, lookFilesOf, lookViewOf, lookViewsOf, readLookFile, saveLookDescription, storeLookFiles, swapLook, type LookSize, type LookView } from "./look-store.ts";
+import { discardLookFiles, dropLook, LOOK_MAX_BYTES, LOOK_MIME, LOOK_SIZES, lookFileFor, lookViewsOf, readLookFile, saveLookDescription, type LookSize, type LookView } from "./look-store.ts";
+import { FIRST_LOOK_STATES, firstLookStatus, inviteFirstLook, lookPrice, requestFirstLook } from "./first-look.ts";
+import { setLook } from "./set-look.ts";
 import { draftLookDescription, lookWriterReady } from "./look-writer.ts";
 import { reportLook } from "./look-moderation.ts";
 import { aboutItem, ABOUT_MAX, agentField, agentIntro, agentPersona, confirmProposal, discardProposal, draftPersona, proposedPersona, recordNotKept } from "./persona.ts";
@@ -423,9 +425,9 @@ export function registerAgentRoutes(
       schema: {
         params: empty,
         querystring: empty,
-        body: z.strictObject({ namePart: z.string().regex(NAME_PART_PATTERN), name: agentName, ...agentSettings }),
+        body: z.strictObject({ namePart: z.string().regex(NAME_PART_PATTERN), name: agentName, ...agentSettings, lookPoints: z.string().regex(/^\d{1,9}(\.\d)?$/).optional() }),
         // `greeting`: its first reply, queued (owner, 2026-12-04), so that the chat it lands in shows it from its first frame.
-        response: { 201: agentView.extend({ greeting: wireRunSchema.optional() }) },
+        response: { 201: agentView.extend({ greeting: wireRunSchema.optional(), firstLook: z.enum(FIRST_LOOK_STATES).optional() }) },
       },
     },
     async (req, reply) => {
@@ -455,14 +457,20 @@ export function registerAgentRoutes(
         proactiveReasoning: b.proactiveReasoning ?? "none",
         model: b.model ?? null,
       };
-      const { agent, change, greeting: greets } = await db.tx((t) => createAgent(t, me.id, input, config, greeting));
+      // 按档案生成: remember the press with the greeting, before the worker can claim it. No call to either model here.
+      const { agent, change, greeting: greets, firstLook } = await db.tx(async (t) => {
+        const made = await createAgent(t, me.id, input, config, greeting);
+        const price = b.lookPoints !== undefined && config.tools.enabled ? lookPrice(app.deps.pictures) : null;
+        const firstLook = b.lookPoints === undefined ? undefined : await requestFirstLook(t, made.agent, made.greeting?.run.id, b.lookPoints, price);
+        return { ...made, firstLook };
+      });
       conversations.publish(change, req.log);
       // Its first reply, queued (it greets its owner): to its owner, and to the worker.
       if (greets) app.agentPort.announce(greets);
       // A new Agent's owner has named nobody. Its greeting's run, queued, with it: the web shows it at once, never waiting for a push
       // that may come before the conversation is held, or for the run's own read.
       const view = toView(agent, [], (await modelsUsable(db, config, me.id, [agent.model]))[0]!, webNow());
-      return reply.code(201).send(greets ? { ...view, greeting: greets.run } : view);
+      return reply.code(201).send({ ...view, ...(greets ? { greeting: greets.run } : {}), ...(firstLook ? { firstLook } : {}) });
     },
   );
 
@@ -545,7 +553,7 @@ export function registerAgentRoutes(
 
   api.get(
     "/api/agents/:id",
-    { schema: { params: idParams, querystring: empty, response: { 200: agentView } } },
+    { schema: { params: idParams, querystring: z.object({ firstLook: z.literal("1").optional() }), response: { 200: agentView.extend({ firstLook: z.enum(FIRST_LOOK_STATES).optional() }) } } },
     async (req) => {
       const me = await requirePrincipal(req);
       await readLimit(req, me.id);
@@ -553,7 +561,10 @@ export function registerAgentRoutes(
       const w = externalWire();
       const agent = w === null ? await readOwnedAgent(db, me.id, req.params.id) : await readOwnedAgent(db, me.id, req.params.id, externalViewSql);
       if (!agent) throw notFound();
-      return viewOf(agent, w === null ? undefined : externalViewOf((agent as { external?: unknown }).external, undefined, w.online));
+      // The creation page asks until this one drawing ends. Read its outcome first so a successful swap's picture is there too.
+      const firstLook = req.query.firstLook ? await firstLookStatus(db, agent.id) : undefined;
+      const view = await viewOf(agent, w === null ? undefined : externalViewOf((agent as { external?: unknown }).external, undefined, w.online));
+      return firstLook ? { ...view, firstLook } : view;
     },
   );
 
@@ -822,6 +833,7 @@ export function registerAgentRoutes(
       const done = await db.tx(async (t) => {
         const confirmed = await confirmProposal(t, me.id, req.params.id, req.params.proposalId, req.body ?? {});
         if (!confirmed) return null;
+        if (app.deps.pictures && config.tools.enabled) await inviteFirstLook(t, confirmed.agent);
         const said = await queueConfirmation(t, confirmed.agent, config);
         const { notice, notKept } = await rememberAbout(t, confirmed.agent, confirmed.about, config);
         await recordNotKept(t, confirmed.proposalId, notKept);
@@ -914,38 +926,12 @@ export function registerAgentRoutes(
     if (seen.deleted) throw deletedError();
     return seen;
   };
-  /**
-   * THE way a picture becomes the look, whatever brings it (the owner's upload; the Agent's own drawing set as its look, 设为形象, design
-   * 2026-12-10 slice 1 — nothing can become a look by one door that could not by the other): the bytes at most `LOOK_MAX_BYTES` (413),
-   * made into the two clean files (`lookFilesOf`: the decode limits, the re-encode to `full` and `card`) before anything is stored; under
-   * the Agent's lock (read again: 404, 409) the next revision (`swapLook`: shown, private while an operator's hold stands, the
-   * description cleared); the writer's job; the owner's tabs and whoever knows the Agent told.
-   */
-  const setLook = async (req: FastifyRequest, ownerId: string, id: string, body: Buffer): Promise<z.infer<typeof lookAnswer>> => {
-    if (body.length > LOOK_MAX_BYTES) throw new AppError(413, "too_large");
-    const files = await lookFilesOf(body);
-    // The writer's job for the new revision: queued, or `no_model` at once when the site has no vision model to call (agents/look-writer.ts).
-    const job = lookWriterReady(config) ? "queued" : "no_model";
-    // What each connected person who knows the Agent could see of its look before (read under its lock): who is told of the change.
-    let before: LookAudience = new Map();
-    const row = await storeLookFiles(app.deps, req.log, files, async (t, keys) => {
-      const current = await lockOwnedAgent(t, ownerId, id);
-      if (current.deleted) throw deletedError();
-      before = await app.realtime.lookAudience(t, id);
-      return swapLook(t, id, keys, job);
-    });
-    app.realtime.pushAgentChanged(ownerId, id);
-    await app.realtime.pushLookChanged(id, before);
-    if (job === "queued") app.lookWriter.wake();
-    return { look: ownLook(lookViewOf(row)) };
-  };
-
   // The owner's upload, raw bytes up to 8 MB (`setLook`). Its budgets counted before the body is read (`registerRawImagePut`'s `admit`).
   registerRawImagePut(app, "/api/agents/:id/look", idParams, LOOK_MAX_BYTES, lookAnswer, async (req, body) => {
     const me = await requirePrincipal(req);
     const id = (req.params as { id: string }).id;
     await lookOwnersAgent(me.id, id);
-    return setLook(req, me.id, id, body);
+    return setLook(app, req.log, me.id, id, body);
   }, lookUploadBudgets);
 
   // 设为形象 (design 2026-12-10 slice 1): the message, never bytes — a reply in the Agent's own conversation with its owner that carries
@@ -966,7 +952,7 @@ export function registerAgentRoutes(
       // (Its file gone from the store: there is no picture to set.)
       const bytes = await readLookFile(app.deps.blobs, drawing.key);
       if (bytes === null) throw new AppError(400, "invalid_request");
-      return setLook(req, me.id, agent.id, bytes);
+      return setLook(app, req.log, me.id, agent.id, bytes);
     },
   );
 

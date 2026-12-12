@@ -308,6 +308,8 @@ export interface AgentReply extends LookupFields {
    * made — stored as `pictureNote`, sent to that owner only (messages/read.ts). Never on an acknowledgement.
    */
   pictureNote?: PictureNote;
+  /** The quote beside the offer of a first picture, on the actual reply alone. */
+  lookOffer?: string;
   /**
    * The owner's message the reply drew for (its picture, or its note), stored as `pictureFor` and sent to every reader: which replies
    * are attempts at the same picture (the owner's 重新生成 asks again, runs.ts `redrawPicture`). Never on an acknowledgement.
@@ -367,7 +369,7 @@ export async function postPictureAlone(
   const file = await t.query<{ id: string; name: string; size: string; mime: string }>("select id, name, size, mime from attachments where id = $1 and message_id is null and inline", [record.attachmentId]);
   const f = file.rows[0];
   if (!f) return null;
-  const message = await insertMessage(t, conversationId, agent.id, "text", { text: "", attachment: pictureRef({ id: f.id, name: f.name, size: Number(f.size), inline: true, mime: f.mime }), pictureFor: record.triggerSeq }, run.id);
+  const message = await insertMessage(t, conversationId, agent.id, "text", { text: "", attachment: pictureRef({ id: f.id, name: f.name, size: Number(f.size), inline: true, mime: f.mime }), ...(record.triggerSeq > 0 ? { pictureFor: record.triggerSeq } : {}) }, run.id);
   await capture(t, config, record.id, message.id, clock);
   return message;
 }
@@ -674,8 +676,9 @@ export async function postAsAgent(
   // alone) — decided before anything of the turn is stored, so what it says before a tool (its acknowledgement) carries it too.
   if (reply.material === true) body.material = true;
   // (Pictures in chat: the owner's note of a picture that was not made — with the reply, and never beside a picture it does carry.)
+  if (!ack && own && reply.lookOffer && !truncated && !reply.stopped && hasVisibleText(text)) body.lookOffer = reply.lookOffer;
   if (!ack && reply.pictureNote !== undefined && carried === null) body.pictureNote = reply.pictureNote;
-  if (!ack && reply.pictureFor !== undefined && (carried !== null || body.pictureNote !== undefined)) body.pictureFor = reply.pictureFor;
+  if (!ack && reply.pictureFor !== undefined && reply.pictureFor > 0 && (carried !== null || body.pictureNote !== undefined)) body.pictureFor = reply.pictureFor;
   if (ack) {
     body.ack = true;
     // The reply has produced something (what recovery reads after a restart: runtime/port.ts `passingEnding`).
@@ -747,6 +750,13 @@ export async function postAsAgent(
   // those they can see, messages/read.ts) — where a link can be drawn, in its plain and its rendered text alike.
   Object.assign(body, citedFields(text, placed.cites, refs, read.mentions ?? []));
   const message = await insertMessage(t, conversationId, agentId, "text", body, runId, read);
+  // Spending the invitation and posting its words are one commit. A stopped or cut question gives no authority to draw.
+  if (reply.lookOffer && own) {
+    await t.query(
+      "update agent_first_looks set status = $2, points = $3, offer_seq = $4 where agent_id = $1 and status = 'waiting'",
+      [agentId, body.lookOffer ? "offered" : "failed", reply.lookOffer, message.seq],
+    );
+  }
   // Its picture, captured HERE, in the transaction that stores the message: the attachment linked to it and the quote charged, once
   // (images/records.ts `capture`), on the site day the capture reads from the post's clock under its locks. Anything that fails from here
   // on rolls the message back with the charge.

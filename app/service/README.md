@@ -1675,7 +1675,13 @@ the display-name rule), and optionally `intro` (≤ 40), `field` (≤ 20), `pers
 to 100 000 with at most 6 decimals, no sign or exponent: `"50"`, `"12.5"`; default `"50"`), `othersReasoning` and `proactiveReasoning` (a level each, default `none`), `proactive` (default `false`), `proactiveLevel` (`less`, `normal` or
 `more`, default `normal`), `memory` (default `true`), `memoryAsk`
 (default `false`), `sharedNotes` (default `true`), `whisperElsewhere` (default `true`), `webSearch` (default `true`; booleans, never `null`), `ownerAppellation`
-(an appellation, below; default `null`), `reasoning` (default `none`), `model` (default `null`). → 201 Agent.
+(an appellation, below; default `null`), `reasoning` (default `none`), `model` (default `null`) and `lookPoints` (below). → 201 Agent.
+
+- **按档案生成** (design 2026-12-13). Only on the owner's press, send `lookPoints`, the string `picturePoints` shown from
+  `GET /api/models`. With a persona, intro or field, the new Agent's greeting may draw **one** portrait from words and set
+  the posted drawing as the first look. The owner pays as for a drawing in chat. The picture's outcome is separate from
+  creation. The 201 then carries `firstLook` (below). A different quote, no pictures or no greeting leaves the Agent created.
+  For an upload leave the price out and send the picture by the usual PUT once the 201 has given the Agent's id.
 
 - 409 `proactive_unavailable` for `"proactive": true` while the site has no judgement model (`JUDGE`), before anything is
   written; 409 `handle_taken` (one of your Agents that is not deleted has that name part; decided under the account lock
@@ -1689,7 +1695,8 @@ to 100 000 with at most 6 decimals, no sign or exponent: `"50"`, `"12.5"`; defau
 - The conversation is created with the Agent, empty: nothing is ever posted as the Agent from a fixed string. With a
   model, its first reply is queued at once, a persona given or not (`agent_runs.greets`, `src/agents/conversation.ts`
   `createAgent`; `tests/agent-greeting.test.ts`; owner, 2026-12-04: the first meeting always has a hello): an ordinary
-  reply of your own lane, charged and admitted like any (the free allowance's rules hold), offered no tools, and before
+  reply of your own lane, charged and admitted like any (the free allowance's rules hold), offered no tools except for
+  `generate_image` alone on the press above, and before
   you have written shown one turn that says what is so (`GREETING_TURN`). Its model is told by a fixed line of its system
   text what to do, in its own words: without a persona, to greet you and start the set-up (`GREETING_LINE`, Persona
   proposals below); with one, a short hello in its persona's voice — who it is, what it can help with, how it calls you
@@ -1757,6 +1764,20 @@ save the Agent to keep it.
 
 *Session: required.* → 200 Agent (also a deleted one); 404 `not_found` unless yours. Limit: 120 per minute, shared as
 for `GET /api/agents`.
+
+With `?firstLook=1`, also `firstLook` for a first picture requested at creation. While `drawing`, read again. `done`
+means the look was saved (the description has its own job). `no_points`, `unavailable`, `model_cannot_draw` and `failed`
+leave the Agent without that drawing. `not_set` means the paid picture reached chat but its copy did not win. The owner
+can use 设为形象 there. Reading never requests a drawing.
+
+Only the first proposal confirmed from an empty persona can leave an invitation in the owner's conversation. The
+Agent asks in its own voice. Its message carries `lookOffer` (the price string, owner only). Only the adjacent answer
+can opt in to setting the drawing, never confirmation itself. Other drawings still need 设为形象.
+
+**Migration 128 (`128_first_looks.sql`).** `agent_first_looks` remembers the offer or request (one per Agent), the
+posted question's number, price, drawing run and outcome. Only `image_generations.greeting` allows `trigger_seq`
+zero, with attempt one and no message to redraw. Down refuses while one such record exists or a first picture is in progress. Otherwise
+it forgets invitations and outcomes, keeping every look and charge. Undo before 127.
 
 #### `PATCH /api/agents/:id`
 

@@ -147,7 +147,7 @@ export function registerModelRoutes(app: FastifyInstance): void {
         ...(web ? { webSearchAvailable: true as const, webSearchPoints: aboutPoints(searchMicro!) } : {}),
         // Pictures in chat: only while the site draws — the pipeline is built (`deps.pictures`: the switch on, one picture priced, the
         // key there). Then about what one costs, which model draws and who its description is sent to; absent otherwise.
-        ...(app.deps.pictures
+        ...(app.deps.pictures && config.tools.enabled
           ? {
               picturesAvailable: true as const,
               picturePoints: aboutPoints(app.deps.pictures.quote.pointsMicro),

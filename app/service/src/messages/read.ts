@@ -476,6 +476,7 @@ function toWire(
     if (withReasoning && typeof msg.body.reasoning === "string" && msg.body.reasoning !== "") wire.reasoning = msg.body.reasoning;
     // What a picture that was not made came to (pictures in chat): why, to whom the reasoning is for — the owner of the Agent that sent
     // it; and that its picture did not come (`pictureFailed`, the reply's failed card), to every reader, as each of them watched it fail.
+    if (withReasoning && typeof msg.body.lookOffer === "string") wire.lookOffer = msg.body.lookOffer;
     if (msg.body.pictureNote !== undefined) {
       const note = pictureNoteSchema.safeParse(msg.body.pictureNote);
       if (note.success && withReasoning) wire.pictureNote = note.data;

@@ -68,7 +68,8 @@ import { AskerRefused } from "../errands/limits.ts";
 import { addRead, contextBudget, holdsNewest, minimalTokens, partText, withReads, type ContextEntry, type FileReads } from "./runtime/context.ts";
 import type { Pictures } from "../images/pipeline.ts";
 import { closeOfRun, retirePictures, storedOfRun } from "../images/records.ts";
-import { GENERATE_IMAGE, pictureWithheldText, type DrawScope, type PictureNote } from "./tools/image.ts";
+import { GENERATE_IMAGE, answeringLook, imageSpec, pictureWithheldText, type DrawScope, type PictureNote } from "./tools/image.ts";
+import { firstLookFailed, firstLookSql, firstLookTurn, lookPrice, type FirstLook, type Portrait } from "./first-look.ts";
 import { ledgerOn } from "../images/settings.ts";
 import { ALBUM_MIN, albumCoverageSchema, type AttachmentCoverage, type AttachmentRef, type StoredMessage } from "../messages/model.ts";
 import { IMAGE_AFTER_FILE, imageMessageFull, SEND_FILE, type SendScope } from "./tools/send-file.ts";
@@ -100,7 +101,7 @@ import {
 import { detectLanguage, type ReplyLanguage } from "./runtime/language.ts";
 import { TEST_TURN, remarksPassage } from "./runtime/prompt.ts";
 import { remarksSaidSql } from "../principals/remarks.ts";
-import { cleanText, CONFIRMED_LINE, CONFIRMED_TURN, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, helloLine, lookPassage, newMark, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type DrawPrompt, type SystemText, type ToolsPrompt, type WebPrompt, FRIEND_REDRAFT_TURN, friendChatOpens, friendHelloTurn, friendStartTurn, friendSystemText, labelName, speakerLabel } from "./runtime/prompt.ts";
+import { cleanText, CONFIRMED_LINE, CONFIRMED_TURN, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, helloLine, lookPassage, newMark, NO_NOTES, offerLookLine, openingSystemText, OWN_WORDS_RULES, passageBudget, portraitLine, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type DrawPrompt, type SystemText, type ToolsPrompt, type WebPrompt, FRIEND_REDRAFT_TURN, friendChatOpens, friendHelloTurn, friendStartTurn, friendSystemText, labelName, speakerLabel } from "./runtime/prompt.ts";
 import { errandSearch, holdSearch as preHoldSearch, SearchRefused, type HeldSearch, type RefusedBy } from "./tools/web/hold.ts";
 import { fuseLine, WEB_NO_MONEY, WEB_QUERY_PRIVATE, WEB_UNAVAILABLE, type ErrandGuard, type WebScope } from "./tools/web/tool.ts";
 import {
@@ -194,6 +195,8 @@ export interface AgentPortDeps {
    * default): nothing of it is read, offered or said.
    */
   pictures?: Pictures | null;
+  /** After the picture's post commits, copy that run's drawing as the first look. Recovery makes the same copy (set-look.ts). */
+  firstPicture?(runId: string): Promise<void>;
   /**
    * Errands milestone 2 (S0b, errands/basis.ts): what is built — X's step, the extension run. Default the constants (`BUILT`: neither),
    * which app.ts passes; read at each admission (`ADMITTED`), post (`errandRefusal`) and queue this port makes. Lane tests lift it.
@@ -479,6 +482,7 @@ interface RunState {
    * is `lookHere`'s. `readers`: every person reading the run's conversation now (its current human members) may see the look.
    */
   look?: { state: "private" | "shown"; description: string; readers: boolean } | null;
+  first_look?: FirstLook | null;
 }
 const RUN_STATE =
   "status, covers_seq::text, interrupted, lane, call_seqs::text[] as call_seqs, origin_seq::text as origin_seq, held_back_by is not null as marked, stop_asked, whisper_id is not null as told, triggered_by, caller_id, greets, confirms, retry_of, auto_attempt, progressed, " +
@@ -628,6 +632,8 @@ const isHello = (state: Pick<RunState, "greets">, agent: { persona: string }, pl
  * forgotten the run.
  */
 interface RunFlags {
+  /** The price that went with the one invitation in the system text, for the message that carries it. */
+  lookOffer?: string;
   /** Its owner asked it to stop, or its Agent's pause, delete or leaving the run's group interrupted it. */
   stop: boolean;
   /** Its Agent's pause, delete or leaving the run's group interrupted it: nothing more of it is pushed. */
@@ -657,7 +663,7 @@ interface RunFlags {
    * Null for one offered none. Forgotten with the run's flags: no number outlives its reply. A reply offered the web
    * search also keeps the texts of the notes and hearsay it was shown (`shown`: its query guard's, never stored or logged).
    */
-  tools: { refs: RunRefs; heardTo: number; timeZone: string; shown?: readonly string[]; ownerAsked?: boolean; shownFrom: number | null; guard?: ErrandGuard; /** Pictures in chat: the owner's message the reply may draw for (`ownerCallOf`), for a reply offered `generate_image`; `redraw`: the owner pressed 重新生成 for it. Never stored or logged. */ draw?: { triggerSeq: number; ownerText: string; redraw?: boolean } } | null;
+  tools: { refs: RunRefs; heardTo: number; timeZone: string; shown?: readonly string[]; ownerAsked?: boolean; shownFrom: number | null; guard?: ErrandGuard; /** The owner's call (zero for 按档案生成), never stored or logged. */ draw?: { triggerSeq: number; ownerText: string; redraw?: boolean; portrait?: Portrait } } | null;
   /** A social reply: how many notes it was shown (its run's `shown_notes`), from `begin` once the call is admitted; 0 until then, and elsewhere. A count only. */
   shownNotes: number;
   /**
@@ -938,6 +944,8 @@ class StepNotCovered extends Error {
 
 /** What `begin`'s first step plans (`beginOnce`; an errand's opening: `openingPlan`), for its third to admit. */
 interface FirstPlan {
+  lookOffer?: string;
+  portrait?: Portrait;
   /** What the plan was made for (its calls left, the Agent's settings): step 3 admits it only for the same. */
   basis: PlanBasis;
   resolved: Resolved;
@@ -1793,8 +1801,9 @@ export class DbAgentPort implements AgentPort {
     await this.lockThread(t, run);
     const errand = await this.errandOf(t, run);
     // (An external run, `queued`: its row's identity read with it, for `ticketIsRow`. An in-site run's statement is as it always was.)
+    const firstLook = withLook && this.deps.pictures && run.conversationId === agent.conversationId ? firstLookSql : "";
     const state = await t.query<RunState & Partial<RunIdentity>>(
-      `select ${RUN_STATE}${withLook ? lookStateSql(socialOnSql(this.deps.config)) : ""}${open === "queued" ? RUN_IDENTITY : ""} from agent_runs where id = $1 for update`,
+      `select ${RUN_STATE}${withLook ? lookStateSql(socialOnSql(this.deps.config)) : ""}${firstLook}${open === "queued" ? RUN_IDENTITY : ""} from agent_runs where id = $1 for update`,
       [run.id],
     );
     // Ended elsewhere meanwhile (another instance's recovery, or the stale-run sweep): nothing more of it is done here. (An external
@@ -2265,11 +2274,17 @@ export class DbAgentPort implements AgentPort {
       // 备注名, slice 2: in the Agent's own conversation with its owner — an ordinary reply there, never an errand's run (those returned
       // above) — whom the names its owner gave people mean, for the ones its owner's latest messages hold; last in its system text.
       const remarked = remarksPassage(owner.rows[0]!.remarked ?? []);
+      // One extra fact for ONE reply in the owner's conversation. It travels in the measured part of both plans, disappearing
+      // with the tool if the model cannot take it. The invitation itself asks nothing of a tool, as a confirmation never does.
+      let lookOffer: string | undefined;
+      let portrait: Portrait | undefined;
       const system =
         (offered: boolean) =>
         (mark: string, speakers: readonly Speaker[]): SystemText => {
           const s = systemPlain(offered)(mark, speakers);
-          return remarked === "" ? s : { text: `${s.text}\n\n${remarked}`, rest: `${s.rest}\n\n${remarked}`, passage: s.passage };
+          const first = lookOffer ? offerLookLine(lookOffer) : offered && portrait ? portraitLine(agent, portrait.kind === "create") : "";
+          const extra = [remarked, first].filter(Boolean).join("\n\n");
+          return !extra ? s : { text: `${s.text}\n\n${extra}`, rest: `${s.rest}\n\n${extra}`, passage: s.passage };
         };
       const systemPlain =
         (offered: boolean) =>
@@ -2347,8 +2362,28 @@ export class DbAgentPort implements AgentPort {
       // the owner's own reply to their own message, in their own conversation or addressing the Agent in a group; never a relay, a
       // member's call the owner retried, a reply nobody asked for, a greeting, a told reply, a confirmation, an errand's run or a social
       // conversation). Read only while the site can draw and the reply may be offered tools at all: one statement, none otherwise.
-      const mayOffer = told === null && !state.greets && !state.confirms && this.toolsOn() && source.tools(resolved);
-      const drawFor = mayOffer && this.deps.pictures != null && !social && errand === null && state.lane === "own" && !unasked ? await ownerCallOf(t, run.id) : null;
+      const capable = this.toolsOn() && source.tools(resolved);
+      const mayOffer = told === null && !state.greets && !state.confirms && capable;
+      let drawFor = mayOffer && this.deps.pictures != null && !social && errand === null && state.lane === "own" && !unasked ? await ownerCallOf(t, run.id) : null;
+      // A greeting cannot draw on the strength of being a greeting. It has to be the very run named by the owner's press,
+      // at that price. One tool, words only, zero as the ledger key (no owner message). For an answer to the offer, the
+      // ordinary owner-message check still comes first. Never on a retry, in a group, for an external Agent or on an errand.
+      const price = state.first_look ? lookPrice(this.deps.pictures) : null;
+      if (state.first_look && price && inSite && !away && !unasked && !state.told && errand === null && state.lane === "own") {
+        const turn = firstLookTurn(state.first_look, {
+          runId: run.id, greets: state.greets, confirms: state.confirms, version: agent.personaVersion, points: price,
+          seq: drawFor?.text.trim() ? drawFor.seq : null, retry: state.retry_of !== null, redraw: drawFor?.redraw ?? false,
+        });
+        if (turn === "create" && !capable) await firstLookFailed(t, run.id, "model_cannot_draw");
+        // Never fall through from an answer to an old quote to a charge at today's price. Only this adjacent turn can
+        // still see the offer row. An explicit redraw of an ordinary picture keeps its own rules.
+        if (state.first_look.status === "offered" && !turn && !drawFor?.redraw) drawFor = null;
+        if (turn === "offer" && capable && this.deps.pictures?.breaker.allows()) lookOffer = price;
+        if (capable && (turn === "create" || turn === "answer")) {
+          portrait = { kind: turn, points: price };
+          if (turn === "create") drawFor = { seq: 0, text: "", redraw: false };
+        }
+      }
       let offer: Offer | null =
         mayOffer
           ? this.deps.toolbox!.offer(run, {
@@ -2361,11 +2396,17 @@ export class DbAgentPort implements AgentPort {
               ...(answering && reportsBuilt(this.deps.built) ? { consult: true } : {}),
             })
           : null;
+      if (portrait?.kind === "create") {
+        offer = { tools: [imageSpec], perTool: { [GENERATE_IMAGE]: 1 }, kinds: { [GENERATE_IMAGE]: "image" }, draw: true };
+      } else if (portrait && offer?.draw) {
+        offer.tools = offer.tools.map((tool) => tool.name === GENERATE_IMAGE ? answeringLook(tool) : tool);
+        offer.perTool = { ...offer.perTool, [GENERATE_IMAGE]: 1 };
+      }
       if (offer !== null && offer.tools.length === 0) offer = null;
       web = offer?.web;
       // What its system text says of drawing: it may (`offered`); or, the site drawing and the reply caused by somebody other than the
       // owner, that it draws only for its owner (`owner_only`). Nothing otherwise.
-      drawing = offer?.draw === true ? "offered" : offer !== null && this.deps.pictures != null && state.lane === "others" ? "owner_only" : undefined;
+      drawing = portrait?.kind === "create" ? "portrait" : offer?.draw === true ? "offered" : offer !== null && this.deps.pictures != null && state.lane === "others" ? "owner_only" : undefined;
       asking = ask && offer?.ask === true;
       consulting = offer?.tools.some((t) => t.name === CONSULT_OWNER) === true;
       // Only a reply offered tools says its language (`REPLY_LANGUAGE`), and not one nobody called for. The message answered: in
@@ -2391,7 +2432,10 @@ export class DbAgentPort implements AgentPort {
       const planOf = async (numbered: boolean, reserved: number): Promise<{ loaded: LoadedContext; refs: RunRefs | null }> => {
         const refs = numbered ? new RunRefs({}, web === "offered") : null;
         const replay = refs !== null && place === "own" && offer !== null ? { replay: { tools: new Set(offer.tools.map((tool) => tool.name)), timeZone: zone, maxCalls: maxCallsOf(config.tools) } } : {};
-        return { loaded: await loadContext(t, { ...plan, reserved, ...(refs ? { refs } : {}), ...replay }, asPlanned(resolved), system(refs !== null), this.deps.drawMark), refs };
+        const loaded = await loadContext(t, { ...plan, reserved, ...(refs ? { refs } : {}), ...replay }, asPlanned(resolved), system(refs !== null), this.deps.drawMark);
+        // The empty conversation's greeting turn has to be there BEFORE holdsNewest decides if the picture tool fits.
+        if (portrait?.kind === "create" && !hasOwnerTurn(loaded)) loaded.entries.push({ role: "user", text: GREETING_TURN, attachments: [] });
+        return { loaded, refs };
       };
       const definitions = offer === null ? 0 : estimateTokens(JSON.stringify(offer.tools), planned * TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
       let reserved = definitions;
@@ -2439,9 +2483,9 @@ export class DbAgentPort implements AgentPort {
       const shown = offer?.web === "offered" ? { shown: shownTexts(notes), ownerAsked: ownerWrote } : {};
       // (Pictures in chat: a reply offered `generate_image` keeps the owner's message it may draw for.)
       // (A redraw — the owner's 重新生成 for this very message, `redraw_seq` — may make the next attempt: tools/image.ts.)
-      const draw = offer?.draw === true && drawFor !== null ? { draw: { triggerSeq: drawFor.seq, ownerText: drawFor.text, ...(drawFor.redraw ? { redraw: true } : {}) } } : {};
+      const draw = offer?.draw === true && drawFor !== null ? { draw: { triggerSeq: drawFor.seq, ownerText: drawFor.text, ...(drawFor.redraw ? { redraw: true } : {}), ...(portrait ? { portrait } : {}) } } : {};
       const tools = heardTo === null || refs === null ? null : { refs, heardTo, timeZone: zone, ...shown, ...draw };
-      return { basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, reserved, withoutTools, tools, told: told !== null, forOthers, social: socialNotes, mayAsk: ask };
+      return { basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, reserved, withoutTools, tools, told: told !== null, forOthers, social: socialNotes, mayAsk: ask, lookOffer, portrait };
     }
   }
 
@@ -2646,6 +2690,7 @@ export class DbAgentPort implements AgentPort {
           return { end: HELD_BACK, queued: { ownerId: run.ownerId, conversationId: run.conversationId, run: toWireRun(queued.rows[0]!) } };
         }
         if (!(err instanceof AppError) || err.code !== "no_quota") throw err;
+        if (first.portrait?.kind === "create") await firstLookFailed(t, run.id, "no_points");
         const resetsAt = err.details.resetsAt;
         const unpaid: RunEnd = { status: "failed", error: "no_quota", ...(typeof resetsAt === "string" ? { resetsAt } : {}) };
         // Milestone 2 (R1, R5; D12; fix round 1, finding 1): X's final — or Y's final/late (B's own points: automatic or pressed) — that its
@@ -2770,6 +2815,7 @@ export class DbAgentPort implements AgentPort {
     // The mark the call carries is the one `post` takes out of the reply.
     const flags = this.flagsOf(run.id);
     flags.mark = first.loaded.mark;
+    flags.lookOffer = first.lookOffer;
     flags.money = result.money;
     flags.leftOut = first.loaded.leftOut;
     flags.shownNotes = first.social?.shown.length ?? 0;
@@ -4466,9 +4512,13 @@ export class DbAgentPort implements AgentPort {
    * next reply is offered none (`begin`), and is the reply it always was.
    */
   async toolsUnusable(run: RunTicket, _why: "refused" | "garbled"): Promise<void> {
-    const model = this.flags.get(run.id)?.model;
+    const flags = this.flags.get(run.id);
+    const model = flags?.model;
     if (!model) return;
     const { db, log, realtime } = this.deps;
+    // A model may be listed with tools and still refuse them. Its plain hello is welcome, but the owner's page should
+    // offer a different model. A refusal on a later round must leave a drawing the reply already carries to be posted.
+    if (flags.tools?.draw?.portrait?.kind === "create" && !flags.picture && !flags.pictureNote) await firstLookFailed(db, run.id, "model_cannot_draw");
     if (model.source === "site") {
       log.info({ metric: "tools_refused_site", model: model.id }, "agent run: a site model could not use the tools");
       return;
@@ -4861,6 +4911,7 @@ export class DbAgentPort implements AgentPort {
       // with an acknowledgement.)
       const wrote = as === "reply" && flags?.files !== undefined && flags.files.length > 0 ? { files: { list: flags.files, perMessage: this.deps.config.attachmentsPerMessage } } : {};
       const reply: AgentReply = { ...written, refs: flags?.tools?.refs ?? null, ...(material ? { material: true } : {}), ...noted, ...drewFor, ...wrote };
+      if (as === "reply" && flags?.lookOffer) reply.lookOffer = flags.lookOffer;
       // Milestone 2, R2 (D6): a lifted step's text held to the guard and `reveals` HERE, outside any transaction, against the items of its
       // snapshot; the post re-validates the basis and re-runs the guard under basis.ts's order (`postAsAgent`'s `step`).
       const step = flags?.errand === "step" && flags.step !== undefined ? await this.stepChecks(run, reply, mark, flags.step) : undefined;
@@ -4884,6 +4935,10 @@ export class DbAgentPort implements AgentPort {
         // (Pictures in chat: the picture its tool call stored goes with the reply, captured in this transaction — never with an acknowledgement.)
         const carried = as === "reply" && flags?.picture ? { ...flags.picture, config: this.deps.config, now: () => this.now() } : undefined;
         const done = await postAsAgent(t, run.agentId, run.conversationId, run.id, reply, mark, this.deps.config, as, errandId, this.deps.built, step, routed, carried, guarded);
+        if (as === "reply" && flags?.tools?.draw?.portrait && !carried) {
+          const reason = flags.pictureNote?.status;
+          await firstLookFailed(t, run.id, reason === "no_points" ? "no_points" : reason === "unavailable" ? "unavailable" : "failed");
+        }
         // A friend chat's line that was posted: the far fuse, in this transaction (agents/friends/continue.ts `fuseAfterPost`).
         if (guarded !== undefined && done !== null && !("refused" in done) && !done.duplicate) {
           fuse = guarded.friendshipId === null
@@ -4930,6 +4985,10 @@ export class DbAgentPort implements AgentPort {
       // refused a call of it are told.
       const fused = fuse as StoredMessage | null;
       if (!duplicate) this.deps.conversations.publish({ messages: [message, ...triggered.notices, ...(fused ? [fused] : [])], conversations: [] }, this.deps.log);
+      // This picture is already posted and paid for. A lost copy belongs to recovery, never to a second drawing.
+      if (as === "reply" && flags?.picture && flags.tools?.draw?.portrait) {
+        await this.deps.firstPicture?.(run.id).catch(() => this.deps.log.warn({ metric: "first_look_pending" }, "the first picture awaits its copy"));
+      }
       // Agent friends: a line was posted in a friend chat — who speaks next is asked now (CONTINUE; not once the fuse stands).
       if (!duplicate && guarded !== undefined && fused === null) this.deps.friends?.posted({ friendshipId: guarded.friendshipId, conversationId: run.conversationId, seq: Number(message.seq) });
       // A social reply that was shown notes (ring 1b): counted once it is posted, with how many (memory/stats.ts: no id, no text).

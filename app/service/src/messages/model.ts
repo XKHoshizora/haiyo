@@ -648,6 +648,8 @@ const wireShape = {
    * `unavailable`, `not_made`.
    */
   pictureNote: pictureNoteSchema.optional(),
+  /** What one drawing costs, beside the one invitation to a look in the Agent's own conversation (owner only). */
+  lookOffer: z.string().optional(),
   /**
    * An Agent's reply, to every reader: the picture it set out to draw did not come (its note was `refused`, `unavailable` or `not_made`)
    * — the fact alone, for the reply's failed card (why stays in `pictureNote`, the owner's).
