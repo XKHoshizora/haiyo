@@ -125,7 +125,7 @@ export const APP_CLASSES = new Set(
   tag tag-muted tag-ok tag-pending tag-row tag-solid tag-warn task-controls task-list-item text-link theirs thinking
   thinking-text toast toast-region typed up upload-progress vis-banner
   memory-card memory-chip memory-detail memory-foot memory-hint memory-lines memory-merged msg-memory
-  msg-whisper whisper whisper-head whisper-text whisper-actions whisper-done whisper-dot whisper-hits whisper-hit whisper-hit-meta whisper-hit-text whisper-hit-more folded
+  msg-whisper whisper whisper-head whisper-text whisper-actions whisper-done whisper-dot watch-dot whisper-hits whisper-hit whisper-hit-meta whisper-hit-text whisper-hit-more folded
   whisper-folded whisper-summary whisper-top whisper-fold whisper-failed whisper-open
   memory-room memory-head memory-add memory-add-line memory-add-vault memory-rows memory-row memory-body memory-text memory-source memory-actions memory-open memory-stale memory-switches memory-catch-up memory-vault
   model-brand model-select model-select-thumb model-select-manage model-legend ams ams-popup ams-multi ams-side ams-slider ams-sheet

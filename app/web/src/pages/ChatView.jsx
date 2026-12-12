@@ -635,7 +635,7 @@ export function ChatView({ conv }) {
   // the person looks again, the chat pane is shown again).
   const pane = state.nav.pane;
   useEffect(() => {
-    if (conv.unread === 0 || newestSeq === 0 || q || detached) return undefined;
+    if ((conv.unread === 0 && !conv.hasNew) || newestSeq === 0 || q || detached) return undefined;
     const key = `${conv.id}:${newestSeq}`;
     if (readFailed.current === key) return undefined;
     const timer = setTimeout(() => {
@@ -646,7 +646,7 @@ export function ChatView({ conv }) {
       });
     }, READ_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [conv.id, conv.unread, newestSeq, q, detached, attention, pane, actions]);
+  }, [conv.id, conv.unread, conv.hasNew, newestSeq, q, detached, attention, pane, actions]);
 
   // Files dropped anywhere on the chat are staged like picked ones (`stageAndSay`).
   const hasFiles = (e) => [...(e.dataTransfer?.types ?? [])].includes("Files");

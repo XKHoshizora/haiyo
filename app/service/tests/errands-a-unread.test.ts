@@ -201,6 +201,22 @@ describe("fix round 3: B's card push", () => {
     await off.close();
   });
 
+  test("a card read before the phone is asked does not ring or take the next card's quiet window", async () => {
+    await phone(b);
+    const other = another();
+    const card = await cardWithoutPush();
+    expect((await api(app, b, "POST", `/api/conversations/${card.conversationId}/read`, { seq: card.seq })).status).toBe(200);
+    other.errandReceived(card);
+    await other.idle();
+    expect(fake.apns!.requests.length).toBe(0);
+    expect(other.flush()).toMatchObject({ sent: 0, stale: 1 });
+    // The window belongs to a card the phone was told about. Withdrawing the first must let the next through.
+    other.errandReceived(await cardWithoutPush());
+    await other.idle();
+    expect(fake.apns!.requests.length).toBe(1);
+    await other.close();
+  });
+
   test("finding 5: the quiet window is the database's — a second process does not ring the same phone inside it", async () => {
     await phone(b);
     await receivedFor();

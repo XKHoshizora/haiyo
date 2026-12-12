@@ -180,6 +180,19 @@ describe("nobody is labelled a person", () => {
 });
 
 describe("reading", () => {
+  it.each(["observer", "speaker"])("opening a group clears its mark or its number by reading the same messages (%s)", async (myRole) => {
+    const watching = myRole === "observer";
+    const chat = group(G1, { myRole, lastSeq: 3, readSeq: 0, unread: watching ? 0 : 2, watchSeq: watching ? 3 : undefined, attentionAfterSeq: 1 });
+    const { api } = await openApp({ sync: () => syncOf([chat], range(G1, 1, 3)) });
+    const row = () => screen.getByText(chat.title, { selector: ".row-name" }).closest("button");
+    expect(Boolean(row().querySelector(".watch-dot"))).toBe(watching);
+    expect(row().querySelector(".badge")?.textContent).toBe(watching ? undefined : "2");
+    await openChat(chat.title);
+    await elapse(600);
+    expect(api.markRead).toHaveBeenCalledWith(G1, 3);
+    expect(row().querySelector(".watch-dot, .badge")).toBeNull();
+  });
+
   it("opening a chat marks it read up to the newest seq once the tab is visible and focused", async () => {
     const { api } = await openApp();
     await openChat("小安");

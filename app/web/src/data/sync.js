@@ -406,6 +406,13 @@ export function start(
       need.sync = true;
       return;
     }
+    // A later stay needs its own window, even if the departure and the next invitation both
+    // happened while this device was away. Do not display the old messages under the new seat.
+    if (entry.joinedSeq > getModel().conversations[id]?.joinedSeq) {
+      setModel(applyGone(getModel(), id));
+      need.sync = true;
+      return;
+    }
     setModel(applyConversation(getModel(), entry));
     if (unknownMembers(getModel(), id).length > 0) need.sync = true;
     // Errands (integration part 2, seam 4): a conversation announced changed that holds an errand card still offering something has its

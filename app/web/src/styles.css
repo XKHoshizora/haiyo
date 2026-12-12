@@ -376,6 +376,7 @@ html[data-kbd="plain"][data-shell] .app { height: 100%; }
   background: var(--badge-bg); color: var(--on-accent); font-size: 12px; font-weight: 600; display: grid; place-items: center; line-height: 1;
 }
 .badge.inline { position: static; flex: none; }
+.watch-dot { flex: none; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--ink-3); }
 
 .list-col {
   width: var(--list); flex: none; display: flex; flex-direction: column; min-height: 0; min-width: 0;

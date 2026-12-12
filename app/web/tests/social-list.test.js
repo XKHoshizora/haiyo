@@ -5,9 +5,9 @@ import { describe, expect, it } from "vitest";
 import * as M from "../src/data/model.js";
 import { ME } from "../src/data/identities.js";
 import { toView } from "../src/data/viewmodel.js";
-import { convSubtitle, convTitle, listedConvs, publishBlock, unreadTotal } from "../src/state/selectors.js";
+import { convSubtitle, convTitle, listedConvs, publishBlock, unreadTotal, waitingForMe } from "../src/state/selectors.js";
 import { disclosureOf, isObserved, supervisionText, supervisorLabel } from "../src/state/social.js";
-import { ANN, AG1, BO, ME_ID, PRINCIPALS, agentPrincipal, group, syncOf, wire } from "./fixtures.js";
+import { ANN, AG1, BO, ME_ID, PRINCIPALS, agentPrincipal, group, notice, syncOf, wire } from "./fixtures.js";
 
 const AGB = "00000000-0000-4000-8000-0000000000b2"; // an Agent of BO's
 const sid = (n) => `00000000-0000-4000-8000-${String(1000 + n).padStart(12, "0")}`;
@@ -58,12 +58,113 @@ function view(conversations, messages = [], social = { enabled: true }) {
 }
 
 describe("the main list and the unread total", () => {
-  it("a group I only watch keeps its row and its unread count without adding to the tab", () => {
+  it("a group I only watch keeps its row and a mark even with an older service that sent a count", () => {
     const chat = watched(1);
     const state = view([{ ...chat, social: { ...chat.social, kind: "group" } }, visiting(2)]);
-    expect(listedConvs(state).find((c) => c.id === chat.id)?.unread).toBe(3);
+    expect(listedConvs(state).find((c) => c.id === chat.id)).toMatchObject({ unread: 0, hasNew: true });
     expect(unreadTotal(state)).toBe(2);
   });
+
+  for (const type of ["group", "agent_social"]) {
+    const entry = (id, role, fields = {}) => group(id, {
+      type, myRole: role, lastSeq: 4, readSeq: 0, joinedSeq: 1, seatVersion: 2, attentionAfterSeq: 2,
+      ...(type === "agent_social" ? { social: { ...watched(1).social, kind: "group" } } : {}),
+      ...fields,
+    });
+    it(`the two tab numbers include a member's messages and a request, never a watcher's mark (${type})`, () => {
+      const member = entry(sid(1), "speaker", { unread: 2 });
+      const watcher = entry(sid(2), "observer", { unread: 0, watchSeq: 4 });
+      const state = view([member, watcher]);
+      state.relations = { [`${BO}|${ME}`]: { status: "incoming", expiresAt: new Date(10000).toISOString() } };
+      expect(listedConvs(state).map((c) => c.id).sort()).toEqual([member.id, watcher.id]);
+      expect(state.convs[watcher.id]).toMatchObject({ unread: 0, hasNew: true });
+      expect(unreadTotal(state)).toBe(2);
+      expect(unreadTotal(state) + waitingForMe(state, 1000)).toBe(3);
+      // A stale number on a watching row must not leak into the icon even for an ordinary group.
+      state.convs[watcher.id].unread = 9;
+      expect(unreadTotal(state)).toBe(2);
+    });
+
+    it(`a new stay starts with neither the old mark nor an earlier window, even if this device missed the exit (${type})`, () => {
+      const id = sid(1);
+      const old = entry(id, "observer", { unread: 0, watchSeq: 4 });
+      const s = M.applySync(M.initial(), syncOf([old], [wire(id, 4, ANN)], PEOPLE));
+      const again = entry(id, "observer", { joinedSeq: 8, attentionAfterSeq: 8, seatVersion: 1, lastSeq: 9, readSeq: 8, unread: 0, watchSeq: 0 });
+      const back = notice(id, 9, "", { event: "member_joined", actorId: ANN, principalId: ME_ID });
+      for (const returned of [M.applySync(s, syncOf([again], [back], PEOPLE)), M.applyCatchup(s, { messages: [back] }).state]) {
+        expect(returned.messages[id].map((m) => m.seq)).toEqual([9]);
+        expect(returned.conversations[id]).toMatchObject({ joinedSeq: 8, seatVersion: 1, unread: 0, watchSeq: 0 });
+        expect(returned.stays[id]).toBe(1);
+      }
+    });
+
+    it(`a message ahead of the new seat's snapshot counts once even when its push already arrived (${type})`, () => {
+      const id = sid(1);
+      const watcher = entry(id, "observer", { unread: 0, watchSeq: 4 });
+      const member = entry(id, "speaker", { seatVersion: 3, attentionAfterSeq: 4, unread: 0 });
+      const s = M.applySync(M.initial(), syncOf([watcher], [wire(id, 4, ANN)], PEOPLE));
+      const pushed = M.applyMessage(s, wire(id, 5, ANN)).state;
+      for (const caught of [M.applyConversation(pushed, member), M.applySync(pushed, syncOf([member], [wire(id, 4, ANN)], PEOPLE))]) {
+        expect(caught.conversations[id]).toMatchObject({ position: 5, unread: 1, watchSeq: 0 });
+        expect(M.applyMessage(caught, wire(id, 5, ANN)).state.conversations[id].unread).toBe(1);
+      }
+    });
+
+    it(`a search page that gets ahead of the pushes gives a member one count and a watcher one mark (${type})`, () => {
+      const id = sid(1);
+      for (const role of ["speaker", "observer"]) {
+        const chat = entry(id, role, { readSeq: 4, unread: 0, watchSeq: 0 });
+        const s = M.applySync(M.initial(), syncOf([chat], [wire(id, 4, ANN)], PEOPLE));
+        const ahead = [wire(id, 6, ANN), wire(id, 7, AG1, "", { ack: true })];
+        // The page can meet the last held message straight away or sit beyond a hole until the fifth
+        // message arrives. That one is mine: what asks for attention in all three orders is only the sixth.
+        const fifth = wire(id, 5, ME_ID);
+        const jump = (messages) => M.openWindow(s, id, { messages }, { focusSeq: 6, n: 1 });
+        const gap = jump(ahead);
+        expect(gap.conversations[id]).toMatchObject({ position: 4, unread: 0, watchSeq: 0 });
+        for (const next of [jump([fifth, ...ahead]), M.applyMessage(gap, fifth).state, M.applyPosted(gap, fifth)]) {
+          const reading = { position: 7, unread: role === "speaker" ? 1 : 0, watchSeq: role === "observer" ? 6 : 0 };
+          expect(next.conversations[id]).toMatchObject(reading);
+          expect(M.applyMessage(next, ahead[0]).state.conversations[id]).toMatchObject(reading);
+        }
+      }
+    });
+
+    it(`reads, catch-up and a failed read respect the seat, including a promotion with the same history (${type})`, () => {
+      const id = sid(1);
+      const watcher = entry(id, "observer", { unread: 0, watchSeq: 4 });
+      const sync = { ...syncOf([watcher], [2, 3, 4].map((seq) => wire(id, seq, ANN)), PEOPLE), social: { enabled: true, groups: true } };
+      let s = M.applySync(M.initial(), sync);
+      const row = () => toView(s).convs[id];
+      s = M.setRead(s, id, 3);
+      expect(row()).toMatchObject({ unread: 0, hasNew: true });
+      s = M.markReading(s, id, 4);
+      expect(row().hasNew).toBe(false);
+      s = M.markReadDone(s, id, null);
+      expect(row().hasNew).toBe(true);
+      s = M.setRead(s, id, 4);
+      s = M.applyMessage(s, wire(id, 5, ME_ID)).state;
+      s = M.applyMessage(s, wire(id, 6, AG1, "", { ack: true })).state;
+      s = M.applyMessage(s, notice(id, 7, "", { event: "agent_pulled", ownerId: ME_ID, actorId: ME_ID })).state;
+      expect(row().hasNew).toBe(false);
+      s = M.applyMessage(s, notice(id, 8, "", { event: "agent_pulled", ownerId: ME_ID, actorId: ANN })).state;
+      expect(row()).toMatchObject({ unread: 0, hasNew: true });
+      s = M.setRead(s, id, 8);
+      s = M.applyMessage(s, wire(id, 9, ANN), { pushed: false }).state;
+      expect(row()).toMatchObject({ unread: 0, hasNew: true });
+      const member = entry(id, "speaker", { seatVersion: 3, attentionAfterSeq: 9, lastSeq: 10, unread: 1, readSeq: 8 });
+      s = M.applyConversation(s, member);
+      expect(row().unread).toBe(1);
+      s = M.applyMessage(s, wire(id, 10, ANN)).state; // Already in the new seat's count.
+      expect(row().unread).toBe(1);
+      s = M.markReadDone(M.markReading(s, id, 10), id, null);
+      expect(row().unread).toBe(1); // Reading 9 did not cover a counted message.
+      s = M.applyConversation(s, { ...watcher, seatVersion: 4, lastSeq: 10, watchSeq: 10 });
+      s = M.applyConversation(s, member); // The older answer cannot bring back a number.
+      expect(row()).toMatchObject({ unread: 0, hasNew: true });
+      expect(s.messages[id].map((m) => m.seq)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    });
+  }
 
   it("a conversation I watch is out of the list and the total, even with 3 unread; one I speak in is an ordinary row", () => {
     const state = view([watched(1), visiting(2), group("00000000-0000-4000-8000-0000000000c1")]);

@@ -141,6 +141,26 @@ describe("live pushes", () => {
     expect(box.model.conversations[G1].title).toBe("改名了");
   });
 
+  it("a seat change takes its new count on the same stay, a missed exit gets a fresh window", async () => {
+    const entry = group(G1, { myRole: "observer", seatVersion: 1, joinedSeq: 0, lastSeq: 5, unread: 0, watchSeq: 5 });
+    const t = fakeTransport({ sync: () => syncOf([entry], range(G1, 1, 5)) });
+    const { box } = run(t);
+    await settle();
+    t.handlers.conversation = () => ({ ...entry, myRole: "speaker", seatVersion: 2, attentionAfterSeq: 4, unread: 1 });
+    t.socket.emit({ type: "conversation", id: G1 });
+    await settle();
+    expect(box.model.conversations[G1]).toMatchObject({ unread: 1, watchSeq: 0, myRole: "speaker" });
+    expect(seqs(box.model, G1)).toEqual([1, 2, 3, 4, 5]);
+    const back = { ...entry, joinedSeq: 8, lastSeq: 9, watchSeq: 9 };
+    t.handlers.conversation = () => back;
+    t.handlers.sync = () => syncOf([back], [wire(G1, 9, ANN)]);
+    t.socket.emit({ type: "conversation", id: G1 });
+    await settle();
+    expect(t.log.slice(-2)).toEqual([["conversation", G1], "sync"]);
+    expect(seqs(box.model, G1)).toEqual([9]);
+    expect(box.model.conversations[G1]).toMatchObject({ unread: 0, watchSeq: 9, myRole: "observer" });
+  });
+
   it("a member nobody has named yet falls back to a full sync", async () => {
     const t = fakeTransport({ sync: twoChats });
     const NEW = "00000000-0000-4000-8000-0000000000a9";

@@ -39,9 +39,11 @@ it("the routes are wired together and creating a group from an Agent fixes that 
   const routes = app.routeList.map((r) => `${r.method} ${r.url}`);
   for (const r of WHEN_GROUPS) expect(routes).toContain(r);
   const { a, b, x, y, id } = await pair();
-  expect(await group(b, id)).toMatchObject({ type: "agent_social", myRole: "observer", creatorId: a.id, unread: 1, social: { kind: "group", participants: [x, y], paused: [] } });
-  expect((await group(a, id)).unread).toBe(0);
-  // A group I watch has a row, and the pull is unread there, but I am still only an observer.
+  const pulled = await group(b, id);
+  expect(pulled).toMatchObject({ type: "agent_social", myRole: "observer", creatorId: a.id, unread: 0, watchSeq: pulled.lastSeq, social: { kind: "group", participants: [x, y], paused: [] } });
+  expect(pulled.watchSeq).toBeGreaterThan(0);
+  expect(await group(a, id)).toMatchObject({ unread: 0, watchSeq: 0 });
+  // The pull marks only the other owner's row. Neither owner owes a read.
   expect((await api(app, b, "GET", "/api/sync")).json.unreadTotal).toBe(0);
   expect((await api(app, a, "GET", "/api/sync")).json.unreadTotal).toBe(0);
   const roster = await api(app, b, "GET", `/api/conversations/${id}/members`);
@@ -77,13 +79,30 @@ it("any watcher may pull in their own Agent, only its owner stops it and only th
   expect((await say(b, id)).status).toBe(404);
   expect((await say(a, id)).status).toBe(201);
   expect((await pull(a, id, y)).status).toBe(200);
-  expect((await group(b, id)).unread).toBe(1);
+  const back = await group(b, id);
+  expect(back).toMatchObject({ unread: 0, watchSeq: back.lastSeq, attentionAfterSeq: back.lastSeq - 1 });
   const history = await api(app, b, "GET", `/api/conversations/${id}/messages`);
   expect(history.json.messages).toHaveLength(1);
   expect((await db.query("select count(*)::int as n from memberships where conversation_id = $1 and principal_id = $2", [id, b.id])).rows[0].n).toBe(2);
 });
 
-it("the pull gives an unread dot without a phone push, live delivery ends on the last withdrawal and search starts over on return", async () => {
+it("a person in a group started with Agents counts only what came after their own seat began", async () => {
+  const { a, b, x, y, id } = await pair();
+  expect((await say(a, id)).status).toBe(201);
+  const before = await group(b, id);
+  expect(before).toMatchObject({ unread: 0, watchSeq: before.lastSeq });
+  await db.query(`update memberships set role = 'speaker', seat_version = 2, attention_after_seq = $3
+                  where conversation_id = $1 and principal_id = $2`, [id, b.id, before.lastSeq]);
+  expect((await say(a, id)).status).toBe(201);
+  const entry = await group(b, id);
+  expect(entry).toMatchObject({ myRole: "speaker", unread: 1, seatVersion: 2, attentionAfterSeq: before.lastSeq,
+    readSeq: before.readSeq, social: { kind: "group", participants: [x, y] } });
+  expect(entry.watchSeq).toBeUndefined();
+  expect((await api(app, b, "GET", `/api/conversations/${id}`)).json).toEqual(entry);
+  expect((await api(app, b, "GET", "/api/sync")).json.unreadTotal).toBe(1);
+});
+
+it("the pull gives a quiet mark without a phone push, live delivery ends on the last withdrawal and search starts over on return", async () => {
   const { a, b, y, id } = await pair();
   const pulls = await db.query<MessageRow>(`select ${MESSAGE_COLUMNS} from messages m where m.conversation_id = $1 and m.body ->> 'event' = 'agent_pulled'`, [id]);
   expect(pulls.rowCount).toBe(2);

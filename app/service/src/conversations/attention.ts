@@ -1,0 +1,19 @@
+/**
+ * A read can be behind a join, and a person can see history from before they were a member. Neither
+ * changes the other. Use the same lower bound for a message asking for attention at posting and when
+ * counting later. Reading the optional field by key keeps the statement valid even with 132 taken back
+ * (the sync and badge reads in the 113 and 123 rollback tests). PostgreSQL's greatest ignores nulls.
+ */
+export const attentionAfterSql = (seat: "me" | "ms"): string =>
+  `greatest(${seat}.joined_seq, (to_jsonb(${seat}) ->> 'attention_after_seq')::bigint)`;
+
+export const unreadAfterSql = (seat: "me" | "ms"): string => `greatest(${seat}.read_seq, ${attentionAfterSql(seat)})`;
+
+/** Only the stays, never the phones or any part of the message. The same predicate also serves a
+ * stored message announced without the insert result (for example a recovered post). The exit notice
+ * ends a stay, and cannot itself ring. A later stay must never stand in for the one that saw the post. */
+export const alertSeatsSql = `array(
+  select ms.id from memberships ms join principals p on p.id = ms.principal_id and p.kind = 'human'
+   where ms.conversation_id = m.conversation_id and ms.principal_id <> m.sender_id
+     and ms.role = 'speaker' and m.seq > ${unreadAfterSql("ms")} and (ms.left_seq is null or m.seq <= ms.left_seq)
+)`;

@@ -1776,6 +1776,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
       canSend: conv.canSend,
       hold: holdOf(conv, social, people),
       unread: conv.unread,
+      hasNew: conv.watchSeq > conv.readSeq,
       readSeq: conv.readSeq,
       lastSeq: conv.lastSeq,
       peerReadSeq: conv.peerReadSeq,
