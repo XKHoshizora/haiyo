@@ -8,7 +8,8 @@
 // - when it closes (in the same commit, its inert gone first), the focus goes back to its opener (`returnTo()`, else where the focus
 //   was) if that is still shown, else to the nearest place left of where it sat, else to the page's heading — never to <body>;
 // - Back closes it and nothing else: it owns one history entry at the address of the page under it (state/appHistory.js).
-// Each layer node is drawn straight in document.body (a portal), so that everything else there can be made inert.
+// Each layer node is drawn straight in document.body (a portal), so that everything else there can be made inert — but one that cannot be
+// (`inPage`: the owner's model selector draws its menu inside its own element), around which everything beside its ancestors is.
 // Why not `<dialog>` + showModal(): its top layer would sit over the toast and over the pickers a dialog opens (portalled lists,
 // menus), and lifting those into the top layer needs `popover` (Safari 17); `inert` gives the same inert page on our floor.
 import { useLayoutEffect, useRef } from "react";
@@ -45,6 +46,19 @@ function settleInert() {
   const children = [...document.body.children];
   const upTo = keep ? children.indexOf(keep) : -1;
   const want = new Set(children.slice(0, Math.max(upTo, 0)).filter((el) => !el.hasAttribute("data-live") && el.tagName !== "SCRIPT"));
+  // A layer that lives inside the page (`inPage`: a component's own menu, which cannot be drawn in the body): everything beside it and
+  // beside each of its ancestors, up to the body, is inert too — but what holds an open layer.
+  const nodes = stack.map((layer) => layer.node);
+  for (const layer of stack) {
+    if (!layer.inPage) continue;
+    for (let el = layer.node; el?.parentElement && el !== document.body; el = el.parentElement) {
+      for (const sibling of el.parentElement.children) {
+        if (sibling === el || sibling.hasAttribute("data-live") || sibling.tagName === "SCRIPT" || nodes.some((node) => sibling.contains(node))) continue;
+        if (el.parentElement === document.body && children.indexOf(sibling) > upTo) continue;
+        want.add(sibling);
+      }
+    }
+  }
   for (const el of madeInert) {
     if (want.has(el)) continue;
     el.removeAttribute("inert");
@@ -99,9 +113,9 @@ let listening = false;
  * Makes the box `ref` a modal layer while `active`. `onClose()`: what closes it (Esc, Back; the owner decides); `returnTo()`: where
  * the focus goes when it closes (else where the focus was before); `held()`: true while it may not be left (Esc does nothing and
  * Back is caught again); `history`: false for a layer whose entry is kept elsewhere (the viewer's); `autofocus`: false when the
- * caller moves the focus in itself.
+ * caller moves the focus in itself; `inPage`: the box lives inside the page, not in the body (what is beside it is made inert instead).
  */
-export function useLayer(ref, { onClose, returnTo = null, held = null, active = true, history = true, autofocus = true }) {
+export function useLayer(ref, { onClose, returnTo = null, held = null, active = true, history = true, autofocus = true, inPage = false }) {
   const latest = useRef(null);
   latest.current = { onClose, returnTo, held };
   const id = useRef(null);
@@ -121,7 +135,7 @@ export function useLayer(ref, { onClose, returnTo = null, held = null, active = 
     // Where the opener sits (its list, its section, its column…): where the focus goes if the opener is gone when this closes.
     const anchors = anchorsOf(previous);
     const neighbours = neighboursOf(previous);
-    const layer = { node, close: () => latest.current.onClose?.(), held: () => Boolean(latest.current.held?.()) };
+    const layer = { node, inPage, close: () => latest.current.onClose?.(), held: () => Boolean(latest.current.held?.()) };
     stack.push(layer);
     if (stack.length === 1) lockDocument();
     settleInert();

@@ -14,7 +14,7 @@ import { BRAND_PATHS, SITE_MARK } from "../src/ui/brandPaths.js";
 import { publicProvider } from "../src/data/model.js";
 import { click, flush, inMain, installBrowser, mainText, openApp } from "./harness.jsx";
 import { optionsOf } from "./select-helpers.js";
-import { activeRow, checkedRow, pickerList, pickerPanel, pickerRow, pickerRows, pickerSearch, pickerTabs, pickerTabsShown, rowName, rowNote, rowText, shownTab, showTab, typeInPicker } from "./model-select-helpers.js";
+import { activeRow, checkedRow, pickerList, pickerPanel, pickerRow, pickerRows, pickerSearch, pickerTabs, pickerTabsShown, rowMarks, rowName, rowNote, rowText, shownTab, showTab, typeInPicker } from "./model-select-helpers.js";
 
 beforeEach(installBrowser);
 afterEach(() => {
@@ -65,8 +65,8 @@ const nameOf = rowName;
 const groups = () => pickerTabsShown(rowText);
 /** A row by its name, on whichever tab holds it. */
 const rowOf = (name) => pickerRow(name);
-/** The marks under a row's name, in order (its words: 免费 · 看图 · …). */
-const marksOf = (name) => rowNote(rowOf(name)).split(" · ").filter(Boolean);
+/** The marks of a row, in order (each one's word: 免费, 看图, …). */
+const marksOf = (name) => rowMarks(rowOf(name));
 const chooseModel = async (name) => {
   await openPicker();
   await click(rowOf(name));
@@ -100,8 +100,9 @@ describe("the model picker", () => {
       [SITE, ["小模型", "大模型"]],
       [OWN, ["gpt-x", "plain", "(tiny)"]],
     ]);
-    expect(rowNote(rowOf("小模型"))).toBe("免费 · 工具");
-    expect(rowNote(rowOf("大模型"))).toBe("需余额 · 看图 · 思考 · 工具");
+    expect(marksOf("小模型")).toEqual(["免费", "工具"]);
+    expect(marksOf("大模型")).toEqual(["需余额", "看图", "思考", "工具"]);
+    expect(rowNote(rowOf("小模型"))).toBe("");
     expect(rowNote(rowOf("tiny"))).toBe("上下文太小");
     expect(rowOf("tiny").getAttribute("aria-disabled")).toBe("true");
   });
@@ -465,23 +466,85 @@ describe("where the list opens (the selector's own placement)", () => {
 });
 
 describe("searching", () => {
-  it("finds the letters typed in order in a model's name, its id or its provider's name, in any case, across every tab in one list (the rail keeps the tab it was on)", async () => {
+  it("finds the letters typed in order in a model's name, its id or its provider's name, in any case; the menu looks as when browsing, filtered: the rail keeps the sources with a match, the list the matches of the one shown", async () => {
     await openForm();
     await openPicker();
     await typeSearch("GPT");
-    expect(groups()).toEqual([[null, ["gpt-x"]]]);
-    expect(shownTab()).toBe(SITE);
+    expect(groups()).toEqual([[OWN, ["gpt-x"]]]);
+    // The site's tab, which has none, is hidden; the source with one is shown in its place.
+    expect(shownTab()).toBe(OWN);
     await typeSearch("paid-1");
-    expect(groups()).toEqual([[null, ["大模型"]]]);
+    expect(groups()).toEqual([[SITE, ["大模型"]]]);
     await typeSearch("openai");
-    expect(groups()).toEqual([[null, ["gpt-x", "plain", "(tiny)"]]]);
+    expect(groups()).toEqual([[OWN, ["gpt-x", "plain", "(tiny)"]]]);
     await typeSearch("pl 我的");
-    expect(groups()).toEqual([[null, ["plain"]]]);
+    expect(groups()).toEqual([[OWN, ["plain"]]]);
     // Abbreviations too (the letters in order).
     await typeSearch("gx");
-    expect(groups()).toEqual([[null, ["gpt-x"]]]);
+    expect(groups()).toEqual([[OWN, ["gpt-x"]]]);
     await typeSearch("");
     expect(groups().map(([tab]) => tab)).toEqual([SITE, OWN]);
+  });
+
+  it("a search matching in two sources: both tabs kept, each showing its own matches (another tab pressed shows its own), no source words on the rows; cleared, every tab is back and the one shown before", async () => {
+    const providers = [providerOf(P1, { models: [{ name: "big-x", vision: false, pdf: false, reasoning: false, contextTokens: 64000 }, { name: "plain", vision: false, pdf: false, reasoning: false, contextTokens: 16000 }] })];
+    await openForm({ models: { ...MODELS, siteModels: [...SITE_MODELS, { id: "big-site", label: "big-one", tier: "free", vision: false, pdf: false, reasoning: [], contextTokens: 32000, tools: false }] }, providers });
+    await openPicker();
+    showTab(OWN);
+    await typeSearch("big");
+    expect(pickerTabs().map((t) => t.getAttribute("aria-label"))).toEqual([SITE, OWN]);
+    // The one shown has a match: it stays shown, its matches only.
+    expect(shownTab()).toBe(OWN);
+    expect(pickerRows().map(nameOf)).toEqual(["big-x"]);
+    showTab(SITE);
+    expect(pickerRows().map(nameOf)).toEqual(["big-one"]);
+    expect(pickerList().textContent).not.toMatch(/Haiyo|我的/);
+    // The gear stays.
+    expect(within(pickerPanel()).getByRole("button", { name: "管理供应商" })).toBeTruthy();
+    await typeSearch("");
+    expect(pickerTabs().map((t) => t.getAttribute("aria-label"))).toEqual([SITE, OWN]);
+    expect(shownTab()).toBe(OWN);
+    expect(pickerRows().map(nameOf)).toEqual(["big-x", "plain"]);
+  });
+
+  it("while searching the keyboard goes over the rows shown only (the other sources' matches, hidden, are passed over), and Enter takes the one it is on", async () => {
+    const providers = [providerOf(P1, { models: [{ name: "big-x", vision: false, pdf: false, reasoning: false, contextTokens: 64000 }, { name: "big-y", vision: false, pdf: false, reasoning: false, contextTokens: 64000 }] })];
+    await openForm({ models: { ...MODELS, siteModels: [...SITE_MODELS, { id: "big-site", label: "big-one", tier: "free", vision: false, pdf: false, reasoning: [], contextTokens: 32000, tools: false }] }, providers });
+    await openPicker();
+    showTab(OWN);
+    await typeSearch("big");
+    expect(nameOf(activeRow())).toBe("big-x");
+    await key(search(), "ArrowDown");
+    expect(nameOf(activeRow())).toBe("big-y");
+    expect(search().getAttribute("aria-activedescendant")).toBe(activeRow().id);
+    // Round, never onto big-one (Haiyo 提供's, hidden here).
+    await key(search(), "ArrowDown");
+    expect(nameOf(activeRow())).toBe("big-x");
+    await key(search(), "ArrowUp");
+    expect(nameOf(activeRow())).toBe("big-y");
+    await key(search(), "Enter");
+    expect(modelBox().textContent).toBe("big-y");
+  });
+
+  it("while searching, ↑ / ↓ on a tab go over the tabs with a match only", async () => {
+    const plainModel = (name) => ({ name, vision: false, pdf: false, reasoning: false, contextTokens: 64000 });
+    const providers = [
+      providerOf(P1, { name: "甲站", models: [plainModel("big-x")] }),
+      providerOf("00000000-0000-4000-8000-0000000000e2", { name: "乙站", models: [plainModel("small")] }),
+      providerOf("00000000-0000-4000-8000-0000000000e3", { name: "丙站", models: [plainModel("big-z")] }),
+    ];
+    await openForm({ models: NO_SITE, providers });
+    await openPicker();
+    await typeSearch("big");
+    expect(pickerTabs().map((t) => t.getAttribute("aria-label"))).toEqual(["甲站", "丙站"]);
+    const tab = (name) => pickerTabs().find((t) => t.getAttribute("aria-label") === name);
+    tab("甲站").focus();
+    await key(tab("甲站"), "ArrowDown");
+    expect(shownTab()).toBe("丙站");
+    expect(document.activeElement).toBe(tab("丙站"));
+    expect(pickerRows().map(nameOf)).toEqual(["big-z"]);
+    await key(tab("丙站"), "ArrowDown");
+    expect(shownTab()).toBe("甲站");
   });
 
   it("nothing matches: 没有匹配的模型, and Enter chooses nothing", async () => {
@@ -490,6 +553,9 @@ describe("searching", () => {
     await typeSearch("zzz");
     expect(pickerRows()).toEqual([]);
     expect(within(listbox()).getByRole("status").textContent).toBe("没有匹配的模型");
+    // No source has one: the rail holds none of them (its gear stays).
+    expect(pickerTabs()).toEqual([]);
+    expect(within(pickerPanel()).getByRole("button", { name: "管理供应商" })).toBeTruthy();
     await key(search(), "Enter");
     expect(listbox()).not.toBeNull();
     expect(modelBox().textContent).toBe("请选择模型");
@@ -533,6 +599,29 @@ describe("the marks under a model's name", () => {
       showTab(tab);
       expect(listbox().textContent).not.toMatch(/联网/);
     }
+    // Each kind of mark has its own column, so the marks line up from row to row (a provider's rows give no room to a price).
+    const columns = (name) => [...rowOf(name).querySelectorAll("[data-col]")].map((m) => m.dataset.col);
+    expect(columns("小模型")).toEqual(["price", "vision", "reasoning", "tools"]);
+    expect(columns("plain")).toEqual(["vision", "reasoning", "tools"]);
+  });
+
+  it("the marks are the icons of ModelMarks, after the name (and the level pill), before the radio mark; their legend under the list says the abilities of the rows shown", async () => {
+    await openForm();
+    await openPicker();
+    const row = rowOf("大模型");
+    const order = [".ams-text", ".model-marks", ".ams-dot"].map((sel) => [...row.children].indexOf(row.querySelector(`:scope > ${sel}`)));
+    expect(order).toEqual([...order].sort((x, y) => x - y));
+    expect(order.every((at) => at >= 0)).toBe(true);
+    // An ability is its icon, named by its word (read with the row); the money its word.
+    const vision = row.querySelector('.model-mark[aria-label="看图"]');
+    expect(vision.getAttribute("role")).toBe("img");
+    expect(vision.querySelector("svg")).not.toBeNull();
+    expect(row.querySelector(".model-mark-paid").textContent).toBe("需余额");
+    const legend = () => pickerPanel().querySelector(":scope > .model-legend");
+    expect(legend().textContent).toBe("看图思考工具");
+    showTab(OWN);
+    // gpt-x thinks; plain and tiny say nothing of anything.
+    expect(legend().textContent).toBe("思考");
   });
 
   it("a provider's model never says a price", async () => {
@@ -615,7 +704,7 @@ describe("one provider, several interfaces", () => {
     expect(nameOf(activeRow())).toBe("gpt-x");
     // Searching finds it by its name and by its provider's, and it still says why.
     await typeSearch("o9");
-    expect(groups()).toEqual([[null, ["(o9-pro)"]]]);
+    expect(groups()).toEqual([[RELAY, ["(o9-pro)"]]]);
     expect(rowNote(rowOf("o9-pro"))).toBe(OFF);
   });
 
@@ -749,6 +838,72 @@ describe("one provider, several interfaces", () => {
   });
 });
 
+describe("the page's decoration of the selector's menu (logos, a thin scrollbar, the gear)", () => {
+  it("the rail shows logos: the app's own for Haiyo 提供, an official provider's by its address, else by its name, else the first character of its name (我的 aside); the rows their brand's logo", async () => {
+    const plainModel = (name) => ({ name, vision: false, pdf: false, reasoning: false, contextTokens: 64000 });
+    const providers = [
+      providerOf(P1, { name: "主力", baseUrl: "https://api.anthropic.com/v1", models: [plainModel("house-a")] }),
+      providerOf("00000000-0000-4000-8000-0000000000e2", { name: "我的 OpenAI", models: [plainModel("gpt-x")] }),
+      providerOf("00000000-0000-4000-8000-0000000000e3", { name: "我的中转站", baseUrl: "https://relay.example.com/v1", models: [plainModel("house-b")] }),
+    ];
+    await openForm({ providers });
+    await openPicker();
+    const tab = (name) => pickerTabs().find((t) => t.getAttribute("aria-label") === name);
+    expect(tab(SITE).querySelector("img.brand-mark")).not.toBeNull();
+    expect(tab(SITE).dataset.logo).toBe("site");
+    expect(tab("主力").querySelector("[data-brand]").dataset.brand).toBe("claude");
+    expect(tab("我的 OpenAI").querySelector("[data-brand]").dataset.brand).toBe("openai");
+    expect(tab("我的中转站").querySelector("[data-brand]")).toBeNull();
+    expect(tab("我的中转站").textContent).toBe("中");
+    // (Named by the provider's whole name, its logo or initial aside.)
+    expect(tab("主力").getAttribute("title")).toBe("主力");
+    expect(rowOf("gpt-x").querySelector(".model-select-logo [data-brand]").dataset.brand).toBe("openai");
+    expect(rowOf("house-a").querySelector(".model-select-logo [data-brand]").dataset.brand).toBe("generic");
+    expect(rowOf("小模型").querySelector(".model-select-logo [data-brand]").dataset.brand).toBe("generic");
+  });
+
+  it("the gear (管理供应商) stands at the foot of the rail, outside its tabs; pressed, the menu closes and Settings › 模型供应商 opens", async () => {
+    await openForm();
+    await openPicker();
+    const gear = within(pickerPanel()).getByRole("button", { name: "管理供应商" });
+    expect(gear.closest(".ams-grid")).not.toBeNull();
+    expect(gear.closest('[role="tablist"]')).toBeNull();
+    expect(pickerTabs()).not.toContain(gear);
+    // Enter on it presses it, never the row the keyboard is on.
+    gear.focus();
+    fireEvent.keyDown(gear, { key: "Enter" });
+    await flush();
+    expect(modelBox().textContent).toBe("请选择模型");
+    await click(gear);
+    expect(pickerPanel()).toBeNull();
+    expect(screen.getByRole("heading", { name: "模型供应商" })).toBeTruthy();
+  });
+
+  it("a thin thumb at the list's right while it can scroll (sized and placed by what is shown of it), none while all of it is shown", async () => {
+    await openForm();
+    await openPicker();
+    const list = pickerList();
+    const thumb = () => list.parentElement.querySelector(":scope > .model-select-thumb");
+    expect(thumb().hidden).toBe(true);
+    Object.defineProperty(list, "clientHeight", { configurable: true, value: 100 });
+    Object.defineProperty(list, "scrollHeight", { configurable: true, value: 400 });
+    Object.defineProperty(list, "scrollTop", { configurable: true, writable: true, value: 150 });
+    fireEvent.scroll(list);
+    expect(thumb().hidden).toBe(false);
+    expect(thumb().getAttribute("aria-hidden")).toBe("true");
+    expect(thumb().style.getPropertyValue("--thumb-h")).toBe("25px");
+    expect(thumb().style.getPropertyValue("--thumb-top")).toBe(`${(150 / 300) * 75}px`);
+  });
+
+  it("a disabled row's reason is under its name in full (it wraps; its title too)", async () => {
+    await openForm();
+    await openPicker();
+    expect(rowOf("tiny").querySelector(".ams-text > .ams-small").getAttribute("title")).toBe("上下文太小");
+    const css = readFileSync(resolve(__dirname, "../src/styles.css"), "utf8");
+    expect(css).toMatch(/\.model-select \.ams-row\[aria-disabled="true"\] \.ams-text > \.ams-small \{[^}]*white-space: normal; overflow: visible; text-overflow: clip;/);
+  });
+});
+
 describe("on a phone (under 480 px): a sheet at the bottom of the screen", () => {
   // (And the selector's own reduced-motion question: a closed menu goes at once, tests/setup.js.)
   const PHONE = ["(max-width: 480px)", "(max-width: 640px)", "(max-width: 860px)", "(max-width: 1280px)", "(prefers-reduced-motion:reduce)"];
@@ -778,8 +933,8 @@ describe("on a phone (under 480 px): a sheet at the bottom of the screen", () =>
     // nothing with a fixed width wider than a phone.
     const css = readFileSync(resolve(__dirname, "../src/styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     const phone = css.slice(css.indexOf("@media (max-width: 480px) {\n  .model-select-scrim"));
-    const rule = (selector) => new RegExp(`${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`).exec(phone)?.[1] ?? "";
-    const sheet = rule(".model-select .ams-popup.ams-multi");
+    const rule = (selector) => new RegExp(`\\n\\s*${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`).exec(phone)?.[1] ?? "";
+    const sheet = rule(".model-select .ams-popup.ams-multi, .model-select .ams-popup.ams-side") + rule(".model-select .ams-popup.ams-multi");
     for (const decl of ["left: 0 !important", "right: 0 !important", "top: auto !important", "width: auto !important", "max-width: none !important"]) expect(sheet).toContain(decl);
     expect(sheet).toMatch(/bottom: var\(--sheet-bottom, 0px\) !important/);
     expect(sheet).toMatch(/padding:[^;]*safe-area-inset-bottom/);
@@ -790,6 +945,15 @@ describe("on a phone (under 480 px): a sheet at the bottom of the screen", () =>
     expect(railRule).toContain("contain: none");
     const block = phone.slice(0, phone.indexOf("\n}\n"));
     for (const [, px] of block.matchAll(/(?:^|[;{\s])(?:min-)?width:\s*(\d+)px/g)) expect(Number(px)).toBeLessThanOrEqual(320);
+  });
+
+  it("a search filters the row of tabs as on a desktop: the sources without a match are hidden", async () => {
+    await openForm();
+    await click(modelBox());
+    await typeSearch("gpt");
+    expect(pickerTabs().map((t) => t.getAttribute("aria-label"))).toEqual([OWN]);
+    expect(pickerRows().map(nameOf)).toEqual(["gpt-x"]);
+    expect(within(pickerPanel()).getByRole("button", { name: "管理供应商" })).toBeTruthy();
   });
 
   it("a model with no level to choose: chosen, saved, both closed", async () => {

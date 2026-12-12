@@ -5,7 +5,7 @@ import { MODEL_GONE, modelUnavailableText } from "../data/errorTexts.js";
 import { Btn, Notice, Reason } from "../ui/primitives.jsx";
 import { ModelBrand } from "../ui/ModelBrand.jsx";
 import { abilityMarks, reportedOf } from "../ui/ModelMarks.jsx";
-import { brandOf, providerBrandOf } from "../ui/modelBrands.js";
+import { brandOf, brandOfAddress, providerBrandOf } from "../ui/modelBrands.js";
 import { SITE_MARK } from "../ui/brandPaths.js";
 import { ModelSelect } from "./ModelSelect.jsx";
 import { refusalText, settled, useAction } from "./useAction.js";
@@ -153,6 +153,8 @@ export function modelChoices(state) {
   const providers = Object.values(state.providers).map((p) => ({
     id: p.id,
     name: p.name,
+    // Where it is called (its base address and each interface's): what says whose official service it is (its logo in the picker).
+    addresses: [p.baseUrl, ...(p.endpoints ?? []).map((e) => e.baseUrl)].filter((a) => typeof a === "string"),
     models: p.models.map((m) => {
       const model = { source: "provider", providerId: p.id, model: m.name };
       const tooSmall = Number.isFinite(m.contextTokens) && m.contextTokens <= limit;
@@ -204,22 +206,25 @@ const rowOfChoice = (choice) => ({
 /** What the site's own models are called in the picker: its first tab. */
 export const SITE_GROUP_LABEL = `${PRODUCT_NAME} 提供`;
 
-/** A provider's mark in the picker's rail: the brand its name says (a leading 我的 aside), else the one brand all its models with a brand share; else none. */
+/**
+ * A provider's logo in the picker's rail: the brand whose official address one of its interfaces is (`brandOfAddress`), else the brand its
+ * name says (a leading 我的 aside); else none — the first character of its name stands instead.
+ */
 function providerBrand(provider) {
-  const brands = new Set(provider.models.map((m) => m.brand).filter(Boolean));
-  return providerBrandOf(provider.name) ?? (brands.size === 1 ? [...brands][0] : null);
+  return provider.addresses.map(brandOfAddress).find(Boolean) ?? providerBrandOf(provider.name) ?? null;
 }
 
 /**
  * The picker's groups (its rail's tabs) in the order the Agent form always had: the site's models, Haiyo 提供 (or what it says
- * when the site's models cannot be read or are none; its tab's mark a speech bubble, `SITE_MARK`), then one group per provider, 我的供应商 ·
- * <name> (its tab named by the provider, with the provider's brand), or one 我的供应商 saying there is none, or that they cannot be read. Only what is offered is listed: a
+ * when the site's models cannot be read or are none; its tab's logo the app's own, `SITE_MARK` what the selector itself would draw), then one
+ * group per provider, 我的供应商 · <name> (its tab named by the provider, with its brand's logo), or one 我的供应商 saying there is none, or
+ * that they cannot be read. Only what is offered is listed: a
  * current model no longer offered (a site model taken off the shelf, one gone) has no row; the picker's button still names it.
  * `sources`: `useModelSources()` (its `choices.site` may be narrowed).
  */
 export function pickerGroups(sources) {
   const { site, providers } = sources.choices;
-  const siteGroup = { id: "site", label: SITE_GROUP_LABEL, mark: SITE_MARK, empty: sources.modelsKnown ? "尚未开放" : "暂时读取不到", options: sources.modelsKnown ? site.map(rowOfChoice) : [] };
+  const siteGroup = { id: "site", label: SITE_GROUP_LABEL, mark: SITE_MARK, logo: "site", empty: sources.modelsKnown ? "尚未开放" : "暂时读取不到", options: sources.modelsKnown ? site.map(rowOfChoice) : [] };
   if (!sources.providersKnown || providers.length === 0) {
     return [siteGroup, { id: "providers", label: "我的供应商", empty: sources.providersKnown ? "还没有添加供应商" : "暂时读取不到", options: [] }];
   }
@@ -328,8 +333,8 @@ export const PROVIDERS_PAGE = { section: "settings", settingsPage: "providers", 
 /**
  * The model field of the Agent form: the picker (`ModelSelect`) with its groups, Haiyo 提供 (each model 免费 or 需余额)
  * and 我的供应商 (one per provider, its models); a notice leading to Settings › 模型供应商 when nothing at all can be chosen; the
- * privacy notice beside it. `required`: the form cannot be sent without a model (said to assistive technology). `options`: `choiceList(sources, …)`; `value`: the chosen key; `onChange(key)`. (No
- * 管理供应商 under its list: leaving for it would drop what the form holds.) `focus`: the picker takes the focus once it
+ * privacy notice beside it. `required`: the form cannot be sent without a model (said to assistive technology). `options`: `choiceList(sources, …)`; `value`: the chosen key; `onChange(key)`. Its
+ * gear leads to Settings › 模型供应商, as every picker's (the owner's ruling, 2026-12-13, though leaving drops what the form holds). `focus`: the picker takes the focus once it
  * is shown (`openModelChoice` sent me here), then `onFocused()` — called too when what can be chosen is read and no picker
  * is shown (nothing to choose), so the asked focus never waits for a later form.
  */
@@ -367,6 +372,7 @@ export function ModelPicker({ sources, options, value, onChange, required = fals
         current={chosen && { name: chosen.stale ? chosen.label : chosen.name }}
         placeholder="请选择模型"
         groups={groups}
+        onManage={addProvider}
         onChange={onChange}
       />
     );
@@ -423,10 +429,9 @@ export const everywhereNote = (name) => `换好后，${name}在所有会话里�
  * is toasted in the update's own words, the menu goes back to the Agent's model and level, and the button shows the stored model again.
  * Nothing for an Agent not mine or not loaded; a deleted one's model is a plain label.
  * `shown`: {name, brand} the button always says (a reply's line: the model that reply used), not the Agent's model;
- * `note`: what choosing here means beyond this place (`everywhereNote` in a group); `manage`: 管理供应商 under it (where there is room:
- * the details panel; the selector's menu has no place for it).
+ * `note`: what choosing here means beyond this place (`everywhereNote` in a group). Its gear leads to Settings › 模型供应商.
  */
-export function AgentModelSwitch({ agentId, shown = null, note = null, manage = false }) {
+export function AgentModelSwitch({ agentId, shown = null, note = null }) {
   const { state, dispatch, actions } = useStore();
   const agent = state.agents[agentId];
   // How many times it was opened: each opening reads what can be chosen afresh, and offers nothing until that read answered.
@@ -525,7 +530,7 @@ export function AgentModelSwitch({ agentId, shown = null, note = null, manage = 
       busy={saving !== null}
       effort={effort}
       reset={refusals}
-      footer={manage ? <Btn small variant="text" onClick={() => dispatch({ type: "nav", patch: PROVIDERS_PAGE })}>管理供应商</Btn> : null}
+      onManage={() => dispatch({ type: "nav", patch: PROVIDERS_PAGE })}
       onOpen={open}
       onChange={choose}
     />

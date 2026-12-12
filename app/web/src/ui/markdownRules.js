@@ -128,8 +128,9 @@ export const APP_CLASSES = new Set(
   msg-whisper whisper whisper-head whisper-text whisper-actions whisper-done whisper-dot whisper-hits whisper-hit whisper-hit-meta whisper-hit-text whisper-hit-more folded
   whisper-folded whisper-summary whisper-top whisper-fold whisper-failed whisper-open
   memory-room memory-head memory-add memory-add-line memory-add-vault memory-rows memory-row memory-body memory-text memory-source memory-actions memory-open memory-stale memory-switches memory-catch-up memory-vault
-  model-brand model-select model-select-foot model-select-scrim model-level-layer model-level-scrim model-level-sheet model-level-title model-level-model
-  model-level-list model-level-option ams-popup ams-multi ams-grid ams-rail ams-tab ams-pane ams-list ams-row ams-search model-chevron model-scrim
+  model-brand model-select model-select-scrim model-select-logo model-select-thumb model-select-manage model-legend ams-popup ams-multi ams-side ams-slider
+  ams-grid ams-rail ams-tab ams-pane ams-list ams-row ams-search ams-icon ams-text ams-small ams-summary ams-ends ams-track ams-fill ams-thumb ams-ticks
+  model-chevron model-scrim
   model-check model-reason model-marks model-marks-row model-mark model-mark-ability model-mark-icon model-mark-text model-mark-free model-mark-paid model-price-word model-gap tools-unknown level-checks level-boxes side-model
   select-trigger select-label select-pop select-list select-option
   handle-input handle-prefix

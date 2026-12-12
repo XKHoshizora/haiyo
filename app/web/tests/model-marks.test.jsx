@@ -11,7 +11,7 @@ import { ModelSelect, rowDescription } from "../src/pages/ModelSelect.jsx";
 import { modelChoices, pickerGroups } from "../src/pages/ModelPicker.jsx";
 import { ABILITIES, ModelMarks, abilityMarks } from "../src/ui/ModelMarks.jsx";
 import { parseCss, read, rulesFor } from "./css-rules.js";
-import { pickerRow, rowName, rowNote, typeInPicker } from "./model-select-helpers.js";
+import { pickerPanel, pickerRow, rowMarks, rowName, typeInPicker } from "./model-select-helpers.js";
 
 afterEach(cleanup);
 
@@ -43,8 +43,8 @@ const openPicker = () => {
   fireEvent.click(screen.getByRole("button", { name: "模型" }));
 };
 const row = (name) => pickerRow(name);
-/** The marks under a row's name, in order. */
-const marksUnder = (name) => rowNote(row(name)).split(" · ").filter(Boolean);
+/** The marks of a row in the picker, in order (each one's word). */
+const marksUnder = (name) => rowMarks(row(name));
 /** The real marks of an element (a gap that only keeps a column's room is not one). */
 const marks = (el) => [...el.querySelectorAll(".model-mark:not(.model-gap)")];
 const wordsOf = (el) => marks(el).map((m) => m.querySelector(".model-mark-text")?.textContent ?? m.textContent);
@@ -262,9 +262,13 @@ describe("the picker's rows (the words under a model's name)", () => {
     expect(marksUnder("没说的")).toEqual(["免费"]);
   });
 
-  it("the words under a name: the money first, then the abilities in the table's order, whatever order they come in; why a row cannot be chosen instead of them", () => {
-    expect(rowDescription({ name: "x", marks: ["tools", "vision", "free"] })).toBe("免费 · 看图 · 工具");
-    expect(rowDescription({ name: "x", marks: [] })).toBeUndefined();
+  it("in the picker the marks are icons (the money its word), in the table's order whatever order they come in, named by their words; under a name only why a row cannot be chosen", () => {
+    render(<ModelSelect label="模型" groups={[{ id: "g", label: "组", empty: "无", options: [{ key: "a", name: "甲", marks: ["tools", "vision", "free"] }] }]} onChange={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "模型" }));
+    expect(marksUnder("甲")).toEqual(["免费", "看图", "工具"]);
+    expect(row("甲").querySelector('.model-mark[aria-label="看图"] svg')).not.toBeNull();
+    expect(pickerPanel().querySelector(".model-legend").textContent).toBe("看图工具");
+    expect(rowDescription({ name: "x", marks: ["tools", "vision", "free"] })).toBeUndefined();
     expect(rowDescription({ name: "x", marks: ["vision"], disabled: true, reason: "上下文太小" })).toBe("上下文太小");
   });
 
@@ -295,7 +299,7 @@ describe("the stylesheet", () => {
     expect(decl(".model-marks")).toMatchObject({ flex: "none" });
     expect(decl(".model-mark")).toMatchObject({ "white-space": "nowrap" });
     const css = read("src/styles.css").replace(/\/\*[\s\S]*?\*\//g, "");
-    const block = css.slice(css.indexOf(".model-marks {"), css.indexOf(".model-marks-row {"));
+    const block = css.slice(css.indexOf("\n.model-marks {"), css.indexOf("\n.model-marks-row {"));
     expect(block).not.toMatch(/(^|[^-])width:\s*\d+px/);
   });
 });

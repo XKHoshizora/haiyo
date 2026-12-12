@@ -12,7 +12,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { ModelSelector } from "../src/ui/AiModelSelector.jsx";
 import { BRAND_PATHS, SITE_MARK, brandPath, pathOfIcon, silhouetteOf } from "../src/ui/brandPaths.js";
 import { messageCircleData } from "../src/icons.js";
-import { bareProviderName, providerBrandOf } from "../src/ui/modelBrands.js";
+import { BRANDS, BRAND_HOSTS, bareProviderName, brandOfAddress, providerBrandOf } from "../src/ui/modelBrands.js";
 import { pickerPanel, pickerRows, pickerSearch, rowName, typeInPicker } from "./model-select-helpers.js";
 
 afterEach(cleanup);
@@ -138,6 +138,21 @@ describe("the site's mark and a provider's", () => {
     expect(providerBrandOf("我的中转站")).toBeNull();
     expect(providerBrandOf("my-openai")).toBeNull();
     expect(providerBrandOf("")).toBeNull();
+  });
+});
+
+describe("an official provider's address", () => {
+  it("says its brand (the host or a subdomain of it), only for brands with a logo; anything else says none", () => {
+    expect(brandOfAddress("https://api.anthropic.com/v1")).toBe("claude");
+    expect(brandOfAddress("https://generativelanguage.googleapis.com/v1beta")).toBe("gemini");
+    expect(brandOfAddress("https://api.openai.com/v1")).toBe("openai");
+    expect(brandOfAddress("https://api.deepseek.com")).toBe("deepseek");
+    expect(brandOfAddress("https://dashscope.aliyuncs.com/compatible-mode/v1")).toBe("qwen");
+    expect(brandOfAddress("https://eu.api.openai.com/v1")).toBe("openai");
+    expect(brandOfAddress("https://api.openai.com.evil.example/v1")).toBeNull();
+    expect(brandOfAddress("https://relay.example.com/v1")).toBeNull();
+    expect(brandOfAddress("not a url")).toBeNull();
+    for (const [, brand] of BRAND_HOSTS) expect(BRANDS).toContain(brand);
   });
 });
 

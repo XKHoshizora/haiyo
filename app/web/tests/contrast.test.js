@@ -30,7 +30,7 @@ const backgrounds = ({ bg, colour, ground }) => ({
   "the model panel of a member": over(bg(".member-rows .member-body > .model-panel"), over(bg(".side-col"), ground)),
   "a dialog": over(bg(".modal"), ground),
   "a plain choice's list": over(bg(".select-pop"), ground),
-  "the model's levels sheet (its title)": bg(".model-level-sheet"),
+  "the model picker (the legend, a disabled row's reason)": colour("var(--surface-solid)"),
   "the mention picker's chosen row": over(bg('.mention-picker button[aria-selected="true"]'), bg(".mention-picker")),
   "an ok notice": colour("var(--ok-bg)"),
   "a warning notice": colour("var(--warn-bg)"),
@@ -88,11 +88,13 @@ describe.each(THEMES)("the marks of a model row (%s)", (name) => {
   ])("%s reaches 4.5:1 on its chip", (_, selector) => {
     expect(at2(ratio(t.colour(plain(selector).color), t.bg(selector)))).toBeGreaterThanOrEqual(4.5);
   });
-  it("the levels sheet's chosen level (the purple's text shade) reaches 4.5:1 on its row, also where the keyboard is", () => {
-    const sheet = t.bg(".model-level-sheet");
-    const ink = t.colour(plain('.model-level-option[aria-selected="true"]').color);
-    expect(at2(ratio(ink, sheet))).toBeGreaterThanOrEqual(4.5);
-    expect(at2(ratio(ink, over(t.bg(".model-level-option.active"), sheet)))).toBeGreaterThanOrEqual(4.5);
+  it("in the model picker: a mark's ink 4.5:1 on its chip over the picker's surface; the legend's muted ink 4.5:1; the scrollbar thumb the app's scrollbar colour, seen against it (1.5:1)", () => {
+    const picker = t.token("--surface-solid");
+    const chip = over(t.bg(".model-mark"), picker);
+    expect(at2(ratio(t.colour(plain(".model-mark").color), chip))).toBeGreaterThanOrEqual(4.5);
+    expect(at2(ratio(t.colour(plain(".model-select .model-legend").color), picker))).toBeGreaterThanOrEqual(4.5);
+    expect(plain(".model-select-thumb").background).toBe("var(--scrollbar)");
+    expect(at2(ratio(t.colour(plain(".model-select-thumb").background), picker))).toBeGreaterThanOrEqual(1.5);
   });
 });
 

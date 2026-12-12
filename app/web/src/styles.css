@@ -539,25 +539,55 @@ svg.model-brand { color: var(--ink-3); }
   --ams-blue: var(--focus); --ams-warning: var(--warn); --ams-warning-ink: var(--warn-ink); --ams-tab: var(--surface-solid); --ams-pane: var(--surface-solid);
   --ams-shadow: var(--shadow-pop); --ams-lift: var(--shadow-boxed);
 }
-.model-select-foot { display: flex; margin-top: 4px; }
+/* The page's decoration of its open menu (pages/ModelSelect.jsx `decorate`; each piece a stop-gap for what the selector cannot be told yet):
+   wider than its 320 px, for the marks; the logos laid over its own one-path marks; each row's marks as icons, after the name and its level
+   pill, with their legend under the list; a disabled row's reason in full; a thin thumb at the list's right while it can scroll; the gear. */
+.model-select .ams-popup.ams-multi { width: 400px; }
+/* While something is typed: the tabs without a match and the matches of the other sources are hidden (pages/ModelSelect.jsx). */
+.model-select [data-search-hidden] { display: none !important; }
+.model-select .ams-row[data-logo] > svg.ams-icon, .model-select .ams-tab[data-logo] > svg { display: none; }
+.model-select .model-select-logo { flex: none; display: inline-grid; place-items: center; }
+.model-select .ams-tab .model-select-logo .brand-mark { transform: none; }
+.model-select .model-marks { flex: none; }
+.model-select .model-mark-ability { padding: 0 5px; }
+.model-select .model-mark-ability .model-mark-icon { display: block; }
+.model-select .model-mark-ability .model-mark-text { display: none; }
+.model-select .model-mark svg, .model-select .model-legend svg { width: 13px; height: 13px; color: inherit; }
+.model-select .model-legend { flex: none; display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 4px 0 0; padding: 6px 8px 2px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink-3); }
+.model-select .model-legend span { display: inline-flex; align-items: center; gap: 4px; }
+.model-select .ams-row[aria-disabled="true"] .ams-text > .ams-small { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+.model-select .ams-pane { position: relative; }
+.model-select-thumb {
+  position: absolute; right: 1px; top: var(--thumb-top, 0px); height: var(--thumb-h, 0px); width: 4px; border-radius: 2px; background: var(--scrollbar);
+  pointer-events: none;
+}
+.model-select .ams-grid { position: relative; }
+.model-select .ams-popup.ams-multi .ams-rail { padding-bottom: 40px; }
+.model-select .model-select-manage { position: absolute; left: 4px; bottom: 4px; width: 32px; height: 32px; border-radius: 6px; color: var(--ams-dim); }
+@media (hover: hover) { .model-select .model-select-manage:hover { color: var(--ams-ink); background: rgba(var(--mist-rgb), 0.12); } }
+.model-select .model-select-manage svg { width: 16px; height: 16px; color: inherit; }
+/* The levels' slider: its stop in the purple, seen in both themes (its own is the paper's colour, which the dark theme's track does not set off). */
+.model-select .ams-slider .ams-thumb { background: var(--purple); }
 /* A phone (pages/ModelSelect.jsx SHEET_QUERY): the owner's menu laid as a sheet at the bottom of the screen by our rules over its own placement (its
-   inline left / top and --shift, its width: hence !important on those), the rail of tabs lying on top of the list, over the page dimmed (a press there is a
-   press outside it, which closes it); a model's levels rise as a second sheet of ours over it (.model-level-*), lower than it, so that it stays in sight above
-   them, dimmed. Its place and height come from the visible part (--sheet-h, --sheet-bottom, --sheet-inset on the selector's element), so the keyboard never
-   stands over its foot. */
-.model-select-scrim { display: none; }
-.model-select-scrim, .model-level-scrim { touch-action: none; }
+   inline left / top and --shift, its width: hence !important on those), the rail of tabs lying on top of the list (the gear at the end of its row), over
+   the page dimmed (a press there is a press outside it, which closes it); a model's levels — the selector's own slider — rise as a second sheet over it,
+   lower than it, so that it stays in sight above them, dimmed (its ::backdrop; a tap there, on the model sheet, puts the levels away). Their place and
+   height come from the visible part (--sheet-h, --sheet-bottom, --sheet-inset on the selector's element), so the keyboard never stands over their foot. */
+.model-select-scrim { display: none; touch-action: none; }
 @media (max-width: 480px) {
   .model-select-scrim { display: block; position: fixed; inset: 0; z-index: 990; background: var(--scrim); animation: model-fade 0.16s ease-out; }
-  .model-select .ams-popup.ams-multi {
+  .model-select .ams-popup.ams-multi, .model-select .ams-popup.ams-side {
     left: 0 !important; right: 0 !important; top: auto !important; bottom: var(--sheet-bottom, 0px) !important; width: auto !important; max-width: none !important;
-    --shift: 0 24px !important; transform-origin: center bottom !important;
-    height: var(--sheet-h, min(72dvh, 560px)); display: flex; flex-direction: column; border-radius: 16px 16px 0 0;
+    --shift: 0 24px !important; transform-origin: center bottom !important; border-radius: 16px 16px 0 0;
+  }
+  .model-select .ams-popup.ams-multi {
+    height: var(--sheet-h, min(72dvh, 560px)); display: flex; flex-direction: column;
     padding: 10px 10px calc(10px + var(--sheet-inset, env(safe-area-inset-bottom)));
   }
   .model-select .ams-popup.ams-multi .ams-grid { flex: 1 1 auto; min-height: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 8px; }
-  .model-select .ams-popup.ams-multi .ams-rail { flex-direction: row; flex-wrap: wrap; contain: none; overflow: visible; }
+  .model-select .ams-popup.ams-multi .ams-rail { flex-direction: row; flex-wrap: wrap; contain: none; overflow: visible; padding: 4px 56px 4px 4px; }
   .model-select .ams-popup.ams-multi .ams-tab { width: 44px; height: 40px; }
+  .model-select .model-select-manage { left: auto; right: 4px; top: 4px; bottom: auto; width: 44px; height: 40px; }
   .model-select .ams-popup.ams-multi .ams-pane { min-height: 0; }
   .model-select .ams-popup.ams-multi .ams-pane .ams-list { flex: 1 1 auto; height: auto; min-height: 0; max-height: none; }
   /* The one gesture the sheet takes is scrolling its list (a drag on its rail or search row moves nothing behind). */
@@ -566,27 +596,19 @@ svg.model-brand { color: var(--ink-3); }
   .model-select .ams-popup.ams-multi .ams-row { min-height: 44px; }
   /* (A field under 16 px makes iOS zoom the page when it takes the focus.) */
   .model-select .ams-popup.ams-multi .ams-search input { font-size: 16px; }
+  /* The levels' sheet: the selector's slider, large enough for a thumb (its 24 px stop made 36 px, each length of its own track rule with it). */
+  .model-select .ams-popup.ams-side { padding: 18px 18px calc(18px + var(--sheet-inset, env(safe-area-inset-bottom))); }
+  .model-select .ams-popup.ams-side::backdrop { background: var(--scrim); }
+  .model-select .ams-slider .ams-summary, .model-select .ams-slider .ams-ends { font-size: 14px; line-height: 20px; margin-bottom: 10px; }
+  .model-select .ams-slider .ams-track { height: 48px; border-radius: 12px; }
+  .model-select .ams-slider .ams-fill { width: calc(18px + (100% - 36px) * var(--ratio)); border-radius: 12px 0 0 12px; }
+  .model-select .ams-slider .ams-thumb { left: calc((100% - 36px) * var(--ratio)); width: 36px; border-radius: 12px; }
+  .model-select .ams-slider .ams-ticks { inset-inline: 18px; }
+  .model-select .ams-slider .ams-track input::-webkit-slider-thumb { width: 36px; height: 48px; }
+  .model-select .ams-slider .ams-track input::-moz-range-thumb { width: 36px; height: 48px; }
 }
-/* The levels sheet (a popover of its own where the browser has a top layer, so above the menu; else by its z-index): the menu dimmed beneath. */
-.model-level-layer {
-  position: fixed; inset: 0; z-index: 1002; width: auto; height: auto; max-width: none; max-height: none; margin: 0; padding: 0; border: 0;
-  background: transparent; overflow: visible; color: var(--ink); font-family: var(--font-sans);
-}
-.model-level-scrim { position: absolute; inset: 0; background: var(--scrim); animation: model-fade 0.16s ease-out; }
-.model-level-sheet {
-  position: absolute; left: 0; right: 0; bottom: var(--sheet-bottom, 0px); padding: 14px 12px calc(12px + var(--sheet-inset, env(safe-area-inset-bottom)));
-  border-radius: 16px 16px 0 0; background: var(--surface-solid); box-shadow: var(--shadow-sheet); animation: model-sheet-in 0.18s ease-out;
-}
-.model-level-title { display: flex; align-items: baseline; gap: 8px; margin: 0 4px 8px; font-size: 13px; color: var(--ink-3); }
-.model-level-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; color: var(--ink); }
-.model-level-list { display: flex; flex-direction: column; gap: 2px; outline: none; }
-.model-level-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 0 12px; border-radius: 10px; font-size: 16px; cursor: pointer; }
-.model-level-option.active { background: var(--purple-tint); }
-.model-level-option[aria-selected="true"] { color: var(--purple-dark); font-weight: 600; }
-.model-level-list:focus-visible .model-level-option.active { outline: 2px solid var(--focus); outline-offset: -2px; }
-.model-level-sheet .model-level-option svg { width: 18px; height: 18px; color: var(--purple); }
 @media (prefers-reduced-motion: reduce) {
-  .model-select-scrim, .model-level-scrim, .model-level-sheet { animation: none; }
+  .model-select-scrim { animation: none; }
 }
 .select-trigger {
   display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 9px 12px; border-radius: 9px; text-align: left;
