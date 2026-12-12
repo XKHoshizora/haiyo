@@ -229,8 +229,17 @@ export class OwnChat {
     if (!isRecord(payload) || !isId(payload.agentId)) return { refused: "invalid" };
     const { connectionId, generation, ...fields } = payload;
     const signal = AbortSignal.timeout(this.o.ms ?? CHAT_MS);
-    const key = connectionId === undefined ? await this.keyFor(payload.agentId, signal)
-      : this.o.keys().find((k) => k.connectionId === connectionId && k.generation === generation);
+    // The page's key list is deliberately empty when reading it failed. Only a successful read of the recorder's exact
+    // binding can tell the Host that a computer is gone. A passing failure leaves the next beat free to ask again.
+    let key;
+    try {
+      if (connectionId === undefined) key = await this.keyFor(payload.agentId, signal);
+      else if (isId(connectionId) && isSeq(generation)) key = this.o.exactKey ? this.o.exactKey(connectionId, generation)
+        : this.o.keys().find((k) => k.connectionId === connectionId && k.generation === generation);
+      else return { refused: "invalid" };
+    } catch {
+      return { refused: "unavailable" };
+    }
     if (!key || typeof key === "string") return { refused: typeof key === "string" ? key : "gone" };
     const r = await this.post(key, CHAT_DESK_PATH, fields, signal, deskRefusalOf);
     if (!r.ok) return { refused: r.why };

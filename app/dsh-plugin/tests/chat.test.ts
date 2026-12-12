@@ -51,11 +51,27 @@ const chat = (keys: StoredKey[], fetch: ChatFetch, over: { ms?: number; log?: (t
   new OwnChat({ site: SITE, keys: () => keys, fetch, now: () => NOW, ...over });
 
 describe("the owner's own chat: the worker's requests", () => {
+  test("a temporary key read failure leaves the poll retryable and the next poll signs with the same key", async () => {
+    const k = keyOf("c-1", 4);
+    const net = network(() => ({ body: { enabled: true } }));
+    let reads = 0;
+    const c = new OwnChat({ site: SITE, keys: () => [], fetch: net.fetch, exactKey: () => {
+      if (++reads === 1) throw new Error("read");
+      return k;
+    } });
+    const op = { agentId: "a-1", connectionId: k.connectionId, generation: 4, take: true, epoch: 1, mode: "ask" };
+    assert.deepEqual(await c.exchange(op), { refused: "unavailable" });
+    assert.equal(net.asked.length, 0);
+    await c.exchange(op);
+    assert.equal(net.asked.length, 1);
+    assert.ok(signedBy(k, CHAT_DESK_PATH, net.asked[0]!.body));
+  });
+
   test("a handout poll is signed once on the exact binding and neither an ordinary page send nor another generation can stand in", async () => {
     const k = keyOf("c-1", 4);
     const net = network(() => ({ body: { enabled: true, epoch: 1, topic: 0, renewed: false, deliver: null } }));
     const c = chat([k], net.fetch);
-    const op = { agentId: "a-1", connectionId: k.connectionId, generation: 4, take: true, mode: "ask" };
+    const op = { agentId: "a-1", connectionId: k.connectionId, generation: 4, take: true, epoch: 1, mode: "ask" };
     await c.exchange({ ...op, generation: 3 });
     assert.equal(net.asked.length, 0);
     await c.exchange(op);
