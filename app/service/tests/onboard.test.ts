@@ -251,6 +251,29 @@ describe("关于你 and the 称呼 on 确认", () => {
 describe("the card never comes bare", () => {
   const BARE = proposal({ said: "" }).trim();
 
+  it("both calls are charged, but their summed input teaches no ratio against the first call's estimate", async () => {
+    const { owner, conv } = await owned();
+    const usage = { inputTokens: 300, outputTokens: 100 };
+    const send = async () => {
+      expect((await say(owner, conv, "a".repeat(800))).status).toBe(201);
+      expect(await app.agentWorker.runOnce()).toBe(true);
+    };
+    const samples = async () => (await db.query("select coalesce(sum(samples), 0)::int as n from token_ratios")).rows[0].n;
+    gateway.reply(BARE, { usage }).reply("a", { usage });
+    await send();
+    expect(callsHere()).toHaveLength(2);
+    expect((await db.query("select input_tokens::int, output_tokens::int from usage_records where purpose = 'reply'")).rows).toEqual([{ input_tokens: 600, output_tokens: 200 }]);
+    expect(await samples()).toBe(0);
+    gateway.reply("b", { usage });
+    await send();
+    expect(await samples()).toBe(1);
+    // A request for more words that failed without usage contributed nothing. Its first call is still
+    // a single reported input, even though the worker had asked for another hold.
+    gateway.reply(BARE, { usage }).fail("provider_unavailable");
+    await send();
+    expect(await samples()).toBe(2);
+  });
+
   it("a reply that is only the block is asked once more, with no tools, for a sentence of its own: the conversation, its reply, then the system's request; the words go before the card", async () => {
     const { owner, agent, conv } = await owned();
     const words = "这是我给自己写的设定卡片，你确认之前什么都不会变。";

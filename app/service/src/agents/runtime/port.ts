@@ -330,6 +330,8 @@ export interface Reply extends LookupFields {
 export interface Usage {
   inputTokens: number;
   outputTokens: number;
+  /** Settlement only: the sum of several calls cannot teach a ratio against the first input's estimate. */
+  combined?: true;
 }
 
 /** What a reply's calls have cost so far, as the worker tells `extend` (`spent`, `estimated`) and a tool call (`AgentPort.tool`). */
