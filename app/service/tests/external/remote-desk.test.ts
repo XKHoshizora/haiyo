@@ -1,4 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { personDisable } from "../../src/admin/commands/people.ts";
+import type { CommandContext } from "../../src/admin/registry.ts";
+import { exchangeDesk } from "../../src/agents/external/desk.ts";
+import { lockAgent } from "../../src/agents/store.ts";
+
 import { SITE_ENV } from "../helpers/agents.ts";
 import { group } from "../helpers/actors.ts";
 import { useApp } from "../helpers/harness.ts";
@@ -86,6 +91,35 @@ describe("a command can only be the plain text of one new owner send", () => {
 });
 
 describe("one delivery, by request id, in order, or an honest reason under the message", () => {
+  it("handout holding the Agent and disable holding the owner can both commit", async () => {
+    const { owner, agent, pc, desk, send } = await setup();
+    await desk({ enabled: true, epoch: 0 });
+    await send("one");
+    const binding = { agentId: agent.id, conversationId: agent.conversationId, name: agent.name, paused: false, product: "deepseek_harness" as const };
+    const access = { agent: binding, agents: [binding], ownerId: owner.id, connectionId: pc.connectionId, generation: pc.generation };
+    // Re-enter each writer with its first lock already held. Neither can finish before the other has reached that point. A SHARE
+    // on the person after taking the Agent closes the cycle whichever transaction PostgreSQL chooses to abort.
+    let hold!: () => void, lock!: () => void;
+    const held = new Promise<void>((resolve) => { hold = resolve; });
+    const locked = new Promise<void>((resolve) => { lock = resolve; });
+    const taking = db.tx(async (t) => {
+      await lockAgent(t, agent.id, agent.conversationId);
+      hold();
+      await locked;
+      return exchangeDesk(t, access, { agentId: agent.id, mode: "full", take: true, epoch: 1 }, true);
+    });
+    const disabling = db.tx(async (t) => {
+      await held;
+      await t.query("select id from principals where id = $1 for no key update", [owner.id]);
+      lock();
+      return personDisable.run(t, { mailPolicy: { deliver: false, perAddressHour: 1 } } as CommandContext, { personId: owner.id });
+    });
+    const results = await Promise.allSettled([taking, disabling]);
+    expect(results.map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
+    expect((await taking).deliver?.requestId).toBe("one");
+    expect((await desk({ requestId: "one" })).json.renewed).not.toBe(true);
+  });
+
   it("two polls race for the head, only one gets text, a lost handout is uncertain, and a late receipt reuses the one owner row", async () => {
     const { owner, pc, agent, send, desk, view, take, count } = await setup();
     // Compare the owner's account, daily consumption and ledger with what signup left. Not even a zero-cost usage record.

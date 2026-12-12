@@ -65,11 +65,15 @@ async function topic(t: Tx, id: string): Promise<number> {
   return Number(r.rows[0].boundary);
 }
 
-/** A session is the issuing login, never just any surviving login of that owner. Sign-out deletes it. */
+/**
+ * Sign-out deletes the issuing session. Hold that row through commit, even if the owner has another live login. Disable locks
+ * the person FOR NO KEY UPDATE before taking the Agents and only then ends sessions (people.ts, stopPersonWork). We already
+ * have the Agent, so asking for SHARE on the person here would deadlock. Read the account gates under the Agent lock instead.
+ */
 async function signedIn(t: Tx, owner: string, login: string, legal: boolean): Promise<boolean> {
   const live = await t.query(
     `select 1 from "session" s join principals p on p.auth_user_id = s."userId" join "user" u on u.id = s."userId"
-      where p.id = $1 and s.id = $2 and s."expiresAt" > clock_timestamp() for share of p,u,s`, [owner, login]);
+      where p.id = $1 and s.id = $2 and s."expiresAt" > clock_timestamp() for share of s`, [owner, login]);
   return live.rowCount === 1 && await accountEligible(t, owner, legal);
 }
 
