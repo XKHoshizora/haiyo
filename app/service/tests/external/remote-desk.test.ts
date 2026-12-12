@@ -182,6 +182,7 @@ describe("one delivery, by request id, in order, or an honest reason under the m
     await desk({ enabled: true, epoch: 0 });
     const first = await send("a");
     expect(first.json.message.desk).toBe(true);
+    expect(first.json.message.deskJob).toBe(true);
     expect((await send("a")).status).toBe(200);
     await send("b");
     expect(await count()).toBe(2);

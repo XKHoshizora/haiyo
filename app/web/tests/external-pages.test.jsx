@@ -54,7 +54,7 @@ async function openApp1({ desk = false, external = LOCAL, run = null, extra = []
   // (`fields()`: read at each answer, so a test changes the record and an `agent` push brings it.)
   const record = () => ({ ...agentOf(AG1, external ? { model: null, external } : { model: { source: "site", id: "free-1" } }), ...fields() });
   const conv = agentConv(A1, AG1, { lastSeq: 2, readSeq: 2 });
-  const messages = [wire(A1, 1, AG1, "你好"), wire(A1, 2, ME_ID, "在吗", { desk }), ...extraMessages];
+  const messages = [wire(A1, 1, AG1, "你好"), wire(A1, 2, ME_ID, "在吗", { desk: !!desk, deskJob: desk === true }), ...extraMessages];
   return openApp({
     sync: () => ({ ...syncOf([conv, ...extra], messages, [...PRINCIPALS, { ...agentPrincipal(), ownerId: ME_ID }, ...principals]), social: { enabled: true } }),
     api: {
@@ -75,6 +75,18 @@ const openOwnChat = async (options) => {
 describe("the desk in my own chat", () => {
   const external = { ...LOCAL, route: "plugin", product: "deepseek_harness", ownerChat: true };
   const status = (state) => ({ enabled: true, mode: "full", jobs: [{ seq: 2, requestId: "one", state }] });
+
+  it("a native transcript alone never polls and a completed job stops polling after its last read", async () => {
+    const readDesk = vi.fn(async () => ({ enabled: true, jobs: [] }));
+    await openOwnChat({ external, desk: "native", api: { readDesk } });
+    await elapse(16_000);
+    expect(readDesk).not.toHaveBeenCalled();
+    cleanup();
+    await openOwnChat({ external, desk: true, api: { readDesk } });
+    expect(readDesk).toHaveBeenCalledTimes(1);
+    await elapse(16_000);
+    expect(readDesk).toHaveBeenCalledTimes(1);
+  });
 
   it("an ordinary screen never asks for status and only an intersecting desk line starts polling", async () => {
     const readDesk = vi.fn(async () => status("claimed"));

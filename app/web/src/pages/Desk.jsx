@@ -13,7 +13,7 @@ export function useDesk(id, listRef, messages) {
   const [shown, setShown] = useState(null);
   // The list keeps old pages mounted. A timer for every loaded job would still run when the reader scrolls away or
   // opens search. Observe the actual owner bubbles, batching the visible seqs into one read even when a page is added.
-  const lines = messages.filter((m) => m.desk).map((m) => m.seq).join(",");
+  const lines = messages.filter((m) => m.deskJob).map((m) => m.seq).join(",");
   useEffect(() => {
     const list = listRef.current;
     if (!id || !list) return;
@@ -65,7 +65,7 @@ export function useDesk(id, listRef, messages) {
       const view = result.ok && Array.isArray(result.value?.jobs) ? result.value : null;
       if (view) setSnapshot({ id, view, jobs: new Map(view.jobs.map((j) => [j.seq, j])) });
       const busy = view?.jobs.some((j) => ["waiting", "handed", "claimed", "stopping"].includes(j.state));
-      timer = setTimeout(read, busy ? 2_000 : 15_000);
+      if (!view || view.jobs.length) timer = setTimeout(read, busy ? 2_000 : 15_000);
     }
     void read();
     document.addEventListener("visibilitychange", read);
