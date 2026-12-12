@@ -40,6 +40,13 @@ export class Attrs {
     }
     return undefined;
   }
+  /** The namespace prefixes this tag declares (`xmlns:prefix="uri"`), each with its URI; none read when it declares none. */
+  declared(): Array<[prefix: string, uri: string]> {
+    if (!this.raw.includes("xmlns:")) return [];
+    const out: Array<[string, string]> = [];
+    for (const [name, value] of this.all()) if (name.startsWith("xmlns:")) out.push([name.slice("xmlns:".length), value]);
+    return out;
+  }
   private all(): Map<string, string> {
     if (this.read === null) {
       this.read = new Map();

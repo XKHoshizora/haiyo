@@ -295,6 +295,24 @@ describe("PowerPoint", () => {
     expect(got.text === expected.text).toBe(true);
   });
 
+  it("of a set of alternatives, the first choice whose namespaces are all read is read; with none such, the fallback", async () => {
+    // Declared on the set as a writer may: `cx1` is an extension the reader does not read, `p` is PresentationML itself.
+    const NS = 'xmlns:cx1="http://schemas.microsoft.com/office/drawing/2015/9/8/chartex" xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main"';
+    const set = (choices: Array<[requires: string, text: string]>, fallback: string) =>
+      `<mc:AlternateContent ${NS}>${choices.map(([r, t]) => `<mc:Choice Requires="${r}">${shape([t])}</mc:Choice>`).join("")}<mc:Fallback>${shape([fallback])}</mc:Fallback></mc:AlternateContent>`;
+    const got = await read(
+      pptx([
+        // An unread extension first: the next choice, all of whose namespaces are read.
+        set([["cx1", "CANARY_UNREAD_CHOICE"], ["p14 p", "第二个选择"], ["p", "CANARY_LATER_CHOICE"]], "CANARY_FALLBACK_COPY"),
+        // A choice needing one unread namespace beside a read one is not read: the fallback is.
+        set([["p14 cx1", "CANARY_HALF_READ"], ["undeclared", "CANARY_UNDECLARED"]], "替代内容"),
+      ]),
+    );
+    expect(got.ok).toBe(true);
+    expect(got.text).not.toMatch(CANARY);
+    expect(got.text).toBe("## 第 1 页\n第二个选择\n## 第 2 页\n替代内容\n");
+  });
+
   const table =
     '<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="Table"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm/><a:graphic><a:graphicData uri="t"><a:tbl><a:tblGrid/>' +
     '<a:tr h="1"><a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>甲</a:t></a:r></a:p></a:txBody></a:tc><a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>乙</a:t></a:r></a:p><a:p><a:r><a:t>丙</a:t></a:r></a:p></a:txBody></a:tc></a:tr>' +
