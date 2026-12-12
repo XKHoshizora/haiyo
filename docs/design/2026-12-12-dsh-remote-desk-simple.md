@@ -27,11 +27,24 @@ remote session control — ONE conversation; the computer is where {name} works;
      The account's own protection (保持登录, sign-out on a password change) and the switch on the computer are the remedies; the
      approval card (4) still stands between a command and anything DeepSeek Harness itself would ask about.
 
-4. **When DeepSeek Harness would ask on the computer, the same question shows in the chat.** A card under {name}'s turn: what {name}
-   wants to do (the command or the file, in full), [允许这一次] [拒绝]. It can be answered on any screen that is in, or on the computer
-   itself as always — the first answer wins, the others close. The phone gets one notification 「{name} 在等你确认」 (no detail in it).
-   Unanswered after ten minutes (a number to tune by use): treated as 拒绝, and {name} is told so and goes on or finishes — the
-   conversation never hangs. [停止] is always there; what was already done is not undone, and the line says so.
+4. **When DeepSeek Harness would ask on the computer, the same question shows in the chat as a card** — second version, after
+   assistant-ui's approval card (https://www.assistant-ui.com/elements/approval-card; the owner's reference, 2026-12-12). One card,
+   four parts, top to bottom:
+   - **Header:** an icon tile, a title that names the ACTION in plain words (「运行命令」「修改文件」「删除 12 个文件」), and one line under
+     it that says who and where (「{name} 想在你的电脑上运行一条命令」).
+   - **What exactly:** the command in a monospace panel when there is one (whole; a long one folds with 「展开」, and can only be
+     allowed once it has been unfolded), and/or label–value rows (位置, 大小, 文件数…). An action is never dressed up as a command.
+   - **Buttons, while it waits:** [拒绝] · [这次对话都允许] · [允许这一次] (the primary). 「这次对话都允许」 covers the same kind of action
+     until this conversation's topic changes — never "always", never across conversations — so a long task does not ask ten times.
+   - **A dangerous action** (deleting, overwriting, sending out, full access): the tile and the primary button turn red, the buttons
+     are named for the act itself ([不删除] · [删除这些文件]), and there is no 「这次对话都允许」.
+   - **After the answer the buttons become one line, a receipt, and the card stays in the conversation:** 「已允许 · 正在运行」 →
+     「已允许 · 已完成」; 「已拒绝」; 「没等到确认，这一步没做」. The command panel stays on an allowed card (what was done), and goes from a
+     refused one.
+   It can be answered on any signed-in screen or on the computer itself as always — the first answer wins, the others turn into the
+   receipt. The phone gets one notification 「{name} 在等你确认」 (no detail in it). Unanswered after ten minutes (a number to tune by
+   use): the third receipt, and {name} is told so and goes on or finishes — the conversation never hangs. [停止] is always there; what
+   was already done is not undone, and the line says so.
 
 That is the whole surface. Everything below is how, and is ours to change without the person noticing.
 
@@ -48,7 +61,9 @@ That is the whole surface. Everything below is how, and is ours to change withou
   The first draft's "keep the draft, [停止] [只聊天]" becomes ordinary queueing.
 - **Recording is step 1's recorder**, unchanged: typed text once, the final answer of a completed turn, receipts by turn.
 - **Approvals:** the Host's `approval/request` handler as the first draft found it (one promise per invocation; native UI and the card
-  answer the same promise). The card carries tool, scope and the full action text from the frozen arguments; if the action cannot be
+  answer the same promise). Card states are assistant-ui's: `request` → `running` → `done`, or `denied` (ours adds `lapsed`). 「这次对话都
+  允许」 maps to DSH's own session-scoped grant if the measured API has one; if it has not, the Host remembers the (tool, scope) pair for
+  this topic and answers the next matching ask itself — still only for non-dangerous kinds, still shown as a receipt card. The card carries tool, scope and the full action text from the frozen arguments; if the action cannot be
   shown whole (too long, a secret detected), the card says 「细节只能在电脑上看」 and can only be answered there — not auto-rejected.
 - **Topic:** the session opened by step 1's button is the one that works. 「开始新话题」 on Haiyo opens a new native session on the next
   send. No history import.
