@@ -2512,17 +2512,26 @@ plugin; a paused Agent is 403 `{"refused": "paused"}`.
 
 Signed as for `/chat/self`, only by the live DeepSeek Harness binding with the owner's chat grant. Alongside the common fields and
 `agentId`, send the observed `mode` (ask, full or null if unknown). Inspect with no other fields, change the switch with
-`{open:sessionId}` to start the native window’s topic, `{enabled, epoch}` against the last epoch, poll with `{take:true,epoch}`, or renew one `requestId` with an optional `report` (claimed, failed,
-stopped, mixed). Returns `{enabled,epoch,topic,renewed,leaseUntil,serverNow,deliver}`. Before submission renew with `{requestId,open:sessionId}` to bind the window to the sending topic. Only a successful first handout returns a non-null
-`deliver:{requestId,text,session}` (session may be null). A socket `desk.wake` only suggests polling. Successful handout and renewal return the actual expiry and site clock in UTC milliseconds (otherwise null).
-Each renewal grants another 45 seconds, with no limit on total task time. Missing renewal stops local work. An unconfirmed handout is uncertain and is never issued again.
+`{enabled, counter}`, poll with `{take:true,epoch}`, or renew one `requestId` with an optional `report` (claimed, failed, stopped,
+uncertain). `counter` is the computer's own increasing number for its switch changes: only one greater than the binding holds changes
+anything, so a late enable never lands after a later off; a new pairing counts from zero again. Returns
+`{enabled,epoch,counter,topic,renewed,leaseUntil,serverNow,deliver}`. Only a successful first handout returns a non-null
+`deliver:{requestId,text}`. The site never chooses the native session: the computer runs a line in the session it keeps for this Agent.
+A socket `desk.wake` only suggests polling. Successful handout and renewal return the actual expiry and site clock in UTC milliseconds
+(otherwise null). Each renewal grants another 45 seconds, with no limit on total task time. Missing renewal stops local work. An
+unconfirmed handout is uncertain and is never issued again; `uncertain` is also the computer's report after a restart that found the
+line neither queued nor begun.
 
 #### `GET /api/conversations/:id/desk`
 
-Signed-in owner only. Pass the displayed `deskJob:true` owner messages’ `seqs` (comma-separated, at most 100). No seqs means no jobs. Reads have a separate budget from controls and sends. Returns `{enabled,mode,jobs:[{seq,requestId,state}]}` without caching. The ordinary send's fresh plain text in
-this own chat while enabled is queued for at most twelve hours, in sequence order, one active at a time. Quotes, forwards, attachments,
-picked mentions, errand chips and the plugin page's ordinary send keep today's route. A repeat keeps the stored decision. Send `retry:true` on a retry of `/messages` with the same `clientTxn`. Without a stored decision it goes to ordinary chat. The desk uses
-the owner's DeepSeek Harness, with no site run or points. Completed receipts leave this list except for `mixed`, which explains why a stop left native input running.
+Signed-in owner only. Pass the displayed `deskJob:true` owner messages’ `seqs` (comma-separated, at most 100). No seqs means no jobs.
+Reads have a separate budget from controls and sends. Returns `{enabled,mode,jobs:[{seq,requestId,state,resent}]}` without caching.
+Only a `/messages` send marked `fresh:true` (the sender's first delivery of that `clientTxn`; a retry, an older tab or anything
+unmarked never says it) of plain text in this own chat while enabled is queued, for at most twelve hours, in sequence order, one
+active at a time. Quotes, forwards, attachments, picked mentions, errand chips and the plugin page's ordinary send keep today's
+route. A repeat keeps the stored decision. The one resend of an ended line is an ordinary send with `clientTxn` `resend-{seq}` (the
+ended line's seq), so a second tap on any screen is the same send; `resent` says it was made. The desk uses the owner's DeepSeek
+Harness, with no site run or points. Completed receipts leave this list.
 
 #### `POST /api/conversations/:id/desk/withdraw`
 
@@ -2535,14 +2544,17 @@ Same ownership, body and answer. Stop only that handout, leaving later lines alo
 
 #### `POST /api/connector/chat/turn`
 
-For a handed desk job each part also carries `requestId`, `last` and optionally `end` (completed, stopped or failed). Its first receipt
-reuses the sent owner's seq. No second send budget, topic boundary or owner message.
+A turn that held a line handed to this binding carries its `requestId`, `last` and optionally `end` (completed, stopped or failed) on
+each part; a request id of a job never handed to this binding, or already linked to another turn, is 400. The turn is recorded as any
+other; when what the owner typed in it is exactly that line, its owner line is the send itself (its seq). No second send budget and
+no topic boundary: the turn belongs to the line's topic.
 payload `{connectionId, generation, at, agentId, turn, more, endedAt, said, answer}` (no session; body up to 262 144 bytes; the owner's
-send budget, once per turn) → `{seqs}`: one finished turn of the native session, recorded in the owner's own conversation with that Agent —
+send budget, once per turn) → `{seqs, topic}`: one finished turn of the native session, recorded in the owner's own conversation with that Agent —
 the owner's line(s) and, when there is an answer, the Agent's, split into consecutive messages when long (never cut), each marked `desk`
 in its body, in one transaction under the conversation → Agent → binding locks, **starting no run**. Once per `turn` + `more` (a
 receipt holds a hash of both texts as sent: the same again returns the first `seqs`, another content is 400 `invalid`); `more > 0`
-without its predecessor is 409 `{"refused": "order"}`. Only a legacy session not announced at opening starts a topic on its first receipt. Desk messages are not counted unread, never pushed, and left out of what an errand's opener and `search_own_words` read; the web
+without its predecessor is 409 `{"refused": "order"}`. A session id (the part of `turn` before `/`) not seen before starts a new topic
+first; `topic` is the topic the turn landed in. Desk messages are not counted unread, never pushed, and left out of what an errand's opener and `search_own_words` read; the web
 shows them with a small mark. Same account, product, pause and grant checks as `/chat/self`, read again inside the transaction.
 
 

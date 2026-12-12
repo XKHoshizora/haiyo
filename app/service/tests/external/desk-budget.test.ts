@@ -13,8 +13,8 @@ it("four busy chats spend all 120 reads without spending a stop, withdrawal or f
   const agent = await agentOn(owner, pc, { ownerChat: true });
   const base = `/api/conversations/${agent.conversationId}`;
   const desk = (fields: object) => signed("/api/connector/chat/desk", pc, { agentId: agent.id, mode: "ask", ...fields });
-  const send = (clientTxn: string) => call(owner, "POST", base + "/messages", { text: "1", clientTxn });
-  await desk({ enabled: true, epoch: 0 });
+  const send = (clientTxn: string) => call(owner, "POST", base + "/messages", { text: "1", clientTxn, fresh: true });
+  await desk({ enabled: true, counter: 1 });
   const first = await send("one");
   await send("two");
   await desk({ take: true, epoch: 1 });

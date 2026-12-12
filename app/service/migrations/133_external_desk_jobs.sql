@@ -1,9 +1,12 @@
 -- Up Migration
--- One switch per binding. A new pairing never inherits the previous computer's choice (pairing.ts detach). The epoch also makes an
--- old signed enable, arriving after an off, harmless. The permission is a fact last reported by DSH, never an admission rule.
+-- One switch per binding. A new pairing never inherits the previous computer's choice (pairing.ts detach). Each change from the
+-- computer carries its own increasing counter: the greatest one received wins, so a delayed enable can never land after an off. A
+-- detach starts the counter again for the next pairing. The epoch moves with every real change and fences each take, so an old
+-- poll cannot hand out a line sent after an off and on. The permission is a fact last reported by DSH, never an admission rule.
 alter table external_agents
   add column desk_enabled boolean not null default false,
   add column desk_epoch bigint not null default 0,
+  add column desk_counter bigint not null default 0,
   add column desk_mode text check (desk_mode in ('ask','full'));
 
 -- The row itself is the route decision. A fresh owner send stores its one message as usual and freezes the command here, under that
@@ -44,9 +47,9 @@ lock table external_desk_jobs, external_desk_turns in access exclusive mode;
 do $$
 begin
   if exists (select 1 from external_desk_jobs) or exists (select 1 from external_desk_turns where request_id is not null) then
-    raise exception '132 Down refused: desk jobs or linked receipts remain';
+    raise exception '133 Down refused: desk jobs or linked receipts remain';
   end if;
 end $$;
 alter table external_desk_turns drop column request_id, drop column last_part;
 drop table external_desk_jobs;
-alter table external_agents drop column desk_enabled, drop column desk_epoch, drop column desk_mode;
+alter table external_agents drop column desk_enabled, drop column desk_epoch, drop column desk_counter, drop column desk_mode;

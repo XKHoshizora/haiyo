@@ -233,13 +233,15 @@ describe("/chat/turn: a finished desk turn recorded whole in the Agent's own con
     });
   }
 
-  it("the owner's words and the Agent's answer, each a message of its sender marked `desk`, in order and nothing between; no run; the answer is their seqs", async () => {
+  it("the owner's words and the Agent's answer, each a message of its sender marked `desk`, in order and nothing between; no run; the answer is their seqs and the topic they landed in", async () => {
     const { a, p, x } = await deskOwner();
     const r = await turn(p, x.id, { said: "帮我看看这段代码", answer: "看过了，第三行少了分号。" });
     expect(r.status).toBe(200);
-    expect(Object.keys(r.json)).toEqual(["seqs"]);
+    expect(Object.keys(r.json)).toEqual(["seqs", "topic"]);
     const [s1, s2] = r.json.seqs as number[];
     expect(s2).toBe(s1! + 1);
+    // A new session's first turn starts its topic: the notice right before the owner's words.
+    expect(r.json.topic).toBe(s1! - 1);
     expect(await stored(x.conversationId, [s1!, s2!])).toEqual([
       { seq: s1, sender: a.id, kind: "text", body: { text: "帮我看看这段代码", desk: true } },
       { seq: s2, sender: x.id, kind: "text", body: { text: "看过了，第三行少了分号。", desk: true } },

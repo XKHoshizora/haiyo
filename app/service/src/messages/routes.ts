@@ -44,7 +44,9 @@ export const sendBody = z
     attachmentId: uuidParam.optional(),
     replyToSeq: positiveInt.optional(),
     clientTxn: clientTxnParam,
-    retry: z.boolean().optional(),
+    // The sender's word that this delivery is its first of the clientTxn (a retry never says it): only such a send of plain text
+    // in the owner's own chat with an enabled DeepSeek Harness Agent may become a desk job (agents/external/desk.ts).
+    fresh: z.boolean().optional(),
     // Mentions picked from the @ list (Task M): ranges of `text` as stored; checked against it and the members in the
     // send (400 `bad_mentions`). More than a hundred is no list a client makes.
     mentions: z.array(z.strictObject({ id: uuidParam, start: z.number().int(), length: z.number().int() })).max(100).optional(),
@@ -187,7 +189,8 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
         const thread = sent.duplicate || gate === null ? null : await (gate as PersonSend).after(t, sent.message);
         // A message of the person thread runs no trigger (B): P's reply is never the visitor's path, and A's interjection ended this card's
         // step only (`after`), never X's ordinary replies in S or the calls waiting there.
-        // Only THIS entrance has the sending login and original structure. Never run this test on the rendered message or on a retry.
+        // Only THIS entrance has the sending login and original structure. Never run this test on the rendered message or on a
+        // delivery its sender did not mark as the first.
         const desk = plain && !sent.duplicate && thread === null && sent.lock.conversation.type === "agent"
           ? await queueDesk(t, sent.message, input.text!, me.sessionId!, config.legal.required) : null;
         const triggered: Triggered =

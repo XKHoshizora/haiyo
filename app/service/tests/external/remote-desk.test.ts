@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { personDisable } from "../../src/admin/commands/people.ts";
 import type { CommandContext } from "../../src/admin/registry.ts";
-import { exchangeDesk, expireDesk } from "../../src/agents/external/desk.ts";
+import { exchangeDesk, expireDesk, resendTxn } from "../../src/agents/external/desk.ts";
 import { resetTopic } from "../../src/agents/conversation.ts";
 import { lockAgent } from "../../src/agents/store.ts";
 
@@ -25,42 +25,49 @@ async function setup() {
   const pc = await pair(owner);
   const agent = await agentOn(owner, pc, { ownerChat: true });
   const base = `/api/conversations/${agent.conversationId}`;
-  const send = (clientTxn: string, fields = {}) => call(owner, "POST", base + "/messages", { clientTxn, text: "1", ...fields });
-  const desk = (fields = {}) => signed(path, pc, { agentId: agent.id, mode: "full", ...fields });
+  // The web marks its first delivery of a clientTxn `fresh`. Pass `fresh: undefined` for a retry or an older tab.
+  const send = (clientTxn: string, fields = {}) => call(owner, "POST", base + "/messages", { clientTxn, text: "1", fresh: true, ...fields });
+  const desk = (fields = {}, by = pc) => signed(path, by, { agentId: agent.id, mode: "full", ...fields });
+  let counter = 0;
+  /** The computer's switch: each change with its next counter (or the one given, to replay a late one). */
+  const turn = (enabled: boolean, n = ++counter) => desk({ enabled, counter: n });
   const view = async () => {
     const { rows } = await db.query("select seq from external_desk_jobs where agent_id = $1", [agent.id]);
     return (await call(owner, "GET", base + "/desk" + (rows.length ? "?seqs=" + rows.map((r) => r.seq).join(",") : ""))).json;
   };
   const count = async () => (await db.query("select 1 from external_desk_jobs where agent_id = $1", [agent.id])).rowCount;
   const take = (epoch = 1) => desk({ take: true, epoch });
-  return { owner, pc, agent, base, send, desk, view, count, take };
+  const receipt = (fields: Record<string, unknown>, by = pc) => signed("/api/connector/chat/turn", by, { agentId: agent.id, more: 0, endedAt: new Date().toISOString(), answer: null, ...fields });
+  return { owner, pc, agent, base, send, desk, turn, view, count, take, receipt };
 }
 
-describe("a command can only be the plain text of one new owner send", () => {
-  it("a plain send lost before storage stays ordinary on retry after enable and stored decisions survive either switch change", async () => {
-    const { agent, send, desk, count } = await setup();
-    // Lose the first request before it can be stored. The site cannot distinguish that from a fresh send without the sender's bit.
-    const first = { clientTxn: "lost", text: "1" };
+describe("a command can only be the plain text of one fresh owner send", () => {
+  it("only the sender's first delivery may become a job: a send lost before storage and retried after enable stays ordinary, stored decisions survive", async () => {
+    const { agent, send, turn, count } = await setup();
+    // Lose the first request before it can be stored. Its retry never says fresh, so it goes the ordinary way.
     expect(await count()).toBe(0);
-    await desk({ enabled: true, epoch: 0 });
-    const retried = await send(first.clientTxn, { retry: true });
+    await turn(true);
+    const retried = await send("lost", { fresh: undefined });
     expect(retried.status).toBe(201);
     expect(retried.json.message.desk).not.toBe(true);
-    expect((await send(first.clientTxn)).status).toBe(200);
+    expect((await send("lost")).status).toBe(200);
     expect(await count()).toBe(0);
     expect((await db.query("select 1 from agent_runs where agent_id = $1", [agent.id])).rowCount).toBe(1);
-    await send("stored");
-    await desk({ enabled: false, epoch: 1 });
-    expect((await send("stored", { retry: true })).json.message.desk).toBe(true);
+    // An older tab never says fresh either.
+    expect((await send("old-tab", { fresh: undefined, retry: true })).json.message.desk).not.toBe(true);
+    expect(await count()).toBe(0);
+    expect((await send("stored")).json.message.desk).toBe(true);
+    await turn(false);
+    expect((await send("stored", { fresh: undefined })).json.message.desk).toBe(true);
     expect(await count()).toBe(1);
   });
 
-  it("off by default, a retry stays ordinary across enable, and neither the ordinary plugin chat nor a quote, forward or picked mention becomes a job", async () => {
-    const { owner, agent, pc, send, desk, view, count, take } = await setup();
+  it("off by default, and neither the ordinary plugin chat nor a quote, forward, file or picked mention becomes a job", async () => {
+    const { owner, agent, pc, send, turn, view, count, take } = await setup();
     expect((await view()).enabled).toBe(false);
     const first = await send("before");
     expect(first.status).toBe(201);
-    expect((await desk({ enabled: true, epoch: 0 })).status).toBe(200);
+    expect((await turn(true)).status).toBe(200);
     expect(await view()).toMatchObject({ enabled: true, mode: "full" });
     expect((await send("before")).status).toBe(200);
     expect((await send("quote", { replyToSeq: first.json.message.seq })).status).toBe(201);
@@ -74,15 +81,15 @@ describe("a command can only be the plain text of one new owner send", () => {
   });
 
   it("a group message, a visitor's 留言 and its released run never enter the desk queue", async () => {
-    const { owner, agent, desk, count, take } = await setup();
+    const { owner, agent, turn, count, take } = await setup();
     const visitor = await person();
     const id = await group(app, owner, "1", [visitor, await person()]);
     expect((await call(owner, "POST", `/api/conversations/${id}/members`, { principalId: agent.id })).status).toBe(201);
-    await desk({ enabled: true, epoch: 0 });
+    await turn(true);
     const base = `/api/conversations/${id}`;
-    expect((await call(owner, "POST", base + "/messages", { text: "1", clientTxn: "group" })).status).toBe(201);
+    expect((await call(owner, "POST", base + "/messages", { text: "1", clientTxn: "group", fresh: true })).status).toBe(201);
     const mention = { id: agent.id, start: 0, length: agent.name.length + 1 };
-    expect((await call(visitor, "POST", base + "/messages", { text: "@" + agent.name + " 1", mentions: [mention], clientTxn: "visitor" })).status).toBe(201);
+    expect((await call(visitor, "POST", base + "/messages", { text: "@" + agent.name + " 1", mentions: [mention], clientTxn: "visitor", fresh: true })).status).toBe(201);
     const waiting = `/api/agents/${agent.id}/waiting`;
     const list = await call(owner, "GET", waiting);
     const item = list.json.groups[0].calls[0];
@@ -92,12 +99,65 @@ describe("a command can only be the plain text of one new owner send", () => {
     expect((await take()).json.deliver).toBeNull();
     expect(await count()).toBe(0);
   });
+
+  it("the one resend of an ended line is named after it: a second tap on any screen is the same send, and the line says it was made", async () => {
+    const { owner, base, send, turn, view, count } = await setup();
+    await turn(true);
+    const first = await send("one");
+    await call(owner, "POST", base + "/topic", {});
+    expect((await view()).jobs[0]).toMatchObject({ state: "topic", resent: false });
+    const again = () => send(resendTxn(first.json.message.seq), { text: first.json.message.text });
+    const made = await again();
+    expect(made.status).toBe(201);
+    expect(made.json.message.desk).toBe(true);
+    const repeat = await again();
+    expect(repeat.status).toBe(200);
+    expect(repeat.json.message.seq).toBe(made.json.message.seq);
+    expect(await count()).toBe(2);
+    expect((await view()).jobs.map((j: any) => [j.requestId, j.state, j.resent])).toEqual([["one", "topic", true], [resendTxn(first.json.message.seq), "waiting", false]]);
+  });
+});
+
+describe("the switch is the computer's, counted", () => {
+  it("a late enable arriving after the off that followed it changes nothing; a repeat of an applied change answers the same", async () => {
+    const { desk, turn, send, count } = await setup();
+    const late = () => turn(true, 1);
+    expect((await turn(false, 2)).json).toMatchObject({ enabled: false, counter: 2 });
+    const delayed = await late();
+    expect(delayed.status).toBe(200);
+    expect(delayed.json).toMatchObject({ enabled: false, counter: 2, epoch: 0 });
+    await send("while off");
+    expect(await count()).toBe(0);
+    const on = await turn(true, 3);
+    expect(on.json).toMatchObject({ enabled: true, counter: 3, epoch: 1 });
+    expect((await turn(true, 3)).json).toMatchObject({ enabled: true, counter: 3, epoch: 1 });
+    expect((await desk({ enabled: true })).status).toBe(400);
+    expect((await desk({ counter: 4 })).status).toBe(400);
+  });
+
+  it("a repeat of an enable already taken is answered even while the Agent is paused; a new enable then is refused", async () => {
+    const { owner, agent, turn } = await setup();
+    await turn(true, 1);
+    expect((await call(owner, "POST", `/api/agents/${agent.id}/pause`, {})).status).toBeLessThan(300);
+    expect((await turn(true, 1)).json).toMatchObject({ enabled: true, counter: 1 });
+    await turn(false, 2);
+    expect((await turn(true, 3)).status).toBe(403);
+  });
+
+  it("a new pairing starts the switch off and counts again from the start", async () => {
+    const { owner, agent, turn, desk } = await setup();
+    await turn(true, 7);
+    const pc2 = await pair(owner, { agentId: agent.id, confirm: { ownerChat: true } });
+    const fresh = await desk({}, pc2);
+    expect(fresh.json).toMatchObject({ enabled: false, counter: 0 });
+    expect((await desk({ enabled: true, counter: 1 }, pc2)).json).toMatchObject({ enabled: true, counter: 1 });
+  });
 });
 
 describe("one delivery, by request id, in order, or an honest reason under the message", () => {
   it("handout holding the Agent and disable holding the owner can both commit", async () => {
-    const { owner, agent, pc, desk, send } = await setup();
-    await desk({ enabled: true, epoch: 0 });
+    const { owner, agent, pc, desk, send, turn } = await setup();
+    await turn(true);
     await send("one");
     const binding = { agentId: agent.id, conversationId: agent.conversationId, name: agent.name, paused: false, product: "deepseek_harness" as const };
     const access = { agent: binding, agents: [binding], ownerId: owner.id, connectionId: pc.connectionId, generation: pc.generation };
@@ -125,11 +185,11 @@ describe("one delivery, by request id, in order, or an honest reason under the m
   });
 
   it("a take delayed across off and on leaves the next epoch's first send waiting", async () => {
-    const { desk, send, view } = await setup();
-    await desk({ enabled: true, epoch: 0 });
+    const { desk, send, view, turn } = await setup();
+    await turn(true);
     const late = () => desk({ take: true, epoch: 1, mode: "ask" });
-    await desk({ enabled: false, epoch: 1 });
-    await desk({ enabled: true, epoch: 2 });
+    await turn(false);
+    await turn(true);
     await send("new");
     const result = await late();
     expect(result.status).toBe(200);
@@ -137,15 +197,15 @@ describe("one delivery, by request id, in order, or an honest reason under the m
     expect((await desk({ take: true })).status).toBe(400);
     expect((await view()).jobs[0].state).toBe("waiting");
     expect((await view()).mode).toBe("full");
-    expect((await desk({ take: true, epoch: 3 })).json.deliver.requestId).toBe("new");
+    expect((await desk({ take: true, epoch: 3 })).json.deliver).toEqual({ requestId: "new", text: "1" });
   });
 
   it("an enabled Agent paused before the send handles it just as an ordinary paused chat does", async () => {
-    const { owner, agent, desk, send, count } = await setup();
-    await desk({ enabled: true, epoch: 0 });
+    const { owner, agent, turn, send, count } = await setup();
+    await turn(true);
     expect((await call(owner, "POST", `/api/agents/${agent.id}/pause`, {})).status).toBeLessThan(300);
     const first = await send("paused");
-    await desk({ enabled: false, epoch: 1 });
+    await turn(false);
     const ordinary = await send("off");
     expect(first.status).toBe(ordinary.status);
     expect(first.json.message?.desk).toBe(ordinary.json.message?.desk);
@@ -153,8 +213,8 @@ describe("one delivery, by request id, in order, or an honest reason under the m
   });
 
   it("an hour of healthy contact extends the actual lease and silence alone ends it", async () => {
-    const { agent, desk, send, take, view } = await setup();
-    await desk({ enabled: true, epoch: 0 });
+    const { agent, desk, turn, send, take, view } = await setup();
+    await turn(true);
     await send("long");
     const first = await take();
     const expiry = async () => (await db.query("select lease_until from external_desk_jobs where agent_id = $1", [agent.id])).rows[0].lease_until.getTime();
@@ -172,7 +232,7 @@ describe("one delivery, by request id, in order, or an honest reason under the m
   });
 
   it("two polls race for the head, only one gets text, a lost handout is uncertain, and a late receipt reuses the one owner row", async () => {
-    const { owner, pc, agent, send, desk, view, take, count } = await setup();
+    const { owner, agent, send, turn, view, take, count, receipt } = await setup();
     // Compare the owner's account, daily consumption and ledger with what signup left. Not even a zero-cost usage record.
     const money = async () => (await db.query(
       `select (select balance_micro from accounts where principal_id = $1) as balance,
@@ -180,7 +240,7 @@ describe("one delivery, by request id, in order, or an honest reason under the m
               (select count(*) from balance_ledger where owner_id = $1) as entries,
               (select count(*) from usage_records where owner_id = $1) as calls`, [owner.id])).rows[0];
     const before = await money();
-    await desk({ enabled: true, epoch: 0 });
+    await turn(true);
     const first = await send("a");
     expect(first.json.message.desk).toBe(true);
     expect(first.json.message.deskJob).toBe(true);
@@ -193,41 +253,100 @@ describe("one delivery, by request id, in order, or an honest reason under the m
     await db.query("update external_desk_jobs set lease_until = now() - interval '1 minute' where agent_id = $1 and request_id = 'a'", [agent.id]);
     expect((await view()).jobs[0].state).toBe("uncertain");
     expect((await take()).json.deliver.requestId).toBe("b");
-    const fields = { agentId: agent.id, turn: "s/1", more: 0, endedAt: new Date().toISOString(), said: "1", answer: "2", requestId: "a", last: true };
-    const receipt = () => signed("/api/connector/chat/turn", pc, fields);
-    const done = await receipt();
+    const fields = { turn: "s/1", said: "1", answer: "2", requestId: "a", last: true };
+    const done = await receipt(fields);
     expect(done.status).toBe(200);
     expect(done.json.seqs[0]).toBe(first.json.message.seq);
     expect(done.json.seqs).toHaveLength(2);
-    expect((await receipt()).json.seqs).toEqual(done.json.seqs);
-    expect((await signed("/api/connector/chat/turn", pc, { ...fields, turn: "s/2" })).status).toBe(400);
+    expect((await receipt(fields)).json.seqs).toEqual(done.json.seqs);
+    expect((await receipt({ ...fields, turn: "s/2" })).status).toBe(400);
     expect((await view()).jobs.map((j: any) => j.requestId)).toEqual(["b"]);
     expect((await db.query("select 1 from messages where conversation_id = $1 and body ->> 'desk' = 'true'", [agent.conversationId])).rowCount).toBe(3);
     expect((await db.query("select 1 from agent_runs where agent_id = $1", [agent.id])).rowCount).toBe(0);
     expect(await money()).toEqual(before);
   });
 
-  it("a mixed turn reports why stop left it running and links only the desk occurrence even after completion", async () => {
-    const { owner, pc, agent, base, desk, send, take, view } = await setup();
-    await desk({ enabled: true, epoch: 0 });
+  it("a turn holding native input too is recorded whole, as step 1 records it, and still ends its job", async () => {
+    const { agent, turn, send, take, view, receipt, desk } = await setup();
+    await turn(true);
     const first = await send("one");
     await take();
     await desk({ requestId: "one", report: "claimed" });
-    await call(owner, "POST", base + "/desk/stop", { requestId: "one" });
-    expect((await desk({ requestId: "one", report: "mixed" })).status).toBe(200);
-    expect((await view()).jobs[0].state).toBe("mixed");
-    const fields = { agentId: agent.id, requestId: "one", turn: "s/1", last: true, more: 0, endedAt: new Date().toISOString(), answer: "3" };
-    const record = (said: string) => signed("/api/connector/chat/turn", pc, { ...fields, said });
-    expect((await record("1\n\n2")).status).toBe(400);
-    const done = await record("1");
+    const done = await receipt({ requestId: "one", turn: "s/1", last: true, end: "completed", said: "2\n\n1", answer: "3" });
+    expect(done.status).toBe(200);
     expect(done.json.seqs).toHaveLength(2);
-    expect(done.json.seqs[0]).toBe(first.json.message.seq);
-    expect((await view()).jobs[0].state).toBe("mixed");
+    expect(done.json.seqs[0]).toBeGreaterThan(first.json.message.seq);
+    const rows = await db.query("select seq, sender_id, body ->> 'text' as text from messages where conversation_id = $1 and seq = any($2::bigint[]) order by seq", [agent.conversationId, done.json.seqs]);
+    expect(rows.rows.map((r) => r.text)).toEqual(["2\n\n1", "3"]);
+    expect((await view()).jobs).toEqual([]);
+    expect((await db.query("select state from external_desk_jobs where agent_id = $1", [agent.id])).rows[0].state).toBe("done");
+  });
+
+  it("a receipt links only a job handed to this very binding", async () => {
+    const { owner, agent, turn, send, take, receipt } = await setup();
+    await turn(true);
+    await send("one");
+    await take();
+    // Re-paired: the old handout is uncertain and no receipt of the new computer can claim it, whatever it says.
+    const pc2 = await pair(owner, { agentId: agent.id, confirm: { ownerChat: true } });
+    expect((await receipt({ requestId: "one", turn: "s/1", last: true, said: "1" }, pc2)).status).toBe(400);
+    expect((await receipt({ requestId: "never", turn: "s/1", last: true, said: "1" }, pc2)).status).toBe(400);
+  });
+
+  it("the site never chooses a native session: a handout carries the text alone and an opening is no request", async () => {
+    const { desk, turn, send, take } = await setup();
+    expect((await desk({ open: "s" })).status).toBe(400);
+    await turn(true);
+    await send("first");
+    expect((await take()).json.deliver).toEqual({ requestId: "first", text: "1" });
+  });
+
+  it("step 1's topics: a new session's first native turn starts one, a known session's turn after a reset lands in it, a handed line's turn keeps its own", async () => {
+    const { owner, agent, base, turn, send, take, receipt, desk } = await setup();
+    const opened = await receipt({ turn: "s/1", said: "1" });
+    expect(opened.status).toBe(200);
+    const notice = opened.json.seqs[0] - 1;
+    expect(opened.json.topic).toBe(notice);
+    const reset = await call(owner, "POST", base + "/topic", {});
+    const later = await receipt({ turn: "s/2", said: "2" });
+    expect(later.json.seqs[0]).toBe(reset.json.message.seq + 1);
+    expect(later.json.topic).toBe(reset.json.message.seq);
+    // A repeat answers the topic the turn landed in, even after another reset.
+    await call(owner, "POST", base + "/topic", {});
+    expect((await receipt({ turn: "s/2", said: "2" })).json.topic).toBe(reset.json.message.seq);
+    await turn(true);
+    const line = await send("phone");
+    const handed = await take();
+    expect(handed.json.topic).toBeGreaterThan(reset.json.message.seq);
+    await desk({ requestId: "phone", report: "claimed" });
+    // The computer made a new session for it: its first turn joins the line's topic, it does not start another.
+    const ran = await receipt({ requestId: "phone", turn: "new/1", last: true, said: "1", answer: "ok" });
+    expect(ran.json.seqs[0]).toBe(line.json.message.seq);
+    expect(ran.json.topic).toBe(handed.json.topic);
+    const notices = await db.query("select count(*)::int as n from messages where conversation_id = $1 and kind = 'system' and body ->> 'event' = 'topic_reset' and seq > $2", [agent.conversationId, handed.json.topic]);
+    expect(notices.rows[0].n).toBe(0);
+  });
+
+  it("a report ends the job it names: failed and uncertain leave the next line free, and a stale request id never renews the next one", async () => {
+    const { desk, turn, send, take, view } = await setup();
+    await turn(true);
+    await send("a");
+    await send("b");
+    await send("c");
+    expect((await take()).json.deliver.requestId).toBe("a");
+    expect((await desk({ requestId: "a", report: "claimed" })).json.renewed).toBe(true);
+    await desk({ requestId: "a", report: "failed" });
+    expect((await take()).json.deliver.requestId).toBe("b");
+    expect((await desk({ requestId: "a" })).json.renewed).toBe(false);
+    expect((await desk({ requestId: "b" })).json.renewed).toBe(true);
+    await desk({ requestId: "b", report: "uncertain" });
+    expect((await take()).json.deliver.requestId).toBe("c");
+    expect((await view()).jobs.map((j: any) => j.state)).toEqual(["failed", "uncertain", "handed"]);
   });
 
   it("a topic reset waits for the binding before touching the same waiting lines as sign-out", async () => {
-    const { agent, owner, desk, send, view } = await setup();
-    await desk({ enabled: true, epoch: 0 });
+    const { agent, owner, turn, send, view } = await setup();
+    await turn(true);
     await send("one");
     await send("two");
     // The session-ended listener takes this binding before its set of jobs. A reset that jumped straight to the
@@ -244,8 +363,8 @@ describe("one delivery, by request id, in order, or an honest reason under the m
   });
 
   it("a sweep skips a locked job instead of waiting on a handout while holding other jobs", async () => {
-    const { agent, desk, send } = await setup();
-    await desk({ enabled: true, epoch: 0 });
+    const { agent, turn, send } = await setup();
+    await turn(true);
     await send("held");
     await send("free");
     await db.query("update external_desk_jobs set created_at = now() - interval '13 hours' where agent_id = $1", [agent.id]);
@@ -260,21 +379,9 @@ describe("one delivery, by request id, in order, or an honest reason under the m
     });
   });
 
-  it("a receipt cannot attach a handout to another session even with the same request and words", async () => {
-    const { agent, pc, desk, send, take } = await setup();
-    await desk({ open: "original" });
-    await desk({ enabled: true, epoch: 0 });
-    await send("one");
-    await take();
-    const record = (turn: string) => signed("/api/connector/chat/turn", pc, { agentId: agent.id, requestId: "one", turn, more: 0,
-      last: true, endedAt: new Date().toISOString(), said: "1", answer: "2" });
-    expect((await record("other/1")).status).toBe(400);
-    expect((await record("original/1")).status).toBe(200);
-  });
-
   it("a status read returns only the requested messages on screen", async () => {
-    const { owner, base, desk, send } = await setup();
-    await desk({ enabled: true, epoch: 0 });
+    const { owner, base, turn, send } = await setup();
+    await turn(true);
     await send("hidden");
     const latest = await send("visible");
     const read = (suffix: string) => call(owner, "GET", base + "/desk" + suffix);
@@ -284,8 +391,8 @@ describe("one delivery, by request id, in order, or an honest reason under the m
   });
 
   it("only the owner can withdraw a waiting line and stop names just the running one", async () => {
-    const { owner, base, send, desk, view, take } = await setup();
-    await desk({ enabled: true, epoch: 0 });
+    const { owner, base, send, desk, turn, view, take } = await setup();
+    await turn(true);
     await send("a");
     await send("b");
     expect((await call(await person(), "POST", base + "/desk/withdraw", { requestId: "a" })).status).toBe(404);
@@ -301,17 +408,17 @@ describe("one delivery, by request id, in order, or an honest reason under the m
   });
 
   it("a new topic, twelve hours asleep, switch off and re-pair each leave a waiting line unsent", async () => {
-    const { owner, agent, base, send, desk, view, take } = await setup();
-    const enabled = await desk({ enabled: true, epoch: 0 });
+    const { owner, agent, base, send, turn, view, take } = await setup();
+    await turn(true);
     await send("topic");
     await call(owner, "POST", base + "/topic", {});
     await send("time");
     await db.query("update external_desk_jobs set created_at = now() - interval '13 hours' where request_id = 'time' and agent_id = $1", [agent.id]);
     expect((await take()).json.deliver).toBeNull();
     await send("off");
-    const off = await desk({ enabled: false, epoch: enabled.json.epoch });
-    expect((await desk({ enabled: true, epoch: 0 })).json.enabled).toBe(false);
-    await desk({ enabled: true, epoch: off.json.epoch });
+    await turn(false);
+    expect((await turn(true, 1)).json.enabled).toBe(false);
+    await turn(true);
     expect((await take(3)).json.deliver).toBeNull();
     await send("old");
     await pair(owner, { agentId: agent.id, confirm: { ownerChat: true } });
@@ -320,8 +427,8 @@ describe("one delivery, by request id, in order, or an honest reason under the m
   });
 
   it("a changed generation, a lost grant and an ineligible account cannot take a waiting line", async () => {
-    const { owner, pc, agent, desk, send, take } = await setup();
-    await desk({ enabled: true, epoch: 0 });
+    const { owner, pc, agent, turn, send, take } = await setup();
+    await turn(true);
     await send("a");
     await db.query("update external_connections set generation = generation + 1 where id = $1", [pc.connectionId]);
     expect((await take()).status).toBe(403);
@@ -334,53 +441,9 @@ describe("one delivery, by request id, in order, or an honest reason under the m
     expect((await db.query("select 1 from external_desk_jobs where handed_at is not null and agent_id = $1", [agent.id])).rowCount).toBe(0);
   });
 
-  it("opening the native session chooses it for a phone send before any turn is recorded", async () => {
-    const { desk, send, take, view } = await setup();
-    const opened = await desk({ open: "s" });
-    expect(opened.status).toBe(200);
-    expect((await desk({ open: "s" })).json.topic).toBe(opened.json.topic);
-    await desk({ enabled: true, epoch: 0 });
-    await send("first");
-    expect((await take()).json.deliver.session).toBe("s");
-    expect((await view()).jobs[0].state).toBe("handed");
-  });
-
-  it("the first receipt after reset from an already recorded session cannot open that topic", async () => {
-    const { agent, pc, owner, base, desk, send, take } = await setup();
-    const record = (n: number) => signed("/api/connector/chat/turn", pc, { agentId: agent.id, turn: "s/" + n, more: 0,
-      endedAt: new Date().toISOString(), said: "1", answer: null });
-    await desk({ open: "s" });
-    expect((await record(1)).status).toBe(200);
-    const reset = await call(owner, "POST", base + "/topic", {});
-    expect((await record(2)).json.seqs[0]).toBe(reset.json.message.seq + 1);
-    await desk({ enabled: true, epoch: 0 });
-    await send("new");
-    const got = await take();
-    expect(got.json.topic).toBe(reset.json.message.seq);
-    expect(got.json.deliver.session).toBeNull();
-    expect((await desk({ requestId: "new", open: "fresh" })).json.renewed).toBe(true);
-    await desk({ requestId: "new", report: "failed" });
-    await send("next");
-    expect((await take()).json.deliver.session).toBe("fresh");
-  });
-
-  it("a turn begun at the desk fixes the target, a stop or a stale poll can never renew the next request", async () => {
-    const { pc, agent, desk, send, take } = await setup();
-    await signed("/api/connector/chat/turn", pc, { agentId: agent.id, turn: "s/1", more: 0, endedAt: new Date().toISOString(), said: "1", answer: null });
-    await desk({ enabled: true, epoch: 0 });
-    await send("a");
-    await send("b");
-    expect((await take()).json.deliver.session).toBe("s");
-    expect((await desk({ requestId: "a", report: "claimed" })).json.renewed).toBe(true);
-    await desk({ requestId: "a", report: "failed" });
-    expect((await take()).json.deliver.requestId).toBe("b");
-    expect((await desk({ requestId: "a" })).json.renewed).toBe(false);
-    expect((await desk({ requestId: "b" })).json.renewed).toBe(true);
-  });
-
   it("the issuing login must still exist both at handout and at renewal", async () => {
-    const { owner, send, desk, take } = await setup();
-    await desk({ enabled: true, epoch: 0 });
+    const { owner, send, desk, turn, take } = await setup();
+    await turn(true);
     await send("a");
     await send("b");
     expect((await take()).json.deliver.requestId).toBe("a");

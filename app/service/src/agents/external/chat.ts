@@ -16,7 +16,7 @@ import { accountEligible } from "../../session.ts";
 import { resetTopic } from "../conversation.ts";
 import { fitNotes, labelSafe, notesPassage, passageBudget, shownAppellation } from "../runtime/prompt.ts";
 import { lockAgent, readOwnedAgent, type AgentRow } from "../store.ts";
-import { exchangeDesk, exchangeFields, requestId } from "./desk.ts";
+import { exchangeDesk, exchangeFields, requestId, topicOf } from "./desk.ts";
 import { CHAT_SKEW_MS, CONNECTOR_CHAT_DESK_PATH, hubControl, CONNECTOR_CHAT_READ_PATH, CONNECTOR_CHAT_SELF_PATH, CONNECTOR_CHAT_SEND_PATH, CONNECTOR_CHAT_TURN_PATH, connectorChatMessage } from "./contracts.ts";
 import { PRODUCTS, type Product } from "./kind.ts";
 import { profileOf, routeOf } from "./profile.ts";
@@ -297,11 +297,16 @@ export interface DeskTurn {
   last?: boolean;
   end?: "completed" | "stopped" | "failed";
 }
-/** What recording a turn came to: the seqs it is (or was) stored as; the messages stored now and the topic's notice (none on a repeat). */
+/**
+ * What recording a turn came to: the seqs it is (or was) stored as; the messages stored now and the topic's notice (none on a repeat);
+ * and the topic the turn belongs to (its handed line's, or the conversation's as the turn was recorded), for the computer to know
+ * which topic a native session it keeps is in.
+ */
 interface Recorded {
   seqs: number[];
   stored: StoredMessage[];
   notice: StoredMessage | null;
+  topic: number;
 }
 /**
  * What `recordDeskTurn` is given besides the turn: whether the terms must be accepted (`accountEligible`), and `charge` — the web's send
@@ -354,16 +359,16 @@ export async function recordDeskTurn(t: Tx, access: OwnerChatAccess, binding: Ow
   const { row } = await lockOwnerChat(t, access, binding, true);
   if (row.deleted) throw notAllowed();
   if (row.paused) throw agentPaused();
-  // A remote first part reuses the send's seq. Lock this job after the binding and before the account. An uncertain handout may
-  // still have a perfectly good receipt. Nothing here can hand it out again, or link an unhanded request or another generation.
+  // A receipt names its request id when the turn held the line handed out. It links only a job handed to THIS binding, and once
+  // linked to one turn, to that turn alone. Lock the job after the binding and before the account. An uncertain handout may still
+  // have a perfectly good receipt. Nothing here can hand it out again, or link an unhanded request or another generation's.
   const session = turn.turn.slice(0, turn.turn.indexOf("/"));
-  const job = turn.requestId === undefined ? null : (await t.query<{ seq: string; turn: string | null; text: string; opener: string | null }>(
-    `select j.seq,j.turn,s.session as opener,m.body ->> 'text' as text from external_desk_jobs j join messages m on m.conversation_id = j.conversation_id and m.seq = j.seq
-      left join external_desk_sessions s on s.agent_id = j.agent_id and s.connection_id = j.connection_id and s.generation = j.generation and s.topic = j.topic
+  const job = turn.requestId === undefined ? null : (await t.query<{ seq: string; turn: string | null; topic: string; text: string }>(
+    `select j.seq,j.turn,j.topic,m.body ->> 'text' as text from external_desk_jobs j join messages m on m.conversation_id = j.conversation_id and m.seq = j.seq
       where j.connection_id = $1 and j.generation = $2 and j.agent_id = $3 and j.owner_id = $4 and j.conversation_id = $5
         and j.request_id = $6 and j.handed_at is not null and m.sender_id = j.owner_id and m.client_txn = j.request_id for update of j`,
     [access.connectionId, access.generation, binding.agentId, access.ownerId, binding.conversationId, turn.requestId])).rows[0];
-  if (turn.requestId !== undefined && (!job || (job.opener !== null && job.opener !== session) || (job.turn !== null && job.turn !== turn.turn))) throw new AppError(400, "invalid_request");
+  if (turn.requestId !== undefined && (!job || (job.turn !== null && job.turn !== turn.turn))) throw new AppError(400, "invalid_request");
   if (!(await accountEligible(t, access.ownerId, rules.legalRequired))) throw accountIneligible();
   const receipt = (more: number) =>
     t.query<{ hash: string; seqs: string[]; request_id: string | null; last_part: boolean | null }>("select hash, request_id, last_part, seqs::text[] as seqs from external_desk_turns where connection_id = $1 and agent_id = $2 and turn = $3 and more = $4", [
@@ -375,7 +380,8 @@ export async function recordDeskTurn(t: Tx, access: OwnerChatAccess, binding: Ow
   const prior = (await receipt(turn.more)).rows[0];
   if (prior) {
     if (prior.hash !== turn.hash || prior.request_id !== (turn.requestId ?? null)) throw new AppError(400, "invalid_request");
-    return { seqs: prior.seqs.map(Number), stored: [], notice: null };
+    const seqs = prior.seqs.map(Number);
+    return { seqs, stored: [], notice: null, topic: job ? Number(job.topic) : await topicOf(t, binding.conversationId, seqs[0] ?? null) };
   }
   if (turn.more > 0) {
     const before = (await receipt(turn.more - 1)).rows[0];
@@ -383,26 +389,19 @@ export async function recordDeskTurn(t: Tx, access: OwnerChatAccess, binding: Ow
     if (before.last_part || before.request_id !== (turn.requestId ?? null)) throw new AppError(400, "invalid_request");
   }
   if (turn.more === 0 && !job) await rules.charge();
-  // A window opened by today's Host already has its boundary even if the phone wrote the first line. Older Hosts
-  // only announced sessions by recording their first turn. Remember that exact reset too, never infer one from adjacency.
-  const seen = await t.query(`select 1 from external_desk_sessions where agent_id = $1 and session = $2
-    union all select 1 from external_desk_turns where agent_id = $1 and session = $2 limit 1`, [binding.agentId, session]);
+  // Step 1's rule, unchanged: a session the receipts never saw starts a new topic with its first recorded turn (never at opening).
+  // A turn holding a handed line belongs to the topic that line was sent in, whatever session the computer ran it in.
+  const seen = await t.query("select 1 from external_desk_turns where agent_id = $1 and session = $2 limit 1", [binding.agentId, session]);
   const notice = job || (seen.rowCount ?? 0) > 0 ? null : (await resetTopic(t, access.ownerId, binding.conversationId)).notice;
-  if (notice) await t.query("insert into external_desk_sessions (agent_id,connection_id,generation,topic,session) values ($1,$2,$3,$4,$5)",
-    [binding.agentId, access.connectionId, access.generation, notice.seq, session]);
   const stored: StoredMessage[] = [];
-  let said = turn.said;
-  if (job) {
-    // Only the matched occurrence belongs to this receipt. It fits in the first part (the send's own text limit);
-    // later parts can only continue the answer. A prefix match would silently link other input to this request.
-    if (said !== (turn.more === 0 ? job.text : "")) throw new AppError(400, "invalid_request");
-    said = "";
-  }
-  for (const text of pieces(said)) stored.push(await insertMessage(t, binding.conversationId, access.ownerId, "text", { text, desk: true }, null));
+  // The turn is recorded as step 1 records it: everything the owner typed in it, then the answer. The line sent from the phone is
+  // stored already, as the send itself: when it is all the owner typed in this turn, it IS the turn's owner line (its seq).
+  const reuse = !!job && turn.more === 0 && turn.said === job.text;
+  for (const text of pieces(reuse ? "" : turn.said)) stored.push(await insertMessage(t, binding.conversationId, access.ownerId, "text", { text, desk: true }, null));
   for (const text of pieces(turn.answer)) stored.push(await insertMessage(t, binding.conversationId, binding.agentId, "text", { text, desk: true }, null));
   const seqs = stored.map((m) => m.seq);
   if (job) {
-    if (turn.more === 0) seqs.unshift(Number(job.seq));
+    if (reuse) seqs.unshift(Number(job.seq));
     const end = turn.end === "stopped" || turn.end === "failed" ? turn.end : "done";
     await t.query("update external_desk_jobs set turn = $3, state = case when $4 then $5 else state end where agent_id = $1 and request_id = $2",
       [binding.agentId, turn.requestId, turn.turn, turn.last, end]);
@@ -411,7 +410,7 @@ export async function recordDeskTurn(t: Tx, access: OwnerChatAccess, binding: Ow
     "insert into external_desk_turns (connection_id, agent_id, turn, more, session, hash, seqs, ended_at, request_id, last_part) values ($1, $2, $3, $4, $5, $6, $7::bigint[], $8, $9, $10)",
     [access.connectionId, binding.agentId, turn.turn, turn.more, session, turn.hash, seqs, turn.endedAt, turn.requestId ?? null, turn.last ?? null],
   );
-  return { seqs, stored, notice };
+  return { seqs, stored, notice, topic: job ? Number(job.topic) : notice ? notice.seq : await topicOf(t, binding.conversationId) };
 }
 
 // ───────── the signed routes
@@ -506,30 +505,7 @@ export function registerOwnerChatRoutes(app: FastifyInstance, messages: MessageO
   api.post(CONNECTOR_CHAT_DESK_PATH, route, async (req) => {
     const op = payloadOf(req.body.payload, z.strictObject({ ...claimFields, ...exchangeFields }));
     const access = await admitted(CONNECTOR_CHAT_DESK_PATH, req.body, op, true);
-    if (!op.open || op.requestId) return db.tx((t) => exchangeDesk(t, access, op, legalRequired()));
-    // The button opens a new native conversation, so its topic starts now. A phone-created window instead joins the
-    // sending topic in exchangeDesk. Repeating the same opening must never move the conversation back after a reset.
-    if (op.enabled !== undefined || op.epoch !== undefined || op.take || op.report) throw new AppError(400, "invalid_request");
-    const agent = access.agent!;
-    const { answer, notice } = await db.tx(async (t) => {
-      const answer = await exchangeDesk(t, access, { agentId: op.agentId, mode: op.mode }, legalRequired());
-      const row = await lockAgent(t, agent.agentId, agent.conversationId);
-      if (row.deleted || row.paused || row.operatorDisabled || !await accountEligible(t, access.ownerId, legalRequired())) throw notAllowed();
-      const key = [agent.agentId, access.connectionId, access.generation, op.open];
-      const known = await t.query("select topic from external_desk_sessions where agent_id = $1 and connection_id = $2 and generation = $3 and session = $4", key);
-      if (known.rows[0]) {
-        if (Number(known.rows[0].topic) !== answer.topic) throw notAllowed();
-        return { answer, notice: null };
-      }
-      const { notice } = await resetTopic(t, access.ownerId, agent.conversationId);
-      await t.query("insert into external_desk_sessions (agent_id,connection_id,generation,session,topic) values ($1,$2,$3,$4,$5)", [...key, notice.seq]);
-      return { answer: { ...answer, topic: notice.seq }, notice };
-    });
-    if (notice) {
-      app.deps.conversations.publish({ messages: [notice], conversations: [] }, req.log);
-      app.deps.memory?.topicReset(agent.agentId, agent.conversationId);
-    }
-    return answer;
+    return db.tx((t) => exchangeDesk(t, access, op, legalRequired()));
   });
 
   api.post(CONNECTOR_CHAT_READ_PATH, route, async (req) => {
@@ -606,6 +582,6 @@ export function registerOwnerChatRoutes(app: FastifyInstance, messages: MessageO
     // The next line can be handed out only after the final receipt commits. A wake before that commit could find this job still
     // active and leave the owner waiting for the next beat, even with both screens open.
     if (turn.requestId && turn.last) hubControl()?.deskWake?.(agent.agentId);
-    return { seqs: done.seqs };
+    return { seqs: done.seqs, topic: done.topic };
   });
 }
