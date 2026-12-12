@@ -110,6 +110,7 @@ export class Desk {
       resume: (binding, session) => this.resume(binding, session),
       create: (binding) => this.make(binding),
       replay: (id, ev) => this.onSessionEvent({ id }, ev),
+      waiting: (id) => this.queue.holds(id),
     });
     this.snapshots = new SnapshotFile(join(o.dataDir, "desk-sessions.json"));
     this.queue = new DeskQueue({

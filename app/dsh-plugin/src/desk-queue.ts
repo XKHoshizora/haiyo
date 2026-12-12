@@ -157,6 +157,11 @@ export class DeskQueue {
     }
   }
 
+  /** Whether a turn of this native session waits here still (the site has not answered it yet). */
+  holds(sessionId: string): boolean {
+    return this.waiting.some((t) => t.turn.slice(0, t.turn.indexOf("/")) === sessionId);
+  }
+
   /** Per Agent: turns waiting, and turns that stayed only in DeepSeek Harness. */
   counts(): Map<string, { waiting: number; stuck: number }> {
     const out = new Map<string, { waiting: number; stuck: number }>();

@@ -513,6 +513,58 @@ describe("the desk session, on the main thread", () => {
       await submitted(f, d, "r-2");
       assert.deepEqual(f.prompts.map((p) => p.sessionId), ["s-1", "s-2"]);
     });
+
+    test("a window whose first turn came from the phone follows its first typed turn into the topic the site starts there, and the next line goes there", async () => {
+      const f = remote();
+      const d = desk();
+      assert.ok((await d.start({ agentId: "a-1" })).ok);
+      await on(d);
+      f.s.topic = 4;
+      site.topic = 4;
+      await submitted(f, d, "r-1");
+      f.queue.pop();
+      const s = { id: "s-1" };
+      d.onSessionEvent(s, starts(1));
+      d.onSessionEvent(s, line("r-1"));
+      d.onSessionEvent(s, ends(1));
+      await flush();
+      // The owner's first turn typed in that window: the site starts its topic there (step 1's divider), 9.
+      site.topic = 9;
+      d.onSessionEvent(s, starts(2));
+      d.onSessionEvent(s, native("在电脑上接着说"));
+      d.onSessionEvent(s, answers(2, [{ type: "text", text: "好" }]));
+      d.onSessionEvent(s, ends(2));
+      await flush();
+      f.s.topic = 9;
+      await submitted(f, d, "r-2");
+      assert.deepEqual(f.prompts.map((p) => p.sessionId), ["s-1", "s-1"]);
+      assert.equal(dsh.created.length, 1);
+    });
+
+    test("a window not yet in a topic takes no line while its first turn is on its way to the site: that turn's topic decides, a newer topic's line gets a new session", async () => {
+      const f = remote();
+      const d = desk();
+      assert.ok((await d.start({ agentId: "a-1" })).ok);
+      let release!: () => void;
+      const held = new Promise<void>((r) => (release = r));
+      // The answer to its first typed turn is slow; it started topic 3 there.
+      site.next.push(async (p) => {
+        await held;
+        site.topic = 3;
+        return site.accept(p);
+      });
+      turnOf(d, "s-1", 1, "你好", "嗯");
+      await flush();
+      // Meanwhile 「开始新话题」 on the site (5), and a line from the phone in it.
+      f.s.topic = 5;
+      f.send("p-1");
+      await on(d);
+      await flush();
+      assert.equal(f.prompts.length, 0);
+      release();
+      await flush();
+      assert.deepEqual(f.prompts, [{ requestId: "p-1", sessionId: "s-2" }]);
+    });
   });
 
   describe("stop is stop", () => {

@@ -363,9 +363,9 @@ export const turnHash = (said: string, answer: string | null): string => createH
  * per binding, Agent, turn and continuation): there already with the same content (`hash`: as sent), the same seqs again — nothing stored,
  * nothing spent; with other content, refused (`invalid_request`). A continuation (`more` > 0) whose predecessor has no receipt yet is
  * refused `turn_order` (409: to be sent again after it; finding 7). Only then the web's send budget, and only for the first part of a turn
- * (`rules.charge`; finding 2) — a continuation spends nothing. A desk session the receipts never saw (by this Agent, whatever the
- * connection) starts a new topic first — the existing 「开始新话题」 (`resetTopic`: its notice, the rolling summary of the old topic gone;
- * ruling 5). Then the owner's words, then the Agent's answer, each piece a message of its sender marked `desk` (`insertMessage`: no
+ * (`rules.charge`; finding 2) — a continuation spends nothing. A desk session the receipts never saw record a turn without a handed
+ * line (by this Agent, whatever the connection) starts a new topic first with such a turn — the existing 「开始新话题」 (`resetTopic`:
+ * its notice, the rolling summary of the old topic gone; ruling 5). Then the owner's words, then the Agent's answer, each piece a message of its sender marked `desk` (`insertMessage`: no
  * trigger, no run, no reply), consecutive — nothing can land between them — and the receipt. `said` "" stores nothing of the owner's (an
  * answer alone), `answer` "" nothing of the Agent's (a turn stopped, failed or cut off). (A first part with nothing visible in either text
  * is no turn: the route refuses it before this.)
@@ -404,9 +404,11 @@ export async function recordDeskTurn(t: Tx, access: OwnerChatAccess, binding: Ow
     if (before.last_part || before.request_id !== (turn.requestId ?? null)) throw new AppError(400, "invalid_request");
   }
   if (turn.more === 0 && !job) await rules.charge();
-  // Step 1's rule, unchanged: a session the receipts never saw starts a new topic with its first recorded turn (never at opening).
-  // A turn holding a handed line belongs to the topic that line was sent in, whatever session the computer ran it in.
-  const seen = await t.query("select 1 from external_desk_turns where agent_id = $1 and session = $2 limit 1", [binding.agentId, session]);
+  // Step 1's rule: a session starts a new topic with its first recorded turn (never at opening). A turn holding a handed line belongs
+  // to the topic that line was sent in, whatever session the computer ran it in: it never resets one — nor does it use up the
+  // session's first divider. The session's first turn without one starts its topic, as step 1 would have started it (a window
+  // opened by the button whose first turn came from the phone still gets its divider, at the first turn typed in it).
+  const seen = await t.query("select 1 from external_desk_turns where agent_id = $1 and session = $2 and request_id is null limit 1", [binding.agentId, session]);
   const notice = job || (seen.rowCount ?? 0) > 0 ? null : (await resetTopic(t, access.ownerId, binding.conversationId)).notice;
   const stored: StoredMessage[] = [];
   // The turn is recorded as step 1 records it: everything the owner typed in it, then the answer. The line sent from the phone is

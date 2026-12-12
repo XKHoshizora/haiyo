@@ -16,7 +16,9 @@ import { realClock, type Clock } from "./supervisor.ts";
  *  - One lane per binding, owned: a new binding (paired again, or found by the 「在这里和 {name} 聊天」 button) tears the old lane down
  *    completely — its timers cleared, its native work stopped, nothing of it acting again — before the new one exists.
  *  - The session to use: the one last opened by the button or made here; a line taken goes there. A remembered session belongs to
- *    the topic it was first used or recorded in; a line of another topic gets a new session, made as the button makes it. The site
+ *    the topic it was first used or recorded in — or the newer one the site started with a turn typed in it (step 1's divider, which
+ *    a window's first turn from the phone does not use up); a line of another topic gets a new session, made as the button makes it.
+ *    A window not yet in a topic takes no line while its first turn is on its way to the site: that turn's topic decides. The site
  *    never chooses.
  *  - Stop is stop: our line still queued is removed by its queue item; our line begun cancels that session's current turn, whatever
  *    else is in it. Reported `stopped`.
@@ -88,6 +90,8 @@ export interface DeskHooks {
   resume(binding: DeskBinding, sessionId: string): Promise<string | null>;
   create(binding: DeskBinding): Promise<string | null>;
   replay(sessionId: string, event: unknown): void;
+  /** Whether a finished turn of this session still waits for the site's answer (its topic). */
+  waiting(sessionId: string): boolean;
 }
 
 const same = (a: DeskBinding, b: DeskBinding) => a.connectionId === b.connectionId && a.generation === b.generation && a.agentId === b.agentId;
@@ -375,13 +379,18 @@ export class DeskRunner {
     this.save();
   }
 
-  /** A turn of `turn`'s session was recorded on the site, in `topic`: a remembered session not yet in a topic is in that one now. */
+  /**
+   * A turn of `turn`'s session was recorded on the site, in `topic`: a remembered session not yet in a topic is in that one now, and
+   * one the site moved on to a newer topic (its first typed turn after turns from the phone starts one) is in the newer one. The
+   * lane is woken: a line may have waited for this answer.
+   */
   recorded(turn: DeskBinding & { turn: string }, topic: number): void {
     const lane = this.lanes.get(turn.agentId);
     const s = lane?.kept.session;
-    if (!lane || !s || !this.current(lane) || !same(lane.kept, turn) || s.topic !== null || turn.turn.slice(0, turn.turn.indexOf("/")) !== s.id) return;
+    if (!lane || !s || !this.current(lane) || !same(lane.kept, turn) || (s.topic !== null && topic <= s.topic) || turn.turn.slice(0, turn.turn.indexOf("/")) !== s.id) return;
     s.topic = topic;
     this.save();
+    this.wake(lane.kept.agentId);
   }
 
   /** One exchange in flight per binding. A hint during one means one more pass, never a second submission. */
@@ -431,6 +440,9 @@ export class DeskRunner {
 
   private async take(lane: Lane): Promise<void> {
     const k = lane.kept;
+    // A window not yet in a topic whose first turn is still on its way to the site: its topic is that turn's, not known yet, so no
+    // line is taken (and none can adopt a newer topic for it). The site's answer wakes this lane.
+    if (k.session && k.session.topic === null && this.hooks.waiting(k.session.id)) return;
     const sent = this.clock.now();
     const r = await this.exchange(lane, { take: true, epoch: k.epoch });
     if (!this.current(lane) || !isExchange(r) || k.attempt || !k.on || !k.told) return;

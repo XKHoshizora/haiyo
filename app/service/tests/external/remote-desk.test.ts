@@ -335,6 +335,27 @@ describe("one delivery, by request id, in order, or an honest reason under the m
     expect(notices.rows[0].n).toBe(0);
   });
 
+  it("a window whose first turn came from the phone keeps the line's topic for that turn, and still gets its divider with its first turn typed there, once", async () => {
+    const { turn, send, take, receipt, desk } = await setup();
+    await turn(true);
+    const line = await send("phone");
+    const handed = await take();
+    await desk({ requestId: "phone", report: "claimed" });
+    // Opened by the button; its first turn held the phone line: no new topic there, and nothing waiting behind it is touched.
+    const ran = await receipt({ requestId: "phone", turn: "b/1", last: true, end: "completed", said: "1", answer: "ok" });
+    expect(ran.json.seqs[0]).toBe(line.json.message.seq);
+    expect(ran.json.topic).toBe(handed.json.topic);
+    // The owner's first turn typed in that window: its topic starts there, as step 1 starts one.
+    const typed = await receipt({ turn: "b/2", said: "在电脑上" });
+    expect(typed.status).toBe(200);
+    expect(typed.json.topic).toBe(typed.json.seqs[0] - 1);
+    expect(typed.json.topic).toBeGreaterThan(ran.json.seqs.at(-1));
+    // Once: the next turn typed there lands in it.
+    const next = await receipt({ turn: "b/3", said: "再一句" });
+    expect(next.json.seqs[0]).toBe(typed.json.seqs.at(-1) + 1);
+    expect(next.json.topic).toBe(typed.json.topic);
+  });
+
   it("a report ends the job it names: failed and uncertain leave the next line free, and a stale request id never renews the next one", async () => {
     const { desk, turn, send, take, view } = await setup();
     await turn(true);
