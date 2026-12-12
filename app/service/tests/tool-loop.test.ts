@@ -65,7 +65,6 @@ interface Fake {
 }
 
 interface FakeOptions {
-  ownWords?: Prepared["ownWords"];
   tools?: ToolSpec[];
   perTool?: Record<string, number>;
   toolRun?: Partial<ToolRun>;
@@ -100,7 +99,6 @@ function fakePort(options: FakeOptions = {}): Fake {
       ...options.call,
     },
     inputChars: options.inputChars ?? 120,
-    ...(options.ownWords ? { ownWords: options.ownWords } : {}),
     tools,
     toolRun:
       tools.length === 0
@@ -289,7 +287,7 @@ describe("a reply that offers tools", () => {
     // With its trace: the call of the round its answer was written with (harness design §3).
     expect(fake.posted).toEqual([{ text: "去吃川菜吧。", reasoning: "", stopped: false, truncated: false, lookups: { search: 1 }, toolCalls: [{ name: "search", round: 1, outcome: "ok", input: { query: "川菜" }, found: 0 }] }]);
     // One settlement, on the rounds' summed usage.
-    expect(fake.finished).toEqual([{ end: { status: "done" }, usage: { ...U(700, 50), combined: true }, fallback: expect.any(Object) }]);
+    expect(fake.finished).toEqual([{ end: { status: "done" }, usage: U(700, 50), fallback: expect.any(Object) }]);
     // The port was asked about money once, between the rounds, with what the first round cost.
     expect(fake.extends).toHaveLength(1);
     expect(fake.extends[0]!.spent).toEqual(U(300, 20));
@@ -402,7 +400,7 @@ describe("a reply that offers tools", () => {
     expect(stepsOf(last)).toHaveLength(8);
     expect(fake.tools).toHaveLength(8);
     expect(fake.posted.map((p) => p.text)).toEqual(["查了很多，结论是川菜。"]);
-    expect(fake.finished).toEqual([{ end: { status: "done" }, usage: { ...U(900, 90), combined: true }, fallback: expect.any(Object) }]);
+    expect(fake.finished).toEqual([{ end: { status: "done" }, usage: U(900, 90), fallback: expect.any(Object) }]);
     expect(fake.extends).toHaveLength(8);
     // Each round: the search while it ran, none as soon as the model was called again.
     expect(fake.activities).toEqual(Array.from({ length: 8 }, () => ["search", null]).flat());
@@ -575,7 +573,7 @@ describe("a reply that offers tools", () => {
     expect(plain).toStrictEqual(fake.prepared.call); // no tools, no steps, no choice: the ordinary call
     expect(fake.acks.map((a) => a.text)).toEqual(["我先查一下。"]);
     expect(fake.posted.map((p) => p.text)).toEqual(["不查也能说：川菜。"]);
-    expect(fake.finished).toEqual([{ end: { status: "done" }, usage: { ...U(180, 18), combined: true }, fallback: expect.any(Object) }]);
+    expect(fake.finished).toEqual([{ end: { status: "done" }, usage: U(180, 18), fallback: expect.any(Object) }]);
     // Its cost was held first, at an ordinary call's bound.
     expect(fake.extends).toHaveLength(2);
     expect(fake.unusable).toEqual([]);
@@ -600,26 +598,6 @@ describe("a reply that offers tools", () => {
     await runOn(again, twice);
     expect(twice.calls).toHaveLength(3);
     expect(finishedAs(again)).toEqual([{ status: "failed", error: "provider_unavailable", upstreamStatus: 400 }]);
-  });
-
-  it("a refusal spends the wallet's last call even when the upstream reports no usage", async () => {
-    for (const status of [400, 422]) {
-      for (const usage of [undefined, U(30, 3)]) {
-        for (const answer of ["final", "ok"] as const) {
-          const fake = fakePort({ extend: () => answer });
-          const gateway = scriptedGateway()
-            .callTools([{ name: SEARCH.name, input: { query: "a" } }], { usage: U(100, 10) })
-            .fail("provider_unavailable", { status, ...(usage ? { usage } : {}) })
-            .reply("a", { usage: U(80, 8) });
-          await runOn(fake, gateway);
-          const spent = usage ? U(130, 13) : U(100, 10);
-          expect(gateway.calls.length).toBe(answer === "final" ? 2 : 3);
-          expect(fake.extends.map((e) => e.spent)).toEqual(answer === "final" ? [U(100, 10)] : [U(100, 10), spent]);
-          expect(fake.finished.map((f) => f.usage)).toEqual([answer === "final" && !usage ? spent : { ...(answer === "final" ? spent : usage ? U(210, 21) : U(180, 18)), combined: true }]);
-          expect(finishedAs(fake)).toEqual([answer === "final" ? { status: "failed", error: "provider_unavailable", upstreamStatus: status } : { status: "done" }]);
-        }
-      }
-    }
   });
 
   it("the ordinary call after a later round refused is told it has no tools: the prepared text for going without them, when the call has one, and nothing else changes", async () => {
@@ -960,33 +938,6 @@ describe("a reply that offers tools", () => {
     await runOn(stopSilent, nothing);
     expect(stopSilent.posted).toEqual([]);
     expect(stopSilent.finished).toEqual([{ end: { status: "cancelled" }, usage: U(100, 10), fallback: expect.any(Object) }]);
-  });
-
-  it("a proposal with no tools keeps its single input for learning unless a second call contributed to the bill", async () => {
-    for (const next of ["stop", "unreported", "reported"] as const) {
-      const fake = fakePort({ tools: [], extend: () => next === "stop" ? "stop" : "ok", ownWords: { contextTokens: 100_000, fixedTokens: 0 } });
-      const gateway = scriptedGateway().reply("<af-persona>abc</af-persona>", { usage: U(50, 10) });
-      if (next === "reported") gateway.fail("provider_unavailable", { usage: U(30, 3) });
-      if (next === "unreported") gateway.fail("provider_unavailable");
-      await runOn(fake, gateway);
-      expect(gateway.calls.length).toBe(next === "stop" ? 1 : 2);
-      expect(fake.finished.map((f) => f.usage)).toEqual([next === "reported" ? { ...U(80, 13), combined: true } : U(50, 10)]);
-    }
-  });
-
-  it("when the wallet allowed one last call, a proposal that came back bare gets no further call for its words", async () => {
-    for (const answer of ["final", "ok"] as const) {
-      const fake = fakePort({ extend: () => answer, ownWords: { contextTokens: 100_000, fixedTokens: 0 } });
-      const gateway = scriptedGateway()
-        .callTools([{ name: "search", input: { query: "a" } }], { usage: U(50, 10) })
-        .reply("<af-persona>abc</af-persona>", { usage: U(60, 20) })
-        .reply("a", { usage: U(70, 30) });
-      await runOn(fake, gateway);
-      expect(gateway.calls.length).toBe(answer === "final" ? 2 : 3);
-      expect(fake.extends.length).toBe(gateway.calls.length - 1);
-      expect(fake.posted.length).toBe(1);
-      expect(fake.finished.map((f) => f.usage)).toEqual([{ ...(answer === "final" ? U(110, 30) : U(180, 60)), combined: true }]);
-    }
   });
 
   it("the port failing to answer about money ends the reply with what it wrote, as cut; with nothing written it fails busy, our own trouble", async () => {

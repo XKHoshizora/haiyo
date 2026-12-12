@@ -203,13 +203,6 @@ class Meter {
     return this.rounds.length === 0 ? null : { inputTokens, outputTokens };
   }
 
-  // Only the meter knows how many inputs this bill covers. Asking for another hold need not lead to
-  // another call, and a failure that reported nothing adds no round. Keep those single samples usable.
-  settlementUsage(): Usage | null {
-    const usage = this.usage();
-    return usage !== null && this.rounds.length > 1 ? { ...usage, combined: true } : usage;
-  }
-
   estimated(): Estimated {
     let inputChars = 0;
     let outputChars = 0;
@@ -740,7 +733,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       meter.add(usage, prepared.inputChars, out.outputChars());
       if (await withOwnWords(run, prepared, prepared.call, out, round, meter, shutdown)) {
         const both = meter.estimated();
-        return conclude(run, out, { ...round, progress: true }, meter.settlementUsage(), both, both);
+        return conclude(run, out, { ...round, progress: true }, meter.usage(), both, both);
       }
     }
     // Ended by time, a model that may think was ended by the far ceiling (its only clock): always a failure (`conclude`).
@@ -873,16 +866,10 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     /** What ends the reply now, between two rounds or two tool calls. */
     const interrupted = (): Interruption | null =>
       shutdown.aborted ? "shutdown" : port.shouldStop(run) ? "stop" : timeUp() ? "timeout" : null;
-    // A tool limit can end the search while there is still room to ask for the words of a proposal. The wallet's
-    // "final" buys exactly one call, though, even when it is the plain call after a refusal. Remember that distinction
-    // through the answer: asking the wallet again would grant the same last call twice.
-    let lastPaidCall = false;
     /** The port's word on the next call, whose input is held at `nextInput`; failing to get it is our trouble (`BUSY`). */
     const extend = async (nextInput: number): Promise<"ok" | "final" | "stop" | "busy"> => {
       try {
-        const next = await port.extend(run, meter.usage(), meter.estimated(), nextInput + bounds.fixedTokens);
-        if (next === "final") lastPaidCall = true;
-        return next;
+        return await port.extend(run, meter.usage(), meter.estimated(), nextInput + bounds.fixedTokens);
       } catch (err) {
         log.error({ err, runId: run.id }, "agent run: could not hold what its next call can cost; it ends with what it wrote");
         return "busy";
@@ -953,9 +940,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         // A later round the upstream refused (400, 422: something in the rounds it will not take, which nothing of ours can
         // mend): once, the reply is asked for as one that offers no tools, from the conversation alone, its cost held first.
         // Not a refusal of the model on its interface (`model_refused`, design §7): no request of it would be served.
-        // A refused call can still have cost money (counted above). Even without a usage report the wallet's last
-        // permission was for that call alone. Let the ordinary failure path keep its status and any carried work.
-        if (!lastPaidCall && steps.length > 0 && !plain && round.failure === "provider_unavailable" && (round.status === 400 || round.status === 422)) {
+        if (steps.length > 0 && !plain && round.failure === "provider_unavailable" && (round.status === 400 || round.status === 422)) {
           const next = await extend(holdTokens([ordinary.system, ...texts], bounds.contextTokens, prepared.call.maxOutputTokens));
           if (next === "stop" || next === "busy") {
             ending = { last: { finished: CUT_SHORT, failure: null, why: null }, noAnswer: next === "stop" ? ENDED_ELSEWHERE : BUSY };
@@ -1145,9 +1130,9 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     quiet();
     log.info({ metric: "tool_rounds", runId: run.id, ...tally, final }, "agent run: its tool rounds");
     // A card that came bare is asked once more for its words, with no tools (`withOwnWords`).
-    if (!lastPaidCall && ending.noAnswer === undefined && (await withOwnWords(run, prepared, ordinary, out, ending.last, meter, shutdown))) progress = true;
+    if (ending.noAnswer === undefined && (await withOwnWords(run, prepared, ordinary, out, ending.last, meter, shutdown))) progress = true;
     const estimate = meter.estimated();
-    return conclude(run, out, { ...ending.last, progress }, meter.settlementUsage(), estimate, estimate, ending.noAnswer, looked.fields(), trace, replayed ? {} : { replayed }, carrying);
+    return conclude(run, out, { ...ending.last, progress }, meter.usage(), estimate, estimate, ending.noAnswer, looked.fields(), trace, replayed ? {} : { replayed }, carrying);
   }
 
   function track(run: RunTicket): Promise<void> {

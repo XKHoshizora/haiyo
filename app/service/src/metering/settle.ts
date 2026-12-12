@@ -24,8 +24,6 @@ export interface SettleLog {
 export interface Usage {
   inputTokens: number;
   outputTokens: number;
-  /** Settlement only: the sum of several calls cannot teach a ratio against the first input's estimate. */
-  combined?: true;
 }
 
 const min = (a: bigint, b: bigint): bigint => (a < b ? a : b);
@@ -181,7 +179,7 @@ export async function settle(
   );
   if (taken.balanceMicro > 0n) await applyLedger(t, run.owner_id, -taken.balanceMicro, "usage", null, inserted.rows[0]!.id);
   await t.query("update agent_runs set hold_micro = 0 where id = $1", [runId]);
-  if (reported && !usage.combined && run.purpose === "reply" && run.input_estimate !== null && run.ratio_key !== null) {
+  if (reported && run.purpose === "reply" && run.input_estimate !== null && run.ratio_key !== null) {
     await learnRatio(t, run.ratio_key, run.input_estimate, usage.inputTokens, log);
   }
   const after = taken.after && { freeUsedMicro: taken.after.freeUsedMicro + taken.freeMicro, balanceMicro: taken.after.balanceMicro - taken.balanceMicro };
