@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { makeKey } from "../../../connector-stub/pair.mjs";
+import { loadContext } from "../../src/agents/context.ts";
 import { authorizeOwnerChat, recordDeskTurn } from "../../src/agents/external/chat.ts";
 import { notesPassage } from "../../src/agents/runtime/prompt.ts";
+import { readOwnedAgent } from "../../src/agents/store.ts";
+import { reviewInput } from "../../src/memory/review.ts";
 import type { Reviewer } from "../../src/memory/reviewer.ts";
 import { SITE_ENV } from "../helpers/agents.ts";
 import { useApp } from "../helpers/harness.ts";
@@ -46,7 +49,7 @@ async function deskOwner(o: { persona?: string; name?: string } = {}) {
 const stored = async (conversationId: string, seqs: number[]) =>
   (
     await db.query<{ seq: string; sender_id: string; kind: string; body: Record<string, unknown> }>(
-      "select seq::text, sender_id, kind, body from messages where conversation_id = $1 and seq = any($2::bigint[]) order by seq",
+      "select seq::text, sender_id, kind, body from messages where conversation_id = $1 and seq = any($2::bigint[]) order by messages.seq",
       [conversationId, seqs],
     )
   ).rows.map((r) => ({ seq: Number(r.seq), sender: r.sender_id, kind: r.kind, body: r.body }));
@@ -58,6 +61,24 @@ const runsOf = async (agentId: string) => Number((await db.query<{ n: string }>(
 const countIn = async (conversationId: string) => Number((await db.query<{ n: string }>("select count(*) as n from messages where conversation_id = $1", [conversationId])).rows[0]!.n);
 
 describe("/chat/self: who the Agent is, for the desk session, read in one snapshot under the one check", () => {
+  it("switching memory off hides even the locked notes and switching it back on still leaves out hearsay", async () => {
+    // Leave all three rooms populated throughout. An empty room, or shared notes already off when memory goes off, could hide a
+    // reader that forgot the switch on just one room. Check membership separately from the site's own rendering of the passage.
+    const { a, p, x } = await deskOwner();
+    await db.query("update agents set memory = true, shared_notes = true where principal_id = $1", [x.id]);
+    const words = ["偏爱红茶", "住在海边", "先说结论", "周五休息", "准备搬家"];
+    await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, false), ($1, $3, true)", [a.id, words[0], words[1]]);
+    await db.query("insert into agent_notes (agent_id, text, vault) values ($1, $2, false), ($1, $3, true)", [x.id, words[2], words[3]]);
+    await db.query("insert into agent_hearsay (agent_id, conversation_id, speaker_name, text, said_at) values ($1, $2, '同学', $3, now())", [x.id, x.conversationId, words[4]]);
+    for (const enabled of [true, false, true]) {
+      await db.query("update agents set memory = $2 where principal_id = $1", [x.id, enabled]);
+      const r = await self(p, x.id);
+      expect(r.status).toBe(200);
+      expect(words.map((w) => r.json.notes.includes(w))).toEqual([enabled, enabled, enabled, enabled, false]);
+      expect(r.json.notes === "").toBe(!enabled);
+    }
+  });
+
   it("its name, its persona, how it calls its owner, the owner's name — and its notes as the owner's own chat is given them: 关于我 and its own, locked ones included, never 听说的", async () => {
     const { a, p, x } = await deskOwner({ name: "阿深", persona: "说话简短，爱用比喻。" });
     await db.query("update agents set owner_appellation = '老板', memory = true, shared_notes = true where principal_id = $1", [x.id]);
@@ -127,6 +148,91 @@ describe("/chat/self: who the Agent is, for the desk session, read in one snapsh
 });
 
 describe("/chat/turn: a finished desk turn recorded whole in the Agent's own conversation", () => {
+  it("a web send can win or follow a long answer but cannot come between its pieces", async () => {
+    const { a, p, x } = await deskOwner();
+    // Both sides of both cuts matter. A UTF-16 slice breaks the first emoji, counting bytes cuts far too soon, and trimming a
+    // piece loses the newline. Check each stored piece against its own place, including which speaker the site gave it.
+    const pieces = ["字".repeat(7999) + "🙂", "界" + "文".repeat(7998) + "末", "🌱\n"];
+    const [desk, web] = await Promise.all([
+      turn(p, x.id, { turn: "race/1", answer: pieces.join("") }),
+      call(a, "POST", `/api/conversations/${x.conversationId}/messages`, { text: "另一句", clientTxn: "desk-race-1" }),
+    ]);
+    expect([desk.status, web.status]).toEqual([200, 201]);
+    const seqs = desk.json.seqs as number[];
+    expect(seqs).toEqual([0, 1, 2, 3].map((i) => seqs[0]! + i));
+    expect(web.json.message.seq < seqs[0]! || web.json.message.seq > seqs[3]!).toBe(true);
+    const rows = await stored(x.conversationId, seqs);
+    expect(rows.map((m) => m.sender === x.id)).toEqual([false, true, true, true]);
+    expect(rows.every((m) => m.body.desk === true)).toBe(true);
+    expect(rows.slice(1).map((m, i) => m.body.text === pieces[i])).toEqual([true, true, true]);
+    // Even two independent transactions can get consecutive numbers on a quiet machine. Their creating transaction, including the
+    // receipt and the new topic notice, must actually be one. No schedule or sleep is needed to tell those cases apart.
+    const made = await db.query(
+      `select 1 from external_desk_turns d join messages m on m.xmin = d.xmin
+        where d.agent_id = $1 and d.turn = 'race/1' and d.more = 0 and m.conversation_id = $2
+          and (m.seq = any(d.seqs) or (m.seq = d.seqs[1] - 1 and m.body ->> 'event' = 'topic_reset'))`,
+      [x.id, x.conversationId],
+    );
+    expect(made.rowCount).toBe(5);
+  });
+
+  it("a turn bigger than a request needs its immediate predecessor and a late repeat of the first part still gets only its own seqs", async () => {
+    const { p, x } = await deskOwner();
+    const first = { turn: "large/1", said: "开头", answer: "前".repeat(50_000) };
+    const next = { turn: first.turn, more: 1, said: "", answer: "后".repeat(50_000) };
+    const last = { ...next, more: 2, answer: "尾" };
+    const order = { status: 409, json: { refused: "order" } };
+    const count = await countIn(x.conversationId);
+    expect(await turn(p, x.id, next)).toEqual(order);
+    expect(await countIn(x.conversationId)).toBe(count);
+    const zero = await turn(p, x.id, first);
+    expect(zero.status).toBe(200);
+    expect(await turn(p, x.id, last)).toEqual(order);
+    const one = await turn(p, x.id, next);
+    expect(one.status).toBe(200);
+    // Lost acknowledgement, after the retry of the following request succeeded. A cache of just the latest receipt would give
+    // part one's numbers here or store part zero twice. An altered repeat must still be refused by the first receipt.
+    const repeat = await turn(p, x.id, first);
+    expect(repeat.status).toBe(200);
+    expect(repeat.json.seqs).toEqual(zero.json.seqs);
+    expect((await turn(p, x.id, { ...first, answer: "改" })).status).toBe(400);
+    const two = await turn(p, x.id, last);
+    expect(two.status).toBe(200);
+    const seqs = [...zero.json.seqs, ...one.json.seqs, ...two.json.seqs];
+    expect(seqs).toEqual(Array.from({ length: 16 }, (_, i) => zero.json.seqs[0] + i));
+    expect(await countIn(x.conversationId)).toBe(count + 1 + seqs.length);
+    const rows = await stored(x.conversationId, seqs);
+    expect(rows.slice(1).map((m) => m.body.text).join("") === first.answer + next.answer + last.answer).toBe(true);
+  });
+
+  for (const change of ["paused", "deleted", "paired again", "paired without a grant"] as const) {
+    it(`neither desk request nor a repeat gets through once the Agent is ${change}`, async () => {
+      const { a, p, x } = await deskOwner();
+      const fields = { turn: "before/1" };
+      expect((await self(p, x.id)).status).toBe(200);
+      expect((await turn(p, x.id, fields)).status).toBe(200);
+      let refused = p;
+      if (change === "paused") expect((await call(a, "POST", `/api/agents/${x.id}/pause`, {})).status).toBeLessThan(300);
+      else if (change === "deleted") expect((await call(a, "DELETE", `/api/agents/${x.id}`)).status).toBeLessThan(300);
+      else {
+        const replacement = await pair(a, { agentId: x.id, confirm: { ownerChat: change === "paired again" } });
+        // Exercise the still-live new key without the grant as well as an old key replaced by a granted one. A check of the key
+        // alone would admit the former, and looking up a receipt before checking the binding would admit the latter.
+        if (change === "paired without a grant") refused = replacement;
+        else {
+          expect((await self(replacement, x.id)).status).toBe(200);
+          expect((await turn(replacement, x.id, { turn: "after/1" })).status).toBe(200);
+        }
+      }
+      const count = await countIn(x.conversationId);
+      for (const r of [await self(refused, x.id), await turn(refused, x.id, fields), await turn(refused, x.id, {})]) {
+        expect([r.status, r.json.refused]).toEqual([403, change === "paused" ? "paused" : "not_allowed"]);
+        expect(Object.keys(r.json)).toEqual(["refused"]);
+      }
+      expect(await countIn(x.conversationId)).toBe(count);
+    });
+  }
+
   it("the owner's words and the Agent's answer, each a message of its sender marked `desk`, in order and nothing between; no run; the answer is their seqs", async () => {
     const { a, p, x } = await deskOwner();
     const r = await turn(p, x.id, { said: "帮我看看这段代码", answer: "看过了，第三行少了分号。" });
@@ -331,6 +437,65 @@ describe("/chat/turn: a finished desk turn recorded whole in the Agent's own con
 });
 
 describe("the desk mark, as the readers take it", () => {
+  it("the later reply sees the new topic and the resumed session together while the owner can still search both sides of the old topic", async () => {
+    const { a, p, x } = await deskOwner();
+    const old = await turn(p, x.id, { turn: "A/1", said: "oldneedle 甲", answer: "oldneedle 乙" });
+    const fresh = await turn(p, x.id, { turn: "B/1", said: "新问", answer: "新答" });
+    const resumed = await turn(p, x.id, { turn: "A/2", said: "续问", answer: "续答" });
+    expect([old.status, fresh.status, resumed.status]).toEqual([200, 200, 200]);
+    expect(await notices(x.conversationId)).toEqual([old.json.seqs[0] - 1, fresh.json.seqs[0] - 1]);
+    const coversSeq = await put(x.conversationId, a.id, "text", { text: "再问" });
+    const loaded = await loadContext(
+      db,
+      { agentId: x.id, ownerId: a.id, conversationId: x.conversationId, coversSeq, group: null, planRatio: 1, summary: { stored: null, shown: null } },
+      { contextTokens: 32_000, vision: false, call: { maxOutputTokens: 1000 } } as Parameters<typeof loadContext>[2],
+      () => ({ text: "系统", rest: "系统", passage: "" }),
+    );
+    expect(loaded.topicStart).toBe(fresh.json.seqs[0] - 1);
+    expect(loaded.entries.map((e) => e.role)).toEqual(["user", "assistant", "user", "assistant", "user"]);
+    expect(loaded.entries.every((e, i) => e.text.includes(["新问", "新答", "续问", "续答", "再问"][i]!))).toBe(true);
+    // The topic bounds what the Agent answers. Applying that bound, or the errand's exclusion, to the owner's own searches
+    // would quietly make the old conversation disappear from one or both search boxes.
+    for (const path of ["/api/search", `/api/conversations/${x.conversationId}/search`]) {
+      const r = await call(a, "GET", path + "?q=oldneedle");
+      expect(r.status).toBe(200);
+      expect(r.json.messages.map((m: { seq: number }) => m.seq)).toEqual([...old.json.seqs].reverse());
+    }
+  });
+
+  it("a web answer between two recorded turns stays unread and neither desk turn advances the marker", async () => {
+    const { a, p, x } = await deskOwner();
+    const entry = async () => (await call(a, "GET", `/api/conversations/${x.conversationId}`)).json;
+    const before = await entry();
+    expect((await turn(p, x.id, {})).status).toBe(200);
+    const middle = await entry();
+    expect([middle.readSeq, middle.unread]).toEqual([before.readSeq, before.unread]);
+    await put(x.conversationId, x.id, "text", { text: "网页回答" });
+    expect((await turn(p, x.id, {})).status).toBe(200);
+    const after = await entry();
+    expect([after.readSeq, after.unread]).toEqual([before.readSeq, before.unread + 1]);
+  });
+
+  it("the memory review reads both desk speakers but only the owner's words are evidence", async () => {
+    const { a, p, x } = await deskOwner();
+    await db.query("update agents set memory = true, shared_notes = true where principal_id = $1", [x.id]);
+    const r = await turn(p, x.id, { said: "我喝茶", answer: "要加糖吗" });
+    expect(r.status).toBe(200);
+    // End the window with the owner's next answer. A trailing Agent message would be held for the next review anyway, and its
+    // absence from the evidence then would tell us nothing about the two speakers being kept apart.
+    expect((await turn(p, x.id, { said: "不加糖", answer: null })).status).toBe(200);
+    const agent = (await readOwnedAgent(db, a.id, x.id))!;
+    const config = app.deps.config;
+    const input = (await reviewInput(db, agent, x.conversationId, r.json.seqs[0] - 1, {
+      kinds: new Set(["owner", "self"]), now: new Date(),
+      config: { ...config, memory: { ...config.memory, learn: { ...config.memory.learn, used: "off" } } },
+    }))!;
+    const conversation = JSON.parse(input.user).conversation as Array<{ who: string; text: string }>;
+    expect(conversation.map((m) => m.who)).toEqual(["owner", "agent", "owner"]);
+    expect(conversation[1]!.text === "要加糖吗").toBe(true);
+    expect(input.said.length === 2 && input.said[0] === "我喝茶" && input.said[1] === "不加糖").toBe(true);
+  });
+
   it("never unread for the owner, and the owner's read marker is not moved: an unread web reply stays unread", async () => {
     const { a, p, x } = await deskOwner();
     const entry = async () => (await call(a, "GET", `/api/conversations/${x.conversationId}`)).json as { readSeq: number; unread: number };
