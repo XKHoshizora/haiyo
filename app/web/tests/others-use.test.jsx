@@ -747,3 +747,17 @@ describe("the one-time notice at the top of 我的 Agent", () => {
     expect(toastText()).toBeTruthy();
   });
 });
+
+it("a group charge belongs to the speaking Agent and never names an invented friend or a group I can no longer read", async () => {
+  const agent = { id: AG1, displayName: "小花" };
+  const byFriend = [
+    { agent, group: { id: "group-1", title: "周末计划" }, points: "2" },
+    { agent, group: { id: "group-2", title: null }, points: "1" },
+    { agent, friend: { id: MEI.id, displayName: MEI.displayName, ownerName: "朋友" }, points: "0.5" },
+  ];
+  await openPage({ answer: () => useOf({ friendChats: { points: "3.5", byFriend } }) });
+  expect(mainText().includes("在「周末计划」群里")).toBe(true);
+  expect(mainText().includes("在已退出的 Agent 群里")).toBe(true);
+  expect(mainText().includes("朋友的 Agent")).toBe(true);
+  expect(mainText().includes("undefined")).toBe(false);
+});

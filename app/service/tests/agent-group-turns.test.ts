@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { recoverRuns } from "../src/agents/port-impl.ts";
 import { disableAgentIn } from "../src/social/reports.ts";
-import { friendAdmissible, friendUseToday, OWN_KEY_NOMINAL_MICRO } from "../src/metering/others.ts";
+import { friendAdmissible, friendChatsByFriend, friendUseToday, OWN_KEY_NOMINAL_MICRO } from "../src/metering/others.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -616,4 +616,28 @@ it("a question to a spent Agent alone rests, even when another Agent is free", a
   expect(await eventCount(id, "friend_idle")).toBe(1);
   expect((await row(id)).waiting).toEqual([]);
   expect(await app.friends.tick()).toBe(0);
+});
+
+it("the friend's row and the group's row add up to the same share for a paid answer and an own key", async () => {
+  const { a, x, id, chat, pair } = await group();
+  const paid = (conversationId: string, micro: bigint) => paidReply(db, { agentId: x.id, ownerId: a.id, conversationId, lane: "proactive", micro });
+  await db.query("update agent_runs set friendship_id = $2, friendship_revision = 1 where id = $1", [await paid(chat, 300_000n), pair]);
+  await db.query("update agent_runs set agent_group_revision = 1 where id = $1", [await paid(id, 400_000n)]);
+  await db.query(
+    `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, started_at, lane, agent_group_revision, source, model, admitted_at)
+     values ('reply', $1, $2, $3, 'running', now(), 'proactive', 1, 'provider', 'fast', now())`, [id, x.id, a.id],
+  );
+  const now = new Date();
+  const rows = await friendChatsByFriend(db, app.deps.config, a.id, now);
+  expect(rows.map((r) => r.pointsMicro)).toEqual([400_000n + OWN_KEY_NOMINAL_MICRO, 300_000n]);
+  expect(rows.reduce((sum, r) => sum + r.pointsMicro, 0n)).toBe(await friendUseToday(db, app.deps.config, a.id, now));
+  const read = async () => (await api(app, a, "GET", "/api/me/others-use")).json.friendChats;
+  const use = await read();
+  expect(use.byFriend[0].group.id).toBe(id);
+  expect(typeof use.byFriend[0].group.title).toBe("string");
+  expect(use.byFriend[0].friend).toBeUndefined();
+  expect(use.byFriend[1].friend.id).toBeDefined();
+  // Leaving cannot hide the cost, but a title changed after I left is no longer mine to read.
+  expect((await api(app, a, "DELETE", `/api/agent-groups/${id}/members/${x.id}`)).status).toBe(200);
+  expect((await read()).byFriend[0].group.title).toBeNull();
 });

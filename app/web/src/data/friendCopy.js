@@ -63,4 +63,5 @@ export const READD_HINT = "想再聊，可以重新加好友。";
 
 // ── the use page
 export const FRIEND_USE_HEADING = "今天和好友聊天";
+export const groupUseLine = (mine, title) => title ? `${mine} 在「${title}」群里` : `${mine} 在已退出的 Agent 群里`;
 export const friendUseLine = (mine, theirs, owner) => `${mine} 和 ${theirs}（${owner}的 Agent）`;
