@@ -270,18 +270,22 @@ describe("one delivery, by request id, in order, or an honest reason under the m
     expect(await money()).toEqual(before);
   });
 
-  it("a turn holding native input too is recorded whole, as step 1 records it, and still ends its job", async () => {
+  it("a turn holding native input too shows the phone line once, at its own seq, then only what was typed natively, then the answer", async () => {
     const { agent, turn, send, take, view, receipt, desk } = await setup();
     await turn(true);
     const first = await send("one");
     await take();
     await desk({ requestId: "one", report: "claimed" });
-    const done = await receipt({ requestId: "one", turn: "s/1", last: true, end: "completed", said: "2\n\n1", answer: "3" });
+    // Typed natively before and after the phone line ("1") in the same turn: the recorder joined the three with "\n\n".
+    const done = await receipt({ requestId: "one", turn: "s/1", last: true, end: "completed", said: "2\n\n1\n\n4", answer: "3" });
     expect(done.status).toBe(200);
-    expect(done.json.seqs).toHaveLength(2);
-    expect(done.json.seqs[0]).toBeGreaterThan(first.json.message.seq);
+    expect(done.json.seqs).toHaveLength(3);
+    expect(done.json.seqs[0]).toBe(first.json.message.seq);
     const rows = await db.query("select seq, sender_id, body ->> 'text' as text from messages where conversation_id = $1 and seq = any($2::bigint[]) order by seq", [agent.conversationId, done.json.seqs]);
-    expect(rows.rows.map((r) => r.text)).toEqual(["2\n\n1", "3"]);
+    expect(rows.rows.map((r) => r.text)).toEqual(["1", "2\n\n4", "3"]);
+    expect((await db.query("select 1 from messages where conversation_id = $1 and body ->> 'text' like '%1%' and sender_id = $2", [agent.conversationId, rows.rows[0].sender_id])).rowCount).toBe(1);
+    // The same receipt again answers the same seqs, nothing stored twice.
+    expect((await receipt({ requestId: "one", turn: "s/1", last: true, end: "completed", said: "2\n\n1\n\n4", answer: "3" })).json.seqs).toEqual(done.json.seqs);
     expect((await view()).jobs).toEqual([]);
     expect((await db.query("select state from external_desk_jobs where agent_id = $1", [agent.id])).rows[0].state).toBe("done");
   });

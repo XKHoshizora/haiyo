@@ -333,6 +333,21 @@ const pieces = (text: string): string[] => {
   return out;
 };
 /**
+ * `said` without one occurrence of `line` bounded by the recorder's "\n\n" (it joins a turn's typed messages with it), the rest joined
+ * the same way; null when `line` is not one of those messages (a turn split across continuations included: then it is stored whole).
+ */
+export function withoutLine(said: string, line: string): string | null {
+  for (let i = said.indexOf(line); i >= 0 && line !== ""; i = said.indexOf(line, i + 1)) {
+    const end = i + line.length;
+    if ((i === 0 || said.slice(i - 2, i) === "\n\n") && (end === said.length || said.startsWith("\n\n", end))) {
+      const before = i === 0 ? "" : said.slice(0, i - 2);
+      const after = end === said.length ? "" : said.slice(end + 2);
+      return before !== "" && after !== "" ? `${before}\n\n${after}` : before + after;
+    }
+  }
+  return null;
+}
+/**
  * The turn's content as its receipt holds it (code review 2026-12-12, finding 5): sha-256 (hex) of `[said, answer]` exactly as they were
  * SENT — before anything is removed for storing, `answer` null kept null — so that two requests differing in anything are other content.
  * The signature's time is no part of it.
@@ -395,9 +410,11 @@ export async function recordDeskTurn(t: Tx, access: OwnerChatAccess, binding: Ow
   const notice = job || (seen.rowCount ?? 0) > 0 ? null : (await resetTopic(t, access.ownerId, binding.conversationId)).notice;
   const stored: StoredMessage[] = [];
   // The turn is recorded as step 1 records it: everything the owner typed in it, then the answer. The line sent from the phone is
-  // stored already, as the send itself: when it is all the owner typed in this turn, it IS the turn's owner line (its seq).
-  const reuse = !!job && turn.more === 0 && turn.said === job.text;
-  for (const text of pieces(reuse ? "" : turn.said)) stored.push(await insertMessage(t, binding.conversationId, access.ownerId, "text", { text, desk: true }, null));
+  // stored already, as the send itself: it IS the turn's owner line (its seq), and only what the owner typed besides it natively is
+  // stored now, after it (the phone line's seq is older, so it shows first whatever the order in the turn).
+  const rest = job && turn.more === 0 ? withoutLine(turn.said, job.text) : null;
+  const reuse = rest !== null;
+  for (const text of pieces(reuse ? rest : turn.said)) stored.push(await insertMessage(t, binding.conversationId, access.ownerId, "text", { text, desk: true }, null));
   for (const text of pieces(turn.answer)) stored.push(await insertMessage(t, binding.conversationId, binding.agentId, "text", { text, desk: true }, null));
   const seqs = stored.map((m) => m.seq);
   if (job) {
