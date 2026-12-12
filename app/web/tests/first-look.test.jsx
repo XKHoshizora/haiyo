@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { AG1, MODELS, PRINCIPALS, agentOf, apiError, deferred, fakeFile, syncOf, usageOf } from "./fixtures.js";
 import { click, flush, inMain, installBrowser, mainText, openApp } from "./harness.jsx";
+import { pickerButton, pickerRows } from "./model-select-helpers.js";
 import { fake, resetFake, shrinkLook } from "./avatar-fake.js";
 import { FIRST_LOOK_CHECKS } from "../src/pages/LookEditor.jsx";
 
@@ -50,8 +51,8 @@ async function open({ catalogue = models, api = {}, profile = true } = {}) {
   await click(within(screen.getByRole("navigation", { name: "主导航" })).getByRole("button", { name: /^Agent/ }));
   await click(within(document.querySelector(".list-col")).getByRole("button", { name: "创建 Agent" }));
   type("名称", "画师");
-  await click(inMain().getByLabelText("模型"));
-  await click(document.querySelector('.model-pop [role="option"]'));
+  await click(pickerButton("模型", document.querySelector(".main-col")));
+  await click(pickerRows()[0]);
   if (profile) type("简介", "爱看海");
   return { createAgent, getFirstLook };
 }
@@ -103,8 +104,8 @@ describe("a look when I create an Agent", () => {
     await generate();
     await click(button("取消生成"));
     await generate();
-    await click(inMain().getByLabelText("模型"));
-    await click(document.querySelectorAll('.model-pop [role="option"]')[1]);
+    await click(pickerButton("模型", document.querySelector(".main-col")));
+    await click(pickerRows()[1]);
     await create();
     expect(createAgent.mock.calls[0][0].lookPoints).toBeUndefined();
   });

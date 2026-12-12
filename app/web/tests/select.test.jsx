@@ -197,11 +197,11 @@ describe("Select", () => {
     expect(onChange).toHaveBeenCalledWith("vault");
   });
 
-  it("looks like the model picker's field: the same button, popover and rows, a sheet on a phone that is only as tall as its options", () => {
+  it("has the app's field look: its own button, popover and rows, a sheet on a phone that is only as tall as its options", () => {
     const css = readFileSync(resolve(__dirname, "../src/styles.css"), "utf8");
-    expect(css).toMatch(/\.model-trigger, \.select-trigger\s*\{/);
-    expect(css).toMatch(/\.model-pop, \.select-pop\s*\{/);
-    expect(css).toMatch(/\.model-option, \.select-option\s*\{/);
+    expect(css).toMatch(/\n\.select-trigger\s*\{/);
+    expect(css).toMatch(/\n\.select-pop\s*\{/);
+    expect(css).toMatch(/\n\.select-option\s*\{/);
     const phone = css.slice(css.indexOf("/* A phone: the list is a sheet"));
     expect(phone).toMatch(/\.select-pop[^{]*\{[^}]*height:\s*auto/);
   });

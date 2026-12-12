@@ -10,6 +10,7 @@ import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, AG1, MODELS, P1, PRINCIPALS, ME, agentConv, agentOf, agentPrincipal, apiError, deferred, providerOf, syncOf } from "./fixtures.js";
 import { click, elapse, flush, inMain, installBrowser, mainText, openApp } from "./harness.jsx";
 import { optionsOf, pickOption } from "./select-helpers.js";
+import { checkedRow, pickerButton, pickerList, pickerRow, pickerTabs, pickerTabsShown, rowName, rowNote, rowText, showTab } from "./model-select-helpers.js";
 import { weightOf } from "../src/data/memoryWeight.js";
 
 beforeEach(() => installBrowser());
@@ -815,47 +816,40 @@ describe("用哪个模型整理记忆", () => {
     });
   };
 
-  /** The picker's button; its list (open); a row by its name; choosing a row (opening the list first). */
-  const picker = () => inMain().getByLabelText(PICK);
-  const list = () => screen.queryByRole("listbox");
-  const rowNamed = (name) => [...list().querySelectorAll('[role="option"]')].find((o) => o.querySelector(".model-name")?.textContent === name);
+  /** The picker's button; its list (open); a row by its name, on whichever tab holds it; choosing a row (opening the list first). */
+  const picker = () => pickerButton(PICK, document.querySelector(".main-col"));
+  const list = () => pickerList();
+  const rowNamed = (name) => pickerRow(name);
   const choose = async (name) => {
     if (!list()) await click(picker());
     await click(rowNamed(name));
   };
 
-  it("sits right under 新记下的内容: the site's calibrated model first, then the site's and my providers' models as the Agent form groups them", async () => {
+  it("sits right under 新记下的内容: the site's calibrated model first of the site's tab, then the site's and my providers' models as the Agent form groups them", async () => {
     const svc = service();
     await openPalace(svc);
     expect(picker().compareDocumentPosition(inMain().getByLabelText("新记下的内容")) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
     expect(picker().compareDocumentPosition(room("关于我")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(picker().getAttribute("aria-haspopup")).toBe("listbox");
+    expect(picker().getAttribute("aria-haspopup")).toBe("dialog");
     expect(picker().textContent).toBe("站点的模型（已校准）");
     await click(picker());
     const first = list().querySelector('[role="option"]');
-    expect(first.querySelector(".model-name").textContent).toBe("站点的模型（已校准）");
-    expect(first.getAttribute("aria-selected")).toBe("true");
-    const groups = [...list().querySelectorAll('[role="group"]')].map((g) => [
-      g.getAttribute("aria-label"),
-      [...g.querySelectorAll('[role="option"]')].map((o) => (o.getAttribute("aria-disabled") === "true" ? `(${o.querySelector(".model-name").textContent})` : o.querySelector(".model-name").textContent)),
-    ]);
+    expect(rowName(first)).toBe("站点的模型（已校准）");
+    expect(first.getAttribute("aria-checked")).toBe("true");
     // Memory the site pays for runs only on its free models: a paid one is shown and cannot be chosen, saying why.
-    expect(groups).toEqual([
-      ["站点提供", ["小模型", "(大模型)"]],
-      ["我的供应商 · 我的 OpenAI", ["gpt-x", "plain", "(tiny)"]],
+    expect(pickerTabsShown(rowText)).toEqual([
+      ["Haiyo 提供", ["站点的模型（已校准）", "小模型", "(大模型)"]],
+      ["我的 OpenAI", ["gpt-x", "plain", "(tiny)"]],
     ]);
     const paid = rowNamed("大模型");
-    expect(paid.getAttribute("title")).toBe("记忆由站点出钱，只能用免费模型");
-    expect(paid.querySelector(".model-reason").textContent).toBe("记忆由站点出钱，只能用免费模型");
-    expect(paid.querySelector(".model-mark")).toBeNull();
-    expect(rowNamed("tiny").getAttribute("title")).toBe("上下文太小");
-    expect(rowNamed("tiny").querySelector(".model-reason").textContent).toBe("上下文太小");
-    await click(paid);
+    expect(rowNote(paid)).toBe("记忆由站点出钱，只能用免费模型");
+    expect(rowNote(rowNamed("tiny"))).toBe("上下文太小");
+    await click(rowNamed("大模型"));
     expect(list()).not.toBeNull();
     expect(svc.api.updateMemoryModel).not.toHaveBeenCalled();
     expect(picker().textContent).toBe("站点的模型（已校准）");
-    // Settings: the foot of the list leads to my providers.
-    expect(within(document.querySelector(".model-foot")).getByRole("button", { name: "管理供应商" })).toBeTruthy();
+    // Settings: under the picker, the way to my providers.
+    expect(within(document.querySelector(".model-select-foot")).getByRole("button", { name: "管理供应商" })).toBeTruthy();
     expect(inMain().getByText("换成自己的模型后，记得好不好我们没法保证；安全检查不变。")).toBeTruthy();
     expect(picker().getAttribute("aria-describedby")).toBe(inMain().getByText("换成自己的模型后，记得好不好我们没法保证；安全检查不变。").id);
     expect(inMain().queryByText("选的模型现在用不了，记忆暂时不会更新。")).toBeNull();
@@ -866,7 +860,7 @@ describe("用哪个模型整理记忆", () => {
     await openPalace(svc);
     expect(picker().textContent).toBe("gpt-x");
     await click(picker());
-    expect(rowNamed("gpt-x").getAttribute("aria-selected")).toBe("true");
+    expect(checkedRow()).toBe(rowNamed("gpt-x"));
   });
 
   it("choosing a model sends memoryModel and keeps it; choosing the site's sends null", async () => {
@@ -913,13 +907,14 @@ describe("用哪个模型整理记忆", () => {
     expect(inMain().getByText("选的模型现在用不了，记忆暂时不会更新。")).toBeTruthy();
   });
 
-  it("a choice that is no longer offered stays shown (as the Agent form shows its current model)", async () => {
+  it("a choice that is no longer offered is not listed; the button still names it, and the warning beside it stays", async () => {
     const svc = service({ over: { getMe: me({ memoryModel: { source: "provider", providerId: P1, model: "gone" }, memoryModelUsable: false }) } });
     await openPalace(svc);
-    expect(picker().textContent).toContain("已不可用");
+    expect(picker().textContent).toBe("我的 OpenAI · gone（当前，已不可用）");
+    expect(inMain().getByText("选的模型现在用不了，记忆暂时不会更新。")).toBeTruthy();
     await click(picker());
-    const current = [...list().querySelectorAll('[role="option"]')].find((o) => o.getAttribute("aria-selected") === "true");
-    expect(current.querySelector(".model-name").textContent).toContain("已不可用");
+    expect(pickerTabsShown(rowText).flatMap(([, rows]) => rows).some((name) => name.includes("gone"))).toBe(false);
+    expect(pickerTabs().every((tab) => (showTab(tab.getAttribute("aria-label")), checkedRow() === null))).toBe(true);
   });
 
   it("when the settings cannot be read, both boxes stay off and say so, with a retry", async () => {
@@ -933,11 +928,11 @@ describe("用哪个模型整理记忆", () => {
       },
     });
     await openPalace(svc);
-    expect(inMain().getByLabelText(PICK).disabled).toBe(true);
+    expect(picker().disabled).toBe(true);
     expect(inMain().getByLabelText("新记下的内容").disabled).toBe(true);
     fail = false;
     await click(inMain().getByRole("button", { name: "重试" }));
-    expect(inMain().getByLabelText(PICK).disabled).toBe(false);
+    expect(picker().disabled).toBe(false);
     expect(inMain().getByLabelText("新记下的内容").value).toBe("vault");
   });
 });

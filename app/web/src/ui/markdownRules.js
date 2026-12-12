@@ -128,8 +128,9 @@ export const APP_CLASSES = new Set(
   msg-whisper whisper whisper-head whisper-text whisper-actions whisper-done whisper-dot whisper-hits whisper-hit whisper-hit-meta whisper-hit-text whisper-hit-more folded
   whisper-folded whisper-summary whisper-top whisper-fold whisper-failed whisper-open
   memory-room memory-head memory-add memory-add-line memory-add-vault memory-rows memory-row memory-body memory-text memory-source memory-actions memory-open memory-stale memory-switches memory-catch-up memory-vault
-  model-brand model-trigger model-name model-chevron model-pop model-scrim model-search model-list model-group-label model-option
-  model-note model-check model-reason with-reason reason-line model-marks model-marks-row model-mark model-mark-ability model-mark-icon model-mark-text model-mark-free model-mark-paid model-price-word model-gap model-legend tools-unknown level-checks level-boxes model-empty model-foot model-scope side-model
+  model-brand model-select model-select-foot model-select-scrim model-level-layer model-level-scrim model-level-sheet model-level-title model-level-model
+  model-level-list model-level-option ams-popup ams-multi ams-grid ams-rail ams-tab ams-pane ams-list ams-row ams-search model-chevron model-scrim
+  model-check model-reason model-marks model-marks-row model-mark model-mark-ability model-mark-icon model-mark-text model-mark-free model-mark-paid model-price-word model-gap tools-unknown level-checks level-boxes side-model
   select-trigger select-label select-pop select-list select-option
   handle-input handle-prefix
   image-open file-icon file-icon-document file-icon-code file-icon-image file-icon-pdf file-icon-spreadsheet file-icon-slides file-icon-archive file-icon-audio file-icon-video file-icon-other

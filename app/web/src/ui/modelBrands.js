@@ -38,3 +38,27 @@ export function brandOf(nameOrId) {
   for (const [pattern, brand] of RULES) if (pattern.test(base)) return brand;
   return null;
 }
+
+/** A provider's name without a leading 我的 and the spaces or punctuation after it: what names it (its brand, its first character); the name itself when nothing is left. */
+export function bareProviderName(name) {
+  const text = String(name ?? "");
+  return text.replace(/^我的[\s\p{P}\p{S}]*/u, "").trim() || text;
+}
+
+/** Companies whose name is not their models' (the provider's name begins with it, in any case). */
+const COMPANIES = [
+  [/^anthropic/, "claude"],
+  [/^google/, "gemini"],
+  [/^x\.?ai(?![a-z])/, "grok"],
+];
+
+/**
+ * The brand a provider's name says, or null: its name (without 我的, `bareProviderName`) read as a model's name is (`brandOf`: "Claude 中转"),
+ * else begun by a brand's own name ("OpenAI", "DeepSeek 官方") or a company's ("Anthropic", "Google"). Never a guess.
+ */
+export function providerBrandOf(name) {
+  const bare = bareProviderName(name);
+  if (bare.length === 0 || bare.length > 300) return null;
+  const lower = bare.toLowerCase();
+  return brandOf(bare) ?? BRANDS.find((brand) => lower.startsWith(brand)) ?? COMPANIES.find(([pattern]) => pattern.test(lower))?.[1] ?? null;
+}

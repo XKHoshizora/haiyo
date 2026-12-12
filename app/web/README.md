@@ -102,8 +102,10 @@ restart spec and the specs that need the model stub (Agents, providers, Markdown
   out by `src/ui/markdownPreview.js` (no library).
 
 - Brand marks (`src/assets/model-brands/*.svg`, lobe-icons, MIT: their source and licence are beside them): the app's one
-  set, bundled with the page (no mark is fetched from another site), shown before a model's name everywhere — the model
-  picker (`src/pages/ModelSelect.jsx`), the Agent list and page, the line under a reply, the provider pages — by
+  set, bundled with the page (no mark is fetched from another site), shown before a model's name everywhere — the Agent
+  list and page, the line under a reply, the provider pages — by
   `src/ui/ModelBrand.jsx` (`src/ui/LabLogo.jsx` is it under its old name), the brand read from the model's name by
   `src/ui/modelBrands.js` `brandOf`; a colour file as an `<img>`, a single-colour one as a mask in the text's colour, never
-  inlined; no brand: a generic chip. `node scripts/check-logos.mjs` re-checks every file.
+  inlined; no brand: a generic chip. The model picker (`src/pages/ModelSelect.jsx`: the owner's selector, which takes a mark as
+  one path) draws a mark's silhouette, its path data read from the same files (`src/ui/brandPaths.js`; never their markup).
+  `node scripts/check-logos.mjs` re-checks every file.

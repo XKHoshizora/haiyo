@@ -21,7 +21,7 @@ import { usePhone } from "../ui/pointer.js";
 import { useSession } from "../auth/AuthRoot.jsx";
 import { MemoryRoom, useMemoryRoom } from "./MemoryRoom.jsx";
 import { MEMORY_LANGUAGES, languageName } from "../data/memoryLanguages.js";
-import { PROVIDERS_PAGE, choiceList, modelKey, pickerGroups, staleRows, useModelSources } from "./ModelPicker.jsx";
+import { PROVIDERS_PAGE, choiceList, modelKey, pickerGroups, useModelSources } from "./ModelPicker.jsx";
 import { ModelSelect } from "./ModelSelect.jsx";
 import { Select } from "../ui/Select.jsx";
 import { refusalText, settled, useAction, useRowWrite } from "./useAction.js";
@@ -492,15 +492,16 @@ function MemorySettings() {
     if (res.ok) setSettings((cur) => ({ ...cur, newNotes: res.value }));
   };
 
-  // Memory the site pays for runs only on its free models: a paid site model is shown, but cannot be chosen, and says why. The chosen
-  // model leads the list when it is no longer offered, as it does on the Agent form, after the site's calibrated model (no choice: null).
+  // Memory the site pays for runs only on its free models: a paid site model is shown, but cannot be chosen, and says why. The site's
+  // calibrated model (no choice: null) is the first of its models. A chosen model no longer offered is not listed: the button names it.
   const site = sources.choices.site.map((c) => (c.paid ? { ...c, usable: false, reason: PAID_FOR_MEMORY } : c));
   const memorySources = { ...sources, choices: { ...sources.choices, site } };
   const options = settings ? choiceList(memorySources, settings.memoryModel) : [];
-  const lead = [CALIBRATED, ...staleRows(options)];
-  const groups = pickerGroups(memorySources);
+  const groups = pickerGroups(memorySources).map((g) => (g.id === "site" ? { ...g, options: [CALIBRATED, ...g.options] } : g));
   const modelValue = settings ? modelKey(settings.memoryModel) : null;
-  const shownModel = [...lead, ...groups.flatMap((g) => g.options)].find((o) => o.key === modelValue) ?? null;
+  const listed = groups.flatMap((g) => g.options).find((o) => o.key === modelValue);
+  const gone = options.find((o) => o.key === modelValue && o.stale);
+  const shownModel = listed ? { name: listed.name } : gone ? { name: gone.label } : null;
   const changeModel = async (key) => {
     const next = options.find((o) => o.key === key)?.model ?? null;
     const res = await run("memoryModel", () => settled(actions.setMemoryModel(next)), refusalText);
@@ -565,9 +566,8 @@ function MemorySettings() {
           labelledBy={`${pickId}-label`}
           describedBy={`${pickId}-hint`}
           value={modelValue}
-          current={shownModel && { name: shownModel.name, brand: shownModel.brand }}
+          current={shownModel}
           placeholder={unread}
-          lead={lead}
           groups={groups}
           disabled={off || sources.status !== "ready"}
           footer={<Btn small variant="text" onClick={() => dispatch({ type: "nav", patch: PROVIDERS_PAGE })}>管理供应商</Btn>}

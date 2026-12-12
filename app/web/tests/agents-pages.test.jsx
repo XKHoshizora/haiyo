@@ -36,6 +36,7 @@ import {
   wire,
 } from "./fixtures.js";
 import { PEOPLE, click, dialog, flush, goContacts, inMain, installBrowser, mainText, openApp, push, rowNames, toastText } from "./harness.jsx";
+import { pickerButton, pickerRow } from "./model-select-helpers.js";
 import { optionsOf, pickOption } from "./select-helpers.js";
 import { parseCss, read, rulesFor, specificity } from "./css-rules.js";
 import { effectiveLevel } from "../src/pages/ModelPicker.jsx";
@@ -101,7 +102,7 @@ const openCreate = async () => {
 };
 const type = (label, value) => fireEvent.change(inMain().getByLabelText(label), { target: { value } });
 /** The model picker's button (labelled 模型). */
-const modelBox = () => inMain().getByLabelText("模型");
+const modelBox = () => pickerButton("模型", document.querySelector(".main-col"));
 /**
  * Opens the picker and chooses the row whose accessible name is `name` — or begins with it: a row reads its name, then
  * its marks (“小模型 · 免费 · 工具”).
@@ -118,13 +119,10 @@ const sentCrop = (call) => {
   expect(sent.type).toBe("image/webp");
   return sent;
 };
+/** Chooses a model in the form's picker by its row's name (a label such as "小模型 · 免费" names the row 小模型). */
 const chooseModel = async (name) => {
   if (modelBox().getAttribute("aria-expanded") !== "true") await click(modelBox());
-  const option = [...document.querySelectorAll('.model-pop [role="option"]')].find((o) => {
-    const label = o.getAttribute("aria-label") ?? "";
-    return label === name || label.startsWith(`${name} · `);
-  });
-  await click(option);
+  await click(pickerRow(name.split(" · ")[0]));
 };
 const levels = () => optionsOf(inMain().getByLabelText("思考程度")).map(([, text]) => text);
 const createButton = () => inMain().getByRole("button", { name: /^创建 Agent$|^创建中…$/ });

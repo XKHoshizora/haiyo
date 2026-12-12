@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
+import { PRODUCT_NAME } from "../brand.js";
 import { useStore } from "../data/store.jsx";
 import { MODEL_GONE, modelUnavailableText } from "../data/errorTexts.js";
 import { Btn, Notice, Reason } from "../ui/primitives.jsx";
 import { ModelBrand } from "../ui/ModelBrand.jsx";
 import { abilityMarks, reportedOf } from "../ui/ModelMarks.jsx";
-import { brandOf } from "../ui/modelBrands.js";
+import { brandOf, providerBrandOf } from "../ui/modelBrands.js";
+import { SITE_MARK } from "../ui/brandPaths.js";
 import { ModelSelect } from "./ModelSelect.jsx";
 import { refusalText, settled, useAction } from "./useAction.js";
 
@@ -188,44 +190,43 @@ export function modelChoices(state) {
   return { site, offShelf, providers, any };
 }
 
-/**
- * A choice as a row of the picker (`ModelSelect`). A current model that is no longer offered reads as its `label` says; one
- * still listed reads as its name in its provider's group (`leading`: it leads the list instead, and reads as its `label`).
- */
-const rowOfChoice = (choice, leading = false) => ({
+/** A choice offered as a row of the picker (`ModelSelect`): its name, brand, marks and words it is found by; one that cannot be used says why. */
+const rowOfChoice = (choice) => ({
   key: choice.key,
-  name: choice.stale && (!choice.listed || leading) ? choice.label : choice.name,
+  name: choice.name,
   brand: choice.brand,
-  // (A model taken off the shelf that the Agent keeps is known: its marks say what it is.)
-  marks: choice.stale && !choice.kept ? [] : choice.marks,
-  terms: choice.terms ?? [lower(choice.label)],
+  marks: choice.marks,
+  terms: choice.terms ?? [lower(choice.name)],
   disabled: !choice.usable,
   reason: choice.reason ?? null,
 });
 
-/**
- * The picker's groups in the order and with the words the Agent form always had: 站点提供 (or what it says when the
- * site's models cannot be read or are none), then one group per provider, 我的供应商 · <name> (or one 我的供应商 saying
- * there is none, or that they cannot be read). `sources`: `useModelSources()` (its `choices.site` may be narrowed).
- */
-export function pickerGroups(sources) {
-  const { site, providers } = sources.choices;
-  const siteGroup = { id: "site", label: "站点提供", empty: sources.modelsKnown ? "尚未开放" : "暂时读取不到", options: sources.modelsKnown ? site.map(rowOfChoice) : [] };
-  if (!sources.providersKnown || providers.length === 0) {
-    return [siteGroup, { id: "providers", label: "我的供应商", empty: sources.providersKnown ? "还没有添加供应商" : "暂时读取不到", options: [] }];
-  }
-  return [siteGroup, ...providers.map((p) => ({ id: `provider:${p.id}`, label: `我的供应商 · ${p.name}`, empty: "没有可选的模型", options: p.models.map(rowOfChoice) }))];
+/** What the site's own models are called in the picker: its first tab. */
+export const SITE_GROUP_LABEL = `${PRODUCT_NAME} 提供`;
+
+/** A provider's mark in the picker's rail: the brand its name says (a leading 我的 aside), else the one brand all its models with a brand share; else none. */
+function providerBrand(provider) {
+  const brands = new Set(provider.models.map((m) => m.brand).filter(Boolean));
+  return providerBrandOf(provider.name) ?? (brands.size === 1 ? [...brands][0] : null);
 }
 
 /**
- * The rows the picker leads with: the current model when it is no longer offered (`choiceList`'s `stale` one). A current model
- * that is still listed but cannot be called is `stale` too, and the one row for it is its own group's — unless that group is
- * not shown (a refresh of my providers failed while they are held here): then it leads, so a failed refresh never empties
- * what was shown. `groups`: `pickerGroups(sources)` (none given: a listed one never leads).
+ * The picker's groups (its rail's tabs) in the order the Agent form always had: the site's models, Haiyo 提供 (or what it says
+ * when the site's models cannot be read or are none; its tab's mark a speech bubble, `SITE_MARK`), then one group per provider, 我的供应商 ·
+ * <name> (its tab named by the provider, with the provider's brand), or one 我的供应商 saying there is none, or that they cannot be read. Only what is offered is listed: a
+ * current model no longer offered (a site model taken off the shelf, one gone) has no row; the picker's button still names it.
+ * `sources`: `useModelSources()` (its `choices.site` may be narrowed).
  */
-export function staleRows(options, groups = null) {
-  const inGroups = groups && new Set(groups.flatMap((g) => g.options.map((o) => o.key)));
-  return options.filter((o) => o.stale && (!o.listed || (inGroups && !inGroups.has(o.key)))).map((o) => rowOfChoice(o, true));
+export function pickerGroups(sources) {
+  const { site, providers } = sources.choices;
+  const siteGroup = { id: "site", label: SITE_GROUP_LABEL, mark: SITE_MARK, empty: sources.modelsKnown ? "尚未开放" : "暂时读取不到", options: sources.modelsKnown ? site.map(rowOfChoice) : [] };
+  if (!sources.providersKnown || providers.length === 0) {
+    return [siteGroup, { id: "providers", label: "我的供应商", empty: sources.providersKnown ? "还没有添加供应商" : "暂时读取不到", options: [] }];
+  }
+  return [
+    siteGroup,
+    ...providers.map((p) => ({ id: `provider:${p.id}`, label: `我的供应商 · ${p.name}`, name: p.name, brand: providerBrand(p), empty: "没有可选的模型", options: p.models.map(rowOfChoice) })),
+  ];
 }
 
 /**
@@ -325,8 +326,8 @@ function paidText(usage) {
 export const PROVIDERS_PAGE = { section: "settings", settingsPage: "providers", pane: "main" };
 
 /**
- * The model field of the Agent form: the picker (`ModelSelect`) with its two groups, 站点提供 (each model 免费 or 需余额)
- * and 我的供应商 (provider → its models); a notice leading to Settings › 模型供应商 when nothing at all can be chosen; the
+ * The model field of the Agent form: the picker (`ModelSelect`) with its groups, Haiyo 提供 (each model 免费 or 需余额)
+ * and 我的供应商 (one per provider, its models); a notice leading to Settings › 模型供应商 when nothing at all can be chosen; the
  * privacy notice beside it. `required`: the form cannot be sent without a model (said to assistive technology). `options`: `choiceList(sources, …)`; `value`: the chosen key; `onChange(key)`. (No
  * 管理供应商 under its list: leaving for it would drop what the form holds.) `focus`: the picker takes the focus once it
  * is shown (`openModelChoice` sent me here), then `onFocused()` — called too when what can be chosen is read and no picker
@@ -354,8 +355,7 @@ export function ModelPicker({ sources, options, value, onChange, required = fals
       </Notice>
     );
   } else {
-    // The closed picker says the current model as the list's leading row would (a stale one by its `label`).
-    const shown = chosen && rowOfChoice(chosen, true);
+    // The closed picker names the current model, also one no longer listed (by its `label`: that it is kept, or cannot be used now).
     const groups = pickerGroups(sources);
     control = (
       <ModelSelect
@@ -364,9 +364,8 @@ export function ModelPicker({ sources, options, value, onChange, required = fals
         describedBy={chosen?.paid ? `${id}-paid` : undefined}
         required={required}
         value={chosen ? value : null}
-        current={shown && { name: shown.name, brand: shown.brand }}
+        current={chosen && { name: chosen.stale ? chosen.label : chosen.name }}
         placeholder="请选择模型"
-        lead={staleRows(options, groups)}
         groups={groups}
         onChange={onChange}
       />
@@ -410,28 +409,36 @@ export function openModelChoice(dispatch, agentId) {
   dispatch({ type: "nav", patch: { section: "agents", agentId, agentView: "edit", agentFocus: "model", pane: "main" } });
 }
 
-/** Under the picker's search where it is opened from a group: the model is the Agent's (named `name`), wherever it talks. */
+/** What the picker's button says where it is opened from a group (its description and tooltip): the model is the Agent's (named `name`), wherever it talks. */
 export const everywhereNote = (name) => `换好后，${name}在所有会话里都用这个模型`;
 
 /**
  * The model of one of my Agents, switched where I am (its own conversation's header and details panel; in a group, its row
- * of the details panel and the line under its reply): the compact picker, which reads what can be chosen each time it is
- * opened (offering nothing until that read answered), and saves a choice with the Agent's one update — the model with its
- * thinking level, kept when the new model takes it, else 不思考, as the Agent form sends them. While that is saved the
- * button shows the choice (unless it says something else: `shown`) and does nothing; a refusal is toasted in the update's
- * own words and the button shows the stored model again. Nothing for an Agent not mine or not loaded; a deleted one's
- * model is a plain label.
+ * of the details panel and the line under its reply): the picker, which reads what can be chosen each time it is
+ * opened (offering nothing until that read answered). As the owner's selector has it, a model chosen takes effect at once: it is
+ * saved with the Agent's one update, the model with its thinking level — the Agent's own when the new model lists it, else the
+ * nearest below (`effectiveLevel`). A model that can think keeps the menu open, its pill offering its levels; a level confirmed there
+ * is saved the same way (model and level) and closes it. One update at a time: one asked while another is on its way goes after it,
+ * carrying both. While that is saved the button shows the choice (unless it says something else: `shown`) and opens nothing; a refusal
+ * is toasted in the update's own words, the menu goes back to the Agent's model and level, and the button shows the stored model again.
+ * Nothing for an Agent not mine or not loaded; a deleted one's model is a plain label.
  * `shown`: {name, brand} the button always says (a reply's line: the model that reply used), not the Agent's model;
- * `note`: the quiet line at the top of its list (`everywhereNote` in a group).
+ * `note`: what choosing here means beyond this place (`everywhereNote` in a group); `manage`: 管理供应商 under it (where there is room:
+ * the details panel; the selector's menu has no place for it).
  */
-export function AgentModelSwitch({ agentId, shown = null, note = null }) {
+export function AgentModelSwitch({ agentId, shown = null, note = null, manage = false }) {
   const { state, dispatch, actions } = useStore();
   const agent = state.agents[agentId];
   // How many times it was opened: each opening reads what can be chosen afresh, and offers nothing until that read answered.
   const [opens, setOpens] = useState(0);
   const sources = useModelSources({ load: opens > 0, refresh: opens });
-  const { busy, run } = useAction();
+  const { run } = useAction();
+  // The model being saved (the button says it), and the saves refused (each puts the menu back on the Agent's model).
   const [saving, setSaving] = useState(null);
+  const [refusals, setRefusals] = useState(0);
+  // The latest model and level asked and not sent yet; whether an update is on its way.
+  const wanted = useRef(null);
+  const sending = useRef(false);
   const switchId = useId();
   // While it is shown it is where `openModelChoice` opens this Agent's model choice.
   const live = Boolean(agent?.mine && agent.loaded && !agent.deleted);
@@ -467,29 +474,58 @@ export function AgentModelSwitch({ agentId, shown = null, note = null }) {
 
   const options = choiceList(sources, agent.model, agent.reasoning);
   const groups = pickerGroups(sources);
-  const choose = async (key) => {
-    const next = options.find((o) => o.key === key && !o.stale);
-    if (!next) return;
-    const reasoning = effectiveLevel(next.levels, agent.reasoning);
+  const currentKey = modelKey(agent.model);
+  // A choice a level can be saved with: a new one offered, or the Agent's own as it is (one taken off the shelf and kept included).
+  const levelled = (key) => options.find((o) => o.key === key && o.usable && (!o.stale || o.kept)) ?? null;
+  /** Asks for `next` ({model, reasoning}) in the Agent's one update: one at a time, the latest asked meanwhile sent after it. */
+  const save = async (next) => {
+    wanted.current = next;
     setSaving(next.model);
-    await run("model", () => settled(actions.patchAgent(agentId, { model: next.model, reasoning })), refusalText);
+    if (sending.current) return;
+    sending.current = true;
+    while (wanted.current) {
+      const patch = wanted.current;
+      wanted.current = null;
+      const res = await run("model", () => settled(actions.patchAgent(agentId, patch)), refusalText);
+      if (!res.ok) {
+        wanted.current = null;
+        setRefusals((n) => n + 1);
+      }
+    }
+    sending.current = false;
     setSaving(null);
+  };
+  const choose = (key) => {
+    const next = options.find((o) => o.key === key && !o.stale);
+    if (next) save({ model: next.model, reasoning: effectiveLevel(next.levels, agent.reasoning) });
+  };
+  // The levels a model offers (its own `levels`, as the Agent form offers them), the one it would run at, and a level confirmed for it.
+  const effort = {
+    levelsOf: (row) => levelled(row.key)?.levels?.map((level) => ({ id: level, label: levelLabel(level) })) ?? null,
+    levelOf: (row) => effectiveLevel(levelled(row.key)?.levels ?? [], agent.reasoning),
+    onChange: (key, reasoning) => {
+      const next = levelled(key);
+      if (!next) return;
+      // The model it has, at the level it already runs at, with nothing else asked: nothing to send.
+      if (key === currentKey && !sending.current && reasoning === effectiveLevel(next.levels, agent.reasoning)) return;
+      save({ model: key === currentKey ? agent.model : next.model, reasoning });
+    },
   };
   const open = () => setOpens((n) => n + 1);
   return (
     <ModelSelect
-      compact
       id={switchId}
       label={`模型：${name ?? "未选模型"}${gone ? `（${MODEL_GONE.tag}）` : ""}，点击更改`}
-      value={modelKey(agent.model)}
+      value={currentKey}
       current={current}
       placeholder="未选模型"
-      lead={staleRows(options, groups)}
       groups={groups}
       status={opens > 0 && sources.status === "loading" ? "正在读取可用的模型…" : null}
       note={note}
-      busy={busy !== null}
-      footer={<Btn small variant="text" onClick={() => dispatch({ type: "nav", patch: PROVIDERS_PAGE })}>管理供应商</Btn>}
+      busy={saving !== null}
+      effort={effort}
+      reset={refusals}
+      footer={manage ? <Btn small variant="text" onClick={() => dispatch({ type: "nav", patch: PROVIDERS_PAGE })}>管理供应商</Btn> : null}
       onOpen={open}
       onChange={choose}
     />

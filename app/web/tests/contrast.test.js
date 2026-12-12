@@ -29,8 +29,8 @@ const backgrounds = ({ bg, colour, ground }) => ({
   "the Agent form's bottom bar": over(bg(".form-bar"), ground),
   "the model panel of a member": over(bg(".member-rows .member-body > .model-panel"), over(bg(".side-col"), ground)),
   "a dialog": over(bg(".modal"), ground),
-  "a picker": over(bg(".model-pop"), ground),
-  "the picker's search box": over(bg(".model-search"), bg(".model-pop")),
+  "a plain choice's list": over(bg(".select-pop"), ground),
+  "the model's levels sheet (its title)": bg(".model-level-sheet"),
   "the mention picker's chosen row": over(bg('.mention-picker button[aria-selected="true"]'), bg(".mention-picker")),
   "an ok notice": colour("var(--ok-bg)"),
   "a warning notice": colour("var(--warn-bg)"),
@@ -71,11 +71,11 @@ describe.each(THEMES)("text on a colour (%s)", (name) => {
 
 describe.each(THEMES)("the marks of a model row (%s)", (name) => {
   const t = theme(name);
-  // The chip over the picker, over the keyboard's row, and on the provider page (the page at its worst, the model row's own ground).
+  // The chip on the provider page (the page at its worst, the model row's own ground) and in a dialog (the sync list). (The model picker,
+  // the owner's selector, says the marks as words in its own colours.)
   const grounds = {
-    "a picker": t.bg(".model-pop"),
-    "the active row": over(t.bg(".model-option.active"), t.bg(".model-pop")),
     "the provider page (worst point of the page)": t.ground,
+    "a dialog (the sync list)": over(t.bg(".modal"), t.ground),
   };
   it.each(Object.keys(grounds))("an ability's icon reaches 3:1 and its word 4.5:1 on its chip over %s", (where) => {
     const chip = over(t.bg(".model-mark"), grounds[where]);
@@ -88,9 +88,11 @@ describe.each(THEMES)("the marks of a model row (%s)", (name) => {
   ])("%s reaches 4.5:1 on its chip", (_, selector) => {
     expect(at2(ratio(t.colour(plain(selector).color), t.bg(selector)))).toBeGreaterThanOrEqual(4.5);
   });
-  it("the legend's words and icons (the muted ink) reach 4.5:1 on the picker they stand in", () => {
-    const ink = t.colour(plain(".model-legend").color);
-    expect(at2(ratio(ink, over(t.bg(".model-pop"), t.ground)))).toBeGreaterThanOrEqual(4.5);
+  it("the levels sheet's chosen level (the purple's text shade) reaches 4.5:1 on its row, also where the keyboard is", () => {
+    const sheet = t.bg(".model-level-sheet");
+    const ink = t.colour(plain('.model-level-option[aria-selected="true"]').color);
+    expect(at2(ratio(ink, sheet))).toBeGreaterThanOrEqual(4.5);
+    expect(at2(ratio(ink, over(t.bg(".model-level-option.active"), sheet)))).toBeGreaterThanOrEqual(4.5);
   });
 });
 

@@ -94,7 +94,9 @@
   --rail: 80px;
   --list: 352px;
   --side: 348px;
-  font-family: "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  /* The page's font (also the owner's model selector's: --ams-font, .model-select). */
+  --font-sans: "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  font-family: var(--font-sans);
   color: var(--ink);
   font-size: 14px;
   line-height: 1.5;
@@ -279,19 +281,19 @@ html[data-layer-open] body { overflow: hidden; }
    cover the whole window, so a wheel lands on them (checked in Chromium by an e2e), and the locked document does not scroll; a layer opened on a page whose document
    itself scrolls (none today: the public pages open none) would shift that page by its scrollbar's width. */
 @media (hover: none) and (pointer: coarse) {
-  body > [inert] :is(.pills, .rows, .model-list, .select-list, .messages, .whisper.whisper-open .whisper-hits, .md, .md pre, .diagram pre, .md-table, .md .katex-display, .composer textarea, textarea, .staging-chips, .emoji-grid, .mention-picker, .page-body, .side-body, .modal-body, .auth-page, .social-checklist, .bubble-menu) { overflow: hidden; }
+  body > [inert] :is(.pills, .rows, .select-list, .messages, .whisper.whisper-open .whisper-hits, .md, .md pre, .diagram pre, .md-table, .md .katex-display, .composer textarea, textarea, .staging-chips, .emoji-grid, .mention-picker, .page-body, .side-body, .modal-body, .auth-page, .social-checklist, .bubble-menu) { overflow: hidden; }
   /* (Design 3, `?kbd=3`: the composer's footer and the emoji picker scroll too.) */
   html[data-kbd="3"] body > [inert] :is(.composer, .emoji-picker) { overflow: hidden; }
 }
 @supports (-webkit-touch-callout: none) {
-  body > [inert] :is(.pills, .rows, .model-list, .select-list, .messages, .whisper.whisper-open .whisper-hits, .md, .md pre, .diagram pre, .md-table, .md .katex-display, .composer textarea, textarea, .staging-chips, .emoji-grid, .mention-picker, .page-body, .side-body, .modal-body, .auth-page, .social-checklist, .bubble-menu) { overflow: hidden; }
+  body > [inert] :is(.pills, .rows, .select-list, .messages, .whisper.whisper-open .whisper-hits, .md, .md pre, .diagram pre, .md-table, .md .katex-display, .composer textarea, textarea, .staging-chips, .emoji-grid, .mention-picker, .page-body, .side-body, .modal-body, .auth-page, .social-checklist, .bubble-menu) { overflow: hidden; }
   html[data-kbd="3"] body > [inert] :is(.composer, .emoji-picker) { overflow: hidden; }
 }
 /* The only gesture the browser starts inside a layer is scrolling the layer's own scroller: its hosts and the parts that do not scroll take none (a drag there
    cannot pan the page behind, keyboard up or not), the scrollers take the vertical pan. A slider inside a scroller still gets its horizontal drags (pan-y does not claim
    them); the image viewer and the avatar stage drive pinch and drag themselves (pointer events), so they keep `none`. */
-.modal-backdrop, .modal, .modal-head, .modal-foot, .model-scrim, .model-pop, .select-pop, .model-search, .model-scope, .model-empty, .model-foot, .viewer { touch-action: none; }
-.modal-body, .model-list, .select-list { touch-action: pan-y; }
+.modal-backdrop, .modal, .modal-head, .modal-foot, .model-scrim, .select-pop, .viewer { touch-action: none; }
+.modal-body, .select-list { touch-action: pan-y; }
 
 /* iOS makes its own guesses at text size (it inflated the wider rows of a list and left the narrow ones alone): never. The person's own text size
    still works through the normal mechanisms (Dynamic Type in the native shell, the browser's zoom and minimum font size, rem/em units). */
@@ -519,8 +521,8 @@ html[data-kbd="3"] .btn-primary[aria-disabled="true"] { background: var(--disabl
 }
 @media (hover: hover) { .menu button:hover { background: var(--purple-tint); } }
 
-/* ───────── model picker: a button (a form field's, or a compact one in a line of text) and its searchable list; the plain
-   Select (src/ui/Select.jsx) is the same button, popover and rows, without the search and the marks */
+/* ───────── the plain Select (src/ui/Select.jsx): a button and its list (a sheet on a phone); the model picker is the owner's selector
+   (vendor/hoshizora-design/ai-model-selector.mjs, through ui/AiModelSelector.jsx): its own look, the page's font */
 /* A brand mark (its size is set where it is drawn): a brand's own colours, a single-colour one in the text's colour, or the generic chip. */
 .model-brand { flex: none; display: inline-block; }
 img.model-brand { object-fit: contain; }
@@ -529,74 +531,101 @@ span.model-brand {
   -webkit-mask-position: center; mask-position: center;
 }
 svg.model-brand { color: var(--ink-3); }
-.model-trigger, .select-trigger {
+/* The owner's model selector's host: the page's font (the component's own Inter is not loaded); what the page puts under it (管理供应商). */
+.model-select { display: inline-flex; max-width: 100%; min-width: 0; vertical-align: middle; --ams-font: var(--font-sans); }
+/* Its colours are the page's tokens (its own custom properties, given here over its neutral palette: they follow the page's theme with the rest). */
+.model-select {
+  --ams-ink: var(--ink); --ams-dim: var(--ink-3); --ams-bg: var(--surface-solid); --ams-paper: var(--surface-solid); --ams-tint: rgba(var(--mist-rgb), 0.12);
+  --ams-blue: var(--focus); --ams-warning: var(--warn); --ams-warning-ink: var(--warn-ink); --ams-tab: var(--surface-solid); --ams-pane: var(--surface-solid);
+  --ams-shadow: var(--shadow-pop); --ams-lift: var(--shadow-boxed);
+}
+.model-select-foot { display: flex; margin-top: 4px; }
+/* A phone (pages/ModelSelect.jsx SHEET_QUERY): the owner's menu laid as a sheet at the bottom of the screen by our rules over its own placement (its
+   inline left / top and --shift, its width: hence !important on those), the rail of tabs lying on top of the list, over the page dimmed (a press there is a
+   press outside it, which closes it); a model's levels rise as a second sheet of ours over it (.model-level-*), lower than it, so that it stays in sight above
+   them, dimmed. Its place and height come from the visible part (--sheet-h, --sheet-bottom, --sheet-inset on the selector's element), so the keyboard never
+   stands over its foot. */
+.model-select-scrim { display: none; }
+.model-select-scrim, .model-level-scrim { touch-action: none; }
+@media (max-width: 480px) {
+  .model-select-scrim { display: block; position: fixed; inset: 0; z-index: 990; background: var(--scrim); animation: model-fade 0.16s ease-out; }
+  .model-select .ams-popup.ams-multi {
+    left: 0 !important; right: 0 !important; top: auto !important; bottom: var(--sheet-bottom, 0px) !important; width: auto !important; max-width: none !important;
+    --shift: 0 24px !important; transform-origin: center bottom !important;
+    height: var(--sheet-h, min(72dvh, 560px)); display: flex; flex-direction: column; border-radius: 16px 16px 0 0;
+    padding: 10px 10px calc(10px + var(--sheet-inset, env(safe-area-inset-bottom)));
+  }
+  .model-select .ams-popup.ams-multi .ams-grid { flex: 1 1 auto; min-height: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 8px; }
+  .model-select .ams-popup.ams-multi .ams-rail { flex-direction: row; flex-wrap: wrap; contain: none; overflow: visible; }
+  .model-select .ams-popup.ams-multi .ams-tab { width: 44px; height: 40px; }
+  .model-select .ams-popup.ams-multi .ams-pane { min-height: 0; }
+  .model-select .ams-popup.ams-multi .ams-pane .ams-list { flex: 1 1 auto; height: auto; min-height: 0; max-height: none; }
+  /* The one gesture the sheet takes is scrolling its list (a drag on its rail or search row moves nothing behind). */
+  .model-select .ams-popup.ams-multi { touch-action: none; }
+  .model-select .ams-popup.ams-multi .ams-list { touch-action: pan-y; }
+  .model-select .ams-popup.ams-multi .ams-row { min-height: 44px; }
+  /* (A field under 16 px makes iOS zoom the page when it takes the focus.) */
+  .model-select .ams-popup.ams-multi .ams-search input { font-size: 16px; }
+}
+/* The levels sheet (a popover of its own where the browser has a top layer, so above the menu; else by its z-index): the menu dimmed beneath. */
+.model-level-layer {
+  position: fixed; inset: 0; z-index: 1002; width: auto; height: auto; max-width: none; max-height: none; margin: 0; padding: 0; border: 0;
+  background: transparent; overflow: visible; color: var(--ink); font-family: var(--font-sans);
+}
+.model-level-scrim { position: absolute; inset: 0; background: var(--scrim); animation: model-fade 0.16s ease-out; }
+.model-level-sheet {
+  position: absolute; left: 0; right: 0; bottom: var(--sheet-bottom, 0px); padding: 14px 12px calc(12px + var(--sheet-inset, env(safe-area-inset-bottom)));
+  border-radius: 16px 16px 0 0; background: var(--surface-solid); box-shadow: var(--shadow-sheet); animation: model-sheet-in 0.18s ease-out;
+}
+.model-level-title { display: flex; align-items: baseline; gap: 8px; margin: 0 4px 8px; font-size: 13px; color: var(--ink-3); }
+.model-level-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; color: var(--ink); }
+.model-level-list { display: flex; flex-direction: column; gap: 2px; outline: none; }
+.model-level-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 0 12px; border-radius: 10px; font-size: 16px; cursor: pointer; }
+.model-level-option.active { background: var(--purple-tint); }
+.model-level-option[aria-selected="true"] { color: var(--purple-dark); font-weight: 600; }
+.model-level-list:focus-visible .model-level-option.active { outline: 2px solid var(--focus); outline-offset: -2px; }
+.model-level-sheet .model-level-option svg { width: 18px; height: 18px; color: var(--purple); }
+@media (prefers-reduced-motion: reduce) {
+  .model-select-scrim, .model-level-scrim, .model-level-sheet { animation: none; }
+}
+.select-trigger {
   display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 9px 12px; border-radius: 9px; text-align: left;
   border: 1px solid var(--line-strong); background: rgba(var(--glass-rgb), 0.8); font-size: 15px; color: var(--ink);
 }
-.model-trigger .model-name, .select-trigger .select-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Nothing chosen: the button reads its placeholder, muted (no brand mark before it). */
-.model-trigger > .model-name:first-child, .select-trigger[value=""] .select-label { color: var(--ink-3); }
+.select-trigger .select-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Nothing chosen: the button reads its placeholder, muted. */
+.select-trigger[value=""] .select-label { color: var(--ink-3); }
 .model-chevron { flex: none; color: var(--ink-3); transition: transform 0.15s ease; }
-.model-trigger[aria-expanded="true"] .model-chevron, .select-trigger[aria-expanded="true"] .model-chevron { transform: rotate(180deg); }
-@media (hover: hover) { .model-trigger:hover:not(:disabled), .select-trigger:hover:not(:disabled) { background: var(--surface-solid); } }
-.model-trigger:focus-visible, .model-trigger[aria-expanded="true"], .select-trigger:focus-visible, .select-trigger[aria-expanded="true"] { outline: none; border-color: var(--focus); background: var(--surface-solid); }
-.model-trigger:focus-visible, .select-trigger:focus-visible { box-shadow: 0 0 0 2px var(--purple-soft); }
-.model-trigger:disabled, .select-trigger:disabled { opacity: 0.55; }
-.model-trigger[aria-disabled="true"] { cursor: progress; opacity: 0.6; }
-/* Compact: the model in a line of text (a conversation's header, its details panel), a quiet pill on hover. */
-.model-trigger.compact {
-  display: inline-flex; width: auto; max-width: 100%; gap: 4px; margin: -2px -5px; padding: 2px 5px; border: 0; border-radius: 6px;
-  background: none; font-size: inherit; color: inherit; vertical-align: middle;
-}
-.model-trigger.compact .model-name { flex: 0 1 auto; }
-.model-trigger.compact > .model-name:first-child { color: inherit; }
-.model-trigger.compact[aria-expanded="true"] { background: var(--purple-tint); color: var(--purple-dark); }
-@media (hover: hover) { .model-trigger.compact:hover:not([aria-disabled="true"]) { background: var(--purple-tint); color: var(--purple-dark); } }
-.model-trigger.compact:focus-visible { background: none; outline: 2px solid var(--focus); outline-offset: 0; box-shadow: none; }
-.model-trigger.compact .model-chevron { color: currentColor; opacity: 0.6; }
+.select-trigger[aria-expanded="true"] .model-chevron { transform: rotate(180deg); }
+@media (hover: hover) { .select-trigger:hover:not(:disabled) { background: var(--surface-solid); } }
+.select-trigger:focus-visible, .select-trigger[aria-expanded="true"] { outline: none; border-color: var(--focus); background: var(--surface-solid); }
+.select-trigger:focus-visible { box-shadow: 0 0 0 2px var(--purple-soft); }
+.select-trigger:disabled { opacity: 0.55; }
 /* The header line that ends with the model: one line, the model's name cut short first. */
-.chat-title p:has(> .model-trigger, > .head-model) { display: flex; align-items: center; gap: 4px; min-width: 0; white-space: nowrap; padding: 3px; margin: -3px; overflow: hidden; }
-.chat-title p > .model-trigger, .chat-title p > .head-model { flex: 0 1 auto; min-width: 0; }
-.model-pop, .select-pop {
+.chat-title p:has(> .model-select, > .head-model) { display: flex; align-items: center; gap: 4px; min-width: 0; white-space: nowrap; padding: 3px; margin: -3px; overflow: hidden; }
+.chat-title p > .model-select, .chat-title p > .head-model { flex: 0 1 auto; min-width: 0; }
+.select-pop {
   position: fixed; z-index: 56; left: var(--pop-left, 12px); width: var(--pop-w, 340px); top: var(--pop-top, auto); bottom: var(--pop-bottom, auto);
   max-height: var(--pop-h, 420px); display: flex; flex-direction: column; padding: 6px; border-radius: 12px;
   background: var(--surface-solid); border: 1px solid var(--line); box-shadow: var(--shadow-pop); animation: model-pop-in 0.12s ease-out;
 }
-.model-pop.up, .select-pop.up { animation-name: model-pop-up; }
+.select-pop.up { animation-name: model-pop-up; }
 .model-scrim { display: none; }
-.model-search {
-  flex: none; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px; margin-bottom: 4px; border-radius: 8px;
-  border: 1px solid var(--line); background: rgba(var(--mist-rgb), 0.05); color: var(--ink-3);
-}
-.model-search:focus-within { border-color: var(--focus); background: var(--surface-solid); }
-.model-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: none; outline: none; font-size: 14px; color: var(--ink); }
-.model-search input::placeholder { color: var(--ink-3); }
-.model-list, .select-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.select-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 /* More rows below the edge (ui/moreBelow.js sets data-more): a soft shade over the list's foot, only then, drawn OVER the rows (a sticky strip, so a row with a
    background cannot hide it): a list never ends on a row boundary looking complete. */
-@media (forced-colors: active) { .model-list[data-more], .select-list[data-more] { border-bottom: 1px solid CanvasText; } }
-.model-list[data-more]::after, .select-list[data-more]::after { content: ""; display: block; position: sticky; bottom: 0; height: 18px; margin-top: -18px; pointer-events: none; background: linear-gradient(to bottom, transparent, var(--more-shade)); }
-.model-group-label { position: sticky; top: 0; z-index: 1; padding: 8px 8px 4px; background: var(--surface-solid); font-size: 12px; color: var(--ink-3); }
-.model-option, .select-option { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 5px 8px; border-radius: 8px; font-size: 14px; cursor: pointer; }
-.model-option.active, .select-option.active { background: var(--purple-tint); }
-.model-option .model-name, .select-option .select-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.model-option[aria-selected="true"] .model-name, .select-option[aria-selected="true"] .select-label { color: var(--purple-dark); font-weight: 600; }
-.model-option[aria-disabled="true"], .select-option[aria-disabled="true"] { cursor: not-allowed; color: var(--ink-3); }
-.model-option[aria-disabled="true"] .model-brand { opacity: 0.5; }
-.model-option.model-note { padding-left: 30px; font-size: 13px; cursor: default; }
+@media (forced-colors: active) { .select-list[data-more] { border-bottom: 1px solid CanvasText; } }
+.select-list[data-more]::after { content: ""; display: block; position: sticky; bottom: 0; height: 18px; margin-top: -18px; pointer-events: none; background: linear-gradient(to bottom, transparent, var(--more-shade)); }
+.select-option { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 5px 8px; border-radius: 8px; font-size: 14px; cursor: pointer; }
+.select-option.active { background: var(--purple-tint); }
+.select-option .select-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.select-option[aria-selected="true"] .select-label { color: var(--purple-dark); font-weight: 600; }
+.select-option[aria-disabled="true"] { cursor: not-allowed; color: var(--ink-3); }
 .model-check { flex: none; display: grid; place-items: center; width: 14px; color: var(--purple); }
-/* Why a row cannot be chosen: a line of its own under the name (indented past the tick and the brand mark: 14 + 8 + 16 + 8 px), wrapping as long
-   as it needs, so a long sentence never pushes the name out of view nor makes the list scroll sideways at any width. */
+/* Why an option cannot be chosen. */
 .model-reason { flex: none; font-size: 12px; }
-.model-option.with-reason { flex-wrap: wrap; row-gap: 2px; }
-.model-reason.reason-line { flex: 1 1 100%; min-width: 0; padding-left: 46px; white-space: normal; overflow-wrap: anywhere; }
-/* Where a model is switched for an Agent from a group: a quiet line at the list's top says the change is everywhere. */
-.model-scope { flex: none; margin: 0 0 6px; padding: 2px 4px 0; font-size: 12px; color: var(--ink-3); }
-/* The marks (src/ui/ModelMarks.jsx): money is text at every width; an ability shows its WORD or its ICON, never both: the word while the picker's box is wide
-   (and on a page), the icon alone while it is narrow (the container query below: the box's own width, not the screen's, so the first frame is right). Each column
-   is as wide as its own word: a row without that mark holds a hidden copy (.model-gap), so nothing has a fixed width, a long word cannot spill, and the marks
-   line up from row to row. A long name gives way first: it is cut with an ellipsis (flex 1, min-width 0), the marks never shrink or wrap. */
-.model-pop { container: modelpop / inline-size; }
+/* The marks (src/ui/ModelMarks.jsx) on a page's rows (the provider pages): money and the abilities, each as its word. Each column is as wide as its own
+   word: a row without that mark holds a hidden copy (.model-gap), so nothing has a fixed width, a long word cannot spill, and the marks line up from row to row. */
 .model-marks { flex: none; display: flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 11.5px; }
 .model-mark {
   display: inline-flex; align-items: center; justify-content: center; height: 18px; padding: 0 6px; border-radius: 5px; font-size: 11.5px; line-height: 18px;
@@ -611,19 +640,8 @@ svg.model-brand { color: var(--ink-3); }
 .model-gap { visibility: hidden; user-select: none; }
 .model-mark-free { background: var(--ok-bg); color: var(--ok); }
 .model-mark-paid { background: var(--warn-bg); color: var(--warn); }
-/* What the icons mean (the key: the one place an icon and its word appear together), only while the marks are icons. */
-.model-legend { display: none; flex: none; flex-wrap: wrap; gap: 2px 12px; margin: 4px 0 0; padding: 6px 8px 0; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink-3); }
-.model-legend span { display: inline-flex; align-items: center; gap: 4px; }
-@container modelpop (max-width: 519px) {
-  .model-mark-ability { padding: 0 5px; }
-  .model-mark-ability .model-mark-icon { display: block; }
-  .model-mark-ability .model-mark-text { display: none; }
-  .model-legend { display: flex; }
-}
-/* On a page row the marks have a line of their own and say their words (the row is not a narrow list); they may wrap rather than push the actions. */
+/* On a page row the marks have a line of their own and say their words; they may wrap rather than push the actions. */
 .model-marks-row { flex-wrap: wrap; margin-top: 4px; }
-.model-empty { margin: 0; padding: 14px 8px; font-size: 13px; color: var(--ink-3); text-align: center; }
-.model-foot { flex: none; display: flex; margin: 6px -6px -6px; padding: 4px 6px; border-top: 1px solid var(--line); }
 @keyframes model-pop-in { from { opacity: 0; transform: translateY(-3px); } }
 @keyframes model-pop-up { from { opacity: 0; transform: translateY(3px); } }
 @keyframes model-sheet-in { from { transform: translateY(24px); opacity: 0; } }
@@ -631,24 +649,17 @@ svg.model-brand { color: var(--ink-3); }
 /* A phone: the list is a sheet at the bottom of the screen over the page dimmed as under a dialog, its rows a finger's height. */
 @media (max-width: 480px) {
   .model-scrim { display: block; position: fixed; inset: 0; z-index: 55; background: var(--scrim); animation: model-fade 0.16s ease-out; }
-  .model-pop, .model-pop.up, .select-pop, .select-pop.up {
-    /* The height and the place come from the visible part (ui/popover.js: --sheet-h, --sheet-bottom, --sheet-inset), so the keyboard never stands over the foot
-       of the list; dvh is only the fallback where the page cannot say. */
-    left: 0; right: 0; top: auto; bottom: var(--sheet-bottom, 0px); width: auto; max-height: none; height: var(--sheet-h, min(72dvh, 560px));
+  .select-pop, .select-pop.up {
+    /* The place comes from the visible part (ui/popover.js: --sheet-h, --sheet-bottom, --sheet-inset), so the keyboard never stands over the foot of the list;
+       dvh is only the fallback where the page cannot say. A plain choice is only as tall as its options. */
+    left: 0; right: 0; top: auto; bottom: var(--sheet-bottom, 0px); width: auto; height: auto; max-height: var(--sheet-h, min(72dvh, 560px));
     padding: 10px 10px calc(10px + var(--sheet-inset, env(safe-area-inset-bottom))); border: 0; border-radius: 16px 16px 0 0;
     box-shadow: var(--shadow-sheet); animation: model-sheet-in 0.18s ease-out;
   }
-  /* (A plain choice has no search field to keep in place: its sheet is only as tall as its options.) */
-  .select-pop, .select-pop.up { height: auto; max-height: var(--sheet-h, min(72dvh, 560px)); }
-  /* A sheet of a set height: its list takes what is left of it (basis 0, so its own content never sets its height) and is the one thing that scrolls. */
-  .model-list { flex: 1 1 0; }
-  .model-search { height: 40px; }
-  .model-search input { font-size: 16px; }
-  .model-option, .select-option { min-height: 44px; font-size: 15px; }
-  .model-foot { margin: 8px -10px 0; padding: 6px 10px 0; }
+  .select-option { min-height: 44px; font-size: 15px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .model-pop, .model-pop.up, .select-pop, .select-pop.up, .model-scrim { animation: none; }
+  .select-pop, .select-pop.up, .model-scrim { animation: none; }
   .model-chevron { transition: none; }
 }
 
@@ -876,9 +887,6 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 /* Under a reply of my own Agent: which model and thinking level it used (and what it cost, when that is shown). */
 .msg-via { display: flex; align-items: center; font-size: 12px; color: var(--ink-3); overflow-wrap: anywhere; }
 .msg-via .lab-logo { margin-right: 4px; }
-/* In a group, the model under my Agent's reply is a quiet button to its picker. */
-.msg-via .model-trigger.compact { margin: -2px 0 -2px -5px; padding: 2px 4px 2px 5px; }
-.msg-via .model-chevron { width: 11px; height: 11px; }
 /* Under a reply that looked things up: one quiet line, which opens the words and the messages found when there are any. */
 .msg-lookups { font-size: 12px; color: var(--ink-3); overflow-wrap: anywhere; }
 .msg-lookups > button {
@@ -953,7 +961,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 @media (pointer: coarse), (max-width: 480px) {
   .msg-lookups > .sources-toggle { position: relative; z-index: 1; }
   .msg-lookups > .sources-toggle::before { content: ""; position: absolute; left: 0; right: -12px; top: 50%; height: 44px; transform: translateY(-50%); }
-  .web-sources, .msg-lookups > .lookup-rows, .msg-via .model-trigger, .msg-main > .proposal-card { position: relative; z-index: 2; }
+  .web-sources, .msg-lookups > .lookup-rows, .msg-via .model-select, .msg-main > .proposal-card { position: relative; z-index: 2; }
 }
 @media (pointer: coarse), (max-width: 480px) {
   .msg.theirs .msg-action { z-index: 2; }

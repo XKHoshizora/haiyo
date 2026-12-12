@@ -69,3 +69,7 @@ export {
   X,
   Zap,
 } from "lucide-react";
+
+// MessageCircle's own drawing data (one path on its 24 × 24 canvas): the site's mark in the model picker, whose selector takes a mark as one
+// path (src/ui/brandPaths.js `SITE_MARK`) — the nearest shipped icon to the app's own mark (speech bubbles), and the one 消息 shows.
+export { __iconData as messageCircleData } from "lucide-react/icons/message-circle";

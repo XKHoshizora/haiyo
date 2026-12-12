@@ -1,9 +1,9 @@
-// The marks of a model row in a real browser (src/ui/ModelMarks.jsx, src/pages/ModelSelect.jsx, src/styles.css): an ability shows its
-// WORD while the picker's box is wide and its ICON while it is narrow, never both (a container query on the box, so the first frame
-// is right), with the legend (icon + word) only in the narrow form; money stays text; a long name is cut with an ellipsis first and
-// the marks never wrap or leave their row. Everywhere a model is listed: the Agent form's picker, the memory model's picker, the
-// chat header's model switch, the provider page's rows and the sync dialog's. One test turns EVERY reserved row on and checks that
-// each word stays inside its own chip and every icon in its place. Screenshots go to MODELTAGS_SHOTS (when set).
+// The marks of a model in a real browser, everywhere a model is listed. In the model picker (the owner's selector, src/pages/ModelSelect.jsx:
+// the Agent form's, the memory model's, the chat header's model switch) they are the words under a model's name (免费 · 看图 · 思考 · 工具),
+// a long name cut with an ellipsis, nothing leaving its row, nothing scrolling sideways, a sheet on a phone. On the provider page's rows and
+// the sync dialog's they are chips (src/ui/ModelMarks.jsx, src/styles.css), each its WORD (the icon kept for a narrow list none draws now).
+// One test turns EVERY reserved row on and checks that each word stays inside its own chip on a page's row. Screenshots go to MODELTAGS_SHOTS
+// (when set).
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import React from "react";
@@ -69,27 +69,51 @@ async function setup(people, { keepReal = false, models = PROVIDER_MODELS } = {}
   return ann;
 }
 
-async function openFormPicker(page, count) {
+/** The picker's open menu (a menu closing stays a moment, nameless: never that one), and its list. */
+const menuOf = (page) => page.locator('.ams-popup[id$="-main"]');
+const listOf = (page) => menuOf(page).getByRole("listbox", { name: "模型" });
+/** A row of the open menu by its model's name; the words under it. */
+const rowNamed = (page, name) => menuOf(page).getByRole("option").filter({ has: page.locator(".ams-name", { hasText: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }) });
+const wordsUnder = (page, name) => rowNamed(page, name).locator(".ams-text > .ams-small");
+
+/** The Agent form's picker, open on the tab `tab` (by its name: the site's 「Haiyo 提供」, a provider's name). */
+async function openFormPicker(page, tab = null) {
   await goTo(page, "Agent");
   await page.getByRole("button", { name: "创建 Agent", exact: true }).click();
   const form = page.getByRole("region", { name: "创建 Agent" });
-  await form.getByLabel("模型", { exact: true }).click();
-  const list = page.getByRole("listbox", { name: "模型" });
-  await expect(list).toBeVisible();
-  await expect(list.getByRole("option")).toHaveCount(count);
-  return list;
+  await form.getByLabel("模型", { exact: true }).first().click();
+  await expect(listOf(page)).toBeVisible();
+  if (tab) await menuOf(page).getByRole("tab", { name: tab }).click();
+  return listOf(page);
 }
 
-/**
- * Whether the picker that holds `list` is narrow by its own rule (styles.css: `@container modelpop (max-width: 519px)` on `.model-pop`): its content box, measured,
- * not the window. The popover is as wide as its trigger (ui/popover.js), so in the Agent form's left column it can be narrow at 1280 too.
- */
-async function pickerNarrow(list) {
-  return list.evaluate((l) => {
-    const pop = l.closest(".model-pop");
-    const s = getComputedStyle(pop);
-    return pop.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) < 520;
-  });
+/** Geometry of the menu's rows: each inside the list, its name cut with an ellipsis rather than pushing anything out, nothing scrolling sideways. */
+async function expectMenuRowsFit(page) {
+  const rows = await listOf(page).getByRole("option").evaluateAll((options) =>
+    options.map((o) => {
+      const box = o.getBoundingClientRect();
+      const list = o.closest('[role="listbox"]').getBoundingClientRect();
+      const name = o.querySelector(".ams-name");
+      const under = o.querySelector(".ams-text > .ams-small");
+      return {
+        name: name.textContent,
+        inside: box.left >= list.left - 0.5 && box.right <= list.right + 0.5,
+        nameInside: name.getBoundingClientRect().right <= box.right + 0.5,
+        underInside: !under || under.getBoundingClientRect().right <= box.right + 0.5,
+        cut: name.scrollWidth > name.clientWidth,
+        ellipsis: getComputedStyle(name).textOverflow,
+      };
+    }),
+  );
+  expect(rows.length).toBeGreaterThan(0);
+  for (const r of rows) {
+    expect(r.inside, `${r.name}: inside the list`).toBe(true);
+    expect(r.nameInside && r.underInside, `${r.name}: its name and the words under it inside the row`).toBe(true);
+    expect(r.ellipsis, `${r.name}: a long name is cut with an ellipsis`).toBe("ellipsis");
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect(await listOf(page).evaluate((l) => l.scrollWidth <= l.clientWidth + 1)).toBe(true);
+  return rows;
 }
 
 /** For every ability mark of `scope`: exactly one of its word and its icon is on screen; which one the picker's box is wide or narrow. */
@@ -138,103 +162,33 @@ async function expectMarksDrawn(page, scope) {
   expect(out, "what each mark draws lies inside its chip").toEqual([]);
 }
 
-/** Geometry of a list's rows: marks inside their row on one line, one line high, no sideways scroll; the rows as the page sees them. */
-async function expectRowsFit(page, list) {
-  await page.evaluate(defineMarkDrawn);
-  const rows = await list.getByRole("option").evaluateAll((options) =>
-    options.map((o) => {
-      const box = o.getBoundingClientRect();
-      const marks = o.querySelector(".model-marks")?.getBoundingClientRect();
-      const name = o.querySelector(".model-name");
-      const chips = [...o.querySelectorAll(".model-mark:not(.model-gap)")].filter((c) => c.getBoundingClientRect().width > 0).map((c) => c.getBoundingClientRect());
-      // Every visible word fits its own chip EXACTLY: the chip is as wide as its word and its padding (a fixed width, too wide or too narrow, fails).
-      const spill = [...o.querySelectorAll(".model-mark-ability .model-mark-text")].filter((t) => t.getBoundingClientRect().width > 0).some((t) => {
-        const r = t.getBoundingClientRect();
-        const chip = t.closest(".model-mark");
-        const c = chip.getBoundingClientRect();
-        const pad = parseFloat(getComputedStyle(chip).paddingLeft) + parseFloat(getComputedStyle(chip).paddingRight);
-        return Math.abs(c.width - (r.width + pad)) > 1 || chip.scrollWidth > chip.clientWidth;
-      });
-      // What every mark DRAWS (window.markDrawn: its text as laid out, or its icon) lies inside its own chip and inside the row, and there is something drawn
-      // (a mark that draws nothing, or whose word is under its chip over the next row, fails here). A money chip (免费 / 需余额) is one line high: as high
-      // as an ability chip of the same list (18 px).
-      const live = [...o.querySelectorAll(".model-marks .model-mark:not(.model-gap)")];
-      const drawnOut = live.filter((c) => !window.boxInside(window.markDrawn(c), c.getBoundingClientRect()) || !window.boxInside(window.markDrawn(c), box)).map((c) => c.dataset.col);
-      const abilityHeight = o.closest('[role="listbox"]').querySelector(".model-mark-ability:not(.model-gap)")?.getBoundingClientRect().height ?? 18;
-      const priceHeights = live.filter((c) => c.dataset.col === "price").map((c) => c.getBoundingClientRect().height - abilityHeight);
-      // The name keeps at least its first six characters' width (a probe in the name's own font).
-      const probe = document.createElement("span");
-      probe.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font:${getComputedStyle(name).font}`;
-      probe.textContent = name.textContent.slice(0, 6);
-      document.body.append(probe);
-      const six = probe.getBoundingClientRect().width;
-      probe.remove();
-      return {
-        label: o.getAttribute("aria-label"),
-        rowHeight: box.height,
-        reasoned: o.classList.contains("with-reason"),
-        inside: marks ? marks.right <= box.right + 0.5 && marks.left >= box.left : true,
-        chipHeights: chips.map((c) => Math.round(c.height)),
-        spill,
-        drawnOut,
-        priceHeights,
-        floor: name.clientWidth + 0.5 >= six,
-        cut: name.scrollWidth > name.clientWidth,
-        nameWidth: name.clientWidth,
-      };
-    }),
-  );
-  for (const r of rows) {
-    expect(r.inside, `${r.label}: marks inside the row`).toBe(true);
-    // (A row that cannot be chosen says why on a line of its own under the name, which may wrap: provider interfaces, T6a.)
-    if (!r.reasoned) expect(r.rowHeight, `${r.label}: one line`).toBeLessThanOrEqual(46);
-    expect(new Set(r.chipHeights).size, `${r.label}: chips on one line`).toBeLessThanOrEqual(1);
-    expect(r.spill, `${r.label}: every word exactly fills its chip`).toBe(false);
-    expect(r.floor, `${r.label}: at least the first six characters of the name are left`).toBe(true);
-    expect(r.drawnOut, `${r.label}: what each mark draws (the money word too) lies inside its chip and its row`).toEqual([]);
-    for (const d of r.priceHeights) expect(Math.abs(d), `${r.label}: the money chip is one line, as high as an ability chip`).toBeLessThanOrEqual(0.5);
-  }
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  expect(await list.evaluate((l) => l.scrollWidth <= l.clientWidth + 1)).toBe(true);
-  return rows;
-}
-
 for (const size of [...PHONES, { name: "1280", width: 1280, height: 860 }]) {
   const phone = size.width < 1280;
-  test(`the Agent form's picker at ${size.name} px: ${phone ? "icons only with a legend" : "words or icons as the picker's own width says (it is as wide as its field, in the form's column)"}, a long name cut first, nothing wraps or leaves its row`, async ({ people }) => {
+  test(`the Agent form's picker at ${size.name} px: the marks are the words under a model's name, a long name cut first, nothing leaves its row${phone ? ", a sheet as wide as the screen" : ""}`, async ({ people }) => {
     const ann = await setup(people);
     const page = ann.page;
     await page.setViewportSize({ width: size.width, height: size.height });
-    const list = await openFormPicker(page, 8);
-
-    const narrow = await pickerNarrow(list);
-    if (phone) expect(narrow, "a phone's sheet is narrow").toBe(true);
-    await expectOneOfEach(list, narrow);
-    const legend = page.locator(".model-legend");
-    if (narrow) {
-      await expect(legend).toBeVisible();
-      await expect(legend).toHaveText("看图思考工具");
-    } else {
-      await expect(legend).toBeHidden();
+    await openFormPicker(page);
+    // The site's tab: the money first, then the abilities.
+    await expect(wordsUnder(page, "GPT-6 Sol")).toHaveText("需余额 · 思考");
+    await expect(wordsUnder(page, "GPT-6 Luna")).toHaveText("免费 · 看图 · 思考 · 工具");
+    await expectMenuRowsFit(page);
+    if (phone) {
+      await page.waitForTimeout(350); // (the sheet's own slide-in is over)
+      const box = await menuOf(page).boundingBox();
+      expect(box.x).toBeLessThanOrEqual(0.5);
+      expect(box.x + box.width).toBeGreaterThanOrEqual(size.width - 0.5);
+      expect(box.y + box.height).toBeLessThanOrEqual(size.height + 0.5);
     }
-
-    // deepseek-v4-flash-vision-exp: 看图, its name read once, in order; one that says nothing of tools has no 工具; a model with no ability has no mark.
-    await expect(list.getByRole("option", { name: /^deepseek-v4-flash-vision-exp · / })).toHaveAttribute("aria-label", "deepseek-v4-flash-vision-exp · 看图 · 思考 · 工具");
-    await expect(list.getByRole("option", { name: /^derpseek-v4-flash · / })).toHaveAttribute("aria-label", "derpseek-v4-flash · 思考");
-    await expect(list.getByRole("option", { name: "GPT-6 Sol · 需余额 · 思考" })).toBeVisible();
-    // Every icon keeps a name and a title.
-    for (const mark of await list.locator('.model-mark[role="img"]').all()) {
-      await expect(mark).toHaveAttribute("aria-label", /^(看图|思考|工具)$/);
-      await expect(mark).toHaveAttribute("title", /.+/);
-    }
-
-    const rows = await expectRowsFit(page, list);
-    const long = rows.find((r) => r.label.startsWith(LONG));
+    // My provider's tab: one that sees, its words in order; one that says nothing of tools has no 工具; a model with no ability has no words.
+    await menuOf(page).getByRole("tab").nth(1).click();
+    await expect(wordsUnder(page, "deepseek-v4-flash-vision-exp")).toHaveText("看图 · 思考 · 工具");
+    await expect(wordsUnder(page, "derpseek-v4-flash")).toHaveText("思考");
+    await expect(wordsUnder(page, "deepseek-flash")).toHaveCount(0);
+    const rows = await expectMenuRowsFit(page);
+    const long = rows.find((r) => r.name === LONG);
     expect(long.cut, "the long name is cut with an ellipsis").toBe(true);
-    expect(long.nameWidth, "something of the name is left").toBeGreaterThan(60);
-
     await shot(page, `picker-${size.name}`);
-    if (!phone) await shot(page, "popover-1280", { clip: await page.locator(".model-pop").boundingBox() });
   });
 }
 
@@ -301,31 +255,25 @@ test("what the catalogue reports: a provider model with nothing stored is marked
   const ann = await setup(people, { models: CATALOGUE_MODELS });
   const page = ann.page;
 
-  // The picker, icons at 430 and words at 1280.
+  // The picker at 430 and at 1280: the words under each model's name.
   for (const [width, height] of [[430, 932], [1280, 860]]) {
     await page.setViewportSize({ width, height });
     // (The form stays open from one width to the next: the second time only its picker is opened again.)
     const form = page.getByRole("region", { name: "创建 Agent" });
-    let list;
     if (await form.isVisible()) {
-      await form.getByLabel("模型", { exact: true }).click();
-      list = page.getByRole("listbox", { name: "模型" });
-      await expect(list.getByRole("option")).toHaveCount(SITE.length + CATALOGUE_MODELS.length);
-    } else list = await openFormPicker(page, SITE.length + CATALOGUE_MODELS.length);
-    const label = (name) => list.getByRole("option", { name: new RegExp(`^${name}( · |$)`) });
-    await expect(label("deepseek-chat")).toHaveAttribute("aria-label", "deepseek-chat · 工具");
-    await expect(label("qwen-vl-max")).toHaveAttribute("aria-label", "qwen-vl-max · 看图 · 工具");
-    await expect(label("qwen-plus")).toHaveAttribute("aria-label", "qwen-plus · 思考");
-    await expect(label("gpt-4o-mini")).toHaveAttribute("aria-label", "gpt-4o-mini · 看图");
-    await expect(label("house-blend-1")).toHaveAttribute("aria-label", "house-blend-1");
-    // (Icons or words by the picker's own measured width: in the form's column it can be narrow at 1280 too.)
-    const narrow = await pickerNarrow(list);
-    if (width < 1280) expect(narrow).toBe(true);
-    await expectOneOfEach(list, narrow);
-    await expect(page.locator(".model-legend")).toBeVisible({ visible: narrow });
-    await expectRowsFit(page, list);
+      await form.getByLabel("模型", { exact: true }).first().click();
+      await expect(listOf(page)).toBeVisible();
+    } else await openFormPicker(page);
+    await menuOf(page).getByRole("tab").nth(1).click();
+    await expect(wordsUnder(page, "deepseek-chat")).toHaveText("工具");
+    await expect(wordsUnder(page, "qwen-vl-max")).toHaveText("看图 · 工具");
+    await expect(wordsUnder(page, "qwen-plus")).toHaveText("思考");
+    await expect(wordsUnder(page, "gpt-4o-mini")).toHaveText("看图");
+    await expect(wordsUnder(page, "house-blend-1")).toHaveCount(0);
+    await expectMenuRowsFit(page);
     await catalogShot(page, `picker-${width}`);
     await page.keyboard.press("Escape");
+    await expect(menuOf(page)).toHaveCount(0);
   }
 
   // The provider's rows, at 360 (from the start page: the form left open would cover a phone's navigation).
@@ -462,163 +410,92 @@ test("the sync dialog (a list read from a sibling address) shows the marks (the 
   }
 });
 
-test("the memory model's picker (管理供应商 under its list): at 360 the legend sits above it, at 1280 words and no legend", async ({ people }) => {
+test("the memory model's picker (管理供应商 under the field): at 360 a sheet, at 1280 its menu; the words under each name, nothing leaving its row", async ({ people }) => {
   const ann = await setup(people);
   const page = ann.page;
   for (const [width, height] of [[360, 740], [1280, 860]]) {
     await page.setViewportSize({ width, height });
     await goTo(page, "设置");
     await page.getByRole("button", { name: /记忆宫殿/ }).click();
-    await page.getByRole("combobox", { name: /用哪个模型整理记忆/ }).or(page.getByRole("button", { name: /用哪个模型整理记忆/ })).first().click();
-    const list = page.getByRole("listbox", { name: "模型" });
-    await expect(list).toBeVisible();
-    const narrow = width < 1280;
-    await expectOneOfEach(list, narrow);
-    await expectRowsFit(page, list);
     const manage = page.getByRole("button", { name: "管理供应商" });
     await expect(manage).toBeVisible();
-    const legend = page.locator(".model-legend");
-    if (narrow) {
-      await expect(legend).toBeVisible();
-      const [l, m, p] = await Promise.all([legend.boundingBox(), manage.boundingBox(), page.locator(".model-pop").boundingBox()]);
-      expect(l.y + l.height, "the legend is above 管理供应商").toBeLessThanOrEqual(m.y + 1);
-      expect(m.y + m.height, "管理供应商 is inside the sheet").toBeLessThanOrEqual(p.y + p.height + 1);
-    } else {
-      await expect(legend).toBeHidden();
-    }
+    await page.getByLabel(/用哪个模型整理记忆/).first().click();
+    await expect(listOf(page)).toBeVisible();
+    await expect(wordsUnder(page, "GPT-6 Luna")).toHaveText("免费 · 看图 · 思考 · 工具");
+    await expectMenuRowsFit(page);
+    if (width === 360) await expect(page.locator(".model-select-scrim")).toBeVisible();
     await shot(page, `memory-picker-${width}`);
     await page.keyboard.press("Escape");
+    await expect(menuOf(page)).toHaveCount(0);
   }
 });
 
-test("the chat header's model switch (a 380 px popover on a desktop, a sheet on a phone): icons, the legend and 管理供应商 together", async ({ people }) => {
+test("the chat header's model switch (its menu on a desktop, a sheet on a phone): the button closes it again, the words under each name, nothing leaving its row", async ({ people }) => {
   const ann = await setup(people, { keepReal: true });
   const page = ann.page;
   const name = `标记${uniq(4)}`;
   const chat = await createAgentUi(page, { name, model: FREE_MODEL, persona: "你是一个测试助手。" });
   for (const [width, height] of [[360, 740], [1280, 860]]) {
     await page.setViewportSize({ width, height });
-    const trigger = chat.locator(".chat-title .model-trigger");
+    const trigger = chat.locator(".chat-title .ams-trigger");
     await expect(trigger).toBeVisible();
     await trigger.click();
-    const list = page.getByRole("listbox", { name: "模型" });
-    await expect(list).toBeVisible();
-    // The button again closes the list — on a phone too, where the dimmed page stands over the button: it is a live target after the
-    // sheet in the body, not an inert one a tap falls through (the owner's phone, 2026-12-07). Then it opens again for what follows.
+    await expect(listOf(page)).toBeVisible();
+    // The button again closes the menu — on a phone too, where the dimmed page stands over the button: a press on it is a press outside the menu.
     const at = await trigger.evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
-    if (width === 360) expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.className, at)).toBe("model-scrim");
+    if (width === 360) expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.className, at)).toBe("model-select-scrim");
     await page.mouse.click(at.x, at.y);
-    await expect(list).toBeHidden();
+    await expect(menuOf(page)).toHaveCount(0);
     await trigger.click();
-    await expect(list).toBeVisible();
-    // 380 px: narrow at either size, so icons and the key.
-    await expectOneOfEach(list, true);
-    await expectRowsFit(page, list);
-    const legend = page.locator(".model-legend");
-    await expect(legend).toBeVisible();
-    const manage = page.getByRole("button", { name: "管理供应商" });
-    await expect(manage).toBeVisible();
-    const [l, m, p] = await Promise.all([legend.boundingBox(), manage.boundingBox(), page.locator(".model-pop").boundingBox()]);
-    expect(l.y + l.height).toBeLessThanOrEqual(m.y + 1);
-    expect(m.y + m.height).toBeLessThanOrEqual(p.y + p.height + 1);
+    await expect(listOf(page)).toBeVisible();
+    await expect(wordsUnder(page, "GPT-6 Sol")).toHaveText("需余额 · 思考");
+    await expectMenuRowsFit(page);
     await shot(page, `header-switch-${width}`);
     await page.keyboard.press("Escape");
-    await expect(list).toBeHidden();
+    await expect(menuOf(page)).toHaveCount(0);
   }
 });
 
-// Turning on EVERY reserved row of the table (test only: the table's own `shown` flipped here, in this process) must break nothing: the
-// real ModelMarks markup, on the real stylesheet, in a picker's box at 620 (words) and at 360 (icons), with a 75-character name.
-test("every reserved mark turned on: each word stays inside its own chip, the columns line up row to row, every icon is in its place, the long name is still cut", async ({ page }) => {
+// Turning on EVERY reserved row of the table (test only: the table's own `shown` flipped here, in this process) must break nothing on a page's row
+// (the provider page draws a model's marks under its name, `.model-marks-row`, wrapping as they need): the real ModelMarks markup, on the real
+// stylesheet, in a row of 620 px and of 360 px.
+test("every reserved mark turned on, on a page's row: each word stays inside its own one-line chip, no chip overlaps another, all of them stay inside the row", async ({ page }) => {
   // The component is loaded through vite (its own JSX transform, the project's config), in this process, and closed again.
   const vite = await createServer({ configFile: path.join(WEB_DIR, "vite.config.mjs"), root: WEB_DIR, appType: "custom", logLevel: "silent", server: { middlewareMode: true, hmr: false } });
-  let strip;
-  let kinds;
+  let markup;
   try {
     const { ABILITIES, ModelMarks } = await vite.ssrLoadModule("/src/ui/ModelMarks.jsx");
-    kinds = ABILITIES.map((a) => a.kind);
     for (const a of ABILITIES) a.shown = true;
-    const markup = (marks, columns) => renderToStaticMarkup(React.createElement(ModelMarks, { marks, columns: ["price", ...columns], decorative: true }));
-    // Nine abilities and the price do not fit a 360 px phone row beside any name (the marks alone are about 300 px), so there the list has six
-    // columns (the three shown and three reserved, the longest words among them); in a 620 px box all nine.
-    const six = ["vision", "reasoning", "tools", "videoOut", "audioOut", "audioIn"];
-    const three = ["vision", "reasoning", "tools"];
-    strip = {
-      620: { all: markup(["paid", ...kinds], kinds), one: markup(["free", "tools"], kinds), none: markup([], kinds), cols: kinds },
-      360: { all: markup(["paid", ...six], six), one: markup(["free", "tools"], six), none: markup([], six), cols: six },
-      // What is shown today: the three abilities and the price at 360 px, where the name has a real floor.
-      "360-three": { all: markup(["paid", ...three], three), one: markup(["free", "tools"], three), none: markup([], three), cols: three },
-    };
+    markup = renderToStaticMarkup(React.createElement(ModelMarks, { marks: ["paid", ...ABILITIES.map((a) => a.kind)], className: "model-marks-row" }));
   } finally {
     await vite.close();
   }
   await page.goto("/");
-  // "620-wide-price": the price words set wider than the font would (what a font with wider CJK glyphs does, as on the CI machines): the price column must
-  // still be one width whether a row says 免费 or 需余额 (it was not: the chip took the width of its own word).
+  // "620-wide-price": the price word set wider than the font would (what a font with wider CJK glyphs does, as on the CI machines).
   const WIDE_PRICE = '.model-mark[data-col="price"] { letter-spacing: 0.15em; }';
-  for (const [key, narrow] of [[620, false], [360, true], ["360-three", true], ["620-wide-price", false]]) {
-    const width = Number(String(key).slice(0, 3));
+  for (const key of ["620", "360", "620-wide-price"]) {
+    const width = Number(key.slice(0, 3));
     const stress = key === "620-wide-price" ? await page.addStyleTag({ content: WIDE_PRICE }) : null;
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.evaluate(
-      ({ width: w, strip: s, long }) => {
-        const row = (marks) => `<div class="model-option" role="option"><span class="model-check"></span><span style="width:16px;flex:none"></span><span class="model-name">${long}</span>${marks}</div>`;
-        document.body.innerHTML = `<div class="model-pop" style="position:fixed;left:0;top:0;width:${w}px;height:auto"><div class="model-list" role="listbox">${row(s.all)}${row(s.one)}${row(s.none)}</div></div>`;
-      },
-      { width, strip: strip[key] ?? strip[620], long: LONG },
-    );
-    const rows = page.locator(".model-option");
+    await page.evaluate(({ w, marks }) => {
+      document.body.innerHTML = `<div id="row" style="position:fixed;left:0;top:0;width:${w}px;padding:8px;box-sizing:border-box">${marks}</div>`;
+    }, { w: width, marks: markup });
     await page.evaluate(defineMarkDrawn);
-    const geometry = await rows.evaluateAll((els) =>
-      els.map((o) => {
-        const box = o.getBoundingClientRect();
-        const name = o.querySelector(".model-name");
-        const cells = [...o.querySelectorAll("[data-col]")].map((c) => {
-          const r = c.getBoundingClientRect();
-          const part = [...c.querySelectorAll(".model-mark-text, svg")].find((el) => getComputedStyle(el).display !== "none");
-          const visible = part ? part.getBoundingClientRect() : null;
-          // The visible word or icon fills its chip exactly (the chip is as wide as it and its padding): able to fail on a width too wide or too narrow.
-          const cs = getComputedStyle(c);
-          const exact = !visible || c.classList.contains("model-gap") || Math.abs(r.width - (visible.width + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight))) <= 1;
-          // What the mark draws (its text as laid out — a bare text node counts — or its icon) lies inside the chip, and the chip is one line (18 px) high.
-          const drawn = c.classList.contains("model-gap") ? null : window.markDrawn(c);
-          const drawnOk = c.classList.contains("model-gap") || (window.boxInside(drawn, r) && Math.abs(r.height - 18) <= 0.5);
-          return { col: c.dataset.col, drawnOk, drawnBelow: drawn ? drawn.bottom - r.bottom : 0, left: r.left, right: r.right, inside: exact && (!visible || (visible.left >= r.left - 0.5 && visible.right <= r.right + 0.5)), shown: Boolean(visible) };
-        });
-        const marks = o.querySelector(".model-marks");
-        const probe = document.createElement("span");
-        probe.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font:${getComputedStyle(name).font}`;
-        probe.textContent = name.textContent.slice(0, 6);
-        document.body.append(probe);
-        const six = probe.getBoundingClientRect().width;
-        probe.remove();
-        return { height: box.height, six, nameWidth: name.clientWidth, cut: name.scrollWidth > name.clientWidth, marksRight: marks ? marks.getBoundingClientRect().right : 0, rowRight: box.right, cells };
+    const chips = await page.locator("#row .model-mark").evaluateAll((els) =>
+      els.map((c) => {
+        const r = c.getBoundingClientRect();
+        const row = document.getElementById("row").getBoundingClientRect();
+        return { text: c.textContent, drawnOk: window.boxInside(window.markDrawn(c), r) && Math.abs(r.height - 18) <= 0.5, inRow: r.left >= row.left - 0.5 && r.right <= row.right + 0.5, left: r.left, right: r.right, top: r.top };
       }),
     );
-    const [all, one, none] = geometry;
-    expect(all.cells.map((c) => c.col)).toEqual(["price", ...(strip[key] ?? strip[620]).cols.slice().sort((x, y) => kinds.indexOf(x) - kinds.indexOf(y))]);
-    for (const g of geometry) {
-      expect(g.height, "one line").toBeLessThanOrEqual(46);
-      expect(g.marksRight <= g.rowRight + 0.5, "marks inside the row").toBe(true);
-      expect(g.cut, "the long name is cut").toBe(true);
-      // The name floor: with today's three marks, at least the first six characters; with six or nine (reserved rows, see the table's note) the
-      // limit is known and only something of the name is asked for.
-      if (key === "360-three") expect(g.nameWidth + 0.5, "the first six characters of the name are left").toBeGreaterThanOrEqual(g.six);
-      else expect(g.nameWidth, "some of the name is left").toBeGreaterThan(20);
-      for (const c of g.cells) expect(c.drawnOk, `${c.col}: what the mark draws lies inside its one-line chip (its bottom is ${c.drawnBelow} px under the chip's)`).toBe(true);
-      for (const c of g.cells) expect(c.inside, `${c.col}: the ${narrow ? "icon" : "word"} inside its chip`).toBe(true);
+    expect(chips.length).toBe(10);
+    for (const c of chips) {
+      expect(c.drawnOk, `${key} ${c.text}: what the mark draws lies inside its one-line chip`).toBe(true);
+      expect(c.inRow, `${key} ${c.text}: inside the row`).toBe(true);
     }
-    // In row `all` every ability cell shows exactly its word (wide) or its icon (narrow); a row with fewer marks keeps every column where it was.
-    for (const c of all.cells.slice(1)) expect(c.shown, c.col).toBe(true);
-    // The columns line up: every column has the same edges in every row, whichever row holds the real mark (to a sub-pixel: layout rounds to 1/64 px).
-    const edges = (g) => g.cells.flatMap((c) => [c.left, c.right]);
-    const delta = (g) => Math.max(0, ...edges(g).map((x, i) => Math.abs(x - edges(all)[i])));
-    expect(one.cells.map((c) => c.col)).toEqual(all.cells.map((c) => c.col));
-    expect(delta(one), "a row with one mark keeps every column where the row with all of them has it").toBeLessThanOrEqual(0.5);
-    expect(delta(none), "a row with none keeps every column too").toBeLessThanOrEqual(0.5);
-    // No chip overlaps its neighbour.
-    for (const [a, b] of all.cells.slice(1).map((c, i) => [all.cells[i], c])) expect(a.right, `${a.col} before ${b.col}`).toBeLessThanOrEqual(b.left + 0.5);
-    await shot(page, `all-marks-${key}`, { clip: await page.locator(".model-pop").boundingBox() });
+    // No chip overlaps its neighbour on the same line.
+    for (const [a, b] of chips.slice(1).map((c, i) => [chips[i], c])) if (Math.abs(a.top - b.top) < 1) expect(a.right, `${a.text} before ${b.text}`).toBeLessThanOrEqual(b.left + 0.5);
+    await shot(page, `all-marks-${key}`, { clip: await page.locator("#row").boundingBox() });
     await stress?.evaluate((el) => el.remove());
   }
 });

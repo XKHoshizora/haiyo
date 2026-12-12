@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { AG1, MODELS, P1, PRINCIPALS, SITE_MODELS, agentConv, agentOf, agentPrincipal, providerOf, syncOf, usageOf } from "./fixtures.js";
 import { click, flush, inMain, installBrowser, mainText, openApp } from "./harness.jsx";
+import { findPickerRow, pickerButton, rowName } from "./model-select-helpers.js";
 import { optionsOf, pickOption } from "./select-helpers.js";
 import { readOthersUse, settleOthersUse, storeOf } from "../src/data/othersUseCache.js";
 
@@ -58,10 +59,10 @@ async function openAgents({ agents = [], api = {}, models = PRICED } = {}) {
   return app;
 }
 const chooseModel = async (name) => {
-  const button = inMain().getByLabelText("模型");
+  const button = pickerButton("模型", document.querySelector(".main-col"));
   if (button.getAttribute("aria-expanded") !== "true") await click(button);
-  const option = [...document.querySelectorAll('.model-pop [role="option"]')].find((o) => (o.getAttribute("aria-label") ?? "").startsWith(name));
-  await click(option);
+  const wanted = name.split(" · ")[0];
+  await click(findPickerRow((row) => rowName(row).startsWith(wanted)));
 };
 const openCreate = async (api = {}, models = PRICED) => {
   await openAgents({ api, models });

@@ -268,21 +268,22 @@ describe("the pages on a phone (the owner's TestFlight screenshots, A to C)", ()
   });
 });
 
-describe("the phone's model sheet: the list is the one scroller, sized by the sheet", () => {
-  it("under 480px the sheet's height and place come from the visible part (custom properties the popover sets), not from dvh alone", () => {
-    const sheet = merged(rulesFor(rules, ".model-pop", "(max-width: 480px)"));
+describe("the phone's model sheet (the owner's menu, laid as a sheet by our rules): the list is the one scroller, sized by the sheet", () => {
+  const SHEET = ".model-select .ams-popup.ams-multi";
+  it("under 480px the sheet's height and place come from the visible part (custom properties ModelSelect sets), not from dvh alone", () => {
+    const sheet = merged(rulesFor(rules, SHEET, "(max-width: 480px)"));
     expect(sheet.height).toContain("--sheet-h");
     expect(sheet.bottom).toContain("--sheet-bottom");
-    expect(sheet["padding"]).toContain("--sheet-inset");
+    expect(sheet.padding).toContain("--sheet-inset");
   });
 
-  it("the list takes what is left of a sheet of a set height (flex-basis 0, may shrink to nothing) and scrolls; the footer never shrinks", () => {
-    const list = merged(rulesFor(rules, ".model-list", "(max-width: 480px)"));
-    expect(list.flex).toBe("1 1 0");
-    const plainList = plain(".model-list");
-    expect(plainList["min-height"]).toBe("0");
-    expect(plainList["overflow-y"]).toBe("auto");
-    expect(plain(".model-foot").flex).toBe("none");
+  it("the list takes what is left of the sheet (it may shrink to nothing) under the rail and the search, which never do", () => {
+    const list = merged(rulesFor(rules, `${SHEET} .ams-pane .ams-list`, "(max-width: 480px)"));
+    expect(list.flex).toBe("1 1 auto");
+    expect(list["min-height"]).toBe("0");
+    expect(list.height).toBe("auto");
+    expect(merged(rulesFor(rules, `${SHEET} .ams-grid`, "(max-width: 480px)"))["grid-template-rows"]).toBe("auto minmax(0, 1fr)");
+    expect(merged(rulesFor(rules, `${SHEET} .ams-pane`, "(max-width: 480px)"))["min-height"]).toBe("0");
   });
 });
 
@@ -352,7 +353,7 @@ describe("P: nothing makes the chat column wider than the screen", () => {
   it("the header's second line ends with an ellipsis, never cut by the buttons; the model's trigger gives way first", () => {
     const line = plain(".chat-title p");
     expect([line.overflow, line["text-overflow"], line["white-space"]]).toEqual(["hidden", "ellipsis", "nowrap"]);
-    expect(merged(rulesFor(rules, ".chat-title p:has(> .model-trigger, > .head-model)", null)).overflow).toBe("hidden");
+    expect(merged(rulesFor(rules, ".chat-title p:has(> .model-select, > .head-model)", null)).overflow).toBe("hidden");
     expect(plain(".chat-title .chat-sub")["text-overflow"]).toBe("ellipsis");
   });
 });

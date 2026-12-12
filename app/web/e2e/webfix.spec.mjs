@@ -161,67 +161,64 @@ async function providerWithModels(person, count, prefix) {
   return name;
 }
 
-/** Settings > 记忆宫殿 and the memory model's sheet, open. */
-async function openMemoryModelSheet(page) {
+/** Settings > 记忆宫殿 and the memory model's sheet (the owner's selector laid as a sheet, ModelSelect.jsx), open on the tab `tab` (a provider's name) when given. */
+async function openMemoryModelSheet(page, tab = null) {
   await goTo(page, "设置");
   await page.getByRole("button", { name: /记忆宫殿/ }).click();
-  await page.getByRole("combobox", { name: /用哪个模型整理记忆/ }).or(page.getByRole("button", { name: /用哪个模型整理记忆/ })).first().click();
-  const list = page.getByRole("listbox", { name: "模型" });
+  await page.getByLabel(/用哪个模型整理记忆/).first().click();
+  const list = page.locator('.ams-popup[id$="-main"]').getByRole("listbox", { name: "模型" });
   await expect(list).toBeVisible();
+  if (tab) await page.locator('.ams-popup[id$="-main"]').getByRole("tab", { name: tab }).click();
   return list;
 }
 
-/** The last row and the sheet in numbers: where the row ends against the list's visible part, the footer, and the screen; and the cue. */
+/** The last row and the sheet in numbers: where the row ends against the list's visible part, the sheet and the screen. */
 async function listState(page, lastName) {
-  await page.waitForTimeout(350); // (the sheet's own slide-in is over)
+  await page.waitForTimeout(350); // (the sheet's own fade-in is over)
   return page.evaluate((name) => {
-    const list = document.querySelector(".model-list");
-    const row = [...list.querySelectorAll("[role=option]")].find((el) => el.getAttribute("aria-label")?.startsWith(name));
-    const foot = document.querySelector(".model-foot").getBoundingClientRect();
-    const pop = document.querySelector(".model-pop").getBoundingClientRect();
+    const pop = document.querySelector('.ams-popup[id$="-main"]');
+    const list = pop.querySelector(".ams-list");
+    const row = [...list.querySelectorAll("[role=option]")].find((el) => el.querySelector(".ams-name")?.textContent === name);
+    const p = pop.getBoundingClientRect();
     const l = list.getBoundingClientRect();
     const r = row.getBoundingClientRect();
-    return { rowTop: r.top, rowBottom: r.bottom, listTop: l.top, listBottom: l.bottom, footTop: foot.top, popBottom: pop.bottom, screen: window.innerHeight, more: list.hasAttribute("data-more"), scrollable: list.scrollHeight > list.clientHeight + 1 };
+    return { rowTop: r.top, rowBottom: r.bottom, listTop: l.top, listBottom: l.bottom, popTop: p.top, popBottom: p.bottom, screen: window.innerHeight, scrollable: list.scrollHeight > list.clientHeight + 1 };
   }, lastName);
 }
 
 const SHEET_SIZES = [["360x740", { width: 360, height: 740 }], ["402x874", { width: 402, height: 874 }], ["430x932", { width: 430, height: 932 }]];
 
 for (const [size, viewport] of SHEET_SIZES) {
-  test(`F3 (Chromium only) ${size}: 6 own models (a few more rows than the old 560px sheet showed), no keyboard: the last row is whole above the footer, or the list is cut with the more-below cue`, async ({ people }) => {
+  test(`F3 (Chromium only) ${size}: 6 own models, no keyboard: the last row is whole in the list, or the list scrolls to it; the sheet stays on screen`, async ({ people }) => {
     test.skip(!canControlService, "needs the local model stub");
     const ann = await people.member("Ann", { contextOptions: { ...BIG_PHONE, viewport } });
     const prefix = `modelx${uniq(3)}`;
-    await providerWithModels(ann, 6, prefix);
+    const provider = await providerWithModels(ann, 6, prefix);
     await ann.page.goto("/");
-    await openMemoryModelSheet(ann.page);
+    await openMemoryModelSheet(ann.page, provider);
     await shot(ann.page, `f3-six-open-${size}`);
     const at = await listState(ann.page, `${prefix}-06`);
     const whole = at.rowTop >= at.listTop - 0.5 && at.rowBottom <= at.listBottom + 0.5;
-    // Either every row is whole in the list (and nothing says more), or the list is cut and says so. Never cut without the cue.
-    if (whole) expect(at.more, "everything fits: no cue").toBe(false);
-    else expect(at.more, "cut at the edge: the cue shows").toBe(true);
-    expect(at.footTop).toBeGreaterThanOrEqual(at.listBottom - 0.5);
+    if (!whole) expect(at.scrollable, "cut at the edge: the list scrolls").toBe(true);
+    expect(at.listBottom).toBeLessThanOrEqual(at.popBottom + 0.5);
     expect(at.popBottom).toBeLessThanOrEqual(at.screen + 0.5);
   });
 
-  test(`F3 (Chromium only) ${size}: 12 own models: the cue shows until the end, the last row scrolls whole above the footer`, async ({ people }) => {
+  test(`F3 (Chromium only) ${size}: 12 own models: the list scrolls, and the last row comes whole into view at its end, inside the sheet`, async ({ people }) => {
     test.skip(!canControlService, "needs the local model stub");
     const ann = await people.member("Ann", { contextOptions: { ...BIG_PHONE, viewport } });
     const prefix = `modelx${uniq(3)}`;
-    await providerWithModels(ann, 12, prefix);
+    const provider = await providerWithModels(ann, 12, prefix);
     await ann.page.goto("/");
-    const list = await openMemoryModelSheet(ann.page);
+    const list = await openMemoryModelSheet(ann.page, provider);
     const first = await listState(ann.page, `${prefix}-12`);
     expect(first.scrollable).toBe(true);
-    expect(first.more, "cue at open").toBe(true);
     await shot(ann.page, `f3-twelve-open-${size}`);
     const frame = await list.boundingBox();
     for (let i = 0; i < 8; i += 1) await touchScroll(ann.page, frame.x + frame.width / 2, frame.y + frame.height / 2, 400);
     const end = await listState(ann.page, `${prefix}-12`);
-    expect(end.rowBottom, "the last row ends above the footer").toBeLessThanOrEqual(end.footTop + 0.5);
+    expect(end.rowBottom, "the last row ends inside the list").toBeLessThanOrEqual(end.listBottom + 0.5);
     expect(end.rowTop).toBeGreaterThanOrEqual(end.listTop - 0.5);
-    expect(end.more, "no cue at the end").toBe(false);
     expect(end.popBottom).toBeLessThanOrEqual(end.screen + 0.5);
     await shot(ann.page, `f3-twelve-end-${size}`);
   });
@@ -231,12 +228,12 @@ test("F3 (Chromium only, layout arithmetic: the window is cut to 520 high, which
   test.skip(!canControlService, "needs the local model stub");
   const ann = await people.member("Ann", { contextOptions: { ...BIG_PHONE, viewport: { width: 402, height: 520 } } });
   const prefix = `modelx${uniq(3)}`;
-  await providerWithModels(ann, 12, prefix);
+  const provider = await providerWithModels(ann, 12, prefix);
   await ann.page.goto("/");
-  await openMemoryModelSheet(ann.page);
+  await openMemoryModelSheet(ann.page, provider);
   const at = await listState(ann.page, `${prefix}-12`);
   expect(at.popBottom).toBeLessThanOrEqual(at.screen + 0.5);
-  expect(at.footTop).toBeLessThanOrEqual(at.screen);
+  expect(at.popTop).toBeGreaterThanOrEqual(-0.5);
 });
 
 /** Every box in the app that is scrolled, by where it is (class and path): the page's position as a person sees it. */
@@ -247,17 +244,7 @@ const scrollPositions = (page) =>
       .map((el) => `${el.tagName}.${el.className}:${Math.round(el.scrollTop)}`),
   );
 
-/** The computed overflow-y of every box of the app that scrolls (or did): where the page behind a layer is no scroller any more, all are "hidden". */
-const scrollerModes = (page) =>
-  page.evaluate(() =>
-    [...document.querySelectorAll("#root *")]
-      .filter((el) => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1)
-      .map((el) => `${el.tagName}.${el.className}:${getComputedStyle(el).overflowY}/${getComputedStyle(el).overflowX}`),
-  );
-/** Of the modes taken before a layer opened, the boxes that really scrolled (overflow auto or scroll on an axis): only they are the lock's business. */
-const scrolling = (modes) => modes.filter((m) => /(auto|scroll)/.test(m.split(":").at(-1)));
-
-test("F3 (Chromium only, it cannot show how iOS hands a gesture on): with a sheet open a drag on the list, the search row, the footer and the backdrop does not move the page, and closing puts it back exactly", async ({ people }) => {
+test("F3 (Chromium only, it cannot show how iOS hands a gesture on): with the model sheet open a drag on its search row and its rail does not move the page, a drag on its list scrolls the list only, and a touch on the dimmed page closes it with the page as it was", async ({ people }) => {
   test.skip(!canControlService, "needs the local model stub");
   const ann = await people.member("Ann", { contextOptions: { ...BIG_PHONE, viewport: { width: 430, height: 560 } } });
   const prefix = `modelx${uniq(3)}`;
@@ -275,46 +262,29 @@ test("F3 (Chromium only, it cannot show how iOS hands a gesture on): with a shee
   expect(scrolled, "something on the page behind scrolls").toBe(true);
   const before = await scrollPositions(page);
   expect(before.length).toBeGreaterThan(0);
-  const modesBefore = await scrollerModes(page);
-  expect(modesBefore.some((m) => /auto|scroll/.test(m))).toBe(true);
-  await page.getByRole("combobox", { name: /用哪个模型整理记忆/ }).or(page.getByRole("button", { name: /用哪个模型整理记忆/ })).first().click();
-  const list = page.getByRole("listbox", { name: "模型" });
+  await page.getByLabel(/用哪个模型整理记忆/).first().click();
+  const pop = page.locator('.ams-popup[id$="-main"]');
+  const list = pop.getByRole("listbox", { name: "模型" });
   await expect(list).toBeVisible();
-  // Nothing behind the layer is a scroller (touch screen): every box of the app that overflows has hidden overflow, its position unchanged.
-  const modesDuring = await scrollerModes(page);
-  const scrollersBefore = scrolling(modesBefore).map((m) => m.split(":")[0]);
-  expect(scrollersBefore.length).toBeGreaterThan(0);
-  // (Only the boxes that scrolled before: another box may overflow by a pixel with visible overflow and is no scroller.)
-  for (const mode of modesDuring.filter((m) => scrollersBefore.includes(m.split(":")[0]))) expect(mode, "a scroller behind the sheet is not scrollable").toMatch(/:hidden\/hidden$/);
-  expect(await scrollPositions(page)).toEqual(before);
-  const search = await page.getByRole("combobox", { name: "搜索模型" }).boundingBox();
-  const foot = await page.locator(".model-foot").boundingBox();
+  const search = await pop.getByRole("combobox", { name: "搜索模型" }).boundingBox();
+  const rail = await pop.getByRole("tablist").boundingBox();
   const lst = await list.boundingBox();
   const spots = [
     [lst.x + lst.width / 2, lst.y + lst.height / 2, 300],
     [lst.x + lst.width / 2, lst.y + lst.height / 2, -300],
     [search.x + 40, search.y + search.height / 2, 300],
-    [foot.x + 20, foot.y + foot.height / 2, 300],
+    [rail.x + rail.width - 20, rail.y + rail.height / 2, 300],
   ];
-  // (A touch that starts on the backdrop closes the sheet, as a tap there always did: last.)
-  const backdrop = [[200, 60, 300]];
-  const during = await scrollPositions(page);
-  const withoutList = (positions) => positions.filter((p) => !p.includes("model-list"));
+  // (The list's own scroll is not the page's.)
+  const withoutList = (positions) => positions.filter((p) => !p.includes("ams-list"));
   for (const [x, y, dy] of spots) {
     await touchScroll(page, x, y, dy);
-    // (The list's own scroll is not the page's.)
-    expect(withoutList(await scrollPositions(page))).toEqual(withoutList(during));
+    expect(withoutList(await scrollPositions(page))).toEqual(withoutList(before));
   }
-  expect(await page.evaluate(() => document.documentElement.hasAttribute("data-layer-open"))).toBe(true);
-  for (const [x, y, dy] of backdrop) {
-    await touchScroll(page, x, y, dy);
-    expect(withoutList(await scrollPositions(page))).toEqual(withoutList(during));
-  }
+  // (A touch that starts on the dimmed page closes the sheet: last.)
+  await touchScroll(page, 200, 60, 300);
   await expect(list).toBeHidden();
   expect(await scrollPositions(page)).toEqual(before);
-  // Closed: the scrollers are scrollers again.
-  expect(await scrollerModes(page)).toEqual(modesBefore);
-  expect(await page.evaluate(() => document.documentElement.hasAttribute("data-layer-open"))).toBe(false);
 });
 
 test("F3 (desktop, mouse and wheel): with a dialog open a wheel over the backdrop and over the page beside it moves nothing behind, and opening it shifts nothing", async ({ people }) => {
@@ -463,14 +433,15 @@ test("F3 (Chromium, 402x874 touch): the only gesture a layer allows is scrolling
   // The sheet: Settings > 记忆宫殿 > the memory model. Opened on a touch screen it does not raise the keyboard; a tap on the search field focuses it.
   await goTo(page, "设置");
   await page.getByRole("button", { name: /记忆宫殿/ }).click();
-  await page.getByRole("combobox", { name: /用哪个模型整理记忆/ }).or(page.getByRole("button", { name: /用哪个模型整理记忆/ })).first().click();
-  const list = page.getByRole("listbox", { name: "模型" });
+  await page.getByLabel(/用哪个模型整理记忆/).first().click();
+  const pop = page.locator('.ams-popup[id$="-main"]');
+  const list = pop.getByRole("listbox", { name: "模型" });
   await expect(list).toBeVisible();
-  const search = page.getByRole("combobox", { name: "搜索模型" });
+  const search = pop.getByRole("combobox", { name: "搜索模型" });
   await expect(search).not.toBeFocused();
-  expect(await page.evaluate(() => document.querySelector(".model-pop").contains(document.activeElement)), "the focus is in the sheet").toBe(true);
-  for (const selector of [".model-scrim", ".model-pop", ".model-search", ".model-foot"]) expect(await touchActionOf(page, selector), selector).toBe("none");
-  expect(await touchActionOf(page, ".model-list")).toBe("pan-y");
+  expect(await page.evaluate(() => document.querySelector('.ams-popup[id$="-main"]').contains(document.activeElement)), "the focus is in the sheet").toBe(true);
+  for (const selector of [".model-select-scrim", '.ams-popup[id$="-main"]']) expect(await touchActionOf(page, selector), selector).toBe("none");
+  expect(await touchActionOf(page, '.ams-popup[id$="-main"] .ams-list')).toBe("pan-y");
   await search.click();
   await expect(search).toBeFocused();
 });
@@ -481,6 +452,6 @@ test("F3 (desktop): the model picker still focuses its search field when it open
   await page.goto("/");
   await goTo(page, "设置");
   await page.getByRole("button", { name: /记忆宫殿/ }).click();
-  await page.getByRole("combobox", { name: /用哪个模型整理记忆/ }).or(page.getByRole("button", { name: /用哪个模型整理记忆/ })).first().click();
-  await expect(page.getByRole("combobox", { name: "搜索模型" })).toBeFocused();
+  await page.getByLabel(/用哪个模型整理记忆/).first().click();
+  await expect(page.locator('.ams-popup[id$="-main"]').getByRole("combobox", { name: "搜索模型" })).toBeFocused();
 });

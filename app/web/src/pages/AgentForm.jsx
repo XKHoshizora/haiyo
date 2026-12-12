@@ -217,7 +217,7 @@ export const createdNote = (webOffered) =>
 const DRAFT_FIELDS = ["name", "intro", "field", "ownerAppellation"];
 
 /** Where each of the three things an Agent needs is filled in (focused when the form is sent while it is missing). */
-const NEEDED_AT = { 名称: '[data-need="名称"]', 账号名: '[data-need="账号名"]', 模型: ".form-first .model-trigger" };
+const NEEDED_AT = { 名称: '[data-need="名称"]', 账号名: '[data-need="账号名"]', 模型: ".form-first .model-select button" };
 
 /**
  * The boxes Enter sends a form from (the browser's implicit submission): one line of text. While the primary button is disabled the

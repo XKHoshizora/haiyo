@@ -85,7 +85,7 @@ describe("Esc of an input method in a dialog", () => {
   });
 
   it("in the model picker's search: the list stays open while a candidate is cancelled", () => {
-    render(<ModelSelect label="模型" lead={[{ key: "a", name: "甲" }, { key: "b", name: "乙" }]} onChange={() => {}} />);
+    render(<ModelSelect label="模型" groups={[{ id: "g", label: "组", empty: "无", options: [{ key: "a", name: "甲" }, { key: "b", name: "乙" }] }]} onChange={() => {}} />);
     fireEvent.click(screen.getByRole("button", { name: "模型" }));
     const search = screen.getByRole("combobox", { name: "搜索模型" });
     fireEvent.compositionStart(search);

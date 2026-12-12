@@ -224,22 +224,20 @@ test("an Agent's dialogs and the model picker's sheet at 402 px", async ({ peopl
   const remove = detail.getByRole("button", { name: "删除 Agent" });
   await contract(page, { open: () => remove.click(), dialog: page.getByRole("dialog", { name: `删除${name}` }), opener: remove, shot: "dialog-delete-agent-402" });
 
-  // The model picker on a phone is a sheet: a modal layer too (the page inert, the focus in the sheet but not in its search: no keyboard over the list), and Back closes the sheet only.
+  // The model picker on a phone is a sheet over the page dimmed (the owner's selector laid as one: ModelSelect.jsx): the focus in it but not in its
+  // search (no keyboard over the list). It is no modal layer (the menu lives in the page: nothing is made inert, and Back is the page's own): a tap
+  // on the dimmed page closes it, choosing nothing.
   await detail.getByRole("button", { name: "编辑" }).click();
-  const trigger = page.getByLabel("模型", { exact: true });
+  const trigger = page.getByLabel("模型", { exact: true }).first();
   await trigger.click();
-  const search = page.getByRole("combobox", { name: "搜索模型" });
+  const search = page.locator('.ams-popup[id$="-main"]').getByRole("combobox", { name: "搜索模型" });
   await expect(search).toBeVisible();
   await expect(search).not.toBeFocused();
-  expect(await page.evaluate(() => document.querySelector(".model-pop").contains(document.activeElement))).toBe(true);
-  await expect.poll(() => rootInert(page)).toBe(true);
-  await shoot(page, "sheet-model-picker-402");
-  const at = page.url();
-  await page.goBack();
-  await expect(search).toBeHidden();
-  expect(page.url()).toBe(at);
+  expect(await page.evaluate(() => document.querySelector('.ams-popup[id$="-main"]').contains(document.activeElement))).toBe(true);
   expect(await rootInert(page)).toBe(false);
-  await expect(trigger).toBeFocused();
+  await shoot(page, "sheet-model-picker-402");
+  await page.locator(".model-select-scrim").click({ position: { x: 200, y: 40 } });
+  await expect(search).toBeHidden();
 });
 
 test("a provider's dialogs at 402 px: 同步模型 and 删除", async ({ people }) => {

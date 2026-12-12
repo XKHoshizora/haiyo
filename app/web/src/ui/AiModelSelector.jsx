@@ -1,0 +1,104 @@
+// The owner's model selector (vendor/hoshizora-design/ai-model-selector.mjs) as a React component: made once on its host, told every
+// change of its options through its own `update`, destroyed when it goes; its callbacks reach the latest ones the page gave. What the
+// page itself says of its button — its id (a field's <label for>, `openModelChoice`), its name or label, its description, that the form
+// needs it, its words — is put on the component's own button (`trigger`, `text`) after every change, from outside the module (its
+// `trigger` and `title` elements: the words are set only where the page's differ from the component's, which are the chosen model's name
+// or the placeholder); so are the words of its rail's unmarked tabs (`tabText`). Outside it too, on the host, in the capture phase so the
+// component never sees them: the keys of an input method's composition (ui/keys.js `composing`: an Enter or Esc that confirms or cancels a
+// candidate, Safari's keyCode 229 included, which the component, reading only `isComposing`, would take), and, while the page saves
+// (`busy`), the presses and keys that would open it (its button keeps the focus, aria-disabled; the component's own `disabled` would drop
+// it). Its theme is the page's (the class `light` / `dark` on <html>, ui/theme.js); its font and colours the page's (`--ams-font` and its
+// other custom properties, styles.css `.model-select`).
+import React, { useLayoutEffect, useRef } from "react";
+import { AiModelSelector } from "../vendor/hoshizora-design/ai-model-selector.mjs";
+import { composing } from "./keys.js";
+
+/**
+ * - `options`: the component's own (models, providers, value, levels, effort, labels, closeOnSelect, disabled, variant), data only.
+ * - `onValueChange(id, model)`, `onEffortChange(value)`, `onOpenChange(open)`: what the person does (never what `update` does).
+ * - `trigger`: attributes of its button ({id, "aria-label", …}; null or undefined: none — its own id stays unless one is given);
+ *   `text`: its words (null: the component's own).
+ * - `tabText`: the words of its rail's tabs, by place (null: its own) — written where a tab has no mark, while its menu is open (the
+ *   selector writes a name's first character, `name.slice(0, 1)`, and names the tab by the whole name, which stays).
+ * - `busy`: it opens nothing, yet keeps the focus (aria-disabled, aria-busy).
+ * - `handle`: a ref given the instance while it lives (`close()`, `isOpen`).
+ */
+export function ModelSelector({ options, trigger = {}, text = null, tabText = null, busy = false, onValueChange, onEffortChange, onOpenChange, handle = null, className = "" }) {
+  const host = useRef(null);
+  const made = useRef(null);
+  const told = useRef(null);
+  const latest = useRef(null);
+  latest.current = { options, trigger, text, tabText, busy, onValueChange, onEffortChange, onOpenChange };
+  const signature = JSON.stringify(options);
+
+  /** Its button as the page says it. */
+  const dress = () => {
+    const selector = made.current;
+    if (!selector) return;
+    const { trigger: attributes, text: words, busy: saving } = latest.current;
+    const button = selector.trigger;
+    for (const [name, value] of Object.entries({ ...attributes, "aria-disabled": saving ? "true" : null, "aria-busy": saving ? "true" : null })) {
+      if (value === null || value === undefined || value === false) {
+        if (name !== "id") button.removeAttribute(name);
+      } else if (button.getAttribute(name) !== String(value)) button.setAttribute(name, String(value));
+    }
+    if (words !== null && selector.title.textContent !== words) selector.title.textContent = words;
+    const tabs = selector.el.querySelectorAll(':scope > .ams-popup[id$="-main"] [role="tab"]');
+    tabs.forEach((tab, i) => {
+      const want = latest.current.tabText?.[i];
+      if (want && !tab.querySelector("svg") && tab.textContent !== want) tab.textContent = want;
+    });
+  };
+
+  useLayoutEffect(() => {
+    const root = host.current;
+    const selector = new AiModelSelector(root, {
+      ...latest.current.options,
+      onValueChange: (id, model) => {
+        latest.current.onValueChange?.(id, model);
+        dress();
+      },
+      onEffortChange: (value) => latest.current.onEffortChange?.(value),
+      onOpenChange: (open) => {
+        latest.current.onOpenChange?.(open);
+        dress();
+      },
+    });
+    made.current = selector;
+    told.current = JSON.stringify(latest.current.options);
+    if (handle) handle.current = selector;
+    dress();
+    const onKey = (event) => {
+      if (composing(event)) event.stopPropagation();
+      else if (latest.current.busy && event.target === selector.trigger && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    const onPress = (event) => {
+      if (!latest.current.busy || !selector.trigger.contains(event.target)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    root.addEventListener("keydown", onKey, true);
+    root.addEventListener("click", onPress, true);
+    return () => {
+      root.removeEventListener("keydown", onKey, true);
+      root.removeEventListener("click", onPress, true);
+      made.current = null;
+      if (handle) handle.current = null;
+      selector.destroy();
+    };
+  }, []);
+
+  // Told again only when what it shows changed (an `update` rebuilds an open menu, and its search starts again).
+  useLayoutEffect(() => {
+    if (!made.current || told.current === signature) return;
+    told.current = signature;
+    made.current.update(latest.current.options);
+    dress();
+  }, [signature]);
+  useLayoutEffect(dress);
+
+  return <span ref={host} className={`model-select${className ? ` ${className}` : ""}`} />;
+}

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-// The model picker of the Agent form: site models (免费 / 需余额) and my providers' models in a searchable list with
-// brand marks and capability marks, what it says when there is nothing to choose, the privacy notice beside it, how it
-// loads, and how it is used with the keyboard.
+// The model picker of the Agent form — the owner's model selector (src/vendor/hoshizora-design/ai-model-selector.mjs, the real one,
+// through src/pages/ModelSelect.jsx): the site's models (免费 / 需余额) and each of my providers' models, one tab of its rail a group, a
+// search over all of them, the marks in words under a model's name, what it says when there is nothing to choose, the privacy notice
+// beside it, how it loads, how it is used with the keyboard, where it opens, and its sheet on a phone.
 import React from "react";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -9,12 +10,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { AG1, MODELS, P1, PRINCIPALS, SITE_MODELS, agentConv, agentOf, agentPrincipal, apiError, deferred, providerOf, syncOf, usageOf } from "./fixtures.js";
 import { agentLevel, modelChoices, modelLab } from "../src/pages/ModelPicker.jsx";
+import { BRAND_PATHS, SITE_MARK } from "../src/ui/brandPaths.js";
 import { publicProvider } from "../src/data/model.js";
 import { click, flush, inMain, installBrowser, mainText, openApp } from "./harness.jsx";
 import { optionsOf } from "./select-helpers.js";
-import { effective, stylesheet } from "./css-rules.js";
-
-const RULES = stylesheet();
+import { activeRow, checkedRow, pickerList, pickerPanel, pickerRow, pickerRows, pickerSearch, pickerTabs, pickerTabsShown, rowName, rowNote, rowText, shownTab, showTab, typeInPicker } from "./model-select-helpers.js";
 
 beforeEach(installBrowser);
 afterEach(() => {
@@ -53,53 +53,73 @@ async function openForm({ models = MODELS, providers = [providerOf()], usage = u
   return { ...app, api: calls };
 }
 
-/** The picker's button (labelled 模型 by the field's label). */
-const modelBox = () => inMain().getByLabelText("模型");
-const listbox = () => screen.queryByRole("listbox");
-const search = () => screen.getByRole("combobox", { name: "搜索模型" });
+/** The picker's button: what the field's label 模型 is for. */
+const modelBox = () => document.getElementById(inMain().getByText("模型", { selector: "label" }).htmlFor);
+const listbox = () => pickerList();
+const search = () => pickerSearch();
 const openPicker = async () => {
-  if (!listbox()) await click(modelBox());
+  if (!pickerPanel()) await click(modelBox());
 };
-/** A row's visible name. */
-const nameOf = (row) => row.querySelector(".model-name").textContent;
-/** The groups as [label, [row name, (a row that cannot be chosen)]]. */
-const groups = () =>
-  [...listbox().querySelectorAll('[role="group"]')].map((g) => [
-    g.getAttribute("aria-label"),
-    [...g.querySelectorAll('[role="option"]')].map((o) => (o.getAttribute("aria-disabled") === "true" ? `(${o.querySelector(".model-name")?.textContent ?? o.textContent})` : nameOf(o))),
-  ]);
-const rowOf = (name) => [...listbox().querySelectorAll('[role="option"]')].find((o) => o.querySelector(".model-name")?.textContent === name);
-/** The marks at a row's right, in order. */
-const marksOf = (name) => [...rowOf(name).querySelectorAll(".model-mark:not(.model-gap)")].map((m) => m.textContent).filter(Boolean);
+const nameOf = rowName;
+/** What each tab lists, [tab, [row name, (a row that cannot be chosen)]] — or, while searching, [[null, the matches]]. */
+const groups = () => pickerTabsShown(rowText);
+/** A row by its name, on whichever tab holds it. */
+const rowOf = (name) => pickerRow(name);
+/** The marks under a row's name, in order (its words: 免费 · 看图 · …). */
+const marksOf = (name) => rowNote(rowOf(name)).split(" · ").filter(Boolean);
 const chooseModel = async (name) => {
   await openPicker();
   await click(rowOf(name));
 };
 const typeSearch = async (text) => {
-  fireEvent.change(search(), { target: { value: text } });
+  typeInPicker(text);
   await flush();
 };
 const key = async (target, k) => {
   fireEvent.keyDown(target, { key: k });
   await flush();
 };
-const activeRow = () => document.getElementById(search().getAttribute("aria-activedescendant"));
+/** In every tab: no row is checked (what is checked is the current choice). */
+const noneChecked = () => pickerTabs().every((tab) => {
+  showTab(tab.getAttribute("aria-label"));
+  return checkedRow() === null;
+});
 const createButton = () => inMain().getByRole("button", { name: /^创建 Agent$|^创建中…$/ });
 const reasonText = () => document.querySelector(".main-col .form-actions .reason")?.textContent ?? null;
 const PRIVACY = "你和这个 Agent 的对话内容，包括发给 Agent 的图片和文件，会发送给所选模型的服务商。";
+const SITE = "Haiyo 提供";
+const OWN = "我的 OpenAI";
 
 describe("the model picker", () => {
-  it("lists 站点提供 (each 免费 or 需余额) and 我的供应商 (provider → its models); a model too small to use cannot be chosen", async () => {
+  it("lists Haiyo 提供 (each 免费 or 需余额) and each of my providers (a tab each); a model too small to use cannot be chosen", async () => {
     await openForm();
     expect(modelBox().textContent).toBe("请选择模型");
     await openPicker();
+    expect(pickerTabs().map((t) => t.getAttribute("aria-label"))).toEqual([SITE, OWN]);
     expect(groups()).toEqual([
-      ["站点提供", ["小模型", "大模型"]],
-      ["我的供应商 · 我的 OpenAI", ["gpt-x", "plain", "(tiny)"]],
+      [SITE, ["小模型", "大模型"]],
+      [OWN, ["gpt-x", "plain", "(tiny)"]],
     ]);
-    expect(rowOf("小模型").getAttribute("aria-label")).toBe("小模型 · 免费 · 工具");
-    expect(rowOf("大模型").getAttribute("aria-label")).toBe("大模型 · 需余额 · 看图 · 思考 · 工具");
-    expect(rowOf("tiny").getAttribute("aria-label")).toBe("tiny（上下文太小）");
+    expect(rowNote(rowOf("小模型"))).toBe("免费 · 工具");
+    expect(rowNote(rowOf("大模型"))).toBe("需余额 · 看图 · 思考 · 工具");
+    expect(rowNote(rowOf("tiny"))).toBe("上下文太小");
+    expect(rowOf("tiny").getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("the tab shown on opening is the current choice's; a tab shows its own group's rows only (the others are not in the page)", async () => {
+    await openForm();
+    await openPicker();
+    // Nothing chosen: the first tab.
+    expect(shownTab()).toBe(SITE);
+    expect(pickerRows().map(nameOf)).toEqual(["小模型", "大模型"]);
+    showTab(OWN);
+    expect(shownTab()).toBe(OWN);
+    expect(pickerRows().map(nameOf)).toEqual(["gpt-x", "plain", "tiny"]);
+    expect(listbox().textContent).not.toContain("小模型");
+    await click(rowOf("plain"));
+    await click(modelBox());
+    expect(shownTab()).toBe(OWN);
+    expect(checkedRow()).toBe(rowOf("plain"));
   });
 
   it("re-reads the models, my providers and my usage when the form opens", async () => {
@@ -128,21 +148,26 @@ describe("the model picker", () => {
     expect(mainText()).not.toContain("从余额扣点");
   });
 
-  it("no site model configured: that group reads 尚未开放", async () => {
+  it("no site model configured: its tab reads 尚未开放", async () => {
     await openForm({ models: NO_SITE });
     await openPicker();
-    expect(groups()[0]).toEqual(["站点提供", ["(尚未开放)"]]);
+    expect(groups()[0]).toEqual([SITE, ["(尚未开放)"]]);
     await click(rowOf("gpt-x"));
     expect(modelBox().textContent).toBe("gpt-x");
   });
 
-  it("every row and the button carry the model's brand mark (the generic one when it has none); the brand of a choice is read from a site model's id or label, a provider model's name", async () => {
+  it("every row carries its own brand's mark as one path (none drawn where its brand has none the selector can draw), a provider's tab its provider's; the brand of a choice is read from a site model's id or label, a provider model's name", async () => {
     await openForm();
     await openPicker();
-    expect(rowOf("gpt-x").querySelector(".model-brand").dataset.brand).toBe("openai");
-    expect(rowOf("小模型").querySelector(".model-brand").dataset.brand).toBe("generic");
-    await click(rowOf("gpt-x"));
-    expect(modelBox().querySelector(".model-brand").dataset.brand).toBe("openai");
+    const markOf = (row) => row.querySelector("svg.ams-icon path")?.getAttribute("d");
+    expect(markOf(rowOf("gpt-x"))).toBe(BRAND_PATHS.openai);
+    // 小模型 has no brand: an empty mark keeps its place, so the names line up.
+    expect(markOf(rowOf("小模型"))).toBe("M0 0");
+    // My OpenAI's tab: the brand its name says (我的 aside); Haiyo 提供's: the site's own mark, a speech bubble (MessageCircle's one path).
+    const tab = (name) => pickerTabs().find((t) => t.getAttribute("aria-label") === name);
+    expect(tab(OWN).querySelector("path").getAttribute("d")).toBe(BRAND_PATHS.openai);
+    expect(tab(SITE).querySelector("path").getAttribute("d")).toBe(SITE_MARK);
+    expect(SITE_MARK).toMatch(/^M2\.992 16\.342/);
     const state = { siteModels: [{ id: "site-1", label: "Claude Mini" }, { id: "free-1", label: "小模型" }] };
     expect(modelLab(state, { source: "site", id: "gpt-4o" })).toBe("openai");
     expect(modelLab(state, { source: "site", id: "site-1" })).toBe("claude");
@@ -151,19 +176,38 @@ describe("the model picker", () => {
     expect(modelLab(state, { source: "provider", providerId: "p", model: "house-blend" })).toBeNull();
   });
 
-  it("no provider: that group says so; a provider without models says it has none", async () => {
+  it("a provider's tab: the brand its name says, a leading 我的 aside (also with no model of that brand); else the first character after it — named by the whole provider name either way", async () => {
+    const providers = [
+      providerOf(P1, { name: "我的 OpenAI", models: [{ name: "house-blend", vision: false, pdf: false, reasoning: false, contextTokens: 64000 }] }),
+      providerOf("00000000-0000-4000-8000-0000000000e2", { name: "我的中转站", models: [{ name: "house-blend-2", vision: false, pdf: false, reasoning: false, contextTokens: 64000 }] }),
+      providerOf("00000000-0000-4000-8000-0000000000e3", { name: "我的：小站", models: [{ name: "house-blend-3", vision: false, pdf: false, reasoning: false, contextTokens: 64000 }] }),
+    ];
+    await openForm({ providers });
+    await openPicker();
+    const tab = (name) => pickerTabs().find((t) => t.getAttribute("aria-label") === name);
+    expect(tab("我的 OpenAI").querySelector("path").getAttribute("d")).toBe(BRAND_PATHS.openai);
+    expect(tab("我的中转站").querySelector("svg")).toBeNull();
+    expect(tab("我的中转站").textContent).toBe("中");
+    expect(tab("我的中转站").getAttribute("title")).toBe("我的中转站");
+    expect(tab("我的：小站").textContent).toBe("小");
+    // Still so after a tab is shown (the selector draws its rows again, never its rail).
+    showTab("我的中转站");
+    expect(tab("我的中转站").textContent).toBe("中");
+  });
+
+  it("no provider: that tab says so; a provider without models says it has none", async () => {
     await openForm({ providers: [] });
     await openPicker();
     expect(groups()[1]).toEqual(["我的供应商", ["(还没有添加供应商)"]]);
     cleanup();
     await openForm({ providers: [providerOf(P1, { name: "空的", models: [] })] });
     await openPicker();
-    expect(groups()[1]).toEqual(["我的供应商 · 空的", ["(没有可选的模型)"]]);
+    expect(groups()[1]).toEqual(["空的", ["(没有可选的模型)"]]);
   });
 
   it("nothing to choose at all (providers without models included): a notice leading to Settings › 模型供应商", async () => {
     await openForm({ models: NO_SITE, providers: [providerOf(P1, { models: [] })] });
-    expect(inMain().queryByLabelText("模型")).toBeNull();
+    expect(inMain().queryByText("模型", { selector: "label" })).toBeNull();
     expect(mainText()).toContain("还没有可用的模型");
     expect(inMain().getByRole("button", { name: "添加模型供应商" })).toBeTruthy();
     expect(mainText()).toContain(PRIVACY);
@@ -218,31 +262,33 @@ describe("the model picker", () => {
     expect(groups()[0][1]).toEqual(["小模型", "大模型"]);
     expect(groups()[1]).toEqual(["我的供应商", ["(暂时读取不到)"]]);
     await key(search(), "Escape");
+    expect(listbox()).toBeNull();
     listProviders.mockImplementation(async () => ({ providers: [providerOf()] }));
     await click(inMain().getByRole("button", { name: "重试" }));
     expect(listProviders).toHaveBeenCalledTimes(2);
     expect(mainText()).not.toContain("没能读取你的模型供应商");
     await openPicker();
-    expect(groups()[1][0]).toBe("我的供应商 · 我的 OpenAI");
+    expect(groups()[1][0]).toBe(OWN);
   });
 
-  it("editing an Agent whose model is no longer offered keeps it as the current choice; saving other fields leaves it alone", async () => {
+  it("editing an Agent whose model is no longer offered: it is not listed, the button names it; saving other fields leaves it alone", async () => {
     const agent = agentOf(AG1, { model: { source: "site", id: "gone" }, reasoning: "none" });
     const patchAgent = vi.fn(async (_id, patch) => ({ ...agent, ...patch }));
     await openForm({ agents: [agent], api: { patchAgent }, edit: true });
     expect(modelBox().textContent).toBe("gone（当前，已不可用）");
     await openPicker();
-    const current = rowOf("gone（当前，已不可用）");
-    expect(current.getAttribute("aria-selected")).toBe("true");
-    // It leads the list, before the groups.
-    expect(current.closest('[role="group"]')).toBeNull();
+    expect(groups()).toEqual([
+      [SITE, ["小模型", "大模型"]],
+      [OWN, ["gpt-x", "plain", "(tiny)"]],
+    ]);
+    expect(noneChecked()).toBe(true);
     await key(search(), "Escape");
     fireEvent.change(inMain().getByLabelText("简介"), { target: { value: "新的" } });
     await click(inMain().getByRole("button", { name: "保存" }));
     expect(patchAgent).toHaveBeenCalledWith(AG1, { intro: "新的" });
   });
 
-  it("editing an Agent whose site model was taken off the shelf: said as kept (never 已不可用), with its marks, its own levels and 帮我起草 — the draft names the Agent; it is never offered, never sent back as a new choice", async () => {
+  it("editing an Agent whose site model was taken off the shelf: not listed, the button says it is kept (never 已不可用), its own levels and 帮我起草 — the draft names the Agent; it is never sent back as a new choice", async () => {
     const shelved = { id: "deep-1", label: "深度", tier: "paid", vision: true, pdf: false, reasoning: ["low", "high"], contextTokens: 128000, tools: true };
     const agent = agentOf(AG1, { model: { source: "site", id: "deep-1" }, reasoning: "high", name: "小深" });
     const patchAgent = vi.fn(async (_id, patch) => ({ ...agent, ...patch }));
@@ -250,12 +296,9 @@ describe("the model picker", () => {
     await openForm({ models: { ...MODELS, offShelfModels: [shelved] }, agents: [agent], api: { patchAgent, draftPersona }, edit: true });
     expect(modelBox().textContent).toBe("深度（当前，已下架，可继续用）");
     await openPicker();
-    const current = rowOf("深度（当前，已下架，可继续用）");
-    expect(current.getAttribute("aria-selected")).toBe("true");
-    expect(current.getAttribute("aria-disabled")).not.toBe("true");
-    expect(marksOf("深度（当前，已下架，可继续用）")).toEqual(["需余额", "看图", "思考", "工具"]);
-    // Not among the new choices.
-    expect(groups()[0]).toEqual(["站点提供", ["小模型", "大模型"]]);
+    // Not among the choices.
+    expect(groups()[0]).toEqual([SITE, ["小模型", "大模型"]]);
+    expect(noneChecked()).toBe(true);
     await key(search(), "Escape");
     // Its own levels: 思考程度 offers what it lists, the saved one shown.
     expect(optionsOf(inMain().getByLabelText("思考程度")).map(([, text]) => text)).toEqual(["不思考", "低", "高"]);
@@ -272,41 +315,34 @@ describe("the model picker", () => {
 });
 
 describe("opening, closing and the keyboard", () => {
-  it("on a touch screen the sheet opens without the keyboard: the search field is not focused (the focus is in the sheet), a tap on it focuses it; a desktop pointer keeps the autofocus", async () => {
-    window.matchMedia = (query) => ({ matches: query === "(pointer: coarse)" || query === "(max-width: 480px)", media: query, addEventListener() {}, removeEventListener() {} });
-    try {
-      await openForm();
-      await click(modelBox());
-      const pop = document.querySelector(".model-pop");
-      expect(document.activeElement).not.toBe(search());
-      expect(pop.contains(document.activeElement), "the focus is in the sheet").toBe(true);
-      // The dimmed page comes AFTER the sheet in the body and is live: before it, the modal layer made it inert and a tap where the
-      // button is fell through to the inert page (the sheet stayed open).
-      const scrim = document.querySelector(".model-scrim");
-      expect(pop.compareDocumentPosition(scrim) & Node.DOCUMENT_POSITION_FOLLOWING, "the scrim follows the sheet").toBeTruthy();
-      expect(scrim.hasAttribute("inert")).toBe(false);
-      act(() => search().focus());
-      expect(document.activeElement).toBe(search());
-    } finally {
-      delete window.matchMedia;
-    }
-  });
-
-  it("the button says it opens a list; opening focuses the search field, Esc closes it and gives the focus back", async () => {
+  it("the button says it opens a dialog; opening focuses the search field, Esc closes it and gives the focus back", async () => {
     await openForm();
     expect(modelBox().tagName).toBe("BUTTON");
-    expect(modelBox().getAttribute("aria-haspopup")).toBe("listbox");
+    expect(modelBox().getAttribute("aria-haspopup")).toBe("dialog");
     expect(modelBox().getAttribute("aria-expanded")).toBe("false");
     await click(modelBox());
     expect(modelBox().getAttribute("aria-expanded")).toBe("true");
-    expect(modelBox().getAttribute("aria-controls")).toBe(listbox().id);
+    expect(modelBox().getAttribute("aria-controls")).toBe(pickerPanel().id);
+    expect(pickerPanel().getAttribute("role")).toBe("dialog");
     expect(document.activeElement).toBe(search());
-    expect(search().getAttribute("placeholder")).toBe("搜索模型…");
+    expect(search().getAttribute("aria-label")).toBe("搜索模型");
+    expect(search().getAttribute("placeholder")).toBe("搜索模型");
     expect(search().getAttribute("aria-controls")).toBe(listbox().id);
+    expect(listbox().getAttribute("aria-label")).toBe("模型");
     await key(search(), "Escape");
     expect(listbox()).toBeNull();
     expect(modelBox().getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(modelBox());
+  });
+
+  it("the field's label names the button, which says the model chosen; the form's need is said to assistive technology", async () => {
+    await openForm();
+    const label = inMain().getByText("模型", { selector: "label" });
+    expect(modelBox().getAttribute("aria-labelledby")).toBe(`${label.id} ${modelBox().id}`);
+    expect(modelBox().getAttribute("aria-required")).toBe("true");
+    await chooseModel("gpt-x");
+    expect(modelBox().textContent).toBe("gpt-x");
+    expect(modelBox().getAttribute("title")).toBe("gpt-x");
   });
 
   it("a click outside closes it without choosing; clicking the button again closes it too", async () => {
@@ -324,131 +360,136 @@ describe("opening, closing and the keyboard", () => {
     expect(listbox()).toBeNull();
   });
 
-  it("Tab leaves: the list closes and the focus is back on the button, from where the browser moves on", async () => {
+  it("the focus leaving it (Tab out of it) closes it, the focus going on where it went", async () => {
     await openForm();
     await click(modelBox());
-    await key(search(), "Tab");
+    const next = inMain().getByLabelText("名称");
+    act(() => next.focus());
+    await flush();
     expect(listbox()).toBeNull();
-    expect(document.activeElement).toBe(modelBox());
+    expect(document.activeElement).toBe(next);
   });
 
-  it("↓ on the closed button opens it; ↑/↓ move over the rows that can be chosen (skipping one that cannot); Enter chooses", async () => {
+  it("↓ on the closed button opens it; ↑/↓ go round the rows that can be chosen of the tab shown (skipping one that cannot); ← to the rail, ↓ to the next tab, → back to its rows; Enter chooses", async () => {
     await openForm();
     modelBox().focus();
     await key(modelBox(), "ArrowDown");
     expect(listbox()).not.toBeNull();
     expect(nameOf(activeRow())).toBe("小模型");
-    expect(activeRow().classList.contains("active")).toBe(true);
+    expect(search().getAttribute("aria-activedescendant")).toBe(activeRow().id);
     await key(search(), "ArrowDown");
     expect(nameOf(activeRow())).toBe("大模型");
+    // Round from the last to the first.
     await key(search(), "ArrowDown");
-    await key(search(), "ArrowDown");
-    expect(nameOf(activeRow())).toBe("plain");
-    // tiny cannot be chosen: ↓ stays on the last row that can.
-    await key(search(), "ArrowDown");
-    expect(nameOf(activeRow())).toBe("plain");
-    await key(search(), "ArrowUp");
+    expect(nameOf(activeRow())).toBe("小模型");
+    // ← with nothing typed: the rail, on the tab shown; ↓ shows the next tab; → back to the search, on its first row.
+    await key(search(), "ArrowLeft");
+    expect(document.activeElement.getAttribute("aria-label")).toBe(SITE);
+    expect(pickerTabs()[0].closest('[role="tablist"]').getAttribute("aria-orientation")).toBe("vertical");
+    await key(document.activeElement, "ArrowDown");
+    expect(document.activeElement.getAttribute("aria-label")).toBe(OWN);
+    expect(shownTab()).toBe(OWN);
+    await key(document.activeElement, "ArrowRight");
+    expect(document.activeElement).toBe(search());
     expect(nameOf(activeRow())).toBe("gpt-x");
+    await key(search(), "ArrowDown");
+    expect(nameOf(activeRow())).toBe("plain");
+    // tiny cannot be chosen: ↓ goes round to gpt-x.
+    await key(search(), "ArrowDown");
+    expect(nameOf(activeRow())).toBe("gpt-x");
+    await key(search(), "ArrowUp");
+    expect(nameOf(activeRow())).toBe("plain");
     await key(search(), "Enter");
     expect(listbox()).toBeNull();
-    expect(modelBox().textContent).toBe("gpt-x");
+    expect(modelBox().textContent).toBe("plain");
     expect(document.activeElement).toBe(modelBox());
-    // Opened again, the current choice is marked and is where the keyboard starts.
+    // Opened again: on the current choice's tab, checked, where the keyboard starts.
     await click(modelBox());
-    expect(rowOf("gpt-x").getAttribute("aria-selected")).toBe("true");
-    expect(rowOf("小模型").getAttribute("aria-selected")).toBe("false");
-    expect(nameOf(activeRow())).toBe("gpt-x");
+    expect(shownTab()).toBe(OWN);
+    expect(checkedRow()).toBe(rowOf("plain"));
+    expect(nameOf(activeRow())).toBe("plain");
+    expect(rowOf("小模型").getAttribute("aria-checked")).toBe("false");
   });
 
-  it("typing on the closed button opens it with what was typed in the search field", async () => {
+  it("a letter typed on the closed button opens nothing (the selector opens on ↓ / ↑, Enter, Space or a click)", async () => {
     await openForm();
     await key(modelBox(), "x");
-    expect(search().value).toBe("x");
-    expect(groups()).toEqual([["我的供应商 · 我的 OpenAI", ["gpt-x"]]]);
+    expect(listbox()).toBeNull();
   });
 
-  it("a row that cannot be chosen says why and cannot be chosen", async () => {
+  it("a key of an input method's composition never reaches it: the Esc that cancels a candidate (Safari's keyCode 229 too) leaves it open; the person's Esc closes it", async () => {
+    await openForm();
+    await click(modelBox());
+    fireEvent.keyDown(search(), { key: "Escape", isComposing: true, keyCode: 229 });
+    fireEvent.keyDown(search(), { key: "Escape", keyCode: 229 });
+    fireEvent.keyDown(search(), { key: "Enter", keyCode: 229 });
+    await flush();
+    expect(listbox()).not.toBeNull();
+    expect(modelBox().textContent).toBe("请选择模型");
+    await key(search(), "Escape");
+    expect(listbox()).toBeNull();
+  });
+
+  it("a row that cannot be chosen says why under its name and cannot be chosen", async () => {
     await openForm();
     await openPicker();
     const tiny = rowOf("tiny");
     expect(tiny.getAttribute("aria-disabled")).toBe("true");
-    expect(tiny.getAttribute("title")).toBe("上下文太小");
-    expect(tiny.textContent).toContain("上下文太小");
+    expect(rowNote(tiny)).toBe("上下文太小");
     await click(tiny);
     expect(listbox()).not.toBeNull();
     expect(modelBox().textContent).toBe("请选择模型");
   });
 });
 
-describe("where the list opens", () => {
-  /** The form's scrolling page: 700 px seen, `room` px more below. */
-  const scrollerOf = (room) => {
+describe("where the list opens (the selector's own placement)", () => {
+  /** The button `fromTop` px down the (768 px) window; 42 px high. */
+  const placeButton = (fromTop) =>
+    vi.spyOn(modelBox(), "getBoundingClientRect").mockImplementation(() => ({ top: fromTop, bottom: fromTop + 42, left: 20, right: 520, width: 500, height: 42, x: 20, y: fromTop }));
+
+  it("under its button where there is room, and the page is never scrolled for it", async () => {
+    await openForm();
     const scroller = modelBox().closest(".page-body");
-    scroller.style.overflowY = "auto";
-    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 700 });
-    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 700 + room });
-    Object.defineProperty(scroller, "scrollTop", { configurable: true, writable: true, value: 0 });
-    return scroller;
-  };
-  /** The button `fromTop` px down the (768 px) window before its page scrolls; 42 px high. */
-  const placeButton = (scroller, fromTop) =>
-    vi.spyOn(modelBox(), "getBoundingClientRect").mockImplementation(() => {
-      const top = fromTop - scroller.scrollTop;
-      return { top, bottom: top + 42, left: 20, right: 520, width: 500, height: 42, x: 20, y: top };
-    });
-  const pop = () => document.querySelector(".model-pop");
-
-  it("near the window's bottom it first scrolls its page to make room below, then opens downward", async () => {
-    await openForm();
-    const scroller = scrollerOf(1000);
-    placeButton(scroller, 600);
+    placeButton(120);
     await click(modelBox());
-    expect(scroller.scrollTop).toBeGreaterThan(0);
-    expect(pop().classList.contains("up")).toBe(false);
-    expect(pop().getAttribute("style")).toContain(`--pop-top: ${600 - scroller.scrollTop + 42 + 6}px`);
+    expect(pickerPanel().style.top).toBe(`${120 + 42 + 6}px`);
+    expect(scroller.scrollTop).toBe(0);
   });
 
-  it("with room below it neither scrolls nor opens upward", async () => {
+  it("over its button when there is not enough room under it and more above", async () => {
     await openForm();
-    const scroller = scrollerOf(1000);
-    placeButton(scroller, 120);
+    placeButton(600);
     await click(modelBox());
-    expect(scroller.scrollTop).toBe(0);
-    expect(pop().classList.contains("up")).toBe(false);
-  });
-
-  it("opens upward only when its page cannot make enough room below", async () => {
-    await openForm();
-    const scroller = scrollerOf(0);
-    placeButton(scroller, 600);
-    await click(modelBox());
-    expect(scroller.scrollTop).toBe(0);
-    expect(pop().classList.contains("up")).toBe(true);
+    expect(parseFloat(pickerPanel().style.top)).toBeLessThan(600);
   });
 });
 
 describe("searching", () => {
-  it("filters by the model's name, its id and its provider's name, in any case; groups left empty are hidden", async () => {
+  it("finds the letters typed in order in a model's name, its id or its provider's name, in any case, across every tab in one list (the rail keeps the tab it was on)", async () => {
     await openForm();
     await openPicker();
     await typeSearch("GPT");
-    expect(groups()).toEqual([["我的供应商 · 我的 OpenAI", ["gpt-x"]]]);
+    expect(groups()).toEqual([[null, ["gpt-x"]]]);
+    expect(shownTab()).toBe(SITE);
     await typeSearch("paid-1");
-    expect(groups()).toEqual([["站点提供", ["大模型"]]]);
+    expect(groups()).toEqual([[null, ["大模型"]]]);
     await typeSearch("openai");
-    expect(groups()).toEqual([["我的供应商 · 我的 OpenAI", ["gpt-x", "plain", "(tiny)"]]]);
-    await typeSearch("我的 pl");
-    expect(groups()).toEqual([["我的供应商 · 我的 OpenAI", ["plain"]]]);
+    expect(groups()).toEqual([[null, ["gpt-x", "plain", "(tiny)"]]]);
+    await typeSearch("pl 我的");
+    expect(groups()).toEqual([[null, ["plain"]]]);
+    // Abbreviations too (the letters in order).
+    await typeSearch("gx");
+    expect(groups()).toEqual([[null, ["gpt-x"]]]);
     await typeSearch("");
-    expect(groups().map(([label]) => label)).toEqual(["站点提供", "我的供应商 · 我的 OpenAI"]);
+    expect(groups().map(([tab]) => tab)).toEqual([SITE, OWN]);
   });
 
   it("nothing matches: 没有匹配的模型, and Enter chooses nothing", async () => {
     await openForm();
     await openPicker();
     await typeSearch("zzz");
-    expect(groups()).toEqual([]);
-    expect(screen.getByText("没有匹配的模型")).toBeTruthy();
+    expect(pickerRows()).toEqual([]);
+    expect(within(listbox()).getByRole("status").textContent).toBe("没有匹配的模型");
     await key(search(), "Enter");
     expect(listbox()).not.toBeNull();
     expect(modelBox().textContent).toBe("请选择模型");
@@ -464,7 +505,7 @@ describe("searching", () => {
   });
 });
 
-describe("the marks at a row's right", () => {
+describe("the marks under a model's name", () => {
   it("免费 / 需余额 for a site model, then 看图, 思考 and 工具 only as the model's own fields say true; nothing else", async () => {
     const models = {
       ...MODELS,
@@ -488,18 +529,17 @@ describe("the marks at a row's right", () => {
     expect(marksOf("no-tools")).toEqual(["思考"]);
     // A provider model that says nothing of tools (not known yet) shows none: a mark states a known fact.
     expect(marksOf("plain")).toEqual([]);
-    // Each kind of mark has its own column, so the marks line up from row to row.
-    const columns = (name) => [...rowOf(name).querySelectorAll("[data-col]")].map((m) => m.dataset.col);
-    expect(columns("小模型")).toEqual(["price", "vision", "reasoning", "tools"]);
-    // (A provider group has no price, so no room for one.)
-    expect(columns("plain")).toEqual(["vision", "reasoning", "tools"]);
-    expect(listbox().textContent).not.toMatch(/联网/);
+    for (const tab of pickerTabs().map((t) => t.getAttribute("aria-label"))) {
+      showTab(tab);
+      expect(listbox().textContent).not.toMatch(/联网/);
+    }
   });
 
-  it("a list without site models has no price column", async () => {
+  it("a provider's model never says a price", async () => {
     await openForm({ models: NO_SITE });
     await openPicker();
-    expect([...rowOf("plain").querySelectorAll("[data-col]")].map((m) => m.dataset.col)).toEqual(["reasoning"]);
+    expect(marksOf("gpt-x")).toEqual(["思考"]);
+    expect(marksOf("plain")).toEqual([]);
   });
 });
 
@@ -522,6 +562,7 @@ describe("one provider, several interfaces", () => {
   const levelOptions = () => optionsOf(inMain().getByLabelText("思考程度")).map(([, text]) => text);
   const OFF = "供应商说明这个模型要通过 OpenAI Responses 使用，但这个供应商没有启用它。请在“各接口地址”里勾选它，或在这个模型的“高级”里选一个接口。";
   const CHANGED = "接口地址改过以后还没有重新同步，不知道这个模型该走哪个接口。请点“同步模型”，或在这个模型的“高级”里选一个接口。";
+  const RELAY = "我的中转站";
 
   it("levels: what the interface the model is called through (via) can send — 很高 on Chat Completions, 最高 on Anthropic Messages", async () => {
     const provider = relay([
@@ -554,34 +595,28 @@ describe("one provider, several interfaces", () => {
     await openForm({ providers: [provider] });
     await openPicker();
     expect(groups()).toEqual([
-      ["站点提供", ["小模型", "大模型"]],
-      ["我的供应商 · 我的中转站", ["(o9-pro)", "gpt-x", "(old-pro)"]],
+      [SITE, ["小模型", "大模型"]],
+      [RELAY, ["(o9-pro)", "gpt-x", "(old-pro)"]],
     ]);
     for (const [name, sentence] of [["o9-pro", OFF], ["old-pro", CHANGED]]) {
       const row = rowOf(name);
       expect(row.getAttribute("aria-disabled"), name).toBe("true");
-      expect(row.querySelector(".model-reason").textContent, name).toBe(sentence);
-      expect(row.getAttribute("title"), name).toBe(sentence);
-      expect(row.getAttribute("aria-label"), name).toBe(`${name}（${sentence}）`);
-      expect(marksOf(name), name).toEqual([]);
+      // The sentence is the words under its name (no marks then).
+      expect(rowNote(row), name).toBe(sentence);
     }
-    // Not by a click, and not by the keyboard either: ↓ goes from the last site model to the one model that can be chosen.
+    // Not by a click, and not by the keyboard either: in its tab ↓ / ↑ stay on the one model that can be chosen.
     await click(rowOf("o9-pro"));
     expect(listbox()).not.toBeNull();
     expect(modelBox().textContent).toBe("请选择模型");
-    expect(nameOf(activeRow())).toBe("小模型");
-    await key(search(), "ArrowDown");
-    expect(nameOf(activeRow())).toBe("大模型");
-    await key(search(), "ArrowDown");
     expect(nameOf(activeRow())).toBe("gpt-x");
     await key(search(), "ArrowDown");
     expect(nameOf(activeRow())).toBe("gpt-x");
     await key(search(), "ArrowUp");
-    expect(nameOf(activeRow())).toBe("大模型");
+    expect(nameOf(activeRow())).toBe("gpt-x");
     // Searching finds it by its name and by its provider's, and it still says why.
     await typeSearch("o9");
-    expect(groups()).toEqual([["我的供应商 · 我的中转站", ["(o9-pro)"]]]);
-    expect(rowOf("o9-pro").querySelector(".model-reason").textContent).toBe(OFF);
+    expect(groups()).toEqual([[null, ["(o9-pro)"]]]);
+    expect(rowNote(rowOf("o9-pro"))).toBe(OFF);
   });
 
   it("a provider whose only model no enabled interface serves: the picker stays, with that row disabled and its sentence — never a notice that only offers to add a provider", async () => {
@@ -591,13 +626,12 @@ describe("one provider, several interfaces", () => {
     expect(inMain().queryByRole("button", { name: "添加模型供应商" })).toBeNull();
     await openPicker();
     expect(groups()).toEqual([
-      ["站点提供", ["(尚未开放)"]],
-      ["我的供应商 · 我的中转站", ["(o9-pro)"]],
+      [SITE, ["(尚未开放)"]],
+      [RELAY, ["(o9-pro)"]],
     ]);
     const row = rowOf("o9-pro");
     expect(row.getAttribute("aria-disabled")).toBe("true");
-    expect(row.querySelector(".model-reason").textContent).toBe(OFF);
-    expect(row.getAttribute("title")).toBe(OFF);
+    expect(rowNote(row)).toBe(OFF);
     await click(row);
     expect(listbox()).not.toBeNull();
     expect(modelBox().textContent).toBe("请选择模型");
@@ -606,25 +640,21 @@ describe("one provider, several interfaces", () => {
     expect(reasonText()).toBe("还差：名称、模型");
   });
 
-  it("an Agent whose model became unavailable: one row for it — the current one, disabled, with its sentence; the keyboard passes over it, and saving another field leaves the model alone", async () => {
+  it("an Agent whose model became unavailable: one row for it — the current one, checked and disabled, with its sentence, on the tab shown; the keyboard passes over it, and saving another field leaves the model alone", async () => {
     const agent = agentOf(AG1, { model: { source: "provider", providerId: P1, model: "o9-pro" }, reasoning: "max" });
     const patchAgent = vi.fn(async (_id, patch) => ({ ...agent, ...patch }));
     const provider = relay([reasoning("o9-pro", { unavailable: "interface_off", declared: ["openai_responses"] }), reasoning("gpt-x", { via: "openai_chat" })]);
-    // The keyboard: it starts on the first row that can be chosen, never on the row of the model that cannot be, and Enter takes a row that can.
     await openForm({ agents: [agent], api: { patchAgent }, providers: [provider], edit: true });
     await openPicker();
-    const rows = [...listbox().querySelectorAll('[role="option"]')].filter((o) => o.querySelector(".model-name")?.textContent === "o9-pro");
-    expect(rows).toHaveLength(1);
-    const [current] = rows;
-    expect(current.getAttribute("aria-selected")).toBe("true");
+    // Its provider's tab is shown: the current choice's.
+    expect(shownTab()).toBe(RELAY);
+    const rows = groups().flatMap(([, names]) => names).filter((n) => n.includes("o9-pro"));
+    expect(rows).toEqual(["(o9-pro)"]);
+    const current = rowOf("o9-pro");
+    expect(current.getAttribute("aria-checked")).toBe("true");
     expect(current.getAttribute("aria-disabled")).toBe("true");
-    expect(current.querySelector(".model-reason").textContent).toBe(OFF);
-    expect(current.getAttribute("aria-label")).toBe(`o9-pro（${OFF}）`);
-    // It is a row of its provider's group; none leads the list.
-    expect(current.closest('[role="group"]').getAttribute("aria-label")).toBe("我的供应商 · 我的中转站");
-    expect(nameOf(activeRow())).toBe("小模型");
-    await key(search(), "ArrowDown");
-    await key(search(), "ArrowDown");
+    expect(rowNote(current)).toBe(OFF);
+    // The keyboard starts on the first row that can be chosen, never on the one that cannot, and Enter takes it.
     expect(nameOf(activeRow())).toBe("gpt-x");
     await key(search(), "ArrowDown");
     expect(nameOf(activeRow())).toBe("gpt-x");
@@ -641,15 +671,15 @@ describe("one provider, several interfaces", () => {
     expect(patchAgent).toHaveBeenCalledWith(AG1, { intro: "新的" });
   });
 
-  it("an Agent whose model is too small to use keeps what it always had: the row that leads the list, and the disabled one of its provider", async () => {
+  it("an Agent whose model is too small to use: its provider's row, checked and disabled (上下文太小); the button names it", async () => {
     const agent = agentOf(AG1, { model: { source: "provider", providerId: P1, model: "tiny" }, reasoning: "none" });
     const provider = relay([{ name: "tiny", vision: false, pdf: false, reasoning: false, contextTokens: 1000, via: "openai_chat" }]);
     await openForm({ agents: [agent], providers: [provider], edit: true });
     expect(modelBox().textContent).toBe("我的中转站 · tiny（当前，已不可用）");
     await openPicker();
-    expect(rowOf("我的中转站 · tiny（当前，已不可用）").getAttribute("aria-selected")).toBe("true");
-    expect(rowOf("tiny").getAttribute("aria-disabled")).toBe("true");
-    expect(rowOf("tiny").getAttribute("title")).toBe("上下文太小");
+    expect(groups()[1]).toEqual([RELAY, ["(tiny)"]]);
+    expect(rowOf("tiny").getAttribute("aria-checked")).toBe("true");
+    expect(rowNote(rowOf("tiny"))).toBe("上下文太小");
   });
 
   it("工具: the owner's own setting, else what was learned on the interface the model is called through (what a migrated model's tools became), else what the catalogue reports", async () => {
@@ -692,7 +722,7 @@ describe("one provider, several interfaces", () => {
     }
   });
 
-  it("a refresh of a cached provider that fails (503) never empties what was shown: the closed picker and the one selected row still say the saved model", async () => {
+  it("a refresh of a cached provider that fails (503): the closed picker still says the saved model, which is not listed (its provider's tab cannot be read), and the form says so", async () => {
     const agent = agentOf(AG1, { model: { source: "provider", providerId: P1, model: "o9-pro" }, reasoning: "none" });
     const provider = relay([reasoning("o9-pro", { unavailable: "interface_off", declared: ["openai_responses"] }), reasoning("gpt-x", { via: "openai_chat" })]);
     // The Agent's page reads my providers once (held from then on); the form's own read of them fails.
@@ -703,38 +733,71 @@ describe("one provider, several interfaces", () => {
     expect(mainText()).toContain("没能读取你的模型供应商，请重试。");
     expect(modelBox().textContent).toBe("我的中转站 · o9-pro（当前，已不可用）");
     await openPicker();
-    const selected = [...listbox().querySelectorAll('[role="option"][aria-selected="true"]')];
-    expect(selected).toHaveLength(1);
-    expect(selected[0].getAttribute("aria-disabled")).toBe("true");
-    expect(selected[0].querySelector(".model-name").textContent).toBe("我的中转站 · o9-pro（当前，已不可用）");
-    expect(selected[0].querySelector(".model-reason").textContent).toBe(OFF);
+    expect(groups()[1]).toEqual(["我的供应商", ["(暂时读取不到)"]]);
+    expect(noneChecked()).toBe(true);
   });
 
-  it("at 375 px a long sentence on a disabled row wraps under the model name: the row wraps, the sentence takes a line of its own and breaks, nothing in the row is kept on one line", async () => {
-    window.matchMedia = (query) => ({ matches: ["(max-width: 480px)", "(max-width: 640px)", "(max-width: 860px)", "(max-width: 1280px)"].includes(query), media: query, addEventListener() {}, removeEventListener() {} });
-    try {
-      await openForm({ providers: [relay([reasoning("o9-pro-with-a-rather-long-model-name", { unavailable: "interface_off", declared: ["openai_responses", "anthropic"] })])] });
-      await openPicker();
-      const row = rowOf("o9-pro-with-a-rather-long-model-name");
-      const reason = row.querySelector(".model-reason");
-      const rowClasses = [...row.classList];
-      const reasonClasses = [...reason.classList];
-      // The name comes first and the sentence after it (under it, once the row wraps).
-      expect([...row.children].indexOf(reason)).toBeGreaterThan([...row.children].indexOf(row.querySelector(".model-name")));
-      // What the stylesheet makes of these very elements (their classes as rendered), at every width.
-      expect(effective(RULES, rowClasses, "flex-wrap")).toBe("wrap");
-      expect(effective(RULES, reasonClasses, "flex")).toBe("1 1 100%");
-      expect(effective(RULES, reasonClasses, "min-width")).toBe("0");
-      expect(effective(RULES, reasonClasses, "overflow-wrap")).toBe("anywhere");
-      // No rule for a narrow screen (the 480 px sheet included) puts the row or its sentence back on one line.
-      for (const rule of RULES.filter((r) => r.selectors.some((s) => [...rowClasses, ...reasonClasses].some((c) => s.endsWith(`.${c}`))))) {
-        expect(rule.decl["flex-wrap"] ?? "wrap", rule.selectors.join()).not.toBe("nowrap");
-        expect(rule.decl["white-space"] ?? "normal", rule.selectors.join()).not.toBe("nowrap");
-      }
-      // A row that can be chosen keeps its one line (its marks at the right).
-      expect(effective(RULES, [...rowOf("小模型").classList], "flex-wrap")).not.toBe("wrap");
-    } finally {
-      delete window.matchMedia;
-    }
+  it("a long sentence on a disabled row is the whole of the words under its name (the selector shows them on one line, cut with an ellipsis)", async () => {
+    await openForm({ providers: [relay([reasoning("o9-pro-with-a-rather-long-model-name", { unavailable: "interface_off", declared: ["openai_responses", "anthropic"] })])] });
+    await openPicker();
+    const row = rowOf("o9-pro-with-a-rather-long-model-name");
+    const note = row.querySelector(".ams-text > .ams-small");
+    expect(note.textContent).toMatch(/^供应商说明这个模型要通过 /);
+    expect(note.classList.contains("ams-cut")).toBe(true);
+    // The name comes first and the sentence after it, under it.
+    expect(row.querySelector(".ams-name").compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
+describe("on a phone (under 480 px): a sheet at the bottom of the screen", () => {
+  // (And the selector's own reduced-motion question: a closed menu goes at once, tests/setup.js.)
+  const PHONE = ["(max-width: 480px)", "(max-width: 640px)", "(max-width: 860px)", "(max-width: 1280px)", "(prefers-reduced-motion:reduce)"];
+  beforeEach(() => {
+    window.matchMedia = (query) => ({ matches: PHONE.includes(query), media: query, addEventListener() {}, removeEventListener() {} });
+  });
+  afterEach(() => {
+    delete window.matchMedia;
+  });
+
+  it("over the page dimmed (a press there closes it, choosing nothing); the menu is laid by our rules: full width at the bottom, the rail on top, nothing wider than the screen", async () => {
+    await openForm();
+    await click(modelBox());
+    const scrim = document.querySelector(".model-select-scrim");
+    expect(scrim).not.toBeNull();
+    expect(scrim.getAttribute("aria-hidden")).toBe("true");
+    // The menu is the selector's own, in our host (so our rules reach it).
+    expect(pickerPanel().closest(".model-select")).not.toBeNull();
+    expect(pickerPanel().classList.contains("ams-multi")).toBe(true);
+    fireEvent.pointerDown(scrim);
+    await flush();
+    expect(listbox()).toBeNull();
+    expect(document.querySelector(".model-select-scrim")).toBeNull();
+    expect(modelBox().textContent).toBe("请选择模型");
+
+    // What the stylesheet makes of it under 480 px: its own inline place and width overruled, full width at the bottom; the rail a wrapping row;
+    // nothing with a fixed width wider than a phone.
+    const css = readFileSync(resolve(__dirname, "../src/styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const phone = css.slice(css.indexOf("@media (max-width: 480px) {\n  .model-select-scrim"));
+    const rule = (selector) => new RegExp(`${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`).exec(phone)?.[1] ?? "";
+    const sheet = rule(".model-select .ams-popup.ams-multi");
+    for (const decl of ["left: 0 !important", "right: 0 !important", "top: auto !important", "width: auto !important", "max-width: none !important"]) expect(sheet).toContain(decl);
+    expect(sheet).toMatch(/bottom: var\(--sheet-bottom, 0px\) !important/);
+    expect(sheet).toMatch(/padding:[^;]*safe-area-inset-bottom/);
+    expect(rule(".model-select .ams-popup.ams-multi .ams-grid")).toContain("grid-template-columns: minmax(0, 1fr)");
+    const railRule = rule(".model-select .ams-popup.ams-multi .ams-rail");
+    expect(railRule).toContain("flex-direction: row");
+    expect(railRule).toContain("flex-wrap: wrap");
+    expect(railRule).toContain("contain: none");
+    const block = phone.slice(0, phone.indexOf("\n}\n"));
+    for (const [, px] of block.matchAll(/(?:^|[;{\s])(?:min-)?width:\s*(\d+)px/g)) expect(Number(px)).toBeLessThanOrEqual(320);
+  });
+
+  it("a model with no level to choose: chosen, saved, both closed", async () => {
+    await openForm();
+    await click(modelBox());
+    await click(rowOf("plain"));
+    expect(listbox()).toBeNull();
+    expect(document.querySelector(".model-level-sheet")).toBeNull();
+    expect(modelBox().textContent).toBe("plain");
   });
 });

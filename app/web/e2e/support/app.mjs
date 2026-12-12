@@ -214,14 +214,17 @@ export const FREE_MODEL = "演示快速模型 · 免费";
 export const PAID_MODEL = "演示高级模型 · 需余额";
 
 /**
- * Picks a model in a form's model picker (src/pages/ModelSelect.jsx): its 模型 button opens a list (outside the form, at
- * the page's end), whose rows are named by their model's label and then their marks (“演示快速模型 · 免费 · 工具”); the
- * row whose name is `label`, or begins with it, is chosen.
+ * Picks a model in a form's model picker (src/pages/ModelSelect.jsx: the owner's selector): its 模型 button opens a menu (a rail of tabs, one per
+ * where the models come from, a search over all of them); the model is found by its search and chosen by its row's name — `label` as the
+ * Agent form names it (“演示快速模型 · 免费”) names the row 演示快速模型.
  */
 export async function chooseModelUi(page, form, label) {
-  await form.getByLabel("模型", { exact: true }).click();
-  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  await page.getByRole("listbox", { name: "模型" }).getByRole("option", { name: new RegExp(`^${escaped}(?: · |$)`) }).click();
+  await form.getByLabel("模型", { exact: true }).first().click();
+  const name = label.split(" · ")[0];
+  const menu = page.locator('.ams-popup[id$="-main"]');
+  await menu.getByRole("combobox", { name: "搜索模型" }).fill(name);
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  await menu.getByRole("option").filter({ has: page.locator(".ams-name", { hasText: new RegExp(`^${escaped}$`) }) }).first().click();
 }
 
 /**

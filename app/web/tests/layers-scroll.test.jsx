@@ -172,14 +172,14 @@ describe("touch-action: the only gesture the browser starts inside a layer is sc
   const of = (selector) => rules.filter((r) => r.selectors.includes(selector) && r.decl["touch-action"]).map((r) => r.decl["touch-action"]).at(-1) ?? null;
   const viaList = (selector) => rules.filter((r) => r.selectors.includes(selector) && r.decl["touch-action"]).at(-1)?.decl["touch-action"] ?? null;
 
-  it("the hosts and the parts that do not scroll (backdrop, dialog, its head and foot, the sheet, its search row, note, empty line and footer, the viewer) take no gesture", () => {
-    for (const selector of [".modal-backdrop", ".modal", ".modal-head", ".modal-foot", ".model-scrim", ".model-pop", ".select-pop", ".model-search", ".model-scope", ".model-empty", ".model-foot", ".viewer"]) {
+  it("the hosts and the parts that do not scroll (backdrop, dialog, its head and foot, a plain choice's sheet, the model sheets' dimmed page, the viewer) take no gesture", () => {
+    for (const selector of [".modal-backdrop", ".modal", ".modal-head", ".modal-foot", ".model-scrim", ".select-pop", ".model-select-scrim", ".model-level-scrim", ".viewer"]) {
       expect(viaList(selector) ?? of(selector), selector).toBe("none");
     }
   });
 
   it("the layer's own scrollers take the vertical pan only (a slider or a horizontal drag inside is still delivered to the control)", () => {
-    for (const selector of [".modal-body", ".model-list", ".select-list"]) expect(of(selector), selector).toBe("pan-y");
+    for (const selector of [".modal-body", ".select-list"]) expect(of(selector), selector).toBe("pan-y");
   });
 
   it("the image viewer's stage and the avatar stage keep their own gestures (pointer-driven pinch and drag), not the browser's", () => {

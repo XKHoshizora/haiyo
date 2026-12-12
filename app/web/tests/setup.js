@@ -1,5 +1,31 @@
 import { afterEach, vi } from "vitest";
 
+// The owner's model selector (src/vendor/hoshizora-design/ai-model-selector.mjs) runs for real in every test. Of what jsdom lacks it needs
+// matchMedia (asked when a menu closes: under reduced motion it is taken away at once, else after a 105 ms fade) and a popover (below).
+// Where a test has given no matchMedia, a window that matches no media query — what the app took a window without matchMedia to be —
+// except the selector's own reduced-motion question, spelt as it spells it (the app's own, with a space, is not matched): its closed
+// menus go at once, rather than linger, inert and nameless, until a fake clock reaches 105 ms. On the window's prototype, so that a
+// test's own (`window.matchMedia = …`, then `delete window.matchMedia`) only covers it for a while: a menu closed by the cleanup after
+// such a test still finds one.
+const SELECTOR_REDUCED_MOTION = "(prefers-reduced-motion:reduce)";
+const noMedia = (query) => ({ matches: query === SELECTOR_REDUCED_MOTION, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false });
+if (typeof window !== "undefined" && typeof window.matchMedia !== "function") {
+  // (The environment copies jsdom's window onto the global, its missing matchMedia included as an own `undefined`: that goes first.)
+  if (Object.hasOwn(window, "matchMedia")) delete window.matchMedia;
+  Object.defineProperty(Object.getPrototypeOf(window), "matchMedia", { value: noMedia, writable: true, configurable: true });
+}
+// Its menus are popovers (`popover="manual"`, shown by `showPopover()`, which it calls only where there is one). jsdom has none, and its own
+// stylesheet hides every [popover] that is not `:popover-open`, which it never matches: nothing in a menu could take the focus or be found by
+// its role. The stand-in shows an element when asked, as a browser does (display: block, inline), and hides it again.
+if (typeof HTMLElement !== "undefined" && typeof HTMLElement.prototype.showPopover !== "function") {
+  HTMLElement.prototype.showPopover = function showPopover() {
+    this.style.display = "block";
+  };
+  HTMLElement.prototype.hidePopover = function hidePopover() {
+    this.style.removeProperty("display");
+  };
+}
+
 // My unsent albums are kept across a reload in the tab's sessionStorage (src/data/unsentAlbums.js). A jsdom file's tests share one
 // storage: what one test left unsent must not come back in the next one's data layer as if the page had been reloaded.
 afterEach(() => {
