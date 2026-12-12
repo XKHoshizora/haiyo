@@ -155,7 +155,7 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "132_group_seats":
     "132's Down drops memberships.seat_version and attention_after_seq. A change of seat and where counting began are forgotten. Roles, stays and read markers remain. It must be undone before 131.",
   "134_run_diagnostics":
-    "134's Down drops agent_runs.diagnostics, its expiry index and its erasure triggers. What a reply was shown and why its tool rounds ended are forgotten. No reply or charge changes. It must be undone before 133.",
+    "134's Down drops agent_runs.diagnostics and its expiry index. What a reply was shown and why its tool rounds ended are forgotten. No reply or charge changes. It must be undone before 133.",
   "127_external_desk_turns":
     "127's Down REFUSES, saying how many and changing nothing, while a receipt of a desk turn (external_desk_turns) or a message said at the desk in DeepSeek Harness (body.desk) is kept: a site with 127 back would take those turns again, and the code before 127 does not know the mark — it would hand such a message, which can hold a quote or a file of the owner's computer, to an errand's opening and to search_own_words. Delete the desk messages and the receipts first. Otherwise it drops the receipts' table and nothing else. It must be undone before 126.",
 };

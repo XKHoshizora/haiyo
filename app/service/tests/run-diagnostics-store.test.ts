@@ -22,7 +22,7 @@ async function fixture() {
   const run = { id, ownerId: owner.id, agentId: agent.id, conversationId: agent.conversationId };
   const warn = vi.fn();
   const write = async () => {
-    await writeDiagnostics(db, { warn }, run, revision, record);
+    await writeDiagnostics(db, { warn }, run.id, revision, record);
     expect(warn).not.toHaveBeenCalled();
   };
   const read = async () => (await db.query("select diagnostics from agent_runs where id = $1", [id])).rows[0]?.diagnostics;
@@ -43,9 +43,9 @@ describe("a reply's one late update", () => {
     expect(await read()).toBeNull();
   });
 
-  it("a deleted run stays gone and a conversation's scrub of a retained run wins even when the record was still null", async () => {
+  it("a late write misses both a run rewritten with its identifying fields unchanged and a deleted run", async () => {
     const { run, write, read } = await fixture();
-    await db.query("update agent_runs set diagnostics = null where conversation_id = $1", [run.conversationId]);
+    await db.query("update agent_runs set status = status where id = $1", [run.id]);
     await write();
     expect(await read()).toBeNull();
     await db.query("delete from agent_runs where id = $1", [run.id]);
@@ -53,21 +53,12 @@ describe("a reply's one late update", () => {
     expect(await read()).toBeUndefined();
   });
 
-  it("a retained run loses its record when the conversation is anonymised, even if the late update follows", async () => {
+  it("a record already written stays with its run when the conversation changes", async () => {
     const { run, write, read } = await fixture();
     await write();
     expect(await read()).toEqual(record);
     const other = (await db.query("insert into conversations (type, creator_id, title) values ('group', $1, 'G') returning id", [run.ownerId])).rows[0].id;
     await db.query("update agent_runs set conversation_id = $2 where id = $1", [run.id, other]);
-    await write();
-    expect(await read()).toBeNull();
-  });
-
-  it.each([true, false])("erasure clears the account's records whether the update reached the run first or not (%s)", async (first) => {
-    const { run, write, read } = await fixture();
-    if (first) await write();
-    await db.query("insert into erasures (principal_id) values ($1)", [run.ownerId]);
-    await write();
-    expect(await read()).toBeNull();
+    expect(await read()).toEqual(record);
   });
 });

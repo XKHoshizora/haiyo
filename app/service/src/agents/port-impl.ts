@@ -5232,7 +5232,7 @@ export class DbAgentPort implements AgentPort {
     if (!result) return;
     await this.afterRecorded(run, result, { leftOut, social: known !== undefined ? known.place === "social" : result.social === true });
     // Only this settlement's own commit, never a run we merely announced after somebody else ended it.
-    if (known?.diagnostics && result.revision) void writeDiagnostics(this.deps.db, this.deps.log, run, result.revision, known.diagnostics);
+    if (known?.diagnostics && result.revision) void writeDiagnostics(this.deps.db, this.deps.log, run.id, result.revision, known.diagnostics);
   }
 
   /**

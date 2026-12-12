@@ -1,8 +1,9 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { diagnosticsOf, runDiagnostics, writeDiagnostics } from "../src/agents/diagnostics.ts";
 import type { Queryable } from "../src/db.ts";
 
-const run = { id: "r", agentId: "a", ownerId: "o", conversationId: "c" };
+const runId = "r";
 const example = {
   version: 1,
   window_tokens: 16000,
@@ -26,14 +27,23 @@ const example = {
 } as const;
 
 describe("what may be kept of a reply", () => {
+  it("neither direction of the migration installs or needs a trigger to touch other runs", () => {
+    // Even an update that leaves a null record null would lock a running reply, out of lockActiveRuns' order.
+    // Checking the value after erasure alone would miss that lock.
+    const sql = readFileSync(new URL("../migrations/134_run_diagnostics.sql", import.meta.url), "utf8");
+    expect(/\b(?:create|drop)\s+(?:trigger|function)\b/i.test(sql)).toBe(false);
+  });
+
   it("the written record has exactly the keys of version one, even when the source has more", async () => {
     const record = diagnosticsOf({ ...example, drawing: "offered", extra: true } as Parameters<typeof diagnosticsOf>[0]);
     const query = vi.fn(async (_sql: string, _values: unknown[]) => ({}));
     const warn = vi.fn();
-    await writeDiagnostics({ query } as unknown as Queryable, { warn }, run, "1", record);
+    await writeDiagnostics({ query } as unknown as Queryable, { warn }, runId, "1", record);
     expect(warn).not.toHaveBeenCalled();
     expect(query).toHaveBeenCalledTimes(1);
-    const written = JSON.parse(String(query.mock.calls[0]![1][0]));
+    const [id, revision, value] = query.mock.calls[0]![1];
+    expect(id === runId && revision === "1").toBe(true);
+    const written = JSON.parse(String(value));
     expect(Object.keys(runDiagnostics.shape).sort()).toEqual(Object.keys(example).sort());
     expect(Object.keys(written).sort()).toEqual(Object.keys(example).sort());
     expect(written).toEqual(example);
@@ -75,7 +85,7 @@ describe("what may be kept of a reply", () => {
     for (const extra of [{ extra: 1 }, { shown_entries: "outside" }, { drawing: "unknown" }, {}]) {
       const warn = vi.fn();
       const query = vi.fn(async () => { throw Object.assign(new Error("outside"), { code: "outside" }); });
-      await writeDiagnostics({ query } as unknown as Queryable, { warn }, run, "1", { ...example, ...extra });
+      await writeDiagnostics({ query } as unknown as Queryable, { warn }, runId, "1", { ...example, ...extra });
       expect(query).toHaveBeenCalledTimes(Object.keys(extra).length === 0 ? 1 : 0);
       expect(warn.mock.calls).toEqual([[{ code: "run_diagnostics_failed" }]]);
     }

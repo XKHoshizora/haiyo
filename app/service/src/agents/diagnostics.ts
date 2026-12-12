@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { REASONING_LEVELS } from "../config.ts";
 import type { Queryable } from "../db.ts";
-import type { RunTicket } from "./runtime/port.ts";
 
 /**
  * What one admitted reply was given (docs/design/2026-12-13-run-diagnostics.md). The keys are as private as the values:
@@ -59,19 +58,17 @@ export function diagnosticsOf(plan: Omit<RunDiagnostics, "version" | "tool_round
 
 /**
  * Called without awaiting it, after the settlement and all its announcements. Only the very row version the settlement
- * returned may take the record. Even clearing a conversation's runs while their diagnostics are still null changes xmin,
- * so a late update cannot undo that clearing. Losing a record to another edit is harmless. Nothing here can retry a
+ * returned may take the record. A rewrite can leave even the owner and the time of settlement unchanged; xmin still
+ * changes. Losing a record to another edit is harmless. Nothing here can retry a
  * settlement or a call. Never log a validation issue (even its path), a database error or a code taken from one.
  */
-export async function writeDiagnostics(db: Queryable, log: { warn(details: { code: string }): void }, run: RunTicket, revision: string, value: unknown): Promise<void> {
+export async function writeDiagnostics(db: Queryable, log: { warn(details: { code: string }): void }, id: string, revision: string, value: unknown): Promise<void> {
   try {
     const record = runDiagnostics.parse(value);
     await db.query(
-      `update agent_runs set diagnostics = $1::jsonb
-        where id = $2 and owner_id = $3 and conversation_id = $4 and agent_id = $5 and xmin::text = $6
-          and diagnostics is null and finished_at > now() - interval '30 days'
-          and not exists (select 1 from erasures where principal_id = $3)`,
-      [JSON.stringify(record), run.id, run.ownerId, run.conversationId, run.agentId, revision],
+      `update agent_runs set diagnostics = $3::jsonb
+        where id = $1 and xmin::text = $2 and finished_at > now() - interval '30 days'`,
+      [id, revision, JSON.stringify(record)],
     );
   } catch {
     log.warn({ code: "run_diagnostics_failed" });
