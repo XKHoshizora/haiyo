@@ -207,6 +207,26 @@ describe("in a group", () => {
     return { mine, theirs, member, g };
   }
 
+  it.each([true, false])("a new reader joins after the look reached the model and before the group post, blocked %s", async (blocked) => {
+    const { mine, member, g } = await groupWorld();
+    const reader = await signUp(app, "late_reader");
+    if (blocked) await db.query("insert into blocks (blocker_id, blocked_id) values ($1, $2)", [mine.owner.id, reader.id]);
+    const after = await say(member, g, `@${mine.agent.handle} 你好`);
+    // The reader is absent at the only point a prompt can decide what to include. Join while the model has that
+    // passage, then let the answer go. A join by itself must leave the answer alone when the reader may see the look.
+    const held = gateway.hang();
+    const running = app.agentWorker.runOnce();
+    try {
+      const call = await held.reached;
+      expect(String(call.system).includes(MINE)).toBe(true);
+      await db.query("insert into memberships (conversation_id, principal_id, role, joined_seq) select id, $2, 'speaker', seq from conversations where id = $1", [g, reader.id]);
+    } finally {
+      held.release("你好。");
+      await running;
+    }
+    expect((await db.query("select 1 from messages where conversation_id = $1 and sender_id = $2 and seq > $3", [g, mine.agent.id, after])).rowCount).toBe(blocked ? 0 : 1);
+  });
+
   it("a person called it: included, its own look only; the other Agent it then calls, called only by an Agent: excluded, and shown neither look", async () => {
     const { mine, theirs, member, g } = await groupWorld();
     await say(member, g, `@${mine.agent.handle} 你长什么样？`);

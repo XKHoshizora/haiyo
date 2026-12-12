@@ -12,7 +12,7 @@ import { AccountDisabled, admitRun, classSql, HeldBack, olderMarkSql, raiseHold,
 import { runPartyDisabledSql } from "../principals/active.ts";
 import { placeOf, placeOfType, type Place } from "../social/place.ts";
 import type { ConversationType } from "../conversations/store.ts";
-import { lookSeenSql, reach, socialOnSql } from "../social/reach.ts";
+import { lookReadersSql, reach, socialOnSql } from "../social/reach.ts";
 import { endWayClosed, errandReach } from "../errands/ground.ts";
 import { friendAdmissible, FriendShareSpent, OthersLimit, othersLimitOf, othersRoomFor, othersWanted } from "../metering/others.ts";
 import { ADMITTED_PRICE_SQL, admittedPrice, assertCount, costMicro, isCount, maxCostMicro, type Price } from "../metering/prices.ts";
@@ -492,10 +492,7 @@ const RUN_STATE =
  * the Agent, is never told in words what the picture would not show them (review LOOK-3). `socialOn`: the switch, as `lookSeenSql` takes it.
  */
 const lookStateSql = (socialOn: string): string =>
-  `, (select jsonb_build_object('state', lk.state, 'description', lk.description, 'readers', not exists (
-       select 1 from memberships lkh join principals lkp on lkp.id = lkh.principal_id and lkp.kind = 'human'
-        where lkh.conversation_id = agent_runs.conversation_id and lkh.left_seq is null
-          and not ${lookSeenSql({ look: "lk", viewer: "lkh.principal_id", socialOn })}))
+  `, (select jsonb_build_object('state', lk.state, 'description', lk.description, 'readers', ${lookReadersSql(socialOn)})
       from agent_looks lk where lk.agent_id = agent_runs.agent_id and lk.state <> 'none') as look`;
 
 /**
@@ -868,6 +865,7 @@ export type ExternalPlanned =
       context: BuiltContext;
       place: Place;
       mayAsk: boolean;
+      groupLook?: true;
     }
   | { planned: false; end: RunEnd }
   | { planned: false; withheld: RunEnd }
@@ -962,6 +960,8 @@ interface FirstPlan {
   mayAsk: boolean;
   /** Milestone 2, R2: a lifted step's snapshot (`StepBasis`), written to the run with its admission (`errand_basis`). */
   step?: StepBasis;
+  /** Only a group prompt that carried the look needs to check its readers again when the answer arrives. */
+  groupLook?: true;
   /** X's model as resolved, before the limit on the step's own output. Only the final page is priced from it. */
   pageModel?: Resolved;
   /** Agent friends: a friend chat's turn (`friendPlan`): its friendship, read again at admission. */
@@ -2434,7 +2434,8 @@ export class DbAgentPort implements AgentPort {
       // (A redraw — the owner's 重新生成 for this very message, `redraw_seq` — may make the next attempt: tools/image.ts.)
       const draw = offer?.draw === true && drawFor !== null ? { draw: { triggerSeq: drawFor.seq, ownerText: drawFor.text, ...(drawFor.redraw ? { redraw: true } : {}) } } : {};
       const tools = heardTo === null || refs === null ? null : { refs, heardTo, timeZone: zone, ...shown, ...draw };
-      return { basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, reserved, withoutTools, tools, told: told !== null, forOthers, social: socialNotes, mayAsk: ask };
+      const groupLook = place === "group" && look !== "" ? { groupLook: true as const } : {};
+      return { basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, reserved, withoutTools, tools, told: told !== null, forOthers, social: socialNotes, mayAsk: ask, ...groupLook };
     }
   }
 
@@ -2677,7 +2678,7 @@ export class DbAgentPort implements AgentPort {
       // null when none, also over an earlier attempt's). Any other run's `shown_notes` is left as it is (a social run's was written above).
       const ownShown = first.social?.own === true ? first.social.shown : null;
       await t.query(
-        "update agent_runs set input_estimate = $2, ratio_key = $3, attachment_coverage = $4::jsonb, shown_notes = case when $5::boolean then $6::jsonb else shown_notes end where id = $1",
+        "update agent_runs set input_estimate = $2, ratio_key = $3, attachment_coverage = $4::jsonb, shown_notes = case when $5::boolean then $6::jsonb else shown_notes end, group_look_shown = $7 where id = $1",
         [
           run.id,
           context.fixedTokens === 0 && tools.length === 0 ? context.inputTokensEstimate : null,
@@ -2685,6 +2686,7 @@ export class DbAgentPort implements AgentPort {
           coverage === null ? null : JSON.stringify(coverage),
           ownShown !== null,
           ownShown !== null && ownShown.length > 0 ? JSON.stringify(ownShown) : null,
+          first.groupLook === true,
         ],
       );
       // An automatic retry is counted as run once it is admitted: its call is made now (not at its claim).
@@ -3080,6 +3082,7 @@ export class DbAgentPort implements AgentPort {
         context,
         place,
         mayAsk: first.mayAsk,
+        ...(first.groupLook ? { groupLook: true as const } : {}),
       };
     }
   }
@@ -3130,7 +3133,7 @@ export class DbAgentPort implements AgentPort {
     plan: ExternalAdmitPlan | { giveUp: RunEnd },
     preparer: string,
     then?: (t: Tx, admitted: { billing: Billing; standing: ExternalStanding; agent: AgentRow; asks: readonly Ask[] }) => Promise<unknown>,
-    privatePlan?: { mark: string | null; mayAsk: boolean },
+    privatePlan?: { mark: string | null; mayAsk: boolean; groupLook: boolean },
   ): Promise<ExternalAdmitted> {
     const { db, config } = this.deps;
     type Ended = { end: RunEnd; told?: Told; recordedEnd: Recorded | null; errandEnded?: ErrandNext | null; due?: boolean };
@@ -3255,7 +3258,9 @@ export class DbAgentPort implements AgentPort {
       // takes one round, the errands page D6, and never needs a step, which is not built.)
       const canAsk = (this.deps.externalMayAsk ?? EXTERNAL_MAY_ASK) && (privatePlan !== undefined ? privatePlan.mayAsk && mayAsk(config, agent, place, state) : mayAsk(config, agent, place, state));
       if (privatePlan !== undefined) {
-        await t.query("update agent_runs set prepared_by = $2, external_mark = $3, may_ask = $4 where id = $1", [run.id, preparer, privatePlan.mark, canAsk]);
+        // Like the mark, what this prompt carried is a fact of the private preparation. A public re-admission cannot
+        // remove the check that the worker posting this answer owes to the group's current readers.
+        await t.query("update agent_runs set prepared_by = $2, external_mark = $3, may_ask = $4, group_look_shown = $5 where id = $1", [run.id, preparer, privatePlan.mark, canAsk, privatePlan.groupLook]);
       } else {
         // (S2 re-review 2) Decided at preparation (§4.4): a public re-admission can only narrow what the preparation stored, never widen it
         // (errands switched on since); a run never prepared privately has nothing stored and takes the current answer.
@@ -3300,7 +3305,7 @@ export class DbAgentPort implements AgentPort {
       const plan = await this.#planRun(run, profile, preparer);
       if (!plan.planned) return { prepared: false, ...("end" in plan ? { end: plan.end } : "withheld" in plan ? { withheld: plan.withheld } : { taken: true as const }) };
       // (S2, carried K1) The plan leaves the port only admitted, and the caller's offer of it is made in the admission's own transaction.
-      const admitted = await this.admissionStep(run, plan.admit, preparer, offer ? (t, a) => offer(t, { ...a, plan }) : undefined, { mark: plan.mark, mayAsk: plan.mayAsk });
+      const admitted = await this.admissionStep(run, plan.admit, preparer, offer ? (t, a) => offer(t, { ...a, plan }) : undefined, { mark: plan.mark, mayAsk: plan.mayAsk, groupLook: plan.groupLook === true });
       if (admitted.admitted) return { prepared: true, plan, billing: admitted.billing, offered: offer ? (admitted.offered as O) : null };
       if (!("stale" in admitted)) {
         const { admitted: _no, ...why } = admitted;

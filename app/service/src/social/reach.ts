@@ -168,6 +168,16 @@ export function lookSeenSql(o: { look: string; viewer: string; socialOn: string 
 }
 
 /**
+ * Every person currently reading the run's conversation may see the look. Ask the very same question when preparing
+ * the passage and under the conversation lock at the post. Outer rows: `agent_runs` and its Agent's look `lk`.
+ */
+export const lookReadersSql = (socialOn: string): string =>
+  `not exists (
+     select 1 from memberships lkh join principals lkp on lkp.id = lkh.principal_id and lkp.kind = 'human'
+      where lkh.conversation_id = agent_runs.conversation_id and lkh.left_seq is null
+        and not ${lookSeenSql({ look: "lk", viewer: "lkh.principal_id", socialOn })})`;
+
+/**
  * SQL integer: the revision of Agent `agent`'s look that `viewer` may see (`lookSeenSql`), 0 when there is none for them — no look, or
  * not theirs to see. What `lookRevision` says on the wire, decided per recipient. Inner alias `lkr`.
  */
