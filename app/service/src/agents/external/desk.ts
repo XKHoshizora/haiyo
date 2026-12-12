@@ -86,13 +86,14 @@ export async function queueDesk(t: Tx, m: StoredMessage, text: string, login: st
   const x = await own(t, m.conversationId, m.senderId, true);
   if (!x) return null;
   const { b, available } = await binding(t, x);
-  if (!b?.desk_enabled) return null;
+  // A pause leaves the switch alone. Decide before creating a job or marking the line, so the ordinary trigger still
+  // decides what happens to a send to a paused Agent exactly as it did before the computer was enabled.
+  if (!b?.desk_enabled || !available) return null;
   const current = await topic(t, m.conversationId);
   await t.query(
     `insert into external_desk_jobs (agent_id,owner_id,conversation_id,seq,request_id,login,connection_id,generation,epoch,topic,command)
      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
     [x.agentId, x.ownerId, x.conversationId, m.seq, m.clientTxn, login, b.connection_id, b.generation, b.desk_epoch, current, text]);
-  if (!available) await t.query("update external_desk_jobs set state = 'off', command = null where agent_id = $1 and request_id = $2", [x.agentId, m.clientTxn]);
   await t.query(`update messages set body = body || '{"desk":true}'::jsonb where conversation_id = $1 and seq = $2`, [x.conversationId, m.seq]);
   if (!(await signedIn(t, x.ownerId, login, legal))) throw refused();
   m.body.desk = true;

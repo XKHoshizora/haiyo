@@ -136,6 +136,18 @@ describe("one delivery, by request id, in order, or an honest reason under the m
     expect((await desk({ take: true, epoch: 3 })).json.deliver.requestId).toBe("new");
   });
 
+  it("an enabled Agent paused before the send handles it just as an ordinary paused chat does", async () => {
+    const { owner, agent, desk, send, count } = await setup();
+    await desk({ enabled: true, epoch: 0 });
+    expect((await call(owner, "POST", `/api/agents/${agent.id}/pause`, {})).status).toBeLessThan(300);
+    const first = await send("paused");
+    await desk({ enabled: false, epoch: 1 });
+    const ordinary = await send("off");
+    expect(first.status).toBe(ordinary.status);
+    expect(first.json.message?.desk).toBe(ordinary.json.message?.desk);
+    expect(await count()).toBe(0);
+  });
+
   it("two polls race for the head, only one gets text, a lost handout is uncertain, and a late receipt reuses the one owner row", async () => {
     const { owner, pc, agent, send, desk, view, take, count } = await setup();
     // Compare the owner's account, daily consumption and ledger with what signup left. Not even a zero-cost usage record.
