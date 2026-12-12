@@ -100,8 +100,7 @@ The surface stands (one switch, one button, waiting, no pairing, the card). What
 5. **「这次对话都允许」:** DeepSeek Harness has no grant of that scope (per the first draft's citations). The Host remembers the exact
    (tool, target scope) the owner allowed for this topic and answers the next EXACT match with allowed-once itself, showing the receipt
    card; anything not an exact match asks. Never for dangerous kinds.
-6. **What DeepSeek Harness is set to, shown at the switch as a fact, not enforced as a rule** (controller's ruling, to be confirmed by
-   the owner): beside the switch, in plain words, 「现在有些操作会先问你」 or 「现在 {name} 不问就能做任何事」 as the app is set. The first
+6. **What DeepSeek Harness is set to, shown at the switch as a fact, not enforced as a rule** (owner's ruling 2026-12-12: 「照常，只提示」): beside the switch, in plain words, 「现在有些操作会先问你」 or 「现在 {name} 不问就能做任何事」 as the app is set. The first
    draft refused to work in the second mode; we show it and let the owner decide in DeepSeek Harness itself. Cost if wrong: with full
    access on and the switch on, whoever is signed in can do anything on the computer without a card.
 7. **Kept from the first draft, invisible to the person:** authority rechecked when the computer takes a message; the Host stops by
