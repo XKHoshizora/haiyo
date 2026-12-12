@@ -246,32 +246,31 @@ describe("release gate 3: a lost response retried pays once", () => {
 });
 
 describe("account.takeBack (收回点数): bounded by the unreserved balance", () => {
-  it("a take-back waiting behind settlement still leaves the other running call its whole promise", async () => {
+  it("a take-back waiting behind settlement reads the balance settlement left: what it charged and released counts, the other running call keeps its whole promise", async () => {
     const { o } = await ready(10_000);
     const { id } = await makePerson(db, "settling");
     expect((await send(o, "account.grant", body({ principalId: id, points: "100" }))).status).toBe(200);
     const run = await runningReply(id, 20);
     const other = await runningReply(id, 30);
     await db.query("update agent_runs set input_micro_per_token = 1000, output_micro_per_token = 1000 where id = $1", [run]);
-    // Asking for exactly what is free would succeed even with the bound removed. Ask for one point more, still well
-    // inside the balance. Hold settlement's transaction open until the real dispatch is behind its account lock, so
-    // that a scheduler cannot turn this into two unrelated operations. The first promise becomes a debit of the same
-    // size. The other must survive the reread after that wait, leaving exactly fifty points available.
-    const b = body({ principalId: id, points: "51" });
+    // Settlement charges 10 of the 20 held and lets the rest go. Read after it: 90 in the balance, 30 still promised, so 60 can be
+    // taken back. Read before it (100 less 20 and 30 held): 50. Asking for 55 tells the two apart: held settlement's transaction
+    // open until the real dispatch waits behind its account lock, the take-back must be the fresh read's 200, never a stale 409.
+    const b = body({ principalId: id, points: "55" });
     await o.prove({ command: "account.takeBack", ...b });
     const { request, waited, paid } = await db.tx(async (t) => {
       const pid = await backendPid(t);
-      const paid = await settle(t, app.deps.config, run, null, { inputChars: 20_000, outputChars: 0 }, "done", new Date(), { log: app.log });
+      const paid = await settle(t, app.deps.config, run, null, { inputChars: 10_000, outputChars: 0 }, "done", new Date(), { log: app.log });
       await t.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [run]);
       const request = post(o.b, "account.takeBack", b);
       return { request, waited: await waitersBehind(db, pid), paid };
     });
-    const refused = await request;
+    const taken = await request;
     expect(waited).toBe(true);
-    expect(paid.balanceMicro).toBe(20n * P);
-    expect(refused).toMatchObject({ status: 409, json: { error: "over_unreserved", n: "50" } });
-    expect(await balance(id)).toBe(micro(80));
-    expect(await ledgerSum(id)).toBe(micro(80));
+    expect(paid.balanceMicro).toBe(10n * P);
+    expect(taken.status).toBe(200);
+    expect(await balance(id)).toBe(micro(35));
+    expect(await ledgerSum(id)).toBe(micro(35));
     expect((await db.query("select hold_micro::text as held from agent_runs where id = $1", [other])).rows).toEqual([{ held: micro(30) }]);
   });
 
