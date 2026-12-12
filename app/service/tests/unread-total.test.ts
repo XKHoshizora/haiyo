@@ -1,0 +1,64 @@
+import { expect, it } from "vitest";
+import { unreadTotal } from "../src/sync/unread.ts";
+import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
+import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
+import { useApp } from "./helpers/harness.ts";
+import { seedSocial, SOCIAL_ON } from "./helpers/social.ts";
+
+const { app, db } = useApp({ env: SITE_ENV, config: SOCIAL_ON, agentWorker: false });
+
+/** Both readings of the same number: the one the phone asks for alone, and the one that comes with the conversation entries. */
+async function check(who: Actor, total: number) {
+  const { json } = await api(app, who, "GET", "/api/sync");
+  expect(json.unreadTotal).toBe(total);
+  expect((await unreadTotal(db, who.id, app.deps.config)).total).toBe(total);
+  return json.conversations as Array<{ id: string; unread: number }>;
+}
+
+/** Put one message at the end without asking an Agent to run or sending any notification. */
+async function post(id: string, sender: string, extra: object = {}) {
+  await db.query(
+    `with c as (update conversations set seq = seq + 1 where id = $1 returning seq)
+     insert into messages (conversation_id, seq, sender_id, kind, body) select $1, c.seq, $2, 'text', $3::jsonb from c`,
+    [id, sender, JSON.stringify({ text: "1", ...extra })],
+  );
+}
+
+it("sums the conversations and both kinds of incoming requests, leaving out my own asks and those past their deadlines", async () => {
+  const me = await signUp(app, "reader");
+  const peer = await signUp(app, "peer");
+  const asker = await signUp(app, "asker");
+  const other = await signUp(app, "other");
+  const { conversationId } = await befriend(app, me, peer);
+  const agent = await mustCreateAgent(app, me);
+  await post(conversationId, peer.id);
+  await post(conversationId, me.id);
+  await post(agent.conversationId, agent.id);
+  await post(agent.conversationId, agent.id, { ack: true });
+  await post(agent.conversationId, agent.id, { desk: true });
+  await check(me, 2);
+
+  expect((await api(app, me, "POST", "/api/friend-requests", { handle: other.handle })).status).toBe(201);
+  expect((await api(app, asker, "POST", "/api/friend-requests", { handle: me.handle })).status).toBe(201);
+  expect((await api(app, asker, "POST", "/api/agent-contacts", { agentId: agent.id })).status).toBe(202);
+  await check(me, 4);
+  await check(asker, 0);
+  expect((await unreadTotal(db, me.id, { ...app.deps.config, social: { enabled: false } })).total).toBe(3);
+  await db.query("update friend_requests set created_at = now() - interval '2 days', expires_at = now() - interval '1 day' where to_id = $1", [me.id]);
+  await check(me, 3);
+  await db.query("update agent_contacts set since = now() - interval '2 days', until = now() - interval '1 day' where agent_id = $1", [agent.id]);
+  await check(me, 2);
+});
+
+it("the owner can still see unread inside a watched pair and a deleted Agent's chat without either asking for attention", async () => {
+  const owner = await signUp(app, "owner");
+  const visitor = await signUp(app, "visitor");
+  const agent = await mustCreateAgent(app, owner);
+  const { conversationId } = await seedSocial(app, { owner, visitor, agentId: agent.id });
+  await post(conversationId, agent.id);
+  await post(agent.conversationId, agent.id);
+  await check(visitor, 1);
+  expect((await check(owner, 1)).find((c) => c.id === conversationId)?.unread).toBe(1);
+  await db.query("update agents set deleted_at = now() where principal_id = $1", [agent.id]);
+  expect((await check(owner, 0)).find((c) => c.id === agent.conversationId)?.unread).toBe(1);
+});

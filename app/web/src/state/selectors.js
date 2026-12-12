@@ -185,9 +185,9 @@ export function lastPreview(state, conv) {
  */
 export const quiet = (state, conv) => conv.type === "agent" && (conv.hold?.kind === "agentDeleted" || conv.agent?.deleted === true);
 
-/** What waits for me in the tab bar's number: every conversation but the quiet ones. */
+/** What waits for me in the tab bar's number: neither quiet histories nor conversations I only watch, even a group with its own row. */
 export function unreadTotal(state) {
-  return state.order.reduce((n, id) => n + (state.convs[id] && !quiet(state, state.convs[id]) && (!isObserved(state.convs[id]) || state.convs[id].social?.kind === "group") ? state.convs[id].unread || 0 : 0), 0);
+  return state.order.reduce((n, id) => n + (state.convs[id] && !quiet(state, state.convs[id]) && !isObserved(state.convs[id]) ? state.convs[id].unread || 0 : 0), 0);
 }
 
 /**

@@ -11,7 +11,7 @@ const MIGRATIONS_TABLE = "pgmigrations";
 
 /**
  * The clock the reviewer's timers run on in tests (`memory: true`), and the push's quiet windows (src/push/notify.ts
- * `REQUEST_QUIET_MS`): nothing sleeps. `advance(ms)` moves `now()` and
+ * `REQUEST_QUIET_MS`) and badge corrections (`BADGE_DEBOUNCE_MS`): nothing sleeps. `advance(ms)` moves `now()` and
  * fires, in order of due time, every timer that has come due. `reset()` forgets every timer and puts the clock back on
  * the wall clock.
  */
@@ -249,7 +249,7 @@ export const NO_ANSWER_FLOOR = { ms: 0, jitterMs: 0 } as const;
  * runs outside the app's statement timeout.
  */
 export function useApp(
-  extra: Partial<Pick<Deps, "blobs" | "uploads" | "models" | "providerProbe" | "judge" | "webEngine" | "imageEngine" | "imageEditEngine" | "apns" | "errands" | "built">> & { env?: Record<string, string>; config?: Partial<Config> } & Omit<BuildOptions, "memory" | "tools" | "heartbeat" | "greeting" | "pushTimer" | "pushNow" | "noteJudgeTimer" | "errandsSweepTimer" | "lookWriter"> & {
+  extra: Partial<Pick<Deps, "blobs" | "uploads" | "models" | "providerProbe" | "judge" | "webEngine" | "imageEngine" | "imageEditEngine" | "apns" | "errands" | "built">> & { env?: Record<string, string>; config?: Partial<Config> } & Omit<BuildOptions, "memory" | "tools" | "heartbeat" | "greeting" | "pushTimer" | "pushNow" | "pushSetTimer" | "noteJudgeTimer" | "errandsSweepTimer" | "lookWriter"> & {
       memory?: boolean;
       tools?: boolean;
       greeting?: boolean;
@@ -280,6 +280,9 @@ export function useApp(
     // file's clock (`clock.advance` ends one without waiting; it is the wall clock until a test moves it).
     pushTimer: false,
     pushNow: clock.now,
+    // And its badge corrections' timers (a read's, src/push/notify.ts `badgeMayHaveChanged`): on this clock too — nothing fires unless a
+    // test moves it, so no correction of one test lands in the next one's.
+    pushSetTimer: clock.setTimer,
     // Nor the Agent social worker's (`app.noteJudge.runOnce()` works by hand).
     noteJudgeTimer: false,
     // Nor Agent friends' worker (`app.friends.tick()` works by hand).

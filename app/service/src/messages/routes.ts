@@ -368,6 +368,8 @@ export function registerMessageRoutes(app: FastifyInstance): MessageOperations {
       if (marked.type === "direct" && marked.readSeq > marked.previous) {
         reads.publish({ conversationId: req.params.id, principalId: me.id, seq: marked.readSeq }, req.log);
       }
+      // The number on my phones' icon may be lower now: they are corrected a little later (push/notify.ts), all but this session's.
+      if (marked.readSeq > marked.previous) app.push.badgeMayHaveChanged(me.id, me.sessionId);
       return { readSeq: marked.readSeq };
     },
   );

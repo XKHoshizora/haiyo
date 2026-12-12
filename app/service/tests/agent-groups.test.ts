@@ -41,6 +41,9 @@ it("the routes are wired together and creating a group from an Agent fixes that 
   const { a, b, x, y, id } = await pair();
   expect(await group(b, id)).toMatchObject({ type: "agent_social", myRole: "observer", creatorId: a.id, unread: 1, social: { kind: "group", participants: [x, y], paused: [] } });
   expect((await group(a, id)).unread).toBe(0);
+  // A group I watch has a row, and the pull is unread there, but I am still only an observer.
+  expect((await api(app, b, "GET", "/api/sync")).json.unreadTotal).toBe(0);
+  expect((await api(app, a, "GET", "/api/sync")).json.unreadTotal).toBe(0);
   const roster = await api(app, b, "GET", `/api/conversations/${id}/members`);
   expect(roster.json.members.map((m: { id: string }) => m.id)).toEqual([x, y]);
   expect((await group(a, id)).title.split("、")).toHaveLength(2);

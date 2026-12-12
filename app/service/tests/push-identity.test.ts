@@ -7,7 +7,7 @@ import { createApnsClient, type ApnsClient } from "../src/push/apns.ts";
 import { namedPayload, type Identity } from "../src/push/notify.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
-import { fakeApns, type FakeApns } from "./helpers/apns.ts";
+import { fakeApns, unbadged, type FakeApns } from "./helpers/apns.ts";
 import { useApp } from "./helpers/harness.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 import { plainPng, pngClaiming, pngOf, webpOf } from "./helpers/images.ts";
@@ -62,7 +62,7 @@ type Payload = {
 };
 const requests = () => fake.apns!.requests;
 const to = (token: string) => requests().filter((r) => r.path === `/3/device/${token}`);
-const parsed = (token: string): Payload[] => to(token).map((r) => JSON.parse(r.body) as Payload);
+const parsed = (token: string): Payload[] => to(token).map((r) => JSON.parse(unbadged(r.body)) as Payload);
 const phone = async (who: Actor, token = randomBytes(32).toString("hex")): Promise<string> => {
   expect((await api(app, who, "POST", "/api/push/devices", { token, env: "production" })).status).toBe(200);
   return token;
@@ -275,12 +275,12 @@ describe("a generic push is byte for byte what it was", () => {
     fake.apns!.reset();
     const typed = `@${b.handle}`;
     await posted(g, a.id, { text: `${typed} hi` }, { mentions: [{ id: b.id, start: 0, length: typed.length }] });
-    expect(to(token).map((r) => r.body)).toEqual([today(g)]);
+    expect(to(token).map((r) => unbadged(r.body))).toEqual([today(g)]);
     await choose(b, "full");
     // a system card
     fake.apns!.reset();
     await posted(conversationId, a.id, { text: "notice" }, { kind: "system" });
-    expect(to(token).map((r) => r.body)).toEqual([]); // (a system notice is not pushed at all)
+    expect(to(token).map((r) => unbadged(r.body))).toEqual([]); // (a system notice is not pushed at all)
     // a message gone before a retry (the first attempt named it; the retry is the fallback): the generic bytes
     fake.apns!.reset();
     let answer!: (x: { status: number; reason?: string }) => void;
@@ -291,7 +291,7 @@ describe("a generic push is byte for byte what it was", () => {
     await db.query("delete from messages where conversation_id = $1 and seq = $2", [conversationId, seq]);
     answer({ status: 500, reason: "InternalServerError" });
     await app.push.idle();
-    expect(to(token)[1]!.body).toBe(today(conversationId));
+    expect(unbadged(to(token)[1]!.body)).toBe(today(conversationId));
     // a block standing at a retry
     fake.apns!.reset();
     fake.apns!.answer({ hold: new Promise((resolve) => (answer = resolve)) });
@@ -301,14 +301,14 @@ describe("a generic push is byte for byte what it was", () => {
     expect((await api(app, b, "PUT", `/api/blocks/${a.id}`)).status).toBe(200);
     answer({ status: 500, reason: "InternalServerError" });
     await app.push.idle();
-    expect(to(token)[1]!.body).toBe(today(g));
+    expect(unbadged(to(token)[1]!.body)).toBe(today(g));
     // a request (at full: named in its alert, but no identity field)
     const asker = await signUp(app, "na_gen_asker");
     await putAvatar(asker, "/api/me/avatar");
     fake.apns!.reset();
     expect((await api(app, asker, "POST", "/api/friend-requests", { handle: b.handle })).status).toBe(201);
     await app.push.idle();
-    expect(to(token).map((r) => r.body)).toEqual([`{"aps":{"alert":{"title":"Haiyo","body":"na_gen_asker 想加你为好友"},"sound":"default","thread-id":"requests"}}`]);
+    expect(to(token).map((r) => unbadged(r.body))).toEqual([`{"aps":{"alert":{"title":"Haiyo","body":"na_gen_asker 想加你为好友"},"sound":"default","thread-id":"requests"}}`]);
   });
 
   test("a block on the Agent in a shared group: the generic bytes", async () => {
@@ -323,7 +323,7 @@ describe("a generic push is byte for byte what it was", () => {
     await app.push.idle();
     fake.apns!.reset();
     await posted(g, agent.id, { text: "x" });
-    expect(to(token).map((r) => r.body)).toEqual([today(g)]);
+    expect(to(token).map((r) => unbadged(r.body))).toEqual([today(g)]);
   });
 
   test("an errand's card to an Agent's owner (a system card that is pushed): the generic bytes at full", async () => {
@@ -336,7 +336,7 @@ describe("a generic push is byte for byte what it was", () => {
     const seq = await posted(conversationId, a.id, { text: "card" }, { kind: "system", noWait: true });
     app.push.errandReceived({ conversationId, ownerId: b.id, seq });
     await app.push.idle();
-    expect(to(token).map((r) => r.body)).toEqual([today(conversationId)]);
+    expect(to(token).map((r) => unbadged(r.body))).toEqual([today(conversationId)]);
   });
 });
 
@@ -372,7 +372,7 @@ describe("retries rebuild the fields", () => {
     await choose(b, "none");
     answer({ status: 500, reason: "InternalServerError" });
     await app.push.idle();
-    expect(to(token)[1]!.body).toBe(today(conversationId));
+    expect(unbadged(to(token)[1]!.body)).toBe(today(conversationId));
   });
 });
 

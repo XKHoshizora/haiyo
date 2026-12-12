@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { DOWN_REMOVES, runMigrations, undoMigration } from "../src/migrate.ts";
+import { unreadTotal } from "../src/sync/unread.ts";
 import { signUp } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
@@ -104,6 +105,9 @@ describe("113: Agent friendships", () => {
       await undoMigration(url, NAME, sure);
       expect(await last()).toBe(BEFORE);
       expect(await hasTable()).toBe(false);
+      // Postgres resolves all the tables even for a reader with no unread tail. Exercise both forms while 113 is down:
+      // sync takes the individual counts with the number, a push takes the number alone.
+      for (const entries of [true, false]) expect((await unreadTotal(db, p.a.id, app.deps.config, entries)).total).toBe(0);
       expect(await runColumns()).toEqual([]);
       expect((await db.query("select status, error from agent_runs where id = $1", [queued])).rows).toEqual([{ status: "cancelled", error: null }]);
       // Nobody is in the pair chat any more (its rows stay: nothing of what was said is deleted).

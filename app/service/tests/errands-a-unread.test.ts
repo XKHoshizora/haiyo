@@ -8,7 +8,7 @@ import { createConversationEvents } from "../src/conversations/events.ts";
 import { createNotifier, PUSH_BODY } from "../src/push/notify.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { fakeApns, type FakeApns } from "./helpers/apns.ts";
+import { fakeApns, unbadged, type FakeApns } from "./helpers/apns.ts";
 import { seedErrand, pinMilestone1 } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
@@ -91,7 +91,7 @@ describe("unread and push", () => {
     expect(await pushes()).toBe(1);
     // B's card is a system card, not anyone's own message: at every setting, B's default (full) included, the generic text — never Y's
     // name (Y is the addressee, not who wrote; NOTIF fix round 1, D).
-    expect(JSON.parse(fake.apns!.requests[0]!.body)).toEqual({ aps: { alert: { title: "Haiyo", body: PUSH_BODY }, sound: "default", "thread-id": bOwn }, c: bOwn });
+    expect(JSON.parse(unbadged(fake.apns!.requests[0]!.body))).toEqual({ aps: { alert: { title: "Haiyo", body: PUSH_BODY }, sound: "default", "thread-id": bOwn }, c: bOwn });
     expect(PUSH_BODY).toBe("你有新消息");
     expect(errandPushCounts()).toEqual(["sent"]);
 

@@ -5,12 +5,13 @@ import { m2Wire } from "../errands/deliver.ts";
 import { personCloseSql, personSql } from "../errands/store.ts";
 import type { ErrandState, Side } from "../errands/types.ts";
 import { onSnapshot, type Db, type Tx } from "../db.ts";
-import { MESSAGE_COLUMNS, notAcknowledgement, notDesk, toStored, type MessageRow, type StoredMessage, type WireMessage } from "../messages/model.ts";
+import { MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage, type WireMessage } from "../messages/model.ts";
 import { mentionedIn, readPrincipals, type SyncPrincipal } from "../messages/principals.ts";
 import { toWireFor, type ReadConfig } from "../messages/read.ts";
 import { friendChatShapes, type FriendChatShape } from "../social/friend-chat.ts";
 import { canDirectSendMany, type DirectRefusal } from "../social/relations.ts";
 import { waitingSql, whispersFrom } from "../whispers/store.ts";
+import { unreadMessagesSql, unreadTotal } from "./unread.ts";
 import { wireWhispers, type WireOptions, type WireWhisper } from "../whispers/wire.ts";
 
 /** What sync and catch-up read by: the site models' labels (messages), the site's time zone and `WHISPERS` (whispers). */
@@ -112,6 +113,8 @@ export interface SyncConversation {
 export type { SyncPrincipal };
 
 export interface SyncView {
+  /** The number on the app icon: the two numbers of the tab bar together (sync/unread.ts). */
+  unreadTotal: number;
   /** The site's Agent social switch (`SOCIAL.enabled`): a client shows nothing of Agent social while it is off. */
   social: { enabled: boolean; groups?: true };
   conversations: SyncConversation[];
@@ -181,7 +184,7 @@ async function socialShapes(t: Tx, ids: readonly string[]): Promise<Map<string, 
  * The caller's entries for the conversations they are currently in (all of them, or only `onlyId`), in
  * `/api/sync` order: what both `GET /api/sync` and `GET /api/conversations/:id` answer.
  */
-async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whispers" | "social" | "errands">, onlyId: string | null = null, built: Built = BUILT): Promise<SyncConversation[]> {
+async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whispers" | "social" | "errands">, onlyId: string | null = null, built: Built = BUILT, counts?: Record<string, number>): Promise<SyncConversation[]> {
   const ttlHours = config.whispers.elsewhereTtlHours;
   const conversations = await t.query<{
     id: string;
@@ -210,17 +213,7 @@ async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whis
             c.seq, c.closed_at is not null as closed, c.created_at, me.role, me.read_seq,
             pair.peer_id, peer.read_seq as peer_read_seq,
             ac.agent_id, ag.paused as agent_paused, ag.deleted_at is not null as agent_deleted, agm.read_seq as agent_read_seq,
-            (select count(*) from messages m ${VISIBLE_JOIN}
-              where m.conversation_id = c.id and m.seq > me.read_seq and m.sender_id <> $1 and ${notAcknowledgement("m")}
-                -- Nor what was said at the desk (body.desk: the owner was there; their read marker is not moved for it, which would pass
-                -- over unread replies on Haiyo before it — docs/design/2026-12-12-dsh-native-session.md, ruling 4).
-                and ${notDesk("m")}
-                -- No notice counts but one: the persona aid's card, a question that waits for the Agent's owner in that Agent's own
-                -- conversation (only the owner is a member there), while the site's Agent social switch is on (off, no client draws it).
-                and (m.kind <> 'system' or (${config.social.enabled ? "true" : "false"} and c.type = 'agent' and m.body ->> 'event' = 'persona_fact')
-                     ${groupsOn(config) ? "or (c.type = 'agent_social' and m.body ->> 'event' = 'agent_pulled' and m.body ->> 'ownerId' = ($1::uuid)::text)" : ""}
-                     -- Errands (托办, A8b), while they are on: in an own conversation B's card, a line and the vault card (A's own card does not count).
-                     ${config.errands.enabled ? "or (c.type = 'agent' and m.body ->> 'event' in ('errand_received', 'errand_line', 'errand_vault'))" : ""})) as unread,
+            ${counts ? "0" : `(select count(*) ${unreadMessagesSql(config)})`} as unread,
             -- The caller's own whispers there that wait for an answer (open, offering a button; a found-elsewhere one neither
             -- told nor telling, with a hit left to read: whispers/store.ts), and nobody else's (owner_id is the reader).
             (select count(*) from whispers w
@@ -299,7 +292,7 @@ async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whis
       members: membersOf.get(c.id) ?? [],
       lastSeq: Number(c.seq),
       readSeq: Number(c.read_seq),
-      unread: Number(c.unread),
+      unread: counts?.[c.id] ?? Number(c.unread),
       ...(c.type === "direct" && c.peer_read_seq !== null ? { peerReadSeq: Number(c.peer_read_seq) } : {}),
       ...(c.type === "agent" && c.agent_read_seq !== null ? { peerReadSeq: Number(c.agent_read_seq) } : {}),
       ...(Number(c.whispers) > 0 ? { whispers: Number(c.whispers) } : {}),
@@ -403,7 +396,8 @@ export async function syncConversation(db: Db, me: string, conversationId: strin
  */
 export async function syncView(db: Db, me: string, config: SyncConfig, built: Built = BUILT): Promise<SyncView> {
   return onSnapshot(db, async (t) => {
-    const out = await conversationEntries(t, me, config, null, built);
+    const counts = await unreadTotal(t, me, config, true);
+    const out = await conversationEntries(t, me, config, null, built, counts.byConversation);
 
     const recent = await t.query<MessageRow>(
       `select ${MESSAGE_COLUMNS}
@@ -444,6 +438,7 @@ export async function syncView(db: Db, me: string, config: SyncConfig, built: Bu
 
     return {
       social: { enabled: config.social.enabled, ...(groupsOn(config) ? { groups: true as const } : {}) },
+      unreadTotal: counts.total,
       conversations: out,
       principals,
       messages,

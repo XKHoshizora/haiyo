@@ -431,7 +431,7 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `GET /api/admin/people/:id/usage` | `people.read`: 用量, the last 30 accounting days → `{since, days}` |
 | `GET /api/admin/people/:id/audit` `?before&limit` | `audit.read`: 操作记录, the audit rows naming the person, newest first, by pages → `{rows, next}` |
 | `GET /api/admin/people/:id/disable-preview` | `people.disable`: what 停用账号 would end now, read before it is confirmed — `{personId, disabled, running, queued, errands}` (404 for no person); numbers only, no audit row |
-| `GET /api/admin/reports` `?queue&after&limit` | `reports.read`: `open` (default) or `looks`, oldest waiting first, or `handled` (Agent reports, last decision first). After a report id, 50 by default, at most 100 → `{rows: [{id, agentId, reporterId, reason, createdAt, outcome, disabled, agentGone}], next}` |
+| `GET /api/admin/reports` `?queue&after&limit` | `reports.read`: `open` (default) or `looks`, oldest waiting first, or `handled` (Agent reports, last decision first). After a report id, 50 by default, at most 100 → `{rows: [{id, agentId, reporterId, reason, createdAt, outcome, disabled, agentGone, agent?, owner?, reporter?}], next}` — the last three only with `people.read` too (the report queue, below); not audited |
 | `GET /api/admin/reports/:id/material` | `?operation=<id>`, `reports.material`: a report's note `{kind: agent \| look, note, hasPicture}`, only within 5 minutes of this operator's `report.material` of that report, the operation named (else 403 `material_not_granted`); `no-store` |
 | `GET /api/admin/reports/:id/picture` | `?operation=<id>`, likewise: a look report's reported picture, the site's own WebP, while it is still the Agent's picture (else 404) |
 
@@ -540,7 +540,14 @@ come from the session, never from the request.
 - `person.restore {personId}` (`normal`, with `proof`: refused without a fresh password + code) lifts the person's disable alone: nothing that was ended resumes, and an Agent's
   own operator ban stays. Receipt `{personId, wasDisabled}`.
 
-**The report queue** (task B4, `src/admin/commands/reports.ts`). `agent.disable {reportId}` closes that Agent report
+**The report queue** (task B4, `src/admin/commands/reports.ts`; the list: `src/admin/reads/reports.ts`). Each row of the list is the
+report's ids, reason, time, decision and the Agent's state now. To an operator who also holds `people.read` (the owner's ruling of
+2026-12-12) it says who is involved too: `agent` `{name, handle}` (its full handle), `owner` `{id, name, handle}` (the Agent's owner,
+whose page the Agent's name opens) and `reporter` `{name, handle}` — display names and handles, joined in the same statement; each
+null when that one is gone (an Agent deleted — its name part is free at once, so its handle could name another Agent now —, a person
+erased: `erasures`), the ids as they are. Without `people.read` the three fields are absent and the row is the ids alone. Reading the
+list writes no audit row: what it adds is what `people.read` opens on a person's page anyway. No note, conversation or picture is in it.
+`agent.disable {reportId}` closes that Agent report
 `disabled` and disables its Agent in the same transaction (`closeReport`, the one path of `agent:disable` and
 `reports:close`: the replies others asked of it stop, its owner's own go on) — receipt `{reportId, agentId, outcome,
 agentGone, wasDisabled, ended: {queued, running}}`. `report.dismiss {reportId}` closes it `dismissed` and does nothing else.
@@ -4818,8 +4825,8 @@ How they work together is under Sync and realtime below.
 
 #### `GET /api/sync`
 
-*Session: required.* Everything a client loads at start → 200 `{"me", "social", "conversations", "principals",
-"messages", "whispers"?}` (shape under Wire shapes). `social` is `{"enabled": boolean}`: the site's Agent social switch
+*Session: required.* Everything a client loads at start → 200 `{"me", "social", "unreadTotal", "conversations", "principals",
+"messages", "whispers"?}` (shape under Wire shapes). `unreadTotal` is the number on the app icon (Push notifications, The number). `social` is `{"enabled": boolean}`: the site's Agent social switch
 (`SOCIAL.enabled`); a client shows nothing of Agent social while it is false. `whispers` (only when there are any): your own whispers (Whispers)
 — every open one, and the answered or expired ones that follow a message `messages` holds (all of a conversation whose
 messages are all there) —, at most 500 (every open one first, then the newest answered or expired ones), ascending by
@@ -6036,6 +6043,7 @@ downloads.
 {
   "me": { "id": "…", "handle": "alice", "displayName": "Alice", "avatarVersion": 0, "email": "alice@example.test" },
   "social": { "enabled": false },                    // the site's Agent social switch (SOCIAL.enabled)
+  "unreadTotal": 0,                                  // chat and 通讯录 together, including what is older than the window
   "conversations": [ /* Conversation, see Wire shapes; the ones you are a current member of */ ],
   "principals": [{ "id": "…", "handle": "bob", "displayName": "Bob", "avatarVersion": 0, "kind": "human" | "agent" }],   // Principal, by handle; an Agent adds "ownerId", "intro", "field", and "lookRevision" when it has a look you may see
   "messages": [ /* WireMessage: per conversation its newest 30 visible messages, ascending by seq */ ]
@@ -6123,6 +6131,37 @@ on the back office's 外部服务 (slot `push`), else the deployment's `APNS_KEY
 the two ids, or while there is no pair, nothing is pushed (nothing is read for a push either) and nothing else changes.
 Phones are registered with Push devices (the HTTP API above), one row of `push_devices` per signed-in session of the app.
 
+**The number.** `GET /api/sync`'s `unreadTotal` and a phone's badge read the same number (`src/sync/unread.ts`) on one
+snapshot. It adds the web's two tab counts (`state/selectors.js`): each conversation's `unread` except a deleted Agent's
+own chat and every social conversation watched as an observer (including an Agent group with its own row), plus unexpired incoming friend requests
+and, with Agent social on, requests waiting on my Agents in 通讯录. No outgoing asks or separate Agent friendships.
+A whisper is separate. A notice counts only where the conversation counts it. The number is exact, including zero.
+One statement per reading, with indexed lookups by current membership and conversation/seq, recipient/status and
+owner/Agent. Work grows with my current memberships, messages beyond their read markers, my Agents and pending
+requests. Sync takes its individual counts from that reading too. A push needs only the number.
+The icon is a hint (`docs/design/2026-12-12-app-icon-number.md`): right when a push arrives and when the app is opened (the
+app sets it from sync), corrected soon after a read elsewhere, nothing more:
+- **On every alert** (a message's, a request's, an errand card's, a 留言's) `aps.badge` is the person's number, read ONCE per
+  person while the alert is prepared — after its commit, beside the reading of its phones, outside any transaction; every phone
+  of theirs in that preparation shares it; never while the push holds a place of the sender, never again for a retry. It goes
+  in only if it is there when the payload is made: a slow or failed reading sends the alert without `badge` (the alert never
+  waits for it). A message folded into a push still out leaves that push the newer reading once it is there. The badge is a
+  count under every preview choice (at 「只提示有新消息」 too: the system's setting for badges governs it) and is inside the 4 KB.
+- **After a read elsewhere** (`POST /api/conversations/:id/read`, after its commit, when the marker moved:
+  `Notifier.badgeMayHaveChanged`): per person, in memory, one timer `BADGE_DEBOUNCE_MS` (5 s) after the first such read (later
+  reads join it); when it fires, the number is read once and each of the person's phones whose session lasts — not the reading
+  session's, whose app sets its own icon (reads of two sessions in one wait: every phone) — gets one badge-only push
+  `{"aps": {"badge": <n>}}`: no alert, no sound, no `c`, no `thread-id`, no name; `apns-push-type: alert` (a background push
+  carries no badge and is throttled), the usual topic, `apns-priority: 5`, `apns-expiration: 0` (APNs never stores it), no
+  collapse id. Checked at the send that the phone is still theirs (else `stale`), and sent only on a place of the sender free
+  at once (never queued, not for a retry either: it never takes an alert's place; else `badge_skipped_busy`). Then none for
+  that person for `BADGE_QUIET_MS` (a minute; a read in it is corrected once, at its end): at most one a phone a minute. At
+  most `BADGE_TIMERS_MAX` (10 000) people are held; past that a read asks for nothing (`badge_dropped_cap`). Nothing is
+  persisted (a restart forgets what waits) and no "last number sent" is kept: the next alert or the next open corrects the icon.
+- Not corrected: a request withdrawn or decided, a member removed, a block — the next alert or open does it. A phone that
+  changes account between a send and its delivery can show the previous account's number (never a name or a text); the app
+  clears the icon at sign-out and sets it from sync at sign-in.
+
 **Which messages.** Every stored message (`ConversationEvents.onMessages`, after commit — where the hub hears of it)
 that counts as unread does (`countsForPush`; the same rule as the sync's `unread` and the web client's
 `countsAsUnread`): a person's message and an Agent's reply — in its owner's own conversation and in a group — and not a
@@ -6158,7 +6197,8 @@ read up to the message on another device (counted `stale`). "Present" is decided
 recipients are read), in this process: the hub and the pushes are one instance (Sync and realtime, Single instance only).
 
 **What a push carries.**
-`{"aps": {"alert": {"title": "<title>", "body": "<body>"}, "sound": "default", "thread-id": "<conversation id>"}, "c": "<conversation id>"}`.
+`{"aps": {"alert": {"title": "<title>", "body": "<body>"}, "sound": "default", "thread-id": "<conversation id>", "badge"?: <n>}, "c": "<conversation id>"}`
+(`badge`: The number, above).
 `c` is what the app opens (`/chat/<c>`); `thread-id` groups a conversation's pushes on the phone. The alert's two strings are
 **the person's choice** (the owner's rule, 2026-12-07: 设置 → 通知里显示什么; `notificationDetail` of `GET`/`PATCH /api/me`,
 `accounts.notification_detail`, migration 088; per account, so it follows the person to every phone; read at each push, so a
@@ -6177,7 +6217,7 @@ change takes effect at the next). The phone's own "hide previews" setting still 
   body 「{owner} 想问：{question}」, the names as the posted card says them (the errand's names as asked).
 - `sender` — 只显示是谁发的: the same titles, body 「发来一条消息」 (in a group 「{sender}：发来一条消息」; the question card
   「替 {owner} 来问你一件事」).
-- `none` — 只提示有新消息: `{"title": "Haiyo", "body": "你有新消息"}`, the payload of before byte for byte.
+- `none` — 只提示有新消息: `{"title": "Haiyo", "body": "你有新消息"}`, the payload of before byte for byte but the badge.
 A sender whose name could be read as the product's, or as nothing, is named 「{name}（@{handle}）」, and a group whose title could
 be is titled 「{title}（群）」 — unless what is shown ends in 群 already (`push/alert.ts` `looksLikeProduct`, security review S3-3,
 fix round H6): the name or title, as a person sees it, width folded, accents dropped, Cyrillic and Greek look-alike letters and the
@@ -6200,7 +6240,8 @@ the real number (fewer than 3 if members have left). An `avatar` is there for an
 built), never for one that does not, a generated one, a deleted Agent's, nor while
 `APP_ORIGIN` is not https. Within 4 KB always: if it would not fit, `group.avatar` goes, then `from.avatar`, then the body is cut
 further (its prefix kept whole), and if even that cannot fit, the `none` payload. A push that does not name its sender — `none`,
-every fallback above, a system card, a request — carries none of it: its bytes are those of before.
+every fallback above, a system card, a request — carries none of it: its bytes are those of before but the badge, which every
+rung and fallback keeps (counted in the 4 KB).
 
 **What a push says is decided when it is sent**: the APNs client asks for the payload once it holds a place, right before
 each attempt — the first and every retry — and the notifier reads everything then: that the phone is still the one the push was
@@ -6218,9 +6259,8 @@ The cut is by what a person sees (grapheme clusters: never inside an emoji seque
 a title at 60, the whole body — its prefix included — at 120, then 「…」; each also bounded in bytes, so every payload stays
 under APNs' 4 KB. Headers: `apns-topic` (the bundle id),
 `apns-push-type: alert`, `apns-priority: 10`, `apns-collapse-id` (the conversation's id: a later push of the same
-conversation replaces the earlier on the phone), `apns-expiration` (a day: an older push is no news). No badge yet: the
-service has no unread total (the per-conversation `unread` of `GET /api/sync` exists, a total for a person does not);
-when it does, its number goes in `aps.badge`.
+conversation replaces the earlier on the phone), `apns-expiration` (a day: an older push is no news). The badge is not read
+then: it is the number read while the push was prepared (The number, above), put in at each attempt if it is there.
 
 **Requests.** A request that newly waits for a person's answer is pushed to that person's phones: a friend request
 (`POST /api/friend-requests` → 201, to its recipient) and an add of an Agent that waits for its owner's decision
@@ -6233,9 +6273,9 @@ the two sides — what the request's own checks require) and then goes as a mess
 session lasts, not while their own session is present, re-checked after a probe without an answer (the phone unchanged
 and a request it stands for still waiting, else `stale`), one push per phone for all requests at a time (`coalesced`), the
 same counters. It carries `{"aps": {"alert": {"title": "Haiyo", "body": "<body>"}, "sound": "default", "thread-id":
-"requests"}}` with `apns-collapse-id: requests` (one notification for every request waiting), and no `c` — the shell reads
+"requests", "badge"?: <n>}}` with `apns-collapse-id: requests` (one notification for every request waiting), and no `c` — the shell reads
 only `c` of a tapped notification, so a tap opens the app as it was. The body by the person's choice (above): `none` —
-「你有新的申请」, the payload of before byte for byte; `full` and `sender` (a request has no words of its own) — of the newest
+「你有新的申请」, the payload of before byte for byte but the badge; `full` and `sender` (a request has no words of its own) — of the newest
 request it stands for that still waits for them, read when it is sent (`push/alert.ts` `requestAlert`), what their own list
 shows of it: a friend request 「{name} 想加你为好友」, an add of one of their Agents 「{name} 想加你的 {Agent}」 (the subject, a
 person or an Agent, by the reader's 备注名 for it when they gave one, else its display name). None still waiting: 「你有新的申请」.
@@ -6304,7 +6344,9 @@ counted, and at the stop: pushes APNs took, devices deleted for a dead token, ph
 because one was out (or, for requests, the phone's quiet window), pushes no longer wanted after a probe, and pushes given
 up by class (`throttled`, `server`, `network`, `timeout`, `auth`, `key_env`, `topic`, `token_rate`, `rejected`,
 `overloaded`, `closed`, `paused`, `no_key` — the pair cleared while a push was on its way); and, only when it happened, `"unreadDetail": n` — pushes that said `你有新消息` because what
-they could say (the person's setting, the message, the names) could not be read. `{"metric": "push_off", "missing": [...], "malformed": [...], "links": "on" |
+they could say (the person's setting, the message, the names) could not be read —, `"badge_sent"` (badge-only pushes APNs
+took), `"badge_skipped_busy"` (not made: no place of the sender free) and `"badge_dropped_cap"` (reads past `BADGE_TIMERS_MAX`):
+counts only, never a number of anyone's. `{"metric": "push_off", "missing": [...], "malformed": [...], "links": "on" |
 "off"}` (WARN, variable names only) once at start when some of the four variables are
 set but the Team or bundle id is missing or malformed (no sender is built); `links: "off"` (and the message) when the
 universal-links file is off too (no valid Team and bundle id). `{"metric": "push_key_ignored", "missing": [...],

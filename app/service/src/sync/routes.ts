@@ -78,6 +78,7 @@ export const conversationEntrySchema = z.object({
 });
 
 const syncResponse = z.object({
+  unreadTotal: z.number().int().nonnegative(),
   me: z.object({ id: z.string(), handle: z.string(), displayName: z.string(), avatarVersion: z.number(), email: z.string() }),
   // The site's Agent social switch.
   social: z.object({ enabled: z.boolean(), groups: z.literal(true).optional() }),

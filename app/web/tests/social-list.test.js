@@ -58,6 +58,13 @@ function view(conversations, messages = [], social = { enabled: true }) {
 }
 
 describe("the main list and the unread total", () => {
+  it("a group I only watch keeps its row and its unread count without adding to the tab", () => {
+    const chat = watched(1);
+    const state = view([{ ...chat, social: { ...chat.social, kind: "group" } }, visiting(2)]);
+    expect(listedConvs(state).find((c) => c.id === chat.id)?.unread).toBe(3);
+    expect(unreadTotal(state)).toBe(2);
+  });
+
   it("a conversation I watch is out of the list and the total, even with 3 unread; one I speak in is an ordinary row", () => {
     const state = view([watched(1), visiting(2), group("00000000-0000-4000-8000-0000000000c1")]);
     expect(isObserved(state.convs[sid(1)])).toBe(true);

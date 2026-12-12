@@ -147,6 +147,7 @@ describe("GET /api/sync", () => {
       json: {
         me: { id: n.id, handle: n.handle, displayName: "newbie", avatarVersion: 0, email: n.email },
         social: { enabled: false },
+        unreadTotal: 0,
         conversations: [],
         principals: [{ id: n.id, handle: n.handle, displayName: "newbie", avatarVersion: 0, kind: "human" }],
         messages: [],
@@ -206,7 +207,9 @@ describe("GET /api/sync", () => {
 
     const conv = async (who: Actor) => (await sync(who)).json.conversations.find((x: any) => x.id === dm);
     expect(await conv(b)).toMatchObject({ unread: 3, readSeq: 0, lastSeq: 4, peerReadSeq: 0 });
+    expect((await sync(b)).json.unreadTotal).toBe(3);
     expect((await markRead(b, dm, 2)).status).toBe(200);
+    expect((await sync(b)).json.unreadTotal).toBe(1);
     expect(await conv(b)).toMatchObject({ unread: 1, readSeq: 2 });
     expect(await conv(a)).toMatchObject({ unread: 1, readSeq: 0, peerReadSeq: 2 });
 
@@ -245,6 +248,7 @@ describe("GET /api/sync", () => {
     const s = (await sync(b)).json;
     expect(s.messages.map((m: any) => m.seq)).toEqual(Array.from({ length: 30 }, (_, i) => i + 86));
     expect(s.conversations[0]).toMatchObject({ lastSeq: 115, unread: 115 });
+    expect(s.unreadTotal).toBe(115);
   });
 });
 

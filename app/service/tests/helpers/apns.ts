@@ -35,6 +35,17 @@ export interface FakeApns {
 }
 
 /**
+ * A payload with its `aps.badge` taken out, for a test that compares what an alert says. Whether an alert carries the number depends on
+ * timing — it is read while the push is prepared and goes in only if it is there when the payload is made (src/push/notify.ts) — so the
+ * number is looked at on its own (tests/push-badge.test.ts).
+ */
+export function unbadged(body: string): string {
+  const payload = JSON.parse(body) as { aps?: { badge?: unknown } };
+  if (payload.aps) delete payload.aps.badge;
+  return JSON.stringify(payload);
+}
+
+/**
  * A scripted stand-in for APNs (no network: a local HTTP/2 server on 127.0.0.1). It answers like APNs does: `:status`,
  * an `apns-id`, and for a failure a JSON body `{"reason": …}` (410 adds `timestamp`).
  */

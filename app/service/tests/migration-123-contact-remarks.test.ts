@@ -99,6 +99,7 @@ describe("123: 备注名", () => {
       // This code on the older schema: every read that names someone answers, by their own name.
       const sync = await api(app, owner, "GET", "/api/sync");
       expect(sync.status).toBe(200);
+      expect(sync.json.unreadTotal).toBe(1); // The group message counts on this schema too, before Agent groups (128).
       expect(nameOf(sync.json.principals, friend.id)).toEqual(expect.not.objectContaining({ remark: expect.anything() }));
       const page = await api(app, owner, "GET", `/api/conversations/${g}/messages`);
       expect(page.status).toBe(200);

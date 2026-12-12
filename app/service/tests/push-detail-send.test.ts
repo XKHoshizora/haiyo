@@ -11,7 +11,7 @@ import { getNotificationDetail } from "../src/push/detail.ts";
 import { createNotifier } from "../src/push/notify.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
-import { fakeApns, type FakeApns } from "./helpers/apns.ts";
+import { fakeApns, unbadged, type FakeApns } from "./helpers/apns.ts";
 import { useApp } from "./helpers/harness.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 import { closeAllSockets } from "./helpers/ws.ts";
@@ -204,7 +204,7 @@ describe("A — what a push says is decided when it is sent", () => {
     answer({ status: 500, reason: "InternalServerError" });
     await app.push.idle();
     expect(to(token)).toHaveLength(2);
-    expect(to(token)[1]!.body).toBe(today(conversationId));
+    expect(unbadged(to(token)[1]!.body)).toBe(today(conversationId));
   });
 
   test("two messages coalesced into one push: it says the second", async () => {
@@ -231,7 +231,7 @@ describe("A — what a push says is decided when it is sent", () => {
     await queued();
     await db.query("delete from messages where conversation_id = $1 and seq = $2", [conversationId, seq]);
     await slot.release();
-    expect(to(token).map((r) => r.body)).toEqual([today(conversationId)]);
+    expect(to(token).map((r) => unbadged(r.body))).toEqual([today(conversationId)]);
   });
 
   test("a request withdrawn while its push waits: today's sentence", async () => {
@@ -244,7 +244,7 @@ describe("A — what a push says is decided when it is sent", () => {
     await queued();
     expect((await api(app, a, "POST", `/api/friend-requests/${sent.json.id}/withdraw`)).status).toBeLessThan(300);
     await slot.release();
-    expect(to(token).map((r) => r.body)).toEqual([todayRequest]);
+    expect(to(token).map((r) => unbadged(r.body))).toEqual([todayRequest]);
   });
 });
 
@@ -259,7 +259,7 @@ describe("B — a block is read at send time", () => {
     await queued();
     expect((await api(app, b, "PUT", `/api/blocks/${a.id}`)).status).toBe(200);
     await slot.release();
-    for (const r of to(token)) expect(r.body).toBe(today(g));
+    for (const r of to(token)) expect(unbadged(r.body)).toBe(today(g));
   });
 
   test("the sender blocks the receiver while the push waits: no name and no text", async () => {
@@ -272,7 +272,7 @@ describe("B — a block is read at send time", () => {
     await queued();
     expect((await api(app, a, "PUT", `/api/blocks/${b.id}`)).status).toBe(200);
     await slot.release();
-    for (const r of to(token)) expect(r.body).toBe(today(g));
+    for (const r of to(token)) expect(unbadged(r.body)).toBe(today(g));
   });
 
   test("a block on the Agent itself (not its owner) in a shared group: its message's push says no name and no text", async () => {
@@ -287,7 +287,7 @@ describe("B — a block is read at send time", () => {
     fake.apns!.reset();
     await posted(g, agent.id, { text: "CANARY-AGENT-BLOCKED" });
     // Who is pushed is as it was (the owner is not blocked); what it says is nothing of the Agent.
-    expect(to(token).map((r) => r.body)).toEqual([today(g)]);
+    expect(to(token).map((r) => unbadged(r.body))).toEqual([today(g)]);
   });
 });
 
@@ -437,7 +437,7 @@ describe("F — a setting that cannot be read is the generic push, counted", () 
     );
     events.publish({ messages: rows.map(toStored), conversations: [] }, app.log);
     await notifier.idle();
-    expect(to(token).map((r) => r.body)).toEqual([today(conversationId)]);
+    expect(to(token).map((r) => unbadged(r.body))).toEqual([today(conversationId)]);
     const stats = notifier.flush();
     expect(stats.unreadDetail).toBe(1);
     await notifier.close();

@@ -4,7 +4,7 @@ import { createApnsClient, type ApnsClient } from "../src/push/apns.ts";
 import { PRESENCE_PROBE_MS, REQUEST_PUSH_BODY, REQUEST_QUIET_MS, REQUESTS_COLLAPSE_ID } from "../src/push/notify.ts";
 import { api, befriend, cookieHeaderFrom, signIn, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
-import { fakeApns, type FakeApns } from "./helpers/apns.ts";
+import { fakeApns, unbadged, type FakeApns } from "./helpers/apns.ts";
 import { useApp } from "./helpers/harness.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 import { closeAllSockets, connect, issueTicket, rawUpgrade, type RawSocket } from "./helpers/ws.ts";
@@ -112,7 +112,7 @@ describe("what is pushed, to whom, and what it carries", () => {
     expect(pushedTo()).toEqual([tb]);
     expect(pushedTo()).not.toContain(ta);
     const r = requests()[0]!;
-    expect(JSON.parse(r.body)).toEqual(PAYLOAD);
+    expect(JSON.parse(unbadged(r.body))).toEqual(PAYLOAD);
     expect(REQUEST_PUSH_BODY).toBe("你有新的申请");
     expect(r.headers["apns-collapse-id"]).toBe("requests");
     const everything = JSON.stringify({ body: r.body, headers: r.headers });
@@ -140,7 +140,7 @@ describe("what is pushed, to whom, and what it carries", () => {
     expect(pushedTo()).toEqual([tOwner]);
     expect(pushedTo()).not.toContain(tVisitor);
     const r = requests()[0]!;
-    expect(JSON.parse(r.body)).toEqual(PAYLOAD);
+    expect(JSON.parse(unbadged(r.body))).toEqual(PAYLOAD);
     expect(r.headers["apns-collapse-id"]).toBe("requests");
     const everything = JSON.stringify({ body: r.body, headers: r.headers });
     for (const canary of ["rqcanarybot", agentId, visitor.handle, visitor.id, owner.id]) expect([canary, everything.includes(canary)]).toEqual([canary, false]);

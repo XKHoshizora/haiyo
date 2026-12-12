@@ -6,7 +6,7 @@ import { createApnsClient, type ApnsClient } from "../src/push/apns.ts";
 import { countsForPush, PRESENCE_PROBE_MS, PUSH_BODY } from "../src/push/notify.ts";
 import { api, befriend, cookieHeaderFrom, group, signIn, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
-import { fakeApns, type FakeApns } from "./helpers/apns.ts";
+import { fakeApns, unbadged, type FakeApns } from "./helpers/apns.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { APP_ORIGIN, closeAllSockets, connect, issueTicket, listen, type TestSocket } from "./helpers/ws.ts";
@@ -156,7 +156,7 @@ describe("what a push carries", () => {
     await say(a, conversationId, text);
     expect(pushedTo()).toEqual([token]);
     const r = requests()[0]!;
-    expect(JSON.parse(r.body)).toEqual({ aps: { alert: { title: "Haiyo", body: PUSH_BODY }, sound: "default", "thread-id": conversationId }, c: conversationId });
+    expect(JSON.parse(unbadged(r.body))).toEqual({ aps: { alert: { title: "Haiyo", body: PUSH_BODY }, sound: "default", "thread-id": conversationId }, c: conversationId });
     expect(PUSH_BODY).toBe("你有新消息");
     expect(r.headers["apns-collapse-id"]).toBe(conversationId);
     const everything = JSON.stringify({ body: r.body, headers: r.headers });
@@ -405,7 +405,7 @@ describe("what is pushed and to whom", () => {
     expect(await app.agentWorker.runOnce()).toBe(true);
     await app.push.idle();
     expect(pushedTo()).toEqual([token]);
-    expect(JSON.parse(requests()[0]!.body)).toEqual({ aps: { alert: { title: "Haiyo", body: PUSH_BODY }, sound: "default", "thread-id": agent.conversationId }, c: agent.conversationId });
+    expect(JSON.parse(unbadged(requests()[0]!.body))).toEqual({ aps: { alert: { title: "Haiyo", body: PUSH_BODY }, sound: "default", "thread-id": agent.conversationId }, c: agent.conversationId });
     expect(JSON.stringify(requests()[0])).not.toContain("CANARY");
   });
 

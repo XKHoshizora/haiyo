@@ -316,6 +316,8 @@ export interface BuildOptions {
   pushTimer?: false;
   /** The clock of the push's quiet windows (src/push/notify.ts `REQUEST_QUIET_MS`), default `Date.now`. Tests: the harness's clock. */
   pushNow?: () => number;
+  /** The timers of the push's badge corrections (src/push/notify.ts `badgeMayHaveChanged`), default `setTimeout`. Tests: the harness's clock. */
+  pushSetTimer?: (fn: () => void, ms: number) => { clear(): void };
   /**
    * The Agent social worker's own timer (src/memory/judge.ts `startNoteJudge`: the persona aid in ring 1a, the notes judge in ring
    * 1b; default every `OTHERS.judgePollMs`). Tests: `false` turns it off (`app.noteJudge.runOnce()` by hand), as the harness does,
@@ -885,7 +887,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   // A named push's avatars are signed links on the site's own origin (push/avatar-link.ts) — only an https one: the app's extension
   // fetches nothing else.
   const avatars = config.appOrigin.startsWith("https://") ? createPushAvatars({ blobs: deps.blobs, origin: config.appOrigin, secret: config.authSecret }) : undefined;
-  const push = createNotifier({ db: deps.db, apns: deps.apns, presence: app.realtime, conversations: deps.conversations, log: app.log, missing: config.apple.missing, malformed: config.apple.malformed, links: config.apple.app !== null, errandQuietMs: config.errands.pushQuietMinutes * 60_000, errandsEnabled: config.errands.enabled, read: config, ...(avatars ? { avatars } : {}), ...(options.pushTimer === false ? { everyMs: 0 } : {}), ...(options.pushNow ? { now: options.pushNow } : {}) });
+  const push = createNotifier({ db: deps.db, apns: deps.apns, presence: app.realtime, conversations: deps.conversations, log: app.log, missing: config.apple.missing, malformed: config.apple.malformed, links: config.apple.app !== null, errandQuietMs: config.errands.pushQuietMinutes * 60_000, errandsEnabled: config.errands.enabled, read: config, ...(avatars ? { avatars } : {}), ...(options.pushTimer === false ? { everyMs: 0 } : {}), ...(options.pushNow ? { now: options.pushNow } : {}), ...(options.pushSetTimer ? { setTimer: options.pushSetTimer } : {}) });
   app.decorate("push", push);
   app.addHook("onClose", () => push.close());
 

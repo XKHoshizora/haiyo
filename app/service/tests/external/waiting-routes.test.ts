@@ -14,7 +14,7 @@ import { createApnsClient, type ApnsClient } from "../../src/push/apns.ts";
 import { PUSH_BODY, pushPayload } from "../../src/push/notify.ts";
 import { api, group, signUp, type Actor } from "../helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
-import { fakeApns, type FakeApns } from "../helpers/apns.ts";
+import { fakeApns, unbadged, type FakeApns } from "../helpers/apns.ts";
 import { seedErrand, setOwed } from "../helpers/errands.ts";
 import { useApp } from "../helpers/harness.ts";
 
@@ -496,7 +496,7 @@ describe("the owner's push (push/notify.ts `waitingLeft`): of the Agent's inbox"
     await app.push.idle();
     const requests = fake.apns!.requests;
     expect(requests.map((r) => r.path.replace("/3/device/", ""))).toEqual([owners]);
-    expect(JSON.parse(requests[0]!.body)).toEqual(JSON.parse(pushPayload(w.x.conversationId)));
+    expect(JSON.parse(unbadged(requests[0]!.body))).toEqual(JSON.parse(pushPayload(w.x.conversationId)));
     expect(JSON.parse(requests[0]!.body).aps.alert.body).toBe(PUSH_BODY);
     expect(requests[0]!.headers["apns-collapse-id"]).toBe(w.x.conversationId);
     const everything = JSON.stringify(requests[0]);

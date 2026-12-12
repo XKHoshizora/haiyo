@@ -9,7 +9,7 @@ import { PUSH_BODY, REQUEST_PUSH_BODY } from "../src/push/notify.ts";
 import { WHISPER_KINDS, createWhisper } from "../src/whispers/store.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
-import { fakeApns, type FakeApns } from "./helpers/apns.ts";
+import { fakeApns, unbadged, type FakeApns } from "./helpers/apns.ts";
 import { useApp } from "./helpers/harness.ts";
 import { SOCIAL_ON, seedSocial } from "./helpers/social.ts";
 import { closeAllSockets } from "./helpers/ws.ts";
@@ -117,7 +117,7 @@ describe("what a message's push says", () => {
       fake.apns!.reset();
       await say(a, conversationId, "晚上七点 楼下见\n别迟到");
       expect(requests()).toHaveLength(1);
-      got[d] = requests()[0]!.body;
+      got[d] = unbadged(requests()[0]!.body);
       // Everything but the alert is as ever: the thread, the collapse id, `c`.
       expect(requests()[0]!.headers["apns-collapse-id"]).toBe(conversationId);
       expect(JSON.parse(got[d]!)).toMatchObject({ c: conversationId, aps: { "thread-id": conversationId, sound: "default" } });
@@ -139,7 +139,7 @@ describe("what a message's push says", () => {
       await choose(b, d);
       fake.apns!.reset();
       await say(a, g, "六点出发");
-      got[d] = requests()[0]!.body;
+      got[d] = unbadged(requests()[0]!.body);
     }
     expect(JSON.parse(got.full!).aps.alert).toEqual({ title: "周末爬山", body: "Zhou Ming：六点出发" });
     expect(JSON.parse(got.sender!).aps.alert).toEqual({ title: "周末爬山", body: "Zhou Ming：发来一条消息" });
@@ -168,7 +168,7 @@ describe("what a message's push says", () => {
       await posted(agent.conversationId, agent.id, { text: markdown });
       if (d === "full") expect(alerts()).toEqual([{ title: "小橘", body: "今天的安排 九点 开会 看 文档 和 代码" }]);
       if (d === "sender") expect(alerts()).toEqual([{ title: "小橘", body: "发来一条消息" }]);
-      if (d === "none") expect(requests()[0]!.body).toBe(today(agent.conversationId));
+      if (d === "none") expect(unbadged(requests()[0]!.body)).toBe(today(agent.conversationId));
     }
     const g = await group(app, b, "家里", [owner, await signUp(app, "nd_agent_c")]);
     expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
@@ -199,7 +199,7 @@ describe("what a message's push says", () => {
     await choose(b, "none");
     fake.apns!.reset();
     await posted(conversationId, a.id, { attachment: file(1, true) }, { kind: "file" });
-    expect(requests()[0]!.body).toBe(today(conversationId));
+    expect(unbadged(requests()[0]!.body)).toBe(today(conversationId));
   });
 
   test("an Agent's message in a social conversation that the wire does not draw as a question card (errands off here: no card is tagged) is an Agent's message as any; none as today", async () => {
@@ -219,7 +219,7 @@ describe("what a message's push says", () => {
       expect(requests()).toHaveLength(1);
       if (d === "full") expect(alerts()).toEqual([{ title: "阿助", body: "下周六你有空一起吃饭吗？" }]);
       if (d === "sender") expect(alerts()).toEqual([{ title: "阿助", body: "发来一条消息" }]);
-      if (d === "none") expect(requests()[0]!.body).toBe(today(s));
+      if (d === "none") expect(unbadged(requests()[0]!.body)).toBe(today(s));
     }
   });
 
@@ -350,7 +350,7 @@ describe("what a request's push says", () => {
       expect((await api(app, a, "POST", "/api/friend-requests", { handle: b.handle })).status).toBe(201);
       await app.push.idle();
       expect(requests()).toHaveLength(1);
-      got[d] = requests()[0]!.body;
+      got[d] = unbadged(requests()[0]!.body);
       expect(requests()[0]!.headers["apns-collapse-id"]).toBe("requests");
     }
     expect(JSON.parse(got.full!).aps.alert).toEqual({ title: "Haiyo", body: "Asker full 想加你为好友" });
@@ -372,7 +372,7 @@ describe("what a request's push says", () => {
       expect(await api(app, visitor, "POST", "/api/agent-contacts", { agentId: agent.id })).toMatchObject({ status: 202, json: { state: "requested" } });
       await app.push.idle();
       expect(requests()).toHaveLength(1);
-      got[d] = requests()[0]!.body;
+      got[d] = unbadged(requests()[0]!.body);
     }
     expect(JSON.parse(got.full!).aps.alert).toEqual({ title: "Haiyo", body: "Visitor full 想加你的 小橘" });
     expect(JSON.parse(got.sender!).aps.alert).toEqual({ title: "Haiyo", body: "Visitor sender 想加你的 小橘" });

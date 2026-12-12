@@ -5,7 +5,7 @@ import { createApnsClient, type ApnsClient } from "../src/push/apns.ts";
 import { PUSH_BODY } from "../src/push/notify.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
-import { fakeApns, type FakeApns } from "./helpers/apns.ts";
+import { fakeApns, unbadged, type FakeApns } from "./helpers/apns.ts";
 import { useApp } from "./helpers/harness.ts";
 import { SOCIAL_ON, seedSocial, seedSocialAgents } from "./helpers/social.ts";
 import { closeAllSockets } from "./helpers/ws.ts";
@@ -73,7 +73,7 @@ describe("pushes in a social conversation", () => {
     expect(requests()).toEqual([]);
     await posted(conversationId, agent.id, "CANARY-AGENT 你好呀");
     expect(pushedTo()).toEqual([tVisitor]);
-    expect(JSON.parse(requests()[0]!.body)).toEqual({ aps: { alert: { title: "Haiyo", body: PUSH_BODY }, sound: "default", "thread-id": conversationId }, c: conversationId });
+    expect(JSON.parse(unbadged(requests()[0]!.body))).toEqual({ aps: { alert: { title: "Haiyo", body: PUSH_BODY }, sound: "default", "thread-id": conversationId }, c: conversationId });
     fake.apns!.reset();
     await say(owner, conversationId, "CANARY-OWNER 我是主人");
     expect(pushedTo()).toEqual([tVisitor]);

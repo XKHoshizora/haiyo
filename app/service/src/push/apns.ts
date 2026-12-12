@@ -30,11 +30,11 @@ export const TOKEN_MIN_AGE_MS = 20 * 60_000;
  *
  * | status | reason                       | here                         | pauses         | a person can provoke it |
  * |--------|------------------------------|------------------------------|----------------|--------------------------|
- * | 400    | BadCollapseId                | rejected                     | nothing        | no: the conversation's uuid, 36 bytes |
+ * | 400    | BadCollapseId                | rejected                     | nothing        | no: the conversation's uuid, 36 bytes, or none |
  * | 400    | BadDeviceToken               | gone (device deleted)        | nothing        | own token only |
  * | 400    | BadExpirationDate            | rejected                     | nothing        | no: the server's clock |
  * | 400    | BadMessageId                 | rejected                     | nothing        | no: no `apns-id` is sent |
- * | 400    | BadPriority                  | rejected                     | nothing        | no: fixed 10 |
+ * | 400    | BadPriority                  | rejected                     | nothing        | no: 10, or 5 for a badge-only push |
  * | 400    | BadTopic                     | topic                        | the host       | no (configuration); a picked host: own |
  * | 400    | DeviceTokenNotForTopic       | topic                        | the token      | own token only |
  * | 400    | DuplicateHeaders             | rejected                     | nothing        | no: headers are the server's |
@@ -169,8 +169,14 @@ export type ApnsOutcome = { outcome: "sent" } | { outcome: "gone" } | { outcome:
 export interface ApnsNotification {
   token: string;
   env: PushEnv;
-  /** `apns-collapse-id` (at most 64 bytes): a later push with the same one replaces the earlier on the phone. */
-  collapseId: string;
+  /** `apns-collapse-id` (at most 64 bytes): a later push with the same one replaces the earlier on the phone. None: no header. */
+  collapseId?: string;
+  /**
+   * A badge-only push (push/notify.ts `badgeMayHaveChanged`): `apns-priority: 5` instead of 10 and `apns-expiration: 0` instead of a
+   * day (APNs tries once and never stores it for a phone that is off), and only on a place free at once — never queued, for the first
+   * attempt or a retry: `overloaded` at once instead, so that it never takes an alert's place.
+   */
+  spare?: true;
   /**
    * The JSON payload (at most 4 KB): as it is sent, or what makes it — called once a place is held, right before each attempt, the
    * first and every retry (push/notify.ts: what a push says is decided when it is sent). It must not reject; if it does, the push
@@ -415,9 +421,9 @@ export function createApnsClient(options: ApnsOptions): ApnsClient {
           authorization: `bearer ${jwt}`,
           "apns-topic": options.topic,
           "apns-push-type": "alert",
-          "apns-priority": "10",
-          "apns-collapse-id": n.collapseId,
-          "apns-expiration": String(Math.floor(now() / 1000) + EXPIRY_S),
+          "apns-priority": n.spare ? "5" : "10",
+          ...(n.collapseId === undefined ? {} : { "apns-collapse-id": n.collapseId }),
+          "apns-expiration": n.spare ? "0" : String(Math.floor(now() / 1000) + EXPIRY_S),
           "content-type": "application/json",
         });
       } catch {
@@ -470,12 +476,13 @@ export function createApnsClient(options: ApnsOptions): ApnsClient {
     });
   }
 
-  async function slot(): Promise<boolean> {
+  /** A place: at once while one is free, else in the queue (not a `spare` push: none for it). */
+  async function slot(spare = false): Promise<boolean> {
     if (inFlight < maxInFlight) {
       inFlight++;
       return true;
     }
-    if (queue.length >= maxQueued) return false;
+    if (spare || queue.length >= maxQueued) return false;
     await new Promise<void>((resolve) => queue.push(resolve));
     return true; // the place is handed over by `release`
   }
@@ -591,13 +598,13 @@ export function createApnsClient(options: ApnsOptions): ApnsClient {
       // The pair in effect before the pause check (a pause of the pair before it is cleared by the change).
       if (inEffect() === null) return { outcome: "failed", why: "no_key" };
       if (paused(n)) return { outcome: "failed", why: "paused" };
-      if (!(await slot())) return { outcome: "failed", why: "overloaded" };
+      if (!(await slot(n.spare))) return { outcome: "failed", why: "overloaded" };
       let holding = true;
       const waitOutside = async (ms: number): Promise<"ok" | "closed" | "overloaded"> => {
         release();
         holding = false;
         if (!(await pause(ms))) return "closed";
-        if (!(await slot())) return "overloaded";
+        if (!(await slot(n.spare))) return "overloaded";
         holding = true;
         return closed ? "closed" : "ok";
       };

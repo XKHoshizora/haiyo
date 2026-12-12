@@ -1,5 +1,6 @@
 import type { FastifyBaseLogger } from "fastify";
 import { PRODUCT_NAME } from "../brand.ts";
+import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import { visibleJoin } from "../conversations/store.ts";
 import type { Db } from "../db.ts";
@@ -7,6 +8,7 @@ import type { StoredMessage } from "../messages/model.ts";
 import type { ReadConfig } from "../messages/read.ts";
 import { socialPlaceSql } from "../social/place.ts";
 import { blockedEitherWay } from "../social/relations.ts";
+import { unreadTotal } from "../sync/unread.ts";
 import { namedMessage, requestAlert, type Alert, type NamedAlert } from "./alert.ts";
 import { CLOSE_GRACE_MS, CONFIGURATION_FAILURES, type ApnsClient, type ApnsFailure } from "./apns.ts";
 import type { AvatarKind } from "./avatar-link.ts";
@@ -54,6 +56,16 @@ const SUMMARY_EVERY_MS = 10 * 60_000;
  */
 export const STOP_WAIT_MS = 5_000;
 
+/**
+ * The number on the app icon after a read elsewhere (docs/design/2026-12-12-app-icon-number.md, part 3): the person's phones are
+ * corrected this long after the first read that asks for it (later reads join it), and then not again for `BADGE_QUIET_MS` (a read
+ * meanwhile is corrected once, at its end). At most `BADGE_TIMERS_MAX` people are held so; past it a read asks for nothing — the
+ * next alert or the next open of the app sets the icon.
+ */
+export const BADGE_DEBOUNCE_MS = 5_000;
+export const BADGE_QUIET_MS = 60_000;
+export const BADGE_TIMERS_MAX = 10_000;
+
 /** What each configuration refusal tells the operator to check (said once per process, class and host). */
 const CONFIGURATION_ADVICE: Readonly<Record<string, (host: string) => string>> = {
   auth: (host) =>
@@ -65,14 +77,26 @@ const CONFIGURATION_ADVICE: Readonly<Record<string, (host: string) => string>> =
   token_rate: (host) => `APNs (${host}) says the provider token was renewed too often (restarts in a row?); pushes to ${host} pause and are tried again later`,
 };
 
+/** `aps.badge` when there is a number (sync/unread.ts, read while the alert was prepared), else nothing. */
+const badged = (badge: number | undefined): { badge?: number } => (badge === undefined ? {} : { badge });
+
 /**
  * A push's payload: the alert (by default the product's name and `PUSH_BODY`, content-free; at the person's `full` or `sender` what
  * push/alert.ts `messageAlert` says), the conversation's id to open it (`c`, what the shell turns into `haiyo:open {path: "/chat/<c>"}`)
  * and to group the conversation's pushes on the phone (`thread-id`). Only the alert's two strings differ between the settings; the
- * rest is the same bytes. No badge: the service has no unread total yet (S6); when it does, its number goes in `aps.badge`.
+ * rest is the same bytes. `aps.badge`: the person's number on the app icon (sync/unread.ts `unreadTotal`) when it was read by the time
+ * the payload is made — a count, under every setting; absent when it was not (the alert never waits for it).
  */
-export function pushPayload(conversationId: string, alert: Alert = { title: PRODUCT_NAME, body: PUSH_BODY }): string {
-  return JSON.stringify({ aps: { alert: { title: alert.title, body: alert.body }, sound: "default", "thread-id": conversationId }, c: conversationId });
+export function pushPayload(conversationId: string, alert: Alert = { title: PRODUCT_NAME, body: PUSH_BODY }, badge?: number): string {
+  return JSON.stringify({ aps: { alert: { title: alert.title, body: alert.body }, sound: "default", "thread-id": conversationId, ...badged(badge) }, c: conversationId });
+}
+
+/**
+ * A badge-only push (part 3: after a read elsewhere): the number and nothing else — no alert, no sound, no conversation, no name. An
+ * `alert` push without an alert (a background push would carry no badge and is throttled to a few an hour).
+ */
+export function badgePayload(badge: number): string {
+  return JSON.stringify({ aps: { badge } });
 }
 
 /**
@@ -91,12 +115,13 @@ export interface Identity {
  * a communication notification), `from`, `group` in a group, `mention: true` when the reader is mentioned (absent otherwise), an avatar
  * only when there is a link. Within APNs' 4 KB (`PUSH_PAYLOAD_BYTES`) whatever the names and the links: if it would not fit, `group.avatar`
  * goes, then `from.avatar`, then the body is cut further — its `prefix` (「{from.name}：」) kept whole, so the app strips exactly that — and
- * if even that cannot fit, the content-free payload: never an invalid one.
+ * if even that cannot fit, the content-free payload: never an invalid one. The badge (`pushPayload`) is in every one of them, counted in
+ * the 4 KB.
  */
-export function namedPayload(conversationId: string, alert: Alert & { prefix: string }, identity: Identity): string {
+export function namedPayload(conversationId: string, alert: Alert & { prefix: string }, identity: Identity, badge?: number): string {
   const build = (body: string, fromAvatar: string | null, groupAvatar: string | null): string =>
     JSON.stringify({
-      aps: { alert: { title: alert.title, body }, sound: "default", "thread-id": conversationId, "mutable-content": 1 },
+      aps: { alert: { title: alert.title, body }, sound: "default", "thread-id": conversationId, "mutable-content": 1, ...badged(badge) },
       c: conversationId,
       from: { id: identity.from.id, name: identity.from.name, ...(fromAvatar ? { avatar: fromAvatar } : {}) },
       ...(identity.group ? { group: { name: identity.group.name, ...(groupAvatar ? { avatar: groupAvatar } : {}), members: identity.group.members } } : {}),
@@ -121,17 +146,18 @@ export function namedPayload(conversationId: string, alert: Alert & { prefix: st
     const p = build(`${prefix}${rest}…`, null, null);
     if (rest !== "" && fits(p)) return p;
   }
-  return pushPayload(conversationId);
+  return pushPayload(conversationId, undefined, badge);
 }
 
 /**
  * The payload of a push about a request: the alert (by default the product's name and `REQUEST_PUSH_BODY`, nothing of who asks; at the
  * person's `full` or `sender` what push/alert.ts `requestAlert` says), and no `c` — there is no conversation to open. The shell reads
  * `c` alone of a tapped notification, as a conversation's id (docs/reviews/2026-11-24-ios-shell-review.md), and documents no other
- * address, so a tap on this one opens the app as it was: no field is added that the shell would need a new build to read.
+ * address, so a tap on this one opens the app as it was: no field is added that the shell would need a new build to read. `aps.badge` as
+ * `pushPayload`'s.
  */
-export function requestPushPayload(alert: Alert = { title: PRODUCT_NAME, body: REQUEST_PUSH_BODY }): string {
-  return JSON.stringify({ aps: { alert: { title: alert.title, body: alert.body }, sound: "default", "thread-id": REQUESTS_COLLAPSE_ID } });
+export function requestPushPayload(alert: Alert = { title: PRODUCT_NAME, body: REQUEST_PUSH_BODY }, badge?: number): string {
+  return JSON.stringify({ aps: { alert: { title: alert.title, body: alert.body }, sound: "default", "thread-id": REQUESTS_COLLAPSE_ID, ...badged(badge) } });
 }
 
 /**
@@ -176,6 +202,12 @@ export interface PushStats {
    * back, a timeout — or the message, the names, the request): never `full` by default. Only there when it happened.
    */
   unreadDetail?: number;
+  /** Badge-only pushes APNs took (part 3). Only there when it happened, as the two below. */
+  badge_sent?: number;
+  /** Badge-only pushes not made because the sender had no place free at once (they never take an alert's place). */
+  badge_skipped_busy?: number;
+  /** Reads that asked for a correction while `BADGE_TIMERS_MAX` people were held already: none was made. */
+  badge_dropped_cap?: number;
 }
 
 export interface Notifier {
@@ -215,6 +247,13 @@ export interface Notifier {
    */
   waitingLeft(n: { ownerId: string; agentId: string; noticeId: string }): void;
   /**
+   * A read moved the person's marker (the read route, after its commit, when it advanced): the number on their phones' icon may be
+   * lower now. Their phones — not the reading session's, which the app sets itself — are sent one badge-only push (`badgePayload`)
+   * `BADGE_DEBOUNCE_MS` after the first such call, then none for `BADGE_QUIET_MS` (a call meanwhile: one at its end). In memory only.
+   * Never throws, never waits. Nothing without APNs or once stopped.
+   */
+  badgeMayHaveChanged(principalId: string, sessionId: string): void;
+  /**
    * The stop: stops listening, closes the sender (its retry waits end at once), waits at most `STOP_WAIT_MS` for what is
    * under way, and writes the last counters. Again: nothing more.
    */
@@ -247,10 +286,15 @@ export interface NotifierDeps {
   /** Errands: `ERRANDS.enabled`. False: `errandReceived` pushes nothing (fix round 3, ruling 9). Default true. */
   errandsEnabled?: boolean;
   /**
-   * What a push reads a message with for its person (push/alert.ts `messageAlert`, through messages/read.ts `toWireForReaders`): the
-   * app's config. Default: no site model and errands and social off (a test's own notifier).
+   * What a push reads a message with for its person (push/alert.ts `messageAlert`, through messages/read.ts `toWireForReaders`), and the
+   * switches the badge is counted under (sync/unread.ts): the app's config. Default: no site model and errands and social off (a test's
+   * own notifier).
    */
-  read?: ReadConfig;
+  read?: ReadConfig & Partial<Pick<Config, "friends">>;
+  /** Tests only: what the badge reads (default sync/unread.ts `unreadTotal` under `read`). */
+  unreadTotal?: (principalId: string) => Promise<number>;
+  /** Tests only: the timers of `badgeMayHaveChanged` (default `setTimeout`, unref'd); the harness's clock. */
+  setTimer?: (fn: () => void, ms: number) => { clear(): void };
   /**
    * The signed links of a named push's avatars (push/avatar-link.ts `createPushAvatars`): a link, or null (none to give). Absent (a test's
    * own notifier, an APP_ORIGIN that is not https): no push carries an avatar; everything else of it is the same.
@@ -310,14 +354,14 @@ const phoneParams = (p: Phone): string[] => [p.id, p.sessionId, p.principalId, p
 interface PushKind<T extends Phone> {
   key(t: T): string;
   collapseId(t: T): string;
-  /** The payload with today's content-free alert (the person's `none`, and whenever nothing more can be said). */
-  payload(t: T): string;
+  /** The payload with today's content-free alert (the person's `none`, and whenever nothing more can be said), and the badge if any. */
+  payload(t: T, badge: number | undefined): string;
   /** What the alert says at the person's `full` or `sender`, read at the send (push/alert.ts); null: today's. */
   alert(db: Db, read: ReadConfig, t: T, detail: Exclude<NotificationDetail, "none">): Promise<Alert | NamedAlert | null>;
   /** The payload with that alert: the same bytes as `payload` but the alert's two strings. */
-  withAlert(t: T, alert: Alert): string;
+  withAlert(t: T, alert: Alert, badge: number | undefined): string;
   /** A kind whose alert may name its sender (a message's): the payload with who it names (`namedPayload`). */
-  named?(t: T, alert: NamedAlert, identity: Identity): string;
+  named?(t: T, alert: NamedAlert, identity: Identity, badge: number | undefined): string;
   absorb(out: T, later: T): void;
   stillWanted(db: Db, t: T): Promise<boolean>;
   quietMs?: number;
@@ -338,10 +382,10 @@ type MessageTarget = Phone & { conversationId: string; newestSeq: number; pushSe
 const MESSAGE_PUSH: PushKind<MessageTarget> = {
   key: (t) => t.conversationId,
   collapseId: (t) => t.conversationId,
-  payload: (t) => pushPayload(t.conversationId),
+  payload: (t, badge) => pushPayload(t.conversationId, undefined, badge),
   alert: (db, read, t, detail) => namedMessage(db, read, t.principalId, t.conversationId, t.pushSeq, detail),
-  withAlert: (t, alert) => pushPayload(t.conversationId, alert),
-  named: (t, alert, identity) => namedPayload(t.conversationId, alert, identity),
+  withAlert: (t, alert, badge) => pushPayload(t.conversationId, alert, badge),
+  named: (t, alert, identity, badge) => namedPayload(t.conversationId, alert, identity, badge),
   absorb(out, later) {
     out.newestSeq = Math.max(out.newestSeq, later.newestSeq);
     out.pushSeq = Math.max(out.pushSeq, later.pushSeq);
@@ -459,10 +503,10 @@ const REQUEST_PUSH: PushKind<RequestTarget> = {
   quietMs: REQUEST_QUIET_MS,
   key: () => REQUESTS_COLLAPSE_ID,
   collapseId: () => REQUESTS_COLLAPSE_ID,
-  payload: () => requestPushPayload(),
+  payload: (_t, badge) => requestPushPayload(undefined, badge),
   // A request has no words of its own: `full` and `sender` say the same (push/alert.ts `requestAlert`).
   alert: (db, _read, t) => requestAlert(db, t.principalId, t.requests),
-  withAlert: (_t, alert) => requestPushPayload(alert),
+  withAlert: (_t, alert, badge) => requestPushPayload(alert, badge),
   absorb(out, later) {
     out.requests.push(...later.requests);
   },
@@ -505,10 +549,10 @@ async function waitingTargets(db: Db, n: { ownerId: string; agentId: string; not
 const WAITING_PUSH: PushKind<WaitingTarget> = {
   key: (t) => `waiting:${t.agentId}`,
   collapseId: (t) => t.conversationId,
-  payload: (t) => pushPayload(t.conversationId),
+  payload: (t, badge) => pushPayload(t.conversationId, undefined, badge),
   // A 留言's notice says nothing of anyone's words at any setting (migration 088's choice is about messages and requests): today's alert.
   alert: async () => null,
-  withAlert: (t, alert) => pushPayload(t.conversationId, alert),
+  withAlert: (t, alert, badge) => pushPayload(t.conversationId, alert, badge),
   absorb() {},
   async stillWanted(db, t) {
     const { rowCount } = await db.query(
@@ -520,6 +564,35 @@ const WAITING_PUSH: PushKind<WaitingTarget> = {
 };
 
 /**
+ * The phones a badge-only push goes to (part 3): the person's, whose session still lasts, but the reading session's (`exclude`; null:
+ * every one) — that phone's app sets its own icon from what it reads.
+ */
+async function badgePhones(db: Db, principalId: string, exclude: string | null): Promise<Phone[]> {
+  const { rows } = await db.query<PhoneRow>(
+    `select ${PHONE_COLUMNS} from push_devices d ${LASTING_SESSION}
+      where d.principal_id = $1 and d.session_id is distinct from $2
+      order by d.id`,
+    [principalId, exclude],
+  );
+  return rows.map(phoneOf);
+}
+
+/**
+ * An alert's badge (part 2): the person's number, read ONCE while the alert is prepared — never while it is sent (`payloadOf` runs with a
+ * place of the sender held, and again for every retry). `value` once the reading is there; nothing if it failed or is not there yet.
+ */
+interface Badge {
+  readonly value: number | undefined;
+}
+
+/** `later` once it is there, `earlier` until then. */
+const newer = (later: Badge, earlier: Badge): Badge => ({
+  get value() {
+    return later.value ?? earlier.value;
+  },
+});
+
+/**
  * Pushes to phones (README "Push notifications"). Listens to every stored message (after its commit, as the hub does) and,
  * for those that count (`countsForPush`), pushes each target phone (`messageTargets`) unless its own session is present: it has an
  * open socket at the hub AND that socket answers a ping within `PRESENCE_PROBE_MS` (the page closes its socket when the app
@@ -529,6 +602,8 @@ const WAITING_PUSH: PushKind<WaitingTarget> = {
  * A request that newly waits for a person's answer (`requestWaiting`, called by its route after the commit) is pushed to that
  * person's phones the same way (`requestTargets`, `REQUEST_PUSH`), one push per phone for all requests at a time, and none
  * more to a phone within `REQUEST_QUIET_MS` of one that was sent to it.
+ * Every alert carries the person's number on the app icon (`aps.badge`, read once while it is prepared: `badgesOf`), and a read
+ * elsewhere corrects their other phones a little later with a badge-only push (`badgeMayHaveChanged`; docs/design/2026-12-12-app-icon-number.md).
  * A dead token (410, `BadDeviceToken`) deletes the device; a configuration refusal pauses pushes in the sender and is said
  * once per class. Never logs a token, a conversation's id, a request's, a person or any text: counters only (`flush`), every
  * `SUMMARY_EVERY_MS` and at the stop.
@@ -610,6 +685,29 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     );
     return (rowCount ?? 0) > 0;
   }
+  /** A person's number on the app icon (sync/unread.ts): one statement, outside any transaction. */
+  const numberOf = deps.unreadTotal ?? (async (principalId: string): Promise<number> => (await unreadTotal(db, principalId, read)).total);
+  /**
+   * The badges of one preparation (part 2): the first ask for a person starts the reading of their number (`numberOf`, on its own:
+   * `idle` and the stop wait for it, the alert never does); every phone of theirs in the same preparation shares it.
+   */
+  function badgesOf(): (principalId: string) => Badge {
+    const badges = new Map<string, Badge>();
+    return (principalId) => {
+      let badge = badges.get(principalId);
+      if (!badge) {
+        let value: number | undefined;
+        void start(numberOf(principalId).then((n) => void (value = n), () => undefined));
+        badge = {
+          get value() {
+            return value;
+          },
+        };
+        badges.set(principalId, badge);
+      }
+      return badge;
+    };
+  }
   /**
    * What the push says, decided when it is SENT: called by the APNs client once its place is held, right before each attempt — the
    * first and every retry (apns.ts `ApnsNotification.payload`) — so nothing read earlier (before a wait for a place, before a retry's
@@ -618,33 +716,34 @@ export function createNotifier(deps: NotifierDeps): Notifier {
    * names the first account's conversation; checked again once the alert is made); that account's choice then
    * (push/detail.ts); and at `full` or `sender` what push/alert.ts says to them then, of what the push stands for then (`t` as folded into
    * since: the newest message; every request). Today's payload at `none`, when nothing more can be said (null), and when anything of it
-   * cannot be read — counted (`unreadDetail`), never logged with a name, a text or an id. Never rejects.
+   * cannot be read — counted (`unreadDetail`), never logged with a name, a text or an id. Never rejects. The badge is NOT read here: the
+   * number read while the push was prepared goes in when it is there by the time the payload is made (`badge`), else none.
    */
-  async function payloadOf<T extends Phone>(kind: PushKind<T>, t: T): Promise<string | null> {
+  async function payloadOf<T extends Phone>(kind: PushKind<T>, t: T, badge: Badge): Promise<string | null> {
     try {
       if (!(await stillTheirs(t))) return null;
       const detail = await getNotificationDetail(db, t.principalId);
-      if (detail === "none") return kind.payload(t);
+      if (detail === "none") return kind.payload(t, badge.value);
       const alert = await kind.alert(db, read, t, detail);
-      if (alert === null) return kind.payload(t);
+      if (alert === null) return kind.payload(t, badge.value);
       // A named alert (NOTIF-AV): who it names goes with it, read in this same moment — its avatars' links made now (one that cannot be
       // given is left out, nothing else changes).
-      const payload = "from" in alert && kind.named ? kind.named(t, alert, await identityOf(alert)) : kind.withAlert(t, alert);
+      const payload = "from" in alert && kind.named ? kind.named(t, alert, await identityOf(alert), badge.value) : kind.withAlert(t, alert, badge.value);
       // A phone can change hands while we read the message, the reader's own remark or the links. The first check
       // spares us all those reads for a registration already gone. Check again after the last of them, on every
       // attempt, so a change during the work sends nothing, as a change before it began.
       return (await stillTheirs(t)) ? payload : null;
     } catch {
       stats.unreadDetail = (stats.unreadDetail ?? 0) + 1;
-      return kind.payload(t);
+      return kind.payload(t, badge.value);
     }
   }
 
   /**
    * One push of `kind` to its phone: skipped as present, dropped as no longer wanted after a probe, or sent and its outcome
-   * counted. Whether APNs took it (`sent`).
+   * counted. Whether APNs took it (`sent`). `badge`: the person's number, read while the push was prepared (`badgesOf`).
    */
-  async function pushOne<T extends Phone>(client: ApnsClient, kind: PushKind<T>, t: T): Promise<boolean> {
+  async function pushOne<T extends Phone>(client: ApnsClient, kind: PushKind<T>, t: T, badge: Badge): Promise<boolean> {
     // Present only when a socket of its own session is open and answers; else (none, closing, silent, closed meanwhile) pushed.
     if (presence.hasSocketFor(t.sessionId)) {
       if (await presence.probe(t.sessionId, PRESENCE_PROBE_MS)) {
@@ -658,7 +757,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       }
     }
     // What it says is made by the client when the push goes (after its place is held, again for a retry): `payloadOf`.
-    const result = await client.send({ token: t.token, env: t.env, collapseId: kind.collapseId(t), payload: () => payloadOf(kind, t) });
+    const result = await client.send({ token: t.token, env: t.env, collapseId: kind.collapseId(t), payload: () => payloadOf(kind, t, badge) });
     if (result.outcome === "sent") stats.sent++;
     // The phone is no longer this person's (signed over, signed out): nothing was sent to it.
     else if (result.outcome === "withdrawn") stats.stale++;
@@ -677,14 +776,18 @@ export function createNotifier(deps: NotifierDeps): Notifier {
    * before the key is let go — in the same step, so that a push racing it finds the one or the other, never neither. The person
    * is in the key: a token registered by another account keeps its device row (devices.ts `registerDevice`), and its new person
    * neither inherits the previous person's window nor has a push folded into one the re-check would then drop as theirs.
+   * Each preparation reads each of its people's number once (`badgesOf`): a push made takes its own; one folded into a push out
+   * leaves that push the newer number (what it then says is the newer message), the earlier one until the newer is there.
    */
   function pushesOf<T extends Phone>(kind: PushKind<T>): (client: ApnsClient, read: () => Promise<T[]>) => Promise<void> {
-    const out = new Map<string, T>();
-    async function pushOnce(client: ApnsClient, t: T): Promise<void> {
+    /** The pushes out, each with its badge: the one it read, or the newer one of what was folded into it (`newer`). */
+    const out = new Map<string, { t: T; latest: Badge; readonly value: number | undefined }>();
+    async function pushOnce(client: ApnsClient, t: T, badgeOf: (principalId: string) => Badge): Promise<void> {
       const key = `${t.id}:${t.principalId}:${kind.key(t)}`;
       const already = out.get(key);
       if (already) {
-        kind.absorb(already, t);
+        kind.absorb(already.t, t);
+        already.latest = newer(badgeOf(t.principalId), already.latest);
         stats.coalesced++;
         return;
       }
@@ -692,15 +795,23 @@ export function createNotifier(deps: NotifierDeps): Notifier {
         stats.coalesced++;
         return;
       }
-      out.set(key, t);
+      const entry = {
+        t,
+        latest: badgeOf(t.principalId),
+        get value() {
+          return this.latest.value;
+        },
+      };
+      out.set(key, entry);
       try {
-        if ((await pushOne(client, kind, t)) && kind.quietMs !== undefined) quietUntil.set(key, now() + kind.quietMs);
+        if ((await pushOne(client, kind, t, entry)) && kind.quietMs !== undefined) quietUntil.set(key, now() + kind.quietMs);
       } finally {
         out.delete(key);
       }
     }
     return async (client, read) => {
       let found: T[];
+      const badgeOf = badgesOf();
       try {
         found = await read();
       } catch (err) {
@@ -710,7 +821,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       }
       await Promise.all(
         found.map((t) =>
-          pushOnce(client, t).catch((err: unknown) => {
+          pushOnce(client, t, badgeOf).catch((err: unknown) => {
             log.warn({ metric: "push_failed", code: (err as { code?: string }).code }, "push: a push could not be finished");
           }),
         ),
@@ -764,6 +875,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       log.warn({ metric: "push_targets_failed", code: (err as { code?: string }).code }, "push: who to push to could not be read");
       return;
     }
+    const badgeOf = badgesOf();
     await Promise.all(
       found.map(async (t) => {
         const key = `${t.id}:${t.principalId}:${ERRANDS_KEY}`;
@@ -782,7 +894,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
             log.info({ metric: "errand_push", outcome: "coalesced" }, "push: an errand's card was coalesced");
             return;
           }
-          if (await pushOne(client, MESSAGE_PUSH, t)) {
+          if (await pushOne(client, MESSAGE_PUSH, t, badgeOf(t.principalId))) {
             claimed = false;
             quietUntil.set(key, at + errandQuietMs);
             log.info({ metric: "errand_push", outcome: "sent" }, "push: an errand's card was pushed");
@@ -793,6 +905,83 @@ export function createNotifier(deps: NotifierDeps): Notifier {
           // Claimed and nothing went out (present, stale, failed): the window is let go again.
           if (claimed) await releaseQuiet(key, at).catch(() => {});
           errandsOut.delete(key);
+        }
+      }),
+    );
+  }
+
+  /**
+   * Part 3, per person (by principal id), in memory: the one timer of their correction — `BADGE_DEBOUNCE_MS` after the read that asked
+   * first, or the end of their quiet minute (`BADGE_QUIET_MS`) after one was made —, whether a read asks for one (`pending`), and the
+   * session whose phone is left out (`except`: the reading session's; null once reads of two sessions joined — then every phone is told,
+   * since the first reader's app knows nothing of the second read). At most `BADGE_TIMERS_MAX` people at a time.
+   */
+  const corrections = new Map<string, { timer: { clear(): void }; pending: boolean; except: string | null }>();
+  const setTimer =
+    deps.setTimer ??
+    ((fn: () => void, ms: number) => {
+      const timer = setTimeout(fn, ms);
+      timer.unref();
+      return { clear: () => clearTimeout(timer) };
+    });
+
+  function askCorrection(principalId: string, sessionId: string): void {
+    if (apns === null || !ready()) return;
+    const held = corrections.get(principalId);
+    if (held) {
+      // A read while one waits joins it; one in the quiet minute is corrected once, at its end.
+      if (!held.pending) Object.assign(held, { pending: true, except: sessionId });
+      else if (held.except !== sessionId) held.except = null;
+      return;
+    }
+    if (corrections.size >= BADGE_TIMERS_MAX) {
+      stats.badge_dropped_cap = (stats.badge_dropped_cap ?? 0) + 1;
+      return;
+    }
+    corrections.set(principalId, { pending: true, except: sessionId, timer: setTimer(() => due(principalId), BADGE_DEBOUNCE_MS) });
+  }
+
+  /** A person's timer is due: their correction, if one was asked for, and a quiet minute after it; else they are forgotten. */
+  function due(principalId: string): void {
+    const held = corrections.get(principalId);
+    if (!held) return;
+    if (!held.pending || apns === null || !ready()) {
+      corrections.delete(principalId);
+      return;
+    }
+    const except = held.except;
+    Object.assign(held, { pending: false, except: null, timer: setTimer(() => due(principalId), BADGE_QUIET_MS) });
+    start(correct(apns, principalId, except));
+  }
+
+  /**
+   * One correction: the person's phones but the reading session's (`badgePhones`), their number read once, and to each phone a
+   * badge-only push (`badgePayload`) — sent only on a place of the sender free at once (`spare`: else `badge_skipped_busy`), and only
+   * while the phone is still theirs when it goes (`stillTheirs`, else `stale`). Never rejects.
+   */
+  async function correct(client: ApnsClient, principalId: string, except: string | null): Promise<void> {
+    let phones: Phone[];
+    let payload: string;
+    try {
+      phones = await badgePhones(db, principalId, except);
+      if (phones.length === 0) return;
+      payload = badgePayload(await numberOf(principalId));
+    } catch (err) {
+      log.warn({ metric: "push_targets_failed", code: (err as { code?: string }).code }, "push: who to push to could not be read");
+      return;
+    }
+    await Promise.all(
+      phones.map(async (t) => {
+        try {
+          const result = await client.send({ token: t.token, env: t.env, spare: true, payload: async () => ((await stillTheirs(t).catch(() => false)) ? payload : null) });
+          if (result.outcome === "sent") stats.badge_sent = (stats.badge_sent ?? 0) + 1;
+          else if (result.outcome === "withdrawn") stats.stale++;
+          else if (result.outcome === "gone") {
+            if (await removeDeadDevice(db, t)) stats.removed++;
+          } else if (result.why === "overloaded") stats.badge_skipped_busy = (stats.badge_skipped_busy ?? 0) + 1;
+          else count(result.why, t.env);
+        } catch (err) {
+          log.warn({ metric: "push_failed", code: (err as { code?: string }).code }, "push: a push could not be finished");
         }
       }),
     );
@@ -809,7 +998,8 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     const counted = stats;
     stats = { sent: 0, removed: 0, present: 0, coalesced: 0, stale: 0, failed: {} };
     const failed = Object.values(counted.failed).reduce((n, k) => n + (k ?? 0), 0);
-    if (counted.sent + counted.removed + counted.present + counted.coalesced + counted.stale + failed + (counted.unreadDetail ?? 0) > 0) log.info({ metric: "push", ...counted }, "push: counters since the last line");
+    const badges = (counted.badge_sent ?? 0) + (counted.badge_skipped_busy ?? 0) + (counted.badge_dropped_cap ?? 0);
+    if (counted.sent + counted.removed + counted.present + counted.coalesced + counted.stale + failed + (counted.unreadDetail ?? 0) + badges > 0) log.info({ metric: "push", ...counted }, "push: counters since the last line");
     return counted;
   }
 
@@ -849,6 +1039,8 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     closed = true;
     off();
     if (timer) clearInterval(timer);
+    for (const held of corrections.values()) held.timer.clear();
+    corrections.clear();
     // One deadline for all of it. The sender first: its retry waits end at once and its connections — a closing one too —
     // are destroyed by its grace, so nothing here can hold the stop for a slow APNs; then what is under way, until the
     // deadline.
@@ -893,6 +1085,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       if (apns === null || !ready()) return;
       start(pushWaiting(apns, () => waitingTargets(db, n)));
     },
+    badgeMayHaveChanged: askCorrection,
     close() {
       closing ??= stop();
       return closing;
