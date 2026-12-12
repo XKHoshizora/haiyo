@@ -1846,7 +1846,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
 
   const actions = {
     ...agentActions,
-    readDesk: (id) => attempt(() => api.readDesk(id), { text: commonErrorText }),
+    readDesk: (id, seqs) => attempt(() => api.readDesk(id, seqs), { text: commonErrorText }),
     controlDesk: (id, action, requestId) => attempt(() => api.controlDesk(id, action, requestId), { text: commonErrorText }),
     sendText,
     sendFile,

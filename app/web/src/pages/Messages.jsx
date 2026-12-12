@@ -543,7 +543,7 @@ export function MessageItem({ msg, conv, onReply, onJump, remote = null, flash =
     </time>
   );
   return (
-    <li className={`msg ${mine ? "mine" : "theirs"}${flash ? " flash" : ""}`} data-msg={msg.id}>
+    <li className={`msg ${mine ? "mine" : "theirs"}${flash ? " flash" : ""}`} data-msg={msg.id} data-desk-seq={mine && msg.desk ? msg.seq : undefined}>
       <Avatar id={msg.from} size={40} />
       <div className="msg-main" {...bubbleMenu.bind}>
         <div className="msg-meta">

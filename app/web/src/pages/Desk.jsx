@@ -6,12 +6,52 @@ import { useStore } from "../data/store.jsx";
  * on the way for the previous stay. A transient failure keeps the last known stop button. Nothing in the composer depends on this
  * reading: the site alone decides a message's route in the transaction storing it.
  */
-export function useDesk(id, newestSeq) {
+export function useDesk(id, listRef, messages) {
   const { actions } = useStore();
   const [snapshot, setSnapshot] = useState(null);
   const [revision, setRevision] = useState(0);
+  const [shown, setShown] = useState(null);
+  // The list keeps old pages mounted. A timer for every loaded job would still run when the reader scrolls away or
+  // opens search. Observe the actual owner bubbles, batching the visible seqs into one read even when a page is added.
+  const lines = messages.filter((m) => m.desk).map((m) => m.seq).join(",");
   useEffect(() => {
-    if (!id) return;
+    const list = listRef.current;
+    if (!id || !list) return;
+    const nodes = [...list.querySelectorAll("[data-desk-seq]")];
+    const visible = new Set();
+    const publish = () => setShown({ id, seqs: [...visible].slice(0, 100).join(",") });
+    if (typeof IntersectionObserver === "undefined") {
+      const measure = () => {
+        const box = list.getBoundingClientRect();
+        visible.clear();
+        for (const node of nodes) {
+          const rect = node.getBoundingClientRect();
+          if (rect.bottom >= box.top && rect.top <= box.bottom) visible.add(node.dataset.deskSeq);
+        }
+        publish();
+      };
+      measure();
+      list.addEventListener("scroll", measure);
+      window.addEventListener("resize", measure);
+      return () => {
+        list.removeEventListener("scroll", measure);
+        window.removeEventListener("resize", measure);
+      };
+    }
+    const observer = new IntersectionObserver((entries) => {
+      for (const { target, isIntersecting } of entries) {
+        if (isIntersecting) visible.add(target.dataset.deskSeq);
+        else visible.delete(target.dataset.deskSeq);
+      }
+      publish();
+    });
+    for (const node of nodes) observer.observe(node);
+    if (!nodes.length) publish();
+    return () => observer.disconnect();
+  }, [id, lines, listRef]);
+  const seqs = shown?.id === id ? shown.seqs : "";
+  useEffect(() => {
+    if (!id || !seqs) return;
     let live = true;
     let timer;
     let pending = false;
@@ -19,7 +59,7 @@ export function useDesk(id, newestSeq) {
       if (!live || pending || document.hidden) return;
       pending = true;
       clearTimeout(timer);
-      const result = await actions.readDesk(id);
+      const result = await actions.readDesk(id, seqs.split(",").map(Number));
       pending = false;
       if (!live) return;
       const view = result.ok && Array.isArray(result.value?.jobs) ? result.value : null;
@@ -36,7 +76,7 @@ export function useDesk(id, newestSeq) {
       document.removeEventListener("visibilitychange", read);
       window.removeEventListener("focus", read);
     };
-  }, [actions, id, newestSeq, revision]);
+  }, [actions, id, seqs, revision]);
   return snapshot?.id === id ? { ...snapshot, refresh: () => setRevision((r) => r + 1) } : null;
 }
 

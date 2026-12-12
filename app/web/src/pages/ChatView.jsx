@@ -223,7 +223,7 @@ export function ChatView({ conv }) {
   const subtitle = convSubtitle(state, conv);
   const counts = groupCounts(state, conv);
   const agent = agentChat ? state.agents[conv.agentId] ?? null : null;
-  const remote = useDesk(agent?.external?.product === "deepseek_harness" ? conv.id : null, newestSeq);
+  const remote = useDesk(!showHits && agent?.external?.product === "deepseek_harness" ? conv.id : null, listRef, conv.messages);
   const run = agentChat && !detached ? conv.run : null;
   // An external Agent's reply shows as being written only once its run is running (§2.5, `runActive`); its owner reads where it is meanwhile.
   const replying = isReplying(run, Boolean(agent?.external));

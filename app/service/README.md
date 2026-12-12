@@ -2519,7 +2519,7 @@ Each renewal grants another 45 seconds, with no limit on total task time. Missin
 
 #### `GET /api/conversations/:id/desk`
 
-Signed-in owner only. Returns `{enabled,mode,jobs:[{seq,requestId,state}]}` without caching. The ordinary send's fresh plain text in
+Signed-in owner only. Pass the displayed `seqs` (comma-separated, at most 100). No seqs means no jobs. Reads have a separate budget from controls and sends. Returns `{enabled,mode,jobs:[{seq,requestId,state}]}` without caching. The ordinary send's fresh plain text in
 this own chat while enabled is queued for at most twelve hours, in sequence order, one active at a time. Quotes, forwards, attachments,
 picked mentions, errand chips and the plugin page's ordinary send keep today's route. A repeat keeps the stored decision. Send `retry:true` on a retry of `/messages` with the same `clientTxn`. Without a stored decision it goes to ordinary chat. The desk uses
 the owner's DeepSeek Harness, with no site run or points. Completed receipts leave this list except for `mixed`, which explains why a stop left native input running.

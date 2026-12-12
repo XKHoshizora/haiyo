@@ -26,7 +26,10 @@ async function setup() {
   const base = `/api/conversations/${agent.conversationId}`;
   const send = (clientTxn: string, fields = {}) => call(owner, "POST", base + "/messages", { clientTxn, text: "1", ...fields });
   const desk = (fields = {}) => signed(path, pc, { agentId: agent.id, mode: "full", ...fields });
-  const view = async () => (await call(owner, "GET", base + "/desk")).json;
+  const view = async () => {
+    const { rows } = await db.query("select seq from external_desk_jobs where agent_id = $1", [agent.id]);
+    return (await call(owner, "GET", base + "/desk" + (rows.length ? "?seqs=" + rows.map((r) => r.seq).join(",") : ""))).json;
+  };
   const count = async () => (await db.query("select 1 from external_desk_jobs where agent_id = $1", [agent.id])).rowCount;
   const take = (epoch = 1) => desk({ take: true, epoch });
   return { owner, pc, agent, base, send, desk, view, count, take };
@@ -218,6 +221,17 @@ describe("one delivery, by request id, in order, or an honest reason under the m
     expect(done.json.seqs).toHaveLength(2);
     expect(done.json.seqs[0]).toBe(first.json.message.seq);
     expect((await view()).jobs[0].state).toBe("mixed");
+  });
+
+  it("a status read returns only the requested messages on screen", async () => {
+    const { owner, base, desk, send } = await setup();
+    await desk({ enabled: true, epoch: 0 });
+    await send("hidden");
+    const latest = await send("visible");
+    const read = (suffix: string) => call(owner, "GET", base + "/desk" + suffix);
+    expect((await read("")).json.jobs).toHaveLength(0);
+    const visible = await read("?seqs=" + latest.json.message.seq);
+    expect(visible.json.jobs.map((j: any) => j.requestId)).toEqual(["visible"]);
   });
 
   it("only the owner can withdraw a waiting line and stop names just the running one", async () => {

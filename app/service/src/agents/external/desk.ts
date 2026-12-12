@@ -101,12 +101,12 @@ export async function queueDesk(t: Tx, m: StoredMessage, text: string, login: st
 }
 
 /** Terminal changes take job rows alone and never seek an earlier lock. In particular a lost reply cannot turn handed back into waiting. */
-export async function expireDesk(q: Queryable, id: string | null = null): Promise<void> {
+export async function expireDesk(q: Queryable, id: string | null = null, seqs: number[] | null = null): Promise<void> {
   await q.query(
     `update external_desk_jobs set command = null, state = case when state = 'waiting' then 'expired' else 'uncertain' end
-      where ($1::uuid is null or agent_id = $1)
+      where ($1::uuid is null or agent_id = $1) and ($3::bigint[] is null or seq = any($3))
         and ((state = 'waiting' and created_at <= clock_timestamp() - $2 * interval '1 hour')
-          or (state in ${active} and lease_until <= clock_timestamp()))`, [id, DEADLINES.ownHours]);
+          or (state in ${active} and lease_until <= clock_timestamp()))`, [id, DEADLINES.ownHours, seqs]);
 }
 
 /** The old computer cannot confirm anything after detach. An old handout is uncertain, never a command for its successor. */
@@ -241,26 +241,32 @@ export async function exchangeDesk(t: Tx, access: OwnerChatAccess, op: Exchange,
 export function registerDeskRoutes(app: FastifyInstance, hub: HubControl): void {
   const api = app.withTypeProvider<ZodTypeProvider>();
   const { db } = app.deps;
-  const limit = perPrincipalLimit(app, 120);
+  // A stop and a withdrawal have their own budget. A deliberate resend already spends the ordinary send budget.
+  // Keep reads out of the shared address ceiling too, so even refused reads cannot spend the last place for Stop.
+  const reads = perPrincipalLimit(app, 120);
+  const controls = perPrincipalLimit(app, 120);
+  const querystring = z.object({ seqs: z.string().regex(/^[1-9]\d{0,15}(,[1-9]\d{0,15}){0,99}$/).optional() });
+  const readBudget = { max: Math.max(1, Math.round(1200 * app.deps.config.rateLimitScale)), timeWindow: "1 minute" };
   const schema = { params: z.object({ id: uuidParam }), querystring: z.object({}) };
-  api.get("/api/conversations/:id/desk", { schema }, async (req, reply) => {
+  api.get("/api/conversations/:id/desk", { schema: { ...schema, querystring }, config: { rateLimit: readBudget } }, async (req, reply) => {
     const me = await requirePrincipal(req);
-    await limit(req, me.id);
+    await reads(req, me.id);
+    const seqs = req.query.seqs?.split(",").map(Number) ?? [];
     reply.header("cache-control", "no-store");
     return db.tx(async (t) => {
       const x = await own(t, req.params.id, me.id);
       if (!x) throw notFound();
       const { b } = await binding(t, x);
-      await expireDesk(t, x.agentId);
+      await expireDesk(t, x.agentId, seqs);
       const jobs = await t.query(`select seq::text, request_id as "requestId", case when mixed then 'mixed' else state end as state from external_desk_jobs
-        where conversation_id = $1 and owner_id = $2 and (state <> 'done' or mixed) order by seq`, [x.conversationId, me.id]);
+        where conversation_id = $1 and owner_id = $2 and seq = any($3::bigint[]) and (state <> 'done' or mixed) order by seq`, [x.conversationId, me.id, seqs]);
       return { enabled: b?.desk_enabled ?? false, mode: b?.desk_mode ?? null, jobs: jobs.rows.map((r) => ({ ...r, seq: Number(r.seq) })) };
     });
   });
   for (const action of ["withdraw", "stop"]) {
     api.post(`/api/conversations/:id/desk/${action}`, { schema: { ...schema, body: z.strictObject({ requestId }) } }, async (req) => {
       const me = await requirePrincipal(req);
-      await limit(req, me.id);
+      await controls(req, me.id);
       const agent = await db.tx(async (t) => {
         const x = await own(t, req.params.id, me.id);
         if (!x) throw notFound();

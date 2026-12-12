@@ -101,7 +101,7 @@ export const removeMember = (conversationId, principalId) =>
  * body: {clientTxn, text?, attachmentId?, replyToSeq?}; reuse the same clientTxn when retrying. → {message, duplicate} (my copy of the
  * message carries `refused: [{agentId, reason: "others_limit" | "too_often"}]` when a limit kept a call of it from an Agent)
  */
-export const readDesk = (id) => request("GET", `/api/conversations/${seg(id)}/desk`);
+export const readDesk = (id, seqs) => request("GET", withQuery(`/api/conversations/${seg(id)}/desk`, { seqs: seqs.join(",") }));
 export const controlDesk = (id, action, requestId) => request("POST", `/api/conversations/${seg(id)}/desk/${seg(action)}`, { requestId });
 export const sendMessage = (conversationId, body) => request("POST", `/api/conversations/${seg(conversationId)}/messages`, body);
 /**
