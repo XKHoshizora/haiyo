@@ -1,4 +1,4 @@
-import { ledgerOn } from "../images/settings.ts";
+import { ledgerForMoney } from "../images/settings.ts";
 import { lockAccount, MICRO_PER_POINT, nextSiteMidnight, siteDayStart } from "../accounts/store.ts";
 import type { EndedRuns } from "../agents/group-leave.ts";
 import { lockAgent, lockAgents } from "../agents/store.ts";
@@ -15,10 +15,20 @@ import { resolveModel, type Resolved } from "../models/resolve.ts";
 import { BUILT, type Built } from "./basis.ts";
 import { bumpCard, m2Wire, summaryState, type TargetLineCode } from "./deliver.ts";
 import { cardVersion, endErrand, lockErrand, queueSummary } from "./store.ts";
-import type { EndCause, ErrandRow, LineCode, QueuedTurn, Side } from "./types.ts";
+import type { EndCause, ErrandRow, ErrandStep, LineCode, QueuedTurn, Side } from "./types.ts";
 
 /** Whether X's steps are built (basis.ts; absent: the constants) — what lifts milestone 2's limits. */
 const stepsBuilt = (built: Pick<Built, "steps"> = BUILT): boolean => built.steps;
+
+/**
+ * I3 step 4 review, first bullet (hardening): `ERRANDS.crossOwner` off is a switch off for a run of a cross-owner errand (its target's
+ * owner is not its owner: another owner's Agent, or a person) — at its admission (`errandAccess`) and at its report's post
+ * (`postReportIn`), as the post of a turn (agents/conversation.ts `errandRefusal`), an opening and an extension already read it — so
+ * nothing of it is paid from the other owner's points or reaches that side while the operator has it off. X's own reports aside: A's
+ * points, written to A alone, and every closing owes X's final (as a person final asks no way to P).
+ */
+export const crossSwitchOff = (config: Pick<Config, "errands">, e: ErrandRow, side: Side | null, step: ErrandStep | null): boolean =>
+  e.targetOwnerId !== e.ownerId && !config.errands.crossOwner && !(side === "initiator" && step === "report");
 
 /**
  * Errands (托办), lane A, A5: the daily numbers (docs/design/2026-11-28-errands-plan.md, A5; v2 §4; T11, T12, T33; X9). Two kinds:
@@ -192,7 +202,7 @@ export async function stepCovered(
   // (I3 steps 5–6 review #5: admission's own class rule first — nothing left of what the model's class may use is refused there,
   // `no_quota`, whatever the step and the page cost: a zero-priced site model's cost nothing, so the room below would say ok.)
   if (!somethingLeft(pots, cls)) return "points_self";
-  const parts = await readParts(t, o.ownerId, o.runId, ledgerOn(config));
+  const parts = await readParts(t, o.ownerId, o.runId, ledgerForMoney(config));
   const output = Math.min(o.resolved.call.maxOutputTokens, config.errands.reportOutputTokens);
   const input = pageInputTokens(config, o.stepHeldTokens, o.resolved.contextTokens, output);
   const page = maxCostMicro({ price: o.resolved.price, call: { ...o.resolved.call, maxOutputTokens: output } }, input);
@@ -273,7 +283,7 @@ export async function stopByLimit(t: Tx, errandId: string, cause: LimitCause, bu
  */
 export async function summaryPress(
   t: Tx,
-  config: Pick<Config, "siteModels" | "providerKeySecret" | "providerDefaultMaxOutputTokens" | "reasoningAllowanceTokens" | "freeDailyMicro" | "siteTimezone">,
+  config: Pick<Config, "errands" | "siteModels" | "providerKeySecret" | "providerDefaultMaxOutputTokens" | "reasoningAllowanceTokens" | "freeDailyMicro" | "siteTimezone">,
   o: { errandId: string; by: string; version: number; now: () => Date; built?: Built },
 ): Promise<QueuedTurn | null> {
   const built = o.built ?? BUILT;
@@ -292,6 +302,9 @@ export async function summaryPress(
   if (!e || e.conversationId === null || !(e.state === "done" || e.state === "ended") || e.endSeq === null) return null;
   const side: Side | null = o.by === e.ownerId ? "initiator" : o.by === e.targetOwnerId ? "target" : null;
   if (side === null || (await cardVersion(t, e.id)) !== o.version) return null;
+  // M5: a press must not write a ticket or raise the card to running when this same switch would cancel the ticket
+  // at admission. Leave the refused obligation and the version alone, so it is still there if the switch opens again.
+  if (crossSwitchOff(config, e, side, "report")) return null;
   const agentId = side === "initiator" ? e.initiatorId : e.targetId;
   const queued = await queueSummary(t, e.id, side);
   if (queued === null) {

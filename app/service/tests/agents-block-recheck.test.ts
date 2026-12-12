@@ -84,7 +84,7 @@ interface World {
   /** Befriended by the owner, not yet in the group (`joins`). */
   sam: Actor;
   g: string;
-  agent: { id: string; conversationId: string };
+  agent: { id: string; conversationId: string; handle: string };
 }
 
 async function world(): Promise<World> {
@@ -101,6 +101,24 @@ const samJoins = async (w: World): Promise<void> => {
 };
 
 describe("a block made after a call, as the reply begins", () => {
+  it("an Agent mentioning both people after one call was dropped notifies only the one still answered", async () => {
+    const w = await world();
+    await say(w.mia, w.g, `@${w.agent.handle}`);
+    const kept = await say(w.ned, w.g, `@${w.agent.handle}`);
+    await block(w.owner, w.mia);
+    // The refused person is still a member and the handle still resolves. At the post there is no longer a call
+    // of theirs to recheck. The other mention must survive, at its own place in the reply.
+    gateway.reply(`@${w.mia.handle} @${w.ned.handle}`);
+    while (await app.agentWorker.runOnce());
+    expect(callsHere()).toHaveLength(1);
+    expect(await latest(w.agent.id, w.g)).toMatchObject({ status: "done", calls: [kept] });
+    const { rows } = await db.query<{ mentions: Array<{ id: string }> | null }>(
+      "select mentions from messages where conversation_id = $1 and sender_id = $2 and kind = 'text' order by seq",
+      [w.g, w.agent.id],
+    );
+    expect(rows.map((r) => r.mentions?.map((m) => m.id))).toEqual([[w.ned.id]]);
+  });
+
   it("the reply's only call, its person blocked since: the reply ends quietly as the member's (its lane and caller as they were), and the newcomer's call that waited behind it gets its own reply — mia's question no call of it", async () => {
     const w = await world();
     await say(w.mia, w.g, "@helper_bot MIA-ASK-r1 上个月的账对了吗？");

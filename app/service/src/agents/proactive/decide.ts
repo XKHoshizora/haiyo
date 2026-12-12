@@ -186,6 +186,15 @@ export async function atDailyLimit(q: Queryable, day: string, limit: number, log
   return true;
 }
 
+/**
+ * Errands and friend chats keep their own shares, but reserve out of the same day's total. Both must wait BEFORE
+ * reading it: waiting at the upsert alone lets both take its last unit. Keep the errand lock's spelling so a worker
+ * already reserving an errand on this day and a new worker reserving a friend call wait on the same key too.
+ */
+export async function lockJudgementsOn(t: Tx, day: string): Promise<void> {
+  await t.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`errand-judge:${day}`]);
+}
+
 /** The site's judgements of site day `day` so far (`judge_usage`). */
 export async function judgementsOn(q: Queryable, day: string): Promise<number> {
   const { rows } = await q.query<{ calls: number }>("select calls from judge_usage where day = $1::date", [day]);

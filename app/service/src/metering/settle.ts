@@ -4,7 +4,7 @@ import type { Tx } from "../db.ts";
 import type { ChargeTo } from "./admit.ts";
 import { excessRule, settle as settlePool, type Charge, type PayClass } from "./pool.ts";
 import { ADMITTED_PRICE_SQL, admittedPrice, assertCount, costMicro, isCount } from "./prices.ts";
-import { ledgerOn } from "../images/settings.ts";
+import { ledgerForMoney } from "../images/settings.ts";
 import { learnRatio } from "./tokens.ts";
 import { lockPots, partsOf, readParts, rowOf, type PoolColumns } from "./wallet.ts";
 
@@ -222,7 +222,7 @@ async function settlePooled(t: Tx, config: Pick<Config, "freeDailyMicro" | "site
   const mine = partsOf(rowOf(run));
   if (mine.length === 0) return nothing;
   const { pots, freeUsedMicro } = await lockPots(t, config, run.owner_id, now);
-  const others = await readParts(t, run.owner_id, run.id, ledgerOn(config));
+  const others = await readParts(t, run.owner_id, run.id, ledgerForMoney(config));
   const modelPart = run.charge_to === null ? null : mine[0]!;
   const modelCharge = forgiveAll || modelPart === null ? 0n : min(modelCost, modelPart.promised + modelPart.over);
   const searches = forgiveAll ? 0n : webCharge;

@@ -598,6 +598,15 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       mention: a.mention,
     };
   }
+  async function stillTheirs(t: Phone): Promise<boolean> {
+    const { rowCount } = await db.query(
+      `select 1 from push_devices d
+        where d.id = $1 and d.token = $2 and d.principal_id = $3
+          and exists (select 1 from "session" s where s.id = d.session_id and s."expiresAt" > now())`,
+      [t.id, t.token, t.principalId],
+    );
+    return (rowCount ?? 0) > 0;
+  }
   /**
    * What the push says, decided when it is SENT: called by the APNs client once its place is held, right before each attempt — the
    * first and every retry (apns.ts `ApnsNotification.payload`) — so nothing read earlier (before a wait for a place, before a retry's
@@ -609,20 +618,18 @@ export function createNotifier(deps: NotifierDeps): Notifier {
    */
   async function payloadOf<T extends Phone>(kind: PushKind<T>, t: T): Promise<string> {
     try {
-      const { rowCount } = await db.query(
-        `select 1 from push_devices d
-          where d.id = $1 and d.token = $2 and d.principal_id = $3
-            and exists (select 1 from "session" s where s.id = d.session_id and s."expiresAt" > now())`,
-        [t.id, t.token, t.principalId],
-      );
-      if ((rowCount ?? 0) === 0) return kind.payload(t);
+      if (!(await stillTheirs(t))) return kind.payload(t);
       const detail = await getNotificationDetail(db, t.principalId);
       if (detail === "none") return kind.payload(t);
       const alert = await kind.alert(db, read, t, detail);
       if (alert === null) return kind.payload(t);
       // A named alert (NOTIF-AV): who it names goes with it, read in this same moment — its avatars' links made now (one that cannot be
       // given is left out, nothing else changes).
-      return "from" in alert && kind.named ? kind.named(t, alert, await identityOf(alert)) : kind.withAlert(t, alert);
+      const payload = "from" in alert && kind.named ? kind.named(t, alert, await identityOf(alert)) : kind.withAlert(t, alert);
+      // A phone can change hands while we read the message, the reader's own remark or the links. The first check
+      // spares us all those reads for a registration already gone. Check again after the last of them, on every
+      // attempt, so a change during the work leaves the same content-free alert as a change before it began.
+      return (await stillTheirs(t)) ? payload : kind.payload(t);
     } catch {
       stats.unreadDetail = (stats.unreadDetail ?? 0) + 1;
       return kind.payload(t);

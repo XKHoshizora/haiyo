@@ -28,7 +28,7 @@ import { ATTACHMENTS_MAX, FAILED_PICTURE, insertMessage, isAlbumFiles, MESSAGE_C
 import { MESSAGE_TEXT_MAX } from "../messages/send.ts";
 import { exactTs, lockRoom } from "../memory/write.ts";
 import { placeOf } from "../social/place.ts";
-import { DEFAULT_CONTACT_POLICY, reach } from "../social/reach.ts";
+import { DEFAULT_CONTACT_POLICY, lookReadersSql, reach, socialOnSql } from "../social/reach.ts";
 import { cleanModelText, hasVisibleText } from "../schemas.ts";
 import { addressRanges, codeRanges, mentionsAtSend } from "./mentions.ts";
 import { mayPropose, parseProposalBlock, storeProposal } from "./persona.ts";
@@ -529,9 +529,13 @@ export async function postAsAgent(
     errand_turn: number | null;
     errand_revision: number | null;
     errand_thread_seq: string | null;
+    look_allowed: boolean;
     producer?: "site" | "external";
   }>(
     `select status, interrupted, lane, caller_id, covers_seq::text as covers, whisper_id is not null as told, origin_seq is not null as origin, greets, confirms,
+            case when group_look_shown then exists (
+              select 1 from agent_looks lk where lk.agent_id = agent_runs.agent_id and lk.state = 'shown'
+                and ${lookReadersSql(socialOnSql(config))}) else true end as look_allowed,
             errand_id, errand_step, errand_turn, errand_revision, errand_thread_seq::text as errand_thread_seq${extOn ? ", producer" : ""}
        from agent_runs where id = $1 and agent_id = $2 and conversation_id = $3`,
     [runId, agentId, conversationId],
@@ -571,6 +575,10 @@ export async function postAsAgent(
   // through `finish`). Otherwise what goes on for the others quotes and mentions nobody refused (below). A told reply answers no call.
   const calls = !own && !social && !run.rows[0].told ? await standingCalls(t, runId) : null;
   if (calls?.none) throw new AppError(409, "access_ended");
+  // The conversation is locked now. Somebody who joined since preparation can read the entire reply, including
+  // any description the model turned into its own words. There is no safe span to cut out. Use the same refusal
+  // as a lost audience, for an acknowledgement too. A prompt without the passage has no such restriction.
+  if (!run.rows[0].look_allowed) throw new AppError(409, "access_ended");
   const refusedNow = calls?.refused ?? new Set<string>();
 
   // A reply offered tools: every token-shaped string goes first, from all it says — its text, its reasoning, its search
@@ -747,9 +755,20 @@ export async function postAsAgent(
   // it: what it calls below, and everything after, reads that.
   // (A social reply reads none: nobody is called there but by their own message.)
   const mentioned = social ? { mentions: null, asksAgent: false } : await mentionsAtSend(t, { id: conversationId, type: own ? "agent" : "group" }, text);
-  // Nobody refused now is mentioned (their `mentions` are not stored: they would be notified of a reply that is not for them).
-  const unrefused = refusedNow.size === 0 ? null : (mentioned.mentions ?? []).filter((m) => !refusedNow.has(m.id));
-  const read = unrefused === null ? mentioned : { ...mentioned, mentions: unrefused.length === 0 ? null : unrefused };
+  // What remains of the calls cannot tell us everyone this reply would notify. A call dropped at admission is gone
+  // from the run, yet its sender may still be a member whose handle resolves here. Read the group's rule for the
+  // resolved recipients together at the post, whichever producer wrote the reply. Leave the text and the positions
+  // of the other mentions alone. In the Agent's own conversation there is no group rule to ask.
+  let read = mentioned;
+  if (!own && mentioned.mentions !== null) {
+    const { rows } = await t.query<{ id: string }>(
+      `select m.id from unnest($2::uuid[]) as m(id) where ${refusedInGroup("m.id", "$1::uuid")}`,
+      [agentId, [...new Set(mentioned.mentions.map((m) => m.id))]],
+    );
+    const refused = new Set(rows.map((r) => r.id));
+    const kept = mentioned.mentions.filter((m) => !refusedNow.has(m.id) && !refused.has(m.id));
+    read = { ...mentioned, mentions: kept.length === 0 ? null : kept };
+  }
   // What its text cites, beside it, as `found` is kept: in a group only that group's messages (each reader is sent only
   // those they can see, messages/read.ts) — where a link can be drawn, in its plain and its rendered text alike.
   Object.assign(body, citedFields(text, placed.cites, refs, read.mentions ?? []));

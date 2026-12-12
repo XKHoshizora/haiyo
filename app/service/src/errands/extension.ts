@@ -2,6 +2,7 @@ import type { FastifyBaseLogger } from "fastify";
 import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import type { Queryable, Tx } from "../db.ts";
+import { webSourcesOf } from "../messages/lookups.ts";
 import { insertMessage, type StoredMessage } from "../messages/model.ts";
 import type { EndedRuns } from "../agents/group-leave.ts";
 import { discoverableSql, reachSql } from "../social/reach.ts";
@@ -11,7 +12,7 @@ import { closePerson, personOpen } from "./person-close.ts";
 import { personReplyNewer, tagMessage } from "./person-thread.ts";
 import { basisHash, BUILT, extensionsBuilt, lockContacts, lockForPost, lockMemoryOf, queueClamp, toPersonBuilt, type Built } from "./basis.ts";
 import { bumpCard, markCardPush, republishCards, versionRaised, type DeliverDeps } from "./deliver.ts";
-import { guardHit, guardState, reveals, type GuardDeps } from "./guard.ts";
+import { guardHit, guardState, reveals, type GuardDeps, type GuardItem } from "./guard.ts";
 import type { AcceptExtension, AfterCommit, ExtensionCited } from "./seams.ts";
 import {
   addDelivery,
@@ -388,6 +389,15 @@ async function endForPrivacy(deps: ExtensionDeps, head: ErrandRow, runId: string
 }
 
 /**
+ * The marker has already left the text. What the other reader gets in its place includes the saved title and URL.
+ * Check those exact fields locally, both here and on release of a held supplement. Read what the reader can see with
+ * the same decoder. Keep the fields separate so no match straddles two of them.
+ */
+function extensionHit(text: string, cited: ExtensionCited, items: readonly GuardItem[]): boolean {
+  return guardHit(text, items) || webSourcesOf(cited.webSources).some((s) => guardHit(s.title, items) || guardHit(s.url, items));
+}
+
+/**
  * D7, the extension's post (the `AcceptExtension` seam: R7's run calls it with its cleaned text) — "publish before first use":
  *  0. extensions built, run `runId` an `extension` of its errand's initiator at revision R + 1, its errand `open` at R with an S; else
  *     `refused`;
@@ -428,7 +438,7 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
   let holdUntil: Date | null = null;
   for (let attempt = 1; attempt <= 2; attempt++) {
     const snapshot = await guardState(deps.db, head.id, revision);
-    if (guardHit(cleanedText, snapshot.items)) {
+    if (extensionHit(cleanedText, cited, snapshot.items)) {
       deps.log.info({ metric: "errand_guard", at: "extension" }, "an errand's text met the verbatim guard");
       return endForPrivacy(deps, head, runId, revision, "hit", built);
     }
@@ -653,7 +663,7 @@ export async function postHeldSupplement(
     const wrote = (await t.query<{ basis: string | null }>("select errand_basis as basis from agent_runs where id = $1", [held.run])).rows[0]?.basis ?? null;
     const state = await guardState(t, e.id, revision);
     // (D: P replied after what the supplement was written on — during its hold too — → written again, as a moved basis.)
-    if (wrote === null || basisHash(state) !== wrote || guardHit(held.text, state.items) || (await personReplyNewer(t, held.run, e))) {
+    if (wrote === null || basisHash(state) !== wrote || extensionHit(held.text, held.cited, state.items) || (await personReplyNewer(t, held.run, e))) {
       await clearHold(t, e.id, revision + 1);
       await bumpCard(t, e.id, built);
       await recoverExtension(t, e, built, { free: true });

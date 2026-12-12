@@ -41,6 +41,16 @@ const unbounded = (s: string): Launcher => ({ limited: false, script: s });
 const never = () => new AbortController().signal;
 
 describe("the launcher", () => {
+  it("a child that dies after its answer's header leaves no page to read", async () => {
+    // A pipe closing gives us the bytes written so far. The first line can be complete even when the rest of the page
+    // was cut short, so the very same bytes are an answer only from the child that finished writing them.
+    const write = 'process.stdout.write(JSON.stringify({ ok: true }) + "\\n" + "x");';
+    const whole = script("whole.mjs", write);
+    const part = script("part.mjs", write + "process.exitCode = 3;");
+    expect((await runChild(unbounded(whole), { kind: "limits" }, Buffer.alloc(0), never())).how).toBe("answered");
+    expect(await runChild(unbounded(part), { kind: "limits" }, Buffer.alloc(0), never())).toEqual({ how: "died", why: "exit 3" });
+  });
+
   it("under the limit: sh sets writable memory, CPU time and no file writes, then becomes node with its heap ceiling and permission flags", () => {
     // RLIMIT_DATA, not RLIMIT_AS: node reserves near 1 GiB of address space before the child's first line, so under `ulimit -v`
     // at 1 GiB it does not start (the acceptance site's "the child failed to start"). A limit the shell cannot set

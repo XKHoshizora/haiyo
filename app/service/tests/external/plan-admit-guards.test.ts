@@ -144,6 +144,25 @@ describe("C3: bound means the owner's own live connection", () => {
 });
 
 describe("C2: admission admits only the plan of the row as it is", () => {
+  it("the next worker can tell from the admitted run that a group prompt carried the look", async () => {
+    const owner = await person();
+    const caller = await person();
+    const g = await group(app, owner, "小组", [caller, await person()]);
+    const made = (await mustCreateAgent(app, owner)) as { id: string };
+    expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: made.id })).status).toBe(201);
+    await makeExternal(made.id, owner);
+    await db.query(
+      `insert into agent_looks (agent_id, revision, state, full_key, card_key, description, description_source, job)
+       values ($1::uuid, 1, 'shown', 'look-full-' || $1::text, 'look-card-' || $1::text, '蓝色', 'owner', 'idle')`,
+      [made.id],
+    );
+    const seq = await said(g, caller.id, "你好");
+    const run = await queued(made.id, owner.id, g, caller.id, [seq], "others");
+    const prepared = await app.agentPort.prepareExternalRun(run, profileOf("claude_code"));
+    expect(prepared.prepared).toBe(true);
+    expect(await fresh<{ shown: boolean }>("select group_look_shown as shown from agent_runs where id = $1", [run.id])).toEqual([{ shown: true }]);
+  });
+
   it("a group run, one caller blocked after its admission: the old plan is STALE at its retry (the call taken out); planned again it is admitted on the calls left, counted once", async () => {
     const owner = await person();
     const mia = await person();

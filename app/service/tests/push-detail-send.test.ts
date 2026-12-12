@@ -119,6 +119,45 @@ async function slotTaken(tag: string): Promise<{ release: () => Promise<void> }>
 /** Long enough for a push decided now to have reached the APNs client and to be waiting there for the slot. */
 const queued = () => wait(300);
 
+test("a phone signed over while the sender's avatar link is made gets nothing of the first account's alert", async () => {
+  const a = await signUp(app, "ns_switch_a");
+  const b = await signUp(app, "ns_switch_b");
+  const d = await signUp(app, "ns_switch_d");
+  const { conversationId } = await befriend(app, a, b);
+  await db.query("update principals set avatar_key = $2 where id = $1", [a.id, a.id]);
+  await choose(b, "full");
+  // Let the app finish before the phone is registered. Only this notifier sees the post with the phone present, and
+  // making the link is the last awaited step of the named alert, after the check of the phone that asked for it.
+  const seq = await post(a, conversationId, conversationId.slice(0, 8));
+  await app.push.idle();
+  const token = await phone(b);
+  const { rows } = await db.query<MessageRow>(`select ${MESSAGE_COLUMNS} from messages m where m.conversation_id = $1 and m.seq = $2`, [conversationId, seq]);
+  const events = createConversationEvents();
+  let moved = false;
+  const notifier = createNotifier({
+    db, conversations: events, log: app.log, missing: [], malformed: [], links: true, everyMs: 0, read: app.deps.config,
+    apns: { send: (n) => real!.send(n), close: async () => {} },
+    presence: { hasSocketFor: () => false, probe: async () => false },
+    avatars: {
+      async url() {
+        await phone(d, token);
+        moved = true;
+        return null;
+      },
+    },
+  });
+  try {
+    events.publish({ messages: rows.map(toStored), conversations: [] }, app.log);
+    await notifier.idle();
+    expect(moved).toBe(true);
+    expect(to(token)).toHaveLength(1);
+    expect(to(token)[0]!.body === today(conversationId)).toBe(true);
+    expect(notifier.flush().unreadDetail ?? 0).toBe(0);
+  } finally {
+    await notifier.close();
+  }
+});
+
 describe("A — what a push says is decided when it is sent", () => {
   test("a phone signed over to another account while its push waits for a slot: the generic text, nothing of the first account's message", async () => {
     const a = await signUp(app, "ns_over_a");

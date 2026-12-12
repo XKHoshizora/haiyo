@@ -1,4 +1,4 @@
-import { ledgerOn } from "../images/settings.ts";
+import { ledgerForMoney } from "../images/settings.ts";
 import { lockAccount, memoryUsedToday, nextSiteMidnight } from "../accounts/store.ts";
 import type { Config } from "../config.ts";
 import type { Queryable, Tx } from "../db.ts";
@@ -221,7 +221,7 @@ export async function admit(
   // On `AB` a reply offered tools holds room for its last call too (a draft makes one call): every reply alike, whoever caused it.
   const reserveMicro = purpose === "reply" && cls === "AB" ? lastCallMicro : 0n;
   const holdMicro = maxCostMicro(resolved, inputTokensEstimate) + reserveMicro;
-  const parts = await readParts(t, ownerId, runId, ledgerOn(config));
+  const parts = await readParts(t, ownerId, runId, ledgerForMoney(config));
   const run = runId ?? "";
   // An older paid reply of the owner waits for the balance (the queue lets a free-tier reply past its mark: review I1): a
   // free-tier reply then starts only on the allowance alone — its hold beside what the others' promises need of it —
@@ -350,7 +350,7 @@ export async function raiseHold(
 ): Promise<"ok" | "final"> {
   if (run.chargeTo === "memory") throw new Error("raiseHold: a memory call makes one call; it is never extended");
   const { pots } = await lockPots(t, config, run.ownerId, now);
-  const parts = await readParts(t, run.ownerId, null, ledgerOn(config));
+  const parts = await readParts(t, run.ownerId, null, ledgerForMoney(config));
   const cls = classOf(run.chargeTo);
   // The model part's size as the pool reads it (wallet.ts, the one mapping), from the run's row the caller has locked.
   const { rows } = await t.query<PoolColumns>(`select ${poolColumns()} from agent_runs where id = $1`, [run.id]);

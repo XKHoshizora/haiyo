@@ -64,7 +64,7 @@ export function startRequest(cards: readonly StartCard[], lines: readonly Transc
 export interface StartDeps {
   db: Db;
   judge: Judge | null;
-  config: Pick<Config, "judge" | "friends" | "others" | "proactive" | "siteTimezone">;
+  config: Pick<Config, "judge" | "friends" | "others" | "proactive" | "siteTimezone" | "social">;
   log: Pick<FastifyBaseLogger, "info">;
 }
 
@@ -88,7 +88,9 @@ export interface StartLease {
  */
 export async function leaseQuietPair(deps: StartDeps): Promise<StartLease | null> {
   const F = deps.config.friends;
-  if (F.startAt === null) return null;
+  // Whether the pair may write is checked again at its turn. By then the judge would already have seen both cards
+  // and the tail of their chat. With social off leave the quiet pair alone, even on a site that measured START.
+  if (!deps.config.social.enabled || F.startAt === null) return null;
   const { rows } = await deps.db.query<{
     id: string;
     conversation_id: string;
@@ -167,7 +169,7 @@ export async function decideStart(deps: StartDeps, lease: StartLease): Promise<S
       [lease.friendshipId, lease.token, again ? 1 : 0],
     );
   };
-  if (F.startAt === null) {
+  if (!config.social.enabled || F.startAt === null) {
     await release(false);
     return done({ nobody: "ineligible" });
   }

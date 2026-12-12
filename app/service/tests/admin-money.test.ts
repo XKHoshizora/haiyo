@@ -8,8 +8,10 @@ import { applyLedger, lockAccount } from "../src/accounts/store.ts";
 import { reconcile } from "../src/admin/audit.ts";
 import { ceilingToday, setCeiling } from "../src/admin/ceilings.ts";
 import { ROLES } from "../src/admin/permissions.ts";
+import { settle } from "../src/metering/settle.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
 import { useApp } from "./helpers/harness.ts";
+import { backendPid, waitersBehind } from "./helpers/locks.ts";
 import { ADMIN_ENV, ADMIN_ORIGIN, Browser, OWNER_EMAIL, OWNER_PASSWORD, clearOperators, enrolledOwner, makePerson, type Owner, type Person, type ProofFor } from "./helpers/operators.ts";
 import { totpCode } from "./helpers/totp.ts";
 
@@ -244,6 +246,35 @@ describe("release gate 3: a lost response retried pays once", () => {
 });
 
 describe("account.takeBack (收回点数): bounded by the unreserved balance", () => {
+  it("a take-back waiting behind settlement still leaves the other running call its whole promise", async () => {
+    const { o } = await ready(10_000);
+    const { id } = await makePerson(db, "settling");
+    expect((await send(o, "account.grant", body({ principalId: id, points: "100" }))).status).toBe(200);
+    const run = await runningReply(id, 20);
+    const other = await runningReply(id, 30);
+    await db.query("update agent_runs set input_micro_per_token = 1000, output_micro_per_token = 1000 where id = $1", [run]);
+    // Asking for exactly what is free would succeed even with the bound removed. Ask for one point more, still well
+    // inside the balance. Hold settlement's transaction open until the real dispatch is behind its account lock, so
+    // that a scheduler cannot turn this into two unrelated operations. The first promise becomes a debit of the same
+    // size. The other must survive the reread after that wait, leaving exactly fifty points available.
+    const b = body({ principalId: id, points: "51" });
+    await o.prove({ command: "account.takeBack", ...b });
+    const { request, waited, paid } = await db.tx(async (t) => {
+      const pid = await backendPid(t);
+      const paid = await settle(t, app.deps.config, run, null, { inputChars: 20_000, outputChars: 0 }, "done", new Date(), { log: app.log });
+      await t.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [run]);
+      const request = post(o.b, "account.takeBack", b);
+      return { request, waited: await waitersBehind(db, pid), paid };
+    });
+    const refused = await request;
+    expect(waited).toBe(true);
+    expect(paid.balanceMicro).toBe(20n * P);
+    expect(refused).toMatchObject({ status: 409, json: { error: "over_unreserved", n: "50" } });
+    expect(await balance(id)).toBe(micro(80));
+    expect(await ledgerSum(id)).toBe(micro(80));
+    expect((await db.query("select hold_micro::text as held from agent_runs where id = $1", [other])).rows).toEqual([{ held: micro(30) }]);
+  });
+
   it("refuses beyond what running replies leave, with §3's sentence; takes back within it; a free-tier reply within today's allowance holds nothing of the balance", async () => {
     const { o } = await ready(10_000);
     const mika = await makePerson(db, "mika_take");

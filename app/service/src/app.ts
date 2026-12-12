@@ -3,7 +3,7 @@ import { ledgerRead, reconcile as reconcilePictures } from "./images/records.ts"
 import { openaiImages, type ImageEngine } from "./images/engine.ts";
 import { geminiImages } from "./images/gemini.ts";
 import { picturesOf, type Pictures } from "./images/pipeline.ts";
-import { editOf, inputQuoteOf, ledgerOn, MIN_WEB_BUILD_PICTURES, notReady } from "./images/settings.ts";
+import { editOf, inputQuoteOf, ledgerOn, MIN_WEB_BUILD_PICTURES, notReady, type WithPictureLedger } from "./images/settings.ts";
 import rateLimit from "@fastify/rate-limit";
 import Fastify, { type FastifyBaseLogger, type FastifyInstance, type FastifyRequest, type FastifySchema } from "fastify";
 import {
@@ -612,7 +612,14 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     if (ownsDb) await db.close().catch(() => {});
     throw err;
   });
-  const config: Config & WithExternal & WithSiteKeys = { ...loaded, ...(external ? { external: external.seam } : {}), siteKeys };
+  // Like the keys, the answer about open pictures belongs to this app. Read it at the point the pots are locked:
+  // a copy made here would miss both startup recovery and the sweep that finally releases the last promise.
+  const config: Config & WithExternal & WithSiteKeys & WithPictureLedger = {
+    ...loaded,
+    ...(external ? { external: external.seam } : {}),
+    siteKeys,
+    pictureLedger: () => agentPort.ledger,
+  };
   // 站点模型 (src/site-models.ts): the back office's changes per model over the deployment's SITE_MODELS, read once here — a schema
   // without the table yet reads as none —; from then on each committed change rebuilds this list. What could not be read is said once
   // the app's log is there (below).

@@ -84,10 +84,29 @@ function sections(code: string): string[] {
   return out;
 }
 
-/** A section shows nothing: empty but for colours and conditions. */
-const blank = (section: string): boolean => section.replace(/\[[^\]]*\]/g, "").trim() === "";
-/** A section with a condition (`[>100]`): which section a value takes is then the format's own rule, not the sign. */
-const conditional = (section: string): boolean => /\[[<>=]/.test(section);
+/** A pair of quotes contributes no visible character, including in the text section of a number format. */
+const blank = (section: string): boolean => section.replace(/\[[^\]]*\]|""/g, "").trim() === "";
+
+/** Only the first two numeric sections can carry a comparison. Quoted and escaped brackets are literal text. */
+function condition(section: string): ((n: number) => boolean) | null {
+  const match = /\[(<=|>=|<>|=|<|>)\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\]/i.exec(section.replace(/"[^"]*"|\\./g, ""));
+  if (!match) return null;
+  const limit = Number(match[2]);
+  switch (match[1]) {
+    case "<":
+      return (n) => n < limit;
+    case ">":
+      return (n) => n > limit;
+    case "<=":
+      return (n) => n <= limit;
+    case ">=":
+      return (n) => n >= limit;
+    case "<>":
+      return (n) => n !== limit;
+    default:
+      return (n) => n === limit;
+  }
+}
 /** What of a code says date or time: quoted text, escapes and brackets (but elapsed time) taken out. */
 const dateLetters = (code: string): string =>
   code
@@ -98,6 +117,8 @@ const dateLetters = (code: string): string =>
 interface Style {
   /** The format's sections; none for a built-in format (none of which shows anything blank). */
   sections: string[];
+  first?: ((n: number) => boolean) | null;
+  second?: ((n: number) => boolean) | null;
   date: boolean;
   timeOnly: boolean;
 }
@@ -105,16 +126,23 @@ interface Style {
 function style(numFmtId: number, custom: ReadonlyMap<number, string>): Style {
   const code = custom.get(numFmtId);
   if (code === undefined) return { sections: [], date: BUILT_IN_DATES.has(numFmtId) || BUILT_IN_TIMES.has(numFmtId), timeOnly: BUILT_IN_TIMES.has(numFmtId) };
-  const letters = dateLetters(sections(code)[0] ?? "");
+  const parts = sections(code);
+  const letters = dateLetters(parts[0] ?? "");
   const date = /[dmyhs]/i.test(letters) && !/^general$/i.test(code.trim());
-  return { sections: sections(code), date, timeOnly: date && !/[dy]/i.test(letters) };
+  return { sections: parts, first: condition(parts[0]!), second: condition(parts[1] ?? ""), date, timeOnly: date && !/[dy]/i.test(letters) };
 }
 
 /** Whether a number shows blank under `s`. */
 function numberBlank(s: Style, n: number): boolean {
   const all = s.sections;
   if (all.length === 0) return false;
-  if (all.some(conditional)) return all.every(blank);
+  // A visible alternative says nothing about this cell. Follow the comparisons in order, then the remaining numeric
+  // section. In particular, the fourth section belongs to text and can never make a hidden number visible.
+  if (s.first || s.second) {
+    if (s.first ? s.first(n) : n >= 0) return blank(all[0]!);
+    if (s.second ? s.second(n) : all.length >= 2) return blank(all[1]!);
+    return all.length >= 3 && blank(all[2]!);
+  }
   const section = all.length === 1 ? all[0]! : all.length === 2 ? (n < 0 ? all[1]! : all[0]!) : n > 0 ? all[0]! : n < 0 ? all[1]! : all[2]!;
   return blank(section);
 }
@@ -236,6 +264,8 @@ export async function readXlsx(zip: Zip, out: Emitter): Promise<void> {
   for (const sheet of book.sheets) {
     out.emit(`## ${oneLine(sheet.name)}\n`);
     const hiddenColumns: Array<[number, number]> = [];
+    const columnStyles: Array<{ lo: number; hi: number; style: Style }> = [];
+    let rowStyle: Style | undefined;
     const columnHidden = (c: number) => hiddenColumns.some(([lo, hi]) => c >= lo && c <= hi);
     let row = 0;
     let rowHidden = false;
@@ -250,12 +280,16 @@ export async function readXlsx(zip: Zip, out: Emitter): Promise<void> {
         switch (name) {
           case "col":
             if (yes(attrs.get("hidden"))) hiddenColumns.push([Number(attrs.get("min")), Number(attrs.get("max"))]);
+            if (attrs.get("style") !== undefined) {
+              columnStyles.push({ lo: Number(attrs.get("min")), hi: Number(attrs.get("max")), style: styles[Number(attrs.get("style"))] ?? plain });
+            }
             break;
           case "row": {
             const r = attrs.get("r");
             row = r === undefined ? row + 1 : Number(r);
             if (!Number.isSafeInteger(row) || row < 1) throw new ReadError("damaged", "a row without its number");
             rowHidden = yes(attrs.get("hidden"));
+            rowStyle = yes(attrs.get("customFormat")) ? styles[Number(attrs.get("s") ?? 0)] : undefined;
             values = new Map();
             column = 0;
             break;
@@ -265,7 +299,11 @@ export async function readXlsx(zip: Zip, out: Emitter): Promise<void> {
             const c = ref === undefined ? column + 1 : columnOf(ref);
             if (c === null) throw new ReadError("damaged", "a cell without its place");
             column = c;
-            cell = { type: attrs.get("t") ?? "n", style: styles[Number(attrs.get("s") ?? 0)] ?? plain, value: "", inline: "" };
+            // An absent style can still hide the value through the row or column. An explicit zero, on the other hand,
+            // selects the workbook's first style, even when the rest of the row is blank.
+            const own = attrs.get("s");
+            const s = own === undefined ? rowStyle ?? columnStyles.find(({ lo, hi }) => lo <= c && c <= hi)?.style : styles[Number(own)];
+            cell = { type: attrs.get("t") ?? "n", style: s ?? styles[0] ?? plain, value: "", inline: "" };
             break;
           }
           case "v":
@@ -303,9 +341,12 @@ export async function readXlsx(zip: Zip, out: Emitter): Promise<void> {
           case "row": {
             if (rowHidden || values.size === 0) break;
             const last = Math.max(...values.keys());
-            let line = String(row);
-            for (let c = 1; c <= last; c++) if (!columnHidden(c)) line += `\t${oneLine(values.get(c) ?? "")}`;
-            out.emit(`${line}\n`);
+            // A few bytes in each cell can point at the same very long shared string. Building an escaped line first
+            // multiplies that string by the width of the row before the page counter gets any say. Let it stop us at
+            // any field, keeping the tabs for the empty places and the very same line ending across page boundaries.
+            out.emit(String(row));
+            for (let c = 1; c <= last; c++) if (!columnHidden(c)) out.emit(`\t${oneLine(values.get(c) ?? "")}`);
+            out.emit("\n");
             break;
           }
         }

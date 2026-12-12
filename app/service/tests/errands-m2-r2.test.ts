@@ -53,9 +53,9 @@ const cleanJudge = (): ScriptedJudge => scriptedJudge().answer(() => ({ "reveals
 type Consulted = Array<{ runId: string; about: string }>;
 function rig(
   built: Built,
-  o: { gateway?: ScriptedGateway; judge?: Judge | null; db?: Db; consulted?: Consulted; tools?: boolean; routeAsked?: { n: number }; freeDailyMicro?: bigint } = {},
+  o: { gateway?: ScriptedGateway; judge?: Judge | null; db?: Db; consulted?: Consulted; tools?: boolean; routeAsked?: { n: number }; freeDailyMicro?: bigint; config?: Config } = {},
 ) {
-  const c = { ...config(), ...(o.freeDailyMicro !== undefined ? { freeDailyMicro: o.freeDailyMicro } : {}) };
+  const c = { ...(o.config ?? config()), ...(o.freeDailyMicro !== undefined ? { freeDailyMicro: o.freeDailyMicro } : {}) };
   const consulted = o.consulted ?? [];
   const errands: ErrandsDeps = {
     ...errandsNotBuilt,
@@ -304,6 +304,20 @@ describe("R2 (D6): one snapshot, errand_basis, the checks outside the transactio
     expect([e.state, e.endReason, e.endCause]).toEqual(["ended", "unavailable", "judge"]);
     const lines = (await db.query<{ code: string }>("select code from errand_deliveries where errand_id = $1 and kind = 'line' order by code", [st.errand.id])).rows.map((l) => l.code);
     expect(lines).toEqual(["peer_stopped", "privacy_spent"]); // (I3 step 4: B is told the thread stopped — never A's reason)
+  });
+
+  test("a short step must still leave enough for a full final page on the same model", async () => {
+    const st = await stepReady("page");
+    // Price only the output so that no change in the size of the input or the thread can move this boundary. Without
+    // tools the step needs 100 × 2 and its final page 600 × 2. We are one micro-point short, with room for two steps.
+    const c = config();
+    c.siteModels = c.siteModels.map((m) => ({ ...m, inputMicroPerToken: 0, outputMicroPerToken: 2 }));
+    c.errands = { ...c.errands, stepOutputTokens: 100, reportOutputTokens: 600 };
+    const r = rig(LIFTED, { config: c, freeDailyMicro: 1_399n, tools: false });
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(r.gateway.calls.length).toBe(0);
+    expect((await readErrand(db, st.errand.id))!.endCause).toBe("money");
+    expect((await db.query("select 1 from errand_deliveries where errand_id = $1 and code = 'points_self'", [st.errand.id])).rowCount).toBe(1);
   });
 
   test("I3 step 6 (§5): A's pots do not cover the step and a final page → no call; the thread stops, A is told points_self, B peer_stopped", async () => {

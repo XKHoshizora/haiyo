@@ -12,7 +12,7 @@ import { AccountDisabled, admitRun, classSql, HeldBack, olderMarkSql, raiseHold,
 import { runPartyDisabledSql } from "../principals/active.ts";
 import { placeOf, placeOfType, type Place } from "../social/place.ts";
 import type { ConversationType } from "../conversations/store.ts";
-import { lookSeenSql, reach, socialOnSql } from "../social/reach.ts";
+import { lookReadersSql, reach, socialOnSql } from "../social/reach.ts";
 import { endWayClosed, errandReach } from "../errands/ground.ts";
 import { friendAdmissible, FriendShareSpent, OthersLimit, othersLimitOf, othersRoomFor, othersWanted } from "../metering/others.ts";
 import { ADMITTED_PRICE_SQL, admittedPrice, assertCount, costMicro, isCount, maxCostMicro, type Price } from "../metering/prices.ts";
@@ -146,7 +146,7 @@ import { recoverExtension } from "../errands/extension.ts";
 import { closingLine, closingOf, endCancelled, fuseMet, pastLifetime, takeFinals, settleAtPost, type NextAdmissible, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun, type ThreadTurns } from "../errands/engine.ts";
 import { exactTs } from "../memory/write.ts";
 import { guardHit, guardState, reveals, type GuardItem } from "../errands/guard.ts";
-import { stepCovered } from "../errands/limits.ts";
+import { crossSwitchOff, stepCovered } from "../errands/limits.ts";
 import { closePerson, personOpen } from "../errands/person-close.ts";
 import { personReplyNewer } from "../errands/person-thread.ts";
 import { addDelivery, addReport, endErrand, endOrHalt, isPerson, lockErrand, owe, owedSql, personSql, readErrand, reportWritten, requeueOnce, takeOwed } from "../errands/store.ts";
@@ -498,10 +498,7 @@ const RUN_STATE =
  * the Agent, is never told in words what the picture would not show them (review LOOK-3). `socialOn`: the switch, as `lookSeenSql` takes it.
  */
 const lookStateSql = (socialOn: string): string =>
-  `, (select jsonb_build_object('state', lk.state, 'description', lk.description, 'readers', not exists (
-       select 1 from memberships lkh join principals lkp on lkp.id = lkh.principal_id and lkp.kind = 'human'
-        where lkh.conversation_id = agent_runs.conversation_id and lkh.left_seq is null
-          and not ${lookSeenSql({ look: "lk", viewer: "lkh.principal_id", socialOn })}))
+  `, (select jsonb_build_object('state', lk.state, 'description', lk.description, 'readers', ${lookReadersSql(socialOn)})
       from agent_looks lk where lk.agent_id = agent_runs.agent_id and lk.state <> 'none') as look`;
 
 /**
@@ -869,6 +866,7 @@ export type ExternalPlanned =
       context: BuiltContext;
       place: Place;
       mayAsk: boolean;
+      groupLook?: true;
     }
   | { planned: false; end: RunEnd }
   | { planned: false; withheld: RunEnd }
@@ -965,6 +963,10 @@ interface FirstPlan {
   mayAsk: boolean;
   /** Milestone 2, R2: a lifted step's snapshot (`StepBasis`), written to the run with its admission (`errand_basis`). */
   step?: StepBasis;
+  /** Only a group prompt that carried the look needs to check its readers again when the answer arrives. */
+  groupLook?: true;
+  /** X's model as resolved, before the limit on the step's own output. Only the final page is priced from it. */
+  pageModel?: Resolved;
   /** Agent friends: a friend chat's turn (`friendPlan`): its friendship, read again at admission. */
   friend?: FriendTurn;
 }
@@ -976,6 +978,7 @@ interface FirstPlan {
 interface StepPending {
   basis: PlanBasis;
   resolved: Resolved;
+  pageModel: Resolved;
   key: string;
   ratio: number;
   covers: number;
@@ -1379,16 +1382,6 @@ async function errandAccess(
   if (e.conversationId !== null && !personFinal(e, side, step, state.errand_report) && (await errandReach(t, e, config)) !== "ok") return "reach";
   return "ok";
 }
-
-/**
- * I3 step 4 review, first bullet (hardening): `ERRANDS.crossOwner` off is a switch off for a run of a cross-owner errand (its target's
- * owner is not its owner: another owner's Agent, or a person) — at its admission (`errandAccess`) and at its report's post
- * (`postReportIn`), as the post of a turn (agents/conversation.ts `errandRefusal`), an opening and an extension already read it — so
- * nothing of it is paid from the other owner's points or reaches that side while the operator has it off. X's own reports aside: A's
- * points, written to A alone, and every closing owes X's final (as a person final asks no way to P).
- */
-const crossSwitchOff = (config: Pick<Config, "errands">, e: ErrandRow, side: "initiator" | "target" | null, step: ErrandStep | null): boolean =>
-  e.targetOwnerId !== e.ownerId && !config.errands.crossOwner && !(side === "initiator" && step === "report");
 
 /**
  * The sequences a plan effectively pins/answers (matching context.ts `callsSeen`: `origin_seq` for an origin-only run, `call_seqs` when
@@ -2489,7 +2482,8 @@ export class DbAgentPort implements AgentPort {
       // (A redraw — the owner's 重新生成 for this very message, `redraw_seq` — may make the next attempt: tools/image.ts.)
       const draw = offer?.draw === true && drawFor !== null ? { draw: { triggerSeq: drawFor.seq, ownerText: drawFor.text, ...(drawFor.redraw ? { redraw: true } : {}), ...(portrait ? { portrait } : {}) } } : {};
       const tools = heardTo === null || refs === null ? null : { refs, heardTo, timeZone: zone, ...shown, ...draw };
-      return { basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, reserved, withoutTools, tools, told: told !== null, forOthers, social: socialNotes, mayAsk: ask, lookOffer: lookOffer?.points, portrait };
+      const groupLook = place === "group" && look !== "" ? { groupLook: true as const } : {};
+      return { basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, reserved, withoutTools, tools, told: told !== null, forOthers, social: socialNotes, mayAsk: ask, lookOffer: lookOffer?.points, portrait, ...groupLook };
     }
   }
 
@@ -2630,7 +2624,9 @@ export class DbAgentPort implements AgentPort {
             const covered = await stepCovered(t, config, {
               ownerId: run.ownerId,
               runId: run.id,
-              resolved,
+              // The report has its own ceiling, which can be higher than the step's. Keep the same model and price
+              // snapshot for both. Only the step's actual hold below (and the step call itself) takes the step limit.
+              resolved: first.pageModel ?? resolved,
               // (As admission holds it, metering/admit.ts: the last call's room is reserved on a free-tier model only.)
               stepHoldMicro: maxCostMicro(resolved, held) + (resolved.tier === "free" ? lastCall : 0n),
               stepHeldTokens: held,
@@ -2731,7 +2727,7 @@ export class DbAgentPort implements AgentPort {
       // null when none, also over an earlier attempt's). Any other run's `shown_notes` is left as it is (a social run's was written above).
       const ownShown = first.social?.own === true ? first.social.shown : null;
       await t.query(
-        "update agent_runs set input_estimate = $2, ratio_key = $3, attachment_coverage = $4::jsonb, shown_notes = case when $5::boolean then $6::jsonb else shown_notes end where id = $1",
+        "update agent_runs set input_estimate = $2, ratio_key = $3, attachment_coverage = $4::jsonb, shown_notes = case when $5::boolean then $6::jsonb else shown_notes end, group_look_shown = $7 where id = $1",
         [
           run.id,
           context.fixedTokens === 0 && tools.length === 0 ? context.inputTokensEstimate : null,
@@ -2739,6 +2735,7 @@ export class DbAgentPort implements AgentPort {
           coverage === null ? null : JSON.stringify(coverage),
           ownShown !== null,
           ownShown !== null && ownShown.length > 0 ? JSON.stringify(ownShown) : null,
+          first.groupLook === true,
         ],
       );
       // An automatic retry is counted as run once it is admitted: its call is made now (not at its claim).
@@ -3146,6 +3143,7 @@ export class DbAgentPort implements AgentPort {
         context,
         place,
         mayAsk: first.mayAsk,
+        ...(first.groupLook ? { groupLook: true as const } : {}),
       };
     }
   }
@@ -3196,7 +3194,7 @@ export class DbAgentPort implements AgentPort {
     plan: ExternalAdmitPlan | { giveUp: RunEnd },
     preparer: string,
     then?: (t: Tx, admitted: { billing: Billing; standing: ExternalStanding; agent: AgentRow; asks: readonly Ask[] }) => Promise<unknown>,
-    privatePlan?: { mark: string | null; mayAsk: boolean },
+    privatePlan?: { mark: string | null; mayAsk: boolean; groupLook: boolean },
   ): Promise<ExternalAdmitted> {
     const { db, config } = this.deps;
     type Ended = { end: RunEnd; told?: Told; recordedEnd: Recorded | null; errandEnded?: ErrandNext | null; due?: boolean };
@@ -3321,7 +3319,9 @@ export class DbAgentPort implements AgentPort {
       // takes one round, the errands page D6, and never needs a step, which is not built.)
       const canAsk = (this.deps.externalMayAsk ?? EXTERNAL_MAY_ASK) && (privatePlan !== undefined ? privatePlan.mayAsk && mayAsk(config, agent, place, state) : mayAsk(config, agent, place, state));
       if (privatePlan !== undefined) {
-        await t.query("update agent_runs set prepared_by = $2, external_mark = $3, may_ask = $4 where id = $1", [run.id, preparer, privatePlan.mark, canAsk]);
+        // Like the mark, what this prompt carried is a fact of the private preparation. A public re-admission cannot
+        // remove the check that the worker posting this answer owes to the group's current readers.
+        await t.query("update agent_runs set prepared_by = $2, external_mark = $3, may_ask = $4, group_look_shown = $5 where id = $1", [run.id, preparer, privatePlan.mark, canAsk, privatePlan.groupLook]);
       } else {
         // (S2 re-review 2) Decided at preparation (§4.4): a public re-admission can only narrow what the preparation stored, never widen it
         // (errands switched on since); a run never prepared privately has nothing stored and takes the current answer.
@@ -3366,7 +3366,7 @@ export class DbAgentPort implements AgentPort {
       const plan = await this.#planRun(run, profile, preparer);
       if (!plan.planned) return { prepared: false, ...("end" in plan ? { end: plan.end } : "withheld" in plan ? { withheld: plan.withheld } : { taken: true as const }) };
       // (S2, carried K1) The plan leaves the port only admitted, and the caller's offer of it is made in the admission's own transaction.
-      const admitted = await this.admissionStep(run, plan.admit, preparer, offer ? (t, a) => offer(t, { ...a, plan }) : undefined, { mark: plan.mark, mayAsk: plan.mayAsk });
+      const admitted = await this.admissionStep(run, plan.admit, preparer, offer ? (t, a) => offer(t, { ...a, plan }) : undefined, { mark: plan.mark, mayAsk: plan.mayAsk, groupLook: plan.groupLook === true });
       if (admitted.admitted) return { prepared: true, plan, billing: admitted.billing, offered: offer ? (admitted.offered as O) : null };
       if (!("stale" in admitted)) {
         const { admitted: _no, ...why } = admitted;
@@ -3563,6 +3563,7 @@ export class DbAgentPort implements AgentPort {
         names: n === null ? [] : [n.a, n.b, n.x, n.y].filter((s): s is string => typeof s === "string"),
         basis: basisOf(state, agent, levelOf(agent, state.lane, false)),
         resolved,
+        pageModel: found,
         key,
         ratio,
         covers: Number(state.covers_seq ?? 0),
@@ -3635,7 +3636,7 @@ export class DbAgentPort implements AgentPort {
         refs: null,
       });
       const fits = (loaded: LoadedContext): boolean => holdsNewest(loaded.entries, loaded.budget, loaded.planRatio);
-      const plain = { basis: p.basis, resolved, key: p.key, ratio: p.ratio, covers: p.covers, told: false, forOthers: false, social: null, mayAsk: false, step };
+      const plain = { basis: p.basis, resolved, pageModel: p.pageModel, key: p.key, ratio: p.ratio, covers: p.covers, told: false, forOthers: false, social: null, mayAsk: false, step };
       for (let weight = Number.POSITIVE_INFINITY; ; ) {
         // (P4, N7: a person errand reads its tagged thread alone, and is told of a person on the other side.)
         const person = p.person === true ? { person: true as const } : {};
@@ -4446,10 +4447,14 @@ export class DbAgentPort implements AgentPort {
         const searched = BigInt(row.web);
         // The room kept for a last call on `AB` (`RunMoney.reserveMicro`): this call is within it.
         const reserve = row.charge_to !== "memory" && classOf(row.charge_to) === "AB" ? money.reserveMicro : 0n;
-        // So far is at most what the reply held for its calls: each was held at its most before it was made, so a round
-        // reported above that is the upstream's error — forgiven at settlement, never held for.
-        const modelHeld = held - reserve - searched > 0n ? held - reserve - searched : 0n;
-        const sofar = cost < modelHeld ? cost : modelHeld;
+        // Two different questions about the same hold. Settlement can charge up to the WHOLE model part (settle.ts
+        // `settlePooled`), including the room for the last call if a round reported more than its estimate. That much
+        // counts against the reply's maximum and its owner's number. When raising the hold, though, the room is
+        // renewed separately below: never ask the wallet to hold it twice.
+        const modelHeld = held > searched ? held - searched : 0n;
+        const chargeable = cost < modelHeld ? cost : modelHeld;
+        const called = modelHeld > reserve ? modelHeld - reserve : 0n;
+        const sofar = cost < called ? cost : called;
         const next = costMicro(price, nextInputTokens, money.maxOutputTokens);
         // Another round must keep room for a last call after it: renewed from the next call's input bound and what one
         // round can add, at most the whole of a call (`roomGrowth`); short of it on `AB`, the next call is the last.
@@ -4458,11 +4463,11 @@ export class DbAgentPort implements AgentPort {
         // Another tool round within the reply's own bound and its chain budget — and, for a reply for others, while the owner's number
         // leaves room for what it has spent and its next call's most, read under the account's lock (the one `raiseHold` takes next,
         // in the same order), so two of the owner's replies between rounds at once each see the other's hold.
-        const spend = sofar + searchedCharge;
-        let tools = spend + next <= BigInt(config.tools.maxPoints) * MICRO_PER_POINT && !(await budgetReachedWith(t, lane, agent, spend));
+        const throughNext = chargeable + searchedCharge + next;
+        let tools = throughNext <= BigInt(config.tools.maxPoints) * MICRO_PER_POINT && !(await budgetReachedWith(t, lane, agent, sofar + searchedCharge));
         if (tools && forOthers) {
           await lockAccount(t, run.ownerId);
-          tools = await othersRoomFor(t, config, run.ownerId, run.id, spend + next, new Date());
+          tools = await othersRoomFor(t, config, run.ownerId, run.id, throughNext, new Date());
         }
         const answer = await raiseHold(
           t,
