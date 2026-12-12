@@ -12,6 +12,7 @@ import { mustCreateAgent } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { costOf, grant, METER_ENV, paidReply } from "./helpers/metering.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
+import { setOwnerLimit } from "./helpers/others.ts";
 import { providerBody } from "./helpers/providers.ts";
 import { closeAllSockets } from "./helpers/ws.ts";
 
@@ -162,6 +163,42 @@ const callMax = (inputTokens: number) => BigInt(inputTokens) * 100n + BigInt(MAX
 const dearMax = (inputTokens: number) => BigInt(inputTokens) * 1000n + 4096n * 1000n;
 
 describe("the money of a reply that offers tools", () => {
+  for (const limit of ["the reply's own number", "the owner's number for others"] as const) {
+    it(`what settlement can take from the last call's room counts against ${limit}`, async () => {
+      const others = limit === "the owner's number for others";
+      const { owner, agent, conv } = await owned(others ? "room_others" : "room_own");
+      await grant(db, owner.id, 100n * POINT);
+      if (others) {
+        const member = await signUp(app, "room_member");
+        const g = await group(app, owner, "room", [member, await signUp(app, "room_peer")]);
+        await db.query("insert into memberships (conversation_id, principal_id, role, joined_seq) select $1, $2, 'speaker', seq from conversations where id = $1", [g, agent.id]);
+        await say(member, g, `@${agent.handle}`);
+      } else await say(owner, conv, "？");
+      const config = withTools({ maxPoints: 100 });
+      const { port } = toolWorker(scriptedGateway(), toolbox(), config);
+      const ticket = (await port.claimNext())!;
+      const prepared = (await port.begin(ticket)) as Prepared;
+      expect(isRunEnd(prepared)).toBe(false);
+      const input = holdTokens([prepared.call.system, ...textsOf(prepared.call), JSON.stringify(TOOLS)], CONTEXT, MAX_OUT) + TOOL_PREAMBLE_TOKENS;
+      const first = callMax(input);
+      // Pick the first whole point above the first call's bound plus the next call. The upstream reports a little
+      // more than the first bound, still inside what settlement can charge. Without the room held for the last call
+      // the comparison sees only the first bound and both sides of the line get another tool round.
+      const next = 1000;
+      const bound = ((first + callMax(next)) / POINT + 1n) * POINT;
+      if (others) await setOwnerLimit(db, owner.id, bound);
+      else config.tools.maxPoints = Number(bound / POINT);
+      const tokens = Number((bound - callMax(next)) / 100n);
+      const spent = U(tokens + (others ? 0 : 1), 0);
+      expect(costOf(spent)).toBeGreaterThan(first);
+      expect(costOf(spent)).toBeLessThanOrEqual(await holdOf(ticket.id));
+      const none = { inputChars: 0, outputChars: 0 };
+      // N must have something left. The reply's own maximum can be met exactly.
+      expect(await port.extend(ticket, spent, none, next)).toBe("final");
+      expect(await port.extend(ticket, U(spent.inputTokens - 1, 0), none, next)).toBe("ok");
+    });
+  }
+
   it("three rounds are admitted once and settled once: one usage record, its tokens the rounds' sums, charged once; the run teaches the ratio nothing", async () => {
     const gateway = scriptedGateway()
       .callTools([{ name: "search", input: { query: "a" } }], { usage: U(1000, 50) })

@@ -4385,10 +4385,14 @@ export class DbAgentPort implements AgentPort {
         const searched = BigInt(row.web);
         // The room kept for a last call on `AB` (`RunMoney.reserveMicro`): this call is within it.
         const reserve = row.charge_to !== "memory" && classOf(row.charge_to) === "AB" ? money.reserveMicro : 0n;
-        // So far is at most what the reply held for its calls: each was held at its most before it was made, so a round
-        // reported above that is the upstream's error — forgiven at settlement, never held for.
-        const modelHeld = held - reserve - searched > 0n ? held - reserve - searched : 0n;
-        const sofar = cost < modelHeld ? cost : modelHeld;
+        // Two different questions about the same hold. Settlement can charge up to the WHOLE model part (settle.ts
+        // `settlePooled`), including the room for the last call if a round reported more than its estimate. That much
+        // counts against the reply's maximum and its owner's number. When raising the hold, though, the room is
+        // renewed separately below: never ask the wallet to hold it twice.
+        const modelHeld = held > searched ? held - searched : 0n;
+        const chargeable = cost < modelHeld ? cost : modelHeld;
+        const called = modelHeld > reserve ? modelHeld - reserve : 0n;
+        const sofar = cost < called ? cost : called;
         const next = costMicro(price, nextInputTokens, money.maxOutputTokens);
         // Another round must keep room for a last call after it: renewed from the next call's input bound and what one
         // round can add, at most the whole of a call (`roomGrowth`); short of it on `AB`, the next call is the last.
@@ -4397,11 +4401,11 @@ export class DbAgentPort implements AgentPort {
         // Another tool round within the reply's own bound and its chain budget — and, for a reply for others, while the owner's number
         // leaves room for what it has spent and its next call's most, read under the account's lock (the one `raiseHold` takes next,
         // in the same order), so two of the owner's replies between rounds at once each see the other's hold.
-        const spend = sofar + searchedCharge;
-        let tools = spend + next <= BigInt(config.tools.maxPoints) * MICRO_PER_POINT && !(await budgetReachedWith(t, lane, agent, spend));
+        const throughNext = chargeable + searchedCharge + next;
+        let tools = throughNext <= BigInt(config.tools.maxPoints) * MICRO_PER_POINT && !(await budgetReachedWith(t, lane, agent, sofar + searchedCharge));
         if (tools && forOthers) {
           await lockAccount(t, run.ownerId);
-          tools = await othersRoomFor(t, config, run.ownerId, run.id, spend + next, new Date());
+          tools = await othersRoomFor(t, config, run.ownerId, run.id, throughNext, new Date());
         }
         const answer = await raiseHold(
           t,
