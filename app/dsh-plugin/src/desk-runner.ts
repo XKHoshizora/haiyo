@@ -634,8 +634,8 @@ export class DeskRunner {
       }
     }
     // Begun (now, or while the removal was on its way) and not over: the session's current turn, whatever else is in it. Checked
-    // with no wait before the call, so a turn that already ended can never take the next turn with it.
-    // Neither queued nor begun: nothing to stop now. Should the line still appear, `event` cancels it on sight.
+    // with no wait before the call, so a turn that already ended can never take the next turn with it. Neither queued nor begun:
+    // nothing to stop now (remembered above: should the line still appear, `event` cancels it on sight).
     if (a.turn !== undefined && lane.kept.attempt === a) await ctl.cancel({ sessionId: a.sessionId }, signal);
   }
 
