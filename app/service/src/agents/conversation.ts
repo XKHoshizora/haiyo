@@ -308,8 +308,11 @@ export interface AgentReply extends LookupFields {
    * made — stored as `pictureNote`, sent to that owner only (messages/read.ts). Never on an acknowledgement.
    */
   pictureNote?: PictureNote;
-  /** The quote beside the offer of a first picture, on the actual reply alone. */
-  lookOffer?: string;
+  /**
+   * A reply that carried the one invitation to a first look (port-impl.ts `post`): the price, whether the judge read the posted
+   * text as asking, and whether the owner had asked for a picture in that turn (then it was told not to ask, and a later reply may).
+   */
+  lookInvite?: { points: string; asked: boolean; picture: boolean };
   /**
    * The owner's message the reply drew for (its picture, or its note), stored as `pictureFor` and sent to every reader: which replies
    * are attempts at the same picture (the owner's 重新生成 asks again, runs.ts `redrawPicture`). Never on an acknowledgement.
@@ -676,7 +679,9 @@ export async function postAsAgent(
   // alone) — decided before anything of the turn is stored, so what it says before a tool (its acknowledgement) carries it too.
   if (reply.material === true) body.material = true;
   // (Pictures in chat: the owner's note of a picture that was not made — with the reply, and never beside a picture it does carry.)
-  if (!ack && own && reply.lookOffer && !truncated && !reply.stopped && hasVisibleText(text)) body.lookOffer = reply.lookOffer;
+  // The invitation exists only as a posted, whole question: a cut or stopped reply asked nothing.
+  const invite = !ack && own && reply.lookInvite && !truncated && !reply.stopped && hasVisibleText(text) ? reply.lookInvite : undefined;
+  if (invite?.asked) body.lookOffer = invite.points;
   if (!ack && reply.pictureNote !== undefined && carried === null) body.pictureNote = reply.pictureNote;
   if (!ack && reply.pictureFor !== undefined && reply.pictureFor > 0 && (carried !== null || body.pictureNote !== undefined)) body.pictureFor = reply.pictureFor;
   if (ack) {
@@ -750,11 +755,12 @@ export async function postAsAgent(
   // those they can see, messages/read.ts) — where a link can be drawn, in its plain and its rendered text alike.
   Object.assign(body, citedFields(text, placed.cites, refs, read.mentions ?? []));
   const message = await insertMessage(t, conversationId, agentId, "text", body, runId, read);
-  // Spending the invitation and posting its words are one commit. A stopped or cut question gives no authority to draw.
-  if (reply.lookOffer && own) {
+  // Spending the invitation and posting its words are one commit. A reply that was told to ask and did not is the end of it,
+  // unless it was busy drawing what its owner asked for: then the next reply may ask instead.
+  if (invite && (invite.asked || !invite.picture)) {
     await t.query(
       "update agent_first_looks set status = $2, points = $3, offer_seq = $4 where agent_id = $1 and status = 'waiting'",
-      [agentId, body.lookOffer ? "offered" : "failed", reply.lookOffer, message.seq],
+      [agentId, invite.asked ? "offered" : "failed", invite.points, invite.asked ? message.seq : null],
     );
   }
   // Its picture, captured HERE, in the transaction that stores the message: the attachment linked to it and the quote charged, once

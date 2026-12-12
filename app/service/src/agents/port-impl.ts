@@ -69,7 +69,7 @@ import { addRead, contextBudget, holdsNewest, minimalTokens, partText, withReads
 import type { Pictures } from "../images/pipeline.ts";
 import { closeOfRun, retirePictures, storedOfRun } from "../images/records.ts";
 import { GENERATE_IMAGE, answeringLook, imageSpec, pictureWithheldText, type DrawScope, type PictureNote } from "./tools/image.ts";
-import { firstLookFailed, firstLookSql, firstLookTurn, lookPrice, type FirstLook, type Portrait } from "./first-look.ts";
+import { askedForLook, firstLookFailed, firstLookSql, firstLookTurn, lookPrice, type FirstLook, type Portrait } from "./first-look.ts";
 import { ledgerOn } from "../images/settings.ts";
 import { ALBUM_MIN, albumCoverageSchema, type AttachmentCoverage, type AttachmentRef, type StoredMessage } from "../messages/model.ts";
 import { IMAGE_AFTER_FILE, imageMessageFull, SEND_FILE, type SendScope } from "./tools/send-file.ts";
@@ -101,7 +101,7 @@ import {
 import { detectLanguage, type ReplyLanguage } from "./runtime/language.ts";
 import { TEST_TURN, remarksPassage } from "./runtime/prompt.ts";
 import { remarksSaidSql } from "../principals/remarks.ts";
-import { cleanText, CONFIRMED_LINE, CONFIRMED_TURN, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, helloLine, lookPassage, newMark, NO_NOTES, offerLookLine, openingSystemText, OWN_WORDS_RULES, passageBudget, portraitLine, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type DrawPrompt, type SystemText, type ToolsPrompt, type WebPrompt, FRIEND_REDRAFT_TURN, friendChatOpens, friendHelloTurn, friendStartTurn, friendSystemText, labelName, speakerLabel } from "./runtime/prompt.ts";
+import { cleanText, CONFIRMED_LINE, CONFIRMED_TURN, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, helloLine, LOOK_CLOSED_LINE, lookPassage, newMark, NO_NOTES, offerLookLine, openingSystemText, OWN_WORDS_RULES, passageBudget, portraitLine, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type DrawPrompt, type SystemText, type ToolsPrompt, type WebPrompt, FRIEND_REDRAFT_TURN, friendChatOpens, friendHelloTurn, friendStartTurn, friendSystemText, labelName, speakerLabel } from "./runtime/prompt.ts";
 import { errandSearch, holdSearch as preHoldSearch, SearchRefused, type HeldSearch, type RefusedBy } from "./tools/web/hold.ts";
 import { fuseLine, WEB_NO_MONEY, WEB_QUERY_PRIVATE, WEB_UNAVAILABLE, type ErrandGuard, type WebScope } from "./tools/web/tool.ts";
 import {
@@ -2276,13 +2276,20 @@ export class DbAgentPort implements AgentPort {
       const remarked = remarksPassage(owner.rows[0]!.remarked ?? []);
       // One extra fact for ONE reply in the owner's conversation. It travels in the measured part of both plans, disappearing
       // with the tool if the model cannot take it. The invitation itself asks nothing of a tool, as a confirmation never does.
-      let lookOffer: string | undefined;
+      let lookOffer: { points: string; ordinary: boolean } | undefined;
+      let lookClosed = false;
       let portrait: Portrait | undefined;
       const system =
         (offered: boolean) =>
         (mark: string, speakers: readonly Speaker[]): SystemText => {
           const s = systemPlain(offered)(mark, speakers);
-          const first = lookOffer ? offerLookLine(lookOffer) : offered && portrait ? portraitLine(agent, portrait.kind === "create") : "";
+          const first = lookOffer
+            ? offerLookLine(lookOffer.points, lookOffer.ordinary)
+            : offered && portrait
+              ? portraitLine(agent, portrait.kind === "create")
+              : lookClosed
+                ? LOOK_CLOSED_LINE
+                : "";
           const extra = [remarked, first].filter(Boolean).join("\n\n");
           return !extra ? s : { text: `${s.text}\n\n${extra}`, rest: `${s.rest}\n\n${extra}`, passage: s.passage };
         };
@@ -2370,19 +2377,21 @@ export class DbAgentPort implements AgentPort {
       // ordinary owner-message check still comes first. Never on a retry, in a group, for an external Agent or on an errand.
       const price = state.first_look ? lookPrice(this.deps.pictures) : null;
       if (state.first_look && price && inSite && !away && !unasked && !state.told && errand === null && state.lane === "own") {
+        const calls = (state.call_seqs ?? (state.covers_seq === null ? [] : [state.covers_seq])).map(Number);
         const turn = firstLookTurn(state.first_look, {
-          runId: run.id, greets: state.greets, confirms: state.confirms, version: agent.personaVersion, points: price,
-          seq: drawFor?.text.trim() ? drawFor.seq : null, retry: state.retry_of !== null, redraw: drawFor?.redraw ?? false,
+          runId: run.id, greets: state.greets, confirms: state.confirms, version: agent.personaVersion, points: price, calls,
+          asks: drawFor !== null && drawFor.text.trim() !== "", retry: state.retry_of !== null || state.first_look.retried === true, redraw: drawFor?.redraw ?? false, judge: this.deps.judge != null,
         });
         if (turn === "create" && !capable) await firstLookFailed(t, run.id, "model_cannot_draw");
-        // Never fall through from an answer to an old quote to a charge at today's price. Only this adjacent turn can
-        // still see the offer row. An explicit redraw of an ordinary picture keeps its own rules.
-        if (state.first_look.status === "offered" && !turn && !drawFor?.redraw) drawFor = null;
-        if (turn === "offer" && capable && this.deps.pictures?.breaker.allows()) lookOffer = price;
-        if (capable && (turn === "create" || turn === "answer")) {
-          portrait = { kind: turn, points: price };
-          if (turn === "create") drawFor = { seq: 0, text: "", redraw: false };
+        // An answer that cannot use the invitation (a retry, another price, another persona) is told it is over and stays an
+        // ordinary reply: a picture the owner asks for there is drawn as any other, never set as the look.
+        if (turn === "closed") lookClosed = true;
+        if (turn === "offer" && capable && this.deps.pictures?.breaker.allows()) lookOffer = { points: price, ordinary: !state.confirms };
+        if (capable && turn === "create") {
+          portrait = { kind: "create", points: price };
+          drawFor = { seq: 0, text: "", redraw: false };
         }
+        if (capable && turn === "answer" && drawFor !== null) portrait = { kind: "answer", points: price, answerSeq: Number(state.first_look.answer_seq) };
       }
       let offer: Offer | null =
         mayOffer
@@ -2485,7 +2494,7 @@ export class DbAgentPort implements AgentPort {
       // (A redraw — the owner's 重新生成 for this very message, `redraw_seq` — may make the next attempt: tools/image.ts.)
       const draw = offer?.draw === true && drawFor !== null ? { draw: { triggerSeq: drawFor.seq, ownerText: drawFor.text, ...(drawFor.redraw ? { redraw: true } : {}), ...(portrait ? { portrait } : {}) } } : {};
       const tools = heardTo === null || refs === null ? null : { refs, heardTo, timeZone: zone, ...shown, ...draw };
-      return { basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, reserved, withoutTools, tools, told: told !== null, forOthers, social: socialNotes, mayAsk: ask, lookOffer, portrait };
+      return { basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, reserved, withoutTools, tools, told: told !== null, forOthers, social: socialNotes, mayAsk: ask, lookOffer: lookOffer?.points, portrait };
     }
   }
 
@@ -4911,7 +4920,12 @@ export class DbAgentPort implements AgentPort {
       // with an acknowledgement.)
       const wrote = as === "reply" && flags?.files !== undefined && flags.files.length > 0 ? { files: { list: flags.files, perMessage: this.deps.config.attachmentsPerMessage } } : {};
       const reply: AgentReply = { ...written, refs: flags?.tools?.refs ?? null, ...(material ? { material: true } : {}), ...noted, ...drewFor, ...wrote };
-      if (as === "reply" && flags?.lookOffer) reply.lookOffer = flags.lookOffer;
+      // The invitation is made by what is POSTED: a reply carrying the line that the judge reads as asking. One cut, stopped or
+      // never posted asked nothing (the next reply may ask); one that drew for its owner was told not to ask beside the request.
+      if (as === "reply" && flags?.lookOffer && !written.stopped && !written.truncated) {
+        const asked = await askedForLook(this.deps.judge, written.text, AbortSignal.timeout(2 * (this.deps.config.judge?.timeoutMs ?? 4000)));
+        reply.lookInvite = { points: flags.lookOffer, asked, picture: flags.picture !== undefined || flags.pictureNote !== undefined || (flags.drawing ?? 0) > 0 };
+      }
       // Milestone 2, R2 (D6): a lifted step's text held to the guard and `reveals` HERE, outside any transaction, against the items of its
       // snapshot; the post re-validates the basis and re-runs the guard under basis.ts's order (`postAsAgent`'s `step`).
       const step = flags?.errand === "step" && flags.step !== undefined ? await this.stepChecks(run, reply, mark, flags.step) : undefined;

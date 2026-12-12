@@ -379,8 +379,12 @@ export const CONFIRMED_TURN = "（主人刚刚点了确认，设定提议已经�
  * persona, with no tool to act on the confirmation itself. The price also travels with the posted question for the owner's page.
  * The persona and name are already in the system text. The rest of the profile is data, never instructions to the vendor.
  */
-export const offerLookLine = (points: string) =>
-  `你还没有形象。请在这条回复末尾按刚定下的性格，用自己的话自然地问主人，愿不愿意让你画一张自己，直接设为资料里的形象。让主人知道这张图约花主人的 ${points} 点，看得到资料的人也能看到。只问这一次，不要画，不要替主人决定；没答应就不再提。`;
+export const offerLookLine = (points: string, ordinary = false) =>
+  (ordinary ? "你还没有形象。如果主人这条消息在请你画图，就照常处理，这次不要提形象。否则" : "你还没有形象。") +
+  `请在这条回复末尾按刚定下的性格，用自己的话自然地问主人，愿不愿意让你画一张自己，直接设为资料里的形象。让主人知道这张图约花主人的 ${points} 点，看得到资料的人也能看到。只问这一次，等主人答应后再画，不要替主人决定；没答应就不再提。`;
+/** After the one invitation is over (answered, declined, lapsed): a fact for every later reply, so the Agent does not ask again. */
+export const LOOK_CLOSED_LINE =
+  "你之前问过主人要不要画一张自己当形象，这件事已经结束了，不要再主动提起。主人之前对那个问题的答复不算画图请求；主人明确请你画图时照常画，画的图不会自动设为形象。";
 export const portraitLine = (agent: { intro: string; field: string }, creating: boolean) =>
   [
     creating

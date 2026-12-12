@@ -24,20 +24,24 @@ offers a check, never another drawing. With neither choice the form opens chat a
 ## Creating in conversation
 
 An empty persona starts the usual interview. Only confirming the first card (persona version zero to one) leaves a pending
-offer, only with pictures and no prior look. A later proposal, a profile edit and clearing a look cannot start it again.
+offer, only with pictures, a site judge and no prior look. Without a judge there is no invitation at all: nothing is spent
+on a guess. A later proposal, a profile edit and clearing a look cannot start it again.
 Give the confirmation reply the fact that the Agent has no picture and the price, and ask for one question in the newly
-confirmed voice. No example sentence. The confirmation has no drawing tool. If no confirmation reply could be queued,
-the next ordinary reply to the owner in this conversation can carry the offer. Record its actual posted sequence number
-in the same transaction. The one row per Agent survives reconnects. No timer, no follow-up. Show the price beside the question.
+confirmed voice. No example sentence. The confirmation has no drawing tool. The invitation exists only once a reply
+carrying it is POSTED whole and the judge reads its text as asking; then its sequence number is recorded in the same
+transaction. A stopped, cut, failed or never-posted reply asked nothing, so the next ordinary reply to the owner may ask.
+A reply that was told to ask and did not ends it, unless the owner asked for a picture in that turn: such a reply is told
+to draw as asked and not to ask beside it, and a later reply may ask. One invitation ever per Agent. No timer, no follow-up.
+Show the price beside the question only while it is open (no message of the owner's since it, no look yet).
 
-Only the very next owner text in that conversation can answer the offer. Silence runs nothing. A topic change, an older
-quote, another message, a retry, a redraw, a changed price or any intervening look gives no authority to set one.
-For this turn alone generate_image requires as_look. The Agent sets it true for explicit agreement to making and setting
-the portrait, false for a separate picture request. This keeps the decision in its own language and uses the usual ledger.
-Before spending, read the posted offer and check the pairing. The site judge must also find agreement from both messages
-(at least 0.8, a conservative choice yet to be calibrated). An error gives no permission. Without a judge only a short
-affirmative in Chinese, Japanese or English qualifies. This can miss a yes with details. No second invitation or charge.
-A refusal changes the subject naturally. The offer is spent even if the owner never responds.
+The owner's first message after the posted question answers it, whatever the Agent said in between. Silence runs nothing.
+Only the reply to that message may draw a portrait: never a retry, the owner's 重试, a redraw, another price, a new
+persona or any intervening look. For that reply alone generate_image requires as_look. The Agent sets it true for explicit
+agreement to making and setting the portrait, false for a separate picture request. Before spending, the site judge reads
+the posted question and what the owner wrote from that first message on, and must find agreement (at least 0.8, to be
+calibrated). An error gives no permission. Every later reply is told the invitation is over, so the Agent does not raise
+it again; a picture the owner asks for is still drawn as any other, never set as the look. A refusal changes the subject
+naturally.
 
 ## Money, delivery and recovery
 

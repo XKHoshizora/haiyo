@@ -833,7 +833,8 @@ export function registerAgentRoutes(
       const done = await db.tx(async (t) => {
         const confirmed = await confirmProposal(t, me.id, req.params.id, req.params.proposalId, req.body ?? {});
         if (!confirmed) return null;
-        if (app.deps.pictures && config.tools.enabled) await inviteFirstLook(t, confirmed.agent);
+        // Only a site whose judge can read the question and the answer invites at all: nothing is spent on a guess.
+        if (app.deps.pictures && config.tools.enabled && app.deps.judge) await inviteFirstLook(t, confirmed.agent);
         const said = await queueConfirmation(t, confirmed.agent, config);
         const { notice, notKept } = await rememberAbout(t, confirmed.agent, confirmed.about, config);
         await recordNotKept(t, confirmed.proposalId, notKept);

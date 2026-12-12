@@ -1770,9 +1770,14 @@ means the look was saved (the description has its own job). `no_points`, `unavai
 leave the Agent without that drawing. `not_set` means the paid picture reached chat but its copy did not win. The owner
 can use 设为形象 there. Reading never requests a drawing.
 
-Only the first proposal confirmed from an empty persona can leave an invitation in the owner's conversation. The
-Agent asks in its own voice. Its message carries `lookOffer` (the price string, owner only). Only the adjacent answer
-can opt in to setting the drawing, never confirmation itself. Other drawings still need 设为形象.
+Only the first proposal confirmed from an empty persona can leave an invitation in the owner's conversation, and only
+on a site with the judgement model (`JUDGE`): without it there is no invitation at all. The Agent asks in its own voice;
+the invitation exists once a reply carrying it is posted whole (not stopped or cut) and the judge reads it as asking. Its
+message then carries `lookOffer` (the price string, owner only). A reply that was told to ask and did not ends it, unless
+the owner had asked for a picture in that turn (then the next reply may ask). The owner's first message after the question
+answers it: only the reply to that message, never a retry, 重试 or 重新生成 of it, may draw and set the look, and only when
+the judge reads the question and the owner's words as a yes. Every later reply is told the invitation is over. Other
+drawings still need 设为形象.
 
 **Migration 129 (`129_first_looks.sql`).** `agent_first_looks` remembers the offer or request (one per Agent), the
 posted question's number, price, drawing run and outcome. Only `image_generations.greeting` allows `trigger_seq`

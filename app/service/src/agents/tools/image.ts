@@ -1,7 +1,7 @@
 import { formatPoints, nextSiteMidnight } from "../../accounts/store.ts";
 import { dateWords } from "../../accounts/zone.ts";
 import type { Db, Tx } from "../../db.ts";
-import { agreesToLook, bindPortrait, firstLookQuestion, lookPrice, type Portrait } from "../first-look.ts";
+import { agreesToLook, bindPortrait, firstLookAnswer, lookPrice, type Portrait } from "../first-look.ts";
 import type { BlobStore } from "../../attachments/blob.ts";
 import { findDownloadable } from "../../attachments/store.ts";
 import { refusalWords } from "../../images/engine.ts";
@@ -466,8 +466,8 @@ export async function generateImageTool(deps: { pictures: Pictures | null | unde
   const again = draw.redraw === true && known !== null && known.runId !== scope.id && REDRAWABLE.has(known.state);
   if (known !== null && !again) return fromRecord(scope, draw, known);
   if (portrait?.kind === "answer") {
-    const question = await firstLookQuestion(deps.db, scope, draw.triggerSeq);
-    if (!(await agreesToLook(deps.judge, draw.ownerText, signal, question))) return error("没有确认主人同意画并设为形象。没有画，也没有扣点数。不要再提形象。");
+    const said = await firstLookAnswer(deps.db, scope, portrait.answerSeq, draw.triggerSeq);
+    if (!said || !(await agreesToLook(deps.judge, said.answer, signal, said.question))) return error("没有确认主人同意画并设为形象。没有画，也没有扣点数。不要再提形象。");
   }
   // (Said, never cut: a description is sent whole or not at all.)
   if (Array.from(prompt).length > PROMPT_MAX) return error(IMAGE_PROMPT_LONG);
@@ -526,7 +526,7 @@ export async function generateImageTool(deps: { pictures: Pictures | null | unde
     until: draw.until,
     signal,
     locked: draw.locked,
-    ...(portrait ? { authorize: (t: Tx) => bindPortrait(t, scope.agentId, scope.id, draw.triggerSeq, portrait) } : {}),
+    ...(portrait ? { authorize: (t: Tx) => bindPortrait(t, scope.agentId, scope.id, portrait) } : {}),
     ...(draw.progress ? { progress: (value: number) => draw.progress!(value) } : {}),
   });
   switch (out.kind) {

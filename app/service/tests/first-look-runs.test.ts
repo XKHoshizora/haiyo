@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { siteDay } from "../src/accounts/store.ts";
 import * as looks from "../src/agents/set-look.ts";
+import { LOOK_CLOSED_LINE } from "../src/agents/runtime/prompt.ts";
 import { GENERATE_IMAGE } from "../src/agents/tools/image.ts";
 import type { ImageEngine } from "../src/images/engine.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { plainPng } from "./helpers/images.ts";
+import { scriptedJudge } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 
 /**
@@ -18,22 +20,36 @@ const models = JSON.parse(SITE_ENV.SITE_MODELS).map((m: { id: string }) => ({ ..
 const gateway = scriptedGateway();
 let draws = 0;
 let refuse = false;
+let vendorDown = false;
 let beforeReturn: (() => Promise<void>) | undefined;
 const engine: ImageEngine = {
   model: "gpt-image-2.6-sunburst",
   async generate() {
     draws++;
     await beforeReturn?.();
+    if (vendorDown) return { kind: "failed", reason: "busy" };
     return refuse ? { kind: "refused", category: "safety" } : { kind: "made", bytes: await plainPng(96, 128) };
   },
 };
+/**
+ * The site judge as a stand-in reads the texts it is given: a message asks when it offers a 自画像; the owner agrees when the
+ * question it is shown offers one and the owner's words begin with a yes. What it was shown is kept, to check it was the real thing.
+ */
+const judge = scriptedJudge();
+const YES = /^(好呀|好的|好|可以|画吧)/;
+const judged = () => judge.answer((state, questions): Record<string, number> => {
+  const shown = JSON.parse(state) as { Agent: string; 主人?: string };
+  if (questions[0]!.key === "asks") return { asks: shown.Agent.includes("自画像") ? 0.95 : 0.05 };
+  return { portrait: shown.Agent.includes("自画像") && YES.test(shown.主人 ?? "") && !(shown.主人 ?? "").includes("不") ? 0.95 : 0.05 };
+});
+judged();
 const { app, db } = useApp({
-  env: { ...SITE_ENV, SITE_MODELS: JSON.stringify(models), IMAGES: JSON.stringify(images), FREE_DAILY_POINTS: "100" },
+  env: { ...SITE_ENV, SITE_MODELS: JSON.stringify(models), IMAGES: JSON.stringify(images), FREE_DAILY_POINTS: "100", AGENTS: JSON.stringify({ autoRetryDelaysMs: [20_000] }) },
   agentWorker: false,
   greeting: true,
   tools: true,
   models: gateway,
-  judge: null,
+  judge,
   imageEngine: engine,
 });
 afterEach(() => {
@@ -41,7 +57,10 @@ afterEach(() => {
   expect(gateway.pending()).toBe(0);
   draws = 0;
   refuse = false;
+  vendorDown = false;
   beforeReturn = undefined;
+  judged();
+  judge.calls.length = 0;
 });
 const fast = { source: "site", id: "fast" };
 let n = 0;
@@ -55,8 +74,10 @@ async function upload(a: Made) {
   return (await app.inject({ method: "PUT", url: `/api/agents/${a.id}/look`, headers: { cookie: a.owner.cookie, "content-type": "image/png" }, payload: await plainPng(128, 96) })).statusCode;
 }
 const read = async (a: Made) => (await api(app, a.owner, "GET", `/api/agents/${a.id}?firstLook=1`)).json;
-async function answer(a: Made, text: string, replyToSeq?: number) {
-  expect((await api(app, a.owner, "POST", `/api/conversations/${a.conv}/messages`, { clientTxn: `first${++n}`, text, replyToSeq })).status).toBe(201);
+async function answer(a: Made, text: string, replyToSeq?: number): Promise<number> {
+  const sent = await api(app, a.owner, "POST", `/api/conversations/${a.conv}/messages`, { clientTxn: `first${++n}`, text, replyToSeq });
+  expect(sent.status).toBe(201);
+  return sent.json.message.seq as number;
 }
 async function run() {
   const at = gateway.calls.length;
@@ -65,15 +86,21 @@ async function run() {
 }
 const picture = (extra: Record<string, unknown> = {}) => gateway.callTools([{ name: GENERATE_IMAGE, input: { prompt: "一幅半身肖像", ...extra } }]).reply("好了。");
 const reply = async (owner: Actor, conv: string) => (await api(app, owner, "GET", `/api/conversations/${conv}/messages`)).json.messages.at(-1);
-async function confirm(a: Made) {
+/** A proposal confirmed; the confirmation reply is left queued for the caller to script. */
+async function confirmed(a: Made) {
   await answer(a, "商量一下设定");
   gateway.reply("看看这份提议。\n<af-persona>喜欢看海。</af-persona>");
   await run();
   const card = await reply(a.owner, a.conv);
   expect((await api(app, a.owner, "POST", `/api/agents/${a.id}/proposals/${card.proposal.id}/confirm`, {})).status).toBe(200);
-  gateway.reply("现在可以出发了。想看看我的自画像吗？");
+}
+async function confirm(a: Made, said = "现在可以出发了。想看看我的自画像吗？") {
+  await confirmed(a);
+  gateway.reply(said);
   return run();
 }
+const lookRow = async (a: Made) => (await db.query<{ status: string; offer_seq: string | null }>("select status, offer_seq::text from agent_first_looks where agent_id = $1", [a.id])).rows[0];
+const latestRun = async (a: Made) => (await db.query<{ id: string }>("select id from agent_runs where conversation_id = $1 order by created_at desc limit 1", [a.conv])).rows[0]!.id;
 async function interviewing() {
   const a = await created({ persona: "", intro: "", field: "", lookPoints: undefined });
   gateway.reply("想一起做什么？");
@@ -175,7 +202,7 @@ describe("a look at creation", () => {
     expect(draws).toBe(0);
   });
 
-  it("only the first confirmation carries the question and the price, and a yes sets the reply picture without a tap", async () => {
+  it("only the first confirmation carries the question and the price, and the judge's yes on the real question sets the reply picture without a tap", async () => {
     const a = await interviewing();
     const asked = await confirm(a);
     expect(asked.system.includes("还没有形象")).toBe(true);
@@ -188,6 +215,9 @@ describe("a look at creation", () => {
     expect((await read(a)).look?.revision).toBe(1);
     expect(await charged()).toBe(1);
     expect(draws).toBe(1);
+    // The judge read the question as posted and the owner's own words, nothing else.
+    const portrait = judge.calls.find((c) => c.questions[0]!.key === "portrait")!;
+    expect(JSON.parse(portrait.state)).toEqual({ Agent: "现在可以出发了。想看看我的自画像吗？", 主人: "好呀！" });
   });
 
   it("a yes quoting an earlier message answers that message even when it immediately follows the invitation", async () => {
@@ -223,7 +253,7 @@ describe("a look at creation", () => {
     expect(draws).toBe(1);
   });
 
-  it("a decline cannot be turned into a portrait even by a mistaken tool call, and a later picture is ordinary", async () => {
+  it("a decline cannot be turned into a portrait even by a mistaken tool call; every later reply is told it is over, and a later picture is ordinary", async () => {
     const a = await interviewing();
     await confirm(a);
     await answer(a, "先不画");
@@ -232,9 +262,236 @@ describe("a look at creation", () => {
     expect(draws).toBe(0);
     await answer(a, "画一艘船");
     picture();
-    await run();
+    const later = await run();
+    expect(later.system.includes(LOOK_CLOSED_LINE)).toBe(true);
     expect(draws).toBe(1);
     expect((await read(a)).look).toBeNull();
-    expect((await confirm(a)).system.includes("还没有形象")).toBe(false);
+    const again = await confirm(a);
+    expect(again.system.includes("还没有形象")).toBe(false);
+    expect(again.system.includes(LOOK_CLOSED_LINE)).toBe(true);
+  });
+
+  it("an unrelated answer the Agent mistakes for a yes is not one: the judge reads the owner's words", async () => {
+    const a = await interviewing();
+    await confirm(a);
+    await answer(a, "明天天气怎么样？");
+    picture({ as_look: true });
+    await run();
+    expect(draws).toBe(0);
+    expect(await charged()).toBe(0);
+    expect((await read(a)).look).toBeNull();
+  });
+
+  it("「好的」 to a confirmation that did not ask: there is no invitation, nothing to answer and nothing to close", async () => {
+    const a = await interviewing();
+    await confirm(a, "设定生效了，以后随时可以改。");
+    expect((await reply(a.owner, a.conv)).lookOffer).toBeUndefined();
+    expect((await lookRow(a))?.status).toBe("failed");
+    await answer(a, "好的");
+    picture({ as_look: true });
+    const next = await run();
+    expect(next.system.includes("还没有形象")).toBe(false);
+    expect(next.system.includes(LOOK_CLOSED_LINE)).toBe(false);
+    expect(draws).toBe(0);
+    expect((await read(a)).look).toBeNull();
+  });
+
+  it("the owner's first message after the question answers it, even when the Agent replied to an earlier one in between", async () => {
+    const a = await interviewing();
+    await confirmed(a);
+    const hold = gateway.hang();
+    const confirming = app.agentWorker.runOnce();
+    await hold.reached;
+    // Sent while the confirmation was being written: before the question, so it answers nothing.
+    await answer(a, "顺便问下，你喜欢什么颜色？");
+    hold.release("设定好了。想看看我的自画像吗？");
+    await confirming;
+    const question = await reply(a.owner, a.conv);
+    expect(question.lookOffer).toBe("25");
+    gateway.reply("蓝色。");
+    await run();
+    expect((await reply(a.owner, a.conv)).seq).toBe(question.seq + 1);
+    await answer(a, "好呀");
+    picture({ as_look: true });
+    await run();
+    expect(draws).toBe(1);
+    expect((await read(a)).look?.revision).toBe(1);
+  });
+
+  it("two messages after the question: the reply to the first answers it, reading what the owner wrote up to its call", async () => {
+    const a = await interviewing();
+    await confirm(a);
+    await answer(a, "好呀");
+    await answer(a, "要蓝色背景");
+    picture({ as_look: true });
+    await run();
+    // (Whether the second message waits for a reply of its own or is answered with the first, nothing is drawn again.)
+    if ((await db.query("select 1 from agent_runs where conversation_id = $1 and status = 'queued'", [a.conv])).rowCount) {
+      gateway.reply("蓝色背景，记住了。");
+      await run();
+    }
+    expect(draws).toBe(1);
+    expect(await charged()).toBe(1);
+    expect((await read(a)).look?.revision).toBe(1);
+    const shown = judge.calls.filter((c) => c.questions[0]!.key === "portrait").map((c) => JSON.parse(c.state).主人);
+    expect(shown[0]!.startsWith("好呀")).toBe(true);
+  });
+
+  it("a retry of the answer — the system's own after a passing failure, or the owner's 重试 — never draws the portrait", async () => {
+    for (const how of ["auto", "owner"] as const) {
+      const a = await interviewing();
+      await confirm(a);
+      await answer(a, "好呀");
+      if (how === "auto") {
+        gateway.fail("provider_unavailable");
+        await run();
+        await db.query("update agent_runs set not_before = now() - interval '1 second' where conversation_id = $1 and retry_of is not null", [a.conv]);
+      } else {
+        gateway.fail("provider_unavailable", { status: 400 });
+        await run();
+        const failed = await latestRun(a);
+        expect((await api(app, a.owner, "POST", `/api/conversations/${a.conv}/runs/retry`, { runId: failed })).status).toBe(201);
+      }
+      picture({ as_look: true });
+      const retried = await run();
+      expect(retried.system.includes(LOOK_CLOSED_LINE), how).toBe(true);
+      expect(draws).toBe(0);
+      expect(await charged()).toBe(0);
+      expect((await read(a)).look).toBeNull();
+    }
+  });
+
+  it("重新生成 of a portrait the vendor could not draw is an ordinary attempt: drawn and charged as any, never set as the look", async () => {
+    const a = await interviewing();
+    await confirm(a);
+    await answer(a, "好呀");
+    vendorDown = true;
+    picture({ as_look: true });
+    await run();
+    const failed = await reply(a.owner, a.conv);
+    expect(failed.pictureFailed).toBe(true);
+    expect(await charged()).toBe(0);
+    vendorDown = false;
+    expect((await api(app, a.owner, "POST", `/api/conversations/${a.conv}/pictures/redraw`, { seq: failed.seq })).status).toBe(201);
+    picture();
+    await run();
+    expect(draws).toBe(2);
+    expect(await charged()).toBe(1);
+    expect((await read(a)).look).toBeNull();
+  });
+
+  it("a price or persona changed between the question and the answer: no portrait, and a picture the owner asks for there is still drawn", async () => {
+    for (const change of ["price", "persona"] as const) {
+      const a = await interviewing();
+      await confirm(a);
+      if (change === "price") {
+        const asked = await reply(a.owner, a.conv);
+        await db.query("update agent_first_looks set points = '24' where agent_id = $1", [a.id]);
+        await db.query("update messages set body = jsonb_set(body, '{lookOffer}', '\"24\"') where conversation_id = $1 and seq = $2", [a.conv, asked.seq]);
+      } else {
+        expect((await api(app, a.owner, "PATCH", `/api/agents/${a.id}`, { persona: "喜欢看山。" })).status).toBe(200);
+      }
+      await answer(a, "好呀，先画一只猫给我看看");
+      picture();
+      const call = await run();
+      expect(call.system.includes(LOOK_CLOSED_LINE)).toBe(true);
+      expect(call.tools?.some((t) => t.name === GENERATE_IMAGE)).toBe(true);
+      expect(draws).toBe(1);
+      expect((await read(a)).look).toBeNull();
+      draws = 0;
+    }
+  });
+
+  it("an upload between the question and the answer stands: the yes draws nothing", async () => {
+    const a = await interviewing();
+    await confirm(a);
+    expect(await upload(a)).toBe(200);
+    await answer(a, "好呀");
+    picture({ as_look: true });
+    await run();
+    expect(draws).toBe(0);
+    expect(await charged()).toBe(0);
+    expect((await read(a)).look?.revision).toBe(1);
+  });
+
+  it("a confirmation reply that failed or was stopped asked nothing: the next ordinary reply asks, once", async () => {
+    for (const how of ["failed", "stopped"] as const) {
+      const a = await interviewing();
+      await confirmed(a);
+      if (how === "failed") {
+        gateway.fail("provider_unavailable", { status: 400 });
+        await run();
+      } else {
+        const hold = gateway.hangAfter("设定好了。想看看我的自");
+        const confirming = app.agentWorker.runOnce();
+        await hold.reached;
+        expect((await api(app, a.owner, "POST", `/api/conversations/${a.conv}/runs/${await latestRun(a)}/stop`, {})).status).toBe(200);
+        await confirming;
+      }
+      expect((await lookRow(a))?.status).toBe("waiting");
+      await answer(a, "你好");
+      gateway.reply("你好！想看看我的自画像吗？");
+      const asking = await run();
+      expect(asking.system.includes("还没有形象")).toBe(true);
+      expect((await reply(a.owner, a.conv)).lookOffer).toBe("25");
+      await answer(a, "好呀");
+      picture({ as_look: true });
+      const answered = await run();
+      expect(answered.system.includes("还没有形象")).toBe(false);
+      expect((await read(a)).look?.revision).toBe(1);
+      draws = 0;
+    }
+  });
+
+  it("an owner asking for a picture gets the picture with no invitation beside it; a later reply asks", async () => {
+    const a = await interviewing();
+    await confirmed(a);
+    gateway.fail("provider_unavailable", { status: 400 });
+    await run();
+    await answer(a, "画一只猫");
+    picture();
+    const drawing = await run();
+    expect(drawing.system.includes("在请你画图，就照常处理，这次不要提形象")).toBe(true);
+    expect(draws).toBe(1);
+    expect((await reply(a.owner, a.conv)).lookOffer).toBeUndefined();
+    expect((await lookRow(a))?.status).toBe("waiting");
+    await answer(a, "谢谢");
+    gateway.reply("不客气。想看看我的自画像吗？");
+    await run();
+    expect((await reply(a.owner, a.conv)).lookOffer).toBe("25");
+    expect((await lookRow(a))?.status).toBe("offered");
+  });
+});
+
+describe("a site without a judge", () => {
+  const { app: plain } = useApp({
+    env: { ...SITE_ENV, SITE_MODELS: JSON.stringify(models), IMAGES: JSON.stringify(images), FREE_DAILY_POINTS: "100" },
+    agentWorker: false,
+    greeting: true,
+    tools: true,
+    models: gateway,
+    judge: null,
+    imageEngine: engine,
+  });
+  it("never invites, so nothing can be spent on a guess at the answer", async () => {
+    const owner = await signUp(plain, "first_plain");
+    const agent = await mustCreateAgent(plain, owner, { model: fast, persona: "", intro: "", field: "" });
+    gateway.reply("想一起做什么？");
+    expect(await plain.agentWorker.runOnce()).toBe(true);
+    const say = async (text: string) => expect((await api(plain, owner, "POST", `/api/conversations/${agent.conversationId}/messages`, { clientTxn: `plain${++n}`, text })).status).toBe(201);
+    await say("商量一下设定");
+    gateway.reply("看看这份提议。\n<af-persona>喜欢看海。</af-persona>");
+    expect(await plain.agentWorker.runOnce()).toBe(true);
+    const card = (await api(plain, owner, "GET", `/api/conversations/${agent.conversationId}/messages`)).json.messages.at(-1);
+    expect((await api(plain, owner, "POST", `/api/agents/${agent.id}/proposals/${card.proposal.id}/confirm`, {})).status).toBe(200);
+    const at = gateway.calls.length;
+    gateway.reply("现在可以出发了。想看看我的自画像吗？");
+    expect(await plain.agentWorker.runOnce()).toBe(true);
+    expect(gateway.calls[at]!.system.includes("还没有形象")).toBe(false);
+    expect((await api(plain, owner, "GET", `/api/conversations/${agent.conversationId}/messages`)).json.messages.at(-1).lookOffer).toBeUndefined();
+    await say("好的");
+    picture({ as_look: true });
+    expect(await plain.agentWorker.runOnce()).toBe(true);
+    expect(draws).toBe(0);
   });
 });
