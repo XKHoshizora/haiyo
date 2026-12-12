@@ -15,7 +15,7 @@ import type { ConversationType } from "../conversations/store.ts";
 import { lookReadersSql, reach, socialOnSql } from "../social/reach.ts";
 import { endWayClosed, errandReach } from "../errands/ground.ts";
 import { friendAdmissible, FriendShareSpent, OthersLimit, othersLimitOf, othersRoomFor, othersWanted } from "../metering/others.ts";
-import { ADMITTED_PRICE_SQL, admittedPrice, assertCount, costMicro, isCount, maxCostMicro, type Price } from "../metering/prices.ts";
+import { ADMITTED_PRICE_SQL, admittedPrice, assertCount, chargeableModelMicro, costMicro, costSoFarMicro, maxCostMicro, type Price } from "../metering/prices.ts";
 import { deliverReminder, remindInSettlement } from "../metering/reminders.ts";
 import { settle } from "../metering/settle.ts";
 import { classOf } from "../metering/wallet.ts";
@@ -95,6 +95,7 @@ import {
   type Reply,
   type RunEnd,
   type RunTicket,
+  type SpentSoFar,
   type ToolOutcome,
   type Usage,
 } from "./runtime/port.ts";
@@ -4214,7 +4215,7 @@ export class DbAgentPort implements AgentPort {
    * `AgentPort.tool`: through the toolbox that offered the tool (`begin`), for the run's scope as `begin` set it; with no
    * toolbox, or for a run this process did not begin with tools, nothing was offered and nothing runs.
    */
-  tool(run: RunTicket, call: ToolCall, signal: AbortSignal, until?: number): Promise<ToolOutcome> {
+  tool(run: RunTicket, call: ToolCall, signal: AbortSignal, until?: number, spent?: SpentSoFar): Promise<ToolOutcome> {
     const box = this.deps.toolbox;
     const flags = this.flags.get(run.id);
     if (!box || !flags?.tools) return Promise.reject(new Error("no tool is offered to this run"));
@@ -4298,7 +4299,7 @@ export class DbAgentPort implements AgentPort {
     const { shown, ownerAsked, guard } = flags.tools;
     // A reply offered the web search: what it was shown and whose call it answers (its query guard), its pre-hold (`holdSearch`) —
     // and X's errand run, its own guard items (R6, D11: `errandGuard`, read by tools/web/tool.ts alone).
-    const web = shown === undefined ? {} : { shown, ownerAsked: ownerAsked === true, holdSearch: () => this.holdSearch(run), ...(guard !== undefined ? { errandGuard: guard } : {}) };
+    const web = shown === undefined ? {} : { shown, ownerAsked: ownerAsked === true, holdSearch: () => this.holdSearch(run, spent), ...(guard !== undefined ? { errandGuard: guard } : {}) };
     // Errands: the rounds completed before this one, whose results the model was handed (`ask_agent` is refused after any).
     const rounds = flags.roundsWithResults;
     // An ask may make an errand that owes its opening here: this reply's end takes it (`recordIn`), before what waited.
@@ -4335,7 +4336,7 @@ export class DbAgentPort implements AgentPort {
    * `threadSearchesPerSide` on its side) in this transaction, before the money, so a refusal of the money gives the count back. Clamped:
    * milestone 1's statements exactly (the run's status only).
    */
-  private async holdSearch(run: RunTicket): Promise<string | HeldSearch> {
+  private async holdSearch(run: RunTicket, spent?: SpentSoFar): Promise<string | HeldSearch> {
     const money = this.flags.get(run.id)?.money;
     if (!money) return WEB_NO_MONEY;
     const { db, config } = this.deps;
@@ -4355,7 +4356,9 @@ export class DbAgentPort implements AgentPort {
             threadSearchesPerSide: config.errands.threadSearchesPerSide,
           });
         }
-        return preHoldSearch(t, config, { run, agent, lane: { lane: state.lane, coversSeq: Number(state.covers_seq ?? 0) }, reserveMicro: money.reserveMicro }, () => new Date());
+        // (What its calls have cost so far, at the price `begin` resolved; the pre-hold prices it as the reply was admitted, as `extend`.)
+        const sofar = spent === undefined ? {} : { spent: { price: money.price, ...spent } };
+        return preHoldSearch(t, config, { run, agent, lane: { lane: state.lane, coversSeq: Number(state.covers_seq ?? 0) }, ...sofar }, () => new Date());
       });
       if (held.at80) fuseLine(this.deps.log);
       return held;
@@ -4439,8 +4442,7 @@ export class DbAgentPort implements AgentPort {
           if (await budgetReachedWith(t, lane, agent, searchedCharge)) return "final";
           return !forOthers || (await othersRoomFor(t, config, run.ownerId, run.id, searchedCharge, new Date())) ? "ok" : "final";
         }
-        const reported = spent !== null && isCount(spent.inputTokens) && isCount(spent.outputTokens);
-        const cost = costMicro(price, reported ? spent.inputTokens : estimated.inputChars, reported ? spent.outputTokens : estimated.outputChars);
+        const cost = costSoFarMicro(price, spent, estimated);
         const held = BigInt(row.hold);
         // The web searches its tool held, at their price (tools/web/hold.ts): a part of the hold of their own, apart from the
         // model's, which is what is raised here (0 for a reply that made none: every number as before).
@@ -4449,10 +4451,10 @@ export class DbAgentPort implements AgentPort {
         const reserve = row.charge_to !== "memory" && classOf(row.charge_to) === "AB" ? money.reserveMicro : 0n;
         // Two different questions about the same hold. Settlement can charge up to the WHOLE model part (settle.ts
         // `settlePooled`), including the room for the last call if a round reported more than its estimate. That much
-        // counts against the reply's maximum and its owner's number. When raising the hold, though, the room is
-        // renewed separately below: never ask the wallet to hold it twice.
+        // (`chargeableModelMicro`, as a web search's pre-hold counts it) counts against the reply's maximum, its chain budget and its
+        // owner's number. When raising the hold, though, the room is renewed separately below: never ask the wallet to hold it twice.
+        const chargeable = chargeableModelMicro(cost, held, searched);
         const modelHeld = held > searched ? held - searched : 0n;
-        const chargeable = cost < modelHeld ? cost : modelHeld;
         const called = modelHeld > reserve ? modelHeld - reserve : 0n;
         const sofar = cost < called ? cost : called;
         const next = costMicro(price, nextInputTokens, money.maxOutputTokens);
@@ -4464,7 +4466,7 @@ export class DbAgentPort implements AgentPort {
         // leaves room for what it has spent and its next call's most, read under the account's lock (the one `raiseHold` takes next,
         // in the same order), so two of the owner's replies between rounds at once each see the other's hold.
         const throughNext = chargeable + searchedCharge + next;
-        let tools = throughNext <= BigInt(config.tools.maxPoints) * MICRO_PER_POINT && !(await budgetReachedWith(t, lane, agent, sofar + searchedCharge));
+        let tools = throughNext <= BigInt(config.tools.maxPoints) * MICRO_PER_POINT && !(await budgetReachedWith(t, lane, agent, chargeable + searchedCharge));
         if (tools && forOthers) {
           await lockAccount(t, run.ownerId);
           tools = await othersRoomFor(t, config, run.ownerId, run.id, throughNext, new Date());

@@ -51,6 +51,30 @@ export function costMicro(price: Price, input: number, output: number): bigint {
 }
 
 /**
+ * What a reply's calls have cost so far at `price`, before any cap: `spent` when it is two counts (the rounds' reported usage), else
+ * `estimated` — what settlement would charge now.
+ */
+export function costSoFarMicro(
+  price: Price,
+  spent: { inputTokens: number; outputTokens: number } | null,
+  estimated: { inputChars: number; outputChars: number },
+): bigint {
+  const reported = spent !== null && isCount(spent.inputTokens) && isCount(spent.outputTokens);
+  return costMicro(price, reported ? spent.inputTokens : estimated.inputChars, reported ? spent.outputTokens : estimated.outputChars);
+}
+
+/**
+ * THE model spend of a running reply every limit counts (review of L398): what settlement can charge for it now — its cost so far
+ * (`costSoFarMicro`), up to the model's part of its hold (`hold` less its searches' part, `searched`), the room kept for a last call
+ * included (settle.ts `settlePooled` charges up to all of it). Read alike between two rounds (agents/port-impl.ts `extend`: the reply's
+ * own bound, its chain budget and the owner's number) and at a web search's pre-hold (tools/web/hold.ts `holdSearch`: the same three).
+ */
+export function chargeableModelMicro(cost: bigint, hold: bigint, searched: bigint): bigint {
+  const modelHeld = hold > searched ? hold - searched : 0n;
+  return cost < modelHeld ? cost : modelHeld;
+}
+
+/**
  * The most one call can cost: `inputTokensEstimate`, the input's bound — its text at its utf-8 bytes (no tokenizer counts
  * more than one token a byte), at most what the model's context leaves beside the output limit, images and PDFs at their
  * constants (tokens.ts `holdTokens`) — and the call's whole output limit — `resolved.call.maxOutputTokens`, the number

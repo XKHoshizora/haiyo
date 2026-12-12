@@ -52,7 +52,7 @@ const preHold = (r: { runId: string; ownerId: string; agent: MeteredAgent; lane:
     const done = await holdSearch(
       t,
       webConfig(),
-      { run: { id: r.runId, ownerId: r.ownerId, conversationId: r.agent.conversationId }, agent: locked, lane: { lane: r.lane, coversSeq: 0 }, reserveMicro: 0n },
+      { run: { id: r.runId, ownerId: r.ownerId, conversationId: r.agent.conversationId }, agent: locked, lane: { lane: r.lane, coversSeq: 0 } },
       NOON,
     );
     if (gate) {

@@ -332,6 +332,12 @@ export interface Usage {
   outputTokens: number;
 }
 
+/** What a reply's calls have cost so far, as the worker tells `extend` (`spent`, `estimated`) and a tool call (`AgentPort.tool`). */
+export interface SpentSoFar {
+  usage: Usage | null;
+  estimated: Estimated;
+}
+
 export interface AgentPort {
   /**
    * The oldest queued reply whose owner has fewer than `agentMaxConcurrentRuns` running, now `running`; null when none. A
@@ -389,8 +395,10 @@ export interface AgentPort {
    * (`{ error: "…" }`). `signal` aborts when the owner stops the reply, its time is up, or the tool has taken
    * `AGENT_RUN_TIMEOUT_MS`; a tool still running then is abandoned (its outcome is not used). `until`: when the reply's tools must be
    * done (epoch ms: the worker's own deadline), for a tool that plans a slow call within what is left (`generate_image`).
+   * `spent`: what the reply's calls have cost so far, as `extend` is told it (the rounds' summed usage, or null and then `estimated`) —
+   * a web search's pre-hold counts it as `extend` does (metering/prices.ts `chargeableModelMicro`); absent, the whole model part of the hold.
    */
-  tool(run: RunTicket, call: ToolCall, signal: AbortSignal, until?: number): Promise<ToolOutcome>;
+  tool(run: RunTicket, call: ToolCall, signal: AbortSignal, until?: number, spent?: SpentSoFar): Promise<ToolOutcome>;
   /**
    * Before each call of a reply after its first (a reply that offers tools), in one transaction under the run's lock:
    * whether, and how, the reply may go on. What it has cost so far (`spent`, the rounds' summed usage, or with any round

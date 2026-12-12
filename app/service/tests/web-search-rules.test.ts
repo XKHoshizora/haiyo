@@ -533,7 +533,7 @@ describe("the pre-hold under the owner's one number", () => {
     db.tx(async (t) => {
       const locked = await lockAgent(t, r.agentId, r.conversationId);
       await t.query("select 1 from agent_runs where id = $1 for update", [r.runId]);
-      const done = await holdSearch(t, config, { run: { id: r.runId, ownerId: r.ownerId, conversationId: r.conversationId }, agent: { ...locked, ...over }, lane: { lane: r.lane, coversSeq: 0 }, reserveMicro: 0n }, new Date());
+      const done = await holdSearch(t, config, { run: { id: r.runId, ownerId: r.ownerId, conversationId: r.conversationId }, agent: { ...locked, ...over }, lane: { lane: r.lane, coversSeq: 0 } }, new Date());
       if (gate) {
         gate.held();
         await gate.wait;
@@ -628,7 +628,7 @@ describe("the pre-hold under the owner's one number", () => {
       [await group(app, owner, "四", [await signUp(app, "pvsrc_a"), await signUp(app, "pvsrc_b")]), agent.agentId, owner.id],
     );
     const lone = { ...r, runId: rows[0]!.id };
-    await expect(db.tx(async (t) => holdSearch(t, webConfig(), { run: { id: lone.runId, ownerId: owner.id, conversationId: agent.conversationId }, agent: await lockAgent(t, agent.agentId, agent.conversationId), lane: { lane: "own", coversSeq: 0 }, reserveMicro: 0n }, new Date()))).rejects.toMatchObject({ by: "unavailable" });
+    await expect(db.tx(async (t) => holdSearch(t, webConfig(), { run: { id: lone.runId, ownerId: owner.id, conversationId: agent.conversationId }, agent: await lockAgent(t, agent.agentId, agent.conversationId), lane: { lane: "own", coversSeq: 0 } }, new Date()))).rejects.toMatchObject({ by: "unavailable" });
   });
 });
 
@@ -724,7 +724,7 @@ describe("the site's money fuse (the operator's cost insurance)", () => {
       db.tx(async (t) => {
         const locked = await lockAgent(t, r.agentId, r.conversationId);
         await t.query("select 1 from agent_runs where id = $1 for update", [r.runId]);
-        const done = await holdSearch(t, fused(), { run: { id: r.runId, ownerId: r.ownerId, conversationId: r.conversationId }, agent: locked, lane: { lane: "own", coversSeq: 0 }, reserveMicro: 0n }, new Date());
+        const done = await holdSearch(t, fused(), { run: { id: r.runId, ownerId: r.ownerId, conversationId: r.conversationId }, agent: locked, lane: { lane: "own", coversSeq: 0 } }, new Date());
         if (gate) {
           gate.held();
           await gate.wait;
@@ -808,7 +808,7 @@ describe("fix round 1 (review websearch2-review.md)", () => {
     db.tx(async (t) => {
       const locked = await lockAgent(t, r.agentId, r.conversationId);
       await t.query("select 1 from agent_runs where id = $1 for update", [r.runId]);
-      const held = await holdSearch(t, config, { run: { id: r.runId, ownerId: r.ownerId, conversationId: r.conversationId }, agent: locked, lane: { lane: r.lane, coversSeq: 0 }, reserveMicro: 0n }, new Date());
+      const held = await holdSearch(t, config, { run: { id: r.runId, ownerId: r.ownerId, conversationId: r.conversationId }, agent: locked, lane: { lane: r.lane, coversSeq: 0 } }, new Date());
       if (gate) {
         gate.held();
         await gate.wait;
@@ -1009,7 +1009,7 @@ describe("fix round 1 (review websearch2-review.md)", () => {
     const held = await db.tx(async (t) => {
       const locked = await lockAgent(t, agent.agentId, agent.conversationId);
       await t.query("select 1 from agent_runs where id = $1 for update", [runId]);
-      return holdSearch(t, config, { run: { id: runId, ownerId: owner.id, conversationId: agent.conversationId }, agent: locked, lane: { lane: "own", coversSeq: 0 }, reserveMicro: 0n }, new Date());
+      return holdSearch(t, config, { run: { id: runId, ownerId: owner.id, conversationId: agent.conversationId }, agent: locked, lane: { lane: "own", coversSeq: 0 } }, new Date());
     });
     await db.tx((t) => settle(t, config, runId, null, { inputChars: 0, outputChars: 0 }, "done", new Date(), { log: app.log }));
     const before = await siteSpent();

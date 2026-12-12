@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { mentionsAtSend } from "../src/agents/mentions.ts";
 import { createAgentPort, staleAfterMs, type DbAgentPort, type Toolbox } from "../src/agents/port-impl.ts";
+import { triggerFromAgent } from "../src/agents/runs.ts";
+import { lockAgent } from "../src/agents/store.ts";
+import { SEARCH_WEB, WEB_LANE_BUDGET, WEB_REPLY_CAP } from "../src/agents/tools/web/words.ts";
+import { insertMessage } from "../src/messages/model.ts";
 import { contextBudget } from "../src/agents/runtime/context.ts";
 import { isRunEnd, type Prepared, type ToolOutcome } from "../src/agents/runtime/port.ts";
 import { NO_TOOLS, REPLY_LANGUAGE_FOR, systemPrompt, toolsPassage } from "../src/agents/runtime/prompt.ts";
@@ -83,6 +88,22 @@ const plus = (...us: Array<{ inputTokens: number; outputTokens: number }>) =>
 /** A toolbox that offers the search tool and runs it with `run` (default: an empty result at once). */
 function toolbox(run: (call: ToolCall) => Promise<ToolOutcome> | ToolOutcome = () => ({ output: { hits: [] }, activity: "search" })): Toolbox {
   return { offer: () => ({ tools: TOOLS, perTool: { search: 6 }, kinds: { search: "search" } }), run: async (_run, call) => run(call) };
+}
+
+const WEB_SEARCH: ToolSpec = {
+  name: SEARCH_WEB,
+  description: "Search the web.",
+  parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"], additionalProperties: false },
+};
+/** A toolbox that offers the web search and answers each call with what its pre-hold said (`refused` with its words, or `held`). */
+function webBox(): Toolbox {
+  return {
+    offer: () => ({ tools: [WEB_SEARCH], perTool: { [SEARCH_WEB]: 3 }, kinds: { [SEARCH_WEB]: "web" }, web: "offered" }),
+    run: async (scope) => {
+      const pre = await scope.holdSearch!();
+      return { output: typeof pre === "string" ? { refused: pre } : { held: true } };
+    },
+  };
 }
 
 /** The app's own port, but with `box`, and a worker on it run by hand. */
@@ -198,6 +219,78 @@ describe("the money of a reply that offers tools", () => {
       expect(await port.extend(ticket, U(spent.inputTokens - 1, 0), none, next)).toBe("ok");
     });
   }
+
+  // The same amount at a web search's pre-hold (tools/web/hold.ts): what settlement can charge of the model, the last call's room
+  // included, beside the search's price. Before, the search counted the hold less that room and passed.
+  for (const limit of ["the reply's own number", "the owner's number for others"] as const) {
+    it(`a web search counts what settlement can take from the last call's room against ${limit}`, async () => {
+      const others = limit === "the owner's number for others";
+      const { owner, agent, conv } = await owned(others ? "srch_others" : "srch_own");
+      await grant(db, owner.id, 100n * POINT);
+      if (others) {
+        const member = await signUp(app, "srch_member");
+        const g = await group(app, owner, "srch", [member, await signUp(app, "srch_peer")]);
+        await db.query("insert into memberships (conversation_id, principal_id, role, joined_seq) select $1, $2, 'speaker', seq from conversations where id = $1", [g, agent.id]);
+        await say(member, g, `@${agent.handle}`);
+      } else await say(owner, conv, "？");
+      const price = 2n * POINT;
+      const config = withTools({ maxPoints: 100, web: { ...app.deps.config.tools.web, enabled: true, pointsMicroPerSearch: Number(price) } });
+      const { port } = toolWorker(scriptedGateway(), webBox(), config);
+      const ticket = (await port.claimNext())!;
+      const prepared = (await port.begin(ticket)) as Prepared;
+      expect(isRunEnd(prepared)).toBe(false);
+      const input = holdTokens([prepared.call.system, ...textsOf(prepared.call), JSON.stringify([WEB_SEARCH])], CONTEXT, MAX_OUT) + TOOL_PREAMBLE_TOKENS;
+      const first = callMax(input);
+      // The first whole point above the first call's bound and the search: the hold less the room passes it.
+      const bound = ((first + price) / POINT + 1n) * POINT;
+      if (others) await setOwnerLimit(db, owner.id, bound);
+      else config.tools.maxPoints = Number(bound / POINT);
+      // Spent so far with the search, exactly the bound: refused by the owner's number (it leaves room below it) and held by the
+      // reply's own (it may be met exactly); one token more is refused by both.
+      const tokens = Number((bound - price) / 100n);
+      const over = U(tokens + (others ? 0 : 1), 0);
+      expect(costOf(over)).toBeGreaterThan(first);
+      expect(costOf(over)).toBeLessThanOrEqual(await holdOf(ticket.id));
+      const none = { inputChars: 0, outputChars: 0 };
+      const search = (usage: ReturnType<typeof U>) =>
+        port.tool(ticket, { id: "s1", name: SEARCH_WEB, input: { query: "北京 天气" } }, new AbortController().signal, undefined, { usage, estimated: none });
+      expect((await search(over)).output).toEqual({ refused: others ? WEB_LANE_BUDGET : WEB_REPLY_CAP });
+      expect((await search(U(over.inputTokens - 1, 0))).output).toEqual({ held: true });
+    });
+  }
+
+  it("the chain budget counts what settlement can take from the last call's room: a relay's next call is its last once that reaches it", async () => {
+    const { owner, agent } = await owned("chain_room");
+    await grant(db, owner.id, 100n * POINT);
+    const relay = await mustCreateAgent(app, owner, { handle: "chain_room_two", name: "另一个", model: FREE, persona: "简短。" });
+    const mia = await signUp(app, "chain_mia");
+    const g = await group(app, owner, "chain", [mia, await signUp(app, "chain_ned")]);
+    for (const id of [agent.id, relay.id]) expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: id })).status).toBe(201);
+    await say(mia, g, "大家好");
+    await db.tx(async (t) => {
+      const poster = await lockAgent(t, relay.id, g);
+      const text = `@${agent.handle} 查一下`;
+      const message = await insertMessage(t, g, relay.id, "text", { text }, null, await mentionsAtSend(t, { id: g, type: "group" }, text));
+      return triggerFromAgent(t, g, message, poster, null, app.deps.config, null);
+    });
+    const config = withTools({ maxPoints: 100 });
+    const { port } = toolWorker(scriptedGateway(), toolbox(), config);
+    const ticket = (await port.claimNext())!;
+    expect(ticket.agentId).toBe(agent.id);
+    const prepared = (await port.begin(ticket)) as Prepared;
+    expect(isRunEnd(prepared)).toBe(false);
+    const input = holdTokens([prepared.call.system, ...textsOf(prepared.call), JSON.stringify(TOOLS)], CONTEXT, MAX_OUT) + TOOL_PREAMBLE_TOKENS;
+    const first = callMax(input);
+    // A chain budget a whole point above the first call's bound: the hold less the room never reaches it.
+    const budget = (first / POINT + 1n) * POINT;
+    expect((await api(app, owner, "PATCH", `/api/agents/${agent.id}`, { chainBudget: String(budget / POINT) })).status).toBe(200);
+    const spent = U(Number(budget / 100n), 0);
+    expect(costOf(spent)).toBeGreaterThan(first);
+    expect(costOf(spent)).toBeLessThanOrEqual(await holdOf(ticket.id));
+    const none = { inputChars: 0, outputChars: 0 };
+    expect(await port.extend(ticket, spent, none, 1000)).toBe("final");
+    expect(await port.extend(ticket, U(spent.inputTokens - 1, 0), none, 1000)).toBe("ok");
+  });
 
   it("three rounds are admitted once and settled once: one usage record, its tokens the rounds' sums, charged once; the run teaches the ratio nothing", async () => {
     const gateway = scriptedGateway()

@@ -21,6 +21,7 @@ import {
   type RunEnd,
   type RunErrorCode,
   type RunTicket,
+  type SpentSoFar,
   type ToolOutcome,
   type ToolRun,
   type ToolTrace,
@@ -439,6 +440,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
    * `settles` (a picture's call, IMG-2): what the call still does after it was abandoned is handed back (`abandoned`: its
    * outcome once it settles, null for a failure), for the reply to wait for before it ends — the site has paid for a picture
    * whose storing step may still commit, and that picture must reach the reply, never be left behind its end.
+   * `spent`: what the reply's calls have cost so far, its round included (`AgentPort.tool`: a web search's pre-hold counts it).
    */
   async function runTool(
     run: RunTicket,
@@ -446,6 +448,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     shutdown: AbortSignal,
     deadline: number,
     settles = false,
+    spent?: SpentSoFar,
   ): Promise<{ outcome: ToolOutcome | null; interrupted: Interruption | null; abandoned?: Promise<ToolOutcome | null> }> {
     const controller = new AbortController();
     let why: Interruption | "slow" | null = null;
@@ -465,7 +468,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     if (shutdown.aborted) abort("shutdown");
     let working: Promise<ToolOutcome> | undefined;
     try {
-      working = port.tool(run, toolCall, controller.signal, deadline);
+      working = port.tool(run, toolCall, controller.signal, deadline, spent);
       return { outcome: await untilAborted(working, controller.signal), interrupted: null };
     } catch (err) {
       const reason = why as Interruption | "slow" | null;
@@ -1016,7 +1019,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
               shown = kind;
               port.activity(run, kind);
             }
-            const ran = await runTool(run, toolCall, shutdown, patient ? Math.min(deadline, ceiling) : deadline, kind === "image");
+            const ran = await runTool(run, toolCall, shutdown, patient ? Math.min(deadline, ceiling) : deadline, kind === "image", { usage: meter.usage(), estimated: meter.estimated() });
             if (ran.abandoned) abandoned.push({ tool: toolCall.name, settled: ran.abandoned });
             if (ran.interrupted !== null) {
               cut = ran.interrupted;

@@ -120,7 +120,7 @@ const preHold = (owner: Actor, agent: MeteredAgent, runId: string, config: Confi
   db.tx(async (t) => {
     const locked = await lockAgent(t, agent.agentId, agent.conversationId);
     await t.query("select 1 from agent_runs where id = $1 for update", [runId]);
-    const held = await holdSearch(t, config, { run: { id: runId, ownerId: owner.id, conversationId: agent.conversationId }, agent: locked, lane: { lane: "own", coversSeq: 0 }, reserveMicro: 0n }, new Date());
+    const held = await holdSearch(t, config, { run: { id: runId, ownerId: owner.id, conversationId: agent.conversationId }, agent: locked, lane: { lane: "own", coversSeq: 0 } }, new Date());
     if (gate) {
       gate.held();
       await gate.wait;

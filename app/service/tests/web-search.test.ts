@@ -369,7 +369,6 @@ describe("the pre-hold's money (the pool: held whole or refused)", () => {
           run: { id: r.runId, ownerId: r.owner.id, conversationId: over.conversationId ?? r.agent.conversationId },
           agent: { ...locked, ...over.agent },
           lane: over.lane ?? { lane: "own", coversSeq: 0 },
-          reserveMicro: 0n,
         },
         new Date(),
       );

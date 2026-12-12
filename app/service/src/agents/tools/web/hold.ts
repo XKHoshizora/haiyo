@@ -3,9 +3,10 @@ import { lockAccount, MICRO_PER_POINT, siteDay } from "../../../accounts/store.t
 import type { Config } from "../../../config.ts";
 import type { Db, Tx } from "../../../db.ts";
 import type { ChargeTo } from "../../../metering/admit.ts";
+import { ADMITTED_PRICE_SQL, admittedPrice, chargeableModelMicro, costSoFarMicro, type Price } from "../../../metering/prices.ts";
 import { othersRoomFor } from "../../../metering/others.ts";
 import { fuseCost, inBand, searchCharge, tool } from "../../../metering/pool.ts";
-import { classOf, lockPots, readParts } from "../../../metering/wallet.ts";
+import { lockPots, readParts } from "../../../metering/wallet.ts";
 import { budgetReachedWith, type Lane } from "../../runs.ts";
 import type { AgentRow } from "../../store.ts";
 import { WEB_LANE_BUDGET, WEB_NO_MONEY, WEB_REPLY_CAP, WEB_SITE_DAY, WEB_UNAVAILABLE } from "./words.ts";
@@ -147,8 +148,10 @@ export async function recordSearchCost(db: Db, held: HeldSearch, actual: bigint 
  * The pre-hold of one search of run `run` (locked by the caller under `lockRun`, still running), in this order:
  * 1. the run must be admitted by the pool's rule (`money_rule` 1): on a site model (its class, `charge_to`), or on a
  *    provider's model (no class: its model costs nothing) — else refused (`unavailable`);
- * 2. the money, each bound its own refusal (`RefusedBy`): the model part of the reply so far at its bound (a site model's
- *    hold, less the room kept on `AB` for a last call, `reserveMicro`, and less its searches; 0 for a provider's model),
+ * 2. the money, each bound its own refusal (`RefusedBy`): the model part of the reply so far as settlement can charge it — on a
+ *    site model what its calls have cost so far (`spent`, priced as the reply was admitted) up to the model's part of the hold, the
+ *    room kept for a last call included (metering/prices.ts `chargeableModelMicro`, as port-impl.ts `extend` counts it), that whole
+ *    part when `spent` is not given; 0 for a provider's model —
  *    with what its searches are charged so far and this one's price, within `TOOLS.maxPoints` (`reply_cap`); no chain budget
  *    reached (runs.ts `budgetReachedWith`; `lane_budget`), and for a reply somebody other than the owner caused, room left by
  *    the owner's one number for that same spend beside others' use today and what the owner's other replies for others hold
@@ -168,8 +171,8 @@ export async function holdSearch(
     run: { id: string; ownerId: string; conversationId: string };
     agent: Pick<AgentRow, "id" | "conversationId" | "chainBudgetMicro">;
     lane: { lane: Lane; coversSeq: number };
-    /** The room the reply keeps on the free allowance for its last call (port-impl.ts `RunMoney.reserveMicro`). */
-    reserveMicro: bigint;
+    /** What the reply's calls have cost so far (`AgentPort.tool`'s `spent`) at the price `begin` resolved (null: a provider's model). */
+    spent?: { price: Price | null; usage: { inputTokens: number; outputTokens: number } | null; estimated: { inputChars: number; outputChars: number } };
   },
   /**
    * The moment the search is decided at, which decides the site day it is counted in. A function (what port-impl.ts passes: the wall
@@ -179,8 +182,9 @@ export async function holdSearch(
   now: Date | (() => Date),
 ): Promise<HeldSearch> {
   const web = config.tools.web;
-  const { rows } = await t.query<{ source: string | null; charge_to: ChargeTo | null; money_rule: number; hold: string; web: string; web_charge: string }>(
-    "select source, charge_to, money_rule, hold_micro::text as hold, web_micro::text as web, web_charge_micro::text as web_charge from agent_runs where id = $1",
+  const { rows } = await t.query<{ source: string | null; charge_to: ChargeTo | null; money_rule: number; hold: string; web: string; web_charge: string; admitted_in: string | null; admitted_out: string | null }>(
+    `select source, charge_to, money_rule, hold_micro::text as hold, web_micro::text as web, web_charge_micro::text as web_charge, ${ADMITTED_PRICE_SQL}
+       from agent_runs where id = $1`,
     [o.run.id],
   );
   const row = rows[0];
@@ -190,9 +194,11 @@ export async function holdSearch(
   const price = BigInt(web.pointsMicroPerSearch);
   const hold = BigInt(row.hold);
   const searched = BigInt(row.web);
-  // The room kept for the last call on the free allowance.
-  const reserve = site && row.charge_to !== null && classOf(row.charge_to as "free" | "balance") === "AB" ? o.reserveMicro : 0n;
-  const model = site && hold - reserve - searched > 0n ? hold - reserve - searched : 0n;
+  // What settlement can charge of the model so far: its cost, up to the model's part of the hold — the room kept for the last call on
+  // the free allowance (port-impl.ts `RunMoney.reserveMicro`) included, which a round that reported more than its estimate may have used.
+  const priced = o.spent === undefined ? null : (admittedPrice(row) ?? o.spent.price);
+  const cost = o.spent === undefined || priced === null ? hold : costSoFarMicro(priced, o.spent.usage, o.spent.estimated);
+  const model = site ? chargeableModelMicro(cost, hold, searched) : 0n;
   const spent = model + BigInt(row.web_charge) + price;
   if (spent > BigInt(config.tools.maxPoints) * MICRO_PER_POINT) throw new SearchRefused("reply_cap");
   if (await budgetReachedWith(t, { conversationId: o.run.conversationId, ...o.lane }, o.agent, spent)) {
