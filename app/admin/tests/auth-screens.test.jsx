@@ -182,20 +182,17 @@ describe("the shell", () => {
     });
   }
 
-  // Defect: SignedIn mounts LinkAccountScreen for any signed-in role with the link. The offer on the person's page and both
-  // commands require points.grant, yet even a role with no permissions sees the confirmation. A failure to sign in or to load
-  // the shell must fail this test in its own right (an unexpected pass of it.fails), so only the button can explain the red.
-  it.fails("an operator without points.grant sees no control for operator.confirmLink in the email's link", async () => {
-    try {
+  // The offer on the person's page and both commands require points.grant: a role without it is offered no confirmation.
+  it("an operator without points.grant sees no control for operator.confirmLink in the email's link", async () => {
+    {
       const server = fakeServer({
         "GET /api/admin/session": () => ({ json: { ...signedInRoutes([])["GET /api/admin/session"]().json, role: "readonly" } }),
         "GET /api/admin/me": () => ({ json: { ...OWNER, role: "readonly", permissions: [] } }),
       });
       renderApp(server, `/link-account?token=${"x".repeat(43)}`);
       await screen.findByTestId("shell");
-    } catch {
-      return;
     }
+    expect(await screen.findByText("这个运营账号的角色不能操作点数")).toBeTruthy();
     expect(screen.queryAllByRole("button", { name: "确认关联" }).length).toBe(0);
   });
 

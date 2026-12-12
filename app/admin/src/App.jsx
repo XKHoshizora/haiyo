@@ -76,7 +76,7 @@ function SignedIn({ path, linkToken }) {
   const [menuOpen, setMenuOpen] = useState(false);
 
   let screen;
-  if (path === "/link-account") screen = <LinkAccountScreen token={linkToken} />;
+  if (path === "/link-account") screen = <LinkAccountScreen token={linkToken} allowed={permissions.includes("points.grant")} />;
   else if (personId && permissions.includes("people.read")) screen = <PersonScreen key={personId} id={personId} />;
   else if (path === "/people" && permissions.includes("people.read")) screen = <LookupScreen />;
   else if (path === "/reports" && permissions.includes("reports.read")) screen = <ReportsScreen />;
