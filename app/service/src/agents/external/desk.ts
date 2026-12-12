@@ -137,9 +137,17 @@ export async function exchangeDesk(t: Tx, access: OwnerChatAccess, op: Exchange,
   const x = { agentId: op.agentId, ownerId: access.ownerId, conversationId: access.agent!.conversationId };
   const { b, available } = await binding(t, x);
   if (!b || b.connection_id !== access.connectionId || Number(b.generation) !== access.generation) throw refused();
-  if ((op.enabled !== undefined) !== (op.epoch !== undefined) || (op.report && !op.requestId) ||
+  if ((op.enabled !== undefined || !!op.take) !== (op.epoch !== undefined) || (op.report && !op.requestId) ||
       Number(!!op.take) + Number(!!op.requestId) + Number(op.enabled !== undefined) > 1) throw new AppError(400, "invalid_request");
   const id = x.agentId;
+  // A wake can spend a long time on the wire. Even expiring a job or changing the reported mode would be a write by the old
+  // switch. Lock the head under the binding before comparing, then check the actual row again if expiry advances the queue.
+  if (op.take) {
+    await t.query("select seq from external_desk_jobs where agent_id = $1 and state = 'waiting' order by seq limit 1 for update", [id]);
+    if (op.epoch !== Number(b.desk_epoch)) {
+      return { enabled: b.desk_enabled, epoch: Number(b.desk_epoch), topic: await topic(t, x.conversationId), renewed: false, deliver: null };
+    }
+  }
   if (op.enabled !== undefined && op.epoch === Number(b.desk_epoch) && b.desk_enabled !== op.enabled) {
     b.desk_enabled = op.enabled;
     b.desk_epoch = String(Number(b.desk_epoch) + 1);
@@ -167,11 +175,11 @@ export async function exchangeDesk(t: Tx, access: OwnerChatAccess, op: Exchange,
     if (op.enabled === true && (!available || !await accountEligible(t, x.ownerId, legal))) throw refused();
     return result;
   }
-  const job = (await t.query<{ state: string; login: string; request_id: string; command: string }>(
-    `select state,login,request_id,command from external_desk_jobs where agent_id = $1 and connection_id = $2 and generation = $3
+  const job = (await t.query<{ state: string; epoch: string; login: string; request_id: string; command: string }>(
+    `select state,epoch,login,request_id,command from external_desk_jobs where agent_id = $1 and connection_id = $2 and generation = $3
        and owner_id = $4 and conversation_id = $5 and (state in ${active} or state = 'waiting') order by (state <> 'waiting') desc, seq limit 1 for update`,
     [id, b.connection_id, b.generation, x.ownerId, x.conversationId])).rows[0];
-  if (!job || (op.take ? job.state !== "waiting" : job.request_id !== op.requestId || job.state === "waiting")) return result;
+  if (!job || (op.take ? job.state !== "waiting" || Number(job.epoch) !== op.epoch : job.request_id !== op.requestId || job.state === "waiting")) return result;
   const key = [id, job.request_id];
   if (op.report === "failed" || op.report === "stopped") {
     await t.query("update external_desk_jobs set state = $3 where agent_id = $1 and request_id = $2", [...key, op.report]);

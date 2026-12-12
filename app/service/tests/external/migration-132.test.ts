@@ -18,7 +18,7 @@ it("132 will not drop the record of an outstanding handout and comes back with t
   expect(DOWN_REMOVES[name]).toContain("external_desk_jobs");
   await signed("/api/connector/chat/desk", pc, { agentId: agent.id, enabled: true, epoch: 0, mode: "ask" });
   await call(owner, "POST", `/api/conversations/${agent.conversationId}/messages`, { clientTxn: "one", text: "1" });
-  await signed("/api/connector/chat/desk", pc, { agentId: agent.id, take: true, mode: "ask" });
+  await signed("/api/connector/chat/desk", pc, { agentId: agent.id, take: true, epoch: 1, mode: "ask" });
   try {
     await undoAfter(url, name);
     const down = () => undoMigration(url, name, { quiet: true, confirmed: true });

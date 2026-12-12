@@ -28,7 +28,7 @@ async function setup() {
   const desk = (fields = {}) => signed(path, pc, { agentId: agent.id, mode: "full", ...fields });
   const view = async () => (await call(owner, "GET", base + "/desk")).json;
   const count = async () => (await db.query("select 1 from external_desk_jobs where agent_id = $1", [agent.id])).rowCount;
-  const take = () => desk({ take: true });
+  const take = (epoch = 1) => desk({ take: true, epoch });
   return { owner, pc, agent, base, send, desk, view, count, take };
 }
 
@@ -120,6 +120,22 @@ describe("one delivery, by request id, in order, or an honest reason under the m
     expect((await desk({ requestId: "one" })).json.renewed).not.toBe(true);
   });
 
+  it("a take delayed across off and on leaves the next epoch's first send waiting", async () => {
+    const { desk, send, view } = await setup();
+    await desk({ enabled: true, epoch: 0 });
+    const late = () => desk({ take: true, epoch: 1, mode: "ask" });
+    await desk({ enabled: false, epoch: 1 });
+    await desk({ enabled: true, epoch: 2 });
+    await send("new");
+    const result = await late();
+    expect(result.status).toBe(200);
+    expect(result.json.deliver).toBeNull();
+    expect((await desk({ take: true })).status).toBe(400);
+    expect((await view()).jobs[0].state).toBe("waiting");
+    expect((await view()).mode).toBe("full");
+    expect((await desk({ take: true, epoch: 3 })).json.deliver.requestId).toBe("new");
+  });
+
   it("two polls race for the head, only one gets text, a lost handout is uncertain, and a late receipt reuses the one owner row", async () => {
     const { owner, pc, agent, send, desk, view, take, count } = await setup();
     // Compare the owner's account, daily consumption and ledger with what signup left. Not even a zero-cost usage record.
@@ -184,7 +200,7 @@ describe("one delivery, by request id, in order, or an honest reason under the m
     const off = await desk({ enabled: false, epoch: enabled.json.epoch });
     expect((await desk({ enabled: true, epoch: 0 })).json.enabled).toBe(false);
     await desk({ enabled: true, epoch: off.json.epoch });
-    expect((await take()).json.deliver).toBeNull();
+    expect((await take(3)).json.deliver).toBeNull();
     await send("old");
     await pair(owner, { agentId: agent.id, confirm: { ownerChat: true } });
     expect((await view()).jobs.map((j: any) => j.state)).toEqual(["topic", "expired", "off", "off"]);

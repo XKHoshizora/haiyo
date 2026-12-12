@@ -255,7 +255,7 @@ export class DeskRunner {
       if (lane.pendingOff) await this.disable(lane);
       return;
     }
-    const r = await this.exchange(id, { take: true }, lane);
+    const r = await this.exchange(id, { take: true, epoch: lane.epoch }, lane);
     if (!r || !lane.enabled || this.disposed || this.lanes.get(id) !== lane) return;
     if (!r.enabled || r.epoch !== lane.epoch) {
       lane.enabled = false;

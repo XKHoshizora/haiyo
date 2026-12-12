@@ -234,6 +234,19 @@ describe("the desk session, on the main thread", () => {
       again: (id: string, boundary: number, target: string | null = null) => { next = id; topic = boundary; session = target; } };
   }
 
+  test("a take always carries the epoch the Host enabled even if the site changes before it arrives", async () => {
+    remote();
+    const ask = site.ask;
+    const epochs: number[] = [];
+    site.ask = async (name, payload) => {
+      if (name === "exchange" && (payload as any).take) epochs.push((payload as any).epoch);
+      return ask(name, payload);
+    };
+    await desk().remote.toggle({ agentId: "a-1", enabled: true });
+    await flush();
+    assert.deepEqual(epochs, [1]);
+  });
+
   test("the switch is off by default, full access is a fact, one wake submits once and stopping removes only our queue item by id", async () => {
     const f = remote();
     const d = desk();
