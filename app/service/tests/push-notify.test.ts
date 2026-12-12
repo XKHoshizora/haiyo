@@ -1,7 +1,7 @@
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import net from "node:net";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage } from "../src/messages/model.ts";
+import { insertMessage, MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage } from "../src/messages/model.ts";
 import { createApnsClient, type ApnsClient } from "../src/push/apns.ts";
 import { countsForPush, PRESENCE_PROBE_MS, PUSH_BODY } from "../src/push/notify.ts";
 import { api, befriend, cookieHeaderFrom, group, signIn, signUp, type Actor } from "./helpers/actors.ts";
@@ -373,6 +373,27 @@ describe("present: the phone's own session has a socket", () => {
 });
 
 describe("what is pushed and to whom", () => {
+  test("the phone hears only the web answer between two published desk turns", async () => {
+    const owner = await signUp(app, "desk_push");
+    const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" } });
+    await contentFree(owner);
+    await phone(owner);
+    // Publish just as the desk route does, after commit. Let each delivery decision finish before the next publish: a single
+    // request at the end could otherwise be three wrongly admitted pushes coalesced into one. The middle one proves the phone
+    // is reachable and the two quiet intervals owe nothing to an absent device or a live socket.
+    for (const [desk, count] of [[true, 0], [false, 1], [true, 1]] as const) {
+      const messages = await db.tx(async (t) => {
+        const rows = [];
+        if (desk) rows.push(await insertMessage(t, agent.conversationId, owner.id, "text", { text: "问", desk: true }, null));
+        rows.push(await insertMessage(t, agent.conversationId, agent.id, "text", desk ? { text: "答", desk: true } : { text: "答" }, null));
+        return rows;
+      });
+      app.deps.conversations.publish({ messages, conversations: [] }, app.log);
+      await app.push.idle();
+      expect(requests().length).toBe(count);
+    }
+  });
+
   test("an Agent's reply in its owner's own conversation is pushed to the owner; the owner's own message is not", async () => {
     const owner = await signUp(app, "agent_owner");
     const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" }, persona: "你是一个说话简洁的助手。" });

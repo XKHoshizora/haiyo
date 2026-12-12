@@ -23,6 +23,23 @@ function loaded({ agents = [agentOf()], extra = [] } = {}) {
 
 const view = (state) => toView(state, { now: NOW });
 
+describe("the owner's one conversation at the desk and on the web", () => {
+  it("a web reply between two desk turns stays the only unread message even when marking the chat read fails", () => {
+    // A desk turn arrives as two ordinary pushes. Moving the marker over the second turn would lose the web reply in between.
+    // A second count lives in the recovery from an optimistic read: bringing the unread back must use the same rule.
+    let s = loaded();
+    for (const [seq, sender] of [[3, ME_ID], [4, AG1], [5, AG1], [6, ME_ID], [7, AG1]]) {
+      s = M.applyMessage(s, wire(A1, seq, sender, undefined, seq === 5 ? {} : { desk: true })).state;
+      expect(s.conversations[A1]).toMatchObject({ position: seq, readSeq: 2, serverReadSeq: 2, unread: seq < 5 ? 0 : 1 });
+    }
+    s = M.markReading(s, A1, 7);
+    expect(s.conversations[A1].unread).toBe(0);
+    s = M.markReadDone(s, A1, null);
+    expect(s.conversations[A1]).toMatchObject({ readSeq: 2, unread: 1 });
+    expect(M.setRead(s, A1, 5).conversations[A1].unread).toBe(0);
+  });
+});
+
 // The service's pushes of one reply: `running`, three text deltas (the second with reasoning), the stored message, `done`.
 const STEPS = {
   running: (s) => M.applyRun(s, A1, runOf(R1, "running")),

@@ -6,6 +6,7 @@ import { SEARCH_OWN_WORDS } from "../src/agents/tools/own-words.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { lateMessage, runEnded } from "../src/errands/engine.ts";
+import { loadOpening } from "../src/errands/loaders.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { queueTurn, readErrand } from "../src/errands/store.ts";
 import { insertMessage, type MessageBody } from "../src/messages/model.ts";
@@ -130,6 +131,32 @@ describe("the opening's world ends at the instruction (ruling 2)", () => {
 });
 
 describe("an errand never carries what was said at the desk (docs/design/2026-12-12-dsh-native-session.md, ruling 2)", () => {
+  it("the opening skips both desk speakers before spending its history budget and a search for the same word finds only the owner's web line", async () => {
+    const r = rig();
+    const e = await drafting("Dshare");
+    await markSince("2000-01-01T00:00:00Z");
+    const owner = await say(e.own, e.errand.ownerId, { text: "周六 约好" });
+    const agent = await say(e.own, e.x, { text: "周六 记下" });
+    // Both desk lines are newer, both match, and either would fill the whole window. Filtering only the rendered result can
+    // appear to protect the desk, while silently losing the two earlier lines the opening was entitled to read.
+    await say(e.own, e.errand.ownerId, { text: "周六 私事" + "甲".repeat(100), desk: true });
+    await say(e.own, e.x, { text: "周六 私答" + "乙".repeat(100), desk: true });
+    await instruction(e, "请帮我问问见面时间。");
+    const o = { errandId: e.errand.id, revision: 0, ownConversationId: e.own, ownerId: e.errand.ownerId, agentId: e.x, maxWeight: 40 };
+    const first = await loadOpening(db, { ...o, attempt: 1 });
+    expect(first.history.map((m) => [m.role, m.seq])).toEqual([["user", owner], ["assistant", agent]]);
+    expect(first.replies).toEqual({ read: 1, skipped: 0 });
+    const retry = await loadOpening(db, { ...o, attempt: 2 });
+    expect(retry.history.length).toBe(0);
+    expect([first, retry].every((m) => m.instruction === "请帮我问问见面时间。")).toBe(true);
+    await queueOpening(e);
+    r.gateway.callTools([{ name: SEARCH_OWN_WORDS, input: { query: "周六" } }]).reply("几点见面？");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(r.gateway.calls.length).toBe(2);
+    const results = JSON.stringify(r.gateway.calls[1]!.steps);
+    expect(["约好", "记下", "私事", "私答"].map((part) => results.includes(part))).toEqual([true, false, false, false]);
+  });
+
   it("a desk row of EITHER sender — the owner's words, which may hold a quote or a file reference, and the Agent's answer, which may quote a local file — is in neither the opening's history nor what search_own_words finds; the ordinary rows around them are", async () => {
     const r = rig();
     const e = await drafting("Dk");
