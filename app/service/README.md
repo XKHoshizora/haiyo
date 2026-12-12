@@ -2513,9 +2513,9 @@ plugin; a paused Agent is 403 `{"refused": "paused"}`.
 Signed as for `/chat/self`, only by the live DeepSeek Harness binding with the owner's chat grant. Alongside the common fields and
 `agentId`, send the observed `mode` (ask, full or null if unknown). Inspect with no other fields, change the switch with
 `{enabled, epoch}` against the last epoch, poll with `{take:true,epoch}`, or renew one `requestId` with an optional `report` (claimed, failed,
-stopped). Returns `{enabled,epoch,topic,renewed,deliver}`. Only a successful first handout returns a non-null
-`deliver:{requestId,text,session}` (session may be null). A socket `desk.wake` only suggests polling. Lease 45 seconds, at most five
-minutes from handout. Missing renewal stops local work. An unconfirmed handout is uncertain and is never issued again.
+stopped). Returns `{enabled,epoch,topic,renewed,leaseUntil,serverNow,deliver}`. Only a successful first handout returns a non-null
+`deliver:{requestId,text,session}` (session may be null). A socket `desk.wake` only suggests polling. Successful handout and renewal return the actual expiry and site clock in UTC milliseconds (otherwise null).
+Each renewal grants another 45 seconds, with no limit on total task time. Missing renewal stops local work. An unconfirmed handout is uncertain and is never issued again.
 
 #### `GET /api/conversations/:id/desk`
 

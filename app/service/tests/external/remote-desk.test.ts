@@ -148,6 +148,25 @@ describe("one delivery, by request id, in order, or an honest reason under the m
     expect(await count()).toBe(0);
   });
 
+  it("an hour of healthy contact extends the actual lease and silence alone ends it", async () => {
+    const { agent, desk, send, take, view } = await setup();
+    await desk({ enabled: true, epoch: 0 });
+    await send("long");
+    const first = await take();
+    const expiry = async () => (await db.query("select lease_until from external_desk_jobs where agent_id = $1", [agent.id])).rows[0].lease_until.getTime();
+    expect(first.json.leaseUntil).toBe(await expiry());
+    for (const minutes of [4, 5, 60]) {
+      await db.query("update external_desk_jobs set handed_at = now() - $2 * interval '1 minute', lease_until = now() + interval '10 seconds' where agent_id = $1", [agent.id, minutes]);
+      const next = await desk({ requestId: "long", report: "claimed" });
+      expect(next.json.renewed).toBe(true);
+      expect(next.json.leaseUntil).toBe(await expiry());
+      expect(next.json.leaseUntil - next.json.serverNow).toBeGreaterThan(40_000);
+    }
+    await db.query("update external_desk_jobs set lease_until = now() - interval '1 second' where agent_id = $1", [agent.id]);
+    expect((await desk({ requestId: "long" })).json.renewed).toBe(false);
+    expect((await view()).jobs[0].state).toBe("uncertain");
+  });
+
   it("two polls race for the head, only one gets text, a lost handout is uncertain, and a late receipt reuses the one owner row", async () => {
     const { owner, pc, agent, send, desk, view, take, count } = await setup();
     // Compare the owner's account, daily consumption and ledger with what signup left. Not even a zero-cost usage record.

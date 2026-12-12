@@ -228,7 +228,7 @@ describe("the desk session, on the main thread", () => {
       if (op.report) reports.push(op.report);
       const deliver = op.take && enabled && next ? { requestId: next, text: "1", session } : null;
       if (deliver) next = "";
-      return pageOk({ connectionId: "c-1", generation: 1, epoch, topic, enabled, renewed: !!op.requestId && renew, deliver });
+      return pageOk({ connectionId: "c-1", generation: 1, epoch, topic, enabled, serverNow: 0, leaseUntil: 45_000, renewed: !!op.requestId && renew, deliver });
     };
     return { queue, changes, reports, count: () => n, stop: () => { renew = false; },
       again: (id: string, boundary: number, target: string | null = null) => { next = id; topic = boundary; session = target; } };
@@ -378,6 +378,30 @@ describe("the desk session, on the main thread", () => {
     assert.equal(readFileSync(file, "utf8") === "{}", true);
   });
 
+  test("an hour of renewals keeps the task alive then the site's last lease expires even with a different clock", async () => {
+    const f = remote();
+    const ask = site.ask;
+    site.ask = async (name, payload) => {
+      const result = await ask(name, payload);
+      if (name === "exchange" && result.ok) Object.assign(result.value as object, { serverNow: 80_000, leaseUntil: 125_000 });
+      return result;
+    };
+    const d = desk();
+    await d.remote.toggle({ agentId: "a-1", enabled: true });
+    await flush();
+    for (let beat = 0; beat < 240; beat++) {
+      clock.advance(15_000);
+      await flush();
+    }
+    site.ask = () => new Promise(() => {});
+    clock.advance(44_999);
+    await flush();
+    assert.equal(f.changes.length, 0);
+    clock.advance(1);
+    await flush();
+    assert.deepEqual(f.changes, ["queued"]);
+  });
+
   test("a silent site cannot keep an input queued and an unrelated native turn is never cancelled", async () => {
     const f = remote();
     const d = desk();
@@ -385,7 +409,7 @@ describe("the desk session, on the main thread", () => {
     await flush();
     d.onSessionEvent({ id: "s-1" }, starts(4));
     site.ask = () => new Promise(() => {});
-    clock.advance(30_001);
+    clock.advance(45_001);
     await flush();
     assert.deepEqual(f.changes, ["queued"]);
   });

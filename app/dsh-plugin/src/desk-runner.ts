@@ -32,6 +32,8 @@ interface Exchange extends DeskBinding {
   epoch: number;
   topic: number;
   renewed: boolean;
+  leaseUntil: number | null;
+  serverNow: number | null;
   deliver: { requestId: string; text: string; session: string | null } | null;
 }
 type Controller = {
@@ -44,7 +46,8 @@ type Resolve = (binding: DeskBinding, sessionId: string | null) => Promise<strin
 const same = (a: DeskBinding, b: DeskBinding) => a.connectionId === b.connectionId && a.generation === b.generation && a.agentId === b.agentId;
 const validRequest = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(v);
 const BEAT = 15_000;
-const SILENCE = 30_000;
+// Charge the whole round trip to the lease. The local and site clocks need never agree. A malformed answer grants no time.
+const expiry = (r: Exchange, sent: number) => isSeq(r.leaseUntil) && isSeq(r.serverNow) ? sent + r.leaseUntil - r.serverNow : sent;
 
 export class DeskRunner {
   private readonly o: DeskOptions;
@@ -219,9 +222,8 @@ export class DeskRunner {
     });
   }
 
-  private renew(lane: Lane, a: Attempt, sent: number): void {
+  private renew(lane: Lane, a: Attempt, until: number): void {
     this.clearLease(a);
-    const until = sent + SILENCE;
     const timer = this.clock.setTimeout(() => void this.stop(lane, a), Math.max(0, until - this.clock.now()));
     this.leases.set(a, { timer, until });
   }
@@ -248,7 +250,7 @@ export class DeskRunner {
       const r = await this.exchange(id, { requestId: a.requestId, ...(this.claimed.has(a) ? { report: "claimed" } : {}) }, lane);
       if (a !== lane.attempt || this.stopping.has(a) || this.disposed) return;
       if (this.clock.now() >= lease.until || (r && (!r.enabled || !r.renewed || r.epoch !== lane.epoch))) return this.stop(lane, a);
-      if (r) this.renew(lane, a, sent);
+      if (r) this.renew(lane, a, expiry(r, sent));
       return;
     }
     if (!lane.enabled) {
@@ -263,14 +265,15 @@ export class DeskRunner {
       return;
     }
     const d = r.deliver;
-    if (!d || this.clock.now() >= sent + SILENCE) return;
+    const until = expiry(r, sent);
+    if (!d || this.clock.now() >= until) return;
     const target = d.session ?? (lane.topic === r.topic ? lane.sessionId : null) ?? null;
     const sessionId = await this.resolve(lane, target).catch(() => null);
     if (!sessionId) {
       await this.exchange(id, { requestId: d.requestId, report: "failed" }, lane);
       return;
     }
-    if (!lane.enabled || this.disposed || this.clock.now() >= sent + SILENCE || this.lanes.get(id) !== lane) {
+    if (!lane.enabled || this.disposed || this.clock.now() >= until || this.lanes.get(id) !== lane) {
       if (!this.disposed) await this.exchange(id, { requestId: d.requestId, report: "stopped" }, lane);
       return;
     }
@@ -278,7 +281,7 @@ export class DeskRunner {
     const checked = this.clock.now();
     const check = await this.exchange(id, { requestId: d.requestId }, lane);
     if (!check?.renewed || !check.enabled || check.epoch !== lane.epoch || !lane.enabled || this.disposed ||
-        this.clock.now() >= sent + SILENCE || this.lanes.get(id) !== lane) {
+        this.clock.now() >= Math.min(until, expiry(check, checked)) || this.lanes.get(id) !== lane) {
       if (!this.disposed) await this.exchange(id, { requestId: d.requestId, report: "stopped" }, lane);
       return;
     }
@@ -291,11 +294,11 @@ export class DeskRunner {
       await this.exchange(id, { requestId: d.requestId, report: "failed" }, lane);
       return;
     }
-    this.renew(lane, attempt, checked);
+    this.renew(lane, attempt, expiry(check, checked));
     const submit = new AbortController();
     this.submitting.set(attempt, submit);
     try {
-      const answer = await this.controller().prompt({ requestId: d.requestId, sessionId, mode: "queue", content: [{ type: "text", text: d.text }] }, AbortSignal.any([submit.signal, AbortSignal.timeout(SILENCE)]));
+      const answer = await this.controller().prompt({ requestId: d.requestId, sessionId, mode: "queue", content: [{ type: "text", text: d.text }] }, AbortSignal.any([submit.signal, AbortSignal.timeout(30_000)]));
       if (answer?.accepted === false && !this.claimed.has(attempt) && lane.attempt === attempt) {
         this.finish(lane, attempt);
         await this.exchange(id, { requestId: d.requestId, report: "failed" }, lane);

@@ -170,7 +170,7 @@ export async function exchangeDesk(t: Tx, access: OwnerChatAccess, op: Exchange,
         or (state = 'waiting' and j.topic <> $2)
         or not exists (select 1 from "session" s where s.id = j.login and s."expiresAt" > clock_timestamp()))`,
     [id, current, b.desk_enabled && available, b.connection_id, b.generation, b.desk_epoch, x.ownerId, x.conversationId]);
-  const result = { enabled: b.desk_enabled, epoch: Number(b.desk_epoch), topic: current, renewed: false,
+  const result = { enabled: b.desk_enabled, epoch: Number(b.desk_epoch), topic: current, renewed: false, leaseUntil: null as number | null, serverNow: null as number | null,
     deliver: null as null | { requestId: string; text: string; session: string | null } };
   if (!op.take && !op.requestId) {
     if (op.enabled === true && (!available || !await accountEligible(t, x.ownerId, legal))) throw refused();
@@ -194,9 +194,11 @@ export async function exchangeDesk(t: Tx, access: OwnerChatAccess, op: Exchange,
   if (op.take) {
     const handed = await t.query(
       `update external_desk_jobs set command = null, state = 'handed', handed_at = clock_timestamp(), lease_until = clock_timestamp() + $3 * interval '1 second'
-        where agent_id = $1 and request_id = $2 and state = 'waiting' and created_at > clock_timestamp() - $4 * interval '1 hour'`,
+        where agent_id = $1 and request_id = $2 and state = 'waiting' and created_at > clock_timestamp() - $4 * interval '1 hour' returning lease_until, clock_timestamp() as now`,
       [...key, DEADLINES.leaseSeconds, DEADLINES.ownHours]);
     if (!handed.rowCount) return result;
+    result.leaseUntil = handed.rows[0].lease_until.getTime();
+    result.serverNow = handed.rows[0].now.getTime();
     // Step 1's first recorded turn follows its topic notice immediately. This also finds sessions created before the switch existed.
     const opener = await t.query(`select session from external_desk_turns where agent_id = $1 and connection_id = $2 and seqs[1] = $3 and request_id is null limit 1`,
       [id, b.connection_id, current + 1]);
@@ -204,10 +206,16 @@ export async function exchangeDesk(t: Tx, access: OwnerChatAccess, op: Exchange,
   } else {
     const renewed = await t.query(
       `update external_desk_jobs set state = case when $3 then 'claimed' else state end,
-        lease_until = least(clock_timestamp() + $4 * interval '1 second', handed_at + $5 * interval '1 second')
-        where agent_id = $1 and request_id = $2 and lease_until > clock_timestamp() and handed_at + $5 * interval '1 second' > clock_timestamp()`,
-      [...key, op.report === "claimed", DEADLINES.leaseSeconds, DEADLINES.replySeconds]);
-    result.renewed = renewed.rowCount === 1;
+        lease_until = clock_timestamp() + $4 * interval '1 second'
+        where agent_id = $1 and request_id = $2 and lease_until > clock_timestamp() returning lease_until, clock_timestamp() as now`,
+      [...key, op.report === "claimed", DEADLINES.leaseSeconds]);
+    // Only silence ends the lease. A native task has no ordinary run's reply deadline. Give the Host both readings from
+    // this write so neither a long exchange nor the difference between the two machines' clocks buys extra time.
+    if (renewed.rowCount) {
+      result.renewed = true;
+      result.leaseUntil = renewed.rows[0].lease_until.getTime();
+      result.serverNow = renewed.rows[0].now.getTime();
+    }
   }
   return result;
 }
