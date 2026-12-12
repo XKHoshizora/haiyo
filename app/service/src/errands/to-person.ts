@@ -3,7 +3,7 @@ import { lockAgents } from "../agents/store.ts";
 import { lockConversation, lockConversationKeys } from "../conversations/store.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { lockPairs, orderedPair } from "../social/pair.ts";
-import { type AskDeps, lockInstruction } from "./ask.ts";
+import { type AskDeps, lockInstruction, type StoredRow } from "./ask.ts";
 import { type AskRecord, storeRecord } from "./askback.ts";
 import { BUILT, extensionsBuilt } from "./basis.ts";
 import { storeAskNames } from "./deliver.ts";
@@ -13,7 +13,6 @@ import { type Closed, closePerson, personOpen } from "./person-close.ts";
 import { personReach } from "./person-reach.ts";
 import type { Decision } from "./resolve.ts";
 import { addDelivery, lockErrand } from "./store.ts";
-import type { StoredOutcome } from "./types.ts";
 
 /**
  * Errands (托办): an errand to a PERSON — one of the owner's friends (docs/design/2026-12-04-errand-to-person.md, Revision 2). P1 built the
@@ -67,6 +66,8 @@ export interface PersonOutcome {
   /** One life (§4): with `extended` and `held`, what is true of the supplement NOW (`SupplementReason`). */
   reason?: SupplementReason;
   redecided?: Decision;
+  /** A winning instruction, rendered by the tool after commit just as a retry renders it. */
+  stored?: StoredRow;
   /** `started` / `extended`: the errand. */
   errandId?: string;
   /** `busy`: the Agent of A's whose errand to P is live. */
@@ -162,16 +163,22 @@ export const askPerson: AskPerson = async (deps, ask) => {
     if (social.rows[0]) await lockConversation(t, social.rows[0].conversation_id);
     await lockAgents(t, [ask.agentId]);
 
-    const stored = await t.query<{ id: string; outcome: StoredOutcome; errand_id: string | null }>(
-      "select id, outcome, errand_id from errand_instructions where own_conversation_id = $1 and max_seq = $2",
+    const stored = await t.query<StoredRow & { errand_id: string | null }>(
+      "select id, outcome, errand_id, matched_id from errand_instructions where own_conversation_id = $1 and max_seq = $2",
       [ask.ownConversationId, ask.maxSeq],
     );
     const was = stored.rows[0];
     if (was) {
       // (One life, §4: an `extended` answered again says what became of its supplement — read now, under these locks.)
-      if (was.outcome === "extended") return { state: "extended", reason: await supplementOf(t, was.id), ...(was.errand_id ? { errandId: was.errand_id } : {}) };
-      if (was.outcome === "started") return { state: was.outcome, ...(was.errand_id ? { errandId: was.errand_id } : {}) };
-      return { state: was.outcome === "limit" ? "limit" : "unreachable" };
+      if (was.outcome === "extended" || was.outcome === "started") {
+        return {
+          state: was.outcome,
+          stored: was,
+          ...(was.outcome === "extended" ? { reason: await supplementOf(t, was.id) } : {}),
+          ...(was.errand_id ? { errandId: was.errand_id } : {}),
+        };
+      }
+      return { stored: was, state: was.outcome === "limit" ? "limit" : "unreachable" };
     }
     // (Review #3: X disabled by the operator cannot ask either, as paused or deleted.)
     const x = (

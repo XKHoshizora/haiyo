@@ -216,6 +216,15 @@ interface AgentFacts {
  * or the asking Agent's own open thread with the target there → `unavailable`, nothing written.
  */
 export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
+  const { stored: _stored, ...answer } = await askForAgent(deps, ask);
+  return answer;
+}
+
+// The tool also needs the instruction that beat this copy. Its recipient need not even be of the same kind:
+// only the stored row can say whether a name may be given. Keep the direct caller's outcome as it was.
+type AgentDecision = AskOutcome & { stored?: StoredRow };
+
+async function askForAgent(deps: AskDeps, ask: Ask): Promise<AgentDecision> {
   const { config } = deps;
   // ONE statement, before any lock, for an unknown id, a deleted Agent and another owner's Agent hidden from A or X alike (fix round 1, I-5):
   // the same state and the same work — a hidden target never waits on the pair's locks an unknown one cannot take. (Checked again under
@@ -240,7 +249,7 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
   let extended = false as boolean;
   /** The strength decided in the transaction (R-k). */
   let strong = ask.strong ?? false;
-  const out = await deps.db.tx(async (t): Promise<AskOutcome> => {
+  const out = await deps.db.tx(async (t): Promise<AgentDecision> => {
     const got = await inTx(t);
     // `needs_approval` is stored IN THIS transaction (finding 11): the request made to B (step 2's one write) and the instruction's
     // outcome commit together, so no crash between them can leave an instruction that a retry, once B approved, would start an errand
@@ -256,7 +265,7 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
     }
     return got;
   });
-  async function inTx(t: Tx): Promise<AskOutcome> {
+  async function inTx(t: Tx): Promise<AgentDecision> {
     requestMade = false;
     created = false;
     extended = false;
@@ -276,11 +285,11 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
     if (social.rows[0]) await lockConversation(t, social.rows[0].conversation_id);
     await lockAgents(t, [ask.agentId, ask.targetId]);
 
-    const stored = await t.query<{ outcome: StoredOutcome; errand_id: string | null }>(
-      "select outcome, errand_id from errand_instructions where own_conversation_id = $1 and max_seq = $2",
+    const stored = await t.query<StoredRow & { errand_id: string | null }>(
+      "select id, outcome, matched_id, errand_id from errand_instructions where own_conversation_id = $1 and max_seq = $2",
       [ask.ownConversationId, ask.maxSeq],
     );
-    if (stored.rows[0]) return { state: stored.rows[0].outcome, ...(stored.rows[0].errand_id ? { errandId: stored.rows[0].errand_id } : {}) };
+    if (stored.rows[0]) return { stored: stored.rows[0], state: stored.rows[0].outcome, ...(stored.rows[0].errand_id ? { errandId: stored.rows[0].errand_id } : {}) };
 
     const facts = await t.query<AgentFacts>(
       `select a.principal_id as id, p.owner_id, a.producer, a.paused, a.deleted_at is not null as deleted, a.model_source, a.site_model_id, a.provider_id, a.provider_model
@@ -640,7 +649,7 @@ export function askOfExternalRun(db: Pick<AskToolDeps["db"], "query">, ask: AskT
 }
 
 /** A stored instruction as `storedAnswer` reads it. */
-interface StoredRow {
+export interface StoredRow {
   id: string;
   outcome: StoredOutcome;
   matched_id: string | null;
@@ -966,6 +975,13 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
     return "ok";
   };
 
+  // Every losing writer answers the same instruction as a retry, after releasing the write locks. An interim
+  // decision from an older build cannot be resolved inside this selection. Leave it unnamed for a fresh turn.
+  const winner = async (row: StoredRow): Promise<ToolAnswer> => {
+    const other = await storedAnswer(deps, run, row);
+    return other === "again" ? { state: "not_named" } : other;
+  };
+
   /**
    * Stores a terminal outcome for this instruction, with its record, under its lock (`lockInstruction`) — the copy whose insert wins keeps
    * its outcome (the unique row decides) — and answers what is stored, whole. `outcome`: what the row stores, when the answer's state is
@@ -983,11 +999,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
       if (inserted.rows[0]) await storeRecord(t, inserted.rows[0].id, { v: 2, saidSha256: saidSha256(said), turns, ...record });
       return { won: inserted.rows[0] !== undefined, row: (await t.query<StoredRow>(STORED_ROW, [run.conversationId, maxSeq])).rows[0]! };
     });
-    if (row.won) return answer;
-    // (Another copy's row won. An interim `person` row is never written once an errand to a person is built, so "again" — decide anew —
-    // cannot come from a copy of this decision; were it to, nobody is named.)
-    const other = await storedAnswer(deps, run, row.row);
-    return other === "again" ? { state: "not_named" } : other;
+    return row.won ? answer : winner(row.row);
   };
 
   const calls = await typedBy(deps, run.conversationId, run.ownerId, seqs);
@@ -1116,6 +1128,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
   const personAnswered = async (out: PersonOutcome, p: string, base: Omit<AskRecord, "v" | "saidSha256" | "turns" | "reason" | "strong">): Promise<ToolAnswer> => {
     // Counted, with its state only — no name, no handle, no text.
     deps.log.info({ metric: "errand_to_person", state: out.state }, "an errand to a person was asked for");
+    if (out.stored) return winner(out.stored);
     if (out.state === "unavailable" || out.state === "too_often") return { state: out.state };
     // Task R2 D: X's card to P held for the owner's look (its opening, or its supplement) — not stored (重试 asks again); P named while a
     // current friend (else what a turn naming nobody reachable gets).
@@ -1216,7 +1229,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
           return personAnswered(asked.redecided !== undefined ? { state: "unreachable" } : asked, p, base);
         }
         if (bound !== null && answers && bound.open && bound.side === "initiator") {
-          const out = await askAgent(deps, {
+          const out = await askForAgent(deps, {
             ownerId: run.ownerId,
             agentId: run.agentId,
             targetId: bound.otherId,
@@ -1227,6 +1240,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
             continuation: { errandId: bound.errandId, reportId: bound.reportId },
             record: { v: 2, reason: "none", strong: null, saidSha256: saidSha256(said), turns, asked: [], mapped: [], keys: [] },
           });
+          if (out.stored) return winner(out.stored);
           if (out.state === "extended") return { state: "extended" };
           return keep({ state: out.state, reason: "none" }, { reason: "none", strong: null, asked: [], mapped: [], keys: [] });
         }
@@ -1241,7 +1255,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
         // recipient selected by the binding (`Ask.answering`), the report's message kept in the record for the opening's input.
         if (bound !== null && answers) {
           const record: AskRecord = { v: 2, reason: "none", strong: null, saidSha256: saidSha256(said), turns, asked: [], mapped: [], keys: [], answers: bound.messageId };
-          const out = await askAgent(deps, {
+          const out = await askForAgent(deps, {
             ownerId: run.ownerId,
             agentId: run.agentId,
             targetId: bound.otherId,
@@ -1253,6 +1267,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
             answering: { errandId: bound.errandId, messageId: bound.messageId, grounded: bound.side === "target" },
             record,
           });
+          if (out.stored) return winner(out.stored);
           deps.log.info({ metric: "errand_answer_back", side: bound.side, state: out.state }, "an owner's answer to a report was asked back");
           if (out.state === "started" || out.state === "needs_approval") return { state: out.state };
           // Fix round 1, item 4: the other side's owner not on the allowlist — what a named ask to a not-eligible Agent gets (`whose`, S the
@@ -1299,7 +1314,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
     case "selected": {
       const y = d.selection.id;
       const record: AskRecord = { v: 2, reason: null, strong: d.strong, saidSha256: saidSha256(said), turns, asked: askedOf([y]), mapped: mappedBesides([y]), keys: keyRecord() };
-      const out = await askAgent(deps, {
+      const out = await askForAgent(deps, {
         ownerId: run.ownerId,
         agentId: run.agentId,
         targetId: y,
@@ -1310,6 +1325,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
         redecide,
         record,
       });
+      if (out.stored) return winner(out.stored);
       if (out.redecided !== undefined) {
         // R-k: what the rows say now decides (a twin that appeared while the judge was asked asks back, as same-named Agents do).
         if (attempt >= 3) return { state: "unavailable", reason: "judge" };

@@ -5,7 +5,7 @@ import type { RunScope } from "../src/agents/tools/index.ts";
 import type { Config } from "../src/config.ts";
 import { ensureSocial } from "../src/conversations/store.ts";
 import type { Tx } from "../src/db.ts";
-import { createAskTool } from "../src/errands/ask.ts";
+import { askAgent, createAskTool } from "../src/errands/ask.ts";
 import { BUILT } from "../src/errands/basis.ts";
 import { deliver, errandWireOf, storeAskNames } from "../src/errands/deliver.ts";
 import { continuationOf } from "../src/errands/extension.ts";
@@ -199,6 +199,54 @@ describe("askPerson (the real one behind P1's seam)", () => {
     expect(await count("social_pairs")).toBe(0);
     expect(lines).toContainEqual({ metric: "errand_to_person", state: "started" });
     expect(JSON.stringify(lines)).not.toMatch(/小周|爬山|zhou|阿丽/);
+  });
+
+  test("another copy stored a success to a different friend after selection: the answer names only the friend it went to", async () => {
+    const other = await signUp(app, "p2other");
+    await befriend(app, a, other);
+    const { seq } = await message(x.own, a.id, ASKED);
+    const runId = await run(x, [seq]);
+    const ticket = { runId, agentId: x.id, ownerId: a.id, conversationId: x.own };
+    const raced = createAskTool({
+      db,
+      config: config(),
+      judge,
+      log,
+      askPerson: async (deps, ask) => {
+        expect(ask.personId === zhou.id).toBe(true);
+        const won = await askPerson(deps, { ...ask, personId: other.id, redecide: async () => ({ outcome: "person", id: other.id }) });
+        expect(won.state).toBe("started");
+        return askPerson(deps, ask);
+      },
+    });
+    const answer = await raced(ticket);
+    const replay = await tool()(ticket);
+    expect(answer.state).toBe("started");
+    expect(JSON.stringify(answer) === JSON.stringify(replay)).toBe(true);
+    expect(await count("errands where target_id = $1", [other.id])).toBe(1);
+    expect(await count("errands")).toBe(1);
+  });
+
+  test("a copy asking a person answers the Agent instruction that won just as a retry does", async () => {
+    const y = await agentOf(a, "winner", "Y");
+    const { seq } = await message(x.own, a.id, ASKED);
+    const runId = await run(x, [seq]);
+    const ticket = { runId, agentId: x.id, ownerId: a.id, conversationId: x.own };
+    const raced = createAskTool({
+      db,
+      config: config(),
+      judge,
+      log,
+      askPerson: async (deps, ask) => {
+        const won = await askAgent(deps, { ownerId: a.id, agentId: x.id, targetId: y.id, ownConversationId: x.own, runId, maxSeq: seq, callSeqs: [seq], strong: true });
+        expect(won.state).toBe("started");
+        return askPerson(deps, ask);
+      },
+    });
+    expect(await raced(ticket)).toEqual({ state: "started" });
+    expect(await tool()(ticket)).toEqual({ state: "started" });
+    expect(await count("errands where target_id = $1", [y.id])).toBe(1);
+    expect(await count("errands")).toBe(1);
   });
 
   test("a retry answers the stored started: no second errand, askPerson's transaction finds the instruction", async () => {
