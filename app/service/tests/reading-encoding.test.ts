@@ -89,7 +89,7 @@ describe("the four encodings", () => {
     }
   }, 60_000);
 
-  it("a damaged file is refused, not read as chardet's next guess (Node's Big5 decoder takes 0xFF as a private-use character)", () => {
+  it("a damaged file is refused even when the decoder would assign the bytes private-use characters", () => {
     for (const label of ["gb18030", "shift_jis", "euc-kr"] as const) {
       const bytes = Buffer.from(encode(sized(CORPORA[label][1], 400), label));
       bytes[100] = 0xff;
@@ -99,8 +99,18 @@ describe("the four encodings", () => {
     const big5 = Buffer.from(encode(sized(CORPORA.big5[1], 400), "big5"));
     big5[100] = 0xff;
     big5[101] = 0xff;
-    const got = decode(big5) as { text: string };
-    expect([...got.text].filter((c) => c === "").length).toBe(2);
+    expect(decode(big5)).toBe("encoding");
+  });
+
+  it("a Big5 lead can be split at the cut but a bad trail or a lead at the end of the file is damage", () => {
+    const text = sized(CORPORA.big5[1], 400);
+    const prefix = encode(text, "big5");
+    const cut = Buffer.concat([prefix, Buffer.from([0xa4])]);
+    expect(decode(cut, false)).toEqual({ text, end: false });
+    expect(decode(cut)).toBe("encoding");
+    for (const trail of [0x3f, 0x7f, 0x80, 0xa0, 0xff]) {
+      expect(decode(Buffer.concat([cut, Buffer.from([trail])]), false)).toBe("encoding");
+    }
   });
 
   it("large and repetitive: 4 MB of two GBK sentences over and over is read (chardet scores a 4 KiB sample: over the whole prefix a wrong encoding's score grows to within the margin)", () => {

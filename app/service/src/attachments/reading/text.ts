@@ -40,6 +40,23 @@ function readsAsText(s: string): boolean {
   return stray * 100 <= n;
 }
 
+/**
+ * Node's Big5 decoder accepts even a lone 0xff as a private-use character, fatal mode included. Check the framing of a winning
+ * Big5 guess before trusting its text. A real pair may itself map to private use, so looking for those characters in the result
+ * would lose good files. Only at the artificial cut can a lead wait for its trail, as in the streaming decode below.
+ */
+function framedBig5(bytes: Uint8Array, complete: boolean): boolean {
+  for (let i = 0; i < bytes.length; i++) {
+    const lead = bytes[i]!;
+    if (lead <= 0x7f) continue;
+    if (lead < 0x81 || lead > 0xfe) return false;
+    const trail = bytes[++i];
+    if (trail === undefined) return !complete;
+    if (!(trail >= 0x40 && trail <= 0x7e) && !(trail >= 0xa1 && trail <= 0xfe)) return false;
+  }
+  return true;
+}
+
 /** Decodes `bytes` (all of the file when `complete`, else its prefix) and emits the text, or refuses it. */
 export function readText(bytes: Uint8Array, complete: boolean, out: Emitter): void {
   const b0 = bytes[0];
@@ -61,6 +78,7 @@ export function readText(bytes: Uint8Array, complete: boolean, out: Emitter): vo
   };
   const start = Math.max(0, bytes.findIndex((b) => b >= 0x80));
   const [first, ...rest] = analyse(bytes.subarray(start, start + SCORE_BYTES));
+  if (first?.name === "Big5" && !framedBig5(bytes, complete)) throw new ReadError("encoding", "damaged Big5");
   const text = first === undefined ? null : as(first.name);
   if (first === undefined || text === null) throw new ReadError("encoding", "not one of the four, or not decoding as it");
   let next = NO_EVIDENCE;
