@@ -75,24 +75,30 @@ export function createFriendsWorker(deps: FriendsWorkerDeps): FriendsWorker {
     return p;
   };
 
-  /** The turns due at `now`, each in a transaction of its own: a turn that fails is logged (its class only) and left for the next pass. */
+  /**
+   * One transaction a turn, with queueTurn's or queueGroup's lock order. Read the groups AFTER queueing the pairs:
+   * the place a pair just took must already be busy when the fifty groups are chosen. A failure leaves that turn for
+   * the next pass and never prevents another owner from using a place in this one.
+   */
   async function queueDue(now: Date | null): Promise<number> {
     let queued = 0;
-    const pairs = await dueTurns(db, now, TURNS_PER_PASS);
-    const groups = config.social.enabled && config.friends.groups ? await dueGroups(db, now, TURNS_PER_PASS) : [];
-    for (const { id, group } of [...pairs.map((id) => ({ id, group: false })), ...groups.map((id) => ({ id, group: true }))]) {
+    const queue = async (id: string, group: boolean) => {
       try {
         const done = await db.tx((t) => group ? queueGroup(t, config, id, now) : queueTurn(t, config, id, now));
-        if (done === null) continue;
+        if (done === null) return;
         if ("queued" in done) {
           queued++;
           deps.announce(done.queued);
           log.info({ metric: "friend_turn_queued" }, "a friend chat's turn was queued");
-        } else if ("dropped" in done) log.info({ metric: "friend_turn_dropped", why: done.dropped }, "a friend chat's turn that waited was dropped: the exchange rests");
+        } else if ("dropped" in done) log.info({ metric: "friend_turn_dropped", why: done.dropped }, "a friend chat's turn was dropped");
         else if ("spent" in done) await tellFriendSpent(deps, done.spent);
       } catch (err) {
         log.error({ metric: "friend_turn_failed", code: (err as { code?: string } | null)?.code ?? null }, "a friend chat's turn could not be queued now; the next pass tries again");
       }
+    };
+    for (const id of await dueTurns(db, now, TURNS_PER_PASS)) await queue(id, false);
+    if (config.social.enabled && config.friends.groups) {
+      for (const id of await dueGroups(db, now, TURNS_PER_PASS)) await queue(id, true);
     }
     return queued;
   }
@@ -155,7 +161,8 @@ export function createFriendsWorker(deps: FriendsWorkerDeps): FriendsWorker {
 
   /**
    * After a message in a friend chat: who speaks next (continue.ts `decideContinue`: closed — nothing asked — while `FRIENDS.continues`
-   * is false). Never throws and never waits: it runs on its own (`idle()` waits for it), and a failure is nobody speaking.
+   * is false). Never throws and never waits: it runs on its own (`idle()` waits for it). A missed group judgement
+   * adds nobody; an earlier unanswered request survives unless an owner wrote. A lost callback is the poll's to take.
    */
   function continued(at: FriendChatMessage): void {
     if ("group" in at) {

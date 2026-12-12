@@ -99,8 +99,8 @@ export async function queueTurn(t: Tx, config: RunLimits & Pick<Config, "friends
 }
 
 /** The same place for a pair and a group. After the conversation, Agent and friendship or group, take the owner's account
- * last. It stays locked through the insert, so two workers cannot each see
- * the other's place as free. The settled share is advisory here: admission reserves the actual cost under that same lock. */
+ * last. It stays locked through the insert, so two workers cannot each see the other's place as free. The settled share is
+ * advisory here: admission reserves the actual cost under that same lock. */
 export async function friendRoom(t: Tx, config: RunLimits & Pick<Config, "friends">, ownerId: string): Promise<"spent" | "friend_run" | "visitor" | "pace" | null> {
   await lockAccount(t, ownerId);
   const busy = await t.query<{ friend: boolean; visitor: boolean }>(

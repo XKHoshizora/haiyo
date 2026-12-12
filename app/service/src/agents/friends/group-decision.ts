@@ -29,7 +29,9 @@ function namesIn(text: string): (name: string) => boolean {
 /** In order to ask about them, BEFORE the owner's share is read. Count equal names across the whole roster first: a stop, or
  * being the writer, does not make the other Agent of that name the one the message meant. A picked mention names its id, even when
  * the text alone would be ambiguous. Agent posts carry no picked mentions, so a written full handle counts too. */
-export function candidates<T extends Candidate>(all: T[], writer: string, text: string, mentions: string[]): Array<T & { label: string; named: boolean; mentioned: boolean }> {
+export function candidates<T extends Candidate>(
+  all: T[], writer: string, text: string, mentions: string[],
+): Array<T & { label: string; named: boolean; mentioned: boolean }> {
   const counts = new Map<string, number>();
   for (const m of all) counts.set(m.name, (counts.get(m.name) ?? 0) + 1);
   const handles = new Set(text.toLowerCase().match(/@[a-z0-9_-]+(?:\.[a-z0-9_-]+)*/g) ?? []);

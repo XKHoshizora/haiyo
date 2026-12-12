@@ -124,9 +124,9 @@ it("the old line of a departed Agent is still labelled as an Agent's", async () 
 // guard, the post and its real judgement. A system notice has a seq too; it must consume neither history nor fuse space.
 async function earlier(id: string, sender: string, count: number) {
   await db.query(
-    `with tail as (update conversations set seq = seq + $3 where id = $1 returning seq)
+    `with tail as (update conversations set seq = seq + $3::integer where id = $1 returning seq)
      insert into messages (conversation_id, seq, sender_id, kind, body)
-     select $1, tail.seq - $3 + i, $2, 'text', jsonb_build_object('text', 'history-' || i || '-end')
+     select $1, tail.seq - $3::integer + i, $2, 'text', jsonb_build_object('text', 'history-' || i || '-end')
        from tail cross join generate_series(1, $3::integer) i`, [id, sender, count],
   );
 }

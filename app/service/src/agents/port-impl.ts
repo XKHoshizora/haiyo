@@ -2809,11 +2809,12 @@ export class DbAgentPort implements AgentPort {
   }
 
   /**
-   * `begin`'s first step for a friend chat's turn (Agent friends, step A §3.1), under `lockRun`: a run of its own kind. It is held to its
+   * `begin`'s first step for a friend turn. Lock order: conversation, Agent and run (`lockRun`), then the group row if
+   * there is one. A group holds the speaker to the first place at the queued revision. A pair is held to its
    * friendship as its row names it (`friendship_id`, `friendship_revision`: live at that revision, its side not stopped by its owner, no
-   * fuse, the chat writable — friend-chat.ts `friendSpeaks`; anything else ends it quietly, before any call). Its request is this pair's
+   * fuse, the chat writable — friend-chat.ts `friendSpeaks`; anything else ends it quietly, before any call). Its request is this one
    * chat and the persona, and NOTHING else of anything: no notes, no hearsay, no summary, no other conversation, no tool (no search
-   * term can carry a private word) — the system text `friendSystemText` (whom it talks with, as itself; both owners read; it finishes
+   * term can carry a private word) — the pair or short group roster (whom it talks with, as itself; the owners read; it finishes
    * when it has said what it wanted; it promises nothing for its owner), then the chat's newest `GROUP_CONTEXT_MESSAGES` messages within
    * a group's token cap (`AGENT_GROUP_CONTEXT_TOKENS`: the existing limits of a conversation among several), each of someone else's
    * labelled by who they are to it (对方, 你的主人, 对方的主人). An opener (`agent_runs.opener`) answers no message: its seed is one
@@ -4983,8 +4984,8 @@ export class DbAgentPort implements AgentPort {
     const text = turnText(reply, mark);
     if (text === null) return null;
     const { db, config, log } = this.deps;
-    // Before each of the guard's calls (review #4): the turn still stands — its friendship live at the run's revision, its side not
-    // stopped, and the run not interrupted (a removal, its owner's stop or message) — or nothing more is sent.
+    // Before each guard call the turn must still stand (review #4). This short check only reads the run and takes the
+    // group row alone for a group, no lock for a pair. A removal, stop or change of audience ends the check here.
     const stands = (): Promise<boolean> =>
       db.tx(async (t) => {
         const live = await t.query("select 1 from agent_runs where id = $1 and status = 'running' and interrupted is null", [run.id]);
@@ -5001,7 +5002,8 @@ export class DbAgentPort implements AgentPort {
   /**
    * A friend chat's line not posted because the guard refused it (`tell`) or the items it was checked against moved before its post
    * (review #2: not `tell` — nothing hit): `lineWithheld` writes the one redraft, or ends the turn; a redraft the guard refused is told
-   * to the speaker's owner alone.
+   * to the speaker's owner alone. In order: conversation, Agent, then friendship or group; any notice is a second
+   * transaction, taking the dedicated conversation then the Agent.
    */
   private async friendWithheld(run: RunTicket, friend: FriendTurn, tell: boolean): Promise<void> {
     const { db, config, log } = this.deps;
@@ -5327,6 +5329,10 @@ export class DbAgentPort implements AgentPort {
       // the whole cost forgiven, its hold released. What streamed was seen live in the Agent's own conversation, and a pause, a delete or a
       // stop is its owner's choice: settled as any reply (security review S2, finding 1: else stream, pause before the post, repeat).
       const s = state.rows[0];
+      // A refusal at admission comes here too, sometimes before friendPlan even ran. Read the turn from the run itself.
+      // The conversation, Agent and run are ours, then the group row before settlement takes the account. A proactive
+      // run cannot be retried by scheduleAutoRetry. The guard's redraft, if any, already has its own due time.
+      if (!posted && s.social && s.lane === "proactive") await finishGroupTurn(t, run);
       const undelivered = (s.greets || s.confirms) && reply === undefined && !s.progressed && s.interrupted === null && (final.status === "failed" || final.status === "cancelled");
       // Pictures in chat (design 2026-12-07 §5): a run that is over holds no reservation — whatever record of it is still open is closed
       // here, under its locks and BEFORE it is settled (a picture its post captured is not open; one stored that no post took is
@@ -5358,9 +5364,6 @@ export class DbAgentPort implements AgentPort {
       // consumption takes what waited (runs.ts `takeDeferred`), in this same transaction.
       const retried = transientFailure(final) && !state.rows[0].stop_asked ? await scheduleAutoRetry(t, run.id, agent, run.conversationId, now, config) : null;
       // Errands (B2b): the engine for a run that serves one; for any run, what an errand owes of the Agent here, before what waited.
-      // A refusal at admission comes here too, sometimes before friendPlan even ran. Read the turn from the run itself.
-      // The conversation is already ours and the run locked (recordIn's order); only the head this very run took can move.
-      if (!posted && s.social && s.lane === "proactive") await finishGroupTurn(t, run);
       const errandNext = retried !== null && "retry" in retried ? null : await errandAfterEnd(t, config, run, state.rows[0], errand, final, owedHere, this.deps.built);
       const next = (retried !== null && "retry" in retried) || ext?.skipDeferred ? nextOf(null) : await takeDeferred(t, agent, run.conversationId, Number(state.rows[0].covers_seq ?? 0), config);
       return {
@@ -5769,6 +5772,11 @@ async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<Fastif
         : lostPicture
           ? BUSY
           : failedEnd("provider_unavailable", { kind: "lost", progress: state.progressed || progress });
+  // Conversation, Agent, run, then the group before the account, as in recordIn. A post found by its transaction id
+  // already changed the list in that post's transaction. Recovery has nothing to pay a second time.
+  if (!posted && reply && state.social && state.lane === "proactive") {
+    await finishGroupTurn(t, { id: runId, agentId: reply.agent.id, conversationId: reply.conversationId });
+  }
   // A run settled already had its hold released with its record.
   const settled = (await t.query("select 1 from usage_records where run_id = $1", [runId])).rowCount !== 0;
   if (!settled) await settle(t, config, runId, null, NOTHING, end.status, new Date(), { forgiveAll: true, log });
@@ -5789,9 +5797,6 @@ async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<Fastif
   const retried = transientFailure(end) && !state.stop_asked ? await scheduleAutoRetry(t, runId, agent, conversationId, now, config) : null;
   // Errands (B2b): the engine for a run that serves one (a run lost to a restart is run again once); for any run, what an errand owes
   // of the Agent here, before what waited.
-  // As at recordIn, with the conversation, Agent and run locked in that order. A post found by its transaction id already
-  // changed the list in that post's transaction. Recovery has nothing to pay a second time.
-  if (!posted && state.social && state.lane === "proactive") await finishGroupTurn(t, { id: runId, agentId: agent.id, conversationId });
   const errandNext = retried !== null && "retry" in retried ? null : await errandAfterEnd(t, config, { id: runId, agentId: agent.id, conversationId }, state, errand, end, owes, built);
   const { run: next, ...told } = retried !== null && "retry" in retried ? nextOf(null) : await takeDeferred(t, agent, conversationId, Number(state.covers_seq ?? 0), config);
   return {

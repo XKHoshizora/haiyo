@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { recoverRuns } from "../src/agents/port-impl.ts";
+import { leaveAgentGroups, lockGroupsForDeletion } from "../src/social/agent-groups.ts";
 import { disableAgentIn } from "../src/social/reports.ts";
 import { friendAdmissible, friendChatsByFriend, friendUseToday, OWN_KEY_NOMINAL_MICRO } from "../src/metering/others.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
@@ -530,7 +531,7 @@ it("a change of audience does not buy the first Agent a second redraft", async (
   await answersAlone(id, y.id);
 });
 
-it.each(["stop", "leave", "pull"])("a change while an Agent's line is being judged cannot release a later speaker early (%s)", async (what) => {
+it.each(["stop", "leave", "pull", "disable"])("a change while an Agent's line is being judged cannot release a later speaker early (%s)", async (what) => {
   const { a, b, x, y, id } = await group();
   const z = await addMember(a, id);
   judge.answer(() => ({ hush: 0, "ask_*": 1 }));
@@ -549,6 +550,7 @@ it.each(["stop", "leave", "pull"])("a change while an Agent's line is being judg
     const working = app.agentWorker.runOnce();
     await begun;
     if (what === "pull") await addMember(a, id);
+    else if (what === "disable") await db.tx((t) => disableAgentIn(t, y.id));
     else if (what === "leave") expect((await api(app, b, "DELETE", `/api/agent-groups/${id}/members/${y.id}`)).status).toBe(200);
     else {
       for (const paused of [true, false]) {
@@ -561,6 +563,8 @@ it.each(["stop", "leave", "pull"])("a change while an Agent's line is being judg
     expect(during).toHaveBeenCalledTimes(1);
     release();
     await app.friends.idle();
+    // Availability is checked at queueing. Even a head that can no longer speak must not release the next one early.
+    if (what === "disable") expect(await app.friends.tick()).toBe(0);
     expect((await row(id)).waiting).toEqual(what === "pull" ? [y.id, z.id] : [z.id]);
     expect(await app.friends.tick()).toBe(1);
     expect((await db.query("select agent_id from agent_runs where conversation_id = $1 and status = 'queued'", [id])).rows)
@@ -572,10 +576,13 @@ it.each(["stop", "leave", "pull"])("a change while an Agent's line is being judg
 });
 
 it("turning groups off refuses an already queued run before a call and makes no new group turn or judgement", async () => {
-  const { id } = await bothAsked();
+  const { a, id, y } = await bothAsked();
   const calls = gateway.calls.length, decisions = judge.calls.length;
   app.deps.config.friends.groups = false;
   try {
+    const refused = await api(app, a, "POST", `/api/conversations/${id}/messages`, { text: "好吗？", clientTxn: "switchedoff" });
+    expect(refused.status).toBeGreaterThanOrEqual(400);
+    expect(refused.status).toBeLessThan(500);
     expect(await app.agentWorker.runOnce()).toBe(true);
     expect(await app.friends.tick()).toBe(0);
     await app.friends.idle();
@@ -585,6 +592,7 @@ it("turning groups off refuses an already queued run before a call and makes no 
   } finally {
     app.deps.config.friends.groups = true;
   }
+  await answersAlone(id, y.id);
 });
 
 it("a pause racing deletion with a queued turn cannot leave either group waiting on the deleted Agent", async () => {
@@ -640,4 +648,73 @@ it("the friend's row and the group's row add up to the same share for a paid ans
   // Leaving cannot hide the cost, but a title changed after I left is no longer mine to read.
   expect((await api(app, a, "DELETE", `/api/agent-groups/${id}/members/${x.id}`)).status).toBe(200);
   expect((await read()).byFriend[0].group.title).toBeNull();
+});
+
+it("a question already being judged survives a pull but a new stay cannot inherit an old mention", async () => {
+  const { a, b, x, y, id } = await group();
+  const z = await addMember(a, id);
+  let started!: () => void, release!: () => void;
+  const begun = new Promise<void>((resolve) => { started = resolve; });
+  const delayed = new Promise<void>((resolve) => { release = resolve; });
+  const during = vi.spyOn(judge, "ask").mockImplementationOnce(async (_state, questions) => {
+    started();
+    await delayed;
+    return new Map(questions.map((q) => [q.key, { type: "noul" as const, p: Number(q.key !== "hush") }]));
+  });
+  try {
+    const writing = say(a, id);
+    await begun;
+    expect((await api(app, b, "DELETE", `/api/agent-groups/${id}/members/${y.id}`)).status).toBe(200);
+    expect((await api(app, a, "POST", `/api/agent-groups/${id}/members`, { memberIds: [y.id] })).status).toBe(200);
+    release();
+    await writing;
+    expect((await row(id)).waiting).toEqual([x.id, z.id]);
+    judge.answer(() => ({ "ask_*": 0 }));
+    await run("好。");
+    await answersAlone(id, z.id);
+  } finally {
+    release();
+    during.mockRestore();
+  }
+});
+
+it("taking out all of one owner's Agents at once leaves the other owner's answers due in their old order", async () => {
+  const { a, b, x, y, id } = await group();
+  const third = await addMember(a, id), fourth = await addMember(b, id);
+  judge.answer(() => ({ hush: 0, "ask_*": 1 }));
+  await say(a, id);
+  expect((await row(id)).waiting).toEqual([x.id, y.id, third.id, fourth.id]);
+  expect(await app.friends.tick()).toBe(1);
+  // The same transaction an account closure uses. The first departure must neither orphan a watcher nor cost the
+  // subsequent departure the list it needs to filter.
+  const leaving = { ownerId: a.id };
+  await db.tx(async (t) => leaveAgentGroups(t, leaving, await lockGroupsForDeletion(t, leaving)));
+  expect((await row(id)).waiting).toEqual([y.id, fourth.id]);
+  judge.answer(() => ({ "ask_*": 0 }));
+  await run("好。");
+  await answersAlone(id, fourth.id);
+});
+
+it.each(["paused", "disabled"])("a queued run refused at the first admission still gives way to the next speaker (%s)", async (why) => {
+  const { id, x, y } = await bothAsked();
+  const calls = gateway.calls.length;
+  // The normal routes cancel a queued ticket themselves. Change only the condition to cover the admission that wins
+  // the claim first: there is no prepared plan and no in-memory friend flag to tell the recorder whose place this was.
+  if (why === "paused") await db.query("update agents set paused = true where principal_id = $1", [x.id]);
+  else await db.query("update agents set disabled_at = now() where principal_id = $1", [x.id]);
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  expect(gateway.calls.length).toBe(calls);
+  expect((await row(id)).waiting).toEqual([y.id]);
+  await answersAlone(id, y.id);
+});
+
+it("a share spent between queueing and admission gives way to the next owner without a model call", async () => {
+  const { id, a, x, y, chat, pair } = await bothAsked();
+  const calls = gateway.calls.length;
+  const paid = await paidReply(db, { agentId: x.id, ownerId: a.id, conversationId: chat, lane: "proactive", micro: 150_000_000n });
+  await db.query("update agent_runs set friendship_id = $2, friendship_revision = 1 where id = $1", [paid, pair]);
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  expect(gateway.calls.length).toBe(calls);
+  expect(await eventCount(id, "friend_idle")).toBe(1);
+  await answersAlone(id, y.id);
 });

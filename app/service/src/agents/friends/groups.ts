@@ -84,8 +84,9 @@ export type FriendTurn =
   | { kind: "pair"; friendshipId: string; revision: number; friendId: string }
   | { kind: "group"; revision: number };
 
-/** Conversation then Agent already held. A group takes its group row; at the post a pair locks the friendship too, since
- * the other Agent's deletion can end it without locking the speaker. Always use the revision that was queued. */
+/** Admission and posting hold the conversation, Agent and run, in order. A group then takes its group row; at the post
+ * a pair locks the friendship too, since the other Agent's deletion can end it without locking the speaker. The guard's
+ * separate check takes only the group row, nothing after it. Always use the revision that was queued. */
 export function turnSpeaks(
   t: Tx, config: Pick<Config, "social">, run: { conversationId: string; agentId: string }, turn: FriendTurn, posting = false,
 ): Promise<FriendRefusal | null> {
@@ -94,7 +95,8 @@ export function turnSpeaks(
     : friendSpeaks(t, config, { ...run, ...turn }, posting);
 }
 
-/** Under the conversation and Agent locks, then the group row. The copy on the run never names a friendship. The conversation is its identity. The head stays on the list while the run is
+/** The group row last (the only lock on a guard check). The conversation is the group's identity, never a friendship.
+ * The head stays on the list while the run is
  * active, so admission, the guard (before each call), a redraft and the post all have exactly the same condition to check. */
 async function groupSpeaks(t: Tx, config: Pick<Config, "social">, run: { conversationId: string; agentId: string }, revision: number): Promise<FriendRefusal | null> {
   if (!groupsOn(config)) return "closed";
@@ -242,20 +244,20 @@ export async function queueGroup(t: Tx, config: Config, id: string, now: Date | 
     "select 1 from agent_runs where conversation_id = $1 and status in ('queued', 'running') limit 1", [id],
   );
   if (active.rowCount) return { waits: "active" };
-  const head = async () => (await t.query<{ revision: number; agent: string; redraft: boolean; cancelled: boolean }>(
-    `select revision, waiting[1] as agent, redraft, turn_at is null as cancelled
+  const turn = (await t.query<{ revision: number; first: string; successor: string | null; redraft: boolean; cancelled: boolean }>(
+    `select revision, waiting[1] as first, waiting[2] as successor, redraft, turn_at is null as cancelled
        from agent_groups where conversation_id = $1 and not fused and judge_at is null and cardinality(waiting) > 0
         and (turn_at is null or turn_at <= coalesce($2::timestamptz, now()))`, [id, now],
   )).rows[0];
-  let turn = await head();
-  if (turn?.cancelled) {
-    // Global cancellations hold the Agent and run, never this conversation. Taking it there would reverse the lock order.
-    // Finish that cancellation here under the conversation, then let the successor use this same pass.
-    await skipGroupHead(t, { conversationId: id, agentId: turn.agent }, turn.revision);
-    turn = await head();
-  }
   if (!turn) return null;
-  const agent = await lockAgent(t, turn.agent, id);
+
+  // A global cancellation holds the Agent and run, never this conversation. Taking it there would reverse the lock order.
+  // Finish that cancellation here. If somebody else is next, lock that Agent BEFORE touching the group row so we can
+  // queue the successor in this same pass, in exactly the usual order. No redraft passes from one speaker to another.
+  const speakerId = turn.cancelled ? turn.successor : turn.first;
+  const agent = speakerId === null ? null : await lockAgent(t, speakerId, id);
+  if (turn.cancelled) await skipGroupHead(t, { conversationId: id, agentId: turn.first }, turn.revision);
+  if (!agent) return { dropped: "agent" };
   const speaker = { conversationId: id, agentId: agent.id, ownerId: agent.ownerId };
   const { revision } = turn;
   const skip = () => skipGroupHead(t, speaker, revision);
@@ -273,7 +275,7 @@ export async function queueGroup(t: Tx, config: Config, id: string, now: Date | 
     `insert into agent_runs as r (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by,
                                  caller_id, lane, asker_ids, call_seqs, agent_group_revision, friend_redraft)
      values ('reply', $1, $2, $3, 'queued', $4, 'agent', null, 'proactive', null, '{}'::bigint[], $5, $6) returning ${RUN_COLUMNS}`,
-    [id, agent.id, agent.ownerId, c.seq, turn.revision, turn.redraft || null],
+    [id, agent.id, agent.ownerId, c.seq, turn.revision, (!turn.cancelled && turn.redraft) || null],
   );
   await t.query("update agent_groups set turn_at = null where conversation_id = $1", [id]);
   return { queued: { ownerId: agent.ownerId, conversationId: id, run: toWireRun(made.rows[0]!) } };
@@ -298,7 +300,8 @@ async function skipGroupHead(t: Tx, run: { conversationId: string; agentId: stri
 export async function finishGroupTurn(t: Tx, run: { id: string; conversationId: string; agentId: string }): Promise<void> {
   const taken = await t.query<{ revision: number }>(
     `select g.revision from agent_runs r join agent_groups g on g.conversation_id = r.conversation_id
-      where r.id = $1 and r.agent_group_revision = g.revision and g.waiting[1] = r.agent_id and g.turn_at is null`, [run.id],
+      where r.id = $1 and r.agent_group_revision = g.revision and g.waiting[1] = r.agent_id and g.turn_at is null`,
+    [run.id],
   );
   if (taken.rows[0]) await skipGroupHead(t, run, taken.rows[0].revision);
 }
@@ -308,9 +311,11 @@ export async function finishGroupTurn(t: Tx, run: { id: string; conversationId: 
 export async function groupWithheld(t: Tx, config: Config, run: { id: string; agentId: string; conversationId: string }, revision: number): Promise<"redraft" | "tell" | "gone"> {
   await lockAgent(t, run.agentId, run.conversationId);
   if (await groupSpeaks(t, config, run, revision)) return "gone";
-  const mine = (await t.query<{ friend_redraft: boolean }>("select friend_redraft from agent_runs where id = $1 and status = 'running' and interrupted is null", [run.id])).rows[0];
-  if (!mine) return "gone";
-  if (mine.friend_redraft) {
+  const draft = (await t.query<{ friend_redraft: boolean | null }>(
+    "select friend_redraft from agent_runs where id = $1 and status = 'running' and interrupted is null", [run.id],
+  )).rows[0];
+  if (!draft) return "gone";
+  if (draft.friend_redraft) {
     await skipGroupHead(t, run, revision);
     return "tell";
   }
@@ -319,7 +324,8 @@ export async function groupWithheld(t: Tx, config: Config, run: { id: string; ag
 }
 
 /** The answer removes just its own debt. No further turn becomes due until this answer, too, has been judged. Count real messages,
- * never a pull, stop or rename. The caller holds the conversation and Agent, then the run and group. An owner's interjection lifts the fuse in its own transaction. */
+ * never a pull, stop or rename. The caller holds the conversation and Agent, then the run and group. An owner's interjection
+ * lifts the fuse in its own transaction. */
 export async function groupPosted(t: Tx, config: Config, run: { conversationId: string; agentId: string }): Promise<StoredMessage | null> {
   const { rows } = await t.query<{ fused: boolean }>(
     `update agent_groups set waiting = waiting[2:], turn_at = null, redraft = false,
