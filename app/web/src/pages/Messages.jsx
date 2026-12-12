@@ -454,6 +454,12 @@ function OthersReachedNotice({ msg }) {
  * `pictureArrives`: it takes the place of a bubble whose picture's waiting box the reader watched — that drawing's key, or null (read
  * when it is first shown); `pictureRedrawing`: its picture is being drawn again (重新生成), its failed card waits.
  */
+/**
+ * The price stays beside my Agent's one invitation to a first look only while it is open: I have written nothing since (my next
+ * message answers it, whatever it says) and the Agent has no look of any kind yet (one set, or set and removed, closes it too).
+ */
+const lookOfferOpen = (state, conv, msg) => !state.agents[msg.from]?.look && !(conv.messages ?? []).some((m) => m.from === ME && m.seq > msg.seq);
+
 export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkingOpen = false, pictureArrives = null, pictureRedrawing = false }) {
   const { state, dispatch, actions } = useStore();
   // The menu of a bubble (long-press, right-click, the context-menu key): ui/BubbleMenu.jsx.
@@ -567,7 +573,7 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
         {/* 用上了: the newly learned note this reply of my own Agent was the first to use (mine alone, in my own conversation with it). */}
         {ownChat && agent && <UsedNotes key={`used:${conv.id}:${msg.id}`} msg={msg} />}
         {ownChat && msg.proposal && <ProposalCard msg={msg} conv={conv} />}
-        {ownChat && agent && msg.lookOffer && <p className="muted msg-coverage">画一张会从你的点数里扣约 {msg.lookOffer} 点。画好后会直接设为形象，看得到资料的人也能看到。</p>}
+        {ownChat && agent && msg.lookOffer && lookOfferOpen(state, conv, msg) && <p className="muted msg-coverage">画一张会从你的点数里扣约 {msg.lookOffer} 点。画好后会直接设为形象，看得到资料的人也能看到。</p>}
         {thinking && msg.via && <ReplyVia via={msg.via} agentId={!ownChat && state.agents[msg.from]?.loaded ? msg.from : null} />}
         {/* What the reply's model looked at of the files of my messages (`coverage`, sent to me alone when they were mine): ONE quiet
             line for the whole reply, however many of my files it covers (styles/album.css), above the foot's row. */}

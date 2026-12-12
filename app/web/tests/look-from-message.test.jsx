@@ -69,8 +69,8 @@ describe("where 设为形象 is offered", () => {
 });
 
 /** The app on my Agent 小助手's conversation with these messages; `setAgentLookFromMessage` faked as given. */
-async function openChat(messages, setAgentLookFromMessage) {
-  const record = agentOf(AG1, { model: { source: "site", id: "free-1" } });
+async function openChat(messages, setAgentLookFromMessage, fields = {}) {
+  const record = agentOf(AG1, { model: { source: "site", id: "free-1" }, ...fields });
   const lastSeq = messages.reduce((max, m) => Math.max(max, m.seq), 0);
   const app = await openApp({
     sync: () => syncOf([agentConv(A1, AG1, { lastSeq, readSeq: lastSeq })], messages, [...PRINCIPALS, agentPrincipal()]),
@@ -93,6 +93,23 @@ describe("设为形象 in the chat", () => {
     await flush();
     expect(row(1)?.textContent.includes("26.5 点")).toBe(true);
     expect(row(1)?.textContent.includes("直接设为形象")).toBe(true);
+  });
+
+  it("the price stays only while the invitation is open: not after my answer, nor once the Agent has a look", async () => {
+    await openChat([wire(A1, 1, AG1, "试试？", { lookOffer: "25" }), wire(A1, 2, ME_ID, "先不用")], vi.fn());
+    await flush();
+    expect(row(1)?.textContent.includes("25 点")).toBe(false);
+    cleanup();
+    installBrowser();
+    await openChat([wire(A1, 1, AG1, "试试？", { lookOffer: "25" }), wire(A1, 2, AG1, "对了，今天天气不错。")], vi.fn(), { look: { revision: 1, state: "shown", description: "", source: null, job: "idle", writer: true, held: false } });
+    await flush();
+    expect(row(1)?.textContent.includes("25 点")).toBe(false);
+  });
+
+  it("an Agent message after the question does not close it: my first message does", async () => {
+    await openChat([wire(A1, 1, AG1, "试试？", { lookOffer: "25" }), wire(A1, 2, AG1, "对了，今天天气不错。")], vi.fn());
+    await flush();
+    expect(row(1)?.textContent.includes("25 点")).toBe(true);
   });
 
   it("sends the message, never bytes; once the picture is the look the toast says 「已设为小助手的形象」", async () => {
