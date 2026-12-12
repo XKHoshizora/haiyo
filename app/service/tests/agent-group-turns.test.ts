@@ -467,3 +467,141 @@ it.each(["friend_run", "visitor"])("an owner's fifty older groups cannot hide a 
   expect(await app.friends.tick()).toBe(why === "friend_run" ? 2 : 1);
   expect((await db.query("select agent_id from agent_runs where conversation_id = $1 and status = 'queued'", [id])).rows).toEqual([{ agent_id: y.id }]);
 });
+
+async function addMember(a: Actor, id: string) {
+  const z = await mustCreateAgent(app, a, { handle: `gmember${++n}`, name: `成员${n}`, model: { source: "site", id: "fast" } });
+  expect((await api(app, a, "POST", `/api/agent-groups/${id}/members`, { memberIds: [z.id] })).status).toBe(200);
+  return z;
+}
+
+it.each(["pull", "leave", "remove", "delete", "delete speaker", "rename"])("the answers still owed go round once when the audience changes during a draft (%s)", async (what) => {
+  const { a, b, x, y, id } = await group();
+  const z = await addMember(a, id);
+  const friends = app.deps.config.friends;
+  const fuse = friends.fuse;
+  friends.fuse = 200;
+  try {
+    judge.answer(() => ({ hush: 0, "ask_*": 1 }));
+    await say(a, id);
+    expect(await app.friends.tick()).toBe(1);
+    const gate = gateway.hang();
+    const drafting = app.agentWorker.runOnce();
+    await gate.reached;
+    const everyone = [x.id, y.id, z.id];
+    let owed = everyone;
+    if (what === "rename") {
+      expect((await api(app, a, "PATCH", `/api/agent-groups/${id}`, { title: "闲聊" })).status).toBe(200);
+    } else if (what === "pull") {
+      await addMember(a, id);
+    } else if (what === "delete speaker") {
+      expect((await api(app, a, "DELETE", `/api/agents/${x.id}`)).status).toBe(200);
+      owed = [y.id, z.id];
+    } else {
+      if (what === "delete") expect((await api(app, b, "DELETE", `/api/agents/${y.id}`)).status).toBe(200);
+      else expect((await api(app, what === "leave" ? b : a, "DELETE", `/api/agent-groups/${id}/members/${y.id}`)).status).toBe(200);
+      owed = [x.id, z.id];
+    }
+    judge.answer(() => ({ "ask_*": 0 }));
+    gate.release("好。");
+    await drafting;
+    await app.friends.idle();
+    const remaining = what === "rename" ? owed.slice(1) : owed;
+    expect((await row(id)).waiting).toEqual(remaining);
+    for (const _ of remaining) await run("赞成。");
+    const sent = await db.query(
+      "select sender_id from messages where conversation_id = $1 and kind = 'text' and sender_id = any($2::uuid[]) order by seq",
+      [id, everyone],
+    );
+    expect(sent.rows.map((m) => m.sender_id)).toEqual(owed);
+    expect(await app.friends.tick()).toBe(0);
+  } finally {
+    friends.fuse = fuse;
+  }
+});
+
+it("a change of audience does not buy the first Agent a second redraft", async () => {
+  const { a, x, y, id } = await bothAsked();
+  await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [a.id, "5月2日去医院复查"]);
+  gateway.reply("5月2日去医院复查");
+  await app.agentWorker.runOnce();
+  await addMember(a, id);
+  expect(await row(id)).toMatchObject({ redraft: true, waiting: [x.id, y.id] });
+  await run("5月2日去医院复查");
+  await answersAlone(id, y.id);
+});
+
+it.each(["stop", "leave", "pull"])("a change while an Agent's line is being judged cannot release a later speaker early (%s)", async (what) => {
+  const { a, b, x, y, id } = await group();
+  const z = await addMember(a, id);
+  judge.answer(() => ({ hush: 0, "ask_*": 1 }));
+  await say(a, id);
+  expect(await app.friends.tick()).toBe(1);
+  let started!: () => void, release!: () => void;
+  const begun = new Promise<void>((resolve) => { started = resolve; });
+  const delayed = new Promise<void>((resolve) => { release = resolve; });
+  const during = vi.spyOn(judge, "ask").mockImplementationOnce(async (_state, questions) => {
+    started();
+    await delayed;
+    return new Map(questions.map((q) => [q.key, { type: "noul" as const, p: 1 }]));
+  });
+  try {
+    gateway.reply("大家觉得呢？");
+    const working = app.agentWorker.runOnce();
+    await begun;
+    if (what === "pull") await addMember(a, id);
+    else if (what === "leave") expect((await api(app, b, "DELETE", `/api/agent-groups/${id}/members/${y.id}`)).status).toBe(200);
+    else {
+      for (const paused of [true, false]) {
+        expect((await api(app, b, "PUT", `/api/agent-groups/${id}/members/${y.id}/pause`, { paused })).status).toBe(200);
+      }
+    }
+    await working;
+    expect((await row(id)).turn_at).toBeNull();
+    expect(await app.friends.tick()).toBe(0);
+    expect(during).toHaveBeenCalledTimes(1);
+    release();
+    await app.friends.idle();
+    expect((await row(id)).waiting).toEqual(what === "pull" ? [y.id, z.id] : [z.id]);
+    expect(await app.friends.tick()).toBe(1);
+    expect((await db.query("select agent_id from agent_runs where conversation_id = $1 and status = 'queued'", [id])).rows)
+      .toEqual([{ agent_id: what === "pull" ? y.id : z.id }]);
+  } finally {
+    release();
+    during.mockRestore();
+  }
+});
+
+it("turning groups off refuses an already queued run before a call and makes no new group turn or judgement", async () => {
+  const { id } = await bothAsked();
+  const calls = gateway.calls.length, decisions = judge.calls.length;
+  app.deps.config.friends.groups = false;
+  try {
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(await app.friends.tick()).toBe(0);
+    await app.friends.idle();
+    expect(gateway.calls.length).toBe(calls);
+    expect(judge.calls.length).toBe(decisions);
+    expect((await db.query("select status from agent_runs where conversation_id = $1", [id])).rows).toEqual([{ status: "cancelled" }]);
+  } finally {
+    app.deps.config.friends.groups = true;
+  }
+});
+
+it("a pause racing deletion with a queued turn cannot leave either group waiting on the deleted Agent", async () => {
+  const { a, x, y, id } = await group();
+  const z = await addMember(a, id);
+  const other = await api(app, a, "POST", "/api/agent-groups", { agentId: x.id, memberIds: [y.id, z.id] });
+  expect(other.status).toBe(201);
+  judge.answer(() => ({ hush: 0, "ask_*": 1 }));
+  await say(a, id);
+  await say(a, other.json.conversationId);
+  expect(await app.friends.tick()).toBe(1);
+  const [pause, remove] = await Promise.all([
+    api(app, a, "POST", `/api/agents/${x.id}/pause`),
+    api(app, a, "DELETE", `/api/agents/${x.id}`),
+  ]);
+  expect([200, 409]).toContain(pause.status);
+  expect(remove.status).toBe(200);
+  for (const groupId of [id, other.json.conversationId]) expect((await row(groupId)).waiting).toEqual([y.id, z.id]);
+  expect(await app.friends.tick()).toBe(1);
+});
