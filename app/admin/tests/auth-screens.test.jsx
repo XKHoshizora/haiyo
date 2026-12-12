@@ -158,6 +158,47 @@ describe("the address remembered on this device", () => {
 });
 
 describe("the shell", () => {
+  // These commands have a whole page to themselves (or share it with commands requiring the very same permission). Go in by the
+  // address, as someone returning to a bookmark after a change of role might. Wait for the page the operator CAN still open, so
+  // that the empty shell while the session is being read could never count as keeping the command out of sight.
+  for (const [command, permission, path, item, label] of [
+    ["invite.create", "invites.manage", "/invites", "邀请码", "生成邀请码"],
+    ["invite.revoke", "invites.manage", "/invites", "邀请码", "按编号作废"],
+    ["secret.set", "site.secrets", "/services", "外部服务", /填写|更换/],
+    ["secret.clear", "site.secrets", "/services", "外部服务", "清除"],
+    ["secret.test", "site.secrets", "/services", "外部服务", "测试"],
+    ["siteModel.set", "site.models", "/site-models", "站点模型", "编辑"],
+    ["siteModel.clear", "site.models", "/site-models", "站点模型", "恢复"],
+  ]) {
+    it(`an operator without ${permission} cannot reach ${command} even by the page's address`, async () => {
+      const permissions = ALL_PERMISSIONS.filter((p) => p !== permission);
+      const server = fakeServer(signedInRoutes(permissions));
+      renderApp(server, path);
+      if (permission === "invites.manage") await screen.findByPlaceholderText("完整的邮箱、用户名或 ID");
+      else await screen.findByRole("button", { name: "生成邀请码" });
+      expect(screen.queryByRole("menuitem", { name: item })).toBeNull();
+      expect(screen.queryAllByRole("button", { name: label })).toHaveLength(0);
+      expect(server.to("POST", `/api/admin/commands/${command}`)).toHaveLength(0);
+    });
+  }
+
+  // Defect: SignedIn mounts LinkAccountScreen for any signed-in role with the link. The offer on the person's page and both
+  // commands require points.grant, yet even a role with no permissions sees the confirmation. A failure to sign in or to load
+  // the shell must fail this test in its own right (an unexpected pass of it.fails), so only the button can explain the red.
+  it.fails("an operator without points.grant sees no control for operator.confirmLink in the email's link", async () => {
+    try {
+      const server = fakeServer({
+        "GET /api/admin/session": () => ({ json: { ...signedInRoutes([])["GET /api/admin/session"]().json, role: "readonly" } }),
+        "GET /api/admin/me": () => ({ json: { ...OWNER, role: "readonly", permissions: [] } }),
+      });
+      renderApp(server, `/link-account?token=${"x".repeat(43)}`);
+      await screen.findByTestId("shell");
+    } catch {
+      return;
+    }
+    expect(screen.queryAllByRole("button", { name: "确认关联" }).length).toBe(0);
+  });
+
   it("fills the window and does not scroll itself: the side menu and the top bar stay, only the page's area scrolls; another screen starts at its top", async () => {
     const { server, set } = authServer();
     set("signedIn");

@@ -57,6 +57,22 @@ async function confirm(server, dialog, label, command, index = 0) {
 }
 
 describe("举报", () => {
+  // Reading the queue, deciding a report and opening the material are three separate permissions. Leave the other action on the
+  // very same row: there should be a row with controls, and the missing permission alone should account for the missing control.
+  for (const [command, permission, label, disabled = false] of [
+    ["agent.disable", "agents.moderate", "停用这个 Agent"],
+    ["agent.enable", "agents.moderate", "恢复 Agent", true],
+    ["report.dismiss", "agents.moderate", "驳回举报"],
+    ["report.material", "reports.material", "查看举报材料"],
+  ]) {
+    it(`a reader of the queue without ${permission} sees no control for ${command}`, async () => {
+      const server = reports({ [`GET ${BASE}`]: () => page([{ ...ROW, disabled }]) }, ALL_PERMISSIONS.filter((p) => p !== permission));
+      await screen.findByRole("button", { name: permission === "agents.moderate" ? "查看举报材料" : "驳回举报" }, { timeout: 4000 });
+      expect(screen.queryByRole("button", { name: label })).toBeNull();
+      expect(server.to("POST", `/api/admin/commands/${command}`)).toHaveLength(0);
+    });
+  }
+
   it("the menu and the direct address require reports.read; permission to see material or moderate alone opens neither", async () => {
     const server = reports({}, ["reports.material", "agents.moderate", "people.read"]);
     expect(await screen.findByPlaceholderText("完整的邮箱、用户名或 ID")).toBeTruthy();

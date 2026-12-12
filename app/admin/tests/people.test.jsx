@@ -62,6 +62,26 @@ async function openMika(server) {
 }
 
 describe("找人", () => {
+  // Keep people.read and take away just the permission of the command. Someone who can open the page and read the ledger still
+  // has no business seeing that action. Use an enabled person for a grant and a reversible entry for a reversal, and wait for the
+  // entry itself: otherwise the state of the person, the kind of entry or just an unfinished read could hide the same button.
+  for (const [command, permission, label, disabled = false] of [
+    ["person.disable", "people.disable", "停用账号"],
+    ["person.restore", "people.disable", "恢复账号", true],
+    ["account.grant", "points.grant", "发放点数"],
+    ["account.takeBack", "points.takeBack", "收回点数"],
+    ["account.reverse", "points.reverse", "撤销这笔"],
+    ["operator.linkAccount", "points.grant", "这是我自己的账号？关联为我的个人账号"],
+  ]) {
+    it(`a reader of the person's page without ${permission} sees no control for ${command}`, async () => {
+      const server = peopleServer({ [`GET /api/admin/people/${MIKA}`]: () => ({ json: { ...SUMMARY, disabled } }) }, ALL_PERMISSIONS.filter((p) => p !== permission));
+      renderApp(server, `/people/${MIKA}`);
+      await screen.findByText("+500", {}, { timeout: 4000 });
+      expect(screen.queryByRole("button", { name: label })).toBeNull();
+      expect(server.to("POST", `/api/admin/commands/${command}`)).toHaveLength(0);
+    });
+  }
+
   it("an exact lookup by e-mail → the person → their page; what was typed never reaches the address bar", async () => {
     const server = peopleServer();
     await openMika(server);
