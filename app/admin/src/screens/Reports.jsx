@@ -21,6 +21,27 @@ const QUEUES = [
 // The words the reporter chose among (app/web/src/pages/ReportModal.jsx). A look report has no reason field.
 const REASONS = { spam: "垃圾信息或广告", harassment: "骚扰", privacy: "泄露隐私", other: "其他", look: "形象图片" };
 
+/** How a look report is closed: not here (no Agent decision can close one), by hiding the reported look (src/cli.ts `look:hide`). */
+export const LOOKS_HINT = "形象举报在这里只能查看材料。隐藏被举报的形象后，这条举报就会结案（目前在命令行用 look:hide）。";
+
+/** An id as its first 8 characters, so that every column and the decisions fit a desktop's width; the whole id in its title and in 复制. */
+const ShortId = ({ id }) => (
+  <Typography.Text title={id} copyable={{ text: id }} style={{ whiteSpace: "nowrap" }}>
+    {id.slice(0, 8)}
+  </Typography.Text>
+);
+
+/**
+ * Two facts, each in its own words: what was decided on the report then (处理结果), and how the Agent is now (Agent 现状) — after
+ * 恢复 Agent a report decided 「已停用 Agent」 shows the Agent 「已恢复」.
+ */
+const OUTCOMES = { disabled: "已停用 Agent", dismissed: "已驳回" };
+function agentNow(r) {
+  if (r.agentGone) return <Tag>已删除</Tag>;
+  if (r.disabled) return <Tag color="red">已停用</Tag>;
+  return r.outcome === "disabled" ? "已恢复" : "正常";
+}
+
 export function ReportsScreen() {
   const qc = useQueryClient();
   const [dialog, setDialog] = useState(null);
@@ -47,21 +68,23 @@ function Queue({ queue, empty, open }) {
   const columns = [
     { title: "原因", dataIndex: "reason", render: (reason) => REASONS[reason] },
     { title: "举报时间", dataIndex: "createdAt", render: formatTime },
-    { title: "举报 ID", dataIndex: "id" },
-    { title: "Agent ID", dataIndex: "agentId" },
-    { title: "举报人 ID", dataIndex: "reporterId" },
+    { title: "举报 ID", dataIndex: "id", render: (id) => <ShortId id={id} /> },
+    { title: "Agent ID", dataIndex: "agentId", render: (id) => <ShortId id={id} /> },
+    { title: "举报人 ID", dataIndex: "reporterId", render: (id) => <ShortId id={id} /> },
   ];
-  if (queue === "handled") columns.push({ title: "处理结果", dataIndex: "outcome", render: (v) => v === "disabled" ? "按停用处理" : "已驳回" });
+  if (queue === "handled") columns.push({ title: "处理结果", dataIndex: "outcome", render: (v) => OUTCOMES[v] ?? "" });
   const material = can("reports.material");
   const moderate = can("agents.moderate") && queue !== "looks";
   if (moderate) columns.push({
     title: "Agent 现状",
     key: "state",
-    render: (_, r) => r.agentGone ? <Tag>已删除</Tag> : r.disabled ? <Tag color="red">已停用</Tag> : "未停用",
+    render: (_, r) => agentNow(r),
   });
   if (material || moderate) columns.push({
     title: "",
     key: "act",
+    // Always in view at a desktop's width, however the other columns fare (a phone shows each row as a card: kit/DataTable.jsx).
+    fixed: "right",
     render: (_, row) => {
       const decide = moderate && queue === "open";
       const restore = moderate && row.disabled && !row.agentGone;
@@ -70,7 +93,7 @@ function Queue({ queue, empty, open }) {
         <Flex wrap gap={8} justify="center">
           {material ? <Button size="small" onClick={() => open("report.material", row)}>查看举报材料</Button> : null}
           {decide && !row.agentGone ? (
-            <Button size="small" danger onClick={() => open("agent.disable", row)}>{row.disabled ? "按停用处理" : "停用这个 Agent"}</Button>
+            <Button size="small" danger={!row.disabled} onClick={() => open("agent.disable", row)}>{row.disabled ? "记为已停用" : "停用这个 Agent"}</Button>
           ) : null}
           {restore ? <Button size="small" onClick={() => open("agent.enable", row)}>恢复 Agent</Button> : null}
           {decide ? <Button size="small" onClick={() => open("report.dismiss", row)}>驳回举报</Button> : null}
@@ -85,6 +108,7 @@ function Queue({ queue, empty, open }) {
         <Button size="small" aria-label="刷新" disabled={query.isFetching} onClick={() => query.refetch()}>刷新</Button>
         <Typography.Text type="secondary">{queue === "handled" ? "最近处理的在前" : "最早收到的在前"}</Typography.Text>
       </Space>
+      {queue === "looks" ? <Typography.Paragraph type="secondary">{LOOKS_HINT}</Typography.Paragraph> : null}
       {query.isError ? <Alert type="error" showIcon title={query.error.line} /> : (
         <DataTable rowKey="id" size="small" columns={columns} dataSource={query.data?.pages.flatMap((p) => p.rows) ?? []} loading={query.isPending} pagination={false} locale={{ emptyText: empty }} />
       )}

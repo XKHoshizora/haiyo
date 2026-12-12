@@ -69,8 +69,10 @@ describe("举报", () => {
     const server = reports({ [`GET ${BASE}`]: ({ query }) => ["looks", "handled"].includes(query.get("queue")) ? page([]) : query.get("after") === ROW.id ? page(next) : page([ROW], ROW.id) }, ["reports.read"]);
     expect(await screen.findByRole("menuitem", { name: "举报" })).toBeTruthy();
     const row = within((await screen.findByText("垃圾信息或广告")).closest("tr"));
-    for (const value of [ROW.id, ROW.agentId, ROW.reporterId, formatTime(ROW.createdAt)]) expect(row.getByText(value)).toBeTruthy();
-    expect(row.queryByRole("button")).toBeNull();
+    expect(row.getByText(formatTime(ROW.createdAt))).toBeTruthy();
+    for (const id of [ROW.id, ROW.agentId, ROW.reporterId]) expect(row.getByTitle(id).textContent).toBe(id.slice(0, 8));
+    // No action: only each id's copy control.
+    expect(row.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["复制", "复制", "复制"]);
     click("加载更多");
     expect(await screen.findByText("骚扰")).toBeTruthy();
     expect(screen.getByText("泄露隐私")).toBeTruthy();
@@ -108,12 +110,13 @@ describe("举报", () => {
         return receipt(body, "agent.enable", { agentId: ROW.agentId, wasDisabled: true });
       },
     }, ["reports.read", "agents.moderate"]);
-    const card = (await screen.findByText(ROW.agentId)).closest(".ant-card");
+    const card = (await screen.findByTitle(ROW.agentId)).closest(".ant-card");
     expect(document.querySelector(".ant-table")).toBeNull();
     expect(within(card.querySelector(".ant-card-actions")).getByText("驳回举报")).toBeTruthy();
     expect(screen.queryByText("查看举报材料")).toBeNull();
     const stop = await open("停用这个 Agent");
-    expect(stop.getByText("会同时处理这条举报。这个 Agent 只有主人能用。给其他人的回复会停止，排队的也会取消。")).toBeTruthy();
+    expect(stop.getByText("会同时处理这条举报。停用后只有主人能用这个 Agent。给其他人的回复会停止，排队的也会取消。")).toBeTruthy();
+    expect(stop.getByRole("button", { name: "确认停用" }).className).toContain("ant-btn-dangerous");
     await confirm(server, stop, "确认停用", "agent.disable");
     expect(await screen.findByText(/已停用这个 Agent 并处理举报 · 已结束 2 个正在进行的回复、1 个排队的回复 · 操作号 [0-9a-f]{4}…/)).toBeTruthy();
     click("完成");
@@ -121,10 +124,15 @@ describe("举报", () => {
     tab("已处理");
     const back = await open("恢复 Agent");
     expect(back.getByText("只解除这个 Agent 的停用。不会恢复主人的账号，也不会改变举报的处理结果。")).toBeTruthy();
+    // A restore is not a stop: its button is not red.
+    expect(back.getByRole("button", { name: "确认恢复" }).className).not.toContain("ant-btn-dangerous");
     await confirm(server, back, "确认恢复", "agent.enable", 1);
     expect(await screen.findByText(/已恢复 Agent · 操作号 [0-9a-f]{4}…/)).toBeTruthy();
     click("完成");
-    expect(await screen.findByText("按停用处理")).toBeTruthy();
+    // Two facts: what was decided then, and how the Agent is now.
+    expect(await screen.findByText("已停用 Agent")).toBeTruthy();
+    expect(screen.getByText("已恢复")).toBeTruthy();
+    expect(screen.queryByText("按停用处理")).toBeNull();
     expect(screen.queryByRole("button", { name: "恢复 Agent" })).toBeNull();
     expect(screen.queryByRole("button", { name: "驳回举报" })).toBeNull();
   });
@@ -151,7 +159,9 @@ describe("举报", () => {
       "POST /api/admin/commands/agent.enable": ({ body }) => receipt(body, "agent.enable", { agentId: ROW.agentId, wasDisabled: false }),
     });
     expect(await screen.findByText("已停用")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "按停用处理" })).toBeTruthy();
+    const record = await open("记为已停用");
+    expect(record.getByText("这个 Agent 已经停用；这条举报会记为已停用 Agent。")).toBeTruthy();
+    click("取消");
     expect(screen.queryByRole("button", { name: "停用这个 Agent" })).toBeNull();
     await confirm(server, await open("恢复 Agent"), "确认恢复", "agent.enable");
     expect(await screen.findByText(/这个 Agent 原本就未停用 · 操作号/)).toBeTruthy();
@@ -179,6 +189,27 @@ describe("举报", () => {
   });
 });
 
+describe("举报 at a desktop's width", () => {
+  it("each id as its first 8 characters, the whole id in its title and in what 复制 copies; the decisions in a column fixed at the right edge", async () => {
+    const copied = [];
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => void copied.push(text) }, configurable: true });
+    reports();
+    const row = within((await screen.findByText("垃圾信息或广告")).closest("tr"));
+    for (const id of [ROW.id, ROW.agentId, ROW.reporterId]) expect(row.queryByText(id)).toBeNull();
+    fireEvent.click(row.getAllByRole("button", { name: "复制" })[1]);
+    await waitFor(() => expect(copied).toEqual([ROW.agentId]));
+    for (const name of ["查看举报材料", "停用这个 Agent", "驳回举报"]) expect(row.getByRole("button", { name }).closest("td").className).toContain("ant-table-cell-fix");
+  });
+
+  it("形象举报 says how one is closed", async () => {
+    reports({ [`GET ${BASE}`]: () => page([]) });
+    await screen.findByText("没有待处理的举报");
+    expect(screen.queryByText(/隐藏被举报的形象/)).toBeNull();
+    tab("形象举报");
+    expect(await screen.findByText("形象举报在这里只能查看材料。隐藏被举报的形象后，这条举报就会结案（目前在命令行用 look:hide）。")).toBeTruthy();
+  });
+});
+
 describe("查看举报材料", () => {
   const record = (kind = "agent") => ({ body }) => receipt(body, "report.material", { reportId: ROW.id, agentId: ROW.agentId, kind, hasNote: true, hasPicture: kind === "look" });
 
@@ -198,6 +229,7 @@ describe("查看举报材料", () => {
     release();
     expect(await screen.findByText(/已记录本次查看 · 操作号 [0-9a-f]{4}…/)).toBeTruthy();
     expect((await screen.findByText(note)).childElementCount).toBe(0);
+    expect(screen.getByText("举报人的说明：")).toBeTruthy();
     expect(server.to("GET", MATERIAL)[0].url).toBe(`${MATERIAL}?operation=${operation}`);
     expect(document.querySelector('img[alt="被举报的形象图片"]')).toBeNull();
     click("完成");

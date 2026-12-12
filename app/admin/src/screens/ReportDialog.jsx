@@ -13,7 +13,7 @@ const ACTIONS = {
   "agent.disable": {
     title: "停用这个 Agent",
     submit: "确认停用",
-    consequence: "会同时处理这条举报。这个 Agent 只有主人能用。给其他人的回复会停止，排队的也会取消。",
+    consequence: "会同时处理这条举报。停用后只有主人能用这个 Agent。给其他人的回复会停止，排队的也会取消。",
     result: ({ agentGone, wasDisabled, ended }) => {
       if (agentGone) return "这个 Agent 已删除，已处理举报";
       const line = wasDisabled ? "这个 Agent 原已停用，已处理举报" : "已停用这个 Agent 并处理举报";
@@ -40,10 +40,13 @@ const ACTIONS = {
   },
 };
 
+/** An open report on an Agent already disabled (by another report, or the command line): the decision only records the outcome. */
+const RECORD_DISABLED = { title: "记为已停用", consequence: "这个 Agent 已经停用；这条举报会记为已停用 Agent。" };
+
 export function ReportDialog({ command, row, onReceipt, onClose }) {
   const api = useApi();
   const [material, setMaterial] = useState(null);
-  const action = ACTIONS[command];
+  const action = command === "agent.disable" && row.disabled ? { ...ACTIONS[command], ...RECORD_DISABLED } : ACTIONS[command];
   const restore = command === "agent.enable";
   const read = command === "report.material";
 
@@ -60,7 +63,9 @@ export function ReportDialog({ command, row, onReceipt, onClose }) {
   return (
     <DecisionDialog
       command={command}
-      danger={read || command === "report.dismiss" ? "normal" : "stops-someone"}
+      // The colour says what the decision does: only a disable stops someone (a restore, a dismissal and a reading do not). Every one
+      // of them asks for the proof all the same (DecisionDialog), and the service refuses each without it.
+      danger={command === "agent.disable" && !row.disabled ? "stops-someone" : "normal"}
       target={restore ? row.agentId : row.id}
       title={action.title}
       fields={
@@ -87,7 +92,12 @@ function Material({ value }) {
   if (value.error) return <Alert type="error" showIcon title={value.error} />;
   return (
     <div style={{ minWidth: 0, maxWidth: "100%", textAlign: "left" }}>
-      <Typography.Paragraph style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{value.note || "举报人没有填写说明"}</Typography.Paragraph>
+      {value.note ? (
+        <>
+          <Typography.Text strong>举报人的说明：</Typography.Text>
+          <Typography.Paragraph style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{value.note}</Typography.Paragraph>
+        </>
+      ) : <Typography.Paragraph>举报人没有填写说明</Typography.Paragraph>}
       {value.kind === "look" ? (
         value.picture && !missing ? (
           <img src={value.picture} alt="被举报的形象图片" referrerPolicy="no-referrer" style={{ maxWidth: "100%", height: "auto" }} onError={() => setMissing(true)} />
