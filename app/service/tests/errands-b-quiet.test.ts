@@ -104,12 +104,14 @@ async function owned(tag: string) {
 // 125/28, social 120/29 and interjection 20/5 (and a pause through its route 16/5 against 15/4): one `select errand_id` per lock of
 // the run (begin's two steps, each extension, the end) and per post, and one `errands … for update` per pause and per interjection.
 const BEFORE: Record<string, Counted> = {
-  own: { statements: 90, locks: 24 },
-  ownTool: { statements: 109, locks: 28 },
+  // 2026-12-13: each reply makes one statement more, after its settlement — the run's content-free summary
+  // (agents/diagnostics.ts: one update of its own row, no row lock asked for, nothing awaits it). Locks unchanged.
+  own: { statements: 91, locks: 24 },
+  ownTool: { statements: 110, locks: 28 },
   // (Fix round 3, measured on 070c83b's copy twice, 2026-11-29.)
-  ownAsk: { statements: 90, locks: 24 },
-  group: { statements: 121, locks: 28 },
-  social: { statements: 116, locks: 29 },
+  ownAsk: { statements: 91, locks: 24 },
+  group: { statements: 122, locks: 28 },
+  social: { statements: 117, locks: 29 },
   pause: { statements: 8, locks: 4 },
   interjection: { statements: 19, locks: 4 },
   // (Fix round 4, item 7, measured on 070c83b's copy twice, 2026-11-29.)
@@ -125,11 +127,11 @@ const BEFORE: Record<string, Counted> = {
  * change of text — changes the set.
  */
 const BEFORE_SHAPES: Record<string, string> = {
-  own: "8512131c71fca0d9",
-  ownTool: "1998e5607361f537",
-  ownAsk: "8512131c71fca0d9",
-  group: "eb73efba527c8d9a",
-  social: "9b2527d13646e57a",
+  own: "f7a032b05efa902f",
+  ownTool: "7a8e5885d314b2a5",
+  ownAsk: "f7a032b05efa902f",
+  group: "e305e5cf49553260",
+  social: "67bed407a37b8994",
   pause: "3f614528c090573a",
   interjection: "7e77e9dc027f274d",
   socialOff: "64031ddbc4b8d7c7",
