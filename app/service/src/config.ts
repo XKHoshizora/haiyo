@@ -1283,6 +1283,12 @@ const wholeNumber = (fallback: number, min: number, max: number) => {
     .pipe(z.number().min(min, message).max(max, message));
 };
 
+/** The vendored pair is always there at start. One minute at the shortest so a bad setting cannot make a tight download loop. */
+const catalogRefreshSchema = z.strictObject({
+  enabled: z.boolean().default(true),
+  intervalMs: z.number().int().min(60_000).max(86_400_000).default(3_600_000),
+});
+
 const envSchema = z.object({
   DATABASE_URL: z.string().min(1),
   APP_ORIGIN: z.url(),
@@ -1299,6 +1305,8 @@ const envSchema = z.object({
   PROVIDER_KEY_SECRET: z.string().min(32, "PROVIDER_KEY_SECRET must be at least 32 characters"),
   /** JSON array of the models the site offers (see SiteModel); default none. */
   SITE_MODELS: jsonVariable(z.array(siteModelSchema), []),
+  /** In-memory updates of the public catalogue in this process (providers/catalog-refresh.ts). */
+  CATALOG_REFRESH: jsonVariable(catalogRefreshSchema, catalogRefreshSchema.parse({})),
   /** The free daily allowance of site-model use, in whole points. */
   FREE_DAILY_POINTS: optionalString
     .transform((v) => (v === undefined ? "200" : v))
@@ -1650,6 +1658,8 @@ export interface Config {
   agentRunTimeoutMs: number;
   /** `MODEL_CALL_CEILING_MS`: the far safety ceiling of a reply whose model may think. */
   modelCallCeilingMs: number;
+  /** Whether and how often to refresh the model and provider catalogues together. */
+  catalogRefresh: z.infer<typeof catalogRefreshSchema>;
   /** For a provider model that does not say: its context window and its maximum output, in tokens. */
   providerDefaultContextTokens: number;
   providerDefaultMaxOutputTokens: number;
@@ -1970,6 +1980,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     agentCallerRunsPerMinute: e.AGENT_CALLER_RUNS_PER_MINUTE,
     agentRunTimeoutMs: e.AGENT_RUN_TIMEOUT_MS,
     modelCallCeilingMs: e.MODEL_CALL_CEILING_MS,
+    catalogRefresh: e.CATALOG_REFRESH,
     providerDefaultContextTokens: e.PROVIDER_DEFAULT_CONTEXT_TOKENS,
     providerDefaultMaxOutputTokens: e.PROVIDER_DEFAULT_MAX_OUTPUT_TOKENS,
     reasoningAllowanceTokens: e.REASONING_ALLOWANCE_TOKENS,

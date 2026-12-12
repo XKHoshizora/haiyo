@@ -187,7 +187,8 @@ be thinking: no clock judges a call to a model that may think (Calling a model, 
 default 120 000), `MODEL_CALL_CEILING_MS` (the far safety ceiling of a reply whose model may think, all its calls and
 tools together; not a product rule, only what keeps a peer that holds its connection open and never answers from
 holding a call slot and a run for ever; a reply that reaches it fails `took_too_long`; 60 000–86 400 000, default
-1 800 000: 30 minutes), `PROVIDER_DEFAULT_CONTEXT_TOKENS` (a provider model's
+1 800 000: 30 minutes), `CATALOG_REFRESH` (a JSON object, default `{"enabled":true,"intervalMs":3600000}`; see
+**The hourly catalogue refresh** below), `PROVIDER_DEFAULT_CONTEXT_TOKENS` (a provider model's
 context when its owner gives none; 1 000–2 000 000, default 16 000), `PROVIDER_DEFAULT_MAX_OUTPUT_TOKENS` (the output
 limit of every call to a provider model at reasoning `none`, and its reply's limit at any other level; 1–1 000 000,
 default 2 048; it must be less than `PROVIDER_DEFAULT_CONTEXT_TOKENS`, else start-up fails naming both),
@@ -3726,7 +3727,7 @@ speech, image or video model…).
   `src/providers/model-catalog.json`, written by `npm run catalog:update` (`scripts/update-model-catalog.mjs`, run by hand:
   it downloads the catalogue and keeps per model only its id, lab, display name, what it takes and answers, its context and
   its lab's thinking levels — and, in `provider-catalog.json`, per catalogue provider its API host and model ids;
-  `model-catalog.README.md` says when; The daily catalogue update, below). The service never fetches the catalogue. The name is
+  `model-catalog.README.md` says when; The daily catalogue update, below). The service starts there and then uses its latest good refresh. The name is
   trimmed and lower-cased and only its last `/` part counts (`openai/gpt-6-sol`); it is looked up as it is, then without a
   trailing `-latest` and date (`-20251101`, `-2025-11-01`; the catalogue's own dated ids are found without their date too),
   then as the longest catalogue id it starts with followed by `-` (`claude-sonnet-5-5-thinking` is `claude-sonnet-5-5`) —
@@ -3756,6 +3757,24 @@ speech, image or video model…).
 | `vision` | `gpt-4o`, `gpt-4.1`, `gpt-5`, `gpt-6`, `claude`, `gemini`, `vision`, `-vl`, `llava`, `pixtral`, `glm-4v` or `qvq` |
 | `pdf` | `gpt-4o`, `gpt-4.1`, `gpt-5`, `gpt-6`, `claude` or `gemini` |
 | `reasoning` | `gpt-5`, `gpt-6`, `gemini-2.5`, `gemini-3`, `thinking`, `reason`, `deepseek-r`, `qwq`, `-m2` or `-m3` (MiniMax's M series); or it starts with `o1`, `o3` or `o4` (so does its last `/` part: `openai/o3`); or `claude`, except `claude-2`, `claude-3-haiku`, `claude-3-opus`, `claude-3-sonnet`, `claude-3-5`, `claude-3.5` and `claude-instant` |
+
+**The hourly catalogue refresh**. Each service process starts on both vendored files. Once ready, it fetches
+`https://models.dev/models.json` and `https://models.dev/api.json` in the background, one after the other, without
+credentials. The outbound guard checks the addresses, refuses redirects and limits each response to 40 MiB. It
+allows 30 seconds without progress and the pair has 60 seconds in all. No request waits for a refresh.
+
+The service and the daily job share the reduction and change checks (`src/providers/catalog-reduction.ts`). The
+service checks the upstream fields, the two reduced schemas and the hand-kept suffix targets. Against the pair
+currently in use, at least 80 % of the model count, provider count and total number of provider model ids must
+remain. The daily job's ability checks below apply too. Both indexes change together. A failure keeps the last
+good pair and writes one warning with metric `catalog_refresh`, a code and the two retained counts. Nothing is
+written to disk or to the database. A restart begins with the vendored pair again. The generated snapshot
+README describes the original offline behavior and is kept byte-for-byte reproducible.
+
+Set `CATALOG_REFRESH` to `{"enabled":false}` to use only the vendored pair. Either field may be left out.
+`intervalMs` is the wait after each attempt, a whole number from 60 000 to 86 400 000 ms, one hour by default.
+It varies by up to 5 % either way each time so instances drift apart. Closing the app cancels the timer and
+any download. Tests run no timer unless given a fetcher.
 
 **The daily catalogue update**: two files. The job is `.github/workflows/catalog-update.yml` on the development
 branch, a reusable workflow ("Model catalogue update (job)": `workflow_call` with the required input `branch`, and no

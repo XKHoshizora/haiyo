@@ -1,13 +1,17 @@
 import { z } from "zod";
-import catalogFile from "./model-catalog.json" with { type: "json" };
-import { modelLevels, type ModelLevel } from "./levels.ts";
+import { catalogue } from "./catalogue.ts";
+import { undated, type Abilities, type CatalogEntry } from "./hint-index.ts";
+import type { ModelLevel } from "./levels.ts";
+
+export { ABILITY_KEYS, abilitiesOf, mergedAbilities, type Abilities } from "./hint-index.ts";
 
 /**
  * What a provider's model can do, as far as its name tells: hints for its owner, who can change them when adding it
- * (README "Model providers", `POST /api/providers/:id/models/list`). Nothing here is ever enforced.
+ * (README "Model providers", `POST /api/providers/:id/models/list`). The context, family and top thinking level also
+ * inform calls (models/resolve.ts).
  *
- * `modelHints` looks the name up in the vendored models.dev snapshot (model-catalog.json, `npm run catalog:update`;
- * never fetched at run time); a name it does not know is judged by `inferModelHints`, the name rules.
+ * `modelHints` looks the name up in the current models.dev catalogue (the vendored snapshot until a refresh succeeds);
+ * a name it does not know is judged by `inferModelHints`, the name rules.
  */
 export interface NameHints {
   vision: boolean;
@@ -16,19 +20,6 @@ export interface NameHints {
   /** False when the name suggests a model that does not chat (embeddings, speech, images, video, …). */
   chat: boolean;
 }
-
-/**
- * What only the catalogue says of a model, each there only as `true` (absent: no, or not said — never guessed from a
- * name's wording): `reportedTools` (its replies can call tools: the catalogue's `tools`), `audioIn` / `videoIn` (takes
- * audio, video), `imageOut` / `videoOut` / `audioOut` (answers with images, video, audio).
- *
- * `reportedTools` is not called `tools` because a saved model stores a `tools` of its own (providers/store.ts: its
- * owner's choice, a failure found, a success found), and the two must stay apart on every wire — like `reportedLevels`
- * beside `reasoningLevels`. The five others are never stored and never accepted from a client, so nothing can be
- * confused with them and they keep their plain names.
- */
-export const ABILITY_KEYS = ["reportedTools", "audioIn", "videoIn", "imageOut", "videoOut", "audioOut"] as const;
-export type Abilities = { [K in (typeof ABILITY_KEYS)[number]]?: true };
 
 /**
  * Which maker's models a name belongs to, as far as the interface rules need it (providers/interfaces.ts `familyOf`,
@@ -56,13 +47,6 @@ export function makerFamily(maker: unknown): ModelFamily | undefined {
   if (ANTHROPIC_MAKERS.has(maker)) return "anthropic";
   if (GOOGLE_MAKERS.has(maker)) return "google";
   return "other";
-}
-
-/** The abilities among `from`'s keys (a `ModelHints`'), and nothing else of it. */
-export function abilitiesOf(from: Abilities): Abilities {
-  const out: Abilities = {};
-  for (const key of ABILITY_KEYS) if (from[key] === true) out[key] = true;
-  return out;
 }
 
 /**
@@ -96,63 +80,6 @@ export interface ModelHints extends NameHints, Abilities {
   family?: ModelFamily;
 }
 
-const catalogEntry = z.strictObject({
-  id: z.string().min(1),
-  lab: z.string(),
-  name: z.string().min(1),
-  vision: z.boolean(),
-  pdf: z.boolean(),
-  reasoning: z.boolean(),
-  chat: z.boolean(),
-  contextTokens: z.number().int().positive().optional(),
-  reasoningLevels: modelLevels.optional(),
-  tools: z.literal(true).optional(),
-  audioIn: z.literal(true).optional(),
-  videoIn: z.literal(true).optional(),
-  imageOut: z.literal(true).optional(),
-  videoOut: z.literal(true).optional(),
-  audioOut: z.literal(true).optional(),
-});
-type CatalogEntry = z.infer<typeof catalogEntry>;
-
-/** A trie of the catalogue's ids, one character a step: finds the longest id a name starts with in one pass over the name. */
-interface Node {
-  next: Map<string, Node>;
-  entry?: CatalogEntry;
-}
-const root: Node = { next: new Map() };
-/** Puts `entry` at `id` unless something is there already (the first entry of an id two labs share wins). */
-function index(id: string, entry: CatalogEntry): void {
-  let node = root;
-  for (const ch of id) {
-    let child = node.next.get(ch);
-    if (!child) node.next.set(ch, (child = { next: new Map() }));
-    node = child;
-  }
-  node.entry ??= entry;
-}
-/** The entry at exactly `id`, or none. */
-function at(id: string): CatalogEntry | undefined {
-  let node: Node | undefined = root;
-  for (const ch of id) if (!(node = node.next.get(ch))) return undefined;
-  return node.entry;
-}
-/** The entry of the longest id `name` starts with, followed by its end or `-`. */
-function longestPrefix(name: string): CatalogEntry | undefined {
-  let node: Node | undefined = root;
-  let best: CatalogEntry | undefined;
-  for (let i = 0; node; i++) {
-    if (node.entry && (i === name.length || name[i] === "-")) best = node.entry;
-    if (i === name.length) break;
-    node = node.next.get(name[i]!);
-  }
-  return best;
-}
-
-/** A trailing date (`-20251101`, `-2025-11-01`): one fixed-width test at the end. */
-const DATE_SUFFIX = /-(?:\d{8}|\d{4}-\d{2}-\d{2})$/;
-/** A name without a trailing `-latest`, then without a trailing date. */
-const undated = (name: string): string => (name.endsWith("-latest") ? name.slice(0, -"-latest".length) : name).replace(DATE_SUFFIX, "");
 /** The name a model's hints are read from: trimmed, lower case, only its last `/` part (`openai/gpt-6-sol` is `gpt-6-sol`). */
 const lastPart = (raw: string): string => {
   const lower = raw.trim().toLowerCase();
@@ -166,36 +93,13 @@ const lastPart = (raw: string): string => {
  * catalogue does not know the name.
  */
 function findEntry(name: string): { entry: CatalogEntry; itself?: CatalogEntry } | undefined {
+  const { at, longestPrefix } = catalogue().hints;
   const short = undated(name);
   const itself = at(name) ?? at(short);
   if (itself) return { entry: itself, itself };
   const prefix = longestPrefix(short);
   return prefix && (inferModelHints(name).chat || !prefix.chat) ? { entry: prefix } : undefined;
 }
-
-/** What a snapshot entry says of the abilities (its `tools` is `reportedTools` from here on). */
-type EntryAbilities = Pick<CatalogEntry, "id" | "tools" | "audioIn" | "videoIn" | "imageOut" | "videoOut" | "audioOut">;
-const entryAbilities = (e: EntryAbilities): Abilities => abilitiesOf({ ...e, ...(e.tools === true ? { reportedTools: true as const } : {}) });
-
-/**
- * Each id's abilities. An id two labs list (the snapshot keeps both entries) has an ability only when every entry of it
- * says so: which lab's model a provider serves under that id is not known, so only what holds for all is answered.
- */
-export function mergedAbilities(entries: readonly EntryAbilities[]): Map<string, Abilities> {
-  const out = new Map<string, Abilities>();
-  for (const entry of entries) {
-    const mine = entryAbilities(entry);
-    const held = out.get(entry.id);
-    out.set(entry.id, held === undefined ? mine : abilitiesOf(Object.fromEntries(ABILITY_KEYS.filter((key) => held[key] === true && mine[key] === true).map((key) => [key, true as const]))));
-  }
-  return out;
-}
-
-const CATALOG: CatalogEntry[] = z.array(catalogEntry).parse(catalogFile);
-const ABLE = mergedAbilities(CATALOG);
-for (const entry of CATALOG) index(entry.id, entry);
-// The catalogue's own dated and `-latest` ids are found without those too, where no other id is spelt so.
-for (const entry of CATALOG) index(undated(entry.id), entry);
 
 /**
  * What the name says the model can do. The name is trimmed and lower-cased, and only its last `/` part counts
@@ -205,8 +109,9 @@ for (const entry of CATALOG) index(undated(entry.id), entry);
  *
  * The abilities (`ABILITY_KEYS`) and the levels (`reasoningLevels`) are answered only for the model itself — the name as
  * it is, or without its `-latest` and date — never for a name that merely starts with an id: `vision`, `pdf`, `reasoning`,
- * the label and the context of a prefix are prefills its owner sees and edits, while an ability or the levels are shown as
- * the catalogue's fact (the levels as `reportedLevels`, read each time a saved model is shown), and nothing says a variant
+ * the label and the context of a prefix supply the form (also the context of a call still at the default), while
+ * an ability or the levels are shown as the catalogue's fact (the levels as `reportedLevels`, read each time a saved
+ * model is shown), and nothing says a variant
  * has its base's (`o1-mini` never called tools as `o1` does, nor took its levels; a relay's `gpt-4-all` is its own thing).
  * So whatever a page calls the catalogue's word is one kind of match. Such a model's tools are learned from its replies
  * instead (providers/store.ts `markToolsOn`, `markToolsOff`), and it is offered every level.
@@ -230,7 +135,7 @@ export function modelHints(raw: string): ModelHints {
       label: entry.name,
       ...(entry.contextTokens === undefined ? {} : { contextTokens: entry.contextTokens }),
       ...(itself?.reasoningLevels === undefined ? {} : { reasoningLevels: itself.reasoningLevels }),
-      ...(itself === undefined ? {} : ABLE.get(itself.id)),
+      ...(itself === undefined ? {} : catalogue().hints.abilities.get(itself.id)),
     },
     makerFamily(entry.lab),
   );

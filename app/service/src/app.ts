@@ -70,6 +70,7 @@ import { createJudge, type Judge } from "./judge/client.ts";
 import { createMailSender, RESEND_API_URL, type MailSender } from "./auth/mail-sender.ts";
 import { createModelGateway, type ModelGateway } from "./models/gateway.ts";
 import { registerModelRoutes } from "./models/routes.ts";
+import { registerCatalogRefresh } from "./providers/catalog-refresh.ts";
 import { guardedFetch } from "./providers/guard.ts";
 import { createProviderProbe, PROBE_GUARD, type ProviderProbe } from "./providers/probe.ts";
 import { registerProviderRoutes } from "./providers/routes.ts";
@@ -261,6 +262,8 @@ export interface BuildOptions {
    * loopback addresses, and over plain `http:` there, so tests can stand up a local stub (src/providers/guard.ts).
    */
   allowInsecureLocal?: boolean;
+  /** Tests only: supplying a fetcher asks for the catalogue timer too. No test downloads a real catalogue. */
+  catalogFetch?: typeof fetch;
   /**
    * Tests only: `false` turns the reply worker's background loop off (no polling, no wake-ups); replies then run only
    * when the test calls `app.agentWorker.runOnce()` or `drain()`.
@@ -1354,5 +1357,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   // The admin app's files (src/admin/files.ts): only with `ADMIN_ORIGIN` and a build in `ADMIN_DIST`, on the admin host only.
   await registerAdminClient(app);
 
+  // Register last so the first download waits for the other readiness hooks and its timer stops first on close.
+  registerCatalogRefresh(app, config.catalogRefresh, underTest, options.catalogFetch);
   return app;
 }

@@ -1,0 +1,133 @@
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import type { Config } from "../config.ts";
+import { createSlots } from "../slots.ts";
+import { API_URL, MAX_DOWNLOAD_BYTES, MODELS_URL, isObject, reduceCatalog, reduceProviders } from "./catalog-reduction.ts";
+import { catalogue, replaceCatalogue } from "./catalogue.ts";
+import { GuardGaveUp, guardedFetch } from "./guard.ts";
+
+/**
+ * The script can salvage an id from a broken entry, even filling in false for each missing ability. In a running
+ * service that would replace a good answer with a guess. Check the inputs that supply required fields before that
+ * reduction as well as checking the complete snapshots afterwards (catalogue.ts). A provider need not publish an
+ * API address, so absence there is normal: reduceProviders keeps only the usable ones.
+ */
+const upstreamModel = z.object({
+  name: z.string().trim().min(1),
+  modalities: z.object({ input: z.array(z.string()), output: z.array(z.string()) }),
+  reasoning: z.boolean(),
+});
+const upstreamProvider = z.object({ api: z.string().optional(), models: z.record(z.string(), z.object({})) });
+
+const LIMITS = { timeoutMs: 60_000, maxBytes: MAX_DOWNLOAD_BYTES };
+type Failure = "http" | "network" | "timeout" | "oversize" | "json" | "schema" | "guard";
+class RefreshError extends Error {
+  constructor(readonly code: Failure) {
+    super(code);
+  }
+}
+
+/**
+ * The guard limits the declared and streamed bytes and cancels the connection on abort. Count the actual bytes
+ * here too so an injected transport has exactly the same bound, including a chunked response with no length.
+ * Neither the text nor a parse error (which can quote that text) goes to the log.
+ */
+async function documentAt(fetcher: typeof fetch, url: string, signal: AbortSignal, maxBytes: number): Promise<unknown> {
+  signal.throwIfAborted();
+  const response = await fetcher(url, { headers: { accept: "application/json" }, redirect: "error", signal });
+  if (response.status !== 200 || !response.body || Number(response.headers.get("content-length")) > maxBytes) {
+    void response.body?.cancel().catch(() => {});
+    throw new RefreshError(response.status !== 200 ? "http" : !response.body ? "json" : "oversize");
+  }
+  const reader = response.body.getReader();
+  const cancel = () => void reader.cancel().catch(() => {});
+  signal.addEventListener("abort", cancel, { once: true });
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let text = "";
+  let received = 0;
+  try {
+    for (;;) {
+      signal.throwIfAborted();
+      const { done, value } = await reader.read();
+      if (done) break;
+      received += value.byteLength;
+      if (received > maxBytes) throw new RefreshError("oversize");
+      text += decoder.decode(value, { stream: true });
+    }
+    signal.throwIfAborted();
+    return JSON.parse(text + decoder.decode());
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    cancel();
+  }
+}
+
+/**
+ * A single deadline for both downloads: the guard's own clock starts again at each chunk. Race even a fetcher
+ * that ignores cancellation, and publish only on the winning path. Stopping the app is no failed refresh.
+ * Only the code and the counts still in service are logged, once for the whole attempt.
+ */
+export async function refreshCatalog(fetcher: typeof fetch, log: { warn(fields: object): void }, stop: AbortSignal, limits = LIMITS): Promise<void> {
+  if (stop.aborted) return;
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(), limits.timeoutMs);
+  const signal = AbortSignal.any([stop, deadline.signal]);
+  const cancelled = new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(new RefreshError("timeout")), { once: true }));
+  try {
+    const models = await Promise.race([documentAt(fetcher, MODELS_URL, signal, limits.maxBytes), cancelled]);
+    const api = await Promise.race([documentAt(fetcher, API_URL, signal, limits.maxBytes), cancelled]);
+    if (!isObject(models) || !isObject(api)) throw new RefreshError("schema");
+    for (const [key, entry] of Object.entries(models)) {
+      if (key.indexOf("/") < 1 || !upstreamModel.safeParse(entry).success) throw new RefreshError("schema");
+    }
+    for (const provider of Object.values(api)) if (!upstreamProvider.safeParse(provider).success) throw new RefreshError("schema");
+    const entries = reduceCatalog(models, api);
+    const providers = reduceProviders(api);
+    if (entries.length !== Object.keys(models).length) throw new RefreshError("schema");
+    // A provider can disappear from the document. One still listed but stripped of its address or all its ids
+    // is different: the reducer would silently drop it, and losing just one would pass the count guard.
+    const kept = new Set(providers.map((p) => p.id));
+    if (catalogue().providers.some((p) => Object.hasOwn(api, p.id) && !kept.has(p.id))) throw new RefreshError("schema");
+    signal.throwIfAborted();
+    try {
+      replaceCatalogue(entries, providers);
+    } catch (err) {
+      throw new RefreshError(err instanceof z.ZodError ? "schema" : "guard");
+    }
+  } catch (err) {
+    if (stop.aborted) return;
+    let code: Failure = "network";
+    if (deadline.signal.aborted || (err instanceof GuardGaveUp && err.gaveUp === "stalled")) code = "timeout";
+    else if (err instanceof GuardGaveUp && err.gaveUp === "oversize") code = "oversize";
+    else if (err instanceof RefreshError) code = err.code;
+    else if (err instanceof SyntaxError) code = "json";
+    const current = catalogue();
+    log.warn({ metric: "catalog_refresh", code, models: current.models.length, providers: current.providers.length });
+  } finally {
+    clearTimeout(timer);
+    deadline.abort();
+  }
+}
+
+/**
+ * Each process keeps its own pair. Start on the next turn after readiness, never on the path to serving a request.
+ * One guarded connection of its own (no user's key, no slot taken from a reply), one attempt at a time. A fresh
+ * wait each time spreads instances out even if they all started together. Tests opt in by giving a fetcher.
+ */
+export function registerCatalogRefresh(app: FastifyInstance, config: Config["catalogRefresh"], underTest: boolean, fetcher?: typeof fetch): void {
+  if (!config.enabled || (underTest && !fetcher)) return;
+  const get = fetcher ?? guardedFetch({ calls: createSlots(1), timeoutMs: 30_000, maxResponseBytes: LIMITS.maxBytes });
+  const stop = new AbortController();
+  let timer: NodeJS.Timeout | undefined;
+  const tick = async () => {
+    await refreshCatalog(get, app.log, stop.signal);
+    if (!stop.signal.aborted) timer = setTimeout(tick, Math.round(config.intervalMs * (0.95 + Math.random() * 0.1))).unref();
+  };
+  app.addHook("onReady", async () => {
+    timer = setTimeout(tick, 0).unref();
+  });
+  app.addHook("onClose", async () => {
+    clearTimeout(timer);
+    stop.abort();
+  });
+}

@@ -257,7 +257,7 @@ export function useApp(
       errandsSweepTimer?: boolean;
     } = {},
 ): { app: FastifyInstance; db: Db; clock: TestClock } {
-  const { env, config: configured, logStream, sweepInitialDelayMs, answerFloor = NO_ANSWER_FLOOR, allowInsecureLocal, agentWorker, staleRunSweep = false, proactive = false, memory = false, tools = false, greeting = false, errandsSweepTimer = false, mail, errandsBuilt, apnsOrigins, ...overrides } =
+  const { env, config: configured, logStream, sweepInitialDelayMs, answerFloor = NO_ANSWER_FLOOR, allowInsecureLocal, catalogFetch, agentWorker, staleRunSweep = false, proactive = false, memory = false, tools = false, greeting = false, errandsSweepTimer = false, mail, errandsBuilt, apnsOrigins, ...overrides } =
     extra;
   const clock = testClock();
   const options: BuildOptions = {
@@ -271,6 +271,7 @@ export function useApp(
     ...(logStream ? { logStream } : {}),
     ...(sweepInitialDelayMs === undefined ? {} : { sweepInitialDelayMs }),
     ...(allowInsecureLocal ? { allowInsecureLocal } : {}),
+    ...(catalogFetch ? { catalogFetch } : {}),
     ...(agentWorker === false ? { agentWorker } : {}),
     // The mail sender's timer is off in tests unless a file asks for it (`app.mailSender.runOnce()` delivers by hand).
     mail: { sender: false, ...mail },
