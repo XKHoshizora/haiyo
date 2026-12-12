@@ -332,25 +332,33 @@ describe.each(CLIENTS)("E11 against %s", (_client, make) => {
   });
 
   describe("E11 — a closed lid mid-run", () => {
-    it("lid shut for 20 s while the vendor runs: on wake the last ack is < 30 s old, the heartbeat renews the lease (45 s) — posted once", async () => {
+    it("lid shut for 20 s while the vendor runs: on wake the last ack is < 30 s old, the heartbeat renews the lease (45 s) — posted once", async ({ signal }) => {
+      // The scenario has three instants at which the client must hear from the site. Keep its clock still until
+      // each one is observed. A slow socket or a busy database takes none of the vendor's minute, and the test
+      // runner alone bounds a missing event. In particular do not race a second, eight-second clock or open a new
+      // database connection on every poll for completion: run.done is sent after both commits (hub.ts).
+      const until = async (seen: () => boolean) => {
+        while (!seen()) {
+          signal.throwIfAborted();
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        }
+      };
       const s = await site();
       const p = await paired();
       const run = await ownRun(p);
       const { c, clock } = stub(p, s.url, { vendorMs: 60_000 });
       await c.start();
-      await waitUntil(() => startsOf(c, run) === 1, "accepted");
-      await elapse(clock, 15_000);
-      // The lid shuts once the 15 s heartbeat is acknowledged (the one at `ready`, then this one): what the scenario is — on wake the last
-      // ack is 20 s old. Its ack travels in real time; shut before it is read, the frozen client would wake 35 s after `ready`'s ack and
-      // rightly kill the vendor (> 30 s), which a busy machine made of this scenario now and then.
-      await waitUntil(() => c.count("heartbeat.ack") >= 2, "the 15 s heartbeat acknowledged before the lid shuts");
+      await until(() => startsOf(c, run) === 1 && c.count("heartbeat.ack") >= 1);
+      clock.advance(15_000);
+      await until(() => c.count("heartbeat.ack") >= 2);
       c.freeze(20_000);
-      await elapse(clock, 20_000);
-      await waitUntil(() => c.count("heartbeat.ack") >= 3, "heartbeats acknowledged after wake");
+      clock.advance(20_000);
+      await until(() => c.count("heartbeat.ack") >= 3);
       expect(killsOf(c, run)).toBe(0);
       expect(await rowOf(run)).toMatchObject({ status: "running", holds_lease: true });
-      await elapse(clock, 26_000);
-      await waitUntil(async () => (await rowOf(run)).status === "done", "done");
+      clock.advance(26_000);
+      await until(() => c.count("run.done") === 1);
+      expect((await rowOf(run)).status).toBe("done");
       expect(await posted(p)).toBe(1);
       expect(startsOf(c, run)).toBe(1);
     });
