@@ -2,7 +2,7 @@
 
 Reviewed at `581381da` on lane/g63hard. Line numbers refer to the unchanged hardening.md. This is the pre-fix inventory. See the follow-up below for changes in this pass.
 
-92 STALE / 165 STILL TRUE / 31 CANNOT TELL across 288 bullets in 49 sections. Each bullet has one verdict, including nested bullets, duplicates and resolutions. A mixed bullet stays open if any confirmed part remains. No database, live service, device or model was used. Excluded client findings use only history and permitted service or web evidence.
+94 STALE / 165 STILL TRUE / 29 CANNOT TELL across 288 bullets in 49 sections. Each bullet has one verdict, including nested bullets, duplicates and resolutions. A mixed bullet stays open if any confirmed part remains. No database, live service, device or model was used. Excluded client findings use only history and permitted service or web evidence.
 
 Paths are relative to app/service/src, app/service/tests or app/web as indicated. Migration numbers use the current tree.
 
@@ -15,7 +15,7 @@ Paths are relative to app/service/src, app/service/tests or app/web as indicated
 ## external Agents — web (lane/extagents-w)
 
 - L10 **STALE** — The connection and waiting lists discard superseded reads (cf84acce).
-- L11 **CANNOT TELL** — ChatView has changed since W2. Exercise the missing-id action double against both queued and running states to establish parity.
+- L11 **STALE** — ChatView.jsx:227–228 delegates to the shared status helpers (data/viewmodel.js:974–979,1390–1395). The action doubles now map just the requested ids (external-pages.test.jsx:1011,1146).
 
 ## multi-attachments — web (lane/ma-web)
 
@@ -198,7 +198,7 @@ Paths are relative to app/service/src, app/service/tests or app/web as indicated
 - L171 **STALE** — 688d527f ties the detected address to the tested interface rather than an unticked override.
 - L172 **STALE** — The retry now distinguishes local failure from a completed detection (6c8f70c8).
 - L173 **STILL TRUE** — Edit detection still conflates a listing refusal with no detected endpoint. Hand selection is independent (Providers.jsx, providers/probe.ts:594).
-- L174 **CANNOT TELL** — The repair fixture is a browser scenario. Verify the current GET interception and seed addresses against the service's stored URL.
+- L174 **STALE** — web/e2e/providers.spec.mjs:389–397,409–415 leaves the stored HTTP stub alone and observes PATCH. The GET rewrite is gone.
 - L175 **STALE** — 688d527f scopes pending listing provenance to selected models.
 
 ## 2026-12-05 — errand-to-person P1 (review `etp-P1-review-codex.md`), parked
@@ -298,7 +298,7 @@ Paths are relative to app/service/src, app/service/tests or app/web as indicated
 
 ## A person card has one life (lane/etp, design 2026-12-08, tasks 1–8) — parked
 
-- L266 **STILL TRUE** — Open-card owner turns are still tagged and excluded from ordinary context and search (person-thread.ts:191, 60e4e024). Settled person cards are gone.
+- L266 **STILL TRUE** — Open-card owner turns are still tagged and excluded from ordinary context and search (person-thread.ts:191). Settled person cards are gone.
 - L270 **STILL TRUE** — The interim path is obsolete but stored outcomes still precede owner eligibility (ask.ts:833,992). See L115–117.
 - L273 **STILL TRUE** — Agent disable still interrupts without passing the full set of halted cards to immediate closure (social/reports.ts, errands/sweep.ts:125).
 - L275 **STALE** — bf41e011 opens the look from the group row with social off.
@@ -483,3 +483,47 @@ The marked step bound, repeated person steps and abandoned picture waits already
 - L318,335,399 — Decide which allowance pays group summaries, how to measure hidden output and forgiveness days, and the displayed maximum.
 - L329,330,332,391,392 — Set cookie transition dates, recovery-device policy, reversal ceilings and second-operator visibility.
 - L342,346,349,365,373–381 — Decide handling of unsupported formatting, ambiguous encodings, cross-chat photo use, file false positives and remark collisions or retention.
+- L103 — Decide whether to send cited fields to the semantic judge or keep checking them locally. Confirm how a confirmed hit ranks against an unavailable later check.
+- L335 — M5 uses the existing ineligible-press result. Decide whether to hide the retry action while the switch is off or explain it on the card.
+- L400 — Keep provider extension nonblocking with one possible missed settlement, or serialize the read and revise the no-wait contract.
+
+## Follow-up from this pass
+
+**DONE_WITH_CONCERNS** — 94 STALE / 165 STILL TRUE / 29 CANNOT TELL at `581381da`. Git denied the shared index lock. The edits and 18 test-first fixes for 17 ranked items are here. The series starts with `87a27afb` and is packaged in `.work-ref/hardening.bundle` under lane/g63hard. HEAD remains unchanged. Nothing pushed.
+
+### Fixes and changed tests
+
+Test paths use app/service/tests/ and the .test.ts suffix. Apply migration 128 and run all 15 non-reader files with PostgreSQL.
+
+- L345 `8d37f4e5` Rejected output from crashed readers (`reading-launch`)
+- L232 `7ee7e7ea` Closed START when social is off (`agent-friends-start`)
+- L359 `8b63a8c7` Rechecked device ownership after preparation (`push-detail-send`)
+- L387 `e087e2b5` Serialized reservations on one judge day (`agent-friends-fixes`)
+- L53 `1e0cd342` Rechecked group mention recipients (`agents-block-recheck`)
+- L394 `21449cf7` Removed four clock races (`external/waiting`)
+- L398 `d61ffe1f` Counted chargeable reserve against both caps (`tool-loop-money`)
+- L343 `34f05ec3` Checked slide roots and selected first alternatives (`reading-office`)
+- L344 `a2999956` Paged Excel fields incrementally (`reading-bounds`)
+- L342 `dc9053cb` Handled blank sections, comparisons and inherited formats (`reading-office`)
+- L66 `d23326a6` Rechecked listening after locks (`errands-m2-r5`)
+- L214 `c21a43ea` Counted picture promises through switch-off reconciliation (`image-switch-off`)
+- L121 `dfa939bc` Priced final pages before capping steps (`errands-m2-r2`)
+- L335 M5 `a81de932` Applied the existing target switch before queueing (`errands-m2-s5`)
+- L332 H9 `7c0b03e0` Exercised real settlement against take-back (`admin-money`)
+- L103.1 `bc1f9cac` Locked note choice with privacy checks (`memory-model`)
+- L103.4 `3549bf5d` Checked stored titles and links locally (`errands-m2-r7`)
+- L336 LOOK2 `15fb0b56` Rechecked readers for both producers (`look-prompt`, `external/plan-admit-guards`)
+
+### Checks and choices
+
+Service TypeScript passed with zero diagnostics. Vitest passed 144 tests in seven database-free files with the migration hook omitted. One Linux-only test skipped. New reader cases failed first. Database, migration and cloud runs remain unverified.
+
+L394 left two seconds for multiple queries before expiry, then slept 2.2 seconds. A slow release could already be late. Tests now advance only their SQL clock after the action and assert both sides of stored expiries.
+
+Excel uses cell, custom row, then column style. Unsupported formats remain open. A lost group audience follows existing access refusal. Migration 128 stores one boolean. Earlier in-flight runs lack that history. Push ownership can change after handoff. L103 still needs disappearing notes and mixed judge failures checked. L332, L335 and L336 retain other subfindings. L121 remains an estimate. No design error established. The L400 account lock would violate tool-loop-money.test.ts:713–721.
+
+### Other files
+
+This file, app/service/migrations/128_group_look_shown.sql and the following app/service/src paths with .ts appended.
+
+`app, agents/{conversation,port-impl,friends/{judge,start},proactive/decide,tools/web/hold}, attachments/reading/{launch,pptx,xlsx}, errands/{engine,extension,judge,limits}, images/settings, metering/{admit,settle,wallet}, principals/routes, push/notify, social/reach`
