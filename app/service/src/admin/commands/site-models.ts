@@ -4,21 +4,18 @@ import type { Tx } from "../../db.ts";
 import {
   changesBetween,
   deployedOf,
-  entryOf,
   fieldsOf,
   holdShapeOf,
   lockSetting,
   overrideSchema,
   pricesFit,
-  readOverrides,
   SITE_MODEL_OVERRIDES,
   siteModelRef,
   withEntry,
   withOverrides,
-  writeOverrides,
+  writeOverride,
   type SiteModelFields,
   type SiteModelOverride,
-  type SiteModelOverrides,
 } from "../../site-models.ts";
 import { canonical, REASON_CATEGORIES } from "../audit.ts";
 import { CommandRefused, type Command, type CommandContext } from "../registry.ts";
@@ -53,13 +50,22 @@ function deployedModel(ctx: CommandContext, modelId: string): SiteModel {
 /** The values in effect of the deployment's `model` with `entry` applied (null: none). */
 const effective = (model: SiteModel, entry: SiteModelOverride | null): SiteModelFields => fieldsOf(withOverrides([model], withEntry({}, model.id, entry))[0]!);
 
-/** Under the setting's lock, the committed entries and `modelId`'s, held to what the page opened (see the head). */
-async function committed(t: Tx, modelId: string, expected: SiteModelOverride | null): Promise<{ overrides: SiteModelOverrides; entry: SiteModelOverride | null }> {
+/** Under the setting's lock, the committed entry for `modelId`, held to what the page opened (see the head). */
+async function committed(t: Tx, modelId: string, expected: SiteModelOverride | null): Promise<SiteModelOverride | null> {
   await lockSetting(t, SITE_MODEL_OVERRIDES);
-  const overrides = await readOverrides(t);
-  const entry = entryOf(overrides, modelId);
+  // The page can fall back to the deployment for an entry this build does not understand. A writer cannot:
+  // the owner's next edit would silently replace the saved prices, or a clear would succeed without clearing.
+  // Read just this id after taking the lock, distinguishing even a stored JSON null from an absent key.
+  const { rows } = await t.query<{ object: boolean; present: boolean; entry: unknown }>(
+    "select jsonb_typeof(value) = 'object' as object, value ? $2::text as present, value -> $2::text as entry from site_settings where name = $1",
+    [SITE_MODEL_OVERRIDES, modelId],
+  );
+  const row = rows[0];
+  const parsed = row?.present ? overrideSchema.safeParse(row.entry) : null;
+  if ((row && !row.object) || (parsed && !parsed.success)) throw new CommandRefused(409, "site_model_changed");
+  const entry = parsed?.data ?? null;
   if (canonical(entry) !== canonical(expected)) throw new CommandRefused(409, "site_model_changed");
-  return { overrides, entry };
+  return entry;
 }
 
 /** After the commit: the running app's list rebuilt from what is committed. */
@@ -78,14 +84,14 @@ export const siteModelSet: Command<{ id: string; expected: SiteModelOverride | n
   audit: { changed: "int" },
   async run(t, ctx, input) {
     const model = deployedModel(ctx, input.id);
-    const { overrides, entry } = await committed(t, input.id, input.expected);
+    const entry = await committed(t, input.id, input.expected);
     const next: SiteModelOverride = { ...(entry ?? {}), ...input.fields };
     const after = effective(model, next);
     // A price set: the two in effect after it must fit what admission holds for this model (`pricesFit`), or every reply on it would stop.
     const pricing = input.fields.inputMicroPerToken !== undefined || input.fields.outputMicroPerToken !== undefined;
     if (pricing && !pricesFit(holdShapeOf(model), after)) throw new CommandRefused(400, "site_model_price_too_large");
     const changes = changesBetween(effective(model, entry), after);
-    await writeOverrides(t, withEntry(overrides, input.id, next), await ctx.auditId());
+    await writeOverride(t, input.id, next, await ctx.auditId());
     publishAfter(ctx);
     const ref = siteModelRef(input.id);
     return { result: { id: input.id, ref, changes, entry: next }, targetIds: [ref], fields: { changed: changes.length } };
@@ -102,10 +108,10 @@ export const siteModelClear: Command<{ id: string; expected: SiteModelOverride |
   audit: { changed: "int" },
   async run(t, ctx, input) {
     const model = deployedModel(ctx, input.id);
-    const { overrides, entry } = await committed(t, input.id, input.expected);
+    const entry = await committed(t, input.id, input.expected);
     const changes = changesBetween(effective(model, entry), effective(model, null));
     if (entry !== null) {
-      await writeOverrides(t, withEntry(overrides, input.id, null), await ctx.auditId());
+      await writeOverride(t, input.id, null, await ctx.auditId());
       publishAfter(ctx);
     }
     const ref = siteModelRef(input.id);

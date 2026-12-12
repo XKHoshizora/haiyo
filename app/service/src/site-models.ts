@@ -209,16 +209,20 @@ export async function lockSetting(q: Queryable, name: string): Promise<void> {
   await q.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`site_settings:${name}`]);
 }
 
-/** Writes the entries (none left: the row goes, and the deployment's list is used as it is), naming the audit row that wrote them. */
-export async function writeOverrides(q: Queryable, overrides: SiteModelOverrides, auditId: string): Promise<void> {
-  if (Object.keys(overrides).length === 0) {
-    await q.query("delete from site_settings where name = $1", [SITE_MODEL_OVERRIDES]);
+/**
+ * Under the setting's lock, change just this id in the stored object. The list we can read omits entries a newer build may have
+ * written: writing it back would silently clear another model's prices. Even a clear drops the row only with its last stored id.
+ */
+export async function writeOverride(q: Queryable, id: string, entry: SiteModelOverride | null, auditId: string): Promise<void> {
+  if (entry === null) {
+    const removed = await q.query("delete from site_settings where name = $1 and value - $2::text = '{}'::jsonb", [SITE_MODEL_OVERRIDES, id]);
+    if (!removed.rowCount) await q.query("update site_settings set value = value - $2::text, updated_at = now(), audit_id = $3 where name = $1", [SITE_MODEL_OVERRIDES, id, auditId]);
     return;
   }
   await q.query(
     `insert into site_settings (name, value, updated_at, audit_id) values ($1, $2::jsonb, now(), $3)
-     on conflict (name) do update set value = excluded.value, updated_at = excluded.updated_at, audit_id = excluded.audit_id`,
-    [SITE_MODEL_OVERRIDES, JSON.stringify(overrides), auditId],
+     on conflict (name) do update set value = site_settings.value || excluded.value, updated_at = excluded.updated_at, audit_id = excluded.audit_id`,
+    [SITE_MODEL_OVERRIDES, JSON.stringify({ [id]: entry }), auditId],
   );
 }
 

@@ -174,6 +174,32 @@ describe("站点模型: the page and the list the site uses", () => {
     expect((await page(o))[FAST]).toEqual(before[FAST]);
   });
 
+  it("saving and clearing one model leave a newer build's unreadable override on another model intact", async () => {
+    const o = await enrolledOwner(app, db);
+    expect((await set(o, DEEP, null, { inputMicroPerToken: 7 })).status).toBe(200);
+    await db.query("update site_settings set value = jsonb_set(value, array[$1::text, 'future'], 'true') where name = 'site_model_overrides'", [DEEP]);
+    const future = { inputMicroPerToken: 7, future: true };
+    expect((await set(o, FAST, null, { outputMicroPerToken: 8 })).status).toBe(200);
+    expect((await stored())[0]!.value).toEqual({ [DEEP]: future, [FAST]: { outputMicroPerToken: 8 } });
+    expect((await clear(o, FAST, { outputMicroPerToken: 8 })).status).toBe(200);
+    expect((await stored())[0]!.value).toEqual({ [DEEP]: future });
+    // Preserving an entry does not make this build able to apply it.
+    expect(await priceNow(DEEP)).toEqual({ inputMicroPerToken: 3, outputMicroPerToken: 6 });
+  });
+
+  it("a model whose saved entry this build cannot read can be neither edited nor cleared", async () => {
+    const o = await enrolledOwner(app, db);
+    expect((await set(o, DEEP, null, { inputMicroPerToken: 7 })).status).toBe(200);
+    for (const value of [{ inputMicroPerToken: 7, future: true }, null]) {
+      await db.query("update site_settings set value = jsonb_set(value, array[$1::text], $2::jsonb) where name = 'site_model_overrides'", [DEEP, JSON.stringify(value)]);
+      const before = await stored();
+      expect((await set(o, DEEP, null, { label: "A" })).status).toBe(409);
+      expect((await clear(o, DEEP, null)).status).toBe(409);
+      expect(await stored()).toEqual(before);
+    }
+    expect((await audit()).map((r) => r.outcome)).toEqual(["ok", ...Array(4).fill("site_model_changed")]);
+  });
+
   it("the loader: a stored entry it cannot read is left out with one line, the others applied; models:list's lines say where each price comes from", async () => {
     const warned: string[] = [];
     const parsed = parseOverrides({ [FAST]: { inputMicroPerToken: 9 }, [DEEP]: { baseUrl: "https://elsewhere.example.test" }, gone: { label: "X" } }, { warn: (d) => void warned.push(String(d.model)) });
