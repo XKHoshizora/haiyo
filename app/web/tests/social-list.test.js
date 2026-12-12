@@ -98,6 +98,18 @@ describe("the main list and the unread total", () => {
       }
     });
 
+    it(`a message ahead of the new seat's snapshot counts once even when its push already arrived (${type})`, () => {
+      const id = sid(1);
+      const watcher = entry(id, "observer", { unread: 0, watchSeq: 4 });
+      const member = entry(id, "speaker", { seatVersion: 3, attentionAfterSeq: 4, unread: 0 });
+      const s = M.applySync(M.initial(), syncOf([watcher], [wire(id, 4, ANN)], PEOPLE));
+      const pushed = M.applyMessage(s, wire(id, 5, ANN)).state;
+      for (const caught of [M.applyConversation(pushed, member), M.applySync(pushed, syncOf([member], [wire(id, 4, ANN)], PEOPLE))]) {
+        expect(caught.conversations[id]).toMatchObject({ position: 5, unread: 1, watchSeq: 0 });
+        expect(M.applyMessage(caught, wire(id, 5, ANN)).state.conversations[id].unread).toBe(1);
+      }
+    });
+
     it(`reads, catch-up and a failed read respect the seat, including a promotion with the same history (${type})`, () => {
       const id = sid(1);
       const watcher = entry(id, "observer", { unread: 0, watchSeq: 4 });

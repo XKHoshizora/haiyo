@@ -373,11 +373,22 @@ function unreadAfterReading(conv, list, state, oldRead, newRead) {
   return Math.max(0, conv.unread - nowRead);
 }
 
-function seatReading(entry) {
+/** Fill a fresh conversation from the snapshot, allowing for a read or live messages already ahead
+ * of it on this device. Full sync and a seat change both keep those messages in the history, so they
+ * must both include them in the reading too: a second push for one will be discarded as a duplicate. */
+function takeReading(conv, entry, list, state) {
   // An older sync gave a watcher a count. It can still say that something changed, never how many.
-  return watchesGroup(entry)
-    ? { unread: 0, watchSeq: entry.watchSeq ?? (entry.unread > 0 ? entry.lastSeq : 0) }
-    : { unread: entry.unread, watchSeq: 0 };
+  const watching = watchesGroup(conv);
+  conv.unread = watching ? 0 : entry.unread;
+  conv.watchSeq = watching ? entry.watchSeq ?? (entry.unread > 0 ? entry.lastSeq : 0) : 0;
+  conv.countedThrough = entry.lastSeq;
+  if (conv.readSeq > entry.readSeq) conv.unread = unreadAfterReading(conv, list, state, entry.readSeq, conv.readSeq);
+  if (conv.position <= entry.lastSeq) return;
+  for (const m of list) {
+    if (m.seq <= entry.lastSeq || !asksForAttention(conv, m, state, conv.readSeq)) continue;
+    if (watching) conv.watchSeq = m.seq;
+    else conv.unread++;
+  }
 }
 
 function metadata(entry) {
@@ -784,7 +795,6 @@ export function applySync(state, sync) {
       readSeq: entry.readSeq,
       serverReadSeq: entry.readSeq,
       readsInFlight,
-      ...seatReading(entry),
       peerReadSeq: entry.peerReadSeq ?? null,
       position,
       hasOlder,
@@ -793,8 +803,8 @@ export function applySync(state, sync) {
     if (readsInFlight > 0 && prev.readSeq > entry.readSeq) {
       // My read request is not answered yet: keep showing its marker until it is (markReadDone).
       conv.readSeq = prev.readSeq;
-      conv.unread = unreadAfterReading(conv, list, viewer, entry.readSeq, prev.readSeq);
     }
+    takeReading(conv, entry, list, viewer);
     if (prev?.peerReadSeq != null && (conv.peerReadSeq === null || prev.peerReadSeq > conv.peerReadSeq)) conv.peerReadSeq = prev.peerReadSeq;
     conversations[entry.id] = conv;
     messages[entry.id] = list;
@@ -982,13 +992,7 @@ export function applyConversation(state, entry) {
     peerReadSeq,
   };
   if (conv.seatVersion !== prev.seatVersion || conv.myRole !== prev.myRole || conv.attentionAfterSeq !== prev.attentionAfterSeq) {
-    Object.assign(conv, seatReading(entry), { countedThrough: entry.lastSeq });
-    if (readSeq > entry.readSeq) conv.unread = unreadAfterReading(conv, list, state, entry.readSeq, readSeq);
-    for (const m of list) {
-      if (m.seq <= entry.lastSeq || !asksForAttention(conv, m, state, readSeq)) continue;
-      if (watchesGroup(conv)) conv.watchSeq = m.seq;
-      else conv.unread++;
-    }
+    takeReading(conv, entry, list, state);
   } else if (readSeq > prev.readSeq) {
     conv.unread = unreadAfterReading(prev, list, state, prev.readSeq, readSeq);
   }
