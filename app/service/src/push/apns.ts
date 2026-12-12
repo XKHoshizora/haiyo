@@ -172,7 +172,7 @@ export interface ApnsNotification {
   /** `apns-collapse-id` (at most 64 bytes): a later push with the same one replaces the earlier on the phone. None: no header. */
   collapseId?: string;
   /**
-   * A badge-only push (push/notify.ts `badgeMayHaveChanged`): `apns-priority: 5` instead of 10 and `apns-expiration: 0` instead of a
+   * A badge-only push (push/notify.ts `badgeMayHaveChanged`): `apns-priority: 10` as an alert's and `apns-expiration: 0` instead of a
    * day (APNs tries once and never stores it for a phone that is off), and a place only while at least half of the places are free —
    * never queued, for the first attempt or a retry: `overloaded` at once instead, so that it never takes a place an alert may need.
    */
@@ -421,7 +421,8 @@ export function createApnsClient(options: ApnsOptions): ApnsClient {
           authorization: `bearer ${jwt}`,
           "apns-topic": options.topic,
           "apns-push-type": "alert",
-          "apns-priority": n.spare ? "5" : "10",
+          // (A badge-only push changes the icon, so APNs takes it at 10 — delivered at once; at 5 the phone may hold it to save power.)
+          "apns-priority": "10",
           ...(n.collapseId === undefined ? {} : { "apns-collapse-id": n.collapseId }),
           "apns-expiration": n.spare ? "0" : String(Math.floor(now() / 1000) + EXPIRY_S),
           "content-type": "application/json",

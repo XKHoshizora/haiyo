@@ -26,7 +26,7 @@ elsewhere. Nothing else.
 3. **After a read elsewhere.** The read route (after its commit) tells the notifier `badgeMayHaveChanged(principalId, sessionId)`.
    Per person, in memory: one timer, 5 s after the first call (later calls join it); when it fires, the total is read once and each of
    the person's phones that is not the reading session's and is still theirs (`stillTheirs`, at send) gets one badge-only push
-   `{aps: {badge: n}}` — push type `alert`, the usual topic, priority 5, expiry 0 (never stored by APNs), no alert text, no sound, no
+   `{aps: {badge: n}}` — push type `alert`, the usual topic, priority 10 (delivered at once; tuned 2026-12-12 with the waits: 2 s, then 10 s quiet), expiry 0 (never stored by APNs), no alert text, no sound, no
    conversation id, no name. (Not a background push: those omit the badge and Apple throttles them to a few an hour.) A correction is
    skipped when the sender has no free capacity: it never takes an alert's place. Then no other for that person for 60 s (a call in that window fires at its end, once).
    - Bounds: at most one silent push per phone per minute; at most 10 000 pending timers (past that, calls are dropped — the next

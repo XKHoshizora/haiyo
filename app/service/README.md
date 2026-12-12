@@ -6155,17 +6155,17 @@ app sets it from sync), corrected soon after a read elsewhere, nothing more:
   none. The badge is a count under every preview choice (at 「只提示有新消息」 too: the system's setting for badges governs it)
   and is inside the 4 KB.
 - **After a read elsewhere** (`POST /api/conversations/:id/read`, after its commit, when the marker moved:
-  `Notifier.badgeMayHaveChanged`): per person, in memory, one timer `BADGE_DEBOUNCE_MS` (5 s) after the first such read (later
+  `Notifier.badgeMayHaveChanged`): per person, in memory, one timer `BADGE_DEBOUNCE_MS` (2 s) after the first such read (later
   reads join it); when it fires, the number is read once (none started past `BADGE_COUNTS_MAX`: skipped, `badge_skipped_busy`)
   and each of the person's phones whose session lasts — not the reading session's, whose app sets its own icon (reads of two
   sessions in one wait: the latest reader's) — gets one badge-only push
   `{"aps": {"badge": <n>}}`: no alert, no sound, no `c`, no `thread-id`, no name; `apns-push-type: alert` (a background push
-  carries no badge and is throttled), the usual topic, `apns-priority: 5`, `apns-expiration: 0` (APNs never stores it), no
+  carries no badge and is throttled), the usual topic, `apns-priority: 10` (delivered at once), `apns-expiration: 0` (APNs never stores it), no
   collapse id. Checked at the send that the phone is still theirs (else `stale`), and sent only while at least half of the
   sender's places are free (never queued, not for a retry either: it never takes a place an alert may need; else
   `badge_skipped_busy`). The route asks after its commit and its answer never depends on it (a failure there is logged, the
   committed `readSeq` answered). Then none for
-  that person for `BADGE_QUIET_MS` (a minute; a read in it is corrected once, at its end): at most one a phone a minute. At
+  that person for `BADGE_QUIET_MS` (10 s; a read in it is corrected once, at its end): at most one a phone every ten seconds. At
   most `BADGE_TIMERS_MAX` (10 000) people are held; past that a read asks for nothing (`badge_dropped_cap`). Nothing is
   persisted (a restart forgets what waits) and no "last number sent" is kept: the next alert or the next open corrects the icon.
 - Not corrected: a request withdrawn or decided, a member removed, a block — the next alert or open does it. A phone that

@@ -342,7 +342,7 @@ describe("part 2: every alert carries the number", () => {
 });
 
 describe("part 3: after a read elsewhere", () => {
-  test("a read on the web: one badge-only push to the phone 5 s later — the number alone, priority 5, never stored — then the counter", async () => {
+  test("a read on the web: one badge-only push to the phone after the short wait — the number alone, priority 10, never stored — then the counter", async () => {
     const { a, b, conversationId } = await pair("web");
     const token = await phone(b);
     const web = await anotherSession(b);
@@ -364,7 +364,7 @@ describe("part 3: after a read elsewhere", () => {
     // One unread message and the pending request: what sync says too. Nothing else: no alert, sound, conversation, thread or name.
     expect(r.body).toBe(JSON.stringify({ aps: { badge: 2 } }));
     expect(await syncNumber(b)).toBe(2);
-    expect([r.headers["apns-push-type"], r.headers["apns-priority"], r.headers["apns-expiration"], r.headers["apns-topic"]]).toEqual(["alert", "5", "0", "org.haiyo.app"]);
+    expect([r.headers["apns-push-type"], r.headers["apns-priority"], r.headers["apns-expiration"], r.headers["apns-topic"]]).toEqual(["alert", "10", "0", "org.haiyo.app"]);
     expect(r.headers["apns-collapse-id"]).toBeUndefined();
     expect(app.push.flush()).toEqual({ sent: 0, removed: 0, present: 0, coalesced: 0, stale: 0, failed: {}, badge_sent: 1 });
     const line = lines.find((l) => l.includes('"metric":"push"'));
@@ -506,7 +506,9 @@ describe("part 3: after a read elsewhere", () => {
     expect(await correction()).toEqual({ outcome: "sent" });
     for (const r of held.splice(0)) r({ status: 200 });
     await Promise.all(two);
-    expect(requests().map((r) => r.headers["apns-priority"])).toEqual(["10", "10", "10", "10", "10", "10", "5"]);
+    // (The correction is the one APNs is told never to store: the last sent, after the six alerts.)
+    expect(requests().map((r) => r.headers["apns-expiration"] === "0")).toEqual([false, false, false, false, false, false, true]);
+    expect(requests().every((r) => r.headers["apns-priority"] === "10")).toBe(true);
     await busy.close();
   });
 

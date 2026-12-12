@@ -62,8 +62,10 @@ export const STOP_WAIT_MS = 5_000;
  * meanwhile is corrected once, at its end). At most `BADGE_TIMERS_MAX` people are held so; past it a read asks for nothing — the
  * next alert or the next open of the app sets the icon.
  */
-export const BADGE_DEBOUNCE_MS = 5_000;
-export const BADGE_QUIET_MS = 60_000;
+// (Tuned on the owner's phone, 2026-12-12: 5 s and a quiet minute at priority 5 felt slow — "为什么就要等1分钟". Two seconds gathers the
+// reads of one glance; ten bounds the pushes a phone gets to six a minute at the very most.)
+export const BADGE_DEBOUNCE_MS = 2_000;
+export const BADGE_QUIET_MS = 10_000;
 export const BADGE_TIMERS_MAX = 10_000;
 /**
  * The most readings of the number in flight at once, alerts' and corrections' together: the number is optional, and its readings must
@@ -938,7 +940,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
 
   /**
    * Part 3, per person (by principal id), in memory: the one timer of their correction — `BADGE_DEBOUNCE_MS` after the read that asked
-   * first, or the end of their quiet minute (`BADGE_QUIET_MS`) after one was made —, whether a read asks for one (`pending`), and the
+   * first, or the end of their quiet spell (`BADGE_QUIET_MS`) after one was made —, whether a read asks for one (`pending`), and the
    * session whose phone is left out (`except`: the latest reading session's). At most `BADGE_TIMERS_MAX` people at a time.
    */
   const corrections = new Map<string, { timer: { clear(): void }; pending: boolean; except: string }>();
@@ -954,7 +956,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     if (apns === null || !ready()) return;
     const held = corrections.get(principalId);
     if (held) {
-      // A read while one waits joins it; one in the quiet minute is corrected once, at its end. The latest reader's phone is spared.
+      // A read while one waits joins it; one in the quiet spell is corrected once, at its end. The latest reader's phone is spared.
       Object.assign(held, { pending: true, except: sessionId });
       return;
     }
@@ -965,7 +967,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     corrections.set(principalId, { pending: true, except: sessionId, timer: setTimer(() => due(principalId), BADGE_DEBOUNCE_MS) });
   }
 
-  /** A person's timer is due: their correction, if one was asked for, and a quiet minute after it; else they are forgotten. */
+  /** A person's timer is due: their correction, if one was asked for, and a quiet spell after it; else they are forgotten. */
   function due(principalId: string): void {
     const held = corrections.get(principalId);
     if (!held) return;
