@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createAgentPort, type DbAgentPort } from "../src/agents/port-impl.ts";
+import { FINAL_LINE } from "../src/agents/runtime/loop.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import { createToolbox, SEARCH_WEB } from "../src/agents/tools/index.ts";
 import type { WebEngine, WebResult } from "../src/agents/tools/web/engine.ts";
@@ -82,6 +83,59 @@ async function world(engine: WebEngine, gateway: Pick<ModelGateway, "stream">, m
 }
 
 describe("a visitor's reply searches the web on the owner's numbers", () => {
+  it("a visitor in a direct chat gets three successive rounds of tools on one admission and one bill", async () => {
+    const engine = fakeEngine();
+    const gateway = scriptedGateway();
+    const w = await world(engine, gateway);
+    // One call per round. Three calls in one request would never test the permission to go on between rounds. Each later request
+    // has to carry every result so far, and the fourth must answer the visitor in the same social conversation.
+    const usage = { inputTokens: 900, outputTokens: 40 };
+    for (const query of [QUERY, "北京 天气", "广州 天气"]) gateway.callTools([{ name: SEARCH_WEB, input: { query } }], { usage });
+    gateway.reply("三地都查过了。", { usage });
+    await w.say(w.visitor, "这三个城市的天气如何？");
+    expect(await w.worker.runOnce()).toBe(true);
+    expect(gateway.calls.map((c) => c.steps?.length ?? 0)).toEqual([0, 1, 2, 3]);
+    expect(gateway.calls.slice(0, 3).every((c) => c.toolChoice !== "none" && c.tools?.some((t) => t.name === SEARCH_WEB))).toBe(true);
+    expect(engine.queries.length).toBe(3);
+    expect((await w.posted()).includes("三地都查过了。")).toBe(true);
+    const run = await w.run();
+    expect(run).toMatchObject({ lane: "others", caller: w.visitor.id, status: "done", hold: "0", searches: 3 });
+    const records = await db.query<{ web: string; charged: string }>(
+      "select web_micro::text as web, (free_micro + balance_micro)::text as charged from usage_records where run_id = $1 and owner_id = $2",
+      [run.id, w.owner.id],
+    );
+    expect(records.rows).toEqual([{ web: String(3n * PRICE), charged: String(3n * PRICE + 4n * (900n * 140n + 40n * 280n)) }]);
+    expect((await db.query("select 1 from usage_records where owner_id = $1", [w.visitor.id])).rowCount).toBe(0);
+  });
+
+  it("when the day fills during a visitor's search the reply finishes without more tools and the next visitor is refused at admission", async () => {
+    // Send in another direct chat while the engine has the first search. A send after settlement would be refused at the trigger,
+    // never testing admission. At this point the search is already paid for and another reply can settle against the same number.
+    let queued = false;
+    const gateway = scriptedGateway().callTools([{ name: SEARCH_WEB, input: { query: QUERY } }]).reply("今天多云。");
+    const engine = fakeEngine(async () => {
+      const send = await api(app, next, "POST", `/api/conversations/${other.conversationId}/messages`, { text: "明天呢？", clientTxn: "next-visitor" });
+      queued = send.status === 201 && (await db.query("select 1 from agent_runs where conversation_id = $1 and status = 'queued'", [other.conversationId])).rowCount === 1;
+      await paidReply(db, { agentId: w.agent.id, ownerId: w.owner.id, conversationId: w.agent.conversationId, lane: "proactive", micro: 300n * POINT });
+    });
+    const w = await world(engine, gateway);
+    const next = await signUp(app, "wsnext");
+    const other = await seedSocial(app, { owner: w.owner, agentId: w.agent.id, visitor: next });
+    await w.say(w.visitor, "今天天气如何？");
+    expect(await w.worker.runOnce()).toBe(true);
+    expect(queued).toBe(true);
+    expect(gateway.calls.map((c) => c.toolChoice === "none" && c.system.endsWith(FINAL_LINE))).toEqual([false, true]);
+    expect(await w.run()).toMatchObject({ status: "done", searches: 1, hold: "0" });
+    expect((await w.posted()).includes("今天多云。")).toBe(true);
+    expect(await w.worker.runOnce()).toBe(true);
+    expect([gateway.calls.length, engine.queries.length]).toEqual([2, 1]);
+    const refused = await db.query("select 1 from agent_runs where conversation_id = $1 and lane = 'others' and status = 'cancelled' and admitted_at is null", [other.conversationId]);
+    expect(refused.rowCount).toBe(1);
+    const read = await api(app, next, "GET", `/api/conversations/${other.conversationId}/messages`);
+    expect(read.json.messages.at(-1).refused?.[0]?.reason).toBe("others_limit");
+    expect(metric("others_limit_refused").filter((m) => m.at === "admission").length).toBe(1);
+  });
+
   it("the price is held before the engine is called; one search; the reply is posted; the points are the owner's, counted in others' use, in the visitor's row", async () => {
     const seen: { before: bigint; during: bigint } = { before: -1n, during: -1n };
     const holdOf = async (conv: string) => BigInt((await db.query<{ h: string }>("select hold_micro::text as h from agent_runs where conversation_id = $1 order by created_at desc limit 1", [conv])).rows[0]!.h);

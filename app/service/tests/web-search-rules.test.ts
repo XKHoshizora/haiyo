@@ -448,6 +448,78 @@ describe("no cap per owner: the points are the bound", () => {
 });
 
 describe("each lane's own budget sees the search: before it is spent, and after", () => {
+  it("a proactive reply can search again with the first round's result and pays for both searches once", async () => {
+    const { owner, agent } = await owned("prtwo");
+    const { g, mia } = await groupWith(owner, "prtwo", [agent.id]);
+    const gateway = scriptedGateway();
+    const engine = fakeEngine();
+    const { worker } = webWorker(gateway, engine);
+    const usage = { inputTokens: 1000, outputTokens: 20 };
+    for (const query of [QUERY, "天津 天气"]) gateway.callTools([{ name: SEARCH_WEB, input: { query } }], { usage });
+    gateway.reply("明天也冷。", { usage });
+    await proactiveRun(agent.id, owner.id, g, mia);
+    expect(await worker.runOnce()).toBe(true);
+    expect(gateway.calls.map((c) => outputs(c).length)).toEqual([0, 1, 2]);
+    expect(gateway.calls[1]!.toolChoice).not.toBe("none");
+    expect(engine.queries.length).toBe(2);
+    const run = await lastRun(agent.id);
+    expect(run).toMatchObject({ lane: "proactive", status: "done", hold: "0", web_searches: 2 });
+    const total = 2n * PRICE + 3n * costOf(usage);
+    expect(await recordOf(run.id)).toMatchObject({ web_micro: String(2n * PRICE), cost: String(total), forgiven: "0" });
+    expect(await othersUseToday(db, app.deps.config, owner.id, new Date(), "proactive")).toBe(total);
+  });
+
+  it("when another reply fills the day during a proactive search the last call still posts and the next proactive reply is refused at admission", async () => {
+    const { owner, agent, own } = await owned("prlast");
+    const { g, mia } = await groupWith(owner, "prlast", [agent.id]);
+    // Settle the other lane only after the first pre-hold. The result can still be used, but the next model request must say
+    // explicitly that searching is over. Queue the next judgement's run directly so the decision belongs to admission.
+    const engine = fakeEngine(async () => {
+      await paidReply(db, { agentId: agent.id, ownerId: owner.id, conversationId: own, lane: "others", micro: 300n * POINT });
+      return { results: RESULTS };
+    });
+    const gateway = scriptedGateway().callTools([{ name: SEARCH_WEB, input: { query: QUERY } }]).reply("明天还会降温。");
+    const { worker } = webWorker(gateway, engine);
+    await proactiveRun(agent.id, owner.id, g, mia);
+    expect(await worker.runOnce()).toBe(true);
+    expect(gateway.calls.map((c) => c.toolChoice === "none" && c.system.endsWith(FINAL_LINE))).toEqual([false, true]);
+    expect(outputs(gateway.calls[1]!).length).toBe(1);
+    const first = await db.query("select 1 from agent_runs where conversation_id = $1 and lane = 'proactive' and status = 'done' and hold_micro = 0 and web_searches = 1", [g]);
+    expect(first.rowCount).toBe(1);
+    expect((await db.query("select 1 from messages where conversation_id = $1 and sender_id = $2 and body ->> 'text' = $3", [g, agent.id, "明天还会降温。"])).rowCount).toBe(1);
+    await proactiveRun(agent.id, owner.id, g, mia);
+    expect((await lastRun(agent.id)).status).toBe("queued");
+    expect(await worker.runOnce()).toBe(true);
+    expect(await lastRun(agent.id)).toMatchObject({ lane: "proactive", status: "cancelled", hold: "0", web_searches: 0 });
+    expect(metricLines("others_limit_refused").filter((m) => m.at === "admission").length).toBe(1);
+    expect([gateway.calls.length, engine.queries.length]).toEqual([2, 1]);
+  });
+
+  it("on a personal model key two paid searches fit beside one nominal chain and the third round cannot buy a third", async () => {
+    const { owner, agent } = await owned("pvmany", "provider");
+    const { g, mia } = await groupWith(owner, "pvmany", [agent.id]);
+    // At eight points the chain counts six exactly once. Two prices fit but three do not. No free points left, so the balance
+    // shows exactly which part was real money. Model usage is deliberately large enough to expose pricing it as a site model.
+    await setFreeUsed(owner.id, FREE_DAY);
+    const before = await balanceOf(owner.id);
+    expect((await api(app, owner, "PUT", "/api/me/others-limits", { points: "8" })).status).toBe(200);
+    const gateway = scriptedGateway();
+    const engine = fakeEngine();
+    const { worker } = webWorker(gateway, engine);
+    for (const query of [QUERY, "天津 天气", "上海 天气"]) gateway.callTools([{ name: SEARCH_WEB, input: { query } }], { usage: { inputTokens: 9000, outputTokens: 400 } });
+    gateway.reply("查到了两地的天气。");
+    await say(mia, g, `@${agent.handle} 天气怎么样？`);
+    expect(await worker.runOnce()).toBe(true);
+    expect(gateway.calls.map((c) => outputs(c).length)).toEqual([0, 1, 2, 3]);
+    expect(outputs(gateway.calls[3]!)[2]?.error === WEB_LANE_BUDGET).toBe(true);
+    expect(engine.queries.length).toBe(2);
+    const run = await lastRun(agent.id);
+    expect(run).toMatchObject({ source: "provider", lane: "others", status: "done", hold: "0", charge_to: null, web_searches: 2 });
+    expect(await recordOf(run.id)).toMatchObject({ free: "0", balance: String(2n * PRICE), web_micro: String(2n * PRICE), forgiven: "0" });
+    expect(before - await balanceOf(owner.id)).toBe(2n * PRICE);
+    expect(await othersUseToday(db, app.deps.config, owner.id, new Date())).toBe(6n * POINT + 2n * PRICE);
+  });
+
   it("someone else's calls: the owner's one number (a provider model's searches and its nominal count both); refused at the pre-hold, the reply goes on", async () => {
     const gateway = scriptedGateway();
     const engine = fakeEngine();
