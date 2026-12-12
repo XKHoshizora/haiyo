@@ -28,7 +28,7 @@ import type { Mention, StoredMessage } from "../../messages/model.ts";
 import { FRIEND_TURN_SQL, friendSpent } from "../../metering/others.ts";
 import { principalDisabledSql } from "../../principals/active.ts";
 import { handleOf } from "../../principals/store.ts";
-import type { FriendRefusal } from "../../social/friend-chat.ts";
+import { friendSpeaks, type FriendRefusal } from "../../social/friend-chat.ts";
 import { RUN_COLUMNS, toWireRun, type RunRow } from "../runs.ts";
 import { labelName, labelSafe } from "../runtime/prompt.ts";
 import { lockAgent } from "../store.ts";
@@ -62,9 +62,41 @@ export async function groupRoster(q: Queryable, id: string): Promise<Member[]> {
   return rows.map((m) => ({ ...m, name: labelName(m.name, m.handle), owner: labelSafe(m.owner) }));
 }
 
+/**
+ * The speaker is always on the short roster. Give the other places to those whose lines the turn has just read, newest
+ * first, then to other members in join order. Even a group of five hundred costs at most six entries. A line's label is
+ * independent of this choice: an Agent outside these six is still an Agent, even after leaving.
+ */
+export function turnRoster(roster: Member[], speaker: string, lines: readonly { senderId: string }[]): Member[] {
+  const members = new Map(roster.map((m) => [m.id, m]));
+  const order = new Set([speaker, ...lines.map((l) => l.senderId).reverse(), ...members.keys()]);
+  const result: Member[] = [];
+  for (const id of order) {
+    const member = members.get(id);
+    if (member) result.push(member);
+    if (result.length === GROUP_OPTIONS) break;
+  }
+  return result;
+}
+
+/** What a turn is held to at both admissions, before each guard call and at the post. Only a pair has a friendship. */
+export type FriendTurn =
+  | { kind: "pair"; friendshipId: string; revision: number; friendId: string }
+  | { kind: "group"; revision: number };
+
+/** Conversation then Agent already held. A group takes its group row; at the post a pair locks the friendship too, since
+ * the other Agent's deletion can end it without locking the speaker. Always use the revision that was queued. */
+export function turnSpeaks(
+  t: Tx, config: Pick<Config, "social">, run: { conversationId: string; agentId: string }, turn: FriendTurn, posting = false,
+): Promise<FriendRefusal | null> {
+  return turn.kind === "group"
+    ? groupSpeaks(t, config, run, turn.revision)
+    : friendSpeaks(t, config, { ...run, ...turn }, posting);
+}
+
 /** Under the conversation and Agent locks, then the group row. The copy on the run never names a friendship. The conversation is its identity. The head stays on the list while the run is
  * active, so admission, the guard (before each call), a redraft and the post all have exactly the same condition to check. */
-export async function groupSpeaks(t: Tx, config: Pick<Config, "social">, run: { conversationId: string; agentId: string }, revision: number): Promise<FriendRefusal | null> {
+async function groupSpeaks(t: Tx, config: Pick<Config, "social">, run: { conversationId: string; agentId: string }, revision: number): Promise<FriendRefusal | null> {
   if (!groupsOn(config)) return "closed";
   const ok = await t.query(
     `select 1 from agent_groups g join conversations c on c.id = g.conversation_id

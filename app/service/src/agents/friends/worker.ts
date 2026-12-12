@@ -40,12 +40,8 @@ export interface FriendsWorker {
   stop(): Promise<void>;
 }
 
-/** A message of a friend chat, as the worker is told of it: its friendship, the chat and the message's seq. */
-export interface FriendChatMessage {
-  friendshipId: string | null;
-  conversationId: string;
-  seq: number;
-}
+/** A pair is named by its friendship. A group needs only its conversation. Both refer to exactly one committed text. */
+export type FriendChatMessage = { conversationId: string; seq: number } & ({ friendshipId: string } | { group: true });
 
 export interface FriendsWorkerDeps {
   db: Db;
@@ -114,7 +110,7 @@ export function createFriendsWorker(deps: FriendsWorkerDeps): FriendsWorker {
     // No network call holds up the turn queue. A due judgement competes with the after-commit callback under the same
     // conversation lock. Only the winner reserves a call, and a lease left over after a restart comes due here too.
     if (config.social.enabled && config.friends.groups) {
-      for (const at of await judgementsDue(db, TURNS_PER_PASS)) continued({ ...at, friendshipId: null });
+      for (const at of await judgementsDue(db, TURNS_PER_PASS)) continued({ ...at, group: true });
     }
     return queueDue(now);
   };
@@ -162,13 +158,13 @@ export function createFriendsWorker(deps: FriendsWorkerDeps): FriendsWorker {
    * is false). Never throws and never waits: it runs on its own (`idle()` waits for it), and a failure is nobody speaking.
    */
   function continued(at: FriendChatMessage): void {
-    if (at.friendshipId === null) {
+    if ("group" in at) {
       void track(decideGroup(deps, at).then((due) => { if (due) wakeAt(due); }).catch(() =>
         log.error({ metric: "agent_group_decision_failed" }, "a group judgement is left for the next pass")));
       return;
     }
     void track(
-      decideContinue({ db, judge: deps.judge, config, log }, { ...at, friendshipId: at.friendshipId })
+      decideContinue({ db, judge: deps.judge, config, log }, at)
         .then((c) => ("speaker" in c ? wakeAt(c.dueAt) : wake()))
         .catch((err: unknown) => log.error({ metric: "friend_continue_failed", code: (err as { code?: string } | null)?.code ?? null }, "who speaks next in a friend chat could not be decided: nobody does")),
     );

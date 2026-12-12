@@ -98,7 +98,8 @@ export async function queueTurn(t: Tx, config: RunLimits & Pick<Config, "friends
   return { queued: { ownerId: agent.ownerId, conversationId, run: toWireRun(made.rows[0]) } };
 }
 
-/** The same place for a pair and a group. The owner's account stays locked through the insert, so two workers cannot each see
+/** The same place for a pair and a group. After the conversation, Agent and friendship or group, take the owner's account
+ * last. It stays locked through the insert, so two workers cannot each see
  * the other's place as free. The settled share is advisory here: admission reserves the actual cost under that same lock. */
 export async function friendRoom(t: Tx, config: RunLimits & Pick<Config, "friends">, ownerId: string): Promise<"spent" | "friend_run" | "visitor" | "pace" | null> {
   await lockAccount(t, ownerId);
@@ -127,6 +128,8 @@ export async function dueTurns(q: Queryable, now: Date | null, limit: number): P
 export interface ChatLine {
   seq: number;
   senderId: string;
+  /** The writer's kind never changes with a later departure, or with who fits on the turn's short roster. */
+  agent: boolean;
   name: string;
   handle: string;
   /** Its text; a message with files adds what was sent, by name alone (a turn is given no file: it has no tool to read one). */
@@ -139,8 +142,8 @@ export interface ChatLine {
  * other conversation). Notices are not messages; an owner's file is shown as its caption and its names.
  */
 export async function chatLines(q: Queryable, conversationId: string, agentId: string, limit: number): Promise<ChatLine[]> {
-  const { rows } = await q.query<{ seq: string; sender_id: string; name: string; handle: string; body: MessageBody }>(
-    `select m.seq::text as seq, m.sender_id, p.display_name as name, ${handleOf("p")} as handle, m.body
+  const { rows } = await q.query<{ seq: string; sender_id: string; agent: boolean; name: string; handle: string; body: MessageBody }>(
+    `select m.seq::text as seq, m.sender_id, p.kind = 'agent' as agent, p.display_name as name, ${handleOf("p")} as handle, m.body
        from messages m ${VISIBLE_JOIN} join principals p on p.id = m.sender_id
       where m.conversation_id = $2 and m.kind in ('text', 'file')
       order by m.seq desc limit $3`,
@@ -150,7 +153,7 @@ export async function chatLines(q: Queryable, conversationId: string, agentId: s
     const files = attachmentsOf(r.body).map((a) => a.name);
     const said = typeof r.body.text === "string" ? r.body.text : "";
     const sent = files.length === 0 ? "" : `（发了文件：${files.join("、")}）`;
-    return { seq: Number(r.seq), senderId: r.sender_id, name: r.name, handle: r.handle, text: said === "" ? sent : sent === "" ? said : `${said}\n${sent}` };
+    return { seq: Number(r.seq), senderId: r.sender_id, agent: r.agent, name: r.name, handle: r.handle, text: said === "" ? sent : sent === "" ? said : `${said}\n${sent}` };
   });
 }
 

@@ -605,3 +605,15 @@ it("a pause racing deletion with a queued turn cannot leave either group waiting
   for (const groupId of [id, other.json.conversationId]) expect((await row(groupId)).waiting).toEqual([y.id, z.id]);
   expect(await app.friends.tick()).toBe(1);
 });
+
+it("a question to a spent Agent alone rests, even when another Agent is free", async () => {
+  const { a, b, x, id, chat, pair } = await group();
+  const paid = await paidReply(db, { agentId: x.id, ownerId: a.id, conversationId: chat, lane: "proactive", micro: 150_000_000n });
+  await db.query("update agent_runs set friendship_id = $2, friendship_revision = 1 where id = $1", [paid, pair]);
+  judge.answer(() => ({ hush: 0, ask_0: 0 }));
+  await say(b, id, `@${x.handle} 你怎么看？`);
+  expect(judge.calls.at(-1)!.questions.map((q) => q.key)).toEqual(["hush", "ask_0"]);
+  expect(await eventCount(id, "friend_idle")).toBe(1);
+  expect((await row(id)).waiting).toEqual([]);
+  expect(await app.friends.tick()).toBe(0);
+});

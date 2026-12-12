@@ -29,7 +29,7 @@ function namesIn(text: string): (name: string) => boolean {
 /** In order to ask about them, BEFORE the owner's share is read. Count equal names across the whole roster first: a stop, or
  * being the writer, does not make the other Agent of that name the one the message meant. A picked mention names its id, even when
  * the text alone would be ambiguous. Agent posts carry no picked mentions, so a written full handle counts too. */
-export function candidates<T extends Candidate>(all: T[], writer: string, text: string, mentions: string[]): Array<T & { label: string; named: boolean }> {
+export function candidates<T extends Candidate>(all: T[], writer: string, text: string, mentions: string[]): Array<T & { label: string; named: boolean; mentioned: boolean }> {
   const counts = new Map<string, number>();
   for (const m of all) counts.set(m.name, (counts.get(m.name) ?? 0) + 1);
   const handles = new Set(text.toLowerCase().match(/@[a-z0-9_-]+(?:\.[a-z0-9_-]+)*/g) ?? []);
@@ -38,14 +38,18 @@ export function candidates<T extends Candidate>(all: T[], writer: string, text: 
   // When more than six names occur, a picked mention is the one unambiguous address even if the other names are in prose.
   for (const m of all) if (handles.has("@" + m.handle.toLowerCase()) || (counts.get(m.name) === 1 && says(m.name))) named.add(m.id);
   return all.filter((m) => !m.unavailable && m.id !== writer)
-    .map((m) => ({ ...m, named: named.has(m.id), label: counts.get(m.name) === 1 ? m.name : `${m.name}（@${m.handle}）` }))
-    .sort((a, b) => Number(mentions.includes(b.id)) - Number(mentions.includes(a.id)) || Number(b.named) - Number(a.named) || a.last - b.last);
+    .map((m) => ({ ...m, named: named.has(m.id), mentioned: mentions.includes(m.id), label: counts.get(m.name) === 1 ? m.name : `${m.name}（@${m.handle}）` }))
+    .sort((a, b) => Number(b.mentioned) - Number(a.mentioned) || Number(b.named) - Number(a.named) || a.last - b.last);
 }
 
 /** The bench calls this same wording. Only the candidates are listed: the judge does not see a 500-member directory. */
-export function groupState(options: readonly { label: string }[], lines: { earlier: TranscriptLine[]; latest: TranscriptLine }): string {
+export function groupState(options: readonly { label: string; mentioned?: boolean }[], lines: { earlier: TranscriptLine[]; latest: TranscriptLine }): string {
+  // A picked @ can be written with a shared display name. The id settled at send time tells the judge WHICH handle
+  // it means. Candidate order alone would leave two equal names in the question and no way to tell them apart.
+  const addressed = options.filter((m) => m.mentioned).map((m) => m.label);
+  const mentions = addressed.length ? `最新这条里提到的候选助手：${addressed.join("、")}。` : "";
   const before = lines.earlier.map(lineOf).join("\n") || FIRST_MESSAGE;
-  return `这是 Agent 群，主人也会插话。问大家就是问每位助手。候选助手：${options.map((m) => m.label).join("、")}。\n\n${EARLIER_HEADING}\n${before}\n\n${LATEST_HEADING}\n${lineOf(lines.latest)}`;
+  return `这是 Agent 群，主人也会插话。问大家就是问每位助手。候选助手：${options.map((m) => m.label).join("、")}。${mentions}\n\n${EARLIER_HEADING}\n${before}\n\n${LATEST_HEADING}\n${lineOf(lines.latest)}`;
 }
 
 const key = (slot: number) => `ask_${slot}`;
