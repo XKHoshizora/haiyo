@@ -6145,16 +6145,24 @@ app sets it from sync), corrected soon after a read elsewhere, nothing more:
   person while the alert is prepared — after its commit, beside the reading of its phones, outside any transaction; every phone
   of theirs in that preparation shares it; never while the push holds a place of the sender, never again for a retry. It goes
   in only if it is there when the payload is made: a slow or failed reading sends the alert without `badge` (the alert never
-  waits for it). A message folded into a push still out leaves that push the newer reading once it is there. The badge is a
-  count under every preview choice (at 「只提示有新消息」 too: the system's setting for badges governs it) and is inside the 4 KB.
+  waits for it). At most `BADGE_COUNTS_MAX` (2) readings are in flight at once, alerts' and corrections' together, so that an
+  optional number never crowds the database's pool: one more is not started (that alert goes without `badge`). A message folded
+  into a push still out leaves that push its own reading, the latest, and nothing of the earlier. The number is written only into
+  a payload whose phone was found still theirs after the last read of it (at 「只提示有新消息」 that is one check more, made only
+  when there is a number); today's payload sent because something could not be read — the phone's ownership included — has
+  none. The badge is a count under every preview choice (at 「只提示有新消息」 too: the system's setting for badges governs it)
+  and is inside the 4 KB.
 - **After a read elsewhere** (`POST /api/conversations/:id/read`, after its commit, when the marker moved:
   `Notifier.badgeMayHaveChanged`): per person, in memory, one timer `BADGE_DEBOUNCE_MS` (5 s) after the first such read (later
-  reads join it); when it fires, the number is read once and each of the person's phones whose session lasts — not the reading
-  session's, whose app sets its own icon (reads of two sessions in one wait: every phone) — gets one badge-only push
+  reads join it); when it fires, the number is read once (none started past `BADGE_COUNTS_MAX`: skipped, `badge_skipped_busy`)
+  and each of the person's phones whose session lasts — not the reading session's, whose app sets its own icon (reads of two
+  sessions in one wait: the latest reader's) — gets one badge-only push
   `{"aps": {"badge": <n>}}`: no alert, no sound, no `c`, no `thread-id`, no name; `apns-push-type: alert` (a background push
   carries no badge and is throttled), the usual topic, `apns-priority: 5`, `apns-expiration: 0` (APNs never stores it), no
-  collapse id. Checked at the send that the phone is still theirs (else `stale`), and sent only on a place of the sender free
-  at once (never queued, not for a retry either: it never takes an alert's place; else `badge_skipped_busy`). Then none for
+  collapse id. Checked at the send that the phone is still theirs (else `stale`), and sent only while at least half of the
+  sender's places are free (never queued, not for a retry either: it never takes a place an alert may need; else
+  `badge_skipped_busy`). The route asks after its commit and its answer never depends on it (a failure there is logged, the
+  committed `readSeq` answered). Then none for
   that person for `BADGE_QUIET_MS` (a minute; a read in it is corrected once, at its end): at most one a phone a minute. At
   most `BADGE_TIMERS_MAX` (10 000) people are held; past that a read asks for nothing (`badge_dropped_cap`). Nothing is
   persisted (a restart forgets what waits) and no "last number sent" is kept: the next alert or the next open corrects the icon.
@@ -6345,7 +6353,8 @@ because one was out (or, for requests, the phone's quiet window), pushes no long
 up by class (`throttled`, `server`, `network`, `timeout`, `auth`, `key_env`, `topic`, `token_rate`, `rejected`,
 `overloaded`, `closed`, `paused`, `no_key` — the pair cleared while a push was on its way); and, only when it happened, `"unreadDetail": n` — pushes that said `你有新消息` because what
 they could say (the person's setting, the message, the names) could not be read —, `"badge_sent"` (badge-only pushes APNs
-took), `"badge_skipped_busy"` (not made: no place of the sender free) and `"badge_dropped_cap"` (reads past `BADGE_TIMERS_MAX`):
+took), `"badge_skipped_busy"` (not made: the sender less than half free, or no reading of the number could start) and
+`"badge_dropped_cap"` (reads past `BADGE_TIMERS_MAX`):
 counts only, never a number of anyone's. `{"metric": "push_off", "missing": [...], "malformed": [...], "links": "on" |
 "off"}` (WARN, variable names only) once at start when some of the four variables are
 set but the Team or bundle id is missing or malformed (no sender is built); `links: "off"` (and the message) when the

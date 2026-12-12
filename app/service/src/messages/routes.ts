@@ -369,7 +369,14 @@ export function registerMessageRoutes(app: FastifyInstance): MessageOperations {
         reads.publish({ conversationId: req.params.id, principalId: me.id, seq: marked.readSeq }, req.log);
       }
       // The number on my phones' icon may be lower now: they are corrected a little later (push/notify.ts), all but this session's.
-      if (marked.readSeq > marked.previous) app.push.badgeMayHaveChanged(me.id, me.sessionId);
+      // The read has committed: nothing of that can fail it.
+      if (marked.readSeq > marked.previous) {
+        try {
+          app.push.badgeMayHaveChanged(me.id, me.sessionId);
+        } catch (err) {
+          req.log.error({ err }, "push: a badge correction could not be asked for");
+        }
+      }
       return { readSeq: marked.readSeq };
     },
   );

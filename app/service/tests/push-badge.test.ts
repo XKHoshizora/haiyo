@@ -3,10 +3,10 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 import { createConversationEvents } from "../src/conversations/events.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../src/messages/model.ts";
 import { createApnsClient, type ApnsClient, type ApnsNotification } from "../src/push/apns.ts";
-import { BADGE_DEBOUNCE_MS, BADGE_QUIET_MS, BADGE_TIMERS_MAX, createNotifier, namedPayload, type Notifier, type NotifierDeps } from "../src/push/notify.ts";
+import { BADGE_COUNTS_MAX, BADGE_DEBOUNCE_MS, BADGE_QUIET_MS, BADGE_TIMERS_MAX, createNotifier, namedPayload, type Notifier, type NotifierDeps, type PushStats } from "../src/push/notify.ts";
 import { PUSH_PAYLOAD_BYTES } from "../src/push/preview.ts";
 import { unreadTotal } from "../src/sync/unread.ts";
-import { api, befriend, cookieHeaderFrom, signIn, signUp, type Actor } from "./helpers/actors.ts";
+import { api, befriend, cookieHeaderFrom, group, signIn, signUp, type Actor } from "./helpers/actors.ts";
 import { fakeApns, type FakeApns } from "./helpers/apns.ts";
 import { testClock, useApp } from "./helpers/harness.ts";
 
@@ -81,6 +81,43 @@ function own(o: Partial<NotifierDeps> = {}) {
     events.publish({ messages: rows.map(toStored), conversations: [] }, app.log);
   };
   return { n, post };
+}
+
+/** A promise and what settles it. */
+function deferred<T>(): { promise: Promise<T>; resolve: (v: T) => void } {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
+}
+
+/** A notifier's counters, added up across `flush`es (each zeroes them): for waiting on one while other work is still out. */
+function tally(n: Notifier): () => Required<Pick<PushStats, "coalesced" | "badge_skipped_busy">> {
+  const sum = { coalesced: 0, badge_skipped_busy: 0 };
+  return () => {
+    const s = n.flush();
+    sum.coalesced += s.coalesced;
+    sum.badge_skipped_busy += s.badge_skipped_busy ?? 0;
+    return sum;
+  };
+}
+
+/** The database, with the phone's ownership check (`stillTheirs`) answered by `answer(i)` at its i-th call (from 1): as stored, none, or a failure. */
+function ownership(answer: (i: number) => "stored" | "none" | "fail") {
+  let i = 0;
+  const wrapped = new Proxy(db, {
+    get(target, prop) {
+      if (prop !== "query") return Reflect.get(target, prop);
+      return (text: unknown, params?: unknown[]) => {
+        if (typeof text === "string" && text.includes("d.token = $2 and d.principal_id = $3")) {
+          const a = answer(++i);
+          if (a === "fail") return Promise.reject(Object.assign(new Error("the phone could not be read"), { code: "57014" }));
+          if (a === "none") return Promise.resolve({ rows: [], rowCount: 0 });
+        }
+        return (target.query as (t: unknown, p?: unknown[]) => Promise<unknown>)(text, params);
+      };
+    },
+  });
+  return { db: wrapped as typeof db, checks: () => i };
 }
 
 /** Two people who are friends, the reader with a pending request from a third (so the number is chat and 通讯录 together). */
@@ -167,6 +204,122 @@ describe("part 2: every alert carries the number", () => {
     expect(JSON.parse(to(token)[0]!.body).aps).toMatchObject({ alert: { body: "新" }, badge: 2 });
     expect(n.flush()).toMatchObject({ sent: 1, coalesced: 1 });
   });
+
+  test("the number goes only into a payload whose phone was found theirs after the last read: never into a failure's", async () => {
+    const { a, b, conversationId } = await pair("owned");
+    const token = await phone(b);
+    const today = { aps: { alert: { title: "Haiyo", body: "你有新消息" }, sound: "default", "thread-id": conversationId }, c: conversationId };
+    const send = async (answer: (i: number) => "stored" | "none" | "fail", number: () => Promise<number> = async () => 5) => {
+      fake.apns!.reset();
+      const o = ownership(answer);
+      const { n, post } = own({ db: o.db, unreadTotal: number });
+      await post(conversationId, a.id, "x");
+      await n.idle();
+      return { bodies: to(token).map((r) => JSON.parse(r.body) as object), checks: o.checks(), stats: n.flush() };
+    };
+    // The default (named): the final check throws after the number was read — today's payload, no number.
+    let got = await send((i) => (i === 2 ? "fail" : "stored"));
+    expect(got.bodies).toEqual([today]);
+    expect(got.stats.unreadDetail).toBe(1);
+    // The first check throws: likewise.
+    got = await send(() => "fail");
+    expect(got.bodies).toEqual([today]);
+    // 只提示有新消息 (the branch a null alert takes too): with a number, a final check after the setting's read, then the number.
+    expect((await api(app, b, "PATCH", "/api/me", { notificationDetail: "none" })).status).toBe(200);
+    got = await send(() => "stored");
+    expect(got.bodies).toEqual([{ ...today, aps: { ...today.aps, badge: 5 } }]);
+    expect(got.checks).toBe(2);
+    // …and a phone found another's at that final check gets nothing.
+    got = await send((i) => (i === 2 ? "none" : "stored"));
+    expect(got.bodies).toEqual([]);
+    expect(got.stats.stale).toBe(1);
+    // Without a number, nothing more is read than before: one check.
+    got = await send(() => "stored", async () => Promise.reject(new Error("no number")));
+    expect(got.bodies).toEqual([today]);
+    expect(got.checks).toBe(1);
+  });
+
+  test(`at most ${BADGE_COUNTS_MAX} readings of the number at once: past that an alert goes without one and a correction is skipped (busy)`, async () => {
+    const a = await signUp(app, "bd_cap_a");
+    const readers = [await signUp(app, "bd_cap_b"), await signUp(app, "bd_cap_c"), await signUp(app, "bd_cap_d")];
+    const g = await group(app, a, "三人", readers);
+    const tokens = new Map<string, string>();
+    for (const r of readers) tokens.set(await phone(r), r.id);
+    await app.push.idle();
+    fake.apns!.reset();
+    const asked: Array<{ who: string; reading: ReturnType<typeof deferred<number>> }> = [];
+    const gate = deferred<void>();
+    const c = testClock();
+    const { n, post } = own({
+      setTimer: c.setTimer,
+      unreadTotal: (who) => {
+        const reading = deferred<number>();
+        asked.push({ who, reading });
+        return reading.promise;
+      },
+      apns: { send: async (x) => (await gate.promise, real!.send(x)), close: async () => {} },
+    });
+    const seen = tally(n);
+    await post(g, a.id, "大家好");
+    await vi.waitFor(() => expect(asked).toHaveLength(BADGE_COUNTS_MAX));
+    // Both readings still out: a correction now is skipped, counted busy (its phone, not the reading session's).
+    n.badgeMayHaveChanged(readers[0]!.id, "the web's session");
+    c.advance(BADGE_DEBOUNCE_MS);
+    await vi.waitFor(() => expect(seen().badge_skipped_busy).toBe(1));
+    expect(asked).toHaveLength(BADGE_COUNTS_MAX);
+    for (const x of asked) x.reading.resolve(4);
+    gate.resolve();
+    await n.idle();
+    expect(requests()).toHaveLength(3);
+    const counted = new Set(asked.map((x) => x.who));
+    for (const r of requests()) {
+      const who = tokens.get(r.path.replace("/3/device/", ""))!;
+      expect([who, badgeOf(r.body)]).toEqual([who, counted.has(who) ? 4 : undefined]);
+    }
+  });
+
+  test("a waiting alert keeps only the latest preparation's badge: 5 000 messages folded into it, then it is made", async () => {
+    const { a, b, conversationId } = await pair("deep");
+    const token = await phone(b);
+    const readings: Array<ReturnType<typeof deferred<number>>> = [];
+    const reached = deferred<void>();
+    const gate = deferred<void>();
+    const events = createConversationEvents();
+    const n = createNotifier({
+      db, presence: app.realtime, conversations: events, log: app.log, missing: [], malformed: [], links: true, everyMs: 0, read: app.deps.config,
+      unreadTotal: () => {
+        const r = deferred<number>();
+        readings.push(r);
+        return r.promise;
+      },
+      apns: { send: async (x) => (reached.resolve(), await gate.promise, real!.send(x)), close: async () => {} },
+    });
+    owned.push(n);
+    const FOLDS = 5_000;
+    const { rows } = await db.query<MessageRow>(
+      `with next as (update conversations set seq = seq + ${FOLDS + 1} where id = $1 returning seq)
+       insert into messages as m (conversation_id, seq, sender_id, kind, body)
+       select $1, next.seq - ${FOLDS + 1} + i, $2, 'text', jsonb_build_object('text', 'm' || i) from next, generate_series(1, ${FOLDS + 1}) as i
+       returning ${MESSAGE_COLUMNS}`,
+      [conversationId, a.id],
+    );
+    const messages = rows.map(toStored).sort((x, y) => x.seq - y.seq);
+    events.publish({ messages: [messages[0]!], conversations: [] }, app.log);
+    await reached.promise;
+    const seen = tally(n);
+    // Each its own preparation, a hundred at a time (the pool is not flooded).
+    for (let at = 1; at <= FOLDS; at += 100) {
+      for (const m of messages.slice(at, at + 100)) events.publish({ messages: [m], conversations: [] }, app.log);
+      await vi.waitFor(() => expect(seen().coalesced).toBe(Math.min(at + 99, FOLDS)), { timeout: 30_000 });
+    }
+    gate.resolve();
+    await vi.waitFor(() => expect(to(token)).toHaveLength(1), { timeout: 30_000 });
+    const p = JSON.parse(to(token)[0]!.body) as { aps: { alert: { body: string }; badge?: number } };
+    expect(p.aps.alert.body).toBe(`m${FOLDS + 1}`);
+    expect(p.aps.badge).toBeUndefined();
+    for (const r of readings) r.resolve(1);
+    await n.idle();
+  }, 180_000);
 
   test("within 4 KB, the badge counted: every rung of a named payload keeps it, the content-free fallback too", () => {
     const c = "00000000-0000-4000-8000-000000000001";
@@ -256,7 +409,7 @@ describe("part 3: after a read elsewhere", () => {
     expect(to(token).map((r) => r.body)).toEqual([JSON.stringify({ aps: { badge: 0 } })]);
   });
 
-  test("the reading session's own phone gets nothing, the person's other phone does; reads of both sessions in one wait tell both", async () => {
+  test("the reading session's own phone gets nothing, the person's other phone does; of two sessions reading in one wait, the latest reader's is spared", async () => {
     const { a, b, conversationId } = await pair("own");
     const mine = await phone(b);
     const b2 = await anotherSession(b);
@@ -276,7 +429,7 @@ describe("part 3: after a read elsewhere", () => {
     await read(b2, conversationId, s3);
     clock.advance(BADGE_DEBOUNCE_MS);
     await app.push.idle();
-    expect(requests().map((r) => r.path).sort()).toEqual([`/3/device/${mine}`, `/3/device/${other}`].sort());
+    expect(requests().map((r) => r.path)).toEqual([`/3/device/${mine}`]);
     // A read that moves nothing asks for nothing.
     clock.advance(BADGE_QUIET_MS * 2);
     fake.apns!.reset();
@@ -318,7 +471,7 @@ describe("part 3: after a read elsewhere", () => {
     expect(requests()).toHaveLength(0);
   });
 
-  test("a correction never takes an alert's place: with no place free at once it is skipped and counted", async () => {
+  test("a correction the sender has no room for is skipped and counted", async () => {
     const { b } = await pair("busy");
     await phone(b);
     const c = testClock();
@@ -329,21 +482,52 @@ describe("part 3: after a read elsewhere", () => {
     expect(n.flush()).toEqual({ sent: 0, removed: 0, present: 0, coalesced: 0, stale: 0, failed: {}, badge_skipped_busy: 1 });
   });
 
-  test("the sender: a badge-only push goes only on a place free at once; an alert would wait for one", async () => {
-    const busy = sender({ maxInFlight: 1, retryDelaysMs: [] });
-    let answer!: (a: { status: number }) => void;
-    fake.apns!.answer({ hold: new Promise((r) => (answer = r)) });
+  test("the sender: a badge-only push takes a place only while half of them are free — an alert arriving after it still gets one", async () => {
+    const busy = sender({ maxInFlight: 4, retryDelaysMs: [] });
     const token = "ab".repeat(32);
-    const alert = busy.send({ token, env: "production", collapseId: "c", payload: JSON.stringify({ aps: { alert: { title: "t", body: "b" } } }) });
-    await fake.apns!.waitFor(1);
-    expect(await busy.send({ token, env: "production", spare: true, payload: JSON.stringify({ aps: { badge: 1 } }) })).toEqual({ outcome: "failed", why: "overloaded" });
-    const queued = busy.send({ token, env: "production", collapseId: "c", payload: JSON.stringify({ aps: { alert: { title: "t", body: "b2" } } }) });
-    answer({ status: 200 });
-    expect(await alert).toEqual({ outcome: "sent" });
-    expect(await queued).toEqual({ outcome: "sent" });
-    expect(requests()).toHaveLength(2);
-    expect(await busy.send({ token, env: "production", spare: true, payload: JSON.stringify({ aps: { badge: 1 } }) })).toEqual({ outcome: "sent" });
+    const alert = (body: string) => busy.send({ token, env: "production", collapseId: "c", payload: JSON.stringify({ aps: { alert: { title: "t", body } } }) });
+    const correction = () => busy.send({ token, env: "production", spare: true, payload: JSON.stringify({ aps: { badge: 1 } }) });
+    const held: Array<(a: { status: number }) => void> = [];
+    const hold = () => ({ hold: new Promise<{ status: number }>((r) => held.push(r)) });
+    // Three of four places in use: the correction is skipped; the alert after it gets the last place at once.
+    fake.apns!.answer(hold(), hold(), hold(), hold());
+    const out = [alert("1"), alert("2"), alert("3")];
+    await fake.apns!.waitFor(3);
+    expect(await correction()).toEqual({ outcome: "failed", why: "overloaded" });
+    out.push(alert("4"));
+    await fake.apns!.waitFor(4);
+    expect(requests()).toHaveLength(4);
+    for (const r of held.splice(0)) r({ status: 200 });
+    for (const o of await Promise.all(out)) expect(o).toEqual({ outcome: "sent" });
+    // Two of four in use: half are free, the correction goes.
+    fake.apns!.answer(hold(), hold());
+    const two = [alert("5"), alert("6")];
+    await fake.apns!.waitFor(6);
+    expect(await correction()).toEqual({ outcome: "sent" });
+    for (const r of held.splice(0)) r({ status: 200 });
+    await Promise.all(two);
+    expect(requests().map((r) => r.headers["apns-priority"])).toEqual(["10", "10", "10", "10", "10", "10", "5"]);
     await busy.close();
+  });
+
+  test("a read whose correction cannot be asked for still answers what it committed", async () => {
+    const { a, b, conversationId } = await pair("throw");
+    const web = await anotherSession(b);
+    const seq = await say(a, conversationId, "一");
+    const asked = app.push.badgeMayHaveChanged;
+    app.push.badgeMayHaveChanged = () => {
+      throw new Error("BADGE-CANARY");
+    };
+    try {
+      const r = await api(app, web, "POST", `/api/conversations/${conversationId}/read`, { seq });
+      expect([r.status, r.json]).toEqual([200, { readSeq: seq }]);
+    } finally {
+      app.push.badgeMayHaveChanged = asked;
+    }
+    expect(await syncNumber(b)).toBe(1); // the pending request alone: the read is stored
+    const line = lines.find((l) => l.includes("BADGE-CANARY"));
+    expect(line).toContain("a badge correction could not be asked for");
+    for (const secret of [b.id, conversationId]) expect(line).not.toContain(secret);
   });
 
   test("at most 10 000 people held (past that a read is dropped and counted); the stop leaves no timer", async () => {

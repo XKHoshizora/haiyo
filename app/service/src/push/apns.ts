@@ -173,8 +173,8 @@ export interface ApnsNotification {
   collapseId?: string;
   /**
    * A badge-only push (push/notify.ts `badgeMayHaveChanged`): `apns-priority: 5` instead of 10 and `apns-expiration: 0` instead of a
-   * day (APNs tries once and never stores it for a phone that is off), and only on a place free at once — never queued, for the first
-   * attempt or a retry: `overloaded` at once instead, so that it never takes an alert's place.
+   * day (APNs tries once and never stores it for a phone that is off), and a place only while at least half of the places are free —
+   * never queued, for the first attempt or a retry: `overloaded` at once instead, so that it never takes a place an alert may need.
    */
   spare?: true;
   /**
@@ -476,13 +476,21 @@ export function createApnsClient(options: ApnsOptions): ApnsClient {
     });
   }
 
-  /** A place: at once while one is free, else in the queue (not a `spare` push: none for it). */
+  /**
+   * A place: at once while one is free, else in the queue. A `spare` push: only while at least half of the places are free (a place
+   * handed over from the queue is in use), never in the queue.
+   */
   async function slot(spare = false): Promise<boolean> {
+    if (spare) {
+      if ((maxInFlight - inFlight) * 2 < maxInFlight) return false;
+      inFlight++;
+      return true;
+    }
     if (inFlight < maxInFlight) {
       inFlight++;
       return true;
     }
-    if (spare || queue.length >= maxQueued) return false;
+    if (queue.length >= maxQueued) return false;
     await new Promise<void>((resolve) => queue.push(resolve));
     return true; // the place is handed over by `release`
   }
