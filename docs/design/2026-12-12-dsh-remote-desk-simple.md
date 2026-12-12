@@ -79,3 +79,39 @@ left waiting; removal of a queued input on stop. Nothing is enabled before these
 1. Offline: wait and deliver (proposed) — or tell them and keep the draft?
 2. Unanswered approval: ten minutes then 拒绝 (proposed) — or wait until answered?
 3. ~~New device step~~ — decided 2026-12-12: none; signed in is enough.
+
+## First review (Codex 6.2, REWORK) — rulings
+
+The surface stands (one switch, one button, waiting, no pairing, the card). What changes:
+
+1. **The invariant, said truthfully.** Not "nobody else's words can ever be in the session" — an owner can paste anyone's words, and a
+   tool can read any file. What we guarantee structurally: **only text the owner typed and sent themselves, in their own chat, is ever
+   handed to the native session as a command.** Nothing a run, an envelope, a 留言 (released or not), a retry, an errand, a group or
+   the plugin's ordinary chat carries can become one, because none of those paths leads to the desk handout.
+2. **The route is chosen once, at send, from the message's structure, and stored on it.** Plain typed text → desk. A quote, forward,
+   file, picked mention or errand chip → ordinary chat (no computer tools), decided BEFORE anything is rendered or flattened. A retry
+   keeps its route.
+3. **A message works in the conversation it was sent in.** At send it freezes: text, request id, the sign-in that sent it, the pairing's
+   generation, the switch's epoch and the topic. If any of those changed by the time the computer takes it (topic reset, re-paired,
+   switch turned off and on), it is not run somewhere else: under the message 「没发出：话题已经换了」 [重新发送]. Same for a second message
+   waiting behind a first.
+4. **Waiting has an end.** A desk message waits as long as an ordinary message to an external Agent does today (12 hours), then
+   「没发出：电脑一直没上线」 [重新发送]. Status lines beside the message, never Agent speech.
+5. **「这次对话都允许」:** DeepSeek Harness has no grant of that scope (per the first draft's citations). The Host remembers the exact
+   (tool, target scope) the owner allowed for this topic and answers the next EXACT match with allowed-once itself, showing the receipt
+   card; anything not an exact match asks. Never for dangerous kinds.
+6. **What DeepSeek Harness is set to, shown at the switch as a fact, not enforced as a rule** (controller's ruling, to be confirmed by
+   the owner): beside the switch, in plain words, 「现在有些操作会先问你」 or 「现在 {name} 不问就能做任何事」 as the app is set. The first
+   draft refused to work in the second mode; we show it and let the owner decide in DeepSeek Harness itself. Cost if wrong: with full
+   access on and the switch on, whoever is signed in can do anything on the computer without a card.
+7. **Kept from the first draft, invisible to the person:** authority rechecked when the computer takes a message; the Host stops by
+   itself when it loses contact (a lease); a decision is bound to the exact frozen arguments shown on the card; command details are
+   purged after settlement; an attempt handed out and not confirmed is 「不确定电脑有没有做」 [查看对话], never silently resent.
+
+## Build order (each slice measured in the owner's app first)
+
+1. **Target and queue** — resume the same session after an app restart; a separate, withdrawable first-in-first-out with one active
+   job; sleep, topic reset, sign-out, switch off.
+2. **Submission and stop** — submit once by request id; competing native input; stop removes a queued input or cancels only its own turn.
+3. **Recording** — crash across turn end; one owner line, one topic boundary; receipts linked to the job.
+4. **Approvals** — the returning handler, one resolver for the computer and the phone; parallel and nested calls; lapse; 这次对话都允许.
