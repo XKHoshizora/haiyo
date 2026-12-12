@@ -26,3 +26,12 @@ export const WHEN_WIRED = [
   "POST /api/mcp/run",
   "GET /api/mcp/run",
 ] as const;
+
+/**
+ * A separate switch: the reply reads belong to the back office's table in the README. They are absent from the
+ * default app too, but wiring the external worker alone must never make a person's usage visible.
+ */
+export const WHEN_ADMIN_WIRED = [
+  "GET /api/admin/people/:id/usage/runs",
+  "GET /api/admin/runs/:id/diagnostics",
+] as const;

@@ -1,4 +1,5 @@
 import { formatPoints, freeUsedToday, siteDayStart } from "../../accounts/store.ts";
+import { runDiagnostics, type RunDiagnostics } from "../../agents/diagnostics.ts";
 import type { Config } from "../../config.ts";
 import type { Tx } from "../../db.ts";
 import { room } from "../../metering/pool.ts";
@@ -202,6 +203,38 @@ export async function personUsage(t: Tx, config: Pick<Config, "siteTimezone">, i
     since: since.toISOString(),
     days: rows.map((r) => ({ day: r.day, runs: r.runs, failed: r.failed, free: formatPoints(BigInt(r.free)), balance: formatPoints(BigInt(r.balance)), forgiven: formatPoints(BigInt(r.forgiven)), memory: formatPoints(BigInt(r.memory)) })),
   };
+}
+
+/**
+ * The reply lines under 用量. The accounting rows already have both the owner and a stable order. Page by that
+ * order even when two settlements have the same timestamp. The id the operator opens is the run's. Keep a line
+ * even when no record arrived: an absent observation is unknown, never a count of zero.
+ */
+export async function personReplies(t: Tx, config: Pick<Config, "siteTimezone">, id: string, o: { before: string | null; limit: number }): Promise<Page<{ id: string; at: string }>> {
+  const since = siteDayStart(new Date(), config.siteTimezone, USAGE_DAYS - 1);
+  const { rows } = await t.query<{ cursor: string; id: string; at: Date }>(
+    `select u.id::text as cursor, u.run_id as id, u.created_at as at
+       from usage_records u join agent_runs r on r.id = u.run_id and r.owner_id = u.owner_id
+      where u.owner_id = $1 and u.created_at >= $2 and u.purpose = 'reply' and u.source in ('site', 'provider')
+        and ($3::bigint is null or u.id < $3) and not exists (select 1 from erasures where principal_id = $1)
+      order by u.id desc limit $4`,
+    [id, since, o.before, o.limit + 1],
+  );
+  const page = rows.slice(0, o.limit);
+  return { rows: page.map((r) => ({ id: r.id, at: r.at.toISOString() })), next: rows.length > o.limit ? page.at(-1)!.cursor : null };
+}
+
+/** A record past its thirty days is already unknown, even if the sweep has yet to run. Never return unchecked jsonb. */
+export async function replyDiagnostics(t: Tx, id: string): Promise<{ diagnostics: RunDiagnostics | null } | null> {
+  const { rows } = await t.query<{ diagnostics: unknown }>(
+    `select case when finished_at > now() - interval '30 days' then diagnostics end as diagnostics
+       from agent_runs r where r.id = $1 and r.purpose = 'reply'
+        and not exists (select 1 from erasures where principal_id = r.owner_id)`,
+    [id],
+  );
+  if (!rows[0]) return null;
+  const record = runDiagnostics.safeParse(rows[0].diagnostics);
+  return { diagnostics: record.success ? record.data : null };
 }
 
 /** 操作记录: one audit row about a person (its target ids name them) — ids, codes and the declared fields, never free text. */

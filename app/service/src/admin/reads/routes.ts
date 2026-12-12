@@ -14,7 +14,7 @@ import { reconcile, witness, writeAudit, type FieldValue } from "../audit.ts";
 import type { OperatorAuth } from "../auth.ts";
 import { can, type Permission } from "../permissions.ts";
 import { requireOperator, type OperatorSession } from "../sessions.ts";
-import { lookupPeople, personAudit, personLedger, personSummary, personUsage, type LookupBy } from "./people.ts";
+import { lookupPeople, personAudit, personLedger, personReplies, personSummary, personUsage, replyDiagnostics, type LookupBy } from "./people.ts";
 import { REPORT_QUEUES, reportPage } from "./reports.ts";
 
 /**
@@ -123,6 +123,22 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
   typed.get("/api/admin/people/:id/usage", { config: surface, schema: { params: personParams, querystring: z.strictObject({}) } }, async (req) => {
     const s = await allowed(req, "people.read");
     return read(s, (t) => personUsage(t, config, req.params.id.toLowerCase()));
+  });
+
+  // The reply lines and the record opened from one of them are part of 用量, with the same permission and read budget.
+  typed.get("/api/admin/people/:id/usage/runs", { config: surface, schema: { params: personParams, querystring: z.strictObject(PAGE) } }, async (req, reply) => {
+    const s = await allowed(req, "people.read");
+    void reply.header("cache-control", "no-store");
+    const id = req.params.id.toLowerCase();
+    return read(s, (t) => personReplies(t, config, id, { before: req.query.before === undefined ? null : String(req.query.before), limit: req.query.limit ?? DEFAULT_LIMIT }));
+  });
+
+  typed.get("/api/admin/runs/:id/diagnostics", { config: surface, schema: { params: z.object({ id: z.uuid() }), querystring: z.strictObject({}) } }, async (req, reply) => {
+    const s = await allowed(req, "people.read");
+    void reply.header("cache-control", "no-store");
+    const record = await read(s, (t) => replyDiagnostics(t, req.params.id.toLowerCase()));
+    if (!record) throw new AppError(404, "not_found");
+    return record;
   });
 
   // 操作记录: `audit.read` alone opens it (§2d).
