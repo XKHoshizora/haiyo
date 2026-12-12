@@ -198,7 +198,7 @@ export type Reserved = { record: PictureRecord } | { refused: "no_points"; freeL
 export async function reserve(
   t: Tx,
   config: Pick<Config, "freeDailyMicro" | "siteTimezone">,
-  o: { ownerId: string; agentId: string; conversationId: string; runId: string; triggerSeq: number; n?: number; subject: string; quote: Quote; fuseMicroUsd: bigint },
+  o: { ownerId: string; agentId: string; conversationId: string; runId: string; triggerSeq: number; greeting?: boolean; n?: number; subject: string; quote: Quote; fuseMicroUsd: bigint },
   now: Date,
 ): Promise<Reserved> {
   const { pots } = await lockPots(t, config, o.ownerId, now);
@@ -206,10 +206,10 @@ export async function reserve(
   if (tool(pots, parts, { run: pictureKey("new"), cls: "AB", x: o.quote.pointsMicro }) === null) return { refused: "no_points", freeLeftMicro: pots.A, balanceMicro: pots.B };
   if (!(await fuseHasRoom(t, siteDay(now, config.siteTimezone), o.quote.costMicroUsd, o.fuseMicroUsd))) return { refused: "site_fuse" };
   const { rows } = await t.query<Row>(
-    `insert into image_generations (owner_id, agent_id, conversation_id, trigger_seq, n, requester_id, run_id, state, model, price_version, reserved_micro, subject)
-     values ($1, $2, $3, $4, $10, $1, $5, 'reserved', $6, $7, $8, $9)
+    `insert into image_generations (owner_id, agent_id, conversation_id, trigger_seq, n, requester_id, run_id, state, model, price_version, reserved_micro, subject, greeting)
+     values ($1, $2, $3, $4, $10, $1, $5, 'reserved', $6, $7, $8, $9, $11)
      returning ${COLUMNS()}`,
-    [o.ownerId, o.agentId, o.conversationId, o.triggerSeq, o.runId, o.quote.model, o.quote.priceVersion, o.quote.pointsMicro.toString(), Array.from(o.subject).slice(0, 30).join(""), o.n ?? 1],
+    [o.ownerId, o.agentId, o.conversationId, o.triggerSeq, o.runId, o.quote.model, o.quote.priceVersion, o.quote.pointsMicro.toString(), Array.from(o.subject).slice(0, 30).join(""), o.n ?? 1, o.greeting === true],
   );
   return { record: toRecord(rows[0]!) };
 }
