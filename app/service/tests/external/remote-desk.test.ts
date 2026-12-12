@@ -100,13 +100,17 @@ describe("a command can only be the plain text of one fresh owner send", () => {
     expect(await count()).toBe(0);
   });
 
-  it("the one resend of an ended line is named after it: a second tap on any screen is the same send, and the line says it was made", async () => {
-    const { owner, base, send, turn, view, count } = await setup();
+  it("the one resend of an ended line is named after it and its chat: a second tap on any screen is the same send, and the line says it was made", async () => {
+    const { owner, agent, base, send, turn, view, count } = await setup();
     await turn(true);
     const first = await send("one");
     await call(owner, "POST", base + "/topic", {});
     expect((await view()).jobs[0]).toMatchObject({ state: "topic", resent: false });
-    const again = () => send(resendTxn(first.json.message.seq), { text: first.json.message.text });
+    // A key naming the line alone (another chat's line of the same number) is not this line's resend.
+    expect(resendTxn(agent.conversationId, first.json.message.seq)).toBe(`resend-${agent.conversationId}-${first.json.message.seq}`);
+    await send(`resend-${first.json.message.seq}`, { fresh: undefined });
+    expect((await view()).jobs[0]).toMatchObject({ state: "topic", resent: false });
+    const again = () => send(resendTxn(agent.conversationId, first.json.message.seq), { text: first.json.message.text });
     const made = await again();
     expect(made.status).toBe(201);
     expect(made.json.message.desk).toBe(true);
@@ -114,7 +118,7 @@ describe("a command can only be the plain text of one fresh owner send", () => {
     expect(repeat.status).toBe(200);
     expect(repeat.json.message.seq).toBe(made.json.message.seq);
     expect(await count()).toBe(2);
-    expect((await view()).jobs.map((j: any) => [j.requestId, j.state, j.resent])).toEqual([["one", "topic", true], [resendTxn(first.json.message.seq), "waiting", false]]);
+    expect((await view()).jobs.map((j: any) => [j.requestId, j.state, j.resent])).toEqual([["one", "topic", true], [resendTxn(agent.conversationId, first.json.message.seq), "waiting", false]]);
   });
 });
 

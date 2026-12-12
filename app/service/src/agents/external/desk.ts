@@ -27,8 +27,9 @@ export function plainDeskInput(input: unknown): boolean {
   return Object.keys(input).every((k) => k === "clientTxn" || k === "text" || k === "fresh" || k === "mentions");
 }
 
-/** The transaction of the one resend of an ended line: named by the line, so a second tap on any screen is the same send. */
-export const resendTxn = (seq: number): string => `resend-${seq}`;
+/** The transaction of the one resend of an ended line: named by the line and its conversation (as the web names it), so a second tap on
+ * any screen is the same send and a resend of chat A can never be taken for one of chat B. (7 + 36 + 1 + 16 characters: within a key.) */
+export const resendTxn = (conversationId: string, seq: number): string => `resend-${conversationId}-${seq}`;
 
 type Target = { agentId: string; ownerId: string; conversationId: string };
 type Binding = { connection_id: string; generation: string; desk_enabled: boolean; desk_epoch: string; desk_counter: string; desk_mode: "ask" | "full" | null };
@@ -255,7 +256,7 @@ export function registerDeskRoutes(app: FastifyInstance, hub: HubControl): void 
       await expireDesk(t, x.agentId, seqs);
       // An ended line's one resend is the owner's message named after it, on whichever screen it was tapped.
       const jobs = await t.query(`select j.seq::text, j.request_id as "requestId", j.state, exists (select 1 from messages m where m.conversation_id = j.conversation_id
-          and m.sender_id = j.owner_id and m.client_txn = 'resend-' || j.seq) as resent from external_desk_jobs j
+          and m.sender_id = j.owner_id and m.client_txn = 'resend-' || j.conversation_id || '-' || j.seq) as resent from external_desk_jobs j
         where j.conversation_id = $1 and j.owner_id = $2 and j.seq = any($3::bigint[]) and j.state <> 'done' order by j.seq`, [x.conversationId, me.id, seqs]);
       return { enabled: b?.desk_enabled ?? false, mode: b?.desk_mode ?? null, jobs: jobs.rows.map((r) => ({ ...r, seq: Number(r.seq) })) };
     });

@@ -92,8 +92,9 @@ export function DeskFact({ desk, name }) {
   return <p className="social-note" role="note">{mode === "full" ? `现在 ${name} 不问就能做任何事` : mode === "ask" ? "现在有些操作会先问你" : "还没读到 DeepSeek Harness 的权限设置。"}</p>;
 }
 
-/** The one resend of an ended line: its key names the line, so a second tap on any screen is the same send (the site answers it). */
-export const resendTxn = (seq) => `resend-${seq}`;
+/** The one resend of an ended line: its key names the line and its conversation, so a second tap on any screen is the same send (the
+ * site answers it), and a failed resend in one chat can never be sent in another under the same key. */
+export const resendTxn = (conversationId, seq) => `resend-${conversationId}-${seq}`;
 
 /** Jobs are addressed by the request id the line was drawn for. A deliberate 重新发送 is a new owner send, once per ended line. No
  * retry of a run or replay of an ambiguous handout is ever offered here. The message stays where it was, including after a topic
@@ -123,7 +124,7 @@ export function DeskLine({ desk, job, msg, name, onJump }) {
     if (busy) return;
     if (action === "look") return onJump(desk.id, msg.seq);
     setBusy(true);
-    const result = action === "send" ? await actions.sendText(desk.id, msg.text, { clientTxn: resendTxn(msg.seq) }) : await actions.controlDesk(desk.id, action, job.requestId);
+    const result = action === "send" ? await actions.sendText(desk.id, msg.text, { clientTxn: resendTxn(desk.id, msg.seq) }) : await actions.controlDesk(desk.id, action, job.requestId);
     setBusy(false);
     if (!result.ok) dispatch({ type: "toast", text: result.text || "暂时没能完成，请稍后再试。" });
     desk.refresh();

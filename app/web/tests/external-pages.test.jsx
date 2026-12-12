@@ -190,7 +190,7 @@ describe("the desk in my own chat", () => {
       await click(within(timeline()).getByText("重新发送"));
       expect(sendMessage).toHaveBeenCalledTimes(1);
       expect(sendMessage.mock.calls[0][0]).toBe(A1);
-      expect(sendMessage.mock.calls[0][1]).toMatchObject({ clientTxn: "resend-2", fresh: true });
+      expect(sendMessage.mock.calls[0][1]).toMatchObject({ clientTxn: `resend-${A1}-2`, fresh: true });
       expect(sendMessage.mock.calls[0][1].text === wire(A1, 2, ME_ID, "在吗").text).toBe(true);
     });
   }
