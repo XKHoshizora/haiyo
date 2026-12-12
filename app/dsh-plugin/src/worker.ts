@@ -67,7 +67,7 @@ if (port !== null && site !== null && dataDir !== null) {
   } catch {
     // the key store says so when it cannot keep a key
   }
-  const app = new WorkerApp({ config: { site, dataDir }, model, defaultRoute, log });
+  const app = new WorkerApp({ config: { site, dataDir }, model, defaultRoute, log, deskWake: (agentId) => send({ op: "desk-wake", agentId }) });
 
   port.on("message", (m: unknown) => {
     if (!isRecord(m) || typeof m.id !== "number") return;

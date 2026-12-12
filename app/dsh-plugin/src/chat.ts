@@ -38,7 +38,8 @@ export const CHAT_READ_PATH = "/api/connector/chat/read";
 export const CHAT_SEND_PATH = "/api/connector/chat/send";
 export const CHAT_SELF_PATH = "/api/connector/chat/self";
 export const CHAT_TURN_PATH = "/api/connector/chat/turn";
-export type ChatPath = typeof CHAT_READ_PATH | typeof CHAT_SEND_PATH | typeof CHAT_SELF_PATH | typeof CHAT_TURN_PATH;
+export const CHAT_DESK_PATH = "/api/connector/chat/desk";
+export type ChatPath = typeof CHAT_DESK_PATH | typeof CHAT_READ_PATH | typeof CHAT_SEND_PATH | typeof CHAT_SELF_PATH | typeof CHAT_TURN_PATH;
 /** One page call's bound: every request it makes (a list of the Agents first included) ends within it. */
 export const CHAT_MS = 10_000;
 
@@ -109,6 +110,9 @@ export function selfOpOf(v: unknown): { agentId: string } | null {
 
 /** One continuation of a desk turn as the main thread asks it: the binding it was made under, and the request's own fields. */
 export interface TurnOp {
+  requestId?: string;
+  end?: "completed" | "stopped" | "failed";
+  last?: boolean;
   connectionId: string;
   generation: number;
   agentId: string;
@@ -125,7 +129,12 @@ const isTurnId = (v: unknown): v is string => typeof v === "string" && v.length 
 export function turnOpOf(v: unknown): TurnOp | null {
   if (!isRecord(v) || !isId(v.connectionId) || !isSeq(v.generation) || !isId(v.agentId) || !isTurnId(v.turn) || !isSeq(v.more)) return null;
   if (typeof v.endedAt !== "string" || typeof v.said !== "string" || (v.answer !== null && typeof v.answer !== "string")) return null;
-  return { connectionId: v.connectionId, generation: v.generation, agentId: v.agentId, turn: v.turn, more: v.more, endedAt: v.endedAt, said: v.said, answer: v.answer };
+  const linked: Partial<TurnOp> = {};
+  if (v.requestId !== undefined) {
+    if (typeof v.requestId !== "string" || typeof v.last !== "boolean" || (v.end !== "completed" && v.end !== "failed" && v.end !== "stopped")) return null;
+    Object.assign(linked, { requestId: v.requestId, end: v.end, last: v.last });
+  }
+  return { ...linked, connectionId: v.connectionId, generation: v.generation, agentId: v.agentId, turn: v.turn, more: v.more, endedAt: v.endedAt, said: v.said, answer: v.answer };
 }
 
 // ---- the requests ------------------------------------------------------------------------------------------------------------------
@@ -213,6 +222,19 @@ export class OwnChat {
     } catch {
       return { refused: "unavailable" };
     }
+  }
+
+  /** The Host alone asks. Resolve the binding once for a new switch, then sign only with that exact key. Never retry a take. */
+  async exchange(payload: unknown): Promise<unknown> {
+    if (!isRecord(payload) || !isId(payload.agentId)) return { refused: "invalid" };
+    const { connectionId, generation, ...fields } = payload;
+    const signal = AbortSignal.timeout(this.o.ms ?? CHAT_MS);
+    const key = connectionId === undefined ? await this.keyFor(payload.agentId, signal)
+      : this.o.keys().find((k) => k.connectionId === connectionId && k.generation === generation);
+    if (!key || typeof key === "string") return { refused: typeof key === "string" ? key : "gone" };
+    const r = await this.post(key, CHAT_DESK_PATH, fields, signal, deskRefusalOf);
+    if (!r.ok) return { refused: r.why };
+    return isRecord(r.body) ? { ...r.body, connectionId: key.connectionId, generation: key.generation } : { refused: "unavailable" };
   }
 
   /**

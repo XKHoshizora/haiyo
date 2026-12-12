@@ -6,7 +6,7 @@ import { createPublicKey, verify, type KeyObject } from "node:crypto";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import { describe, test } from "node:test";
 import { newKey, publicKeyOf, type StoredKey } from "../../connector/src/protocol/key.ts";
-import { CHAT_READ_PATH, CHAT_SELF_PATH, CHAT_SEND_PATH, CHAT_TURN_PATH, chatMessage, OwnChat, readOpOf, refusalOf, sendOpOf, signedBody, type ChatFetch } from "../src/chat.ts";
+import { CHAT_DESK_PATH, CHAT_READ_PATH, CHAT_SELF_PATH, CHAT_SEND_PATH, CHAT_TURN_PATH, chatMessage, OwnChat, readOpOf, refusalOf, sendOpOf, signedBody, type ChatFetch } from "../src/chat.ts";
 import { readAnswerOf, readOutcome, refusalIn, sendOutcome } from "../src/chat-shape.ts";
 import { turnBodyBytes, turnFields } from "../src/desk-wire.ts";
 
@@ -51,6 +51,26 @@ const chat = (keys: StoredKey[], fetch: ChatFetch, over: { ms?: number; log?: (t
   new OwnChat({ site: SITE, keys: () => keys, fetch, now: () => NOW, ...over });
 
 describe("the owner's own chat: the worker's requests", () => {
+  test("a handout poll is signed once on the exact binding and neither an ordinary page send nor another generation can stand in", async () => {
+    const k = keyOf("c-1", 4);
+    const net = network(() => ({ body: { enabled: true, epoch: 1, topic: 0, renewed: false, deliver: null } }));
+    const c = chat([k], net.fetch);
+    const op = { agentId: "a-1", connectionId: k.connectionId, generation: 4, take: true, mode: "ask" };
+    await c.exchange({ ...op, generation: 3 });
+    assert.equal(net.asked.length, 0);
+    await c.exchange(op);
+    assert.equal(net.asked.length, 1);
+    const a = net.asked[0]!;
+    assert.equal(a.init.redirect, "error");
+    assert.ok(signedBy(k, CHAT_DESK_PATH, a.body));
+    assert.ok(!signedBy(k, CHAT_SEND_PATH, a.body));
+    assert.equal(a.payload.take, true);
+    await c.turn({ ...op, requestId: TXN, turn: "s/1", more: 0, endedAt: NOW.toISOString(), said: "1", answer: null, last: true, end: "stopped" });
+    assert.equal(net.asked[1]!.payload.requestId, TXN);
+    assert.equal(net.asked[1]!.payload.last, true);
+    assert.equal(net.asked[1]!.payload.end, "stopped");
+  });
+
   test("the bytes signed are exactly the kind, the path and the payload; the signature holds with the public key the site keeps — for that path only", () => {
     const k = keyOf("11111111-1111-4111-8111-111111111111", 4);
     const body = JSON.parse(signedBody(k, CHAT_READ_PATH, { agentId: "a-1", after: 7 }, NOW)) as { payload: string; sig: string };

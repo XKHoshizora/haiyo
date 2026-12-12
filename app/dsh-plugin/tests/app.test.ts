@@ -58,9 +58,12 @@ describe("the worker's side", () => {
     removeDir(dir);
   });
 
+  let wakes: Array<string | undefined>;
   const app = (claimed: Claimed = { ok: true, check: "123456" }, chatFetch?: ChatFetch) => {
     const m = scriptedModel([says("你好")]);
+    wakes = [];
     const a = new WorkerApp({
+      deskWake: (id) => wakes.push(id),
       config: { site: SITE, dataDir: dir },
       model: m.model,
       defaultRoute: async () => defaultRoute,
@@ -164,6 +167,9 @@ describe("the worker's side", () => {
     assert.equal(auth.version, VERSION);
     site.deliver({ type: "ready", socketSeq: 1, product: "deepseek_harness" });
     assert.equal(value(await a.page("status", {})).online, true);
+    site.deliver({ type: "desk.wake", socketSeq: 0, agentId: "a-1" });
+    site.deliver({ type: "desk.wake", socketSeq: 1, agentId: "a-1" });
+    assert.deepEqual(wakes, [undefined, "a-1"]);
     const offer = (offerId: string, runId: string, billing: string) => ({
       type: "run.offer",
       offerId,

@@ -39,7 +39,9 @@ export type SendingTimes = { firstMs: number; maxMs: number; longMs?: number };
 function waitingOf(v: unknown): WaitingTurn | null {
   if (!isRecord(v) || !isId(v.agentId) || !isId(v.connectionId) || !isSeq(v.generation) || typeof v.turn !== "string" || v.turn === "") return null;
   if (typeof v.endedAt !== "string" || typeof v.said !== "string" || (v.answer !== null && typeof v.answer !== "string") || !isSeq(v.sent)) return null;
-  return { agentId: v.agentId, connectionId: v.connectionId, generation: v.generation, turn: v.turn, endedAt: v.endedAt, said: v.said, answer: v.answer, sent: v.sent };
+  const linked = typeof v.requestId === "string" && (v.end === "completed" || v.end === "failed" || v.end === "stopped")
+    ? { requestId: v.requestId, end: v.end as WireTurn["end"] } : {};
+  return { ...linked, agentId: v.agentId, connectionId: v.connectionId, generation: v.generation, turn: v.turn, endedAt: v.endedAt, said: v.said, answer: v.answer, sent: v.sent };
 }
 
 /** The binding a turn was made under: this Agent on this connection, of this generation. */
