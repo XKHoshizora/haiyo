@@ -271,6 +271,23 @@ const DISABLE_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: s
   ["then null when e.end_cause = ? then ? when e.end_reason = ? then case", "then null when e.end_reason = ? then case", "B3: a person card's close reads the operator's end (errands/store.ts `personCloseSql`)"],
 ];
 const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
+  // One kind of group, slice 1 (owner's ruling 8): the people to alert are decided under the conversation lock, before a change of
+  // seat can overtake the post. Pin both inserts separately, before multiattach T5 turns the person's into the Agent's. Spell out
+  // the subquery here so a later change to the work it does cannot pass by changing the helper too. The seat columns of the sync
+  // and badge reads are off these paths: no sync here, and no phone lookup with push off.
+  ...["$7", "$7, $8"].map((last) => {
+    const before = `${last} from next returning m.id, m.conversation_id, m.seq, m.sender_id, m.kind, m.body, m.client_txn, m.created_at, m.mentions, m.asks_agent`;
+    return [
+      shapeOf(`${before}, array(
+        select ms.id from memberships ms join principals p on p.id = ms.principal_id and p.kind = 'human'
+         where ms.conversation_id = m.conversation_id and ms.principal_id <> m.sender_id
+           and ms.role = 'speaker' and m.seq > greatest(ms.read_seq, greatest(ms.joined_seq, (to_jsonb(ms) ->> 'attention_after_seq')::bigint))
+           and (ms.left_seq is null or m.seq <= ms.left_seq)
+      ) as alert_seats`),
+      before,
+      `one kind of group S1: ${last === "$7" ? "an Agent's" : "a person's"} insert also returns the eligible stays (messages/model.ts insertMessage) — no statement more, no lock more`,
+    ] as const;
+  }),
   // Hardening LOOK2 (migration 131): whether a group reply's prompt carried its Agent's look is written in the admission's one update of
   // its run, and read back by the post's one run read — a column more written, a column more read; no statement more, no lock more (the
   // counts above unchanged). The readers are asked in a statement of their own only for a prompt that carried it: none of these paths.
