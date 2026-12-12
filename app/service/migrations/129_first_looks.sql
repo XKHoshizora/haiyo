@@ -9,7 +9,7 @@ alter table image_generations add constraint image_generations_trigger_seq_check
 
 create table agent_first_looks (
   agent_id uuid primary key references principals (id) on delete cascade,
-  status text not null check (status in ('waiting', 'offered', 'drawing', 'done', 'failed', 'no_points', 'model_cannot_draw', 'unavailable', 'not_set')),
+  status text not null check (status in ('waiting', 'offered', 'drawing', 'done', 'failed', 'no_points', 'model_cannot_draw', 'unavailable', 'not_set', 'superseded')),
   points text,
   offer_seq bigint check (offer_seq > 0),
   run_id uuid references agent_runs (id) on delete cascade,

@@ -138,7 +138,7 @@ describe("a look when I create an Agent", () => {
     expect(createAgent).toHaveBeenCalledTimes(1);
   });
 
-  for (const [status, line] of [["failed", "没画成"], ["no_points", "点数不够"], ["unavailable", "暂时画不了"], ["model_cannot_draw", "当前模型不能画图"], ["not_set", "设为形象"]]) {
+  for (const [status, line] of [["failed", "没画成"], ["no_points", "点数不够"], ["unavailable", "暂时画不了"], ["model_cannot_draw", "当前模型不能画图"], ["not_set", "设为形象"], ["superseded", "保留你的"]]) {
     it(`the Agent stays created with the next step when the answer is ${status}`, async () => {
       const { createAgent } = await open({ api: { getFirstLook: async () => ({ ...agentOf(AG1), firstLook: status }) } });
       await generate();
@@ -149,6 +149,14 @@ describe("a look when I create an Agent", () => {
       expect(createAgent).toHaveBeenCalledTimes(1);
     });
   }
+
+  it("after my own upload or removal meanwhile, the page never sends me to 设为形象 the drawing", async () => {
+    await open({ api: { getFirstLook: async () => ({ ...agentOf(AG1), firstLook: "superseded" }) } });
+    await generate();
+    await create();
+    expect(mainText()).toContain("你已经自己改过形象");
+    expect(mainText()).not.toContain("设为形象");
+  });
 
   it("a lost read can be tried again without a second press to draw or a second creation", async () => {
     const getFirstLook = vi.fn().mockRejectedValueOnce(apiError(503, "busy")).mockResolvedValueOnce({ ...agentOf(AG1), firstLook: "done", look });

@@ -1768,7 +1768,8 @@ for `GET /api/agents`.
 With `?firstLook=1`, also `firstLook` for a first picture requested at creation. While `drawing`, read again. `done`
 means the look was saved (the description has its own job). `no_points`, `unavailable`, `model_cannot_draw` and `failed`
 leave the Agent without that drawing. `not_set` means the paid picture reached chat but its copy did not win. The owner
-can use 设为形象 there. Reading never requests a drawing.
+can use 设为形象 there. `superseded` means the owner set or removed a look of their own meanwhile, which stands.
+Reading never requests a drawing.
 
 Only the first proposal confirmed from an empty persona can leave an invitation in the owner's conversation, and only
 on a site with the judgement model (`JUDGE`): without it there is no invitation at all. The Agent asks in its own voice;

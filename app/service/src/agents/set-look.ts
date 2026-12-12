@@ -74,8 +74,10 @@ export async function finishFirstLooks(app: FastifyInstance, runId?: string): Pr
       if (bytes === null) throw new AppError(409, "look_changed");
       await setLook(app, app.log, row.owner_id, row.agent_id, bytes, row.run_id);
     } catch {
-      await firstLookFailed(db, row.run_id, "not_set");
-      app.log.warn({ metric: "first_look_not_set" }, "a posted drawing could not be set as the first look");
+      // The owner set or removed a look of their own meanwhile: theirs stands, and nothing is left for them to do about it.
+      const own = (await db.query("select 1 from agent_looks where agent_id = $1 limit 1", [row.agent_id])).rowCount !== 0;
+      await firstLookFailed(db, row.run_id, own ? "superseded" : "not_set");
+      if (!own) app.log.warn({ metric: "first_look_not_set" }, "a posted drawing could not be set as the first look");
     }
   }
 }

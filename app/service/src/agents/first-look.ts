@@ -10,7 +10,7 @@ import type { AgentRow } from "./store.ts";
  * message after it answer it, without a timer or a phrase an Agent has to say for us to recognise it. Whether a reply asked,
  * and whether the owner agreed, are the site judge's questions: without a judge there is no invitation at all.
  */
-export const FIRST_LOOK_STATES = ["drawing", "done", "failed", "no_points", "model_cannot_draw", "unavailable", "not_set"] as const;
+export const FIRST_LOOK_STATES = ["drawing", "done", "failed", "no_points", "model_cannot_draw", "unavailable", "not_set", "superseded"] as const;
 export type FirstLookStatus = (typeof FIRST_LOOK_STATES)[number];
 export interface FirstLook {
   status: FirstLookStatus | "waiting" | "offered";

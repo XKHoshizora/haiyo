@@ -164,7 +164,7 @@ describe("a look at creation", () => {
     expect(draws).toBe(1);
   });
 
-  it("uploading and then removing a look while the vendor draws wins over the late picture, even after a sweep", async () => {
+  it("uploading and then removing a look while the vendor draws wins over the late picture, even after a sweep — and says so as the owner's own choice", async () => {
     const a = await created();
     const changes: number[] = [];
     beforeReturn = async () => {
@@ -175,7 +175,7 @@ describe("a look at creation", () => {
     await run();
     expect(changes).toEqual([200, 200]);
     await looks.finishFirstLooks(app);
-    expect((await read(a)).firstLook).toBe("not_set");
+    expect((await read(a)).firstLook).toBe("superseded");
     expect((await read(a)).look).toBeNull();
     expect(await charged()).toBe(1);
     expect(draws).toBe(1);
