@@ -1,6 +1,7 @@
 import { Alert, Button, Modal, Spin } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { useApi } from "../kit/api.js";
+import { forgetKept } from "../kit/CommandDialog.jsx";
 import { operationShort } from "../kit/copy.js";
 import { DecisionDialog } from "../kit/DecisionDialog.jsx";
 
@@ -22,7 +23,13 @@ export function AccountDialog({ person, restore, onReceipt, onClose }) {
   const api = useApi();
   const preview = useQuery({
     queryKey: ["disable-preview", person.id],
-    queryFn: () => api.get(`/api/admin/people/${person.id}/disable-preview`),
+    queryFn: async () => {
+      const found = await api.get(`/api/admin/people/${person.id}/disable-preview`);
+      // Disabled already: a disable of this dialog still kept unanswered (a lost answer) has nothing left to check, and must never be
+      // replayed as the receipt of a later 停用账号 (after a restore).
+      if (found.disabled && found.personId === person.id) forgetKept("person.disable", person.id);
+      return found;
+    },
     enabled: !restore,
     gcTime: 0,
   });

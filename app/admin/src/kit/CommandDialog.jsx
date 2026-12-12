@@ -58,6 +58,12 @@ function clearStored(key) {
   }
 }
 
+/**
+ * Forgets the request of `command` on `target` kept while its answer was awaited, when the screen knows that what it asked has been
+ * done (an account found disabled already): a later dialog then starts afresh instead of offering to check — and replay — it.
+ */
+export const forgetKept = (command, target) => clearStored(storeKey(command, target));
+
 /** `body` without the input fields that are never kept nor sent beside the command (`secretFields`). */
 function withoutSecrets(body, secretFields) {
   if (secretFields.length === 0) return body;

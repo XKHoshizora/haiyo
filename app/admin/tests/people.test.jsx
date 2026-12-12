@@ -235,6 +235,18 @@ describe("停用账号 and 恢复账号", () => {
     expect(server.to("POST", "/api/admin/commands/person.disable")).toHaveLength(0);
   });
 
+  it("a disable whose answer was lost and that went through: once the preview says the account is disabled, the kept request is forgotten, so no later 停用账号 replays it", async () => {
+    const key = `haiyo-admin.operation.person.disable.${MIKA}`;
+    window.sessionStorage.setItem(key, JSON.stringify({ operationId: "55555555-5555-4555-8555-555555555555", input: { personId: MIKA }, reasonCategory: "other" }));
+    const server = peopleServer({ [`GET /api/admin/people/${MIKA}/disable-preview`]: () => ({ json: { personId: MIKA, disabled: true } }) });
+    await openMika(server);
+    click("停用账号");
+    expect(await screen.findByText("这个账号已停用，请刷新个人页。")).toBeTruthy();
+    await waitFor(() => expect(window.sessionStorage.getItem(key)).toBeNull());
+    expect(screen.queryByText("发出去了没有还不确定")).toBeNull();
+    expect(server.to("POST", "/api/admin/commands/person.disable")).toHaveLength(0);
+  });
+
   it.each([false, true])("the account has already changed by the time the proof arrives (restore %s); the receipt and the audit row say so", async (restore) => {
     const command = restore ? "person.restore" : "person.disable";
     const counts = { running: 0, queued: 0, errands: 0 };
