@@ -41,6 +41,15 @@ describe("flip review: the queue's clamp carries the configured lifetime", () =>
     expect(calls.filter((args) => args.length !== 3 || !/lifetimeHours$/.test(args[2]!))).toEqual([]);
   });
 
+  test("an owner interjection and an unread late report pass the caller's clamp even when reports do not go by obligation", () => {
+    // Both queues can take another thread's older turn. A global pin to milestone 1 hides a missing override: check the
+    // two calls themselves, just as for the lifetime above, with no assumption about the constants of the running build.
+    const interjection = code(path.join(src, "agents/runs.ts")).split("async function interjection(")[1]!.split("\n}")[0]!;
+    expect(interjection).toMatch(/\brequeueOnce\([^;]*queueClamp\(config\.errands\.turnsPerSide, built, config\.errands\.lifetimeHours\)/);
+    const unread = code(path.join(src, "errands/engine.ts")).split("async function oweUnread(")[1]!.split("\n}")[0]!;
+    expect(unread).toMatch(/\btakeOwed\(t, \{ agentId, conversationId: e\.conversationId \}, clamp\)/);
+  });
+
   test("errands/deliver.ts: the clamp of a discharge's derivation and its queue names the configured lifetime", () => {
     const lifted = code(path.join(src, "errands/deliver.ts")).split("\n").filter((l) => /\bconst liftedClamp = /.test(l));
     expect(lifted).toHaveLength(1);

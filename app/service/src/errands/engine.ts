@@ -884,9 +884,9 @@ export async function oweUnread(
   const person = isPerson(e) ? { person: true } : {};
   if (!(await unreadInThread(t, { errandId, upTo: Number(run.rows[0]?.covers ?? 0), ...(byObligation ? { byObligation } : {}), ...(side === "target" ? { side } : {}), ...person }))) return null;
   if (!(await oweLate(t, e, config, clamp, side))) return null;
-  // (R1S: under the same clamp — once reports go by obligation a ticket never takes the late one's row.)
+  // The same clamp for selecting as for owing. Even a milestone 1 report must not pick up a lifted turn in its place.
   return (
-    (await takeOwed(t, { agentId, conversationId: e.conversationId }, ...(byObligation ? [clamp] : []))) ??
+    (await takeOwed(t, { agentId, conversationId: e.conversationId }, clamp)) ??
     (side === "target" ? await takeTargetReport(t, { agentId, conversationId: e.conversationId }, clamp) : null)
   );
 }

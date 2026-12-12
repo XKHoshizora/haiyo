@@ -2700,10 +2700,9 @@ async function interjection(t: Tx, conversationId: string, agentIds: readonly st
         await t.query("delete from errand_owed where errand_id = $1 and side = $2 and kind = $3", [e.id, superseded, superseded === "initiator" ? "step" : "answer"]);
         if ((r.errand_step === "step" || r.errand_step === "answer") && side !== acts) continue;
       }
-      // (The clamp, S0b fix round 2 item C: the one override, `queueClamp`, on `ERRANDS.turnsPerSide`; this route's path has no `built`
-      // dependency, so it is the constants — what app.ts passes everywhere.)
-      // (R1S: once reports go by obligation, the lane's `built` — `takeOwed` then never takes a report obligation's row of an older errand.)
-      const again = await requeueOnce(t, e.id, side, owedOf({ step: r.errand_step, report: r.errand_report }, e), { free: true, ...queueClamp(config.errands.turnsPerSide, byObligation ? built : undefined, config.errands.lifetimeHours) });
+      // The queue can take an older thread's turn. Keep the caller's clamp even on the milestone 1 path: leaving it out
+      // would ask this build's constants, which may allow the very step the caller held back.
+      const again = await requeueOnce(t, e.id, side, owedOf({ step: r.errand_step, report: r.errand_report }, e), { free: true, ...queueClamp(config.errands.turnsPerSide, built, config.errands.lifetimeHours) });
       if (again === "deferred" || again === "spent") continue;
       // What `requeueOnce` queued may be an older errand's turn of the same Agent: that one consumes nothing of this act.
       if (external) await consumeInterjection(t, again.run.id);
