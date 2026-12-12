@@ -303,9 +303,12 @@ export async function readXlsx(zip: Zip, out: Emitter): Promise<void> {
           case "row": {
             if (rowHidden || values.size === 0) break;
             const last = Math.max(...values.keys());
-            let line = String(row);
-            for (let c = 1; c <= last; c++) if (!columnHidden(c)) line += `\t${oneLine(values.get(c) ?? "")}`;
-            out.emit(`${line}\n`);
+            // A few bytes in each cell can point at the same very long shared string. Building an escaped line first
+            // multiplies that string by the width of the row before the page counter gets any say. Let it stop us at
+            // any field, keeping the tabs for the empty places and the very same line ending across page boundaries.
+            out.emit(String(row));
+            for (let c = 1; c <= last; c++) if (!columnHidden(c)) out.emit(`\t${oneLine(values.get(c) ?? "")}`);
+            out.emit("\n");
             break;
           }
         }

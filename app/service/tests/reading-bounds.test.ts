@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { CHILD_DEADLINE_MS, CHILD_MEMORY_BYTES, childScript, runChild } from "../src/attachments/reading/launch.ts";
 import { Emitter, ReadError, Stop, XML_MAX_DEPTH, XML_MAX_TAG, XmlScanner, type XmlEvents } from "../src/attachments/reading/scan.ts";
+import { readXlsx } from "../src/attachments/reading/xlsx.ts";
 import { inflated, readZip, ZIP_MAX_ENTRIES, ZIP_MAX_INFLATED } from "../src/attachments/reading/zip.ts";
-import { deflatedFill, docx, docxBomb, doctypeBomb, documentXml, manyEntries, pptxDeep, xlsxRows, xlsxSharedStrings, zip } from "./fixtures/reading/make.ts";
+import { deflatedFill, docx, docxBomb, doctypeBomb, documentXml, manyEntries, pptxDeep, xlsx, xlsxRows, xlsxSharedStrings, zip } from "./fixtures/reading/make.ts";
 
 /**
  * Every bound of design 2026-12-09 §4 counted before what it limits (T3), and a bomb per format through the real child: each is
@@ -137,6 +138,27 @@ describe("the counting scanner", () => {
 });
 
 describe("the page's characters", () => {
+  it("a repeated shared string reaches the page counter one field at a time, even within a single row", async () => {
+    // Measure what the reader hands over, since even building the whole row and then cutting it to size gives the right
+    // first page on a small file. A real row can refer to the same large string thousands of times.
+    class Measured extends Emitter {
+      largest = 0;
+      override emit(raw: string): void {
+        this.largest = Math.max(this.largest, raw.length);
+        super.emit(raw);
+      }
+    }
+    const out = new Measured(0, 16);
+    const field = "x".repeat(128);
+    const file = xlsx({
+      sheets: [{ name: "1", xml: `<sheetData><row r="1">${'<c t="s"><v>0</v></c>'.repeat(64)}</row></sheetData>` }],
+      shared: [field],
+    });
+    await expect(readXlsx(readZip(file), out)).rejects.toBeInstanceOf(Stop);
+    expect(out.count).toBe(16);
+    expect(out.largest).toBeLessThanOrEqual(field.length + 1);
+  });
+
   it("[from, chars) of the text, counted in code points after what message text may not hold is taken out; one more past chars stops", () => {
     const out = new Emitter(2, 6);
     out.emit("ab");
