@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { unreadTotal } from "../src/sync/unread.ts";
-import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
+import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { seedSocial, SOCIAL_ON } from "./helpers/social.ts";
@@ -48,6 +48,39 @@ it("sums the conversations and both kinds of incoming requests, leaving out my o
   await check(me, 3);
   await db.query("update agent_contacts set since = now() - interval '2 days', until = now() - interval '1 day' where agent_id = $1", [agent.id]);
   await check(me, 2);
+});
+
+it("the same group asks its member for a read and gives its watcher only the latest mark, on both ways of fetching the row", async () => {
+  const sender = await signUp(app, "seat_sender");
+  const member = await signUp(app, "seat_member");
+  const watcher = await signUp(app, "seat_watcher");
+  const id = await group(app, sender, "群聊", [member, watcher]);
+  // The old entrance cannot make this arrangement. Give two people the very same history, including a
+  // message before the point from which attention starts, so neither type nor visibility can stand in for a seat.
+  await post(id, sender.id);
+  await db.query(`update memberships set role = case when principal_id = $2 then 'observer' else role end,
+                  attention_after_seq = (select seq from conversations where id = $1), seat_version = 2
+                  where conversation_id = $1`, [id, watcher.id]);
+  const floor = Number((await db.query("select seq from conversations where id = $1", [id])).rows[0].seq);
+  await post(id, sender.id);
+  await post(id, sender.id);
+  await post(id, sender.id, { ack: true });
+  const asker = await signUp(app, "seat_asker");
+  for (const who of [member, watcher]) {
+    expect((await api(app, asker, "POST", "/api/friend-requests", { handle: who.handle })).status).toBe(201);
+    const row = async (n: number, latest: number, readSeq: number) => {
+      const chat = who === watcher ? 0 : n;
+      const entry = (await check(who, chat + 1)).find((c) => c.id === id);
+      expect(entry).toMatchObject({ myRole: who === watcher ? "observer" : "speaker", unread: chat, readSeq,
+        seatVersion: 2, attentionAfterSeq: floor, ...(who === watcher ? { watchSeq: latest } : {}) });
+      expect((await api(app, who, "GET", `/api/conversations/${id}`)).json).toEqual(entry);
+    };
+    await row(2, floor + 2, 0);
+    for (const seq of [floor, floor + 1, floor + 2]) {
+      expect((await api(app, who, "POST", `/api/conversations/${id}/read`, { seq })).status).toBe(200);
+      await row(Math.min(2, floor + 2 - seq), seq === floor + 2 ? 0 : floor + 2, seq);
+    }
+  }
 });
 
 it("the owner can still see unread inside a watched pair and a deleted Agent's chat without either asking for attention", async () => {

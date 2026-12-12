@@ -46,6 +46,10 @@ export const conversationEntrySchema = z.object({
   members: z.array(z.object({ id: z.string(), role, isCreator: z.boolean() })),
   lastSeq: z.number(),
   readSeq: z.number(),
+  joinedSeq: z.number().optional(),
+  seatVersion: z.number().optional(),
+  attentionAfterSeq: z.number().optional(),
+  watchSeq: z.number().optional(),
   unread: z.number(),
   peerReadSeq: z.number().optional(),
   // The caller's own open whispers there, when there are any (src/whispers/).
