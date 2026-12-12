@@ -373,6 +373,26 @@ function unreadAfterReading(conv, list, state, oldRead, newRead) {
   return Math.max(0, conv.unread - nowRead);
 }
 
+/**
+ * Give a fresh conversation object the attention due for the whole stretch its position just passed.
+ * A page around a search hit can beat the socket, even across a gap. When a push or my own send fills
+ * that gap, advance also passes the messages already here. Their pushes will be duplicates. Walk back
+ * through just that part of the sorted list, leaving out anything the seat's snapshot already counted.
+ */
+function countArrivals(conv, list, state, after) {
+  const floor = Math.max(after, conv.countedThrough ?? 0);
+  if (conv.position <= floor) return;
+  for (let i = list.length - 1; i >= 0 && list[i].seq > floor; i--) {
+    const m = list[i];
+    if (m.seq > conv.position || !asksForAttention(conv, m, state, conv.readSeq)) continue;
+    if (watchesGroup(conv)) {
+      conv.watchSeq = m.seq;
+      return;
+    }
+    conv.unread++;
+  }
+}
+
 /** Fill a fresh conversation from the snapshot, allowing for a read or live messages already ahead
  * of it on this device. Full sync and a seat change both keep those messages in the history, so they
  * must both include them in the reading too: a second push for one will be discarded as a duplicate. */
@@ -383,12 +403,7 @@ function takeReading(conv, entry, list, state) {
   conv.watchSeq = watching ? entry.watchSeq ?? (entry.unread > 0 ? entry.lastSeq : 0) : 0;
   conv.countedThrough = entry.lastSeq;
   if (conv.readSeq > entry.readSeq) conv.unread = unreadAfterReading(conv, list, state, entry.readSeq, conv.readSeq);
-  if (conv.position <= entry.lastSeq) return;
-  for (const m of list) {
-    if (m.seq <= entry.lastSeq || !asksForAttention(conv, m, state, conv.readSeq)) continue;
-    if (watching) conv.watchSeq = m.seq;
-    else conv.unread++;
-  }
+  countArrivals(conv, list, state, entry.lastSeq);
 }
 
 function metadata(entry) {
@@ -881,10 +896,7 @@ export function applyMessage(state, wire, { pushed = true } = {}) {
   const list = mergeBySeq(state.messages[id] ?? [], withoutOthersPrivate(state, conv.type, [wire]));
   const position = advance(list, wire.seq);
   const updated = { ...conv, position, lastSeq: Math.max(conv.lastSeq, position) };
-  if (wire.seq > (conv.countedThrough ?? 0) && asksForAttention(conv, wire, state, conv.readSeq)) {
-    if (watchesGroup(conv)) updated.watchSeq = wire.seq;
-    else updated.unread++;
-  }
+  countArrivals(updated, list, state, conv.position);
   const next = notePosted(putConversation(state, updated, list), id, [wire], pushed);
   // (Only a push is in order with the run pushes: a catch-up page may hold a leave from before the Agent came back.)
   return { state: awaitOpening(settleFailedAlbums(pushed ? dropLeaver(next, id, wire) : next, id), conv, wire) };
@@ -1058,11 +1070,9 @@ function attachWindow(state, conv, win) {
   const list = mergeBySeq(held, win.messages);
   const position = advance(list, conv.position);
   const reachesOlder = held.length === 0 || (win.messages[0] && win.messages[0].seq <= held[0].seq);
-  const next = putConversation(
-    state,
-    { ...conv, position, lastSeq: Math.max(conv.lastSeq, position), hasOlder: reachesOlder ? win.hasOlder : conv.hasOlder },
-    list,
-  );
+  const updated = { ...conv, position, lastSeq: Math.max(conv.lastSeq, position), hasOlder: reachesOlder ? win.hasOlder : conv.hasOlder };
+  countArrivals(updated, list, state, conv.position);
+  const next = putConversation(state, updated, list);
   return { ...next, windows: without(next.windows, conv.id) };
 }
 
@@ -1210,7 +1220,9 @@ export function applyPosted(state, wire) {
   if (!conv) return state;
   const list = mergeBySeq(state.messages[wire.conversationId] ?? [], withoutOthersPrivate(state, conv.type, [wire]));
   const position = wire.seq === conv.position + 1 ? advance(list, wire.seq) : conv.position;
-  return putConversation(state, { ...conv, position, lastSeq: Math.max(conv.lastSeq, wire.seq) }, list);
+  const updated = { ...conv, position, lastSeq: Math.max(conv.lastSeq, wire.seq, position) };
+  countArrivals(updated, list, state, conv.position);
+  return putConversation(state, updated, list);
 }
 
 export function markFailed(state, clientTxn, error) {

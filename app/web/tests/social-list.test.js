@@ -110,6 +110,26 @@ describe("the main list and the unread total", () => {
       }
     });
 
+    it(`a search page that gets ahead of the pushes gives a member one count and a watcher one mark (${type})`, () => {
+      const id = sid(1);
+      for (const role of ["speaker", "observer"]) {
+        const chat = entry(id, role, { readSeq: 4, unread: 0, watchSeq: 0 });
+        const s = M.applySync(M.initial(), syncOf([chat], [wire(id, 4, ANN)], PEOPLE));
+        const ahead = [wire(id, 6, ANN), wire(id, 7, AG1, "", { ack: true })];
+        // The page can meet the last held message straight away or sit beyond a hole until the fifth
+        // message arrives. That one is mine: what asks for attention in all three orders is only the sixth.
+        const fifth = wire(id, 5, ME_ID);
+        const jump = (messages) => M.openWindow(s, id, { messages }, { focusSeq: 6, n: 1 });
+        const gap = jump(ahead);
+        expect(gap.conversations[id]).toMatchObject({ position: 4, unread: 0, watchSeq: 0 });
+        for (const next of [jump([fifth, ...ahead]), M.applyMessage(gap, fifth).state, M.applyPosted(gap, fifth)]) {
+          const reading = { position: 7, unread: role === "speaker" ? 1 : 0, watchSeq: role === "observer" ? 6 : 0 };
+          expect(next.conversations[id]).toMatchObject(reading);
+          expect(M.applyMessage(next, ahead[0]).state.conversations[id]).toMatchObject(reading);
+        }
+      }
+    });
+
     it(`reads, catch-up and a failed read respect the seat, including a promotion with the same history (${type})`, () => {
       const id = sid(1);
       const watcher = entry(id, "observer", { unread: 0, watchSeq: 4 });
