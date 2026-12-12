@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { ABILITIES, catalogReadme, catalogSummary, diffCatalog, formatCatalog, guardCatalog, guardProviders, reduceCatalog, type CatalogEntry } from "../scripts/update-model-catalog.mjs";
+import { ABILITIES, catalogReadme, catalogSummary, diffCatalog, formatCatalog, guardCatalog, guardProviders, reduceCatalog, reduceProviders, type CatalogEntry } from "../scripts/update-model-catalog.mjs";
 
 /**
  * The vendored models.dev snapshot (src/providers/model-catalog.json): how the update script reduces the two catalogue
@@ -120,6 +120,17 @@ describe("reduceCatalog (the update script)", () => {
     });
     expect(got.map((e) => [e.lab.length, e.id.length])).toEqual([[4, 4], [100, 100]]);
     expect(catalogSummary([], got).split("\n")).toHaveLength(5);
+  });
+
+  it("writes both snapshots byte for byte as before the service began refreshing them", () => {
+    // Pin the bytes separately from the reducer: comparing two runs of the same function would miss a change of
+    // key order, omitted fields, sorting or line endings that rewrote the whole snapshot on the next daily update.
+    const api = { lab: { api: "https://API.example.org/v1", models: { z: {}, A: { reasoning_options: effort("max", "low") } } } };
+    const models = { "lab/z": {}, "lab/A": { name: "A", reasoning: true, tool_call: true, modalities: { input: ["text", "image", "pdf", "audio"], output: ["text", "video"] }, limit: { context: 12345 } } };
+    expect(formatCatalog(reduceCatalog(models, api))).toBe(
+      '[\n  {"id":"a","lab":"lab","name":"A","vision":true,"pdf":true,"reasoning":true,"chat":true,"contextTokens":12345,"reasoningLevels":["low","max"],"tools":true,"audioIn":true,"videoOut":true},\n  {"id":"z","lab":"lab","name":"z","vision":false,"pdf":false,"reasoning":false,"chat":false}\n]\n',
+    );
+    expect(formatCatalog(reduceProviders(api))).toBe('[\n  {"id":"lab","hosts":["api.example.org"],"models":["A","z"]}\n]\n');
   });
 
   it("writes one entry per line, and a README with the source, date, licence and count", () => {
