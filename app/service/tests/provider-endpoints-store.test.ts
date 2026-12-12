@@ -201,6 +201,26 @@ describe("the listing snapshot and applying a sync", () => {
   const CHAT = "https://relay.example.com/v1";
   const CLAUDE = "https://claude.example.net/v1";
 
+  it("a list already stored cannot be applied after a key save, and a fresh list never reuses that revision", async () => {
+    const owner = await signUp(app, "listedagain");
+    const made = await create(owner, { main, interfaces: ["openai_chat"] });
+    const snapshot: ListingSnapshot = { entries: [], reads: [{ protocols: ["openai_chat"], address: CHAT, listed: true }] };
+    const read = () => db.tx((t) => storeListing(t, owner.id, made.id, snapshot));
+    const rev = await read();
+    // A change of key cannot also spend a listing made with its predecessor. The whole edit fails, so the
+    // old revision still works on its own, until a separate key save retires it.
+    const before = await stored(made.id);
+    expect(await refusal(update(owner, made.id, { apiKey: "k".repeat(24), listingRev: rev }))).toMatchObject({ status: 409, code: "listing_stale" });
+    expect(JSON.stringify(await stored(made.id)) === JSON.stringify(before)).toBe(true);
+    expect((await update(owner, made.id, { listingRev: rev })).listingRev).toBe(rev);
+    await update(owner, made.id, { apiKey: "a".repeat(24) });
+    expect((await readListing(db, owner.id, made.id))?.snapshot).toBeNull();
+    expect(await refusal(update(owner, made.id, { listingRev: rev }))).toMatchObject({ status: 409, code: "listing_stale" });
+    const next = await read();
+    expect(next).toBeGreaterThan(rev);
+    expect((await update(owner, made.id, { listingRev: next })).listingRev).toBe(next);
+  });
+
   it("each snapshot is a new revision; a stale listingRev is 409 listing_stale and nothing is written", async () => {
     const owner = await signUp(app, "pe_stale");
     const made = await create(owner, { main, interfaces: ["openai_chat"], models: [model("old")] });

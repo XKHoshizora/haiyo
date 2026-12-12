@@ -464,6 +464,9 @@ export async function updateProvider(t: Tx, ownerId: string, id: string, patch: 
 
   let models = patch.models?.map((m) => mergeModel(m, current.models.find((c) => c.name === m.name))) ?? current.models;
   if (patch.listingRev !== undefined) {
+    // The snapshot was read with the locked row's current key. Even a re-entry saves a new key stamp.
+    // Refuse the whole edit before applying any sources, just as for a listing that lost a race with a key save.
+    if (patch.apiKey !== undefined) throw new AppError(409, "listing_stale");
     const listing = await readListing(t, ownerId, id);
     // Read at addresses the provider will not have after this edit (an address edit since, or in this one): stale too.
     if (listing === null || listing.snapshot === null || listing.rev !== patch.listingRev || !snapshotFits(listing.snapshot, endpoints)) {
@@ -483,7 +486,10 @@ export async function updateProvider(t: Tx, ownerId: string, id: string, patch: 
     ),
   );
   if (patch.apiKey !== undefined) {
-    await t.query("update providers set key_cipher = $2, key_last4 = $3 where id = $1", [id, sealKey(patch.apiKey, secret, { ownerId, providerId: current.id }), lastFour(patch.apiKey)]);
+    // The stamp protects the read until storeListing. Once stored, that snapshot belongs to this saving of
+    // the key too: forget it on the same locked write, even on a re-entry of the same key. Keep the revision
+    // counter so the next read cannot revive an older tab's choice.
+    await t.query("update providers set key_cipher = $2, key_last4 = $3, listing = null where id = $1", [id, sealKey(patch.apiKey, secret, { ownerId, providerId: current.id }), lastFour(patch.apiKey)]);
   }
   await writeEndpoints(t, id, endpoints);
   return (await readOwned(t, ownerId, id))!;

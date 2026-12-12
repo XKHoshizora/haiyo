@@ -1506,6 +1506,15 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     if (ownChanges.length > 0) patch.overrides = ownChanges.map((p) => ({ protocol: p, baseUrl: ownOf(p) }));
     const list = models.map(wireModel);
     if (listChanged(list, provider.models)) patch.models = list;
+    // The saved key is the only one Sync can list with. Reading again before this save would only give us
+    // another revision for the old key. Leave the typed key and unrelated edits in place for the owner's next
+    // press, and take out just the additions whose sources the service could no longer confirm.
+    if (keyRef.current.value.trim() && listingWaits()) {
+      dropRev();
+      dropModels(fromListing().map((m) => m.name));
+      setRefusal({ code: "listing_stale", text: "旧密钥下的同步结果已清除。请先保存新密钥，再重新同步模型。" });
+      return;
+    }
     let rev = pendingRev;
     // Names from a listing whose revision no longer waits (its list could not be read again): it is read again first. A save that
     // moves an address cannot carry them (`recoverListing`); a read that fails, or no longer lists some of them, stops here and says so.

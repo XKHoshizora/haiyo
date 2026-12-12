@@ -3439,7 +3439,8 @@ snapshot (`providers.listing`: every name with where it was listed, and every ad
 new revision each time (`providers.listing_rev`). Where a model was listed (`sources`) is set by the service alone, from
 that snapshot, when a sync is applied: on every saved model whose name is in it, new or not. A source from an address
 that gave no list this time is kept; one from an address the provider no longer reads goes. A client never sends
-sources. A sync applied with a revision that is not the stored one, or read at addresses the provider no longer has, is
+sources. Saving the key again clears the stored snapshot and keeps the revision counter. A save with both
+`apiKey` and `listingRev` is refused. Save the key first and read a new list. A later sync using the old snapshot, a revision other than the stored one or a list read at addresses the provider no longer has is
 409 `listing_stale`, and nothing is written.
 
 **Destination changes are confirmed** (`destinationChanges`, `src/providers/store.ts`). A `PATCH` or a refresh that would

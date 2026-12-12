@@ -2348,6 +2348,22 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
         expect(app.api.patchProvider).toHaveBeenCalledWith(P1, { models: [SOL, BLEND], listingRev: 3 });
       });
 
+      it("a new key leaves the old list behind before saving and keeps the other edits", async () => {
+        const listProviderModels = vi.fn(async () => answer(3));
+        const app = await openSync({ listProviderModels });
+        await addBlend();
+        await closeDialog();
+        fireEvent.change(keyBox(), { target: { value: KEY } });
+        await save();
+        expect(app.api.patchProvider.mock.calls.length).toBe(0);
+        expect(listProviderModels.mock.calls.length).toBe(1);
+        expect(mainText().includes("请先保存新密钥")).toBe(true);
+        expect(modelNames().length).toBe(1);
+        await save();
+        expect(app.api.patchProvider.mock.calls.length).toBe(1);
+        expect(Object.keys(app.api.patchProvider.mock.calls[0][1])).toEqual(["apiKey"]);
+      });
+
       it("the same after Back and Forward: the revision waits with the draft", async () => {
         const stepHistory = (move) =>
           act(async () => {
