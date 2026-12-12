@@ -9,7 +9,9 @@ import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { plainPng } from "./helpers/images.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
+import { grant } from "./helpers/metering.ts";
 import { scriptedGateway } from "./helpers/models.ts";
+import { providerBody } from "./helpers/providers.ts";
 
 /**
  * The two doors to a first picture meet at the real post. Count the vendor calls and the ledger rows independently: a second
@@ -110,6 +112,97 @@ async function interviewing() {
 const charged = async () => (await db.query("select 1 from image_generations where state = 'captured' and balance_micro + free_micro = 25000000")).rowCount;
 
 describe("a look at creation", () => {
+  it("the owner cannot ask for a failed greeting picture again through the chat card", async () => {
+    const a = await created();
+    // A vendor failure would normally make a retryable card. The greeting has no owner message to draw for: its zero is for
+    // the ledger alone. Check both what the page receives and what a request naming the real reply can buy without the page.
+    vendorDown = true;
+    picture();
+    await run();
+    const failed = await reply(a.owner, a.conv);
+    expect(failed.pictureFailed).toBe(true);
+    expect(failed.pictureFor).toBeUndefined();
+    vendorDown = false;
+    expect((await api(app, a.owner, "POST", `/api/conversations/${a.conv}/pictures/redraw`, { seq: failed.seq })).status).toBe(400);
+    expect(await app.agentWorker.runOnce()).toBe(false);
+    expect((await db.query("select 1 from image_generations where agent_id = $1 and greeting and trigger_seq = 0 and n = 1", [a.id])).rowCount).toBe(1);
+    expect([draws, await charged()]).toEqual([1, 0]);
+  });
+
+  it("a personal model key covers the greeting but the owner's remaining allowance and balance pay for the picture", async () => {
+    const owner = await signUp(app, "portrait_key");
+    const provider = await api(app, owner, "POST", "/api/providers", providerBody({ models: [{ name: "mine", contextTokens: 32000 }] }));
+    expect(provider.status).toBe(201);
+    await grant(db, owner.id, 30_000_000n);
+    // Ten of the hundred free points remain. A zero-priced model must neither make the 25-point drawing free nor hide a second
+    // charge. Check the model's own record, the capture and both pots after the very same greeting has posted.
+    const day = siteDay(new Date(), app.deps.config.siteTimezone);
+    await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, $2, 90000000)", [owner.id, day]);
+    const agent = await mustCreateAgent(app, owner, {
+      model: { source: "provider", providerId: provider.json.id, model: "mine" }, persona: "爱看海。", lookPoints: "25",
+    });
+    picture();
+    const call = await run();
+    expect(call.tools?.some((t) => t.name === GENERATE_IMAGE)).toBe(true);
+    const rows = await db.query(
+      `select u.source, u.cost_micro::text as model, g.free_micro::text as free, g.balance_micro::text as balance
+         from image_generations g join usage_records u on u.run_id = g.run_id
+        where g.owner_id = $1 and g.agent_id = $2 and g.greeting and g.state = 'captured'`,
+      [owner.id, agent.id],
+    );
+    expect(rows.rows).toEqual([{ source: "provider", model: "0", free: "10000000", balance: "15000000" }]);
+    expect((await db.query("select used_micro::text as used from free_usage where owner_id = $1 and day = $2", [owner.id, day])).rows).toEqual([{ used: "100000000" }]);
+    expect((await db.query("select balance_micro::text as left_over from accounts where principal_id = $1", [owner.id])).rows).toEqual([{ left_over: "15000000" }]);
+    expect([draws, await charged()]).toEqual([1, 1]);
+  });
+
+  it("writing the description of the new portrait uses one site call and no more of the owner's points", async () => {
+    const a = await created();
+    picture();
+    await run();
+    expect((await read(a)).look?.job).toBe("queued");
+    // Compare after capture, not with a new account. Both the greeting and the picture may legitimately have spent points.
+    // The per-owner limit on writing descriptions counts calls too, but cannot create a wallet charge or another usage record.
+    const wallet = async () => (await db.query(
+      `select balance_micro::text as balance, (select sum(used_micro)::text from free_usage where owner_id = $1) as used,
+              (select count(*)::int from usage_records where owner_id = $1) as records
+         from accounts where principal_id = $1`, [a.owner.id],
+    )).rows;
+    const before = await wallet();
+    expect(before.length).toBe(1);
+    expect((await db.query("select 1 from look_days where scope in ('site', $1)", [a.owner.id])).rowCount).toBe(0);
+    gateway.reply("深色短发。", { usage: { inputTokens: 1200, outputTokens: 20 } });
+    expect(await app.lookWriter.runOnce()).toBe(true);
+    expect((await read(a)).look?.source).toBe("writer");
+    expect((await db.query("select 1 from look_days where scope in ('site', $1) and calls = 1", [a.owner.id])).rowCount).toBe(2);
+    expect(await wallet()).toEqual(before);
+    expect([draws, await charged()]).toEqual([1, 1]);
+  });
+
+  for (const cut of ["the model", "the message limit"]) {
+    it(`a question cut by ${cut} leaves the invitation for the next whole reply`, async () => {
+      const a = await interviewing();
+      await confirmed(a);
+      // Both texts would pass the judge. One arrives marked unfinished, the other finishes upstream but does not fit in a
+      // message here. Only the post knows about that second cut. Neither can turn an ordinary answer into permission to draw.
+      const question = "想看看我的自画像吗？";
+      gateway.reply(cut === "the model" ? question : question + "海".repeat(8000), { truncated: cut === "the model" });
+      await run();
+      const partial = await reply(a.owner, a.conv);
+      expect(partial.truncated).toBe(true);
+      expect(partial.lookOffer).toBeUndefined();
+      expect(await lookRow(a)).toEqual({ status: "waiting", offer_seq: null });
+      await answer(a, "你好");
+      gateway.reply(question);
+      const next = await run();
+      expect(next.system.includes("还没有形象")).toBe(true);
+      const whole = await reply(a.owner, a.conv);
+      expect(whole.lookOffer).toBe("25");
+      expect(await lookRow(a)).toEqual({ status: "offered", offer_seq: String(whole.seq) });
+      expect([draws, await charged()]).toEqual([0, 0]);
+    });
+  }
+
   it("only the chosen greeting draws, from the profile, once, and the usual writer takes over", async () => {
     const a = await created();
     expect((await read(a)).firstLook).toBe("drawing");

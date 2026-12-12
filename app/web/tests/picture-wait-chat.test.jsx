@@ -387,6 +387,19 @@ describe("重新生成 on the failed card", () => {
   const failedReply = (note = "not_made") => [...BASE, wire(A1, 3, AG1, "这张没画成。", { pictureNote: { status: note }, pictureFailed: true, pictureFor: 2 })];
   const card = () => stored(3).querySelector("figure.picture-wait");
 
+  it("the greeting's failed picture has a card but never offers 重新生成", async () => {
+    // The owner did choose a picture, but sent no message. Its greeting therefore carries no pictureFor, even on a vendor
+    // failure that would let an ordinary drawing be tried again. Keep such a drawing beside it to prove the control still works.
+    const greeting = wire(A1, 1, AG1, "你好。", { pictureNote: { status: "not_made" }, pictureFailed: true });
+    await openChat([greeting, ...failedReply().slice(1)]);
+    expect(stored(1).querySelector("figure.picture-wait")).not.toBeNull();
+    expect(loaders.length).toBe(2);
+    const first = loaders.find((l) => stored(1).contains(l.root));
+    expect(first.options.onRetry).toBeUndefined();
+    expect(first.press()).toBe(false);
+    expect(typeof loaders.find((l) => card().contains(l.root)).options.onRetry).toBe("function");
+  });
+
   it("the owner's card has it: a press turns the card back to waiting at once and asks again; the new reply's picture develops on its own, and the old card becomes one quiet line", async () => {
     const R = "00000000-0000-4000-8000-0000000e0a01";
     const redrawPicture = vi.fn(async () => ({ run: runOf(R, "queued", { redraws: 2 }) }));
