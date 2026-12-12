@@ -213,6 +213,30 @@ describe("Excel", () => {
 });
 
 describe("PowerPoint", () => {
+  it("a relationship calling the notes a slide does not make them a slide", async () => {
+    const file = zip([
+      { name: "[Content_Types].xml", data: "<Types/>" },
+      { name: "ppt/presentation.xml", data: '<p:presentation><p:sldIdLst><p:sldId r:id="r1"/></p:sldIdLst></p:presentation>' },
+      { name: "ppt/_rels/presentation.xml.rels", data: '<Relationships><Relationship Id="r1" Type="slide" Target="notesSlides/notesSlide1.xml"/></Relationships>' },
+      { name: "ppt/notesSlides/notesSlide1.xml", data: `<p:notes><p:cSld><p:spTree>${shape(["CANARY"])}</p:spTree></p:cSld></p:notes>` },
+    ]);
+    const got = await read(file);
+    expect(got.ok).toBe(false);
+    expect(got.code).toBe("damaged");
+    expect(got.text).toBe("");
+  });
+
+  it("each set of alternate shapes gives one reading, even with a choice inside the first choice", async () => {
+    const either = (first: string) =>
+      `<mc:AlternateContent><mc:Choice Requires="a">${first}</mc:Choice><mc:Choice Requires="b">${shape(["CANARY"])}</mc:Choice><mc:Fallback>${shape(["CANARY"])}</mc:Fallback></mc:AlternateContent>`;
+    const one = shape(["1"]);
+    const two = shape(["2"]);
+    const expected = await read(pptx([one + two]));
+    const got = await read(pptx([either(either(one)) + either(two)]));
+    expect(got.ok).toBe(true);
+    expect(got.text === expected.text).toBe(true);
+  });
+
   const table =
     '<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="Table"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm/><a:graphic><a:graphicData uri="t"><a:tbl><a:tblGrid/>' +
     '<a:tr h="1"><a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>甲</a:t></a:r></a:p></a:txBody></a:tc><a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>乙</a:t></a:r></a:p><a:p><a:r><a:t>丙</a:t></a:r></a:p></a:txBody></a:tc></a:tr>' +

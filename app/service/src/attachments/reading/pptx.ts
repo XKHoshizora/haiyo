@@ -47,13 +47,25 @@ class HiddenSlide extends Error {}
 
 export async function readPptx(zip: Zip, out: Emitter): Promise<void> {
   const slides = await deck(zip);
-  for (const part of slides) await scanPart(zip, part, NOTHING);
+  // A relationship and its type are both written by the file. A notes page even has the same shape tree as a slide. Check
+  // the root in the counting pass, before a full first page could stop us looking at the rest of the deck.
+  for (const part of slides) {
+    let root = true;
+    await scanPart(zip, part, {
+      ...NOTHING,
+      open(name) {
+        if (root && name !== "sld") throw new ReadError("damaged", "a slide relationship to a different kind of part");
+        root = false;
+      },
+    });
+  }
 
   const flow = new Flow(out);
   let shown = 0;
   for (const part of slides) {
     const stack: string[] = [];
     const shapes: boolean[] = []; // each open shape: hidden?
+    const chosen: boolean[] = []; // each open AlternateContent: have we taken its first Choice?
     let skipping = -1;
     let inText = false;
     const unseen = () => skipping >= 0 || shapes.includes(true);
@@ -67,10 +79,14 @@ export async function readPptx(zip: Zip, out: Emitter): Promise<void> {
             return;
           }
           if (skipping >= 0) return;
-          if (name === "Fallback") {
+          // The alternatives describe the same space on the slide. Like the fallback, the later choices must never be
+          // appended to the first. A choice can contain alternatives of its own, independent of its siblings and parent.
+          if (name === "AlternateContent") chosen.push(false);
+          if (name === "Fallback" || (name === "Choice" && stack.at(-2) === "AlternateContent" && chosen.at(-1))) {
             skipping = stack.length;
             return;
           }
+          if (name === "Choice" && stack.at(-2) === "AlternateContent") chosen[chosen.length - 1] = true;
           if (SHAPES.has(name)) shapes.push(false);
           else if (name === "cNvPr" && ["1", "true"].includes(attrs.get("hidden") ?? "") && shapes.length > 0) shapes[shapes.length - 1] = true;
           else if (unseen()) return;
@@ -87,6 +103,7 @@ export async function readPptx(zip: Zip, out: Emitter): Promise<void> {
             if (depth === skipping) skipping = -1;
             return;
           }
+          if (name === "AlternateContent") chosen.pop();
           if (SHAPES.has(name)) {
             shapes.pop();
             return;
