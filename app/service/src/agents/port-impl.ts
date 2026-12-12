@@ -153,7 +153,7 @@ import type { Judge } from "../judge/client.ts";
 import { friendChatOf, friendSpeaks } from "../social/friend-chat.ts";
 import { fuseAfterPost } from "./friends/continue.ts";
 import { agentGroupSystemText } from "./runtime/prompt.ts";
-import { groupPosted, groupRoster, groupSpeaks, groupWithheld, skipGroupHead } from "./friends/groups.ts";
+import { groupPosted, groupRoster, groupSpeaks, groupWithheld, finishGroupTurn } from "./friends/groups.ts";
 import { friendGuard } from "./friends/guard.ts";
 import { tellFriendSpent } from "./friends/spent.ts";
 import { chatLines, friendFacts, lineWithheld } from "./friends/turns.ts";
@@ -2629,7 +2629,6 @@ export class DbAgentPort implements AgentPort {
         // transaction — no call, nothing held or charged — and after commit its owner alone is told once a day, the chat once that the
         // Agent cannot go on for now (agents/friends/spent.ts).
         if (first.friend !== undefined && (err instanceof FriendShareSpent || err instanceof OthersLimit)) {
-          if (first.friend.friendshipId === null) await skipGroupHead(t, run, first.friend.revision);
           return { end: ENDED_AT_ADMISSION, recordedEnd: await this.endHere(t, run, ENDED_QUIETLY), friendSpent: true };
         }
         // Its owner's number or its asker's: ended here (`admissionRefused`, shared with an external run's, S1).
@@ -5369,6 +5368,9 @@ export class DbAgentPort implements AgentPort {
       // consumption takes what waited (runs.ts `takeDeferred`), in this same transaction.
       const retried = transientFailure(final) && !state.rows[0].stop_asked ? await scheduleAutoRetry(t, run.id, agent, run.conversationId, now, config) : null;
       // Errands (B2b): the engine for a run that serves one; for any run, what an errand owes of the Agent here, before what waited.
+      // A refusal at admission comes here too, sometimes before friendPlan even ran. Read the turn from the run itself.
+      // The conversation is already ours and the run locked (recordIn's order); only the head this very run took can move.
+      if (!posted && s.social && s.lane === "proactive") await finishGroupTurn(t, run);
       const errandNext = retried !== null && "retry" in retried ? null : await errandAfterEnd(t, config, run, state.rows[0], errand, final, owedHere, this.deps.built);
       const next = (retried !== null && "retry" in retried) || ext?.skipDeferred ? nextOf(null) : await takeDeferred(t, agent, run.conversationId, Number(state.rows[0].covers_seq ?? 0), config);
       return {
@@ -5797,6 +5799,9 @@ async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<Fastif
   const retried = transientFailure(end) && !state.stop_asked ? await scheduleAutoRetry(t, runId, agent, conversationId, now, config) : null;
   // Errands (B2b): the engine for a run that serves one (a run lost to a restart is run again once); for any run, what an errand owes
   // of the Agent here, before what waited.
+  // As at recordIn, with the conversation, Agent and run locked in that order. A post found by its transaction id already
+  // changed the list in that post's transaction. Recovery has nothing to pay a second time.
+  if (!posted && state.social && state.lane === "proactive") await finishGroupTurn(t, { id: runId, agentId: agent.id, conversationId });
   const errandNext = retried !== null && "retry" in retried ? null : await errandAfterEnd(t, config, { id: runId, agentId: agent.id, conversationId }, state, errand, end, owes, built);
   const { run: next, ...told } = retried !== null && "retry" in retried ? nextOf(null) : await takeDeferred(t, agent, conversationId, Number(state.covers_seq ?? 0), config);
   return {

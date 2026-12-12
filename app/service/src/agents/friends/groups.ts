@@ -25,7 +25,7 @@ import { groupsOn, lockConversation } from "../../conversations/store.ts";
 import { appendSystem } from "../../conversations/system.ts";
 import type { Queryable, Tx } from "../../db.ts";
 import type { Mention, StoredMessage } from "../../messages/model.ts";
-import { friendSpent } from "../../metering/others.ts";
+import { FRIEND_TURN_SQL, friendSpent } from "../../metering/others.ts";
 import { principalDisabledSql } from "../../principals/active.ts";
 import { handleOf } from "../../principals/store.ts";
 import type { FriendRefusal } from "../../social/friend-chat.ts";
@@ -34,7 +34,7 @@ import { labelName, labelSafe } from "../runtime/prompt.ts";
 import { lockAgent } from "../store.ts";
 import { continueLines } from "./continue.ts";
 import { candidates, GROUP_OPTIONS, groupQuestions, groupState, waitingAfter, type Candidate } from "./group-decision.ts";
-import { askFriendJudge, reserveFriendCalls } from "./judge.ts";
+import { askFriendJudge, reserveGroupJudgement } from "./judge.ts";
 import { tellFriendSpent } from "./spent.ts";
 import { friendRoom, type Queued } from "./turns.ts";
 import type { FriendsWorkerDeps } from "./worker.ts";
@@ -42,6 +42,7 @@ import type { FriendsWorkerDeps } from "./worker.ts";
 interface Member extends Candidate {
   ownerId: string;
   owner: string;
+  joined: number;
 }
 
 /** One fact per Agent, in join order. A stop and the last time somebody spoke are for choosing candidates only: the system text gets
@@ -51,7 +52,7 @@ export async function groupRoster(q: Queryable, id: string): Promise<Member[]> {
     `select p.id, p.display_name as name, ${handleOf("p")} as handle, p.owner_id as "ownerId", o.display_name as owner,
             (m.group_stopped or a.paused or a.deleted_at is not null or a.disabled_at is not null or a.model_source is null
               or a.producer = 'external' or ${principalDisabledSql("o")}) as unavailable,
-            coalesce(s.last_seq, m.joined_seq)::float8 as last
+            m.joined_seq::float8 as joined, coalesce(s.last_seq, m.joined_seq)::float8 as last
        from memberships m join principals p on p.id = m.principal_id join agents a on a.principal_id = p.id
        join principals o on o.id = p.owner_id
        left join (select sender_id, max(seq) as last_seq from messages where conversation_id = $1 and kind = 'text' group by sender_id) s
@@ -61,7 +62,7 @@ export async function groupRoster(q: Queryable, id: string): Promise<Member[]> {
   return rows.map((m) => ({ ...m, name: labelName(m.name, m.handle), owner: labelSafe(m.owner) }));
 }
 
-/** The copy on the run never names a friendship. The conversation is its identity. The head stays on the list while the run is
+/** Under the conversation and Agent locks, then the group row. The copy on the run never names a friendship. The conversation is its identity. The head stays on the list while the run is
  * active, so admission, the guard (before each call), a redraft and the post all have exactly the same condition to check. */
 export async function groupSpeaks(t: Tx, config: Pick<Config, "social">, run: { conversationId: string; agentId: string }, revision: number): Promise<FriendRefusal | null> {
   if (!groupsOn(config)) return "closed";
@@ -77,28 +78,52 @@ export async function groupSpeaks(t: Tx, config: Pick<Config, "social">, run: { 
   return ok.rowCount ? null : "ended";
 }
 
-/** Claim a message once, before reserving its writer's judgement. No lock spans a model call. A later interjection clears the
- * list and raises the revision in the send itself: even a slow affirmative answer to an earlier message cannot revive a turn. */
+/** Every text writes judge_at in its own transaction. The callback is a shortcut: on a restart the next pass picks up both
+ * a lost callback and a judgement whose lease ran out. The database clock alone decides this, even on a simulated turn tick. */
+export async function judgementsDue(q: Queryable, limit: number): Promise<Array<{ conversationId: string; seq: number }>> {
+  const { rows } = await q.query<{ conversationId: string; seq: number }>(
+    `select g.conversation_id as "conversationId", latest.seq::float8 as seq
+       from agent_groups g join lateral (
+         select seq from messages where conversation_id = g.conversation_id and kind = 'text' and seq > g.judged_seq
+          order by seq desc limit 1
+       ) latest on true
+      where g.judge_at <= now() and not g.fused order by g.judge_at, g.conversation_id limit $1`, [limit],
+  );
+  return rows;
+}
+
+/**
+ * Two short transactions, each taking the conversation then the group. Never hold either over a model call. The post has
+ * already taken its speaker off the list, or the owner has emptied it. Leave the rest there, with no turn due, until this
+ * line is decided. A crash leaves both the debts and a time at which another worker can take over. Keep the exact database
+ * time as text: a JavaScript Date would drop the microseconds that distinguish two leases.
+ *
+ * Only a newer TEXT supersedes the question. A changed audience invalidates a draft but does not unask the question.
+ * Re-read the surviving debts, stays and stops at the end, including a stop already followed by a resume. A new stay cannot
+ * owe an answer to a line before the Agent joined, even if the old stay had the same principal id.
+ */
 export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId: string; seq: number }): Promise<Date | null> {
   const { db, config } = deps;
   const { conversationId: id, seq } = at;
   if (!groupsOn(config)) return null;
+  const timeout = config.judge ? config.judge.timeoutMs * Math.max(1, config.judge.channels.length) : 0;
   const snapshot = await db.tx(async (t) => {
     if (!(await lockConversation(t, id))) return null;
-    const found = await t.query<{ revision: number; waiting: string[]; sender: string; owner: string; human: boolean; mentions: Mention[] | null; text: string }>(
-      `update agent_groups g set judged_seq = $2
+    const found = await t.query<{
+      lease: string; sender: string; owner: string; human: boolean; mentions: Mention[] | null; text: string;
+    }>(
+      `update agent_groups g set judge_at = clock_timestamp() + make_interval(secs => $3::double precision / 1000)
          from messages m join principals p on p.id = m.sender_id
         where g.conversation_id = $1 and m.conversation_id = $1 and m.seq = $2 and m.kind = 'text'
-          and not g.fused and g.judged_seq < $2 and not exists (select 1 from messages n where n.conversation_id = $1 and n.seq > $2 and n.kind = 'text')
-        returning g.revision, g.waiting, p.id as sender, coalesce(p.owner_id, p.id) as owner, p.kind = 'human' as human, m.mentions, m.body ->> 'text' as text`, [id, seq],
+          and not g.fused and g.judge_at <= now() and g.judged_seq < $2 and not exists (
+            select 1 from messages n where n.conversation_id = $1 and n.seq > $2 and n.kind = 'text')
+        returning g.judge_at::text as lease, p.id as sender, coalesce(p.owner_id, p.id) as owner,
+                  p.kind = 'human' as human, m.mentions, m.body ->> 'text' as text`,
+      [id, seq, timeout + config.friends.pollMs],
     );
     const message = found.rows[0];
     if (!message) return null;
-    // Nobody can release a debt on its own while this message is being judged. Keep the earlier debts in the snapshot alone
-    // until the answer commits: a concurrent pause, an outage or a refused reservation must never restart a resting group.
-    await t.query("update agent_groups set waiting = '{}', turn_at = null where conversation_id = $1", [id]);
-    const roster = await groupRoster(t, id);
-    if (roster.length < 2) return null;
+    const roster = (await groupRoster(t, id)).filter((m) => m.joined < seq);
     return { message, roster };
   });
   if (!snapshot) return null;
@@ -107,56 +132,101 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   const spent = new Map<string, boolean>();
   const options: Array<Member & { label: string }> = [];
   const now = new Date();
-  for (const m of ranked) {
-    if (!spent.has(m.ownerId)) spent.set(m.ownerId, await friendSpent(db, config, m.ownerId, now));
-    if (!spent.get(m.ownerId)) options.push(m);
-    else if (message.text.includes(m.name) || message.mentions?.some((a) => a.id === m.id)) await tellFriendSpent(deps, { conversationId: id, agentId: m.id, ownerId: m.ownerId });
-    if (options.length === GROUP_OPTIONS) break;
+  if (roster.length >= 2) {
+    for (const member of ranked) {
+      if (!spent.has(member.ownerId)) spent.set(member.ownerId, await friendSpent(db, config, member.ownerId, now));
+      if (!spent.get(member.ownerId)) options.push(member);
+      else if (member.named) await tellFriendSpent(deps, { conversationId: id, agentId: member.id, ownerId: member.ownerId });
+      if (options.length === GROUP_OPTIONS) break;
+    }
   }
-  if (options.length === 0 || await reserveFriendCalls(deps, message.owner, 1, "continue") !== null) return null;
-  const lines = await continueLines(db, id, seq, config.proactive);
-  if (!lines) return null;
-  const state = groupState(options, lines);
-  const answers = await askFriendJudge(deps, state, groupQuestions(options, message.human));
-  const waiting = waitingAfter(options, message.waiting, answers, message.human);
+  // No candidates, no transcript, no room in the bucket and a failed or partial call all reach the SAME final write.
+  // Nobody new may speak in those cases. A possible stop costs the owner the list; an Agent's answer never does.
+  const lines = options.length ? await continueLines(db, id, seq, config.proactive) : null;
+  const answers = lines && await reserveGroupJudgement(deps, message.owner, id, message.lease) === null
+    ? await askFriendJudge(deps, groupState(options, lines), groupQuestions(options, message.human))
+    : null;
   return db.tx(async (t) => {
     if (!(await lockConversation(t, id))) return null;
-    // A stop during the judgement takes that member out only. Never put back a waiting member the owner just took out.
+    const current = await t.query<{ waiting: string[] }>(
+      `select waiting from agent_groups where conversation_id = $1 and judge_at = $2 and not fused and not exists (
+         select 1 from messages where conversation_id = $1 and kind = 'text' and seq > $3) for update`, [id, message.lease, seq],
+    );
+    if (!current.rows[0]) return null;
+    const waiting = waitingAfter(options, current.rows[0].waiting, answers, message.human, config.friends.groupAt);
     const written = await t.query<{ turn_at: Date | null }>(
-      `with still as (
-         select array(select m.principal_id from memberships m where m.conversation_id = $1 and m.left_seq is null and not m.group_stopped
-                       and m.principal_id = any($3::uuid[]) order by array_position($3::uuid[], m.principal_id)) as ids)
-       update agent_groups g set waiting = still.ids, redraft = false,
-         turn_at = case when cardinality(still.ids) > 0 then now() + make_interval(secs => $4::double precision / 1000) end
-       from still where g.conversation_id = $1 and g.revision = $2 and not g.fused and judged_seq = $5 returning g.turn_at`,
-      [id, message.revision, waiting, config.friends.turnDelayMs, seq],
+      `with eligible as (
+         select array(
+           select m.principal_id from memberships m
+            where m.conversation_id = $1 and m.left_seq is null and m.joined_seq < $2 and not m.group_stopped
+              and exists (select 1 from memberships b where b.conversation_id = $1 and b.left_seq is null
+                          and b.role = 'speaker' and b.principal_id <> m.principal_id)
+              and m.principal_id = any($3::uuid[]) and not exists (
+                select 1 from messages s where s.conversation_id = $1 and s.seq > $2 and s.kind = 'system'
+                  and s.body ->> 'event' = 'friend_paused' and s.body ->> 'agentId' = m.principal_id::text)
+            order by array_position($3::uuid[], m.principal_id)
+         ) as ids)
+       update agent_groups set waiting = eligible.ids, redraft = false, judged_seq = $2, judge_at = null, judge_reserved = false,
+              turn_at = case when cardinality(eligible.ids) > 0 then now() + make_interval(secs => $4::double precision / 1000) end
+         from eligible where conversation_id = $1 returning turn_at`, [id, seq, waiting, config.friends.turnDelayMs],
     );
     return written.rows[0]?.turn_at ?? null;
   });
 }
 
+/**
+ * A look without locks. Take out busy owners BEFORE the limit: otherwise fifty of one owner's groups can starve every other
+ * owner while a single pair runs or a visitor waits to be claimed. The owner's place is checked again under the account lock.
+ * A queued run can also be cancelled globally, outside the conversation (pause, disable). With neither a run nor a judgement
+ * left, its head with no due time is for queueGroup to take off, even if that owner has since become busy or resumed the Agent.
+ */
 export async function dueGroups(q: Queryable, now: Date | null, limit: number): Promise<string[]> {
   const { rows } = await q.query<{ conversation_id: string }>(
-    "select conversation_id from agent_groups where turn_at <= coalesce($1::timestamptz, now()) and not fused order by turn_at, conversation_id limit $2", [now, limit],
+    `select g.conversation_id
+       from agent_groups g join principals p on p.id = g.waiting[1]
+      where not g.fused and g.judge_at is null
+        and not exists (select 1 from agent_runs r where r.conversation_id = g.conversation_id
+                        and r.agent_group_revision is not null and r.status in ('queued', 'running'))
+        and (g.turn_at is null or (g.turn_at <= coalesce($1::timestamptz, now())
+          and not exists (select 1 from agent_runs r where r.owner_id = p.owner_id
+                            and ((${FRIEND_TURN_SQL} and r.status in ('queued', 'running'))
+                              or (r.purpose = 'reply' and r.lane = 'others' and r.status = 'queued')))))
+      order by g.turn_at nulls first, g.conversation_id limit $2`, [now, limit],
   );
   return rows.map((r) => r.conversation_id);
 }
 
-/** The conversation serialises the worker with both kinds of writer. A redraft waits for the refused run to finish too. When the
- * head can no longer speak, take it off and make the next one due. Never hold two different owners' accounts in one transaction. */
+/**
+ * One due turn (the group's counterpart to turns.ts queueTurn). Lock order: the conversation, the speaker's Agent, the
+ * group's row, then the owner's account. The conversation alone serialises every change of the list, including a post or
+ * a redraft written before its run ends. Never hold two owners' accounts. A busy owner keeps the turn, a spent or missing
+ * speaker gives way. Only the one Agent that will actually speak gets a run.
+ */
 export async function queueGroup(t: Tx, config: Config, id: string, now: Date | null): Promise<Queued> {
   if (!groupsOn(config)) return null;
   const c = await lockConversation(t, id);
   if (!c || c.closedAt) return null;
-  const turn = (await t.query<{ revision: number; agent: string; redraft: boolean }>(
-    `select revision, waiting[1] as agent, redraft from agent_groups where conversation_id = $1 and not fused
-       and turn_at <= coalesce($2::timestamptz, now()) and cardinality(waiting) > 0 for update`, [id, now],
+  const active = await t.query(
+    "select 1 from agent_runs where conversation_id = $1 and status in ('queued', 'running') limit 1", [id],
+  );
+  if (active.rowCount) return { waits: "active" };
+  const head = async () => (await t.query<{ revision: number; agent: string; redraft: boolean; cancelled: boolean }>(
+    `select revision, waiting[1] as agent, redraft, turn_at is null as cancelled
+       from agent_groups where conversation_id = $1 and not fused and judge_at is null and cardinality(waiting) > 0
+        and (turn_at is null or turn_at <= coalesce($2::timestamptz, now()))`, [id, now],
   )).rows[0];
+  let turn = await head();
+  if (turn?.cancelled) {
+    // Global cancellations hold the Agent and run, never this conversation. Taking it there would reverse the lock order.
+    // Finish that cancellation here under the conversation, then let the successor use this same pass.
+    await skipGroupHead(t, { conversationId: id, agentId: turn.agent }, turn.revision);
+    turn = await head();
+  }
   if (!turn) return null;
-  if ((await t.query("select 1 from agent_runs where conversation_id = $1 and status in ('queued','running')", [id])).rowCount) return { waits: "active" };
   const agent = await lockAgent(t, turn.agent, id);
   const speaker = { conversationId: id, agentId: agent.id, ownerId: agent.ownerId };
-  const skip = () => skipGroupHead(t, speaker, turn.revision);
+  const { revision } = turn;
+  const skip = () => skipGroupHead(t, speaker, revision);
   if (!agent.model || await groupSpeaks(t, config, speaker, turn.revision)) {
     await skip();
     return { dropped: "agent" };
@@ -168,7 +238,8 @@ export async function queueGroup(t: Tx, config: Config, id: string, now: Date | 
   }
   if (room) return { waits: room };
   const made = await t.query<RunRow>(
-    `insert into agent_runs as r (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by, caller_id, lane, asker_ids, call_seqs, agent_group_revision, friend_redraft)
+    `insert into agent_runs as r (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by,
+                                 caller_id, lane, asker_ids, call_seqs, agent_group_revision, friend_redraft)
      values ('reply', $1, $2, $3, 'queued', $4, 'agent', null, 'proactive', null, '{}'::bigint[], $5, $6) returning ${RUN_COLUMNS}`,
     [id, agent.id, agent.ownerId, c.seq, turn.revision, turn.redraft || null],
   );
@@ -176,22 +247,39 @@ export async function queueGroup(t: Tx, config: Config, id: string, now: Date | 
   return { queued: { ownerId: agent.ownerId, conversationId: id, run: toWireRun(made.rows[0]!) } };
 }
 
-/** A share can run out between queueing and admission. Only that owner's turn is lost. Do not revive an old list after an
- * interjection, or after a stop has already advanced it. Called with the conversation locked. */
-export async function skipGroupHead(t: Tx, run: { conversationId: string; agentId: string }, revision: number): Promise<void> {
+/**
+ * Conversation already locked, then the group. Only a turn in this revision can pay the first debt, and never while the last
+ * text is still being judged. A redraft belongs to the old head alone and never passes to the next speaker.
+ */
+async function skipGroupHead(t: Tx, run: { conversationId: string; agentId: string }, revision: number): Promise<void> {
   await t.query(
-    `update agent_groups set waiting = waiting[2:], redraft = false, turn_at = case when cardinality(waiting) > 1 then now() end
-      where conversation_id = $1 and waiting[1] = $2 and revision = $3 and not fused`, [run.conversationId, run.agentId, revision],
+    `update agent_groups set waiting = waiting[2:], redraft = false,
+            turn_at = case when cardinality(waiting) > 1 then now() end
+      where conversation_id = $1 and waiting[1] = $2 and revision = $3 and not fused and judge_at is null`,
+    [run.conversationId, run.agentId, revision],
   );
 }
 
+/** Under the conversation, Agent and run locks, in that order. A pair has no group revision. Do not infer a post from a run's
+ * status: an empty answer, an admission refusal and a guard hit have different statuses and none paid the debt by posting.
+ * A due time here means the guard already arranged the one redraft, even if the process died immediately afterwards. */
+export async function finishGroupTurn(t: Tx, run: { id: string; conversationId: string; agentId: string }): Promise<void> {
+  const taken = await t.query<{ revision: number }>(
+    `select g.revision from agent_runs r join agent_groups g on g.conversation_id = r.conversation_id
+      where r.id = $1 and r.agent_group_revision = g.revision and g.waiting[1] = r.agent_id and g.turn_at is null`, [run.id],
+  );
+  if (taken.rows[0]) await skipGroupHead(t, run, taken.rows[0].revision);
+}
+
+/** The conversation, the Agent, then the group, as for a post. Leave the first hit due for the same Agent; a second hit
+ * ends only that Agent's turn. Nobody is told if a stop, interjection or change of audience got here first. */
 export async function groupWithheld(t: Tx, config: Config, run: { id: string; agentId: string; conversationId: string }, revision: number): Promise<"redraft" | "tell" | "gone"> {
   await lockAgent(t, run.agentId, run.conversationId);
   if (await groupSpeaks(t, config, run, revision)) return "gone";
   const mine = (await t.query<{ friend_redraft: boolean }>("select friend_redraft from agent_runs where id = $1 and status = 'running' and interrupted is null", [run.id])).rows[0];
   if (!mine) return "gone";
   if (mine.friend_redraft) {
-    await t.query("update agent_groups set waiting = '{}', redraft = false, turn_at = null where conversation_id = $1", [run.conversationId]);
+    await skipGroupHead(t, run, revision);
     return "tell";
   }
   await t.query("update agent_groups set turn_at = now(), redraft = true where conversation_id = $1", [run.conversationId]);
@@ -199,16 +287,17 @@ export async function groupWithheld(t: Tx, config: Config, run: { id: string; ag
 }
 
 /** The answer removes just its own debt. No further turn becomes due until this answer, too, has been judged. Count real messages,
- * never a pull, stop or rename. An owner's interjection lifts the fuse in its own transaction. */
+ * never a pull, stop or rename. The caller holds the conversation and Agent, then the run and group. An owner's interjection lifts the fuse in its own transaction. */
 export async function groupPosted(t: Tx, config: Config, run: { conversationId: string; agentId: string }): Promise<StoredMessage | null> {
   const { rows } = await t.query<{ fused: boolean }>(
-    `update agent_groups set waiting = waiting[2:], turn_at = null, redraft = false, fused = (
+    `update agent_groups set waiting = waiting[2:], turn_at = null, redraft = false,
+       judge_at = now(), judge_reserved = false, fused = (
        select count(*) filter (where p.kind = 'agent') >= $2
        from (select sender_id from messages where conversation_id = $1 and kind = 'text' order by seq desc limit $2) recent
        join principals p on p.id = recent.sender_id)
      where conversation_id = $1 returning fused`, [run.conversationId, config.friends.fuse],
   );
   if (!rows[0]?.fused) return null;
-  await t.query("update agent_groups set waiting = '{}' where conversation_id = $1", [run.conversationId]);
+  await t.query("update agent_groups set waiting = '{}', judge_at = null where conversation_id = $1", [run.conversationId]);
   return appendSystem(t, run.conversationId, { event: "agent_group_fused", actorId: run.agentId, agentId: run.agentId });
 }

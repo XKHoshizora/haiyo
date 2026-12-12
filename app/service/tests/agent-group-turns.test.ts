@@ -1,4 +1,6 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { recoverRuns } from "../src/agents/port-impl.ts";
+import { disableAgentIn } from "../src/social/reports.ts";
 import { friendAdmissible, friendUseToday, OWN_KEY_NOMINAL_MICRO } from "../src/metering/others.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -16,10 +18,10 @@ const { app, db } = useApp({
   models: gateway, judge, agentWorker: false,
 });
 let n = 0;
-async function group() {
+async function group(paid = false) {
   const a = await signUp(app, `gma${++n}`), b = await signUp(app, `gmb${++n}`);
   await befriend(app, a, b);
-  const agent = (who: Actor) => mustCreateAgent(app, who, { handle: `gmember${++n}`, name: `成员${n}`, model: { source: "site", id: "fast" } });
+  const agent = (who: Actor) => mustCreateAgent(app, who, { handle: `gmember${++n}`, name: `成员${n}`, model: { source: "site", id: paid && who === a ? "thinker" : "fast" } });
   const x = await agent(a), y = await agent(b);
   const f = await api(app, a, "POST", "/api/agent-friends", { agentId: x.id, with: y.id });
   // That friendship owes a hello. Here it must not be the turn we are testing.
@@ -27,8 +29,8 @@ async function group() {
   const id = (await api(app, a, "POST", "/api/agent-groups", { agentId: x.id, memberIds: [y.id] })).json.conversationId as string;
   return { a, b, x, y, id, pair: f.json.id, chat: f.json.conversationId };
 }
-const say = async (a: Actor, id: string) => {
-  expect((await api(app, a, "POST", `/api/conversations/${id}/messages`, { text: "大家怎么看？", clientTxn: `said${++n}` })).status).toBe(201);
+const say = async (a: Actor, id: string, text = "大家怎么看？") => {
+  expect((await api(app, a, "POST", `/api/conversations/${id}/messages`, { text, clientTxn: `said${++n}` })).status).toBe(201);
   await app.friends.idle();
 };
 const row = async (id: string) => (await db.query("select * from agent_groups where conversation_id = $1", [id])).rows[0];
@@ -224,4 +226,244 @@ it("settled charges, own keys, reservations and the single active place are shar
   expect(await app.friends.tick()).toBe(0);
   await db.query("update agent_runs set source = 'provider', charge_to = null, hold_micro = 0 where conversation_id = $1 and status = 'running'", [id]);
   expect(await friendUseToday(db, config, a.id, now)).toBe(1_000_000n + OWN_KEY_NOMINAL_MICRO);
+});
+
+// Leave a real second debtor behind every way the first run can end. A check of the array alone misses a lost wake-up,
+// and a check of the wake-up alone misses a second run for the very Agent that just failed.
+async function bothAsked(paid = false) {
+  const g = await group(paid);
+  judge.answer(() => ({ hush: 0, ask_0: 1, ask_1: 1 }));
+  await say(g.a, g.id);
+  expect((await row(g.id)).waiting).toEqual([g.x.id, g.y.id]);
+  expect(await app.friends.tick()).toBe(1);
+  return g;
+}
+
+async function answersAlone(id: string, speaker: string) {
+  judge.answer(() => ({ "ask_*": 0 }));
+  await run("好。");
+  const sent = await db.query(
+    `select m.sender_id from messages m join principals p on p.id = m.sender_id
+      where m.conversation_id = $1 and p.kind = 'agent' and m.kind = 'text' order by m.seq desc limit 1`, [id],
+  );
+  expect(sent.rows).toEqual([{ sender_id: speaker }]);
+  expect((await row(id)).waiting).toEqual([]);
+  expect(await app.friends.tick()).toBe(0);
+}
+
+it.each(["unpaid", "failed", "empty"])("the next Agent speaks when no answer was posted by the first (%s)", async (end) => {
+  const { id, y } = await bothAsked(end === "unpaid");
+  const calls = gateway.calls.length;
+  if (end === "failed") gateway.fail("provider_unavailable", { status: 502 });
+  if (end === "empty") gateway.empty();
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  expect(gateway.calls.length - calls).toBe(end === "unpaid" ? 0 : 1);
+  const ended = (await db.query("select status, error from agent_runs where conversation_id = $1", [id])).rows;
+  expect(ended).toHaveLength(1);
+  if (end === "unpaid") expect(ended[0].error).toBe("no_quota");
+  expect((await row(id)).waiting).toEqual([y.id]);
+  await answersAlone(id, y.id);
+});
+
+it.each(["queued", "drafting"])("a global pause costs just the paused Agent its turn, even when resumed before the next pass (%s)", async (when) => {
+  const { a, x, y, id } = await bothAsked();
+  const gate = when === "drafting" ? gateway.hang() : null;
+  const working = gate && app.agentWorker.runOnce();
+  if (gate) await gate.reached;
+  expect((await api(app, a, "POST", `/api/agents/${x.id}/pause`)).status).toBe(200);
+  gate?.release("好。");
+  if (working) await working;
+  expect((await api(app, a, "POST", `/api/agents/${x.id}/resume`)).status).toBe(200);
+  await answersAlone(id, y.id);
+});
+
+it.each(["queued", "drafting"])("the operator disabling an Agent leaves the next reply due (%s)", async (when) => {
+  const { x, y, id } = await bothAsked();
+  const gate = when === "drafting" ? gateway.hang() : null;
+  const working = gate && app.agentWorker.runOnce();
+  if (gate) await gate.reached;
+  await db.tx((t) => disableAgentIn(t, x.id));
+  gate?.release("好。");
+  if (working) await working;
+  await answersAlone(id, y.id);
+});
+
+it("a group's stop costs one place and continuing does not put it back", async () => {
+  const { a, x, y, id } = await bothAsked();
+  for (const paused of [true, false]) {
+    expect((await api(app, a, "PUT", `/api/agent-groups/${id}/members/${x.id}/pause`, { paused })).status).toBe(200);
+  }
+  await answersAlone(id, y.id);
+});
+
+it("the first guard hit leaves the same Agent first and a clean redraft pays only that debt", async () => {
+  const { a, x, y, id } = await bothAsked();
+  await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [a.id, "5月2日去医院复查"]);
+  gateway.reply("5月2日去医院复查");
+  await app.agentWorker.runOnce();
+  expect(await row(id)).toMatchObject({ redraft: true, waiting: [x.id, y.id] });
+  judge.answer(() => ({ "ask_*": 0, "reveals_*": 0 }));
+  await run("好。");
+  expect(await row(id)).toMatchObject({ redraft: false, waiting: [y.id] });
+  await answersAlone(id, y.id);
+});
+
+it("a second guard hit tells only that owner and lets the next Agent answer without a redraft", async () => {
+  const { a, x, y, id } = await bothAsked();
+  await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [a.id, "5月2日去医院复查"]);
+  gateway.reply("5月2日去医院复查");
+  await app.agentWorker.runOnce();
+  await run("5月2日去医院复查");
+  expect(await eventCount(x.conversationId, "group_line_withheld")).toBe(1);
+  expect(await eventCount(id, "group_line_withheld")).toBe(0);
+  expect(await row(id)).toMatchObject({ waiting: [y.id], redraft: false });
+  await answersAlone(id, y.id);
+});
+
+it.each(["failed", "partial", "refused"])("an Agent cannot hush earlier requests when its judgement is missing (%s)", async (why) => {
+  const { y, id } = await bothAsked();
+  const friends = app.deps.config.friends;
+  const limit = friends.judgePerOwnerDay;
+  try {
+    if (why === "refused") friends.judgePerOwnerDay = 1;
+    judge.answer(() => why === "failed" ? new Error("down") : {});
+    gateway.reply("好。");
+    await app.agentWorker.runOnce();
+    await app.friends.idle();
+    expect((await row(id)).waiting).toEqual([y.id]);
+  } finally {
+    friends.judgePerOwnerDay = limit;
+  }
+  await answersAlone(id, y.id);
+});
+
+it.each(["failed", "partial", "refused"])("an owner's possible stop discards every old request even if the judgement is missing (%s)", async (why) => {
+  const { a, id } = await bothAsked();
+  const friends = app.deps.config.friends;
+  const limit = friends.judgePerOwnerDay;
+  try {
+    if (why === "refused") friends.judgePerOwnerDay = 1;
+    judge.answer(() => why === "failed" ? new Error("down") : { "ask_*": 1 });
+    await say(a, id);
+    expect((await row(id)).waiting).toEqual([]);
+    expect(await app.friends.tick()).toBe(0);
+  } finally {
+    friends.judgePerOwnerDay = limit;
+  }
+});
+
+it("a queued run survives recovery and still answers before the next Agent", async () => {
+  const { y, id } = await bothAsked();
+  expect(await recoverRuns(app.deps.db, app.deps.config, app.log)).toBe(0);
+  judge.answer(() => ({ "ask_*": 0 }));
+  gateway.reply("好。");
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  await app.friends.idle();
+  await answersAlone(id, y.id);
+});
+
+it.each(["lost", "posted", "withheld"])("a recovered turn respects the decision already committed before the restart (%s)", async (how) => {
+  const { a, x, y, id } = await bothAsked();
+  const ticket = (await app.agentPort.claimNext())!;
+  if (how === "withheld") await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [a.id, "5月2日去医院复查"]);
+  judge.answer(() => ({ "ask_*": 0, "reveals_*": 0 }));
+  if (how !== "lost") {
+    await app.agentPort.begin(ticket);
+    expect(await app.agentPort.post(ticket, { text: how === "posted" ? "好。" : "5月2日去医院复查", reasoning: "", stopped: false, truncated: false }))
+      .toBe(how === "posted" ? "posted" : "refused");
+    await app.friends.idle();
+  }
+  expect(await recoverRuns(app.deps.db, app.deps.config, app.log)).toBe(1);
+  if (how === "withheld") {
+    expect(await row(id)).toMatchObject({ redraft: true, waiting: [x.id, y.id] });
+    await run("好。");
+  }
+  expect((await row(id)).waiting).toEqual([y.id]);
+  await answersAlone(id, y.id);
+});
+
+it.each(["said", "posted"] as const)("a restart between commit and the worker's callback still judges the last line once (%s)", async (which) => {
+  const { a, id, y } = await group();
+  const calls = judge.calls.length;
+  const lost = vi.spyOn(app.friends, which).mockImplementationOnce(() => {});
+  try {
+    judge.answer(() => ({ hush: 0, ask_0: 1, ask_1: 1 }));
+    await say(a, id);
+    if (which === "posted") {
+      judge.answer(() => ({ "ask_*": 0 }));
+      await run("好。");
+    }
+    expect(lost).toHaveBeenCalledTimes(1);
+  } finally {
+    lost.mockRestore();
+  }
+  judge.answer(() => ({ hush: 0, ask_0: 0, ask_1: 1 }));
+  await app.friends.tick();
+  await app.friends.idle();
+  expect(judge.calls.length - calls).toBe(which === "said" ? 1 : 2);
+  expect((await row(id)).waiting).toEqual([y.id]);
+  await app.friends.tick();
+  gateway.reply("好。");
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  await app.friends.idle();
+  expect((await row(id)).waiting).toEqual([]);
+});
+
+it("a restart during a judgement reuses its reservation and an old response cannot overwrite the new one", async () => {
+  const { a, id, y } = await group();
+  let started!: () => void, release!: () => void;
+  const begun = new Promise<void>((resolve) => { started = resolve; });
+  const delayed = new Promise<void>((resolve) => { release = resolve; });
+  const first = vi.spyOn(judge, "ask").mockImplementationOnce(async () => {
+    started();
+    await delayed;
+    return new Map();
+  });
+  try {
+    judge.answer(() => ({ hush: 0, ask_0: 0, ask_1: 1 }));
+    await api(app, a, "POST", `/api/conversations/${id}/messages`, { text: "大家怎么看？", clientTxn: "restart" });
+    await begun;
+    await app.friends.tick();
+    expect(first).toHaveBeenCalledTimes(1);
+    // The first process died here. Move only its lease past the database's clock, as the next worker would find it.
+    await db.query("update agent_groups set judge_at = now() where conversation_id = $1", [id]);
+    await app.friends.tick();
+    await vi.waitFor(() => expect(first).toHaveBeenCalledTimes(2));
+    release();
+    await app.friends.idle();
+    expect((await db.query("select continue_calls from friend_judge_usage where owner_id = $1", [a.id])).rows).toEqual([{ continue_calls: 1 }]);
+    expect((await row(id)).waiting).toEqual([y.id]);
+    await app.friends.tick();
+    gateway.reply("好。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    await app.friends.idle();
+    expect((await row(id)).waiting).toEqual([]);
+  } finally {
+    release();
+    first.mockRestore();
+  }
+});
+
+it.each(["friend_run", "visitor"])("an owner's fifty older groups cannot hide a turn ready for another owner (%s)", async (why) => {
+  const { a, x, y, id, chat, pair } = await group();
+  // The worker should not need 51 passes. Only the busy head is consulted for these fifty; the free group is a real turn.
+  await db.query(
+    `with made as (
+       insert into conversations (type, creator_id, title)
+       select 'agent_social', $1, '群' from generate_series(1, 50) returning id)
+     insert into agent_groups (conversation_id, waiting, turn_at)
+     select id, array[$2::uuid], now() - interval '1 minute' from made`, [a.id, x.id],
+  );
+  if (why === "friend_run") {
+    await db.query("update agent_friendships set turn_agent = $2, turn_kind = 'turn', turn_at = now() where id = $1", [pair, x.id]);
+  } else {
+    await db.query(
+      `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, lane, covers_seq)
+       values ('reply', $1, $2, $3, 'queued', 'others', 0)`, [chat, x.id, a.id],
+    );
+  }
+  judge.answer(() => ({ hush: 0, ask_0: 0, ask_1: 1 }));
+  await say(a, id);
+  expect(await app.friends.tick()).toBe(why === "friend_run" ? 2 : 1);
+  expect((await db.query("select agent_id from agent_runs where conversation_id = $1 and status = 'queued'", [id])).rows).toEqual([{ agent_id: y.id }]);
 });

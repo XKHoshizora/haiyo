@@ -42,13 +42,33 @@ export async function reserveFriendCalls(deps: FriendJudgeDeps, ownerId: string,
   return refusal;
 }
 
-async function reserve(deps: FriendJudgeDeps, ownerId: string, n: number, which: FriendWhich, alsoOwner?: string): Promise<FriendJudgeRefusal | null> {
+/** A group worker can die after reserving and before recording the decision. The mark goes with both counters, never in
+ * a second transaction. The group row comes before the day lock; nobody takes a conversation or an Agent after either. */
+export async function reserveGroupJudgement(deps: FriendJudgeDeps, ownerId: string, conversationId: string, lease: string) {
+  const refusal = await reserve(deps, ownerId, 1, "continue", undefined, { conversationId, lease });
+  if (refusal !== null) deps.log.info({ metric: "friend_judge_refused", which: "continue", reason: refusal }, "a group judgement was not asked");
+  return refusal;
+}
+
+/** The group's row if any, then the site day's advisory lock, then the two counters, in the same order for every caller. */
+async function reserve(
+  deps: FriendJudgeDeps, ownerId: string, n: number, which: FriendWhich, alsoOwner?: string,
+  group?: { conversationId: string; lease: string },
+): Promise<FriendJudgeRefusal | null> {
   const F = deps.config.friends;
   const judgeConfig = deps.config.judge;
   if (deps.judge === null || judgeConfig === null) return "no_judge";
   const day = siteDay(new Date(), deps.config.siteTimezone);
   try {
     return await deps.db.tx(async (t) => {
+      if (group) {
+        const current = await t.query<{ judge_reserved: boolean }>(
+          "select judge_reserved from agent_groups where conversation_id = $1 and judge_at = $2 for update",
+          [group.conversationId, group.lease],
+        );
+        if (!current.rows[0]) return "unread";
+        if (current.rows[0].judge_reserved) return null;
+      }
       await t.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`friend-judge:${day}`]);
       const used = await t.query<{ mine: number; theirs: number; all_calls: number; starts: number }>(
         `select coalesce(sum(continue_calls + guard_calls + start_calls) filter (where owner_id = $2), 0)::int as mine,
@@ -70,6 +90,7 @@ async function reserve(deps: FriendJudgeDeps, ownerId: string, n: number, which:
          on conflict (owner_id, day) do update set ${column} = friend_judge_usage.${column} + $3`,
         [ownerId, day, n],
       );
+      if (group) await t.query("update agent_groups set judge_reserved = true where conversation_id = $1", [group.conversationId]);
       await t.query("insert into judge_usage (day, calls) values ($1::date, $2) on conflict (day) do update set calls = judge_usage.calls + $2", [day, n]);
       return null;
     });
@@ -88,7 +109,7 @@ export async function friendJudgementsOn(q: Queryable, day: string): Promise<num
 /**
  * One friend-chat call, already reserved (`reserveFriendCalls`): `questions` about `state`, bounded as every judgement is (each channel
  * its `timeoutMs`). The answers by key (a key left out is no answer), or null when there is no judgement model or the call failed —
- * every caller fails closed.
+ * no new speaker is authorised. An Agent group may already have unanswered requests from before that line.
  */
 export async function askFriendJudge(deps: FriendJudgeDeps, state: string, questions: readonly Question[]): Promise<Map<string, Answer> | null> {
   const judgeConfig = deps.config.judge;

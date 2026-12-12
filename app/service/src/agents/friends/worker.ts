@@ -5,7 +5,7 @@ import type { Db } from "../../db.ts";
 import type { Judge } from "../../judge/client.ts";
 import type { Announced } from "../runs.ts";
 import { decideContinue } from "./continue.ts";
-import { decideGroup, dueGroups, queueGroup } from "./groups.ts";
+import { decideGroup, dueGroups, judgementsDue, queueGroup } from "./groups.ts";
 import { tellFriendSpent } from "./spent.ts";
 import { startPass } from "./start.ts";
 import { dueTurns, queueTurn } from "./turns.ts";
@@ -111,6 +111,11 @@ export function createFriendsWorker(deps: FriendsWorkerDeps): FriendsWorker {
     } catch (err) {
       log.error({ metric: "friend_start_failed", code: (err as { code?: string } | null)?.code ?? null }, "a quiet friend chat could not be looked at now; the next pass tries again");
     }
+    // No network call holds up the turn queue. A due judgement competes with the after-commit callback under the same
+    // conversation lock. Only the winner reserves a call, and a lease left over after a restart comes due here too.
+    if (config.social.enabled && config.friends.groups) {
+      for (const at of await judgementsDue(db, TURNS_PER_PASS)) continued({ ...at, friendshipId: null });
+    }
     return queueDue(now);
   };
 
@@ -159,7 +164,7 @@ export function createFriendsWorker(deps: FriendsWorkerDeps): FriendsWorker {
   function continued(at: FriendChatMessage): void {
     if (at.friendshipId === null) {
       void track(decideGroup(deps, at).then((due) => { if (due) wakeAt(due); }).catch(() =>
-        log.error({ metric: "agent_group_decision_failed" }, "the group rests")));
+        log.error({ metric: "agent_group_decision_failed" }, "a group judgement is left for the next pass")));
       return;
     }
     void track(

@@ -2428,7 +2428,10 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
     const pair = await ownerInFriendChat(t, lock, message);
     if (pair.friendChat || lock.membership.role !== "observer" || !config.friends?.groups) return pair;
     // A person speaking supersedes even a decision that has not come back yet. The group owns one draft, whoever was writing it.
-    const reset = await t.query("update agent_groups set revision = revision + 1, waiting = '{}', fused = false, turn_at = null, redraft = false where conversation_id = $1", [conversationId]);
+    const reset = await t.query(
+      `update agent_groups set revision = revision + 1, waiting = '{}', fused = false, turn_at = null, redraft = false,
+              judge_at = now(), judge_reserved = false where conversation_id = $1`, [conversationId],
+    );
     if (!reset.rowCount) return pair;
     const agents = await t.query<{ principal_id: string }>("select principal_id from memberships where conversation_id = $1 and left_seq is null and role = 'speaker'", [conversationId]);
     const ended = await stopRunsIn(t, conversationId, agents.rows.map((m) => m.principal_id), "owner_spoke");
