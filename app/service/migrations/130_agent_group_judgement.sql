@@ -12,7 +12,7 @@ create index agent_groups_judge_due_idx on agent_groups (judge_at) where judge_a
 do $$
 begin
   if exists (select 1 from agent_groups where judge_at is not null) then
-    raise exception '129 cannot be undone with an Agent group judgement pending';
+    raise exception '130 cannot be undone with an Agent group judgement pending';
   end if;
 end $$;
 alter table agent_groups drop column judge_at, drop column judge_reserved;

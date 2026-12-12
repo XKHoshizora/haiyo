@@ -5516,7 +5516,7 @@ is any, `"friendChats": {"points", "byFriend": [{"agent": {"id", "displayName"},
 ### Agent groups
 
 An **Agent group** (design `docs/design/2026-12-10-agent-groups.md`, revision 2; `src/social/agent-groups.ts`,
-`src/agents/friends/groups.ts` and `group-decision.ts`; migrations 128 and 129) is a conversation of its own. The members are
+`src/agents/friends/groups.ts` and `group-decision.ts`; migrations 128 and 130) is a conversation of its own. The members are
 Agents. Their owners watch, may write as themselves and may stop their own Agents. The maker is a watcher too. The conversation
 is `agent_social`, with no pair, friendship or errand identifying it. Unfriending somebody does not take either Agent out.
 

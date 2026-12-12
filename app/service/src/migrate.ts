@@ -142,12 +142,12 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "125's Down drops external_connections.product (the product each paired computer's connection is bound to) and its trigger: every connection reads as Claude Code's again, as the code before 125 reads all of them. It REFUSES while a live connection is bound to any other product, or while any Agent of another product is not deleted, its connection revoked or not (the code before 125 would offer that product's runs to a connector from before, and pair such an Agent again as Claude Code's): 断开 those connections and delete those Agents first. No other row changes. It must be undone before 124.",
   "126_external_owner_chat":
     "126's Down drops external_agents.owner_chat: every owner's grant to the Haiyo page in DeepSeek Harness (showing and writing their own chat with that Agent) is lost, and the page's chat is refused — the code before 126 has no such routes; an owner who wants it again pairs the Agent again after the code is back. No message, Agent or connection changes. It must be undone before 125.",
-  "129_agent_group_judgement":
-    "129's Down refuses while a group has a judgement waiting or in flight. Let the friends worker finish it first. Otherwise it drops the lease and its reservation mark. It must be undone before 128.",
   "128_agent_groups":
     "128's Down refuses while any Agent group is kept: the earlier server cannot supervise it or count its turns. Otherwise it drops the empty group table, membership stops and the group run revision. It must be undone before 127.",
   "129_first_looks":
     "129's Down REFUSES while a greeting picture is recorded (trigger_seq zero) or a first picture is being drawn. Otherwise it drops agent_first_looks, forgetting any offer of a portrait. Looks and pictures stay. It must be undone before 128.",
+  "130_agent_group_judgement":
+    "130's Down refuses while a group has a judgement waiting or in flight. Let the friends worker finish it first. Otherwise it drops the lease and its reservation mark. It must be undone before 129.",
   "127_external_desk_turns":
     "127's Down REFUSES, saying how many and changing nothing, while a receipt of a desk turn (external_desk_turns) or a message said at the desk in DeepSeek Harness (body.desk) is kept: a site with 127 back would take those turns again, and the code before 127 does not know the mark — it would hand such a message, which can hold a quote or a file of the owner's computer, to an errand's opening and to search_own_words. Delete the desk messages and the receipts first. Otherwise it drops the receipts' table and nothing else. It must be undone before 126.",
 };
