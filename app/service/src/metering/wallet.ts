@@ -85,7 +85,7 @@ export const rowOf = (r: PoolColumns): PoolRow => ({
 /**
  * The parts of every running run of `ownerId` (`except` aside: the run being admitted or settled), in run order. Under
  * the account lock the caller holds: every writer of a hold takes it first, so what is read here stays true until it
- * commits. `pictures` (pictures in chat, design 2026-12-07 §6; images/settings.ts `ledgerOn`: only while `IMAGES.enabled`): also every
+ * commits. `pictures` (pictures in chat, design 2026-12-07 §6; images/settings.ts `ledgerForMoney`: on or still open): also every
  * open picture record of the owner, each its own `AB` promise (images/records.ts `openPictureParts`) — a reserved picture is counted
  * beside the replies' holds by admission, `extend`, the tools' pre-holds and settlement alike. False (the default): the one statement
  * it always was.

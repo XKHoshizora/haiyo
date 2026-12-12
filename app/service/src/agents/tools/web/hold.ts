@@ -1,4 +1,4 @@
-import { ledgerOn } from "../../../images/settings.ts";
+import { ledgerForMoney } from "../../../images/settings.ts";
 import { lockAccount, MICRO_PER_POINT, siteDay } from "../../../accounts/store.ts";
 import type { Config } from "../../../config.ts";
 import type { Db, Tx } from "../../../db.ts";
@@ -206,7 +206,7 @@ export async function holdSearch(
   // of one round, all made before the next is asked about, cannot carry it past the number either.
   if (o.lane.lane !== "own" && !(await othersRoomFor(t, config, o.run.ownerId, o.run.id, spent, at))) throw new SearchRefused("lane_budget");
   const { pots } = await lockPots(t, config, o.run.ownerId, at);
-  if (tool(pots, await readParts(t, o.run.ownerId, null, ledgerOn(config)), { run: o.run.id, cls: "AB", x: price }) === null) throw new SearchRefused("no_points");
+  if (tool(pots, await readParts(t, o.run.ownerId, null, ledgerForMoney(config)), { run: o.run.id, cls: "AB", x: price }) === null) throw new SearchRefused("no_points");
   // Last of the rows it takes: the site's (see above).
   const day = siteDay(at, config.siteTimezone);
   const estimate = BigInt(web.costMicroUsdPerSearch);

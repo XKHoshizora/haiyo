@@ -1,4 +1,4 @@
-import { ledgerOn } from "../images/settings.ts";
+import { ledgerForMoney } from "../images/settings.ts";
 import { lockAccount, MICRO_PER_POINT, nextSiteMidnight, siteDayStart } from "../accounts/store.ts";
 import type { EndedRuns } from "../agents/group-leave.ts";
 import { lockAgent, lockAgents } from "../agents/store.ts";
@@ -192,7 +192,7 @@ export async function stepCovered(
   // (I3 steps 5–6 review #5: admission's own class rule first — nothing left of what the model's class may use is refused there,
   // `no_quota`, whatever the step and the page cost: a zero-priced site model's cost nothing, so the room below would say ok.)
   if (!somethingLeft(pots, cls)) return "points_self";
-  const parts = await readParts(t, o.ownerId, o.runId, ledgerOn(config));
+  const parts = await readParts(t, o.ownerId, o.runId, ledgerForMoney(config));
   const output = Math.min(o.resolved.call.maxOutputTokens, config.errands.reportOutputTokens);
   const input = pageInputTokens(config, o.stepHeldTokens, o.resolved.contextTokens, output);
   const page = maxCostMicro({ price: o.resolved.price, call: { ...o.resolved.call, maxOutputTokens: output } }, input);

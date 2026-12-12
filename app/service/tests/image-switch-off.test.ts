@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { postAsAgent } from "../src/agents/conversation.ts";
+import { readOwnedAgent } from "../src/agents/store.ts";
 import { runSweep } from "../src/attachments/sweeper.ts";
 import { ledgerRead, markDispatched, markStored, reserve, storeGenerated, type PictureRecord } from "../src/images/records.ts";
 import { ledgerOn } from "../src/images/settings.ts";
 import type { AttachmentRef } from "../src/messages/model.ts";
+import { admit } from "../src/metering/admit.ts";
+import { resolveModel } from "../src/models/resolve.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -52,6 +55,26 @@ async function stored(w: World, record: PictureRecord): Promise<AttachmentRef> {
 }
 
 describe("after the switch went off", () => {
+  it("a reply still waits for a running picture's points until reconciliation lets the ledger go", async () => {
+    const w = await world("off_admit");
+    await reserved(w);
+    app.agentPort.ledger = await ledgerRead(db, app.deps.config);
+    expect(app.agentPort.ledger).toBe(true);
+    expect(ledgerOn(app.deps.config)).toBe(false);
+    const other = await mustCreateAgent(app, w.owner, { model: { source: "site", id: "fast" } });
+    const row = await readOwnedAgent(db, w.owner.id, other.id);
+    const resolved = (await resolveModel(db, app.deps.config, row!))!;
+    const waiting = (await db.query<{ id: string }>("insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, started_at) values ('reply', $1, $2, $3, 'running', now()) returning id", [other.conversationId, other.id, w.owner.id])).rows[0]!.id;
+    // Ten points, six still promised. On a restart the new call needs the same five points and its output whatever the
+    // switch now says. Once the old run ends without its picture the very same call fits again.
+    const admitIt = () => db.tx((t) => admit(t, app.deps.config, w.owner.id, resolved, 5_000_000, new Date(), "reply", 0n, waiting));
+    await expect(admitIt()).rejects.toMatchObject({ name: "HeldBack", behind: [w.runId] });
+    await db.query("update agent_runs set status = 'failed', error = 'provider_unavailable', finished_at = now() where id = $1", [w.runId]);
+    await app.staleRunSweep.run();
+    expect(app.agentPort.ledger).toBe(false);
+    expect(await admitIt()).toMatchObject({ chargeTo: "free" });
+  });
+
   it("/api/usage still lists the days' pictures (IMG-16): what was charged for them is the owner's spending whatever the switch says now", async () => {
     expect(ledgerOn(app.deps.config)).toBe(false);
     const w = await world("iso_usage");
