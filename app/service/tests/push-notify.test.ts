@@ -15,7 +15,7 @@ import { APP_ORIGIN, closeAllSockets, connect, issueTicket, listen, type TestSoc
  * When a push goes, to whom, and what it carries (src/push/notify.ts; README "Push notifications").
  *
  * The rule as built: a message that counts as unread (not a system notice, not an Agent's acknowledgement) is pushed to
- * each phone (`push_devices` row) of each current member who can see it (THE visibility rule), but not the sender, nor
+ * each phone (`push_devices` row) of each member when it was posted, but not the sender, nor
  * anyone with a block either way between them and the sender; a phone whose session has ended or expired is never pushed
  * to; and a phone is skipped while ITS OWN session has a socket registered at the hub (src/sync/hub.ts `bySession`) —
  * the shell's page closes its socket when the app goes to the background (`haiyo:pause`), so a phone in the background,
@@ -481,7 +481,93 @@ describe("what is pushed and to whom", () => {
     expect(pushedTo()).toEqual([td]);
   });
 
-  test("a member who left, and a phone whose session expired, get nothing", async () => {
+  test.each(["left", "removed", "watching", "read then left"])("a message belongs to the member at posting, even when their seat changes during the phone check (%s)", async (change) => {
+    const a = await signUp(app, "post_a");
+    const b = await signUp(app, "post_b");
+    const conv = await group(app, a, "群聊", [b, await signUp(app, "post_c")]);
+    const token = await phone(b);
+    const raw = await rawSocket(b);
+    const sent = await api(app, a, "POST", `/api/conversations/${conv}/messages`, { text: "1", clientTxn: `p${++txn}` });
+    expect(sent.status).toBe(201);
+    await expect.poll(() => frames(raw.received()).includes(0x9)).toBe(true);
+    if (change === "read then left") {
+      expect((await api(app, b, "POST", `/api/conversations/${conv}/read`, { seq: sent.json.message.seq })).status).toBe(200);
+    }
+    if (change === "watching") {
+      await db.query("update memberships set role = 'observer', seat_version = 2 where conversation_id = $1 and principal_id = $2", [conv, b.id]);
+    } else {
+      expect((await api(app, change === "removed" ? a : b, "DELETE", `/api/conversations/${conv}/members/${b.id}`)).status).toBe(200);
+    }
+    raw.socket.destroy();
+    await app.push.idle();
+    const read = change === "read then left";
+    expect(pushedTo()).toEqual(read ? [] : [token]);
+    expect(app.push.flush()).toMatchObject({ sent: read ? 0 : 1, stale: read ? 1 : 0 });
+    await say(a, conv, "2");
+    expect(pushedTo()).toEqual(read ? [] : [token]);
+  });
+
+  test("even before the phones are looked up, becoming a watcher cannot lose an alert or give a new member an old one", async () => {
+    const a = await signUp(app, "delay_a");
+    const b = await signUp(app, "delay_b");
+    const c = await signUp(app, "delay_c");
+    const conv = await group(app, a, "群聊", [b, c]);
+    const first = await phone(b);
+    const second = await phone(c);
+    await db.query("update memberships set role = 'observer' where conversation_id = $1 and principal_id = $2", [conv, c.id]);
+    // Hold the committed event itself. Looking at the seats even at the very start of the notifier is already too late.
+    const post = () => db.tx(async (t) => insertMessage(t, conv, a.id, "text", { text: "1" }, null));
+    const deliver = async (message: StoredMessage) => {
+      app.deps.conversations.publish({ messages: [message], conversations: [] }, app.log);
+      await app.push.idle();
+    };
+    const earlier = await post();
+    await db.query(`update memberships set role = case when principal_id = $2 then 'observer' else 'speaker' end,
+                    seat_version = 2, attention_after_seq = $3 where conversation_id = $1 and principal_id <> $4`, [conv, b.id, earlier.seq, a.id]);
+    await deliver(earlier);
+    expect(pushedTo()).toEqual([first]);
+    await deliver(await post());
+    expect(pushedTo()).toEqual([first, second]);
+    expect(app.push.flush()).toMatchObject({ sent: 2, coalesced: 0 });
+  });
+
+  test("the starting marker of a later stay cannot cancel an unread alert from the earlier one", async () => {
+    const a = await signUp(app, "again_a");
+    const b = await signUp(app, "again_b");
+    const conv = await group(app, a, "群聊", [b, await signUp(app, "again_c")]);
+    const token = await phone(b);
+    const message = await db.tx(async (t) => insertMessage(t, conv, a.id, "text", { text: "1" }, null));
+    expect((await api(app, b, "DELETE", `/api/conversations/${conv}/members/${b.id}`)).status).toBe(200);
+    expect((await api(app, a, "POST", `/api/conversations/${conv}/members`, { principalId: b.id })).status).toBe(201);
+    await db.query("update memberships set read_seq = joined_seq where conversation_id = $1 and principal_id = $2 and left_seq is null", [conv, b.id]);
+    app.deps.conversations.publish({ messages: [message], conversations: [] }, app.log);
+    await app.push.idle();
+    expect(pushedTo()).toEqual([token]);
+    // The alert remains due. Its detail has to pass the usual visibility check on this person's new stay.
+    expect(JSON.parse(requests()[0]!.body).aps.alert.body === PUSH_BODY).toBe(true);
+  });
+
+  test("a group started with Agents rings only a human speaker, strictly above the attention floor", async () => {
+    const a = await signUp(app, "floor_a");
+    const b = await signUp(app, "floor_b");
+    const c = await signUp(app, "floor_c");
+    const conv = await group(app, a, "群聊", [b, c]);
+    const member = await phone(b);
+    await phone(c);
+    // Neither entrance makes this composition yet. Exercise the stored social shape and the two seats independently.
+    await db.query("update conversations set type = 'agent_social' where id = $1", [conv]);
+    await db.query("insert into agent_groups (conversation_id) values ($1)", [conv]);
+    await db.query(`update memberships set role = case when principal_id = $2 then 'observer' else role end,
+                    attention_after_seq = (select seq + 1 from conversations where id = $1) where conversation_id = $1`, [conv, c.id]);
+    for (let i = 0; i < 2; i++) {
+      const message = await db.tx(async (t) => insertMessage(t, conv, a.id, "text", { text: "1" }, null));
+      app.deps.conversations.publish({ messages: [message], conversations: [] }, app.log);
+      await app.push.idle();
+      expect(pushedTo()).toEqual(i === 0 ? [] : [member]);
+    }
+  });
+
+  test("a message posted after a member left, and a phone whose session expired, get nothing", async () => {
     const a = await signUp(app, "gone_a");
     const b = await signUp(app, "gone_b");
     const c = await signUp(app, "gone_c");

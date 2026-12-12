@@ -2,11 +2,10 @@ import type { FastifyBaseLogger } from "fastify";
 import { PRODUCT_NAME } from "../brand.ts";
 import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
-import { visibleJoin } from "../conversations/store.ts";
+import { alertSeatsSql } from "../conversations/attention.ts";
 import type { Db } from "../db.ts";
-import type { StoredMessage } from "../messages/model.ts";
+import { countsForPush, type StoredMessage } from "../messages/model.ts";
 import type { ReadConfig } from "../messages/read.ts";
-import { socialPlaceSql } from "../social/place.ts";
 import { blockedEitherWay } from "../social/relations.ts";
 import { unreadTotal } from "../sync/unread.ts";
 import { namedMessage, requestAlert, type Alert, type NamedAlert } from "./alert.ts";
@@ -178,15 +177,7 @@ export function requestPushPayload(alert: Alert = { title: PRODUCT_NAME, body: R
  */
 export type WaitingRequest = { friendRequestId: string } | { agentId: string; subjectId: string } | { friendshipId: string };
 
-/**
- * Whether a stored message is one a push is for: what counts as unread does (sync/read.ts `unread`, the web client's
- * `countsAsUnread`) — not a system notice, not an Agent's acknowledgement (`body.ack`, messages/model.ts
- * `notAcknowledgement`), not a message said at the desk (`body.desk`, `notDesk`: the owner was at the computer when it was said). An
- * Agent's reply, in its owner's own conversation or in a group, counts; so does a person's message.
- */
-export function countsForPush(m: StoredMessage): boolean {
-  return m.kind !== "system" && m.body.ack !== true && m.body.desk !== true;
-}
+export { countsForPush };
 
 /** What has been counted since the last `flush` (README "Push notifications", Counters in the log). */
 export interface PushStats {
@@ -319,13 +310,10 @@ export interface NotifierDeps {
 /** The key of the errands' push on a phone: one quiet window for every errand's card (a constant: it names no person and no errand). */
 const ERRANDS_KEY = "errands";
 
-/** B's card's push: a phone of B's, B's own conversation it opens, and the card's seq there. */
-type ErrandTarget = Phone & { conversationId: string; newestSeq: number };
-
 /**
  * The phones B's card is pushed to: B's (the card's owner, a current member of that own conversation), whose session still lasts.
  */
-async function errandTargets(db: Db, r: { conversationId: string; ownerId: string; seq: number }): Promise<ErrandTarget[]> {
+async function errandTargets(db: Db, r: { conversationId: string; ownerId: string; seq: number }): Promise<MessageTarget[]> {
   const { rows } = await db.query<PhoneRow>(
     `select distinct ${PHONE_COLUMNS}
        from memberships ms
@@ -335,7 +323,7 @@ async function errandTargets(db: Db, r: { conversationId: string; ownerId: strin
       order by d.id`,
     [r.conversationId, r.ownerId],
   );
-  return rows.map((p) => ({ ...phoneOf(p), conversationId: r.conversationId, newestSeq: r.seq, pushSeq: r.seq }));
+  return rows.map((p) => ({ ...phoneOf(p), conversationId: r.conversationId, pushSeq: r.seq }));
 }
 
 /** A phone to push, as it was read when its push was decided. */
@@ -382,16 +370,21 @@ interface PushKind<T extends Phone> {
 }
 
 /**
- * A message's push: a phone, and the conversation it is about (up to `newestSeq`, the newest message there it stands for); `pushSeq`
- * the newest of those it was pushed for (one its person did not send, from a sender with no block between them): what its alert
- * says (push/alert.ts), read when it is sent.
+ * A message's push: the newest message this phone was actually chosen for, and the stay whose read
+ * marker can cancel it. A later line from a blocked sender, from the reader or after a departure cannot
+ * keep a read alert alive. An errand card has its own recipient rule and still uses the current own chat.
  */
-type MessageTarget = Phone & { conversationId: string; newestSeq: number; pushSeq: number };
+type MessageTarget = Phone & { conversationId: string; pushSeq: number; membershipId?: string };
+
+/** The read that cancels a message after a probe and at each send attempt. The parameters are the
+ * original membership id and the newest eligible seq, immediately after the phone's own parameters. */
+const notRead = (n: number): string =>
+  `not exists (select 1 from memberships ms where ms.id = $${n} and ms.read_seq >= $${n + 1})`;
 
 /**
  * A message's push, by conversation: the conversation's id is its collapse id (a later push of it replaces the earlier on the
- * phone). Still wanted after a probe while the phone is unchanged (`unchangedPhone`) and its person a member who has not read
- * up to the newest message it stands for meanwhile (on another device).
+ * phone). A departure, removal or change of seat after posting does not withdraw it. Look only for a
+ * read on the original stay, even if it has ended. The join marker of a later stay is not a read.
  */
 const MESSAGE_PUSH: PushKind<MessageTarget> = {
   key: (t) => t.conversationId,
@@ -401,50 +394,41 @@ const MESSAGE_PUSH: PushKind<MessageTarget> = {
   withAlert: (t, alert, badge) => pushPayload(t.conversationId, alert, badge),
   named: (t, alert, identity, badge) => namedPayload(t.conversationId, alert, identity, badge),
   absorb(out, later) {
-    out.newestSeq = Math.max(out.newestSeq, later.newestSeq);
-    out.pushSeq = Math.max(out.pushSeq, later.pushSeq);
+    if (later.pushSeq > out.pushSeq) {
+      out.pushSeq = later.pushSeq;
+      out.membershipId = later.membershipId;
+    }
   },
   async stillWanted(db, t) {
     const { rowCount } = await db.query(
-      `select 1 from push_devices d
-         join memberships ms on ms.conversation_id = $5 and ms.principal_id = d.principal_id and ms.left_seq is null
-        where ${unchangedPhone(1)} and ms.read_seq < $6`,
-      [...phoneParams(t), t.conversationId, t.newestSeq],
+      `select 1 from push_devices d where ${unchangedPhone(1)} and ${t.membershipId
+        ? notRead(5)
+        : "exists (select 1 from memberships ms where ms.conversation_id = $5 and ms.principal_id = d.principal_id and ms.left_seq is null and ms.read_seq < $6)"}`,
+      [...phoneParams(t), t.membershipId ?? t.conversationId, t.pushSeq],
     );
     return (rowCount ?? 0) > 0;
   },
 };
 
 /**
- * The phones the messages are pushed to, one per phone and conversation: of each current member who may see the message
- * (THE visibility rule, `visibleJoin`), not its sender, with no block either way between them and its sender — an Agent's
- * message by its owner's blocks (an Agent is blocked as its owner is: `coalesce(owner_id, id)`, as agents/runs.ts does) —,
- * whose session still lasts. Whether that session is present is asked afterwards, in this process. Never the owner who only
- * observes a social conversation (the `observer` membership of an `agent_social` conversation, design §2: such a conversation is
- * listed under the Agent, outside the main list and the unread total, and sends no notification): they are pushed for none of its
- * messages, not the visitor's, not their Agent's, not a supervisor's. Everyone else is, as in any conversation.
+ * The seats are decided at posting (messages/model.ts insertMessage). Even an empty list is final.
+ * Join those stays to lasting sessions and check blocks either way with the sender's person as before.
+ * This never grants access to history: the alert's detail still goes through ordinary current visibility.
+ * Take the newest eligible message and its own stay together, once per conversation and phone.
  */
 async function messageTargets(db: Db, messages: StoredMessage[]): Promise<MessageTarget[]> {
-  // One row per phone and conversation, as `distinct` gave before; `push_seq`: the newest message of the batch that phone is pushed for
-  // there (what its alert says, push/alert.ts).
-  const { rows } = await db.query<PhoneRow & { conversation_id: string; push_seq: string }>(
-    `select ${PHONE_COLUMNS}, m.conversation_id, max(m.seq)::text as push_seq
-       from unnest($1::uuid[], $2::bigint[], $3::uuid[]) as m (conversation_id, seq, sender_id)
+  const { rows } = await db.query<PhoneRow & { conversation_id: string; push_seq: string; membership_id: string }>(
+    `select distinct on (m.conversation_id, d.id) ${PHONE_COLUMNS}, m.conversation_id, m.seq as push_seq, r.id as membership_id
+       from jsonb_to_recordset($1::jsonb) as m (conversation_id uuid, seq bigint, sender_id uuid, seats uuid[])
        join principals snd on snd.id = m.sender_id
-       join (select ms.conversation_id, ms.principal_id as reader_id from memberships ms join conversations rc on rc.id = ms.conversation_id
-              where ms.left_seq is null and not (${socialPlaceSql("rc")} and ms.role = 'observer')) r
-         on r.conversation_id = m.conversation_id and r.reader_id <> m.sender_id
-       ${visibleJoin("r.reader_id")}
-       join push_devices d on d.principal_id = r.reader_id
+       join memberships r on r.id = any(coalesce(m.seats, ${alertSeatsSql}))
+       join push_devices d on d.principal_id = r.principal_id
        ${LASTING_SESSION}
-      where not ${blockedEitherWay("r.reader_id", "coalesce(snd.owner_id, snd.id)")}
-      group by d.id, d.principal_id, d.session_id, d.token, d.env, d.last_seen_at, m.conversation_id
-      order by m.conversation_id, d.id`,
-    [messages.map((m) => m.conversationId), messages.map((m) => m.seq), messages.map((m) => m.senderId)],
+      where not ${blockedEitherWay("r.principal_id", "coalesce(snd.owner_id, snd.id)")}
+      order by m.conversation_id, d.id, m.seq desc`,
+    [JSON.stringify(messages.map((m) => ({ conversation_id: m.conversationId, seq: m.seq, sender_id: m.senderId, seats: m.alertSeats })))],
   );
-  const newest = new Map<string, number>();
-  for (const m of messages) newest.set(m.conversationId, Math.max(newest.get(m.conversationId) ?? 0, m.seq));
-  return rows.map((r) => ({ ...phoneOf(r), conversationId: r.conversation_id, newestSeq: newest.get(r.conversation_id) ?? 0, pushSeq: Number(r.push_seq) }));
+  return rows.map((r) => ({ ...phoneOf(r), conversationId: r.conversation_id, pushSeq: Number(r.push_seq), membershipId: r.membership_id }));
 }
 
 /** A request's push: a phone of the person the requests wait for, and the requests it stands for (those folded into it too). */
@@ -683,12 +667,15 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       mention: a.mention,
     };
   }
-  async function stillTheirs(t: Phone): Promise<boolean> {
+  async function stillTheirs(t: Phone & { membershipId?: string; pushSeq?: number }): Promise<boolean> {
+    // The sender can wait for a place or retry without ever probing a socket. At both ownership
+    // checks a read of this message has the same effect as a read during a probe.
     const { rowCount } = await db.query(
       `select 1 from push_devices d
         where d.id = $1 and d.token = $2 and d.principal_id = $3
-          and exists (select 1 from "session" s where s.id = d.session_id and s."expiresAt" > now())`,
-      [t.id, t.token, t.principalId],
+          and exists (select 1 from "session" s where s.id = d.session_id and s."expiresAt" > now())
+          ${t.membershipId ? `and ${notRead(4)}` : ""}`,
+      [t.id, t.token, t.principalId, ...(t.membershipId ? [t.membershipId, t.pushSeq] : [])],
     );
     return (rowCount ?? 0) > 0;
   }
@@ -771,7 +758,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
    * One push of `kind` to its phone: skipped as present, dropped as no longer wanted after a probe, or sent and its outcome
    * counted. Whether APNs took it (`sent`). `badge`: the person's number, read while the push was prepared (`badgesOf`).
    */
-  async function pushOne<T extends Phone>(client: ApnsClient, kind: PushKind<T>, t: T, badge: Badge): Promise<boolean> {
+  async function pushOne<T extends Phone>(client: ApnsClient, kind: PushKind<T>, t: T, prepareBadge: () => Badge): Promise<boolean> {
     // Present only when a socket of its own session is open and answers; else (none, closing, silent, closed meanwhile) pushed.
     if (presence.hasSocketFor(t.sessionId)) {
       if (await presence.probe(t.sessionId, PRESENCE_PROBE_MS)) {
@@ -784,6 +771,9 @@ export function createNotifier(deps: NotifierDeps): Notifier {
         return false;
       }
     }
+    // The person may have left while the phone was being asked. They still get this alert, with the
+    // number of the conversations they belong to now. As before, no place in the sender waits for it.
+    const badge = prepareBadge();
     // What it says is made by the client when the push goes (after its place is held, again for a retry): `payloadOf`.
     const result = await client.send({ token: t.token, env: t.env, collapseId: kind.collapseId(t), payload: () => payloadOf(kind, t, badge) });
     if (result.outcome === "sent") stats.sent++;
@@ -809,7 +799,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
    */
   function pushesOf<T extends Phone>(kind: PushKind<T>): (client: ApnsClient, read: () => Promise<T[]>) => Promise<void> {
     /** The pushes out, each with its badge: the one it read, or the one of the latest preparation folded into it. */
-    const out = new Map<string, { t: T; latest: Badge; readonly value: number | undefined }>();
+    const out = new Map<string, { t: T; latest?: Badge; readonly value: number | undefined }>();
     async function pushOnce(client: ApnsClient, t: T, badgeOf: (principalId: string) => Badge): Promise<void> {
       const key = `${t.id}:${t.principalId}:${kind.key(t)}`;
       const already = out.get(key);
@@ -825,14 +815,18 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       }
       const entry = {
         t,
-        latest: badgeOf(t.principalId),
+        latest: undefined as Badge | undefined,
         get value() {
-          return this.latest.value;
+          return this.latest?.value;
         },
       };
       out.set(key, entry);
       try {
-        if ((await pushOne(client, kind, t, entry)) && kind.quietMs !== undefined) quietUntil.set(key, now() + kind.quietMs);
+        const prepare = () => {
+          entry.latest ??= badgeOf(t.principalId);
+          return entry;
+        };
+        if ((await pushOne(client, kind, t, prepare)) && kind.quietMs !== undefined) quietUntil.set(key, now() + kind.quietMs);
       } finally {
         out.delete(key);
       }
@@ -896,7 +890,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
    * card meanwhile is not pushed); a push APNs took opens the window. Never rejects.
    */
   async function pushErrand(client: ApnsClient, r: { conversationId: string; ownerId: string; seq: number }): Promise<void> {
-    let found: ErrandTarget[];
+    let found: MessageTarget[];
     try {
       found = await errandTargets(db, r);
     } catch (err) {
@@ -922,7 +916,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
             log.info({ metric: "errand_push", outcome: "coalesced" }, "push: an errand's card was coalesced");
             return;
           }
-          if (await pushOne(client, MESSAGE_PUSH, t, badgeOf(t.principalId))) {
+          if (await pushOne(client, MESSAGE_PUSH, t, () => badgeOf(t.principalId))) {
             claimed = false;
             quietUntil.set(key, at + errandQuietMs);
             log.info({ metric: "errand_push", outcome: "sent" }, "push: an errand's card was pushed");

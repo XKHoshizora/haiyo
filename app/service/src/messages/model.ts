@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { PRODUCTS } from "../agents/external/kind.ts";
 import { REASONING_LEVELS } from "../config.ts";
+import { alertSeatsSql } from "../conversations/attention.ts";
 import type { Tx } from "../db.ts";
 import type { LineCode } from "../errands/types.ts";
 
@@ -417,6 +418,8 @@ export interface MentionsRead {
 }
 
 export interface StoredMessage {
+  /** Only on the just-inserted message, for the after-commit phone notification. Never in the body or on the wire. */
+  alertSeats?: string[];
   /** `messages.id`, a bigint, as a string. Never exposed on the wire. */
   id: string;
   conversationId: string;
@@ -462,6 +465,12 @@ export const notReport = (m: string): string => `((${m}.body -> 'report') is dis
  * quote or a file of that computer, rendered as text).
  */
 export const notDesk = (m: string): string => `((${m}.body -> 'desk') is distinct from 'true'::jsonb)`;
+
+/** A notice can mark a row but never rings as a message. Use one test both to take the seats at
+ * insertion and to decide which committed events the notifier needs to look up phones for. */
+export function countsForPush({ kind, body }: Pick<StoredMessage, "kind" | "body">): boolean {
+  return kind !== "system" && body.ack !== true && body.desk !== true;
+}
 
 export interface MessageRow {
   id: string;
@@ -511,21 +520,28 @@ export async function insertMessage(
   const problem = storedFilesProblem(body);
   if (problem !== null) throw new Error(`insertMessage: ${problem}`);
   const mentions = read?.mentions ?? null;
-  const { rows } = await t.query<MessageRow>(
+  // The conversation lock still protects the seats here. By the time an onMessages listener can read
+  // anything, a person could already be watching instead of participating, on the very same stay.
+  // Keep just the eligible membership ids on the event, in the insert's own statement. Phone ownership,
+  // blocks, presence, the badge and what the alert may show are still read by the notifier.
+  const returning = countsForPush({ kind, body }) ? `${MESSAGE_COLUMNS}, ${alertSeatsSql} as alert_seats` : MESSAGE_COLUMNS;
+  const { rows } = await t.query<MessageRow & { alert_seats?: string[] }>(
     // A person's send stores its request's fingerprint in the same statement (design 2026-12-01 §4.3); every other caller's text is unchanged.
     fingerprint === null
       ? `with next as (update conversations set seq = seq + 1 where id = $1 returning seq)
      insert into messages as m (conversation_id, seq, sender_id, kind, body, client_txn, mentions, asks_agent)
      select $1, next.seq, $2, $3, $4::jsonb, $5, $6::jsonb, $7 from next
-     returning ${MESSAGE_COLUMNS}`
+     returning ${returning}`
       : `with next as (update conversations set seq = seq + 1 where id = $1 returning seq)
      insert into messages as m (conversation_id, seq, sender_id, kind, body, client_txn, mentions, asks_agent, client_fingerprint)
      select $1, next.seq, $2, $3, $4::jsonb, $5, $6::jsonb, $7, $8 from next
-     returning ${MESSAGE_COLUMNS}`,
+     returning ${returning}`,
     [conversationId, senderId, kind, JSON.stringify(body), clientTxn, mentions === null || mentions.length === 0 ? null : JSON.stringify(mentions), read?.asksAgent ?? false, ...(fingerprint === null ? [] : [fingerprint])],
   );
   if (!rows[0]) throw new Error(`insertMessage: conversation ${conversationId} does not exist`);
-  return toStored(rows[0]);
+  const message = toStored(rows[0]);
+  if (rows[0].alert_seats) message.alertSeats = rows[0].alert_seats;
+  return message;
 }
 
 /**

@@ -132,6 +132,53 @@ async function pair(tag: string) {
 }
 
 describe("part 2: every alert carries the number", () => {
+  test("an alert still owed to someone who left during the probe carries their current total", async () => {
+    const { a, b, c } = await pair("seat");
+    const g = await group(app, a, "群聊", [b, c]);
+    const token = await phone(b);
+    const asked = deferred<void>();
+    const answer = deferred<boolean>();
+    const numbers: Promise<number>[] = [];
+    const { n, post } = own({
+      presence: { hasSocketFor: () => true, probe: () => (asked.resolve(), answer.promise) },
+      unreadTotal: (p) => {
+        const number = unreadTotal(db, p, app.deps.config).then((x) => x.total);
+        numbers.push(number);
+        return number;
+      },
+      apns: { send: async (x) => (await Promise.all(numbers), real!.send(x)), close: async () => {} },
+    });
+    await post(g, a.id, "1");
+    await asked.promise;
+    expect(await syncNumber(b)).toBe(2);
+    expect((await api(app, b, "DELETE", `/api/conversations/${g}/members/${b.id}`)).status).toBe(200);
+    answer.resolve(false);
+    await n.idle();
+    expect(await syncNumber(b)).toBe(1);
+    expect(to(token).map((r) => badgeOf(r.body))).toEqual([1]);
+    expect(n.flush()).toMatchObject({ sent: 1, stale: 0 });
+  });
+
+  test("a read while a group alert waits for the sender cancels it even without a presence probe", async () => {
+    const { a, b, c } = await pair("late");
+    const g = await group(app, a, "群聊", [b, c]);
+    const token = await phone(b);
+    const waiting = deferred<void>();
+    const gate = deferred<void>();
+    const { n, post } = own({
+      apns: { send: async (x) => (waiting.resolve(), await gate.promise, real!.send(x)), close: async () => {} },
+    });
+    await post(g, a.id, "1");
+    await waiting.promise;
+    const seq = (await api(app, b, "GET", `/api/conversations/${g}`)).json.lastSeq;
+    await read(b, g, seq);
+    expect((await api(app, b, "DELETE", `/api/conversations/${g}/members/${b.id}`)).status).toBe(200);
+    gate.resolve();
+    await n.idle();
+    expect(to(token)).toHaveLength(0);
+    expect(n.flush()).toMatchObject({ sent: 0, stale: 1 });
+  });
+
   test("read once per person while the alert is prepared — shared by their phones, not read again for a retry — and the same number sync gives", async () => {
     const { a, b, conversationId } = await pair("once");
     const one = await phone(b);
