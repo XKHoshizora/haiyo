@@ -89,7 +89,9 @@ export function siteKeyUses(config: Partial<KeyConfig>): SiteKeyUse[] {
   const channels = config.judge?.channels ?? [];
   const slots = judgeSlots(channels);
   for (const [i, channel] of channels.entries()) uses.push({ slot: slots[i]!, purpose: "judge", ordinal: i + 1, variable: channel.apiKeyEnv });
-  if (config.images) {
+  // A configured endpoint can stay in place while drawing is switched off. As for web search, offer only a
+  // use the site has switched on. This leaves its stored row alone for a restart with the use enabled again.
+  if (config.images?.enabled) {
     one("image", config.images.model.apiKeyEnv);
     one("image_edit", editOf(config.images)?.apiKeyEnv);
   }

@@ -104,6 +104,17 @@ describe("sealing a site key (revision 2 §6; revision 3: bound to the slot)", (
 });
 
 describe("which uses the configuration has (revision 3: slots; 3b: their ids are stable)", () => {
+  it("a site that withdrew drawing offers neither picture slot for a change, even with both engines still configured", () => {
+    const { images } = config({
+      IMAGES: JSON.stringify({ enabled: true, model: { baseUrl: "https://example.test/v1", apiKeyEnv: "MODEL_KEY" }, edit: { engine: "gemini", apiKeyEnv: "MODEL_KEY" } }),
+    });
+    expect(siteKeyUses({ images }).map((u) => u.slot)).toEqual(["image", "image_edit"]);
+    const off = { images: { ...images, enabled: false } };
+    expect(siteKeyUses(off).length).toBe(0);
+    expect(siteKey(off, "image") === null).toBe(true);
+    expect(siteKey(off, "image_edit") === null).toBe(true);
+  });
+
   it("one slot per distinct chat-model variable (its id the variable's name), one per judgement channel (its id the channel's host), and image / image_edit / web_search once each is there", () => {
     expect(siteKeyUses(config())).toEqual([
       { slot: M, purpose: "chat_models", ordinal: 1, variable: "MODEL_KEY" },
