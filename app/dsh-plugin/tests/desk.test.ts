@@ -340,6 +340,76 @@ describe("the desk session, on the main thread", () => {
       assert.equal(f.s.enabled, true);
     });
 
+    test("off is off: an off the site ignores (a stale file here, numbered at or below the site's) is numbered above it and sent again, never followed back on", async () => {
+      const f = remote();
+      const d = desk();
+      await on(d);
+      // Another window (or this computer's file restored from before) took the site's counter to 5, enabled.
+      f.s.counter = 5;
+      assert.equal(await d.remote.toggle({ agentId: "a-1", enabled: false }), true);
+      assert.deepEqual(f.s.switches.map((x) => [x.enabled, x.counter]), [[true, 1], [false, 2], [false, 6]]);
+      assert.equal(f.s.enabled, false);
+      assert.deepEqual(d.remote.status().enabled, []);
+    });
+
+    test("two windows: the one with no lane (no file) still asks the site on off; the one whose counter equals the site's numbers above it", async () => {
+      const f = remote();
+      const a = desk();
+      await on(a);
+      const other = tempDir();
+      try {
+        // Window B never kept anything here: its off must still reach the site.
+        const b = desk(other);
+        assert.equal(await b.remote.toggle({ agentId: "a-1", enabled: false }), true);
+        assert.equal(f.s.enabled, false);
+        assert.deepEqual(f.s.switches.at(-1), { enabled: false, counter: 2, kept: 1 });
+        // A on again (3). Window C reads what B kept (2): its off, numbered 3, equals the site's and is ignored, then sent above.
+        await on(a);
+        const c = desk(other);
+        assert.equal(await c.remote.toggle({ agentId: "a-1", enabled: false }), true);
+        assert.equal(f.s.enabled, false);
+        assert.deepEqual(f.s.switches.slice(-2).map((x) => [x.enabled, x.counter]), [[false, 3], [false, 4]]);
+      } finally {
+        removeDir(other);
+      }
+    });
+
+    test("an enable whose first question is delayed past an off is never numbered: it cannot land above the off", async () => {
+      const f = remote();
+      const d = desk();
+      await on(d);
+      const ask = site.ask;
+      let release!: () => void;
+      const held = new Promise<void>((r) => (release = r));
+      site.ask = async (name, payload) => {
+        const op = payload as Record<string, any>;
+        if (name === "exchange" && op.enabled === undefined && op.take === undefined && op.requestId === undefined) await held;
+        return ask(name, payload);
+      };
+      const late = d.remote.toggle({ agentId: "a-1", enabled: true });
+      await flush();
+      assert.equal(await d.remote.toggle({ agentId: "a-1", enabled: false }), true);
+      release();
+      assert.equal(await late, false);
+      await flush();
+      assert.equal(f.s.enabled, false);
+      assert.deepEqual(f.s.switches.map((x) => [x.enabled, x.counter]), [[true, 1], [false, 2]]);
+    });
+
+    test("two tabs enabling at once: the earlier never takes the later one's enable back", async () => {
+      const f = remote();
+      const d = desk();
+      await on(d);
+      assert.equal(await d.remote.toggle({ agentId: "a-1", enabled: false }), true);
+      const [, second] = await Promise.all([d.remote.toggle({ agentId: "a-1", enabled: true }), d.remote.toggle({ agentId: "a-1", enabled: true })]);
+      assert.equal(second, true);
+      clock.advance(15_000);
+      await flush();
+      assert.equal(f.s.enabled, true);
+      assert.deepEqual(d.remote.status().enabled, ["a-1"]);
+      assert.deepEqual(f.s.switches.map((x) => [x.enabled, x.counter]), [[true, 1], [false, 2], [true, 3]]);
+    });
+
     test("turning the switch off stops our line at once and tells the site", async () => {
       const f = remote();
       const d = desk();

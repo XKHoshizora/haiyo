@@ -115,6 +115,8 @@ export class DeskRunner {
   private readonly path: string;
   private readonly clock: Clock;
   private readonly lanes = new Map<string, Lane>();
+  /** Per Agent, the number of the last switch call made here (in memory: it only orders calls of this process). */
+  private readonly intents = new Map<string, number>();
   private timer: unknown;
   private disposed = false;
   writeFailed = false;
@@ -268,19 +270,29 @@ export class DeskRunner {
   /** The owed switch change, sent. The site's answer when it has this computer's latest choice (or a newer one), else null. */
   private async tell(lane: Lane): Promise<Answer> {
     const k = lane.kept;
-    const asked = { on: k.on, counter: k.counter };
-    const r = await this.exchange(lane, { enabled: asked.on, counter: asked.counter });
-    // A newer choice came meanwhile: that one is told next.
-    if (!this.current(lane) || k.counter !== asked.counter || !isExchange(r)) return r;
-    // The site holds a newer choice than this computer remembers (its file was lost): follow the site.
-    if (r.counter > asked.counter) {
-      k.counter = r.counter;
-      k.on = r.enabled;
+    for (let tries = 0; ; tries++) {
+      const asked = { on: k.on, counter: k.counter };
+      const r = await this.exchange(lane, { enabled: asked.on, counter: asked.counter });
+      // A newer choice came meanwhile: that one is told next.
+      if (!this.current(lane) || k.counter !== asked.counter || !isExchange(r)) return r;
+      // An off the site ignored (another window, or a lost or stale file here, numbered as high or higher) is never followed back
+      // on: numbered above the site's and sent again. Off is off.
+      if (!asked.on && r.enabled) {
+        k.counter = Math.max(k.counter, r.counter) + 1;
+        this.save();
+        if (tries < 2) continue;
+        return null;
+      }
+      // The site holds a newer choice than this computer remembers (its file was lost): follow the site.
+      if (r.counter > asked.counter) {
+        k.counter = r.counter;
+        k.on = r.enabled;
+      }
+      k.told = true;
+      k.epoch = r.epoch;
+      this.save();
+      return r;
     }
-    k.told = true;
-    k.epoch = r.epoch;
-    this.save();
-    return r;
   }
 
   /** An enable that was refused or not confirmed: off again, by a newer number, so a late arrival of it changes nothing. */
@@ -297,9 +309,24 @@ export class DeskRunner {
   async toggle(payload: unknown): Promise<boolean> {
     if (!isRecord(payload) || !isId(payload.agentId) || typeof payload.enabled !== "boolean" || this.disposed) return false;
     const { agentId, enabled } = payload;
+    // (An enable that cannot be kept here is no choice at all: it never outnumbers an off still asking the site.)
+    if (enabled && this.writeFailed) return false;
+    // Each call is numbered here, before anything is awaited: only the latest acts on what it learns after a wait (two windows of
+    // the page, a delayed enable's first question), and only the latest may take an enable back.
+    const mine = (this.intents.get(agentId) ?? 0) + 1;
+    this.intents.set(agentId, mine);
+    const latest = () => this.intents.get(agentId) === mine && !this.disposed;
     let lane = this.lanes.get(agentId);
     if (!enabled) {
-      if (!lane) return true;
+      if (!lane) {
+        // Nothing kept here (no file, or it was lost): the site may still hold this computer's enable. Asked, never assumed off.
+        const info = await this.exchange(agentId, {});
+        if (!isExchange(info) || !latest()) return false;
+        if (!info.enabled) return true;
+        lane = this.lanes.get(agentId);
+        if (!lane || !this.current(lane) || !same(lane.kept, info)) lane = this.replace(info);
+        lane.kept.counter = Math.max(lane.kept.counter, info.counter);
+      }
       const k = lane.kept;
       k.on = false;
       k.counter += 1;
@@ -309,10 +336,11 @@ export class DeskRunner {
       if (k.attempt) void this.stop(lane, k.attempt);
       return isExchange(await this.tell(lane)) && this.current(lane) && lane.kept.told && !lane.kept.on;
     }
-    if (this.writeFailed) return false;
     // Learn the binding the Agent comes through now, and the site's counter: a choice numbered below the site's would be ignored.
     const info = await this.exchange(agentId, {});
-    if (!isExchange(info) || this.disposed) return false;
+    // A newer choice came while this one was asking: this one is not numbered at all, so it can never land above it.
+    if (!isExchange(info) || !latest()) return false;
+    lane = this.lanes.get(agentId);
     if (!lane || !this.current(lane) || !same(lane.kept, info)) lane = this.replace(info);
     const k = lane.kept;
     k.on = true;
@@ -325,7 +353,7 @@ export class DeskRunner {
       this.wake(agentId);
       return true;
     }
-    this.retract(lane);
+    if (latest()) this.retract(lane);
     return false;
   }
 
