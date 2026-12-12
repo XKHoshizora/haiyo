@@ -42,7 +42,7 @@ export function DetailsPanel({ conv }) {
   const modelRow = myAgent?.external
     ? [["回复", `你自己的 ${myAgent.external.productLabel}`]]
     : myAgent?.mine && myAgent.loaded
-      ? [["模型", <AgentModelSwitch key="model" agentId={conv.agentId} manage />]]
+      ? [["模型", <AgentModelSwitch key="model" agentId={conv.agentId} />]]
       : [];
   /** An external Agent's mark (§3.5: everywhere it appears), or null. */
   const markOf = (id) => externalOf(state, id)?.mark ?? null;

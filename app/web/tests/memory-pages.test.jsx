@@ -10,7 +10,7 @@ import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, AG1, MODELS, P1, PRINCIPALS, ME, agentConv, agentOf, agentPrincipal, apiError, deferred, providerOf, syncOf } from "./fixtures.js";
 import { click, elapse, flush, inMain, installBrowser, mainText, openApp } from "./harness.jsx";
 import { optionsOf, pickOption } from "./select-helpers.js";
-import { checkedRow, pickerButton, pickerList, pickerRow, pickerTabs, pickerTabsShown, rowName, rowNote, rowText, showTab } from "./model-select-helpers.js";
+import { checkedRow, pickerButton, pickerList, pickerPanel, pickerRow, pickerTabs, pickerTabsShown, rowName, rowNote, rowText, showTab } from "./model-select-helpers.js";
 import { weightOf } from "../src/data/memoryWeight.js";
 
 beforeEach(() => installBrowser());
@@ -848,8 +848,9 @@ describe("用哪个模型整理记忆", () => {
     expect(list()).not.toBeNull();
     expect(svc.api.updateMemoryModel).not.toHaveBeenCalled();
     expect(picker().textContent).toBe("站点的模型（已校准）");
-    // Settings: under the picker, the way to my providers.
-    expect(within(document.querySelector(".model-select-foot")).getByRole("button", { name: "管理供应商" })).toBeTruthy();
+    // Settings: the way to my providers, the menu's gear (no text button under the field).
+    expect(within(pickerPanel()).getByRole("button", { name: "管理供应商" })).toBeTruthy();
+    expect(within(picker().closest(".field")).queryAllByRole("button", { name: "管理供应商" }).filter((b) => !pickerPanel().contains(b))).toEqual([]);
     expect(inMain().getByText("换成自己的模型后，记得好不好我们没法保证；安全检查不变。")).toBeTruthy();
     expect(picker().getAttribute("aria-describedby")).toBe(inMain().getByText("换成自己的模型后，记得好不好我们没法保证；安全检查不变。").id);
     expect(inMain().queryByText("选的模型现在用不了，记忆暂时不会更新。")).toBeNull();

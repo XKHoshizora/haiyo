@@ -62,3 +62,43 @@ export function providerBrandOf(name) {
   const lower = bare.toLowerCase();
   return brandOf(bare) ?? BRANDS.find((brand) => lower.startsWith(brand)) ?? COMPANIES.find(([pattern]) => pattern.test(lower))?.[1] ?? null;
 }
+
+/**
+ * The official addresses of the brands that have a mark (a provider's interface at one of them is that brand's own service; a host or any
+ * of its subdomains). Brands of the set with no single official API address here: none.
+ */
+export const BRAND_HOSTS = Object.freeze([
+  ["api.openai.com", "openai"],
+  ["api.anthropic.com", "claude"],
+  ["generativelanguage.googleapis.com", "gemini"],
+  ["api.deepseek.com", "deepseek"],
+  ["dashscope.aliyuncs.com", "qwen"],
+  ["dashscope-intl.aliyuncs.com", "qwen"],
+  ["api.moonshot.cn", "moonshot"],
+  ["api.moonshot.ai", "moonshot"],
+  ["open.bigmodel.cn", "zhipu"],
+  ["api.z.ai", "zhipu"],
+  ["ark.cn-beijing.volces.com", "doubao"],
+  ["api.minimax.chat", "minimax"],
+  ["api.minimaxi.com", "minimax"],
+  ["api.minimax.io", "minimax"],
+  ["api.mistral.ai", "mistral"],
+  ["api.llama.com", "meta"],
+  ["api.x.ai", "grok"],
+  ["api.hunyuan.cloud.tencent.com", "hunyuan"],
+  ["hunyuan.tencentcloudapi.com", "hunyuan"],
+  ["api.cohere.com", "cohere"],
+  ["api.cohere.ai", "cohere"],
+  ["api.perplexity.ai", "perplexity"],
+]);
+
+/** The brand whose official address `url` is (`BRAND_HOSTS`), or null. */
+export function brandOfAddress(url) {
+  let host;
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  return BRAND_HOSTS.find(([official]) => host === official || host.endsWith(`.${official}`))?.[1] ?? null;
+}

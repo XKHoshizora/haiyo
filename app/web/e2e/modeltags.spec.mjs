@@ -1,6 +1,6 @@
 // The marks of a model in a real browser, everywhere a model is listed. In the model picker (the owner's selector, src/pages/ModelSelect.jsx:
-// the Agent form's, the memory model's, the chat header's model switch) they are the words under a model's name (免费 · 看图 · 思考 · 工具),
-// a long name cut with an ellipsis, nothing leaving its row, nothing scrolling sideways, a sheet on a phone. On the provider page's rows and
+// the Agent form's, the memory model's, the chat header's model switch) they are the icons of src/ui/ModelMarks.jsx in each row (免费 / 需余额
+// its word), with their legend, a long name cut with an ellipsis, nothing leaving its row, nothing scrolling sideways, a sheet on a phone. On the provider page's rows and
 // the sync dialog's they are chips (src/ui/ModelMarks.jsx, src/styles.css), each its WORD (the icon kept for a narrow list none draws now).
 // One test turns EVERY reserved row on and checks that each word stays inside its own chip on a page's row. Screenshots go to MODELTAGS_SHOTS
 // (when set).
@@ -74,7 +74,12 @@ const menuOf = (page) => page.locator('.ams-popup[id$="-main"]');
 const listOf = (page) => menuOf(page).getByRole("listbox", { name: "模型" });
 /** A row of the open menu by its model's name; the words under it. */
 const rowNamed = (page, name) => menuOf(page).getByRole("option").filter({ has: page.locator(".ams-name", { hasText: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }) });
-const wordsUnder = (page, name) => rowNamed(page, name).locator(".ams-text > .ams-small");
+/** The marks of a row (the icons of ui/ModelMarks.jsx, the money its word), by their words, in order — once the row is there. */
+async function expectMarks(page, name, words) {
+  const row = rowNamed(page, name);
+  await expect(row).toBeVisible();
+  await expect.poll(() => row.locator(".model-marks .model-mark:not(.model-gap)").evaluateAll((marks) => marks.map((m) => m.getAttribute("aria-label") ?? m.textContent))).toEqual(words);
+}
 
 /** The Agent form's picker, open on the tab `tab` (by its name: the site's 「Haiyo 提供」, a provider's name). */
 async function openFormPicker(page, tab = null) {
@@ -98,7 +103,7 @@ async function expectMenuRowsFit(page) {
       return {
         name: name.textContent,
         inside: box.left >= list.left - 0.5 && box.right <= list.right + 0.5,
-        nameInside: name.getBoundingClientRect().right <= box.right + 0.5,
+        nameInside: name.getBoundingClientRect().right <= box.right + 0.5 && (!o.querySelector(".model-marks") || o.querySelector(".model-marks").getBoundingClientRect().right <= box.right + 0.5),
         underInside: !under || under.getBoundingClientRect().right <= box.right + 0.5,
         cut: name.scrollWidth > name.clientWidth,
         ellipsis: getComputedStyle(name).textOverflow,
@@ -108,7 +113,7 @@ async function expectMenuRowsFit(page) {
   expect(rows.length).toBeGreaterThan(0);
   for (const r of rows) {
     expect(r.inside, `${r.name}: inside the list`).toBe(true);
-    expect(r.nameInside && r.underInside, `${r.name}: its name and the words under it inside the row`).toBe(true);
+    expect(r.nameInside && r.underInside, `${r.name}: its name, its marks and the words under it inside the row`).toBe(true);
     expect(r.ellipsis, `${r.name}: a long name is cut with an ellipsis`).toBe("ellipsis");
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -170,8 +175,8 @@ for (const size of [...PHONES, { name: "1280", width: 1280, height: 860 }]) {
     await page.setViewportSize({ width: size.width, height: size.height });
     await openFormPicker(page);
     // The site's tab: the money first, then the abilities.
-    await expect(wordsUnder(page, "GPT-6 Sol")).toHaveText("需余额 · 思考");
-    await expect(wordsUnder(page, "GPT-6 Luna")).toHaveText("免费 · 看图 · 思考 · 工具");
+    await expectMarks(page, "GPT-6 Sol", ["需余额", "思考"]);
+    await expectMarks(page, "GPT-6 Luna", ["免费", "看图", "思考", "工具"]);
     await expectMenuRowsFit(page);
     if (phone) {
       await page.waitForTimeout(350); // (the sheet's own slide-in is over)
@@ -182,9 +187,9 @@ for (const size of [...PHONES, { name: "1280", width: 1280, height: 860 }]) {
     }
     // My provider's tab: one that sees, its words in order; one that says nothing of tools has no 工具; a model with no ability has no words.
     await menuOf(page).getByRole("tab").nth(1).click();
-    await expect(wordsUnder(page, "deepseek-v4-flash-vision-exp")).toHaveText("看图 · 思考 · 工具");
-    await expect(wordsUnder(page, "derpseek-v4-flash")).toHaveText("思考");
-    await expect(wordsUnder(page, "deepseek-flash")).toHaveCount(0);
+    await expectMarks(page, "deepseek-v4-flash-vision-exp", ["看图", "思考", "工具"]);
+    await expectMarks(page, "derpseek-v4-flash", ["思考"]);
+    await expectMarks(page, "deepseek-flash", []);
     const rows = await expectMenuRowsFit(page);
     const long = rows.find((r) => r.name === LONG);
     expect(long.cut, "the long name is cut with an ellipsis").toBe(true);
@@ -265,11 +270,11 @@ test("what the catalogue reports: a provider model with nothing stored is marked
       await expect(listOf(page)).toBeVisible();
     } else await openFormPicker(page);
     await menuOf(page).getByRole("tab").nth(1).click();
-    await expect(wordsUnder(page, "deepseek-chat")).toHaveText("工具");
-    await expect(wordsUnder(page, "qwen-vl-max")).toHaveText("看图 · 工具");
-    await expect(wordsUnder(page, "qwen-plus")).toHaveText("思考");
-    await expect(wordsUnder(page, "gpt-4o-mini")).toHaveText("看图");
-    await expect(wordsUnder(page, "house-blend-1")).toHaveCount(0);
+    await expectMarks(page, "deepseek-chat", ["工具"]);
+    await expectMarks(page, "qwen-vl-max", ["看图", "工具"]);
+    await expectMarks(page, "qwen-plus", ["思考"]);
+    await expectMarks(page, "gpt-4o-mini", ["看图"]);
+    await expectMarks(page, "house-blend-1", []);
     await expectMenuRowsFit(page);
     await catalogShot(page, `picker-${width}`);
     await page.keyboard.press("Escape");
@@ -410,18 +415,18 @@ test("the sync dialog (a list read from a sibling address) shows the marks (the 
   }
 });
 
-test("the memory model's picker (管理供应商 under the field): at 360 a sheet, at 1280 its menu; the words under each name, nothing leaving its row", async ({ people }) => {
+test("the memory model's picker: at 360 a sheet, at 1280 its menu; the marks of each row and their legend, the gear (管理供应商), nothing leaving its row", async ({ people }) => {
   const ann = await setup(people);
   const page = ann.page;
   for (const [width, height] of [[360, 740], [1280, 860]]) {
     await page.setViewportSize({ width, height });
     await goTo(page, "设置");
     await page.getByRole("button", { name: /记忆宫殿/ }).click();
-    const manage = page.getByRole("button", { name: "管理供应商" });
-    await expect(manage).toBeVisible();
     await page.getByLabel(/用哪个模型整理记忆/).first().click();
     await expect(listOf(page)).toBeVisible();
-    await expect(wordsUnder(page, "GPT-6 Luna")).toHaveText("免费 · 看图 · 思考 · 工具");
+    await expect(menuOf(page).getByRole("button", { name: "管理供应商" })).toBeVisible();
+    await expect(menuOf(page).locator(".model-legend")).toBeVisible();
+    await expectMarks(page, "GPT-6 Luna", ["免费", "看图", "思考", "工具"]);
     await expectMenuRowsFit(page);
     if (width === 360) await expect(page.locator(".model-select-scrim")).toBeVisible();
     await shot(page, `memory-picker-${width}`);
@@ -448,7 +453,7 @@ test("the chat header's model switch (its menu on a desktop, a sheet on a phone)
     await expect(menuOf(page)).toHaveCount(0);
     await trigger.click();
     await expect(listOf(page)).toBeVisible();
-    await expect(wordsUnder(page, "GPT-6 Sol")).toHaveText("需余额 · 思考");
+    await expectMarks(page, "GPT-6 Sol", ["需余额", "思考"]);
     await expectMenuRowsFit(page);
     await shot(page, `header-switch-${width}`);
     await page.keyboard.press("Escape");

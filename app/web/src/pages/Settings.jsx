@@ -570,7 +570,7 @@ function MemorySettings() {
           placeholder={unread}
           groups={groups}
           disabled={off || sources.status !== "ready"}
-          footer={<Btn small variant="text" onClick={() => dispatch({ type: "nav", patch: PROVIDERS_PAGE })}>管理供应商</Btn>}
+          onManage={() => dispatch({ type: "nav", patch: PROVIDERS_PAGE })}
           onChange={changeModel}
         />
         <p id={`${pickId}-hint`} className="field-hint">换成自己的模型后，记得好不好我们没法保证；安全检查不变。</p>

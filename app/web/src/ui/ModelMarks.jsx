@@ -67,8 +67,8 @@ const sameList = (a, b) => a === b || (Array.isArray(a) && Array.isArray(b) && a
 
 /**
  * The marks of a model: `marks` (kinds: free, paid and the table's; any order). An ability mark holds its word AND its icon;
- * the stylesheet shows the word (the icon, its name kept as aria-label and its title, is for a narrow list: none draws it now —
- * the model picker, the owner's selector, says the marks as words under a model's name: pages/ModelSelect.jsx `rowDescription`). `columns`: the kinds a list reserves room for, so the
+ * the stylesheet shows the word on a page's rows, the icon (its name kept as aria-label and its title) in the model picker
+ * (styles.css `.model-select`, with the legend: `MarksLegend`). `columns`: the kinds a list reserves room for, so the
  * marks of different rows line up: a column a model has no mark in holds a hidden copy of that column's own mark (so every
  * column is as wide as its own word, whatever the word, and nothing is a fixed width). `decorative`: hidden from the
  * accessibility tree (the row already reads them in its own name).
@@ -113,3 +113,22 @@ export const ModelMarks = memo(
   },
   (a, b) => a.decorative === b.decorative && a.className === b.className && sameList(a.marks, b.marks) && sameList(a.columns, b.columns),
 );
+
+/**
+ * What each icon means, where the marks are icons (the model picker): the icons with their words (only `kinds`, in order). Each word
+ * says its kind (`data-kind`), so a list can keep only the kinds of the rows it shows.
+ */
+export function MarksLegend({ kinds }) {
+  const shown = shownAbilities().filter((a) => kinds.includes(a.kind));
+  if (shown.length === 0) return null;
+  return (
+    <p className="model-legend" aria-hidden="true">
+      {shown.map(({ kind, text, Icon }) => (
+        <span key={kind} data-kind={kind}>
+          <Icon size={13} aria-hidden="true" />
+          {text}
+        </span>
+      ))}
+    </p>
+  );
+}
