@@ -55,6 +55,8 @@ export interface QueueOptions {
   times?: SendingTimes;
   /** Codes and counts only. */
   log?(level: "info" | "warn", text: string): void;
+  /** A part of `turn` taken by the site, which said the topic the turn landed in. */
+  recorded?(turn: WireTurn, topic: number): void;
 }
 
 /** One binding's sending: under way, or waiting for its retry, and how long the next wait is. */
@@ -221,8 +223,15 @@ export class DeskQueue {
     }
     // Stopped meanwhile: whatever came back is for the next instance to find out again (the site answers a repeat the same).
     if (this.stopped) return "stop";
-    const outcome: { ok: true } | { ok: false; why: DeskRefusal } = r.ok ? deskOutcome(r.value, turnAnswerOf) : { ok: false, why: "unavailable" };
+    const outcome = r.ok ? deskOutcome(r.value, turnAnswerOf) : ({ ok: false, why: "unavailable" } as { ok: false; why: DeskRefusal });
     if (outcome.ok) {
+      if (outcome.value.topic !== undefined) {
+        try {
+          this.o.recorded?.(head, outcome.value.topic);
+        } catch {
+          // the recording stands
+        }
+      }
       head.sent += 1;
       if (head.sent >= parts.length) return this.done(head, lane);
       this.save();

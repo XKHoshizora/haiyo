@@ -735,7 +735,8 @@ function Desk(props: { agents: ChatAgent[] }) {
     if (!live.current) return;
     setBusy(null);
     refresh();
-    if (!reply?.ok) setSaid({ agentId: a.agentId, text: enabled ? "还没能打开，请稍后再试。" : "电脑上已停下，还没能通知 Haiyo。" });
+    // An off is this computer's at once; only telling the site can wait (the plugin keeps trying). Say no more than that.
+    if (!reply?.ok) setSaid({ agentId: a.agentId, text: enabled ? "还没能打开，请稍后再试。" : "这台电脑已不再接手机和网页的新消息；还没能告诉 Haiyo，会自动再试。" });
   };
   const reopen = (): void => {
     const w = workspaceNow();

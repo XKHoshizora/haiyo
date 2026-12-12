@@ -133,12 +133,14 @@ export function selfReplyOf(v: unknown): SelfReply | null {
   return { ...who, connectionId: v.connectionId, generation: v.generation };
 }
 
-/** `/chat/turn`'s answer: the `seq`s the site stored the turn's messages at. */
+/** `/chat/turn`'s answer: the `seq`s the site stored the turn's messages at, and the topic the turn landed in (none from an older site). */
 export interface TurnAnswer {
   seqs: number[];
+  topic?: number;
 }
 export function turnAnswerOf(v: unknown): TurnAnswer | null {
-  return isRecord(v) && Array.isArray(v.seqs) && v.seqs.every(isSeq) ? { seqs: [...(v.seqs as number[])] } : null;
+  if (!isRecord(v) || !Array.isArray(v.seqs) || !v.seqs.every(isSeq)) return null;
+  return { seqs: [...(v.seqs as number[])], ...(isSeq(v.topic) ? { topic: v.topic } : {}) };
 }
 
 export type DeskOutcome<T> = { ok: true; value: T } | { ok: false; why: DeskRefusal };

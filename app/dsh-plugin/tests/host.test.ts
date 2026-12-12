@@ -366,12 +366,9 @@ describe("the Host half", () => {
       const self = workers[0]!.posted.find((m) => m.op === "desk")!;
       assert.deepEqual({ name: self.name, payload: self.payload }, { name: "self", payload: { agentId: "a-1" } });
       workers[0]!.emit("message", { op: "reply", id: self.id, result: { ok: true, value: { name: "小海", persona: "", appellation: null, ownerName: "星空", notes: "", connectionId: "c-1", generation: 1 } } });
-      await tick();
-      const open = workers[0]!.posted.find((m) => m.op === "desk" && m.name === "exchange")!;
-      assert.equal(open.payload.open, "s-1");
-      workers[0]!.emit("message", { op: "reply", id: open.id, result: { ok: true, value: { connectionId: "c-1", generation: 1, topic: 1, epoch: 0, enabled: false, renewed: false, deliver: null } } });
-
       assert.deepEqual((await started).body.result, { ok: true, value: { ok: true, sessionId: "s-1" } });
+      // Opening the window asks the site nothing more: its topic moves with the first turn recorded, as in step 1.
+      assert.ok(!workers[0]!.posted.some((m) => m.op === "desk" && m.name === "exchange"));
       const posted = workers[0]!.posted.length;
       const status = await page("desk-status");
       assert.deepEqual(status.body.result.value.agents["a-1"], { sessions: 1, waiting: 0, stuck: 0, writeFailed: false });

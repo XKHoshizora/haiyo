@@ -6,9 +6,23 @@ import { readKept, writeWhole } from "./state.ts";
 import { realClock, type Clock } from "./supervisor.ts";
 
 /**
- * The only path into sessionController.prompt. The worker owns the key and the socket. The Host owns this file, the live session and
- * the sole submission. A wake is an agent id, never an input. A page call can only flip a boolean. A run doesn't even see this class.
- * Keep no command text in the attempt: after a crash there is deliberately nothing to send again, only a queue item to reconcile.
+ * THE REMOTE DESK on the Host (docs/design/2026-12-12-dsh-remote-desk-simple.md, "Second review of the built slices — simplifications"):
+ * the only path into sessionController.prompt. The worker owns the key and the socket; this file owns the switch, the native session
+ * to use and the one attempt in flight, per binding. A wake is an agent id, never an input; a page call can only flip the switch.
+ *
+ *  - The switch: every change here gets the next number of this computer's own counter and is kept on disk before it is sent; the site
+ *    keeps the greatest it has seen, so a late enable can never land after the off that followed it. An owed change is sent again on
+ *    every beat until the site has it.
+ *  - One lane per binding, owned: a new binding (paired again, or found by the 「在这里和 {name} 聊天」 button) tears the old lane down
+ *    completely — its timers cleared, its native work stopped, nothing of it acting again — before the new one exists.
+ *  - The session to use: the one last opened by the button or made here; a line taken goes there. A remembered session belongs to
+ *    the topic it was first used or recorded in; a line of another topic gets a new session, made as the button makes it. The site
+ *    never chooses.
+ *  - Stop is stop: our line still queued is removed by its queue item; our line begun cancels that session's current turn, whatever
+ *    else is in it. Reported `stopped`.
+ *  - After a restart an attempt on disk has three outcomes: still queued → carry on; our `user/message` in that session after the saved
+ *    offset → begun, follow that turn to its end; neither → `uncertain`, cleared, and the next line is taken. Never a second submission.
+ * No command text is ever kept on disk: after a crash there is nothing to send again, only an attempt to reconcile.
  */
 export interface DeskBinding {
   agentId: string;
@@ -18,99 +32,151 @@ export interface DeskBinding {
 interface Attempt {
   requestId: string;
   sessionId: string;
+  /** The session's last event seq when the attempt was made: our line can only appear after it. */
   after: number;
+  /** The turn our line was claimed into ("" when the history did not say which). */
   turn?: string;
-  mixed?: boolean;
 }
-interface Lane extends DeskBinding {
-  enabled: boolean;
-  pendingOff?: boolean;
+/** What is kept on disk per binding. */
+interface Kept extends DeskBinding {
+  /** What the owner last chose here, its number, whether the site has it, and the site's epoch as it confirmed it. */
+  on: boolean;
+  counter: number;
+  told: boolean;
   epoch: number;
-  topic: number;
-  sessionId?: string;
+  /** The native session to use; the topic it belongs to (null: not used or recorded yet). */
+  session?: { id: string; topic: number | null };
   attempt?: Attempt;
+}
+/** One binding's live lane. Once torn down (`dead`), no callback of it acts again. */
+interface Lane {
+  kept: Kept;
+  dead: boolean;
+  busy: boolean;
+  again: boolean;
+  lease?: { timer: unknown; until: number };
+  submit?: AbortController;
+  /** Being stopped; `halting` while the native half of the stop is under way. */
+  stopping?: Attempt;
+  halting?: Attempt;
+  /** The attempt last cleared here: its line appearing late is still ours to link, and to cancel on sight when it was stopped. */
+  last?: { requestId: string; sessionId: string; stopped: boolean };
 }
 interface Exchange extends DeskBinding {
   enabled: boolean;
   epoch: number;
+  counter: number;
   topic: number;
   renewed: boolean;
   leaseUntil: number | null;
   serverNow: number | null;
-  deliver: { requestId: string; text: string; session: string | null } | null;
+  deliver: { requestId: string; text: string } | null;
 }
+type Answer = Exchange | { refused: string } | null;
 type Controller = {
   prompt(input: { requestId: string; sessionId: string; mode: "queue"; content: { type: "text"; text: string }[] }, signal: AbortSignal): Promise<{ accepted: boolean }>;
   state(input: { sessionId: string }, signal: AbortSignal): Promise<{ queue: { id: string; rpcId?: string }[] }>;
   updateQueue(input: { sessionId: string; itemId: string; action: { kind: "remove" } }, signal: AbortSignal): Promise<{ accepted: boolean }>;
-  cancel(input: { sessionId: string }): unknown;
+  cancel(input: { sessionId: string }, signal?: AbortSignal): unknown;
 };
-type Resolve = (binding: DeskBinding, sessionId: string | null) => Promise<string | null>;
+/** What the desk lends the runner: a remembered session brought back (null: not this binding's, or not live), a session made as the
+ * button makes one, and the recorder fed one event of a session's history. */
+export interface DeskHooks {
+  resume(binding: DeskBinding, sessionId: string): Promise<string | null>;
+  create(binding: DeskBinding): Promise<string | null>;
+  replay(sessionId: string, event: unknown): void;
+}
+
 const same = (a: DeskBinding, b: DeskBinding) => a.connectionId === b.connectionId && a.generation === b.generation && a.agentId === b.agentId;
 const validRequest = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(v);
+const turnKey = (turn: unknown): string => (typeof turn === "number" && Number.isFinite(turn)) || typeof turn === "string" ? String(turn) : "";
 const BEAT = 15_000;
+/** A local lease after a restart, before the site has renewed anything: silence ends the carried-on attempt. */
+const LEASE_MS = 45_000;
+/** Refusals that are the site's answer, not a passing failure. */
+const ANSWERED = ["not_allowed", "account", "paused", "invalid"];
 // Charge the whole round trip to the lease. The local and site clocks need never agree. A malformed answer grants no time.
 const expiry = (r: Exchange, sent: number) => isSeq(r.leaseUntil) && isSeq(r.serverNow) ? sent + r.leaseUntil - r.serverNow : sent;
+const isExchange = (a: Answer): a is Exchange => a !== null && !("refused" in a);
+
+function keptOf(id: string, v: unknown): Kept | null {
+  if (!isRecord(v) || v.agentId !== id || !isId(id) || !isId(v.connectionId) || !isSeq(v.generation) || typeof v.on !== "boolean" ||
+      !isSeq(v.counter) || typeof v.told !== "boolean" || !isSeq(v.epoch)) return null;
+  const s = v.session;
+  if (s !== undefined && (!isRecord(s) || !isId(s.id) || (s.topic !== null && !isSeq(s.topic)))) return null;
+  const a = v.attempt;
+  if (a !== undefined && (!isRecord(a) || !validRequest(a.requestId) || !isId(a.sessionId) || !isSeq(a.after) || (a.turn !== undefined && typeof a.turn !== "string"))) return null;
+  return v as unknown as Kept;
+}
 
 export class DeskRunner {
   private readonly o: DeskOptions;
-  private readonly resolve: Resolve;
-  private readonly replay: (session: string, event: unknown) => void;
+  private readonly hooks: DeskHooks;
   private readonly path: string;
   private readonly clock: Clock;
   private readonly lanes = new Map<string, Lane>();
-  private readonly busy = new Set<string>();
-  private readonly enabling = new Set<Lane>();
-  private readonly again = new Set<string>();
-  private readonly leases = new Map<Attempt, { timer: unknown; until: number }>();
-  private readonly stopping = new Set<Attempt>();
-  private readonly claimed = new Set<Attempt>();
-  private readonly submitting = new Map<Attempt, AbortController>();
-  private readonly removing = new Set<Attempt>();
-  private readonly cancelling = new Set<Attempt>();
   private timer: unknown;
   private disposed = false;
   writeFailed = false;
 
-  constructor(o: DeskOptions, resolve: Resolve, replay: (session: string, event: unknown) => void) {
-    this.replay = replay;
+  constructor(o: DeskOptions, hooks: DeskHooks) {
     this.o = o;
+    this.hooks = hooks;
     this.clock = o.clock ?? realClock;
     this.path = join(o.dataDir, "desk-remote.json");
-    this.resolve = resolve;
   }
 
   load(): void {
     const kept = readKept(this.path);
-    if (kept.state === "missing") return;
-    if (kept.state !== "read" || !isRecord(kept.value)) {
+    if (kept.state === "failed" || (kept.state === "read" && !isRecord(kept.value))) {
       this.writeFailed = true;
       return;
     }
-    for (const [id, v] of Object.entries(kept.value)) {
-      if (!isRecord(v) || v.agentId !== id || !isId(id) || !isId(v.connectionId) || !isSeq(v.generation) || !isSeq(v.topic) ||
-          !isSeq(v.epoch) || typeof v.enabled !== "boolean" || (v.sessionId !== undefined && !isId(v.sessionId)) ||
-          (v.attempt !== undefined && (!isRecord(v.attempt) || !validRequest(v.attempt.requestId) || !isId(v.attempt.sessionId)))) {
+    const lanes: Lane[] = [];
+    for (const [id, v] of Object.entries(kept.state === "read" ? (kept.value as Record<string, unknown>) : {})) {
+      const k = keptOf(id, v);
+      // A file this version cannot read is never written over (nor half obeyed).
+      if (k === null) {
         this.writeFailed = true;
         return;
       }
-      this.lanes.set(id, v as unknown as Lane);
+      lanes.push(this.lane(k));
     }
+    for (const lane of lanes) this.lanes.set(lane.kept.agentId, lane);
     this.beat();
   }
 
+  private lane(kept: Kept): Lane {
+    return { kept, dead: false, busy: false, again: false };
+  }
+
+  /** Whether `lane` is still the one this runner owns: every callback, timer and await checks this before it acts. */
+  private current(lane: Lane): boolean {
+    return !lane.dead && !this.disposed && this.lanes.get(lane.kept.agentId) === lane;
+  }
+
   private save(): boolean {
-    // An asynchronous queue removal can finish after unload. At that point the next Host may own this path already. Leave the
-    // attempt for that Host to reconcile, even if we have just learned it never ran.
+    // After unload the next Host may own this path already. Nothing of this instance is written any more.
     if (this.disposed) return false;
-    if (!this.writeFailed && !writeWhole(this.path, Object.fromEntries(this.lanes), true)) this.writeFailed = true;
+    if (!this.writeFailed && !writeWhole(this.path, Object.fromEntries([...this.lanes].map(([id, l]) => [id, l.kept])), true)) this.writeFailed = true;
     return !this.writeFailed;
   }
 
+  /** Every lane with something to do is woken; the beat goes on only while one has (an owed change, the switch on, an attempt). */
   private beat(): void {
+    this.timer = undefined;
     if (this.disposed) return;
-    for (const [id, lane] of this.lanes) if (lane.enabled || lane.attempt || lane.pendingOff) this.wake(id);
-    this.timer = this.clock.setTimeout(() => this.beat(), BEAT);
+    let any = false;
+    for (const lane of this.lanes.values()) {
+      if (!lane.kept.on && lane.kept.told && !lane.kept.attempt) continue;
+      any = true;
+      this.wake(lane.kept.agentId);
+    }
+    if (any) this.timer = this.clock.setTimeout(() => this.beat(), BEAT);
+  }
+
+  private ensureBeat(): void {
+    if (this.timer === undefined && !this.disposed) this.timer = this.clock.setTimeout(() => this.beat(), BEAT);
   }
 
   /** The effective setting is DSH's. Leave an unknown reading unknown, particularly never promise the owner a question on a guess. */
@@ -127,115 +193,158 @@ export class DeskRunner {
   }
 
   status() {
-    return { enabled: [...this.lanes.values()].filter((l) => l.enabled).map((l) => l.agentId), mode: this.mode() };
+    return { enabled: [...this.lanes.values()].filter((l) => l.kept.on).map((l) => l.kept.agentId), mode: this.mode() };
   }
 
   private controller(): Controller {
     return this.o.get("sessionController") as Controller;
   }
 
-  private async exchange(agentId: string, fields: Record<string, unknown>, lane?: Lane): Promise<Exchange | null> {
-    if (this.disposed) return null;
-    const answer = await this.o.ask("exchange", { agentId, mode: this.mode(), ...fields,
-      ...(lane ? { connectionId: lane.connectionId, generation: lane.generation } : {}) });
-    const v = answer.ok ? answer.value : null;
-    if (!isRecord(v) || !isId(v.connectionId) || !isSeq(v.generation) || !isSeq(v.epoch) || !isSeq(v.topic) ||
-        typeof v.enabled !== "boolean" || typeof v.renewed !== "boolean") {
-      if (lane && isRecord(v) && ["gone","not_allowed","account","paused"].includes(String(v.refused))) {
-        // A clock skew or a pause can pass. Stop any outstanding work, but only a confirmed missing key means there
-        // is nobody left to poll. In particular a refusal must not swallow an off that is still owed to the site.
-        if (v.refused === "gone") {
-          delete lane.pendingOff;
-          lane.enabled = false;
-          this.save();
-        }
-        if (lane.attempt && !this.stopping.has(lane.attempt)) void this.stop(lane, lane.attempt);
-      }
-      return null;
+  private events(id: string): Record<string, unknown>[] {
+    try {
+      const sessions = this.o.get("sessions") as { get?(id: string): unknown } | undefined;
+      const s = sessions?.get?.(id);
+      return isRecord(s) && s.id === id && Array.isArray(s.events) ? s.events.filter(isRecord) : [];
+    } catch {
+      return [];
     }
-    const d = v.deliver;
-    if (d !== null && (!isRecord(d) || !validRequest(d.requestId) || typeof d.text !== "string" || !d.text || (d.session !== null && !isId(d.session)))) return null;
-    const result = { ...v, agentId } as unknown as Exchange;
-    return lane && !same(result, lane) ? null : result;
   }
 
-  /** The native button chooses a window before the first turn, including while the switch is off. Persist the same boundary
-   * the site committed. A phone-created window joins the existing topic in the last check before submission instead. */
-  async opened(binding: DeskBinding, sessionId: string): Promise<boolean> {
-    const { agentId, generation, connectionId } = binding;
-    const r = await this.exchange(agentId, { open: sessionId, generation, connectionId });
-    if (!r || !same(r, binding) || this.disposed) return false;
-    const old = this.lanes.get(agentId);
-    const lane = old && same(old, r) ? old : { agentId, generation, connectionId, enabled: false, epoch: r.epoch, topic: r.topic };
-    Object.assign(lane, { topic: r.topic, sessionId });
-    this.lanes.set(agentId, lane);
-    return this.save();
+  /** A new lane for `binding`, after the old one (if any) is torn down completely. */
+  private replace(binding: DeskBinding): Lane {
+    const old = this.lanes.get(binding.agentId);
+    if (old) this.tearDown(old);
+    const lane = this.lane({ agentId: binding.agentId, connectionId: binding.connectionId, generation: binding.generation, on: false, counter: 0, told: true, epoch: 0 });
+    this.lanes.set(binding.agentId, lane);
+    return lane;
   }
 
-  private boundary(lane: Lane, r: Exchange): void {
-    if (r.topic <= lane.topic || this.disposed) return;
-    lane.topic = r.topic;
-    delete lane.sessionId;
+  /** Nothing of this lane acts again. Its line in a native session is stopped there: no one is left to answer for it. */
+  private tearDown(lane: Lane): void {
+    lane.dead = true;
+    if (lane.lease) this.clock.clearTimeout(lane.lease.timer);
+    delete lane.lease;
+    const a = lane.kept.attempt;
+    lane.submit?.abort();
+    if (a) void this.halt(lane, a).catch(() => {});
+  }
+
+  /** The binding is gone from this computer (its key): there is nobody left to poll for. */
+  private drop(lane: Lane): void {
+    this.tearDown(lane);
+    this.lanes.delete(lane.kept.agentId);
     this.save();
   }
 
+  /** One signed exchange through the worker: its answer, the site's refusal, or null (no answer that can be read). */
+  private async exchange(target: Lane | string, fields: Record<string, unknown>): Promise<Answer> {
+    if (this.disposed) return null;
+    const lane = typeof target === "string" ? null : target;
+    const agentId = lane ? lane.kept.agentId : (target as string);
+    let answer;
+    try {
+      answer = await this.o.ask("exchange", { agentId, mode: this.mode(), ...fields, ...(lane ? { connectionId: lane.kept.connectionId, generation: lane.kept.generation } : {}) });
+    } catch {
+      return null;
+    }
+    const v = answer.ok ? answer.value : null;
+    if (isRecord(v) && typeof v.refused === "string") {
+      // Only a read key list with no key for this exact binding says it is gone. Anything else may pass.
+      if (v.refused === "gone" && lane && this.current(lane)) this.drop(lane);
+      return ANSWERED.includes(v.refused) ? { refused: v.refused } : null;
+    }
+    if (!isRecord(v) || !isId(v.connectionId) || !isSeq(v.generation) || !isSeq(v.epoch) || !isSeq(v.counter) || !isSeq(v.topic) ||
+        typeof v.enabled !== "boolean" || typeof v.renewed !== "boolean") return null;
+    const d = v.deliver;
+    if (d !== null && (!isRecord(d) || !validRequest(d.requestId) || typeof d.text !== "string" || !d.text)) return null;
+    const result = { ...v, agentId } as unknown as Exchange;
+    return lane && !same(result, lane.kept) ? null : result;
+  }
+
+  private async report(lane: Lane, requestId: string, report: "failed" | "stopped" | "uncertain"): Promise<void> {
+    await this.exchange(lane, { requestId, report });
+  }
+
+  /** The owed switch change, sent. The site's answer when it has this computer's latest choice (or a newer one), else null. */
+  private async tell(lane: Lane): Promise<Answer> {
+    const k = lane.kept;
+    const asked = { on: k.on, counter: k.counter };
+    const r = await this.exchange(lane, { enabled: asked.on, counter: asked.counter });
+    // A newer choice came meanwhile: that one is told next.
+    if (!this.current(lane) || k.counter !== asked.counter || !isExchange(r)) return r;
+    // The site holds a newer choice than this computer remembers (its file was lost): follow the site.
+    if (r.counter > asked.counter) {
+      k.counter = r.counter;
+      k.on = r.enabled;
+    }
+    k.told = true;
+    k.epoch = r.epoch;
+    this.save();
+    return r;
+  }
+
+  /** An enable that was refused or not confirmed: off again, by a newer number, so a late arrival of it changes nothing. */
+  private retract(lane: Lane): void {
+    if (!this.current(lane) || !lane.kept.on) return;
+    lane.kept.on = false;
+    lane.kept.counter += 1;
+    lane.kept.told = false;
+    this.save();
+    this.ensureBeat();
+  }
+
+  /** `desk-switch {agentId, enabled}`: true once the site has this choice. Off stops this computer at once, whatever the site says. */
   async toggle(payload: unknown): Promise<boolean> {
     if (!isRecord(payload) || !isId(payload.agentId) || typeof payload.enabled !== "boolean" || this.disposed) return false;
     const { agentId, enabled } = payload;
-    const old = this.lanes.get(agentId);
-    if (!enabled && old) {
-      // Invalidate locally before even asking the network. A delayed handout or resolution checks this same object before prompting.
-      old.enabled = false;
-      old.pendingOff = true;
+    let lane = this.lanes.get(agentId);
+    if (!enabled) {
+      if (!lane) return true;
+      const k = lane.kept;
+      k.on = false;
+      k.counter += 1;
+      k.told = false;
       this.save();
-      if (old.attempt) void this.stop(old, old.attempt);
-      return this.disable(old);
+      this.ensureBeat();
+      if (k.attempt) void this.stop(lane, k.attempt);
+      return isExchange(await this.tell(lane)) && this.current(lane) && lane.kept.told && !lane.kept.on;
     }
-    if (this.writeFailed || old?.attempt || !enabled) return false;
-    if (old?.pendingOff && !await this.disable(old)) return false;
+    if (this.writeFailed) return false;
+    // Learn the binding the Agent comes through now, and the site's counter: a choice numbered below the site's would be ignored.
     const info = await this.exchange(agentId, {});
-    if (!info || this.disposed) return false;
-    const lane: Lane = { agentId, connectionId: info.connectionId, generation: info.generation, enabled: false, epoch: info.epoch, topic: info.topic,
-      ...(old && same(info, old) && old.topic === info.topic && old.sessionId ? { sessionId: old.sessionId } : {}) };
-    // A crash between the site's commit and the reply has no catch block. Put the compensating off and the epoch
-    // the enable would have committed on disk before sending it. Only this live call may turn that record into an on.
-    lane.pendingOff = true;
-    lane.epoch = info.enabled ? info.epoch : info.epoch + 1;
-    this.lanes.set(agentId, lane);
+    if (!isExchange(info) || this.disposed) return false;
+    if (!lane || !this.current(lane) || !same(lane.kept, info)) lane = this.replace(info);
+    const k = lane.kept;
+    k.on = true;
+    k.counter = Math.max(k.counter, info.counter) + 1;
+    k.told = false;
     if (!this.save()) return false;
-    this.enabling.add(lane);
-    const answer = await this.exchange(agentId, { enabled: true, epoch: info.epoch }, lane).catch(() => null);
-    this.enabling.delete(lane);
-    if (!answer?.enabled || this.disposed || this.lanes.get(agentId) !== lane) {
-      // An enable whose answer was lost might have committed. Reconcile toward OFF until the owner explicitly tries again.
-      if (!this.disposed && this.timer === undefined) this.beat();
-      return false;
+    this.ensureBeat();
+    const r = await this.tell(lane);
+    if (isExchange(r) && this.current(lane) && k.told && k.on && r.enabled) {
+      this.wake(agentId);
+      return true;
     }
-    delete lane.pendingOff;
-    lane.enabled = true;
-    lane.epoch = answer.epoch;
-    if (!this.save()) {
-      lane.enabled = false;
-      await this.disable(lane);
-      return false;
-    }
-    if (this.timer === undefined) this.beat();
-    else this.wake(agentId);
-    return true;
+    this.retract(lane);
+    return false;
   }
 
-  private async disable(lane: Lane): Promise<boolean> {
-    const r = await this.exchange(lane.agentId, { enabled: false, epoch: lane.epoch }, lane);
-    if (!r) return false;
-    if (r.enabled) {
-      lane.epoch = r.epoch;
-      this.save();
-      return false;
-    }
-    lane.epoch = r.epoch;
-    delete lane.pendingOff;
+  /** The button opened `sessionId` for `binding`: the session to use from now on. Remembered here alone; it can never fail the start. */
+  opened(binding: DeskBinding, sessionId: string): void {
+    if (this.disposed || this.writeFailed) return;
+    let lane = this.lanes.get(binding.agentId);
+    if (!lane || !same(lane.kept, binding)) lane = this.replace(binding);
+    lane.kept.session = { id: sessionId, topic: null };
     this.save();
-    return true;
+  }
+
+  /** A turn of `turn`'s session was recorded on the site, in `topic`: a remembered session not yet in a topic is in that one now. */
+  recorded(turn: DeskBinding & { turn: string }, topic: number): void {
+    const lane = this.lanes.get(turn.agentId);
+    const s = lane?.kept.session;
+    if (!lane || !s || !this.current(lane) || !same(lane.kept, turn) || s.topic !== null || turn.turn.slice(0, turn.turn.indexOf("/")) !== s.id) return;
+    s.topic = topic;
+    this.save();
   }
 
   /** One exchange in flight per binding. A hint during one means one more pass, never a second submission. */
@@ -245,253 +354,264 @@ export class DeskRunner {
       return;
     }
     const lane = this.lanes.get(id);
-    if (!lane || this.disposed || this.writeFailed) return;
-    if (this.busy.has(id)) return void this.again.add(id);
-    this.busy.add(id);
+    if (!lane || !this.current(lane) || this.writeFailed) return;
+    if (lane.busy) return void (lane.again = true);
+    lane.busy = true;
     void this.poll(lane).catch(() => this.o.log("warn", "desk exchange failed")).finally(() => {
-      this.busy.delete(id);
-      if (this.again.delete(id)) this.wake(id);
+      lane.busy = false;
+      if (lane.again) {
+        lane.again = false;
+        this.wake(id);
+      }
     });
-  }
-
-  private renew(lane: Lane, a: Attempt, until: number): void {
-    this.clearLease(a);
-    const timer = this.clock.setTimeout(() => void this.stop(lane, a), Math.max(0, until - this.clock.now()));
-    this.leases.set(a, { timer, until });
-  }
-
-  private clearLease(a: Attempt): void {
-    const lease = this.leases.get(a);
-    if (lease) this.clock.clearTimeout(lease.timer);
-    this.leases.delete(a);
   }
 
   private async poll(lane: Lane): Promise<void> {
-    const id = lane.agentId;
-    const a = lane.attempt;
-    if (this.enabling.has(lane)) return;
-    // A turn can take time to end after cancellation, or be mixed and finish naturally. The switch must still be
-    // turned off at the site during that wait, or another phone send could enter the queue.
-    if (lane.pendingOff) await this.disable(lane);
-    const sent = this.clock.now();
-    if (a) {
-      const lease = this.leases.get(a);
-      // Restart: there is a persisted attempt but no live lease. Bring back its exact agent and reconcile only. Never reconstruct
-      // a prompt, infer a claim from a running session or cancel the turn a person may have started while this plugin was down.
-      if (!lease) {
-        if (await this.resolve(lane, a.sessionId) && !this.disposed && lane.attempt === a) {
-          if (!this.claimed.has(a)) this.reconcile(a);
-          await this.stop(lane, a);
-        }
-        return;
-      }
-      if (sent >= lease.until || !lane.enabled) return this.stop(lane, a);
-      const r = await this.exchange(id, { requestId: a.requestId, ...(this.claimed.has(a) ? { report: "claimed" } : {}) }, lane);
-      if (a !== lane.attempt || this.stopping.has(a) || this.disposed) return;
-      if (this.clock.now() >= lease.until || (r && (!r.enabled || !r.renewed || r.epoch !== lane.epoch))) return this.stop(lane, a);
-      if (r) {
-        this.boundary(lane, r);
-        this.renew(lane, a, expiry(r, sent));
-      }
-      return;
+    if (!this.current(lane)) return;
+    const k = lane.kept;
+    if (!k.told) {
+      const r = await this.tell(lane);
+      // An enable the site will not make is given up. Anything else owed waits for the next beat.
+      if (r !== null && !isExchange(r) && k.on) this.retract(lane);
+      if (!this.current(lane) || !k.told) return;
     }
-    if (!lane.enabled) return;
-    const r = await this.exchange(id, { take: true, epoch: lane.epoch }, lane);
-    if (!r || !lane.enabled || this.disposed || this.lanes.get(id) !== lane) return;
-    if (!r.enabled || r.epoch !== lane.epoch) {
-      lane.enabled = false;
+    const a = k.attempt;
+    if (a) {
+      if (lane.stopping === a) return this.stop(lane, a);
+      if (!lane.lease) return this.recover(lane, a);
+      return this.renew(lane, a);
+    }
+    if (k.on) return this.take(lane);
+  }
+
+  private lease(lane: Lane, a: Attempt, until: number): void {
+    if (lane.lease) this.clock.clearTimeout(lane.lease.timer);
+    const timer = this.clock.setTimeout(() => {
+      if (this.current(lane) && lane.kept.attempt === a) void this.stop(lane, a);
+    }, Math.max(0, until - this.clock.now()));
+    lane.lease = { timer, until };
+  }
+
+  private async take(lane: Lane): Promise<void> {
+    const k = lane.kept;
+    const sent = this.clock.now();
+    const r = await this.exchange(lane, { take: true, epoch: k.epoch });
+    if (!this.current(lane) || !isExchange(r) || k.attempt || !k.on || !k.told) return;
+    if (!r.enabled || r.epoch !== k.epoch) {
+      // The site's switch is not the one this computer confirmed: tell it again before taking anything.
+      k.told = false;
       this.save();
       return;
     }
-    this.boundary(lane, r);
     const d = r.deliver;
     const until = expiry(r, sent);
     if (!d || this.clock.now() >= until) return;
-    const target = d.session ?? (lane.topic === r.topic ? lane.sessionId : null) ?? null;
-    const sessionId = await this.resolve(lane, target).catch(() => null);
-    if (!sessionId) {
-      await this.exchange(id, { requestId: d.requestId, report: "failed" }, lane);
-      return;
-    }
-    if (!lane.enabled || this.disposed || this.clock.now() >= until || this.lanes.get(id) !== lane) {
-      if (!this.disposed) await this.exchange(id, { requestId: d.requestId, report: "stopped" }, lane);
-      return;
-    }
-    // Resolution may have taken a while. Ask again before submission, even if no stop hint reached us.
+    // The remembered session, unless it already belongs to another topic; else a new one, made as the button makes it.
+    const s = k.session;
+    let sessionId = s && (s.topic === null || s.topic === r.topic) ? await this.hooks.resume(k, s.id).catch(() => null) : null;
+    if (sessionId === null && this.current(lane)) sessionId = await this.hooks.create(k).catch(() => null);
+    // Torn down meanwhile: nothing was submitted, and the site's lease ends the handout.
+    if (!this.current(lane)) return;
+    if (sessionId === null) return this.report(lane, d.requestId, "failed");
+    k.session = { id: sessionId, topic: r.topic };
+    this.save();
+    // Making a session takes a while. Ask again before submitting: a stop, the switch or the topic may have changed meanwhile.
     const checked = this.clock.now();
-    const check = await this.exchange(id, { requestId: d.requestId, open: sessionId }, lane);
-    if (!check?.renewed || check.topic !== r.topic || !check.enabled || check.epoch !== lane.epoch || !lane.enabled || this.disposed ||
-        this.clock.now() >= Math.min(until, expiry(check, checked)) || this.lanes.get(id) !== lane) {
-      if (!this.disposed) await this.exchange(id, { requestId: d.requestId, report: "stopped" }, lane);
-      return;
-    }
+    const check = await this.exchange(lane, { requestId: d.requestId });
+    if (!this.current(lane)) return;
+    if (!isExchange(check) || !check.renewed || !check.enabled || check.epoch !== k.epoch || check.topic !== r.topic || !k.on ||
+        this.clock.now() >= expiry(check, checked)) return this.report(lane, d.requestId, "stopped");
     const last = this.events(sessionId).at(-1);
-    const attempt = { requestId: d.requestId, sessionId, after: isSeq(last?.seq) ? last.seq : 0 };
-    lane.topic = r.topic;
-    lane.sessionId = sessionId;
-    lane.attempt = attempt;
+    const a: Attempt = { requestId: d.requestId, sessionId, after: isSeq(last?.seq) ? last.seq : 0 };
+    k.attempt = a;
     if (!this.save()) {
-      delete lane.attempt;
-      await this.exchange(id, { requestId: d.requestId, report: "failed" }, lane);
-      return;
+      delete k.attempt;
+      return this.report(lane, d.requestId, "failed");
     }
-    this.renew(lane, attempt, expiry(check, checked));
+    this.lease(lane, a, expiry(check, checked));
     const submit = new AbortController();
-    this.submitting.set(attempt, submit);
+    lane.submit = submit;
     try {
-      const answer = await this.controller().prompt({ requestId: d.requestId, sessionId, mode: "queue", content: [{ type: "text", text: d.text }] }, AbortSignal.any([submit.signal, AbortSignal.timeout(30_000)]));
-      if (answer?.accepted === false && !this.claimed.has(attempt) && lane.attempt === attempt) {
-        this.finish(lane, attempt);
-        await this.exchange(id, { requestId: d.requestId, report: "failed" }, lane);
+      const answer = await this.controller().prompt({ requestId: a.requestId, sessionId, mode: "queue", content: [{ type: "text", text: d.text }] },
+        AbortSignal.any([submit.signal, AbortSignal.timeout(30_000)]));
+      if (answer?.accepted === false && this.current(lane) && k.attempt === a && a.turn === undefined) {
+        this.clear(lane, a, false);
+        await this.report(lane, a.requestId, "failed");
       }
     } catch {
-      // A thrown prompt may already be in the inbox. Resolve it as a stop, never as permission to submit again.
-      if (lane.attempt === attempt) this.stopping.add(attempt);
+      // A thrown prompt may already be in the inbox. Renewal, a stop or the next load decides: never permission to submit again.
     } finally {
-      this.submitting.delete(attempt);
-      if (this.stopping.has(attempt)) await this.stop(lane, attempt);
+      if (lane.submit === submit) delete lane.submit;
     }
   }
 
-  private events(id: string): Record<string, unknown>[] {
-    const sessions = this.o.get("sessions") as { get?(id: string): unknown } | undefined;
-    const s = sessions?.get?.(id);
-    return isRecord(s) && s.id === id && Array.isArray(s.events) ? s.events.filter(isRecord) : [];
+  private async renew(lane: Lane, a: Attempt): Promise<void> {
+    const sent = this.clock.now();
+    if (!lane.lease || sent >= lane.lease.until || !lane.kept.on) return this.stop(lane, a);
+    const r = await this.exchange(lane, { requestId: a.requestId, ...(a.turn !== undefined ? { report: "claimed" } : {}) });
+    if (!this.current(lane) || lane.kept.attempt !== a || lane.stopping === a || !isExchange(r)) return;
+    if (!r.renewed || !r.enabled || r.epoch !== lane.kept.epoch) return this.stop(lane, a);
+    this.lease(lane, a, expiry(r, sent));
   }
 
   /**
-   * No live claim survives a crash. Replay just the matching turn of this remembered root through the same recorder. A running
-   * flag or a turn number on disk is insufficient: the person may already be in a later turn. No text goes in the attempt file.
-   * If the history isn't available yet, wait for it or the live event. Never infer removal from a gap in the inbox.
+   * A restart left this attempt on disk with no live lease. Bring its session back, then: still queued → carry on; our line in the
+   * session's events after the saved offset → begun, follow that turn (its events replayed through the recorder, so its end records
+   * it); neither → uncertain, cleared, and the next line is taken.
    */
-  private reconcile(a: Attempt): void {
+  private async recover(lane: Lane, a: Attempt): Promise<void> {
+    const sessionId = await this.hooks.resume(lane.kept, a.sessionId).catch(() => null);
+    if (!this.current(lane) || lane.kept.attempt !== a) return;
+    let queued = false;
+    if (sessionId !== null) {
+      try {
+        queued = (await this.controller().state({ sessionId }, AbortSignal.timeout(10_000))).queue.some((i) => i.rpcId === a.requestId);
+      } catch {
+        queued = false;
+      }
+      if (!this.current(lane) || lane.kept.attempt !== a) return;
+      const seen = queued ? "running" : this.follow(lane, a);
+      // Its end was already in the history: recorded by the replay, which finished it.
+      if (seen === "recorded" || lane.kept.attempt !== a) return;
+      if (seen === "running") {
+        this.lease(lane, a, this.clock.now() + LEASE_MS);
+        return this.renew(lane, a);
+      }
+    }
+    // Neither queued nor in the session (or its turn is over with no end to record): uncertain, and on to the next line.
+    this.clear(lane, a, false);
+    return this.report(lane, a.requestId, "uncertain");
+  }
+
+  /**
+   * Replays the turn holding our line, from its start up to the next turn, through the recorder (and so through `event`):
+   * `recorded` when its end was there, `running` when it is still going, `over` when a later turn began with no end of ours
+   * in the history, `none` when our line is not in the session at all.
+   */
+  private follow(lane: Lane, a: Attempt): "none" | "running" | "recorded" | "over" {
     const events = this.events(a.sessionId);
-    const match = events.findIndex((e) => {
-      if (!isSeq(e.seq) || e.seq <= (a.after ?? 0) || e.type !== "user/message" || !isRecord(e.data)) return false;
-      const src = e.data.source;
-      return isRecord(src) && src.kind === "user" && src.principal === undefined && src.rpcId === a.requestId;
-    });
-    if (match < 0) return;
-    let start = match;
+    const at = events.findIndex((e) => isSeq(e.seq) && e.seq > a.after && e.type === "user/message" && isRecord(e.data) &&
+      isRecord(e.data.source) && e.data.source.kind === "user" && e.data.source.principal === undefined && e.data.source.rpcId === a.requestId);
+    if (at < 0) return "none";
+    let start = at;
     while (start > 0 && events[start]?.type !== "turn/start") start--;
-    const first = events[start];
-    if (first?.type !== "turn/start" || !isRecord(first.data) || (a.turn !== undefined && a.turn !== String(first.data.turn))) return;
-    // Inspect both boundaries BEFORE replaying any claim. A later start without our end is a hole in the history.
-    // Replaying up to that start would give stop a live proof for a turn that has already been replaced.
+    if (events[start]?.type !== "turn/start") start = at;
+    // Look before replaying anything: a later turn with no end of ours means a hole, and a half turn fed to the recorder would
+    // swallow the turn now running.
     let end = events.length;
-    for (let i = start + 1; i < events.length; i++) {
-      const e = events[i]!;
-      if (e.type === "turn/start") return;
-      if (e.type === "turn/end") {
-        if (i < match || !isRecord(e.data) || e.data.turn !== first.data.turn) return;
+    for (let i = at + 1; i < events.length; i++) {
+      if (events[i]!.type === "turn/start") return "over";
+      if (events[i]!.type === "turn/end") {
         end = i + 1;
         break;
       }
     }
-    for (let i = start; i < end; i++) this.replay(a.sessionId, events[i]);
+    for (let i = start; i < end; i++) this.hooks.replay(a.sessionId, events[i]);
+    if (lane.kept.attempt !== a) return "recorded";
+    // History without a start: still ours, in a turn the next end closes.
+    if (a.turn === undefined) a.turn = "";
+    return end < events.length || events[end - 1]?.type === "turn/end" ? "over" : "running";
   }
 
-  /** Only the actual user event in this remembered root establishes ownership. A new turn clears that proof synchronously. */
-  event(sessionId: string, type: string, turn: unknown, rpcId?: unknown, other = false): string | undefined {
-    for (const lane of this.lanes.values()) {
-      const a = lane.attempt;
-      if (!a || a.sessionId !== sessionId) continue;
-      if (type === "turn/start") {
-        this.claimed.delete(a);
-        if (a.turn === undefined) delete a.mixed;
+  /** The attempt is over here: the lease and its proof go, and the next line can be taken. */
+  private clear(lane: Lane, a: Attempt, stopped: boolean): void {
+    if (lane.kept.attempt !== a) return;
+    if (lane.lease) this.clock.clearTimeout(lane.lease.timer);
+    delete lane.lease;
+    if (lane.stopping === a) delete lane.stopping;
+    delete lane.kept.attempt;
+    lane.last = { requestId: a.requestId, sessionId: a.sessionId, stopped };
+    this.save();
+    this.wake(lane.kept.agentId);
+  }
+
+  /** Stop is stop: removed while queued, else that session's current turn cancelled. Reported `stopped` either way. */
+  private async stop(lane: Lane, a: Attempt): Promise<void> {
+    if (!this.current(lane) || lane.kept.attempt !== a || lane.halting === a) return;
+    lane.stopping = a;
+    lane.halting = a;
+    if (lane.lease) this.clock.clearTimeout(lane.lease.timer);
+    delete lane.lease;
+    lane.submit?.abort();
+    try {
+      await this.halt(lane, a);
+    } catch {
+      // The attempt stays, marked: the next beat tries the stop again.
+      if (lane.halting === a) delete lane.halting;
+      return;
+    }
+    if (lane.halting === a) delete lane.halting;
+    if (!this.current(lane)) return;
+    this.clear(lane, a, true);
+    await this.report(lane, a.requestId, "stopped");
+  }
+
+  /** The native half of a stop. Never touches the files or the site, so a torn-down lane can still finish it. */
+  private async halt(lane: Lane, a: Attempt): Promise<void> {
+    const ctl = this.controller();
+    const signal = AbortSignal.timeout(10_000);
+    if (a.turn === undefined) {
+      const state = await ctl.state({ sessionId: a.sessionId }, signal);
+      const item = state.queue.find((i) => i.rpcId === a.requestId);
+      if (item) {
+        const removed = await ctl.updateQueue({ sessionId: a.sessionId, itemId: item.id, action: { kind: "remove" } }, signal);
+        if (removed?.accepted && a.turn === undefined) return;
       }
-      if (type === "user/message" && other && !a.mixed) {
-        // A second occurrence is enough, even if the words look identical. The inbox id is still ours to remove,
-        // but cancellation is session-wide and would take the person's native work with it.
-        a.mixed = true;
-        this.save();
+    }
+    // Begun (now, or while the removal was on its way) and not over: the session's current turn, whatever else is in it. Checked
+    // with no wait before the call, so a turn that already ended can never take the next turn with it.
+    if (a.turn !== undefined && lane.kept.attempt === a) await ctl.cancel({ sessionId: a.sessionId }, signal);
+    // Neither queued nor begun: nothing to stop now. Should the line still appear, `event` cancels it on sight.
+    else if (lane.dead) lane.last = { requestId: a.requestId, sessionId: a.sessionId, stopped: true };
+  }
+
+  private cancel(sessionId: string): void {
+    try {
+      void Promise.resolve(this.controller().cancel({ sessionId }, AbortSignal.timeout(10_000))).catch(() => {});
+    } catch {
+      // The controller may have gone first.
+    }
+  }
+
+  /**
+   * The recorder's events of a remembered session. A `user/message` carrying our line's rpcId claims the attempt into that turn (and
+   * returns its request id for the receipt); the turn's end finishes it. A line that was stopped before it began is cancelled on sight.
+   */
+  event(sessionId: string, type: string, turn: unknown, rpcId?: unknown): string | undefined {
+    for (const lane of [...this.lanes.values()]) {
+      if (!this.current(lane)) continue;
+      const a = lane.kept.attempt;
+      if (type === "user/message" && validRequest(rpcId)) {
+        if (a && a.sessionId === sessionId && a.requestId === rpcId) {
+          if (a.turn === undefined) {
+            a.turn = turnKey(turn);
+            this.save();
+          }
+          if (lane.stopping === a && lane.halting !== a) this.cancel(sessionId);
+          else this.wake(lane.kept.agentId);
+          return a.requestId;
+        }
+        const l = lane.last;
+        if (l && l.sessionId === sessionId && l.requestId === rpcId) {
+          if (l.stopped) this.cancel(sessionId);
+          return l.requestId;
+        }
       }
-      if (type === "user/message" && rpcId === a.requestId && (typeof turn === "number" || typeof turn === "string")) {
-        if (a.turn !== undefined && a.turn !== String(turn)) return undefined;
-        a.turn = String(turn);
-        this.save();
-        this.claimed.add(a);
-        if (this.stopping.has(a) || (this.leases.get(a)?.until ?? 0) <= this.clock.now()) void this.stop(lane, a);
-        else this.wake(lane.agentId);
-        return a.requestId;
-      }
-      if (type === "turn/end" && this.claimed.has(a) && a.turn === String(turn)) {
-        this.finish(lane, a);
-        this.wake(lane.agentId);
+      if (type === "turn/end" && a && a.sessionId === sessionId && a.turn !== undefined && (a.turn === "" || a.turn === turnKey(turn))) {
+        this.clear(lane, a, lane.stopping === a);
       }
     }
     return undefined;
   }
 
-  private finish(lane: Lane, a: Attempt): void {
-    if (lane.attempt !== a) return;
-    this.clearLease(a);
-    this.stopping.delete(a);
-    this.cancelling.delete(a);
-    this.claimed.delete(a);
-    delete lane.attempt;
-    this.save();
-  }
-
-  /** Both inbox APIs require a signal. If removal loses to claim, check the live proof again after the await. There is no await
-   * between that check and cancel. Absence from the queue by itself proves nothing about whose turn is running. */
-  private async stop(lane: Lane, a: Attempt): Promise<void> {
-    if (lane.attempt !== a) return;
-    this.stopping.add(a);
-    this.clearLease(a);
-    this.submitting.get(a)?.abort();
-    if (this.removing.has(a) || this.cancelling.has(a)) return;
-    this.removing.add(a);
-    const { sessionId, requestId } = a;
-    try {
-      const ctl = this.controller();
-      const signal = AbortSignal.timeout(10_000);
-      const state = await ctl.state({ sessionId }, signal);
-      if (lane.attempt !== a) return;
-      const item = state.queue.find((i) => i.rpcId === requestId);
-      if (item && !this.claimed.has(a)) {
-        const removed = await ctl.updateQueue({ sessionId, itemId: item.id, action: { kind: "remove" } }, signal);
-        if (lane.attempt !== a) return;
-        if (removed?.accepted && !this.claimed.has(a)) {
-          this.finish(lane, a);
-          await this.exchange(lane.agentId, { requestId, report: "stopped" }, lane);
-          return;
-        }
-      }
-      if (this.disposed) return;
-      if (this.claimed.has(a) && lane.attempt === a) {
-        if (a.mixed) {
-          await this.exchange(lane.agentId, { requestId, report: "mixed" }, lane);
-          return;
-        }
-        this.cancelling.add(a);
-        await ctl.cancel({ sessionId });
-      }
-      // No item and no proven turn is also exactly what we see between a claim and its user event. Keep listening,
-      // including on the next load. A missing acknowledgement can become uncertain on the site without losing the target here.
-    } catch {
-      // The attempt remains on disk. Retry reconciliation on the next beat.
-      this.cancelling.delete(a);
-    } finally {
-      this.removing.delete(a);
-    }
-  }
-
+  /** The plugin goes: every lane's timers cleared and nothing acts again. An attempt stays on disk for the next load to reconcile. */
   dispose(): void {
     this.disposed = true;
     if (this.timer !== undefined) this.clock.clearTimeout(this.timer);
     for (const lane of this.lanes.values()) {
-      const a = lane.attempt;
-      if (!a) continue;
-      // After unload no further turn/end can revoke our proof. Cancel a known claim synchronously now, never after an await.
-      if (this.claimed.has(a)) {
-        this.clearLease(a);
-        try {
-          if (!a.mixed && !this.cancelling.has(a)) void Promise.resolve(this.controller().cancel({ sessionId: a.sessionId })).catch(() => {});
-        } catch {
-          // The controller may have gone first. Leave the attempt in place.
-        }
-      } else void this.stop(lane, a);
+      lane.dead = true;
+      if (lane.lease) this.clock.clearTimeout(lane.lease.timer);
+      delete lane.lease;
     }
   }
 }

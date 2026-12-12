@@ -1,5 +1,5 @@
-import { DeskRunner, type DeskBinding } from "./desk-runner.ts";
 import { join } from "node:path";
+import { DeskRunner, type DeskBinding } from "./desk-runner.ts";
 import { deskOutcome, isId, selfReplyOf, type DeskRefusal } from "./chat-shape.ts";
 import { DeskQueue } from "./desk-queue.ts";
 import { SnapshotFile, type Snapshot } from "./desk-store.ts";
@@ -84,9 +84,9 @@ export interface DeskOptions {
 
 /** What a remembered session's current turn has gathered so far. */
 interface Gathered {
+  /** The turn its start named (a turn begun before the plugin heard it has none). */
   turn?: unknown;
-  inputs?: number;
-  matched?: string;
+  /** The request id of the line from the phone this turn holds, when it holds one. */
   requestId?: string;
   said: string[];
   /** The text blocks of the latest assistant message, and whether it was cut off. */
@@ -106,11 +106,16 @@ export class Desk {
 
   constructor(o: DeskOptions) {
     this.o = o;
-    this.remote = new DeskRunner(o, (binding, session) => this.resume(binding, session), (id, ev) => this.onSessionEvent({ id }, ev));
+    this.remote = new DeskRunner(o, {
+      resume: (binding, session) => this.resume(binding, session),
+      create: (binding) => this.make(binding),
+      replay: (id, ev) => this.onSessionEvent({ id }, ev),
+    });
     this.snapshots = new SnapshotFile(join(o.dataDir, "desk-sessions.json"));
     this.queue = new DeskQueue({
       path: join(o.dataDir, "desk-waiting.json"),
       ask: (payload) => o.ask("turn", payload),
+      recorded: (turn, topic) => this.remote.recorded(turn, topic),
       clock: o.clock ?? realClock,
       log: o.log,
       ...(o.times === undefined ? {} : { times: o.times }),
@@ -184,15 +189,10 @@ export class Desk {
     return { agents, names, writeFailed };
   }
 
-  /** Only a session remembered under this exact binding can be a target. A known id missing after restart is resolved through
-   * the controller (sessions.get does not know it yet). Failure to resume is never permission to create a different session. */
-  private async resume(binding: DeskBinding, session: string | null): Promise<string | null> {
+  /** A session remembered under this exact binding, brought back with its section (after a restart sessions.get does not know it
+   * yet: the controller resolves it). Null when it is another binding's, or not live. */
+  private async resume(binding: DeskBinding, session: string): Promise<string | null> {
     if (!this.snapshots.retry() || this.disposed) return null;
-    if (!session) {
-      const made = await this.createSession({ agentId: binding.agentId }, true);
-      if (!made.ok) return null;
-      session = made.sessionId;
-    }
     const s = this.snapshots.get(session);
     if (!s || s.agentId !== binding.agentId || s.connectionId !== binding.connectionId || s.generation !== binding.generation) return null;
     const agent = await this.liveAgent(session, this.service("sessionController") as SessionController);
@@ -200,12 +200,30 @@ export class Desk {
     return session;
   }
 
-  /** `desk-start {agentId}`. Never rejects. */
-  start(payload: unknown): Promise<StartAnswer> {
-    return this.createSession(payload, false);
+  /** A session for a line from the phone, made exactly as the button makes one. Null unless it was made under this same binding. */
+  private async make(binding: DeskBinding): Promise<string | null> {
+    const made = await this.createSession({ agentId: binding.agentId });
+    if (!made.ok) return null;
+    const s = this.snapshots.get(made.sessionId);
+    return s && s.connectionId === binding.connectionId && s.generation === binding.generation ? made.sessionId : null;
   }
 
-  private async createSession(payload: unknown, fromPhone: boolean): Promise<StartAnswer> {
+  /** `desk-start {agentId}`: as in step 1, and the session made is the one to use from the phone from now on. Never rejects; nothing
+   * after the window exists can fail it, and the site is not told anything (its topic moves with the first turn recorded). */
+  async start(payload: unknown): Promise<StartAnswer> {
+    const made = await this.createSession(payload);
+    if (made.ok) {
+      const s = this.snapshots.get(made.sessionId);
+      try {
+        if (s) this.remote.opened(s, made.sessionId);
+      } catch {
+        // remembered or not, the window is there
+      }
+    }
+    return made;
+  }
+
+  private async createSession(payload: unknown): Promise<StartAnswer> {
     let step: StartWhy = "internal";
     try {
       const agentId = isRecord(payload) && isId(payload.agentId) ? payload.agentId : null;
@@ -257,8 +275,6 @@ export class Desk {
         this.detach(sessionId);
         return this.failed("rename");
       }
-      if (this.disposed) return this.failed("internal");
-      if (!fromPhone && !await this.remote.opened(snapshot, sessionId)) return this.failed("unavailable");
       return { ok: true, sessionId };
     } catch {
       return this.failed(step);
@@ -292,28 +308,23 @@ export class Desk {
       if (!isRecord(ev) || typeof ev.type !== "string" || !isRecord(ev.data)) return;
       const data = ev.data;
       const g = (): Gathered => this.gathered.get(sessionId) ?? this.gathered.set(sessionId, { said: [], last: null }).get(sessionId)!;
-      if (ev.type === "turn/start") {
-        this.gathered.set(sessionId, { turn: data.turn, said: [], last: null });
-        this.remote.event(sessionId, ev.type, data.turn);
-      }
       switch (ev.type) {
+        case "turn/start":
+          // A turn begins afresh (a replayed history too).
+          this.gathered.set(sessionId, { turn: data.turn, said: [], last: null });
+          return;
         case "user/message": {
           // What the person typed — and only that: the runtime context, the skill catalogue, the time, a reference's content are
           // messages of other kinds (measured), and never leave the computer. A submission made for someone else (its source names a
           // principal) is not the owner's words either, whatever its kind.
-          if (!isRecord(data.source) || data.source.kind !== "user") return;
+          if (!isRecord(data.source) || data.source.kind !== "user" || data.source.principal !== undefined) return;
           const turn = g();
-          turn.inputs = (turn.inputs ?? 0) + 1;
-          const own = data.source.principal === undefined;
-          const requestId = this.remote.event(sessionId, ev.type, turn.turn, own ? data.source.rpcId : undefined, turn.inputs > 1 || !own);
-          if (!own) return;
+          // A line sent from the phone is the owner's typing like any other: it is recorded with the rest. Its request id goes on the
+          // receipt so the site knows the line it already holds.
+          const requestId = this.remote.event(sessionId, ev.type, turn.turn, data.source.rpcId);
+          if (requestId !== undefined) turn.requestId ??= requestId;
           const text = textOf(data.content);
-          if (requestId && !turn.requestId) {
-            // Link the actual occurrence. Neither position nor text identifies it when the native window supplied another
-            // line in this same turn. Ordinary native turns still use the recorder's original join below.
-            turn.requestId = requestId;
-            turn.matched = text;
-          } else if (text !== "") turn.said.push(text);
+          if (text !== "") turn.said.push(text);
           return;
         }
         case "assistant/message": {
@@ -343,7 +354,7 @@ export class Desk {
     this.gathered.delete(sessionId);
     const turnId = data.turn;
     if (g === undefined || (typeof turnId !== "string" && !(typeof turnId === "number" && Number.isFinite(turnId)))) return;
-    const said = g.matched ?? g.said.join("\n\n");
+    const said = g.said.join("\n\n");
     // (Nothing the site would show — white space, a zero-width character — is nothing typed.)
     if (!visible(said)) return;
     // The answer only of a turn that completed and was not cut off: a stopped, failed or cut-off turn records the owner's words alone.
