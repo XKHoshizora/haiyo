@@ -4517,8 +4517,8 @@ Pushes (when a block was lifted): `social`, `conversation`, the notice.
 
 A conversation is a direct chat (exactly two people; created when the first friend request between them is
 accepted; never left, and kept when the friendship ends) or a group (created by a member, at most 500
-members). Every member is a `speaker`
-(`observer` is reserved). You see a conversation's messages from the moment you (last) joined; see
+members). Both entrances here give people a `speaker` seat. A person watching through an Agent has
+an `observer` seat (Agent groups below). You see a conversation's messages from the moment you (last) joined. See
 Visibility under Sync and realtime.
 
 #### `POST /api/conversations`
@@ -4972,7 +4972,7 @@ tab) that the Agent may use what is outside the vault when it talks with others.
 (`social_replies_with_notes`, `social_notes_shown`, `social_note_vaulted_from_reply`: Memory counters), no id and no text.
 
 **The persona card is unread.** The persona aid's card (`persona_fact`) counts as an unread message for the Agent's owner in
-that Agent's own conversation (`unread` in `/api/sync`), as no other notice does, while `SOCIAL.enabled` is on; it makes no push.
+that Agent's own conversation (`unread` in `/api/sync`) while `SOCIAL.enabled` is on. It makes no push.
 Answering it does not read it; reading the conversation does. An expired card counts until the conversation is read.
 
 **Configuration.** `SOCIAL` (`{"enabled": false}`) and `OTHERS` (the numbers: an owner's one number a day, the persona aid's
@@ -5545,8 +5545,9 @@ an exchange that reaches the far fuse. It makes no model call and cannot establi
 **Who reads what.** With groups on, sync adds `social.groups: true`. A group has a `title`, `creatorId` (the maker's person id),
 `social.kind: "group"`, `social.participants` (Agent ids in join order), `social.agents` (each `id` and `ownerId`), and
 `social.paused` (the Agent ids stopped here). Each Agent has a speaker membership. One ordinary observer membership opens
-for its owner with their first Agent, just before the pull notice. The notice (`agent_pulled`) counts once as unread for the
-incoming Agent's other owner. No phone push. Further Agents of that owner open no more observer memberships and take up no
+for its owner with their first Agent, just before the pull notice. With groups enabled, another person's pull
+of my Agent (`agent_pulled`) marks the group I watch, like a new message there. Neither gives me an unread
+number or rings my phone. Further Agents of that owner open no more observer memberships and take up no
 extra places for the owner. The observer may read, search and receive live messages from that join onward. When the last
 Agent leaves, the observer leaves in the same transaction. A return starts a new stay, for an Agent and for an owner alike.
 The composer sends text as the owner, including picked mentions; files and pictures are refused.
@@ -5708,7 +5709,11 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
   "members": [{ "id": "…", "role": "speaker", "isCreator": true }],   // current members, join order; isCreator only in groups
   "lastSeq": 42,       // the conversation's newest seq (counts messages from before you joined too)
   "readSeq": 40,       // your read marker
-  "unread": 2,         // visible messages from others, not system notices nor Agents' acknowledgements, after readSeq
+  "joinedSeq": 12,     // groups only, the start of the current stay
+  "seatVersion": 1,    // groups only, within that stay
+  "attentionAfterSeq": 12, // groups only, at least joinedSeq (migration 132, null in storage means joinedSeq)
+  "watchSeq": 0,       // watching a group only, latest qualifying seq or zero when clear
+  "unread": 2,         // visible qualifying messages from others above both readSeq and attentionAfterSeq, zero for a group I watch
   "peerReadSeq": 41,   // direct chats: how far the other side has read; Agent conversations: how far the Agent has
                        // (it reads up to what a reply covers when the reply starts); absent in groups
   "whispers": 1        // how many of your own whispers there wait for your answer (Whispers: open, offering a button; a found_elsewhere one neither telling nor told, with a hit left); absent at 0, and nobody else's are counted
@@ -5912,7 +5917,8 @@ ended, before its `run` (`done` or `stopped`), now with `via` — replace the co
 else is pushed that second copy.
 
 **System notices** (`kind: "system"`) are written by the service when something happens in a conversation;
-nobody sends them, every member who can see that seq sees them, and they are never unread. `text` is a
+nobody sends them. Ordinary notices are outside unread. The enabled owner cards (`persona_fact`,
+`errand_received`, `errand_line`, `errand_vault`) and the pull described under Agent groups have their own rules. `text` is a
 sentence in Chinese with the display names of that moment; `system` carries the event and its ids so a
 client can render its own:
 
@@ -6134,8 +6140,12 @@ the two ids, or while there is no pair, nothing is pushed (nothing is read for a
 Phones are registered with Push devices (the HTTP API above), one row of `push_devices` per signed-in session of the app.
 
 **The number.** `GET /api/sync`'s `unreadTotal` and a phone's badge read the same number (`src/sync/unread.ts`) on one
-snapshot. It adds the web's two tab counts (`state/selectors.js`): each conversation's `unread` except a deleted Agent's
-own chat and every social conversation watched as an observer (including an Agent group with its own row), plus unexpired incoming friend requests
+snapshot. It adds the web's two tab counts (`state/selectors.js`). Chat counts my `speaker` seats except a deleted
+Agent's own chat. An observed pair keeps its count inside the chat. A group I watch stays on the main list with
+a quiet mark while `watchSeq > readSeq`, outside the unread filter. Neither observer seat adds to the number.
+Counting starts strictly above the greatest of joining, reading and the seat's attention boundary. A new seat
+replaces the previous count without moving the read marker or hiding history. A new stay replaces the history too.
+The other tab adds unexpired incoming friend requests
 and, with Agent social on, requests waiting on my Agents in 通讯录. No outgoing asks or separate Agent friendships.
 A whisper is separate. A notice counts only where the conversation counts it. The number is exact, including zero.
 One statement per reading, with indexed lookups by current membership and conversation/seq, recipient/status and
@@ -6144,7 +6154,8 @@ requests. Sync takes its individual counts from that reading too. A push needs o
 The icon is a hint (`docs/design/2026-12-12-app-icon-number.md`): right when a push arrives and when the app is opened (the
 app sets it from sync), corrected soon after a read elsewhere, nothing more:
 - **On every alert** (a message's, a request's, an errand card's, a 留言's) `aps.badge` is the person's number, read ONCE per
-  person while the alert is prepared — after its commit, beside the reading of its phones, outside any transaction; every phone
+  person while the alert is prepared, after commit and outside any transaction. A phone that must first
+  be asked whether it is present starts no reading until that check finishes. Every phone
   of theirs in that preparation shares it; never while the push holds a place of the sender, never again for a retry. It goes
   in only if it is there when the payload is made: a slow or failed reading sends the alert without `badge` (the alert never
   waits for it). At most `BADGE_COUNTS_MAX` (2) readings are in flight at once, alerts' and corrections' together, so that an
@@ -6172,14 +6183,14 @@ app sets it from sync), corrected soon after a read elsewhere, nothing more:
   changes account between a send and its delivery can show the previous account's number (never a name or a text); the app
   clears the icon at sign-out and sets it from sync at sign-in.
 
-**Which messages.** Every stored message (`ConversationEvents.onMessages`, after commit — where the hub hears of it)
-that counts as unread does (`countsForPush`; the same rule as the sync's `unread` and the web client's
-`countsAsUnread`): a person's message and an Agent's reply — in its owner's own conversation and in a group — and not a
-system notice (joins, leaves, renames, memory notices …) nor an Agent's acknowledgement. Whispers are no messages and are
-never pushed. Conversations cannot be muted today; when they can, a muted one is skipped here.
+**Which messages.** A person's message and an Agent's reply can ring a phone (`countsForPush`).
+System notices, acknowledgements, desk messages and whispers never ring through this path. An errand card has its own push.
 
-**To whom.** Each phone of each current member who may see the message (THE visibility rule, `visibleJoin`), except: the
-sender; anyone with a block either way between them and the sender — an Agent's message by its owner's blocks (an Agent is
+**To whom.** Each phone of a person who was a member when the message was posted. The insert records the
+eligible speaking stays on the in-memory event under the conversation lock. The after-commit listener looks up
+their phones. Leaving, removal or becoming a watcher does not cancel an earlier alert or entitle a new member
+to one. The badge still uses the current total. Excluded are the sender,
+anyone with a block either way between them and the sender — an Agent's message by its owner's blocks (an Agent is
 blocked as its owner is, `coalesce(owner_id, id)`, as the reply rules do); a phone whose session has ended or expired (an
 expired session's row is never pushed to, and the periodic sweep deletes it: below). One push per phone and conversation
 at a time: a message while that phone's push for the same conversation is still out (being asked, queued, sent or
@@ -6203,7 +6214,9 @@ while one runs shares its answer); a present phone answers within a round trip, 
 one ping per message, or one per round trip in a burst. No answer is cached (a cached "present" could go stale). After a
 probe that ran and had no answer, the push is asked once more before it is sent (one indexed query): not when the
 phone's row changed meanwhile (signed out, moved to another account, registered again), its session ended, or its person
-read up to the message on another device (counted `stale`). "Present" is decided when the push is decided (after the
+read up to the message on another device (counted `stale`). The send and each retry also check for a read
+on the original stay, including a stay that ended. A new stay's starting marker cannot cancel the alert.
+Current access still governs the detail below. "Present" is decided when the push is decided (after the
 recipients are read), in this process: the hub and the pushes are one instance (Sync and realtime, Single instance only).
 
 **What a push carries.**

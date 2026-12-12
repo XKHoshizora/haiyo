@@ -125,7 +125,7 @@ async function addGroupMembers(t: Tx, actor: string, group: string | null, ids: 
   const watching = new Set(prior);
   for (const m of incoming.rows) {
     // Give each arrival its own seq: the transfer order is then unambiguous even when a single click brought everyone in. The
-    // observer starts just before the notice, so the first pull is visible and unread, and an earlier stay is never reopened.
+    // observer starts just before the notice, so the first pull can mark the row, and an earlier stay is never reopened.
     if (!watching.has(m.owner_id)) {
       await t.query(
         `insert into memberships (conversation_id, principal_id, role, joined_seq, read_seq)
