@@ -308,37 +308,50 @@ export class FriendShareSpent extends Error {
   }
 }
 
-/** One friend whose chats an owner's Agent paid for today (`friendChatsByFriend`). */
-export interface FriendUse {
+/** One of the owner's Agents and the chat it spent points in. A group charge belongs to that group once, however many
+ * friends of the speaker were in it. A former observer keeps the bill without seeing subsequent changes to the title. */
+export type FriendUse = {
   agent: { id: string; displayName: string };
-  friend: { id: string; displayName: string; ownerName: string };
   pointsMicro: bigint;
-}
+} & ({ friend: { id: string; displayName: string; ownerName: string } } | { group: { id: string; title: string | null } });
 
 /**
- * What each friend chat cost `ownerId` today, by the one measure (`friendUseToday`, per friendship): the owner's own Agent, the friend
- * and whose it is, most first. Only friendships with any use today; they are part of the owner's total and of no person's row.
+ * What each friend chat cost the owner today. The same runs and the same two clocks as friendUseToday: settlement for
+ * points, admission for the nominal amount of an own key. Group by the speaker as well as the chat: several of the
+ * owner's Agents may speak in one group. No share is attributed to a person watching, or to a visitor's calls.
  */
 export async function friendChatsByFriend(q: Queryable, config: Pick<Config, "siteTimezone">, ownerId: string, now: Date): Promise<FriendUse[]> {
-  const { rows } = await q.query<{ agent_id: string; agent_name: string; friend_id: string; friend_name: string; owner_name: string; points: string }>(
+  const { rows } = await q.query<{
+    agent_id: string; agent_name: string; friend_id: string; friend_name: string; owner_name: string;
+    group_id: string | null; title: string | null; points: string;
+  }>(
     `with turns as (
-       select r.friendship_id, r.agent_id,
-              coalesce(sum(u.free_micro + u.balance_micro), 0) + $4::bigint * count(*) filter (where r.source = 'provider' and r.admitted_at >= $2 and r.admitted_at < $3) as micro
+       select r.friendship_id, case when r.agent_group_revision is not null then r.conversation_id end as group_id, r.agent_id,
+              coalesce(sum(u.free_micro + u.balance_micro), 0) + $4::bigint * count(*) filter (
+                where r.source = 'provider' and r.admitted_at >= $2 and r.admitted_at < $3) as micro
          from agent_runs r left join usage_records u on u.run_id = r.id and u.created_at >= $2 and u.created_at < $3
-        where r.owner_id = $1 and r.friendship_id is not null
+        where r.owner_id = $1 and ${FRIEND_TURN_SQL}
           and (u.id is not null or (r.source = 'provider' and r.admitted_at >= $2 and r.admitted_at < $3))
-        group by r.friendship_id, r.agent_id)
-     select me.id as agent_id, me.display_name as agent_name, o.id as friend_id, o.display_name as friend_name, oo.display_name as owner_name, t.micro::text as points
-       from turns t
-       join agent_friendships f on f.id = t.friendship_id
-       join principals me on me.id = t.agent_id
-       join principals o on o.id = case when f.lo_id = t.agent_id then f.hi_id else f.lo_id end
-       join principals oo on oo.id = o.owner_id
+        group by r.friendship_id, group_id, r.agent_id)
+     select me.id as agent_id, me.display_name as agent_name, o.id as friend_id, o.display_name as friend_name,
+            oo.display_name as owner_name, t.group_id, c.title, t.micro::text as points
+       from turns t join principals me on me.id = t.agent_id
+       left join agent_friendships f on f.id = t.friendship_id
+       left join principals o on o.id = case when f.lo_id = t.agent_id then f.hi_id else f.lo_id end
+       left join principals oo on oo.id = o.owner_id
+       left join conversations c on c.id = t.group_id and exists (
+         select 1 from memberships m where m.conversation_id = c.id and m.principal_id = $1 and m.left_seq is null)
       where t.micro > 0
-      order by t.micro desc, f.id`,
+      order by t.micro desc, f.id, t.group_id, t.agent_id`,
     [ownerId, siteDayStart(now, config.siteTimezone, 0), nextSiteMidnight(now, config.siteTimezone), OWN_KEY_NOMINAL_MICRO.toString()],
   );
-  return rows.map((r) => ({ agent: { id: r.agent_id, displayName: r.agent_name }, friend: { id: r.friend_id, displayName: r.friend_name, ownerName: r.owner_name }, pointsMicro: BigInt(r.points) }));
+  return rows.map((r) => ({
+    agent: { id: r.agent_id, displayName: r.agent_name },
+    pointsMicro: BigInt(r.points),
+    ...(r.group_id === null
+      ? { friend: { id: r.friend_id, displayName: r.friend_name, ownerName: r.owner_name } }
+      : { group: { id: r.group_id, title: r.title } }),
+  }));
 }
 
 /** One person whose calls the owner's Agents answered today, and what that used (`othersByPerson`). */

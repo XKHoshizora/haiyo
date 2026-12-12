@@ -38,7 +38,7 @@ import { draftLookDescription } from "./look-writer.ts";
 import { reportLook } from "./look-moderation.ts";
 import { aboutItem, ABOUT_MAX, agentField, agentIntro, agentPersona, confirmProposal, discardProposal, draftPersona, proposedPersona, recordNotKept } from "./persona.ts";
 import { endWhatPauseMissed, interruptRuns, wireRunSchema } from "./runs.ts";
-import { leaveAgentGroups, publishGroupChange } from "../social/agent-groups.ts";
+import { leaveAgentGroups, lockGroupsForDeletion, publishGroupChange } from "../social/agent-groups.ts";
 import { endFriendshipsOfAgent } from "../social/friendships.ts";
 import { hasVerticalSpace } from "./runtime/prompt.ts";
 import {
@@ -679,7 +679,10 @@ export function registerAgentRoutes(
         // A delete: what each connected person who knows the Agent could see of its look before (read under its lock).
         let lookBefore: LookAudience = new Map();
         const { agent, external, changed, interrupted, whispers, friends, groups } = await db.tx(async (t) => {
-          const groups = "deleted" in change ? await leaveAgentGroups(t, { ownerId: me.id, agentId: req.params.id }) : [];
+          // Agent groups leave in this transaction. Their conversation locks precede the dedicated conversation, the Agent
+          // and its friendships. No group run is taken until all those are ours (a pause takes the Agent before the run).
+          const leaving = { ownerId: me.id, agentId: req.params.id };
+          const groupIds = "deleted" in change ? await lockGroupsForDeletion(t, leaving) : [];
           const { agent: current, external } = await lockOwned(t, me.id, req.params.id);
           // A deleted Agent stays deleted: deleting again is a no-op, anything else is refused.
           if (current.deleted && !("deleted" in change)) throw deletedError();
@@ -694,6 +697,7 @@ export function registerAgentRoutes(
           // Agent friends (step A §2.3): a deleted Agent is nobody's friend (`gone`) — its friendships' rows after its own row and before
           // any run row (the lock order). A pause ends none.
           const friends = "deleted" in change && changed ? await endFriendshipsOfAgent(t, current.id) : null;
+          const groups = await leaveAgentGroups(t, leaving, groupIds);
           const interrupted = stopping
             ? await interruptRuns(t, current, "deleted" in change ? "agent_deleted" : "agent_paused", app.deps.config, app.deps.built)
             : changed

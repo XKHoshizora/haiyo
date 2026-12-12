@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../src/messages/model.ts";
 import { countsForPush } from "../src/push/notify.ts";
 import { connect } from "./helpers/ws.ts";
-import { leaveAgentGroups } from "../src/social/agent-groups.ts";
+import { leaveAgentGroups, lockGroupsForDeletion } from "../src/social/agent-groups.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -165,11 +165,60 @@ it("deletion transfers the group to the longest present Agent's owner and the la
   expect(await group(a, id)).toBeUndefined();
   expect(await group(b, id)).toMatchObject({ creatorId: b.id, social: { participants: [y] } });
   await expect(db.tx(async (t) => {
-    await leaveAgentGroups(t, { ownerId: b.id });
+    await leaveAgentGroups(t, { ownerId: b.id }, await lockGroupsForDeletion(t, { ownerId: b.id }));
     expect((await t.query("select 1 from memberships where conversation_id = $1 and left_seq is null", [id])).rowCount).toBe(0);
     throw new Error("roll back the closure");
   })).rejects.toThrow("roll back the closure");
   expect(await group(b, id)).toBeDefined();
-  await db.tx((t) => leaveAgentGroups(t, { ownerId: b.id }));
+  await db.tx(async (t) => leaveAgentGroups(t, { ownerId: b.id }, await lockGroupsForDeletion(t, { ownerId: b.id })));
   expect((await db.query("select 1 from conversations where id = $1 and closed_at is not null", [id])).rowCount).toBe(1);
+});
+
+it("an existing observer's block of an incoming Agent refuses the pull even when its owner is already watching", async () => {
+  const { a, b, y, id } = await pair();
+  const z = await agent(a);
+  // A different group gives the observer sight of this Agent, without a friendship which the block could end.
+  expect((await make(a, z, y)).status).toBe(201);
+  expect((await api(app, b, "PUT", `/api/blocks/${z}`)).status).toBe(200);
+  expect((await pull(a, id, z)).status).toBe(403);
+});
+
+it("a new observer cannot be brought into a group containing an Agent they blocked", async () => {
+  const { a, b, x, y, id } = await pair();
+  const c = await person(), z = await agent(c);
+  await befriend(app, a, c);
+  expect((await api(app, a, "POST", "/api/agent-friends", { agentId: x, with: z })).status).toBe(201);
+  expect((await make(a, x, y, z)).status).toBe(201);
+  expect((await api(app, c, "PUT", `/api/blocks/${y}`)).status).toBe(200);
+  expect((await pull(a, id, z)).status).toBe(403);
+});
+
+it("a block racing a pull takes effect either before the whole join or after it", async () => {
+  const { a, b, x, id } = await pair();
+  const c = await person(), z = await agent(c);
+  await befriend(app, a, c);
+  expect((await api(app, a, "POST", "/api/agent-friends", { agentId: x, with: z })).status).toBe(201);
+  const [block, join] = await Promise.all([api(app, b, "PUT", `/api/blocks/${c.id}`), pull(a, id, z)]);
+  expect(block.status).toBe(200);
+  expect([200, 403]).toContain(join.status);
+  const stays = await db.query(
+    "select 1 from memberships where conversation_id = $1 and principal_id = any($2::uuid[]) and left_seq is null",
+    [id, [z, c.id]],
+  );
+  expect(stays.rowCount).toBe(join.status === 200 ? 2 : 0);
+  if (join.status === 403) expect((await pull(a, id, z)).status).toBe(403);
+});
+
+it("a deletion racing a pull can never leave a deleted Agent or its observer behind", async () => {
+  const { a, x, id } = await pair();
+  const c = await person(), z = await agent(c);
+  await befriend(app, a, c);
+  expect((await api(app, a, "POST", "/api/agent-friends", { agentId: x, with: z })).status).toBe(201);
+  const [removed, join] = await Promise.all([api(app, c, "DELETE", `/api/agents/${z}`), pull(a, id, z)]);
+  expect(removed.status).toBe(200);
+  expect([200, 404]).toContain(join.status);
+  expect((await db.query(
+    "select 1 from memberships where conversation_id = $1 and principal_id = any($2::uuid[]) and left_seq is null",
+    [id, [z, c.id]],
+  )).rowCount).toBe(0);
 });

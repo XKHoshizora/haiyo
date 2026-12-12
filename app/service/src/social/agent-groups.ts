@@ -17,8 +17,11 @@ import { requirePrincipal } from "../session.ts";
 // and a deletion also have to agree on WHICH conversations to lock: otherwise a delete can miss a simultaneous join, or hold the
 // Agent while the join holds the conversation. Take the owners' locks first, in order, before looking for a single group. A leave
 // need not take them: it can only shorten the list, and we check each stay again under its conversation.
-async function lockOwners(t: Tx, ids: string[]): Promise<void> {
-  await t.query("select pg_advisory_xact_lock(hashtextextended('agent-groups:' || id, 0)) from (select distinct unnest($1::text[]) as id order by id) owners", [ids]);
+async function lockJoiningOwners(t: Tx, ids: string[]): Promise<void> {
+  await t.query(
+    `select pg_advisory_xact_lock(hashtextextended('agent-groups:' || id, 0))
+       from (select distinct unnest($1::text[]) as id order by id) owners`, [ids],
+  );
 }
 
 const forbidden = () => new AppError(403, "forbidden");
@@ -26,23 +29,46 @@ const invalid = () => new AppError(400, "invalid");
 type Changed = Change & EndedRuns;
 const empty = (): Changed => ({ messages: [], conversations: [], cancelled: [], running: [] });
 
-async function held(t: Tx, id: string, actor: string) {
+/** The conversation first, held until commit. Only an observer in the current stay may even learn that the group exists. */
+async function lockWatchedGroup(t: Tx, id: string, actor: string) {
   const c = await lockConversation(t, id);
-  if (!c || c.type !== "agent_social" || c.closedAt || !(await t.query("select 1 from agent_groups where conversation_id = $1", [id])).rowCount) throw notFound();
+  if (!c || c.type !== "agent_social" || c.closedAt) throw notFound();
+  if (!(await t.query("select 1 from agent_groups where conversation_id = $1", [id])).rowCount) throw notFound();
   const all = await currentMembers(t, id);
   const owners = all.filter((m) => m.kind === "human").map((m) => m.principalId);
   if (!owners.includes(actor)) throw notFound();
   return { c, owners, agents: all.filter((m) => m.kind === "agent") };
 }
 
-/** The audience changed. A draft made for the old audience must not go to the new one. Neither a new arrival nor a departure asks
- * a question: no hello, no new decision and no delayed redraft. The far fuse belongs to the conversation and is left alone. */
-async function changed(t: Tx, id: string, agents: string[], owners: string[]): Promise<Changed> {
-  await t.query("update agent_groups set revision = revision + 1, judged_seq = (select seq from conversations where id = $1), turn_at = null, waiting = '{}', redraft = false where conversation_id = $1", [id]);
-  return { messages: [], conversations: [{ conversationId: id, principalIds: owners }], ...(await stopRunsIn(t, id, agents, "access_ended")) };
+/**
+ * With the conversation locked, take the group row and then its active run. A draft made for one audience is never sent to
+ * another. But a change of audience neither asks a new question nor cancels an old one. Leave the judgement in flight alone.
+ * Pay only the departed Agent's debt, if any. A remaining first speaker starts over for the new audience, still on the one
+ * redraft if the guard had already refused a line. When nobody has company even that turn ends here.
+ */
+async function changeAudience(t: Tx, id: string, agents: string[], owners: string[], leaving?: string): Promise<Changed> {
+  const alone = leaving !== undefined && agents.length <= 2;
+  await t.query(
+    `with remaining as (
+       select case when $3 then '{}'::uuid[] else array_remove(waiting, $2::uuid) end as ids
+         from agent_groups where conversation_id = $1)
+     update agent_groups g set revision = revision + 1, waiting = remaining.ids,
+            redraft = redraft and cardinality(remaining.ids) > 0 and waiting[1] = remaining.ids[1],
+            turn_at = case when judge_at is null and cardinality(remaining.ids) > 0 then now() end
+       from remaining where g.conversation_id = $1`,
+    [id, leaving ?? null, alone],
+  );
+  const ended = await stopRunsIn(t, id, agents, "access_ended");
+  return { messages: [], conversations: [{ conversationId: id, principalIds: owners }], ...ended };
 }
 
-async function pull(t: Tx, actor: string, group: string | null, ids: string[], title?: string): Promise<Changed> {
+/**
+ * New group and pull have the same consent check. Lock order: incoming owners' advisory locks in id order, blocks, the
+ * conversation (new: still private to this transaction), incoming Agents in id order, the friendships witnessing consent,
+ * then the group and its run. The observer's membership is the ordinary one: the pull is visible once, from just before its
+ * notice, and no history is carried across two stays. No owner is counted against the five hundred places.
+ */
+async function addGroupMembers(t: Tx, actor: string, group: string | null, ids: string[], title?: string): Promise<Changed> {
   if (new Set(ids).size !== ids.length) throw invalid();
   const incoming = await t.query<{ id: string; owner_id: string; display_name: string }>(
     "select id, owner_id, display_name from principals where id = any($1::uuid[]) and kind = 'agent' order by array_position($1::uuid[], id)", [ids],
@@ -50,11 +76,14 @@ async function pull(t: Tx, actor: string, group: string | null, ids: string[], t
   const first = incoming.rows[0];
   if (!first || incoming.rows.length !== ids.length || (group === null && first.owner_id !== actor)) throw notFound();
   const owners = [...new Set(incoming.rows.map((m) => m.owner_id))];
-  await lockOwners(t, owners);
-  // A batch of 500 strangers can mean 124750 pairs, more advisory locks than a normal server has. One short share lock instead:
-  // a writer of blocks finishes before the check or starts after commit. Taken BEFORE the conversation and Agents a block can touch.
+  await lockJoiningOwners(t, owners);
+  // A missing block is precisely what we have to protect. FOR UPDATE of existing rows cannot lock that gap, and taking the
+  // pair advisory lock for every newly shared pair could take 124750 locks for one batch, before even counting Agent blocks.
+  // Take SHARE before any conversation, Agent or friendship, for this transaction only. A block or unblock may take its
+  // pair advisory lock first (we never take it), but must write blocks BEFORE locking any row a pull needs. Thus it commits
+  // before our check, or waits until the whole pull commits. Never call a writer of blocks from inside this pull.
   await t.query("lock table blocks in share mode");
-  const before = group === null ? null : await held(t, group, actor);
+  const before = group === null ? null : await lockWatchedGroup(t, group, actor);
   const members = before?.agents.map((m) => m.principalId) ?? [];
   if (ids.some((id) => members.includes(id))) throw invalid();
   if (members.length + ids.length > MAX_GROUP_MEMBERS) throw forbidden();
@@ -75,22 +104,33 @@ async function pull(t: Tx, actor: string, group: string | null, ids: string[], t
   const prior = before?.owners ?? [];
   const audience = [...new Set([...prior, ...owners])];
   const newcomers = owners.filter((id) => !prior.includes(id));
+  // Existing shared pairs are left alone even after a block. Every observer newly sees each incoming Agent, and every
+  // new observer also sees all the Agents already here. A third person's block does not end the pulling Agent's friendship.
   const blocks = await t.query(
-    `select 1 from blocks where (blocker_id = any($1::uuid[]) and blocked_id = any($2::uuid[]))
-                            or (blocked_id = any($1::uuid[]) and blocker_id = any($2::uuid[])) limit 1`, [newcomers, audience],
+    `select 1 from blocks
+      where (blocker_id = any($1::uuid[]) and blocked_id = any($2::uuid[]))
+         or (blocked_id = any($1::uuid[]) and blocker_id = any($2::uuid[]))
+         or (blocker_id = any($2::uuid[]) and blocked_id = any($3::uuid[]))
+         or (blocker_id = any($1::uuid[]) and blocked_id = any($4::uuid[]))
+      limit 1`, [newcomers, audience, ids, members],
   );
   if (blocks.rowCount) throw forbidden();
   const name = title ?? Array.from(incoming.rows.slice(0, 3).map((r) => r.display_name).join("、")).slice(0, 60).join("");
-  const id = group ?? (await t.query<{ id: string }>("insert into conversations (type, creator_id, title) values ('agent_social', $1, $2) returning id", [actor, name])).rows[0]!.id;
+  const id = group ?? (await t.query<{ id: string }>(
+    "insert into conversations (type, creator_id, title) values ('agent_social', $1, $2) returning id", [actor, name],
+  )).rows[0]!.id;
   if (group === null) await t.query("insert into agent_groups (conversation_id) values ($1)", [id]);
-  const change = await changed(t, id, members, audience);
+  const change = await changeAudience(t, id, members, audience);
   let seq = before?.c.seq ?? 0;
   const watching = new Set(prior);
   for (const m of incoming.rows) {
     // Give each arrival its own seq: the transfer order is then unambiguous even when a single click brought everyone in. The
     // observer starts just before the notice, so the first pull is visible and unread, and an earlier stay is never reopened.
     if (!watching.has(m.owner_id)) {
-      await t.query("insert into memberships (conversation_id, principal_id, role, joined_seq, read_seq) values ($1, $2, 'observer', $3, $3)", [id, m.owner_id, seq]);
+      await t.query(
+        `insert into memberships (conversation_id, principal_id, role, joined_seq, read_seq)
+         values ($1, $2, 'observer', $3, $3)`, [id, m.owner_id, seq],
+      );
       watching.add(m.owner_id);
     }
     await t.query("insert into memberships (conversation_id, principal_id, role, joined_seq) values ($1, $2, 'speaker', $3)", [id, m.id, seq]);
@@ -101,62 +141,101 @@ async function pull(t: Tx, actor: string, group: string | null, ids: string[], t
   return change;
 }
 
-type Edit = { title: string } | { agentId: string; paused?: boolean };
-async function edit(t: Tx, actor: string, id: string, action: Edit): Promise<Changed> {
-  const { c, owners, agents } = await held(t, id, actor);
-  const change = empty();
-  change.conversations.push({ conversationId: id, principalIds: owners });
-  if ("title" in action) {
-    if (actor !== c.creatorId) throw forbidden();
-    await t.query("update conversations set title = $2 where id = $1", [id, action.title]);
-    change.messages.push(await appendSystem(t, id, { event: "group_renamed", actorId: actor, title: action.title }));
-    return change;
-  }
-  const { agentId, paused } = action;
+/** Only the conversation. A title changes neither the audience nor the question, even while somebody is drafting. */
+async function renameGroup(t: Tx, actor: string, id: string, title: string): Promise<Changed> {
+  const { c, owners } = await lockWatchedGroup(t, id, actor);
+  if (actor !== c.creatorId) throw forbidden();
+  await t.query("update conversations set title = $2 where id = $1", [id, title]);
+  const notice = await appendSystem(t, id, { event: "group_renamed", actorId: actor, title });
+  return { ...empty(), messages: [notice], conversations: [{ conversationId: id, principalIds: owners }] };
+}
+
+/**
+ * Conversation, the current membership, the group and then the Agent's run. A stop is personal, even when the Agent
+ * was already drafting. A resume never resurrects that turn: the run stays interrupted and the notice also tells a
+ * judgement in flight not to put it back. When somebody else is first, leave their delay and redraft exactly as they were.
+ */
+async function pauseGroupMember(t: Tx, actor: string, id: string, agentId: string, paused: boolean): Promise<Changed> {
+  const { owners, agents } = await lockWatchedGroup(t, id, actor);
   const member = agents.find((m) => m.principalId === agentId);
   if (!member) throw notFound();
-  if (paused !== undefined) {
-    if (member.ownerId !== actor) throw forbidden();
-    if (!(await t.query("update memberships set group_stopped = $2 where id = $1 and group_stopped <> $2", [member.membershipId, paused])).rowCount) return empty();
-    // A stop is personal. Keep everyone else's place, even when the stopped Agent was already drafting. A resume never resurrects
-    // the old turn. The guard and the post also see the interruption if the owner has already pressed resume again.
-    if (paused) {
-      await t.query(`update agent_groups set waiting = array_remove(waiting, $2::uuid),
-        redraft = redraft and waiting[1] <> $2, turn_at = case when waiting[1] = $2 then case when cardinality(waiting) > 1 then now() end else turn_at end
-        where conversation_id = $1 and $2 = any(waiting)`, [id, agentId]);
-      Object.assign(change, await stopRunsIn(t, id, [agentId], "access_ended"));
-    }
-    change.messages.push(await appendSystem(t, id, { event: paused ? "friend_paused" : "friend_resumed", actorId: actor, agentId }));
-    return change;
+  if (member.ownerId !== actor) throw forbidden();
+  const updated = await t.query(
+    "update memberships set group_stopped = $2 where id = $1 and group_stopped <> $2", [member.membershipId, paused],
+  );
+  if (!updated.rowCount) return empty();
+  const change = empty();
+  if (paused) {
+    await t.query(
+      `update agent_groups set waiting = array_remove(waiting, $2::uuid),
+              redraft = redraft and waiting[1] <> $2,
+              turn_at = case when judge_at is not null then null
+                             when waiting[1] <> $2 then turn_at
+                             when cardinality(waiting) > 1 then now() end
+        where conversation_id = $1 and $2 = any(waiting)`, [id, agentId],
+    );
+    Object.assign(change, await stopRunsIn(t, id, [agentId], "access_ended"));
   }
+  change.conversations.push({ conversationId: id, principalIds: owners });
+  change.messages.push(await appendSystem(t, id, { event: paused ? "friend_paused" : "friend_resumed", actorId: actor, agentId }));
+  return change;
+}
+
+/** Conversation, group, run, then the stays protected by that conversation. Leaving and removal differ only in authority
+ * and in the notice. A maker owning several Agents passes the group on only with the last one, in join order. */
+async function removeGroupMember(t: Tx, actor: string, id: string, agentId: string): Promise<Changed> {
+  const { c, owners, agents } = await lockWatchedGroup(t, id, actor);
+  const member = agents.find((m) => m.principalId === agentId);
+  if (!member) throw notFound();
   if (member.ownerId !== actor && actor !== c.creatorId) throw forbidden();
   const rest = agents.filter((m) => m !== member);
   const last = !rest.some((m) => m.ownerId === member.ownerId);
   const next = last && member.ownerId === c.creatorId ? rest[0]?.ownerId ?? null : null;
-  const result = await changed(t, id, agents.map((m) => m.principalId), owners);
+  const result = await changeAudience(t, id, agents.map((m) => m.principalId), owners, agentId);
   const notice = await appendSystem(t, id, member.ownerId === actor
     ? { event: "member_left", actorId: actor, principalId: agentId, newCreatorId: next }
     : { event: "member_removed", actorId: actor, principalId: agentId });
-  await t.query("update memberships set left_seq = $3 where conversation_id = $1 and principal_id = any($2::uuid[]) and left_seq is null", [id, last ? [agentId, member.ownerId] : [agentId], notice.seq]);
+  await t.query(
+    `update memberships set left_seq = $3
+      where conversation_id = $1 and principal_id = any($2::uuid[]) and left_seq is null`,
+    [id, last ? [agentId, member.ownerId] : [agentId], notice.seq],
+  );
   if (next) await t.query("update conversations set creator_id = $2 where id = $1", [id, next]);
   if (!rest.length) await t.query("update conversations set closed_at = now() where id = $1", [id]);
   result.messages.push(notice);
   return result;
 }
 
-/** In the deleting transaction, BEFORE taking an Agent's row. Omitting agentId takes out all of the owner's Agents (account closure).
- * No background sweep can safely do this: an observer left over even briefly could receive the next message. */
-export async function leaveAgentGroups(t: Tx, who: { ownerId: string; agentId?: string }): Promise<Changed[]> {
-  await lockOwners(t, [who.ownerId]);
+type Leaving = { ownerId: string; agentId?: string };
+
+/**
+ * Deletion needs several conversations in ONE transaction: no last observer may receive even one more line. First the
+ * owner's advisory lock (so no new join is missed), then all affected group conversations in id order. No Agent, friendship
+ * or run yet. The caller next locks the dedicated conversation and its Agent exactly as a pause does. Taking a run here
+ * instead would leave deletion waiting for the Agent while a pause held that Agent waiting for the very same run.
+ */
+export async function lockGroupsForDeletion(t: Tx, who: Leaving): Promise<string[]> {
+  await lockJoiningOwners(t, [who.ownerId]);
   const groups = await t.query<{ id: string }>(
-    `select c.id from conversations c join agent_groups g on g.conversation_id = c.id where exists (
-       select 1 from memberships m join principals p on p.id = m.principal_id where m.conversation_id = c.id and m.left_seq is null
-         and p.owner_id = $1 and ($2::uuid is null or p.id = $2)) order by c.id for update of c`, [who.ownerId, who.agentId ?? null],
+    `select c.id from conversations c join agent_groups g on g.conversation_id = c.id
+      where exists (
+        select 1 from memberships m join principals p on p.id = m.principal_id
+         where m.conversation_id = c.id and m.left_seq is null and p.owner_id = $1 and ($2::uuid is null or p.id = $2))
+      order by c.id for update of c`, [who.ownerId, who.agentId ?? null],
   );
+  return groups.rows.map((g) => g.id);
+}
+
+/** After lockGroupsForDeletion, the dedicated conversation, Agent and friendships: take the groups and their runs.
+ * The conversations are already locked. Re-read the stays, since a withdrawal could have won before we got the locks.
+ * Omitting agentId takes all this owner's Agents out, with the observer leaving once on the last one. */
+export async function leaveAgentGroups(t: Tx, who: Leaving, conversations: readonly string[]): Promise<Changed[]> {
   const changes: Changed[] = [];
-  for (const { id } of groups.rows) {
-    for (const m of await currentMembers(t, id)) {
-      if (m.ownerId === who.ownerId && (!who.agentId || who.agentId === m.principalId)) changes.push(await edit(t, who.ownerId, id, { agentId: m.principalId }));
+  for (const id of conversations) {
+    for (const member of await currentMembers(t, id)) {
+      if (member.ownerId === who.ownerId && (!who.agentId || who.agentId === member.principalId)) {
+        changes.push(await removeGroupMember(t, who.ownerId, id, member.principalId));
+      }
     }
   }
   return changes;
@@ -183,27 +262,28 @@ export function registerAgentGroups(app: FastifyInstance): void {
   api.post("/api/agent-groups", { schema: { body: z.object({ agentId: uuidParam, memberIds, title: groupTitle.optional() }), response: { 201: z.object({ conversationId: z.string() }) } } }, async (req, reply) => {
     const me = await requirePrincipal(req);
     await limit(req, me.id);
-    const made = await db.tx((t) => pull(t, me.id, null, [req.body.agentId, ...req.body.memberIds], req.body.title));
+    const made = await db.tx((t) => addGroupMembers(t, me.id, null, [req.body.agentId, ...req.body.memberIds], req.body.title));
     await publishGroupChange(app, made);
     return reply.code(201).send({ conversationId: made.conversations[0]!.conversationId });
   });
   api.post("/api/agent-groups/:id/members", { schema: { params, body: z.object({ memberIds }), response } }, async (req) => {
     const me = await requirePrincipal(req);
     await limit(req, me.id);
-    return change((t) => pull(t, me.id, req.params.id, req.body.memberIds));
+    return change((t) => addGroupMembers(t, me.id, req.params.id, req.body.memberIds));
   });
   api.patch("/api/agent-groups/:id", { schema: { params, body: z.object({ title: groupTitle }), response } }, async (req) => {
     const me = await requirePrincipal(req);
     await limit(req, me.id);
-    return change((t) => edit(t, me.id, req.params.id, req.body));
+    return change((t) => renameGroup(t, me.id, req.params.id, req.body.title));
   });
   api.delete("/api/agent-groups/:id/members/:agentId", { schema: { params: member, response } }, async (req) => {
     const me = await requirePrincipal(req);
-    return change((t) => edit(t, me.id, req.params.id, { agentId: req.params.agentId }));
+    await limit(req, me.id);
+    return change((t) => removeGroupMember(t, me.id, req.params.id, req.params.agentId));
   });
   api.put("/api/agent-groups/:id/members/:agentId/pause", { schema: { params: member, body: z.object({ paused: z.boolean() }), response } }, async (req) => {
     const me = await requirePrincipal(req);
     await limit(req, me.id);
-    return change((t) => edit(t, me.id, req.params.id, { agentId: req.params.agentId, paused: req.body.paused }));
+    return change((t) => pauseGroupMember(t, me.id, req.params.id, req.params.agentId, req.body.paused));
   });
 }

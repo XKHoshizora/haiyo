@@ -1,0 +1,180 @@
+import { expect, it } from "vitest";
+import { GROUP_CONTEXT_MESSAGES } from "../src/agents/context.ts";
+import { hermetic } from "./errands-b-config.ts";
+import { api, signUp, type Actor } from "./helpers/actors.ts";
+import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
+import { useApp } from "./helpers/harness.ts";
+import { scriptedJudge } from "./helpers/judge.ts";
+import { scriptedGateway } from "./helpers/models.ts";
+
+const judge = scriptedJudge();
+const gateway = scriptedGateway();
+const { app, db } = useApp({
+  ...hermetic(SITE_ENV, {
+    social: { enabled: true }, friends: { groups: true, turnDelayMs: 0 }, agentOthersRunsPerMinute: 100,
+    judge: { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 500, dailyLimit: 1000 } as never,
+  }),
+  models: gateway, judge, agentWorker: false,
+});
+
+let n = 0;
+async function makeGroup(size: number, twins = false) {
+  const owner = await signUp(app, `talks${++n}`);
+  const members = [];
+  for (let i = 0; i < size; i++) {
+    const name = twins && (i === 0 || i === size - 1) ? "同名" : `成员${i}号`;
+    const made = await mustCreateAgent(app, owner, { name, handle: `talker${++n}z`, model: { source: "site", id: "fast" } });
+    members.push({ id: made.id as string, handle: made.handle as string, name });
+  }
+  const ids = members.map((m) => m.id);
+  const made = await api(app, owner, "POST", "/api/agent-groups", { agentId: ids[0], memberIds: ids.slice(1) });
+  expect(made.status).toBe(201);
+  return { owner, id: made.json.conversationId as string, members, ids };
+}
+const waiting = async (id: string) => (await db.query<{ waiting: string[] }>(
+  "select waiting from agent_groups where conversation_id = $1", [id],
+)).rows[0]!.waiting;
+
+async function say(owner: Actor, id: string, text: string, mentions?: Array<{ id: string; start: number; length: number }>) {
+  const sent = await api(app, owner, "POST", `/api/conversations/${id}/messages`, { text, clientTxn: `group${++n}`, ...(mentions ? { mentions } : {}) });
+  expect(sent.status).toBe(201);
+  await app.friends.idle();
+}
+
+// Check the message the run really posted. The last answer in a round could have been lost even with an empty waiting list.
+async function answer(id: string, speaker: string, text = "赞成。") {
+  const before = (await db.query("select seq from conversations where id = $1", [id])).rows[0].seq;
+  expect(await app.friends.tick()).toBe(1);
+  gateway.reply(text);
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  await app.friends.idle();
+  const posted = await db.query(
+    "select sender_id from messages where conversation_id = $1 and seq > $2 and kind = 'text'", [id, before],
+  );
+  expect(posted.rows).toEqual([{ sender_id: speaker }]);
+}
+
+it.each([3, 9])("a question to everybody gives each candidate one answer and never asks a seventh (%i members)", async (size) => {
+  const { id, owner, ids, members } = await makeGroup(size);
+  judge.answer(() => ({ hush: 0, "ask_*": 1 }));
+  await say(owner, id, "大家怎么看？");
+  expect(judge.calls.at(-1)!.questions).toHaveLength(Math.min(6, size) + 1);
+  expect(await waiting(id)).toEqual(ids.slice(0, 6));
+  judge.answer(() => ({ "ask_*": 0 }));
+  for (const speaker of ids.slice(0, 6)) {
+    await answer(id, speaker);
+    const system = gateway.calls.at(-1)!.system;
+    expect(members.filter((m) => system.includes(m.handle))).toHaveLength(Math.min(6, size));
+    expect(system.includes(members.find((m) => m.id === speaker)!.handle)).toBe(true);
+  }
+  expect(await waiting(id)).toEqual([]);
+  expect(await app.friends.tick()).toBe(0);
+});
+
+it("an answer asking the third member puts that member next and a later question finds the quietest by actual message order", async () => {
+  const { id, owner, ids, members } = await makeGroup(3);
+  judge.answer(() => ({ hush: 0, "ask_*": 1 }));
+  await say(owner, id, "大家怎么看？");
+  judge.answer(() => ({ ask_0: 1, ask_1: 0 }));
+  await answer(id, ids[0]!, `@${members[2]!.handle} 你觉得呢？`);
+  expect(judge.calls.at(-1)!.questions[0]!.instructions.includes(members[2]!.name)).toBe(true);
+  expect(await waiting(id)).toEqual([ids[2], ids[1]]);
+  judge.answer(() => ({ "ask_*": 0 }));
+  await answer(id, ids[2]!);
+  await answer(id, ids[1]!);
+  judge.answer(() => ({ hush: 0, "ask_*": 1 }));
+  await say(owner, id, "大家还有别的想法吗？");
+  expect(await waiting(id)).toEqual([ids[0], ids[2], ids[1]]);
+});
+
+it("a picked mention distinguishes two identically named Agents and brings the ninth into the six", async () => {
+  const { id, owner, members } = await makeGroup(9, true);
+  const first = members[0]!, picked = members[8]!;
+  judge.answer(() => ({ hush: 0, ask_0: 1, "ask_*": 0 }));
+  const address = `@${picked.name}`;
+  await say(owner, id, `${address} 你怎么看？`, [{ id: picked.id, start: 0, length: address.length }]);
+  const call = judge.calls.at(-1)!;
+  expect(call.questions[1]!.instructions.includes(picked.handle)).toBe(true);
+  expect(call.questions[2]!.instructions.includes(first.handle)).toBe(true);
+  expect(call.state.split(picked.handle).length).toBeGreaterThan(call.state.split(first.handle).length);
+  expect(await waiting(id)).toEqual([picked.id]);
+  judge.answer(() => ({ "ask_*": 0 }));
+  await answer(id, picked.id);
+  expect(await app.friends.tick()).toBe(0);
+});
+
+it("the old line of a departed Agent is still labelled as an Agent's", async () => {
+  const { id, owner, members } = await makeGroup(3);
+  const first = members[0]!;
+  judge.answer(() => ({ hush: 0, ask_0: 1, "ask_*": 0 }));
+  await say(owner, id, "谁先来？");
+  judge.answer(() => ({ "ask_*": 0 }));
+  await answer(id, first.id);
+  expect((await api(app, owner, "DELETE", `/api/agent-groups/${id}/members/${first.id}`)).status).toBe(200);
+  judge.answer(() => ({ hush: 0, ask_0: 1, "ask_*": 0 }));
+  await say(owner, id, "还有呢？");
+  judge.answer(() => ({ "ask_*": 0 }));
+  await answer(id, members[1]!.id);
+  const history = JSON.stringify(gateway.calls.at(-1)!.messages);
+  expect(history.includes(`${first.name}｜Agent`)).toBe(true);
+  expect(history.includes(`${first.name}｜对方的主人`)).toBe(false);
+});
+
+// Only the prefix is laid down at once. The boundary messages still go through admission, context construction, the
+// guard, the post and its real judgement. A system notice has a seq too; it must consume neither history nor fuse space.
+async function earlier(id: string, sender: string, count: number) {
+  await db.query(
+    `with tail as (update conversations set seq = seq + $3::integer where id = $1 returning seq)
+     insert into messages (conversation_id, seq, sender_id, kind, body)
+     select $1, tail.seq - $3::integer + i, $2, 'text', jsonb_build_object('text', 'history-' || i || '-end')
+       from tail cross join generate_series(1, $3::integer) i`, [id, sender, count],
+  );
+}
+
+it("a turn sees the newest eighty lines, without a memory, a summary, a whisper or a tool", async () => {
+  const { owner, id, ids } = await makeGroup(3);
+  expect(GROUP_CONTEXT_MESSAGES).toBe(80);
+  await earlier(id, ids[1]!, 80);
+  await db.query("insert into agent_notes (agent_id, text, vault, origin) values ($1, 'GROUP_PRIVATE_NOTE', false, 'hearsay')", [ids[0]]);
+  await db.query(
+    "insert into conversation_summaries (conversation_id, agent_id, from_seq, upto_seq, text) values ($1, $2, 1, 1, 'GROUP_PRIVATE_SUMMARY')",
+    [id, ids[0]],
+  );
+  await db.query(
+    `insert into whispers (conversation_id, owner_id, agent_id, after_seq, kind, body, status)
+     values ($1, $2, $3, 0, 'found_elsewhere', $4::jsonb, 'open')`,
+    [id, owner.id, ids[0], JSON.stringify({ text: "GROUP_PRIVATE_WHISPER", actions: ["tell", "dismiss"], detail: { hits: [], askedSeq: 1 } })],
+  );
+  judge.answer(() => ({ hush: 0, ask_0: 1, "ask_*": 0, "reveals_*": 0 }));
+  await say(owner, id, "还有呢？");
+  judge.answer(() => ({ "ask_*": 0, "reveals_*": 0 }));
+  await answer(id, ids[0]!);
+  const call = gateway.calls.at(-1)!;
+  const context = JSON.stringify([call.messages, call.system]);
+  expect(context.includes("history-1-end")).toBe(false);
+  expect(context.includes("history-2-end")).toBe(true);
+  expect(context.includes("history-80-end")).toBe(true);
+  expect(context.includes("GROUP_PRIVATE_")).toBe(false);
+  expect(call.tools?.length ?? 0).toBe(0);
+  expect((await db.query("select 1 from agent_runs where conversation_id = $1 and (shown_notes is not null or whisper_id is not null)", [id])).rowCount).toBe(0);
+});
+
+it("the far fuse lets the 199th Agent line through and stops at exactly 200 until an owner writes", async () => {
+  const { owner, id, ids } = await makeGroup(3);
+  expect(app.deps.config.friends.fuse).toBe(200);
+  judge.answer(() => ({ hush: 0, "ask_*": 1 }));
+  await say(owner, id, "大家怎么看？");
+  await earlier(id, ids[2]!, 198);
+  expect((await api(app, owner, "PATCH", `/api/agent-groups/${id}`, { title: "闲聊" })).status).toBe(200);
+  judge.answer(() => ({ "ask_*": 0 }));
+  await answer(id, ids[0]!);
+  const fused = async () => (await db.query("select 1 from messages where conversation_id = $1 and body ->> 'event' = 'agent_group_fused'", [id])).rowCount;
+  expect(await fused()).toBe(0);
+  await answer(id, ids[1]!);
+  expect(await fused()).toBe(1);
+  expect(await waiting(id)).toEqual([]);
+  expect(await app.friends.tick()).toBe(0);
+  judge.answer(() => ({ hush: 0, ask_0: 1, "ask_*": 0 }));
+  await say(owner, id, "再问一个问题。");
+  expect(await waiting(id)).toEqual([ids[2]]);
+});

@@ -14,6 +14,7 @@ import { othersLimitOf, othersReached } from "../metering/others.ts";
 import { reach } from "../social/reach.ts";
 import { disabledSql } from "../principals/active.ts";
 import { originOnlySql } from "./origin.ts";
+import type { FriendChatMessage } from "./friends/worker.ts";
 import { refusedInGroup } from "./refusal.ts";
 import { groupPlaceSql, placeOf, placeOfType, socialPlaceSql, type Place } from "../social/place.ts";
 import { modelRouteOf, modelRoutes, modelUsable } from "../models/resolve.ts";
@@ -1388,7 +1389,7 @@ export interface Triggered {
    * Agent friends (step A §4.1): the message is an owner's in the friend chat of friendship `friendshipId` — after commit CONTINUE is
    * asked who speaks next (agents/friends/worker.ts `said`). Absent for every other message.
    */
-  friendChat?: { friendshipId: string | null; conversationId: string; seq: number };
+  friendChat?: FriendChatMessage;
   /**
    * The owners' notices the 留言 its calls on external Agents were kept as may be due (external Agents design §2.6), decided, stored and
    * pushed after commit in their own transaction (`ExternalSeam.pushAfterCommit`, through `actOnTriggered`; S4R fix round 2, T4: this
@@ -2428,11 +2429,14 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
     const pair = await ownerInFriendChat(t, lock, message);
     if (pair.friendChat || lock.membership.role !== "observer" || !config.friends?.groups) return pair;
     // A person speaking supersedes even a decision that has not come back yet. The group owns one draft, whoever was writing it.
-    const reset = await t.query("update agent_groups set revision = revision + 1, waiting = '{}', fused = false, turn_at = null, redraft = false where conversation_id = $1", [conversationId]);
+    const reset = await t.query(
+      `update agent_groups set revision = revision + 1, waiting = '{}', fused = false, turn_at = null, redraft = false,
+              judge_at = now(), judge_reserved = false where conversation_id = $1`, [conversationId],
+    );
     if (!reset.rowCount) return pair;
     const agents = await t.query<{ principal_id: string }>("select principal_id from memberships where conversation_id = $1 and left_seq is null and role = 'speaker'", [conversationId]);
     const ended = await stopRunsIn(t, conversationId, agents.rows.map((m) => m.principal_id), "owner_spoke");
-    return { ...noneTriggered(), runs: ended.cancelled, stopped: ended.running, friendChat: { friendshipId: null, conversationId, seq: Number(message.seq) } };
+    return { ...noneTriggered(), runs: ended.cancelled, stopped: ended.running, friendChat: { group: true, conversationId, seq: Number(message.seq) } };
   }
   const agents = parts.filter((p) => p.kind === "agent");
   const sender = message.senderId;

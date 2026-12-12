@@ -29,12 +29,23 @@ const useResponse = z.object({
   resetsAt: z.string(),
   /**
    * Agent friends (step A §5): what today's friend chats of the owner's Agents used — part of `used` and of `proactive` (no caller: in
-   * no person's row) — and per friend. Only when there is any: an owner whose Agents chatted with no friend today is answered as before.
+   * no person's row) — and per friend or group. Only when there is any: an owner whose Agents chatted with no friend today is answered as before.
    */
   friendChats: z
     .object({
       points: z.string(),
-      byFriend: z.array(z.object({ agent: z.object({ id: z.string(), displayName: z.string() }), friend: z.object({ id: z.string(), displayName: z.string(), ownerName: z.string() }), points: z.string() })),
+      byFriend: z.array(z.union([
+        z.object({
+          agent: z.object({ id: z.string(), displayName: z.string() }),
+          friend: z.object({ id: z.string(), displayName: z.string(), ownerName: z.string() }),
+          points: z.string(),
+        }),
+        z.object({
+          agent: z.object({ id: z.string(), displayName: z.string() }),
+          group: z.object({ id: z.string(), title: z.string().nullable() }),
+          points: z.string(),
+        }),
+      ])),
     })
     .optional(),
 });
@@ -112,7 +123,10 @@ export function registerOthersRoutes(app: FastifyInstance): void {
       return {
         ...(byFriend.length === 0
           ? {}
-          : { friendChats: { points: formatPoints(byFriend.reduce((sum, f) => sum + f.pointsMicro, 0n)), byFriend: byFriend.map((f) => ({ agent: f.agent, friend: f.friend, points: formatPoints(f.pointsMicro) })) } }),
+          : { friendChats: {
+              points: formatPoints(byFriend.reduce((sum, f) => sum + f.pointsMicro, 0n)),
+              byFriend: byFriend.map(({ pointsMicro, ...chat }) => ({ ...chat, points: formatPoints(pointsMicro) })),
+            } }),
         limit: formatPoints(limit),
         used: formatPoints(used),
         proactive: formatPoints(proactive),

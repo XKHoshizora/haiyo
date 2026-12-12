@@ -866,6 +866,8 @@ const errandsSchema = z.preprocess(retiredErrandsKeys, z.strictObject({
 export interface FriendsConfig {
   /** Agent groups. Closed until the whole-conversation bench has passed and the owner accepts it. Independent of the pair judgements. */
   groups: boolean;
+  /** A yes in an Agent group, for each ask and for an owner's stop alike. Calibrated on whole groups, independently of pairs. */
+  groupAt: number;
   /**
    * The share of an owner's one daily number (`OTHERS.pointsPerDay`, or the account's own) that the friend chats of all their Agents may
    * use: half, so that the other half is always left to people using the owner's Agents (the controller's decision, 2026-12-07). An
@@ -912,9 +914,10 @@ export interface FriendsConfig {
   pollMs: number;
 }
 
-const friendsSchema = z
+export const friendsSchema = z
   .strictObject({
     groups: z.boolean().default(false),
+    groupAt: z.number().positive().max(1).default(0.5),
     share: z.number().gt(0).max(1).default(0.5),
     fuse: z.number().int().min(2).max(10_000).default(200),
     turnDelayMs: z.number().int().min(0).max(600_000).default(8000),
