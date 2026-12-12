@@ -528,25 +528,31 @@ describe("the typed value is in the sealed row and nowhere else", () => {
 });
 
 describe("what is refused", () => {
-  it("a slot the running configuration does not have, and anything that is no slot (a variable's name, a service secret's) — for set, clear and test alike; nothing is stored", async () => {
+  // Two fresh proofs for every refused slot. One long sequence made all of those password checks and database
+  // round trips share a single test timeout. Give each missing slot a share of the malformed inputs as well,
+  // so every case still checks both refusal codes, their audit rows and the absence of writes or vendor calls.
+  // Slots by their shape, but not this configuration's: no engine that takes pictures; a variable no site model names (a service
+  // secret's among them — the id's shape says nothing of that; the configuration never has it); a host no channel is on, and a second
+  // channel on the main one's host.
+  const missing = ["image_edit", "chat_models:EXTSVC_UNUSED_KEY", "chat_models:AUTH_SECRET", "judge:elsewhere.example.test", `${J1}:2`];
+  it.each(missing.map((_, i) => i))("a slot the running configuration does not have and malformed inputs are refused without storing anything (case %i)", async (part) => {
     const o = await enrolledOwner(app, db);
-    // Slots by their shape, but not this configuration's: no engine that takes pictures; a variable no site model names (a service
-    // secret's among them — the id's shape says nothing of that; the configuration never has it); a host no channel is on, and a second
-    // channel on the main one's host.
-    for (const slot of ["image_edit", "chat_models:EXTSVC_UNUSED_KEY", "chat_models:AUTH_SECRET", "judge:elsewhere.example.test", `${J1}:2`]) {
-      expect([slot, (await set(o, slot, TYPED)).json]).toMatchObject([slot, { error: "secret_slot_refused", message: expect.stringContaining("外部服务") }]);
-      expect([slot, (await clear(o, slot)).json.error]).toEqual([slot, "secret_slot_refused"]);
-      expect([slot, (await post(o, "secret.test", body({ slot }))).json.error]).toEqual([slot, "secret_slot_refused"]);
-    }
+    const absent = missing[part]!;
+    expect([part, (await set(o, absent, TYPED)).json]).toMatchObject([part, { error: "secret_slot_refused", message: expect.stringContaining("外部服务") }]);
+    expect([part, (await clear(o, absent)).json.error]).toEqual([part, "secret_slot_refused"]);
+    expect([part, (await post(o, "secret.test", body({ slot: absent }))).json.error]).toEqual([part, "secret_slot_refused"]);
     // No slot at all: a variable's bare name, an id of revision 3's by position, an id of over 64 characters, anything bent.
     const noSlot = ["", "AUTH_SECRET", "PROVIDER_KEY_SECRET", "DATABASE_URL", MODEL_KEY, SHARED_KEY, "chat_models", "chat_models:", "chat_models:1", `chat_models:${"K".repeat(53)}`, "image:1", "IMAGE", "judge:", "judge:Judge.example.test", `${J1} `, `${J1};${J2}`, `${J1}#2`, "x".repeat(65)];
-    for (const slot of noSlot) {
-      expect([slot, (await set(o, slot, TYPED)).json.error]).toEqual([slot, "invalid_input"]);
-      expect([slot, (await clear(o, slot)).json.error]).toEqual([slot, "invalid_input"]);
-      expect([slot, (await post(o, "secret.test", body({ slot }))).json.error]).toEqual([slot, "invalid_input"]);
+    for (const [i, slot] of noSlot.entries()) {
+      if (i % missing.length !== part) continue;
+      expect([i, (await set(o, slot, TYPED)).json.error]).toEqual([i, "invalid_input"]);
+      expect([i, (await clear(o, slot)).json.error]).toEqual([i, "invalid_input"]);
+      expect([i, (await post(o, "secret.test", body({ slot }))).json.error]).toEqual([i, "invalid_input"]);
     }
-    for (const value of ["", "short", "has a space in it", "x".repeat(1001), "line\nbreak-in-the-key"]) {
-      expect([value.slice(0, 20), (await set(o, C1, value)).json.error]).toEqual([value.slice(0, 20), "invalid_input"]);
+    const values = ["", "short", "has a space in it", "x".repeat(1001), "line\nbreak-in-the-key"];
+    for (const [i, value] of values.entries()) {
+      if (i % missing.length !== part) continue;
+      expect([i, (await set(o, C1, value)).json.error]).toEqual([i, "invalid_input"]);
     }
     expect(await stored()).toEqual([]);
     expect(await modelKey()).toBe(FROM_VARIABLE);
