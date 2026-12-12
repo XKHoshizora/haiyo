@@ -513,6 +513,28 @@ describe("R5: Y's final on done and ended (lifted)", () => {
 });
 
 describe("R5: Y's late reports — after done only, never after ended (lifted)", () => {
+  test("a send begun while listening cannot owe a report after the lock wait crosses the cutoff", async () => {
+    const t0 = await thread("cutoff");
+    await db.tx(async (t) => {
+      await lockConversation(t, t0.s);
+      expect(await settleErrand(t, t0.errand.id, 72, {})).toBe(true);
+    });
+    await say(t0.s, t0.a.id, LINES[1]!, "cutoff");
+    await db.tx(async (t) => {
+      await lockConversation(t, t0.s);
+      // Place the cutoff at this statement. The send transaction has already begun and the recheck is still to come,
+      // just as if we had waited for S. Nothing in the test has to beat the clock to get to the other side of it.
+      const cut = await t.query<{ began: boolean }>(
+        "update errands set listening_until = statement_timestamp() where id = $1 returning listening_until > now() as began",
+        [t0.errand.id],
+      );
+      expect(cut.rows[0]!.began).toBe(true);
+      expect(await lateMessage(t, t0.s, t0.a.id, config(), LIFT20)).toEqual({ queued: null });
+    });
+    expect((await readErrand(db, t0.errand.id))!.targetLate).toBe(0);
+    expect(await oweds(db, t0.errand.id)).toEqual([]);
+  });
+
   test("A speaks in S while done thread listens: owes and queues Y's late report reading only words after coveredSince; capped at lateReports with no B line; B's own words owe X only", async () => {
     const t0 = await thread("late");
     await settledTargetFinal(t0);

@@ -684,7 +684,9 @@ export async function lateMessage(
   await lockAgentsOf(t, conversationId);
   const e = await lockErrand(t, id);
   // Still listening, compared in PostgreSQL at full precision (fix round 2, ruling 4: never through a millisecond `Date`).
-  const still = e ? (await t.query<{ on: boolean }>("select coalesce(listening_until > now(), false) as on from errands where id = $1", [id])).rows[0]?.on === true : false;
+  // The first lookup can find a candidate as of the send's start. After waiting for S, the Agents and the errand we
+  // need the time on this side of those locks. PostgreSQL's now() would give us that same transaction start again.
+  const still = e ? (await t.query<{ on: boolean }>("select coalesce(listening_until > clock_timestamp(), false) as on from errands where id = $1", [id])).rows[0]?.on === true : false;
   if (!e || e.state !== "done" || e.conversationId !== conversationId || !still) return { queued: null };
   const writer: Side | null = e.ownerId === e.targetOwnerId ? null : senderId === e.ownerId ? "initiator" : senderId === e.targetOwnerId ? "target" : null;
   const lifted = reportsBuilt(clamp.built);
