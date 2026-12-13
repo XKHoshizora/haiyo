@@ -212,6 +212,10 @@ describe("when a group gains its Agents", () => {
     await pull([c.id, d.id]);
     expect(judge.calls.length).toBe(at + 1);
     expect([a, b, c, d].every((m) => judge.calls[at]!.state.includes(m.name))).toBe(true);
+    // Nobody left a surcharge for this pull. The notice itself must still stop the replay.
+    const last = await db.query("select seq from conversations where id = $1", [id]);
+    await decide(id, Number(last.rows[0]!.seq));
+    expect(judge.calls.length).toBe(at + 1);
     expect((await runs(id)).length).toBe(1);
     judge.answer(byName({ [c.name]: 1 }));
     await pull([(await agent(owner)).id]);
@@ -391,5 +395,51 @@ describe("without a configured decision model", () => {
     await app.deps.proactive?.idle();
     const found = await db.query("select 1 from agent_runs where conversation_id = $1 and agent_id = $2 and lane = 'proactive'", [made.json.id, agents[1]!.id]);
     expect(found.rowCount).toBe(1);
+  });
+});
+
+describe("the maker's opening when no judgement can be asked", () => {
+  const judge = scriptedJudge();
+  const { app, db } = useApp({
+    ...settings, config: { ...settings.config, proactive: { ...settings.config.proactive!, perSenderHour: 1 } },
+    judge, agentWorker: false, proactive: { delayMs: 1 },
+  });
+
+  it("when the sender's judgements are spent a creation still gets its opening without another call", async () => {
+    const owner = await signUp(app, next()), other = await signUp(app, next());
+    await befriend(app, owner, other);
+    const a = await mustCreateAgent(app, owner, { handle: next(), proactive: true, model });
+    const b = await mustCreateAgent(app, owner, { handle: next(), proactive: true, model });
+    judge.answer(byName({}));
+    for (const selected of [[a.id], [b.id, a.id]]) {
+      const made = await api(app, owner, "POST", "/api/conversations", { title: next(), memberIds: [other.id], agentIds: selected });
+      expect(made.status).toBe(201);
+      await app.deps.proactive!.idle();
+      expect(judge.calls.length).toBe(1);
+      expect((await db.query(
+        "select 1 from agent_runs where conversation_id = $1 and agent_id = $2 and not_before is not null", [made.json.id, selected[0]],
+      )).rowCount).toBe(1);
+    }
+  });
+});
+
+describe("a person's group that has no need of Agent friendships", () => {
+  const { app, db } = useApp({
+    ...hermetic(SITE_ENV, { social: { enabled: false }, friends: { groups: false } }),
+    judge: null, agentWorker: false, proactive: { delayMs: 1 },
+  });
+
+  it("the maker's own Agent may still open after the wait if the decision model is gone", async () => {
+    const owner = await signUp(app, next()), other = await signUp(app, next());
+    await befriend(app, owner, other);
+    const a = await mustCreateAgent(app, owner, { model });
+    await db.query("update agents set proactive = true where principal_id = $1", [a.id]);
+    const made = await api(app, owner, "POST", "/api/conversations", { title: next(), memberIds: [other.id], agentIds: [a.id] });
+    expect(made.status).toBe(201);
+    await vi.waitFor(async () => {
+      expect((await db.query(
+        "select 1 from agent_runs where conversation_id = $1 and agent_id = $2 and not_before is not null", [made.json.id, a.id],
+      )).rowCount).toBe(1);
+    });
   });
 });
