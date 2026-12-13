@@ -36,7 +36,7 @@ describe("when a group gains its Agents", () => {
   async function agent(owner: Actor, proactive = true) {
     const name = next();
     const made = await mustCreateAgent(app, owner, { handle: name, name, model, proactive });
-    return { id: made.id as string, name };
+    return { id: made.id as string, name, conversationId: made.conversationId as string };
   }
 
   async function mixed(owner: Actor) {
@@ -163,6 +163,18 @@ describe("when a group gains its Agents", () => {
     await posted(id, a, 0);
   });
 
+  it("a question for the waiting Agent takes its place immediately and keeps the caller's own lane", async () => {
+    const owner = await person(), other = await mixed(owner), a = await agent(owner);
+    const id = await group(owner, [a], other);
+    expect(await runs(id)).toEqual(oneRun(a, 2));
+    const sent = await api(app, owner, "POST", `/api/conversations/${id}/messages`, { text: `@${a.name} ${next()}`, clientTxn: next() });
+    expect(sent.status).toBe(201);
+    await idle();
+    const queued = await db.query("select lane from agent_runs where conversation_id = $1 and status = 'queued' and not_before is null", [id]);
+    expect(queued.rows.map((r) => r.lane)).toEqual(["own"]);
+    expect(judge.calls.length).toBe(1);
+  });
+
   it("an Agent in a group with people can open on creation and a later join gives another Agent the same opportunity", async () => {
     const owner = await person(), other = await mixed(owner);
     const a = await agent(owner), b = await agent(other);
@@ -250,6 +262,80 @@ describe("when a group gains its Agents", () => {
     const id = await group(owner, [a, b]);
     expect(judge.calls.length).toBe(1);
     expect(await runs(id)).toEqual(oneRun(b, 2));
+  });
+
+  it("the maker cannot offer an Agent that needs paid points when only the daily allowance is left", async () => {
+    const owner = await person(), a = await agent(owner);
+    const paid = await mustCreateAgent(app, owner, { proactive: true, model: { source: "site", id: "thinker" } });
+    await db.query("update accounts set balance_micro = 0 where principal_id = $1", [owner.id]);
+    const id = await group(owner, [paid, a]);
+    expect(judge.calls.length).toBe(1);
+    expect(Object.keys(pickAt(0).options).length).toBe(2);
+    expect(await runs(id)).toEqual(oneRun(a, 2));
+  });
+
+  it("an Agent that won the pick below its threshold cannot come back as a maker's opening", async () => {
+    const owner = await person(), a = await agent(owner), b = await agent(owner);
+    judge.answer(byName({ [a.name]: 0.4, [b.name]: 0.35 }));
+    const id = await group(owner, [a, b]);
+    expect(judge.calls.length).toBe(1);
+    expect(await runs(id)).toEqual([]);
+  });
+
+  it("a new group with no points for others spends no judgement and has no opening", async () => {
+    const owner = await person(), a = await agent(owner), b = await agent(owner);
+    await db.query("update accounts set others_points_micro = 1000000 where principal_id = $1", [owner.id]);
+    await db.query(
+      `with paid as (
+         insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, covers_seq, finished_at, source, model, charge_to, money_rule, lane)
+         values ('reply', $1, $2, $3, 'done', 0, now(), 'site', 'fast', 'balance', 1, 'proactive') returning id)
+       insert into usage_records (owner_id, agent_id, run_id, purpose, source, model, cost_micro, balance_micro, outcome)
+       select $3, $2, id, 'reply', 'site', 'fast', 1000000, 1000000, 'done' from paid`, [a.conversationId, a.id, owner.id],
+    );
+    const id = await group(owner, [a, b]);
+    expect(judge.calls.length).toBe(0);
+    expect(await runs(id)).toEqual([]);
+  });
+
+  it("the last judgement of the day leaves no call for the maker's Choice", async () => {
+    const owner = await person(), a = await agent(owner), b = await agent(owner);
+    const { conversationId: id } = await db.tx((t) => createGroup(t, owner.id, "g", [], [a.id, b.id], true));
+    const config = { ...app.deps.config, judge: { ...app.deps.config.judge!, dailyLimit: 1 } };
+    await decideProactive({ db, judge, log: app.log, config }, id, 2);
+    expect(judge.calls.length).toBe(1);
+    expect(await runs(id)).toEqual(oneRun(a, 2));
+  });
+
+  it.each(["minute", "active", "fuse", "halt", "paused", "external", "stopped", "disabled"])("a notice still respects the %s guard", async (guard) => {
+    const owner = await person(), other = await mixed(owner), a = await agent(owner);
+    const { conversationId: id } = await db.tx((t) => createGroup(t, owner.id, "g", [other.id], [a.id], true));
+    if (guard === "minute" || guard === "fuse" || guard === "active") {
+      await db.query(
+        `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, covers_seq, finished_at, lane)
+         select 'reply', $1, $2, $3, $4, 0, case when $4 = 'done' then now() end, $5 from generate_series(1, $6::int)`,
+        [id, a.id, owner.id, guard === "active" ? "queued" : "done", guard === "fuse" ? "proactive" : "others",
+          guard === "minute" ? app.deps.config.agentOthersRunsPerMinute : 1],
+      );
+    }
+    if (guard === "halt") await db.query("update conversations set agents_halted_seq = seq where id = $1", [id]);
+    if (guard === "paused") await db.query("update agents set paused = true where principal_id = $1", [a.id]);
+    if (guard === "stopped") await db.query("update memberships set group_stopped = true where conversation_id = $1 and principal_id = $2", [id, a.id]);
+    if (guard === "external") await db.query("update agents set producer = 'external', model_source = null, site_model_id = null where principal_id = $1", [a.id]);
+    if (guard === "disabled") await db.query("update agents set disabled_at = now() where principal_id = $1", [a.id]);
+    const before = (await runs(id)).length;
+    await decide(id, 2);
+    expect((await runs(id)).length).toBe(before);
+    expect(judge.calls.length).toBe(["minute", "active", "fuse"].includes(guard) ? 1 : 0);
+  });
+
+  it("a group cannot open after the winner's proactive switch goes off in the queue", async () => {
+    const owner = await person(), a = await agent(owner), b = await agent(owner, false);
+    const id = await group(owner, [a, b]);
+    expect(await runs(id)).toEqual(oneRun(a, 2));
+    await db.query("update agents set proactive = false where principal_id = $1", [a.id]);
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(gateway.calls.length).toBe(0);
+    expect(await waiting(id)).toEqual([]);
   });
 
   it("nobody opens for the maker if the only able Agent belongs to someone else", async () => {
