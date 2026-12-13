@@ -387,6 +387,21 @@ final class ShellViewController: UIViewController, BridgeHost {
         picker.present(from: self)
     }
 
+    /// The saves to Photos under way (`photo.save`), with this web view's own cookies, read again for each.
+    lazy var photoSaves = PhotoSaves(library: SystemPhotoLibrary(), cookies: { [weak self] done in
+        guard let store = self?.webView?.configuration.websiteDataStore.httpCookieStore else { return done([]) }
+        store.getAllCookies { done($0) }
+    })
+
+    /// A save started just before the app goes to the background gets the time iOS allows to finish.
+    func bridgePhotoSave(url: URL, name: String, type: String, completion: @escaping ([String: Any]) -> Void) {
+        let background = BackgroundTime(name: "photo-save")
+        photoSaves.save(url: url, name: name, type: type) { outcome in
+            background.end()
+            completion(outcome.reply)
+        }
+    }
+
     func bridgePushRegister(completion: @escaping ([String: Any]) -> Void) {
         PushCenter.shared.register(environment: ApnsEnvironment.current, completion: completion)
     }

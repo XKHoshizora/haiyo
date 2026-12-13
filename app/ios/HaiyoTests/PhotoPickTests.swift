@@ -143,7 +143,7 @@ final class PhotoPickTests: XCTestCase {
             answered.fulfill()
         }
         wait(for: [answered], timeout: 3)
-        XCTAssertEqual(reply["calls"] as? [String], ["photo.pick"])
+        XCTAssertEqual(reply["calls"] as? [String], ["photo.pick", "photo.save"])
     }
 
     /// A second request while the picker is up is refused with `busy`, not queued.

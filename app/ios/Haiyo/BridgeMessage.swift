@@ -10,11 +10,14 @@ enum BridgeRequest: Equatable {
     case badgeSet(Int)
     /// One photo from the library as a JPEG at most `maxPixel` on its long side (`PhotoPick`).
     case photoPick(maxPixel: Int)
+    /// A picture of the site's into Photos (`PhotoSave`). The name and type are checked here; the address is checked
+    /// against the shell's own origin by the bridge (`forbidden`).
+    case photoSave(url: String, name: String, type: String)
 }
 
 /// The error string a refused message gets back (the page's promise rejects with it).
 enum BridgeError: String, Error, Equatable {
-    /// Not the main frame of a page on the shell's own origin.
+    /// Not the main frame of a page on the shell's own origin, or (`photo.save`) not an address the shell may fetch.
     case forbidden
     /// Not `{ name: string, args?: object }`, or arguments of the wrong type.
     case malformed
@@ -27,7 +30,7 @@ enum BridgeMessage {
     static let maxBadge = 99_999
     /// The calls added after version 1's (`hello`, `push.register`, `badge.set`), named in the `hello` reply as `calls`:
     /// a page uses one only when its shell names it.
-    static let advertisedCalls = ["photo.pick"]
+    static let advertisedCalls = ["photo.pick", "photo.save"]
 
     /// Validates the body of `window.webkit.messageHandlers.haiyo.postMessage({ name, args })`.
     static func parse(_ body: Any) -> Result<BridgeRequest, BridgeError> {
@@ -55,6 +58,11 @@ enum BridgeMessage {
                 guard let n = integer(raw), PhotoPick.maxPixelRange.contains(n) else { return .failure(.malformed) }
                 return .success(.photoPick(maxPixel: n))
             }
+        case "photo.save":
+            guard let url = args["url"] as? String, let name = args["name"] as? String, let type = args["type"] as? String,
+                  url.utf8.count <= 2048, PhotoSave.isValidName(name), PhotoSave.types[type] != nil
+            else { return .failure(.malformed) }
+            return .success(.photoSave(url: url, name: name, type: type))
         default:
             return .failure(.unknown)
         }

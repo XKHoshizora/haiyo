@@ -193,6 +193,10 @@ final class WebPageHost: BridgeHost {
     func bridgePhotoPick(maxPixel: Int, completion: @escaping ([String: Any]) -> Void) {
         fake.bridgePhotoPick(maxPixel: maxPixel, completion: completion)
     }
+
+    func bridgePhotoSave(url: URL, name: String, type: String, completion: @escaping ([String: Any]) -> Void) {
+        fake.bridgePhotoSave(url: url, name: name, type: type, completion: completion)
+    }
 }
 
 /// Waits for a string load to finish and counts commits for the host.

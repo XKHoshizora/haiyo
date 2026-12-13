@@ -17,6 +17,8 @@ protocol BridgeHost: AnyObject {
     func bridgePushRegister(completion: @escaping ([String: Any]) -> Void)
     func bridgeBadgeSet(_ n: Int, completion: @escaping ([String: Any]) -> Void)
     func bridgePhotoPick(maxPixel: Int, completion: @escaping ([String: Any]) -> Void)
+    /// `url` has passed `PhotoSave.address`: one of the two picture files on the shell's own origin.
+    func bridgePhotoSave(url: URL, name: String, type: String, completion: @escaping ([String: Any]) -> Void)
 }
 
 /// The `haiyo` script message handler. A message passes the origin gate when it arrives; its answer passes the gate
@@ -75,6 +77,13 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
         case .pushRegister: host.bridgePushRegister { answer($0, nil) }
         case let .badgeSet(n): host.bridgeBadgeSet(n) { answer($0, nil) }
         case let .photoPick(maxPixel): host.bridgePhotoPick(maxPixel: maxPixel) { answer($0, nil) }
+        case let .photoSave(raw, name, type):
+            // Checked against the shell's own idea of its origin, whatever the page checked: before any cookie is read.
+            guard let url = PhotoSave.address(raw, config: config) else {
+                send(nil, BridgeError.forbidden.rawValue)
+                return
+            }
+            host.bridgePhotoSave(url: url, name: name, type: type) { answer($0, nil) }
         }
     }
 

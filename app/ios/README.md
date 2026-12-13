@@ -42,6 +42,9 @@ The unit tests run inside the Debug app (which does not load the site while test
   status bar follows the page's own colour (below).
 - `IconNumberTests`, and in `NotificationIdentityTests` the rewritten notification — a push in front leaves the icon
   to the page; the notification service extension keeps `aps.badge` exactly (below, "The icon's number").
+- `PhotoSaveTests` — `photo.save`: the only addresses the shell fetches, the name and type rules, the cookies sent,
+  and whole saves against a stub server and a fake Photos (redirect never followed, failed or cut-off downloads,
+  wrong type, no permission, `busy`, the private copy removed); below, "Saving a picture to Photos".
 
 ## Configurations: which site
 
@@ -132,12 +135,14 @@ The page calls `window.webkit.messageHandlers.haiyo.postMessage({ name, args })`
 
 | `name` | `args` | Reply |
 |---|---|---|
-| `hello` | `{ events?: ["pause", "resume", "open", "layout"] }` — the events the page handles | `{ bridge: 1, shell, build, os, push, events, calls, layout? }`; `calls` names the calls added after the three of version 1, today `["photo.pick"]`: a page uses one only when it is named (builds 4 and older send no `calls`); `push` is `granted`, `denied` or `notDetermined` (re-register silently when `granted`): the system's answer when it comes within 0.3 s, otherwise the last answer the shell had (`notDetermined` before the first), the real one at the next `hello` — the reply never waits longer, since the page learns `build` from it (right after a boot the system took 21–32 s to answer); `layout` only when the page listed it: as in `haiyo:layout` below, current at the reply. The events take effect when the answer is delivered, not when it is asked |
+| `hello` | `{ events?: ["pause", "resume", "open", "layout"] }` — the events the page handles | `{ bridge: 1, shell, build, os, push, events, calls, layout? }`; `calls` names the calls added after the three of version 1, today `["photo.pick", "photo.save"]`: a page uses one only when it is named (builds 4 and older send no `calls`, builds 5 and 6 name only `photo.pick`); `push` is `granted`, `denied` or `notDetermined` (re-register silently when `granted`): the system's answer when it comes within 0.3 s, otherwise the last answer the shell had (`notDetermined` before the first), the real one at the next `hello` — the reply never waits longer, since the page learns `build` from it (right after a boot the system took 21–32 s to answer); `layout` only when the page listed it: as in `haiyo:layout` below, current at the reply. The events take effect when the answer is delivered, not when it is asked |
 | `push.register` | — | asks for notification permission if needed, then `{ token, env }`, `{ denied: true }` or `{ error }`; `env` is the service's word, `sandbox` or `production`, read from the app's own signed profile (`aps-environment`: development → sandbox; a distribution profile, or none as from the App Store → production; the simulator → sandbox), so it is right however the build was signed. Builds up to 0.1.0 (3) said `development` instead of `sandbox` (Debug only). It always answers exactly once: the system's permission prompt has no time limit (the answer waits for the person), then `timeout` if APNs gives no token within 30 s, `busy` with 4 waiting. A page should not give up on it while the prompt may be open |
 | `badge.set` | `{ n }`, a whole number 0–99999 | `{ ok }`: `false` when the system refused (no badge permission yet). The icon's number: what the page's two tab numbers add up to ("The icon's number", below) |
 | `photo.pick` | `{ maxPixel? }`, a whole number 256–4096 (2048 when absent) | the system photo picker, one photo, pictures only; it closes at the tap (WebKit's own file panel takes a single photo through a second 「已选择1张照片」 page on iOS 27, Safari too). `{ name, type: "image/jpeg", data }`: `data` is base64 of a JPEG turned upright (EXIF orientation applied), its long side at most `maxPixel` (never enlarged), HEIC and the rest converted, with no metadata of the original (no location, date or camera; ImageIO writes only the colour space and size); `name` is the photo's own name with `.jpg`, or `photo.jpg`. `{ cancelled: true }` when the picker is closed without a photo; `{ error: "busy" }` while a picker or anything else is shown over the page; `{ error: "unreadable" }` when the photo cannot be read. No photo-library permission is needed: the app sees only the photo picked. For the avatar editor (owner's request, 2026-12-05); the chat keeps WebKit's panel |
+| `photo.save` | `{ url, name, type }`: `url` exactly `https://<host>/api/attachments/<uuid>` or `https://<host>/api/pictures/<uuid>/original` (any other address is `forbidden`, refused before a cookie is read); `name` 1–255 UTF-16 units, not blank, no leading dot, no slash, backslash or control character; `type` one of `image/jpeg`, `image/png`, `image/webp`, `image/gif` | the picture straight into Photos, no share sheet. Exactly one of `{ saved: true }` (Photos has it), `{ denied: true }` (no add permission: refused now or earlier, restricted, or at the write), `{ error: "busy" }` (the same picture is already on its way, or the permission question is open), `{ error: "download" }`, `{ error: "unreadable" }` (not a picture of that type), `{ error: "failed" }`. Below, "Saving a picture to Photos" |
 
-Refused messages reject with `forbidden` (not the shell's own origin, or not the main frame), `malformed` or `unknown`.
+Refused messages reject with `forbidden` (not the shell's own origin, or not the main frame; for `photo.save` also an
+address the shell may not fetch), `malformed` or `unknown`.
 Every answer is checked again when it is delivered: if the main frame committed another document (or left the
 origin) meanwhile, the answer is `forbidden` instead.
 
@@ -309,6 +314,30 @@ Design `docs/design/2026-12-12-app-icon-number.md` (master). The service puts it
   notification (`CommunicationIntent.rewrite`, tested; `simctl push` does not run the extension).
 - Permission: `push.register` asks for `.badge` with `.alert` and `.sound`; a person who declined notifications gets
   no number and no further question.
+
+## Saving a picture to Photos
+
+Design `docs/design/2026-12-13-photo-save-bridge.md` (master); the owner's go-ahead 2026-12-13. The viewer's 保存图片 and
+下载原图 (and the message menu's) used to download into the share sheet, where 存储图像 saved without telling the page.
+With `photo.save` named in `hello`, the page sends only where the picture is (`PhotoSave`):
+
+- The address is checked byte for byte against the shell's own origin and the two file routes, whatever the page
+  checked; anything else is `forbidden` before a cookie is read or a request made.
+- Permission: add-only (`NSPhotoLibraryAddUsageDescription`, already there for the share sheet), asked only while
+  undetermined; refused or restricted answers `denied` at once, with no dialog of the shell's own.
+- The download: the web view's own cookies, read again for each save and filtered for this one address (domain, path,
+  Secure, expiry; HttpOnly ones too); a session of its own with no shared cookies, cache or credentials; a redirect is
+  never followed; only one whole 200 from that address with the type asked counts; streamed to a file, any size, given
+  up after nine minutes (the page waits ten).
+- The file goes to Photos unchanged (a GIF keeps its animation, a WebP stays WebP) with the page's name as its
+  original name, after ImageIO has read it as a picture of that type. Its private copy is removed after every save
+  and at launch. The log has the outcome, the HTTP status and an error's domain/code only.
+
+Checked on the simulator (2026-12-13, iPhone 18 Pro, test.haiyo.org at 32ff789b, a Debug build of this branch): the
+first tap asked to add photos (the app's own sentence shown); Don't Allow → 没有相册权限… and a second tap answered at
+once with no question; with permission, 保存图片 saved the conversation's picture (a WebP of 171,952 bytes, as served)
+and 原图 the PNG original (2,433,675 bytes, labelled 2.3 MB), each with 已保存到相册 and no share sheet; nothing was left
+in the app's temporary folder.
 
 ## Logging
 

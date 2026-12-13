@@ -10,6 +10,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         UNUserNotificationCenter.current().delegate = PushCenter.shared
         // Files a share sheet still held when the app was last closed.
         try? FileManager.default.removeItem(at: DownloadCoordinator.root)
+        // And pictures a save to Photos was still holding.
+        try? FileManager.default.removeItem(at: PhotoSave.root)
         return true
     }
 

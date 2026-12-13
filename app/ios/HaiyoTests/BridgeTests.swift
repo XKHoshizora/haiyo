@@ -41,7 +41,14 @@ final class FakeHost: BridgeHost {
         completion(["cancelled": true])
     }
 
-    var touched: Bool { !hellos.isEmpty || pushRegistrations > 0 || !badges.isEmpty || !photoPicks.isEmpty }
+    var photoSaves: [(url: URL, name: String, type: String)] = []
+
+    func bridgePhotoSave(url: URL, name: String, type: String, completion: @escaping ([String: Any]) -> Void) {
+        photoSaves.append((url, name, type))
+        completion(["saved": true])
+    }
+
+    var touched: Bool { !hellos.isEmpty || pushRegistrations > 0 || !badges.isEmpty || !photoPicks.isEmpty || !photoSaves.isEmpty }
 }
 
 final class BridgeMessageTests: XCTestCase {
@@ -66,9 +73,9 @@ final class BridgeMessageTests: XCTestCase {
 
     /// The calls a page may use beyond version 1's, named in `hello` (`calls`): a page uses one only when it is named.
     func testTheCallsAdvertisedInHelloAreKnown() {
-        XCTAssertEqual(BridgeMessage.advertisedCalls, ["photo.pick"])
+        XCTAssertEqual(BridgeMessage.advertisedCalls, ["photo.pick", "photo.save"])
         for name in BridgeMessage.advertisedCalls {
-            guard case .success = BridgeMessage.parse(["name": name]) else { return XCTFail("advertised but not known: \(name)") }
+            if case .failure(.unknown) = BridgeMessage.parse(["name": name]) { return XCTFail("advertised but not known: \(name)") }
         }
     }
 
@@ -161,7 +168,10 @@ final class BridgeHandlingTests: XCTestCase {
             FrameSource(isMainFrame: true, scheme: "http", host: "test.haiyo.org", port: 0),
         ]
         for source in refused {
-            for body in [["name": "hello"], ["name": "push.register"], ["name": "badge.set", "args": ["n": NSNumber(value: 3)]], ["name": "photo.pick"]] as [[String: Any]] {
+            let save: [String: Any] = ["name": "photo.save", "args": [
+                "url": "https://test.haiyo.org/api/attachments/0b6e1c2a-3f4d-4e5f-8a9b-0c1d2e3f4a5b", "name": "a.png", "type": "image/png",
+            ]]
+            for body in [["name": "hello"], ["name": "push.register"], ["name": "badge.set", "args": ["n": NSNumber(value: 3)]], ["name": "photo.pick"], save] as [[String: Any]] {
                 let host = FakeHost()
                 let (value, error) = only(send(body, from: source, host: host))
                 XCTAssertNil(value)
