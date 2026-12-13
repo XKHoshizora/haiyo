@@ -17,6 +17,7 @@ import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { byName, nameOf, scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
+import { makePerson } from "./helpers/operators.ts";
 import { closeAllSockets, connect, type Push } from "./helpers/ws.ts";
 
 /**
@@ -617,28 +618,44 @@ describe.each([false, true])("what the judgement model is asked (memory %s)", (m
   it(`beyond ${MAX_AGENT_OPTIONS} proactive Agents, the least recently judged take the places, still keyed in id order`, async () => {
     // A choice holds at most MAX_CHOICE_OPTIONS options, one of them nobody's.
     expect(MAX_AGENT_OPTIONS).toBe(MAX_CHOICE_OPTIONS - 1);
-    const w = await world();
-    const total = MAX_AGENT_OPTIONS + 2;
-    const made = await db.query<{ id: string; name: string }>(
-      `insert into principals (kind, handle, display_name, owner_id)
-       select 'agent', 'many_' || i, 'many_' || i, $1 from generate_series(1, $2::int) i returning id, display_name as name`,
-      [w.owner.id, total],
-    );
-    const ids = made.rows.map((r) => r.id).sort();
-    const nameOfId = new Map(made.rows.map((r) => [r.id, r.name]));
-    await db.query(`insert into agents (principal_id, model_source, site_model_id, proactive) select unnest($1::uuid[]), 'site', 'fast', true`, [ids]);
-    await db.query(`insert into memberships (conversation_id, principal_id, role, joined_seq) select $1, unnest($2::uuid[]), 'speaker', 1`, [w.g, ids]);
-    // Judged an hour ago, but: the two lowest ids most recently of all, and one never.
-    const [latest, nextLatest] = [ids[0]!, ids[1]!];
-    const never = ids[100]!;
-    await db.query(
-      `insert into agent_group_state (agent_id, conversation_id, judged_at)
-       select a, $1, case when a = $3 then now() - interval '1 minute' when a = $4 then now() - interval '2 minutes' else now() - interval '1 hour' end
-         from unnest($2::uuid[]) a where a <> $5`,
-      [w.g, ids, latest, nextLatest, never],
-    );
-    const asked = await say(w.member, w.g, "大家好");
-    await decide(w.g, asked);
+    // The Agents already come in one batch. world() and two sends would still spend part of the judgements' 15 s on
+    // three registrations and sign-ins, two friendships and delivery. Only the owner and a speaker are needed here.
+    // Seat everyone in one transaction, then post one message at a time so each is the latest when it is judged.
+    const { g, sender, ids, nameOfId, latest, nextLatest, never } = await db.tx(async (t) => {
+      const owner = await makePerson(t, "owner");
+      const speaker = await makePerson(t, "member");
+      const g = (await t.query<{ id: string }>("insert into conversations (type, creator_id) values ('group', $1) returning id", [owner.id])).rows[0]!.id;
+      const total = MAX_AGENT_OPTIONS + 2;
+      const made = await t.query<{ id: string; name: string }>(
+        `insert into principals (kind, handle, display_name, owner_id)
+         select 'agent', 'many_' || i, 'many_' || i, $1 from generate_series(1, $2::int) i returning id, display_name as name`,
+        [owner.id, total],
+      );
+      const ids = made.rows.map((r) => r.id).sort();
+      const nameOfId = new Map(made.rows.map((r) => [r.id, r.name]));
+      // One at either end of id order: choosing by id alone would include the first now and leave out the last next time.
+      // Neither listens, even with memory on for all the others. Listeners too are stamped (judgedAgentIds), and stamping
+      // the two left out would make the second choice a tie on the whole group, testing only the order of their ids.
+      const latest = ids[0]!;
+      const nextLatest = ids.at(-1)!;
+      const never = ids[100]!;
+      await t.query(
+        `insert into agents (principal_id, model_source, site_model_id, proactive, memory)
+         select a, 'site', 'fast', true, $2::boolean and a not in ($3, $4) from unnest($1::uuid[]) a`,
+        [ids, memory, latest, nextLatest],
+      );
+      await t.query(`insert into memberships (conversation_id, principal_id, role, joined_seq) select $1, unnest($2::uuid[]), 'speaker', 0`, [g, [owner.id, speaker.id, ...ids]]);
+      await t.query(
+        `insert into agent_group_state (agent_id, conversation_id, judged_at)
+         select a, $1, case when a = $3 then now() - interval '1 minute' when a = $4 then now() - interval '2 minutes' else now() - interval '1 hour' end
+           from unnest($2::uuid[]) a where a <> $5`,
+        [g, ids, latest, nextLatest, never],
+      );
+      return { g, sender: speaker.id, ids, nameOfId, latest, nextLatest, never };
+    });
+    const asked = await post(sender, g, "text", { text: "大家好" });
+    await decide(g, asked);
+    expect(listenerKinds(judge.calls[0]!.questions).length).toBe(memory ? 1 : 0);
     const first = pickOf(judge.calls[0]!.questions).options;
     expect(Object.keys(first)).toHaveLength(MAX_CHOICE_OPTIONS);
     const expected = ids.filter((id) => id !== latest && id !== nextLatest);
@@ -647,8 +664,8 @@ describe.each([false, true])("what the judgement model is asked (memory %s)", (m
     expect(Object.values(first)).toContain(`${nameOfId.get(never)}：；擅长：`);
 
     // Each offered was stamped: the two left out are now the least recently judged, and are offered next time.
-    const again = await say(w.member, w.g, "还在吗");
-    await decide(w.g, again);
+    const again = await post(sender, g, "text", { text: "还在吗" });
+    await decide(g, again);
     const second = Object.values(pickOf(judge.calls[1]!.questions).options);
     expect(second).toContain(`${nameOfId.get(latest)}：；擅长：`);
     expect(second).toContain(`${nameOfId.get(nextLatest)}：；擅长：`);

@@ -4,6 +4,7 @@ import * as looks from "../src/agents/set-look.ts";
 import { LOOK_CLOSED_LINE } from "../src/agents/runtime/prompt.ts";
 import { GENERATE_IMAGE } from "../src/agents/tools/image.ts";
 import type { ImageEngine } from "../src/images/engine.ts";
+import type { ModelGateway } from "../src/models/gateway.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -19,7 +20,14 @@ import { providerBody } from "./helpers/providers.ts";
  */
 const images = { enabled: true, model: { baseUrl: "https://gateway.example.test/v1", apiKeyEnv: "UPSTREAM_TEST_KEY", pointsMicro: 25_000_000, costMicroUsd: 6000 }, siteUsdPerDay: 1 };
 const models = JSON.parse(SITE_ENV.SITE_MODELS).map((m: { id: string }) => ({ ...m, tier: "free", tools: m.id === "fast", vision: true }));
-const gateway = scriptedGateway();
+// Both apps live for the file, but a script belongs to one test. If a run was never claimed, its picture and the words
+// after it would otherwise answer the next test's greeting, even on the site without a judge. Check what was left over
+// in the test that queued it and give the next one a fresh gateway (including its record of unanswered tool calls).
+let gateway = scriptedGateway();
+const replies: ModelGateway = {
+  stream: (call, opening) => gateway.stream(call, opening),
+  listModels: (p) => gateway.listModels(p),
+};
 let draws = 0;
 let refuse = false;
 let vendorDown = false;
@@ -50,19 +58,21 @@ const { app, db } = useApp({
   agentWorker: false,
   greeting: true,
   tools: true,
-  models: gateway,
+  models: replies,
   judge,
   imageEngine: engine,
 });
 afterEach(() => {
   vi.restoreAllMocks();
-  expect(gateway.pending()).toBe(0);
+  const pending = gateway.pending();
+  gateway = scriptedGateway();
   draws = 0;
   refuse = false;
   vendorDown = false;
   beforeReturn = undefined;
   judged();
   judge.calls.length = 0;
+  expect(pending).toBe(0);
 });
 const fast = { source: "site", id: "fast" };
 let n = 0;
@@ -455,7 +465,14 @@ describe("a look at creation", () => {
       if (how === "auto") {
         gateway.fail("provider_unavailable");
         await run();
-        await db.query("update agent_runs set not_before = now() - interval '1 second' where conversation_id = $1 and retry_of is not null", [a.conv]);
+        // The failure and its retry commit together before runOnce returns. Only the wait is in our way: claimNext
+        // compares not_before with the port's clock, so even a second ago on the database's clock can still be ahead.
+        // Drop the wait on that one attempt and check it is there before scripting a picture for it.
+        const due = await db.query(
+          "update agent_runs set not_before = null where conversation_id = $1 and status = 'queued' and retry_of is not null and auto_attempt = 1 and not_before is not null",
+          [a.conv],
+        );
+        expect(due.rowCount).toBe(1);
       } else {
         gateway.fail("provider_unavailable", { status: 400 });
         await run();
@@ -579,7 +596,7 @@ describe("a site without a judge", () => {
     agentWorker: false,
     greeting: true,
     tools: true,
-    models: gateway,
+    models: replies,
     judge: null,
     imageEngine: engine,
   });
