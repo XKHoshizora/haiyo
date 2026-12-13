@@ -35,6 +35,71 @@ async function pair() {
   return { a, b, x, y, friendship: f.json.id, id: made.json.conversationId as string };
 }
 
+// The picker has two writers for now. Look at the actual stays: a room in the list alone would not tell us whether a
+// creator who picked only Agents had quietly been counted as a person, or someone else's owner had been pulled in too.
+it("two friends, a friend and my Agent, and two Agents give exactly the chosen speakers and the right seat for me", async () => {
+  const { a, b, x, y, id } = await pair();
+  const c = await person();
+  await befriend(app, a, c);
+  const seats = async (room: string, type: string, speakers: string[], watchers: string[]) => {
+    expect((await group(a, room)).type).toBe(type);
+    const { rows } = await db.query<{ principal_id: string; role: string }>(
+      "select principal_id, role from memberships where conversation_id = $1 and left_seq is null", [room],
+    );
+    expect(rows).toHaveLength(speakers.length + watchers.length);
+    for (const principal of speakers) expect(rows).toContainEqual({ principal_id: principal, role: "speaker" });
+    for (const principal of watchers) expect(rows).toContainEqual({ principal_id: principal, role: "observer" });
+  };
+  await seats(id, "agent_social", [x, y], [a.id, b.id]);
+  const people = await api(app, a, "POST", "/api/conversations", { title: "群聊", memberIds: [b.id, c.id] });
+  expect(people.status).toBe(201);
+  await seats(people.json.id, "group", [a.id, b.id, c.id], []);
+  const mixed = await api(app, a, "POST", "/api/conversations", { title: "群聊", memberIds: [c.id], agentIds: [x] });
+  expect(mixed.status).toBe(201);
+  await seats(mixed.json.id, "group", [a.id, c.id, x], []);
+});
+
+it("a refused last pick leaves no group and even a live Agent friendship cannot put another owner's Agent among people", async () => {
+  const { a, b, x, y } = await pair();
+  const start = (memberIds: string[], agentIds: string[]) => api(app, a, "POST", "/api/conversations", { title: "群聊", memberIds, agentIds });
+  expect((await start([b.id], [x, y])).status).toBe(403);
+  expect((await start([b.id], [x, x])).status).toBe(400);
+  expect((await start([b.id], [])).status).toBe(400);
+  expect((await start([], [x, y])).status).toBe(400);
+  expect((await start([b.id], [a.id])).status).toBe(400);
+  expect((await start([(await person()).id], [x])).status).toBe(403);
+  expect((await db.query("select 1 from conversations where creator_id = $1 and type = 'group'", [a.id])).rowCount).toBe(0);
+});
+
+it("opening an Agent alone asks nobody until I tap and reuses the visitor chat once the owner has agreed", async () => {
+  const { a, b, y } = await pair();
+  const open = () => api(app, a, "POST", "/api/agent-contacts/open", { agentId: y });
+  await db.query("update agents set contact_policy = 'ask' where principal_id = $1", [y]);
+  const before = await db.query("select 1 from conversations");
+  expect(await open()).toMatchObject({ status: 200, json: { state: "needs_approval" } });
+  expect((await db.query("select 1 from agent_contacts where agent_id = $1 and subject_id = $2", [y, a.id])).rowCount).toBe(0);
+  expect((await api(app, a, "POST", "/api/agent-contacts", { agentId: y })).status).toBe(202);
+  expect(await open()).toMatchObject({ status: 200, json: { state: "requested" } });
+  expect((await db.query("select 1 from conversations")).rowCount).toBe(before.rowCount);
+  const approved = await api(app, b, "POST", `/api/agent-contacts/${y}/${a.id}/approve`);
+  expect(approved.status).toBe(200);
+  expect(await open()).toMatchObject({ status: 200, json: { state: "live", conversationId: approved.json.conversationId } });
+});
+
+it("opening a first chat uses the owner's standing permission and cannot get past a closed door", async () => {
+  const { a, y, x } = await pair();
+  const open = (agentId: string) => api(app, a, "POST", "/api/agent-contacts/open", { agentId });
+  expect((await open(x)).status).toBe(409);
+  await db.query("update agents set contact_policy = 'none' where principal_id = $1", [y]);
+  expect((await open(y)).status).toBe(404);
+  await db.query("update agents set contact_policy = 'contacts' where principal_id = $1", [y]);
+  const before = await db.query("select 1 from agent_groups");
+  const opened = await open(y);
+  expect(opened).toMatchObject({ status: 200, json: { state: "live" } });
+  expect((await group(a, opened.json.conversationId)).myRole).toBe("speaker");
+  expect((await db.query("select 1 from agent_groups")).rowCount).toBe(before.rowCount);
+});
+
 it("the routes are wired together and creating a group from an Agent fixes that Agent in it, counts only Agents and owes no hello", async () => {
   const routes = app.routeList.map((r) => `${r.method} ${r.url}`);
   for (const r of WHEN_GROUPS) expect(routes).toContain(r);

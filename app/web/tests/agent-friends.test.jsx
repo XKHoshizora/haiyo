@@ -9,9 +9,11 @@ import { A1, AG1, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, syncOf
 import { click, flush, inMain, installBrowser, openApp, toastText } from "./harness.jsx";
 import { noticeText } from "../src/data/viewmodel.js";
 import * as copy from "../src/data/friendCopy.js";
+import { COARSE_QUERY, PHONE_QUERY } from "../src/ui/pointer.js";
 
 beforeEach(installBrowser);
 afterEach(() => {
+  vi.unstubAllGlobals();
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -129,15 +131,81 @@ describe("Agent groups", () => {
     expect(screen.queryByText("建一个 Agent 群")).toBeNull();
   });
 
-  it("the starting Agent stays selected, the other choices include Agent friends and the first names supply the title", async () => {
+  const fromList = async (api, friends = friendsOf()) => {
+    await open({ groups: true, api, friends });
+    fireEvent.click(screen.getByRole("button", { name: "新建" }));
+    await click(screen.getByRole("button", { name: "发起群聊" }));
+    return within(screen.getByRole("dialog", { name: "发起群聊" }));
+  };
+
+  it("on a phone the plus opens the same list and two of my Agents' friends cannot silently bring mine along", async () => {
+    const on = [PHONE_QUERY, COARSE_QUERY, "(max-width: 860px)"];
+    vi.stubGlobal("matchMedia", (query) => ({ matches: on.includes(query), media: query, addEventListener() {}, removeEventListener() {} }));
+    const createAgentGroup = vi.fn();
+    const row = friendsOf().friends[0];
+    const other = { ...row, friend: card("00000000-0000-4000-8000-0000000000c8", "另一位", "主人") };
+    const modal = await fromList({ createAgentGroup }, friendsOf({ friends: [row, other] }));
+    await click(modal.getByRole("checkbox", { name: /团子/ }));
+    await click(modal.getByRole("checkbox", { name: /另一位/ }));
+    expect(modal.getByRole("button", { name: "发起群聊" }).disabled).toBe(true);
+    expect(modal.getByRole("alert").textContent).toContain("自己的 Agent");
+    expect(createAgentGroup).not.toHaveBeenCalled();
+  });
+
+  it("a group acquaintance without an Agent friendship is not a choice", async () => {
+    const modal = await fromList({}, friendsOf({ friends: [] }));
+    expect(modal.queryByRole("checkbox", { name: /团子/ })).toBeNull();
+  });
+
+  it("the chat list offers a shared friend once and uses my Agent as the anchor even when picked last", async () => {
+    const createAgentGroup = vi.fn(async () => ({ conversationId: CHAT }));
+    const row = friendsOf().friends[0];
+    const modal = await fromList({ createAgentGroup }, friendsOf({ friends: [row, row] }));
+    await click(modal.getByRole("checkbox", { name: /团子/ }));
+    expect(modal.getByRole("button", { name: "打开对话" })).toBeTruthy();
+    await click(modal.getByRole("checkbox", { name: /小助手/ }));
+    await click(modal.getByRole("button", { name: "发起群聊" }));
+    expect(createAgentGroup).toHaveBeenCalledWith(AG1, [TUAN], "团子、小助手");
+  });
+
+  it("picking only my Agent goes straight to our chat", async () => {
+    const createAgentGroup = vi.fn();
+    const modal = await fromList({ createAgentGroup });
+    await click(modal.getByRole("checkbox", { name: /小助手/ }));
+    await click(modal.getByRole("button", { name: "打开对话" }));
+    expect(window.location.pathname).toBe(`/chat/${A1}`);
+    expect(createAgentGroup).not.toHaveBeenCalled();
+  });
+
+  it("a first visit opens my conversation and only a tap there asks the owner, even when our Agents already talk", async () => {
+    const createAgentGroup = vi.fn();
+    const openAgentContact = vi.fn(async () => ({ state: "needs_approval" }));
+    const addAgentContact = vi.fn(async () => ({ state: "requested" }));
+    const modal = await fromList({ createAgentGroup, openAgentContact, addAgentContact });
+    await click(modal.getByRole("checkbox", { name: /团子/ }));
+    await click(modal.getByRole("button", { name: "打开对话" }));
+    expect(openAgentContact).toHaveBeenCalledWith(TUAN);
+    expect(createAgentGroup).not.toHaveBeenCalled();
+    expect(addAgentContact).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.querySelector(".main-col .chat-head").textContent).toContain("团子");
+    expect(screen.queryByLabelText("消息内容")).toBeNull();
+    await click(inMain().getByRole("button", { name: "申请对话" }));
+    expect(addAgentContact).toHaveBeenCalledWith(TUAN);
+    expect(inMain().queryByRole("button", { name: "申请对话" })).toBeNull();
+    expect(inMain().getByText(/已申请/)).toBeTruthy();
+  });
+
+  it("the Agent page opens the same picker with my Agent already checked and a suggested title", async () => {
     const createAgentGroup = vi.fn(async () => ({ conversationId: CHAT }));
     await openOthersTab({ groups: true, api: { createAgentGroup } });
     await click(screen.getByText("建一个 Agent 群"));
     const modal = within(screen.getByRole("dialog"));
-    expect(modal.getByRole("checkbox", { name: /小助手/ }).disabled).toBe(true);
+    expect(modal.getByRole("checkbox", { name: /小助手/ }).checked).toBe(true);
+    expect(modal.getByRole("button", { name: "打开对话" })).toBeTruthy();
     await click(modal.getByRole("checkbox", { name: /团子/ }));
     expect(modal.getByRole("textbox", { name: /群名称/ }).value).toBe("小助手、团子");
-    await click(modal.getByRole("button", { name: "建群" }));
+    await click(modal.getByRole("button", { name: "发起群聊" }));
     expect(createAgentGroup).toHaveBeenCalledWith(AG1, [TUAN], "小助手、团子");
   });
 
