@@ -8,7 +8,7 @@ import { currentMembers, lockConversation, MAX_GROUP_MEMBERS } from "../conversa
 import { appendSystem } from "../conversations/system.ts";
 import type { Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
-import { perPrincipalLimit } from "../limits.ts";
+import type { PrincipalLimit } from "../limits.ts";
 import { disabledSql } from "../principals/active.ts";
 import { groupTitle, uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
@@ -62,37 +62,31 @@ async function changeAudience(t: Tx, id: string, agents: string[], owners: strin
   return { messages: [], conversations: [{ conversationId: id, principalIds: owners }], ...ended };
 }
 
-/**
- * New group and pull have the same consent check. Lock order: incoming owners' advisory locks in id order, blocks, the
- * conversation (new: still private to this transaction), incoming Agents in id order, the friendships witnessing consent,
- * then the group and its run. The observer's membership is the ordinary one: the pull is visible once, from just before its
- * notice, and no history is carried across two stays. No owner is counted against the five hundred places.
- */
-async function addGroupMembers(t: Tx, actor: string, group: string | null, ids: string[], title?: string): Promise<Changed> {
-  if (new Set(ids).size !== ids.length) throw invalid();
-  const incoming = await t.query<{ id: string; owner_id: string; display_name: string }>(
-    "select id, owner_id, display_name from principals where id = any($1::uuid[]) and kind = 'agent' order by array_position($1::uuid[], id)", [ids],
+type Incoming = { id: string; owner_id: string };
+
+/** Ownership and kind never change. Learn who would read before taking any row lock, then order this admission
+ * against a deletion by any of those owners. Preserve pick order for the notices, independently of lock order. */
+export async function joiningAgents(t: Tx, ids: string[]): Promise<Incoming[]> {
+  if (!ids.length) return [];
+  const { rows } = await t.query<Incoming>(
+    "select id, owner_id from principals where id = any($1::uuid[]) and kind = 'agent' order by array_position($1::uuid[], id)", [ids],
   );
-  const first = incoming.rows[0];
-  if (!first || incoming.rows.length !== ids.length || (group === null && first.owner_id !== actor)) throw notFound();
-  const owners = [...new Set(incoming.rows.map((m) => m.owner_id))];
-  await lockJoiningOwners(t, owners);
-  // A missing block is precisely what we have to protect. FOR UPDATE of existing rows cannot lock that gap, and taking the
-  // pair advisory lock for every newly shared pair could take 124750 locks for one batch, before even counting Agent blocks.
-  // Take SHARE before any conversation, Agent or friendship, for this transaction only. A block or unblock may take its
-  // pair advisory lock first (we never take it), but must write blocks BEFORE locking any row a pull needs. Thus it commits
-  // before our check, or waits until the whole pull commits. Never call a writer of blocks from inside this pull.
-  await t.query("lock table blocks in share mode");
-  const before = group === null ? null : await lockWatchedGroup(t, group, actor);
-  const members = before?.agents.map((m) => m.principalId) ?? [];
-  if (ids.some((id) => members.includes(id))) throw invalid();
-  if (members.length + ids.length > MAX_GROUP_MEMBERS) throw forbidden();
+  await lockJoiningOwners(t, rows.map((m) => m.owner_id));
+  return rows;
+}
+
+/** Under the block lock and, for a later pull, the conversation. Only the owner can bring an external Agent
+ * at creation. The existing pull into a running Agent group still takes in-site Agents only. A refused creation
+ * says no more about another person's Agent than about a missing id. */
+export async function checkGroupAgents(t: Tx, actor: string, ids: string[], when: "create" | "pull"): Promise<void> {
+  if (!ids.length) return;
   const live = await t.query(
     `select a.principal_id from agents a join principals p on p.id = a.principal_id
-      where p.id = any($1::uuid[]) and a.deleted_at is null and a.disabled_at is null and a.producer <> 'external'
-        and not ${disabledSql("p.owner_id")} order by a.principal_id for update of a`, [ids],
+      where p.id = any($1::uuid[]) and a.deleted_at is null and a.disabled_at is null
+        and (a.producer <> 'external' or ($2 and p.owner_id = $3))
+        and not ${disabledSql("p.owner_id")} order by a.principal_id for update of a`, [ids, when === "create", actor],
   );
-  if (live.rowCount !== ids.length) throw notFound();
+  if (live.rowCount !== ids.length) throw when === "create" ? forbidden() : notFound();
   // Any of the watcher's own Agents can supply the friendship, even one that is not in the group. Lock the witness so an unfriend
   // racing this pull is ordered wholly before it or wholly after it. No person friendship, grant or errand ever supplies consent.
   const allowed = await t.query<{ id: string }>(
@@ -101,7 +95,27 @@ async function addGroupMembers(t: Tx, actor: string, group: string | null, ids: 
         where p.id in (f.lo_id, f.hi_id) and mine.owner_id = $2 and f.state = 'live' for share of f))`, [ids, actor],
   );
   if (allowed.rowCount !== ids.length) throw forbidden();
-  const prior = before?.owners ?? [];
+}
+
+/** The group already exists. Keep a pull's narrower question about blocks: only pairs who would newly
+ * share the audience can refuse the pull. A block since two owners joined does not break up their group. */
+async function addGroupMembers(t: Tx, actor: string, group: string, ids: string[]): Promise<Changed> {
+  if (new Set(ids).size !== ids.length) throw invalid();
+  const incoming = await joiningAgents(t, ids);
+  if (incoming.length !== ids.length) throw notFound();
+  const owners = [...new Set(incoming.map((m) => m.owner_id))];
+  // A missing block is precisely what we have to protect. FOR UPDATE of existing rows cannot lock that gap, and taking the
+  // pair advisory lock for every newly shared pair could take 124750 locks for one batch, before even counting Agent blocks.
+  // Take SHARE before any conversation, Agent or friendship, for this transaction only. A block or unblock may take its
+  // pair advisory lock first (we never take it), but must write blocks BEFORE locking any row a pull needs. Thus it commits
+  // before our check, or waits until the whole pull commits. Never call a writer of blocks from inside this pull.
+  await t.query("lock table blocks in share mode");
+  const before = await lockWatchedGroup(t, group, actor);
+  const members = before.agents.map((m) => m.principalId);
+  if (ids.some((id) => members.includes(id))) throw invalid();
+  if (members.length + ids.length > MAX_GROUP_MEMBERS) throw forbidden();
+  await checkGroupAgents(t, actor, ids, "pull");
+  const prior = before.owners;
   const audience = [...new Set([...prior, ...owners])];
   const newcomers = owners.filter((id) => !prior.includes(id));
   // Existing shared pairs are left alone even after a block. Every observer newly sees each incoming Agent, and every
@@ -115,15 +129,18 @@ async function addGroupMembers(t: Tx, actor: string, group: string | null, ids: 
       limit 1`, [newcomers, audience, ids, members],
   );
   if (blocks.rowCount) throw forbidden();
-  const name = title ?? Array.from(incoming.rows.slice(0, 3).map((r) => r.display_name).join("、")).slice(0, 60).join("");
-  const id = group ?? (await t.query<{ id: string }>(
-    "insert into conversations (type, creator_id, title) values ('agent_social', $1, $2) returning id", [actor, name],
-  )).rows[0]!.id;
-  if (group === null) await t.query("insert into agent_groups (conversation_id) values ($1)", [id]);
-  const change = await changeAudience(t, id, members, audience);
-  let seq = before?.c.seq ?? 0;
+  const change = await changeAudience(t, group, members, audience);
+  change.messages = await seatGroupAgents(t, group, actor, incoming, prior, before.c.seq);
+  return change;
+}
+
+/** One stay per owner, including an owner already seated as a person. A mixed group keeps the usual join
+ * notice for my own Agent (including the processor disclosure). A pull names the owner too, so the new reader
+ * is known and an owner watching through several Agents is marked for each of the pulls. */
+export async function seatGroupAgents(t: Tx, id: string, actor: string, incoming: Incoming[], prior: string[], seq: number, mixed = false) {
+  const messages: Change["messages"] = [];
   const watching = new Set(prior);
-  for (const m of incoming.rows) {
+  for (const m of incoming) {
     // Give each arrival its own seq: the transfer order is then unambiguous even when a single click brought everyone in. The
     // observer starts just before the notice, so the first pull can mark the row, and an earlier stay is never reopened.
     if (!watching.has(m.owner_id)) {
@@ -134,11 +151,13 @@ async function addGroupMembers(t: Tx, actor: string, group: string | null, ids: 
       watching.add(m.owner_id);
     }
     await t.query("insert into memberships (conversation_id, principal_id, role, joined_seq) values ($1, $2, 'speaker', $3)", [id, m.id, seq]);
-    const notice = await appendSystem(t, id, { event: "agent_pulled", actorId: actor, agentId: m.id, ownerId: m.owner_id });
-    change.messages.push(notice);
+    const notice = await appendSystem(t, id, mixed && m.owner_id === actor
+      ? { event: "member_joined", actorId: actor, principalId: m.id }
+      : { event: "agent_pulled", actorId: actor, agentId: m.id, ownerId: m.owner_id });
+    messages.push(notice);
     seq = Number(notice.seq);
   }
-  return change;
+  return messages;
 }
 
 /** Only the conversation. A title changes neither the audience nor the question, even while somebody is drafting. */
@@ -246,11 +265,10 @@ export async function publishGroupChange(app: FastifyInstance, change: Changed):
   app.deps.conversations.publish(change, app.log);
 }
 
-export function registerAgentGroups(app: FastifyInstance): void {
+export function registerAgentGroups(app: FastifyInstance, limit: PrincipalLimit): void {
   const { config, db } = app.deps;
   if (!config.social.enabled || !config.friends.groups) return;
   const api = app.withTypeProvider<ZodTypeProvider>();
-  const limit = perPrincipalLimit(app, 20);
   const params = z.object({ id: uuidParam });
   const member = params.extend({ agentId: uuidParam });
   const memberIds = z.array(uuidParam).min(1).max(MAX_GROUP_MEMBERS - 1);
@@ -259,13 +277,6 @@ export function registerAgentGroups(app: FastifyInstance): void {
     await publishGroupChange(app, await db.tx(fn));
     return { ok: true as const };
   };
-  api.post("/api/agent-groups", { schema: { body: z.object({ agentId: uuidParam, memberIds, title: groupTitle.optional() }), response: { 201: z.object({ conversationId: z.string() }) } } }, async (req, reply) => {
-    const me = await requirePrincipal(req);
-    await limit(req, me.id);
-    const made = await db.tx((t) => addGroupMembers(t, me.id, null, [req.body.agentId, ...req.body.memberIds], req.body.title));
-    await publishGroupChange(app, made);
-    return reply.code(201).send({ conversationId: made.conversations[0]!.conversationId });
-  });
   api.post("/api/agent-groups/:id/members", { schema: { params, body: z.object({ memberIds }), response } }, async (req) => {
     const me = await requirePrincipal(req);
     await limit(req, me.id);
