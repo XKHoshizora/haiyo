@@ -297,10 +297,9 @@ export interface BuiltContext {
   /** Of `inputTokensEstimate`, what images and PDFs are counted as: their constants, never corrected by a ratio. */
   fixedTokens: number;
   /**
-   * Where what the call shows begins: the place (`LoadedContext.places`) of the oldest message it shows — always one of the
-   * owner's (in a group, anyone else's): a call never starts with the Agent's. Everything of theirs from there up to what the
-   * run covers is shown; nothing before it is (left out by the budget, folded into the rolling summary, before a new topic,
-   * at or before a group's asker's line). Null when it shows no message that has a place.
+   * Where the uninterrupted part of the call begins, by place (`LoadedContext.places`). In its own conversation
+   * search passes over the owner's messages from there to what the run covers, as far back as the previous
+   * answer. The floor can also show earlier exchanges across a gap. Null for a turn without a place.
    */
   shownFrom: number | null;
   /**
@@ -1724,8 +1723,12 @@ export async function buildContext(
       if (h.bare) loaded.systemWithoutAlbumNote = historySystem(h, h.bare);
     }
   }
-  const oldest = stamps[0]?.at;
-  const shownFrom = oldest === undefined ? null : (loaded.places[oldest] ?? null);
+  // Search uses a single lower bound for what this run answers. An earlier exchange kept
+  // word for word across a gap must not take the unseen part of the current turn out of
+  // search too. Walk only the unbroken tail, before neighbouring messages merge into turns.
+  let first = stamps.length - 1;
+  while (first > 0 && stamps[first - 1]!.at + 1 === stamps[first]!.at) first--;
+  const shownFrom = first < 0 ? null : (loaded.places[stamps[first]!.at] ?? null);
   // The record: what the turn left unread, then the plan's, then the calls kept from the model as their text only (recorded apart from what it
   // is shown) — of the messages addressed to the run alone (`LoadedContext.recorded`).
   const recorded = loaded.recorded;
