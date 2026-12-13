@@ -115,7 +115,7 @@ export async function decideProactive(deps: DecideDeps, conversationId: string, 
       const able = await candidates(true);
       const option = await chooseOpener(invitation.statement, able, answers && await room() ? ask : null);
       if (!option) return noneTriggered();
-      return db.tx((t) => settle(t, { conversationId, seq, options: able, config, log, winner: { option, p: 1 }, quiet: new Map(), invitation, opening: true }));
+      return db.tx((t) => settle(t, { conversationId, seq, options: able, config, log, winner: { option, p: null }, quiet: new Map(), invitation }));
     }
   }
   if (answers === null) return noneTriggered();
@@ -257,9 +257,12 @@ function answered(options: readonly Option[], answers: ReadonlyMap<string, Answe
   return { winner, quiet, partial: winner === null };
 }
 
-interface Judged extends Answered {
+interface Judged {
+  /** A probability is the ordinary pick's alone. The maker's Choice ranks the options and
+   * has no threshold: carry no probability into admission, even for a single able Agent. */
+  winner: { option: Option; p: number | null } | null;
+  quiet: Answered["quiet"];
   invitation: Awaited<ReturnType<typeof invitationAt>>;
-  opening?: boolean;
   conversationId: string;
   seq: number;
   options: readonly Option[];
@@ -322,7 +325,7 @@ async function settle(t: Tx, j: Judged): Promise<Triggered> {
   }
   const run = await queueRun(t, agent, conversationId, seq, group ? "agent" : "human", { id: null, lane: "proactive" }, j.invitation ? null : [still.senderId], [], seq);
   if (group) await t.query("update agent_runs set agent_group_revision = $2 where id = $1", [run.run.id, group.revision]);
-  if (j.opening && j.invitation?.people) {
+  if (j.winner.p === null && j.invitation?.people) {
     // One draw under the same lock as the run and its surcharge. The ordinary worker already leaves a
     // queued run alone until not_before, across a restart too. Count from creation, never from the
     // end of either question. A volunteer who won the ordinary pick never has this wait.
@@ -405,7 +408,7 @@ async function whyNot(
   agent: AgentRow,
   conversationId: string,
   seq: number,
-  p: number,
+  p: number | null,
   quiet: number | undefined,
   state: GroupState,
   now: Date,
@@ -415,7 +418,7 @@ async function whyNot(
   // Read again here, where it is certain: every writer of `surcharge_seq` holds the group's row, as this does.
   if (await decidedAlready(t, conversationId, seq)) return "already_decided";
   if (quiet !== undefined && quiet >= P.quietSmall.at) return "hushed";
-  if (p < thresholdNow(agent.proactiveLevel, state, now, P)) return "under_threshold";
+  if (p !== null && p < thresholdNow(agent.proactiveLevel, state, now, P)) return "under_threshold";
   // A reply under way, or calls waiting for one (`deferred_calls`): nothing passes the head (limits redesign, Part 2).
   const active = await t.query(
     `select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running')
