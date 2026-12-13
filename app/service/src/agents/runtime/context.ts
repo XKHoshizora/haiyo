@@ -545,7 +545,7 @@ export class ContextPlan {
   bytesLeft = CALL_ATTACHMENT_MAX_BYTES;
 
   constructor(
-    entries: readonly ContextEntry[],
+    private readonly entries: readonly ContextEntry[],
     budget: number,
     private readonly ratio = 1,
     private readonly floor?: ConversationFloor,
@@ -569,7 +569,7 @@ export class ContextPlan {
         if (!reserving) {
           // The ordinary walk may still have room beyond the half-window promise. At its first encounter
           // with a longer turn check the price of the whole exchange; don't silently lose its first line.
-          if (unit.length > 1) this.whole.set(unit.at(-1)!, cost);
+          if (unit.length > 1) this.whole.set(unit.at(-1)!, unit);
           continue;
         }
         room -= cost;
@@ -590,7 +590,7 @@ export class ContextPlan {
   }
 
   private readonly reserved = new Set<number>();
-  private readonly whole = new Map<number, number>();
+  private readonly whole = new Map<number, readonly number[]>();
 
   private keepReserved(p: Placed): boolean {
     if (!this.reserved.has(p.at)) return false;
@@ -651,8 +651,13 @@ export class ContextPlan {
 
   /** Keeps the entry by name when it fits. */
   private keep(p: Placed): boolean {
-    const cost = minimalTokens(p.entry, this.ratio);
-    if ((this.whole.get(p.at) ?? cost) > this.left) return false;
+    // An answer and the calls it answered need not be neighbours in a group. Once we keep the answer,
+    // the calls have been bought too: leave no part of their room for the lines in between. They take
+    // their places in the ordinary walk even if one of those intervening lines does not fit.
+    const unit = this.whole.get(p.at);
+    const cost = unit ? unit.reduce((n, at) => n + minimalTokens(this.entries[at]!, this.ratio), 0) : minimalTokens(p.entry, this.ratio);
+    if (cost > this.left) return false;
+    if (unit) for (const at of unit) this.reserved.add(at);
     this.kept.push(kept(p.entry, p.at));
     this.left -= cost;
     return true;

@@ -88,6 +88,14 @@ it("gives the asker priority over intervening group lines and drops the oldest u
   expect(tight.shownAt()).toEqual([2, 3, 5]);
 });
 
+it("outside the half window the answer pays for both calls before intervening talk can take either place", () => {
+  const entries = [entry("user"), entry("user"), ...pair(), entry("user")];
+  const plan = new ContextPlan(entries, 80, 1, { window: 100, units: [[4], [0, 2, 3]] });
+  plan.keepOlder();
+  expect(plan.shownAt()).toEqual([0, 2, 3, 4]);
+  expect(plan.floorKept()).toBe(true);
+});
+
 it("drops a whole exchange when only its last question line and answer would fit", () => {
   const entries = [entry("user"), ...pair(), ...pair(), entry("user")];
   const plan = new ContextPlan(entries, 100, 1, { window: 300, units: [[5], [3, 4], [0, 1, 2]] });
