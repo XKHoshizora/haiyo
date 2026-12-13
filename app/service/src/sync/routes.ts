@@ -51,6 +51,8 @@ export const conversationEntrySchema = z.object({
   attentionAfterSeq: z.number().optional(),
   watchSeq: z.number().optional(),
   unread: z.number(),
+  muted: z.literal(true).optional(),
+  unreadMentions: z.number().optional(),
   peerReadSeq: z.number().optional(),
   // The caller's own open whispers there, when there are any (src/whispers/).
   whispers: z.number().optional(),

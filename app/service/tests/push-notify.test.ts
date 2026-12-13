@@ -825,3 +825,19 @@ describe("push without a key", () => {
     expect(plain.push.flush()).toEqual({ sent: 0, removed: 0, present: 0, coalesced: 0, stale: 0, failed: {} });
   });
 });
+
+test("a muted member gets only the message naming them even when their preview hides all names", async () => {
+  const a = await signUp(app, "mute_send");
+  const b = await signUp(app, "mute_hear");
+  const c = await signUp(app, "mute_third");
+  const id = await group(app, a, "群聊", [b, c]);
+  await app.push.idle();
+  await contentFree(b);
+  await phone(b);
+  expect((await api(app, b, "PUT", `/api/conversations/${id}/mute`, { muted: true })).status).toBe(200);
+  await say(a, id, `@${c.handle}`);
+  expect(requests().length).toBe(0);
+  await say(a, id, `@${b.handle}`);
+  expect(requests().length).toBe(1);
+  expect(JSON.parse(requests()[0]!.body).aps.alert.body === PUSH_BODY).toBe(true);
+});

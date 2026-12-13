@@ -50,6 +50,22 @@ export function registerConversationRoutes(app: FastifyInstance): void {
     },
   );
 
+  // This is a preference, including on a seat that can only watch. Publishing to the whole group
+  // would tell everyone that the person changed something. Only their own sessions need a refresh.
+  api.put(
+    "/api/conversations/:id/mute",
+    { schema: { params: idParams, querystring: empty, body: z.object({ muted: z.boolean() }).strict(), response: { 200: ok } } },
+    async (req) => {
+      const me = await requirePrincipal(req);
+      const id = req.params.id;
+      const changed = await db.query("update memberships set muted = $3 where conversation_id = $1 and principal_id = $2 and left_seq is null", [id, me.id, req.body.muted]);
+      if (!changed.rowCount) throw notFound();
+      conversations.publish({ messages: [], conversations: [{ conversationId: id, principalIds: [me.id] }] }, req.log);
+      app.push.badgeMayHaveChanged(me.id, me.sessionId);
+      return { ok: true as const };
+    },
+  );
+
   api.patch(
     "/api/conversations/:id",
     {

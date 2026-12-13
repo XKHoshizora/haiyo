@@ -1,5 +1,5 @@
 import type { Config } from "../config.ts";
-import { unreadAfterSql } from "../conversations/attention.ts";
+import { mutedSql, unreadAfterSql } from "../conversations/attention.ts";
 import { groupsOn, VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Queryable } from "../db.ts";
 import { notAcknowledgement, notDesk } from "../messages/model.ts";
@@ -26,10 +26,14 @@ function unreadMessagesSql(config: Switches): string {
  * its inside count, a watched group shows just a mark. Sync already knows which is which. Give it the
  * latest qualifying seq in the same scan so a partial read can clear the mark even outside the window.
  */
-export interface Reading { unread: number; latest: number | null }
+export interface Reading { unread: number; latest: number | null; mentions: number }
+
+// Use the ids resolved at posting. Reading the words again could call someone who only acquired the
+// handle later. Keep the count even outside the latest message window, in the same scan as unread.
+const mentions = `count(*) filter (where ${mutedSql("me")} and m.mentions @> jsonb_build_array(jsonb_build_object('id', ($1::uuid)::text)))`;
 
 export const readingSql = (config: Switches): string =>
-  `select jsonb_build_object('unread', count(*), 'latest', max(m.seq)) as reading ${unreadMessagesSql(config)}`;
+  `select jsonb_build_object('unread', count(*), 'latest', max(m.seq), 'mentions', ${mentions}) as reading ${unreadMessagesSql(config)}`;
 
 const counted = `(c.type <> 'agent' or not exists (
                     select 1 from agent_conversations ac join agents a on a.principal_id = ac.agent_id
@@ -47,15 +51,15 @@ const counted = `(c.type <> 'agent' or not exists (
  */
 export async function unreadTotal(q: Queryable, me: string, config: Switches, entries = false): Promise<{ total: number; byConversation?: Record<string, Reading> }> {
   const { rows } = await q.query<{ total: string; counts?: Record<string, Reading> | null }>(
-    `select coalesce(sum(u.n) ${entries ? `filter (where ${counted})` : ""}, 0)
+    `select coalesce(sum(case when ${mutedSql("me")} then u.mentions else u.n end) ${entries ? `filter (where ${counted})` : ""}, 0)
             + (select count(*) from friend_requests r where r.to_id = $1 and r.status = 'pending' and r.expires_at > now())
             ${config.social?.enabled ? `+ (select count(*) from principals p
                  join agents a on a.principal_id = p.id and a.deleted_at is null
                  join agent_contacts r on r.agent_id = p.id and r.state = 'requested' and r.until > now()
                 where p.owner_id = $1 and not exists (select 1 from agents s where s.principal_id = r.subject_id and s.deleted_at is not null))` : ""} as total
-            ${entries ? ", jsonb_object_agg(c.id, jsonb_build_object('unread', u.n, 'latest', u.latest)) as counts" : ""}
+            ${entries ? ", jsonb_object_agg(c.id, jsonb_build_object('unread', u.n, 'latest', u.latest, 'mentions', u.mentions)) as counts" : ""}
        from memberships me join conversations c on c.id = me.conversation_id
-       cross join lateral (select count(*) as n ${entries ? ", max(m.seq) as latest" : ""} ${unreadMessagesSql(config)}) u
+       cross join lateral (select count(*) as n, ${mentions} as mentions ${entries ? ", max(m.seq) as latest" : ""} ${unreadMessagesSql(config)}) u
       where me.principal_id = $1 and me.left_seq is null and c.seq > ${unreadAfterSql("me")} ${entries ? "" : `and ${counted}`}`,
     [me],
   );

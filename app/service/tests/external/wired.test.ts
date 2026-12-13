@@ -13,7 +13,7 @@ import { externalWire } from "../../src/messages/principals.ts";
 import { MAX_FRAME_BYTES } from "../../src/sync/ws.ts";
 import { group, signUp, type Actor } from "../helpers/actors.ts";
 import { SITE_ENV } from "../helpers/agents.ts";
-import { WHEN_WIRED } from "../helpers/external-routes.ts";
+import { WHEN_WIRED, WITH_OR_WITHOUT_EXTERNAL } from "../helpers/external-routes.ts";
 import { useApp } from "../helpers/harness.ts";
 import { seedSocial, SOCIAL_ON } from "../helpers/social.ts";
 import { closeAllSockets, issueTicket, tryConnect } from "../helpers/ws.ts";
@@ -163,7 +163,7 @@ describe("the app with EXTERNAL on, the real connector, a fake claude", () => {
     ]);
     // Every route of this part is served, and only these are beyond the default app's (tests/readme.test.ts).
     const served = new Set(app.routeList.filter((r) => !r.derived).map((r) => `${r.method} ${r.url}`));
-    for (const r of WHEN_WIRED) expect([r, served.has(r)]).toEqual([r, true]);
+    for (const r of [...WHEN_WIRED, ...WITH_OR_WITHOUT_EXTERNAL]) expect([r, served.has(r)]).toEqual([r, true]);
     expect([...served].filter((r) => /external|connector|\/mcp\/|\/desk(?:\/|$)/.test(r)).sort()).toEqual([...WHEN_WIRED].sort());
     // A pairing code's routes are the only ones whose path parameter is a secret the log redacts (app.ts `redactUrl`): the owner's two
     // (the connector's status question carries its code in the body since EXT-3).

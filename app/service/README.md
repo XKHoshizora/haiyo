@@ -4812,6 +4812,14 @@ send of yours there, it is someone else's, or you cannot read it now (you left, 
 reading one message: 120 per minute per principal, then 429 `rate_limited`. The service's request log records this route as
 `/api/conversations/<id>/sent/[key]`.
 
+#### `PUT /api/conversations/:id/mute`
+
+*Session: required.* Set 消息免打扰 for your own current membership in any conversation. Body `{"muted": boolean}`.
+Returns 200 `{"ok": true}`, or 404 `not_found` without a current seat. Only your sessions get the conversation refresh.
+When on, only your own sync and single-conversation entry add `muted: true` and `unreadMentions` (unread messages
+that name you, once per message). Only those messages ring and count on the icon. The row shows a mark and a dot for
+unread, the chat keeps the whole `unread` number. A new stay starts unmuted (migration 136).
+
 #### `POST /api/conversations/:id/read`
 
 *Session: required.* Moves your read marker. Body: `seq` (positive integer).

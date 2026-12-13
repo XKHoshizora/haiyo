@@ -2,7 +2,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { PRODUCT_NAME } from "../brand.ts";
 import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
-import { alertSeatsSql } from "../conversations/attention.ts";
+import { alertSeatsSql, mutedSql } from "../conversations/attention.ts";
 import type { Db } from "../db.ts";
 import { countsForPush, type StoredMessage } from "../messages/model.ts";
 import type { ReadConfig } from "../messages/read.ts";
@@ -319,7 +319,7 @@ async function errandTargets(db: Db, r: { conversationId: string; ownerId: strin
        from memberships ms
        join push_devices d on d.principal_id = ms.principal_id
        ${LASTING_SESSION}
-      where ms.conversation_id = $1 and ms.principal_id = $2 and ms.left_seq is null
+      where ms.conversation_id = $1 and ms.principal_id = $2 and ms.left_seq is null and not ${mutedSql("ms")}
       order by d.id`,
     [r.conversationId, r.ownerId],
   );
@@ -379,7 +379,10 @@ type MessageTarget = Phone & { conversationId: string; pushSeq: number; membersh
 /** The read that cancels a message after a probe and at each send attempt. The parameters are the
  * original membership id and the newest eligible seq, immediately after the phone's own parameters. */
 const notRead = (n: number): string =>
-  `exists (select 1 from memberships ms where ms.id = $${n} and ms.principal_id = d.principal_id and ms.read_seq < $${n + 1})`;
+  `exists (select 1 from memberships ms where ms.id = $${n} and ms.principal_id = d.principal_id and ms.read_seq < $${n + 1}
+           and (not ${mutedSql("ms")} or exists (
+                select 1 from messages m where m.conversation_id = ms.conversation_id and m.seq = $${n + 1}
+                  and m.mentions @> jsonb_build_array(jsonb_build_object('id', ms.principal_id::text)))))`;
 
 /**
  * A message's push, by conversation: the conversation's id is its collapse id (a later push of it replaces the earlier on the
@@ -417,14 +420,15 @@ const MESSAGE_PUSH: PushKind<MessageTarget> = {
 async function messageTargets(db: Db, messages: StoredMessage[]): Promise<MessageTarget[]> {
   const { rows } = await db.query<PhoneRow & { conversation_id: string; push_seq: string; membership_id: string }>(
     `select distinct on (m.conversation_id, d.id) ${PHONE_COLUMNS}, m.conversation_id, m.seq as push_seq, r.id as membership_id
-       from jsonb_to_recordset($1::jsonb) as m (conversation_id uuid, seq bigint, sender_id uuid, seats uuid[])
+       from jsonb_to_recordset($1::jsonb) as m (conversation_id uuid, seq bigint, sender_id uuid, seats uuid[], mentioned uuid[])
        join principals snd on snd.id = m.sender_id
        join memberships r on r.id = any(coalesce(m.seats, ${alertSeatsSql}))
        join push_devices d on d.principal_id = r.principal_id
        ${LASTING_SESSION}
-      where not ${blockedEitherWay("r.principal_id", "coalesce(snd.owner_id, snd.id)")}
+      where (not ${mutedSql("r")} or r.principal_id = any(m.mentioned))
+        and not ${blockedEitherWay("r.principal_id", "coalesce(snd.owner_id, snd.id)")}
       order by m.conversation_id, d.id, m.seq desc`,
-    [JSON.stringify(messages.map((m) => ({ conversation_id: m.conversationId, seq: m.seq, sender_id: m.senderId, seats: m.alertSeats })))],
+    [JSON.stringify(messages.map((m) => ({ conversation_id: m.conversationId, seq: m.seq, sender_id: m.senderId, seats: m.alertSeats, mentioned: m.mentions?.map((call) => call.id) ?? [] })))],
   );
   return rows.map((r) => ({ ...phoneOf(r), conversationId: r.conversation_id, pushSeq: Number(r.push_seq), membershipId: r.membership_id }));
 }
@@ -527,7 +531,7 @@ async function waitingTargets(db: Db, n: { ownerId: string; agentId: string; not
   const { rows } = await db.query<PhoneRow & { conversation_id: string }>(
     `select distinct ${PHONE_COLUMNS}, ac.conversation_id
        from agent_conversations ac
-       join memberships ms on ms.conversation_id = ac.conversation_id and ms.principal_id = $1 and ms.left_seq is null
+       join memberships ms on ms.conversation_id = ac.conversation_id and ms.principal_id = $1 and ms.left_seq is null and not ${mutedSql("ms")}
        join push_devices d on d.principal_id = $1
        ${LASTING_SESSION}
       where ac.agent_id = $2 and exists (select 1 from external_waiting c where c.agent_id = $2 and c.owner_id = $1 and c.state = 'waiting')
