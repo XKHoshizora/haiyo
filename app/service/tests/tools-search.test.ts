@@ -686,17 +686,25 @@ describe("a search never returns the messages its run answers (item E): they are
 
   it("own conversation, written while paused (round 3 S-2): what falls outside the reply's context is found; what it is shown is not", async () => {
     const { owner, agent, own } = await owned("xena");
-    await postAs(own, owner.id, "之前说过：雨衣挂在门后");
+    const earlier = "之前说过：雨衣挂在门后";
+    await postAs(own, owner.id, earlier);
     await answeredSoFar(own);
     expect((await api(app, owner, "POST", `/api/agents/${agent.id}/pause`)).status).toBe(200);
-    await say(owner, own, "雨衣也可能在车里");
+    const outside = "雨衣也可能在车里";
+    const inside = "雨衣是蓝色那件";
+    await say(owner, own, outside);
     await pastTheContext(own, owner.id);
-    await say(owner, own, "雨衣是蓝色那件");
+    await say(owner, own, inside);
     expect((await api(app, owner, "POST", `/api/agents/${agent.id}/resume`)).status).toBe(200);
     await say(owner, own, "雨衣到底在哪？");
     gateway.callTools([{ name: SEARCH_MESSAGES, input: { query: "雨衣" } }]).reply("门后。");
     expect(await toolWorker().runOnce()).toBe(true);
-    expect(outputs(gateway.calls.at(-1)!)[0].results.map((r: any) => r.text)).toEqual(["雨衣也可能在车里", "之前说过：雨衣挂在门后"]);
+    // The floor reaches back over the long message for the previous exchange. Seeing that
+    // exchange does not mean the model saw everything since. The two messages written while
+    // paused fall on opposite sides of the gap and only the unseen one is searchable.
+    const shown = JSON.stringify(gateway.calls.at(-2)!.messages);
+    expect([earlier, outside, inside].map((text) => shown.includes(text))).toEqual([true, false, true]);
+    expect(outputs(gateway.calls.at(-1)!)[0].results.map((r: any) => r.text)).toEqual([outside, earlier]);
   });
 
   it("own conversation: nothing after what the reply covers is found (its tools reach no further than it is shown: T2 fix 1, F2b)", async () => {

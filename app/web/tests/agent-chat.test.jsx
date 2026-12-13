@@ -132,6 +132,38 @@ describe("the owner's notice when others' use of my Agents reached my number tod
   });
 });
 
+describe("the owner's place in the earlier conversation", () => {
+  it("shows a working line in the list, settles it and moves it when the next reply tidies again", async () => {
+    const { transport } = await openAgentChat();
+    const activity = (activity, gistAt) => push(transport, { type: "run", conversationId: A1, run: runOf(R1, "running"), activity, gistAt });
+    await activity("gist", 1);
+    const line = () => timeline().querySelector(".gist-divider:not(.gist-leaving)");
+    expect(line().previousElementSibling.matches(".msg[data-msg]")).toBe(true);
+    expect(line().textContent).toContain("正在整理前面的对话");
+    expect(timeline().textContent).toContain("正在整理前面的对话…");
+    await activity(null, 1);
+    expect(line().textContent).toContain("已经整理好啦");
+    await activity("gist", 2);
+    expect(timeline().querySelectorAll(".gist-divider:not(.gist-leaving)")).toHaveLength(1);
+    await activity(null, 2);
+    expect(line().previousElementSibling.textContent.includes(BASE[1].text)).toBe(true);
+    await messagePush(transport, wire(A1, 3, AG1, "三", { remembered: true }));
+    expect(timeline().textContent).toContain("整理了前面的对话");
+  });
+
+  it("removes a provisional place on failure and restores the saved one on a later visit", async () => {
+    const { transport } = await openAgentChat({ conv: { gistAt: 1 } });
+    const line = () => timeline().querySelector(".gist-divider:not(.gist-leaving)");
+    expect(line().textContent).toContain("已经整理好啦");
+    await push(transport, { type: "run", conversationId: A1, run: runOf(R1, "running"), activity: "gist", gistAt: 2 });
+    await push(transport, { type: "run", conversationId: A1, run: runOf(R1, "running"), activity: null, gistAt: null });
+    expect(line().previousElementSibling.textContent.includes(BASE[0].text)).toBe(true);
+    expect(line().textContent).toContain("已经整理好啦");
+    await messagePush(transport, wire(A1, 3, ME_ID, "", { kind: "system", system: { event: "topic_reset", actorId: ME_ID } }));
+    expect(line()).toBeNull();
+  });
+});
+
 describe("the header and the list row", () => {
   it("carry the prototype's Agent tag; the header says it is my Agent's dedicated chat, nothing about friends", async () => {
     await openAgentChat();

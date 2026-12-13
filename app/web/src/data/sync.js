@@ -734,7 +734,7 @@ export function start(
         }
         if (!event.run) return;
         // (`activity`: what its tool is doing now, while it runs tools; only a kind — and, drawing, how far its vendor says it is.)
-        setModel(applyRun(model, event.conversationId, event.run, { since, activity: event.activity, progress: event.progress }));
+        setModel(applyRun(model, event.conversationId, event.run, { since, activity: event.activity, progress: event.progress, gistAt: event.gistAt }));
         return;
       }
       case "delta":

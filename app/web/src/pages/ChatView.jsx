@@ -12,6 +12,7 @@ import { socialErrorText } from "../data/errorTexts.js";
 import { ConvAvatar, Btn, HeadCounts, IconBtn, Notice, Tag } from "../ui/primitives.jsx";
 import { isEscape } from "../ui/keys.js";
 import { AgentModelSwitch } from "./ModelPicker.jsx";
+import { GistDivider, useGistFold } from "./GistDivider.jsx";
 import { MarkdownView, NEWEST_NEAR } from "../ui/markdownView.jsx";
 import { withoutBidiControls } from "../ui/markdownRules.js";
 import { REVEAL_FINISH_MS } from "../ui/reveal.js";
@@ -227,6 +228,13 @@ export function ChatView({ conv }) {
   const run = agentChat && !detached ? conv.run : null;
   // An external Agent's reply shows as being written only once its run is running (§2.5, `runActive`); its owner reads where it is meanwhile.
   const replying = isReplying(run, Boolean(agent?.external));
+  // Only the dedicated chat has a place. Keep one divider as it settles, and put it back beside the actual
+  // message when an older page arrives. A working line outside the page still has words on the replying row.
+  const [divider, setDivider] = useState(null);
+  const tidying = agentChat && replying && run?.tidyingAt;
+  const gistAt = agentChat ? tidying || conv.gistAt : null;
+  const gistState = tidying ? "working" : "done";
+  useGistFold(divider?.parentElement, divider, gistState);
   const externalLine = externalRunLine(agent, run);
   // The header's Agent (mine, or the one I talk to in a social conversation) carries its mark when it is external (§3.5).
   const headAgentId = agentChat ? conv.agentId : isSocialConv(conv) && !isObserved(conv) ? socialEnds(state, conv).agentId : null;
@@ -774,11 +782,12 @@ export function ChatView({ conv }) {
                 <span>{greetingLine(convTitle(state, conv))}</span>
               </li>
             )}
-            {rows.map(({ msg, whisper, bubble }) =>
+            {rows.flatMap(({ msg, whisper, bubble }) =>
               bubble ? (
                 // One key wherever it is in the list: from written to finishing it is the same bubble, never made again.
                 <StreamBubble
                   key="stream-bubble"
+                  activity={tidying ? "gist" : null}
                   conv={conv}
                   finishing={finishing}
                   onReveal={(runId, done) => {
@@ -788,9 +797,10 @@ export function ChatView({ conv }) {
                 />
               ) : whisper ? (
                 <Whisper key={`w:${whisper.id}`} whisper={whisper} conv={conv} />
-              ) : (
-                <MessageItem key={msg.id} remote={remote} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={arrivals.get(msg.id) ?? null} pictureRedrawing={Boolean(msg.pictureFailed) && redrawing.has(`${msg.from}:${msg.pictureFor}`)} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : quote} onJump={jumpTo} />
-              ),
+              ) : [
+                <MessageItem key={msg.id} remote={remote} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={arrivals.get(msg.id) ?? null} pictureRedrawing={Boolean(msg.pictureFailed) && redrawing.has(`${msg.from}:${msg.pictureFor}`)} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : quote} onJump={jumpTo} />,
+                gistAt && msg.seq === gistAt ? <GistDivider key={`gist:${gistAt}`} state={gistState} agentName={agent?.name ?? convTitle(state, conv)} ref={setDivider} /> : null,
+              ],
             )}
             {failedRun && <RunStatusLine key={failedRun.id} conv={conv} run={failedRun} />}
             {/* My external Agent's reply under way (§2.5): handed to its product, or waiting for my computer — the system's line, to me alone. */}

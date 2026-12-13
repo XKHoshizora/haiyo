@@ -1,3 +1,4 @@
+import { untilAborted } from "../until-aborted.ts";
 import { randomUUID } from "node:crypto";
 import type { FastifyBaseLogger } from "fastify";
 import { lockAccount, MICRO_PER_POINT, siteDay } from "../accounts/store.ts";
@@ -29,7 +30,7 @@ import { diagnosticsOf, writeDiagnostics, type RunDiagnostics } from "./diagnost
 import { ASK_AGENT } from "./tools/ask.ts";
 import { toldHits, toldPassage } from "./tools/elsewhere.ts";
 import { RunRefs } from "./tools/refs.ts";
-import { CONSULT_OWNER, SEARCH_WEB, withAlbumWording, type RunScope } from "./tools/index.ts";
+import { CONSULT_OWNER, SEARCH_MESSAGES, SEARCH_WEB, withAlbumWording, type RunScope } from "./tools/index.ts";
 import { KeyUnreadableError } from "../providers/crypto.ts";
 import { markToolsOff, markToolsOn } from "../providers/store.ts";
 import type { Hub } from "../sync/hub.ts";
@@ -43,8 +44,10 @@ import {
   buildContext,
   callsSeen,
   readPairSummary,
+  SummaryReadFailed,
   GROUP_CONTEXT_MESSAGES,
   hasOwnerTurn,
+  historySystem,
   loadContext,
   loadGroupScene,
   loadSocialScene,
@@ -187,7 +190,7 @@ export interface AgentPortDeps {
    * it is quiet, and — when the reply's context left out anything — asked for the pair's rolling summary to take it in
    * (`summarise`; the job weighs what waits before it makes a call).
    */
-  memory?: Pick<Reviewer, "noted" | "summarise"> | null;
+  memory?: (Pick<Reviewer, "noted" | "summarise"> & Partial<Pick<Reviewer, "tidy">>) | null;
   /** The tools a reply may be offered and how they run; none (the default): no reply is offered any. */
   toolbox?: Toolbox | null;
   /** Errands (app `Deps.errands`, src/errands/seams.ts): unread in Step 0; lane B's from then on. */
@@ -636,6 +639,11 @@ const isHello = (state: Pick<RunState, "greets">, agent: { persona: string }, pl
 interface RunFlags {
   /** The last plan we made, even if admission ended the reply. A stale plan is discarded with its record. */
   diagnostics?: RunDiagnostics;
+  /** The optional reads failed in an earlier transaction of this plan. */
+  skipSummary?: boolean;
+  /** Undefined until this reply has had its one chance. Kept across stale plans and a provider's smaller retry. */
+  gist?: RunDiagnostics["gist_outcome"];
+  tidying?: AbortController;
   /** The price that went with the one invitation in the system text, for the message that carries it. */
   lookOffer?: string;
   /** Its owner asked it to stop, or its Agent's pause, delete or leaving the run's group interrupted it. */
@@ -915,6 +923,8 @@ export interface Plannable {
  * ratio and that ratio's key, and whether it may be offered tools.
  */
 interface PlanSource<M extends Plannable> {
+  /** In-site only. A lifted step or a friend turn resolves its own model through the same windows. */
+  windows?: Pick<ReplyWindows, "start">;
   resolve(t: Tx, agent: AgentRow & WithStanding, level: AgentRow["reasoning"]): Promise<M | null>;
   ratio(t: Tx, m: M): Promise<{ key: string; ratio: number }>;
   tools(m: M): boolean;
@@ -980,44 +990,14 @@ interface FirstPlan {
   friend?: FriendTurn;
 }
 
-/**
- * A refused input has already passed every access check and been admitted. Keep that snapshot: reading
- * the conversation anew could pick up a later assignment or change the files and notes this run may use.
- * Measure the tool reserve again, including its one-third bound, then give the smaller budget to the same
- * context builder (attachments and all). As in the first plan, try the plain system if the tools crowd out
- * the newest message. Never turn an errand's whole instruction or required report into a fragment.
- */
-export function smallerPlan(
-  first: FirstPlan,
-  resolved: ResolvedRun,
-  config: Pick<Config, "tools" | "agentGroupContextTokens">,
-  flags: Pick<RunFlags, "place" | "errand">,
-): FirstPlan | null {
-  const { loaded, offer } = first;
-  const ratio = loaded.planRatio;
-  const budget = (system: SystemText, reserve: number) => {
-    const room = contextBudget(resolved.contextTokens, resolved.call.maxOutputTokens, system, ratio, reserve);
-    return flags.place === "own" || (flags.errand !== null && flags.errand !== "answer") ? room : Math.min(room, config.agentGroupContextTokens);
-  };
-  const fits = (room: number) => holdsNewest(loaded.entries, room, ratio) &&
-    (flags.errand !== "opening" && flags.errand !== "report" || loaded.entries.reduce((n, e) => n + minimalTokens(e, ratio), 0) <= room);
-  let reserved = 0;
-  if (offer !== null) {
-    const definitions = estimateTokens(JSON.stringify(offer.tools), ratio * TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
-    const room = budget(loaded.system, definitions);
-    reserved = definitions + estimateTokens(`\n\n${FINAL_LINE}`, ratio) + resultReserve(config.tools.resultMaxWeight, ratio, Math.max(0, room));
-  }
-  const room = budget(loaded.system, reserved);
-  if (fits(room)) return { ...first, resolved, reserved, loaded: { ...loaded, budget: room } };
-  if (!offer || !first.withoutTools) return null;
-  const album = loaded.systemWithoutAlbumNote !== undefined;
-  const system = withAlbumNote(first.withoutTools, album);
-  const plain = budget(system, 0);
-  if (!fits(plain)) return null;
-  return {
-    ...first, resolved, offer: null, tools: null, withoutTools: null, removed: { draw: offer.draw === true }, reserved: 0,
-    loaded: { ...loaded, system, systemWithoutAlbumNote: album ? first.withoutTools : undefined, refs: null, budget: plain, summary: null },
-  };
+/** A length refusal leaves the admission in place. Nothing rendered for it is a source of history. */
+interface WindowRetry {
+  prepared: Prepared;
+  basis: PlanBasis;
+  covers: number;
+  smaller: ResolvedRun;
+  deadline: number;
+  tidyMs: number;
 }
 
 /**
@@ -1516,6 +1496,10 @@ export class DbAgentPort implements AgentPort {
    * `running` by the previous one is recovered (`recoverRuns`) before anything could flag it.
    */
   private readonly flags = new Map<string, RunFlags>();
+  // Admission can put a reply back in the queue after it paid for its summary. Carry only that outcome between
+  // attempts, never the old attempt's stop, files or plan. A cancellation instead of a claim ends it too. As with
+  // diagnostics, a restart can lose the observation: the durable guard against paying twice is the queue's own mark.
+  private readonly heldGists = new Map<string, NonNullable<RunDiagnostics["gist_outcome"]>>();
   private readonly windows = new ReplyWindows();
   /**
    * 备注名, slice 2: whether `contact_remarks` is there (principals/remarks.ts `remarksThere`), asked ONCE when the app is ready
@@ -1529,14 +1513,18 @@ export class DbAgentPort implements AgentPort {
   private readonly preparer = randomUUID();
   private wakeWorker: () => void = () => {};
   /** An in-site run's plan source (`planIn`): its resolved model (`resolveModel`), its learned ratio (`ratioKey`, `readRatio`), `Resolved.tools`. */
-  private readonly siteModel: PlanSource<ResolvedRun> = {
-    resolve: (t, agent, level) => resolveForRun(t, this.deps.config, { ...agent, reasoning: level }, this.windows),
-    ratio: async (t, m) => {
-      const key = ratioKey(m);
-      return { key, ratio: await readRatio(t, key) };
-    },
-    tools: (m) => m.tools,
-  };
+  private siteSource(windows: Pick<ReplyWindows, "start">): PlanSource<ResolvedRun> {
+    return {
+      windows,
+      resolve: (t, agent, level) => resolveForRun(t, this.deps.config, { ...agent, reasoning: level }, windows),
+      ratio: async (t, m) => {
+        const key = ratioKey(m);
+        return { key, ratio: await readRatio(t, key) };
+      },
+      tools: (m) => m.tools,
+    };
+  }
+  private readonly siteModel = this.siteSource(this.windows);
   /**
    * Pictures in chat (design 2026-12-07 §5, §10): whether the picture ledger is read by this port — a run's end closes its open
    * records, a released run resumes a stored picture. `IMAGES.enabled`; the service's start also sets it when it found records an
@@ -1593,6 +1581,7 @@ export class DbAgentPort implements AgentPort {
    * from the run's row, `Hub.pushRun`); a queued one wakes the worker.
    */
   announce(a: Announced): void {
+    if (a.run.status !== "queued") this.heldGists.delete(a.run.id);
     this.deps.realtime.pushRun(a.conversationId, a.run);
     if (a.run.status === "queued") this.wakeWorker();
   }
@@ -1600,7 +1589,10 @@ export class DbAgentPort implements AgentPort {
   /** The owner asked a running run to stop: the attempt this process works on, if any (no flags are made for another). */
   requestStop(runId: string): void {
     const flags = this.flags.get(runId);
-    if (flags) flags.stop = true;
+    if (flags) {
+      flags.stop = true;
+      flags.tidying?.abort();
+    }
   }
 
   /**
@@ -1624,6 +1616,7 @@ export class DbAgentPort implements AgentPort {
       const flags = this.flagsOf(id);
       flags.silenced = true;
       flags.stop = true;
+      flags.tidying?.abort();
     }
   }
 
@@ -1809,7 +1802,12 @@ export class DbAgentPort implements AgentPort {
     if (!row) return null;
     const run: RunTicket = { id: row.id, agentId: row.agent_id, ownerId: row.owner_id, conversationId: row.conversation_id };
     // Whether it serves an errand, as its row said in this same statement (no statement of its own: fix round 1, ruling a).
-    this.flags.set(run.id, { ...freshFlags(), errandId: row.errand_id });
+    // A reply put back by admission has already passed its chance to call the writer. Reclaiming it, even
+    // after a restart, must not pay a second time for a tail the first summary could not cover.
+    // A new claim can see the committed row even before heldBack has put aside the old flags.
+    const gist = this.heldGists.get(run.id) ?? this.flags.get(run.id)?.gist ?? null;
+    this.heldGists.delete(run.id);
+    this.flags.set(run.id, { ...freshFlags(), errandId: row.errand_id, ...(row.again ? { gist } : {}) });
     if (row.again) {
       this.deps.realtime.pushRunToOwner(run.conversationId, toWireRun(row));
     } else if (row.auto_attempt > 0) {
@@ -2079,22 +2077,125 @@ export class DbAgentPort implements AgentPort {
   /** This attempt put its run back to `queued` (`HELD_BACK`): its owner is told; its flags go, unless a later attempt has its own already. */
   private heldBack(run: RunTicket, queued: Announced, mine: RunFlags): RunEnd {
     this.deps.realtime.pushRunToOwner(run.conversationId, queued.run);
-    if (this.flags.get(run.id) === mine) this.flags.delete(run.id);
+    if (this.flags.get(run.id) === mine) {
+      if (mine.gist) this.heldGists.set(run.id, mine.gist);
+      this.flags.delete(run.id);
+    }
     this.wakeWorker();
     return HELD_BACK;
   }
 
-  private async beginOnce(run: RunTicket, closing?: AbortSignal): Promise<Prepared | RunEnd | typeof STALE_PLAN> {
-    const { db, config, blobs, log } = this.deps;
+  private async beginOnce(run: RunTicket, closing?: AbortSignal, retry?: WindowRetry): Promise<Prepared | RunEnd | typeof STALE_PLAN> {
+    const { db } = this.deps;
     const now = new Date();
     // This attempt's flags (`claimNext` started them): a later attempt of the same run has flags of its own.
     const mine = this.flagsOf(run.id);
-    const opened = await db.tx(async (t) => {
+    const source = retry ? this.siteSource(this.windows.forRetry(retry.smaller)) : this.siteModel;
+    const read = () => db.tx(async (t) => {
       // (The begin's read alone carries the look: `lookStateSql`.)
       const { agent, state, errand } = await this.lockRun(t, run, "running", undefined, true);
-      return this.planIn(t, run, agent, state, errand, now, this.siteModel);
+      const plan = await this.planIn(t, run, agent, state, errand, now, source);
+      // An admitted provider call buys only this assignment on this route. Check on BOTH reads:
+      // the Agent, the provider or the callers can change while a writer runs. Never forward the
+      // old admission to a different model, nor try a larger window if a concurrent refresh intervened.
+      if (retry && "resolved" in plan && (!sameBasis(retry.basis, plan.basis) || retry.covers !== plan.covers ||
+        plan.resolved.providerId !== retry.smaller.providerId || routeOf(plan.resolved.call) !== routeOf(retry.smaller.call) ||
+        plan.resolved.contextTokens > retry.smaller.contextTokens)) return { end: BUSY };
+      return plan;
     });
-    return this.afterPlan(run, opened, mine, closing);
+    // An optional summary read can leave a PostgreSQL transaction aborted. Leave it entirely, then take
+    // the ordinary locks and check access again without those reads. Never swallow a failure of the
+    // conversation or membership checks themselves: those decide whether the reply may be sent.
+    const preview = () => read().catch((err: unknown) => {
+      if (!(err instanceof SummaryReadFailed) || mine.skipSummary) throw err;
+      mine.skipSummary = true;
+      mine.gist = "failed";
+      return read();
+    });
+    let opened = await preview();
+    if ("loaded" in opened && await this.tidy(run, mine, opened.loaded, closing, retry)) opened = await preview();
+    return this.afterPlan(run, opened, mine, closing, retry);
+  }
+
+  private async tidy(run: RunTicket, mine: RunFlags, loaded: LoadedContext, closing?: AbortSignal, retry?: WindowRetry, rendered?: BuiltContext): Promise<boolean> {
+    const { memory, log } = this.deps;
+    // The writer takes the conversation and Agent locks too. The preview MUST have committed before asking it,
+    // and none of the preview's files or estimates may be admitted afterwards. This second reading is part of
+    // one plan, not a stale attempt: a change during the call is subject to all the usual access checks.
+    if (loaded.history && (loaded.leftOut || rendered) && mine.gist === undefined && !mine.stop && !closing?.aborted) {
+      // Start the memory call's ordinary clock here. It includes getting the slot and admission. An abort
+      // signal asks the writer to stop, but only racing the work ends our wait if the writer never answers.
+      // The first preview ran before the reply clock started. On a refusal it is already
+      // running: never wait for a writer past that clock, even if its own would allow it.
+      const started = Date.now();
+      const limit = this.deps.config.agentRunTimeoutMs;
+      const deadline = AbortSignal.timeout(retry ? Math.max(0, Math.min(limit, retry.deadline - started)) : limit);
+      const stop = new AbortController();
+      mine.tidying = stop;
+      const signal = AbortSignal.any(closing ? [stop.signal, deadline, closing] : [stop.signal, deadline]);
+      let working: number | null = null;
+      const announce = (activity: "gist" | null, gistAt: number | null) => {
+        if (mine.place === "own" && !mine.silenced && this.flags.get(run.id) === mine) {
+          this.deps.realtime.pushRunToOwner(run.conversationId, { id: run.id, status: "running", retryable: false }, { activity, gistAt });
+        }
+      };
+      try {
+        if (rendered && loaded.afterFiles) {
+          loaded.leftOut = await untilAborted(loaded.afterFiles(this.deps.db, rendered.stamps.map((s) => s.at)), signal);
+        }
+        if (!loaded.leftOut || !memory?.tidy) return false;
+        // Claim the original reply in a committed statement BEFORE entering the writer. A process can die
+        // anywhere after that, including after payment and before there is a result to record. Losing that
+        // attempt is safer than buying it twice. A retry may itself be retried: follow the entire chain.
+        const claimed = await untilAborted(this.deps.db.query(
+          `with recursive chain as (
+             select id, retry_of from agent_runs where id = $1 and status = 'running'
+             union
+             select r.id, r.retry_of from agent_runs r join chain c on r.id = c.retry_of
+           )
+           update agent_runs set gist_attempted = true
+            where id = (select id from chain where retry_of is null) and not gist_attempted`,
+          [run.id],
+        ), signal);
+        if (claimed.rowCount !== 1 || signal.aborted) {
+          mine.gist = null;
+          return false;
+        }
+        mine.gist = await untilAborted(memory.tidy(run.agentId, run.conversationId, loaded.leftOut.to, signal, (upto) => {
+          if (signal.aborted) return;
+          working = upto;
+          announce("gist", upto);
+        }, loaded.history.lower), signal);
+      } catch {
+        mine.gist = deadline.aborted ? "timeout" : "failed";
+        log.warn({ code: "summary_failed" }, "the reply continues with the earlier summary");
+      } finally {
+        delete mine.tidying;
+        if (retry) {
+          // Only this optional wait is outside the reply's allowance. A writer can return
+          // after the clock ran out but before its timer fired. Even then, read the plan
+          // without a gist: a late write is for a future reply, never a reason to lose this one.
+          const ended = Date.now();
+          retry.tidyMs += Math.max(0, ended - started);
+          if (ended >= retry.deadline || deadline.aborted) {
+            mine.gist = "timeout";
+            mine.skipSummary = true;
+          }
+        }
+        // The writer reports the place of the bounded window it actually claimed. Only a committed write
+        // settles the line there. A failed attempt removes the provisional line and leaves any old one alone.
+        if (working !== null) {
+          try {
+            announce(null, mine.gist === "made" ? working : null);
+          } catch {
+            log.warn({ code: "summary_notice_failed" }, "the reply continues without the divider");
+          }
+        }
+      }
+      closing?.throwIfAborted();
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -2120,7 +2221,8 @@ export class DbAgentPort implements AgentPort {
     const flagsOf = (): RunFlags => given ?? this.flagsOf(run.id);
     // A lifted step (milestone 2: `stepPlan`, `stepSnapshot`) is an in-site run's alone — its input is read on a site model's terms. An
     // external run's step is planned by the social arm, as before steps were built (catch-up merge, 2026-12-07: see the lane's report).
-    const inSite = (source as unknown) === this.siteModel;
+    const windows = source.windows;
+    const inSite = windows !== undefined;
     {
       const halted = this.halted(run, agent, state);
       if (halted) return { end: halted };
@@ -2148,17 +2250,17 @@ export class DbAgentPort implements AgentPort {
         if (state.errand_step === "report") return this.reportPlan(t, run, agent, state, errand!, now, zone, source);
         // Milestone 2, R2 (D5, D6): X's step once steps are built — a run of its own kind in S, its request `loadStep`'s alone, read
         // after this transaction in one snapshot with the guard state (`stepSnapshot`). Clamped: the social arm below, as at milestone 1.
-        if (inSite && state.errand_step === "step" && reportsBuilt(this.deps.built)) return this.stepPlan(t, run, agent, state, errand!, false, zone);
+        if (inSite && state.errand_step === "step" && reportsBuilt(this.deps.built)) return this.stepPlan(t, run, agent, state, errand!, false, zone, windows);
         // Milestone 2, R7 (D7): X's extension once extensions are built (admission refuses it before) — a run of its own kind in S, its
         // request `loadExtension`'s alone (revision R and its own instruction), read after this transaction in one snapshot as a step's is.
-        if (inSite && state.errand_step === "extension" && extensionsBuilt(this.deps.built)) return this.stepPlan(t, run, agent, state, errand!, true, zone);
+        if (inSite && state.errand_step === "extension" && extensionsBuilt(this.deps.built)) return this.stepPlan(t, run, agent, state, errand!, true, zone, windows);
       } else if (inSite && social && state.lane === "proactive" && state.caller_id === null) {
         // Agent friends (step A §3.1): a run in a social conversation that nobody called for is a friend chat's turn — a run of its own
         // kind, its request `friendPlan`'s alone (the persona and this pair's chat; no notes, no tools). Before friends no such run was
         // ever made (a social run had a visitor as its caller, or served an errand), and `runAccess` below refused it outright.
         // (In-site only — `inSite`: M is the site's own resolution here. An external Agent has no friend chat, `EXTERNAL_FRIEND_CHAT`: a
         // run of that shape on one falls to `runAccess` below, which refuses it.)
-        return (await this.friendPlan(t, run, agent, state, now, zone)) as { end: RunEnd } | FirstPlanOf<M>;
+        return (await this.friendPlan(t, run, agent, state, now, zone, windows)) as { end: RunEnd } | FirstPlanOf<M>;
       } else if (social && (await runAccess(t, agent, state, this.deps.config)) !== "ok") return { end: ACCESS_ENDED };
       // In a group: the Agent must still be a member there (nothing else may have marked the run yet); the same in a social conversation.
       // (With its current stay there, which its notes keep to: `notesFor` `stay`.)
@@ -2374,14 +2476,15 @@ export class DbAgentPort implements AgentPort {
       // The pair's summary and what of it may be shown, read once for every plan below (round 2, N-4: two indexed reads at
       // most, nothing of the conversation's history), here, under the row its job writes it under.
       // No summary in a social conversation (none is made there: summary/job.ts): nothing of one is shown.
-      const summary = social ? { stored: null, shown: null } : await readPairSummary(t, { agentId: agent.id, ownerId: agent.ownerId, conversationId: run.conversationId, group }, config.memory.summaryMaxWeight);
+      const skipSummary = flagsOf().skipSummary === true;
+      const summary = social || skipSummary ? { stored: null, shown: null } : await readPairSummary(t, { agentId: agent.id, ownerId: agent.ownerId, conversationId: run.conversationId, group }, config.memory.summaryMaxWeight).catch(() => { throw new SummaryReadFailed(); });
       const plan = {
         agentId: agent.id,
         ownerId: agent.ownerId,
         conversationId: run.conversationId,
         coversSeq: covers,
         group: cap,
-        mayResize: "source" in resolved && resolved.source === "provider",
+        skipSummary,
         planRatio: planned,
         summary,
         // Nothing after its assignment's last call (limits redesign, Part 2): what came since is another reply's.
@@ -2480,7 +2583,7 @@ export class DbAgentPort implements AgentPort {
       const planOf = async (numbered: boolean, reserved: number): Promise<{ loaded: LoadedContext; refs: RunRefs | null }> => {
         const refs = numbered ? new RunRefs({}, web === "offered") : null;
         const replay = refs !== null && place === "own" && offer !== null ? { replay: { tools: new Set(offer.tools.map((tool) => tool.name)), timeZone: zone, maxCalls: maxCallsOf(config.tools) } } : {};
-        const loaded = await loadContext(t, { ...plan, reserved, ...(refs ? { refs } : {}), ...replay }, asPlanned(resolved), system(refs !== null), this.deps.drawMark);
+        const loaded = await loadContext(t, { ...plan, reserved, ...(inSite ? { search: numbered && offer?.tools.some((tool) => tool.name === SEARCH_MESSAGES) === true } : {}), ...(refs ? { refs } : {}), ...replay }, asPlanned(resolved), system(refs !== null), this.deps.drawMark);
         // The empty conversation's greeting turn has to be there BEFORE holdsNewest decides if the picture tool fits.
         if (portrait?.kind === "create" && !hasOwnerTurn(loaded)) loaded.entries.push({ role: "user", text: GREETING_TURN, attachments: [] });
         return { loaded, refs };
@@ -2546,9 +2649,10 @@ export class DbAgentPort implements AgentPort {
     opened: { end: RunEnd; recordedEnd?: Recorded | null; errandEnded?: ErrandNext | null } | FirstPlan | { pending: StepPending },
     mine: RunFlags,
     closing?: AbortSignal,
-    retryOf?: Prepared,
+    retry?: WindowRetry,
   ): Promise<Prepared | RunEnd | typeof STALE_PLAN> {
     const { db, config, blobs, log } = this.deps;
+    const retryOf = retry?.prepared;
     if ("end" in opened) {
       // Ended in that transaction (every call refused): what `finish` does once its transaction has committed, done here.
       if (opened.recordedEnd !== undefined) await this.afterEndedHere(run, opened.recordedEnd);
@@ -2568,7 +2672,7 @@ export class DbAgentPort implements AgentPort {
     // saw, never a total inferred from the stamps. A stale plan below takes its estimates away with it.
     const { resolved, loaded, offer, removed } = first;
     const planned = planRatio(first.ratio);
-    const systemEstimate = systemTokens(loaded.system, planned);
+    let systemEstimate = systemTokens(loaded.system, planned);
     const diagnostics = diagnosticsOf({
       window_tokens: resolved.contextTokens,
       window_basis: resolved.windowBasis,
@@ -2578,10 +2682,12 @@ export class DbAgentPort implements AgentPort {
       system_tokens: systemEstimate,
       history_budget: loaded.budget,
       tool_reservation: first.reserved,
+      floor_kept: false,
       summary_backlog: loaded.leftOut?.messages ?? 0,
       summary_carried: loaded.summary !== null,
       tools_removed_for_room: removed !== undefined,
     });
+    diagnostics.gist_outcome = mine.gist ?? null;
     diagnostics.window_retry = retryOf !== undefined;
     mine.diagnostics = diagnostics;
 
@@ -2600,13 +2706,26 @@ export class DbAgentPort implements AgentPort {
     }
     if (closing?.aborted) throw closing.reason;
 
+    // Occasionally only the bytes (never read with a lock held) uncover a gap. It is still a preview: nothing
+    // has been admitted yet. At most one such restart, since tidy sets mine.gist even when it could do nothing.
+    if (loaded.afterFiles && !loaded.leftOut && loaded.history?.gap && !mine.stop) {
+      if (await this.tidy(run, mine, loaded, closing, retry, context)) return this.beginOnce(run, closing, retry);
+      diagnostics.summary_backlog = first.loaded.leftOut?.messages ?? 0;
+    }
+    if (loaded.history) {
+      diagnostics.floor_kept = context.floorKept;
+      diagnostics.history_budget = loaded.budget;
+      diagnostics.system_tokens = systemEstimate = systemTokens(context.system, planned);
+    }
     const { covers, key, ratio, reserved } = first;
     // The tools the reply is offered (step 1): `read_file` and the search in their album wording when what the call renders holds an album
     // (tools/index.ts `withAlbumWording`: the same bytes, so the same reservation and hold); else as before albums (de3c6525), byte for
     // byte. And the text it is sent when its tools are not, with the album's sentence on the same condition, as its own system text has
     // it (`context.system`).
     const tools = withAlbumWording(offer?.tools ?? [], context.albums);
-    const withoutTools = first.withoutTools === null ? null : albumNoted(first.withoutTools.text, context.albums);
+    const withoutTools = first.withoutTools === null ? null : loaded.history
+      ? historySystem(loaded.history, withAlbumNote(first.withoutTools, context.albums), false).text
+      : albumNoted(first.withoutTools.text, context.albums);
     const preparedFor = (proposes: boolean, acknowledged: boolean): Prepared => ({
       call: {
         ...resolved.call,
@@ -2639,7 +2758,7 @@ export class DbAgentPort implements AgentPort {
               limit:
                 systemEstimate +
                 reserved +
-                contextBudget(resolved.contextTokens, resolved.call.maxOutputTokens, loaded.system, planned, reserved),
+                contextBudget(resolved.contextTokens, resolved.call.maxOutputTokens, context.system, planned, reserved),
             },
     });
 
@@ -2656,14 +2775,11 @@ export class DbAgentPort implements AgentPort {
       if (retryOf) {
         // The first request was refused before it started. A provider holds zero site funds (admit.ts),
         // but its admission still counted and ran the lane's hooks. Never admit, mark read or notify again.
-        // Use the very same route and the same inputs. Only the estimate and which files reached the call
+        // Keep the route and assignment. Only the estimate and which files reached the call
         // can change in storage. A run no longer ours, stopped or taken back in the meantime sends nothing.
         if (resolved.source !== "provider" || this.flags.get(run.id) !== mine || !mine.money) return { end: BUSY };
         const coverage = storedCoverage(context.coverage);
-        if (loaded.recountAt) {
-          loaded.leftOut = await loaded.recountAt(t, loaded.budget);
-          diagnostics.summary_backlog = loaded.leftOut?.messages ?? 0;
-        }
+        if (!sameBasis(first.basis, basisOf(state, agent, levelOf(agent, state.lane, first.forOthers)))) return { end: BUSY };
         const updated = await t.query(
           "update agent_runs set input_estimate = $2, attachment_coverage = $3::jsonb where id = $1 and source = 'provider' and hold_micro = 0 and route = $4",
           [run.id, context.fixedTokens === 0 && tools.length === 0 ? context.inputTokensEstimate : null, coverage === null ? null : JSON.stringify(coverage), routeOf(resolved.call)],
@@ -2921,7 +3037,9 @@ export class DbAgentPort implements AgentPort {
     flags.mark = first.loaded.mark;
     flags.lookOffer = first.lookOffer;
     flags.money = result.money;
-    flags.leftOut = first.loaded.leftOut;
+    // A failed or partial foreground call is still the one attempt. The old finish hook remains for a gap
+    // that only appeared later (for instance, at a smaller provider window).
+    flags.leftOut = mine.gist === undefined ? first.loaded.leftOut : null;
     flags.shownNotes = first.social?.shown.length ?? 0;
     // Its record, and — when a file of it was not shown — what its `read_file` calls reach, to finalise it at the post.
     flags.coverage = result.coverage;
@@ -2938,19 +3056,18 @@ export class DbAgentPort implements AgentPort {
     // In its own conversation, where what its call shows begins (`RunScope.shownFrom`): known once its context is built.
     flags.tools = result.prepared.tools.length > 0 && first.tools !== null ? { ...first.tools, shownFrom: flags.place !== "own" ? null : context.shownFrom } : null;
     const smaller = retryOf ? null : halfWindow(config, resolved);
-    // Even a guessed window may have no smaller plan that keeps the newest instruction whole.
-    // Check that budget before promising the gateway a retry: otherwise it would give up the
-    // chance to lower a replay for a request we cannot rebuild. The reads still wait for refusal.
-    const next = smaller && smallerPlan(first, smaller, config, flags);
-    const retryWindow = next ? async () => {
-      const prepared = await this.afterPlan(run, next, mine, closing, result.prepared);
+    // A refusal buys a second preview on the same admission. Its size belongs to this
+    // attempt alone until the provider actually finishes the first request at that size.
+    // A failed preview, stop or second refusal must leave other replies' plans alone.
+    const retryWindow = smaller ? async (deadline: number) => {
+      const prepared = await this.beginOnce(run, closing, { prepared: result.prepared, basis: first.basis, covers, smaller, deadline, tidyMs: 0 });
       return prepared === STALE_PLAN ? BUSY : prepared;
     } : undefined;
     // A stamp is an entry before merging. Stamps themselves carry what people wrote and files they sent.
     return {
       ...result.prepared,
       ...(retryWindow ? { retryWindow } : {}),
-      ...(retryOf ? { windowWorked: () => this.windows.remember(resolved) } : {}),
+      ...(retry ? { tidyMs: retry.tidyMs, rememberWindow: () => this.windows.remember(resolved) } : {}),
       diagnostics: { record: diagnostics, entries: context.stamps.length, drawing: removed?.draw ? "removed_for_room" : offer?.draw ? "offered" : "unavailable" },
     };
   }
@@ -2991,7 +3108,7 @@ export class DbAgentPort implements AgentPort {
    * turn of what is so (`friendHelloTurn`, `friendStartTurn`), after the chat's tail. Made at the Agent's level for replies nobody asked
    * for (`proactiveReasoning`), for others (`forOthers`): never the owner's own lane.
    */
-  private async friendPlan(t: Tx, run: RunTicket, agent: AgentRow, state: RunState, now: Date, zone: string): Promise<{ end: RunEnd } | FirstPlan> {
+  private async friendPlan(t: Tx, run: RunTicket, agent: AgentRow, state: RunState, now: Date, zone: string, windows: Pick<ReplyWindows, "start">): Promise<{ end: RunEnd } | FirstPlan> {
     const { config, log } = this.deps;
     const named = await t.query<{ agent_group_revision: number | null; friendship_id: string | null; friendship_revision: number | null; opener: "hello" | "start" | null; redraft: boolean }>(
       `select agent_group_revision, friendship_id, friendship_revision, opener, coalesce(friend_redraft, false) as redraft
@@ -3020,7 +3137,7 @@ export class DbAgentPort implements AgentPort {
     const level = levelOf(agent, state.lane, true);
     let resolved: ResolvedRun | null;
     try {
-      resolved = await resolveForRun(t, config, { ...agent, reasoning: level }, this.windows);
+      resolved = await resolveForRun(t, config, { ...agent, reasoning: level }, windows);
     } catch (err) {
       if (err instanceof KeyOriginError) return { end: KEY_NOT_FOR_ORIGIN };
       if (!(err instanceof KeyUnreadableError)) throw err;
@@ -3652,12 +3769,12 @@ export class DbAgentPort implements AgentPort {
    * Milestone 2, R7 (D7): X's EXTENSION (`extension`) the same way, at its revision R + 1 read at R; offered the guarded web search alone
    * (where X has it: its searches work from revision R too), never `consult_owner` — the extension is A's answer.
    */
-  private async stepPlan(t: Tx, run: RunTicket, agent: AgentRow, state: RunState, errand: ErrandRow, extension: boolean, timeZone: string): Promise<{ end: RunEnd } | { pending: StepPending }> {
+  private async stepPlan(t: Tx, run: RunTicket, agent: AgentRow, state: RunState, errand: ErrandRow, extension: boolean, timeZone: string, windows: Pick<ReplyWindows, "start">): Promise<{ end: RunEnd } | { pending: StepPending }> {
     const { config, log } = this.deps;
     if (run.agentId !== errand.initiatorId || errand.conversationId === null) return { end: ACCESS_ENDED };
     let found: ResolvedRun | null;
     try {
-      found = await resolveForRun(t, config, { ...agent, reasoning: "none" }, this.windows);
+      found = await resolveForRun(t, config, { ...agent, reasoning: "none" }, windows);
     } catch (err) {
       if (!(err instanceof KeyUnreadableError)) throw err;
       log.error({ err, runId: run.id }, "agent run: the provider's saved key cannot be opened (PROVIDER_KEY_SECRET changed, or the value was moved or damaged)");
@@ -5032,7 +5149,10 @@ export class DbAgentPort implements AgentPort {
       // (An Agent can hand over a file: the files its `send_file` calls stored go with the reply, linked in its post's transaction — never
       // with an acknowledgement.)
       const wrote = as === "reply" && flags?.files !== undefined && flags.files.length > 0 ? { files: { list: flags.files, perMessage: this.deps.config.attachmentsPerMessage } } : {};
-      const reply: AgentReply = { ...written, refs: flags?.tools?.refs ?? null, ...(material ? { material: true } : {}), ...noted, ...drewFor, ...wrote };
+      // Diagnostics are written after fan-out and expire. Keep just the fact with the final message so its owner
+      // sees the same caption on first delivery and on reopening. Only the posting run's owner can read it.
+      const remembered = as === "reply" && flags?.gist === "made" ? { remembered: true as const } : {};
+      const reply: AgentReply = { ...written, ...remembered, refs: flags?.tools?.refs ?? null, ...(material ? { material: true } : {}), ...noted, ...drewFor, ...wrote };
       // The invitation is made by what is POSTED: a reply carrying the line that the judge reads as asking. One cut, stopped or
       // never posted asked nothing (the next reply may ask); one that drew for its owner was told not to ask beside the request.
       if (as === "reply" && flags?.lookOffer && !written.stopped && !written.truncated) {

@@ -59,6 +59,10 @@ export const CLOSE_CODES = {
 } as const;
 
 /** Everything the server ever sends on a socket. */
+/** Never an Activity: tool activities are delivered to the other members too. A null place takes away the
+ * provisional line only; the last successful one still belongs to the conversation. */
+type GistActivity = { activity: "gist" | null; gistAt: number | null };
+
 export type PushEvent =
   | { type: "message"; message: WireMessage }
   | { type: "conversation"; id: string }
@@ -73,7 +77,7 @@ export type PushEvent =
   // 备注名: the recipient's own private name for principal `id` changed (null: removed) — to its owner's sockets alone, never anyone else's.
   | { type: "remark"; id: string; remark: string | null }
   // An Agent's own conversation: to its owner. `activity`: what its running reply's tool is doing (`pushActivity`).
-  | { type: "run"; conversationId: string; run: WireRun; activity?: Activity | null; progress?: number }
+  | { type: "run"; conversationId: string; run: WireRun; activity?: Activity | "gist" | null; gistAt?: number | null; progress?: number }
   // A group: to the Agent's owner, and what every other current member is told of it.
   | { type: "run"; conversationId: string; agentId: string; run: WireRun; activity?: Activity | null; progress?: number }
   | { type: "run"; conversationId: string; agentId: string; state: GroupRunState; activity?: Activity | null; progress?: number }
@@ -111,7 +115,7 @@ type Task =
    * Run `runId` of the conversation: `run` to the owner its row names (none: the owner is not told), its state to a
    * group's others. `activity` (`pushActivity`): what its tool is doing, with both — dropped if `wanted` says no by then.
    */
-  | { kind: "run"; conversationId: string; runId: string; run: WireRun | null; activity?: Activity | null; progress?: number; wanted?: () => boolean; ownerOnly?: true };
+  | { kind: "run"; conversationId: string; runId: string; run: WireRun | null; activity?: Activity | null; progress?: number; wanted?: () => boolean; ownerOnly?: true; gist?: GistActivity };
 
 interface Queue {
   tasks: Task[];
@@ -407,8 +411,8 @@ export class Hub {
    * — the other members of a group, told it is replying, are told nothing more, so its going back and forth says nothing
    * about its owner's money.
    */
-  pushRunToOwner(conversationId: string, run: WireRun): void {
-    this.enqueue(conversationId, { kind: "run", conversationId, runId: run.id, run, ownerOnly: true });
+  pushRunToOwner(conversationId: string, run: WireRun, gist?: GistActivity): void {
+    this.enqueue(conversationId, { kind: "run", conversationId, runId: run.id, run, ownerOnly: true, ...(gist ? { gist } : {}) });
   }
 
   /**
@@ -820,9 +824,11 @@ export class Hub {
       // ... but nothing of a run serving an errand there (an opening, errands B4a): not queued, running, held back, ended or recovered,
       // nor what its tool does — whoever announced it (`pushRun`, `pushRunToOwner`, `pushActivity`).
       if (audience.errand) return;
-      if (run) this.push(ownerId, { type: "run", conversationId, run, ...tool });
+      if (run) this.push(ownerId, { type: "run", conversationId, run, ...tool, ...task.gist });
       return;
     }
+    // Even the owner gets no activity or place in a group. Only the final reply may carry the private caption.
+    if (task.gist) return;
     const { agentId, state } = audience;
     if (run) this.push(ownerId, { type: "run", conversationId, agentId, run, ...tool });
     // A told reply (`告诉他们`): its whisper as its owner reads it then — telling, told, or open again —, to them alone, on

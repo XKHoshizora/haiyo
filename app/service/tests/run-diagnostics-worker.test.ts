@@ -57,7 +57,7 @@ async function run(models: ScriptedGateway, options: {
   const diagnostics = diagnosticsOf({
     window_tokens: model.contextTokens, window_basis: model.windowBasis, output_cap: model.call.maxOutputTokens, thinking_allowance: model.thinkingAllowance,
     reasoning_asked: "max", system_tokens: systemTokens(system), history_budget: budget, tool_reservation: reserved,
-    summary_backlog: 0, summary_carried: false, tools_removed_for_room: false,
+    floor_kept: true, summary_backlog: 0, summary_carried: false, tools_removed_for_room: false,
   });
   const prepared: Prepared = {
     diagnostics: { record: diagnostics, entries: context.stamps.length, drawing: options.ordinary ? "unavailable" : "offered" },
@@ -165,7 +165,7 @@ describe("a reply at the highest level", () => {
     const { diagnostics } = await run(models, { stop: true, ordinary });
     expect(models.calls.length).toBe(0);
     expect(diagnostics).toMatchObject({
-      window_tokens: 16_000, output_cap: 9024, reasoning_asked: "max", summary_backlog: 0, summary_carried: false,
+      window_tokens: 16_000, output_cap: 9024, reasoning_asked: "max", floor_kept: true, summary_backlog: 0, summary_carried: false,
       reasoning_sent: null, shown_entries: null, tools_offered: null, drawing: null, tool_rounds: null, forced_final: null, plain_fallback: null,
     });
   });

@@ -24,6 +24,7 @@ import {
   systemTokens,
   withoutMark,
   withSummary,
+  withHistory,
   type GroupPerson,
   type GroupScene,
   type ShownSummary,
@@ -50,12 +51,14 @@ import {
   fileText,
   IMAGE_MAX_BYTES,
   isAlbumEntry,
+  holdsNewest,
   minimalTokens,
   MODEL_IMAGE_MIMES,
   pastBudget,
   PDF_MAX_BYTES,
   startsLikeText,
   UTF8_MAX_BYTES_PER_CHAR,
+  type ConversationFloor,
   type ContextAttachment,
   type ContextEntry,
   type PlanStamp,
@@ -88,13 +91,18 @@ export class BlobStoreDown extends Error {
   }
 }
 
+/** Lets the port abandon just the optional reads and restart outside a failed transaction. */
+export class SummaryReadFailed extends Error {}
+
 /**
  * The run a context is built for: it answers up to `coversSeq` — its owner, in the Agent's own conversation, or, in a
  * group (`group`), whoever called it there.
  */
 export interface ContextRun {
-  /** A provider reply may have to measure the same history again at a smaller window after admission. */
-  mayResize?: boolean;
+  /** Retry a preview whose optional read failed in a fresh transaction. No summary and no more counts. */
+  skipSummary?: boolean;
+  /** Omitted by readers other than the in-site reply planner. */
+  search?: boolean;
   agentId: string;
   /** The Agent's owner: in a group, the one account whose messages are labelled as its owner's (`speakerRole`). */
   ownerId: string;
@@ -191,6 +199,8 @@ export async function readPairSummary(
 
 /** What `loadContext` read: everything `buildContext` needs but the attachments' bytes. */
 export interface LoadedContext {
+  /** The unadorned system and what the model can actually see. Kept apart for the no-tools call and for a smaller retry. */
+  history?: HistoryPlan;
   /** The run's system text, with its notes passage known apart (what the budget and the estimate measure). */
   system: SystemText;
   /**
@@ -234,8 +244,9 @@ export interface LoadedContext {
    * job, `to` what it is to cover up to (the job weighs it before it makes a call). Null when none was left out.
    */
   leftOut: LeftOut | null;
-  /** Recount the ordinary backlog from the same places if a provider refuses the planned input. */
-  recountAt?: (q: Queryable, budget: number) => Promise<LeftOut | null>;
+  /** A file of the newest turn may be the only reason a whole exchange was left out. Check its actual places
+   * before the hold too, using the same membership and assignment as the labels-only preview. */
+  afterFiles?: (q: Queryable, places: number[]) => Promise<LeftOut | null>;
   /** The pair's summary as the system text carries it (`withSummary`); null when it carries none. */
   summary: Summary | null;
   /** A reply offered tools: its numbers (`ContextRun.refs`), which a file's text is read into as `buildContext` shows it. */
@@ -268,6 +279,7 @@ export interface LeftOut {
 }
 
 export interface BuiltContext {
+  floorKept: boolean;
   /** Never empty when `loadContext` found an owner's message (`hasOwnerTurn`). */
   messages: ModelCall["messages"];
   /**
@@ -285,10 +297,9 @@ export interface BuiltContext {
   /** Of `inputTokensEstimate`, what images and PDFs are counted as: their constants, never corrected by a ratio. */
   fixedTokens: number;
   /**
-   * Where what the call shows begins: the place (`LoadedContext.places`) of the oldest message it shows — always one of the
-   * owner's (in a group, anyone else's): a call never starts with the Agent's. Everything of theirs from there up to what the
-   * run covers is shown; nothing before it is (left out by the budget, folded into the rolling summary, before a new topic,
-   * at or before a group's asker's line). Null when it shows no message that has a place.
+   * Where the uninterrupted part of the call begins, by place (`LoadedContext.places`). In its own conversation
+   * search passes over the owner's messages from there to what the run covers, as far back as the previous
+   * answer. The floor can also show earlier exchanges across a gap. Null for a turn without a place.
    */
   shownFrom: number | null;
   /**
@@ -460,6 +471,8 @@ export type Speaker = Omit<Member, "appellation">;
 
 /** A message as loaded: its entry, its seq, and where it belongs (`answers`). */
 interface Loaded {
+  quote: number | null;
+  calls: number[];
   /** Its entry: as loaded, without numbers; with a reply's numbers once what is shown is known (`build`, `loadContext`). */
   entry: ContextEntry;
   /**
@@ -511,6 +524,7 @@ interface Loaded {
 }
 
 interface MessageRow {
+  earlier: boolean | null;
   seq: string;
   sender_id: string;
   /**
@@ -533,6 +547,7 @@ interface MessageRow {
    */
   own_files: string[] | null;
   reply_to: unknown;
+  calls: string[];
   answers: string | null;
   /** Not an acknowledgement (`notAcknowledgement`): a message a summary is made of. */
   placed: boolean;
@@ -706,7 +721,8 @@ function askedOf(f: AskRow, asked: boolean): AskedFacts {
  * An errand's report (`notReport`) is never read here at all — neither as a message nor as the quote of one (an owner's reply to a
  * report shows its own text only, as a quote the Agent cannot see does): a report is inert, never the Agent's own words to a later
  * run (errands; it returns only inside a replayed `ask_agent` call, B11).
- * `more`: as many as `limit` (there may be older ones).
+ * `more`: as many as `limit`. A group stops at one page, so ask the oldest row whether anything visible
+ * precedes it. Even a whole page can be the whole conversation, and seqs alone cannot tell (joins leave notices).
  * `unread` (the Agent's own conversation, a run that answers its owner; whatever of the Agent's is read — T4 part 4, item B): when the
  * page is full, the
  * same statement gives the owner's file messages the run was addressed (`ContextRun.addressed`) older than it (`unreadSql`, on its oldest row) — every one,
@@ -738,13 +754,18 @@ async function loadPage(
   // (`unreadSql`), only when `unread` asks ($13).
   const { rows } = await q.query<MessageRow>(
     `select p.*,
+            case when $8::boolean and count(*) over () = $7 and p.seq::bigint = min(p.seq::bigint) over () then exists (
+              select 1 from messages m ${VISIBLE_JOIN}
+               where m.conversation_id = $2 and m.seq > $3 and m.seq < p.seq::bigint and m.kind in ('text', 'file')
+                 and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notReport("m")}
+            ) end as earlier,
             case when $13::boolean and count(*) over () = $7 and p.seq::bigint = min(p.seq::bigint) over () then (${unreadSql("p.seq::bigint")}) end as unread
        from (select m.seq::text as seq, m.sender_id, sp.display_name as sender_name, ${handleOf("sp")} as sender_handle, sp.kind as sender_kind,
             $8::boolean and exists (select 1 from memberships sm
                                      where sm.conversation_id = m.conversation_id and sm.principal_id = m.sender_id and ${inGroupNow("sm")}) as sender_present,
             m.body ->> 'text' as text, ${attachmentsSql("m")} as attachments,
             case when $14::boolean and m.seq > $3 and m.kind = 'file' then ${ownFilesSql("m")} end as own_files,
-            m.body -> 'replyToSeq' as reply_to, r.covers_seq::text as answers, ${notAcknowledgement("m")} as placed, r.greets is true as greeting,
+            m.body -> 'replyToSeq' as reply_to, coalesce(r.call_seqs, array[r.covers_seq])::text[] as calls, r.covers_seq::text as answers, ${notAcknowledgement("m")} as placed, r.greets is true as greeting,
             pp.persona as proposal_persona, pp.intro as proposal_intro, pp.field as proposal_field, pp.appellation as proposal_appellation, pp.about as proposal_about,
             case when $11::boolean and m.sender_id = $1 then m.id::text end as message_id,
             case when $11::boolean and m.sender_id = $1 then r.id::text end as run_id,
@@ -911,7 +932,7 @@ async function loadPage(
           }
         : null;
     const quotedNames = quotedFile === undefined ? [] : quotedFile.map((a) => a.name);
-    const loadedOne: Loaded = { entry: build(null), build, excerpt, real: false, ask, asked: false, seq, answers: r.answers === null ? seq : Number(r.answers), reply: r.answers !== null, placed: r.placed, speaker, hidden, ...(quotedNames.length > 0 ? { quotedNames } : {}) };
+    const loadedOne: Loaded = { quote: visible && quoted ? replyTo : null, calls: r.answers === null ? [] : r.calls.map(Number), entry: build(null), build, excerpt, real: false, ask, asked: false, seq, answers: r.answers === null ? seq : Number(r.answers), reply: r.answers !== null, placed: r.placed, speaker, hidden, ...(quotedNames.length > 0 ? { quotedNames } : {}) };
     if (!r.greeting || role !== "assistant") return [loadedOne];
     // A new Agent's greeting (fix round, review #6): what it said is shown to every later call of the first topic, paired with the turn
     // its own call was shown (`GREETING_TURN`, what is so, in the system's voice: a call never starts with the Agent's turn) — both
@@ -921,7 +942,7 @@ async function loadPage(
     return [{ ...loadedOne, entry: created, build: () => created, excerpt: false, ask: false, reply: false, placed: false, hidden: null }, loadedOne];
   });
   const older = rows[rows.length - 1]?.unread ?? null;
-  return { loaded, oldest: rows.length > 0 ? Number(rows[rows.length - 1]!.seq) : null, more: rows.length === limit, unread: older === null ? null : unreadCoverage(run, older) };
+  return { loaded, oldest: rows.length > 0 ? Number(rows[rows.length - 1]!.seq) : null, more: rows.length === limit && (!group || rows.at(-1)?.earlier === true), unread: older === null ? null : unreadCoverage(run, older) };
 }
 
 /**
@@ -1009,6 +1030,103 @@ const inAnsweredOrder = (list: readonly Loaded[]): Loaded[] => [...list].sort((a
 
 /** `inAnsweredOrder`, each as `shown` with `mark` (none: without labels). */
 const answeredOrder = (list: readonly Loaded[], mark: string | null = null): ContextEntry[] => inAnsweredOrder(list).map((l) => shown(l, mark));
+
+/** The indices promised to this question, before either file numbers or the merging of consecutive turns.
+ * In the owner's chat a turn can span several lines, with an acknowledgement beside the answer. In a group adjacency
+ * says nothing about who asked: follow only the calls the posting run actually answered, never another member's chatter.
+ */
+function exchanges(ordered: readonly Loaded[], run: ContextRun): number[][] {
+  const newest = ordered.findLastIndex((l) => l.entry.role === "user");
+  if (newest < 0) return [];
+  const units = [[newest]];
+  if (run.group) {
+    const asker = ordered[newest]!.speaker?.id;
+    const assigned = run.group.calls;
+    const taken = new Set([newest]);
+    const add = (indices: number[]) => {
+      const unit = indices.filter((i) => i >= 0 && !taken.has(i));
+      if (unit.length) units.push(unit);
+      for (const i of unit) taken.add(i);
+    };
+    for (let i = newest; i >= 0; i--) if (assigned.includes(ordered[i]!.seq)) add([i]);
+    for (let i = newest; i >= 0; i--) {
+      const l = ordered[i]!;
+      if (!assigned.includes(l.seq) || l.quote === null) continue;
+      const target = ordered.findIndex((e) => e.seq === l.quote);
+      if (target < 0) continue;
+      const quoted = ordered[target]!;
+      // A transcript cannot start with an assistant turn. Keep the visible question alongside a quoted
+      // answer, even when that was somebody else's question and it falls above this asker's exchanges.
+      const question = quoted.reply ? ordered.findLastIndex((e) => e.speaker && quoted.calls.includes(e.seq)) : -1;
+      add([question, target]);
+    }
+    let pairs = 0;
+    for (let i = newest - 1; i >= 0 && pairs < 2; i--) {
+      const reply = ordered[i]!;
+      if (!reply.reply || !reply.placed) continue;
+      const calls = ordered.flatMap((l, j) => l.speaker?.id === asker && reply.calls.includes(l.seq) ? [j] : []);
+      if (!calls.length) continue;
+      add([...calls, i]);
+      pairs++;
+    }
+  } else {
+    let i = newest - 1;
+    while (i >= 0 && units.length < 3) {
+      while (i >= 0 && ordered[i]!.entry.role === "user") i--;
+      const end = i;
+      while (i >= 0 && ordered[i]!.entry.role === "assistant") i--;
+      if (i < 0 || ordered[i]!.entry.created) break;
+      const last = i;
+      while (i >= 0 && ordered[i]!.entry.role === "user") i--;
+      if (ordered.slice(last + 1, end + 1).some((l) => l.placed)) units.push(Array.from({ length: end - i }, (_, n) => i + n + 1));
+    }
+  }
+  return units;
+}
+
+interface HistoryPlan {
+  lower: number;
+  floor: ConversationFloor;
+  base: SystemText;
+  bare?: SystemText;
+  shown: ShownSummary | null;
+  search: boolean;
+  earlier: boolean;
+  ordinary: number[];
+  gap: boolean;
+}
+
+export const historySystem = (h: HistoryPlan, base: SystemText, search = h.search): SystemText => withHistory(base, h.shown, h.gap, search);
+
+function misses(h: HistoryPlan, plan: ContextPlan): boolean {
+  const shown = new Set(plan.shownAt());
+  return h.earlier || h.ordinary.some((at) => !shown.has(at));
+}
+
+/** Measure the disclosure itself. Losing the passage also loses its coverage: don't leave a promise in either prompt.
+ * Even a whole album has to fit beside the line. The caller handles a refusal by the usual admission rule. */
+export function measureHistory(h: HistoryPlan, entries: ContextEntry[], ratio: number, budgetWith: (s: SystemText) => number) {
+  h.gap = h.earlier;
+  let system = historySystem(h, h.base);
+  let budget = budgetWith(system);
+  const plan = new ContextPlan(entries, budget, ratio, h.floor);
+  plan.keepOlder();
+  if (!h.gap && misses(h, plan)) {
+    h.gap = true;
+    system = historySystem(h, h.base);
+    budget = budgetWith(system);
+  }
+  const newest = entries.findLast((e) => e.role === "user");
+  if (h.shown && newest && minimalTokens(newest, ratio) > budget) {
+    h.shown = null;
+    h.gap = h.earlier = true;
+    system = historySystem(h, h.base);
+    budget = budgetWith(system);
+  }
+  // If a whole newest album cannot coexist with a truthful line the caller must try its usual
+  // plan without tools, or decline the call. Hiding the gap here would make both prompts wrong.
+  return { system, budget };
+}
 
 /**
  * Step one of what the model is shown for `run` (spec 6.5 "发给模型的内容"; README "Agents and runs"), database only:
@@ -1104,10 +1222,49 @@ export async function loadContext(
     if (more && (run.group !== null || pastBudget(answeredOrder(loaded.filter((l) => l.answers >= oldest)).reverse(), reading, ratio))) break;
     before = page.oldest;
   }
-  const kept = more ? loaded.filter((l) => l.answers >= oldest) : loaded;
+  const kept = more ? loaded.filter((l) => l.answers >= oldest) : [...loaded];
   // Every call of its assignment is shown, also one older than the group's page (`maxMessages`): read by its seq (T2 fix 1, F11).
   const unread = (run.group?.calls ?? []).filter((seq) => !kept.some((l) => l.seq === seq));
   if (unread.length > 0) kept.push(...(await loadPage(q, run, from, null, unread.length, unread)).loaded);
+  const ordinary = new Set(kept);
+  const reserve = run.search !== undefined && run.answersNoCall !== true && run.group?.place !== "social";
+  // A quote points to a message, a mention only to a person. A page boundary and a summary boundary are neither of
+  // them visibility boundaries. Read just the missing rows through loadPage, so that joining, reports and file rights
+  // still have exactly one rule. Extra rows can overlap the summary; they never move the start of the ordinary page.
+  const lower = Math.max(start, line, base ?? 0);
+  if (reserve && !run.group && summary && !more && exchanges(inAnsweredOrder(kept), run).length < 3) {
+    // A previous reply may have had less room than this one. Restore just the missing whole exchanges, including a
+    // reply posted above the summary's place in seq order. They have already been folded: never count them again.
+    const previous = await loadPage(q, { ...run, upTo: summary.uptoSeq }, lower, null, PAGE);
+    const all = inAnsweredOrder([...kept, ...previous.loaded.filter((l) => !kept.some((k) => k.seq === l.seq))]);
+    for (const unit of exchanges(all, run).slice(1)) for (const at of unit) if (!ordinary.has(all[at]!)) kept.push(all[at]!);
+  }
+  if (reserve && run.group) {
+    const calls = kept.filter((l) => run.group!.calls.includes(l.seq) && l.seq > lower);
+    const asker = calls.find((l) => l.seq === run.coversSeq)?.speaker?.id;
+    const needed = new Set(calls.flatMap((l) => l.quote !== null && l.quote > lower ? [l.quote] : []));
+    if (asker && (more || summary !== null)) {
+      const { rows } = await q.query<{ seq: string; calls: string[] }>(
+        `select m.seq::text, coalesce(r.call_seqs, array[r.covers_seq])::text[] as calls
+           from messages m ${VISIBLE_JOIN} join agent_runs r on ${postingRun("m", "r")}
+          where m.conversation_id = $2 and m.sender_id = $1 and m.kind in ('text', 'file')
+            and m.seq > $3 and r.covers_seq > $3 and r.covers_seq < $4 and ${notAcknowledgement("m")} and ${notReport("m")}
+            and exists (select 1 from messages c where c.conversation_id = m.conversation_id and c.sender_id = $5
+                         and c.seq > $3 and c.seq = any(coalesce(r.call_seqs, array[r.covers_seq])))
+          order by r.covers_seq desc, m.seq desc limit 2`,
+        [run.agentId, run.conversationId, lower, run.coversSeq, asker],
+      );
+      for (const r of rows) for (const seq of [r.seq, ...r.calls]) if (Number(seq) > lower) needed.add(Number(seq));
+    }
+    const extra = [...needed].filter((seq) => !kept.some((l) => l.seq === seq));
+    if (extra.length) kept.push(...(await loadPage(q, run, lower, null, extra.length, extra)).loaded);
+    const questions = new Set<number>();
+    for (const l of kept) {
+      if (!l.reply || !calls.some((c) => c.quote === l.seq)) continue;
+      for (const seq of l.calls) if (seq > lower && !kept.some((e) => e.seq === seq)) questions.add(seq);
+    }
+    if (questions.size) kept.push(...(await loadPage(q, run, lower, null, questions.size, [...questions])).loaded);
+  }
   albums = kept.some((l) => isAlbumEntry(l.entry));
   const speakers = speakersOf(kept);
   const unmarked = withPassage("", speakers);
@@ -1138,8 +1295,9 @@ export async function loadContext(
     budget = budgetWith(text);
   }
 
+  const floor = reserve ? { window: resolved.contextTokens, units: exchanges(ordered, run) } : undefined;
   // The attachments of every message the plan could keep (those it keeps with no attachment contents at all).
-  let could = new ContextPlan(entries, budget, ratio);
+  let could = new ContextPlan(entries, budget, ratio, floor);
   could.keepOlder();
   if (run.refs) {
     // A reply offered tools: what it is shown that anyone wrote — the system text, and of every message read its text, its
@@ -1153,29 +1311,64 @@ export async function loadContext(
     for (const l of kept) for (const round of l.entry.replay ?? []) for (const p of [...round.calls, ...round.results]) run.refs.plant(partText(p)!);
     for (const at of could.shownAt()) ordered[at]!.entry = ordered[at]!.build(run.refs, ordered[at]!.real, ordered[at]!.asked);
     entries = ordered.map((l) => shown(l, mark));
-    could = new ContextPlan(entries, budget, ratio);
+    could = new ContextPlan(entries, budget, ratio, floor);
     could.keepOlder();
   }
+  // Keep the ordinary system object, down to its identity, when there is nothing to tell. A discarded summary is
+  // itself a gap: the query started beyond it. A gist and a gap can both be true even on a successful write.
+  const history: HistoryPlan | undefined = floor ? {
+    floor, lower, search: run.search === true, base: carried === null ? text : noted(mark ?? "", speakers), shown: carried === null ? null : pair.shown,
+    gap: false, earlier: summary !== null && carried === null, ordinary: ordered.flatMap((l, i) => l.placed && (ordinary.has(l) || l.answers > from) ? [i] : []),
+  } : undefined;
   // What it left out, by place: from where the conversation part starts — or, past it, what the pair's summary covers
   // already, shown to this run or not — to the oldest message it shows (after `from`).
   const after = Math.max(from, owned?.uptoSeq ?? 0);
-  const backlog = async (db: Queryable, plan: ContextPlan): Promise<LeftOut | null> => {
-    const to = leftOutTo(ordered, plan.shownAt(), from, !reader.group);
+  const backlog = async (db: Queryable, shownAt: number[]): Promise<LeftOut | null> => {
+    // A pinned exchange can be far above the contiguous tail. It cannot stand for the messages between it and
+    // that tail. The gist may overlap it, just as it may overlap the answer posted later than the place it covers.
+    let tail = shownAt.filter((at) => ordinary.has(ordered[at]!));
+    if (reader.group && floor) {
+      const shown = new Set(tail);
+      const gap = ordered.findLastIndex((l, i) => ordinary.has(l) && l.placed && !shown.has(i) && l.answers < run.coversSeq);
+      tail = tail.filter((at) => at > gap);
+    }
+    const to = leftOutTo(ordered, tail, from, !reader.group);
     if (to === null || to <= after) return null;
     // Counted in two parts, so that no read reaches past `to`: what is stored at or before it, and what was loaded after it
     // (every message after it is among those loaded) whose place is not — of what a summary is made of only (`placed`).
     const late = loaded.filter((l) => l.placed && l.seq > to && l.answers > after && l.answers <= to).length;
-    const messages = (await countPlaced(db, reader, after, to, to)) + late;
+    if (run.skipSummary) return null;
+    const messages = (await countPlaced(db, reader, after, to, to).catch(() => { throw new SummaryReadFailed(); })) + late;
+    // The count reaches above the page. A quote or an addressed exchange can have brought back
+    // every one of those rows. Only actual entries in the rendered order count, and only once:
+    // never pay the writer for them or reserve a line claiming that anything is missing.
+    if (reader.group && floor && messages > 0) {
+      const restored = shownAt.filter((at) => {
+        const l = ordered[at]!;
+        return l.placed && l.answers > after && l.answers <= to;
+      });
+      if (restored.length === messages) return null;
+    }
     return messages > 0 ? { to, messages } : null;
   };
-  const leftOut = await backlog(q, could);
-  // Admission may append a synthetic turn. Only entries the loader actually read have places, and a
-  // retry must not count the synthetic turn or read a later message into the admitted conversation.
-  const recountAt = async (db: Queryable, room: number) => {
-    const plan = new ContextPlan(entries.slice(0, ordered.length), room, ratio);
-    plan.keepOlder();
-    return backlog(db, plan);
-  };
+  let leftOut = await backlog(q, could.shownAt());
+  if (history) {
+    // Only messages outside the entries require a separate fact. Those we did load are checked
+    // against the final stamps, even when the labels-only plan left some of them out.
+    if (leftOut) {
+      const { to, messages } = leftOut;
+      history.earlier ||= messages > ordered.filter((l) => l.placed && l.answers > after && l.answers <= to).length;
+    } else if (run.skipSummary && more) history.earlier = true;
+    const measured = measureHistory(history, entries, ratio, budgetWith);
+    if (measured.budget !== budget) {
+      budget = measured.budget;
+      could = new ContextPlan(entries, budget, ratio, floor);
+      could.keepOlder();
+      leftOut = await backlog(q, could.shownAt());
+    }
+    text = measured.system;
+    if (!history.shown) carried = null;
+  }
   const attachments = new Map<string, Downloadable>();
   // Every file of each such message, an album's each (an image not when the model cannot see: `buildContext` records why) — looked
   // up as a file OF THAT MESSAGE (this conversation, its seq), so that a reference in a body to any other file the Agent may read is
@@ -1206,11 +1399,13 @@ export async function loadContext(
   let withoutNote: SystemText | undefined;
   if (albums) {
     albums = false;
-    withoutNote = carrying(carried === null ? null : pair.shown)(mark ?? "", speakers);
+    if (history) history.bare = noted(mark ?? "", speakers);
+    withoutNote = history ? historySystem(history, history.bare!) : carrying(carried === null ? null : pair.shown)(mark ?? "", speakers);
     albums = true;
   }
   return {
     system: text,
+    ...(history ? { history } : {}),
     ...(withoutNote !== undefined ? { systemWithoutAlbumNote: withoutNote } : {}),
     speakers,
     mark,
@@ -1221,7 +1416,7 @@ export async function loadContext(
     attachments,
     topicStart: start,
     leftOut,
-    ...(run.mayResize ? { recountAt } : {}),
+    ...(history && could.attachments(false).length ? { afterFiles: backlog } : {}),
     summary: carried,
     refs: run.refs ?? null,
     ...(run.answersNoCall === true ? { recorded: [] } : run.group !== null ? { recorded: run.group.calls } : run.addressed !== undefined ? { recorded: run.addressed } : {}),
@@ -1425,7 +1620,8 @@ export async function buildContext(
   log: Pick<FastifyBaseLogger, "error">,
   { signal, stop = () => false }: { signal?: AbortSignal; stop?: () => boolean } = {},
 ): Promise<BuiltContext> {
-  const plan = new ContextPlan(loaded.entries, loaded.budget, loaded.planRatio);
+  const h = loaded.history;
+  let plan = new ContextPlan(loaded.entries, loaded.budget, loaded.planRatio, h?.floor);
   /** Whether a read of this build has succeeded (the store answered), and how many have failed. */
   let served = false;
   let failed = 0;
@@ -1498,10 +1694,41 @@ export async function buildContext(
 
   for (const [slot, attachment, index] of plan.attachments(false)) await show(slot, index, attachment);
   plan.keepOlder();
+  // Contents of the current turn can leave out more than the labels-only preview. Reserve the line now, before
+  // reading any older files. Re-offer only the bytes already read; never make the owner wait for a second download.
+  if (h && !h.gap && misses(h, plan)) {
+    const system = withHistory(h.base, h.shown, true, h.search);
+    const room = loaded.budget - (systemTokens(system, loaded.planRatio) - systemTokens(loaded.system, loaded.planRatio));
+    if (holdsNewest(loaded.entries, room, loaded.planRatio)) {
+      h.gap = true;
+      loaded.system = system;
+      if (h.bare) loaded.systemWithoutAlbumNote = historySystem(h, h.bare);
+      loaded.budget = room;
+      plan = plan.withLessRoom(loaded.entries, room);
+    }
+  }
   for (const [slot, attachment, index] of plan.attachments(true)) await show(slot, index, attachment);
   const { messages, tokens, fixed, stamps } = plan.build();
-  const oldest = plan.shownAt()[0];
-  const shownFrom = oldest === undefined ? null : (loaded.places[oldest] ?? null);
+  // A file offered again beside the disclosure may itself no longer fit. That can let EVERY
+  // displaced entry back in. Decide from the stamps we will send and leave the file decision
+  // settled: spending the saved line on that same file would start the cycle all over again.
+  if (h) {
+    const shown = new Set(stamps.map((s) => s.at));
+    const gap = h.earlier || h.ordinary.some((at) => !shown.has(at));
+    if (gap !== h.gap) {
+      h.gap = gap;
+      const system = historySystem(h, h.base);
+      loaded.budget += systemTokens(loaded.system, loaded.planRatio) - systemTokens(system, loaded.planRatio);
+      loaded.system = system;
+      if (h.bare) loaded.systemWithoutAlbumNote = historySystem(h, h.bare);
+    }
+  }
+  // Search uses a single lower bound for what this run answers. An earlier exchange kept
+  // word for word across a gap must not take the unseen part of the current turn out of
+  // search too. Walk only the unbroken tail, before neighbouring messages merge into turns.
+  let first = stamps.length - 1;
+  while (first > 0 && stamps[first - 1]!.at + 1 === stamps[first]!.at) first--;
+  const shownFrom = first < 0 ? null : (loaded.places[stamps[first]!.at] ?? null);
   // The record: what the turn left unread, then the plan's, then the calls kept from the model as their text only (recorded apart from what it
   // is shown) — of the messages addressed to the run alone (`LoadedContext.recorded`).
   const recorded = loaded.recorded;
@@ -1511,5 +1738,5 @@ export async function buildContext(
   const albums = plan.showsAlbum();
   const system = !albums && loaded.systemWithoutAlbumNote !== undefined ? loaded.systemWithoutAlbumNote : loaded.system;
   const shownChars = plan.shownChars();
-  return { messages, inputTokensEstimate: systemTokens(system) + tokens, fixedTokens: fixed, shownFrom, coverage, ...(shownChars.size > 0 ? { shownChars } : {}), albums, system, stamps };
+  return { floorKept: plan.floorKept(), messages, inputTokensEstimate: systemTokens(system) + tokens, fixedTokens: fixed, shownFrom, coverage, ...(shownChars.size > 0 ? { shownChars } : {}), albums, system, stamps };
 }

@@ -556,12 +556,12 @@ export async function toWireForReaders(
 
   const extOn = externalWire() !== null;
   const threads = config.errands?.enabled === true && toPersonBuilt(built);
-  const shown = await q.query<{ reader_id: string; id: string; with_reasoning: boolean; with_queries: boolean; refused: WireMessage["refused"] | null; shown_notes: unknown; coverage: unknown; thread_of?: string | null; has_receipts?: boolean } & ViaRow>(
+  const shown = await q.query<{ reader_id: string; id: string; with_reasoning: boolean; with_queries: boolean; remembered: boolean | null; refused: WireMessage["refused"] | null; shown_notes: unknown; coverage: unknown; thread_of?: string | null; has_receipts?: boolean } & ViaRow>(
     `select r.reader_id, m.id,${threads ? "\n            case when c.type = 'agent_social' and m.kind <> 'system' then m.errand_reply_of::text end as thread_of," : ""}
             coalesce(c.type = 'agent' or (c.type in ('group', 'agent_social') and sender.owner_id = r.reader_id), false) as with_reasoning,
             coalesce(c.type = 'agent' and sender.owner_id = r.reader_id, false) as with_queries,
             posting.source as via_source, posting.model as via_model, posting.reasoning as via_reasoning, posting.points as via_points,
-            posting.proactive as via_proactive, posting.web as via_web, refusal.refused, posting.shown_notes, covered.coverage${extOn ? `${EXTERNAL_VIA_OUTER}${EXTERNAL_RECEIPT_COLUMN}` : ""}
+            posting.remembered, posting.proactive as via_proactive, posting.web as via_web, refusal.refused, posting.shown_notes, covered.coverage${extOn ? `${EXTERNAL_VIA_OUTER}${EXTERNAL_RECEIPT_COLUMN}` : ""}
        from unnest($1::uuid[]) as r (reader_id)
        cross join messages m ${visibleJoin("r.reader_id")}
        join conversations c on c.id = m.conversation_id
@@ -570,6 +570,7 @@ export async function toWireForReaders(
          -- The run that posted this reply, looked up once and only for the owner of the Agent that sent it: what \`via\` says (no
          -- usage record, or no model on the run: no \`via\`, toWireVia), and what a social reply could refer to (\`shownNotes\`).
          select run.source, run.model, run.reasoning, run.lane = 'proactive' as proactive,
+                 c.type in ('agent', 'group') and m.body -> 'remembered' = 'true'::jsonb as remembered,
                 (u.free_micro + u.balance_micro)::text as points, u.web_searches as web,
                 case when c.type = 'agent_social' then run.shown_notes end as shown_notes${extOn ? EXTERNAL_VIA_INNER : ""}
            from agent_runs run
@@ -602,6 +603,8 @@ export async function toWireForReaders(
   const shownToAnyone = new Set(shown.rows.map((r) => r.id));
   /** reader|message pairs whose reasoning this reader is sent. */
   const reasoningFor = new Set(shown.rows.filter((r) => r.with_reasoning === true).map((r) => `${r.reader_id}|${r.id}`));
+  /** Only a final reply, through the same owner-filtered posting run as via. */
+  const remembered = new Set(shown.rows.filter((r) => r.remembered === true).map((r) => `${r.reader_id}|${r.id}`));
   /** reader|message pairs whose search words this reader is sent: the Agent's owner, in its own conversation. */
   const queriesFor = new Set(shown.rows.filter((r) => r.with_queries === true).map((r) => `${r.reader_id}|${r.id}`));
   /** reader|message → what the run that posted it used, for the owner of the Agent that sent it. */
@@ -850,6 +853,7 @@ export async function toWireForReaders(
       // The asker's alone (an album's sender): how much of their albums the reply's model looked at, when not all of it.
       const coverage = coverageFor.get(key);
       if (coverage) wire.coverage = coverage;
+      if (remembered.has(key)) wire.remembered = true;
       // The sending Agent's owner's alone: what a social reply could refer to of their notes.
       const noted = notesFor.get(key);
       if (noted) wire.shownNotes = noted;

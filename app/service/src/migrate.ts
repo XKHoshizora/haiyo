@@ -154,6 +154,10 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "131's Down drops agent_runs.group_look_shown: whether an answer being written in a group was shown the look. A run in flight at that moment is prepared again by the next worker, which decides afresh; nothing said or charged changes. It must be undone before 130.",
   "132_group_seats":
     "132's Down drops memberships.seat_version and attention_after_seq. A change of seat and where counting began are forgotten. Roles, stays and read markers remain. It must be undone before 131.",
+  "137_reply_gist":
+    "137's Down forgets which replies already tried the writer. Drain replies and retries first or a retry can pay again. It must be undone before 136.",
+  "136_catalogue_windows":
+    "136's Down restores nothing. Sizes equal to their own catalogue entry became automatic, including coincidental choices. It must be undone before 135.",
   "135_provider_window":
     "135's Down restores nothing. The old 16000 gave no evidence of a choice, and a model added or edited since may now be automatic too. It must be undone before 134.",
   "134_run_diagnostics":

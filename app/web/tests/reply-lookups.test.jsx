@@ -182,6 +182,17 @@ function cascadeOf(cssText) {
   };
 }
 
+it("a group shows the finished line only under my own Agent's reply and never plays the fold", async () => {
+  const { transport } = await openChats({
+    open: "周末小组",
+    groupMessages: [wire(G1, 1, AG1, "一", { remembered: true }), wire(G1, 2, OAG, "二", { remembered: true })],
+  });
+  expect(within(timeline()).getAllByText("整理了前面的对话")).toHaveLength(1);
+  await push(transport, { type: "run", conversationId: G1, agentId: AG1, run: runOf(R1, "running"), activity: "gist", gistAt: 1 });
+  expect(timeline().querySelector(".gist-divider")).toBeNull();
+  expect(timeline().textContent.includes("正在整理前面的对话")).toBe(false);
+});
+
 describe("while a reply's tool runs", () => {
   it("in my Agent's own conversation the bubble says what kind of thing it looks at — 正在查聊天记录… / 正在看文件… / 正在看时间… —, under what it wrote so far, and 正在回复… again once the model writes", async () => {
     const { transport } = await openChats();

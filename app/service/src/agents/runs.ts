@@ -3168,8 +3168,10 @@ export async function retryRun(
   // That it is its owner's own 重试 (`owner_retry`): the owner is there, so the system never tries it again by itself
   // (`scheduleAutoRetry`) — what bounds the attempts of one call across a manual 重试; a told reply's whisper, told again; and a
   // redraw (the owner's 重新生成) that failed, a redraw again (`redraw_seq`).
+  // The owner now pays for the reply as their own, but this is still the failed reply for the writer.
+  // Keep the parent even across another manual retry: its original row carries the single attempt.
   const again = await t.query<{ redraw_seq: string | null }>(
-    "update agent_runs set owner_retry = true, whisper_id = $2, redraw_seq = (select f.redraw_seq from agent_runs f where f.id = $3) where id = $1 returning redraw_seq::text as redraw_seq",
+    "update agent_runs set owner_retry = true, retry_of = $3, whisper_id = $2, redraw_seq = (select f.redraw_seq from agent_runs f where f.id = $3) where id = $1 returning redraw_seq::text as redraw_seq",
     [queued.run.id, failed.whisper_id, failed.id],
   );
   const redraws = again.rows[0]?.redraw_seq;

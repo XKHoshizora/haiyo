@@ -128,6 +128,8 @@ export interface MemoryCallDeps {
 }
 
 export interface MemoryCallInput {
+  stop?: AbortSignal;
+  onStart?: () => void;
   system: string;
   user: string;
   maxOutputTokens: number;
@@ -177,6 +179,7 @@ export async function memoryCall(
  * was abandoned leaves it false.
  */
 export interface MemoryCallReport {
+  timedOut?: boolean;
   answered: boolean;
   /** Set when no call was started because the owner's memory allowance was empty (counted as `memory_refused_allowance`, no failure). */
   refused?: boolean;
@@ -221,6 +224,8 @@ async function callOnce(deps: MemoryCallDeps, ownerId: string, input: MemoryCall
       keyUnreadableMessage: "memory call: the model's saved key cannot be opened",
       maxOutputTokens: input.maxOutputTokens,
       deadlineMs: config.agentRunTimeoutMs,
+      stop: input.stop,
+      onStart: input.onStart,
       keepAnswerOnTimeout: false,
       answer: (text) => text.trim() || null,
     },
@@ -243,6 +248,7 @@ async function callOnce(deps: MemoryCallDeps, ownerId: string, input: MemoryCall
   if (report) report.started = true;
   if (outcome.kind !== "ended") return null;
   if (report && outcome.end.status === "failed") {
+    if (outcome.timedOut) report.timedOut = true;
     report.failure = outcome.end.error;
     if (outcome.upstreamStatus !== undefined) report.upstreamStatus = outcome.upstreamStatus;
   }

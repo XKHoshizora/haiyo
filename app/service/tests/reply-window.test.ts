@@ -1,8 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { buildContext } from "../src/agents/context.ts";
-import { smallerPlan } from "../src/agents/port-impl.ts";
-import { contextBudget } from "../src/agents/runtime/context.ts";
-import { DEFAULT_REASONING_ALLOWANCE, DEFAULT_TOOLS } from "../src/config.ts";
+import { DEFAULT_REASONING_ALLOWANCE } from "../src/config.ts";
 import type { Queryable } from "../src/db.ts";
 import { halfWindow, ReplyWindows, resolveForRun } from "../src/models/resolve.ts";
 import * as providers from "../src/providers/store.ts";
@@ -60,36 +57,4 @@ it("bounds the number of routes and forgets the one least recently used", async 
   for (let i = 0; i < 1000; i++) windows.remember({ ...next, call: { ...next.call, model: String(i) } });
   expect((await resolve(windows)).contextTokens).toBe(16001);
   expect((await resolve(windows, "999")).contextTokens).toBe(8000);
-});
-
-it("builds a shorter conversation from the admitted entries, remeasures tools and keeps a whole instruction", async () => {
-  const model = await resolve(new ReplyWindows());
-  const small = halfWindow(config, model)!;
-  const system = { text: "", rest: "", passage: "" };
-  const first: Parameters<typeof smallerPlan>[0] = {
-    basis: { asked: "max", calls: "", settings: "" }, resolved: model, covers: 2, key: "", ratio: 1,
-    loaded: {
-      system, speakers: [], mark: null, budget: contextBudget(model.contextTokens, model.call.maxOutputTokens, system), planRatio: 1,
-      entries: [{ role: "user", text: "字".repeat(6000), attachments: [] }], places: [2], attachments: new Map(), topicStart: 0,
-      leftOut: null, summary: null, refs: null,
-    },
-    offer: null, reserved: 0, withoutTools: null, tools: null, told: false, forOthers: false, social: null, mayAsk: false,
-  };
-  const settings = { tools: DEFAULT_TOOLS, agentGroupContextTokens: 2000 };
-  const own = { place: "own", errand: null } as const;
-  const next = smallerPlan(first, small, settings, own)!;
-  expect(next.loaded.budget).toBe(contextBudget(8000, 5024, system));
-  expect(smallerPlan(first, small, settings, { ...own, place: "group" })?.loaded.budget).toBe(2000);
-  expect(smallerPlan(first, small, settings, { ...own, errand: "opening" })).toBeNull();
-  const build = (p: typeof first) => buildContext({} as Parameters<typeof buildContext>[0], p.loaded, p.resolved, { error: () => {} });
-  expect((await build(next)).inputTokensEstimate).toBeLessThan((await build(first)).inputTokensEstimate);
-  const tool = { name: "t", description: "", parameters: { type: "object", properties: {} } };
-  first.offer = { tools: [tool], perTool: {}, kinds: { t: "search" } };
-  first.withoutTools = system;
-  const offered = smallerPlan(first, small, settings, own)!;
-  expect(offered.reserved).toBeGreaterThan(0);
-  expect(offered.loaded.budget).toBeLessThan(next.loaded.budget);
-  tool.description = "字".repeat(5000);
-  const plain = smallerPlan(first, small, settings, own)!;
-  expect([plain.reserved, plain.offer, plain.tools, plain.loaded.budget]).toEqual([0, null, null, next.loaded.budget]);
 });

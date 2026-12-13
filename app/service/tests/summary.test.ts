@@ -1,10 +1,14 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as summaryStore from "../src/agents/summary/store.ts";
+import * as context from "../src/agents/context.ts";
 import { loadContext, readPairSummary } from "../src/agents/context.ts";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { labelName } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import { createToolbox } from "../src/agents/tools/index.ts";
 import type { Db } from "../src/db.ts";
+import * as admission from "../src/metering/admit.ts";
+import { holdTokens, TOOL_PREAMBLE_TOKENS } from "../src/metering/tokens.ts";
 import { runSummary, type SummaryContext } from "../src/agents/summary/job.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { settled } from "../src/memory/stats.ts";
@@ -17,7 +21,7 @@ import { scriptedGateway } from "./helpers/models.ts";
 
 /**
  * The rolling summary (Task 9; design rule 21, D5; README "The rolling summary"): per conversation and Agent, what no
- * longer fits a reply's context is folded, after the reply, into a summary written by the memory model (paid from the
+ * longer fits a reply's context is folded, before admission, into a summary written by the memory model (paid from the
  * memory allowance), shown to the next replies as a passage of their system text; the conversation part then starts
  * after what it covers. A summary is structured (migration 059): four sections of items, each item who said it — an
  * account, which the call names only by a key of the roster it was given, never by text — and a reply is shown who said it
@@ -47,7 +51,7 @@ const ENV = {
   SUMMARY_TEST_KEY: "not-a-real-key",
   AGENT_TIERS: JSON.stringify({ free: 20, plus: 25 }),
   // Replies use `small`; the memory calls (the summary's) the large `keeper`, so that a job's input always fits.
-  SITE_MODELS: JSON.stringify([model("small"), model("keeper", { contextTokens: 200_000, maxOutputTokens: 4000, inputMicroPerToken: 2 })]),
+  SITE_MODELS: JSON.stringify([model("small"), model("incident", { contextTokens: 16000, maxOutputTokens: 2048, reasoning: ["max"] }), model("keeper", { contextTokens: 200_000, maxOutputTokens: 4000, inputMicroPerToken: 2 })]),
   // No minimum interval between a pair's summaries unless a test sets one (the interval's own tests do).
   MEMORY: JSON.stringify({ model: "keeper", summaryMinIntervalMs: 0 }),
 };
@@ -253,22 +257,22 @@ const shownSeqs = (call: ModelCall, seeded: ReadonlyMap<string, number>): number
   return [...seeded].filter(([text]) => turns.includes(text)).map(([, seq]) => seq);
 };
 
-/** Runs the queued reply (answering `reply`), then whatever the reviewer queued after it (answering `then`, in order). */
-async function reply(text: string, ...then: string[]): Promise<void> {
+/** The same two scripts as before, in the order the calls now reach the gateway: the writer first. */
+async function reply(text: string, ...summaries: string[]): Promise<void> {
+  for (const t of summaries) gateway.reply(t);
   gateway.reply(text);
-  for (const t of then) gateway.reply(t);
   expect(await app.agentWorker.runOnce()).toBe(true);
   await memory().idle();
 }
 
 /**
- * Runs the queued reply (answering `text`) and holds the summary call its reviewer makes after it; `answer` is given the
+ * Runs the queued reply (answering `text`) and holds the summary call before admission; `answer` is given the
  * call's input and says what it answers.
  */
 async function replyHeld(text: string, answer: (input: Input) => string, meanwhile?: () => Promise<void>): Promise<void> {
-  gateway.reply(text);
   const held = gateway.hang();
-  expect(await app.agentWorker.runOnce()).toBe(true);
+  gateway.reply(text);
+  const replying = app.agentWorker.runOnce();
   await held.reached;
   const input = inputOf(summaryCalls().at(-1)!);
   await meanwhile?.();
@@ -277,10 +281,12 @@ async function replyHeld(text: string, answer: (input: Input) => string, meanwhi
     answered = answer(input);
   } catch (err) {
     held.release(answerOf({}));
+    await replying;
     await memory().idle();
     throw err;
   }
   held.release(answered);
+  expect(await replying).toBe(true);
   await memory().idle();
 }
 
@@ -297,16 +303,235 @@ async function longConversation(w: Awaited<ReturnType<typeof own>>, n: number, t
   return new Map(texts.map((t, i) => [t, seqs[i]!]));
 }
 
+async function checkGap(w: Awaited<ReturnType<typeof own>>, outcome: string) {
+  expect(replyCalls()).toHaveLength(1);
+  expect(replyCalls()[0]!.system.includes("没有展示")).toBe(true);
+  await vi.waitFor(async () => {
+    const result = await db.query("select status, diagnostics ->> 'gist_outcome' as outcome from agent_runs where conversation_id = $1 order by created_at desc limit 1", [w.conv]);
+    expect(result.rows[0]).toEqual({ status: "done", outcome });
+  });
+  const sync = (await api(app, w.owner, "GET", "/api/sync")).json;
+  expect(sync.conversations.find((c: any) => c.id === w.conv).gistAt).toBeUndefined();
+  expect(sync.messages.some((m: any) => m.remembered)).toBe(false);
+}
+
+it("continues without waiting for a writer already at work and a lost lease cannot publish its answer", async () => {
+  const w = await own("gistbusy");
+  const seqs = await longConversation(w, 60);
+  const held = gateway.hang();
+  memory().summarise(w.agent.id, w.conv, Math.max(...seqs.values()));
+  await held.reached;
+  try {
+    await say(w.owner, w.conv, "一");
+    gateway.reply("二");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    await checkGap(w, "busy");
+    await db.query("update conversation_summary_attempts set not_before = not_before + interval '1 minute' where conversation_id = $1", [w.conv]);
+  } finally {
+    held.release(ANSWER);
+    await memory().idle();
+  }
+  expect(await summaryOf(w.conv, w.agent.id)).toBeNull();
+  expect(summaryCalls()).toHaveLength(1);
+});
+
+it.each(["readSummary", "countPlaced"] as const)("the reply survives an error in the preview at %s", async (step) => {
+  const w = await own("gistread");
+  await longConversation(w, 60);
+  await say(w.owner, w.conv, "好");
+  const failure = vi.spyOn(summaryStore, step).mockRejectedValue(new Error("preview"));
+  try {
+    gateway.reply("好");
+    await app.agentWorker.runOnce();
+    expect(failure.mock.calls.length).toBeGreaterThan(0);
+    await checkGap(w, "failed");
+  } finally {
+    failure.mockRestore();
+  }
+});
+
+it("a failed recount after the files still sends the rendered reply", async () => {
+  const w = await own("gistcount");
+  await longConversation(w, 60);
+  await say(w.owner, w.conv, "好");
+  const read = context.loadContext;
+  const recount = vi.fn(async () => { throw new Error("recount"); });
+  const loader = vi.spyOn(context, "loadContext").mockImplementation(async (...args) => {
+    const loaded = await read(...args);
+    loaded.leftOut = null;
+    loaded.afterFiles = recount;
+    return loaded;
+  });
+  try {
+    gateway.reply("好");
+    await app.agentWorker.runOnce();
+    expect(recount.mock.calls.length).toBe(1);
+    await checkGap(w, "failed");
+  } finally {
+    loader.mockRestore();
+  }
+});
+
+function blockedUntilReleased() {
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => { release = resolve; });
+  return { promise, release };
+}
+
+it("the reply clock for the writer starts before the reviewer begins and a late result cannot hold the reply", async () => {
+  const w = await own("gistlate");
+  await longConversation(w, 60);
+  await say(w.owner, w.conv, "好");
+  const before = app.deps.config.agentRunTimeoutMs;
+  const blocked = blockedUntilReleased();
+  const writer = vi.spyOn(memory(), "tidy").mockImplementationOnce(async () => { await blocked.promise; return null; });
+  app.deps.config.agentRunTimeoutMs = 200;
+  gateway.reply("好");
+  const working = app.agentWorker.runOnce();
+  try {
+    await vi.waitFor(() => expect(replyCalls().length).toBe(1), { timeout: 3000 });
+    await working;
+    await checkGap(w, "timeout");
+  } finally {
+    blocked.release();
+    await working;
+    writer.mockRestore();
+    app.deps.config.agentRunTimeoutMs = before;
+  }
+});
+
+it("a stop frees the reply and the writer slot even when the iterator ignores abort", async () => {
+  const w = await own("giststuck");
+  await longConversation(w, 60);
+  await say(w.owner, w.conv, "好");
+  const blocked = blockedUntilReleased();
+  const entered = blockedUntilReleased();
+  const stream = vi.spyOn(gateway, "stream").mockImplementationOnce(async function* () {
+    entered.release();
+    await blocked.promise;
+  });
+  const working = app.agentWorker.runOnce();
+  await entered.promise;
+  const id = (await db.query("select id from agent_runs where conversation_id = $1 and status = 'running'", [w.conv])).rows[0].id;
+  try {
+    expect((await api(app, w.owner, "POST", `/api/conversations/${w.conv}/runs/${id}/stop`)).status).toBe(200);
+    let ended = false;
+    void working.then(() => memory().idle()).then(() => { ended = true; });
+    await vi.waitFor(() => expect(ended).toBe(true), { timeout: 3000 });
+    expect(replyCalls().length).toBe(0);
+  } finally {
+    blocked.release();
+    await working;
+    stream.mockRestore();
+  }
+});
+
+it("uses the memory call's own timeout and still sends the reply", async () => {
+  const w = await own("gisttime");
+  await longConversation(w, 60);
+  await say(w.owner, w.conv, "一");
+  const before = app.deps.config.agentRunTimeoutMs;
+  app.deps.config.agentRunTimeoutMs = 150;
+  try {
+    gateway.hang();
+    await reply("二");
+    await checkGap(w, "timeout");
+    expect(summaryCalls()).toHaveLength(1);
+  } finally {
+    app.deps.config.agentRunTimeoutMs = before;
+  }
+});
+
+it("a stop while tidying aborts the writer and never admits the reply", async () => {
+  const w = await own("giststop");
+  await longConversation(w, 60);
+  await say(w.owner, w.conv, "一");
+  const held = gateway.hang();
+  const working = app.agentWorker.runOnce();
+  await held.reached;
+  const id = (await db.query("select id from agent_runs where conversation_id = $1 and status = 'running'", [w.conv])).rows[0].id;
+  try {
+    expect((await api(app, w.owner, "POST", `/api/conversations/${w.conv}/runs/${id}/stop`)).status).toBe(200);
+    await working;
+    expect(summaryCalls()[0]!.signal.aborted).toBe(true);
+    expect(replyCalls().length).toBe(0);
+  } finally {
+    held.release();
+  }
+});
+
+it("a retry with more left to fold cannot buy a second call for the original reply", async () => {
+  const w = await own("gistretry");
+  await longConversation(w, 100);
+  await say(w.owner, w.conv, "好");
+  const root = (await db.query("select id from agent_runs where conversation_id = $1 and status = 'queued'", [w.conv])).rows[0].id;
+  const memoryConfig = app.deps.config.memory;
+  const before = memoryConfig.reviewMessages;
+  memoryConfig.reviewMessages = 1;
+  try {
+    const tidy = memory().tidy;
+    let marked = false;
+    const writer = vi.spyOn(memory(), "tidy").mockImplementationOnce(async (...args) => {
+      marked = (await db.query("select gist_attempted from agent_runs where id = $1", [root])).rows[0].gist_attempted;
+      return tidy(...args);
+    });
+    gateway.reply(ANSWER).fail("provider_rejected");
+    await app.agentWorker.runOnce();
+    expect(summaryCalls().length).toBe(1);
+    writer.mockRestore();
+    expect(marked).toBe(true);
+    expect((await summaryOf(w.conv, w.agent.id))!.upto).toBeLessThan(60);
+    expect((await api(app, w.owner, "POST", `/api/conversations/${w.conv}/runs/retry`, { runId: root })).status).toBe(201);
+    await reply("好");
+    expect(summaryCalls().length).toBe(1);
+    expect(replyCalls().length).toBe(2);
+  } finally {
+    memoryConfig.reviewMessages = before;
+  }
+});
+
+it("a reply held back after the writer keeps its result when claimed again and pays just once", async () => {
+  const w = await own("gistwait");
+  await longConversation(w, 60);
+  await say(w.owner, w.conv, "接着说");
+  const id = (await db.query("select id from agent_runs where conversation_id = $1 and status = 'queued'", [w.conv])).rows[0].id;
+  // Make the other hold go away by the very next claim. Use a real, already settled row so the queue's own
+  // check lets the reply through, with all the same markers as if the hold had just ended in another worker.
+  const admit = admission.admitRun;
+  const attempt = vi.spyOn(admission, "admitRun").mockImplementation(async (...args) => {
+    if (args[2] === id) {
+      const other = await args[0].query("select id from agent_runs where owner_id = $1 and purpose = 'memory' and status = 'done'", [w.owner.id]);
+      throw new admission.HeldBack([other.rows[0]!.id], "any");
+    }
+    return admit(...args);
+  });
+  try {
+    gateway.reply(ANSWER);
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(replyCalls().length).toBe(0);
+  } finally {
+    attempt.mockRestore();
+  }
+  await reply("好");
+  expect(summaryCalls().length).toBe(1);
+  expect(replyCalls().length).toBe(1);
+  await vi.waitFor(async () => {
+    expect((await db.query("select diagnostics ->> 'gist_outcome' as outcome from agent_runs where id = $1", [id])).rows[0].outcome).toBe("made");
+  });
+  const sync = (await api(app, w.owner, "GET", "/api/sync")).json;
+  expect(sync.messages.filter((m: any) => m.remembered).length).toBe(1);
+});
+
 // --- the Agent's own conversation --------------------------------------------------------------------------------------
 
 describe("in the Agent's own conversation", () => {
-  it("a long conversation: after a reply one job runs; the next reply carries the passage and its conversation starts after upto_seq", async () => {
+  it("a long conversation is tidied once before the reply and the next reply keeps the same passage", async () => {
     const w = await own("rina");
     const seeded = await longConversation(w, 60);
     await say(w.owner, w.conv, "我们说到哪了？");
     await reply("说到旅行计划。", ANSWER);
 
-    // One summary call, of exactly what the reply's context left out: everything before the first message it showed.
+    // One call, of exactly what the preview left out. Its result takes room in the final plan too.
     expect(summaryCalls()).toHaveLength(1);
     const [firstReply] = replyCalls();
     const shown = shownSeqs(firstReply!, seeded);
@@ -318,7 +543,10 @@ describe("in the Agent's own conversation", () => {
     expect(input.people).toEqual({ p1: IN_OWNER("rina", "rina"), p2: IN_SELF });
     const row = (await summaryOf(w.conv, w.agent.id))!;
     // Stored by account: the key of each item is turned back into whose it is.
-    expect(row).toEqual({ from: Math.min(...seeded.values()), upto: Math.min(...shown) - 1, items: saidAs(ITEMS, { p1: w.owner.id, p2: w.agent.id }) });
+    // The passage itself can move the oldest entry. Never charge a second time to chase the new gap.
+    expect(row.upto).toBeLessThan(Math.min(...shown));
+    expect(passageOf(firstReply!)).not.toBeNull();
+    expect(row).toMatchObject({ from: Math.min(...seeded.values()), items: saidAs(ITEMS, { p1: w.owner.id, p2: w.agent.id }) });
     const left = [...seeded].filter(([, seq]) => seq <= row.upto);
     expect(input.messages).toEqual(left.map(([text], i) => ({ said_by: i % 2 === 0 ? "p1" : "p2", text })));
     // The summary call is a memory call of its own: its own run and usage record, held and charged to the memory allowance
@@ -327,11 +555,14 @@ describe("in the Agent's own conversation", () => {
       "select purpose, free_micro::text as free, balance_micro::text as balance, memory_micro::text as memory from usage_records where owner_id = $1 order by id",
       [w.owner.id],
     );
-    expect(usage.rows.map((r) => r.purpose)).toEqual(["reply", "memory"]);
-    expect(usage.rows[1]).toMatchObject({ free: "0", balance: "0" });
-    expect(Number(usage.rows[1]!.memory)).toBeGreaterThan(0);
+    expect(usage.rows.map((r) => r.purpose)).toEqual(["memory", "reply"]);
+    expect(usage.rows[0]).toMatchObject({ free: "0", balance: "0" });
+    expect(Number(usage.rows[0]!.memory)).toBeGreaterThan(0);
     expect((await db.query<{ n: number }>("select count(*)::int as n from agent_runs where owner_id = $1 and purpose = 'memory' and status = 'done' and hold_micro = 0", [w.owner.id])).rows[0]!.n).toBe(1);
 
+    const sync = (await api(app, w.owner, "GET", "/api/sync")).json;
+    expect(sync.conversations.find((c: any) => c.id === w.conv).gistAt).toBe(row.upto);
+    expect(sync.messages.filter((m: any) => m.remembered).length).toBe(1);
     // The next reply: the passage — the heading, the line saying what said_by is, then ONE JSON value, each item's speaker
     // an object of role by account, name and account — at the very end, and nothing at or before upto_seq in its turns.
     await say(w.owner, w.conv, "继续说。");
@@ -419,6 +650,7 @@ describe("in the Agent's own conversation", () => {
     expect(await summaryOf(w.conv, w.agent.id)).toBeNull();
     const posted = await db.query<{ text: string }>("select body ->> 'text' as text from messages where conversation_id = $1 and sender_id = $2 order by seq desc limit 1", [w.conv, w.agent.id]);
     expect(posted.rows[0]!.text).toBe("好的，说到这里。");
+    await checkGap(w, "no_allowance");
     expect(await counted("memory_refused_allowance")).toBeGreaterThan(0);
   });
 
@@ -426,11 +658,12 @@ describe("in the Agent's own conversation", () => {
     const w = await own("vera");
     await longConversation(w, 60);
     await say(w.owner, w.conv, "一");
-    gateway.reply("好。").fail("provider_unavailable");
+    gateway.fail("provider_unavailable").reply("好。");
     expect(await app.agentWorker.runOnce()).toBe(true);
     await memory().idle();
     expect(summaryCalls()).toHaveLength(1);
     expect(await summaryOf(w.conv, w.agent.id)).toBeNull();
+    await checkGap(w, "failed");
     expect(await counted("summary_failed")).toBeGreaterThan(0);
   });
 
@@ -575,6 +808,11 @@ describe("in a group", () => {
     expect(input.messages[0]).toEqual({ said_by: "p1", text: mid(0, "AFTER-") });
     expect(input.messages[1]).toEqual({ said_by: "p2", text: mid(1, "AFTER-") });
     const row = (await summaryOf(w.g, w.agent.id))!;
+    for (const who of [w.v, w.m]) {
+      const sync = (await api(app, who, "GET", "/api/sync")).json;
+      expect(sync.conversations.find((c: any) => c.id === w.g).gistAt).toBeUndefined();
+      expect(sync.messages.some((m: any) => m.conversationId === w.g && m.remembered)).toBe(who === w.v);
+    }
     expect(row.from).toBeGreaterThan(joined);
     expect(row.items).toEqual(saidAs(ITEMS, { p1: w.v.id, p2: w.m.id }));
   });
@@ -619,6 +857,22 @@ describe("in a group", () => {
     await reply("好。", answerOf(SAID));
     expect(summaryCalls()).toHaveLength(1);
     expect((await summaryOf(w.g, w.agent.id))!.items).toEqual(saidAs(SAID, { p1: w.v.id, p2: w.m.id }));
+  });
+
+  it("the foreground writer starts after the asker joined even when an older gist belongs to the pair", async () => {
+    const w = await groupWorld("newread", 0);
+    const early = await seed(w.g, [w.v.id, w.m.id], Array.from({ length: 12 }, (_, i) => long(i, "early")));
+    await storeSummary(w.g, w.agent.id, early[0]!, early[1]!, { 说过的事: [{ said_by: null, text: "early" }] });
+    const asker = await signUp(app, "lateask");
+    await befriend(app, w.v, asker);
+    await addMember(w.v, w.g, asker.id);
+    const boundary = await joinedSeq(w.g, asker.id);
+    await seed(w.g, [w.v.id, w.m.id], Array.from({ length: 100 }, (_, i) => long(i)));
+    await say(asker, w.g, `@${w.agent.handle} 好`);
+    await reply("好", ANSWER);
+    expect(summaryCalls().length).toBe(1);
+    expect(textOf(summaryCalls()[0]!).includes("early")).toBe(false);
+    expect((await summaryOf(w.g, w.agent.id))!.from).toBeGreaterThan(boundary);
   });
 
   it("a newcomer asks: a summary covering anything at or before their joining is not shown, nothing from before it is", async () => {
@@ -962,12 +1216,12 @@ describe("fix round 1", () => {
     const w = await groupWorld("id", 0);
     await seed(w.g, [w.v.id, w.m.id], Array.from({ length: 120 }, (_, i) => mid(i)));
     await say(w.v, w.g, `@${w.agent.handle} 说到哪了`);
-    gateway.reply("好。");
     const held = gateway.hang();
-    expect(await app.agentWorker.runOnce()).toBe(true);
+    const worker = app.agentWorker.runOnce();
     await held.reached;
     expect((await api(app, w.v, "DELETE", `/api/conversations/${w.g}/members/${w.agent.id}`)).status).toBe(200);
     held.release(ANSWER);
+    await worker;
     await memory().idle();
     expect(await summaryOf(w.g, w.agent.id)).toBeNull();
     expect(await counted("summary_dropped")).toBe(1);
@@ -977,13 +1231,13 @@ describe("fix round 1", () => {
     const w = await groupWorld("ie", 0);
     await seed(w.g, [w.v.id, w.m.id], Array.from({ length: 120 }, (_, i) => mid(i)));
     await say(w.v, w.g, `@${w.agent.handle} 说到哪了`);
-    gateway.reply("好。");
     const held = gateway.hang();
-    expect(await app.agentWorker.runOnce()).toBe(true);
+    const worker = app.agentWorker.runOnce();
     await held.reached;
     expect((await api(app, w.v, "DELETE", `/api/conversations/${w.g}/members/${w.agent.id}`)).status).toBe(200);
     await addMember(w.v, w.g, w.agent.id);
     held.release(answerOf({ ...ITEMS, 人物与称呼: [{ said_by: "p1", text: "STALE-STAY-CANARY" }] }));
+    await worker;
     await memory().idle();
     expect(await summaryOf(w.g, w.agent.id)).toBeNull();
     expect(await counted("summary_dropped")).toBe(1);
@@ -996,12 +1250,12 @@ describe("fix round 1", () => {
     const w = await own("if");
     await longConversation(w, 60);
     await say(w.owner, w.conv, "一");
-    gateway.reply("好。");
     const held = gateway.hang();
-    expect(await app.agentWorker.runOnce()).toBe(true);
+    const worker = app.agentWorker.runOnce();
     await held.reached;
     expect((await api(app, w.owner, "POST", `/api/conversations/${w.conv}/topic`)).status).toBe(201);
     held.release(answerOf({ ...ITEMS, 人物与称呼: [{ said_by: "p1", text: "OLD-TOPIC-SUMMARY-CANARY" }] }));
+    await worker;
     await memory().idle();
     expect(await summaryOf(w.conv, w.agent.id)).toBeNull();
     expect(await counted("summary_dropped")).toBe(1);
@@ -1383,8 +1637,10 @@ describe("final review", () => {
     const rekeyed = { p1: "p3", p2: "p2", p3: "p1" } as const;
     const SECOND: Items = { ...saidAs(FIRST, rekeyed), 还没解决的: [{ said_by: "p2", text: "说还没订位" }] };
     await reply("好。", answerOf(SECOND));
-    // The reply is shown every item, each said_by by its account of now (as its roster names them).
-    expect(replyCalls()[1]!.system).toContain(passageText(shownAs(FIRST, now)));
+    // The job now runs before the reply, so the reply already has the new item. Its keys, like
+    // the old ones below, must still point to the same accounts after all three renames.
+    const current = { p1: now.p3, p2: now.p2, p3: now.p1 };
+    expect(replyCalls()[1]!.system.includes(passageText(shownAs(SECOND, current)))).toBe(true);
     expect(replyCalls()[1]!.system).toContain("〕　阿m（@fdm2）");
     // The job builds on it under fresh keys, its people named as now, and keeps what it answers whole.
     expect(summaryCalls()).toHaveLength(2);
@@ -1417,6 +1673,61 @@ function toolWorker(d: Db): AgentWorker {
   return createAgentWorker({ port, models: gateway, runTimeoutMs: config.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config.tools });
 }
 
+it("at the highest level the twelve messages that do not fit are tidied once and the hold buys the call with its tools", async () => {
+  const w = await own("gistcase", { model: { source: "site", id: "incident" }, reasoning: "max" });
+  const earlier = Array.from({ length: 8 }, (_, i) => long(i).repeat(14));
+  const recent = Array.from({ length: 4 }, (_, i) => `第${i}句`);
+  await seed(w.conv, [w.owner.id, w.agent.id], [...earlier, ...recent]);
+  await say(w.owner, w.conv, "接着说");
+  const pushed = vi.spyOn(app.realtime, "pushRunToOwner");
+  const publicActivity = vi.spyOn(app.realtime, "pushActivity");
+  const admit = vi.spyOn(admission, "admitRun");
+  const writer = gateway.hang();
+  const reply = gateway.hang();
+  const running = toolWorker(app.deps.db).runOnce();
+  try {
+    await writer.reached;
+    expect(pushed.mock.calls.some(([, , event]) => event?.activity === "gist" && Number(event.gistAt) > 0)).toBe(true);
+    expect(publicActivity.mock.calls.length).toBe(0);
+    expect(replyCalls().length).toBe(0);
+    expect((await db.query("select hold_micro from agent_runs where conversation_id = $1 and status = 'running'", [w.conv])).rows[0].hold_micro).toBe("0");
+    writer.release(ANSWER);
+    await reply.reached;
+    const call = replyCalls()[0]!;
+    const row = (await summaryOf(w.conv, w.agent.id))!;
+    expect(pushed.mock.calls.some(([, , event]) => event?.activity === null && event.gistAt === row.upto)).toBe(true);
+    expect(call.reasoning).toBe("max");
+    expect(call.tools?.some((tool) => tool.name === "search_messages")).toBe(true);
+    expect(call.system.includes(HEADING) && call.systemWithoutTools?.includes(HEADING)).toBe(true);
+    expect(recent.every((text) => turnsOf(call).includes(text))).toBe(true);
+    // The price here is one micro per token on both sides. Check both the input handed to admission and the
+    // actual open hold (the additional final-call room is decided by the tool offer). Nothing of the preview counts.
+    const texts = call.messages.flatMap((m) => m.parts.flatMap((p) => p.type === "text" ? [p.text] : []));
+    const input = holdTokens([call.system, ...texts, JSON.stringify(call.tools)], 16000, call.maxOutputTokens) + TOOL_PREAMBLE_TOKENS;
+    const held = (await db.query("select id, hold_micro from agent_runs where conversation_id = $1 and status = 'running'", [w.conv])).rows[0];
+    const admissions = admit.mock.calls.filter((args) => args[2] === held.id);
+    expect(admissions.length).toBe(1);
+    expect(admissions[0]![5]).toBe(input);
+    expect(BigInt(held.hold_micro)).toBe(BigInt(input + call.maxOutputTokens) + (admissions[0]![7] ?? 0n));
+    reply.release("好");
+    expect(await running).toBe(true);
+    await memory().idle();
+    expect(summaryCalls().length).toBe(1);
+    expect((await db.query("select count(*)::int as n from usage_records where owner_id = $1 and purpose = 'memory'", [w.owner.id])).rows[0].n).toBe(1);
+    await vi.waitFor(async () => {
+      const d = (await db.query("select diagnostics from agent_runs where id = $1", [held.id])).rows[0].diagnostics;
+      expect(d).toMatchObject({ gist_outcome: "made", floor_kept: true, summary_carried: true, tools_removed_for_room: false });
+    });
+  } finally {
+    writer.release(ANSWER);
+    reply.release("好");
+    pushed.mockRestore();
+    publicActivity.mockRestore();
+    admit.mockRestore();
+    await running;
+  }
+});
+
 describe("round 2", () => {
   it("N-4: what a reply is shown of the pair's summary is read once per reply start, however many times its context is planned", async () => {
     const w = await groupWorld("fh", 0);
@@ -1443,7 +1754,7 @@ describe("round 2", () => {
     await storeLegacy(w.g, w.agent.id, joined + 1, seqs[9]!, ["人物与称呼", "LEGACY-CANARY fim（@fim）也在", "说过的事", "定下的事", "还没解决的"].join("\n"), speakers);
     await say(w.v, w.g, `@${w.agent.handle} 说到哪了`);
     await reply("好。", ANSWER);
-    expect(replyCalls()[0]!.system).not.toContain(HEADING);
+    expect(replyCalls()[0]!.system).toContain(HEADING);
     expect(JSON.stringify(replyCalls()[0])).not.toContain("LEGACY-CANARY");
     // The job: none of the old text; it reads from where the Agent's stay began, not from where that text ended.
     expect(summaryCalls()).toHaveLength(1);

@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { GROUP_CONTEXT_MESSAGES, loadContext, type LoadedContext } from "../src/agents/context.ts";
-import { contextBudget } from "../src/agents/runtime/context.ts";
+import { describe, expect, it, vi } from "vitest";
+import { GROUP_CONTEXT_MESSAGES, buildContext, historySystem, loadContext, type LoadedContext } from "../src/agents/context.ts";
+import { contextBudget, ContextPlan } from "../src/agents/runtime/context.ts";
 import type { SystemText } from "../src/agents/runtime/prompt.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { estimateTokens } from "../src/metering/tokens.ts";
@@ -60,7 +60,7 @@ async function load(w: Awaited<ReturnType<typeof world>>, contextTokens: number)
       coversSeq: covers,
       group: { maxTokens: app.deps.config.agentGroupContextTokens, maxMessages: GROUP_CONTEXT_MESSAGES, after: 0, calls: [covers] },
       planRatio: 1,
-      mayResize: true,
+      search: false,
       summary: { stored: null, shown: null },
     },
     resolvedOf(contextTokens),
@@ -82,6 +82,19 @@ function fitting(loaded: LoadedContext): number {
 }
 
 describe("a group's window", () => {
+  it("a full page that holds the whole conversation needs no other search for the asker", async () => {
+    const w = await world("full", Array.from({ length: GROUP_CONTEXT_MESSAGES }, () => "a"));
+    const spy = vi.spyOn(app.deps.db, "query");
+    try {
+      const loaded = await load(w, 200_000);
+      expect(loaded.leftOut).toBeNull();
+      expect(loaded.entries.length).toBe(GROUP_CONTEXT_MESSAGES);
+      expect(spy.mock.calls.filter(([sql]) => String(sql).includes("order by r.covers_seq desc")).length).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it(`the message count bites first: the newest ${GROUP_CONTEXT_MESSAGES}, and leftOut is exactly the rest`, async () => {
     const w = await world("ca", Array.from({ length: 120 }, (_, i) => `短${i}`));
     const loaded = await load(w, 200_000);
@@ -106,18 +119,51 @@ describe("a group's window", () => {
   it("the model's context bites first: the newest that fit its budget, and leftOut is exactly the rest", async () => {
     const w = await world("cc", Array.from({ length: 120 }, (_, i) => `第${i}条：` + "话".repeat(40)));
     const loaded = await load(w, 4000);
-    const budget = contextBudget(4000, 1000, SYSTEM);
+    const budget = contextBudget(4000, 1000, loaded.system);
     expect(budget).toBeLessThan(app.deps.config.agentGroupContextTokens);
     expect(loaded.budget).toBe(budget);
     // The smaller plan must also move the backlog for the ordinary after-reply job. Merely changing
     // the budget passed to the renderer would leave that job and the record on the original count.
     const large = await load(w, 8000);
     expect(large.leftOut?.messages).not.toBe(loaded.leftOut?.messages);
-    expect(await large.recountAt!(db, budget)).toEqual(loaded.leftOut);
     const kept = fitting(loaded);
     expect(kept).toBeLessThan(GROUP_CONTEXT_MESSAGES);
     const firstShown = w.seqs.length - kept;
     expect(loaded.leftOut).toEqual({ to: w.seqs[firstShown - 1], messages: firstShown });
+  });
+
+  it("a quote that brings back the only message above the page leaves no gap for either prompt", async () => {
+    const w = await world("allseen", Array.from({ length: GROUP_CONTEXT_MESSAGES }, () => "a"));
+    const sender = (await db.query("select sender_id from messages where conversation_id = $1 and seq = $2", [w.g, w.seqs[0]])).rows[0].sender_id;
+    w.seqs.push((await db.tx((t) => insertMessage(t, w.g, sender, "text", { text: "b", replyToSeq: w.seqs[0]! }, null))).seq);
+    const loaded = await load(w, 200_000);
+    const final = await buildContext({} as never, loaded, { vision: false, pdf: false }, {} as never);
+    expect(final.stamps.length).toBe(GROUP_CONTEXT_MESSAGES + 1);
+    expect(final.system === SYSTEM).toBe(true);
+    expect(historySystem(loaded.history!, SYSTEM, false) === SYSTEM).toBe(true);
+    expect(loaded.leftOut).toBeNull();
+  });
+
+  it("finds the asker's last two calls, their answers and a quoted line even above the group's page", async () => {
+    const w = await world("ce", ["一", "二", "三"]);
+    const asker = (await db.query("select sender_id from messages where conversation_id = $1 and seq = $2", [w.g, w.seqs[0]])).rows[0].sender_id;
+    for (const seq of [w.seqs[0], w.seqs[2]]) {
+      const { rows } = await db.query(
+        `insert into agent_runs (purpose, owner_id, agent_id, conversation_id, status, covers_seq, call_seqs, finished_at)
+         values ('reply', $1, $2, $3, 'done', $4, array[$4::bigint], now()) returning id`,
+        [w.v.id, w.agentId, w.g, seq],
+      );
+      await db.tx((t) => insertMessage(t, w.g, w.agentId, "text", { text: "答" }, rows[0].id));
+    }
+    for (let i = 0; i < GROUP_CONTEXT_MESSAGES + 2; i++) await db.tx((t) => insertMessage(t, w.g, w.v.id, "text", { text: "字".repeat(120) }, null));
+    w.seqs.push((await db.tx((t) => insertMessage(t, w.g, asker, "text", { text: "问", replyToSeq: w.seqs[1]! }, null))).seq);
+    const loaded = await load(w, 3000);
+    const plan = new ContextPlan(loaded.entries, loaded.budget, 1, loaded.history?.floor);
+    plan.keepOlder();
+    const places = plan.shownAt().map((at) => loaded.places[at]);
+    expect(places.slice(0, 5)).toEqual([w.seqs[0], w.seqs[0], w.seqs[1], w.seqs[2], w.seqs[2]]);
+    expect(loaded.leftOut!.messages).toBeGreaterThan(0);
+    expect(plan.floorKept()).toBe(true);
   });
 
   it("nothing left out: no leftOut", async () => {

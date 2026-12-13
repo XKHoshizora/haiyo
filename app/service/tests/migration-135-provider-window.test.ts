@@ -26,6 +26,7 @@ it("135 clears only legacy 16000, in place, and its Down cannot restore a choice
     delete expected[0].contextTokens;
     await runMigrations(url, { quiet: true });
     expect(await read()).toEqual(expected);
+    await undoAfter(url, migration);
     await undoMigration(url, migration, { quiet: true, confirmed: true });
     expect(await read()).toEqual(expected);
   } finally {

@@ -282,6 +282,7 @@ export async function queueConfirmation(t: Tx, agent: AgentRow, config: RunLimit
 
 /** An Agent's reply as the worker hands it over, with what its tools looked up when they ran (messages/lookups.ts). */
 export interface AgentReply extends LookupFields {
+  remembered?: true;
   text: string;
   reasoning: string;
   stopped: boolean;
@@ -700,6 +701,7 @@ export async function postAsAgent(
   if (proposalId !== null) body.proposalId = proposalId;
   // Errands (B3; fix round 1, C2): written from a request that carried material, wherever the reply is (read by the opening's loader
   // alone) — decided before anything of the turn is stored, so what it says before a tool (its acknowledgement) carries it too.
+  if (!ack && reply.remembered === true) body.remembered = true;
   if (reply.material === true) body.material = true;
   // (Pictures in chat: the owner's note of a picture that was not made — with the reply, and never beside a picture it does carry.)
   // The invitation exists only as a posted, whole question: a cut or stopped reply asked nothing.

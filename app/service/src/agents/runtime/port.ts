@@ -25,11 +25,15 @@ export interface Prepared {
    * the record until the worker opens the first stream. Neither the record nor those facts go on the request.
    */
   readonly diagnostics?: { record: RunDiagnostics; entries: number; drawing: "unavailable" | "removed_for_room" | "offered" };
-  /** Present only when the admitted inputs fit a smaller plan at an estimated provider window.
-   * Its presence lets the gateway give that plan precedence over lowering replay. Rebuild once,
-   * before anything starts. Only the smaller plan's first completed request can teach a size. */
-  readonly retryWindow?: () => Promise<Prepared | RunEnd>;
-  readonly windowWorked?: () => void;
+  /** A first length refusal can teach a guessed route a smaller window. Plan again on the same
+   * admission, before any output, and give that one retry precedence over lowering replay. */
+  readonly retryWindow?: (deadline: number) => Promise<Prepared | RunEnd>;
+  /** On a length retry only: time spent waiting for the optional writer, on its own clock
+   * just as it was before the first request. The refusal and the rest of planning still count. */
+  readonly tidyMs?: number;
+  /** Only the first successful finish of the smaller request teaches the route. Later tool
+   * rounds and posting the answer have no bearing on whether that request fitted. */
+  readonly rememberWindow?: () => void;
   /** Holds a provider's key in plaintext: hand it to the gateway and nowhere else. Never carries `tools` itself. */
   readonly call: Omit<ModelCall, "signal">;
   /**

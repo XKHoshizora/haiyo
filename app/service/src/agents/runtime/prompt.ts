@@ -1350,6 +1350,19 @@ export function withSummary(system: SystemText, summary: ShownSummary | null): S
   return { text: `${system.text}${passage}`, rest: `${system.rest}${passage}`, passage: system.passage };
 }
 
+/**
+ * Say only what made it into THIS call. There can be both a gist and a gap (the writer has a window of its own).
+ * Keep the passage last, and weigh the line with the ordinary system text, including on the way without tools.
+ */
+export function withHistory(system: SystemText, summary: ShownSummary | null, gap: boolean, search: boolean): SystemText {
+  if (summary === null && !gap) return system;
+  const carried = summary === null ? "" : "前面的对话有一部分整理成了摘要。";
+  const missing = gap ? "有些较早的消息没有展示。" : "";
+  const lookup = search ? "需要原话时，可以用 search_messages 查聊天记录。" : "";
+  const line = `\n\n${carried}${missing}${lookup}`;
+  return withSummary({ ...system, text: system.text + line, rest: system.rest + line }, summary);
+}
+
 /** What the notes passage may take of a model's context (`MEMORY.passageShare` of the input the model has room for: its context less its output limit). */
 export const passageBudget = (contextTokens: number, maxOutputTokens: number, share: number): number => Math.max(0, share * (contextTokens - maxOutputTokens));
 

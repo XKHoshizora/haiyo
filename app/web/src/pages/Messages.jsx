@@ -569,7 +569,7 @@ export function MessageItem({ msg, conv, onReply, onJump, remote = null, flash =
         )}
         {/* What the reply looked up with its tools: one quiet line, for whoever reads the reply (its own per conversation);
             the web pages it was handed open from it (folded until the reader opens them). */}
-        {agent && !msg.relayed && <ReplyLookups key={`${conv.id}:${msg.id}`} msg={msg} conv={conv} onJump={onJump} />}
+        {agent && !msg.relayed && <ReplyLookups key={`${conv.id}:${msg.id}`} remembered={msg.remembered === true} msg={msg} conv={conv} onJump={onJump} />}
         {/* What my own Agent's reply to someone else could refer to of my notes (ring 1b): mine alone, folded. */}
         {thinking && conv.type === "social" && <ShownNotes key={`notes:${conv.id}:${msg.id}`} msg={msg} conv={conv} />}
         {/* 用上了: the newly learned note this reply of my own Agent was the first to use (mine alone, in my own conversation with it). */}

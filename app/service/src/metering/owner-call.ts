@@ -1,4 +1,5 @@
 import type { FastifyBaseLogger } from "fastify";
+import { untilAborted } from "../until-aborted.ts";
 import { lockAccount } from "../accounts/store.ts";
 import { contextBudget } from "../agents/runtime/context.ts";
 import { UNAVAILABLE } from "../agents/runtime/port.ts";
@@ -62,6 +63,9 @@ export interface OwnerCallSpec {
   /** When given, the call's output limit is at most this (and what admission holds for is the same limit). */
   maxOutputTokens?: number;
   deadlineMs: number;
+  /** A reply waiting for its own summary may be stopped. This is a normal end for metering, unlike service shutdown. */
+  stop?: AbortSignal;
+  onStart?: () => void;
   /** A call that ran past `deadlineMs` after saying something has its answer used (it is `done`); otherwise it is `provider_unavailable`. */
   keepAnswerOnTimeout: boolean;
   /**
@@ -91,6 +95,7 @@ export type OwnerCallOutcome =
       end: { status: "done" } | { status: "failed"; error: ModelErrorCode };
       /** The provider's HTTP status when the call failed with one (`ModelError.upstreamStatus`); absent otherwise. */
       upstreamStatus?: number;
+      timedOut?: true;
       /** `spec.answer` of the text; null when it held nothing usable. */
       answer: string | null;
       /** The model reported its end (`finish`), and no failure came; `abandoned` is false. */
@@ -164,27 +169,36 @@ export async function ownerCall(deps: OwnerCallDeps, spec: OwnerCallSpec, closin
     let failure: ModelErrorCode | null = null;
     let upstreamStatus: number | undefined;
     try {
+      spec.stop?.throwIfAborted();
+      spec.onStart?.();
+      const signal = AbortSignal.any(spec.stop ? [closing, deadline, spec.stop] : [closing, deadline]);
       const stream = models.stream({
         ...started.call,
         system,
         messages: [{ role: "user", parts: [{ type: "text", text: user }] }],
         reasoning: "none",
-        signal: AbortSignal.any([closing, deadline]),
+        signal,
       });
-      for await (const event of stream) {
-        if (event.type === "finish") {
-          finished = { usage: event.usage, truncated: event.truncated };
-          break;
+      // A vendor iterator can ignore abort even in return(). End the metered call on time in that
+      // case too. Nothing received afterwards may change what was settled or keep a reviewer slot.
+      const consume = async () => {
+        for await (const event of stream) {
+          if (signal.aborted) return;
+          if (event.type === "finish") {
+            finished = { usage: event.usage, truncated: event.truncated };
+            break;
+          }
+          if (event.type === "text") text += event.delta;
+          else if (event.type === "reasoning") reasoning += event.delta; // the call offers no tools: no tool call comes
         }
-        if (event.type === "text") text += event.delta;
-        else if (event.type === "reasoning") reasoning += event.delta; // the call offers no tools: no tool call comes
-      }
+      };
+      await untilAborted(consume(), signal);
     } catch (err) {
       if (spec.onClosing && closing.aborted) {
         await spec.onClosing(started.runId);
         return { kind: "closed" };
       }
-      if (!closing.aborted && !deadline.aborted) {
+      if (!closing.aborted && !deadline.aborted && !spec.stop?.aborted) {
         failure = err instanceof ModelError ? err.code : "provider_unavailable";
         if (err instanceof ModelError) upstreamStatus = err.upstreamStatus;
         // A failure the upstream reported usage for (`thinking_exhausted`) is charged that usage.
@@ -194,6 +208,7 @@ export async function ownerCall(deps: OwnerCallDeps, spec: OwnerCallSpec, closin
     }
 
     // Without `onClosing`, a call the closing service aborted is abandoned: ended as recovery ends one, nothing charged.
+    const timedOut = deadline.aborted && finished === null && !closing.aborted && !spec.stop?.aborted;
     const abandoned = !spec.onClosing && closing.aborted;
     const answer = spec.answer(text);
     const end =
@@ -241,6 +256,7 @@ export async function ownerCall(deps: OwnerCallDeps, spec: OwnerCallSpec, closin
     }
     return {
       kind: "ended",
+      ...(timedOut ? { timedOut: true as const } : {}),
       runId: started.runId,
       end,
       ...(failure !== null && upstreamStatus !== undefined ? { upstreamStatus } : {}),
