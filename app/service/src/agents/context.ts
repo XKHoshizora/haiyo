@@ -93,6 +93,8 @@ export class BlobStoreDown extends Error {
  * group (`group`), whoever called it there.
  */
 export interface ContextRun {
+  /** A provider reply may have to measure the same history again at a smaller window after admission. */
+  mayResize?: boolean;
   agentId: string;
   /** The Agent's owner: in a group, the one account whose messages are labelled as its owner's (`speakerRole`). */
   ownerId: string;
@@ -232,6 +234,8 @@ export interface LoadedContext {
    * job, `to` what it is to cover up to (the job weighs it before it makes a call). Null when none was left out.
    */
   leftOut: LeftOut | null;
+  /** Recount the ordinary backlog from the same places if a provider refuses the planned input. */
+  recountAt?: (q: Queryable, budget: number) => Promise<LeftOut | null>;
   /** The pair's summary as the system text carries it (`withSummary`); null when it carries none. */
   summary: Summary | null;
   /** A reply offered tools: its numbers (`ContextRun.refs`), which a file's text is read into as `buildContext` shows it. */
@@ -1155,15 +1159,23 @@ export async function loadContext(
   // What it left out, by place: from where the conversation part starts — or, past it, what the pair's summary covers
   // already, shown to this run or not — to the oldest message it shows (after `from`).
   const after = Math.max(from, owned?.uptoSeq ?? 0);
-  const to = leftOutTo(ordered, could.shownAt(), from, run.group === null);
-  let leftOut: LeftOut | null = null;
-  if (to !== null && to > after) {
+  const backlog = async (db: Queryable, plan: ContextPlan): Promise<LeftOut | null> => {
+    const to = leftOutTo(ordered, plan.shownAt(), from, !reader.group);
+    if (to === null || to <= after) return null;
     // Counted in two parts, so that no read reaches past `to`: what is stored at or before it, and what was loaded after it
     // (every message after it is among those loaded) whose place is not — of what a summary is made of only (`placed`).
     const late = loaded.filter((l) => l.placed && l.seq > to && l.answers > after && l.answers <= to).length;
-    const messages = (await countPlaced(q, reader, after, to, to)) + late;
-    if (messages > 0) leftOut = { to, messages };
-  }
+    const messages = (await countPlaced(db, reader, after, to, to)) + late;
+    return messages > 0 ? { to, messages } : null;
+  };
+  const leftOut = await backlog(q, could);
+  // Admission may append a synthetic turn. Only entries the loader actually read have places, and a
+  // retry must not count the synthetic turn or read a later message into the admitted conversation.
+  const recountAt = async (db: Queryable, room: number) => {
+    const plan = new ContextPlan(entries.slice(0, ordered.length), room, ratio);
+    plan.keepOlder();
+    return backlog(db, plan);
+  };
   const attachments = new Map<string, Downloadable>();
   // Every file of each such message, an album's each (an image not when the model cannot see: `buildContext` records why) — looked
   // up as a file OF THAT MESSAGE (this conversation, its seq), so that a reference in a body to any other file the Agent may read is
@@ -1209,6 +1221,7 @@ export async function loadContext(
     attachments,
     topicStart: start,
     leftOut,
+    ...(run.mayResize ? { recountAt } : {}),
     summary: carried,
     refs: run.refs ?? null,
     ...(run.answersNoCall === true ? { recorded: [] } : run.group !== null ? { recorded: run.group.calls } : run.addressed !== undefined ? { recorded: run.addressed } : {}),

@@ -60,6 +60,7 @@ async function load(w: Awaited<ReturnType<typeof world>>, contextTokens: number)
       coversSeq: covers,
       group: { maxTokens: app.deps.config.agentGroupContextTokens, maxMessages: GROUP_CONTEXT_MESSAGES, after: 0, calls: [covers] },
       planRatio: 1,
+      mayResize: true,
       summary: { stored: null, shown: null },
     },
     resolvedOf(contextTokens),
@@ -108,6 +109,11 @@ describe("a group's window", () => {
     const budget = contextBudget(4000, 1000, SYSTEM);
     expect(budget).toBeLessThan(app.deps.config.agentGroupContextTokens);
     expect(loaded.budget).toBe(budget);
+    // The smaller plan must also move the backlog for the ordinary after-reply job. Merely changing
+    // the budget passed to the renderer would leave that job and the record on the original count.
+    const large = await load(w, 8000);
+    expect(large.leftOut?.messages).not.toBe(loaded.leftOut?.messages);
+    expect(await large.recountAt!(db, budget)).toEqual(loaded.leftOut);
     const kept = fitting(loaded);
     expect(kept).toBeLessThan(GROUP_CONTEXT_MESSAGES);
     const firstShown = w.seqs.length - kept;
