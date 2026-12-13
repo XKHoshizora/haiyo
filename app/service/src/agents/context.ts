@@ -1085,6 +1085,7 @@ function exchanges(ordered: readonly Loaded[], run: ContextRun): number[][] {
 }
 
 interface HistoryPlan {
+  lower: number;
   floor: ConversationFloor;
   base: SystemText;
   bare?: SystemText;
@@ -1319,7 +1320,7 @@ export async function loadContext(
   // Keep the ordinary system object, down to its identity, when there is nothing to tell. A discarded summary is
   // itself a gap: the query started beyond it. A gist and a gap can both be true even on a successful write.
   const history: HistoryPlan | undefined = floor ? {
-    floor, search: run.search === true, base: carried === null ? text : noted(mark ?? "", speakers), shown: carried === null ? null : pair.shown,
+    floor, lower, search: run.search === true, base: carried === null ? text : noted(mark ?? "", speakers), shown: carried === null ? null : pair.shown,
     gap: false, earlier: summary !== null && carried === null, ordinary: ordered.flatMap((l, i) => ordinary.has(l) && l.placed ? [i] : []),
   } : undefined;
   // What it left out, by place: from where the conversation part starts — or, past it, what the pair's summary covers

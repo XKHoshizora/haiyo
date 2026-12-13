@@ -54,7 +54,7 @@ export type GistOutcome = import("../diagnostics.ts").RunDiagnostics["gist_outco
 
 export interface SummaryJob {
   /** Present only while a reply is waiting. The reviewer resolves it once it has given the slot back. */
-  waiting?: { stop: AbortSignal; started: (upto: number) => void; outcome: GistOutcome; done: (outcome: GistOutcome) => void };
+  waiting?: { after: number; stop: AbortSignal; started: (upto: number) => void; outcome: GistOutcome; done: (outcome: GistOutcome) => void };
   kind: "summary";
   agentId: string;
   conversationId: string;
@@ -318,8 +318,14 @@ export async function runSummary(deps: SummaryDeps, job: SummaryJob, ctx: Summar
   const stored = await readSummary(db, job.conversationId, agent.id);
   // A summary from before where the Agent may be shown the conversation from now (a new topic, a new stay) is no summary;
   // nor, to build on, is one of text only (written before migration 059: its speakers were text).
-  const old = stored !== null && stored.fromSeq > base && stored.items !== null ? { fromSeq: stored.fromSeq, uptoSeq: stored.uptoSeq, items: stored.items } : null;
-  const start = old?.uptoSeq ?? base;
+  // A foreground call reads for this asker too. The pair may have met long before them: even the old
+  // items and their speakers would carry that earlier conversation into the writer. Keep the Agent's own
+  // base for both lease checks, and start a new passage at the later line when the old one crosses it.
+  const lower = Math.max(base, waiting?.after ?? 0);
+  const old = stored !== null && stored.fromSeq > lower && stored.items !== null ? { fromSeq: stored.fromSeq, uptoSeq: stored.uptoSeq, items: stored.items } : null;
+  // Even a passage we cannot give this asker has already been paid for. Count only new material towards
+  // the threshold, just as the reply's backlog does, or a change of asker could buy the same window again.
+  const start = Math.max(lower, stored && stored.fromSeq > base && stored.items !== null ? stored.uptoSeq : 0);
   if (job.upTo <= start) return;
 
   const { memory } = config;

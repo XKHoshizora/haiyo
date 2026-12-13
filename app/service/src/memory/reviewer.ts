@@ -91,7 +91,7 @@ export interface Reviewer {
    * worth it, agents/summary/job.ts).
    */
   summarise(agentId: string, conversationId: string, upTo: number): void;
-  tidy(agentId: string, conversationId: string, upTo: number, stop: AbortSignal, started: (upto: number) => void): Promise<GistOutcome>;
+  tidy(agentId: string, conversationId: string, upTo: number, stop: AbortSignal, started: (upto: number) => void, after?: number): Promise<GistOutcome>;
   /** After the row is written: a message of `conversationId` was flagged for the Agent (hearsay, or the owner's own remark). */
   flagged(agentId: string, conversationId: string, kind: "hearsay" | "own"): void;
   /** After commit: a change was applied (or confirmed) in the notes of this Agent's owner, which may have left a room nearly full. */
@@ -398,13 +398,13 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
       disarm(job);
       void enqueueIfNew(job);
     },
-    tidy(agentId, conversationId, upTo, signal, started) {
+    tidy(agentId, conversationId, upTo, signal, started, after = 0) {
       // Use the very same queue and slot. pump claims synchronously, so a reply never queues behind another job
       // or waits for a slot to open. A job waiting already can still take in the later place when its turn comes.
       const queued = waiting.find((j) => j.kind === "summary" && j.agentId === agentId && j.conversationId === conversationId);
       if (queued?.kind === "summary") queued.upTo = Math.max(queued.upTo, upTo);
       if (closed || queued || running.has(agentId) || running.size >= MAX_REVIEWS_AT_ONCE) return Promise.resolve("busy");
-      return new Promise((done) => enqueue({ kind: "summary", agentId, conversationId, upTo, waiting: { stop: signal, started, outcome: null, done } }));
+      return new Promise((done) => enqueue({ kind: "summary", agentId, conversationId, upTo, waiting: { after, stop: signal, started, outcome: null, done } }));
     },
     summarise(agentId, conversationId, upTo) {
       enqueue({ kind: "summary", agentId, conversationId, upTo });

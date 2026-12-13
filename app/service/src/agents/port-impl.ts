@@ -2153,7 +2153,7 @@ export class DbAgentPort implements AgentPort {
         mine.gist = await memory.tidy(run.agentId, run.conversationId, loaded.leftOut.to, stop.signal, (upto) => {
           working = upto;
           announce("gist", upto);
-        });
+        }, loaded.history.lower);
       } catch {
         mine.gist = "failed";
         log.warn({ code: "summary_failed" }, "the reply continues with the earlier summary");

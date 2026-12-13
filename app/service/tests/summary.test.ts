@@ -736,6 +736,22 @@ describe("in a group", () => {
     expect((await summaryOf(w.g, w.agent.id))!.items).toEqual(saidAs(SAID, { p1: w.v.id, p2: w.m.id }));
   });
 
+  it("the foreground writer starts after the asker joined even when an older gist belongs to the pair", async () => {
+    const w = await groupWorld("newread", 0);
+    const early = await seed(w.g, [w.v.id, w.m.id], Array.from({ length: 12 }, (_, i) => long(i, "early")));
+    await storeSummary(w.g, w.agent.id, early[0]!, early[1]!, { 说过的事: [{ said_by: null, text: "early" }] });
+    const asker = await signUp(app, "lateask");
+    await befriend(app, w.v, asker);
+    await addMember(w.v, w.g, asker.id);
+    const boundary = await joinedSeq(w.g, asker.id);
+    await seed(w.g, [w.v.id, w.m.id], Array.from({ length: 100 }, (_, i) => long(i)));
+    await say(asker, w.g, `@${w.agent.handle} 好`);
+    await reply("好", ANSWER);
+    expect(summaryCalls().length).toBe(1);
+    expect(textOf(summaryCalls()[0]!).includes("early")).toBe(false);
+    expect((await summaryOf(w.g, w.agent.id))!.from).toBeGreaterThan(boundary);
+  });
+
   it("a newcomer asks: a summary covering anything at or before their joining is not shown, nothing from before it is", async () => {
     const w = await groupWorld("ge", 0);
     const agentJoined = await joinedSeq(w.g, w.agent.id);
