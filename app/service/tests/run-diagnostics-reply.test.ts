@@ -34,7 +34,7 @@ function worker(pool: Db, remove = false) {
   return createAgentWorker({ port, models, runTimeoutMs: config.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config.tools });
 }
 
-async function conversation(catalogue: boolean, newest = 1000) {
+async function conversation(catalogue: boolean, newest = 1000, reasoning: "max" | "none" = "max") {
   const owner = await signUp(app, "history");
   const name = "test-window";
   const original = hints.modelHints;
@@ -44,7 +44,7 @@ async function conversation(catalogue: boolean, newest = 1000) {
   const saved = await api(app, owner, "POST", "/api/providers", providerBody({ models: [{ name, reasoning: true, reasoningLevels: ["max"], tools: true }] }));
   expect(saved.status).toBe(201);
   const model = { source: "provider", providerId: saved.json.id, model: name };
-  const agent = await mustCreateAgent(app, owner, { model, reasoning: "max", persona: "1" });
+  const agent = await mustCreateAgent(app, owner, { model, reasoning, persona: "1" });
   const conv = agent.conversationId;
   // Exactly eleven history entries. Consecutive messages merge, so counting the model's turns would pass the small
   // case accidentally and fail the large one. Store the first ten without queuing ten calls of their own.
@@ -59,15 +59,23 @@ const queue = async (catalogue: boolean) => (await conversation(catalogue)).id;
 const read = async (id: string) => (await db.query("select diagnostics from agent_runs where id = $1", [id])).rows[0].diagnostics;
 
 describe("what the reply was shown", () => {
-  it("a refusal that first uncovers a gap runs the ordinary writer before the second request", async () => {
-    const { id, conv } = await conversation(false, 100);
+  it.each([
+    { late: false, what: "runs the writer before the second request" },
+    { late: true, what: "still sends the smaller request without the gist when the writer uses up the reply's time" },
+  ])("a refusal that first uncovers a gap $what", async ({ late }) => {
+    const { id, conv } = await conversation(false, 100, late ? "none" : "max");
     const { config, blobs, conversations, reads } = app.deps;
     // Between the two budgets: five exchanges that all fit at first. Only the smaller preview has
     // an uncovered answer. The same admission must buy the reply after that preview and the new one.
-    await db.query(`update messages set body = jsonb_set(body, '{text}', to_jsonb(repeat('字', 400))),
+    await db.query(`update messages set body = jsonb_set(body, '{text}', to_jsonb(repeat('字', $3::int))),
                      sender_id = case when seq % 2 = 0 then (select agent_id from agent_runs where id = $2) else sender_id end
-                    where conversation_id = $1 and seq < (select covers_seq from agent_runs where id = $2) and kind = 'text'`, [conv, id]);
-    const tidy = vi.fn(async () => "busy" as const);
+                    where conversation_id = $1 and seq < (select covers_seq from agent_runs where id = $2) and kind = 'text'`, [conv, id, late ? 800 : 400]);
+    // The tool-free reply without thinking has only the ordinary clock. Advance it inside
+    // the writer alone, after the refusal and the smaller preview, without a real wait.
+    const tidy = vi.fn(async () => {
+      if (late) vi.spyOn(Date, "now").mockReturnValue(Date.now() + config.agentRunTimeoutMs + 1);
+      return "busy" as const;
+    });
     const memory = { tidy, noted: vi.fn(), summarise: vi.fn() };
     const port = createAgentPort({ db: app.deps.db, config, blobs, conversations, reads, realtime: app.realtime, log: app.log, memory });
     const admit = vi.spyOn(admission, "admitRun");
@@ -84,7 +92,7 @@ describe("what the reply was shown", () => {
     await worker.runOnce();
     expect(counts).toEqual([0, 1]);
     expect(admit.mock.calls.length).toBe(1);
-    await vi.waitFor(async () => expect(await read(id)).toMatchObject({ window_retry: true, window_tokens: 8000, gist_outcome: "busy" }));
+    await vi.waitFor(async () => expect(await read(id)).toMatchObject({ window_retry: true, window_tokens: 8000, summary_carried: false, gist_outcome: late ? "timeout" : "busy" }));
   });
 
   it.each([false, true])("rebuilds once on one provider admission and settles once even if refused again (%s)", async (again) => {

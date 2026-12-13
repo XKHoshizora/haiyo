@@ -996,6 +996,8 @@ interface WindowRetry {
   basis: PlanBasis;
   covers: number;
   smaller: ResolvedRun;
+  deadline: number;
+  tidyMs: number;
 }
 
 /**
@@ -2111,11 +2113,11 @@ export class DbAgentPort implements AgentPort {
       return read();
     });
     let opened = await preview();
-    if ("loaded" in opened && await this.tidy(run, mine, opened.loaded, closing)) opened = await preview();
+    if ("loaded" in opened && await this.tidy(run, mine, opened.loaded, closing, retry)) opened = await preview();
     return this.afterPlan(run, opened, mine, closing, retry);
   }
 
-  private async tidy(run: RunTicket, mine: RunFlags, loaded: LoadedContext, closing?: AbortSignal, rendered?: BuiltContext): Promise<boolean> {
+  private async tidy(run: RunTicket, mine: RunFlags, loaded: LoadedContext, closing?: AbortSignal, retry?: WindowRetry, rendered?: BuiltContext): Promise<boolean> {
     const { memory, log } = this.deps;
     // The writer takes the conversation and Agent locks too. The preview MUST have committed before asking it,
     // and none of the preview's files or estimates may be admitted afterwards. This second reading is part of
@@ -2123,7 +2125,11 @@ export class DbAgentPort implements AgentPort {
     if (loaded.history && (loaded.leftOut || rendered) && mine.gist === undefined && !mine.stop && !closing?.aborted) {
       // Start the memory call's ordinary clock here. It includes getting the slot and admission. An abort
       // signal asks the writer to stop, but only racing the work ends our wait if the writer never answers.
-      const deadline = AbortSignal.timeout(this.deps.config.agentRunTimeoutMs);
+      // The first preview ran before the reply clock started. On a refusal it is already
+      // running: never wait for a writer past that clock, even if its own would allow it.
+      const started = Date.now();
+      const limit = this.deps.config.agentRunTimeoutMs;
+      const deadline = AbortSignal.timeout(retry ? Math.max(0, Math.min(limit, retry.deadline - started)) : limit);
       const stop = new AbortController();
       mine.tidying = stop;
       const signal = AbortSignal.any(closing ? [stop.signal, deadline, closing] : [stop.signal, deadline]);
@@ -2165,6 +2171,17 @@ export class DbAgentPort implements AgentPort {
         log.warn({ code: "summary_failed" }, "the reply continues with the earlier summary");
       } finally {
         delete mine.tidying;
+        if (retry) {
+          // Only this optional wait is outside the reply's allowance. A writer can return
+          // after the clock ran out but before its timer fired. Even then, read the plan
+          // without a gist: a late write is for a future reply, never a reason to lose this one.
+          const ended = Date.now();
+          retry.tidyMs += Math.max(0, ended - started);
+          if (ended >= retry.deadline || deadline.aborted) {
+            mine.gist = "timeout";
+            mine.skipSummary = true;
+          }
+        }
         // The writer reports the place of the bounded window it actually claimed. Only a committed write
         // settles the line there. A failed attempt removes the provisional line and leaves any old one alone.
         if (working !== null) {
@@ -2692,7 +2709,7 @@ export class DbAgentPort implements AgentPort {
     // Occasionally only the bytes (never read with a lock held) uncover a gap. It is still a preview: nothing
     // has been admitted yet. At most one such restart, since tidy sets mine.gist even when it could do nothing.
     if (loaded.afterFiles && !loaded.leftOut && loaded.history?.gap && !mine.stop) {
-      if (await this.tidy(run, mine, loaded, closing, context)) return this.beginOnce(run, closing, retry);
+      if (await this.tidy(run, mine, loaded, closing, retry, context)) return this.beginOnce(run, closing, retry);
       diagnostics.summary_backlog = first.loaded.leftOut?.messages ?? 0;
     }
     if (loaded.history) {
@@ -3042,15 +3059,15 @@ export class DbAgentPort implements AgentPort {
     // A refusal buys a second preview on the same admission. Its size belongs to this
     // attempt alone until the provider actually finishes the first request at that size.
     // A failed preview, stop or second refusal must leave other replies' plans alone.
-    const retryWindow = smaller ? async () => {
-      const prepared = await this.beginOnce(run, closing, { prepared: result.prepared, basis: first.basis, covers, smaller });
+    const retryWindow = smaller ? async (deadline: number) => {
+      const prepared = await this.beginOnce(run, closing, { prepared: result.prepared, basis: first.basis, covers, smaller, deadline, tidyMs: 0 });
       return prepared === STALE_PLAN ? BUSY : prepared;
     } : undefined;
     // A stamp is an entry before merging. Stamps themselves carry what people wrote and files they sent.
     return {
       ...result.prepared,
       ...(retryWindow ? { retryWindow } : {}),
-      ...(retryOf ? { rememberWindow: () => this.windows.remember(resolved) } : {}),
+      ...(retry ? { tidyMs: retry.tidyMs, rememberWindow: () => this.windows.remember(resolved) } : {}),
       diagnostics: { record: diagnostics, entries: context.stamps.length, drawing: removed?.draw ? "removed_for_room" : offer?.draw ? "offered" : "unavailable" },
     };
   }

@@ -27,7 +27,10 @@ export interface Prepared {
   readonly diagnostics?: { record: RunDiagnostics; entries: number; drawing: "unavailable" | "removed_for_room" | "offered" };
   /** A first length refusal can teach a guessed route a smaller window. Plan again on the same
    * admission, before any output, and give that one retry precedence over lowering replay. */
-  readonly retryWindow?: () => Promise<Prepared | RunEnd>;
+  readonly retryWindow?: (deadline: number) => Promise<Prepared | RunEnd>;
+  /** On a length retry only: time spent waiting for the optional writer, on its own clock
+   * just as it was before the first request. The refusal and the rest of planning still count. */
+  readonly tidyMs?: number;
   /** Only the first successful finish of the smaller request teaches the route. Later tool
    * rounds and posting the answer have no bearing on whether that request fitted. */
   readonly rememberWindow?: () => void;

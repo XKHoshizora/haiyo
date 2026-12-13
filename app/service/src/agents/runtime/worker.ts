@@ -746,7 +746,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
    * and start the reply on the smaller plan, which may offer a different set of tools. Keep the original
    * clocks and admission. Returning through this same path a second time cannot ask for another plan.
    */
-  async function retryWindow(run: RunTicket, prepared: Prepared, shutdown: AbortSignal, start: number): Promise<boolean> {
+  async function retryWindow(run: RunTicket, prepared: Prepared, shutdown: AbortSignal, start: number, deadline: number): Promise<boolean> {
     if (!prepared.retryWindow || shutdown.aborted) return false;
     // The refusal closed the stream and its stop poll. A stop seen in the gap before rebuilding
     // belongs to this reply: returning false would leave the caller to settle the upstream failure.
@@ -756,14 +756,14 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     }
     let smaller;
     try {
-      smaller = await prepared.retryWindow();
+      smaller = await prepared.retryWindow(deadline);
     } catch {
       if (shutdown.aborted) await release(run);
       else await finish(run, BUSY, null, NOTHING);
       return true;
     }
     if (isRunEnd(smaller)) await finish(run, smaller, null, NOTHING);
-    else await answer(run, smaller, shutdown, start, true);
+    else await answer(run, smaller, shutdown, start + (smaller.tidyMs ?? 0), true);
     return true;
   }
 
@@ -776,7 +776,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     const limit = mayThink(prepared.call) ? ceilingMs : opts.runTimeoutMs;
     const remaining = retried ? Math.max(0, start + limit - Date.now()) : limit;
     const round = await call(run, prepared.call, (kind, delta) => out.add(kind, delta), shutdown, remaining, prepared.diagnostics, !retried && prepared.retryWindow !== undefined);
-    if (!retried && round.inputTooLong && (await retryWindow(run, prepared, shutdown, start))) return;
+    if (!retried && round.inputTooLong && (await retryWindow(run, prepared, shutdown, start, start + limit))) return;
     if (round.finished && !round.failure && !round.why) prepared.rememberWindow?.();
     const usage = round.finished?.usage ?? null;
     // A call never made (a stop or pause landed between `begin` and it) costs nothing, not even its input.
@@ -979,7 +979,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       );
       if (!plain && steps.length === 0) {
         if (round.finished && !round.failure && !round.why) prepared.rememberWindow?.();
-        if (!retried && round.inputTooLong && (await retryWindow(run, prepared, shutdown, start))) return;
+        if (!retried && round.inputTooLong && (await retryWindow(run, prepared, shutdown, start, patient ? Math.min(ceiling, deadline) : deadline))) return;
       }
       if (patient) deadline += Date.now() - calledAt;
       const { finished } = round;
