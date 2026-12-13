@@ -13,6 +13,7 @@ import { noneTriggered, overLaneLimit, queueRun, toldSince, type RunLimits, type
 import { lockAgent, type AgentRow } from "../store.ts";
 import { judgeable, judgedAgentIds, mayAnswerUnasked, NOBODY, optionsFor, PICK, quietKey, requestFor, type Flaggable, type JudgeRequest, type Option } from "./candidates.ts";
 import { listenersFor, writeFlags, type MemoryFlag } from "./listeners.ts";
+import { topOption } from "./occasion.ts";
 import { decidedAlready, lockStates, othersSinceSurcharge, saveState, stampJudged } from "./state.ts";
 import { afterProactive, afterQuiet, thresholdNow, type GroupState } from "./threshold.ts";
 
@@ -206,12 +207,6 @@ export async function countJudgement(db: Db, day: string): Promise<void> {
   await db.query("insert into judge_usage (day, calls) values ($1::date, 1) on conflict (day) do update set calls = judge_usage.calls + 1", [day]);
 }
 
-/**
- * What the probabilities of a pick over the options asked add up to, at least and at most, to count: a choice's sum to 1,
- * and an answer far from that is no answer.
- */
-const PICK_SUM = { min: 0.9, max: 1.1 } as const;
-
 /** What the judgement said that counts: the winner of the pick, if any, and each quiet answer by Agent. */
 interface Answered {
   winner: { option: Option; p: number } | null;
@@ -230,18 +225,8 @@ function answered(options: readonly Option[], answers: ReadonlyMap<string, Answe
     const a = asked.has(quietKey(o)) ? answers.get(quietKey(o)) : undefined;
     if (a?.type === "noul") quiet.set(o.agentId, a.p);
   }
-  const pick = answers.get(PICK);
-  if (pick?.type !== "choice") return { winner: null, quiet, partial: true };
-  const p = pick.probabilities;
-  if (!p.has(NOBODY) || options.some((o) => !p.has(o.key))) return { winner: null, quiet, partial: true };
-  const sum = options.reduce((total, o) => total + p.get(o.key)!, p.get(NOBODY)!);
-  if (!(sum >= PICK_SUM.min && sum <= PICK_SUM.max)) return { winner: null, quiet, partial: true };
-  let winner: Answered["winner"] = null;
-  for (const option of options) {
-    const probability = p.get(option.key)!;
-    if (winner === null || probability > winner.p) winner = { option, p: probability };
-  }
-  return { winner, quiet, partial: false };
+  const winner = topOption(options, answers.get(PICK), true);
+  return { winner, quiet, partial: winner === null };
 }
 
 interface Judged extends Answered {

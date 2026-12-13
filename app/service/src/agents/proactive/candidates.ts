@@ -55,6 +55,17 @@ export interface Option {
   description: string;
 }
 
+/** The same measured question whether the latest line is someone's message or a notice. Keep the
+ * descriptions, including nobody's, with the question: only what is in the record changes. */
+export function pickQuestion(options: readonly Option[]): Question {
+  return {
+    key: PICK,
+    type: "choice",
+    instructions: PICK_INSTRUCTIONS,
+    options: Object.fromEntries([...options.map((o) => [o.key, o.description]), [NOBODY, NOBODY_DESCRIPTION]]),
+  };
+}
+
 /** The key of option `o`'s quiet question. */
 export const quietKey = (o: Pick<Option, "key">): string => `q_${o.key}`;
 
@@ -230,12 +241,7 @@ export async function requestFor(
   const questions: Question[] = [];
   if (options.length > 0) {
     const spoke = new Set(rows.map((r) => r.sender_id));
-    questions.push({
-      key: PICK,
-      type: "choice",
-      instructions: PICK_INSTRUCTIONS,
-      options: Object.fromEntries([...options.map((o) => [o.key, o.description]), [NOBODY, NOBODY_DESCRIPTION]]),
-    });
+    questions.push(pickQuestion(options));
     for (const o of options) if (spoke.has(o.agentId)) questions.push({ key: quietKey(o), type: "noul", instructions: quietInstructions(o.name) });
   }
   const flaggable = await listenerQuestions(q, rows, judged, listeners);
