@@ -272,6 +272,19 @@ export class ReplyWindows {
     return held.size < model.contextTokens ? resized(config, model, held.size) : model;
   }
 
+  /** For this reply alone, plan every reading at the smaller size. Another reply may have
+   * succeeded at an even smaller one in the meantime. An owner's saved size still wins. */
+  forRetry(smaller: ResolvedRun): Pick<ReplyWindows, "start"> {
+    return {
+      start: (config, model) => {
+        const current = this.start(config, model);
+        return guessed(current) && routeOf(current.call) === routeOf(smaller.call) && smaller.contextTokens < current.contextTokens
+          ? resized(config, current, smaller.contextTokens)
+          : current;
+      },
+    };
+  }
+
   remember(model: ResolvedRun): void {
     if (!guessed(model)) return;
     const route = routeOf(model.call);
@@ -321,7 +334,7 @@ export async function resolveForRun(
   q: Queryable,
   config: Parameters<typeof resolveModel>[1],
   agent: Parameters<typeof resolveModel>[2],
-  windows?: ReplyWindows,
+  windows?: Pick<ReplyWindows, "start">,
 ): Promise<ResolvedRun | null> {
   const choice = agent.model;
   if (choice === null) return null;

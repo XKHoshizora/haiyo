@@ -28,6 +28,9 @@ export interface Prepared {
   /** A first length refusal can teach a guessed route a smaller window. Plan again on the same
    * admission, before any output, and give that one retry precedence over lowering replay. */
   readonly retryWindow?: () => Promise<Prepared | RunEnd>;
+  /** Only the first successful finish of the smaller request teaches the route. Later tool
+   * rounds and posting the answer have no bearing on whether that request fitted. */
+  readonly rememberWindow?: () => void;
   /** Holds a provider's key in plaintext: hand it to the gateway and nowhere else. Never carries `tools` itself. */
   readonly call: Omit<ModelCall, "signal">;
   /**

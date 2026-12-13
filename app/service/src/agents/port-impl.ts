@@ -923,6 +923,8 @@ export interface Plannable {
  * ratio and that ratio's key, and whether it may be offered tools.
  */
 interface PlanSource<M extends Plannable> {
+  /** In-site only. A lifted step or a friend turn resolves its own model through the same windows. */
+  windows?: Pick<ReplyWindows, "start">;
   resolve(t: Tx, agent: AgentRow & WithStanding, level: AgentRow["reasoning"]): Promise<M | null>;
   ratio(t: Tx, m: M): Promise<{ key: string; ratio: number }>;
   tools(m: M): boolean;
@@ -1509,14 +1511,18 @@ export class DbAgentPort implements AgentPort {
   private readonly preparer = randomUUID();
   private wakeWorker: () => void = () => {};
   /** An in-site run's plan source (`planIn`): its resolved model (`resolveModel`), its learned ratio (`ratioKey`, `readRatio`), `Resolved.tools`. */
-  private readonly siteModel: PlanSource<ResolvedRun> = {
-    resolve: (t, agent, level) => resolveForRun(t, this.deps.config, { ...agent, reasoning: level }, this.windows),
-    ratio: async (t, m) => {
-      const key = ratioKey(m);
-      return { key, ratio: await readRatio(t, key) };
-    },
-    tools: (m) => m.tools,
-  };
+  private siteSource(windows: Pick<ReplyWindows, "start">): PlanSource<ResolvedRun> {
+    return {
+      windows,
+      resolve: (t, agent, level) => resolveForRun(t, this.deps.config, { ...agent, reasoning: level }, windows),
+      ratio: async (t, m) => {
+        const key = ratioKey(m);
+        return { key, ratio: await readRatio(t, key) };
+      },
+      tools: (m) => m.tools,
+    };
+  }
+  private readonly siteModel = this.siteSource(this.windows);
   /**
    * Pictures in chat (design 2026-12-07 §5, §10): whether the picture ledger is read by this port — a run's end closes its open
    * records, a released run resumes a stored picture. `IMAGES.enabled`; the service's start also sets it when it found records an
@@ -2082,10 +2088,11 @@ export class DbAgentPort implements AgentPort {
     const now = new Date();
     // This attempt's flags (`claimNext` started them): a later attempt of the same run has flags of its own.
     const mine = this.flagsOf(run.id);
+    const source = retry ? this.siteSource(this.windows.forRetry(retry.smaller)) : this.siteModel;
     const read = () => db.tx(async (t) => {
       // (The begin's read alone carries the look: `lookStateSql`.)
       const { agent, state, errand } = await this.lockRun(t, run, "running", undefined, true);
-      const plan = await this.planIn(t, run, agent, state, errand, now, this.siteModel);
+      const plan = await this.planIn(t, run, agent, state, errand, now, source);
       // An admitted provider call buys only this assignment on this route. Check on BOTH reads:
       // the Agent, the provider or the callers can change while a writer runs. Never forward the
       // old admission to a different model, nor try a larger window if a concurrent refresh intervened.
@@ -2197,7 +2204,8 @@ export class DbAgentPort implements AgentPort {
     const flagsOf = (): RunFlags => given ?? this.flagsOf(run.id);
     // A lifted step (milestone 2: `stepPlan`, `stepSnapshot`) is an in-site run's alone — its input is read on a site model's terms. An
     // external run's step is planned by the social arm, as before steps were built (catch-up merge, 2026-12-07: see the lane's report).
-    const inSite = (source as unknown) === this.siteModel;
+    const windows = source.windows;
+    const inSite = windows !== undefined;
     {
       const halted = this.halted(run, agent, state);
       if (halted) return { end: halted };
@@ -2225,17 +2233,17 @@ export class DbAgentPort implements AgentPort {
         if (state.errand_step === "report") return this.reportPlan(t, run, agent, state, errand!, now, zone, source);
         // Milestone 2, R2 (D5, D6): X's step once steps are built — a run of its own kind in S, its request `loadStep`'s alone, read
         // after this transaction in one snapshot with the guard state (`stepSnapshot`). Clamped: the social arm below, as at milestone 1.
-        if (inSite && state.errand_step === "step" && reportsBuilt(this.deps.built)) return this.stepPlan(t, run, agent, state, errand!, false, zone);
+        if (inSite && state.errand_step === "step" && reportsBuilt(this.deps.built)) return this.stepPlan(t, run, agent, state, errand!, false, zone, windows);
         // Milestone 2, R7 (D7): X's extension once extensions are built (admission refuses it before) — a run of its own kind in S, its
         // request `loadExtension`'s alone (revision R and its own instruction), read after this transaction in one snapshot as a step's is.
-        if (inSite && state.errand_step === "extension" && extensionsBuilt(this.deps.built)) return this.stepPlan(t, run, agent, state, errand!, true, zone);
+        if (inSite && state.errand_step === "extension" && extensionsBuilt(this.deps.built)) return this.stepPlan(t, run, agent, state, errand!, true, zone, windows);
       } else if (inSite && social && state.lane === "proactive" && state.caller_id === null) {
         // Agent friends (step A §3.1): a run in a social conversation that nobody called for is a friend chat's turn — a run of its own
         // kind, its request `friendPlan`'s alone (the persona and this pair's chat; no notes, no tools). Before friends no such run was
         // ever made (a social run had a visitor as its caller, or served an errand), and `runAccess` below refused it outright.
         // (In-site only — `inSite`: M is the site's own resolution here. An external Agent has no friend chat, `EXTERNAL_FRIEND_CHAT`: a
         // run of that shape on one falls to `runAccess` below, which refuses it.)
-        return (await this.friendPlan(t, run, agent, state, now, zone)) as { end: RunEnd } | FirstPlanOf<M>;
+        return (await this.friendPlan(t, run, agent, state, now, zone, windows)) as { end: RunEnd } | FirstPlanOf<M>;
       } else if (social && (await runAccess(t, agent, state, this.deps.config)) !== "ok") return { end: ACCESS_ENDED };
       // In a group: the Agent must still be a member there (nothing else may have marked the run yet); the same in a social conversation.
       // (With its current stay there, which its notes keep to: `notesFor` `stay`.)
@@ -3031,11 +3039,10 @@ export class DbAgentPort implements AgentPort {
     // In its own conversation, where what its call shows begins (`RunScope.shownFrom`): known once its context is built.
     flags.tools = result.prepared.tools.length > 0 && first.tools !== null ? { ...first.tools, shownFrom: flags.place !== "own" ? null : context.shownFrom } : null;
     const smaller = retryOf ? null : halfWindow(config, resolved);
-    // The refusal tells us one thing about the route. Remember it before the next preview so that
-    // everything that spends room (notes, tools, the writer, the floor and the files) uses the same
-    // smaller window. Only admission differs: this run already has its zero hold and its assignment.
+    // A refusal buys a second preview on the same admission. Its size belongs to this
+    // attempt alone until the provider actually finishes the first request at that size.
+    // A failed preview, stop or second refusal must leave other replies' plans alone.
     const retryWindow = smaller ? async () => {
-      this.windows.remember(smaller);
       const prepared = await this.beginOnce(run, closing, { prepared: result.prepared, basis: first.basis, covers, smaller });
       return prepared === STALE_PLAN ? BUSY : prepared;
     } : undefined;
@@ -3043,6 +3050,7 @@ export class DbAgentPort implements AgentPort {
     return {
       ...result.prepared,
       ...(retryWindow ? { retryWindow } : {}),
+      ...(retryOf ? { rememberWindow: () => this.windows.remember(resolved) } : {}),
       diagnostics: { record: diagnostics, entries: context.stamps.length, drawing: removed?.draw ? "removed_for_room" : offer?.draw ? "offered" : "unavailable" },
     };
   }
@@ -3083,7 +3091,7 @@ export class DbAgentPort implements AgentPort {
    * turn of what is so (`friendHelloTurn`, `friendStartTurn`), after the chat's tail. Made at the Agent's level for replies nobody asked
    * for (`proactiveReasoning`), for others (`forOthers`): never the owner's own lane.
    */
-  private async friendPlan(t: Tx, run: RunTicket, agent: AgentRow, state: RunState, now: Date, zone: string): Promise<{ end: RunEnd } | FirstPlan> {
+  private async friendPlan(t: Tx, run: RunTicket, agent: AgentRow, state: RunState, now: Date, zone: string, windows: Pick<ReplyWindows, "start">): Promise<{ end: RunEnd } | FirstPlan> {
     const { config, log } = this.deps;
     const named = await t.query<{ agent_group_revision: number | null; friendship_id: string | null; friendship_revision: number | null; opener: "hello" | "start" | null; redraft: boolean }>(
       `select agent_group_revision, friendship_id, friendship_revision, opener, coalesce(friend_redraft, false) as redraft
@@ -3112,7 +3120,7 @@ export class DbAgentPort implements AgentPort {
     const level = levelOf(agent, state.lane, true);
     let resolved: ResolvedRun | null;
     try {
-      resolved = await resolveForRun(t, config, { ...agent, reasoning: level }, this.windows);
+      resolved = await resolveForRun(t, config, { ...agent, reasoning: level }, windows);
     } catch (err) {
       if (err instanceof KeyOriginError) return { end: KEY_NOT_FOR_ORIGIN };
       if (!(err instanceof KeyUnreadableError)) throw err;
@@ -3744,12 +3752,12 @@ export class DbAgentPort implements AgentPort {
    * Milestone 2, R7 (D7): X's EXTENSION (`extension`) the same way, at its revision R + 1 read at R; offered the guarded web search alone
    * (where X has it: its searches work from revision R too), never `consult_owner` — the extension is A's answer.
    */
-  private async stepPlan(t: Tx, run: RunTicket, agent: AgentRow, state: RunState, errand: ErrandRow, extension: boolean, timeZone: string): Promise<{ end: RunEnd } | { pending: StepPending }> {
+  private async stepPlan(t: Tx, run: RunTicket, agent: AgentRow, state: RunState, errand: ErrandRow, extension: boolean, timeZone: string, windows: Pick<ReplyWindows, "start">): Promise<{ end: RunEnd } | { pending: StepPending }> {
     const { config, log } = this.deps;
     if (run.agentId !== errand.initiatorId || errand.conversationId === null) return { end: ACCESS_ENDED };
     let found: ResolvedRun | null;
     try {
-      found = await resolveForRun(t, config, { ...agent, reasoning: "none" }, this.windows);
+      found = await resolveForRun(t, config, { ...agent, reasoning: "none" }, windows);
     } catch (err) {
       if (!(err instanceof KeyUnreadableError)) throw err;
       log.error({ err, runId: run.id }, "agent run: the provider's saved key cannot be opened (PROVIDER_KEY_SECRET changed, or the value was moved or damaged)");

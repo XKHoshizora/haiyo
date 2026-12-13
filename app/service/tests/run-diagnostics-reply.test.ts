@@ -6,6 +6,7 @@ import type { Db } from "../src/db.ts";
 import * as admission from "../src/metering/admit.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { InputTooLong, type ModelGateway } from "../src/models/gateway.ts";
+import { ReplyWindows } from "../src/models/resolve.ts";
 import * as hints from "../src/providers/hints.ts";
 import { api, signUp } from "./helpers/actors.ts";
 import { latestRunId, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -93,11 +94,16 @@ describe("what the reply was shown", () => {
     const { config, blobs, conversations, reads } = app.deps;
     const port = createAgentPort({ db: app.deps.db, config, blobs, conversations, reads, realtime: app.realtime, log: app.log });
     const admit = vi.spyOn(admission, "admitRun");
+    // A second reply can start while the smaller request is still on the wire. That reply must
+    // see the old window until the provider has actually accepted a request at the new one.
+    const learned = vi.spyOn(ReplyWindows.prototype, "remember");
+    const writes: number[] = [];
     const limits: number[] = [];
     const counts: number[] = [];
     const holds: string[] = [];
     const models: Pick<ModelGateway, "stream"> = {
       async *stream(request) {
+        writes.push(learned.mock.calls.length);
         limits.push(request.maxOutputTokens);
         counts.push(request.messages.reduce((n, m) => n + m.parts.reduce((sum, p) => sum + (p.type === "text" ? p.text.length : 0), 0), 0));
         if (limits.length <= 2) holds.push((await db.query("select hold_micro from agent_runs where id = $1", [id])).rows[0].hold_micro);
@@ -111,6 +117,8 @@ describe("what the reply was shown", () => {
     expect(admit.mock.calls.length).toBe(1);
     expect(holds).toEqual(["0", "0"]);
     expect(limits).toEqual([9024, 5024]);
+    expect(writes).toEqual([0, 0]);
+    expect(learned.mock.calls.length).toBe(again ? 0 : 1);
     expect(counts[1]!).toBeLessThan(counts[0]!);
     const record = await vi.waitFor(async () => runDiagnostics.parse(await read(id)));
     expect(record).toMatchObject({ version: 4, gist_outcome: null, window_retry: true, window_tokens: 8000, output_cap: 5024, thinking_allowance: 2976 });

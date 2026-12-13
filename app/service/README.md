@@ -3371,7 +3371,7 @@ whether that address is its own (`override`).
   A coincidental choice becomes automatic too: the same size today, following the catalogue from now on. Down cannot
   tell those choices apart. A number typed afterwards stays fixed, including 16 000 or the exact number shown.
   A reply whose first request is refused for input length before any event can try once more at half an estimated
-  window (the fallback or a catalogue prefix). The refusal teaches this process the smaller size for that route for
+  window (the fallback or a catalogue prefix). Only a successful smaller request teaches this process that size for the route for
   six hours, up to 1 000 routes. The ordinary preview, writer and render run again for the same assignment and provider
   admission, still holding zero site funds. Only the estimate and file coverage are replaced. A site model uses its
   configured window and its original priced hold throughout.
