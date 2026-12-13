@@ -33,7 +33,7 @@ describe("the words of thinking back", () => {
     const ordinary = container.innerHTML;
     expect(screen.getByText("正在回复…")).toBeTruthy();
     expect(container.querySelector(".gist-divider, .msg-lookups")).toBeNull();
-    expect(ordinary.includes("回想")).toBe(false);
+    expect(ordinary.includes("整理前面")).toBe(false);
     rerender(view({ ...conv.run, activity: "gist" }));
     expect(container.innerHTML === ordinary).toBe(true);
   });
@@ -46,12 +46,12 @@ describe("the words of thinking back", () => {
       </StoreProvider>
     );
     const { rerender } = render(view("gist"));
-    expect(screen.getByText("正在回想前面的对话…")).toBeTruthy();
+    expect(screen.getByText("正在整理前面的对话…")).toBeTruthy();
     expect(screen.queryByText("正在回复…")).toBeNull();
     expect(activityLine("gist")).toBeNull();
     rerender(view());
     expect(screen.getByText("正在回复…")).toBeTruthy();
-    expect(screen.queryByText("正在回想前面的对话…")).toBeNull();
+    expect(screen.queryByText("正在整理前面的对话…")).toBeNull();
   });
 
   it("can say that the Agent thought back even when there was no lookup", () => {
@@ -60,7 +60,7 @@ describe("the words of thinking back", () => {
     const { container, rerender } = render(<ReplyLookups conv={conv} msg={msg} />);
     expect(container.innerHTML).toBe("");
     rerender(<ReplyLookups conv={conv} msg={msg} remembered />);
-    expect(screen.getByText("回想了前面的对话").tabIndex).toBe(-1);
+    expect(screen.getByText("整理了前面的对话").tabIndex).toBe(-1);
     expect(screen.queryByRole("button")).toBeNull();
   });
 
@@ -69,10 +69,10 @@ describe("the words of thinking back", () => {
     const msg = { id: "m", lookups: { search: 1 } };
     const { rerender } = render(<ReplyLookups conv={conv} msg={msg} remembered />);
     expect(screen.getByText("查了 1 次聊天记录")).toBeTruthy();
-    expect(screen.getByText("回想了前面的对话")).toBeTruthy();
+    expect(screen.getByText("整理了前面的对话")).toBeTruthy();
     expect(screen.queryByRole("button")).toBeNull();
     rerender(<ReplyLookups conv={conv} msg={{ ...msg, found: [{ conversationId: "c", seq: 1 }] }} remembered />);
     expect(screen.getByRole("button").textContent).toBe("查了 1 次聊天记录");
-    expect(screen.getByText("回想了前面的对话").closest("button, a, [role=button], [tabindex]")).toBeNull();
+    expect(screen.getByText("整理了前面的对话").closest("button, a, [role=button], [tabindex]")).toBeNull();
   });
 });

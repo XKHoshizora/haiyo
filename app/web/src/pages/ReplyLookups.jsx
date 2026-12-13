@@ -61,7 +61,7 @@ export function ReplyLookups({ msg, conv, onJump, remembered = false }) {
   const listed = pages.length > 0;
   // With pages to list, the web part of the line is their button; the rest of the line is as ever.
   const line = lookupLine(listed ? { ...msg.lookups, web: 0 } : msg.lookups);
-  const gist = remembered ? <p className="msg-lookups">回想了前面的对话</p> : null;
+  const gist = remembered ? <p className="msg-lookups">整理了前面的对话</p> : null;
   if (!line && !listed) return gist;
   // The words are its owner's, in its own conversation: never shown in a group, whatever the message carries.
   const words = conv.type === "agent" ? msg.queries ?? [] : [];

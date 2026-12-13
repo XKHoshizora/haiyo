@@ -100,7 +100,7 @@ const activityStatus = (activity) => {
 const REPLYING = Object.freeze({ label: "正在回复…", icon: "write" });
 // Thinking back belongs to the owner alone. It is a choice on the bubble in the Agent's own chat (`activity="gist"`),
 // deliberately absent from ACTIVITY_LINES: those are the activities a run can say to everyone, in a group too.
-const THINKING_BACK = Object.freeze({ label: "正在回想前面的对话…", icon: "think" });
+const THINKING_BACK = Object.freeze({ label: "正在整理前面的对话…", icon: "think" });
 
 /**
  * What the waiting box of a picture being drawn says under it, by how long it has been drawing (ui/pictureTiming.js `pictureStage`): what

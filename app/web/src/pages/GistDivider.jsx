@@ -1,15 +1,25 @@
 // The place up to which the Agent remembers the gist. Nothing is folded out of the history: even while the bubbles
 // draw together the list has exactly the same rows at the same places. Only the caller knows whether this is the
 // owner's chat and where the line goes. There is no view of the gist to open from here.
-import React, { useEffect } from "react";
+import React, { useEffect, useLayoutEffect, useRef } from "react";
 import { useMediaQuery } from "../ui/pointer.js";
 
 /** A child of the message list. `state`: working, then done (or the line goes away). Only the working words are
  * announced: one piece of text, never written again for a pulse of the mark or a pass of the light. */
 export function GistDivider({ state, agentName, ref }) {
   const working = state === "working";
+  const own = useRef(null);
+  // The line takes room of its own (styles.css). What the person is reading — the messages after it, down to the newest —
+  // stays where it is: the room opens upwards, by moving the scroll as much as the line added, before the first paint with
+  // it, and back when it goes away. Nothing moves when the list is too short to scroll.
+  useLayoutEffect(() => openRoom(own.current), []);
+  const both = (node) => {
+    own.current = node;
+    if (typeof ref === "function") ref(node);
+    else if (ref) ref.current = node;
+  };
   return (
-    <li ref={ref} className="gist-divider" role={working ? "status" : undefined} aria-live={working ? "polite" : undefined}>
+    <li ref={both} className="gist-divider" role={working ? "status" : undefined} aria-live={working ? "polite" : undefined}>
       <i className="gist-rail" aria-hidden="true" />
       <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
         <circle cx="12" cy="12" r="2.4" />
@@ -22,7 +32,7 @@ export function GistDivider({ state, agentName, ref }) {
           </g>
         )}
       </svg>
-      <span className="gist-words">{working ? "正在回想前面的对话" : <>更早的对话 · <bdi>{agentName}</bdi> 记住了大意</>}</span>
+      <span className="gist-words">{working ? "正在整理前面的对话" : <>前面的对话，<bdi>{agentName}</bdi> 已经整理好啦</>}</span>
       <i className="gist-rail" aria-hidden="true" />
     </li>
   );
@@ -67,7 +77,11 @@ function fade(list, divider, next) {
   ink.setAttribute("aria-hidden", "true");
   ink.classList.add("gist-leaving");
   list.insertBefore(ink, next);
-  setTimeout(() => ink.remove(), 240);
+  const close = openRoom(ink);
+  setTimeout(() => {
+    close?.();
+    ink.remove();
+  }, 240);
 }
 
 /**
@@ -124,4 +138,31 @@ export function useGistFold(list, divider, state) {
     }
     return stop;
   }, [list, divider, state, reduced]);
+}
+
+/**
+ * Moves the scroll by the room `line` (just put into the list) added, so the rows after it stay where they are; gives
+ * back the way to undo it for when the line is taken away. Nothing when no ancestor scrolls or the line added no room.
+ */
+function openRoom(line) {
+  const scroller = scrollerOf(line);
+  if (!line || !scroller) return undefined;
+  const before = line.previousElementSibling;
+  const after = line.nextElementSibling;
+  // What it added: from the end of the row before it to the start of the row after it, less the gap they had alone.
+  const added = before && after ? after.getBoundingClientRect().top - before.getBoundingClientRect().bottom - (parseFloat(getComputedStyle(line.parentElement).rowGap) || 0) : 0;
+  if (added <= 0) return undefined;
+  scroller.scrollTop += added;
+  return () => {
+    scroller.scrollTop -= added;
+  };
+}
+
+/** The nearest ancestor that scrolls up and down (the chat's list or what holds it); null when none does. */
+function scrollerOf(node) {
+  for (let el = node?.parentElement; el; el = el.parentElement) {
+    const flow = getComputedStyle(el).overflowY;
+    if ((flow === "auto" || flow === "scroll") && el.scrollHeight > el.clientHeight) return el;
+  }
+  return null;
 }

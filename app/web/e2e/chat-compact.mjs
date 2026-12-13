@@ -28,7 +28,7 @@ async function show(browser, width, theme, { reduced = false, fail = false } = {
   page.on("console", (event) => { if (["warning", "error"].includes(event.type())) errors++; });
   const url = new URL(`e2e/chat-compact.html?theme=${theme}`, server.resolvedUrls.local[0]).href;
   await page.goto(url);
-  check(page.url() === url && await page.title() === "回想前面的对话", "page identity");
+  check(page.url() === url && await page.title() === "整理前面的对话", "page identity");
   const list = page.locator(".messages");
   await list.locator(".streaming").waitFor();
   check(!await page.locator("vite-error-overlay").count(), "render");
@@ -42,7 +42,8 @@ async function show(browser, width, theme, { reduced = false, fail = false } = {
     const at = kept.getBoundingClientRect().top;
     window.still = top > 0;
     const sample = () => {
-      if (node.scrollTop !== top || kept.getBoundingClientRect().top !== at) window.still = false;
+      // The line takes room of its own, opened upwards: what the reader looks at (the rows after it) never moves.
+      if (Math.abs(kept.getBoundingClientRect().top - at) > 0.5) window.still = false;
       requestAnimationFrame(sample);
     };
     sample();

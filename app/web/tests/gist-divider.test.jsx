@@ -20,7 +20,7 @@ describe("the line between the messages", () => {
     render(line("working"));
     const status = screen.getByRole("status");
     expect(status.getAttribute("aria-live")).toBe("polite");
-    expect(status.textContent).toBe("正在回想前面的对话");
+    expect(status.textContent).toBe("正在整理前面的对话");
     expect(status.querySelector("svg").getAttribute("aria-hidden")).toBe("true");
     expect(status.querySelectorAll("circle")).toHaveLength(5);
     expect(screen.queryByRole("button")).toBeNull();
@@ -30,7 +30,7 @@ describe("the line between the messages", () => {
     const { container, rerender } = render(line("working"));
     const divider = screen.getByRole("status");
     rerender(line("done"));
-    expect(divider.textContent).toBe("更早的对话 · A 记住了大意");
+    expect(divider.textContent).toBe("前面的对话，A 已经整理好啦");
     expect(divider.querySelectorAll("circle")).toHaveLength(1);
     expect(divider.querySelector("svg").getAttribute("aria-hidden")).toBe("true");
     expect(divider.tabIndex).toBe(-1);
@@ -176,11 +176,11 @@ describe("gathering only the bubbles in sight above the line", () => {
     vi.spyOn(window, "matchMedia").mockImplementation((media) => ({ media, matches: media === "(prefers-reduced-motion: reduce)", addEventListener() {}, removeEventListener() {} }));
     const { list, phase, folded, still } = gathering();
     tick(550);
-    expect(screen.getByRole("status").textContent).toBe("正在回想前面的对话");
+    expect(screen.getByRole("status").textContent).toBe("正在整理前面的对话");
     expect(folded().some(Boolean)).toBe(false);
     expect(list.querySelector(".gist-band")).toBeNull();
     phase("done");
-    expect(list.querySelector(".gist-divider").textContent).toBe("更早的对话 · A 记住了大意");
+    expect(list.querySelector(".gist-divider").textContent).toBe("前面的对话，A 已经整理好啦");
     still();
   });
 });

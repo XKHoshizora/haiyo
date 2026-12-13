@@ -777,11 +777,13 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .msg-divider { align-self: stretch; display: flex; align-items: center; gap: 10px; color: var(--ink-2); font-size: 13px; }
 .msg-divider::before, .msg-divider::after { content: ""; flex: 1; height: 1px; background: var(--line-strong); }
 
-/* Thinking back (pages/GistDivider.jsx). A 24 px line centred on the existing 12 px gap: its two margins take
-   back its own height and the one extra gap. Putting it in, settling it and taking it away all leave every message
-   and the end of the scroll exactly where they were. The rails grow out from the words, never by sizing the list. */
+/* Tidying the earlier conversation (pages/GistDivider.jsx). A line of its own between two messages, with room above
+   and below like a date line (owner, 2026-12-13: the first version sat inside the existing 12 px gap and read as
+   cramped): 24 px tall, 6 px more on each side beside the list's own gaps. It takes real room in the list, so whoever
+   puts it in or takes it away keeps what the person is reading where it is (the chat view's own stay-put rule).
+   The rails grow out from the words, never by sizing the list. */
 .gist-divider {
-  position: relative; display: flex; align-items: center; gap: 8px; flex: 0 0 24px; margin: -18px 0;
+  position: relative; display: flex; align-items: center; gap: 8px; flex: 0 0 24px; margin: 6px 0;
   color: var(--ink-3); font-size: 12px; line-height: 1; pointer-events: none;
 }
 .gist-rail { flex: 1; height: 1px; background: var(--line-strong); position: relative; overflow: hidden; transform-origin: right; }
