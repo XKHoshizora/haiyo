@@ -48,26 +48,16 @@ export function NewGroupModal({ initialAgent, onClose }) {
   const single = chosen.length === 1;
   const people = chosen.filter((p) => !p.agent);
   const agents = chosen.filter((p) => p.agent);
-  const anchor = agents.find((p) => p.mine);
+  // The owner is a reader even when I did not pick them as a person. Use the name on the friendship
+  // card: the owner need not be in my contacts. Two Agents of one owner still bring only one reader.
+  const readers = new Map();
+  for (const a of agents) if (!a.mine) readers.set(a.ownerId, a.ownerName);
   // A remark belongs to me alone. It is useful in the search box, but the suggested title goes to everyone.
   const name = title ?? Array.from(chosen.slice(0, 3).map((p) => p.displayName).join("、")).slice(0, 60).join("");
 
-  // Keep the old writers' limits, even for a combination the other writer could take. In particular, never add
-  // an unpicked Agent of mine to make a pair of other people's Agents work, or silently drop a pick on a refresh.
-  const check = () => {
-    if (picked.length !== chosen.length) return "成员有变化，请重新选择。";
-    if (chosen.length < 2) return "";
-    if (people.length) {
-      if (agents.some((p) => !p.mine)) return "邀请好友时，请只选自己的 Agent。";
-      return chosen.length > 499 ? "群里最多 500 位成员，请少选几位。" : "";
-    }
-    if (!groups) return "请再选一位好友，和 Agent 一起建群。";
-    if (!anchor) return "请至少选一位自己的 Agent。";
-    const unavailable = agents.find((p) => p.external || p.operatorDisabled);
-    if (unavailable) return `${unavailable.name} 暂时不能加入，请换一位 Agent。`;
-    return chosen.length > 500 ? "最多选择 500 位 Agent，请少选几位。" : "";
-  };
-  const problem = check();
+  // A refresh can take a row away between picking and submitting. Never turn the remainder into a different
+  // group or a private chat. For a complete selection only the service can decide who may share the audience.
+  const problem = picked.length !== chosen.length ? "成员有变化，请重新选择。" : "";
   const toggle = (id) => {
     setError("");
     const ids = chosen.map((p) => p.id);
@@ -108,16 +98,13 @@ export function NewGroupModal({ initialAgent, onClose }) {
       focusInvalid();
       return;
     }
-    const ids = agents.map((a) => a.id);
     const result = await run(
       "create",
-      () => people.length
-        ? actions.createGroup(name.trim(), people.map((p) => p.id), ids)
-        : actions.createAgentGroup(anchor.id, ids.filter((id) => id !== anchor.id), name.trim()),
+      () => actions.createGroup(name.trim(), people.map((p) => p.id), agents.map((a) => a.id)),
       (e) => groupErrorText("create", e),
     );
     if (!result.ok) return;
-    openAgentChat(state, dispatch, actions, result.value.conversationId ?? result.value.id);
+    openAgentChat(state, dispatch, actions, result.value.id);
     onClose();
   };
 
@@ -136,6 +123,7 @@ export function NewGroupModal({ initialAgent, onClose }) {
             <input value={name} onChange={(e) => { setTitle(e.target.value); setError(""); }} autoComplete="off" />
           </Field>
         )}
+        {chosen.length >= 2 && readers.size > 0 && <p className="muted">{[...readers.values()].join("、")}也能看到群里的消息。</p>}
         <SearchField value={query} onChange={setQuery} label="搜索好友或 Agent" />
         {problem && <p className="field-msg" role="alert">{problem}</p>}
         <fieldset className="checks" disabled={busy !== null}>
