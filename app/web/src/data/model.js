@@ -378,15 +378,20 @@ function unreadAfterReading(conv, list, state, oldRead, newRead) {
  * A page around a search hit can beat the socket, even across a gap. When a push or my own send fills
  * that gap, advance also passes the messages already here. Their pushes will be duplicates. Walk back
  * through just that part of the sorted list, leaving out anything the seat's snapshot already counted.
+ * For a watcher, compare against `serverReadSeq` and only move `watchSeq` forward: the list already
+ * hides the mark while an optimistic `readSeq` is in flight (`watchSeq > readSeq`), and recording the
+ * newest unconfirmed change ensures a failed read after an intervening snapshot still brings it back.
  */
 function countArrivals(conv, list, state, after) {
   const floor = Math.max(after, conv.countedThrough ?? 0);
   if (conv.position <= floor) return;
+  const watching = watchesGroup(conv);
+  const read = watching ? conv.serverReadSeq : conv.readSeq;
   for (let i = list.length - 1; i >= 0 && list[i].seq > floor; i--) {
     const m = list[i];
-    if (m.seq > conv.position || !asksForAttention(conv, m, state, conv.readSeq)) continue;
-    if (watchesGroup(conv)) {
-      conv.watchSeq = m.seq;
+    if (m.seq > conv.position || !asksForAttention(conv, m, state, read)) continue;
+    if (watching) {
+      conv.watchSeq = Math.max(conv.watchSeq ?? 0, m.seq);
       return;
     }
     conv.unread++;
@@ -1553,11 +1558,26 @@ export function markReadDone(state, conversationId, confirmed) {
   return putConversation(state, backToConfirmedRead({ ...conv, readsInFlight }, state));
 }
 
-/** The shown read marker falls back to the one the service confirmed; what it covered counts as unread again. */
+/**
+ * The shown read marker falls back to the one the service confirmed; what it covered counts as unread
+ * again. For a watcher, keep `watchSeq` at least as high as both what was held (which may predate the
+ * held window) and any held change covered by the failed read, so the quiet mark returns either way.
+ */
 function backToConfirmedRead(conv, state) {
   if (conv.readSeq <= conv.serverReadSeq) return conv;
   const list = state.messages[conv.id] ?? [];
-  const unreadAgain = watchesGroup(conv) ? 0 : list.filter((m) => m.seq <= conv.readSeq && asksForAttention(conv, m, state, conv.serverReadSeq)).length;
+  if (watchesGroup(conv)) {
+    let watchSeq = conv.watchSeq ?? 0;
+    for (let i = list.length - 1; i >= 0 && list[i].seq > conv.serverReadSeq; i--) {
+      const m = list[i];
+      if (m.seq <= conv.readSeq && m.seq <= conv.position && asksForAttention(conv, m, state, conv.serverReadSeq)) {
+        watchSeq = Math.max(watchSeq, m.seq);
+        break;
+      }
+    }
+    return { ...conv, readSeq: conv.serverReadSeq, watchSeq };
+  }
+  const unreadAgain = list.filter((m) => m.seq <= conv.readSeq && asksForAttention(conv, m, state, conv.serverReadSeq)).length;
   return { ...conv, readSeq: conv.serverReadSeq, unread: conv.unread + unreadAgain };
 }
 

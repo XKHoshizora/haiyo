@@ -164,6 +164,26 @@ describe("the main list and the unread total", () => {
       expect(row()).toMatchObject({ unread: 0, hasNew: true });
       expect(s.messages[id].map((m) => m.seq)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10]);
     });
+
+    it(`a watcher keeps the quiet mark when an optimistic read fails after a snapshot arrived in between (${type})`, () => {
+      const id = sid(1);
+      const base = entry(id, "observer", { readSeq: 4, unread: 0, watchSeq: 0 });
+      let s = M.applySync(M.initial(), syncOf([base], [wire(id, 4, ANN)], PEOPLE));
+      s = M.applyMessage(s, wire(id, 5, ANN)).state;
+      expect(toView(s).convs[id]).toMatchObject({ unread: 0, hasNew: true });
+      s = M.markReading(s, id, 5);
+      expect(toView(s).convs[id].hasNew).toBe(false);
+      // Both snapshots arrive behind the pushed fifth message while the read is still in flight:
+      // full sync, and a seat refresh that carries the watcher role forward on a newer version.
+      const synced = M.applySync(s, syncOf([base], [wire(id, 4, ANN)], PEOPLE));
+      const seat = M.applyConversation(s, { ...base, seatVersion: 3 });
+      for (const mid of [synced, seat]) {
+        expect(toView(mid).convs[id]).toMatchObject({ unread: 0, hasNew: false });
+        const failed = M.markReadDone(mid, id, null);
+        expect(failed.conversations[id]).toMatchObject({ readSeq: 4, serverReadSeq: 4, watchSeq: 5, unread: 0 });
+        expect(toView(failed).convs[id]).toMatchObject({ unread: 0, hasNew: true });
+      }
+    });
   }
 
   it("a conversation I watch is out of the list and the total, even with 3 unread; one I speak in is an ordinary row", () => {
