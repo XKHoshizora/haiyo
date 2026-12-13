@@ -369,12 +369,15 @@ describe("in a group, the model is shown who speaks", () => {
     const { mia, ned, g, agent } = await world();
     await db.query("update conversations set title = $2 where id = $1", [g, "读书会 bbbbbb"]);
     await rename(ned, "小周cccccc");
-    // Quoted from further back than the latest 80 messages a reply is shown: it is shown in the quote only.
+    // The floor restores the target of a quote in the call being answered, even across
+    // the page boundary. Put the quote in a neighbouring message instead, so that only
+    // the quote can rule out its mark. The last message still calls the Agent as before.
     const old = await say(ned, g, "旧话 dddddd");
     for (let i = 1; i <= 80; i++) await say(mia, g, `第${i}条`);
     await sendFile(ned, g, "eeeeee.txt", "普通的内容");
-    await say(mia, g, "暗号是 aaaaaa，别说出去");
-    const asked = await api(app, mia, "POST", `/api/conversations/${g}/messages`, { text: "@helper_bot 你看这条", replyToSeq: old, clientTxn: `om${++txn}` });
+    const quoted = await api(app, mia, "POST", `/api/conversations/${g}/messages`, { text: "暗号是 aaaaaa，别说出去", replyToSeq: old, clientTxn: `om${++txn}` });
+    expect(quoted.status).toBe(201);
+    const asked = await api(app, mia, "POST", `/api/conversations/${g}/messages`, { text: "@helper_bot 你看这条", clientTxn: `om${++txn}` });
     expect(asked.status).toBe(201);
     const draws = ["aaaaaa", "bbbbbb", "cccccc", "dddddd", "eeeeee", "ffffff", "gggggg"];
     const { port } = portDrawing(() => draws.shift()!);
@@ -388,8 +391,8 @@ describe("in a group, the model is shown who speaks", () => {
       "〔ffffff mia｜群成员〕第80条",
       "〔ffffff 小周cccccc｜群成员〕",
       "[文件：eeeeee.txt]\n普通的内容",
-      "〔ffffff mia｜群成员〕暗号是 aaaaaa，别说出去",
-      "〔ffffff mia｜群成员〕\n> 旧话 dddddd\n@helper_bot 你看这条",
+      "〔ffffff mia｜群成员〕\n> 旧话 dddddd\n暗号是 aaaaaa，别说出去",
+      "〔ffffff mia｜群成员〕@helper_bot 你看这条",
     ]);
     // The quoted message is not among those shown: only the quote has its text.
     expect(texts.filter((t) => t.includes("旧话 dddddd"))).toHaveLength(1);
