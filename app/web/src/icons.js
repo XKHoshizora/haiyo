@@ -5,6 +5,7 @@ export {
   AtSign,
   AudioLines,
   Ban,
+  BellOff,
   Bot,
   Check,
   ChevronDown,

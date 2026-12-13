@@ -367,10 +367,17 @@ const attentionAfter = (c) => Math.max(c.joinedSeq ?? 0, c.attentionAfterSeq ?? 
 const asksForAttention = (conv, m, state, read) =>
   m.seq > Math.max(read, attentionAfter(conv)) && countsAsUnread(m, state.me?.id, state.socialOn, state.agentGroups);
 
-function unreadAfterReading(conv, list, state, oldRead, newRead) {
-  if (watchesGroup(conv) || newRead >= Math.max(conv.position, conv.countedThrough ?? 0)) return 0;
-  const nowRead = list.filter((m) => m.seq <= newRead && asksForAttention(conv, m, state, oldRead)).length;
-  return Math.max(0, conv.unread - nowRead);
+// Re-reading the words here would let a change of handle move a call from one person to another.
+// Like the service, count a message only once. Retain the confirmed numbers during an optimistic
+// read: a failed read may have covered more messages than this device holds, including an old call.
+const callsMe = (m, state) => m.mentions?.some((call) => call.id === state.me?.id);
+function afterRead(conv, list, state, oldRead, newRead) {
+  const clear = watchesGroup(conv) || newRead >= Math.max(conv.position, conv.countedThrough ?? 0);
+  const read = clear ? [] : list.filter((m) => m.seq <= newRead && asksForAttention(conv, m, state, oldRead));
+  return {
+    unread: clear ? 0 : Math.max(0, conv.unread - read.length),
+    ...(conv.muted ? { unreadMentions: clear ? 0 : Math.max(0, conv.unreadMentions - read.filter((m) => callsMe(m, state)).length) } : {}),
+  };
 }
 
 /**
@@ -390,6 +397,7 @@ function countArrivals(conv, list, state, after) {
       return;
     }
     conv.unread++;
+    if (conv.muted && callsMe(m, state)) conv.unreadMentions++;
   }
 }
 
@@ -400,9 +408,11 @@ function takeReading(conv, entry, list, state) {
   // An older sync gave a watcher a count. It can still say that something changed, never how many.
   const watching = watchesGroup(conv);
   conv.unread = watching ? 0 : entry.unread;
+  conv.unreadMentions = conv.muted && !watching ? entry.unreadMentions ?? 0 : 0;
   conv.watchSeq = watching ? entry.watchSeq ?? (entry.unread > 0 ? entry.lastSeq : 0) : 0;
   conv.countedThrough = entry.lastSeq;
-  if (conv.readSeq > entry.readSeq) conv.unread = unreadAfterReading(conv, list, state, entry.readSeq, conv.readSeq);
+  conv.hiddenUnread = null;
+  if (conv.readSeq > entry.readSeq) moveReading(conv, list, state, entry.readSeq, conv.readSeq);
   countArrivals(conv, list, state, entry.lastSeq);
 }
 
@@ -418,6 +428,7 @@ function metadata(entry) {
     // A group's avatar: its change counter, or null for a group without one (the service sends it only when there is one).
     avatarVersion: isGroup && isVersion(entry.avatarVersion) ? entry.avatarVersion : null,
     myRole: entry.myRole,
+    muted: entry.muted === true,
     seatVersion: entry.seatVersion ?? 1,
     joinedSeq: entry.joinedSeq ?? 0,
     attentionAfterSeq: attentionAfter(entry),
@@ -944,7 +955,7 @@ export function applyCatchup(state, response) {
       const later = (next.messages[conv.id] ?? []).filter((m) => m.seq >= wire.seq);
       const joinedSeq = wire.seq - 1;
       const fresh = groupSeat(conv) ? {
-        joinedSeq, attentionAfterSeq: joinedSeq, seatVersion: 1, readSeq: 0, serverReadSeq: 0, unread: 0, watchSeq: 0, countedThrough: 0,
+        joinedSeq, attentionAfterSeq: joinedSeq, seatVersion: 1, readSeq: 0, serverReadSeq: 0, unread: 0, muted: false, unreadMentions: 0, hiddenUnread: null, watchSeq: 0, countedThrough: 0,
       } : {};
       next = startNewStay(putConversation(next, { ...conv, ...fresh, position: joinedSeq, hasOlder: false }, later), conv.id);
     }
@@ -1003,10 +1014,10 @@ export function applyConversation(state, entry) {
     serverReadSeq: Math.max(prev.serverReadSeq, entry.readSeq ?? 0),
     peerReadSeq,
   };
-  if (conv.seatVersion !== prev.seatVersion || conv.myRole !== prev.myRole || conv.attentionAfterSeq !== prev.attentionAfterSeq) {
+  if (conv.muted !== prev.muted || conv.seatVersion !== prev.seatVersion || conv.myRole !== prev.myRole || conv.attentionAfterSeq !== prev.attentionAfterSeq) {
     takeReading(conv, entry, list, state);
   } else if (readSeq > prev.readSeq) {
-    conv.unread = unreadAfterReading(prev, list, state, prev.readSeq, readSeq);
+    moveReading(conv, list, state, prev.readSeq, readSeq);
   }
   const next = putConversation(state, conv);
   // An Agent no longer among the members has no reply here any more. (S's word on its errand: no opening waits for it now.)
@@ -1517,11 +1528,32 @@ export function setCanSend(state, conversationId, canSend) {
 
 // ───────── read markers and drafts
 
+/** Remember only the part temporarily hidden by this device. New arrivals add to the shown count
+ * as usual, and are still there whether the read succeeds or fails. A newer confirmation supersedes
+ * this saved difference; any remaining stretch can then be read from the messages here. */
+function moveReading(conv, list, state, from, to) {
+  const next = afterRead(conv, list, state, from, to);
+  if (conv.muted && to > conv.serverReadSeq) {
+    const held = conv.hiddenUnread;
+    conv.hiddenUnread = {
+      since: held?.since ?? from,
+      unread: (held?.unread ?? 0) + conv.unread - next.unread,
+      mentions: (held?.mentions ?? 0) + conv.unreadMentions - next.unreadMentions,
+    };
+  }
+  Object.assign(conv, next);
+}
+
 /** Moves the shown marker forward to `seq` (never back) and recomputes unread. */
 function showRead(state, conv, seq, fields = {}) {
   const forward = seq > conv.readSeq;
-  const unread = forward ? unreadAfterReading(conv, state.messages[conv.id] ?? [], state, conv.readSeq, seq) : conv.unread;
-  return putConversation(state, { ...conv, ...fields, readSeq: forward ? seq : conv.readSeq, unread });
+  const next = { ...conv, ...fields };
+  if (next.serverReadSeq > conv.serverReadSeq) next.hiddenUnread = null;
+  if (forward) {
+    moveReading(next, state.messages[conv.id] ?? [], state, conv.readSeq, seq);
+    next.readSeq = seq;
+  }
+  return putConversation(state, next);
 }
 
 /** My read marker as the service confirmed it (a `read` push or the answer to my request): only forward. */
@@ -1557,8 +1589,12 @@ export function markReadDone(state, conversationId, confirmed) {
 function backToConfirmedRead(conv, state) {
   if (conv.readSeq <= conv.serverReadSeq) return conv;
   const list = state.messages[conv.id] ?? [];
-  const unreadAgain = watchesGroup(conv) ? 0 : list.filter((m) => m.seq <= conv.readSeq && asksForAttention(conv, m, state, conv.serverReadSeq)).length;
-  return { ...conv, readSeq: conv.serverReadSeq, unread: conv.unread + unreadAgain };
+  const held = conv.hiddenUnread?.since === conv.serverReadSeq ? conv.hiddenUnread : null;
+  const again = held || watchesGroup(conv) ? [] : list.filter((m) => m.seq <= conv.readSeq && asksForAttention(conv, m, state, conv.serverReadSeq));
+  return {
+    ...conv, readSeq: conv.serverReadSeq, unread: conv.unread + (held?.unread ?? again.length),
+    ...(conv.muted ? { hiddenUnread: null, unreadMentions: conv.unreadMentions + (held?.mentions ?? again.filter((m) => callsMe(m, state)).length) } : {}),
+  };
 }
 
 /** The other side's read marker in a direct chat: max(current, seq). */

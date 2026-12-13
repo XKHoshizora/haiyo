@@ -190,7 +190,12 @@ export const quiet = (state, conv) => conv.type === "agent" && (conv.hold?.kind 
 export const listUnread = (state, conv) => conv && conv.myRole !== "observer" && !quiet(state, conv) ? conv.unread || 0 : 0;
 
 export function unreadTotal(state) {
-  return state.order.reduce((n, id) => n + listUnread(state, state.convs[id]), 0);
+  // The unread filter still finds the row with a dot. Only the tab and the icon count calls alone.
+  return state.order.reduce((n, id) => {
+    const conv = state.convs[id];
+    const unread = listUnread(state, conv);
+    return n + (unread && conv.muted ? conv.unreadMentions ?? 0 : unread);
+  }, 0);
 }
 
 /**
