@@ -5,6 +5,7 @@ import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import type { Db } from "../src/db.ts";
 import * as admission from "../src/metering/admit.ts";
 import { insertMessage } from "../src/messages/model.ts";
+import { InputTooLong, type ModelGateway } from "../src/models/gateway.ts";
 import * as hints from "../src/providers/hints.ts";
 import { api, signUp } from "./helpers/actors.ts";
 import { latestRunId, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -32,7 +33,7 @@ function worker(pool: Db, remove = false) {
   return createAgentWorker({ port, models, runTimeoutMs: config.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config.tools });
 }
 
-async function queue(catalogue: boolean) {
+async function conversation(catalogue: boolean, newest = 1000) {
   const owner = await signUp(app, "history");
   const name = "test-window";
   const original = hints.modelHints;
@@ -49,13 +50,55 @@ async function queue(catalogue: boolean) {
   await db.tx(async (t) => {
     for (let i = 0; i < 10; i++) await insertMessage(t, conv, owner.id, "text", { text: "字".repeat(5000) }, null);
   });
-  expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "字".repeat(1000), clientTxn: "last" })).status).toBe(201);
-  return latestRunId(db, conv);
+  expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "字".repeat(newest), clientTxn: "last" })).status).toBe(201);
+  return { id: await latestRunId(db, conv), owner, conv };
 }
 
+const queue = async (catalogue: boolean) => (await conversation(catalogue)).id;
 const read = async (id: string) => (await db.query("select diagnostics from agent_runs where id = $1", [id])).rows[0].diagnostics;
 
 describe("what the reply was shown", () => {
+  it.each([false, true])("rebuilds once on one provider admission and settles once even if refused again (%s)", async (again) => {
+    // A newest turn longer than the smaller budget also proves the request was rebuilt: counting
+    // the turns would miss the cut of the newest one when all the earlier turns were merged.
+    const { id, owner, conv } = await conversation(false, 5000);
+    const { config, blobs, conversations, reads } = app.deps;
+    const port = createAgentPort({ db: app.deps.db, config, blobs, conversations, reads, realtime: app.realtime, log: app.log });
+    const admit = vi.spyOn(admission, "admitRun");
+    const limits: number[] = [];
+    const counts: number[] = [];
+    const holds: string[] = [];
+    const models: Pick<ModelGateway, "stream"> = {
+      async *stream(request) {
+        limits.push(request.maxOutputTokens);
+        counts.push(request.messages.reduce((n, m) => n + m.parts.reduce((sum, p) => sum + (p.type === "text" ? p.text.length : 0), 0), 0));
+        if (limits.length <= 2) holds.push((await db.query("select hold_micro from agent_runs where id = $1", [id])).rows[0].hold_micro);
+        if (limits.length === 1 || again) throw new InputTooLong(400);
+        yield { type: "text", delta: "1" };
+        yield { type: "finish", usage: null, truncated: false, assistant: [], toolCalls: [] };
+      },
+    };
+    const worker = createAgentWorker({ port, models, runTimeoutMs: config.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config.tools });
+    expect(await worker.runOnce()).toBe(true);
+    expect(admit.mock.calls.length).toBe(1);
+    expect(holds).toEqual(["0", "0"]);
+    expect(limits).toEqual([9024, 5024]);
+    expect(counts[1]!).toBeLessThan(counts[0]!);
+    const record = await vi.waitFor(async () => runDiagnostics.parse(await read(id)));
+    expect(record).toMatchObject({ version: 2, window_retry: true, window_tokens: 8000, output_cap: 5024, thinking_allowance: 2976 });
+    const settled = (await db.query("select status, (select count(*)::int from usage_records where run_id = $1) as charges from agent_runs where id = $1", [id])).rows[0];
+    expect(settled.status).toBe(again ? "failed" : "done");
+    expect(settled.charges).toBe(1);
+    if (!again) {
+      expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "1", clientTxn: "next" })).status).toBe(201);
+      const next = await latestRunId(db, conv);
+      expect(await worker.runOnce()).toBe(true);
+      expect(admit.mock.calls.length).toBe(2);
+      expect(limits).toEqual([9024, 5024, 5024]);
+      await vi.waitFor(async () => expect(await read(next)).toMatchObject({ window_retry: false, window_tokens: 8000 }));
+    }
+  });
+
   it.each(["busy", "refused"])("a run ended before its first call keeps its plan when admission is %s", async (reason) => {
     const id = await queue(false);
     // One goes back to the worker to finish, the other ends inside admission's own transaction. Neither

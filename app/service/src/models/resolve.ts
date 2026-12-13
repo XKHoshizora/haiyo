@@ -3,7 +3,7 @@ import { REASONING_LEVELS, type Config, type ReasoningAllowance, type ReasoningL
 import type { Queryable } from "../db.ts";
 import { catalogue } from "../providers/catalogue.ts";
 import { KeyUnreadableError } from "../providers/crypto.ts";
-import { modelHints } from "../providers/hints.ts";
+import { contextByPrefix, modelHints } from "../providers/hints.ts";
 import { effectiveBaseUrl, keyMaySend, modelRoute, type ProviderInterfaces, type RouteBasis, type RoutableModel } from "../providers/interfaces.ts";
 import { listProviders, loadProviderForCall, ProviderKeyUnreadable, providerInterfaces, toolsOf } from "../providers/store.ts";
 import { chatModelSlot, siteKey, type WithSiteKeys } from "../site-keys.ts";
@@ -228,6 +228,57 @@ function outputAtLevel(replyLimit: number, contextTokens: number, level: Reasoni
 export interface ResolvedRun extends Resolved {
   windowBasis: "site" | "saved" | "catalogue" | "default";
   thinkingAllowance: number;
+  /** A catalogue window borrowed from a longer name's prefix is a guess too. Kept off the wire. */
+  prefixWindow?: true;
+}
+
+const guessed = (model: ResolvedRun) => model.source === "provider" &&
+  (model.windowBasis === "default" || (model.windowBasis === "catalogue" && model.prefixWindow === true));
+
+type Limits = Pick<Config, "providerDefaultMaxOutputTokens" | "reasoningAllowanceTokens">;
+
+/** Keep the route, key, level and any tighter limit of this run (an errand's, for example). Only the
+ * room and the part of the output limit allowed for thinking can change after admission. */
+function resized(config: Limits, model: ResolvedRun, contextTokens: number): ResolvedRun {
+  const reply = Math.min(config.providerDefaultMaxOutputTokens, model.call.maxOutputTokens);
+  const output = outputAtLevel(reply, contextTokens, model.reasoning, config.reasoningAllowanceTokens);
+  return { ...model, contextTokens, thinkingAllowance: output.thinkingAllowance, call: { ...model.call, maxOutputTokens: output.maxOutputTokens } };
+}
+
+export function halfWindow(config: Limits, model: ResolvedRun): ResolvedRun | null {
+  const half = Math.floor(model.contextTokens / 2);
+  return guessed(model) && half > config.providerDefaultMaxOutputTokens ? resized(config, model, half) : null;
+}
+
+/**
+ * Owned by the reply port, like the gateway's memory of refusals. Never keep a call (it holds a key),
+ * never increase a more recent estimate and never let a busy route renew its own six hours just by
+ * being used. A new address, interface or model is another route. An owner's number or an exact
+ * catalogue entry always takes effect immediately, even on a route that was unknown an hour ago.
+ */
+export class ReplyWindows {
+  private readonly sizes = new Map<string, { size: number; until: number }>();
+
+  constructor(private readonly now: () => number = Date.now) {}
+
+  start(config: Limits, model: ResolvedRun): ResolvedRun {
+    if (!guessed(model)) return model;
+    const route = routeOf(model.call);
+    const held = this.sizes.get(route);
+    if (!held) return model;
+    this.sizes.delete(route);
+    if (held.until <= this.now() || held.size <= config.providerDefaultMaxOutputTokens) return model;
+    this.sizes.set(route, held);
+    return held.size < model.contextTokens ? resized(config, model, held.size) : model;
+  }
+
+  remember(model: ResolvedRun): void {
+    if (!guessed(model)) return;
+    const route = routeOf(model.call);
+    this.sizes.delete(route);
+    this.sizes.set(route, { size: model.contextTokens, until: this.now() + 6 * 60 * 60 * 1000 });
+    if (this.sizes.size > 1000) this.sizes.delete(this.sizes.keys().next().value!);
+  }
 }
 
 /**
@@ -256,15 +307,16 @@ export async function resolveModel(
 ): Promise<Resolved | null> {
   const model = await resolveForRun(q, config, agent);
   if (model === null) return null;
-  const { windowBasis, thinkingAllowance, ...resolved } = model;
+  const { windowBasis, thinkingAllowance, prefixWindow, ...resolved } = model;
   return resolved;
 }
 
-/** The same resolution with its two planning facts, carried beside the call only as far as a reply's admission. */
+/** A reply also needs the basis of its window and the thinking allowance, including after a refusal. */
 export async function resolveForRun(
   q: Queryable,
   config: Parameters<typeof resolveModel>[1],
   agent: Parameters<typeof resolveModel>[2],
+  windows?: ReplyWindows,
 ): Promise<ResolvedRun | null> {
   const choice = agent.model;
   if (choice === null) return null;
@@ -335,9 +387,10 @@ export async function resolveForRun(
   const window = providerWindow(config, listed);
   if (window.contextTokens <= config.providerDefaultMaxOutputTokens) return null;
   const output = outputAtLevel(config.providerDefaultMaxOutputTokens, window.contextTokens, reasoning, config.reasoningAllowanceTokens);
-  return {
+  const model: ResolvedRun = {
     source: "provider",
     windowBasis: window.windowBasis,
+    ...(window.windowBasis === "catalogue" && contextByPrefix(listed.name) ? { prefixWindow: true } : {}),
     thinkingAllowance: output.thinkingAllowance,
     name: listed.name,
     call: {
@@ -365,4 +418,5 @@ export async function resolveForRun(
     tools: toolsOf(listed, via) !== false,
     toolsUnknown: toolsOf(listed, via) === undefined,
   };
+  return windows?.start(config, model) ?? model;
 }

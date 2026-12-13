@@ -3367,6 +3367,10 @@ whether that address is its own (`override`).
   is stored and returned there. The read-only `effectiveContextTokens` gives that number, else the catalogue hint, else
   the operator's override or the current quartile. Migration 135 clears every old 16 000 once (its Down restores nothing).
   An owner entering 16 000 afterwards keeps it, like any other size.
+  A reply whose first request is refused for input length before any event can try once more at half an estimated
+  window (the fallback or a catalogue prefix). The same provider admission holds zero site funds. A smaller request
+  that finishes teaches this process the size for that route for six hours, up to 1 000 routes. A site model uses its
+  configured window and its original priced hold throughout.
   `reasoningLevels` (optional, only on a model flagged `reasoning`): the thinking levels it supports, 1–5 distinct ones of
   `low`, `medium`, `high`, `xhigh`, `max`, in that order; without it the model takes every level. (Stored with the
   models, in the provider's `models` JSON.) An Agent may use only a listed model that one of the provider's interfaces

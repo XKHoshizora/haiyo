@@ -24,7 +24,7 @@ import { freshRefs, loadNotes, type ShownNote } from "../memory/passage.ts";
 import { count } from "../memory/stats.ts";
 import { markRead, type ReadEvents } from "../messages/read.ts";
 import type { ToolCall, ToolSpec } from "../models/gateway.ts";
-import { KeyOriginError, resolveForRun, type Resolved, type ResolvedRun } from "../models/resolve.ts";
+import { halfWindow, KeyOriginError, ReplyWindows, resolveForRun, routeOf, type Resolved, type ResolvedRun } from "../models/resolve.ts";
 import { diagnosticsOf, writeDiagnostics, type RunDiagnostics } from "./diagnostics.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { toldHits, toldPassage } from "./tools/elsewhere.ts";
@@ -36,6 +36,7 @@ import type { Hub } from "../sync/hub.ts";
 import { createWhisper, pictureToldAbout, type WhisperBody } from "../whispers/store.ts";
 import {
   albumNoted,
+  withAlbumNote,
   askedByOf,
   askerLine,
   BlobStoreDown,
@@ -956,7 +957,7 @@ interface FirstPlan {
   /** The final offer alone cannot say whether the plan had to give up tools to make room for the newest message. */
   removed?: { draw: boolean };
   reserved: number;
-  withoutTools: string | null;
+  withoutTools: SystemText | null;
   /**
    * (`guard`, R6 (D11): X's errand run's own guard items for its web search — `tools/web/tool.ts` `ErrandGuard`; absent elsewhere.)
    * (`timeZone`, task TZ: the zone of the person the run answers, `hearerOf` — its tools' dates are in it, as its "now" is.)
@@ -977,6 +978,46 @@ interface FirstPlan {
   pageModel?: Resolved;
   /** Agent friends: a friend chat's turn (`friendPlan`): its friendship, read again at admission. */
   friend?: FriendTurn;
+}
+
+/**
+ * A refused input has already passed every access check and been admitted. Keep that snapshot: reading
+ * the conversation anew could pick up a later assignment or change the files and notes this run may use.
+ * Measure the tool reserve again, including its one-third bound, then give the smaller budget to the same
+ * context builder (attachments and all). As in the first plan, try the plain system if the tools crowd out
+ * the newest message. Never turn an errand's whole instruction or required report into a fragment.
+ */
+export function smallerPlan(
+  first: FirstPlan,
+  resolved: ResolvedRun,
+  config: Pick<Config, "tools" | "agentGroupContextTokens">,
+  flags: Pick<RunFlags, "place" | "errand">,
+): FirstPlan | null {
+  const { loaded, offer } = first;
+  const ratio = loaded.planRatio;
+  const budget = (system: SystemText, reserve: number) => {
+    const room = contextBudget(resolved.contextTokens, resolved.call.maxOutputTokens, system, ratio, reserve);
+    return flags.place === "own" || (flags.errand !== null && flags.errand !== "answer") ? room : Math.min(room, config.agentGroupContextTokens);
+  };
+  const fits = (room: number) => holdsNewest(loaded.entries, room, ratio) &&
+    (flags.errand !== "opening" && flags.errand !== "report" || loaded.entries.reduce((n, e) => n + minimalTokens(e, ratio), 0) <= room);
+  let reserved = 0;
+  if (offer !== null) {
+    const definitions = estimateTokens(JSON.stringify(offer.tools), ratio * TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
+    const room = budget(loaded.system, definitions);
+    reserved = definitions + estimateTokens(`\n\n${FINAL_LINE}`, ratio) + resultReserve(config.tools.resultMaxWeight, ratio, Math.max(0, room));
+  }
+  const room = budget(loaded.system, reserved);
+  if (fits(room)) return { ...first, resolved, reserved, loaded: { ...loaded, budget: room } };
+  if (!offer || !first.withoutTools) return null;
+  const album = loaded.systemWithoutAlbumNote !== undefined;
+  const system = withAlbumNote(first.withoutTools, album);
+  const plain = budget(system, 0);
+  if (!fits(plain)) return null;
+  return {
+    ...first, resolved, offer: null, tools: null, withoutTools: null, removed: { draw: offer.draw === true }, reserved: 0,
+    loaded: { ...loaded, system, systemWithoutAlbumNote: album ? first.withoutTools : undefined, refs: null, budget: plain, summary: null },
+  };
 }
 
 /**
@@ -1475,6 +1516,7 @@ export class DbAgentPort implements AgentPort {
    * `running` by the previous one is recovered (`recoverRuns`) before anything could flag it.
    */
   private readonly flags = new Map<string, RunFlags>();
+  private readonly windows = new ReplyWindows();
   /**
    * 备注名, slice 2: whether `contact_remarks` is there (principals/remarks.ts `remarksThere`), asked ONCE when the app is ready
    * (app.ts) — so that no reply asks. False until then, and on a schema before migration 123: a reply is then told no 备注名.
@@ -1488,7 +1530,7 @@ export class DbAgentPort implements AgentPort {
   private wakeWorker: () => void = () => {};
   /** An in-site run's plan source (`planIn`): its resolved model (`resolveModel`), its learned ratio (`ratioKey`, `readRatio`), `Resolved.tools`. */
   private readonly siteModel: PlanSource<ResolvedRun> = {
-    resolve: (t, agent, level) => resolveForRun(t, this.deps.config, { ...agent, reasoning: level }),
+    resolve: (t, agent, level) => resolveForRun(t, this.deps.config, { ...agent, reasoning: level }, this.windows),
     ratio: async (t, m) => {
       const key = ratioKey(m);
       return { key, ratio: await readRatio(t, key) };
@@ -2339,6 +2381,7 @@ export class DbAgentPort implements AgentPort {
         conversationId: run.conversationId,
         coversSeq: covers,
         group: cap,
+        mayResize: "source" in resolved && resolved.source === "provider",
         planRatio: planned,
         summary,
         // Nothing after its assignment's last call (limits redesign, Part 2): what came since is another reply's.
@@ -2479,7 +2522,7 @@ export class DbAgentPort implements AgentPort {
       // (`ModelCall.systemWithoutTools`). Its plan holds it: the tools' definitions it leaves out are larger.
       // Without the album's sentence here: it is added, and `read_file` given its album wording, only once the built context says the
       // call RENDERS an album (`BuiltContext.albums`, at admission below; T2 rereview 3, item B) — never from what was read.
-      const withoutTools = offer === null ? null : system(false)(loaded.mark ?? "", loaded.speakers).text;
+      const withoutTools = offer === null ? null : system(false)(loaded.mark ?? "", loaded.speakers);
       // How far its tools reach (`RunScope.heardTo`): its assignment's last call, as what it is shown; nothing later.
       const heardTo = offer === null ? null : covers;
       // A reply offered the web search keeps what it was shown of its notes and hearsay for its query guard (tools/web).
@@ -2503,6 +2546,7 @@ export class DbAgentPort implements AgentPort {
     opened: { end: RunEnd; recordedEnd?: Recorded | null; errandEnded?: ErrandNext | null } | FirstPlan | { pending: StepPending },
     mine: RunFlags,
     closing?: AbortSignal,
+    retryOf?: Prepared,
   ): Promise<Prepared | RunEnd | typeof STALE_PLAN> {
     const { db, config, blobs, log } = this.deps;
     if ("end" in opened) {
@@ -2538,6 +2582,7 @@ export class DbAgentPort implements AgentPort {
       summary_carried: loaded.summary !== null,
       tools_removed_for_room: removed !== undefined,
     });
+    diagnostics.window_retry = retryOf !== undefined;
     mine.diagnostics = diagnostics;
 
     const deadline = AbortSignal.timeout(config.agentRunTimeoutMs);
@@ -2555,6 +2600,49 @@ export class DbAgentPort implements AgentPort {
     }
     if (closing?.aborted) throw closing.reason;
 
+    const { covers, key, ratio, reserved } = first;
+    // The tools the reply is offered (step 1): `read_file` and the search in their album wording when what the call renders holds an album
+    // (tools/index.ts `withAlbumWording`: the same bytes, so the same reservation and hold); else as before albums (de3c6525), byte for
+    // byte. And the text it is sent when its tools are not, with the album's sentence on the same condition, as its own system text has
+    // it (`context.system`).
+    const tools = withAlbumWording(offer?.tools ?? [], context.albums);
+    const withoutTools = first.withoutTools === null ? null : albumNoted(first.withoutTools.text, context.albums);
+    const preparedFor = (proposes: boolean, acknowledged: boolean): Prepared => ({
+      call: {
+        ...resolved.call,
+        system: context.system.text,
+        ...(tools.length > 0 && withoutTools !== null ? { systemWithoutTools: withoutTools } : {}),
+        messages: context.messages,
+        reasoning: resolved.reasoning,
+      },
+      inputChars: correctedEstimate(context.inputTokensEstimate, context.fixedTokens, ratio),
+      tools,
+      // A reply that may carry a proposal's card (persona.ts `mayPropose`, the one check; fix round, review #3): its card never comes
+      // bare (worker.ts `withOwnWords`). Never a greeting's, a confirmation's or an errand run's.
+      ...(proposes ? { ownWords: { contextTokens: resolved.contextTokens, fixedTokens: context.fixedTokens } } : {}),
+      toolRun:
+        offer === null || tools.length === 0
+          ? null
+          : {
+              perTool: offer.perTool,
+              kinds: offer.kinds,
+              // (Pictures in chat: `generate_image` answers its own repeats.)
+              ...(offer.repeatsToTool ? { repeatsToTool: offer.repeatsToTool } : {}),
+              acknowledged,
+              contextTokens: resolved.contextTokens,
+              fixedTokens: context.fixedTokens,
+              ratio,
+              planRatio: planned,
+              planned: correctedEstimate(context.inputTokensEstimate, context.fixedTokens, planned),
+              // The plan's limit: the system text, the reservation (step 1) and the conversation's budget before a
+              // group's cap — what the rounds may fill is what is left of it.
+              limit:
+                systemEstimate +
+                reserved +
+                contextBudget(resolved.contextTokens, resolved.call.maxOutputTokens, loaded.system, planned, reserved),
+            },
+    });
+
     const result = await db.tx(async (
       t,
     ): Promise<
@@ -2565,6 +2653,31 @@ export class DbAgentPort implements AgentPort {
       const { agent, state, errand } = await this.lockRun(t, run);
       const halted = this.halted(run, agent, state);
       if (halted) return { end: halted };
+      if (retryOf) {
+        // The first request was refused before it started. A provider holds zero site funds (admit.ts),
+        // but its admission still counted and ran the lane's hooks. Never admit, mark read or notify again.
+        // Use the very same route and the same inputs. Only the estimate and which files reached the call
+        // can change in storage. A run no longer ours, stopped or taken back in the meantime sends nothing.
+        if (resolved.source !== "provider" || this.flags.get(run.id) !== mine || !mine.money) return { end: BUSY };
+        const coverage = storedCoverage(context.coverage);
+        if (loaded.recountAt) {
+          loaded.leftOut = await loaded.recountAt(t, loaded.budget);
+          diagnostics.summary_backlog = loaded.leftOut?.messages ?? 0;
+        }
+        const updated = await t.query(
+          "update agent_runs set input_estimate = $2, attachment_coverage = $3::jsonb where id = $1 and source = 'provider' and hold_micro = 0 and route = $4",
+          [run.id, context.fixedTokens === 0 && tools.length === 0 ? context.inputTokensEstimate : null, coverage === null ? null : JSON.stringify(coverage), routeOf(resolved.call)],
+        );
+        if (updated.rowCount !== 1) return { end: BUSY };
+        return {
+          prepared: preparedFor(retryOf.ownWords !== undefined, retryOf.toolRun?.acknowledged === true),
+          read: null,
+          money: { ...mine.money, maxOutputTokens: resolved.call.maxOutputTokens },
+          wasMarked: false,
+          coverage,
+          ...(context.shownChars === undefined ? {} : { shownChars: context.shownChars }),
+        };
+      }
       // ADMISSION (fix round 4, R3). The terms a reply is made on — its model and level, its output limit, its tool caps, the hold
       // and the numbers it is counted against — are decided ONCE, here, under its locks (the conversation's, the Agent's and the
       // run's: `lockRun`; every writer of a run's calls holds the conversation's row) and, in `admitRun`, its owner's account lock.
@@ -2594,13 +2707,6 @@ export class DbAgentPort implements AgentPort {
       // THE admission checks every run meets before it is admitted (`admissionChecks`, shared with an external run's, S1).
       const unadmissible = await this.admissionChecks(t, run, agent, state, errand, this.flags.get(run.id)?.place, closing, first.friend);
       if (unadmissible) return unadmissible;
-      const { covers, key, ratio, reserved } = first;
-      // The tools the reply is offered (step 1): `read_file` and the search in their album wording when what the call renders holds an album
-      // (tools/index.ts `withAlbumWording`: the same bytes, so the same reservation and hold); else as before albums (de3c6525), byte for
-      // byte. And the text it is sent when its tools are not, with the album's sentence on the same condition, as its own system text has
-      // it (`context.system`).
-      const tools = withAlbumWording(offer?.tools ?? [], context.albums);
-      const withoutTools = first.withoutTools === null ? null : albumNoted(first.withoutTools, context.albums);
       // What admission holds for the input: the most it can cost — its text at its utf-8 bytes, at most what the context
       // leaves beside the output limit (`holdTokens`), images and PDFs at their constants — whatever the model's ratio.
       // Offered tools go with the call too: their definitions are held at their bytes as well, and what providers add
@@ -2612,9 +2718,6 @@ export class DbAgentPort implements AgentPort {
         tools.length === 0
           ? holdTokens(texts, resolved.contextTokens, resolved.call.maxOutputTokens) + context.fixedTokens
           : holdTokens([...texts, JSON.stringify(tools)], resolved.contextTokens, resolved.call.maxOutputTokens) + TOOL_PREAMBLE_TOKENS + context.fixedTokens;
-      // The input as the model is expected to count it: its text times the model's learned ratio (1 until it has learned;
-      // read in step 1), images and PDFs at their constants. What settlement falls back on when no usage is reported.
-      const input = correctedEstimate(context.inputTokensEstimate, context.fixedTokens, ratio);
       // On the free allowance a reply offered tools holds room for its last call too (admit.ts): what a last call after one
       // more round can cost — this call's input bound and what one round can add (`roomGrowth`), never more than one call
       // of its model can carry (its context beside its output limit, what providers add around tool definitions, its images
@@ -2776,46 +2879,11 @@ export class DbAgentPort implements AgentPort {
       if (state.auto_attempt > 0) log.info({ metric: "auto_retry_ran", attempt: state.auto_attempt }, "agent run: an automatic retry was admitted");
       // (An errand's opening moves no read marker: nothing of it is shown to its owner, B4a; nor does a report, which leaves no trace in S, B9.)
       const marked = state.errand_step === "opening" || state.errand_step === "report" ? null : await markRead(t, agent.id, run.conversationId, covers);
-      const reasoning = resolved.reasoning;
       // An acknowledgement already stands for what it answers (an earlier attempt's: a retry): it posts none.
       const standing = tools.length > 0 ? await standingAcknowledgement(t, run.conversationId, run.agentId, run.id) : null;
       const acknowledged = standing !== null;
       return {
-        prepared: {
-          call: {
-            ...resolved.call,
-            system: context.system.text,
-            ...(tools.length > 0 && withoutTools !== null ? { systemWithoutTools: withoutTools } : {}),
-            messages: context.messages,
-            reasoning,
-          },
-          inputChars: input,
-          tools,
-          // A reply that may carry a proposal's card (persona.ts `mayPropose`, the one check; fix round, review #3): its card never comes
-          // bare (worker.ts `withOwnWords`). Never a greeting's, a confirmation's or an errand run's.
-          ...(mayPropose(state, run.conversationId === agent.conversationId) ? { ownWords: { contextTokens: resolved.contextTokens, fixedTokens: context.fixedTokens } } : {}),
-          toolRun:
-            offer === null || tools.length === 0
-              ? null
-              : {
-                  perTool: offer.perTool,
-                  kinds: offer.kinds,
-                  // (Pictures in chat: `generate_image` answers its own repeats.)
-                  ...(offer.repeatsToTool ? { repeatsToTool: offer.repeatsToTool } : {}),
-                  acknowledged,
-                  contextTokens: resolved.contextTokens,
-                  fixedTokens: context.fixedTokens,
-                  ratio,
-                  planRatio: planned,
-                  planned: correctedEstimate(context.inputTokensEstimate, context.fixedTokens, planned),
-                  // The plan's limit: the system text, the reservation (step 1) and the conversation's budget before a
-                  // group's cap — what the rounds may fill is what is left of it.
-                  limit:
-                    systemEstimate +
-                    reserved +
-                    contextBudget(resolved.contextTokens, resolved.call.maxOutputTokens, loaded.system, planned, reserved),
-                },
-        },
+        prepared: preparedFor(mayPropose(state, run.conversationId === agent.conversationId), acknowledged),
         read: marked && marked.readSeq > marked.previous ? marked.readSeq : null,
         money: { price: resolved.price ?? null, maxOutputTokens: resolved.call.maxOutputTokens, reserveMicro: admission.reserveMicro ?? 0n, roomCapTokens, growthTokens },
         wasMarked: state.marked,
@@ -2869,9 +2937,19 @@ export class DbAgentPort implements AgentPort {
     flags.model = resolved.source === "site" ? { source: "site", id: resolved.name } : { source: "provider", providerId: resolved.providerId!, name: resolved.name, protocol: resolved.call.protocol, toolsUnknown: resolved.toolsUnknown === true };
     // In its own conversation, where what its call shows begins (`RunScope.shownFrom`): known once its context is built.
     flags.tools = result.prepared.tools.length > 0 && first.tools !== null ? { ...first.tools, shownFrom: flags.place !== "own" ? null : context.shownFrom } : null;
+    const smaller = retryOf ? null : halfWindow(config, resolved);
+    const retryWindow = async () => {
+      if (!smaller) return null;
+      const next = smallerPlan(first, smaller, config, flags);
+      if (!next) return null;
+      const prepared = await this.afterPlan(run, next, mine, closing, result.prepared);
+      return prepared === STALE_PLAN ? BUSY : prepared;
+    };
     // A stamp is an entry before merging. Stamps themselves carry what people wrote and files they sent.
     return {
       ...result.prepared,
+      ...(smaller ? { retryWindow } : {}),
+      ...(retryOf ? { windowWorked: () => this.windows.remember(resolved) } : {}),
       diagnostics: { record: diagnostics, entries: context.stamps.length, drawing: removed?.draw ? "removed_for_room" : offer?.draw ? "offered" : "unavailable" },
     };
   }
@@ -2941,7 +3019,7 @@ export class DbAgentPort implements AgentPort {
     const level = levelOf(agent, state.lane, true);
     let resolved: ResolvedRun | null;
     try {
-      resolved = await resolveForRun(t, config, { ...agent, reasoning: level });
+      resolved = await resolveForRun(t, config, { ...agent, reasoning: level }, this.windows);
     } catch (err) {
       if (err instanceof KeyOriginError) return { end: KEY_NOT_FOR_ORIGIN };
       if (!(err instanceof KeyUnreadableError)) throw err;
@@ -3556,7 +3634,7 @@ export class DbAgentPort implements AgentPort {
         const loaded = loadedWith(system, reserved);
         if (whole(loaded)) {
           // Ruling 2: what it may search ends where its history does — at the instruction (never what the run covers: A's later words).
-          return { ...plain, loaded, offer, reserved, withoutTools: systemWith(null, history).text, tools: { refs: new RunRefs({}, false), heardTo: input.instructionSeq, timeZone: zone } };
+          return { ...plain, loaded, offer, reserved, withoutTools: systemWith(null, history), tools: { refs: new RunRefs({}, false), heardTo: input.instructionSeq, timeZone: zone } };
         }
       }
       const loaded = loadedWith(systemWith(null, history), 0);
@@ -3578,7 +3656,7 @@ export class DbAgentPort implements AgentPort {
     if (run.agentId !== errand.initiatorId || errand.conversationId === null) return { end: ACCESS_ENDED };
     let found: ResolvedRun | null;
     try {
-      found = await resolveForRun(t, config, { ...agent, reasoning: "none" });
+      found = await resolveForRun(t, config, { ...agent, reasoning: "none" }, this.windows);
     } catch (err) {
       if (!(err instanceof KeyUnreadableError)) throw err;
       log.error({ err, runId: run.id }, "agent run: the provider's saved key cannot be opened (PROVIDER_KEY_SECRET changed, or the value was moved or damaged)");
@@ -3709,7 +3787,7 @@ export class DbAgentPort implements AgentPort {
           // (Finding 8: the numbers the request already holds are read before any `w` number is minted, as every other input's are.)
           const refs = new RunRefs({}, web);
           if (web) refs.plant(withTool.text);
-          if (fits(loaded)) return { ...plain, loaded, offer: p.offer, reserved, withoutTools: without.text, tools: { refs, heardTo: p.covers, timeZone: p.timeZone, ...searching } };
+          if (fits(loaded)) return { ...plain, loaded, offer: p.offer, reserved, withoutTools: without, tools: { refs, heardTo: p.covers, timeZone: p.timeZone, ...searching } };
         }
         const loaded = loadedWith(without, 0, mark);
         if (fits(loaded)) return { ...plain, loaded, offer: null, removed: p.offer ? { draw: p.offer.draw === true } : undefined, reserved: 0, withoutTools: null, tools: null };

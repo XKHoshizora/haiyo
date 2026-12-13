@@ -101,6 +101,13 @@ function findEntry(name: string): { entry: CatalogEntry; itself?: CatalogEntry }
   return prefix && (inferModelHints(name).chat || !prefix.chat) ? { entry: prefix } : undefined;
 }
 
+/** A prefix can lend its window to a variant, but cannot promise the variant has that much room.
+ * Ask while resolving the model: an hourly refresh could change the answer before the request comes back. */
+export function contextByPrefix(raw: string): boolean {
+  const found = findEntry(lastPart(raw));
+  return found?.entry.contextTokens !== undefined && found.itself === undefined;
+}
+
 /**
  * What the name says the model can do. The name is trimmed and lower-cased, and only its last `/` part counts
  * (`openai/gpt-6-sol` is `gpt-6-sol`). Found in the catalogue as it is; else without a trailing `-latest` and date; else
