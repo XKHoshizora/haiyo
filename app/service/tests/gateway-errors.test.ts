@@ -71,11 +71,34 @@ const respond = (status: number, body: string, type = "application/json") => (_r
 };
 
 describe("upstream refusals and failures become ModelError codes", () => {
+  it("never takes another refusal or the words it quotes for a request to shorten the input", async () => {
+    for (const body of [
+      { error: { code: "content_filter", message: "Blocked quoted text: ‘prompt too long’" } },
+      { error: { message: 'Validation failed: invalid field "prompt too long"' } },
+      { message: "Validation failed because the prompt is too long for this field" },
+      { message: '"prompt too long"' },
+      { error: { message: "prompt too long is not a valid field" } },
+      { error: { message: "不支持的字段：「输入内容过长」" } },
+      { error: { type: "safety", message: "prompt too long" } },
+      { code: "invalid_field", error: { message: "prompt too long" } },
+      ...["content_filter", "policy_violation", "authentication_error", "rate_limit_exceeded", "unsupported_parameter"].map(
+        (code) => ({ error: { code, message: "prompt too long" } }),
+      ),
+    ]) {
+      stub.answer(respond(400, JSON.stringify(body)));
+      const { error } = await run(gateway.stream(call("openai_chat")));
+      expectModelError(error, "provider_unavailable", 400);
+      expect.soft(error instanceof InputTooLong).toBe(false);
+    }
+  });
+
   it("recognises only positive refusals of the input, without retaining the upstream body", async () => {
     for (const [status, body, positive] of [
       [400, { error: { code: "context_length_exceeded" } }, true],
       [422, { code: "context_window_exceeded" }, true],
       [400, { error: { message: "prompt is too long" } }, true],
+      [400, { type: "error", error: { type: "invalid_request_error", message: "prompt is too long: 210000 tokens > 200000 maximum" } }, true],
+      [400, { error: { code: 400, message: "Your input exceeds the context window of this model." } }, true],
       [400, { message: "The input token count exceeds the maximum number of tokens allowed" }, true],
       [400, { error: { message: "输入内容过长" } }, true],
       [400, { error: { message: "maximum output tokens too long, context window, token limit, 上下文" } }, false],
