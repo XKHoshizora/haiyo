@@ -58,7 +58,9 @@ describe("group refusals", () => {
   }
   it("forbidden says what it means on each route", () => {
     expect(groupErrorText("add", err("forbidden"))).toContain("500");
-    expect(groupErrorText("create", err("forbidden"))).toContain("500");
+    expect(groupErrorText("create", err("forbidden"))).toContain("换人");
+    expect(groupErrorText("create", err("own_agent_required"))).toContain("自己的 Agent");
+    expect(groupErrorText("create", err("group_full"))).toContain("500");
     expect(groupErrorText("rename", err("forbidden"))).toContain("创建者");
     expect(groupErrorText("remove", err("forbidden"))).toContain("创建者");
     expect(groupErrorText("add", err("already_member"))).toBe("对方已经在群里了。");

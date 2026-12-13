@@ -162,6 +162,24 @@ describe("starting a group", () => {
     expect(createGroup).toHaveBeenCalledWith({ title: "小安、小助手", memberIds: [ANN], agentIds: [AG1] });
   });
 
+  it("my external Agent and another of mine go to the same creation route", async () => {
+    const createGroup = vi.fn(async () => ({ id: G2 }));
+    const other = agentOf(AG2, { handle: "second", name: "外接助手", conversationId: A2, external: { product: "test" } });
+    await openApp({
+      sync: () => ({
+        ...syncOf([agentConv(A1, AG1), agentConv(A2, AG2)], [], [...PRINCIPALS, agentPrincipal(AG1), agentPrincipal(AG2, other.handle, other.name)]),
+        social: { enabled: true, groups: true },
+      }),
+      handlers: { agents: () => ({ agents: [agentOf(AG1), other] }) },
+      api: { createGroup, listAgentFriends: vi.fn(async () => ({ friends: [] })) },
+    });
+    await openMenuItem("发起群聊");
+    fireEvent.click(within(pickRow(other.name)).getByRole("checkbox"));
+    fireEvent.click(within(pickRow(agentOf(AG1).name)).getByRole("checkbox"));
+    await click(dialogButton("发起群聊"));
+    expect(createGroup).toHaveBeenCalledWith({ title: [other.name, agentOf(AG1).name].join("、"), memberIds: [], agentIds: [AG2, AG1] });
+  });
+
   it("a group needs a visible name of one to sixty characters", async () => {
     const createGroup = vi.fn(async () => ({ id: G2 }));
     await openApp({ sync: baseSync, social: social(), api: { createGroup } });
@@ -233,7 +251,8 @@ describe("starting a group", () => {
 
   it.each([
     ["rate_limited", 429, "操作太频繁了，请稍等一分钟再试。"],
-    ["forbidden", 403, "请重新选择好友和自己的 Agent，再试一次。"],
+    ["forbidden", 403, "这些成员暂时不能一起建群，请换人或换一位 Agent 再试。"],
+    ["group_full", 403, "群里最多 500 位成员，请少选几位。"],
     ["invalid_request", 400, "请检查群名称，重新选择两位或更多成员。"],
     ["busy", 503, "服务现在有点忙，请稍后再试。"],
     ["surprise", 500, "操作没有成功，请稍后再试。"],
