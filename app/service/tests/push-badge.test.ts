@@ -264,6 +264,8 @@ describe("part 2: every alert carries the number", () => {
     // Removing d refreshes only d, never b or c (which would otherwise exhaust BADGE_COUNTS_MAX and strip d's badge).
     expect((await api(app, a, "DELETE", `/api/conversations/${g}/members/${d.id}`)).status).toBe(200);
     expect(asked).toEqual([d.id]);
+    // The removal also announces itself to d (a group alert of its own, read later): let that reading through too.
+    holdRefresh = false;
     for (const release of heldRefreshes.splice(0)) release();
     await Promise.all(numbers);
     await new Promise((r) => setImmediate(r));
