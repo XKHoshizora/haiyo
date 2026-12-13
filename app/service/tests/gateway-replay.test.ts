@@ -235,12 +235,32 @@ describe.each(PROTOCOLS)("%s", (protocol) => {
     }
   });
 
+  it("a fixed window still sends the replay and then the same request with the replay lowered on a length refusal", async () => {
+    const native = await rawOf(call(protocol, { tools: [WEB] }));
+    const lowered = await rawOf(call(protocol, { tools: [WEB], messages: TODAY }));
+    expect(native === lowered).toBe(false);
+    for (const status of [400, 422]) {
+      stub.reset();
+      stub.answer((req, res) => {
+        if (stub.requests.length > 1) return answerCanned(req, res);
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { code: "context_length_exceeded" } }));
+      });
+      const events = await collect(gateway.stream(call(protocol, { tools: [WEB] })));
+      expect(events.filter((e) => e.type === "replay_lowered")).toHaveLength(1);
+      expect(events.at(-1)?.type).toBe("finish");
+      expect(stub.requests.length).toBe(2);
+      expect(stub.requests[0]!.raw === native).toBe(true);
+      expect(stub.requests[1]!.raw === lowered).toBe(true);
+    }
+  });
+
   it("identifies a first length refusal before lowering replay or dropping a named field", async () => {
     stub.answer((_req, res) => {
       res.writeHead(400, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: { code: "context_length_exceeded", message: "tools" } }));
     });
-    await expect(collect(gateway.stream(call(protocol, { tools: [WEB] })))).rejects.toBeInstanceOf(InputTooLong);
+    await expect(collect(gateway.stream(call(protocol, { tools: [WEB], resizeOnRefusal: true })))).rejects.toBeInstanceOf(InputTooLong);
     expect(stub.requests.length).toBe(1);
   });
 
@@ -250,7 +270,7 @@ describe.each(PROTOCOLS)("%s", (protocol) => {
       res.writeHead(400, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: { code: "context_length_exceeded" } }));
     });
-    const error = await collect(gateway.stream(call(protocol, { tools: [WEB] }))).catch((e: unknown) => e);
+    const error = await collect(gateway.stream(call(protocol, { tools: [WEB], resizeOnRefusal: true }))).catch((e: unknown) => e);
     expect(stub.requests.length).toBe(2);
     expect(error).not.toBeInstanceOf(InputTooLong);
   });

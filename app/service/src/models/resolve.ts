@@ -275,8 +275,13 @@ export class ReplyWindows {
   remember(model: ResolvedRun): void {
     if (!guessed(model)) return;
     const route = routeOf(model.call);
+    // Replies can finish out of order. Only a tighter bound teaches us anything while the
+    // last one holds. Even a second success at the same size must leave its expiry alone.
+    const held = this.sizes.get(route);
+    const now = this.now();
+    if (held && held.until > now && held.size <= model.contextTokens) return;
     this.sizes.delete(route);
-    this.sizes.set(route, { size: model.contextTokens, until: this.now() + 6 * 60 * 60 * 1000 });
+    this.sizes.set(route, { size: model.contextTokens, until: now + 6 * 60 * 60 * 1000 });
     if (this.sizes.size > 1000) this.sizes.delete(this.sizes.keys().next().value!);
   }
 }

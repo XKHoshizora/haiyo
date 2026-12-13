@@ -365,6 +365,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     shutdown: AbortSignal,
     timeoutMs: number,
     first?: Prepared["diagnostics"],
+    resizeOnRefusal = false,
   ): Promise<Round> {
     const controller = new AbortController();
     let why: Interruption | null = null;
@@ -398,7 +399,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     try {
       if (why === null) {
         opened = true;
-        stream = models.stream({ ...request, signal: controller.signal }, first ? (tools) => { sent = tools; } : undefined);
+        stream = models.stream({ ...request, signal: controller.signal, ...(resizeOnRefusal ? { resizeOnRefusal: true } : {}) }, first ? (tools) => { sent = tools; } : undefined);
         for await (const event of stream) {
           started = true;
           if (event.type === "finish") {
@@ -759,7 +760,13 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
    * clocks and admission. Returning through this same path a second time cannot ask for another plan.
    */
   async function retryWindow(run: RunTicket, prepared: Prepared, shutdown: AbortSignal, start: number): Promise<boolean> {
-    if (!prepared.retryWindow || shutdown.aborted || port.shouldStop(run)) return false;
+    if (!prepared.retryWindow || shutdown.aborted) return false;
+    // The refusal closed the stream and its stop poll. A stop seen in the gap before rebuilding
+    // belongs to this reply: returning false would leave the caller to settle the upstream failure.
+    if (port.shouldStop(run)) {
+      await finish(run, { status: "stopped" }, null, NOTHING);
+      return true;
+    }
     let smaller;
     try {
       smaller = await prepared.retryWindow();
@@ -768,7 +775,6 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       else await finish(run, BUSY, null, NOTHING);
       return true;
     }
-    if (!smaller) return false;
     if (isRunEnd(smaller)) await finish(run, smaller, null, NOTHING);
     else await answer(run, smaller, shutdown, start, true);
     return true;
@@ -782,7 +788,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     // Its one call: within a reply's time, or, to a model that may think, only within the far ceiling.
     const limit = mayThink(prepared.call) ? ceilingMs : opts.runTimeoutMs;
     const remaining = retried ? Math.max(0, start + limit - Date.now()) : limit;
-    const round = await call(run, prepared.call, (kind, delta) => out.add(kind, delta), shutdown, remaining, prepared.diagnostics);
+    const round = await call(run, prepared.call, (kind, delta) => out.add(kind, delta), shutdown, remaining, prepared.diagnostics, !retried && prepared.retryWindow !== undefined);
     if (!retried && round.inputTooLong && (await retryWindow(run, prepared, shutdown, start))) return;
     if (round.finished && !round.failure) prepared.windowWorked?.();
     const usage = round.finished?.usage ?? null;
@@ -982,6 +988,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         shutdown,
         Math.max(0, patient ? ceiling - Date.now() : Math.min(opts.runTimeoutMs, deadline - Date.now())),
         diagnostics?.shown_entries === null ? prepared.diagnostics : undefined,
+        !retried && !plain && steps.length === 0 && prepared.retryWindow !== undefined,
       );
       if (!plain && steps.length === 0) {
         if (!retried && round.inputTooLong && (await retryWindow(run, prepared, shutdown, start))) return;

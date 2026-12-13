@@ -146,6 +146,12 @@ export interface ModelCall {
    */
   upstreamId?: string;
   /**
+   * The worker can rebuild this first request at a smaller window. Only then may a refusal of
+   * the input end the call before lowering a replay. A fixed window gets the same second
+   * attempt it always did: leaving the replay out may itself make the conversation fit.
+   */
+  resizeOnRefusal?: true;
+  /**
    * The tools the model may call in this round (none is run here: the caller runs them and sends their results in the
    * next call's `steps`). Absent or empty: the request is exactly a call's without tools. On a call without `steps`, an
    * upstream that refuses them is asked once more without them, and its later calls without `steps` leave them out for
@@ -375,11 +381,16 @@ const REFUSAL_CHARS = 4096;
  * message or code, never an echoed request, and keep the same bound as the field checks.
  */
 const OVERFLOW_CODES = new Set(["context_length_exceeded", "context_window_exceeded", "input_too_long", "prompt_too_long"]);
+// A provider can give just the status again, or wrap any bad request in the same error type.
+// Only then can its words decide. A more specific cause wins even when the words look exactly
+// like a length refusal. Read the assertion at the start of the message, never a field's value
+// quoted by a validator or a passage repeated by a content filter.
+const REQUEST_ERRORS = new Set(["error", "invalid_request_error", "invalid_request", "bad_request"]);
 const INPUT_LENGTH = [
-  /\b(?:input|prompt)(?: length)? (?:is )?too long\b/i,
-  /\binput token count (?:exceeds|exceeded) the maximum number of tokens allowed\b/i,
-  /\binput exceeds the context window\b/i,
-  /(?:输入内容|输入文本|提示词)过长/,
+  /^(?:(?:the|your) )?(?:input|prompt)(?: length)? (?:is )?too long(?:[.:!]|$)/i,
+  /^(?:(?:the|your) )?input token count (?:exceeds|exceeded) the maximum number of tokens allowed(?:[.:!]|$)/i,
+  /^(?:(?:the|your) )?input exceeds the context window(?: of this model)?(?:[.:!]|$)/i,
+  /^(?:输入内容|输入文本|提示词)过长(?:[。！：，.:!]|$)/,
 ];
 
 function inputRefusal(err: unknown): number | null {
@@ -397,9 +408,12 @@ function inputRefusal(err: unknown): number | null {
   }
   const parsed = record(body);
   const error = record(parsed?.error);
-  if ([error?.code, parsed?.code, error?.type, parsed?.type].some((v) => typeof v === "string" && OVERFLOW_CODES.has(v))) return status;
-  const message = [error?.message, parsed?.message, parsed?.error, body].find((m): m is string => typeof m === "string");
-  return message !== undefined && !/^\s*</.test(message) && INPUT_LENGTH.some((phrase) => phrase.test(message)) ? status : null;
+  const causes = [error?.code, parsed?.code, error?.type, parsed?.type].flatMap((v) =>
+    typeof v === "number" || typeof v === "string" ? [String(v).trim()] : [],
+  ).filter((v) => v !== "" && v !== String(status) && !REQUEST_ERRORS.has(v));
+  if (causes.length > 0) return causes.every((v) => OVERFLOW_CODES.has(v)) ? status : null;
+  const message = [error?.message, parsed?.message, parsed?.error, body].find((m): m is string => typeof m === "string")?.trim();
+  return message !== undefined && INPUT_LENGTH.some((phrase) => phrase.test(message)) ? status : null;
 }
 
 /** Upstreams whose refusals are remembered at most; the one used longest ago is forgotten first. */
@@ -998,14 +1012,11 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
         // `refusalOf`: words rejecting an optional field are that field's refusal, handled as always.
         const refusal = call.signal.aborted ? null : refusalOf(err, call.model);
         if (refusal !== null) throw new ModelError("model_refused", refusal.status);
-        // This must precede both kinds of gateway retry. Each attempt starts its own stream: after
-        // lowering replay or dropping a field, an empty stream no longer means a first request.
-        if (!started && !call.signal.aborted) {
+        // Each attempt starts its own stream. After lowering replay or dropping a field, even an
+        // empty stream is no longer the first request on which the worker can change the window.
+        if (call.resizeOnRefusal && !started && !call.signal.aborted && !retry && !lowered && !laterRound(call)) {
           const status = inputRefusal(err);
-          if (status !== null) {
-            if (!retry && !lowered && !laterRound(call)) throw new InputTooLong(status);
-            throw err;
-          }
+          if (status !== null) throw new InputTooLong(status);
         }
         if (native && !started && !call.signal.aborted && rejected(err)) {
           lowered = true;
