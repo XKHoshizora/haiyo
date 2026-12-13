@@ -35,29 +35,25 @@ The review keeps its job and its output shape. What it returns as `add` becomes 
 - A turn that carried a picture says so (`sent_picture`, from the message's attachments): the fact, never the bytes. Today the review reads text only, so this is new plumbing from `readReview` to the gate.
 - No name or form of address appears in the questions: they speak of 「这个人」 and 「他的 AI 助手」. Nothing else goes in — no persona, no other notes, no room sizes.
 
-### Questions (Noul each; one judgement each; no period of time in any)
+### Questions — four reasons to keep (Noul each; one judgement each; no period of time in any)
+
+Measured on the real decision model (below), the first set — two "belongs to this exchange" questions plus one broad "holds beyond it" — did not work: the broad question said yes to most one-off notes, so almost nothing was caught. What works is asking only for **reasons to keep**, each narrow:
 
 | Key | True when |
 |---|---|
-| `one_item` | What `note` records comes from this person **reacting to one particular item** in the conversation — a picture, an answer, a thing shown — whoever supplied it: praise, dislike, a comparison of two. (Also when the note has generalised it: "likes tails" from "the tail is cuter in this one".) |
-| `this_task` | What `note` records is this person **directing the task at hand** — a style, a constraint, what to leave out. |
-| `standing` | This person states it as something that **holds beyond this exchange**: a habit, a taste stated in general, a fact about themselves or their life, an arrangement, a correction of how the assistant should behave from now on. |
+| `general` | In their own lines this person **says in so many words that it is not only this once** — always, usually, every time, from now on — rather than speaking only of the item or task in front of them. |
+| `fact` | `note` states **a fact about this person's own life or circumstances** (health, work, family, home, a pet, a plan or coming event) — not an opinion about something in this conversation, not a way they want the assistant to work. |
+| `taste` | This person is describing **what they themselves like or dislike, or how they usually are** — speaking about themselves, not giving a verdict on one thing produced or shown in this conversation. |
 | `save_asked` | This person **asks the assistant to keep this for later** (any wording, any language). "Remember to leave the watermark off this picture" is a direction for the task, not this. |
 
-The owner's ruling: **no stated period** ("in a month"). A trip next week is `standing` (a fact about their life) and is kept; when it stops mattering is the existing review's and the dream's job, not this gate's.
+The exact texts are the ones measured (`.claude/verify-jev-gate.mjs` at freeze; they move into memory/sort.ts unchanged). The owner's ruling: **no stated period**. A trip next week is a `fact` and is kept; when it stops mattering is the existing review's and the dream's job.
 
 ### The table (code)
 
-A candidate is **not kept** only when all three hold, each settled:
-
-- `one_item` **or** `this_task` is a settled yes, and
-- `standing` is a settled no, and
-- `save_asked` is a settled no.
-
-Everything else is kept as today: any unsettled answer among those three conditions, a missing or malformed answer, no decision model, the owner's daily checks used up, a failed call (counted `gate_unjudged`). **When in doubt, or when it cannot judge, the note is written** — a note too many has 「撤销」 under it; a thing silently not remembered has nothing.
+**A candidate is kept when any of the four reaches 0.5** — a reason to keep is at least as likely as not. It is not kept only when all four are below 0.5. A missing or malformed answer, no decision model, the owner's daily checks used up, a failed call: kept, counted `gate_unjudged`. A note too many has 「撤销」 under it; a thing silently not remembered has nothing.
 
 - `remove`, `merge`, `lock`, `seen`, `used`: untouched.
-- `replace`: the review is told to fold a related new detail into an existing note, so a one-task detail can ride in on one. Version 1 judges adds only and **counts** replaces whose new text the gate would have dropped (`gate_replace_would_drop`, same questions on the new text). If that count is not near zero in observation, the replace's added detail is gated next; not built on a guess.
+- `replace`: the review is told to fold a related new detail into an existing note, so a one-task detail can ride in on one. Version 1 judges adds only and **counts** replaces whose new text the gate would have dropped (`gate_replace_would_drop`). If that count is not near zero in observation, the replace's added detail is gated next; not built on a guess.
 - What the person sees: nothing new. A window whose candidates were all not kept shows no 「记下了」 line, exactly like a review that answered "nothing".
 
 ### The review's own text (same change)
@@ -75,6 +71,14 @@ Fewer bad candidates upstream means fewer judgements; the gate remains the thing
 3. **Wordings** — two or three variants per question sent as separate questions over the same state in one request; each sample is labelled per question and for the final outcome. Wording **and thresholds** are frozen on the tuning file before the held-out file is opened. No wording written to fix one sample.
 4. **Thresholds** — start at 0.7 / 0.3; choose so that on the held-out file no one-mention fact, time-bound fact or explicit ask is dropped, then report how many of the two bad classes are caught. If the two goals cannot both be met, the gate ships catching fewer.
 5. `scripts/calibrate-memory.mjs --check` gains the file, as the other memory questions have.
+
+### Result (2026-12-14, jev-latest)
+
+- Samples: 160 tuning + 80 held out (lane/memgate, written by Gemini; invented, three languages, nine classes, address controls). Wordings and the threshold were frozen on the tuning file after three rounds; the held-out file was asked once.
+- **Tuning (160): 0 of 96 should-keep notes dropped; 51 of 64 one-off notes caught.**
+- **Held out (80): 0 of 48 should-keep notes dropped; 25 of 32 one-off notes caught (78%).** What still gets through: a few "this time…" corrections and task directions that read like a taste, and mixed windows. The lowest should-keep note scored 0.78 on its best reason, so the 0.5 line has room.
+- Address controls (same content, different forms of address and self-names): largest spread 0.15 (tuning) and 0.08 (held out); no outcome changed.
+- A stricter line (0.6–0.7) catches more on these files (30 of 32 held out) with still no wrong drop; not taken — the margin for things said once matters more than the last few one-offs.
 
 ## Turning it on
 
