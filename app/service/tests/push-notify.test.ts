@@ -410,7 +410,7 @@ describe("what is pushed and to whom", () => {
     expect(JSON.stringify(requests()[0])).not.toContain("CANARY");
   });
 
-  test("system notices are not pushed (a group renamed, a member added)", async () => {
+  test("a rename and someone else joining never ring for a bystander", async () => {
     const a = await signUp(app, "notice_a");
     const b = await signUp(app, "notice_b");
     const c = await signUp(app, "notice_c");
@@ -502,10 +502,11 @@ describe("what is pushed and to whom", () => {
     raw.socket.destroy();
     await app.push.idle();
     const read = change === "read then left";
-    expect(pushedTo()).toEqual(read ? [] : [token]);
-    expect(app.push.flush()).toMatchObject({ sent: read ? 0 : 1, stale: read ? 1 : 0 });
+    const alerts = read ? 0 : change === "removed" ? 2 : 1;
+    expect(pushedTo()).toEqual(Array(alerts).fill(token));
+    expect(app.push.flush()).toMatchObject({ sent: alerts, stale: read ? 1 : 0 });
     await say(a, conv, "2");
-    expect(pushedTo()).toEqual(read ? [] : [token]);
+    expect(pushedTo()).toEqual(Array(alerts).fill(token));
   });
 
   test("even before the phones are looked up, becoming a watcher cannot lose an alert or give a new member an old one", async () => {
@@ -540,6 +541,9 @@ describe("what is pushed and to whom", () => {
     const message = await db.tx(async (t) => insertMessage(t, conv, a.id, "text", { text: "1" }, null));
     expect((await api(app, b, "DELETE", `/api/conversations/${conv}/members/${b.id}`)).status).toBe(200);
     expect((await api(app, a, "POST", `/api/conversations/${conv}/members`, { principalId: b.id })).status).toBe(201);
+    await app.push.idle();
+    expect(pushedTo().length).toBe(1);
+    fake.apns!.reset();
     await db.query("update memberships set read_seq = joined_seq where conversation_id = $1 and principal_id = $2 and left_seq is null", [conv, b.id]);
     app.deps.conversations.publish({ messages: [message], conversations: [] }, app.log);
     await app.push.idle();
@@ -840,4 +844,40 @@ test("a muted member gets only the message naming them even when their preview h
   await say(a, id, `@${b.handle}`);
   expect(requests().length).toBe(1);
   expect(JSON.parse(requests()[0]!.body).aps.alert.body === PUSH_BODY).toBe(true);
+});
+
+test("only the people invited hear about a new group and only the member removed hears about removal", async () => {
+  const a = await signUp(app, "invite_a");
+  const b = await signUp(app, "invite_b");
+  const c = await signUp(app, "invite_c");
+  await befriend(app, a, b);
+  await befriend(app, a, c);
+  await app.push.idle();
+  await phone(a);
+  const token = await phone(b);
+  await phone(c);
+  const live = await connect(app, c);
+  const id = await group(app, a, "群聊", [b, c]);
+  await app.push.idle();
+  expect(pushedTo().length).toBe(1);
+  expect(pushedTo()[0] === token).toBe(true);
+  const invitation = JSON.parse(requests()[0]!.body);
+  expect(invitation.c === id && invitation.aps.alert.body === "invite_a 邀请你加入了群聊 群聊").toBe(true);
+  expect((await api(app, a, "DELETE", `/api/conversations/${id}/members/${b.id}`)).status).toBe(200);
+  await app.push.idle();
+  expect(pushedTo().length).toBe(2);
+  const removed = JSON.parse(requests()[1]!.body);
+  expect(pushedTo()[1] === token && removed.aps.alert.body === "你已被移出群聊 群聊").toBe(true);
+  expect(removed.c === undefined).toBe(true);
+  expect((await api(app, b, "PUT", `/api/conversations/${id}/mute`, { muted: true })).status).toBe(404);
+  await contentFree(b);
+  expect((await api(app, a, "POST", `/api/conversations/${id}/members`, { principalId: b.id })).status).toBe(201);
+  await app.push.idle();
+  expect(pushedTo().length).toBe(3);
+  expect(JSON.parse(requests()[2]!.body).aps.alert.body === PUSH_BODY).toBe(true);
+  expect((await api(app, b, "PUT", `/api/conversations/${id}/mute`, { muted: true })).status).toBe(200);
+  expect((await api(app, a, "DELETE", `/api/conversations/${id}/members/${b.id}`)).status).toBe(200);
+  await app.push.idle();
+  expect(pushedTo().length).toBe(3);
+  live.close();
 });

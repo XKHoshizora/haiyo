@@ -180,6 +180,10 @@ describe("part 2: every alert carries the number", () => {
     expect(await Promise.all(numbers)).toEqual([2]);
     // This notifier listens on its own bus. Give it the same after-commit membership change as the app's.
     expect((await api(app, a, "DELETE", `/api/conversations/${g}/members/${b.id}`)).status).toBe(200);
+    // The app announces the removal too. Count it separately so it cannot stand in for the alert held here.
+    await app.push.idle();
+    expect(to(token).map((r) => badgeOf(r.body))).toEqual([1]);
+    fake.apns!.reset();
     events.publish({ messages: [], conversations: [{ conversationId: g, principalIds: [a.id, b.id, c.id] }] }, app.log);
     await Promise.all(numbers);
     gate.resolve();
@@ -392,6 +396,27 @@ describe("part 2: every alert carries the number", () => {
     }
   });
 
+  test("two messages posted together keep their own banners and share a single reading", async () => {
+    const { a, b, conversationId } = await pair("batch");
+    const token = await phone(b);
+    let readings = 0;
+    const { n, events } = own({ unreadTotal: async () => (++readings, 3) });
+    const { rows } = await db.query<MessageRow>(
+      `with next as (update conversations set seq = seq + 2 where id = $1 returning seq)
+       insert into messages as m (conversation_id, seq, sender_id, kind, body)
+       select $1, next.seq - 2 + i, $2, 'text', jsonb_build_object('text', i::text) from next, generate_series(1, 2) as i
+       returning ${MESSAGE_COLUMNS}`,
+      [conversationId, a.id],
+    );
+    events.publish({ messages: rows.map(toStored), conversations: [] }, app.log);
+    await n.idle();
+    expect(readings).toBe(1);
+    const banners = to(token).map((r) => JSON.parse(r.body).aps);
+    expect(banners.map((p) => p.alert.body).sort().join() === "1,2").toBe(true);
+    expect(banners.every((p) => p.badge === 3 && p["thread-id"] === conversationId)).toBe(true);
+    expect(to(token).every((r) => r.headers["apns-collapse-id"] === undefined)).toBe(true);
+  });
+
   test("a waiting alert keeps only the latest preparation's badge: 5 000 repeated announcements folded into it, then it is made", async () => {
     const { a, b, conversationId } = await pair("deep");
     const token = await phone(b);
@@ -411,19 +436,19 @@ describe("part 2: every alert carries the number", () => {
     owned.push(n);
     const FOLDS = 5_000;
     const { rows } = await db.query<MessageRow>(
-      `with next as (update conversations set seq = seq + ${FOLDS + 1} where id = $1 returning seq)
+      `with next as (update conversations set seq = seq + 1 where id = $1 returning seq)
        insert into messages as m (conversation_id, seq, sender_id, kind, body)
-       select $1, next.seq - ${FOLDS + 1} + i, $2, 'text', jsonb_build_object('text', 'm' || i) from next, generate_series(1, ${FOLDS + 1}) as i
+       select $1, next.seq, $2, 'text', jsonb_build_object('text', 'm1') from next
        returning ${MESSAGE_COLUMNS}`,
       [conversationId, a.id],
     );
-    const messages = rows.map(toStored).sort((x, y) => x.seq - y.seq);
-    events.publish({ messages: [messages[0]!], conversations: [] }, app.log);
+    const messages = rows.map(toStored);
+    events.publish({ messages, conversations: [] }, app.log);
     await reached.promise;
     const seen = tally(n);
     // Each its own preparation, a hundred at a time (the pool is not flooded).
     for (let at = 1; at <= FOLDS; at += 100) {
-      for (let i = 0; i < 100; i++) events.publish({ messages: [messages[0]!], conversations: [] }, app.log);
+      for (let i = 0; i < 100; i++) events.publish({ messages, conversations: [] }, app.log);
       await vi.waitFor(() => expect(seen().coalesced).toBe(Math.min(at + 99, FOLDS)), { timeout: 30_000 });
     }
     gate.resolve();

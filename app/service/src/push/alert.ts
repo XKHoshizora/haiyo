@@ -356,3 +356,67 @@ export async function acceptedAlert(q: Queryable, reader: string, asker: string,
   const whose = pair.mine === null ? "你" : cutText(pair.mine, PUSH_NAME_CHARS, false, PUSH_NAME_BYTES);
   return { title: PRODUCT_NAME, body: `${who} 通过了${whose}的好友申请` };
 }
+
+/**
+ * An errand's card is visible only to its addressee. Require the same wire the owner would get in
+ * the chat. Never serialise a card, a vault note, the opening or a report. The received card names
+ * the asking Agent as it was when asked; the other notices come from the reader's own Agent.
+ */
+export async function errandAlert(q: Queryable, read: ReadConfig, reader: string, chat: string, seq: number, detail: Exclude<NotificationDetail, "none">): Promise<Alert | null> {
+  const stored = await q.query<MessageRow>(`select ${MESSAGE_COLUMNS} from messages m where m.conversation_id = $1 and m.seq = $2`, [chat, seq]);
+  if (!stored.rows[0]) return null;
+  const message = toStored(stored.rows[0]);
+  const wire = (await toWireForReaders(q, [reader], [message], read)).get(reader)?.[0];
+  const notice = wire?.system;
+  if (!wire || !notice?.card) return null;
+  const said = (title: string, line: string): Alert | null => title ? { title, body: detail === "sender" ? SENDER_BODY : bodyText("", line) } : null;
+  if (notice.event === "errand_received") {
+    const { owner, agent } = (notice.card as { askedBy: { owner: string; agent: string } }).askedBy;
+    return said(cutText(agent, PUSH_NAME_CHARS, false, PUSH_NAME_BYTES), `替 ${cutText(owner, PUSH_NAME_CHARS, false, PUSH_NAME_BYTES)} 发来一件托办`);
+  }
+  const { rows } = await q.query<{ display_name: string; handle: string }>("select display_name, handle from principals where id = $1 and owner_id = $2", [message.senderId, reader]);
+  if (!rows[0]) return null;
+  const title = shownName(rows[0].display_name, rows[0].handle);
+  if (notice.event === "errand_vault") return said(title, "这次托办需要你确认保险箱里的内容");
+  if (notice.event !== "errand_line") return null;
+  return said(title, notice.code === "asks_you" ? "这次托办有件事要问你" : wire.text || "这次托办没能完成");
+}
+
+/**
+ * A 留言 belongs to the owner's inbox. The stored notice is the sentence shown to that owner, even
+ * when they cannot read the conversation that prompted it. Never fetch the caller's message here.
+ */
+export async function waitingAlert(q: Queryable, reader: string, agent: string, notice: string, detail: Exclude<NotificationDetail, "none">): Promise<Alert | null> {
+  const { rows } = await q.query<{ text: string; display_name: string | null; handle: string }>(
+    `select n.text, p.display_name, p.handle from external_waiting_notices n
+       left join principals p on p.id = n.sender_id
+      where n.id = $1 and n.owner_id = $2 and n.agent_id = $3 and n.pushed`,
+    [notice, reader, agent],
+  );
+  const n = rows[0];
+  if (!n) return null;
+  const title = n.display_name ? shownName(n.display_name, n.handle) : PRODUCT_NAME;
+  return { title, body: detail === "sender" ? "给你留了言" : bodyText("", n.text) };
+}
+
+/**
+ * The actor's name is shown as the reader knows it. Someone removed cannot see a later rename:
+ * if the title changed after the notice, leave it out. The sender-only setting leaves out the
+ * group name too. No member list, message or private group picture is ever needed here.
+ */
+export async function groupAlert(q: Queryable, t: { principalId: string; actorId: string; conversationId: string; pushSeq: number; removed: boolean }, detail: Exclude<NotificationDetail, "none">): Promise<Alert | null> {
+  const remarks = await remarksThere(q);
+  const { rows } = await q.query<{ display_name: string; handle: string; title: string | null; remark?: string | null }>(
+    `select p.display_name, p.handle${remarkColumn(remarks, "p", "$4::uuid")},
+            case when not exists (select 1 from messages m where m.conversation_id = c.id and m.seq > $3
+                  and m.kind = 'system' and m.body ->> 'event' = 'group_renamed') then c.title end as title
+       from conversations c join principals p on p.id = $2 where c.id = $1`,
+    remarks ? [t.conversationId, t.actorId, t.pushSeq, t.principalId] : [t.conversationId, t.actorId, t.pushSeq],
+  );
+  const r = rows[0];
+  if (!r) return null;
+  const who = shownName(r.remark ?? r.display_name, r.handle);
+  const group = detail === "full" && r.title ? ` ${shownTitle(r.title)}` : "";
+  const action = t.removed ? "你已被移出群聊" : `${who} 邀请你加入了群聊`;
+  return { title: PRODUCT_NAME, body: bodyText("", action + group) };
+}

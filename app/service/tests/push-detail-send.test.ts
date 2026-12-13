@@ -509,6 +509,7 @@ describe("H — a sender cannot dress up as the product", () => {
       ["周末读书会", "周末读书会"],
     ]) {
       const g = await group(app, owner, "g", [b, await signUp(app, `ns_word_${++i}`)]);
+      await app.push.idle(); // Settle the invitation before counting what the group says.
       await db.query("update conversations set title = $2 where id = $1", [g, title]);
       fake.apns!.reset();
       await posted(g, owner.id, { text: "想加你为好友" });

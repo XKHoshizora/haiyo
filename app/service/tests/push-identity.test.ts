@@ -326,7 +326,7 @@ describe("a generic push is byte for byte what it was", () => {
     expect(to(token).map((r) => unbadged(r.body))).toEqual([today(g)]);
   });
 
-  test("an errand's card to an Agent's owner (a system card that is pushed): the generic bytes at full", async () => {
+  test("a system message passed off as an errand without a delivery to its owner sends nothing", async () => {
     const a = await signUp(app, "na_card_sys");
     const b = await signUp(app, "na_card_sys_b");
     const { conversationId } = await befriend(app, a, b);
@@ -336,7 +336,7 @@ describe("a generic push is byte for byte what it was", () => {
     const seq = await posted(conversationId, a.id, { text: "card" }, { kind: "system", noWait: true });
     app.push.errandReceived({ conversationId, ownerId: b.id, seq });
     await app.push.idle();
-    expect(to(token).map((r) => unbadged(r.body))).toEqual([today(conversationId)]);
+    expect(to(token).length).toBe(0);
   });
 });
 

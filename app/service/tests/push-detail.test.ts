@@ -118,7 +118,7 @@ describe("what a message's push says", () => {
       await say(a, conversationId, "晚上七点 楼下见\n别迟到");
       expect(requests()).toHaveLength(1);
       got[d] = unbadged(requests()[0]!.body);
-      // Everything but the alert is as ever: the thread, the collapse id, `c`.
+      // The thread and destination stay the same. No earlier message should be overwritten.
       expect(requests()[0]!.headers["apns-collapse-id"]).toBeUndefined();
       expect(JSON.parse(got[d]!)).toMatchObject({ c: conversationId, aps: { "thread-id": conversationId, sound: "default" } });
     }
