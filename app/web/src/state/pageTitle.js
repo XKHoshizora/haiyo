@@ -33,6 +33,7 @@ function partsOf(state) {
       return [page, section];
     }
     default: {
+      if (nav.view === "visit") return [nameOf(state, nav.agentId), section];
       const conv = state.convs[nav.convId];
       if (!conv) return [section];
       const title = convTitle(state, conv);

@@ -21,6 +21,7 @@ import { useShellOpen } from "./shell/useShell.js";
 import { MessageCircle, Users, Bot, Settings, ChevronLeft } from "./icons.js";
 import { ChatList } from "./pages/ChatList.jsx";
 import { ChatView } from "./pages/ChatView.jsx";
+import { VisitChat } from "./pages/VisitChat.jsx";
 import { GroupProfile } from "./pages/GroupProfile.jsx";
 import { DetailsPanel } from "./pages/DetailsPanel.jsx";
 import { ContactsList, ContactCard } from "./pages/Contacts.jsx";
@@ -273,7 +274,8 @@ export default function Shell() {
   // A phone shows one page at a time: the tab bar belongs to the top-level lists, not to a conversation or any page pushed
   // over them (those have their back button). A conversation that is gone leaves the list, not an empty page without a way out.
   // (Until the first sync has said what there is, an address's chat is drawn as itself — empty — not as the list it would fall back to.)
-  const emptyChat = nav.section === "chat" && !conv && state.loaded;
+  const visiting = nav.section === "chat" && nav.view === "visit";
+  const emptyChat = nav.section === "chat" && !conv && !visiting && state.loaded;
   const pane = emptyChat ? "list" : nav.pane;
   const tabbar = phone && pane === "list";
   // The address is where a person is (state/location.js); Back and the edge swipe walk its entries (state/appHistory.js).
@@ -320,7 +322,8 @@ export default function Shell() {
 
   if (nav.section === "chat") {
     list = <ChatList />;
-    if (!conv) main = nav.convId && !state.loaded ? <PendingChat /> : <div className="empty-main">选择一个会话开始聊天</div>;
+    if (visiting) main = <VisitChat key={nav.agentId} id={nav.agentId} />;
+    else if (!conv) main = nav.convId && !state.loaded ? <PendingChat /> : <div className="empty-main">选择一个会话开始聊天</div>;
     else if (nav.view === "profile") main = <GroupProfile conv={conv} />;
     else {
       main = <ChatView conv={conv} />;

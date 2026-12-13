@@ -7,7 +7,7 @@ export const PAGE_KEYS = ["section", "pane", "convId", "view", "contactId", "age
 /** Keys that are the state of a page, not a page: kept in the entry for Forward, never a new entry. */
 export const SOFT_KEYS = ["agentTab", "profileTab"];
 /** Keys that are neither: a one-off request or note that is not a place (a message to scroll to, a conversation waited for, a form's field to focus...). */
-export const TRANSIENT_KEYS = ["addFriend", "opening", "focus", "agentFocus", "agentNote", "providerCreated", "navIntent", "agentCard"];
+export const TRANSIENT_KEYS = ["addFriend", "opening", "focus", "agentFocus", "agentNote", "providerCreated", "navIntent", "agentCard", "visit"];
 /**
  * Every key of the navigation is a page key (an address says it), a soft key (state of a page, kept in its entry) or a transient one.
  * tests/app-history.test.jsx fails when the navigation has a key that is none of these: a new key that decides a page needs an address.
@@ -44,6 +44,7 @@ export function addressOf(nav) {
       return { path: `/settings/${page}${page === "providers" && nav.providerId ? `/${nav.providerId}` : ""}`, overlay: null };
     }
     default: {
+      if (main && nav.view === "visit" && nav.agentId) return { path: `/chat/with/${nav.agentId}`, overlay: null };
       if (!main || !nav.convId) return { path: "/", overlay: null };
       const info = nav.view === "profile";
       return { path: `/chat/${nav.convId}${info ? "/info" : ""}`, overlay: !info && nav.detailsOpen ? "details" : null };
@@ -55,6 +56,9 @@ export function addressOf(nav) {
 export function navOfAddress({ path, overlay = null }) {
   const base = { section: "chat", pane: "list", convId: null, view: "chat", contactId: null, agentId: null, agentView: "detail", settingsPage: "profile", providerId: null, detailsOpen: false };
   let match;
+  if ((match = new RegExp(`^/chat/with/(${ID})/?$`).exec(path))) {
+    return { ...base, pane: "main", view: "visit", agentId: match[1] };
+  }
   if ((match = new RegExp(`^/chat/(${ID})(/info)?/?$`).exec(path))) {
     return { ...base, pane: "main", convId: match[1], view: match[2] ? "profile" : "chat", detailsOpen: !match[2] && overlay === "details" };
   }

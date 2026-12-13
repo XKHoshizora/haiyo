@@ -229,6 +229,7 @@ const remember = (address) => {
 };
 /** Whether the page the keys name still resolves in `state` (a conversation, a contact, an Agent or a provider that is gone does not). */
 export function alive(state, page) {
+  if (page.section === "chat" && page.view === "visit") return Boolean(state.social?.groups && state.agents[page.agentId]);
   if (page.convId && !state.convs[page.convId]) return false;
   if (page.convId && page.view === "profile" && state.convs[page.convId].type !== "group") return false;
   if (page.contactId && !entity(state, page.contactId)) return false;
