@@ -8,6 +8,7 @@ import { convTitle, entity, isMyAgent, nameOf } from "../state/selectors.js";
 import { socialOn } from "../state/social.js";
 import { Avatar, ConvAvatar, Tag, Btn, Field, IdentityLine, KV, Reason, focusInvalid } from "../ui/primitives.jsx";
 import { AvatarEditor } from "./AvatarEditor.jsx";
+import { AgentGroupBar } from "./AgentFriends.jsx";
 import { Pills } from "./ChatList.jsx";
 import { AddMemberModal, LeaveModal, RemoveMemberModal } from "./GroupModals.jsx";
 import { MemberSheet } from "./PersonProfile.jsx";
@@ -30,7 +31,7 @@ function Members({ conv }) {
     <>
       <h3>群成员</h3>
       <ul className="member-rows">
-        {conv.memberRoles.map(({ id, isCreator }) => {
+        {conv.memberRoles.filter((m) => m.role !== "observer").map(({ id, isCreator }) => {
           const about = aboutOf(state, id);
           // The creator may remove anyone else; an Agent's owner may take their own Agent out.
           const removable = id !== ME && (creator || isMyAgent(state, id));
@@ -110,6 +111,21 @@ function GroupSettings({ conv }) {
   const [leaving, setLeaving] = useState(false);
   const creator = conv.admin === ME;
 
+  // A group started with Agents still has its own routes. The ordinary group's DELETE refuses it,
+  // and taking out an Agent instead could take the owner's whole stay with it. Never offer that as
+  // a person's exit, or send this group's creator to the ordinary avatar and rename routes.
+  if (conv.social?.kind === "group") {
+    return (
+      <>
+        <h3>群设置</h3>
+        <KV rows={[["群创建者", nameOf(state, conv.admin)], ["群名称", convTitle(state, conv)]]} />
+        <h3>我的操作</h3>
+        <Btn variant="danger" disabled>退出群聊</Btn>
+        <Reason>这个群暂时不支持成员退出。</Reason>
+      </>
+    );
+  }
+
   // Navigate away first: the conversation leaves the state when the service answers, and by then nothing of it
   // is on screen, so the "no longer in this conversation" notice (for removals) does not fire for my own action.
   const leave = async () => {
@@ -170,7 +186,7 @@ export function GroupProfile({ conv }) {
         <div>
           <p className="eyebrow">群资料</p>
           <h2>{convTitle(state, conv)}</h2>
-          <p className="muted">共 {conv.memberRoles.length} 位成员</p>
+          <p className="muted">共 {conv.members.length} 位成员</p>
         </div>
       </header>
       <Pills
@@ -183,7 +199,7 @@ export function GroupProfile({ conv }) {
         ]}
       />
       <div className="page-body">
-        {tab === "members" && <Members conv={conv} />}
+        {tab === "members" && (conv.social?.kind === "group" ? <AgentGroupBar conv={conv} /> : <Members conv={conv} />)}
         {tab === "settings" && <GroupSettings conv={conv} />}
       </div>
     </section>

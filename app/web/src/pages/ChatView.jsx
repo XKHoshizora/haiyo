@@ -224,6 +224,7 @@ export function ChatView({ conv }) {
   const answerOnly = sendBlock?.kind === "social" && question?.openId != null;
   const block = answerOnly ? null : sendBlock;
   const group = conv.type === "group";
+  const watchingGroup = (group || conv.social?.kind === "group") && conv.myRole === "observer" && state.social?.groups;
   const q = query.trim();
   // A detached window (around a search hit) is shown instead of the newest messages while it exists.
   const detached = Boolean(conv.detached);
@@ -754,10 +755,10 @@ export function ChatView({ conv }) {
       </header>
 
       <DeskFact desk={remote} name={agent?.name} />
-      {isSocialConv(conv) && (
+      {(isSocialConv(conv) || watchingGroup) && (
         // Who watches this conversation (design §2): a participant always reads the disclosure, the supervising owner what their words become.
         <p className="social-note" role="note" data-testid="social-note">
-          {isObserved(conv) ? supervisionText(state, conv) : disclosureOf(state, conv)}
+          {isObserved(conv) || watchingGroup ? supervisionText(state, conv) : disclosureOf(state, conv)}
         </p>
       )}
       {searching && (
@@ -871,7 +872,7 @@ export function ChatView({ conv }) {
       </ImageViewerProvider>
 
       {isObserved(conv) && <ErrandBanner key={conv.id} conv={conv} />}
-      {isObserved(conv) && conv.social?.kind === "group" && <AgentGroupBar key={`agent-group:${conv.id}`} conv={conv} />}
+      {watchingGroup && <AgentGroupBar key={`agent-group:${conv.id}`} conv={conv} />}
       {isObserved(conv) && conv.social?.kind === "friends" && <FriendChatBar key={`friends:${conv.id}`} conv={conv} />}
       {paused && <Notice tone="pause">{AGENT_PAUSED_TEXT}</Notice>}
       {group && conv.agentsTalking && <HaltBar key={conv.id} conv={conv} />}

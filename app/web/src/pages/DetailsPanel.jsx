@@ -97,7 +97,7 @@ export function DetailsPanel({ conv }) {
 
         <h3>{conv.social?.kind === "group" ? "群成员" : "发言成员"}</h3>
         <ul className="side-list">
-          {(conv.social?.kind === "group" ? conv.social.participants : conv.members).map((id) => {
+          {conv.members.map((id) => {
             const mark = markOf(id);
             const face = (
               <>
@@ -134,7 +134,7 @@ export function DetailsPanel({ conv }) {
           rows={[
             [
               "谁能看",
-              conv.members.map((id) => (isAgent(state, id) ? `${nameOf(state, id)}（Agent${markOf(id) ? ` · ${markOf(id)}` : ""}）` : nameOf(state, id))).join("、"),
+              conv.memberRoles.map(({ id }) => (isAgent(state, id) ? `${nameOf(state, id)}（Agent${markOf(id) ? ` · ${markOf(id)}` : ""}）` : nameOf(state, id))).join("、"),
             ],
             ...(agentChat ? [["不随关系获得", AGENT_NOT_GRANTED]] : []),
             ...modelRow,

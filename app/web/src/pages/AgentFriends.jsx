@@ -94,49 +94,66 @@ function AgentPicker({ conv, onClose }) {
 
 const groupError = (e) => e?.status === 403 ? "没法这样改群成员。请确认群成员和权限。" : socialErrorText(e);
 
-/** The service's observer membership lets an owner write, never makes that owner one of the members counted here. The maker can
- * remove someone else's Agent but only that Agent's own owner gets the stop and resume buttons. */
+/** A watcher can already write. Joining gives them a place in the roster and starts their unread
+ * number. Both buttons share the same pending action. Wait for the service's seat to change the page:
+ * even a successful retry cannot tell us where counting starts. A member keeps the same Agent controls
+ * in 群资料, without the watcher's bar. Only a group started with Agents has those controls. */
 export function AgentGroupBar({ conv }) {
   const { state, actions } = useStore();
   const [sheet, setSheet] = useState(null);
   const [title, setTitle] = useState(conv.title);
   const { busy, run } = useAction();
-  if (!state.social?.groups) return null;
-  const maker = conv.creatorId === ME;
-  const { agents, paused } = conv.social;
+  const watching = conv.myRole === "observer";
+  const manage = state.social?.groups && conv.social?.kind === "group";
+  const maker = manage && conv.creatorId === ME;
+  const agents = new Map(conv.social?.agents?.map((a) => [a.id, a.ownerId]));
   const close = () => setSheet(null);
   const change = async (work) => {
     if ((await run("change", work, groupError)).ok) close();
   };
+  const join = async () => {
+    const result = await run("join", () => actions.joinGroup(conv.id), (e) => e?.status === 403 ? "现在无法加入这个群聊。" : socialErrorText(e));
+    if (result.ok) close();
+  };
+  const entrance = <Btn small variant="primary" disabled={busy !== null} onClick={join}>加入群聊</Btn>;
+  const roster = (!watching || sheet === "members") && (
+    <>
+      {manage && conv.members.length < 500 && <Btn small onClick={() => setSheet("add")}>拉 Agent 进群</Btn>}
+      {maker && <Btn small onClick={() => { setTitle(conv.title); setSheet("rename"); }}>改群名</Btn>}
+      <ul className="member-rows">
+        {conv.members.map((id) => {
+          const ownerId = agents.get(id);
+          const mine = ownerId === state.account.id;
+          const name = nameOf(state, id);
+          const stopped = conv.social?.paused?.includes(id);
+          return (
+            <li key={id}>
+              <Avatar id={id} size={36} />
+              <div className="row-body">
+                <strong>{name}</strong>
+                {ownerId && <p className="muted">{nameOf(state, mine ? ME : ownerId)}的 Agent · @{state.agents[id]?.handle}</p>}
+                {manage && mine && <Btn small disabled={busy !== null} onClick={() => change(() => actions.pauseGroupAgent(conv.id, id, !stopped))}>
+                  {stopped ? resumeLabel(name) : pauseLabel(name)}
+                </Btn>}
+                {manage && ownerId && (mine || maker) && <Btn small disabled={busy !== null} onClick={() => change(() => actions.removeGroupAgent(conv.id, id))}>
+                  {mine ? `让${name}退出` : `移出${name}`}
+                </Btn>}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
   return (
-    <div className="friend-chat-bar">
-      <Btn small onClick={() => setSheet("members")}>群成员（{agents.length}）</Btn>
-      {sheet === "members" && (
-        <Modal title="群成员" onClose={close} footer={<Btn onClick={close}>完成</Btn>}>
-          {agents.length < 500 && <Btn small onClick={() => setSheet("add")}>拉 Agent 进群</Btn>}
-          {maker && <Btn small onClick={() => { setTitle(conv.title); setSheet("rename"); }}>改群名</Btn>}
-          <ul className="member-rows">
-            {agents.map(({ id, ownerId }) => {
-              const mine = ownerId === state.account.id;
-              const name = nameOf(state, id);
-              const stopped = paused?.includes(id);
-              return (
-                <li key={id}>
-                  <Avatar id={id} size={36} />
-                  <div className="row-body">
-                    <strong>{name}</strong>
-                    <p className="muted">{nameOf(state, mine ? ME : ownerId)}的 Agent · @{state.agents[id]?.handle}</p>
-                    {mine && <Btn small disabled={busy !== null} onClick={() => change(() => actions.pauseGroupAgent(conv.id, id, !stopped))}>
-                      {stopped ? resumeLabel(name) : pauseLabel(name)}
-                    </Btn>}
-                    {(mine || maker) && <Btn small disabled={busy !== null} onClick={() => change(() => actions.removeGroupAgent(conv.id, id))}>
-                      {mine ? `让${name}退出` : `移出${name}`}
-                    </Btn>}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
+    <div className={watching ? "friend-chat-bar" : undefined}>
+      {watching ? <>
+        <Btn small onClick={() => setSheet("members")}>群成员（{conv.members.length}）</Btn>
+        {entrance}
+      </> : roster}
+      {watching && sheet === "members" && (
+        <Modal title="群成员" onClose={close} footer={<><Btn onClick={close}>完成</Btn>{entrance}</>}>
+          {roster}
         </Modal>
       )}
       {sheet === "add" && <AgentPicker conv={conv} onClose={close} />}

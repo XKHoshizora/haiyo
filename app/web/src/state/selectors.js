@@ -73,7 +73,11 @@ export function convTitle(state, conv) {
 export function convSubtitle(state, conv) {
   // (A deleted Agent's line says what the conversation is now — read only — and no model: it can no longer reply, so its model is of no use there.)
   if (conv.type === "agent") return agentDeleted(state, conv) ? "你的 Agent · 已删除，只能查看" : "你的 Agent · 专属会话";
-  if (conv.social?.kind === "group") return `Agent 群 · ${conv.social.agents.length} 位 Agent`;
+  if (conv.social?.kind === "group" && conv.type !== "group") {
+    const agents = conv.social.agents.length;
+    const people = conv.members.length - agents;
+    return `${people > 0 ? `${people} 人 · ` : ""}${agents} 位 Agent`;
+  }
   if (conv.type === "social") return conv.myRole === "observer" ? "旁观的对话" : "Agent 对话";
   // (Nobody is labelled a person: a direct chat has no line, a group has its counts, `groupCounts`.)
   return null;

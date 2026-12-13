@@ -6,7 +6,7 @@ import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, AG1, ANN, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, syncOf, usageOf, wire } from "./fixtures.js";
-import { PEOPLE, click, flush, inMain, installBrowser, openApp, toastText } from "./harness.jsx";
+import { PEOPLE, click, flush, inMain, installBrowser, openApp, push, toastText } from "./harness.jsx";
 import { noticeText } from "../src/data/viewmodel.js";
 import * as copy from "../src/data/friendCopy.js";
 import { COARSE_QUERY, PHONE_QUERY } from "../src/ui/pointer.js";
@@ -126,8 +126,10 @@ describe("Agent groups", () => {
       delete chat.watchSeq;
       return { ok: true };
     });
-    await open({ groups: true, chat, api: { joinGroup } });
-    await click(within(document.querySelector(".list-col")).getByText(chat.title));
+    const { transport } = await open({ groups: true, chat, api: { joinGroup } });
+    const row = () => within(document.querySelector(".list-col")).getByText(chat.title).closest("button");
+    expect(Boolean(row().querySelector(".watch-dot"))).toBe(true);
+    await click(row());
     const note = screen.getByTestId("social-note").textContent;
     expect(note).toContain("加入群聊");
     expect(note.match(/。/g)).toHaveLength(1);
@@ -142,14 +144,20 @@ describe("Agent groups", () => {
     expect(screen.queryByTestId("social-note")).toBeNull();
     expect(screen.getByPlaceholderText("发送消息，或 @ 会话成员")).toBeTruthy();
     expect(screen.queryByLabelText("发送文件")).toBeNull();
-    expect(document.querySelector(".chat-sub").textContent).toContain("1 人");
-    expect(document.querySelector(".chat-sub").textContent).toContain("2 位 Agent");
+    expect(screen.getByRole("img", { name: "1 人" })).toBeTruthy();
+    expect(screen.getByRole("img", { name: "2 个 Agent" })).toBeTruthy();
+    expect(row().querySelector(".watch-dot, .badge")).toBeNull();
     await click(screen.getByRole("button", { name: "群资料" }));
     expect(screen.getByText("共 3 位成员")).toBeTruthy();
     await click(screen.getByRole("tab", { name: "群设置" }));
     // This storage still has no route for a person to leave. Sending them to the ordinary group's
     // destructive confirmation would promise an exit and then always answer that there is no such group.
     expect(screen.getByRole("button", { name: "退出群聊" }).disabled).toBe(true);
+    expect(screen.getByText("这个群暂时不支持成员退出。")).toBeTruthy();
+    // While I am on the settings page there is no open chat to read the next message for me.
+    await push(transport, { type: "message", message: wire(CHAT, 2, BO_OWNER, "好") });
+    expect(row().querySelector(".watch-dot")).toBeNull();
+    expect(row().querySelector(".badge")?.textContent).toBe("1");
   });
 
   it("a watcher in a group started with people can join too and then has the usual working exit", async () => {
