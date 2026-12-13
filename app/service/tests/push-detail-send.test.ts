@@ -92,7 +92,7 @@ async function posted(
   return Number(rows[0]!.seq);
 }
 const today = (c: string) => `{"aps":{"alert":{"title":"Haiyo","body":"你有新消息"},"sound":"default","thread-id":"${c}"},"c":"${c}"}`;
-const todayRequest = `{"aps":{"alert":{"title":"Haiyo","body":"你有新的申请"},"sound":"default","thread-id":"requests"}}`;
+const todayRequest = `{"aps":{"alert":{"title":"Haiyo","body":"你有新的申请"},"sound":"default","thread-id":"requests"},"path":"/contacts","c":"00000000-0000-0000-0000-000000000000"}`;
 
 /**
  * The one APNs slot taken: a push to another person's phone, held at the fake APNs until `release` (then answered 200). Every push

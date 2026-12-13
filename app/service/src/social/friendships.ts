@@ -128,7 +128,7 @@ async function ensureFriendChat(t: Tx, existing: string | null, asker: Party, ot
   return { conversationId, notice };
 }
 
-export type FriendLive = { state: "live"; id: string; conversationId: string; created: boolean; notice: StoredMessage | null; ownerIds: [string, string] };
+export type FriendLive = { approved?: { asker: string; other: string }; state: "live"; id: string; conversationId: string; created: boolean; notice: StoredMessage | null; ownerIds: [string, string] };
 export type FriendAdd =
   | FriendLive
   /** `created`: this call made the request (false: it was waiting already, and nothing changed). */
@@ -157,7 +157,12 @@ async function goLive(t: Tx, row: FriendRow | null, asker: Party, other: Party, 
      returning f.id`,
     [lo, hi, asker.id, askedByPerson, how, chat.conversationId],
   );
-  return { state: "live", id: written.rows[0]!.id, conversationId: chat.conversationId, created: true, notice: chat.notice, ownerIds: [asker.ownerId, other.ownerId] };
+  // Asking back is also a yes. Remember who asked first while we hold the row, so both routes
+  // tell the same owner after commit. A setting that let the add through at once answers no request.
+  return {
+    state: "live", id: written.rows[0]!.id, conversationId: chat.conversationId, created: true, notice: chat.notice, ownerIds: [asker.ownerId, other.ownerId],
+    ...(how === "approved" ? { approved: { asker: asker.id, other: other.id } } : {}),
+  };
 }
 
 /**

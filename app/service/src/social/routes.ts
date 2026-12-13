@@ -178,6 +178,7 @@ export function registerSocialRoutes(app: FastifyInstance): void {
       async (req) => {
         const me = await requirePrincipal(req);
         const r = await run(req, (t) => decideRequest(t, me.id, req.params.id, decision), (x) => [x.fromId, x.toId]);
+        if (decision === "accept" && r.conversationId) app.push.requestAccepted({ conversationId: r.conversationId, asker: r.fromId, other: r.toId });
         return { ok: true as const, conversationId: r.conversationId };
       },
     );

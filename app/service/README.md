@@ -6376,17 +6376,19 @@ then: it is the number read while the push was prepared (The number, above), put
 **Requests.** A request that newly waits for a person's answer is pushed to that person's phones: a friend request
 (`POST /api/friend-requests` → 201, to its recipient) and an add of an Agent that waits for its owner's decision
 (`POST /api/agent-contacts` → 202 for a request this call made, to the Agent's owner; such a request exists only while
-`SOCIAL.enabled`). Nothing else: not asking again while one waits, not an add let in at once (201), not a refusal (asking
-back while the other's request is pending is 409 and makes no friendship), not an accept, reject, withdrawal, decline,
-approval or expiry. The route calls `Notifier.requestWaiting` after its commit and never waits for it. The push reads the
+`SOCIAL.enabled`) or a request between Agents. A repeated ask, immediate admission by policy, refusal, withdrawal or expiry is quiet.
+An acceptance (also asking back between Agents) tells only the original asker or the asking Agent's owner. It opens the
+chat with `c`, under a separate collapse id and quiet window per accepted chat. Full and sender name the parties, none says
+「你的申请已通过」. The route calls `Notifier.requestWaiting` after its commit and never waits for it. The push reads the
 request itself (`waitingSql`: still pending and not past its deadline, an Agent not deleted, no block either way between
 the two sides — what the request's own checks require) and then goes as a message's does: the recipient's phones whose
 session lasts, not while their own session is present, re-checked after a probe without an answer (the phone unchanged
 and a request it stands for still waiting, else `stale`), one push per phone for all requests at a time (`coalesced`), the
 same counters. It carries `{"aps": {"alert": {"title": "Haiyo", "body": "<body>"}, "sound": "default", "thread-id":
-"requests", "badge"?: <n>}}` with `apns-collapse-id: requests` (one notification for every request waiting), and no `c` — the shell reads
-only `c` of a tapped notification, so a tap opens the app as it was. The body by the person's choice (above): `none` —
-「你有新的申请」, the payload of before byte for byte but the badge; `full` and `sender` (a request has no words of its own) — of the newest
+"requests", "badge"?: <n>}, "path": "/contacts", "c": "00000000-0000-0000-0000-000000000000"}` with
+`apns-collapse-id: requests`. A shell reading only `c` forwards the nil UUID as a chat path. The web recognises it as
+the requests list, including links to Agent friendships. The body by the person's choice (above): `none` —
+「你有新的申请」; `full` and `sender` (a request has no words of its own) — of the newest
 request it stands for that still waits for them, read when it is sent (`push/alert.ts` `requestAlert`), what their own list
 shows of it: a friend request 「{name} 想加你为好友」, an add of one of their Agents 「{name} 想加你的 {Agent}」 (the subject, a
 person or an Agent, by the reader's 备注名 for it when they gave one, else its display name). None still waiting: 「你有新的申请」.

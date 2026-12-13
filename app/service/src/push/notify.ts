@@ -8,7 +8,7 @@ import { countsForPush, type StoredMessage } from "../messages/model.ts";
 import type { ReadConfig } from "../messages/read.ts";
 import { blockedEitherWay } from "../social/relations.ts";
 import { unreadTotal } from "../sync/unread.ts";
-import { namedMessage, requestAlert, type Alert, type NamedAlert } from "./alert.ts";
+import { acceptedAlert, namedMessage, requestAlert, type Alert, type NamedAlert } from "./alert.ts";
 import { CLOSE_GRACE_MS, CONFIGURATION_FAILURES, type ApnsClient, type ApnsFailure } from "./apns.ts";
 import type { AvatarKind } from "./avatar-link.ts";
 import { getNotificationDetail, type NotificationDetail } from "./detail.ts";
@@ -160,14 +160,12 @@ export function namedPayload(conversationId: string, alert: Alert & { prefix: st
 }
 
 /**
- * The payload of a push about a request: the alert (by default the product's name and `REQUEST_PUSH_BODY`, nothing of who asks; at the
- * person's `full` or `sender` what push/alert.ts `requestAlert` says), and no `c` — there is no conversation to open. The shell reads
- * `c` alone of a tapped notification, as a conversation's id (docs/reviews/2026-11-24-ios-shell-review.md), and documents no other
- * address, so a tap on this one opens the app as it was: no field is added that the shell would need a new build to read. `aps.badge` as
- * `pushPayload`'s.
+ * All incoming requests are listed in 通讯录. The shell described in the iOS review reads only c
+ * (a UUID), so send the nil UUID too. It names nobody and can never be a generated conversation id.
+ * The web bridge takes that one chat path as /contacts even when the shell ignored path.
  */
 export function requestPushPayload(alert: Alert = { title: PRODUCT_NAME, body: REQUEST_PUSH_BODY }, badge?: number): string {
-  return JSON.stringify({ aps: { alert: { title: alert.title, body: alert.body }, sound: "default", "thread-id": REQUESTS_COLLAPSE_ID, ...badged(badge) } });
+  return JSON.stringify({ aps: { alert: { title: alert.title, body: alert.body }, sound: "default", "thread-id": REQUESTS_COLLAPSE_ID, ...badged(badge) }, path: "/contacts", c: "00000000-0000-0000-0000-000000000000" });
 }
 
 /**
@@ -236,6 +234,8 @@ export interface Notifier {
    * or once stopped.
    */
   requestWaiting(request: WaitingRequest): void;
+  /** A committed yes, including two crossed requests between Agents. The asker may itself be an Agent. */
+  requestAccepted(request: AcceptedRequest): void;
   /**
    * Errands (托办, A8b): B's card (`errand_received`, message `seq` of B's own conversation `conversationId`) was delivered, after its
    * commit: B's phones are pushed as a message's push says it (`PUSH_BODY` at B's `none`; at `full` or `sender` who sent the card, never what it says: push/alert.ts), as a push of its own kind — present, re-checked after a probe, and one per
@@ -358,6 +358,8 @@ interface PushKind<T extends Phone> {
   /** Separate banners still share the most recent reading while they wait on the same phone. */
   badgeKey?(t: T): string;
   collapseId(t: T): string | undefined;
+  /** Where there is no message read marker, check the event itself before each attempt too. */
+  checkAtSend?: boolean;
   /** The payload with today's content-free alert (the person's `none`, and whenever nothing more can be said), and the badge if any. */
   payload(t: T, badge: number | undefined): string;
   /** What the alert says at the person's `full` or `sender`, read at the send (push/alert.ts); null: today's. */
@@ -515,6 +517,49 @@ const REQUEST_PUSH: PushKind<RequestTarget> = {
       ...phoneParams(t),
       ...waitingParams(t.requests),
     ]);
+    return (rowCount ?? 0) > 0;
+  },
+};
+
+type AcceptedRequest = { conversationId: string; asker: string; other: string };
+type AcceptedTarget = Phone & AcceptedRequest;
+
+/**
+ * The first speaker may be an Agent. Its observer is the person who asked, so a speaker-only
+ * message lookup would miss the very person waiting for the answer. Keep the two owners' blocks,
+ * and ask again at send in case the new chat was muted or the connection ended during a probe.
+ */
+const acceptanceSeats = `
+  from principals a join principals o on o.id = $3
+  join memberships ms on ms.conversation_id = $1 and ms.principal_id = coalesce(a.owner_id, a.id) and ms.left_seq is null
+  join push_devices d on d.principal_id = ms.principal_id
+  ${LASTING_SESSION}
+ where a.id = $2 and not ${mutedSql("ms")}
+   and not ${blockedEitherWay("ms.principal_id", "o.id, coalesce(o.owner_id, o.id)")}
+   and not exists (select 1 from agents x where x.principal_id in (a.id, o.id) and x.deleted_at is not null)
+   and (exists (select 1 from friendships f where f.a_id = least(a.id, o.id) and f.b_id = greatest(a.id, o.id))
+        or exists (select 1 from agent_contacts c where c.agent_id = o.id and c.subject_id = a.id and c.state = 'live')
+        or exists (select 1 from agent_friendships f where f.conversation_id = $1 and f.state = 'live' and f.asked_by = a.id))`;
+const acceptedParams = (r: AcceptedRequest) => [r.conversationId, r.asker, r.other];
+
+async function acceptedTargets(db: Db, r: AcceptedRequest): Promise<AcceptedTarget[]> {
+  const { rows } = await db.query<PhoneRow>(`select ${PHONE_COLUMNS} ${acceptanceSeats}`, acceptedParams(r));
+  return rows.map((p) => ({ ...phoneOf(p), ...r }));
+}
+
+const ACCEPTED_PUSH: PushKind<AcceptedTarget> = {
+  // The incoming list has its own collapse id and window. An answer opens a particular chat and
+  // must not replace an unanswered request, nor keep an unrelated answer from reaching the asker.
+  key: (t) => `accepted:${t.conversationId}`,
+  collapseId: (t) => `accepted:${t.conversationId}`,
+  quietMs: REQUEST_QUIET_MS,
+  payload: (t, badge) => pushPayload(t.conversationId, { title: PRODUCT_NAME, body: "你的申请已通过" }, badge),
+  alert: (db, _read, t) => acceptedAlert(db, t.principalId, t.asker, t.other),
+  withAlert: (t, alert, badge) => pushPayload(t.conversationId, alert, badge),
+  absorb() {},
+  checkAtSend: true,
+  async stillWanted(db, t) {
+    const { rowCount } = await db.query(`select 1 ${acceptanceSeats} and ${unchangedPhone(4)}`, [...acceptedParams(t), ...phoneParams(t)]);
     return (rowCount ?? 0) > 0;
   },
 };
@@ -752,6 +797,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     }
     // Even reading just the setting takes time. Another device may have read the message meanwhile,
     // or the phone changed hands. Every preview choice and every retry must pass here, badge or none.
+    if (kind.checkAtSend && !(await kind.stillWanted(db, t).catch(() => false))) return null;
     return (await stillTheirs(t).catch(() => false)) ? payload : null;
   }
 
@@ -865,6 +911,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     }
   });
   const pushRequests = pushesOf(REQUEST_PUSH);
+  const pushAccepted = pushesOf(ACCEPTED_PUSH);
   const pushWaiting = pushesOf(WAITING_PUSH);
   /**
    * Runs a job on its own (`idle` and the stop wait for it), and gives it back. A job never rejects: `pushesOf` and the sweep
@@ -1115,6 +1162,10 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     requestWaiting(request) {
       if (apns === null || !ready()) return;
       start(pushRequests(apns, () => requestTargets(db, request)));
+    },
+    requestAccepted(request) {
+      if (apns === null || !ready()) return;
+      start(pushAccepted(apns, () => acceptedTargets(db, request)));
     },
     errandReceived(r) {
       if (apns === null || !ready() || deps.errandsEnabled === false) return;

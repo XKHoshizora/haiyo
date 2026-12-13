@@ -308,7 +308,7 @@ describe("a generic push is byte for byte what it was", () => {
     fake.apns!.reset();
     expect((await api(app, asker, "POST", "/api/friend-requests", { handle: b.handle })).status).toBe(201);
     await app.push.idle();
-    expect(to(token).map((r) => unbadged(r.body))).toEqual([`{"aps":{"alert":{"title":"Haiyo","body":"na_gen_asker 想加你为好友"},"sound":"default","thread-id":"requests"}}`]);
+    expect(to(token).map((r) => unbadged(r.body))).toEqual([`{"aps":{"alert":{"title":"Haiyo","body":"na_gen_asker 想加你为好友"},"sound":"default","thread-id":"requests"},"path":"/contacts","c":"00000000-0000-0000-0000-000000000000"}`]);
   });
 
   test("a block on the Agent in a shared group: the generic bytes", async () => {

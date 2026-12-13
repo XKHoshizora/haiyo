@@ -281,6 +281,7 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
       const { agentId, subjectId } = req.params;
       const result = await db.tx((t) => approveContact(t, me.id, agentId, subjectId));
       if ("refused" in result) throw result.refused === "not_found" ? notFound() : new AppError(409, "not_requested");
+      app.push.requestAccepted({ conversationId: result.conversationId, asker: subjectId, other: agentId });
       await announce(req, agentId, subjectId);
       return { state: "live" as const, conversationId: result.conversationId };
     },

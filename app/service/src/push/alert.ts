@@ -335,3 +335,24 @@ export async function requestAlert(q: Queryable, readerId: string, requests: rea
   }
   return null;
 }
+
+/**
+ * A yes has no words of its own. As for an incoming request, full and sender say the same thing,
+ * using the reader's name for the other party. An Agent may have asked for this contact too. In
+ * that case its owner needs both names to know which of their Agents has just made a friend.
+ */
+export async function acceptedAlert(q: Queryable, reader: string, asker: string, other: string): Promise<Alert | null> {
+  const remarks = await remarksThere(q);
+  const { rows } = await q.query<{ name: string; handle: string; mine: string | null }>(
+    `select ${remarks ? `coalesce(${remarkSql("o", "$3::uuid")}, o.display_name)` : "o.display_name"} as name, o.handle,
+            case when a.kind = 'agent' then a.display_name end as mine
+       from principals a join principals o on o.id = $2
+      where a.id = $1 and coalesce(a.owner_id, a.id) = $3`,
+    [asker, other, reader],
+  );
+  const pair = rows[0];
+  if (!pair) return null;
+  const who = shownName(pair.name, pair.handle);
+  const whose = pair.mine === null ? "你" : cutText(pair.mine, PUSH_NAME_CHARS, false, PUSH_NAME_BYTES);
+  return { title: PRODUCT_NAME, body: `${who} 通过了${whose}的好友申请` };
+}

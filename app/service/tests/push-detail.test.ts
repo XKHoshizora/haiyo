@@ -76,7 +76,7 @@ async function posted(conv: string, senderId: string, body: Record<string, unkno
 /** Today's payload of a message's push, as its bytes. */
 const today = (c: string) => `{"aps":{"alert":{"title":"Haiyo","body":"你有新消息"},"sound":"default","thread-id":"${c}"},"c":"${c}"}`;
 /** Today's payload of a request's push, as its bytes. */
-const todayRequest = `{"aps":{"alert":{"title":"Haiyo","body":"你有新的申请"},"sound":"default","thread-id":"requests"}}`;
+const todayRequest = `{"aps":{"alert":{"title":"Haiyo","body":"你有新的申请"},"sound":"default","thread-id":"requests"},"path":"/contacts","c":"00000000-0000-0000-0000-000000000000"}`;
 const file = (n: number, inline: boolean) => ({ id: `00000000-0000-4000-8000-00000000000${n}`, name: inline ? `p${n}.png` : `f${n}.pdf`, size: 10, inline, mime: inline ? "image/png" : "application/pdf" });
 
 describe("the setting (GET / PATCH /api/me `notificationDetail`)", () => {

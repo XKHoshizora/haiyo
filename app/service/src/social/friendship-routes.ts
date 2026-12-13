@@ -133,6 +133,7 @@ export function registerFriendshipRoutes(app: FastifyInstance): void {
         return reply.code(202).send({ state: "requested" as const, id: outcome.id, until: outcome.until.toISOString() });
       }
       if (outcome.created) {
+        if (outcome.approved) app.push.requestAccepted({ conversationId: outcome.conversationId, ...outcome.approved });
         announce(req, outcome.ownerIds, { conversationId: outcome.conversationId, notices: [outcome.notice] });
         // The hello it owes (agents/friends/turns.ts): queued by the friends' worker, woken now.
         app.friends.wake();
@@ -146,6 +147,7 @@ export function registerFriendshipRoutes(app: FastifyInstance): void {
     requireSocial();
     const result = await db.tx((t) => approveFriendship(t, me.id, req.params.id));
     if ("refused" in result) throw result.refused === "not_found" ? notFound() : new AppError(409, "not_requested");
+    if (result.approved) app.push.requestAccepted({ conversationId: result.conversationId, ...result.approved });
     announce(req, result.ownerIds, { conversationId: result.conversationId, notices: [result.notice] });
     app.friends.wake();
     return { state: "live" as const, id: result.id, conversationId: result.conversationId };
