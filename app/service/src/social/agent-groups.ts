@@ -58,7 +58,7 @@ export async function checkGroupAudience(t: Tx, audience: string[]): Promise<voi
  * withdrawal, two devices see one change. A retry must not move the floor past a later message, even
  * if the group has since filled up. Keep the stay, its history and the actual read position. Nobody
  * new can read the conversation, so leave every draft and the judgement queue alone. */
-async function joinGroup(t: Tx, actor: string, id: string): Promise<Changed> {
+export async function joinGroup(t: Tx, actor: string, id: string): Promise<Changed> {
   await t.query("lock table blocks in share mode");
   const { c, me, owners, agents, speakers } = await lockWatchedGroup(t, id, actor, "join");
   if (!agents.some((m) => m.ownerId === actor)) throw forbidden();

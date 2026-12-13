@@ -4680,7 +4680,8 @@ of them. 404 `not_found` unless you are a current member.
 #### `POST /api/conversations/:id/members`
 
 *Session: required.* Any member adds one of their friends to a group, or their own Agent (one that is not deleted;
-paused is fine). Body: `principalId`.
+paused is fine). Body: `principalId`. In an ordinary group a watching owner can also give their own id
+to join in place under the same rules as `POST /api/agent-groups/:id/join`, even with Agent groups off.
 
 - 201 `{"ok": true}`. The newcomer sees the `member_joined` notice and everything after it, nothing before; an
   Agent too (what its replies may be shown: Agents and runs).

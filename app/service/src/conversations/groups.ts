@@ -3,7 +3,7 @@ import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { StoredMessage } from "../messages/model.ts";
 import { ownerActive } from "../principals/active.ts";
-import { checkGroupAgents, checkGroupAudience, joiningAgents, leaveAgentGroups, seatGroupAgents } from "../social/agent-groups.ts";
+import { checkGroupAgents, checkGroupAudience, joinGroup, joiningAgents, leaveAgentGroups, seatGroupAgents } from "../social/agent-groups.ts";
 import { lockPair, lockPairs } from "../social/pair.ts";
 import { areFriends, blockBetween } from "../social/relations.ts";
 import type { Change } from "./events.ts";
@@ -130,6 +130,13 @@ async function principalOf(q: Queryable, principalId: string): Promise<{ kind: "
  * for non-friends, blocks either way, or a 501st member.
  */
 export async function addMember(t: Tx, conversationId: string, actorId: string, targetId: string): Promise<Change> {
+  // Ordinary groups can have my own Agents even at a site without the Agent group routes.
+  // I can add myself back there. Look before taking the group's lock because joining takes
+  // SHARE on blocks first. The join checks the actual stay and my Agent again under lock.
+  if (actorId === targetId && (await peekConversation(t, conversationId))?.type === "group"
+    && (await currentMembership(t, conversationId, actorId))?.role === "observer") {
+    return joinGroup(t, actorId, conversationId);
+  }
   const target = await principalOf(t, targetId);
   if (target?.kind === "agent") return addAgent(t, conversationId, actorId, targetId, target.ownerId);
   const { conversation } = await lockGroup(t, conversationId, actorId, targetId);

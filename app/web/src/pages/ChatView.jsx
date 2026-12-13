@@ -224,7 +224,7 @@ export function ChatView({ conv }) {
   const answerOnly = sendBlock?.kind === "social" && question?.openId != null;
   const block = answerOnly ? null : sendBlock;
   const group = conv.type === "group";
-  const watchingGroup = (group || conv.social?.kind === "group") && conv.myRole === "observer" && state.social?.groups;
+  const watchingGroup = (group || (conv.social?.kind === "group" && state.social?.groups)) && conv.myRole === "observer";
   const q = query.trim();
   // A detached window (around a search hit) is shown instead of the newest messages while it exists.
   const detached = Boolean(conv.detached);
