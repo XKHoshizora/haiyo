@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { diagnosticsOf, runDiagnostics, writeDiagnostics } from "../src/agents/diagnostics.ts";
+import { diagnosticsOf, runDiagnostics, storedDiagnostics, writeDiagnostics } from "../src/agents/diagnostics.ts";
 import type { Queryable } from "../src/db.ts";
 
 const runId = "r";
 const example = {
-  version: 1,
+  version: 2,
+  window_retry: false,
   window_tokens: 16000,
   window_basis: "default",
   output_cap: 9024,
@@ -38,6 +39,14 @@ describe("what may be kept of a reply", () => {
     }
   });
 
+  it("reads both versions without inventing a retry for an older reply", () => {
+    const { window_retry, ...rest } = example;
+    const before = { ...rest, version: 1 };
+    expect(storedDiagnostics.parse(before)).toEqual(before);
+    expect(storedDiagnostics.safeParse({ ...before, window_retry }).success).toBe(false);
+    expect(storedDiagnostics.parse({ ...example, window_retry: true }).version).toBe(2);
+  });
+
   it("an opened call can leave the offer of drawing unknown", () => {
     expect(runDiagnostics.safeParse({ ...example, drawing: "unknown" }).success).toBe(true);
   });
@@ -49,7 +58,7 @@ describe("what may be kept of a reply", () => {
     expect(/\b(?:create|drop)\s+(?:trigger|function)\b/i.test(sql)).toBe(false);
   });
 
-  it("the written record has exactly the keys of version one, even when the source has more", async () => {
+  it("the written record has exactly the keys of version two, even when the source has more", async () => {
     const record = diagnosticsOf({ ...example, extra: true } as Parameters<typeof diagnosticsOf>[0]);
     Object.assign(record, { reasoning_sent: "max", shown_entries: 1, tools_offered: 2, drawing: "offered", tool_rounds: 0, plain_fallback: false });
     const query = vi.fn(async (_sql: string, _values: unknown[]) => ({}));
@@ -77,7 +86,7 @@ describe("what may be kept of a reply", () => {
       }
       if (key !== "forced_final") expect(valid({ ...example, [key]: null })).toBe(false);
     }
-    expect(valid({ ...example, version: 2 })).toBe(false);
+    expect(valid({ ...example, version: 3 })).toBe(false);
     expect(valid({ ...example, extra: 1 })).toBe(false);
     expect(valid({ ...example, ["__proto__"]: 0 })).toBe(false);
     const levels = ["none", "low", "medium", "high", "xhigh", "max"];

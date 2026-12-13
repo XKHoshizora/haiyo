@@ -217,6 +217,7 @@ function RecordTable({ record: r }) {
   const rows = [
     ["上下文总容量", number(r.window_tokens)],
     ["容量依据", WINDOW[r.window_basis]],
+    ...(r.version === 2 ? [["缩小上下文后重试", yes(r.window_retry)]] : []),
     ["输出上限", number(r.output_cap)],
     ["为思考增加的额度", number(r.thinking_allowance)],
     ["设定的思考强度", LEVEL[r.reasoning_asked]],

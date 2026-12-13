@@ -1,5 +1,5 @@
 import { formatPoints, freeUsedToday, siteDayStart } from "../../accounts/store.ts";
-import { runDiagnostics, type RunDiagnostics } from "../../agents/diagnostics.ts";
+import { storedDiagnostics, type StoredDiagnostics } from "../../agents/diagnostics.ts";
 import type { Config } from "../../config.ts";
 import type { Tx } from "../../db.ts";
 import { room } from "../../metering/pool.ts";
@@ -233,7 +233,7 @@ export async function personReplies(t: Tx, config: Pick<Config, "siteTimezone">,
 }
 
 /** A record past its thirty days is already unknown, even if the sweep has yet to run. Never return unchecked jsonb. */
-export async function replyDiagnostics(t: Tx, config: Pick<Config, "siteTimezone">, id: string): Promise<{ diagnostics: RunDiagnostics | null } | null> {
+export async function replyDiagnostics(t: Tx, config: Pick<Config, "siteTimezone">, id: string): Promise<{ diagnostics: StoredDiagnostics | null } | null> {
   const since = siteDayStart(new Date(), config.siteTimezone, USAGE_DAYS - 1);
   const { rows } = await t.query<{ diagnostics: unknown }>(
     `select case when r.finished_at > now() - interval '30 days' then r.diagnostics end as diagnostics
@@ -242,7 +242,7 @@ export async function replyDiagnostics(t: Tx, config: Pick<Config, "siteTimezone
     [id, since],
   );
   if (!rows[0]) return null;
-  const record = runDiagnostics.safeParse(rows[0].diagnostics);
+  const record = storedDiagnostics.safeParse(rows[0].diagnostics);
   return { diagnostics: record.success ? record.data : null };
 }
 

@@ -39,9 +39,15 @@ it.each([1024, 390])("the reply line at %i pixels opens only the selected record
   window.innerWidth = width;
   const dialog = await open(record);
   expect(await dialog.findByText("剩余空间不足")).toBeTruthy();
+  expect(dialog.queryByText("缩小上下文后重试")).toBeNull();
   for (const text of ["16,000", "默认值", "9,024", "6,976", "最高", "高", "813", "400", "5,000", "已提供画图工具", "首次展示的对话条数", "待总结的消息数"]) {
     expect(dialog.getByText(text)).toBeTruthy();
   }
+});
+
+it("shows a smaller second plan only when the record says whether the reply tried again", async () => {
+  const dialog = await open({ ...record, version: 2, window_retry: true });
+  expect(await dialog.findByText("缩小上下文后重试")).toBeTruthy();
 });
 
 it("a plan whose call never opened shows all seven observations as unsent", async () => {

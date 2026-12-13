@@ -54,6 +54,9 @@ it("only a reply on the usage list can be opened, even by an operator who knows 
   expect((await get(`/api/admin/people/${owner.id}/usage/runs`)).json).toEqual({ rows: [{ id: visible, at: since.toISOString() }], next: null });
   expect((await get(`/api/admin/people/${other.id}/usage/runs`)).json).toEqual({ rows: [], next: null });
   expect((await get(path(visible))).json).toEqual({ diagnostics });
+  const next = { ...diagnostics, version: 2, window_retry: true };
+  await db.query("update agent_runs set diagnostics = $2::jsonb where id = $1", [visible, JSON.stringify(next)]);
+  expect((await get(path(visible))).json).toEqual({ diagnostics: next });
   for (const id of hidden) expect(await get(path(id))).toMatchObject({ status: 404, json: { error: "not_found" } });
 });
 

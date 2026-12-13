@@ -8,7 +8,7 @@ import type { Queryable } from "../db.ts";
  * doors, including a read of a row written by another version of the service. An absent or unreadable record says nothing.
  */
 const count = z.int().nonnegative();
-export const runDiagnostics = z.strictObject({
+const fields = z.strictObject({
   version: z.literal(1),
   window_tokens: count,
   window_basis: z.enum(["site", "saved", "catalogue", "default"]),
@@ -28,22 +28,31 @@ export const runDiagnostics = z.strictObject({
   tool_rounds: count.nullable(),
   forced_final: z.enum(["spend", "rounds", "repeat", "malformed", "room"]).nullable(),
   plain_fallback: z.boolean().nullable(),
-}).refine((r) => {
+});
+
+function consistent(r: Omit<z.infer<typeof fields>, "version">): boolean {
   // No first stream means no observations at all. Once it opens only the reason may still be null: most
   // replies finish without being forced, including a reply with no tools to begin with.
   const opened = r.shown_entries !== null;
   return [r.reasoning_sent, r.tools_offered, r.drawing, r.tool_rounds, r.plain_fallback].every((v) => (v !== null) === opened)
     && (opened || r.forced_final === null);
-});
+}
+
+// Replies made before this change remain readable for the balance of their thirty days. Do not add a
+// guessed answer to an old record or allow the extra field on version one: both shapes stay closed.
+export const runDiagnostics = fields.extend({ version: z.literal(2), window_retry: z.boolean() }).refine(consistent);
+export const storedDiagnostics = z.union([runDiagnostics, fields.refine(consistent)]);
+export type StoredDiagnostics = z.infer<typeof storedDiagnostics>;
 export type RunDiagnostics = z.infer<typeof runDiagnostics>;
 
 /**
  * An owner can stop the reply between admission and its first call. Even zero tools or rounds would claim
  * something about a call that never took place. Only the worker opening the stream can fill those fields in.
  */
-export function diagnosticsOf(plan: Omit<RunDiagnostics, "version" | "reasoning_sent" | "shown_entries" | "tools_offered" | "drawing" | "tool_rounds" | "forced_final" | "plain_fallback">): RunDiagnostics {
+export function diagnosticsOf(plan: Omit<RunDiagnostics, "version" | "window_retry" | "reasoning_sent" | "shown_entries" | "tools_offered" | "drawing" | "tool_rounds" | "forced_final" | "plain_fallback">): RunDiagnostics {
   return {
-    version: 1,
+    version: 2,
+    window_retry: false,
     window_tokens: plan.window_tokens,
     window_basis: plan.window_basis,
     output_cap: plan.output_cap,
