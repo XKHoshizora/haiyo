@@ -182,6 +182,33 @@ function openFriendChat(state, dispatch, actions, conversationId) {
   }
 }
 
+/** All waiting requests share one notification. Leave the decision on the Agent's own page, and
+ * give the person who tapped a way there from the list even when other requests arrived meanwhile.
+ * As before, an Agent friendship is outside the number on 通讯录. */
+export function FriendshipRequests({ query }) {
+  const { state, dispatch } = useStore();
+  const [held] = useFriends();
+  const now = useNow();
+  const waiting = held?.received.filter((r) => !isPast(r.until, now)) ?? [];
+  return waiting.map((r) => {
+    const agent = state.agents[r.agentId];
+    if (!agent || agent.deleted) return null;
+    const line = requestLine(shownNameOf(state, r.friend), r.friend.ownerName, agent.name);
+    if (!line.toLowerCase().includes(query.trim().toLowerCase())) return null;
+    return (
+      <li key={r.id}>
+        <button type="button" className="row agent-friend-request" onClick={() => dispatch({ type: "nav", patch: { section: "agents", pane: "main", agentId: r.agentId, agentView: "detail", agentTab: "others" } })}>
+          <Avatar id={r.friend.id} size={48} name={shownNameOf(state, r.friend)} />
+          <span className="row-body">
+            <span className="row-top"><span className="row-name">{line}</span></span>
+            <span className="row-sub"><span className="row-preview">{untilText(r.until, now)}</span></span>
+          </span>
+        </button>
+      </li>
+    );
+  });
+}
+
 /** What the service holds of my Agents' friendships (`GET /api/agent-friends`, or one Agent's): null until it answered, or when it cannot. */
 function useFriends(agentId = null) {
   const { state, actions } = useStore();

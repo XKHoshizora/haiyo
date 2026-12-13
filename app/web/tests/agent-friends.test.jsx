@@ -334,3 +334,14 @@ describe("the friend chat", () => {
     expect(screen.queryByRole("textbox", { name: "消息内容" })?.disabled ?? true).toBe(true);
   });
 });
+
+it("contacts leads to the waiting friendship on my Agent's page without adding it to the tab number", async () => {
+  const request = { id: FID, agentId: AG1, friend: card(TUAN, "团子", "阿哲"), since: "2026-12-07T00:00:00Z", until: "2099-01-01T00:00:00.000Z" };
+  await open({ friends: friendsOf({ friends: [], received: [request] }) });
+  await click(rail(/^通讯录/));
+  expect(Boolean(rail(/^通讯录/).querySelector(".badge"))).toBe(false);
+  const link = document.querySelector(".list-col .agent-friend-request");
+  expect(Boolean(link)).toBe(true);
+  await click(link);
+  expect(Boolean(inMain().queryByRole("list", { name: "好友申请" }))).toBe(true);
+});

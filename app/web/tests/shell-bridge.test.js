@@ -535,3 +535,12 @@ describe("events from the shell", () => {
     }
   });
 });
+
+it("a request opens the list whether the shell forwards its path or only its conversation field", async () => {
+  const shell = installShell();
+  await bridge.startShell();
+  for (const path of ["/contacts", "/chat/00000000-0000-0000-0000-000000000000"]) {
+    shell.emit("open", { path });
+    expect(bridge.takeOpen()).toBe("/contacts");
+  }
+});

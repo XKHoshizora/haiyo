@@ -28,6 +28,7 @@ import { BlockModal } from "./BlockModal.jsx";
 import { AddFriendModal } from "./AddFriendModal.jsx";
 import { useAction, useNow } from "./useAction.js";
 import { openAgentChat } from "./AgentForm.jsx";
+import { FriendshipRequests } from "./AgentFriends.jsx";
 import { AgentContactRows } from "./AgentContactRows.jsx";
 import { DealingsSection } from "./AgentDealings.jsx";
 import { PersonAgents } from "./PersonProfile.jsx";
@@ -98,6 +99,7 @@ export function ContactsList() {
             </button>
           </li>
         ))}
+        {on && allAgents.length > 0 && <FriendshipRequests query={query} />}
         {friends.length > 0 && <li className="rows-label">好友</li>}
         {friends.map((id) => (
           <li key={id}>
