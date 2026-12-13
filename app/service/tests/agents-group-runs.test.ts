@@ -143,6 +143,36 @@ const post = (url: string, payload?: object | null): InjectOptions => ({ method:
 // --- the run push --------------------------------------------------------------------------------------------------
 
 describe("the run push in a group", () => {
+  it("the owner and another member both get just the ordinary push even if a tidying event is queued here", async () => {
+    const w = await world();
+    const [owner, member] = await connectAll(w.owner, w.member);
+    const run = await seedRun(w.anna, w.owner, w.g, { status: "running" });
+    // Use the very same conversation queue. Reaching the ordinary push on both sockets proves that both
+    // earlier tasks were delivered or dropped, without relying on a quiet interval or a timer.
+    app.realtime.pushRunToOwner(w.g, toWireRun(run), { activity: "gist", gistAt: 1 });
+    app.realtime.pushRunToOwner(w.g, toWireRun(run), { activity: null, gistAt: 1 });
+    announce(w.owner, w.g, run);
+    await nextState(member, w.g, w.anna.id);
+    await owner.waitFor((e) => e.type === "run" && e.conversationId === w.g && !("gistAt" in e));
+    for (const socket of [owner, member]) {
+      expect(runPushes(socket, w.g).length).toBe(1);
+      expect(runPushes(socket, w.g).some((e) => "activity" in e || "gistAt" in e)).toBe(false);
+    }
+  });
+
+  it("the owner alone gets the line and the activity in the dedicated chat", async () => {
+    const w = await world();
+    const [owner, member] = await connectAll(w.owner, w.member);
+    const id = w.anna.conversationId;
+    const run = await seedRun(w.anna, w.owner, id, { status: "running" });
+    app.realtime.pushRunToOwner(id, toWireRun(run), { activity: "gist", gistAt: 1 });
+    app.realtime.pushRunToOwner(id, toWireRun(run), { activity: null, gistAt: 1 });
+    await owner.waitFor(() => runPushes(owner, id).length === 2);
+    await settled(member);
+    expect(runPushes(owner, id).map((e) => [e.activity, e.gistAt])).toEqual([["gist", 1], [null, 1]]);
+    expect(runPushes(member, id).length).toBe(0);
+  });
+
   it("queued and running: its owner gets the run with agentId; every other current member only replying; a former member and a stranger nothing", async () => {
     const w = await world();
     const [ownerS, memberS, thirdS, leaverS, strangerS] = await connectAll(w.owner, w.member, w.third, w.leaver, w.stranger);

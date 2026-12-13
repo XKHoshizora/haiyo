@@ -562,9 +562,16 @@ export class ContextPlan {
     // bound is on the promise only: if everything fits as before, nothing is thrown out for being over that line.
     if (floor) {
       let room = Math.min(budget, Math.floor(floor.window / 2));
+      let reserving = true;
       for (const unit of floor.units) {
         const cost = unit.reduce((n, at) => n + minimalTokens(entries[at]!, ratio), 0);
-        if (cost > room) break;
+        if (cost > room) reserving = false;
+        if (!reserving) {
+          // The ordinary walk may still have room beyond the half-window promise. At its first encounter
+          // with a longer turn check the price of the whole exchange; don't silently lose its first line.
+          if (unit.length > 1) this.whole.set(unit.at(-1)!, cost);
+          continue;
+        }
         room -= cost;
         this.left -= cost;
         for (const at of unit) this.reserved.add(at);
@@ -583,6 +590,7 @@ export class ContextPlan {
   }
 
   private readonly reserved = new Set<number>();
+  private readonly whole = new Map<number, number>();
 
   private keepReserved(p: Placed): boolean {
     if (!this.reserved.has(p.at)) return false;
@@ -590,8 +598,10 @@ export class ContextPlan {
     return true;
   }
 
-  /** What was shown whole, including files by label and any replay. A cut or a missing older unit is worth knowing
-   * about even when the cap or the room for the answer made keeping it impossible. */
+  /**
+   * What was shown whole, including files by label and any replay. A cut or a missing older unit is worth knowing
+   * about even when the cap or the room for the answer made keeping it impossible.
+   */
   floorKept(): boolean {
     if (!this.floor) return false;
     const shown = new Set(this.shownAt());
@@ -608,6 +618,7 @@ export class ContextPlan {
   private keepPinned(p: Placed): void {
     if (this.keep(p)) return;
     if (isAlbumEntry(p.entry)) return this.keepAlbumInPart(p);
+    if (this.floor && this.left < estimateTokens(CUT_FRONT, this.ratio)) return;
     const text = CUT_FRONT + lastToWeight(wholeText(p.entry), Math.max(0, weightWithin(this.left, this.ratio) - weight(CUT_FRONT)));
     this.kept.push({ ...kept(bare(p.entry, text), p.at), cut: true });
     this.left -= estimateTokens(text, this.ratio);
@@ -641,7 +652,7 @@ export class ContextPlan {
   /** Keeps the entry by name when it fits. */
   private keep(p: Placed): boolean {
     const cost = minimalTokens(p.entry, this.ratio);
-    if (cost > this.left) return false;
+    if ((this.whole.get(p.at) ?? cost) > this.left) return false;
     this.kept.push(kept(p.entry, p.at));
     this.left -= cost;
     return true;

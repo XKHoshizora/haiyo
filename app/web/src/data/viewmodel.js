@@ -863,6 +863,7 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   // What a picture that was not made came to (`pictureNote`: the service sends it to the Agent's owner alone): the fact, for the one
   // quiet line under the reply (pages/Messages.jsx). No key on any other message.
   // The price at the time the question was asked, never today's in its place. Only the owner's own copy has it.
+  if (m.kind === "text" && m.remembered === true && !socialChat && keepsOwners(m.senderId)) view.remembered = true;
   if (m.kind === "text" && typeof m.lookOffer === "string" && /^\d{1,9}(\.\d)?$/.test(m.lookOffer) && keepsOwners(m.senderId)) view.lookOffer = m.lookOffer;
   if (m.kind === "text" && m.pictureNote !== undefined && keepsOwners(m.senderId)) {
     const line = pictureNoteLine(m.pictureNote, now);
@@ -1753,6 +1754,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
       type: direct ? "human" : agentChat ? "agent" : socialChat ? "social" : "group",
       ...(socialChat ? { social: conv.social ?? null, errand: conv.errand ?? null, errandThread } : {}),
       agentId: conv.agentId ?? null,
+      ...(agentChat && conv.gistAt ? { gistAt: conv.gistAt } : {}),
       agent: conv.agent ?? null,
       run,
       // (`cut`, `reasoningCut`: the run streamed more than is kept of its text, of its thinking.)

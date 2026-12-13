@@ -326,10 +326,10 @@ function withoutOthersPrivate(state, type, wires) {
   if (!holdsGroupRuns(type) || !Array.isArray(wires)) return wires;
   let out = wires;
   wires.forEach((m, i) => {
-    if (!m || (m.reasoning === undefined && m.via === undefined && m.shownNotes === undefined) || typeof m.senderId !== "string") return;
+    if (!m || (m.reasoning === undefined && m.via === undefined && m.shownNotes === undefined && m.remembered === undefined) || typeof m.senderId !== "string") return;
     if (typeof state.principals[m.senderId]?.ownerId !== "string" || ownsAgent(state, m.senderId)) return;
     if (out === wires) out = [...wires];
-    const { reasoning: _thinking, via: _via, shownNotes: _notes, ...rest } = m;
+    const { reasoning: _thinking, via: _via, shownNotes: _notes, remembered: _remembered, ...rest } = m;
     out[i] = rest;
   });
   return out;
@@ -425,6 +425,7 @@ function metadata(entry) {
     peerId: isGroup || isAgent ? null : entry.peerId ?? null,
     // An Agent's conversation: the Agent, and whether it is paused or deleted.
     agentId: isAgent ? entry.agentId ?? null : null,
+    gistAt: isAgent && Number.isSafeInteger(entry.gistAt) && entry.gistAt > 0 ? entry.gistAt : null,
     agent: isAgent ? { paused: Boolean(entry.agent?.paused), deleted: Boolean(entry.agent?.deleted) } : null,
     canSend: entry.canSend ?? { ok: false, reason: "closed" },
     members: entry.members ?? [],
@@ -896,6 +897,7 @@ export function applyMessage(state, wire, { pushed = true } = {}) {
   const list = mergeBySeq(state.messages[id] ?? [], withoutOthersPrivate(state, conv.type, [wire]));
   const position = advance(list, wire.seq);
   const updated = { ...conv, position, lastSeq: Math.max(conv.lastSeq, position) };
+  if (conv.type === "agent" && wire.kind === "system" && wire.system?.event === "topic_reset") updated.gistAt = null;
   countArrivals(updated, list, state, conv.position);
   const next = notePosted(putConversation(state, updated, list), id, [wire], pushed);
   // (Only a push is in order with the run pushes: a catch-up page may hold a leave from before the Agent came back.)
@@ -1997,7 +1999,7 @@ function heldReplyAfter(state, conversationId, since) {
  * older one's stream. `activity`: what the push says its tool is doing now (`search`, `file`, `time`), kept on a run
  * that is running and in order only; every push says it anew (one without it: nothing is being looked at).
  */
-export function applyRun(state, conversationId, run, { ordered = true, since, activity, progress } = {}) {
+export function applyRun(state, conversationId, run, { ordered = true, since, activity, progress, gistAt } = {}) {
   const conv = state.conversations[conversationId];
   if (!conv) return state;
   if (run !== null && !(run && typeof run.id === "string" && typeof run.status === "string")) return state;
@@ -2024,6 +2026,16 @@ export function applyRun(state, conversationId, run, { ordered = true, since, ac
   }
   if (next && ordered && !next.joined && next.status === "running" && isActivity(activity)) next.activity = activity;
   if (next?.activity === "image" && isProgress(progress)) next.progress = progress;
+  // A provisional place lives only on the ordered run. The last committed one stays on the conversation,
+  // so a failed attempt, a disconnect or an ordinary tool push cannot erase it. Keep gist out of ACTIVITIES:
+  // that list is shared with groups, including the slots of Agents belonging to other people.
+  if (conv.type === "agent" && next?.status === "running" && !next.joined) {
+    if (!ordered && prev?.id === next.id && prev.tidyingAt) next.tidyingAt = prev.tidyingAt;
+    if (ordered && Number.isSafeInteger(gistAt) && gistAt > 0) {
+      if (activity === "gist") next.tidyingAt = gistAt;
+      if (activity === null) state = { ...state, conversations: { ...state.conversations, [conversationId]: { ...conv, gistAt } } };
+    }
+  }
   let streams = state.streams;
   if (prev && prev.id !== next?.id) streams = without(streams, prev.id);
   if (next && (next.status !== "running" || next.joined)) streams = without(streams, next.id);
@@ -2118,7 +2130,7 @@ export function clearStreams(state) {
   for (const [id, r] of Object.entries(state.runs)) {
     if (!r || r.joined) runs[id] = r;
     else {
-      const { since: _since, activity: _activity, ...rest } = r;
+      const { since: _since, activity: _activity, tidyingAt: _tidyingAt, ...rest } = r;
       runs[id] = { ...rest, joined: true };
     }
   }

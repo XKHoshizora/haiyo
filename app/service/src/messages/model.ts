@@ -162,6 +162,7 @@ export interface AttachmentRef {
 export type MessageBody = MessageBodyFields & (OneFileBody | AlbumBody);
 /** What every body may carry beside its files. */
 type MessageBodyFields = {
+  remembered?: true;
   text?: string;
   replyToSeq?: number;
   event?: string;
@@ -658,6 +659,7 @@ const wireShape = {
    * `agent_runs.attachment_coverage`, design §6.4). Shown as one quiet line under the reply.
    */
   coverage: coverageWireSchema.optional(),
+  remembered: z.literal(true).optional(),
   /**
    * An Agent's reply, to the Agent's owner only (absent for everyone else): a picture its run was asked for was NOT made, and why —
    * the fact alone, as the service recorded it with the reply (agents/tools/image.ts `PictureNote`; pictures in chat, design 2026-12-07

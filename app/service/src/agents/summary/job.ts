@@ -50,7 +50,11 @@ import {
  * of any text is logged: counters only (memory/stats.ts).
  */
 
+export type GistOutcome = import("../diagnostics.ts").RunDiagnostics["gist_outcome"];
+
 export interface SummaryJob {
+  /** Present only while a reply is waiting. The reviewer resolves it once it has given the slot back. */
+  waiting?: { stop: AbortSignal; started: (upto: number) => void; outcome: GistOutcome; done: (outcome: GistOutcome) => void };
   kind: "summary";
   agentId: string;
   conversationId: string;
@@ -298,6 +302,8 @@ function outcomeOf(report: MemoryCallReport, answer: string | null): "unchanged"
  */
 export async function runSummary(deps: SummaryDeps, job: SummaryJob, ctx: SummaryContext): Promise<void> {
   const { db, config, log } = deps;
+  const { waiting } = job;
+  const outcomeOfJob = (outcome: GistOutcome) => { if (waiting) waiting.outcome = outcome; };
   const now = (): number => (deps.now ?? Date.now)();
   if (ctx.closing.aborted) return;
   const agent = await liveAgent(db, job.agentId);
@@ -319,7 +325,7 @@ export async function runSummary(deps: SummaryDeps, job: SummaryJob, ctx: Summar
   const { memory } = config;
   // Not due: one row read, nothing else.
   const state = await readAttempt(db, job.conversationId, agent.id);
-  if (!due(state, now())) return;
+  if (!due(state, now())) return outcomeOfJob("busy");
 
   const limit = Math.min(SUMMARY_MAX_MESSAGES, carried(state, start).windowMessages ?? SUMMARY_MAX_MESSAGES);
   // What the call is shown, read in ONE snapshot (round 2, N-5): the messages, and who everyone they and the old summary
@@ -357,9 +363,10 @@ export async function runSummary(deps: SummaryDeps, job: SummaryJob, ctx: Summar
   // job looks again.
   if (await allowanceRefuses(db, config, agent.ownerId, new Date(now()))) {
     count(db, "memory_refused_allowance");
-    return;
+    return outcomeOfJob("no_allowance");
   }
-  if (await callsAtCap(db, config, agent.ownerId)) return;
+  if (await callsAtCap(db, config, agent.ownerId)) return outcomeOfJob("busy");
+  if (waiting?.stop.aborted) return;
 
   // The claim, under the pair's lock (the conversation's row, then the Agent's: the order a reply takes them in): the state
   // read again and, still due and as the window was read under, the window claimed until the call's deadline and a minute.
@@ -379,7 +386,10 @@ export async function runSummary(deps: SummaryDeps, job: SummaryJob, ctx: Summar
     if (err instanceof AppError && err.status === 404) return;
     throw err;
   }
-  if (claim === null) return;
+  if (claim === null) return outcomeOfJob("busy");
+  // Only a committed write of real items below will change this to made. A skipped window, a stale answer and
+  // an empty answer must not earn the line under a reply, even when the writer advanced its bookkeeping.
+  outcomeOfJob("failed");
   const lease = claim.lease;
   const next: Omit<Summary, "items"> = { fromSeq: old?.fromSeq ?? read[0]!.at, uptoSeq: upto };
 
@@ -404,6 +414,7 @@ export async function runSummary(deps: SummaryDeps, job: SummaryJob, ctx: Summar
     deps,
     agent.ownerId,
     {
+      ...(waiting ? { stop: waiting.stop, onStart: () => waiting.started(upto) } : {}),
       system: summarySystem(reader.group, memory.summaryMaxWeight, itemMax),
       user: summaryInput(
         Object.fromEntries(accounts.map((id) => [keyOf.get(id)!, callPerson(people.get(id)!)])),
@@ -419,6 +430,14 @@ export async function runSummary(deps: SummaryDeps, job: SummaryJob, ctx: Summar
   );
   // The service is stopping: nothing is written; the claim lapses by itself.
   if (ctx.closing.aborted) return;
+  if (waiting?.stop.aborted) {
+    await settleAttempt(db, job.conversationId, agent.id, lease, claim.before);
+    count(db, "summary_dropped");
+    return;
+  }
+  if (report.timedOut) outcomeOfJob("timeout");
+  else if (report.refused) outcomeOfJob("no_allowance");
+  else if (report.capped) outcomeOfJob("busy");
   // Held to its shape (prompt.ts `parseSummary`): an item whose `said_by` is absent or no key it was given goes, counted;
   // each key back to the account it stands for; then held to the cap. Valid and within the cap is all it has to be.
   const parsed = answer === null ? null : parseSummary(answer, new Set(accountOf.keys()), itemMax);
@@ -460,7 +479,11 @@ export async function runSummary(deps: SummaryDeps, job: SummaryJob, ctx: Summar
       const locked = await lockAgent(t, agent.id, job.conversationId);
       if (locked.deleted) return false;
       const base2 = await summaryBase(t, agent.id, job.conversationId);
-      if (base2 === null || next.fromSeq <= base2) return false;
+      if (base2 !== base || waiting?.stop.aborted) return false;
+      // A slow call can outlive its claim without a single change to the old summary. Match the very lease
+      // settleAttempt would return, under the same locks as the claimant, before replacing either row.
+      const current = await readAttempt(t, job.conversationId, agent.id);
+      if (current?.notBefore !== lease.notBefore || due(current, now())) return false;
       if (!sameSummary(await readSummary(t, job.conversationId, agent.id), stored)) return false;
       await writeSummary(t, job.conversationId, agent.id, { ...next, items: kept });
       await writeAttempt(t, job.conversationId, agent.id, afterWrite(lease, upto, now(), memory.summaryMinIntervalMs, skipped));
@@ -475,6 +498,7 @@ export async function runSummary(deps: SummaryDeps, job: SummaryJob, ctx: Summar
     count(db, "summary_dropped");
     return;
   }
+  if (kept === answered && hasItems(kept)) outcomeOfJob("made");
   count(db, skipped > 0 ? "summary_skipped" : kept === answered ? "summary_written" : "summary_nothing_new");
 }
 

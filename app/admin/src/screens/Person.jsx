@@ -208,6 +208,8 @@ function ReplyRecord({ person, run, onClose }) {
   );
 }
 
+const GIST = { made: "已整理", no_allowance: "记忆额度不足", busy: "忙碌", failed: "整理失败", timeout: "整理超时" };
+
 function RecordTable({ record: r }) {
   const yes = (value) => value ? "是" : "否";
   const number = (value) => value.toLocaleString("zh-CN");
@@ -228,6 +230,7 @@ function RecordTable({ record: r }) {
     ["为工具预留的空间", number(r.tool_reservation)],
     ["首次展示的对话条数", !opened ? "未发出" : number(r.shown_entries)],
     ["待总结的消息数", number(r.summary_backlog)],
+    ...(r.version >= 4 ? [["整理前面的对话", GIST[r.gist_outcome] ?? "未尝试"]] : []),
     ["带上了之前的总结", yes(r.summary_carried)],
     ["首次提供的工具数", !opened ? "未发出" : number(r.tools_offered)],
     ["因空间不足移除了全部工具", yes(r.tools_removed_for_room)],

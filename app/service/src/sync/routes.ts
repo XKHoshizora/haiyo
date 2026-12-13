@@ -45,6 +45,7 @@ export const conversationEntrySchema = z.object({
     .optional(),
   members: z.array(z.object({ id: z.string(), role, isCreator: z.boolean() })),
   lastSeq: z.number(),
+  gistAt: z.number().optional(),
   readSeq: z.number(),
   joinedSeq: z.number().optional(),
   seatVersion: z.number().optional(),

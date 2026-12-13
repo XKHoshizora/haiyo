@@ -56,6 +56,11 @@ it("a reply that kept its last exchanges still says whether it retried", async (
   expect(dialog.getByText("缩小上下文后重试")).toBeTruthy();
 });
 
+it("the outcome says when the writer had no allowance", async () => {
+  const dialog = await open({ ...record, version: 4, window_retry: false, floor_kept: true, gist_outcome: "no_allowance" });
+  expect(await dialog.findByText("记忆额度不足")).toBeTruthy();
+});
+
 it("a plan whose call never opened shows all seven observations as unsent", async () => {
   const dialog = await open({
     ...record, reasoning_sent: null, shown_entries: null, tools_offered: null, drawing: null, tool_rounds: null, forced_final: null, plain_fallback: null,

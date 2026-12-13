@@ -85,7 +85,7 @@ describe("what the reply was shown", () => {
     expect(limits).toEqual([9024, 5024]);
     expect(counts[1]!).toBeLessThan(counts[0]!);
     const record = await vi.waitFor(async () => runDiagnostics.parse(await read(id)));
-    expect(record).toMatchObject({ version: 3, window_retry: true, window_tokens: 8000, output_cap: 5024, thinking_allowance: 2976 });
+    expect(record).toMatchObject({ version: 4, gist_outcome: null, window_retry: true, window_tokens: 8000, output_cap: 5024, thinking_allowance: 2976 });
     const settled = (await db.query("select status, (select count(*)::int from usage_records where run_id = $1) as charges from agent_runs where id = $1", [id])).rows[0];
     expect(settled.status).toBe(again ? "failed" : "done");
     expect(settled.charges).toBe(1);

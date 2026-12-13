@@ -1,9 +1,55 @@
 import { expect, it } from "vitest";
+import { buildContext, historySystem, loadContext, type PairSummary } from "../src/agents/context.ts";
+import type { Queryable } from "../src/db.ts";
 import { ContextPlan, minimalTokens, type ContextEntry } from "../src/agents/runtime/context.ts";
 import { withHistory, systemTokens } from "../src/agents/runtime/prompt.ts";
 
 const entry = (role: ContextEntry["role"]): ContextEntry => ({ role, text: "字".repeat(20) });
 const pair = () => [entry("user"), entry("assistant")];
+
+// Use the real two halves of planning. Only the table reads are scripted. No gateway (and no comparison
+// of whole prompts on a failing assertion): check exactly which places reached the request and how much they cost.
+async function preview(window: number, summary: PairSummary = { stored: null, shown: null }) {
+  const system = { text: "一", rest: "一", passage: "" };
+  const rows = Array.from({ length: 13 }, (_, i) => ({
+    seq: String(i + 1), sender_id: i % 2 === 0 ? "o" : "a", placed: true, answers: null, attachments: [], own_files: null,
+    text: "字".repeat(i < 8 ? 500 : 20), reply_to: null, proposal_persona: null, run_id: null,
+  })).reverse();
+  const q = { query: async (sql: string, args: unknown[]) => {
+    if (sql.includes("as joined")) return { rows: [{ joined: "0", topic: "0" }] };
+    if (sql.includes("as unread")) return { rows: rows.filter((r) => Number(r.seq) > Number(args[2])) };
+    if (sql.includes("count(*)::int")) return { rows: [{ n: Number(args[3]) - Number(args[2]) }] };
+    throw new Error("unexpected query");
+  } } as unknown as Queryable;
+  const model = { contextTokens: window, call: { maxOutputTokens: 500 }, vision: false } as Parameters<typeof loadContext>[2];
+  const loaded = await loadContext(q, {
+    agentId: "a", ownerId: "o", conversationId: "c", coversSeq: 13, group: null, summary, search: true, planRatio: 1,
+  }, model, () => system);
+  const built = await buildContext({} as never, loaded, { vision: false, pdf: false }, {} as never);
+  return { loaded, built, system };
+}
+
+it("the incident preview leaves out four exchanges and both forms of the new plan carry the gist", async () => {
+  const { loaded, built } = await preview(1000);
+  expect(loaded.leftOut).toEqual({ to: 8, messages: 8 });
+  expect(built.system.text.includes("没有展示")).toBe(true);
+  expect(built.stamps.map((s) => loaded.places[s.at])).toEqual([9, 10, 11, 12, 13]);
+  const next = await preview(1000, { stored: { fromSeq: 1, uptoSeq: 8, items: null }, shown: { people: {}, sections: {} } });
+  expect(next.loaded.leftOut).toBeNull();
+  expect(next.built.floorKept).toBe(true);
+  expect(next.built.stamps.map((s) => next.loaded.places[s.at])).toEqual([9, 10, 11, 12, 13]);
+  expect(next.built.system.text.includes("search_messages")).toBe(true);
+  const plain = historySystem(next.loaded.history!, next.system, false);
+  expect(plain.text.includes("摘要") && !plain.text.includes("search_messages") && !plain.text.includes("没有展示")).toBe(true);
+  expect(next.built.inputTokensEstimate).toBe(systemTokens(next.built.system) + 100);
+});
+
+it("the ordinary preview and the request both return the original system by identity", async () => {
+  const { loaded, built, system } = await preview(16000);
+  expect(loaded.system === system && built.system === system).toBe(true);
+  expect(loaded.leftOut).toBeNull();
+  expect(built.stamps.length).toBe(13);
+});
 
 it("keeps two whole answers and the lines they answered before a file may take the rest", () => {
   const file = { id: "1", image: false, name: "a" };
@@ -40,6 +86,14 @@ it("gives the asker priority over intervening group lines and drops the oldest u
   const tight = new ContextPlan(entries, 60, 1, floor);
   tight.keepOlder();
   expect(tight.shownAt()).toEqual([2, 3, 5]);
+});
+
+it("drops a whole exchange when only its last question line and answer would fit", () => {
+  const entries = [entry("user"), ...pair(), ...pair(), entry("user")];
+  const plan = new ContextPlan(entries, 100, 1, { window: 300, units: [[5], [3, 4], [0, 1, 2]] });
+  plan.keepOlder();
+  expect(plan.shownAt()).toEqual([3, 4, 5]);
+  expect(plan.floorKept()).toBe(false);
 });
 
 it("does not change a plan that fits and only suggests a lookup when the call can make one", () => {

@@ -39,10 +39,11 @@ function consistent(r: Omit<z.infer<typeof fields>, "version">): boolean {
 }
 
 // Replies made before this change remain readable for the balance of their thirty days. Do not add a
-// guessed answer to an old record or allow the extra field on version one: both shapes stay closed.
+// guessed answer to an old record or allow a newer field on an older version: all shapes stay closed.
 const second = fields.extend({ version: z.literal(2), window_retry: z.boolean() });
-export const runDiagnostics = second.extend({ version: z.literal(3), floor_kept: z.boolean() }).refine(consistent);
-export const storedDiagnostics = z.union([runDiagnostics, second.refine(consistent), fields.refine(consistent)]);
+const third = second.extend({ version: z.literal(3), floor_kept: z.boolean() });
+export const runDiagnostics = third.extend({ version: z.literal(4), gist_outcome: z.enum(["made", "no_allowance", "busy", "failed", "timeout"]).nullable() }).refine(consistent);
+export const storedDiagnostics = z.union([runDiagnostics, third.refine(consistent), second.refine(consistent), fields.refine(consistent)]);
 export type StoredDiagnostics = z.infer<typeof storedDiagnostics>;
 export type RunDiagnostics = z.infer<typeof runDiagnostics>;
 
@@ -50,9 +51,10 @@ export type RunDiagnostics = z.infer<typeof runDiagnostics>;
  * An owner can stop the reply between admission and its first call. Even zero tools or rounds would claim
  * something about a call that never took place. Only the worker opening the stream can fill those fields in.
  */
-export function diagnosticsOf(plan: Omit<RunDiagnostics, "version" | "window_retry" | "reasoning_sent" | "shown_entries" | "tools_offered" | "drawing" | "tool_rounds" | "forced_final" | "plain_fallback">): RunDiagnostics {
+export function diagnosticsOf(plan: Omit<RunDiagnostics, "version" | "gist_outcome" | "window_retry" | "reasoning_sent" | "shown_entries" | "tools_offered" | "drawing" | "tool_rounds" | "forced_final" | "plain_fallback">): RunDiagnostics {
   return {
-    version: 3,
+    version: 4,
+    gist_outcome: null,
     floor_kept: plan.floor_kept,
     window_retry: false,
     window_tokens: plan.window_tokens,

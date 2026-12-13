@@ -5,7 +5,8 @@ import type { Queryable } from "../src/db.ts";
 
 const runId = "r";
 const example = {
-  version: 3,
+  version: 4,
+  gist_outcome: null,
   floor_kept: true,
   window_retry: false,
   window_tokens: 16000,
@@ -41,8 +42,9 @@ describe("what may be kept of a reply", () => {
   });
 
   it("reads older versions without inventing a floor or a retry", () => {
-    const { floor_kept, window_retry, ...rest } = example;
+    const { floor_kept, window_retry, gist_outcome, ...rest } = example;
     const before = { ...rest, version: 1 };
+    expect(storedDiagnostics.parse({ ...rest, version: 3, floor_kept, window_retry }).version).toBe(3);
     expect(storedDiagnostics.parse(before)).toEqual(before);
     expect(storedDiagnostics.safeParse({ ...before, window_retry }).success).toBe(false);
     expect(storedDiagnostics.parse({ ...rest, version: 2, window_retry: true }).version).toBe(2);
@@ -59,7 +61,7 @@ describe("what may be kept of a reply", () => {
     expect(/\b(?:create|drop)\s+(?:trigger|function)\b/i.test(sql)).toBe(false);
   });
 
-  it("the written record has exactly the keys of version three, even when the source has more", async () => {
+  it("the written record has exactly the keys of version four, even when the source has more", async () => {
     const record = diagnosticsOf({ ...example, extra: true } as Parameters<typeof diagnosticsOf>[0]);
     Object.assign(record, { reasoning_sent: "max", shown_entries: 1, tools_offered: 2, drawing: "offered", tool_rounds: 0, plain_fallback: false });
     const query = vi.fn(async (_sql: string, _values: unknown[]) => ({}));
@@ -85,9 +87,9 @@ describe("what may be kept of a reply", () => {
       for (const other of ["outside", [], {}, undefined, ...(typeof value === "number" ? [true, -1, 1.5, Infinity, NaN] : [1])]) {
         expect(valid({ ...example, [key]: other })).toBe(false);
       }
-      if (key !== "forced_final") expect(valid({ ...example, [key]: null })).toBe(false);
+      if (key !== "forced_final" && key !== "gist_outcome") expect(valid({ ...example, [key]: null })).toBe(false);
     }
-    expect(valid({ ...example, version: 4 })).toBe(false);
+    expect(valid({ ...example, version: 5 })).toBe(false);
     expect(valid({ ...example, extra: 1 })).toBe(false);
     expect(valid({ ...example, ["__proto__"]: 0 })).toBe(false);
     const levels = ["none", "low", "medium", "high", "xhigh", "max"];
@@ -98,6 +100,7 @@ describe("what may be kept of a reply", () => {
       ["window_basis", shape.window_basis, ["site", "saved", "catalogue", "default"]],
       ["reasoning_asked", shape.reasoning_asked, levels],
       ["reasoning_sent", shape.reasoning_sent.unwrap(), levels],
+      ["gist_outcome", shape.gist_outcome.unwrap(), ["made", "no_allowance", "busy", "failed", "timeout"]],
       ["drawing", shape.drawing.unwrap(), ["unavailable", "removed_for_room", "offered", "omitted_by_gateway", "invoked", "unknown"]],
       ["forced_final", shape.forced_final.unwrap(), ["spend", "rounds", "repeat", "malformed", "room"]],
     ] as const) {

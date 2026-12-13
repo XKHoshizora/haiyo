@@ -71,6 +71,8 @@ export interface SyncConversation {
   members: Array<{ id: string; role: Role; isCreator: boolean }>;
   /** The conversation's last assigned seq (it reveals how much was said, also before the caller joined). */
   lastSeq: number;
+  /** Only in the owner's own chat. A place in answered order, never the words of the summary. */
+  gistAt?: number;
   readSeq: number;
   /** A group keeps visibility, reading and attention separate. Only a watcher gets the mark (zero when clear). */
   joinedSeq?: number;
@@ -211,6 +213,7 @@ async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whis
     agent_id: string | null;
     agent_paused: boolean | null;
     agent_deleted: boolean | null;
+    gist_at: string | null;
     agent_read_seq: string | null;
     whispers: string;
   }>(
@@ -220,6 +223,13 @@ async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whis
             case when c.type = 'group' and c.avatar_key is not null then c.avatar_version end as avatar_version,
             c.seq, c.closed_at is not null as closed, c.created_at, me.role, me.read_seq,
             pair.peer_id, peer.read_seq as peer_read_seq,
+            case when c.type = 'agent' then (
+              select s.upto_seq from conversation_summaries s join principals p on p.id = s.agent_id and p.owner_id = me.principal_id
+               where s.agent_id = ac.agent_id and s.conversation_id = c.id and s.from_seq > me.joined_seq and s.from_seq > agm.joined_seq
+                 and jsonb_path_exists(s.items, '$.*[*].text')
+                 and not exists (select 1 from messages reset where reset.conversation_id = c.id and reset.seq >= s.from_seq
+                                  and reset.kind = 'system' and reset.body ->> 'event' = 'topic_reset')
+            ) end as gist_at,
             ac.agent_id, ag.paused as agent_paused, ag.deleted_at is not null as agent_deleted, agm.read_seq as agent_read_seq,
             me.joined_seq, coalesce((to_jsonb(me) ->> 'seat_version')::integer, 1) as seat_version,
             ${attentionAfterSql("me")} as attention_after_seq,
@@ -304,6 +314,7 @@ async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whis
       canSend: c.closed ? { ok: false, reason: "closed" } : socialSend ? socialSend : verdict ? { ok: false, reason: verdict } : { ok: true },
       members: membersOf.get(c.id) ?? [],
       lastSeq: Number(c.seq),
+      ...(c.type === "agent" && c.gist_at != null ? { gistAt: Number(c.gist_at) } : {}),
       readSeq: Number(c.read_seq),
       unread: watching ? 0 : reading?.unread ?? 0,
       ...(watching ? { watchSeq: reading?.latest ?? 0 } : {}),

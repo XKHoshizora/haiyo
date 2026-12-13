@@ -243,6 +243,9 @@ export interface LoadedContext {
   leftOut: LeftOut | null;
   /** Recount the ordinary backlog from the same places if a provider refuses the planned input. */
   recountAt?: (q: Queryable, budget: number) => Promise<LeftOut | null>;
+  /** A file of the newest turn may be the only reason a whole exchange was left out. Check its actual places
+   * before the hold too, using the same membership and assignment as the labels-only preview. */
+  afterFiles?: (q: Queryable, places: number[]) => Promise<LeftOut | null>;
   /** The pair's summary as the system text carries it (`withSummary`); null when it carries none. */
   summary: Summary | null;
   /** A reply offered tools: its numbers (`ContextRun.refs`), which a file's text is read into as `buildContext` shows it. */
@@ -1041,7 +1044,14 @@ function exchanges(ordered: readonly Loaded[], run: ContextRun): number[][] {
     for (let i = newest; i >= 0; i--) if (assigned.includes(ordered[i]!.seq)) add([i]);
     for (let i = newest; i >= 0; i--) {
       const l = ordered[i]!;
-      if (assigned.includes(l.seq) && l.quote !== null) add([ordered.findIndex((e) => e.seq === l.quote)]);
+      if (!assigned.includes(l.seq) || l.quote === null) continue;
+      const target = ordered.findIndex((e) => e.seq === l.quote);
+      if (target < 0) continue;
+      const quoted = ordered[target]!;
+      // A transcript cannot start with an assistant turn. Keep the visible question alongside a quoted
+      // answer, even when that was somebody else's question and it falls above this asker's exchanges.
+      const question = quoted.reply ? ordered.findLastIndex((e) => e.speaker && quoted.calls.includes(e.seq)) : -1;
+      add([question, target]);
     }
     let pairs = 0;
     for (let i = newest - 1; i >= 0 && pairs < 2; i--) {
@@ -1243,6 +1253,12 @@ export async function loadContext(
     }
     const extra = [...needed].filter((seq) => !kept.some((l) => l.seq === seq));
     if (extra.length) kept.push(...(await loadPage(q, run, lower, null, extra.length, extra)).loaded);
+    const questions = new Set<number>();
+    for (const l of kept) {
+      if (!l.reply || !calls.some((c) => c.quote === l.seq)) continue;
+      for (const seq of l.calls) if (seq > lower && !kept.some((e) => e.seq === seq)) questions.add(seq);
+    }
+    if (questions.size) kept.push(...(await loadPage(q, run, lower, null, questions.size, [...questions])).loaded);
   }
   albums = kept.some((l) => isAlbumEntry(l.entry));
   const speakers = speakersOf(kept);
@@ -1302,10 +1318,10 @@ export async function loadContext(
   // What it left out, by place: from where the conversation part starts — or, past it, what the pair's summary covers
   // already, shown to this run or not — to the oldest message it shows (after `from`).
   const after = Math.max(from, owned?.uptoSeq ?? 0);
-  const backlog = async (db: Queryable, plan: ContextPlan): Promise<LeftOut | null> => {
+  const backlog = async (db: Queryable, shownAt: number[]): Promise<LeftOut | null> => {
     // A pinned exchange can be far above the contiguous tail. It cannot stand for the messages between it and
     // that tail. The gist may overlap it, just as it may overlap the answer posted later than the place it covers.
-    let tail = plan.shownAt().filter((at) => ordinary.has(ordered[at]!));
+    let tail = shownAt.filter((at) => ordinary.has(ordered[at]!));
     if (reader.group && floor) {
       const shown = new Set(tail);
       const gap = ordered.findLastIndex((l, i) => ordinary.has(l) && l.placed && !shown.has(i) && l.answers < run.coversSeq);
@@ -1319,7 +1335,7 @@ export async function loadContext(
     const messages = (await countPlaced(db, reader, after, to, to)) + late;
     return messages > 0 ? { to, messages } : null;
   };
-  let leftOut = await backlog(q, could);
+  let leftOut = await backlog(q, could.shownAt());
   if (history) {
     history.earlier ||= leftOut !== null;
     const measured = measureHistory(history, entries, ratio, budgetWith);
@@ -1327,7 +1343,7 @@ export async function loadContext(
       budget = measured.budget;
       could = new ContextPlan(entries, budget, ratio, floor);
       could.keepOlder();
-      leftOut = await backlog(q, could);
+      leftOut = await backlog(q, could.shownAt());
     }
     text = measured.system;
     if (!history.shown) carried = null;
@@ -1337,7 +1353,7 @@ export async function loadContext(
   const recountAt = async (db: Queryable, room: number) => {
     const plan = new ContextPlan(entries.slice(0, ordered.length), room, ratio, floor);
     plan.keepOlder();
-    return backlog(db, plan);
+    return backlog(db, plan.shownAt());
   };
   const attachments = new Map<string, Downloadable>();
   // Every file of each such message, an album's each (an image not when the model cannot see: `buildContext` records why) — looked
@@ -1387,6 +1403,7 @@ export async function loadContext(
     topicStart: start,
     leftOut,
     ...(run.mayResize ? { recountAt } : {}),
+    ...(history && could.attachments(false).length ? { afterFiles: backlog } : {}),
     summary: carried,
     refs: run.refs ?? null,
     ...(run.answersNoCall === true ? { recorded: [] } : run.group !== null ? { recorded: run.group.calls } : run.addressed !== undefined ? { recorded: run.addressed } : {}),

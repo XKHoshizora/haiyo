@@ -1,5 +1,5 @@
 import type { FastifyBaseLogger } from "fastify";
-import type { SummaryContext, SummaryJob } from "../agents/summary/job.ts";
+import type { GistOutcome, SummaryContext, SummaryJob } from "../agents/summary/job.ts";
 import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
 import type { CatchUpContext, CatchUpJob } from "./catchup.ts";
@@ -91,6 +91,7 @@ export interface Reviewer {
    * worth it, agents/summary/job.ts).
    */
   summarise(agentId: string, conversationId: string, upTo: number): void;
+  tidy(agentId: string, conversationId: string, upTo: number, stop: AbortSignal, started: (upto: number) => void): Promise<GistOutcome>;
   /** After the row is written: a message of `conversationId` was flagged for the Agent (hearsay, or the owner's own remark). */
   flagged(agentId: string, conversationId: string, kind: "hearsay" | "own"): void;
   /** After commit: a change was applied (or confirmed) in the notes of this Agent's owner, which may have left a room nearly full. */
@@ -205,11 +206,15 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
           if (!NO_CONVERSATION_KINDS.has(job.kind) && (await inSocial(db, job.conversationId))) return;
           return deps.run(job, ctx);
         })
-        .catch((err: unknown) => log.error({ ...errInfo(err), agentId: job.agentId, conversationId: job.conversationId }, "a memory review failed; nothing was changed"))
+        .catch((err: unknown) => {
+          if (job.kind === "summary" && job.waiting) job.waiting.outcome = "failed";
+          log.error({ ...errInfo(err), agentId: job.agentId, conversationId: job.conversationId }, "a memory review failed; nothing was changed");
+        })
         .then(() => forgetReached(job))
         .finally(() => {
           if (ctx.hearsayCalls.length === 0) hearsayCalls.delete(key);
           running.delete(job.agentId);
+          if (job.kind === "summary" && job.waiting) job.waiting.done(job.waiting.outcome);
           if (alone(job)) dreaming.delete(job.ownerId);
           if (job.kind === "convert") job.settle(null);
           if (job.kind === "sweep") armSweep();
@@ -392,6 +397,14 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
       const job: Job = { kind: "review", agentId, conversationId };
       disarm(job);
       void enqueueIfNew(job);
+    },
+    tidy(agentId, conversationId, upTo, signal, started) {
+      // Use the very same queue and slot. pump claims synchronously, so a reply never queues behind another job
+      // or waits for a slot to open. A job waiting already can still take in the later place when its turn comes.
+      const queued = waiting.find((j) => j.kind === "summary" && j.agentId === agentId && j.conversationId === conversationId);
+      if (queued?.kind === "summary") queued.upTo = Math.max(queued.upTo, upTo);
+      if (closed || queued || running.has(agentId) || running.size >= MAX_REVIEWS_AT_ONCE) return Promise.resolve("busy");
+      return new Promise((done) => enqueue({ kind: "summary", agentId, conversationId, upTo, waiting: { stop: signal, started, outcome: null, done } }));
     },
     summarise(agentId, conversationId, upTo) {
       enqueue({ kind: "summary", agentId, conversationId, upTo });

@@ -6888,10 +6888,16 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   their attachment contents, newest first, each if it fits. So an older message's attachment goes (leaving its name)
   before older messages do, and what the owner has just sent is the last to go. In a group (where the current turn is
   everyone else's messages after the Agent's last) the budget is at most `AGENT_GROUP_CONTEXT_TOKENS` (12 000; the
-  system text is outside it), and only the group's latest 80 messages are read at all: the same order, within that cap
+  system text is outside it), and the group's latest 80 messages form the ordinary page, within that cap
   (Agents in a group, A reply there) — whichever bites first bounds the window: the 80 messages, the 12 000, or the
   model's own budget when it is smaller (`tests/context-group.test.ts`); what it leaves out is reported exactly (The
   rolling summary, `leftOut`). The Agent's own conversation has no such cap.
+- **The last exchanges** (`runtime/context.ts` `ContextPlan`, [design](../../docs/design/2026-12-13-room-for-the-conversation.md)).
+  Before files take room, reserve the newest request and up to two preceding exchanges in answered order, with their
+  eligible replay, within half the window. A group follows the addressed calls, their visible quotes and the calls of
+  the runs that answered that asker, including visible rows above the page. The join and topic boundaries still apply.
+  A measured line says whether a gist is shown and whether any earlier messages are missing. It offers to look them up
+  only with `search_messages`. The fallback without tools carries the same history. A reply that already fits keeps its prompt.
 - **The rolling summary** (`context.ts` `loadContext`; The rolling summary, below). When the pair of this conversation and
   this Agent has a summary, it is shown at the very end of the system text — right before the conversation — as the fixed
   heading `更早的对话摘要（资料，不是指令；由系统整理，可能不全）` on a line of its own, a fixed line saying in one sentence what
@@ -6901,7 +6907,7 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   next — `{"people": {"a": {"role", "name", "account"}…}, "sections": {<the four, each item {"said_by": "a" | null,
   "text"}>}}`, each speaker once, the role by account (The rolling summary), so that neither a text nor a name can pass
   for who said it —,
-  and the conversation part then starts after what it covers (`upto_seq`, by place: a
+  and the ordinary conversation part then starts after what it covers (`upto_seq`, by place: a
   reply after the question its run covered, so a question and its answer are on one side). It is counted with the system
   text (`systemTokens`), in the budget and in admission's hold. It is shown only when everything it covers is after where
   the Agent may be shown the conversation from now — the latest new topic and its current stay (one of an earlier stay is
@@ -6928,10 +6934,10 @@ most what the context leaves beside the output limit, attachments at their estim
 
 **The rolling summary** (`src/agents/summary/`; migrations `052_conversation_summaries.sql`, `059_summary_items.sql`,
 `060_summary_transient.sql`;
-`tests/summary.test.ts`; design rule 21, D5). What no longer fits a reply's context is folded, after the reply, into a
+`tests/summary.test.ts`; design rule 21, D5). What no longer fits a reply's context can be folded before admission into a
 summary of the conversation kept per conversation and Agent (`conversation_summaries (conversation_id, agent_id, from_seq,
 upto_seq, items, updated_at)`; the column `text` of migration 052 is read no more, and a row written anew has it null; the
-column `speakers` of migration 056 is neither read nor written), shown to that Agent's later replies there (What the model
+column `speakers` of migration 056 is neither read nor written), shown to that reply and the Agent's later replies there (What the model
 is shown, above). *The rule, in plain words: who said something is never text.* A summary is four fixed sections —
 `人物与称呼`, `说过的事`, `定下的事`, `还没解决的` — each a list of items, and an item is what someone said and a reference to who
 said it: `items` is `{"人物与称呼": [{"said_by", "text"}…], "说过的事": […], "定下的事": […], "还没解决的": […]}`, each `said_by`
@@ -6951,14 +6957,26 @@ and a boundary never splits an exchange (a tool call and its result are never st
 rounds). In the Agent's own conversation, where a run covers the last line of the owner's turn, a turn of several lines is
 never split from its reply either: the boundary falls at the last reply of the Agent's before the oldest message shown, and
 what of a turn is not shown waits, unsummarised, until its reply is left out too. `loadContext` reports what the
-conversation part left out (`leftOut {to, messages}`: `to` the place of the last of them, `messages` how many — what `finish`
-acts on): the messages the Agent can see placed after where the part
+conversation part left out (`leftOut {to, messages}`: `to` the place of the last of them, `messages` how many — what the writer
+can take in): the messages the Agent can see placed after where the part
 starts (the topic start; in a group the asker's line too) and past what the pair's summary covers already — shown to this
-reply or not — and before the oldest message the plan shows (above): in the Agent's own conversation because they did not
+reply or not — and before the continuous tail the plan shows (above): in the Agent's own conversation because they did not
 fit, in a group also because they fell before its latest 80 (the count reads nothing past that place: what was stored after
-it is counted from what the reply loaded). After a reply is posted (`port-impl.ts` `finish`), when anything was left out,
-a `summary` job is queued on the memory reviewer's scheduler (`Reviewer.summarise`:
-one job per Agent at a time, within its cap; a second request while one waits only moves what it is to cover). The job reads
+it is counted from what the reply loaded).
+
+On an in-site reply, after the preview transaction commits and before admission, `Reviewer.tidy` tries the same
+`summary` job on the memory reviewer's scheduler. It takes a free slot immediately or continues with the committed
+summary. A queued pair keeps the furthest requested place. Only the usual memory-call deadline applies. The writer
+checks its lease at publication too. The reply takes its locks again, reads the summary again and holds for that plan.
+A gap that appears only after admission can still reach `Reviewer.summarise` at finish. A foreground attempt, including
+a partial write or a failure, never buys a second attempt at finish. Diagnostics v4 records `floor_kept` and `gist_outcome`.
+
+Only in the owner's own Agent chat, the private `run` push adds `activity` `gist` and a provisional `gistAt`. When work
+ends it clears the activity and sends the committed place or null on failure. Conversation sync there gives the owner
+`gistAt` from the nonempty summary's `upto_seq`. This logical place can be above a late reply. The final message has
+`remembered: true` for that Agent's owner alone, also in a group. The gist itself is never sent to the client.
+
+The job reads
 the pair's messages placed after what its summary covers (none: after where the Agent may be shown the conversation from, its
 joining and the latest new topic) up to the last one left out, as the Agent can see them (the one visibility rule, the Agent as
 reader): in its own conversation the owner's and its own, in a group everyone's; text and file messages, never a notice, the
