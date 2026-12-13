@@ -133,8 +133,7 @@ rule 4 taken, from the fixed list), `window_retry` (the reply was planned again 
 - **Thinking back runs between the preview and admission**, never inside the planning transaction: commit the preview, see
   that messages no summary covers would be left out, try the existing writer (its slot, cap, threshold, cooldown, allowance,
   its own `purpose = memory` run and charge), then lock again, read the summary again and plan. If a summary job for the
-  conversation is running or there is no capacity, go on with the gist that is there. The foreground wait is bounded at
-  five seconds in all (less when the reply is stopped or short of time); the reply's own finish hook does not start a second
+  conversation is running or there is no capacity, go on with the gist that is there. The reply's own finish hook does not start a second
   paid attempt. The writer's final write also checks its lease, which it omits today.
 - **The floor is reserved before rendering**: entries marked in answered order before equal-role turns merge and before
   attachments take room; the newest first, then up to two whole exchanges, within half the window, the oldest whole unit
@@ -158,3 +157,14 @@ rule 4 taken, from the fixed list), `window_retry` (the reply was planned again 
 
 Build order: 1 automatic sizing · 2 the floor and telling the model · 3 thinking back and what the owner sees · 4 the
 length retry.
+
+## The owner's rulings of the same evening
+
+- **No five-second bound on thinking back** (the review's proposal, withdrawn). It either succeeds or fails: it fails when
+  the summary call fails or runs into the timeout every such call already has — no number of its own. A bound of seconds
+  would cut most recalls of a long conversation short and bring back the very reply this design removes; and the wait is
+  visible (the status words and the motion). A stop is a stop; a summary already being written for the conversation is not
+  waited for (the gist that is there is used).
+- **The mark on the line is icon A**: four points drawn into a core, one after another, the core pulsing as each arrives;
+  when the gist is ready the points are gone and the core stays as the divider's mark. The words carry a light passing left
+  to right and the two hairlines a short light running towards the centre while it works (prototype v2 of 2026-12-13).
