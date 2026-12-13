@@ -54,7 +54,7 @@
         <circle class="core" cx="12" cy="12" r="2.4" fill="currentColor" />
         <g fill="currentColor"><circle class="p" cx="12" cy="2.5" r="1.4" /><circle class="p p2" cx="21.5" cy="12" r="1.4" /><circle class="p p3" cx="12" cy="21.5" r="1.4" /><circle class="p p4" cx="2.5" cy="12" r="1.4" /></g>
       </svg>
-      <span class="txt" id="txt">正在回想前面的对话</span>
+      <span class="txt" id="txt">正在整理前面的对话</span>
       <i class="rail r"></i>
     </div>
     <div class="b me">（留着原话的一条）</div>
@@ -67,14 +67,14 @@
   const list = document.getElementById("list"), line = document.getElementById("line"), band = document.getElementById("band"), txt = document.getElementById("txt");
   const olds = [...list.querySelectorAll(".old")]; let timers = [];
   const later = (f, ms) => timers.push(setTimeout(f, ms));
-  function reset() { timers.forEach(clearTimeout); timers = []; olds.forEach((b) => b.classList.remove("fold")); line.className = "line"; band.classList.remove("go"); txt.textContent = "正在回想前面的对话"; }
+  function reset() { timers.forEach(clearTimeout); timers = []; olds.forEach((b) => b.classList.remove("fold")); line.className = "line"; band.classList.remove("go"); txt.textContent = "正在整理前面的对话"; }
   function start() {
     reset();
     line.classList.add("on", "busy");                                                                    // 1
     later(() => olds.slice().reverse().forEach((b, i) => later(() => b.classList.add("fold"), 40 * i)), 240); // 2: from the line upwards, 40 ms apart
     later(() => { band.style.setProperty("--from", line.offsetTop - 56 + "px"); band.classList.add("go"); }, 500); // 3
   }
-  function finish() { olds.forEach((b) => b.classList.remove("fold")); line.classList.remove("busy"); line.classList.add("done"); txt.textContent = "更早的对话 · 〈Agent 的名字〉已经整理好啦"; } // 4: 300 ms back
+  function finish() { olds.forEach((b) => b.classList.remove("fold")); line.classList.remove("busy"); line.classList.add("done"); txt.textContent = "前面的对话，〈Agent 的名字〉已经整理好啦"; } // 4: 300 ms back
   document.getElementById("play").onclick = () => { start(); later(finish, 3400); };
   document.getElementById("hold").onclick = start;
   document.getElementById("reset").onclick = reset;

@@ -169,3 +169,4 @@ length retry.
   when the gist is ready the points are gone and the core stays as the divider's mark. The words carry a light passing left
   to right and the two hairlines a short light running towards the centre while it works (prototype v2 of 2026-12-13).
 - **The divider's words** (owner, 2026-12-13): 「更早的对话 · {Agent 的名字} 已经整理好啦」 — not 「记住了大意」.
+- **The words, one verb throughout** (proposed by the controller at the owner's request, 2026-12-13; these replace every earlier wording on this page): while it works 「正在整理前面的对话」 (the replying row: 「正在整理前面的对话…」); the divider when done 「前面的对话，{Agent 的名字} 已经整理好啦」; under the reply 「整理了前面的对话」.
