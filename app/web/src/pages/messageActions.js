@@ -1,6 +1,8 @@
 // What a message's menu offers (ui/BubbleMenu.jsx): only what the app already does, plus copy. Each action is `{id, label, icon, run}`.
 import { agentDeleted, copiedTextOf, drawnTextOf } from "../state/selectors.js";
 import { Copy, Download, ImageDown, Reply, User } from "../icons.js";
+import { shellOffers } from "../shell/bridge.js";
+import { savePicture } from "../ui/photoSave.js";
 
 /** A message's text as drawn, as plain text (the one function: state/selectors.js `drawnTextOf`, ui/drawnText.js). */
 export const plainText = drawnTextOf;
@@ -80,6 +82,12 @@ export function lookFromMessageAgent(state, conv, msg) {
  */
 export function messageActions({ state, dispatch, actions, msg, conv, onReply }) {
   const out = [];
+  // Asked at the tap, too: a menu may have been open while hello answered. Only the picture and its original can go to Photos;
+  // a file's 下载 (and an album's list of files) stays the browser's own download.
+  const picture = (id, label, icon, url, name, type) => ({
+    id, label, icon, photo: url,
+    run: () => (shellOffers("photo.save") ? savePicture(url, name, type, dispatch) : save(url, name)),
+  });
   if (canReply(msg)) out.push({ id: "reply", label: "回复", icon: Reply, run: () => onReply(replyTarget(msg)) });
   if (msg.kind === "text" && plainText(state, msg).trim() !== "") {
     out.push({
@@ -89,9 +97,9 @@ export function messageActions({ state, dispatch, actions, msg, conv, onReply })
       run: async () => dispatch({ type: "toast", text: (await copyText(copiedText(state, msg))) ? "已复制" : "没能复制，请再试一次" }),
     });
   }
-  if (msg.kind === "image" && msg.src) out.push({ id: "save", label: "保存图片", icon: Download, run: () => save(msg.src, msg.text) });
+  if (msg.kind === "image" && msg.src) out.push(picture("save", "保存图片", Download, msg.src, msg.text, msg.attachment?.mime));
   // An Agent's reply that carries a picture keeps both: 复制 its words (above) and 保存图片 its picture.
-  if (msg.kind === "text" && msg.picture?.url) out.push({ id: "save", label: "保存图片", icon: Download, run: () => save(msg.picture.url, msg.picture.name) });
+  if (msg.kind === "text" && msg.picture?.url) out.push(picture("save", "保存图片", Download, msg.picture.url, msg.picture.name, msg.picture.mime));
   // Beside it, on my own Agent's drawing in its own conversation: 设为形象 — the message is sent, never the bytes; the toast says it is
   // saved (the description box then says what the writer is doing), a refusal says why.
   const lookAgent = actions && lookFromMessageAgent(state, conv, msg);
@@ -106,8 +114,8 @@ export function messageActions({ state, dispatch, actions, msg, conv, onReply })
       },
     });
   }
-  // ... and, when the picture as the vendor made it is kept (round 6), 下载原图: the browser's own download of it, as 保存图片's.
-  if (msg.kind === "text" && msg.picture?.original) out.push({ id: "original", label: "下载原图", icon: ImageDown, run: () => save(msg.picture.original.url, msg.picture.original.name) });
+  // ... and, when the picture as the vendor made it is kept (round 6), 下载原图, beside 保存图片.
+  if (msg.kind === "text" && msg.picture?.original) out.push(picture("original", "下载原图", ImageDown, msg.picture.original.url, msg.picture.original.name, msg.picture.original.type));
   if (msg.kind === "file" && msg.attachment?.url && !msg.upload) out.push({ id: "download", label: "下载", icon: Download, run: () => save(msg.attachment.url, msg.text) });
   if (msg.kind === "album") {
     for (const item of msg.attachments) out.push({ id: `download:${item.index}`, label: `下载 ${item.name}`, icon: Download, run: () => save(item.url, item.name) });

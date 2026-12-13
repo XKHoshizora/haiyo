@@ -1802,6 +1802,7 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 /* 下载原图 says what it is: a labelled pill (原图 2.7 MB), as tall to the finger as its icon neighbours (44px) though drawn 30px. */
 .viewer-original-btn { flex: none; position: relative; display: inline-flex; align-items: center; height: 30px; padding: 0 12px; margin: 0 4px; border: 1px solid var(--viewer-line); border-radius: 15px; color: var(--viewer-ink); font-size: 13px; white-space: nowrap; text-decoration: none; font-variant-numeric: tabular-nums; }
 .viewer-original-btn::before { content: ""; position: absolute; inset: -7px 0; }
+button.viewer-original-btn { background: none; }
 @media (hover: hover) { .viewer-original-btn:hover { background: var(--viewer-hover); } }
 .viewer :focus-visible { outline-color: var(--viewer-ink); }
 .viewer-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; padding: 8px calc(16px + env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left)); touch-action: none; user-select: none; }

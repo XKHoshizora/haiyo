@@ -11,6 +11,7 @@ import { ChevronLeft, ChevronRight, Download, ImageOff, RotateCw, X } from "../i
 import { formatSize } from "../data/viewmodel.js";
 import { IconBtn, Btn } from "./primitives.jsx";
 import { useLayer } from "./layers.js";
+import { savePicture, usePhotoSaves } from "./photoSave.js";
 import { useVisualViewportBox } from "./visualViewport.js";
 import { closeViewerEntry, dropViewerKey, openViewerEntry, stepViewerEntry, useViewerId } from "../state/appHistory.js";
 import { FIT, clampPan, keyZoom, swipeOf, toggleZoom, wheelFactor, zoomAt } from "./imageZoom.js";
@@ -46,15 +47,16 @@ export function viewerImages(messages) {
     if (m.hidden) return [];
     if (m.kind === "image") return m.src ? [m] : [];
     // An Agent's reply that carries a picture (`picture`, data/viewmodel.js): one entry under the message's own id, named by its file
-    // (with the vendor's original, when one is kept: 下载原图).
+    // (with the vendor's original, when one is kept: 下载原图). Keep the attachment with each entry, as a picture message
+    // already does: its type for Photos belongs to that one file, even in an album, and a name need not tell the truth.
     if (m.kind === "text" && m.picture?.url) {
       const original = m.picture.original ? { original: m.picture.original } : {};
-      return [{ id: m.id, kind: "image", from: m.from, at: m.at, atTitle: m.atTitle, createdAt: m.createdAt, src: m.picture.url, text: m.picture.name, unnamed: true, ...original }];
+      return [{ id: m.id, kind: "image", from: m.from, at: m.at, atTitle: m.atTitle, createdAt: m.createdAt, src: m.picture.url, text: m.picture.name, attachment: m.picture, unnamed: true, ...original }];
     }
     if (m.kind !== "album") return [];
     return m.attachments
       .filter((a) => a.inline && a.url)
-      .map((a) => ({ id: `${m.id}:${a.index}`, kind: "image", from: m.from, at: m.at, atTitle: m.atTitle, createdAt: m.createdAt, src: a.url, text: a.name }));
+      .map((a) => ({ id: `${m.id}:${a.index}`, kind: "image", from: m.from, at: m.at, atTitle: m.atTitle, createdAt: m.createdAt, src: a.url, text: a.name, attachment: a }));
   });
 }
 
@@ -104,8 +106,11 @@ export function SingleImageViewer({ image, opener = null, extra = null, onClose 
 }
 
 function Viewer({ images, index, opener, openedId, onShow, onClose, single = false, extra = null }) {
-  const { state } = useStore();
+  const { state, dispatch } = useStore();
   const msg = images[index];
+  const saving = usePhotoSaves();
+  const busy = saving?.has(msg.src);
+  const originalBusy = saving?.has(msg.original?.url);
   const box = useRef(null);
   const stageRef = useRef(null);
   const imgRef = useRef(null);
@@ -286,7 +291,27 @@ function Viewer({ images, index, opener, openedId, onShow, onClose, single = fal
           </span>
         )}
         <div className="viewer-actions">
-          {!single && (
+          {!single && saving && (
+            <>
+              <IconBtn label={busy ? "保存中…" : "保存图片"} className="viewer-btn" disabled={busy} aria-busy={busy} onClick={() => savePicture(msg.src, msg.text, msg.attachment?.mime, dispatch)}>
+                {busy ? <span className="viewer-spinner" aria-hidden="true" /> : <Download size={20} aria-hidden="true" />}
+              </IconBtn>
+              {msg.original && (
+                <button
+                  type="button"
+                  className="viewer-original-btn"
+                  disabled={originalBusy}
+                  aria-busy={originalBusy}
+                  aria-label={originalBusy ? "保存中…" : `保存原图 ${formatSize(msg.original.size)}`}
+                  title="保存原图"
+                  onClick={() => savePicture(msg.original.url, msg.original.name, msg.original.type, dispatch)}
+                >
+                  {originalBusy ? "保存中…" : `原图 ${formatSize(msg.original.size)}`}
+                </button>
+              )}
+            </>
+          )}
+          {!single && !saving && (
             <>
               <a className="icon-btn viewer-btn" href={msg.src} download={msg.text} aria-label={`下载 ${msg.text}`} title="下载">
                 <Download size={20} aria-hidden="true" />

@@ -4,6 +4,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { isEscape } from "./keys.js";
+import { usePhotoSaves } from "./photoSave.js";
 
 /** How long a finger rests on a bubble before the menu opens (ms), and how far it may wander (px) before it is a scroll. */
 export const HOLD_MS = 450;
@@ -67,11 +68,12 @@ export function menuLimits(bounds, margin = MARGIN) {
 let closeOpen = null;
 
 /**
- * `actions`: `[{id, label, icon?, run(), disabled?}]`. Arrow keys, Home and End move, Enter or Space takes the item,
+ * `actions`: `[{id, label, icon?, run(), disabled?, photo?}]` (`photo`: the URL to save). Arrow keys, Home and End move, Enter or Space takes the item,
  * Esc closes and gives the focus back (`onClose({restore: true})`), Tab, a press elsewhere, a scroll and a resize close it.
  */
 export function BubbleMenu({ anchor, bounds, actions, onClose, label = "消息操作" }) {
   const box = useRef(null);
+  const saving = usePhotoSaves();
   const [place, setPlace] = useState(null);
   useLayoutEffect(() => {
     const rect = box.current.getBoundingClientRect();
@@ -127,20 +129,28 @@ export function BubbleMenu({ anchor, bounds, actions, onClose, label = "消息�
       data-flipped={place?.flipped ? "" : undefined}
       onKeyDown={onKeyDown}
     >
-      {actions.map(({ id, label: text, icon: Icon, run, disabled }) => (
+      {actions.map(({ id, label: text, icon: Icon, run, disabled, photo }) => (
         <button
           key={id}
           type="button"
           role="menuitem"
           tabIndex={-1}
-          disabled={disabled}
-          onClick={() => {
+          disabled={disabled || saving?.has(photo)}
+          aria-busy={photo && saving?.has(photo) ? true : undefined}
+          onClick={async () => {
+            // Only a save to Photos waits in the menu, showing the work. The person can still dismiss it: when the answer comes
+            // back, a menu already gone has no focus to give back (and another menu might have opened in its place).
+            if (photo && saving) {
+              await run();
+              if (box.current) onClose({ restore: true });
+              return;
+            }
             onClose({ restore: true });
             run();
           }}
         >
           {Icon && <Icon size={17} aria-hidden="true" />}
-          <span>{text}</span>
+          <span>{saving?.has(photo) ? "保存中…" : text}</span>
         </button>
       ))}
     </div>,

@@ -1,12 +1,16 @@
 // @vitest-environment jsdom
+// @vitest-environment-options {"url":"https://app.invalid/"}
 // Pictures in chat, T1 — the web's readers (design 2026-12-07 §10): an Agent's TEXT reply that carries one picture (`attachment`, an
 // inline still) is drawn inside the normal reply — the picture, its words under it —, steps with the conversation's other pictures in
 // the viewer, keeps both 复制 (the words) and 保存图片 (the picture), and reads 「[图片] {words}」 in the list, a quote and a search hit.
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, AG1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, syncOf, wire } from "./fixtures.js";
-import { click, flush, installBrowser, openApp } from "./harness.jsx";
+import { click, elapse, flush, installBrowser, openApp, toastText } from "./harness.jsx";
+import { createHash } from "node:crypto";
+import { PICK_HELLO, installShell } from "./shell-fake.js";
+import { refreshHello, startShell, stopShell } from "../src/shell/bridge.js";
 import { messageActions } from "../src/pages/messageActions.js";
 import { viewerImages } from "../src/ui/ImageViewer.jsx";
 import { PICTURE_LABEL, searchHitView, toView } from "../src/data/viewmodel.js";
@@ -278,6 +282,240 @@ describe("the picture's original, as the vendor made it", () => {
   const ORIGINAL = { size: 3_250_000, type: "image/png" };
   const withOriginal = (seq, n, original = ORIGINAL, conversationId = A1, sender = AG1) =>
     wire(conversationId, seq, sender, "画好了", { attachment: { ...still(n), original } });
+
+  describe("saving a picture to Photos", () => {
+    const offering = { ...PICK_HELLO, calls: ["photo.pick", "photo.save"] };
+    const original = { url: `/api/pictures/${idOf(1)}/original`, name: "图片原图.png", type: "image/png" };
+    const small = { url: `/api/attachments/${idOf(1)}`, name: "图片.webp", type: "image/webp" };
+    const menu = () => fireEvent.contextMenu(row(1).querySelector(".attachment-image"));
+    const viewer = () => click(row(1).querySelector(".attachment-image button"));
+    const item = (label) => [...document.querySelectorAll(".bubble-menu button")].find((b) => b.textContent === label);
+    const buttons = () => [...document.querySelectorAll(".viewer-actions > :not([data-autofocus])")];
+    const links = [];
+    let fetchPicture, shell;
+    beforeEach(() => {
+      links.length = 0;
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function () {
+        links.push([this.getAttribute("href"), this.download, this.rel, this.isConnected]);
+      });
+      fetchPicture = vi.fn();
+      vi.stubGlobal("fetch", fetchPicture);
+    });
+    afterEach(() => {
+      stopShell();
+      shell?.remove();
+      shell = null;
+      vi.unstubAllGlobals();
+    });
+
+    async function open(hello = offering) {
+      if (hello) {
+        shell = installShell({ hello });
+        await startShell();
+      }
+      await openChat([withOriginal(1, 1)]);
+    }
+
+    it.each([["a browser", null], ["a shell with only the picker", PICK_HELLO]])("in %s the menu presses the same links and the viewer leaves both downloads to the browser, without a toast", async (_, hello) => {
+      await open(hello);
+      const markup = [];
+      for (const label of ["保存图片", "下载原图"]) {
+        menu();
+        const button = item(label);
+        markup.push(button.outerHTML);
+        fireEvent.click(button);
+        expect(document.querySelector(".bubble-menu")).toBeNull();
+      }
+      expect(links).toEqual([small, original].map((p) => [p.url, p.name, "noopener", true]));
+      await viewer();
+      // Take the two links as drawn, icons and all. Cancel the navigation only after React has had its turn: a handler which took
+      // over a tap in a browser (or an older shell's share sheet) would already have prevented it by then.
+      const prevented = [];
+      for (const link of buttons()) {
+        markup.push(link.outerHTML);
+        window.addEventListener("click", (e) => {
+          prevented.push(e.defaultPrevented);
+          e.preventDefault();
+        }, { once: true });
+        fireEvent.click(link);
+      }
+      await flush();
+      expect(prevented).toEqual([false, false]);
+      // The four controls before photo.save, byte for byte, without copying the icons' paths into the test.
+      expect(createHash("sha256").update(markup.join("")).digest("hex")).toMatchInlineSnapshot(`"ee540f79f2298985860764f3a8f503c9a64d7e5ac22377afed8ad6c194e2035e"`);
+      expect(fetchPicture).not.toHaveBeenCalled();
+      expect(shell?.named("photo.save").length ?? 0).toBe(0);
+      expect(toastText()).toBeNull();
+    });
+
+    for (const [where, show, control] of [
+      ["viewer", viewer, (i) => buttons()[i]],
+      ["menu", menu, (i) => item(i ? "下载原图" : "保存图片")],
+    ]) {
+      for (const [i, picture] of [small, original].entries()) {
+        it(`the ${where} saves the ${i ? "original" : "picture"} once, showing the wait from the first tap until Photos answers`, async () => {
+          await open();
+          let answer;
+          shell.replies["photo.save"] = () => new Promise((done) => { answer = done; });
+          await show();
+          const button = control(i);
+          fireEvent.click(button);
+          expect(button.disabled).toBe(true);
+          expect(button.getAttribute("aria-busy")).toBe("true");
+          expect(button.textContent.includes("保存中") || !!button.querySelector(".viewer-spinner")).toBe(true);
+          fireEvent.click(button);
+          await flush();
+          expect(fetchPicture).not.toHaveBeenCalled();
+          expect(button.disabled).toBe(true);
+          expect(toastText()).toBeNull();
+          fireEvent.click(button);
+          expect(shell.named("photo.save")).toHaveLength(1);
+          const sent = shell.named("photo.save")[0].args;
+          expect(Object.keys(sent).length === 3 && sent.url === window.location.origin + picture.url && sent.type === picture.type && sent.name === picture.name).toBe(true);
+          answer({ saved: true });
+          await flush();
+          expect(toastText()).toBe("已保存到相册");
+          expect(document.querySelector(".bubble-menu")).toBeNull();
+          if (where === "viewer") expect(control(i).disabled).toBe(false);
+          expect(links).toHaveLength(0);
+        });
+      }
+
+      it(`the ${where} says when Photos refused permission and when a save failed, without a dialog or a download`, async () => {
+        await open();
+        for (const [reply, text] of [
+          [{ denied: true }, "没有相册权限，请在系统设置里允许 Haiyo 添加照片"],
+          [{ error: "failed" }, "没能保存，再试一次"],
+          [{ saved: true, denied: true }, "没能保存，再试一次"],
+        ]) {
+          shell.replies["photo.save"] = reply;
+          if (!document.querySelector(".viewer")) await show();
+          await click(control(1));
+          expect(toastText()).toBe(text);
+          expect(document.querySelectorAll('[role="dialog"]').length).toBe(where === "viewer" ? 1 : 0);
+        }
+        expect(shell.named("photo.save")).toHaveLength(3);
+        expect(links).toHaveLength(0);
+      });
+    }
+
+    it("the viewer learns of saving even while open, and a failed download in the shell leaves the button ready to try again", async () => {
+      await open(PICK_HELLO);
+      await viewer();
+      expect(buttons()[0].tagName).toBe("A");
+      shell.replies.hello = offering;
+      await act(async () => { await refreshHello(); });
+      await flush();
+      for (const error of ["download", "unreadable"]) {
+        shell.replies["photo.save"] = { error };
+        await click(buttons()[0]);
+        expect(toastText()).toBe("没能保存，再试一次");
+        expect(buttons()[0].disabled).toBe(false);
+      }
+      expect(shell.named("photo.save")).toHaveLength(2);
+      expect(fetchPicture).not.toHaveBeenCalled();
+      expect(links).toHaveLength(0);
+    });
+
+    it("closing the menu and opening the viewer while a save is under way does not offer the same save again", async () => {
+      await open();
+      let answer;
+      shell.replies["photo.save"] = () => new Promise((done) => { answer = done; });
+      menu();
+      await click(item("保存图片"));
+      fireEvent.pointerDown(document.body);
+      await viewer();
+      expect(buttons()[0].disabled).toBe(true);
+      fireEvent.click(buttons()[0]);
+      answer({ saved: true });
+      await flush();
+      expect(buttons()[0].disabled).toBe(false);
+      expect(shell.named("photo.save")).toHaveLength(1);
+      expect(toastText()).toBe("已保存到相册");
+    });
+
+    it("saves a person's picture from either place with the type the service found, even when the file name suggests another", async () => {
+      const attachment = { ...still(1), mime: "image/jpeg" };
+      shell = installShell({ hello: offering });
+      shell.replies["photo.save"] = { saved: true };
+      await startShell();
+      await openChat([wire(A1, 1, ME_ID, "", { kind: "file", attachment })]);
+      menu();
+      await click(item("保存图片"));
+      await viewer();
+      await click(buttons()[0]);
+      expect(shell.named("photo.save")).toHaveLength(2);
+      for (const { args } of shell.named("photo.save")) {
+        expect(args.url === window.location.origin + small.url && args.name === attachment.name && args.type === attachment.mime).toBe(true);
+      }
+      expect(fetchPicture).not.toHaveBeenCalled();
+      expect(toastText()).toBe("已保存到相册");
+    });
+
+    it("for a picture sent before messages kept the type, asks only for the headers and leaves the file to the shell", async () => {
+      const attachment = { ...still(1) };
+      delete attachment.mime;
+      shell = installShell({ hello: offering });
+      shell.replies["photo.save"] = { saved: true };
+      await startShell();
+      await openChat([wire(A1, 1, ME_ID, "", { kind: "file", attachment })]);
+      await viewer();
+      fetchPicture.mockResolvedValueOnce(new Response(null, { headers: { "Content-Type": "image/png" } }));
+      await click(buttons()[0]);
+      expect(fetchPicture).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchPicture.mock.calls[0];
+      expect(url === window.location.origin + small.url && init.method === "HEAD" && init.redirect === "error" && init.mode === "same-origin").toBe(true);
+      expect(shell.named("photo.save")).toHaveLength(1);
+      const sent = shell.named("photo.save")[0].args;
+      expect(sent.url === url && sent.type === "image/png" && sent.name === attachment.name).toBe(true);
+      expect(toastText()).toBe("已保存到相册");
+      fetchPicture.mockResolvedValueOnce(new Response(null, { headers: { "Content-Type": "text/html" } })).mockRejectedValueOnce(new Error());
+      for (let i = 0; i < 2; i += 1) {
+        await click(buttons()[0]);
+        expect(toastText()).toBe("没能保存，再试一次");
+        expect(buttons()[0].disabled).toBe(false);
+      }
+      expect(shell.named("photo.save")).toHaveLength(1);
+      expect(links).toHaveLength(0);
+    });
+
+    it("saves the picture the viewer stepped to in an album with that picture's own type", async () => {
+      const second = { ...still(2), mime: "image/gif" };
+      shell = installShell({ hello: offering });
+      shell.replies["photo.save"] = { saved: true };
+      await startShell();
+      await openChat([wire(A1, 1, ME_ID, "", { kind: "file", attachments: [still(1), second], caption: "" })]);
+      await click(row(1).querySelectorAll(".album-cell")[1]);
+      await click(buttons()[0]);
+      expect(shell.named("photo.save")).toHaveLength(1);
+      const sent = shell.named("photo.save")[0].args;
+      expect(sent.url === window.location.origin + "/api/attachments/" + second.id && sent.type === second.mime && sent.name === second.name).toBe(true);
+      expect(fetchPicture).not.toHaveBeenCalled();
+    });
+
+    it("a large original goes straight to the shell and a missing answer frees the viewer without another download", async () => {
+      shell = installShell({ hello: offering });
+      let answer;
+      shell.replies["photo.save"] = () => new Promise((done) => { answer = done; });
+      await startShell();
+      await openChat([withOriginal(1, 1, { ...ORIGINAL, size: 90_000_000 })]);
+      await viewer();
+      await click(buttons()[1]);
+      expect(shell.named("photo.save")).toHaveLength(1);
+      expect(fetchPicture).not.toHaveBeenCalled();
+      await elapse(10 * 60_000 - 1);
+      expect(buttons()[1].disabled).toBe(true);
+      expect(buttons()[0].disabled).toBe(false);
+      await elapse(1);
+      expect(buttons()[1].disabled).toBe(false);
+      expect(toastText()).toBe("没能保存，再试一次");
+      answer({ saved: true });
+      await flush();
+      expect(toastText()).toBe("没能保存，再试一次");
+      expect(links).toHaveLength(0);
+      expect(shell.named("photo.save")).toHaveLength(1);
+    });
+  });
   const viewOf = (messages) => toView(M.applyAgents(M.applySync(M.initial(), syncOf([agentConv(A1, AG1, { lastSeq: 9, readSeq: 9 })], messages, [...PRINCIPALS, agentPrincipal()])), [agentOf(AG1)]), { now: Date.now() }).convs[A1].messages;
 
   it("the view carries it — its size, its type, where it is downloaded and under what name — only for a reply's picture that has one", () => {
