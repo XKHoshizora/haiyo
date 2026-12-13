@@ -151,6 +151,14 @@ describe("the owner's place in the earlier conversation", () => {
     expect(timeline().textContent).toContain("整理了前面的对话");
   });
 
+  it("never falls between a question and its answer: the place names the owner's message, the line comes after the reply to it", async () => {
+    const messages = [...BASE, wire(A1, 3, AG1, "在的"), wire(A1, 4, ME_ID, "第二问"), wire(A1, 5, AG1, "第二答")];
+    await openAgentChat({ messages, conv: { gistAt: 2 } });
+    const line = timeline().querySelector(".gist-divider:not(.gist-leaving)");
+    expect(line.previousElementSibling.textContent).toContain("在的");
+    expect(line.nextElementSibling.textContent).toContain("第二问");
+  });
+
   it("removes a provisional place on failure and restores the saved one on a later visit", async () => {
     const { transport } = await openAgentChat({ conv: { gistAt: 1 } });
     const line = () => timeline().querySelector(".gist-divider:not(.gist-leaving)");

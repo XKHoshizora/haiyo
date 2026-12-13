@@ -258,6 +258,19 @@ export function ChatView({ conv }) {
   const [head, setHead] = useState(null);
   useRoomForGroupName(head, convTitle(state, conv), conv.avatar);
   const gistAt = agentChat ? tidying || conv.gistAt : null;
+  // The service names the place by the owner's message a reply answered, and that reply is tidied with it. Draw the
+  // line where the next exchange begins — after the Agent's lines that follow that message — so it never falls
+  // between a question and its answer.
+  const gistAfterId = useMemo(() => {
+    if (!gistAt) return null;
+    let last = null;
+    for (const m of messages) {
+      if (m.seq === null || m.seq === undefined) continue;
+      if (m.seq > gistAt && m.from === ME) break;
+      last = m;
+    }
+    return last && last.seq >= gistAt ? last.id : null;
+  }, [messages, gistAt]);
   const gistState = tidying ? "working" : "done";
   useGistFold(divider?.parentElement, divider, gistState);
   const externalLine = externalRunLine(agent, run);
@@ -825,7 +838,7 @@ export function ChatView({ conv }) {
                 <Whisper key={`w:${whisper.id}`} whisper={whisper} conv={conv} />
               ) : [
                 <MessageItem key={msg.id} remote={remote} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={arrivals.get(msg.id) ?? null} pictureRedrawing={Boolean(msg.pictureFailed) && redrawing.has(`${msg.from}:${msg.pictureFor}`)} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : quote} onJump={jumpTo} />,
-                gistAt && msg.seq === gistAt ? <GistDivider key={`gist:${gistAt}`} state={gistState} agentName={agent?.name ?? convTitle(state, conv)} ref={setDivider} /> : null,
+                gistAfterId !== null && msg.id === gistAfterId ? <GistDivider key={`gist:${gistAt}`} state={gistState} agentName={agent?.name ?? convTitle(state, conv)} ref={setDivider} /> : null,
               ],
             )}
             {failedRun && <RunStatusLine key={failedRun.id} conv={conv} run={failedRun} />}
