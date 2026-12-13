@@ -1234,9 +1234,11 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   registerSocialRoutes(app);
   registerAgentContactRoutes(app);
   registerFriendshipRoutes(app);
-  registerAgentGroups(app);
+  // The creation route is shared. Making a group of Agents still spends one of the same changes as a later pull.
+  const agentGroupChanges = perPrincipalLimit(app, 20);
+  registerAgentGroups(app, agentGroupChanges);
   registerErrandRoutes(app);
-  registerConversationRoutes(app);
+  registerConversationRoutes(app, agentGroupChanges);
   // (The send and the message list's budget are shared with the plugin page's own chat, below: one operation, one budget each.)
   const messageOperations = registerMessageRoutes(app, externalHub);
   registerAttachmentRoutes(app);

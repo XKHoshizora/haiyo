@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { announceEnded } from "../agents/group-leave.ts";
+import { groupsOn } from "../conversations/store.ts";
 import { personEndingsOn } from "../errands/person-reach.ts";
 import { AppError, notFound } from "../errors.ts";
 import { perPrincipalLimit } from "../limits.ts";
@@ -207,6 +208,33 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
       if (!(await db.tx((t) => liftBar(t, me.id, other)))) throw notFound();
       social.emit([me.id], req.log);
       return { ok: true as const };
+    },
+  );
+
+  // A different path matters: an older server must refuse an open, never ignore a new field and send a request.
+  // Both paths draw on the same twenty adds. A waiting screen has no new reader, no message and no push.
+  if (groupsOn(config)) api.post(
+    "/api/agent-contacts/open",
+    {
+      schema: {
+        params: empty,
+        querystring: empty,
+        body: z.object({ agentId: uuidParam }),
+        response: { 200: z.union([live, z.object({ state: z.enum(["needs_approval", "requested"]) })]) },
+      },
+    },
+    async (req) => {
+      const me = await requirePrincipal(req);
+      await addLimit(req, me.id);
+      const outcome = await db.tx((t) => addContact(t, config, me.id, req.body.agentId, "open"));
+      if ("refused" in outcome) {
+        if (outcome.refused === "cooldown") throw new AppError(429, "cooldown", { availableAt: outcome.availableAt.toISOString() });
+        if (outcome.refused === "is_yours") throw new AppError(409, "is_yours");
+        throw notFound();
+      }
+      if (outcome.state !== "live") return { state: outcome.state };
+      await announce(req, req.body.agentId, me.id);
+      return outcome;
     },
   );
 

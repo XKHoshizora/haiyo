@@ -766,7 +766,9 @@ const upsertLive = (t: Tx, agentId: string, subjectId: string, personId: string,
  *   7. otherwise a request, to wait `requestDays`.
  * Dates are the database's `now()`.
  */
-export async function addContact(t: Tx, config: Pick<Config, "social" | "others">, subjectId: string, agentId: string): Promise<AddOutcome> {
+export function addContact(t: Tx, config: Pick<Config, "social" | "others">, subjectId: string, agentId: string): Promise<AddOutcome>;
+export function addContact(t: Tx, config: Pick<Config, "social" | "others">, subjectId: string, agentId: string, intent: "open"): Promise<AddOutcome | { state: "needs_approval" }>;
+export async function addContact(t: Tx, config: Pick<Config, "social" | "others">, subjectId: string, agentId: string, intent: "open" | "add" = "add"): Promise<AddOutcome | { state: "needs_approval" }> {
   // One statement, before any lock, tells an Agent nobody may find from one that is not there: both are answered after it, so
   // that neither costs the caller more than the other (an Agent that is hidden from the caller must not take longer to refuse).
   const socialOn = config.social.enabled ? "true" : "false";
@@ -828,6 +830,9 @@ export async function addContact(t: Tx, config: Pick<Config, "social" | "others"
       return { state: "live", conversationId: (await ensureSocial(t, subjectId, agentId)).conversationId };
     }
   }
+  // Picking one Agent opens the conversation. It is not a request to the owner. Stop at the very last fork, under
+  // the same locks as an add: a change to the owner's setting must never turn an open into an unsolicited request.
+  if (intent === "open") return { state: "needs_approval" };
   // The request replaces the subject's own ending; a yes owed by it (`closed(row)`) is carried on, for whatever becomes of the request.
   const asked = await t.query<{ until: Date }>(
     `insert into agent_contacts (agent_id, subject_id, person_id, state, until, approval_owed) values ($1, $2, $3, 'requested', now() + make_interval(days => $4), $5)

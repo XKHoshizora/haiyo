@@ -59,8 +59,11 @@ const FRIENDS = {
 
 const GROUPS = {
   create: {
-    invalid_request: "群名称需要 1–60 个字，并至少选择 2 位好友。",
-    forbidden: "没能创建群聊：有人已不是你的好友、与你存在拉黑，或群成员超过 500 人。",
+    invalid_request: "请检查群名称，重新选择两位或更多成员。",
+    own_agent_required: "只选 Agent 时，请至少选一位自己的 Agent。",
+    group_full: "群里最多 500 位成员，请少选几位。",
+    forbidden: "这些成员暂时不能一起建群，请换人或换一位 Agent 再试。",
+    not_found: "有成员暂时无法加入，请重新选择。",
   },
   rename: {
     forbidden: "只有群的创建者可以修改群名称。",

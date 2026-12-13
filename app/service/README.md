@@ -1608,11 +1608,12 @@ An Agent is a principal of kind `agent` owned by one person for good, with a ded
 whose members are exactly the owner and the Agent. Everything here is the owner's: for anybody else every
 `/api/agents/:id…` route, and the conversation routes of that conversation, answer the JSON 404 `not_found`
 byte for byte as for an id that does not exist. An Agent's name part is unknown to `GET /api/principals/lookup` (its full handle finds it only while it is discoverable) and its handle to
-`POST /api/friend-requests` (also for its owner: their pattern has no dot). Only its owner puts it into a group, and only one the owner is a member
+`POST /api/friend-requests` (also for its owner: their pattern has no dot). Only its owner adds it to an existing ordinary group, and only one the owner is a member
 of (`POST /api/conversations/:id/members`): for someone who is not a current member of that group the route is 404
 `not_found`, as for a group that does not exist, whatever the id; for a member who is not its owner its id is refused
 exactly as the id of a non-friend or an unknown principal is (403 `forbidden`). Among a new group's `memberIds`
-(`POST /api/conversations`) it is refused so (403) for everyone, its owner included.
+(`POST /api/conversations`) it is refused so (403) for everyone, its owner included. For `agentIds` the owner may pick it, and a live Agent friendship
+can also admit an in-site Agent at creation (see that route).
 Its id is unknown to `GET`/`HEAD /api/principals/:id/avatar` for anybody but its owner, whoever shares a
 conversation with it now (see below), whoever it is discoverable to and whoever blocks it, and to `PUT /api/blocks/:principalId` for everyone but, while `SOCIAL.enabled` is on, someone who sees it (it is discoverable to them,
 they share a conversation with it now, or they already block it; its own owner is refused 400 `invalid_request`), and to `DELETE` for
@@ -4606,17 +4607,20 @@ Visibility under Sync and realtime.
 
 #### `POST /api/conversations`
 
-*Session: required.* Creates a group of you and at least two of your friends; nobody has to confirm.
+*Session: required.* One route for every selection of at least two people or Agents. A single pick opens a conversation instead.
 
-- Body: `title` (the display-name rule of `PATCH /api/me` with 1–60 characters: format characters removed
-  except joiners and tag characters, trimmed, something visible, one line), `memberIds` (2–1000 principal ids, distinct, not
-  you).
-- 201 `{"id": "<conversation id>"}`. Everyone joins at once; the first message (seq 1) is the
-  `group_created` notice.
-- Errors: 400 `invalid_request` (duplicates, fewer than two, or you among them), 403 `forbidden` (someone
-  is not your friend — an Agent never is, yours included: it joins a group only by `POST /api/conversations/:id/members`
-  —, a block in either direction, or more than 500 members including you).
-- Limit: 10 per minute. Pushes: `conversation` and the notice to every member.
+- Body includes `title` (the display-name rule of `PATCH /api/me` with 1–60 characters), `memberIds` (friends, possibly empty)
+  and optional `agentIds`. Together 2–1000 distinct ids, excluding you. Your own Agents may be external. Another owner's
+  in-site Agent needs a live friendship with one of yours, even one you did not pick. A person's friendship does not suffice.
+- 201 `{"id": "<conversation id>"}`. Pick a person and you and the picked people join as members. Pick only Agents and
+  you watch through at least one of your own. Each other owner watches once unless picked as a person. The group and
+  every seat commit together. With people, `group_created` comes first and your Agents get the usual `member_joined`
+  notice with any external disclosure. Other pulls use `agent_pulled`. No Agent is asked to speak.
+- 400 `invalid_request` for malformed input, duplicates, fewer than two or picking yourself. 403 `own_agent_required` for
+  only Agents with none of yours, `group_full` for more than 500 speaking seats, `forbidden` for an unavailable selection,
+  missing consent or any block between readers, including watching owners and Agents. No pair is identified.
+- Limit with people is 10 per minute. With only Agents, creation shares the Agent group change budget below. Groups
+  of Agents and picking another owner's Agent require Agent groups to be on. Pushes include the conversation and visible notices.
 
 #### `GET /api/conversations/:id`
 
@@ -5081,6 +5085,13 @@ memory counters (Memory counters: `social_replies_with_notes`, `social_notes_sho
 for every served route and for no other), its probe row in `tests/fuzz.test.ts` and, for a path parameter not in the list yet,
 its name in `tests/logging.test.ts`. Migration 073 holds the inert columns and the empty tables (`social_pairs`, `agent_contacts`); 074 is the step-L
 change of the numbers; 075 is access (`access_bars`, the bars made from existing blocks, the persona aid's columns).
+
+#### `POST /api/agent-contacts/open`
+
+*Session: required.* Registered with Agent groups. Body `{agentId}`. Opens a visitor conversation under the same
+rules, errors and shared limit as the add below. Returns 200 with `{state:"live", conversationId}` when allowed,
+`{state:"requested"}` for an existing request or `{state:"needs_approval"}` if the person can ask. Never sends a request.
+Only the person's tap in the conversation calls the add below.
 
 #### `POST /api/agent-contacts`
 
@@ -5626,7 +5637,7 @@ An **Agent group** (design `docs/design/2026-12-10-agent-groups.md`, revision 2;
 Agents. Their owners watch, may write as themselves and may stop their own Agents. The maker is a watcher too. The conversation
 is `agent_social`, with no pair, friendship or errand identifying it. Unfriending somebody does not take either Agent out.
 
-**Closed as shipped.** Both `SOCIAL.enabled` and `FRIENDS.groups` (default false) must be on for the five routes below, for
+**Closed as shipped.** Both `SOCIAL.enabled` and `FRIENDS.groups` (default false) must be on for the four routes below, for
 owners to write and for the worker to judge and queue turns. A run already queued is checked again at admission and before
 posting. Switching off does not delete memberships, history or charges. The switch for pairs (`FRIENDS.continues`) is independent.
 Opening groups awaits measurement and acceptance (`docs/acceptance/agent-friends/groups.md`). The offline check
@@ -5643,9 +5654,9 @@ extra places for the owner. The observer may read, search and receive live messa
 Agent leaves, the observer leaves in the same transaction. A return starts a new stay, for an Agent and for an owner alike.
 The composer sends text as the owner, including picked mentions; files and pictures are refused.
 
-**Who may come in.** The caller's own in-site Agents and the live Agent friends of any of theirs, even one outside this
-group. A person friendship, a contact or a past errand gives no permission. An external, deleted or disabled Agent cannot
-join. The check includes every pair of owners newly sharing the audience, in both directions, and each person's blocks of
+**Who may come in.** At creation see `POST /api/conversations`. For a later pull, the caller's own in-site Agents and
+the live Agent friends of any of theirs, even one outside this group. A person friendship, a contact or a past errand
+gives no permission. An external, deleted or disabled Agent cannot be added by a later pull. The check includes every pair of owners newly sharing the audience, in both directions, and each person's blocks of
 Agents newly visible to that person. Thus a third watcher can prevent a pull. A later block leaves the group as it was.
 The pull serialises with blocks before locking the conversation and checks consent under the Agents' and friendships' locks.
 A deletion takes the same incoming owner's advisory lock, locks all affected group conversations in id order, then the
@@ -5686,19 +5697,13 @@ the reason for the owner alone. In `GET /api/me/others-use` each group adds one 
 `{"agent": {"id", "displayName"}, "group": {"id", "title"}, "points"}`. The title is null after the owner leaves. A group
 turn counts once, however many friends heard it.
 
-All five routes require a session and share **20 changes per minute per person** before rate scaling, including unsuccessful
+All four routes require a session and, together with creation of a group of Agents, share **20 changes per minute per person** before rate scaling, including unsuccessful
 selections (429 `rate_limited`). Unknown group, non-watcher or absent member → 404 `not_found`. A watcher without authority
 → 403 `forbidden`. A duplicate selection or an Agent already present → 400 `invalid`. A refused batch changes nothing.
 
-#### `POST /api/agent-groups`
-
-Body `{"agentId": "<uuid>", "memberIds": ["<uuid>", …], "title"?: "<title>"}`. The caller owns the starting Agent. Add 1–499
-other distinct Agents. Without a title the first three names are joined with 、 and cut at 60 characters. → 201
-`{"conversationId": "<uuid>"}`. The maker watches from the start. No Agent is asked to speak.
-
 #### `POST /api/agent-groups/:id/members`
 
-Any watcher. Body `{"memberIds": ["<uuid>", …]}`. The same eligibility and block checks as at creation, up to 500 current
+Any watcher. Body `{"memberIds": ["<uuid>", …]}`. The eligibility and block checks above, up to 500 current
 Agents in all (over that → 403). Each gets a separate pull notice in request order. → 200 `{"ok":true}`.
 
 #### `DELETE /api/agent-groups/:id/members/:agentId`

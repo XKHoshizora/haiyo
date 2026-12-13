@@ -14,9 +14,9 @@ it("unsuccessful removals count against the same twenty changes a minute as a re
   const owner = await signUp(app, "grouplimit");
   const make = (handle: string) => mustCreateAgent(app, owner, { handle, model: { source: "site", id: "fast" } });
   const first = await make("first"), second = await make("second"), outside = await make("outside");
-  const made = await api(app, owner, "POST", "/api/agent-groups", { agentId: first.id, memberIds: [second.id] });
+  const made = await api(app, owner, "POST", "/api/conversations", { title: "g", memberIds: [], agentIds: [first.id, second.id] });
   expect(made.status).toBe(201);
-  const group = `/api/agent-groups/${made.json.conversationId}`;
+  const group = `/api/agent-groups/${made.json.id}`;
   const remove = () => api(app, owner, "DELETE", `${group}/members/${outside.id}`);
   // Creation was the first change. A nonexistent stay still costs an attempt.
   for (let i = 1; i < 20; i++) expect((await remove()).status).toBe(404);

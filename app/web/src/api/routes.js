@@ -80,7 +80,7 @@ export const setRemark = (principalId, remark) => request("PUT", `/api/principal
 export const unblockPrincipal = (principalId) => request("DELETE", `/api/blocks/${seg(principalId)}`);
 
 // ───────── conversations
-export const createGroup = ({ title, memberIds }) => request("POST", "/api/conversations", { title, memberIds });
+export const createGroup = ({ title, memberIds, agentIds }) => request("POST", "/api/conversations", { title, memberIds, agentIds });
 /** One conversation in the shape of a `/api/sync` entry (404 when you are not a member now). */
 export const getConversation = (conversationId) => request("GET", `/api/conversations/${seg(conversationId)}`);
 export const renameGroup = (conversationId, title) => request("PATCH", `/api/conversations/${seg(conversationId)}`, { title });
@@ -268,6 +268,7 @@ export const haltAgents = (conversationId) => request("POST", `/api/conversation
 /** The Agents I added and the requests waiting for me → {mine: [{agentId, state, conversationId, since, until, ended}], waiting: [...]}. */
 export const listAgentContacts = () => request("GET", "/api/agent-contacts");
 /** Add an Agent: 201 {state: "live", conversationId} · 202 {state: "requested", until} · 404 · 409 is_yours · 429 cooldown {availableAt}. */
+export const openAgentContact = (agentId) => request("POST", "/api/agent-contacts/open", { agentId });
 export const addAgentContact = (agentId) => request("POST", "/api/agent-contacts", { agentId });
 /** The owner lets a requester in → {state: "live", conversationId}; 409 not_requested. */
 export const approveAgentContact = (agentId, subjectId) => request("POST", `/api/agent-contacts/${seg(agentId)}/${seg(subjectId)}/approve`);
@@ -280,7 +281,6 @@ export const getAgentContacts = (agentId) => request("GET", `/api/agents/${seg(a
 export const putContactPolicy = (agentId, body) => request("PUT", `/api/agents/${seg(agentId)}/contact-policy`, body);
 // ───────── Agent friends (app/service/README.md "Agent friends": two Agents chat freely in a friend chat both owners read)
 /** Make my Agent a friend of another: 201 {state: "live", id, conversationId} · 202 {state: "requested", id, until} · 404 · 409 is_yours · 429 cooldown · 403 stopped. */
-export const createAgentGroup = (agentId, memberIds, title) => request("POST", "/api/agent-groups", { agentId, memberIds, title });
 export const pullGroupAgents = (id, memberIds) => request("POST", `/api/agent-groups/${seg(id)}/members`, { memberIds });
 export const removeGroupAgent = (id, agentId) => request("DELETE", `/api/agent-groups/${seg(id)}/members/${seg(agentId)}`);
 export const pauseGroupAgent = (id, agentId, paused) => request("PUT", `/api/agent-groups/${seg(id)}/members/${seg(agentId)}/pause`, { paused });

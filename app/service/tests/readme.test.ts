@@ -62,7 +62,8 @@ describe("README route reference", () => {
 
   it("with Agent groups off the social shape and route list stay as before", async () => {
     const me = await signUp(app, "groupsoff");
-    expect((await app.inject({ method: "POST", url: "/api/agent-groups" })).statusCode).toBe(404);
+    expect((await app.inject({ method: "POST", url: `/api/agent-groups/${me.id}/members` })).statusCode).toBe(404);
+    expect((await app.inject({ method: "POST", url: "/api/agent-contacts/open" })).statusCode).toBe(404);
     expect(app.deps.config.friends.groups).toBe(false);
     expect((await api(app, me, "GET", "/api/sync")).json.social).toEqual({ enabled: app.deps.config.social.enabled });
   });

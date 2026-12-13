@@ -27,9 +27,9 @@ async function makeGroup(size: number, twins = false) {
     members.push({ id: made.id as string, handle: made.handle as string, name });
   }
   const ids = members.map((m) => m.id);
-  const made = await api(app, owner, "POST", "/api/agent-groups", { agentId: ids[0], memberIds: ids.slice(1) });
+  const made = await api(app, owner, "POST", "/api/conversations", { title: "g", memberIds: [], agentIds: ids });
   expect(made.status).toBe(201);
-  return { owner, id: made.json.conversationId as string, members, ids };
+  return { owner, id: made.json.id as string, members, ids };
 }
 const waiting = async (id: string) => (await db.query<{ waiting: string[] }>(
   "select waiting from agent_groups where conversation_id = $1", [id],

@@ -5,20 +5,20 @@ import { announceEnded } from "../agents/group-leave.ts";
 import { discardBlob } from "../attachments/pending.ts";
 import { AVATAR_HEADERS, avatarBudget, dropAvatar, readStoredAvatar, registerAvatarPut, storeAvatar } from "../principals/avatar-upload.ts";
 import { notFound } from "../errors.ts";
-import { perPrincipalLimit } from "../limits.ts";
+import { perPrincipalLimit, type PrincipalLimit } from "../limits.ts";
 import { agentProfileShape, remarkShape } from "../messages/principals.ts";
 import { groupTitle, uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
 import type { Change } from "./events.ts";
 import { addMember, assertMayChangeAvatar, createGroup, groupAvatarKey, removeMember, renameGroup, swapGroupAvatar } from "./groups.ts";
-import { listMembers } from "./store.ts";
+import { groupsOn, listMembers } from "./store.ts";
 import { pushWhispers } from "../whispers/routes.ts";
 
 const empty = z.object({});
 const ok = z.object({ ok: z.literal(true) });
 const idParams = z.object({ id: uuidParam });
 
-export function registerConversationRoutes(app: FastifyInstance): void {
+export function registerConversationRoutes(app: FastifyInstance, agentGroupChanges: PrincipalLimit): void {
   const { db, conversations, blobs } = app.deps;
   const api = app.withTypeProvider<ZodTypeProvider>();
 
@@ -35,16 +35,20 @@ export function registerConversationRoutes(app: FastifyInstance): void {
         body: z.object({
           title: groupTitle,
           // Bounded only to keep input small; the 500-member rule is a 403 in createGroup.
-          memberIds: z.array(uuidParam).min(2).max(1000),
+          memberIds: z.array(uuidParam).max(1000),
+          agentIds: z.array(uuidParam).max(1000).optional(),
+        }).refine(({ memberIds, agentIds }) => {
+          const count = memberIds.length + (agentIds?.length ?? 0);
+          return count >= 2 && count <= 1000;
         }),
         response: { 201: z.object({ id: z.string() }) },
       },
     },
     async (req, reply) => {
       const me = await requirePrincipal(req);
-      await createLimit(req, me.id);
+      await (req.body.memberIds.length ? createLimit : agentGroupChanges)(req, me.id);
 
-      const { conversationId, change } = await db.tx((t) => createGroup(t, me.id, req.body.title, req.body.memberIds));
+      const { conversationId, change } = await db.tx((t) => createGroup(t, me.id, req.body.title, req.body.memberIds, req.body.agentIds, groupsOn(app.deps.config)));
       conversations.publish(change, req.log);
       return reply.code(201).send({ id: conversationId });
     },

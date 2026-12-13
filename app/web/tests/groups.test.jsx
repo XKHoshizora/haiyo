@@ -109,51 +109,99 @@ describe("starting a group", () => {
     const names = () => [...dialog().querySelectorAll("fieldset label small")].map((x) => x.parentElement.firstChild.textContent);
     expect(names()).toEqual(["小安", "阿波", "朵拉"]);
     expect(dialog().textContent).not.toMatch(/伊芙|小陈/);
-    fireEvent.change(within(dialog()).getByLabelText("搜索好友"), { target: { value: "@do" } });
+    fireEvent.change(within(dialog()).getByLabelText("搜索好友或 Agent"), { target: { value: "@do" } });
     expect(names()).toEqual(["朵拉"]);
-    fireEvent.change(within(dialog()).getByLabelText("搜索好友"), { target: { value: "没有这个" } });
-    expect(dialog().textContent).toContain("没有找到匹配的好友。");
+    fireEvent.change(within(dialog()).getByLabelText("搜索好友或 Agent"), { target: { value: "没有这个" } });
+    expect(dialog().textContent).toContain("换个名字或账号试试。");
   });
 
-  it("with no friends there is nobody to pick, and nothing to create", async () => {
-    const { api } = await openApp({ sync: baseSync });
-    api.createGroup = vi.fn();
+  it("nothing is selected until I pick and a single friend opens our direct chat without making a group", async () => {
+    const createGroup = vi.fn();
+    await openApp({ sync: baseSync, social: social(), api: { createGroup } });
     await openMenuItem("发起群聊");
-    expect(dialog().textContent).toContain("没有可以拉进群聊的好友。");
-    setName("空群");
-    await click(dialogButton("创建群聊"));
-    expect(dialog().textContent).toContain("至少选择 2 位好友");
-    expect(api.createGroup).not.toHaveBeenCalled();
+    expect(dialogButton("发起群聊").disabled).toBe(true);
+    fireEvent.click(within(pickRow("小安")).getByRole("checkbox"));
+    expect(within(dialog()).queryByLabelText("群名称")).toBeNull();
+    await click(dialogButton("打开对话"));
+    expect(dialog()).toBeNull();
+    expect(window.location.pathname).toBe(`/chat/${D1}`);
+    expect(createGroup).not.toHaveBeenCalled();
   });
 
-  it("needs a name of 1–60 characters and at least two friends before anything is sent", async () => {
+  it("my private remark is searchable but never suggested to the whole group as its name", async () => {
+    const contacts = social();
+    contacts.friends[0] = { ...contacts.friends[0], remark: "备注" };
+    const principals = PRINCIPALS.map((p) => p.id === ANN ? { ...p, remark: "备注" } : p);
+    await openApp({ sync: () => ({ ...baseSync(), principals }), social: contacts });
+    await openMenuItem("发起群聊");
+    const search = within(dialog()).getByRole("searchbox");
+    fireEvent.change(search, { target: { value: "备注" } });
+    fireEvent.click(within(pickRow("备注")).getByRole("checkbox"));
+    fireEvent.change(search, { target: { value: "" } });
+    fireEvent.click(within(pickRow("阿波")).getByRole("checkbox"));
+    expect(within(dialog()).getByLabelText("群名称").value).toBe("小安、阿波");
+  });
+
+  it("one friend and one Agent share the search box and start together even when Agent groups are off", async () => {
+    const createGroup = vi.fn(async () => ({ id: G2 }));
+    await openApp({
+      sync: () => syncOf([agentConv(A1, AG1)], [], [...PRINCIPALS, agentPrincipal(AG1)]),
+      handlers: { agents: () => ({ agents: [agentOf(AG1)] }) },
+      social: social(), api: { createGroup },
+    });
+    await openMenuItem("发起群聊");
+    expect(within(pickRow("小安")).queryByText("Agent")).toBeNull();
+    fireEvent.click(within(pickRow("小安")).getByRole("checkbox"));
+    expect(dialogButton("打开对话")).toBeTruthy();
+    fireEvent.change(within(dialog()).getByRole("searchbox"), { target: { value: "助手" } });
+    expect(within(dialog()).getAllByRole("checkbox")).toHaveLength(1);
+    const row = pickRow("小助手");
+    expect(within(row).getByText("Agent")).toBeTruthy();
+    fireEvent.click(within(row).getByRole("checkbox"));
+    await click(dialogButton("发起群聊"));
+    expect(createGroup).toHaveBeenCalledWith({ title: "小安、小助手", memberIds: [ANN], agentIds: [AG1] });
+  });
+
+  it("my external Agent and another of mine go to the same creation route", async () => {
+    const createGroup = vi.fn(async () => ({ id: G2 }));
+    const other = agentOf(AG2, { handle: "second", name: "外接助手", conversationId: A2, external: { product: "test" } });
+    await openApp({
+      sync: () => ({
+        ...syncOf([agentConv(A1, AG1), agentConv(A2, AG2)], [], [...PRINCIPALS, agentPrincipal(AG1), agentPrincipal(AG2, other.handle, other.name)]),
+        social: { enabled: true, groups: true },
+      }),
+      handlers: { agents: () => ({ agents: [agentOf(AG1), other] }) },
+      api: { createGroup, listAgentFriends: vi.fn(async () => ({ friends: [] })) },
+    });
+    await openMenuItem("发起群聊");
+    fireEvent.click(within(pickRow(other.name)).getByRole("checkbox"));
+    fireEvent.click(within(pickRow(agentOf(AG1).name)).getByRole("checkbox"));
+    await click(dialogButton("发起群聊"));
+    expect(createGroup).toHaveBeenCalledWith({ title: [other.name, agentOf(AG1).name].join("、"), memberIds: [], agentIds: [AG2, AG1] });
+  });
+
+  it("a group needs a visible name of one to sixty characters", async () => {
     const createGroup = vi.fn(async () => ({ id: G2 }));
     await openApp({ sync: baseSync, social: social(), api: { createGroup } });
     await openMenuItem("发起群聊");
-    await click(dialogButton("创建群聊"));
-    expect(dialog().textContent).toContain("请输入群名称");
-    expect(dialog().textContent).toContain("至少选择 2 位好友");
-
-    setName("   ");
     fireEvent.click(within(pickRow("小安")).getByRole("checkbox"));
-    await click(dialogButton("创建群聊"));
-    expect(dialog().textContent).toContain("请输入群名称");
-    expect(dialog().textContent).toContain("至少选择 2 位好友");
-
-    setName("字".repeat(61));
     fireEvent.click(within(pickRow("阿波")).getByRole("checkbox"));
-    await click(dialogButton("创建群聊"));
+    setName("   ");
+    await click(dialogButton("发起群聊"));
+    expect(dialog().textContent).toContain("请输入群名称");
+    setName("字".repeat(61));
+    await click(dialogButton("发起群聊"));
     expect(dialog().textContent).toContain("群名称最多 60 个字");
     expect(dialog().textContent).not.toContain("至少选择");
     expect(createGroup).not.toHaveBeenCalled();
 
     setName("\u200B\u2060"); // invisible: the service would refuse it
-    await click(dialogButton("创建群聊"));
+    await click(dialogButton("发起群聊"));
     expect(dialog().textContent).toContain("群名称需要包含看得见的文字");
     expect(createGroup).not.toHaveBeenCalled();
 
     setName("😀".repeat(60)); // 60 code points (120 UTF-16 units) is fine
-    await click(dialogButton("创建群聊"));
+    await click(dialogButton("发起群聊"));
     expect(createGroup).toHaveBeenCalledTimes(1);
   });
 
@@ -162,11 +210,11 @@ describe("starting a group", () => {
     const createGroup = vi.fn(() => created.promise);
     const { env } = await openApp({ sync: baseSync, social: social(), api: { createGroup } });
     await openMenuItem("发起群聊");
-    setName("  周日爬山  ");
     fireEvent.click(within(pickRow("小安")).getByRole("checkbox"));
     fireEvent.click(within(pickRow("朵拉")).getByRole("checkbox"));
+    setName("  周日爬山  ");
     expect(dialog().textContent).toContain("已选 2 位");
-    await click(dialogButton("创建群聊"));
+    await click(dialogButton("发起群聊"));
     expect(createGroup).toHaveBeenCalledWith({ title: "周日爬山", memberIds: [ANN, DORA] });
     expect(dialogButton("创建中…").disabled).toBe(true);
 
@@ -188,10 +236,10 @@ describe("starting a group", () => {
     const created = deferred();
     const { env, transport } = await openApp({ sync: baseSync, social: social(), api: { createGroup: vi.fn(() => created.promise) } });
     await openMenuItem("发起群聊");
-    setName("先到的推送");
     fireEvent.click(within(pickRow("小安")).getByRole("checkbox"));
     fireEvent.click(within(pickRow("阿波")).getByRole("checkbox"));
-    await click(dialogButton("创建群聊"));
+    setName("先到的推送");
+    await click(dialogButton("发起群聊"));
     env.sync = () => syncOf([direct(D1, ANN), group(G2, { title: "先到的推送", members: [MEMBER(ME_ID, true), MEMBER(ANN), MEMBER(BO)] })]);
     transport.handlers.conversation = () => group(G2, { title: "先到的推送", members: [MEMBER(ME_ID, true), MEMBER(ANN), MEMBER(BO)] });
     await push(transport, { type: "conversation", id: G2 });
@@ -203,21 +251,22 @@ describe("starting a group", () => {
 
   it.each([
     ["rate_limited", 429, "操作太频繁了，请稍等一分钟再试。"],
-    ["forbidden", 403, "没能创建群聊：有人已不是你的好友、与你存在拉黑，或群成员超过 500 人。"],
-    ["invalid_request", 400, "群名称需要 1–60 个字，并至少选择 2 位好友。"],
+    ["forbidden", 403, "这些成员暂时不能一起建群，请换人或换一位 Agent 再试。"],
+    ["group_full", 403, "群里最多 500 位成员，请少选几位。"],
+    ["invalid_request", 400, "请检查群名称，重新选择两位或更多成员。"],
     ["busy", 503, "服务现在有点忙，请稍后再试。"],
     ["surprise", 500, "操作没有成功，请稍后再试。"],
   ])("a refusal (%s) is a Chinese toast and the dialog stays for another try", async (code, status, text) => {
     const createGroup = vi.fn(async () => Promise.reject(apiError(status, code)));
     await openApp({ sync: baseSync, social: social(), api: { createGroup } });
     await openMenuItem("发起群聊");
-    setName("会失败的群");
     fireEvent.click(within(pickRow("小安")).getByRole("checkbox"));
     fireEvent.click(within(pickRow("阿波")).getByRole("checkbox"));
-    await click(dialogButton("创建群聊"));
+    setName("会失败的群");
+    await click(dialogButton("发起群聊"));
     expect(toastText()).toBe(text);
     expect(dialog()).not.toBeNull();
-    expect(dialogButton("创建群聊").disabled).toBe(false);
+    expect(dialogButton("发起群聊").disabled).toBe(false);
   });
 });
 

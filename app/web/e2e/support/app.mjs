@@ -79,9 +79,9 @@ export async function createGroupUi(page, title, memberNames) {
   await page.getByRole("button", { name: "新建", exact: true }).click();
   await page.getByRole("button", { name: "发起群聊" }).click();
   const dialog = page.getByRole("dialog", { name: "发起群聊" });
-  await dialog.getByLabel("群名称").fill(title);
   for (const name of memberNames) await dialog.getByRole("checkbox", { name }).check();
-  await dialog.getByRole("button", { name: "创建群聊" }).click();
+  await dialog.getByLabel("群名称").fill(title);
+  await dialog.getByRole("button", { name: "发起群聊" }).click();
   await expect(dialog).toBeHidden();
   const chat = chatPane(page, title);
   await expect(chat).toBeVisible();

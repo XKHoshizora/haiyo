@@ -3,6 +3,7 @@ import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { StoredMessage } from "../messages/model.ts";
 import { ownerActive } from "../principals/active.ts";
+import { checkGroupAgents, joiningAgents, seatGroupAgents } from "../social/agent-groups.ts";
 import { lockPair, lockPairs } from "../social/pair.ts";
 import { areFriends, blockBetween } from "../social/relations.ts";
 import type { Change } from "./events.ts";
@@ -52,39 +53,69 @@ async function lockGroup(
 }
 
 /**
- * A group of the creator and at least two of the creator's friends (distinct, not the creator), all
- * speakers from seq 0; nobody needs to confirm. 403 `forbidden` if any is not a friend, a block exists
- * either way, or the group would exceed 500.
+ * One invitation, including the people who will read only because their Agent is here. Picking a person seats
+ * me as a member too. With only Agents I watch through one of mine, wherever in the list I picked that Agent.
+ * Count only speakers. An owner also invited as a friend has one seat, the speaking one. A person friendship
+ * never stands in for an Agent friendship or the other way round. Check everything before writing the room.
  */
 export async function createGroup(
   t: Tx,
   creatorId: string,
   title: string,
   memberIds: string[],
+  agentIds: string[] = [],
+  agentGroups = false,
 ): Promise<{ conversationId: string; change: Change }> {
-  if (new Set(memberIds).size !== memberIds.length || memberIds.length < 2 || memberIds.includes(creatorId)) {
+  const picked = [...memberIds, ...agentIds];
+  if (new Set(picked).size !== picked.length || picked.length < 2 || picked.includes(creatorId)) {
     throw new AppError(400, "invalid_request");
   }
-  if (memberIds.length + 1 > MAX_GROUP_MEMBERS) throw forbidden();
+  const people = memberIds.length ? [creatorId, ...memberIds] : [];
+  if (people.length + agentIds.length > MAX_GROUP_MEMBERS) throw new AppError(403, "group_full");
   await lockPairs(t, memberIds.map((m) => [creatorId, m] as const));
-  for (const m of memberIds) if (!(await mayAdd(t, creatorId, m))) throw forbidden();
+  const incoming = await joiningAgents(t, agentIds);
+  const owners = incoming.map((m) => m.owner_id);
+  if (!agentGroups && (!people.length || owners.some((id) => id !== creatorId))) throw forbidden();
+  // This answer depends only on what I own. It must be the same even if every other id is unknown.
+  if (!people.length && !owners.includes(creatorId)) throw new AppError(403, "own_agent_required");
+  if (incoming.length !== agentIds.length) throw forbidden();
 
+  // Friendship only tells us who may invite whom. Even two friends of mine may have blocked one another, or
+  // one may have blocked an Agent I picked. As for a pull into an Agent group, protect the absence of a block
+  // until commit without taking a pair lock for every possible pair. Take the invitation locks BEFORE SHARE:
+  // a block writer holds its pair while it waits to write the table. Give no clue which two could not be seated.
+  const audience = [...new Set([...people, ...owners, ...agentIds])];
+  await t.query("lock table blocks in share mode");
+  const blocked = await t.query(
+    "select 1 from blocks where blocker_id = any($1::uuid[]) and blocked_id = any($1::uuid[]) limit 1", [audience],
+  );
+  if (blocked.rowCount) throw forbidden();
+  for (const m of memberIds) if (!(await mayAdd(t, creatorId, m))) throw forbidden();
+  await checkGroupAgents(t, creatorId, agentIds, "create");
+
+  // Until the stored group types meet, only a group without people needs the judgement row. Neither a
+  // friendship nor a pair conversation is created here. The new row is private until all stays and notices
+  // commit, so no one can open a half-built room and there is no earlier audience or run to interrupt.
   const { rows } = await t.query<{ id: string }>(
-    "insert into conversations (type, title, creator_id) values ('group', $1, $2) returning id",
-    [title, creatorId],
+    "insert into conversations (type, title, creator_id) values ($1, $2, $3) returning id",
+    [people.length ? "group" : "agent_social", title, creatorId],
   );
   const id = rows[0]!.id;
-  const everyone = [creatorId, ...memberIds];
-  await t.query(
-    `insert into memberships (conversation_id, principal_id, role, joined_seq)
-     select $1, p, 'speaker', 0 from unnest($2::uuid[]) as p`,
-    [id, everyone],
-  );
-  await lockConversation(t, id);
-  const notice = await appendSystem(t, id, { event: "group_created", actorId: creatorId, title, memberIds });
+  const messages: StoredMessage[] = [];
+  if (people.length) {
+    await t.query(
+      `insert into memberships (conversation_id, principal_id, role, joined_seq)
+       select $1, p, 'speaker', 0 from unnest($2::uuid[]) as p`,
+      [id, people],
+    );
+    messages.push(await appendSystem(t, id, { event: "group_created", actorId: creatorId, title, memberIds }));
+  } else {
+    await t.query("insert into agent_groups (conversation_id) values ($1)", [id]);
+  }
+  messages.push(...await seatGroupAgents(t, id, creatorId, incoming, people, Number(messages[0]?.seq ?? 0), people.length > 0));
   return {
     conversationId: id,
-    change: { messages: [notice], conversations: [{ conversationId: id, principalIds: everyone }] },
+    change: { messages, conversations: [{ conversationId: id, principalIds: audience }] },
   };
 }
 

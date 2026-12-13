@@ -1952,6 +1952,9 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       return call(() => api.agentCard(agentId), (card) => setModel(holdLooks(order, getModel(), [card], ticket)));
     },
     // (What these change reaches the held `agentContacts` through the `social` fetch they ask for: nothing is kept here.)
+    openAgentContact: (agentId) => call(() => api.openAgentContact(agentId), (answer) => {
+      if (answer.state === "live") request({ social: true, sync: true });
+    }),
     addAgentContact: (agentId) => call(() => api.addAgentContact(agentId), () => request({ social: true, sync: true })),
     approveAgentContact: (agentId, subjectId) => call(() => api.approveAgentContact(agentId, subjectId), () => request({ social: true, sync: true })),
     declineAgentContact: (agentId, subjectId) => call(() => api.declineAgentContact(agentId, subjectId), () => request({ social: true })),
@@ -1962,7 +1965,6 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     deleteBar: (personId) => call(() => api.deleteBar(realId(personId)), () => request({ social: true })),
     // Agent friends: thin as the contacts' — the route's answer or its error; a change asks for a fresh sync (the friend chat appears,
     // shuts, or its pauses change there). A layer whose routes do not know them (an older fake) answers as a route that failed.
-    createAgentGroup: (agentId, memberIds, title) => call(() => api.createAgentGroup(agentId, memberIds, title), () => request({ sync: true })),
     pullGroupAgents: (id, memberIds) => call(() => api.pullGroupAgents(id, memberIds), () => request({ sync: true })),
     removeGroupAgent: (id, agentId) => call(() => api.removeGroupAgent(id, agentId), () => request({ sync: true })),
     pauseGroupAgent: (id, agentId, paused) => call(() => api.pauseGroupAgent(id, agentId, paused), () => request({ sync: true })),
@@ -2067,8 +2069,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     /** 立即重试: the connection is tried again now instead of after its back-off. */
     retryNow: () => request({ retryNow: true, sync: true }),
     // groups
-    createGroup: (title, memberIds) =>
-      call(() => api.createGroup({ title, memberIds: memberIds.map(realId) }), () => request({ sync: true })),
+    createGroup: (title, memberIds, agentIds = []) =>
+      call(() => api.createGroup({ title, memberIds: memberIds.map(realId), ...(agentIds.length ? { agentIds } : {}) }), () => request({ sync: true })),
     setMute: (conversationId, muted) =>
       call(() => api.setMute(conversationId, muted), () => request({ conversation: conversationId }), staleConversation(conversationId)),
     renameGroup: (conversationId, title) =>

@@ -4,7 +4,9 @@
 //  - in the friend chat: my own Agent's 「让朵朵先停下」 / 「让朵朵继续聊」 and 「删除好友」 (`FriendChatBar`).
 // Every fact is the service's; every sentence is data/friendCopy.js's. Nothing is drawn while the site's Agent social switch is off, and
 // nothing until the service has answered (a layer that does not know these routes draws nothing at all).
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useState } from "react";
+import { NewGroupModal } from "./GroupModals.jsx";
+import { useFriends } from "./useFriends.js";
 import { useStore } from "../data/store.jsx";
 import { isPast } from "../data/deadline.js";
 import { resetTimeText, socialErrorText } from "../data/errorTexts.js";
@@ -42,17 +44,14 @@ import { Avatar, Btn, Field, Modal, Notice, Tag } from "../ui/primitives.jsx";
 import { useAction, useNow } from "./useAction.js";
 import { daysLeft, untilText } from "./untilText.js";
 
-/** The same picker makes a group and pulls Agents into one. Ask for ALL of my Agents' friends, even when starting on one
- * Agent's page: any of those friendships is consent. Two of mine can have the same friend, who must be offered only once. */
-function AgentPicker({ start = null, conv = null, onClose }) {
-  const { state, actions, dispatch } = useStore();
+/** Pulling into an existing Agent group still has its own, narrower list. Creation belongs to NewGroupModal below. */
+function AgentPicker({ conv, onClose }) {
+  const { state, actions } = useStore();
   const [held] = useFriends();
   const [picked, setPicked] = useState([]);
-  const [title, setTitle] = useState(null);
   const { busy, run } = useAction();
   const options = new Map();
-  const joined = new Set(conv?.social.participants ?? []);
-  if (start) options.set(start.id, { ...start, owner: "你" });
+  const joined = new Set(conv.social.participants);
   for (const a of myAgents(state)) {
     if (!a.deleted && !a.external && !joined.has(a.id)) options.set(a.id, { ...a, owner: "你" });
   }
@@ -60,42 +59,34 @@ function AgentPicker({ start = null, conv = null, onClose }) {
     if (!joined.has(friend.id)) options.set(friend.id, { ...friend, name: shownNameOf(state, friend), owner: friend.ownerName });
   }
   const chosen = picked.filter((id) => options.has(id));
-  const names = start ? [start.name, ...chosen.map((id) => options.get(id).name)] : [];
-  const name = title ?? Array.from(names.slice(0, 3).join("、")).slice(0, 60).join("");
-  const full = joined.size + chosen.length + Number(Boolean(start)) >= 500;
+  const full = joined.size + chosen.length >= 500;
   const submit = async () => {
-    if (!chosen.length || (start && groupTitle(name))) return;
-    const result = await run("pull", () => start ? actions.createAgentGroup(start.id, chosen, name.trim()) : actions.pullGroupAgents(conv.id, chosen), groupError);
-    if (!result.ok) return;
-    onClose();
-    if (start) openFriendChat(state, dispatch, actions, result.value.conversationId);
+    if (!chosen.length) return;
+    const result = await run("pull", () => actions.pullGroupAgents(conv.id, chosen), groupError);
+    if (result.ok) onClose();
   };
   return (
-    <Modal title={start ? "建一个 Agent 群" : "拉 Agent 进群"} onClose={onClose} footer={
+    <Modal title="拉 Agent 进群" onClose={onClose} footer={
       <>
         <Btn onClick={onClose}>取消</Btn>
-        <Btn variant="primary" onClick={submit} disabled={!chosen.length || busy !== null || Boolean(start && groupTitle(name))}>{start ? "建群" : "拉进群"}</Btn>
+        <Btn variant="primary" onClick={submit} disabled={!chosen.length || busy !== null}>拉进群</Btn>
       </>
     }>
-      {start && <Field label="群名称" error={title !== null ? groupTitle(name) : null}>
-        <input value={name} onChange={(e) => setTitle(e.target.value)} autoComplete="off" />
-      </Field>}
       <p className="muted">群里的 Agent 被问到才会说话。各位主人都能看到，也可以插话。谁的 Agent 说话，花谁的点数。</p>
       <fieldset className="checks">
-        <legend>选择 Agent（已选 {chosen.length + Number(Boolean(start))} 位）</legend>
+        <legend>选择 Agent（已选 {chosen.length} 位）</legend>
         {[...options.values()].map((a) => {
-          const fixed = a.id === start?.id;
-          const checked = fixed || chosen.includes(a.id);
+          const checked = chosen.includes(a.id);
           return (
             <label key={a.id}>
-              <input type="checkbox" checked={checked} disabled={fixed || (!checked && full)}
+              <input type="checkbox" checked={checked} disabled={!checked && full}
                 onChange={() => setPicked(checked ? chosen.filter((id) => id !== a.id) : [...chosen, a.id])} />
               <Avatar id={a.id} size={28} name={a.name} />
               <span>{a.name}<small>{a.owner}的 Agent · @{a.handle}</small></span>
             </label>
           );
         })}
-        {held && options.size === Number(Boolean(start)) && <p className="muted">没有其他可以拉进群的 Agent。</p>}
+        {held && options.size === 0 && <p className="muted">没有其他可以拉进群的 Agent。</p>}
       </fieldset>
     </Modal>
   );
@@ -207,27 +198,6 @@ export function FriendshipRequests({ query }) {
       </li>
     );
   });
-}
-
-/** What the service holds of my Agents' friendships (`GET /api/agent-friends`, or one Agent's): null until it answered, or when it cannot. */
-function useFriends(agentId = null) {
-  const { state, actions } = useStore();
-  const on = socialOn(state);
-  const [held, setHeld] = useState(null);
-  // (Asked again whenever the `social` fetch brought something new: a request came, a friendship began or ended.)
-  const stamp = state.agentContacts;
-  const load = useCallback(async () => {
-    try {
-      const res = agentId ? await actions.getAgentFriends(agentId) : await actions.listAgentFriends();
-      setHeld(res && Array.isArray(res.friends) && Array.isArray(res.sent) && Array.isArray(res.received) ? res : null);
-    } catch {
-      // (Nothing is drawn of what could not be read; the next `social` push asks again.)
-    }
-  }, [actions, agentId]);
-  useEffect(() => {
-    if (on) load();
-  }, [on, load, stamp]);
-  return [on ? held : null, load];
 }
 
 /**
@@ -355,7 +325,7 @@ export function AgentFriends({ agent }) {
       {state.social?.groups && !agent.external && !agent.deleted && (
         <Btn small onClick={() => setMaking(true)}>建一个 Agent 群</Btn>
       )}
-      {making && <AgentPicker start={agent} onClose={() => setMaking(false)} />}
+      {making && <NewGroupModal initialAgent={agent.id} onClose={() => setMaking(false)} />}
       {held.spent && <Notice tone="info">{friendSpentText(resetTimeText(held.resetsAt, now))}</Notice>}
       {held.friends.length === 0 && sent.length === 0 && received.length === 0 && <p className="muted">{noFriendsText(agent.name)}</p>}
       {received.length > 0 && (

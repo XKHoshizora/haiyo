@@ -92,9 +92,10 @@ export function ChatList() {
   },[menu]);
   const q = query.trim().toLowerCase();
 
-  // (The conversations I only watch as my Agents' owner are the Agent's, in its 「别人」 tab: never in this list.)
+  // Groups stay in this list even when I only watch. The social kind distinguishes a group of Agents
+  // from a pair chat, which never belongs under 群聊 however many of their owners can read it.
   const rows = listedConvs(state)
-    .filter((c) => (filter === "unread" ? listUnread(state, c) > 0 : filter === "group" ? c.type === "group" : true))
+    .filter((c) => (filter === "unread" ? listUnread(state, c) > 0 : filter === "group" ? c.type === "group" || c.social?.kind === "group" : true))
     .filter((c) => matches(state, c, q));
 
   return (

@@ -27,7 +27,7 @@ async function group(paid = false) {
   const f = await api(app, a, "POST", "/api/agent-friends", { agentId: x.id, with: y.id });
   // That friendship owes a hello. Here it must not be the turn we are testing.
   await db.query("update agent_friendships set turn_agent = null, turn_kind = null, turn_at = null, turn_key = null where id = $1", [f.json.id]);
-  const id = (await api(app, a, "POST", "/api/agent-groups", { agentId: x.id, memberIds: [y.id] })).json.conversationId as string;
+  const id = (await api(app, a, "POST", "/api/conversations", { title: "g", memberIds: [], agentIds: [x.id, y.id] })).json.id as string;
   return { a, b, x, y, id, pair: f.json.id, chat: f.json.conversationId };
 }
 const say = async (a: Actor, id: string, text = "大家怎么看？") => {
@@ -598,11 +598,11 @@ it("turning groups off refuses an already queued run before a call and makes no 
 it("a pause racing deletion with a queued turn cannot leave either group waiting on the deleted Agent", async () => {
   const { a, x, y, id } = await group();
   const z = await addMember(a, id);
-  const other = await api(app, a, "POST", "/api/agent-groups", { agentId: x.id, memberIds: [y.id, z.id] });
+  const other = await api(app, a, "POST", "/api/conversations", { title: "g", memberIds: [], agentIds: [x.id, y.id, z.id] });
   expect(other.status).toBe(201);
   judge.answer(() => ({ hush: 0, "ask_*": 1 }));
   await say(a, id);
-  await say(a, other.json.conversationId);
+  await say(a, other.json.id);
   expect(await app.friends.tick()).toBe(1);
   const [pause, remove] = await Promise.all([
     api(app, a, "POST", `/api/agents/${x.id}/pause`),
@@ -610,7 +610,7 @@ it("a pause racing deletion with a queued turn cannot leave either group waiting
   ]);
   expect([200, 409]).toContain(pause.status);
   expect(remove.status).toBe(200);
-  for (const groupId of [id, other.json.conversationId]) expect((await row(groupId)).waiting).toEqual([y.id, z.id]);
+  for (const groupId of [id, other.json.id]) expect((await row(groupId)).waiting).toEqual([y.id, z.id]);
   expect(await app.friends.tick()).toBe(1);
 });
 

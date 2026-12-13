@@ -2,16 +2,15 @@
 // Btn and the `.checks` / `.member-rows` classes.
 import React, { useState } from "react";
 import { useStore } from "../data/store.jsx";
-import { groupErrorText } from "../data/errorTexts.js";
+import { groupErrorText, socialErrorText } from "../data/errorTexts.js";
 import { groupTitle } from "../auth/validation.js";
 import { ME } from "../data/identities.js";
-import { convTitle, isAgent, isMyAgent, myAgents, nameOf } from "../state/selectors.js";
-import { eligibleFriends, matchesPerson } from "../state/social.js";
-import { Avatar, Btn, Field, IdentityLine, Modal, Notice, Reason, focusInvalid } from "../ui/primitives.jsx";
+import { convTitle, isAgent, isMyAgent, myAgents, nameOf, shownNameOf } from "../state/selectors.js";
+import { blockBetween, directConvWith, eligibleFriends, matchesPerson, myOwnAgentRows } from "../state/social.js";
+import { Avatar, Btn, Field, IdentityLine, Modal, Notice, Tag, focusInvalid } from "../ui/primitives.jsx";
+import { openAgentChat } from "./AgentForm.jsx";
+import { useFriends } from "./useFriends.js";
 import { useAction } from "./useAction.js";
-
-/** Fewest friends a group starts with (the service's rule). */
-export const MIN_GROUP_FRIENDS = 2;
 
 function SearchField({ value, onChange, label = "搜索好友" }) {
   return (
@@ -21,79 +20,124 @@ function SearchField({ value, onChange, label = "搜索好友" }) {
   );
 }
 
-/** "发起群聊": a name and at least two of my friends (nobody with a block in either direction). */
-export function NewGroupModal({ onClose }) {
+/**
+ * Both entrances meet here. An Agent friendship gives me a choice in this list, never a private chat with that
+ * Agent: the conversation on a friendship row is the two Agents' own. Only my visitor row can open a chat for me.
+ * Nor is the list of people the directory of everyone I can see. Use the same unblocked friends as 添加成员.
+ */
+export function NewGroupModal({ initialAgent, onClose }) {
   const { state, dispatch, actions } = useStore();
   const { busy, run } = useAction();
-  const [title, setTitle] = useState("");
+  const groups = state.social?.groups === true;
+  const [held] = useFriends(null, groups);
+  const [title, setTitle] = useState(null);
   const [query, setQuery] = useState("");
-  const [picked, setPicked] = useState([]);
-  const [errors, setErrors] = useState({});
-  const offered = eligibleFriends(state);
-  const shown = offered.filter((id) => matchesPerson(state.people[id], query));
-  const chosen = picked.filter((id) => offered.includes(id));
+  const [picked, setPicked] = useState(initialAgent ? [initialAgent] : []);
+  const [error, setError] = useState("");
+  const options = new Map();
+  for (const id of eligibleFriends(state)) options.set(id, state.people[id]);
+  for (const a of myAgents(state)) {
+    if (!a.deleted) options.set(a.id, { ...a, agent: true });
+  }
+  for (const { friend } of held?.friends ?? []) {
+    if (options.has(friend.id) || blockBetween(state, friend.id) || blockBetween(state, friend.ownerId)) continue;
+    options.set(friend.id, { ...friend, agent: true, name: shownNameOf(state, friend), handle: `@${friend.handle}` });
+  }
+  const shown = [...options.values()].filter((p) => matchesPerson(p, query));
+  const chosen = picked.map((id) => options.get(id)).filter(Boolean);
+  const single = chosen.length === 1;
+  const people = chosen.filter((p) => !p.agent);
+  const agents = chosen.filter((p) => p.agent);
+  // The owner is a reader even when I did not pick them as a person. Use the name on the friendship
+  // card: the owner need not be in my contacts. Two Agents of one owner still bring only one reader.
+  const readers = new Map();
+  for (const a of agents) if (!a.mine) readers.set(a.ownerId, a.ownerName);
+  // A remark belongs to me alone. It is useful in the search box, but the suggested title goes to everyone.
+  const name = title ?? Array.from(chosen.slice(0, 3).map((p) => p.displayName).join("、")).slice(0, 60).join("");
 
-  const toggle = (id) => setPicked((list) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]));
+  // A refresh can take a row away between picking and submitting. Never turn the remainder into a different
+  // group or a private chat. For a complete selection only the service can decide who may share the audience.
+  const problem = picked.length !== chosen.length ? "成员有变化，请重新选择。" : "";
+  const toggle = (id) => {
+    setError("");
+    const ids = chosen.map((p) => p.id);
+    setPicked(ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]);
+  };
+  const open = async (one) => {
+    if (!one.agent) {
+      const chat = directConvWith(state, one.id);
+      if (chat) dispatch({ type: "nav/openConv", convId: chat.id });
+      else {
+        dispatch({ type: "nav", patch: { opening: { peerId: one.id } } });
+        actions.syncNow();
+      }
+    } else if (one.mine) {
+      openAgentChat(state, dispatch, actions, one.conversationId);
+    } else {
+      const row = myOwnAgentRows(state).find((r) => r.agentId === one.id);
+      if (row?.state === "live" && row.conversationId) openAgentChat(state, dispatch, actions, row.conversationId);
+      else {
+        const result = await run("open", () => actions.openAgentContact(one.id), socialErrorText);
+        if (!result.ok) return;
+        if (result.value.state === "live") openAgentChat(state, dispatch, actions, result.value.conversationId);
+        else dispatch({ type: "nav", patch: {
+          section: "chat", pane: "main", view: "visit", agentId: one.id, convId: null,
+          visit: { id: one.id, name: one.name, ownerName: one.ownerName, requested: result.value.state === "requested" },
+        } });
+      }
+    }
+    onClose();
+  };
   const submit = async (event) => {
     event.preventDefault();
-    if (busy !== null) return;
-    const found = {};
-    const titleError = groupTitle(title);
-    if (titleError) found.title = titleError;
-    if (chosen.length < MIN_GROUP_FRIENDS) found.members = `至少选择 ${MIN_GROUP_FRIENDS} 位好友`;
-    setErrors(found);
-    if (Object.keys(found).length > 0) {
-      if (found.title) focusInvalid();
+    if (busy !== null || !chosen.length || problem) return;
+    if (single) return open(chosen[0]);
+    const invalid = groupTitle(name);
+    if (invalid) {
+      setError(invalid);
+      focusInvalid();
       return;
     }
-    const res = await run("create", () => actions.createGroup(title.trim(), chosen), (e) => groupErrorText("create", e));
-    if (!res.ok) return;
-    // Open it as soon as it is in state (the service pushes it to me; the app waits for that).
-    dispatch({ type: "nav", patch: { opening: { convId: res.value.id } } });
+    const result = await run(
+      "create",
+      () => actions.createGroup(name.trim(), people.map((p) => p.id), agents.map((a) => a.id)),
+      (e) => groupErrorText("create", e),
+    );
+    if (!result.ok) return;
+    openAgentChat(state, dispatch, actions, result.value.id);
     onClose();
   };
 
   return (
-    <Modal
-      title="发起群聊"
-      onClose={onClose}
-      footer={
-        <>
-          <Btn onClick={onClose}>取消</Btn>
-          <Btn variant="primary" type="submit" form="new-group-form" disabled={busy !== null}>
-            {busy !== null ? "创建中…" : "创建群聊"}
-          </Btn>
-        </>
-      }
-    >
+    <Modal title="发起群聊" onClose={onClose} footer={
+      <>
+        <Btn onClick={onClose}>取消</Btn>
+        <Btn variant="primary" type="submit" form="new-group-form" disabled={!chosen.length || Boolean(problem) || busy !== null}>
+          {busy === "create" ? "创建中…" : single ? "打开对话" : "发起群聊"}
+        </Btn>
+      </>
+    }>
       <form id="new-group-form" onSubmit={submit} noValidate>
-        <Field label="群名称" hint="1–60 个字" error={errors.title}>
-          <input value={title} onChange={(e) => setTitle(e.target.value)} autoComplete="off" data-autofocus />
-        </Field>
-        <SearchField value={query} onChange={setQuery} />
-        <fieldset className="checks">
-          <legend>
-            选择好友（至少 {MIN_GROUP_FRIENDS} 位，已选 {chosen.length} 位）
-          </legend>
-          {offered.length === 0 && <p className="muted">没有可以拉进群聊的好友。</p>}
-          {offered.length > 0 && shown.length === 0 && <p className="muted">没有找到匹配的好友。</p>}
-          {shown.map((id) => (
-            <label key={id}>
-              <input type="checkbox" checked={picked.includes(id)} onChange={() => toggle(id)} />
-              <Avatar id={id} size={28} />
-              <span>
-                {nameOf(state, id)}
-                <small>{state.people[id].handle}</small>
-              </span>
+        {chosen.length >= 2 && (
+          <Field label="群名称" error={error}>
+            <input value={name} onChange={(e) => { setTitle(e.target.value); setError(""); }} autoComplete="off" />
+          </Field>
+        )}
+        {chosen.length >= 2 && readers.size > 0 && <p className="muted">{[...readers.values()].join("、")}也能看到群里的消息。</p>}
+        <SearchField value={query} onChange={setQuery} label="搜索好友或 Agent" />
+        {problem && <p className="field-msg" role="alert">{problem}</p>}
+        <fieldset className="checks" disabled={busy !== null}>
+          <legend>已选 {chosen.length} 位</legend>
+          {options.size === 0 && <p className="muted">请先添加好友或创建 Agent。</p>}
+          {options.size > 0 && !shown.length && <p className="muted">换个名字或账号试试。</p>}
+          {shown.map((p) => (
+            <label key={p.id}>
+              <input type="checkbox" checked={picked.includes(p.id)} onChange={() => toggle(p.id)} />
+              <Avatar id={p.id} size={28} name={p.name} />
+              <span>{p.name}{p.agent && <> <Tag>Agent</Tag></>}<small>{p.handle}</small></span>
             </label>
           ))}
         </fieldset>
-        {errors.members && (
-          <p className="field-msg" role="alert">
-            {errors.members}
-          </p>
-        )}
-        <Reason>和你有拉黑关系的人不会出现在这里。群里最多 500 人。</Reason>
       </form>
     </Modal>
   );
