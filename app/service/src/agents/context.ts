@@ -1127,11 +1127,8 @@ export function measureHistory(h: HistoryPlan, entries: ContextEntry[], ratio: n
     system = historySystem(h, h.base);
     budget = budgetWith(system);
   }
-  if (h.gap && !holdsNewest(entries, budget, ratio) && holdsNewest(entries, budgetWith(h.base), ratio)) {
-    h.gap = false;
-    system = h.base;
-    budget = budgetWith(system);
-  }
+  // If a whole newest album cannot coexist with a truthful line the caller must try its usual
+  // plan without tools, or decline the call. Hiding the gap here would make both prompts wrong.
   return { system, budget };
 }
 
@@ -1709,7 +1706,21 @@ export async function buildContext(
   }
   for (const [slot, attachment, index] of plan.attachments(true)) await show(slot, index, attachment);
   const { messages, tokens, fixed, stamps } = plan.build();
-  const oldest = plan.shownAt()[0];
+  // A file offered again beside the disclosure may itself no longer fit. That can let EVERY
+  // displaced entry back in. Decide from the stamps we will send and leave the file decision
+  // settled: spending the saved line on that same file would start the cycle all over again.
+  if (h) {
+    const shown = new Set(stamps.map((s) => s.at));
+    const gap = h.earlier || h.ordinary.some((at) => !shown.has(at));
+    if (gap !== h.gap) {
+      h.gap = gap;
+      const system = historySystem(h, h.base);
+      loaded.budget += systemTokens(loaded.system, loaded.planRatio) - systemTokens(system, loaded.planRatio);
+      loaded.system = system;
+      if (h.bare) loaded.systemWithoutAlbumNote = historySystem(h, h.bare);
+    }
+  }
+  const oldest = stamps[0]?.at;
   const shownFrom = oldest === undefined ? null : (loaded.places[oldest] ?? null);
   // The record: what the turn left unread, then the plan's, then the calls kept from the model as their text only (recorded apart from what it
   // is shown) — of the messages addressed to the run alone (`LoadedContext.recorded`).

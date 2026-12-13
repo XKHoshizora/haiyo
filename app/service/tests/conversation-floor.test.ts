@@ -1,5 +1,6 @@
+import { Readable } from "node:stream";
 import { expect, it } from "vitest";
-import { buildContext, historySystem, loadContext, type PairSummary } from "../src/agents/context.ts";
+import { buildContext, historySystem, loadContext, measureHistory, type PairSummary } from "../src/agents/context.ts";
 import type { Queryable } from "../src/db.ts";
 import { ContextPlan, minimalTokens, type ContextEntry } from "../src/agents/runtime/context.ts";
 import { withHistory, systemTokens } from "../src/agents/runtime/prompt.ts";
@@ -49,6 +50,42 @@ it("the ordinary preview and the request both return the original system by iden
   expect(loaded.system === system && built.system === system).toBe(true);
   expect(loaded.leftOut).toBeNull();
   expect(built.stamps.length).toBe(13);
+});
+
+it("when the disclosure displaces a file both prompts describe the messages that actually came back", async () => {
+  const { loaded, system } = await preview(16000);
+  // Give the newest file enough room only without the line. Re-offering it beside the line loses
+  // the file, which lets every older entry back in. Removing the line must not start the cycle again.
+  const file = { id: "1", image: false, name: "a" };
+  const entries = [...pair(), { ...entry("user"), attachment: file, source: { seq: 3, senderId: "o" } }];
+  loaded.entries = entries;
+  loaded.places = [1, 2, 3];
+  const h = loaded.history!;
+  h.floor.units = [[2]];
+  h.ordinary = [0, 1, 2];
+  const bytes = Buffer.from("字".repeat(100));
+  loaded.attachments.set("3:1", { blobKey: "1", size: bytes.length, inline: false, mime: "text/plain" } as never);
+  const blobs = { get: async () => Readable.from([bytes]) };
+  loaded.budget = minimalTokens(entries[2]!) + 105;
+  const built = await buildContext(blobs as never, loaded, { vision: false, pdf: false }, {} as never);
+  expect(built.stamps.map((s) => s.at)).toEqual([0, 1, 2]);
+  expect(built.system === system).toBe(true);
+  expect(historySystem(h, system, false) === system).toBe(true);
+  expect(built.inputTokensEstimate).toBe(systemTokens(system) + entries.reduce((n, e) => n + minimalTokens(e), 0));
+});
+
+it("a newest album that barely fits cannot clear a real gap from either prompt", async () => {
+  const { loaded, system } = await preview(16000);
+  const h = loaded.history!;
+  const file = { id: "1", image: true, name: "a" };
+  const entries = [...pair(), { ...entry("user"), attachments: [file, { ...file, id: "2" }] }];
+  h.ordinary = [0, 1, 2];
+  h.floor.units = [[2]];
+  const room = minimalTokens(entries[2]!) + 1;
+  const measured = measureHistory(h, entries, 1, (s) => room + systemTokens(system) - systemTokens(s));
+  expect(measured.system.text.includes("没有展示")).toBe(true);
+  expect(historySystem(h, system, false).text.includes("没有展示")).toBe(true);
+  expect(measured.budget).toBeLessThan(minimalTokens(entries[2]!));
 });
 
 it("keeps two whole answers and the lines they answered before a file may take the rest", () => {
