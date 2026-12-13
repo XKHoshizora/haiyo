@@ -1,0 +1,81 @@
+<!doctype html>
+<!-- The motion the owner approved on 2026-12-13 (prototype v2 with icon A). Reference for the build: timings, order and
+     shapes are the specification; colours here are placeholders — the product uses its theme tokens. Open in a browser. -->
+<meta charset="utf-8" />
+<title>Chat compact — the approved motion</title>
+<style>
+  :root { --bg: #f4f3f8; --card: #fff; --mine: #e3defc; --line: rgba(0,0,0,.18); --text: #1d1b26; --dim: #6b6880; --accent: #6a4df4; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #17151f; --card: #24212f; --mine: #3a3266; --line: rgba(255,255,255,.2); --text: #eeecf6; --dim: #a09db3; --accent: #a996ff; } }
+  body { font: 14px/1.5 system-ui, sans-serif; background: var(--bg); color: var(--text); margin: 24px; }
+  .wrap { max-width: 420px; margin: 0 auto; }
+  .list { position: relative; display: flex; flex-direction: column; gap: 8px; }
+  .b { max-width: 78%; padding: 8px 12px; border-radius: 12px; background: var(--card); transform-origin: 50% 100%;
+       transition: transform .42s cubic-bezier(.2,.7,.2,1), opacity .42s cubic-bezier(.2,.7,.2,1); }
+  .b.me { align-self: flex-end; background: var(--mine); }
+  .b.fold { transform: scale(.96); opacity: .55; }                       /* step 2: gathered, no layout change */
+  .line { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--dim); height: 0; opacity: 0; overflow: hidden;
+          transition: height .24s ease, opacity .24s ease; }
+  .line.on { height: 24px; opacity: 1; }                                 /* step 1: 240 ms */
+  .rail { flex: 1; height: 1px; background: var(--line); position: relative; overflow: hidden; transform: scaleX(0); transition: transform .24s ease; }
+  .line.on .rail { transform: scaleX(1); }
+  .rail::after { content: ""; position: absolute; top: 0; width: 36px; height: 1px; background: var(--accent); opacity: 0; }
+  .line.busy .rail.l::after { animation: runl 1.2s linear infinite; }    /* a short light towards the centre */
+  .line.busy .rail.r::after { animation: runr 1.2s linear infinite; }
+  @keyframes runl { 0% { left: -36px; opacity: 0 } 30% { opacity: .9 } 100% { left: 100%; opacity: 0 } }
+  @keyframes runr { 0% { right: -36px; opacity: 0 } 30% { opacity: .9 } 100% { right: 100%; opacity: 0 } }
+  .ico { width: 14px; height: 14px; color: var(--accent); flex: none; }
+  .ico .p { opacity: 0; transform-origin: 12px 12px; }
+  .ico .core { transform-origin: 12px 12px; }
+  .line.busy .ico .p { animation: draw 1.4s cubic-bezier(.5,0,.3,1) infinite; }   /* icon A: four points drawn into the core */
+  .line.busy .ico .p2 { animation-delay: .18s } .line.busy .ico .p3 { animation-delay: .36s } .line.busy .ico .p4 { animation-delay: .54s }
+  .line.busy .ico .core { animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes draw { 0% { transform: scale(1); opacity: 0 } 20% { opacity: 1 } 80% { opacity: 1 } 100% { transform: scale(.12); opacity: 0 } }
+  @keyframes pulse { 0%, 60% { transform: scale(.8) } 80% { transform: scale(1.25) } 100% { transform: scale(.8) } }
+  .txt { white-space: nowrap; }
+  .line.busy .txt { background: linear-gradient(90deg, var(--dim) 0 40%, var(--text) 50%, var(--dim) 60% 100%); background-size: 220% 100%;
+                    -webkit-background-clip: text; background-clip: text; color: transparent; animation: shine 1.6s linear infinite; }
+  @keyframes shine { 0% { background-position: 120% 0 } 100% { background-position: -120% 0 } }
+  .band { position: absolute; left: 0; right: 0; height: 56px; background: var(--accent); opacity: 0; border-radius: 12px; pointer-events: none; }
+  .band.go { animation: sweep .6s ease-out 1; }                          /* step 3: one pass upwards, 600 ms */
+  @keyframes sweep { 0% { opacity: 0; top: var(--from) } 25% { opacity: .14 } 100% { opacity: 0; top: 0 } }
+  @media (prefers-reduced-motion: reduce) { .b.fold { transform: none; opacity: 1 } .band, .rail::after { display: none } .line.busy .ico .p, .line.busy .ico .core, .line.busy .txt { animation: none } .line.busy .txt { color: var(--dim); background: none } }
+  button { margin: 16px 6px 0 0; }
+</style>
+<div class="wrap">
+  <div class="list" id="list">
+    <div class="band" id="band"></div>
+    <div class="b me old">（更早的一条）</div>
+    <div class="b old">（更早的一条回复）</div>
+    <div class="b me old">（更早的一条）</div>
+    <div class="b old">（更早的一条回复）</div>
+    <div class="line" id="line">
+      <i class="rail l"></i>
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+        <circle class="core" cx="12" cy="12" r="2.4" fill="currentColor" />
+        <g fill="currentColor"><circle class="p" cx="12" cy="2.5" r="1.4" /><circle class="p p2" cx="21.5" cy="12" r="1.4" /><circle class="p p3" cx="12" cy="21.5" r="1.4" /><circle class="p p4" cx="2.5" cy="12" r="1.4" /></g>
+      </svg>
+      <span class="txt" id="txt">正在回想前面的对话</span>
+      <i class="rail r"></i>
+    </div>
+    <div class="b me">（留着原话的一条）</div>
+    <div class="b">（留着原话的一条回复）</div>
+    <div class="b me">（最新的一条）</div>
+  </div>
+  <button id="play">播放</button><button id="hold">停在整理中</button><button id="reset">重置</button>
+</div>
+<script>
+  const list = document.getElementById("list"), line = document.getElementById("line"), band = document.getElementById("band"), txt = document.getElementById("txt");
+  const olds = [...list.querySelectorAll(".old")]; let timers = [];
+  const later = (f, ms) => timers.push(setTimeout(f, ms));
+  function reset() { timers.forEach(clearTimeout); timers = []; olds.forEach((b) => b.classList.remove("fold")); line.className = "line"; band.classList.remove("go"); txt.textContent = "正在回想前面的对话"; }
+  function start() {
+    reset();
+    line.classList.add("on", "busy");                                                                    // 1
+    later(() => olds.slice().reverse().forEach((b, i) => later(() => b.classList.add("fold"), 40 * i)), 240); // 2: from the line upwards, 40 ms apart
+    later(() => { band.style.setProperty("--from", line.offsetTop - 56 + "px"); band.classList.add("go"); }, 500); // 3
+  }
+  function finish() { olds.forEach((b) => b.classList.remove("fold")); line.classList.remove("busy"); line.classList.add("done"); txt.textContent = "更早的对话 · 〈Agent 的名字〉记住了大意"; } // 4: 300 ms back
+  document.getElementById("play").onclick = () => { start(); later(finish, 3400); };
+  document.getElementById("hold").onclick = start;
+  document.getElementById("reset").onclick = reset;
+</script>
