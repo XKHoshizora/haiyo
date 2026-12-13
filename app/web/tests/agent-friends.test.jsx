@@ -177,7 +177,7 @@ describe("Agent groups", () => {
     expect(screen.getByRole("button", { name: "退出群聊" }).disabled).toBe(false);
   });
 
-  async function leaving(kind, mine = true) {
+  async function leaving(kind, mine = true, groups = true) {
     const chat = { ...group(BO_OWNER), type: kind, myRole: "speaker", seatVersion: 2 };
     if (kind === "group") chat.social = undefined;
     chat.members = chat.members.filter((m) => mine || m.id !== AG1).map((m) =>
@@ -195,14 +195,22 @@ describe("Agent groups", () => {
       }
       return { ok: true };
     });
-    const { transport } = await open({ groups: true, chat, api: { leaveGroup } });
+    const addMember = vi.fn(async () => ({ ok: true }));
+    const { transport } = await open({ groups, chat, api: { leaveGroup, addMember } });
     const row = () => within(document.querySelector(".list-col")).queryByText(chat.title)?.closest("button");
     await click(row());
     await click(screen.getByRole("button", { name: "群资料" }));
     await click(screen.getByRole("tab", { name: "群设置" }));
     await click(screen.getByRole("button", { name: "退出群聊" }));
-    return { leaveGroup, row, transport };
+    return { leaveGroup, addMember, row, transport };
   }
+
+  it("even with Agent groups off I can join an ordinary group again after leaving my Agent there", async () => {
+    const { addMember } = await leaving("group", true, false);
+    await click(within(screen.getByRole("dialog")).getByRole("button", { name: "只有我退出，Agent 留下" }));
+    await click(inMain().getByRole("button", { name: "加入群聊" }));
+    expect(addMember).toHaveBeenCalledWith(CHAT, ME_OWNER);
+  });
 
   it.each(["group", "agent_social"])("leaving just my seat in %s returns to the same chat with the owner's composer and a quiet mark", async (kind) => {
     const { leaveGroup, row, transport } = await leaving(kind);
