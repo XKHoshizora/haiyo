@@ -649,11 +649,10 @@ describe("the context budget", () => {
         { type: "image", mime: "image/png", data: PNG },
       ],
     });
-    // Older messages fill what is left after it, newest first: the oldest no longer fit.
-    const texts = messages.slice(0, -1).flatMap((m) => m.parts.map((p) => (p.type === "text" ? p.text : p.type)));
-    expect(texts.slice(-3)).toEqual([sent[5], "继续", "好的。"]);
-    expect(texts).not.toContain(sent[0]);
-    expect(texts).not.toContain("旧图");
+    // Those six lines and the last question share one answer. The newest image still wins
+    // outside the half window, but there is no room for that entire exchange beside it. A
+    // fragment of the question with the answer would suggest the rest had never been asked.
+    expect(messages.length).toBe(1);
   });
 
   it("in a group the budget is what the system text leaves, its roster included: a full roster still leaves the newest message whole; once a longer persona leaves too little for it, the run fails context_too_small with no call", async () => {

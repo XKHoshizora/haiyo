@@ -372,13 +372,19 @@ it("a failed recount after the files still sends the rendered reply", async () =
   }
 });
 
+function blockedUntilReleased() {
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => { release = resolve; });
+  return { promise, release };
+}
+
 it("the reply clock for the writer starts before the reviewer begins and a late result cannot hold the reply", async () => {
   const w = await own("gistlate");
   await longConversation(w, 60);
   await say(w.owner, w.conv, "好");
   const before = app.deps.config.agentRunTimeoutMs;
-  const blocked = Promise.withResolvers<null>();
-  const writer = vi.spyOn(memory(), "tidy").mockImplementationOnce(() => blocked.promise);
+  const blocked = blockedUntilReleased();
+  const writer = vi.spyOn(memory(), "tidy").mockImplementationOnce(async () => { await blocked.promise; return null; });
   app.deps.config.agentRunTimeoutMs = 200;
   gateway.reply("好");
   const working = app.agentWorker.runOnce();
@@ -387,7 +393,7 @@ it("the reply clock for the writer starts before the reviewer begins and a late 
     await working;
     await checkGap(w, "timeout");
   } finally {
-    blocked.resolve(null);
+    blocked.release();
     await working;
     writer.mockRestore();
     app.deps.config.agentRunTimeoutMs = before;
@@ -398,10 +404,10 @@ it("a stop frees the reply and the writer slot even when the iterator ignores ab
   const w = await own("giststuck");
   await longConversation(w, 60);
   await say(w.owner, w.conv, "好");
-  const blocked = Promise.withResolvers<void>();
-  const entered = Promise.withResolvers<void>();
+  const blocked = blockedUntilReleased();
+  const entered = blockedUntilReleased();
   const stream = vi.spyOn(gateway, "stream").mockImplementationOnce(async function* () {
-    entered.resolve();
+    entered.release();
     await blocked.promise;
   });
   const working = app.agentWorker.runOnce();
@@ -414,7 +420,7 @@ it("a stop frees the reply and the writer slot even when the iterator ignores ab
     await vi.waitFor(() => expect(ended).toBe(true), { timeout: 3000 });
     expect(replyCalls().length).toBe(0);
   } finally {
-    blocked.resolve();
+    blocked.release();
     await working;
     stream.mockRestore();
   }
@@ -1631,8 +1637,10 @@ describe("final review", () => {
     const rekeyed = { p1: "p3", p2: "p2", p3: "p1" } as const;
     const SECOND: Items = { ...saidAs(FIRST, rekeyed), 还没解决的: [{ said_by: "p2", text: "说还没订位" }] };
     await reply("好。", answerOf(SECOND));
-    // The reply is shown every item, each said_by by its account of now (as its roster names them).
-    expect(replyCalls()[1]!.system).toContain(passageText(shownAs(FIRST, now)));
+    // The job now runs before the reply, so the reply already has the new item. Its keys, like
+    // the old ones below, must still point to the same accounts after all three renames.
+    const current = { p1: now.p3, p2: now.p2, p3: now.p1 };
+    expect(replyCalls()[1]!.system.includes(passageText(shownAs(SECOND, current)))).toBe(true);
     expect(replyCalls()[1]!.system).toContain("〕　阿m（@fdm2）");
     // The job builds on it under fresh keys, its people named as now, and keeps what it answers whole.
     expect(summaryCalls()).toHaveLength(2);
