@@ -1952,6 +1952,9 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       return call(() => api.agentCard(agentId), (card) => setModel(holdLooks(order, getModel(), [card], ticket)));
     },
     // (What these change reaches the held `agentContacts` through the `social` fetch they ask for: nothing is kept here.)
+    openAgentContact: (agentId) => call(() => api.openAgentContact(agentId), (answer) => {
+      if (answer.state === "live") request({ social: true, sync: true });
+    }),
     addAgentContact: (agentId) => call(() => api.addAgentContact(agentId), () => request({ social: true, sync: true })),
     approveAgentContact: (agentId, subjectId) => call(() => api.approveAgentContact(agentId, subjectId), () => request({ social: true, sync: true })),
     declineAgentContact: (agentId, subjectId) => call(() => api.declineAgentContact(agentId, subjectId), () => request({ social: true })),
@@ -2067,8 +2070,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     /** 立即重试: the connection is tried again now instead of after its back-off. */
     retryNow: () => request({ retryNow: true, sync: true }),
     // groups
-    createGroup: (title, memberIds) =>
-      call(() => api.createGroup({ title, memberIds: memberIds.map(realId) }), () => request({ sync: true })),
+    createGroup: (title, memberIds, agentIds = []) =>
+      call(() => api.createGroup({ title, memberIds: memberIds.map(realId), ...(agentIds.length ? { agentIds } : {}) }), () => request({ sync: true })),
     renameGroup: (conversationId, title) =>
       call(() => api.renameGroup(conversationId, title), () => request({ conversation: conversationId }), staleConversation(conversationId)),
     /** The group's new avatar (the creator): the conversation is fetched again, with its new avatar version. */
