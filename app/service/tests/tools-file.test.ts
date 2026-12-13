@@ -218,6 +218,11 @@ describe("only what the plan shows is numbered (N-3)", () => {
     await sendFile(owner, own, "a.txt", "早先的");
     await sendFile(owner, own, "b.txt", "早先的");
     for (let i = 0; i < 4; i++) await say(owner, own, `长消息${i}：${"字".repeat(2500)}`);
+    // Finish that long turn before sending the file we want the model to see. Otherwise, on the
+    // second run all three files belong to ONE previous exchange. Too large to show whole, it
+    // would take the last file with it. Both plans still read the first two and have to pass them by.
+    gateway.reply("好。");
+    expect(await toolWorker().runOnce()).toBe(true);
     await sendFile(owner, own, "c.txt", "新的");
     for (const asked of ["看看最新的文件", "再看看"]) {
       await say(owner, own, asked);

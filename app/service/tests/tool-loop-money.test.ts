@@ -7,7 +7,7 @@ import { SEARCH_WEB, WEB_LANE_BUDGET, WEB_REPLY_CAP } from "../src/agents/tools/
 import { insertMessage } from "../src/messages/model.ts";
 import { contextBudget } from "../src/agents/runtime/context.ts";
 import { isRunEnd, type Prepared, type ToolOutcome } from "../src/agents/runtime/port.ts";
-import { NO_TOOLS, REPLY_LANGUAGE_FOR, systemPrompt, toolsPassage } from "../src/agents/runtime/prompt.ts";
+import { NO_TOOLS, REPLY_LANGUAGE_FOR, systemPrompt, toolsPassage, withHistory } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import type { Config } from "../src/config.ts";
 import { CONTEXT_HEADROOM, estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR } from "../src/metering/tokens.ts";
@@ -967,6 +967,7 @@ describe("the tools' definitions, and room for what they bring back, in the cont
     const model = await smallModel(owner);
     const tooled = await mustCreateAgent(app, owner, { name: "甲", model, persona: "简短地回答。" });
     const plain = await mustCreateAgent(app, owner, { name: "乙", model, persona: "简短地回答。" });
+    const short = await mustCreateAgent(app, owner, { name: "甲", model, persona: "简短地回答。" });
     // 24 older messages of 310 weight each, then the question: more than either plan holds.
     const older = Array.from({ length: 24 }, (_, i) => `${String(i).padStart(2, "0")}${"字".repeat(309)}`);
     for (const agent of [tooled, plain]) {
@@ -985,15 +986,30 @@ describe("the tools' definitions, and room for what they bring back, in the cont
     expect(a.system).not.toContain(NO_TOOLS_LINE);
     expect(estimateTokens(a.system)).toBe(estimateTokens(offered(b.system)));
 
+    await say(owner, short.conversationId, "附近有什么好吃的？");
+    const all = scriptedGateway().reply("好。");
+    expect(await toolWorker(all, big).worker.runOnce()).toBe(true);
+    const complete = all.calls[0]!;
+    expect(complete.tools).toEqual([BIG]);
+    expect(textsOf(complete)).toHaveLength(1);
+    // Only the long histories leave anything out. Both say so, even the one without tools. The
+    // toolbox here offers a test tool, not search_messages, so neither line offers a way to look back.
+    const gap = withHistory({ rest: "", text: "", passage: "" }, null, true, false).text;
+    expect([complete, a, b].map((call) => call.system.endsWith(gap))).toEqual([false, true, true]);
+    expect(estimateTokens(a.system.slice(0, -gap.length))).toBe(estimateTokens(complete.system));
+
     // The newest message, then older ones, newest first, while they fit what the plan leaves them. Reserved: the
     // definitions and what providers add around them; the last call's line; and room for what the tools bring back —
     // two results of `resultMaxWeight`, but at most a third of what the plan would give the conversation beside the
-    // definitions (about 3 480 tokens here, its system text with the tools' passage and the language line: 1 161 are kept — 1 239 before
-    // the set-up's rules made the own conversation's fixed sentences `SETUP_GROWTH` heavier, user test of 2026-12-04).
+    // definitions. With everything present the third is still 1 161. Only the line accounting for the
+    // missing messages changes that third, with the same definitions and the same output limit.
     const definitions = estimateTokens(JSON.stringify([BIG]), TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
     const conversation = contextBudget(8192, a.maxOutputTokens, { rest: a.system, passage: "" }, 1, definitions);
     const results = Math.min(Math.ceil(2 * app.deps.config.tools.resultMaxWeight * TOOL_TEXT_FACTOR), Math.floor(conversation / 3));
-    expect(results).toBe(1161);
+    const full = contextBudget(8192, complete.maxOutputTokens, { rest: complete.system, passage: "" }, 1, definitions);
+    expect(complete.maxOutputTokens).toBe(a.maxOutputTokens);
+    expect(Math.floor(full / 3)).toBe(1161);
+    expect(results).toBe(1158);
     const reserved = definitions + estimateTokens(`\n\n${FINAL_LINE}`) + results;
     const shown = (budget: number) => 1 + Math.min(older.length, Math.floor((budget - estimateTokens("附近有什么好吃的？")) / 310));
     const plans = [contextBudget(8192, b.maxOutputTokens, { rest: b.system, passage: "" }), contextBudget(8192, a.maxOutputTokens, { rest: a.system, passage: "" }, 1, reserved)];
