@@ -18,7 +18,7 @@ export const alertSeatsSql = `array(
      and ms.role = 'speaker' and m.seq > ${unreadAfterSql("ms")} and (ms.left_seq is null or m.seq <= ms.left_seq)
 )`;
 
-/** As with the seat's floor, a reading on an older schema (136 taken back) means the old behaviour.
+/** As with the seat's floor, a reading on an older schema (138 taken back) means the old behaviour.
  * A mute never changes whether something is unread inside the chat. It changes only what rings and
  * what is added to the icon. A call is a stored mention of this person, once even if named twice. */
 export const mutedSql = (seat: "me" | "ms" | "r"): string => `coalesce((to_jsonb(${seat}) ->> 'muted')::boolean, false)`;

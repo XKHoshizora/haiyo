@@ -26,6 +26,9 @@ it("135 clears only legacy 16000, in place, and its Down cannot restore a choice
     delete expected[0].contextTokens;
     await runMigrations(url, { quiet: true });
     expect(await read()).toEqual(expected);
+    // The Up restored the whole chain, including mute. Take its successors back again so the
+    // second Down still tests 135, whichever migrations have landed above it.
+    await undoAfter(url, migration);
     await undoMigration(url, migration, { quiet: true, confirmed: true });
     expect(await read()).toEqual(expected);
   } finally {

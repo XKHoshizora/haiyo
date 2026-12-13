@@ -7,7 +7,7 @@ import { undoAfter } from "./helpers/migrations.ts";
 
 const { app, db } = useApp({ agentWorker: false });
 const url = testDatabaseUrl();
-const NAME = "136_membership_mute";
+const NAME = "138_membership_mute";
 
 it("new and existing stays start unmuted and taking mute back keeps the same members and read markers", async () => {
   const a = await signUp(app, "mute_a");
@@ -32,5 +32,5 @@ it("new and existing stays start unmuted and taking mute back keeps the same mem
     await runMigrations(url, { quiet: true });
   }
   await defaults();
-  expect(DOWN_REMOVES[NAME]).toMatch(/memberships\.muted/);
+  expect(DOWN_REMOVES[NAME]).toMatch(/^138's Down drops memberships\.muted/);
 });

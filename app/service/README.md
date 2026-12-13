@@ -4818,7 +4818,7 @@ reading one message: 120 per minute per principal, then 429 `rate_limited`. The 
 Returns 200 `{"ok": true}`, or 404 `not_found` without a current seat. Only your sessions get the conversation refresh.
 When on, only your own sync and single-conversation entry add `muted: true` and `unreadMentions` (unread messages
 that name you, once per message). Only those messages ring and count on the icon. The row shows a mark and a dot for
-unread, the chat keeps the whole `unread` number. A new stay starts unmuted (migration 136). Its Down forgets only the mute choices.
+unread, the chat keeps the whole `unread` number. A new stay starts unmuted (migration `138_membership_mute`). Its Down forgets only the mute choices.
 
 #### `POST /api/conversations/:id/read`
 
