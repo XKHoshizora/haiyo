@@ -95,6 +95,8 @@ export const listMembers = (conversationId) => request("GET", `/api/conversation
 export const addMember = (conversationId, principalId) => request("POST", `/api/conversations/${seg(conversationId)}/members`, { principalId });
 export const removeMember = (conversationId, principalId) =>
   request("DELETE", `/api/conversations/${seg(conversationId)}/members/${seg(principalId)}`);
+export const leaveGroup = (conversationId, keepAgents) =>
+  request("POST", `/api/conversations/${seg(conversationId)}/leave`, { keepAgents });
 
 // ───────── messages
 /**

@@ -1222,14 +1222,17 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   };
   const socialChanged = (principalId) => () => request({ social: true, conversation: principalId ? peerConversation(principalId) : null });
 
-  function removeMember(conversationId, principalId) {
+  function removeMember(conversationId, principalId, keepAgents) {
     const target = realId(principalId);
     const leaving = target === getModel().me?.id;
     const token = tokenFor(conversationId);
     return call(
-      () => api.removeMember(conversationId, target),
+      () => keepAgents === undefined ? api.removeMember(conversationId, target) : api.leaveGroup(conversationId, keepAgents),
       () => {
-        if (!leaving) request({ conversation: conversationId });
+        // The watching seat still owns the whole history. Removing the conversation even for
+        // one render would discard its drafts and make the open chat look like a removal.
+        if (keepAgents) request({ sync: true });
+        else if (!leaving) request({ conversation: conversationId });
         else if (!staleness(token)) setModel(applyGone(getModel(), conversationId));
       },
       staleConversation(conversationId),
@@ -2088,7 +2091,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
         staleConversation(conversationId),
       ),
     removeMember,
-    leaveGroup: (conversationId) => removeMember(conversationId, ME),
+    leaveGroup: (conversationId, keepAgents = false) => removeMember(conversationId, ME, keepAgents),
   };
   return {
     actions,

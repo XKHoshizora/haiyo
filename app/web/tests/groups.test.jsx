@@ -706,7 +706,7 @@ describe("leaving", () => {
     await openProfile();
     await leaveFlow();
     expect(mainText()).toContain("退出后，最早加入的成员会成为新的创建者。");
-    expect(dialog().textContent).not.toContain("小安会成为");
+    expect(mainText()).not.toContain("小安会成为");
   });
 
   it("the creator leaves: same navigation and toast", async () => {

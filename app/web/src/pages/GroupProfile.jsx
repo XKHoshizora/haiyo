@@ -10,7 +10,7 @@ import { Avatar, ConvAvatar, Tag, Btn, Field, IdentityLine, KV, Reason, focusInv
 import { AvatarEditor } from "./AvatarEditor.jsx";
 import { AgentGroupBar } from "./AgentFriends.jsx";
 import { Pills } from "./ChatList.jsx";
-import { AddMemberModal, LeaveModal, RemoveMemberModal } from "./GroupModals.jsx";
+import { AddMemberModal, LeaveModal, LeaveNotice, RemoveMemberModal } from "./GroupModals.jsx";
 import { MemberSheet } from "./PersonProfile.jsx";
 import { useAction } from "./useAction.js";
 import { ChevronLeft } from "../icons.js";
@@ -107,29 +107,29 @@ function Rename({ conv }) {
 
 function GroupSettings({ conv }) {
   const { state, dispatch, actions } = useStore();
-  const { run } = useAction();
+  const { busy, run } = useAction();
   const [leaving, setLeaving] = useState(false);
-  const creator = conv.admin === ME;
-
-  // A group started with Agents still has its own routes. The ordinary group's DELETE refuses it,
-  // and taking out an Agent instead could take the owner's whole stay with it. Never offer that as
-  // a person's exit, or send this group's creator to the ordinary avatar and rename routes.
-  if (conv.social?.kind === "group") {
-    return (
-      <>
-        <h3>群设置</h3>
-        <KV rows={[["群创建者", nameOf(state, conv.admin)], ["群名称", convTitle(state, conv)]]} />
-        <h3>我的操作</h3>
-        <Btn variant="danger" disabled>退出群聊</Btn>
-        <Reason>这个群暂时不支持成员退出。</Reason>
-      </>
-    );
-  }
+  // The maker of a group started with Agents still renames it on its member list. Leaving
+  // belongs here in either group. Only my Agents actually here give me a choice.
+  const creator = conv.admin === ME && conv.social?.kind !== "group";
+  const mineHere = conv.social?.kind === "group"
+    ? conv.social.agents.some((m) => m.ownerId === state.account.id)
+    : conv.members.some((id) => isMyAgent(state, id));
 
   // Navigate away first: the conversation leaves the state when the service answers, and by then nothing of it
   // is on screen, so the "no longer in this conversation" notice (for removals) does not fire for my own action.
-  const leave = async () => {
+  const leave = async (keepAgents) => {
     const id = conv.id;
+    if (keepAgents) {
+      // This is still my conversation. Never mark it left, even briefly: on the next
+      // sync the chat at this address has the owner's composer and the join button again.
+      const res = await run("leave", () => actions.leaveGroup(id, true), (e) => groupErrorText("leave", e));
+      if (res.ok) {
+        setLeaving(false);
+        dispatch({ type: "nav", replace: true, patch: { view: "chat", detailsOpen: false } });
+      }
+      return;
+    }
     setLeaving(false);
     dispatch({ type: "left", convId: id });
     dispatch({ type: "nav", replace: true, patch: { convId: null, view: "chat", detailsOpen: false } });
@@ -160,14 +160,19 @@ function GroupSettings({ conv }) {
         </>
       )}
       {creator && <Rename conv={conv} />}
-      <h3>我的操作</h3>
-      <div className="stack-actions">
-        <div>
-          <Btn variant="danger" onClick={() => setLeaving(true)}>退出本群</Btn>
-          <Reason>退出后你不会再收到这个群的消息，也看不到群里的历史消息。</Reason>
-        </div>
-      </div>
-      {leaving && <LeaveModal conv={conv} onLeave={leave} onClose={() => setLeaving(false)} />}
+      {conv.myRole !== "observer" && (
+        <>
+          <h3>我的操作</h3>
+          <div className="stack-actions">
+            {!mineHere && <LeaveNotice conv={conv} />}
+            <div>
+              <Btn variant="danger" disabled={busy !== null} onClick={() => mineHere ? setLeaving(true) : leave(false)}>退出群聊</Btn>
+              {!mineHere && <Reason>退出后你不会再收到这个群的消息，也看不到群里的历史消息。</Reason>}
+            </div>
+          </div>
+          {leaving && mineHere && <LeaveModal conv={conv} busy={busy !== null} onLeave={leave} onClose={() => setLeaving(false)} />}
+        </>
+      )}
     </>
   );
 }
