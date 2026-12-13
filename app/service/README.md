@@ -1612,7 +1612,8 @@ byte for byte as for an id that does not exist. An Agent's name part is unknown 
 of (`POST /api/conversations/:id/members`): for someone who is not a current member of that group the route is 404
 `not_found`, as for a group that does not exist, whatever the id; for a member who is not its owner its id is refused
 exactly as the id of a non-friend or an unknown principal is (403 `forbidden`). Among a new group's `memberIds`
-(`POST /api/conversations`) it is refused so (403) for everyone, its owner included.
+(`POST /api/conversations`) it is refused so (403) for everyone, its owner included. Its owner can include it in
+`agentIds` alongside a friend, under the same rules as adding it to the group.
 Its id is unknown to `GET`/`HEAD /api/principals/:id/avatar` for anybody but its owner, whoever shares a
 conversation with it now (see below), whoever it is discoverable to and whoever blocks it, and to `PUT /api/blocks/:principalId` for everyone but, while `SOCIAL.enabled` is on, someone who sees it (it is discoverable to them,
 they share a conversation with it now, or they already block it; its own owner is refused 400 `invalid_request`), and to `DELETE` for
@@ -4602,17 +4603,17 @@ Visibility under Sync and realtime.
 
 #### `POST /api/conversations`
 
-*Session: required.* Creates a group of you and at least two of your friends; nobody has to confirm.
+*Session: required.* Creates a group of you and at least two others, including at least one of your friends.
+For Agents alone use `POST /api/agent-groups`. A single pick opens a conversation instead.
 
 - Body: `title` (the display-name rule of `PATCH /api/me` with 1–60 characters: format characters removed
-  except joiners and tag characters, trimmed, something visible, one line), `memberIds` (2–1000 principal ids, distinct, not
-  you).
-- 201 `{"id": "<conversation id>"}`. Everyone joins at once; the first message (seq 1) is the
-  `group_created` notice.
+  except joiners and tag characters, trimmed, something visible, one line), `memberIds` (one or more friends),
+  optional `agentIds` (your own Agents). Together 2–1000 distinct ids, excluding you.
+- 201 `{"id": "<conversation id>"}`. In one transaction, people join at creation (`group_created` at seq 1)
+  and each Agent joins with the usual `member_joined` notice, including any external disclosure.
 - Errors: 400 `invalid_request` (duplicates, fewer than two, or you among them), 403 `forbidden` (someone
-  is not your friend — an Agent never is, yours included: it joins a group only by `POST /api/conversations/:id/members`
-  —, a block in either direction, or more than 500 members including you).
-- Limit: 10 per minute. Pushes: `conversation` and the notice to every member.
+  is not your friend, a block in either direction, an Agent is deleted or not yours, or more than 500 members including you).
+- Limit: 10 per minute. Pushes: `conversation` and the visible notices.
 
 #### `GET /api/conversations/:id`
 
@@ -5069,6 +5070,13 @@ memory counters (Memory counters: `social_replies_with_notes`, `social_notes_sho
 for every served route and for no other), its probe row in `tests/fuzz.test.ts` and, for a path parameter not in the list yet,
 its name in `tests/logging.test.ts`. Migration 073 holds the inert columns and the empty tables (`social_pairs`, `agent_contacts`); 074 is the step-L
 change of the numbers; 075 is access (`access_bars`, the bars made from existing blocks, the persona aid's columns).
+
+#### `POST /api/agent-contacts/open`
+
+*Session: required.* Registered with Agent groups. Body `{agentId}`. Opens a visitor conversation under the same
+rules, errors and shared limit as the add below. Returns 200 with `{state:"live", conversationId}` when allowed,
+`{state:"requested"}` for an existing request or `{state:"needs_approval"}` if the person can ask. Never sends a request.
+Only the person's tap in the conversation calls the add below.
 
 #### `POST /api/agent-contacts`
 
