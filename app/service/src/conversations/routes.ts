@@ -35,7 +35,11 @@ export function registerConversationRoutes(app: FastifyInstance): void {
         body: z.object({
           title: groupTitle,
           // Bounded only to keep input small; the 500-member rule is a 403 in createGroup.
-          memberIds: z.array(uuidParam).min(2).max(1000),
+          memberIds: z.array(uuidParam).min(1).max(1000),
+          agentIds: z.array(uuidParam).max(499).optional(),
+        }).refine(({ memberIds, agentIds }) => {
+          const count = memberIds.length + (agentIds?.length ?? 0);
+          return count >= 2 && count <= 1000;
         }),
         response: { 201: z.object({ id: z.string() }) },
       },
@@ -44,7 +48,7 @@ export function registerConversationRoutes(app: FastifyInstance): void {
       const me = await requirePrincipal(req);
       await createLimit(req, me.id);
 
-      const { conversationId, change } = await db.tx((t) => createGroup(t, me.id, req.body.title, req.body.memberIds));
+      const { conversationId, change } = await db.tx((t) => createGroup(t, me.id, req.body.title, req.body.memberIds, req.body.agentIds));
       conversations.publish(change, req.log);
       return reply.code(201).send({ id: conversationId });
     },

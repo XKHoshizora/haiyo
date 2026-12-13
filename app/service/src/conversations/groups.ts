@@ -52,20 +52,23 @@ async function lockGroup(
 }
 
 /**
- * A group of the creator and at least two of the creator's friends (distinct, not the creator), all
- * speakers from seq 0; nobody needs to confirm. 403 `forbidden` if any is not a friend, a block exists
- * either way, or the group would exceed 500.
+ * Picking a person means I am a member. There must be two other speakers, at least one a friend of mine. Keep the
+ * two lists separate: an Agent id still cannot pass as a friend, and no list of Agents alone can skip the watching
+ * seat, the switch or the checks of social/agent-groups.ts. The same transaction must seat every pick or none of them:
+ * a refusal of the last Agent must not leave even the first friend with a group I never meant to make.
  */
 export async function createGroup(
   t: Tx,
   creatorId: string,
   title: string,
   memberIds: string[],
+  agentIds: string[] = [],
 ): Promise<{ conversationId: string; change: Change }> {
-  if (new Set(memberIds).size !== memberIds.length || memberIds.length < 2 || memberIds.includes(creatorId)) {
+  const picked = [...memberIds, ...agentIds];
+  if (new Set(picked).size !== picked.length || !memberIds.length || picked.length < 2 || picked.includes(creatorId)) {
     throw new AppError(400, "invalid_request");
   }
-  if (memberIds.length + 1 > MAX_GROUP_MEMBERS) throw forbidden();
+  if (picked.length + 1 > MAX_GROUP_MEMBERS) throw forbidden();
   await lockPairs(t, memberIds.map((m) => [creatorId, m] as const));
   for (const m of memberIds) if (!(await mayAdd(t, creatorId, m))) throw forbidden();
 
@@ -82,9 +85,17 @@ export async function createGroup(
   );
   await lockConversation(t, id);
   const notice = await appendSystem(t, id, { event: "group_created", actorId: creatorId, title, memberIds });
+  // Use exactly the ordinary add for each Agent, including the lock against deletion and the external processor's
+  // disclosure on the join notice. Acquire the Agent rows in the same order for two simultaneous creations. Only the
+  // final roster is published, after commit, so a reader never opens a half-built room.
+  const messages = [notice];
+  for (const agentId of [...agentIds].sort()) {
+    const added = await addAgent(t, id, creatorId, agentId, (await principalOf(t, agentId))?.ownerId ?? null);
+    messages.push(...added.messages);
+  }
   return {
     conversationId: id,
-    change: { messages: [notice], conversations: [{ conversationId: id, principalIds: everyone }] },
+    change: { messages, conversations: [{ conversationId: id, principalIds: [...everyone, ...agentIds] }] },
   };
 }
 
