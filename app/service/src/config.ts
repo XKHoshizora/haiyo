@@ -1274,11 +1274,11 @@ const optionalString = z
   .transform((v) => (v === undefined || v === "" ? undefined : v));
 
 /** A whole number from `min` to `max` written in decimal digits; unset or empty: `fallback`. */
-const wholeNumber = (fallback: number, min: number, max: number) => {
+const wholeNumber = (fallback: number, min: number, max: number) => optionalString.transform((v) => v ?? String(fallback)).pipe(decimal(min, max));
+
+const decimal = (min: number, max: number) => {
   const message = `must be a whole number from ${min} to ${max}`;
-  return optionalString
-    .transform((v) => (v === undefined ? String(fallback) : v))
-    .pipe(z.string().regex(/^[0-9]{1,10}$/, message))
+  return z.string().regex(/^[0-9]{1,10}$/, message)
     .transform(Number)
     .pipe(z.number().min(min, message).max(max, message));
 };
@@ -1354,8 +1354,8 @@ const envSchema = z.object({
    * cannot hold a call slot and a run for ever; a reply that reaches it fails `took_too_long`.
    */
   MODEL_CALL_CEILING_MS: wholeNumber(1_800_000, 60_000, 86_400_000),
-  /** A provider model's context window when its owner does not give one, in tokens. */
-  PROVIDER_DEFAULT_CONTEXT_TOKENS: wholeNumber(16_000, 1_000, 2_000_000),
+  /** Only the operator's override. Keep absence until the read so an hourly refresh can change the fallback. */
+  PROVIDER_DEFAULT_CONTEXT_TOKENS: optionalString.pipe(decimal(1_000, 2_000_000).optional()),
   /** The output limit every call to a provider model gets, in tokens. */
   PROVIDER_DEFAULT_MAX_OUTPUT_TOKENS: wholeNumber(2048, 1, 1_000_000),
   /** JSON object: the thinking allowance of each level, added to a call's output limit at that level. */
@@ -1661,7 +1661,7 @@ export interface Config {
   /** Whether and how often to refresh the model and provider catalogues together. */
   catalogRefresh: z.infer<typeof catalogRefreshSchema>;
   /** For a provider model that does not say: its context window and its maximum output, in tokens. */
-  providerDefaultContextTokens: number;
+  providerDefaultContextTokens?: number;
   providerDefaultMaxOutputTokens: number;
   /**
    * Tokens of thinking a call at each level but `none` may use on top of its reply's output limit; what the call is
@@ -1916,7 +1916,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   }
   const duplicate = e.SITE_MODELS.find((m, i) => e.SITE_MODELS.findIndex((o) => o.id === m.id) !== i);
   if (duplicate) throw new Error(`Invalid configuration: SITE_MODELS: id "${duplicate.id}" appears more than once`);
-  if (e.PROVIDER_DEFAULT_CONTEXT_TOKENS <= e.PROVIDER_DEFAULT_MAX_OUTPUT_TOKENS) {
+  if (e.PROVIDER_DEFAULT_CONTEXT_TOKENS !== undefined && e.PROVIDER_DEFAULT_CONTEXT_TOKENS <= e.PROVIDER_DEFAULT_MAX_OUTPUT_TOKENS) {
     throw new Error(
       `Invalid configuration: PROVIDER_DEFAULT_CONTEXT_TOKENS (${e.PROVIDER_DEFAULT_CONTEXT_TOKENS}) must be more than PROVIDER_DEFAULT_MAX_OUTPUT_TOKENS (${e.PROVIDER_DEFAULT_MAX_OUTPUT_TOKENS}): nothing would be left for the conversation`,
     );

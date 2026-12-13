@@ -12,7 +12,7 @@ import { OWN_KEY_NOMINAL_MICRO, othersReplyCeilingMicro } from "../metering/othe
 import { abilitiesOf, abilitiesView, modelHints, type Abilities } from "../providers/hints.ts";
 import { requirePrincipal } from "../session.ts";
 import { onShelf } from "../site-models.ts";
-import { sendableLevels } from "./resolve.ts";
+import { providerDefaultContext, sendableLevels } from "./resolve.ts";
 
 const { reportedTools: _reportedTools, ...siteMediaView } = abilitiesView;
 
@@ -141,7 +141,7 @@ export function registerModelRoutes(app: FastifyInstance): void {
         siteModels: config.siteModels.filter(onShelf).map(view),
         offShelfModels: config.siteModels.filter((m) => !onShelf(m)).map(view),
         othersOwnKeyPoints: formatPoints(OWN_KEY_NOMINAL_MICRO),
-        providerDefaults: { contextTokens: config.providerDefaultContextTokens, maxOutputTokens: config.providerDefaultMaxOutputTokens },
+        providerDefaults: { contextTokens: providerDefaultContext(config), maxOutputTokens: config.providerDefaultMaxOutputTokens },
         proactiveAvailable: config.judge !== null,
         ...(config.externalSwitch.enabled ? { external: true as const, externalOffers: externalOffersOf(PRODUCTS) } : {}),
         ...(web ? { webSearchAvailable: true as const, webSearchPoints: aboutPoints(searchMicro!) } : {}),

@@ -12,7 +12,7 @@ import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { providerBody } from "./helpers/providers.ts";
 
-const { app, db } = useApp({ env: SITE_ENV, agentWorker: false });
+const { app, db } = useApp({ env: { ...SITE_ENV, PROVIDER_DEFAULT_CONTEXT_TOKENS: "16000" }, agentWorker: false });
 afterEach(() => vi.restoreAllMocks());
 
 /** The real plan and settlement. Just the offer, the tool and the model's two answers are scripted. */
@@ -39,7 +39,7 @@ async function queue(catalogue: boolean) {
   vi.spyOn(hints, "modelHints").mockImplementation((s) => s === name
     ? { chat: true, vision: false, pdf: false, reasoning: true, known: catalogue, ...(catalogue ? { contextTokens: 1_050_000 } : {}) }
     : original(s));
-  const saved = await api(app, owner, "POST", "/api/providers", providerBody({ models: [{ name, contextTokens: 16_000, reasoning: true, reasoningLevels: ["max"], tools: true }] }));
+  const saved = await api(app, owner, "POST", "/api/providers", providerBody({ models: [{ name, reasoning: true, reasoningLevels: ["max"], tools: true }] }));
   expect(saved.status).toBe(201);
   const model = { source: "provider", providerId: saved.json.id, model: name };
   const agent = await mustCreateAgent(app, owner, { model, reasoning: "max", persona: "1" });

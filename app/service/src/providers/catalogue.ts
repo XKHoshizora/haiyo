@@ -57,7 +57,13 @@ function snapshot(pair: ReturnType<typeof checked>) {
       byHost.set(host.toLowerCase(), ids);
     }
   }
-  return { ...pair, hints: indexHints(pair.models), byHost };
+  // Count each chat model that gives a window once. Use the first size at which at least a quarter are
+  // covered, rounded down to a thousand. An update without a usable quartile cannot replace the last
+  // good snapshot: an unknown model needs its fallback just as a known one needs the index.
+  const windows = pair.models.flatMap((m) => m.chat && m.contextTokens !== undefined ? [m.contextTokens] : []).sort((a, b) => a - b);
+  const lower = windows[Math.ceil(windows.length / 4) - 1];
+  if (lower === undefined || lower < 1000) throw new Error("no usable chat window in the catalogue");
+  return { ...pair, hints: indexHints(pair.models), byHost, defaultContextTokens: Math.floor(lower / 1000) * 1000 };
 }
 
 let current = snapshot(checked(catalogFile, providerFile));

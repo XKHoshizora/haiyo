@@ -44,7 +44,8 @@ export interface ProviderModel {
   vision: boolean;
   pdf: boolean;
   reasoning: boolean;
-  contextTokens: number;
+  /** Absent follows the catalogue. Even a number equal to today's default is the owner's own choice. */
+  contextTokens?: number;
   /** The thinking levels it supports (only with `reasoning`); absent: every level. */
   reasoningLevels?: ModelLevel[];
   /**
@@ -87,7 +88,7 @@ const storedModel = z
     vision: z.boolean(),
     pdf: z.boolean(),
     reasoning: z.boolean(),
-    contextTokens: z.number().int().min(CONTEXT_TOKENS.min).max(CONTEXT_TOKENS.max),
+    contextTokens: z.number().int().min(CONTEXT_TOKENS.min).max(CONTEXT_TOKENS.max).optional(),
     reasoningLevels: modelLevels.optional(),
     tools: z.boolean().optional(),
     interface: protocolEnum.optional(),
@@ -497,7 +498,7 @@ export async function updateProvider(t: Tx, ownerId: string, id: string, patch: 
 
 /**
  * Adds the names a provider listed to its models (new ones with conservative defaults: no vision, no PDF, no
- * reasoning, `defaultContextTokens`, nothing said of tools), keeping every model already there with its flags — `tools`
+ * reasoning, automatic context, nothing said of tools), keeping every model already there with its flags — `tools`
  * too —, up to `MAX_MODELS`. With `listing` (`/models/refresh`: list and apply in one transaction, under the row lock), the
  * snapshot is stored as a new revision and its sources applied to every model (`applyListing`); one read at addresses the
  * provider no longer has (it was fetched before an edit committed), or with a key saved since (`keyStamp`, the stamp of the key it
@@ -509,7 +510,6 @@ export async function mergeListedModels(
   ownerId: string,
   id: string,
   names: string[],
-  defaultContextTokens: number,
   opts: { listing?: ListingSnapshot; confirm?: boolean; keyStamp?: string } = {},
 ): Promise<ProviderRow> {
   const current = await lockOwnedProvider(t, ownerId, id);
@@ -521,7 +521,7 @@ export async function mergeListedModels(
     if (models.length >= MAX_MODELS) break;
     if (known.has(name)) continue;
     known.add(name);
-    models.push({ name, vision: false, pdf: false, reasoning: false, contextTokens: defaultContextTokens });
+    models.push({ name, vision: false, pdf: false, reasoning: false });
   }
   if (opts.listing !== undefined) models = applyListing(models, opts.listing);
   if (opts.confirm === false) {

@@ -49,10 +49,25 @@ afterEach(() => {
 });
 
 describe("the catalogue in this process", () => {
+  it("publishes the rounded lower quartile of chat windows with the hints and leaves a fixed fallback alone", async () => {
+    const unknown = { name: "absent-from-both" };
+    expect(providerContext({}, unknown)).toBe(131_000);
+    const changed = Object.fromEntries(Object.entries(models).map(([key, m]) => [
+      key, { ...m, limit: { context: m.modalities.output.includes("text") ? 96_789 : 1000 } },
+    ]));
+    const warn = vi.fn();
+    await refreshCatalog(serve(changed, api), { warn }, new AbortController().signal);
+    expect(warn).not.toHaveBeenCalled();
+    expect(providerContext({}, unknown)).toBe(96_000);
+    expect(providerContext({ providerDefaultContextTokens: 24_000 }, unknown)).toBe(24_000);
+    expect(() => replaceCatalogue([], providers)).toThrow();
+    expect(providerContext({}, unknown)).toBe(96_000);
+  });
+
   it("starts on the vendored files and publishes both indexes only after the second document arrives", async () => {
     expect(modelHints(SNAPSHOT[0]!.id).known).toBe(true);
     expect(catalogueModels(`https://${providers[0]!.hosts[0]}`)).toContain(providers[0]!.models[0]);
-    const stored = { name: added, contextTokens: 16000 };
+    const stored = { name: added };
     const config = { providerDefaultContextTokens: 16000 };
     expect(providerContext(config, stored)).toBe(16000);
     expect(unlistedLevels("openai_chat", added)).not.toContain("max");

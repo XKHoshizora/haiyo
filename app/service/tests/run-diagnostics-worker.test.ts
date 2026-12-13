@@ -14,16 +14,16 @@ import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
 afterEach(() => vi.restoreAllMocks());
 
 /**
- * Fix the catalogue itself: the same listing, saved with the default, before and after the catalogue knew its window.
+ * Fix the catalogue itself: the same listing, saved without a size, before and after the catalogue knew its window.
  * The provider has only one interface and explicitly lists the highest level. Nothing here depends on the daily snapshot.
  */
-async function resolve(window?: number, saved = 16_000) {
+async function resolve(window?: number, saved?: number) {
   const baseUrl = "https://example.test";
   const protocol = "openai_chat";
   vi.spyOn(providers, "loadProviderForCall").mockResolvedValue({
     baseUrl, protocol, apiKey: "", keyStamp: "", keyOrigins: [baseUrl],
     interfaces: { baseUrl, baseAsTyped: false, endpoints: [{ protocol, baseUrl: null }] },
-    models: [{ name: "m", contextTokens: saved, vision: false, pdf: false, reasoning: true, reasoningLevels: ["max"] }],
+    models: [{ name: "m", ...(saved === undefined ? {} : { contextTokens: saved }), vision: false, pdf: false, reasoning: true, reasoningLevels: ["max"] }],
   });
   vi.spyOn(hints, "modelHints").mockReturnValue({ vision: false, pdf: false, reasoning: true, chat: true, known: window !== undefined, contextTokens: window });
   const config = { siteModels: [], providerKeySecret: "", providerDefaultContextTokens: 16_000, providerDefaultMaxOutputTokens: 2048, reasoningAllowanceTokens: DEFAULT_REASONING_ALLOWANCE };
@@ -160,6 +160,7 @@ describe("a reply at the highest level", () => {
   });
 
   it("a saved size stays saved and a catalogue size equal to the default still came from the catalogue", async () => {
+    expect((await resolve(64_000, 16_000)).windowBasis).toBe("saved");
     expect((await resolve(16_000)).windowBasis).toBe("catalogue");
     expect((await resolve(64_000, 64_000)).windowBasis).toBe("saved");
   });

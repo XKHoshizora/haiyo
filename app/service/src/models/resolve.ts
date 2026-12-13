@@ -1,6 +1,7 @@
 import type { AgentRow } from "../agents/store.ts";
 import { REASONING_LEVELS, type Config, type ReasoningAllowance, type ReasoningLevel, type SiteModel } from "../config.ts";
 import type { Queryable } from "../db.ts";
+import { catalogue } from "../providers/catalogue.ts";
 import { KeyUnreadableError } from "../providers/crypto.ts";
 import { modelHints } from "../providers/hints.ts";
 import { effectiveBaseUrl, keyMaySend, modelRoute, type ProviderInterfaces, type RouteBasis, type RoutableModel } from "../providers/interfaces.ts";
@@ -89,6 +90,8 @@ export class KeyOriginError extends KeyUnreadableError {
   }
 }
 
+type RouteConfig = Pick<Config, "siteModels"> & Partial<Pick<Config, "providerDefaultContextTokens" | "providerDefaultMaxOutputTokens">> & WithSiteKeys;
+
 /**
  * Whether each of `models` (models of `ownerId`'s Agents) is there to call, by what `resolveModel` needs besides opening
  * the key (`siteCallable`, `listedOn`, `providerRoute`): a site model still configured with its key variable set, a model
@@ -100,12 +103,12 @@ export class KeyOriginError extends KeyUnreadableError {
  * usable, and its replies fail `provider_rejected` until the key is saved again. One read of the owner's providers when
  * any model is a provider's.
  */
-export async function modelsUsable(q: Queryable, config: Pick<Config, "siteModels"> & WithSiteKeys, ownerId: string, models: ReadonlyArray<AgentRow["model"]>): Promise<boolean[]> {
+export async function modelsUsable(q: Queryable, config: RouteConfig, ownerId: string, models: ReadonlyArray<AgentRow["model"]>): Promise<boolean[]> {
   return (await modelRoutes(q, config, ownerId, models)).map((route) => route !== null);
 }
 
 /** `modelsUsable` of one Agent's model. */
-export async function modelUsable(q: Queryable, config: Pick<Config, "siteModels"> & WithSiteKeys, agent: Pick<AgentRow, "model" | "ownerId">): Promise<boolean> {
+export async function modelUsable(q: Queryable, config: RouteConfig, agent: Pick<AgentRow, "model" | "ownerId">): Promise<boolean> {
   return (await modelsUsable(q, config, agent.ownerId, [agent.model]))[0]!;
 }
 
@@ -126,7 +129,7 @@ export const routeOf = (call: Pick<ModelCall, "upstreamId" | "protocol" | "model
  * Each of `models`' route as `resolveModel` would call it (`routeOf`), read as `modelsUsable` reads it — without opening any key;
  * null for one that is not there to call (`modelsUsable` false). One read of the owner's providers when any model is a provider's.
  */
-export async function modelRoutes(q: Queryable, config: Pick<Config, "siteModels"> & WithSiteKeys, ownerId: string, models: ReadonlyArray<AgentRow["model"]>): Promise<Array<string | null>> {
+export async function modelRoutes(q: Queryable, config: RouteConfig, ownerId: string, models: ReadonlyArray<AgentRow["model"]>): Promise<Array<string | null>> {
   const providers = models.some((m) => m?.source === "provider") ? await listProviders(q, ownerId) : [];
   return models.map((m) => {
     if (m === null) return null;
@@ -136,13 +139,14 @@ export async function modelRoutes(q: Queryable, config: Pick<Config, "siteModels
     }
     const provider = providers.find((p) => p.id === m.providerId);
     const listed = provider ? listedOn(provider.models, m.model) : undefined;
+    if (listed && config.providerDefaultMaxOutputTokens !== undefined && providerContext(config, listed) <= config.providerDefaultMaxOutputTokens) return null;
     const route = provider && listed ? providerRoute(listed, providerInterfaces(provider)) : null;
     return route ? routeOf({ upstreamId: providerUpstream(m.providerId, route.via, route.baseUrl), protocol: route.via, model: listed!.name }) : null;
   });
 }
 
 /** `modelRoutes` of one Agent's model. */
-export async function modelRouteOf(q: Queryable, config: Pick<Config, "siteModels"> & WithSiteKeys, agent: Pick<AgentRow, "model" | "ownerId">): Promise<string | null> {
+export async function modelRouteOf(q: Queryable, config: RouteConfig, agent: Pick<AgentRow, "model" | "ownerId">): Promise<string | null> {
   return (await modelRoutes(q, config, agent.ownerId, [agent.model]))[0]!;
 }
 
@@ -166,20 +170,23 @@ export function callLevel(allowed: readonly ReasoningLevel[], wanted: ReasoningL
 export const sentLevel = (protocol: ModelCall["protocol"], level: ReasoningLevel): ReasoningLevel =>
   level === "max" && protocol === "gemini" ? "xhigh" : level;
 
+/** Read at the point of use. Capturing this in Config would keep the snapshot we booted with forever. */
+export const providerDefaultContext = (config: Pick<Config, "providerDefaultContextTokens">): number =>
+  config.providerDefaultContextTokens ?? catalogue().defaultContextTokens;
+
+type WindowChoice = { name: string; contextTokens?: number };
+
 /**
- * The room a provider model is called with. A model saved with the default (`providerDefaultContextTokens`: its owner gave none — a
- * model added from a listing, or a blank field) has the catalogue's context when the catalogue knows the model, read each time and
- * never stored: the default is a guess for a model nothing is known of, and a large model held to it loses its history and its tools
- * at a high thinking level (2026-12-13: gpt-6.3-astra, 1,050,000 in the catalogue, ran at 16,000). A size its owner set stays.
+ * Only absence means automatic. A size equal to the override or to today's catalogue is still the owner's
+ * choice, and tomorrow's catalogue must not move it. Keep the basis even when the numbers happen to agree.
  */
-function providerWindow(config: { providerDefaultContextTokens?: number }, model: { name: string; contextTokens: number }) {
-  // A number on its own cannot tell us which branch won: the catalogue can give exactly the default too.
-  if (model.contextTokens !== config.providerDefaultContextTokens) return { contextTokens: model.contextTokens, windowBasis: "saved" as const };
+function providerWindow(config: Pick<Config, "providerDefaultContextTokens">, model: WindowChoice) {
+  if (model.contextTokens !== undefined) return { contextTokens: model.contextTokens, windowBasis: "saved" as const };
   const contextTokens = modelHints(model.name).contextTokens;
-  return contextTokens == null ? { contextTokens: model.contextTokens, windowBasis: "default" as const } : { contextTokens, windowBasis: "catalogue" as const };
+  return contextTokens === undefined ? { contextTokens: providerDefaultContext(config), windowBasis: "default" as const } : { contextTokens, windowBasis: "catalogue" as const };
 }
 
-export const providerContext = (config: { providerDefaultContextTokens?: number }, model: { name: string; contextTokens: number }): number =>
+export const providerContext = (config: Pick<Config, "providerDefaultContextTokens">, model: WindowChoice): number =>
   providerWindow(config, model).contextTokens;
 
 /**
@@ -324,7 +331,9 @@ export async function resolveForRun(
   const lists: readonly ReasoningLevel[] | undefined = listed.reasoningLevels;
   const reasoningAllowed: readonly ReasoningLevel[] = !listed.reasoning ? ["none"] : sendableLevels(via, lists ?? unlistedLevels(via, choice.model));
   const reasoning = callLevel(reasoningAllowed, wanted);
+  // A catalogue refresh, an edit or a new output limit can take the room away after selection.
   const window = providerWindow(config, listed);
+  if (window.contextTokens <= config.providerDefaultMaxOutputTokens) return null;
   const output = outputAtLevel(config.providerDefaultMaxOutputTokens, window.contextTokens, reasoning, config.reasoningAllowanceTokens);
   return {
     source: "provider",

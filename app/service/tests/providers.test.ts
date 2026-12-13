@@ -30,12 +30,25 @@ const routed = (name: string) => {
   const route = modelRoute({ name }, ONE_CHAT);
   return { via: route.via, basis: route.basis };
 };
-const model = (name: string, over: Record<string, unknown> = {}) => ({ name, vision: false, pdf: false, reasoning: false, contextTokens: 16000, ...routed(name), ...over });
+const model = (name: string, over: Record<string, unknown> = {}) => ({ name, vision: false, pdf: false, reasoning: false, effectiveContextTokens: over.contextTokens ?? modelHints(name).contextTokens ?? 131000, ...routed(name), ...over });
 /** A test's answer without the interface it names (design §10: the test's answers carry `protocol`; the list's do not). */
 const withoutProtocol = ({ protocol: _, ...rest }: Record<string, unknown>) => rest;
 const useModel = (providerId: string, name: string) => ({ source: "provider", providerId, model: name });
 
 describe("creating and reading providers", () => {
+  it("shows the automatic window beside a blank choice and keeps a new 16000 through a read", async () => {
+    const owner = await signUp(app, "window");
+    const name = "gpt-6.3-astra";
+    const p = await mustCreate(owner, { models: [{ name }] });
+    expect(p.models[0]).not.toHaveProperty("contextTokens");
+    expect(p.models[0].effectiveContextTokens).toBe(1_050_000);
+    const edit = (models: unknown[]) => api(app, owner, "PATCH", `/api/providers/${p.id}`, { models });
+    expect((await edit([{ name, contextTokens: 16000 }])).status).toBe(200);
+    const read = (await api(app, owner, "GET", "/api/providers")).json.providers[0].models[0];
+    expect(read).toMatchObject({ contextTokens: 16000, effectiveContextTokens: 16000 });
+    expect((await edit([{ name }])).json.models).toEqual(p.models);
+  });
+
   it("answers the Provider: the baseUrl normalised, the key's last four, models with conservative defaults", async () => {
     const owner = await signUp(app, "olga");
     const res = await create(owner, {

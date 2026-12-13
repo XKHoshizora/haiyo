@@ -279,14 +279,14 @@ describe("the listing snapshot and applying a sync", () => {
       ],
       reads: [{ protocols: ["openai_chat"], address: CHAT, listed: true }],
     };
-    const merged = await db.tx((t) => mergeListedModels(t, owner.id, made.id, ["kept", "added"], 32000, { listing: snapshot }));
+    const merged = await db.tx((t) => mergeListedModels(t, owner.id, made.id, ["kept", "added"], { listing: snapshot }));
     expect(merged.models).toEqual([
       { ...model("kept", { tools: false }), sources: [{ address: CHAT, kind: "list" }] },
-      { ...model("added", { contextTokens: 32000 }), sources: [{ address: CHAT, kind: "list", declared: ["openai_chat"] }] },
+      { name: "added", vision: false, pdf: false, reasoning: false, sources: [{ address: CHAT, kind: "list", declared: ["openai_chat"] }] },
     ]);
     expect(merged.listingRev).toBe(1);
     // Without a listing it adds names as it always did.
-    const plain = await db.tx((t) => mergeListedModels(t, owner.id, made.id, ["third"], 32000));
+    const plain = await db.tx((t) => mergeListedModels(t, owner.id, made.id, ["third"]));
     expect(plain.models.map((m) => m.name)).toEqual(["kept", "added", "third"]);
   });
 });
@@ -483,14 +483,14 @@ describe("fix round 1", () => {
     expect(await refusal(update(owner, made.id, { models: [model("m")], listingRev: rev }))).toMatchObject({ status: 409, code: "listing_stale" });
     // Storing, or refreshing with, a listing fetched at the old address.
     expect(await refusal(db.tx((t) => storeListing(t, owner.id, made.id, atChat)))).toMatchObject({ status: 409, code: "listing_stale" });
-    expect(await refusal(db.tx((t) => mergeListedModels(t, owner.id, made.id, ["m"], 32000, { listing: atChat })))).toMatchObject({ status: 409, code: "listing_stale" });
+    expect(await refusal(db.tx((t) => mergeListedModels(t, owner.id, made.id, ["m"], { listing: atChat })))).toMatchObject({ status: 409, code: "listing_stale" });
     expect(((await stored(made.id)).models as Array<{ sources?: unknown }>)[0]!.sources).toBeUndefined();
     // One read at the address it has now is taken.
     const atNew: ListingSnapshot = {
       entries: [{ name: "m", sources: [{ address: "https://elsewhere.example.org/v1", kind: "list" }] }],
       reads: [{ protocols: ["openai_chat"], address: "https://elsewhere.example.org/v1", listed: true }],
     };
-    expect((await db.tx((t) => mergeListedModels(t, owner.id, made.id, ["m"], 32000, { listing: atNew }))).models[0]!.sources).toEqual(atNew.entries[0]!.sources);
+    expect((await db.tx((t) => mergeListedModels(t, owner.id, made.id, ["m"], { listing: atNew }))).models[0]!.sources).toEqual(atNew.entries[0]!.sources);
   });
 
   it("B3: a sync keeps only sources of a read that gave no list this time — not a retired address's, and a native read does not erase an OpenAI sibling's", () => {
@@ -568,13 +568,13 @@ describe("parked findings (night of 12-08)", () => {
     const before = (await loadProviderForCall(db, owner.id, made.id, secret()))!;
     const snapshot: ListingSnapshot = { entries: [{ name: "n", sources: [{ address: CHAT, kind: "list" }] }], reads: [{ protocols: ["openai_chat"], address: CHAT, listed: true }] };
     await update(owner, made.id, { apiKey: "sk-rotated-key-0000LMNO" });
-    expect(await refusal(db.tx((t) => mergeListedModels(t, owner.id, made.id, ["n"], 32000, { listing: snapshot, keyStamp: before.keyStamp })))).toMatchObject({ status: 409, code: "listing_stale" });
+    expect(await refusal(db.tx((t) => mergeListedModels(t, owner.id, made.id, ["n"], { listing: snapshot, keyStamp: before.keyStamp })))).toMatchObject({ status: 409, code: "listing_stale" });
     expect(await refusal(db.tx((t) => storeListing(t, owner.id, made.id, snapshot, before.keyStamp)))).toMatchObject({ status: 409, code: "listing_stale" });
     expect((await stored(made.id)).listing_rev).toBe(0);
     expect(((await stored(made.id)).models as Array<{ name: string }>).map((m) => m.name)).toEqual(["m"]);
     const now = (await loadProviderForCall(db, owner.id, made.id, secret()))!;
     expect(now.keyStamp).not.toBe(before.keyStamp);
-    expect((await db.tx((t) => mergeListedModels(t, owner.id, made.id, ["n"], 32000, { listing: snapshot, keyStamp: now.keyStamp }))).models.map((m) => m.name)).toEqual(["m", "n"]);
+    expect((await db.tx((t) => mergeListedModels(t, owner.id, made.id, ["n"], { listing: snapshot, keyStamp: now.keyStamp }))).models.map((m) => m.name)).toEqual(["m", "n"]);
   });
 
   it("T4 A3: whether a model there is nothing to call on is read from the same row as the key that could not be opened — an edit between cannot turn it into provider_rejected", async () => {

@@ -1,10 +1,11 @@
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { PROTOCOLS, type Protocol } from "../config.ts";
+import { PROTOCOLS, type Config, type Protocol } from "../config.ts";
 import type { Queryable } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import { perPrincipalLimit, type PrincipalLimit } from "../limits.ts";
+import { providerContext } from "../models/resolve.ts";
 import { ModelError } from "../models/gateway.ts";
 import { uuidParam, userText } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
@@ -102,7 +103,8 @@ const modelView = z.object({
   vision: z.boolean(),
   pdf: z.boolean(),
   reasoning: z.boolean(),
-  contextTokens: z.number(),
+  contextTokens: z.number().optional(),
+  effectiveContextTokens: z.number(),
   reasoningLevels: levelsView.optional(),
   /** What the catalogue says the model supports (only on a model that reasons and that it lists itself — as named, or without its date — never by a prefix): kept apart from `reasoningLevels`, the levels in use. */
   reportedLevels: levelsView.optional(),
@@ -231,7 +233,7 @@ const reported = (m: ProviderModel): { reportedLevels?: ModelLevel[] } => {
  * Whether a reply is offered tools is not asked here and has not changed (models/resolve.ts: every model whose entry
  * does not say `false`).
  */
-const toView = (p: ProviderRow): z.infer<typeof providerView> => {
+const providerOf = (config: Config, p: ProviderRow): z.infer<typeof providerView> => {
   const interfaces = providerInterfaces(p);
   return {
     id: p.id,
@@ -244,7 +246,8 @@ const toView = (p: ProviderRow): z.infer<typeof providerView> => {
       vision: m.vision,
       pdf: m.pdf,
       reasoning: m.reasoning,
-      contextTokens: m.contextTokens,
+      ...(m.contextTokens === undefined ? {} : { contextTokens: m.contextTokens }),
+      effectiveContextTokens: providerContext(config, m),
       ...(m.reasoningLevels === undefined ? {} : { reasoningLevels: m.reasoningLevels }),
       ...reported(m),
       ...(m.tools === undefined ? {} : { tools: m.tools }),
@@ -268,6 +271,7 @@ export function registerProviderRoutes(
   const { db, config, providerProbe, models } = app.deps;
   const api = app.withTypeProvider<ZodTypeProvider>();
   const secret = config.providerKeySecret;
+  const toView = (p: ProviderRow) => providerOf(config, p);
 
   // Create, edit and delete share one budget; the three routes that call the provider share another.
   const writeLimit = perPrincipalLimit(app, 20);
@@ -302,7 +306,7 @@ export function registerProviderRoutes(
       vision: m.vision ?? false,
       pdf: m.pdf ?? false,
       reasoning: m.reasoning ?? false,
-      contextTokens: m.contextTokens ?? config.providerDefaultContextTokens,
+      ...(m.contextTokens === undefined ? {} : { contextTokens: m.contextTokens }),
       ...(m.reasoningLevels === undefined ? {} : { reasoningLevels: m.reasoningLevels }),
       ...(m.tools === undefined ? {} : { tools: m.tools }),
       ...(m.interface === undefined ? {} : { interface: m.interface }),
@@ -737,7 +741,7 @@ export function registerProviderRoutes(
       const { provider, affected } = await db.tx(async (t) => {
         const before = await ownedRow(t, me.id, req.params.id);
         // Under the row lock: a snapshot read at addresses it no longer has, or with a key saved again since, is listing_stale.
-        const provider = await mergeListedModels(t, me.id, req.params.id, listed, config.providerDefaultContextTokens, {
+        const provider = await mergeListedModels(t, me.id, req.params.id, listed, {
           listing: snapshot,
           confirm: req.body?.confirm === true,
           keyStamp: target.keyStamp,

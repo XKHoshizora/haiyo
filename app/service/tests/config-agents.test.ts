@@ -47,7 +47,7 @@ describe("agent and metering configuration", () => {
       agentCallerRunsPerMinute: 5,
       agentRunTimeoutMs: 120_000,
       modelCallCeilingMs: 1_800_000,
-      providerDefaultContextTokens: 16_000,
+      providerDefaultContextTokens: undefined,
       providerDefaultMaxOutputTokens: 2048,
       providerMaxConcurrentCalls: 64,
       agentMaxRunsInFlight: 16,
@@ -81,7 +81,7 @@ describe("agent and metering configuration", () => {
       ["AGENT_CALLER_RUNS_PER_MINUTE", "agentCallerRunsPerMinute", [["1", 1], ["10000", 10_000], ["", 5]], ["0", "10001", "-1", "1.5", "five"]],
       ["AGENT_RUN_TIMEOUT_MS", "agentRunTimeoutMs", [["1000", 1000], ["3600000", 3_600_000], ["", 120_000]], ["999", "3600001", "0", "60s"]],
       ["MODEL_CALL_CEILING_MS", "modelCallCeilingMs", [["60000", 60_000], ["86400000", 86_400_000], ["", 1_800_000]], ["59999", "86400001", "0", "30m"]],
-      ["PROVIDER_DEFAULT_CONTEXT_TOKENS", "providerDefaultContextTokens", [["2049", 2049], ["2000000", 2_000_000], ["", 16_000]], ["999", "2000001", "16k"]],
+      ["PROVIDER_DEFAULT_CONTEXT_TOKENS", "providerDefaultContextTokens", [["2049", 2049], ["2000000", 2_000_000]], ["999", "2000001", "16k"]],
       ["PROVIDER_DEFAULT_MAX_OUTPUT_TOKENS", "providerDefaultMaxOutputTokens", [["1", 1], ["15999", 15_999], ["", 2048]], ["0", "-1", "1.5"]],
       ["PROVIDER_MAX_CONCURRENT_CALLS", "providerMaxConcurrentCalls", [["1", 1], ["1000", 1000], ["", 64]], ["0", "1001", "many"]],
       ["AGENT_MAX_RUNS_IN_FLIGHT", "agentMaxRunsInFlight", [["1", 1], ["64", 64], ["", 16]], ["0", "65", "-1", "1.5", "many"]],
@@ -122,7 +122,7 @@ describe("agent and metering configuration", () => {
     expect(() => loadConfig({ ...base, PROVIDER_DEFAULT_CONTEXT_TOKENS: "4096", PROVIDER_DEFAULT_MAX_OUTPUT_TOKENS: "4096" })).toThrow(
       /PROVIDER_DEFAULT_CONTEXT_TOKENS.*PROVIDER_DEFAULT_MAX_OUTPUT_TOKENS/,
     );
-    expect(() => loadConfig({ ...base, PROVIDER_DEFAULT_MAX_OUTPUT_TOKENS: "16000" })).toThrow(/PROVIDER_DEFAULT_CONTEXT_TOKENS/);
+    expect(loadConfig({ ...base, PROVIDER_DEFAULT_CONTEXT_TOKENS: "", PROVIDER_DEFAULT_MAX_OUTPUT_TOKENS: "16000" }).providerDefaultContextTokens).toBeUndefined();
     expect(loadConfig({ ...base, PROVIDER_DEFAULT_CONTEXT_TOKENS: "4097", PROVIDER_DEFAULT_MAX_OUTPUT_TOKENS: "4096" })).toMatchObject({
       providerDefaultContextTokens: 4097,
       providerDefaultMaxOutputTokens: 4096,

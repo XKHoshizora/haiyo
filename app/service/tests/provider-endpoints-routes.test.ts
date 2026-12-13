@@ -1,3 +1,4 @@
+import { modelHints } from "../src/providers/hints.ts";
 import type http from "node:http";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { DetectTarget, ProviderProbe } from "../src/providers/probe.ts";
@@ -84,7 +85,7 @@ const stored = async (id: string) =>
 const endpointRows = async (id: string) =>
   (await db.query<{ protocol: string; base_url: string | null }>("select protocol, base_url from provider_endpoints where provider_id = $1 order by protocol", [id])).rows;
 const paths = () => stub.requests.map((r) => `${r.method} ${r.path.split("?")[0]} ${form(r)}`);
-const plain = (name: string, over: Record<string, unknown> = {}) => ({ name, vision: false, pdf: false, reasoning: false, contextTokens: 16000, ...over });
+const plain = (name: string, over: Record<string, unknown> = {}) => ({ name, vision: false, pdf: false, reasoning: false, effectiveContextTokens: modelHints(name).contextTokens ?? 131000, ...over });
 /** `gpt-6-sol` as a view shows it: the catalogue knows the gpt family (its family's interface, and its word that it calls tools). */
 const gpt = (over: Record<string, unknown> = {}) => plain("gpt-6-sol", { reportedTools: true, ...over });
 
@@ -375,7 +376,7 @@ describe("listing and applying a sync (§5): one read per distinct address, carr
       { protocols: ["gemini"], address: `${root()}/v1beta`, listed: true },
     ]);
     // Nothing of the models changed by listing.
-    expect((await stored(p.id)).models).toEqual([plain("gpt-6-sol")]);
+    expect((await stored(p.id)).models).toEqual([{ name: "gpt-6-sol", vision: false, pdf: false, reasoning: false }]);
 
     // 完成: the saved model and the one selected; sources come from the snapshot, never from the client.
     const applied = await patch(owner, p.id, { models: [{ name: "gpt-6-sol" }, { name: "o9-pro" }], listingRev: 1 });

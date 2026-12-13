@@ -1,8 +1,9 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { readOwnedAgent } from "../src/agents/store.ts";
 import { REASONING_LEVELS, type Protocol, type ReasoningLevel } from "../src/config.ts";
 import { REASONING_PARAMS, type ModelEvent } from "../src/models/gateway.ts";
 import { callLevel, KeyOriginError, modelsUsable, outputLimit, resolveModel, sendableLevels, sentLevel, unlistedLevels } from "../src/models/resolve.ts";
+import * as hints from "../src/providers/hints.ts";
 import { KeyUnreadableError } from "../src/providers/crypto.ts";
 import { createProvider, type ProviderModel } from "../src/providers/store.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
@@ -458,14 +459,28 @@ describe("resolveModel through a provider's interfaces", () => {
   });
 });
 
-describe("providerContext: a model saved with the default room has the catalogue's", () => {
-  it("the default stands for 'its owner gave none': the catalogue's context when it knows the model, the default when it does not; a size its owner set stays", async () => {
+describe("a provider model's room", () => {
+  it("refuses a window that no longer has room for the reply at the time of use", async () => {
+    const owner = await signUp(app, "window");
+    const made = await api(app, owner, "POST", "/api/providers", providerBody({ models: [{ name: "unknown-window" }] }));
+    const model = { source: "provider", providerId: made.json.id, model: "unknown-window" } as const;
+    const hint = vi.spyOn(hints, "modelHints").mockReturnValue({ known: true, chat: true, vision: false, pdf: false, reasoning: false, contextTokens: config().providerDefaultMaxOutputTokens });
+    try {
+      expect((await createAgent(app, owner, { model })).status).toBe(400);
+      expect(await resolveModel(db, config(), { ownerId: owner.id, model })).toBeNull();
+    } finally {
+      hint.mockRestore();
+    }
+    const small = { ...config(), providerDefaultContextTokens: config().providerDefaultMaxOutputTokens };
+    expect(await resolveModel(db, small, { ownerId: owner.id, model })).toBeNull();
+    expect(await modelsUsable(db, small, owner.id, [model])).toEqual([false]);
+  });
+
+  it("keeps an owner's number even when it equals the override and looks up only a blank field", async () => {
     const { providerContext } = await import("../src/models/resolve.ts");
     const config = { providerDefaultContextTokens: 16_000 };
-    expect(providerContext(config, { name: "gpt-6.3-astra", contextTokens: 16_000 })).toBe(1_050_000);
-    expect(providerContext(config, { name: "some-relay-model", contextTokens: 16_000 })).toBe(16_000);
-    expect(providerContext(config, { name: "gpt-6.3-astra", contextTokens: 64_000 })).toBe(64_000);
-    // A caller that knows no default (a partial config) changes nothing.
-    expect(providerContext({}, { name: "gpt-6.3-astra", contextTokens: 16_000 })).toBe(16_000);
+    expect(providerContext(config, { name: "gpt-6.3-astra" })).toBe(1_050_000);
+    expect(providerContext(config, { name: "some-relay-model" })).toBe(16_000);
+    expect(providerContext(config, { name: "gpt-6.3-astra", contextTokens: 16_000 })).toBe(16_000);
   });
 });

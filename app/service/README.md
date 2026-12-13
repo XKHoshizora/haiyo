@@ -189,9 +189,9 @@ tools together; not a product rule, only what keeps a peer that holds its connec
 holding a call slot and a run for ever; a reply that reaches it fails `took_too_long`; 60 000–86 400 000, default
 1 800 000: 30 minutes), `CATALOG_REFRESH` (a JSON object, default `{"enabled":true,"intervalMs":3600000}`; see
 **The hourly catalogue refresh** below), `PROVIDER_DEFAULT_CONTEXT_TOKENS` (a provider model's
-context when its owner gives none; 1 000–2 000 000, default 16 000), `PROVIDER_DEFAULT_MAX_OUTPUT_TOKENS` (the output
+fallback when neither the owner nor the catalogue gives a size, 1 000–2 000 000. Unset, the lower quartile of chat windows in the current catalogue, rounded down to a thousand), `PROVIDER_DEFAULT_MAX_OUTPUT_TOKENS` (the output
 limit of every call to a provider model at reasoning `none`, and its reply's limit at any other level; 1–1 000 000,
-default 2 048; it must be less than `PROVIDER_DEFAULT_CONTEXT_TOKENS`, else start-up fails naming both),
+default 2 048; it must be less than any configured `PROVIDER_DEFAULT_CONTEXT_TOKENS`, else start-up fails naming both),
 `REASONING_ALLOWANCE_TOKENS` (the thinking allowance of each reasoning level, JSON: `low`..`max`, each a whole number
 0–200 000, a level left out keeps its default; default `{"low":2000,"medium":6000,"high":12000,"xhigh":24000,"max":48000}`;
 at any level but `none` a call's output limit is its reply limit plus this, at most half of what the model's context
@@ -1700,7 +1700,7 @@ to 100 000 with at most 6 decimals, no sign or exponent: `"50"`, `"12.5"`; defau
   below, so two creates of one name part cannot both pass); 403 `agent_limit` when your Agents that are not deleted are
   as many as `AGENT_TIERS` gives your tier (a tier it no longer names gets the `free` number; counted under the
   account lock, so concurrent creates cannot pass it); 400 for a site `model` id that is not configured, a provider
-  that is not yours or does not list that model name, a provider model whose `contextTokens` is not larger than the
+  that is not yours or does not list that model name, a provider model whose `effectiveContextTokens` is not larger than the
   output limit its calls get (`PROVIDER_DEFAULT_MAX_OUTPUT_TOKENS`, default 2 048: nothing would be left for the conversation), or a `reasoning` the model does not
   allow (a site model: `none` and its own levels; a provider model: `none` only unless it is flagged `reasoning`, then
   `none` and its `reasoningLevels`, every level when it lists none, every level but `max` through Chat Completions; with no model any level).
@@ -3325,7 +3325,7 @@ A provider is a person's own account at a model service, which their Agents can 
 Agent cannot be pointed at their provider (400).
 
 **Provider** (owner only): `{"id", "name", "baseUrl", "keyLast4", "endpoints": [{"protocol", "baseUrl", "override"}],
-"models": [{"name", "vision", "pdf", "reasoning", "contextTokens", "reasoningLevels"?, "reportedLevels"?, "tools"?, "reportedTools"?, "audioIn"?, "videoIn"?, "imageOut"?, "videoOut"?, "audioOut"?, "interface"?, "interfaceBy"?, "via"?, "basis"?, "unavailable"?, "declared"?, "learnedTools"?}]}`.
+"models": [{"name", "vision", "pdf", "reasoning", "contextTokens"?, "effectiveContextTokens", "reasoningLevels"?, "reportedLevels"?, "tools"?, "reportedTools"?, "audioIn"?, "videoIn"?, "imageOut"?, "videoOut"?, "audioOut"?, "interface"?, "interfaceBy"?, "via"?, "basis"?, "unavailable"?, "declared"?, "learnedTools"?}]}`.
 A provider has no `protocol` of its own any more: it has one to four **interfaces** (Interfaces, below). `baseUrl` is its
 main address as the form shows it; `endpoints` are its interfaces in the order `openai_chat`, `openai_responses`,
 `anthropic`, `gemini` (`ENDPOINT_ORDER`, `src/providers/interfaces.ts`), each with the address it is called at and
@@ -3363,7 +3363,10 @@ whether that address is its own (`override`).
   then; with `/v1` after it when it is not used as typed and ends in `/`, `/v1` or `/v1beta` (`rootUrl` takes that `/v1`
   off again); else as stored.
 - **Models**: at most 100; `name` 1–100 characters, one line, trimmed, unique within the provider; `vision`, `pdf` and
-  `reasoning` default to false and `contextTokens` (1 000–2 000 000) to `PROVIDER_DEFAULT_CONTEXT_TOKENS` (default 16 000).
+  `reasoning` default to false. Omit `contextTokens` (1 000–2 000 000) for automatic sizing. Only a number the owner gave
+  is stored and returned there. The read-only `effectiveContextTokens` gives that number, else the catalogue hint, else
+  the operator's override or the current quartile. Migration 135 clears every old 16 000 once (its Down restores nothing).
+  An owner entering 16 000 afterwards keeps it, like any other size.
   `reasoningLevels` (optional, only on a model flagged `reasoning`): the thinking levels it supports, 1–5 distinct ones of
   `low`, `medium`, `high`, `xhigh`, `max`, in that order; without it the model takes every level. (Stored with the
   models, in the provider's `models` JSON.) An Agent may use only a listed model that one of the provider's interfaces
@@ -4090,7 +4093,7 @@ gets. → 200 `{"siteModels": [{"id", "label", "tier": "free" | "paid", "vision"
 - `memoryCatchUp`: how far back turning an Agent's memory on again with `catchUp` may look in its groups (An Agent's
   memory): at most the last `days` days (`MEMORY.catchUpDays`), at most the latest `lines` lines of each group
   (`MEMORY.catchUpLines`) — what the client's question under 记忆 says.
-- `providerDefaults`: `PROVIDER_DEFAULT_CONTEXT_TOKENS` (a provider model's context when its owner gives none) and
+- `providerDefaults`: the provider fallback (operator override or current catalogue quartile) and
   `PROVIDER_DEFAULT_MAX_OUTPUT_TOKENS` (the output limit of every call to a provider model at reasoning `none`, to which
   a level adds its thinking allowance, Calling a model; a provider model's context must be larger).
 - Limit: 120 per minute, a budget of its own.
