@@ -414,7 +414,7 @@ describe("part 2: every alert carries the number", () => {
     const banners = to(token).map((r) => JSON.parse(r.body).aps);
     expect(banners.map((p) => p.alert.body).sort().join() === "1,2").toBe(true);
     expect(banners.every((p) => p.badge === 3 && p["thread-id"] === conversationId)).toBe(true);
-    expect(to(token).every((r) => r.headers["apns-collapse-id"] === undefined)).toBe(true);
+    expect(new Set(to(token).map((r) => r.headers["apns-collapse-id"])).size).toBe(2);
   });
 
   test("a waiting alert keeps only the latest preparation's badge: 5 000 repeated announcements folded into it, then it is made", async () => {

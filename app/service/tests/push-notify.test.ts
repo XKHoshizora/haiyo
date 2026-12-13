@@ -1,4 +1,4 @@
-import { generateKeyPairSync, randomBytes } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
 import net from "node:net";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { insertMessage, MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage } from "../src/messages/model.ts";
@@ -158,7 +158,7 @@ describe("what a push carries", () => {
     const r = requests()[0]!;
     expect(JSON.parse(unbadged(r.body))).toEqual({ aps: { alert: { title: "Haiyo", body: PUSH_BODY }, sound: "default", "thread-id": conversationId }, c: conversationId });
     expect(PUSH_BODY).toBe("你有新消息");
-    expect(r.headers["apns-collapse-id"]).toBeUndefined();
+    expect(r.headers["apns-collapse-id"]).toMatch(/^message:[\w-]{43}$/);
     const everything = JSON.stringify({ body: r.body, headers: r.headers });
     for (const canary of ["CANARY", "晚上见", "CanarySender", a.handle, a.id]) expect([canary, everything.includes(canary)]).toEqual([canary, false]);
     // The default (full): who, and what.
@@ -187,6 +187,35 @@ describe("what a push carries", () => {
     }
   });
 
+  test("a lost answer and a later announcement of the same message replace only its own banner", async () => {
+    const a = await signUp(app, "retry_sender");
+    const b = await signUp(app, "retry_reader");
+    const { conversationId } = await befriend(app, a, b);
+    await app.push.idle();
+    await phone(b);
+    fake.apns!.reset();
+    // The server saw the whole request before the connection broke. A key in the notifier
+    // cannot catch this second POST, nor a fresh announcement after the first send finished.
+    const text = randomBytes(8).toString("hex");
+    const post = () => db.tx((t) => insertMessage(t, conversationId, a.id, "text", { text }, null));
+    const first = await post();
+    const announce = async (message: StoredMessage) => {
+      app.deps.conversations.publish({ messages: [message], conversations: [] }, app.log);
+      await app.push.idle();
+    };
+    fake.apns!.answer("reset");
+    await announce(first);
+    expect(requests().length).toBe(2);
+    await announce(first);
+    await announce(await post());
+    expect(requests().length).toBe(4);
+    expect(requests().every((r) => JSON.parse(r.body).aps["thread-id"] === conversationId)).toBe(true);
+    const ids = requests().map((r) => r.headers["apns-collapse-id"]);
+    const expected = `message:${createHash("sha256").update(first.id).digest("base64url")}`;
+    expect(ids.slice(0, 3).every((id) => id === expected)).toBe(true);
+    expect(typeof ids[3] === "string" && ids[3] !== expected && Buffer.byteLength(ids[3]) <= 64).toBe(true);
+  });
+
   test("each message has its own banner and the messages of one chat stay in one thread", async () => {
     const a = await signUp(app, "two_convs_a");
     const b = await signUp(app, "two_convs_b");
@@ -199,7 +228,7 @@ describe("what a push carries", () => {
     await say(a, conv, "two");
     await say(a, direct, "three");
     expect(requests().map((r) => JSON.parse(r.body).aps["thread-id"])).toEqual([direct, conv, direct]);
-    expect(requests().every((r) => r.headers["apns-collapse-id"] === undefined)).toBe(true);
+    expect(new Set(requests().map((r) => r.headers["apns-collapse-id"])).size).toBe(3);
   });
 });
 

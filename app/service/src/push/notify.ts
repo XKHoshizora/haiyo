@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { FastifyBaseLogger } from "fastify";
 import { PRODUCT_NAME } from "../brand.ts";
 import type { Config } from "../config.ts";
@@ -393,7 +394,7 @@ interface PushKind<T extends Phone> {
  * marker can cancel it. A later line from a blocked sender, from the reader or after a departure cannot
  * keep a read alert alive. An errand card has its own recipient rule and still uses the current own chat.
  */
-type MessageTarget = Phone & { conversationId: string; pushSeq: number; membershipId: string; sourceId?: string | null };
+type MessageTarget = Phone & { conversationId: string; pushSeq: number; membershipId: string; sourceId?: string | null; messageId?: string };
 
 /** The read that cancels a message after a probe and at each send attempt. The parameters are the
  * original membership id and this message's seq, immediately after the phone's own parameters.
@@ -408,15 +409,19 @@ const notRead = (n: number, t: MessageTarget): string =>
 
 /**
  * A message gets a banner of its own, even if the previous message is still waiting on a ping.
- * Keep the conversation as the thread only. APNs would replace an earlier banner with the same
- * collapse id. Only a repeat announcement of the very same message joins a send in flight.
+ * Keep the conversation as the thread only. APNs may have taken the first POST even when we
+ * never heard its answer. Give every attempt and later announcement of this one message the
+ * same collapse id. Hash the stored bigint as text so the counter stays off the wire and two
+ * ids beyond JavaScript's safe integers stay distinct. The prefix and digest take 51 of 64 bytes.
+ * Only ordinary messages carry this id. An errand notice shares the read check and keeps its
+ * own rules for which notices ring.
  * A departure, removal or change of seat after posting does not withdraw it. Look only for a
  * read on the original stay, even if it has ended. The join marker of a later stay is not a read.
  */
 const MESSAGE_PUSH: PushKind<MessageTarget> = {
   key: (t) => `${t.conversationId}:${t.pushSeq}`,
   badgeKey: (t) => t.conversationId,
-  collapseId: () => undefined,
+  collapseId: (t) => t.messageId === undefined ? undefined : `message:${createHash("sha256").update(t.messageId).digest("base64url")}`,
   payload: (t, badge) => pushPayload(t.conversationId, undefined, badge),
   alert: (db, read, t, detail) => namedMessage(db, read, t.principalId, t.conversationId, t.pushSeq, detail),
   withAlert: (t, alert, badge) => pushPayload(t.conversationId, alert, badge),
@@ -447,9 +452,9 @@ const ERRAND_PUSH: PushKind<MessageTarget> = {
 async function messageTargets(db: Db, messages: StoredMessage[]): Promise<MessageTarget[]> {
   // A report arrives as text. Take just the thread reference that errands/deliver.ts stored with
   // it, also when the sweep announces it again. No part of the report itself goes to this lookup.
-  const { rows } = await db.query<PhoneRow & { conversation_id: string; push_seq: string; membership_id: string; source_id: string | null }>(
-    `select distinct on (m.conversation_id, d.id, m.seq) ${PHONE_COLUMNS}, m.conversation_id, m.seq as push_seq, r.id as membership_id, m.source_id
-       from jsonb_to_recordset($1::jsonb) as m (conversation_id uuid, seq bigint, sender_id uuid, seats uuid[], mentioned uuid[], source_id uuid)
+  const { rows } = await db.query<PhoneRow & { message_id: string; conversation_id: string; push_seq: string; membership_id: string; source_id: string | null }>(
+    `select distinct on (m.conversation_id, d.id, m.seq) ${PHONE_COLUMNS}, m.message_id, m.conversation_id, m.seq as push_seq, r.id as membership_id, m.source_id
+       from jsonb_to_recordset($1::jsonb) as m (message_id text, conversation_id uuid, seq bigint, sender_id uuid, seats uuid[], mentioned uuid[], source_id uuid)
        join principals snd on snd.id = m.sender_id
        join memberships r on r.id = any(coalesce(m.seats, ${alertSeatsSql}))
        join push_devices d on d.principal_id = r.principal_id
@@ -459,11 +464,11 @@ async function messageTargets(db: Db, messages: StoredMessage[]): Promise<Messag
         and not ${blockedEitherWay("r.principal_id", "coalesce(snd.owner_id, snd.id)")}
       order by m.conversation_id, d.id, m.seq`,
     [JSON.stringify(messages.map((m) => ({
-      conversation_id: m.conversationId, seq: m.seq, sender_id: m.senderId, seats: m.alertSeats, mentioned: m.mentions?.map((call) => call.id) ?? [],
+      message_id: m.id, conversation_id: m.conversationId, seq: m.seq, sender_id: m.senderId, seats: m.alertSeats, mentioned: m.mentions?.map((call) => call.id) ?? [],
       source_id: m.body.report === true ? (m.body.errand as { conversationId?: string } | undefined)?.conversationId : undefined,
     })))],
   );
-  return rows.map((r) => ({ ...phoneOf(r), conversationId: r.conversation_id, pushSeq: Number(r.push_seq), membershipId: r.membership_id, sourceId: r.source_id }));
+  return rows.map((r) => ({ ...phoneOf(r), messageId: r.message_id, conversationId: r.conversation_id, pushSeq: Number(r.push_seq), membershipId: r.membership_id, sourceId: r.source_id }));
 }
 
 type GroupTarget = MessageTarget & { removed: boolean; actorId: string };

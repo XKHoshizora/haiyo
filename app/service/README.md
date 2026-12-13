@@ -6386,7 +6386,9 @@ counters' line), never logged with a name, a text or an id. Whispers are never m
 The cut is by what a person sees (grapheme clusters: never inside an emoji sequence, a flag or a letter's marks): a name at 40,
 a title at 60, the whole body — its prefix included — at 120, then 「…」; each also bounded in bytes, so every payload stays
 under APNs' 4 KB. Headers: `apns-topic` (the bundle id),
-`apns-push-type: alert`, `apns-priority: 10`, no `apns-collapse-id` on messages, `apns-expiration` (a day: an older push is no news). The badge is not read
+`apns-push-type: alert`, `apns-priority: 10`, `apns-expiration` (a day: an older push is no news). A message's
+`apns-collapse-id` is `message:` followed by the base64url SHA-256 digest of its stored id as decimal text. A retry
+after a lost answer replaces just that banner. Other messages stack under the conversation's `thread-id`. The badge is not read
 then: it is the number read while the push was prepared (The number, above), put in at each attempt if it is there.
 
 **Requests.** A request that newly waits for a person's answer is pushed to that person's phones: a friend request
