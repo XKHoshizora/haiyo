@@ -388,8 +388,10 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
         reads.publish({ conversationId: req.params.id, principalId: me.id, seq: marked.readSeq }, req.log);
       }
       // The number on my phones' icon may be lower now: they are corrected a little later (push/notify.ts), all but this session's.
+      // Only a speaker reading above their attention floor contributes to that number (sync/unread.ts): an observer reading a watched
+      // group or pair, or a promoted member reading pre-promotion history, cannot lower it.
       // The read has committed: nothing of that can fail it.
-      if (marked.readSeq > marked.previous) {
+      if (marked.role === "speaker" && marked.readSeq > Math.max(marked.previous, marked.attentionAfterSeq)) {
         try {
           app.push.badgeMayHaveChanged(me.id, me.sessionId);
         } catch (err) {

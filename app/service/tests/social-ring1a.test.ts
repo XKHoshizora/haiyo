@@ -448,6 +448,9 @@ describe("I1a.6: the switch off leaves groups byte for byte as they are, and ref
       expect(made.status).toBe(201);
       const g = made.json.id as string;
       expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: y.id })).status).toBe(201);
+      // Let the group-creation (seq 1) and add-member (seq 2) fan-outs finish before opening the sockets;
+      // otherwise under DB load a newly connected socket can catch those setup notices on one round and not the other.
+      await app.realtime.idle();
       const sockets = [await connect(app, owner), await connect(app, v)];
       const from = gateway.calls.length;
       await say(v, g, "@sw_same_y 周三有空吗");

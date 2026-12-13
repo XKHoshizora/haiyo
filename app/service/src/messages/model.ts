@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { PRODUCTS } from "../agents/external/kind.ts";
 import { REASONING_LEVELS } from "../config.ts";
-import { alertSeatsSql } from "../conversations/attention.ts";
+import { currentAlertSeatsSql } from "../conversations/attention.ts";
 import type { Tx } from "../db.ts";
 import type { LineCode } from "../errands/types.ts";
 
@@ -525,7 +525,7 @@ export async function insertMessage(
   // anything, a person could already be watching instead of participating, on the very same stay.
   // Keep just the eligible membership ids on the event, in the insert's own statement. Phone ownership,
   // blocks, presence, the badge and what the alert may show are still read by the notifier.
-  const returning = countsForPush({ kind, body }) ? `${MESSAGE_COLUMNS}, ${alertSeatsSql} as alert_seats` : MESSAGE_COLUMNS;
+  const returning = countsForPush({ kind, body }) ? `${MESSAGE_COLUMNS}, ${currentAlertSeatsSql} as alert_seats` : MESSAGE_COLUMNS;
   const { rows } = await t.query<MessageRow & { alert_seats?: string[] }>(
     // A person's send stores its request's fingerprint in the same statement (design 2026-12-01 §4.3); every other caller's text is unchanged.
     fingerprint === null

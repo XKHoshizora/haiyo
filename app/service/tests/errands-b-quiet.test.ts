@@ -127,13 +127,19 @@ const BEFORE: Record<string, Counted> = {
  * change of text — changes the set.
  */
 const BEFORE_SHAPES: Record<string, string> = {
-  own: "f7a032b05efa902f",
-  ownTool: "7a8e5885d314b2a5",
-  ownAsk: "f7a032b05efa902f",
-  group: "e305e5cf49553260",
-  social: "67bed407a37b8994",
+  // 2026-12-13 (hardening): statement and lock counts are unchanged across every scenario; only two statements'
+  // TEXT changed on the send/reply paths — `messages/model.ts` `insertMessage`'s `alert_seats` seats clause
+  // (`ms.left_seq is null` via `currentAlertSeatsSql` so Postgres uses `memberships_one_current` under the
+  // conversation lock) and `messages/read.ts` `markRead`'s CTE and `returning` clause (also selecting and
+  // returning `prev.role, prev.attention_after_seq` so badge corrections key on the seat, not conversation
+  // type). `pause` and `socialOff` run neither statement and keep their fingerprints unchanged.
+  own: "e3fb410257336b60",
+  ownTool: "11a790255c2b79ce",
+  ownAsk: "e3fb410257336b60",
+  group: "583ddcf840fbd8d1",
+  social: "bbd1d7c7902bcf20",
   pause: "3f614528c090573a",
-  interjection: "7e77e9dc027f274d",
+  interjection: "3831e88964d92be8",
   socialOff: "64031ddbc4b8d7c7",
 };
 /**

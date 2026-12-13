@@ -614,6 +614,57 @@ describe("what is pushed and to whom", () => {
     await say(a, conv, "anyone?");
     expect(requests()).toEqual([]);
   });
+
+  test("insertMessage scans only current stays via the partial index even when a group has many past stays", async () => {
+    const a = await signUp(app, "past_a");
+    const b = await signUp(app, "past_b");
+    const c = await signUp(app, "past_c");
+    const conv = await group(app, a, "群聊", [b, c]);
+    // Drain the group-creation fan-out before taking an index rebuild lock on `memberships`.
+    await app.realtime.idle();
+    await app.push.idle();
+    // Seed many ended stays in this conversation and rebuild/analyze `memberships` indexes: the
+    // shared test database cleans tables with DELETE (never TRUNCATE), and B-tree indexes never
+    // shrink `relpages` on DELETE, so without REINDEX the wider two-column partial index
+    // `memberships_one_current` `(conversation_id, principal_id)` can retain more physical pages
+    // from prior tests than the narrower `memberships_conversation_idx` `(conversation_id)` and
+    // look more expensive in `genericcostestimate` when only a few conversations exist.
+    await db.query(
+      `insert into memberships (conversation_id, principal_id, role, joined_seq, left_seq)
+       select $1, $2, 'speaker', 0, 1 from generate_series(1, 2000)`,
+      [conv, c.id],
+    );
+    await db.query("reindex table memberships");
+    await db.query("analyze memberships");
+    const indexes: string[] = [];
+    const walk = (node: Record<string, unknown>): void => {
+      if (node["Relation Name"] === "memberships" && typeof node["Index Name"] === "string") indexes.push(node["Index Name"]);
+      if (typeof node["Index Name"] === "string" && node["Index Name"].startsWith("memberships_") && !indexes.includes(node["Index Name"])) {
+        indexes.push(node["Index Name"]);
+      }
+      for (const child of (node["Plans"] as Array<Record<string, unknown>> | undefined) ?? []) walk(child);
+    };
+    const message = await db.tx(async (t) => {
+      let captured: { text: string; params: unknown[] } | null = null;
+      const spy = {
+        query: (text: string, params: unknown[] = []) => {
+          captured = { text, params };
+          return t.query(text, params);
+        },
+      } as unknown as Parameters<typeof insertMessage>[0];
+      const inserted = await insertMessage(spy, conv, a.id, "text", { text: "ping" }, null);
+      await t.query("set local enable_seqscan = off");
+      const { rows } = await t.query<{ "QUERY PLAN": Array<{ Plan: Record<string, unknown> }> }>(
+        `explain (format json) ${captured!.text}`,
+        captured!.params,
+      );
+      walk(rows[0]!["QUERY PLAN"][0]!.Plan);
+      return inserted;
+    });
+    expect(indexes).toContain("memberships_one_current");
+    expect(indexes).not.toContain("memberships_conversation_idx");
+    expect(message.alertSeats).toHaveLength(2);
+  });
 });
 
 describe("what APNs answers, and what is logged", () => {

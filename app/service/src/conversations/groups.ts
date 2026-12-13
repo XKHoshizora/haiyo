@@ -245,7 +245,16 @@ export async function removeMember(
   // A person who left can no longer read what was said here: `personLeft`, whose whispers elsewhere that point here are
   // found and pushed to her after commit, on her own queue (sync/hub.ts `pushWhispersPointingInto`) — nothing of hers is
   // read here, so nothing of this transaction's time depends on her whispers.
-  return { change: { messages, conversations: [{ conversationId, principalIds: members.map((m) => m.principalId) }] }, ended, whispers, personLeft: agent ? null : targetId, droppedAvatar };
+  return {
+    change: {
+      messages,
+      conversations: [{ conversationId, principalIds: members.map((m) => m.principalId), ...(agent ? {} : { seatChanged: [targetMembership.principalId] }) }],
+    },
+    ended,
+    whispers,
+    personLeft: agent ? null : targetId,
+    droppedAvatar,
+  };
 }
 
 /** Only the creator renames. Renaming to the current title changes nothing and announces nothing. */

@@ -91,11 +91,30 @@ describe("the main list and the unread total", () => {
       const s = M.applySync(M.initial(), syncOf([old], [wire(id, 4, ANN)], PEOPLE));
       const again = entry(id, "observer", { joinedSeq: 8, attentionAfterSeq: 8, seatVersion: 1, lastSeq: 9, readSeq: 8, unread: 0, watchSeq: 0 });
       const back = notice(id, 9, "", { event: "member_joined", actorId: ANN, principalId: ME_ID });
-      for (const returned of [M.applySync(s, syncOf([again], [back], PEOPLE)), M.applyCatchup(s, { messages: [back] }).state]) {
-        expect(returned.messages[id].map((m) => m.seq)).toEqual([9]);
-        expect(returned.conversations[id]).toMatchObject({ joinedSeq: 8, seatVersion: 1, unread: 0, watchSeq: 0 });
-        expect(returned.stays[id]).toBe(1);
-      }
+      const fromSync = M.applySync(s, syncOf([again], [back], PEOPLE));
+      expect(fromSync.messages[id].map((m) => m.seq)).toEqual([9]);
+      expect(fromSync.conversations[id]).toMatchObject({ joinedSeq: 8, seatVersion: 1, unread: 0, watchSeq: 0 });
+      expect(fromSync.stays[id]).toBe(1);
+      const fromCatchup = M.applyCatchup(s, { messages: [back] }).state;
+      expect(fromCatchup.messages[id].map((m) => m.seq)).toEqual([9]);
+      expect(fromCatchup.conversations[id]).toMatchObject({ joinedSeq: 1, attentionAfterSeq: 8, seatVersion: 1, unread: 0, watchSeq: 0 });
+      expect(fromCatchup.stays[id]).toBe(1);
+    });
+
+    it(`catch-up before sync on a missed leave and rejoin leaves joinedSeq to sync so earlier drafts and failed sends go (${type})`, () => {
+      const id = sid(1);
+      const old = entry(id, "observer", { unread: 0, watchSeq: 4 });
+      let s = M.applySync(M.initial(), syncOf([old], [wire(id, 4, ANN)], PEOPLE));
+      s = M.setDraft(s, id, "old stay draft");
+      s = M.markFailed(M.markSending(s, { clientTxn: "old-fail", conversationId: id, text: "old failed", at: 1 }), "old-fail", { code: "network_error", reason: null });
+      const back = notice(id, 9, "", { event: "member_joined", actorId: ANN, principalId: ME_ID });
+      const again = entry(id, "observer", { joinedSeq: 8, attentionAfterSeq: 8, seatVersion: 1, lastSeq: 9, readSeq: 8, unread: 0, watchSeq: 0 });
+      const caught = M.applyCatchup(s, { messages: [back] }).state;
+      expect(caught.conversations[id]).toMatchObject({ joinedSeq: 1, attentionAfterSeq: 8, seatVersion: 1, unread: 0, watchSeq: 0 });
+      const synced = M.applySync(caught, syncOf([again], [back], PEOPLE));
+      expect(synced.conversations[id]).toMatchObject({ joinedSeq: 8, seatVersion: 1, unread: 0, watchSeq: 0 });
+      expect(synced.drafts[id]).toBeUndefined();
+      expect(synced.pending["old-fail"]).toBeUndefined();
     });
 
     it(`a message ahead of the new seat's snapshot counts once even when its push already arrived (${type})`, () => {
@@ -163,6 +182,26 @@ describe("the main list and the unread total", () => {
       s = M.applyConversation(s, member); // The older answer cannot bring back a number.
       expect(row()).toMatchObject({ unread: 0, hasNew: true });
       expect(s.messages[id].map((m) => m.seq)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    });
+
+    it(`a watcher keeps the quiet mark when an optimistic read fails after a snapshot arrived in between (${type})`, () => {
+      const id = sid(1);
+      const base = entry(id, "observer", { readSeq: 4, unread: 0, watchSeq: 0 });
+      let s = M.applySync(M.initial(), syncOf([base], [wire(id, 4, ANN)], PEOPLE));
+      s = M.applyMessage(s, wire(id, 5, ANN)).state;
+      expect(toView(s).convs[id]).toMatchObject({ unread: 0, hasNew: true });
+      s = M.markReading(s, id, 5);
+      expect(toView(s).convs[id].hasNew).toBe(false);
+      // Both snapshots arrive behind the pushed fifth message while the read is still in flight:
+      // full sync, and a seat refresh that carries the watcher role forward on a newer version.
+      const synced = M.applySync(s, syncOf([base], [wire(id, 4, ANN)], PEOPLE));
+      const seat = M.applyConversation(s, { ...base, seatVersion: 3 });
+      for (const mid of [synced, seat]) {
+        expect(toView(mid).convs[id]).toMatchObject({ unread: 0, hasNew: false });
+        const failed = M.markReadDone(mid, id, null);
+        expect(failed.conversations[id]).toMatchObject({ readSeq: 4, serverReadSeq: 4, watchSeq: 5, unread: 0 });
+        expect(toView(failed).convs[id]).toMatchObject({ unread: 0, hasNew: true });
+      }
     });
   }
 

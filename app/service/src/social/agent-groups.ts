@@ -211,6 +211,7 @@ async function removeGroupMember(t: Tx, actor: string, id: string, agentId: stri
   const last = !rest.some((m) => m.ownerId === member.ownerId);
   const next = last && member.ownerId === c.creatorId ? rest[0]?.ownerId ?? null : null;
   const result = await changeAudience(t, id, agents.map((m) => m.principalId), owners, agentId);
+  if (last && member.ownerId && result.conversations[0]) result.conversations[0].seatChanged = [member.ownerId];
   const notice = await appendSystem(t, id, member.ownerId === actor
     ? { event: "member_left", actorId: actor, principalId: agentId, newCreatorId: next }
     : { event: "member_removed", actorId: actor, principalId: agentId });

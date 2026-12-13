@@ -229,6 +229,31 @@ describe("a group", () => {
     expect(graphemes(p.group!.name).length).toBeLessThanOrEqual(101);
     expect(p.group!.name).toBe(p.aps.alert.title);
   });
+
+  test("group alerts count speaking seats only and treat an agent_groups group as a group with active mentions", async () => {
+    const a = await signUp(app, "na_seat_a");
+    const b = await signUp(app, "na_seat_b");
+    const c = await signUp(app, "na_seat_c");
+    const g = await group(app, a, "混合群", [b, c]);
+    // Make c a watching owner (observer): only a and b hold speaking seats.
+    await db.query("update memberships set role = 'observer', seat_version = 2 where conversation_id = $1 and principal_id = $2", [g, c.id]);
+    const tb = await phone(b);
+    await app.push.idle();
+    fake.apns!.reset();
+    await posted(g, a.id, { text: "先测普通群" });
+    expect(parsed(tb)[0]!.group).toEqual({ name: "混合群", members: 2 });
+
+    // Exercise the stored agent_groups shape (type agent_social with an agent_groups row) and a mention to speaker b.
+    await db.query("update conversations set type = 'agent_social' where id = $1", [g]);
+    await db.query("insert into agent_groups (conversation_id) values ($1)", [g]);
+    fake.apns!.reset();
+    const typed = `@${b.handle}`;
+    await posted(g, a.id, { text: `${typed} 看这个` }, { mentions: [{ id: b.id, start: 0, length: typed.length }] });
+    const p = parsed(tb)[0]!;
+    expect(p.aps.alert).toEqual({ title: "混合群", body: "na_seat_a：@na_seat_b 看这个" });
+    expect(p.group).toEqual({ name: "混合群", members: 2 });
+    expect(p.mention).toBe(true);
+  });
 });
 
 describe("a question card (an errand to a person)", () => {

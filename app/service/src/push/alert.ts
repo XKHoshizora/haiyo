@@ -165,15 +165,25 @@ export async function namedMessage(q: Queryable, read: ReadConfig, readerId: str
   // A block either way between the reader and the sender — an Agent's own, or its owner's (as agents/runs.ts and the push's targets
   // read an Agent's) — read now: nothing of the sender then, as before this setting existed (today's payload). The reader's own 备注名
   // for the sender (`remark`) beside it, when the table is there.
-  const remarks = await remarksThere(q);
-  const facts = await q.query<SenderRow & { type: string; title: string | null; blocked: boolean; sender_avatar: string | null; group_avatar: string | null; members: number | null }>(
-    `select c.type, c.title, p.display_name, p.handle, p.kind, o.display_name as owner_name${remarkColumn(remarks, "p", "$3::uuid")},
+  // Check both optional tables in one cheap statement (a pre-123 rollback schema has neither
+  // `contact_remarks` nor `agent_groups`, and querying a missing table would abort a caller's tx).
+  // A group may be stored as `type = 'group'` or as `agent_social` with an `agent_groups` row; its
+  // member count is speaking seats only (watching owners hold observer seats and are not members).
+  const { rows: schema } = await q.query<{ remarks: boolean; groups: boolean }>(
+    "select to_regclass('contact_remarks') is not null as remarks, to_regclass('agent_groups') is not null as groups",
+  );
+  const remarks = schema[0]?.remarks === true;
+  const isGroupSql = schema[0]?.groups === true
+    ? "(c.type = 'group' or exists (select 1 from agent_groups ag where ag.conversation_id = c.id))"
+    : "(c.type = 'group')";
+  const facts = await q.query<SenderRow & { type: string; is_group: boolean; title: string | null; blocked: boolean; sender_avatar: string | null; group_avatar: string | null; members: number | null }>(
+    `select c.type, ${isGroupSql} as is_group, c.title, p.display_name, p.handle, p.kind, o.display_name as owner_name${remarkColumn(remarks, "p", "$3::uuid")},
             ${blockedEitherWay("$3::uuid", "p.id, coalesce(p.owner_id, p.id)")} as blocked,
             case when exists (select 1 from agents da where da.principal_id = p.id and da.deleted_at is not null) then null else p.avatar_key end as sender_avatar,
-            case when c.type = 'group' and c.closed_at is null
+            case when ${isGroupSql} and c.closed_at is null
                   and exists (select 1 from memberships rm where rm.conversation_id = c.id and rm.principal_id = $3 and rm.left_seq is null)
                  then c.avatar_key end as group_avatar,
-            case when c.type = 'group' then (select count(*)::int from memberships cm where cm.conversation_id = c.id and cm.left_seq is null) end as members
+            case when ${isGroupSql} then (select count(*)::int from memberships cm where cm.conversation_id = c.id and cm.left_seq is null and cm.role = 'speaker') end as members
        from conversations c
        join principals p on p.id = $2
        left join principals o on o.id = p.owner_id
@@ -188,7 +198,7 @@ export async function namedMessage(q: Queryable, read: ReadConfig, readerId: str
   // contract's bound for `from.name`; a name is cut at 40 already, so only a name with its handle added can reach it).
   const fromName = (name: string): string => cutText(name, PUSH_FROM_CHARS, false, PUSH_FROM_BYTES);
   const who = fromName(shownName(f.remark ?? f.display_name, f.handle));
-  const groupName = f.type === "group" && f.title ? shownTitle(f.title) : "";
+  const groupName = f.is_group && f.title ? shownTitle(f.title) : "";
   const title = groupName || who;
   const prefix = groupName ? `${who}：` : "";
 
@@ -198,18 +208,18 @@ export async function namedMessage(q: Queryable, read: ReadConfig, readerId: str
 
   const fromAgent = f.kind === "agent";
   // A question card: what the reader's wire draws as one (web state/question.js `isQuestionCard`, data/personErrand.js `openingOf`): an
-  // Agent's text of a social conversation, no report, carrying `errand: { id }` — which the wire gives only to X's opening of a person
+  // Agent's text of a social pair conversation, no report, carrying `errand: { id }` — which the wire gives only to X's opening of a person
   // errand (messages/read.ts: tagged with the errand it names). Named as the posted card names them (`questionNames`).
-  const question = f.type === "agent_social" && fromAgent && wire.kind === "text" && wire.report !== true && typeof wire.errand?.id === "string" ? wire.errand.id : null;
+  const question = f.type === "agent_social" && !f.is_group && fromAgent && wire.kind === "text" && wire.report !== true && typeof wire.errand?.id === "string" ? wire.errand.id : null;
   const asked = question === null ? null : await questionNames(q, conversationId, readerId, question, { agent: f.display_name, owner: f.owner_name });
   const opening = asked ? cutText(asked.owner, PUSH_NAME_CHARS, false, PUSH_NAME_BYTES) : "";
   const askedBy = asked ? fromName(shownName(asked.agent, f.handle)) : "";
   if (asked && (!opening || !askedBy)) return null;
 
-  // A mention as the reader's app draws it (data/viewmodel.js `messageView`): in an Agent's social conversation (an errand's thread S:
-  // what is said there is drawn inert) and in a report (转述) as it was written; elsewhere `@` and the name of a member of this
-  // conversation now, as written when it is no member (never looked up among everyone).
-  const inert = f.type === "agent_social" || wire.report === true;
+  // A mention as the reader's app draws it (data/viewmodel.js `messageView`): in a social pair conversation (an errand's thread S or
+  // friend pair: what is said there is drawn inert) and in a report (转述) as it was written; in any group — `type = 'group'` or
+  // `agent_groups` — `@` and the name of a member of this conversation now, as written when it is no member (never looked up among everyone).
+  const inert = (f.type === "agent_social" && !f.is_group) || wire.report === true;
   // Who it names (NOTIF-AV): the sender — a question card's Agent, by the name its card says —, the group, and whether the reader is mentioned.
   const named = (alert: Alert, keep: string): NamedAlert => ({
     ...alert,

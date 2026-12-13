@@ -9,14 +9,25 @@ export const attentionAfterSql = (seat: "me" | "ms"): string =>
 
 export const unreadAfterSql = (seat: "me" | "ms"): string => `greatest(${seat}.read_seq, ${attentionAfterSql(seat)})`;
 
-/** Only the stays, never the phones or any part of the message. The same predicate also serves a
- * stored message announced without the insert result (for example a recovered post). The exit notice
- * ends a stay, and cannot itself ring. A later stay must never stand in for the one that saw the post. */
-export const alertSeatsSql = `array(
+const alertSeats = (stay: string): string => `array(
   select ms.id from memberships ms join principals p on p.id = ms.principal_id and p.kind = 'human'
    where ms.conversation_id = m.conversation_id and ms.principal_id <> m.sender_id
-     and ms.role = 'speaker' and m.seq > ${unreadAfterSql("ms")} and (ms.left_seq is null or m.seq <= ms.left_seq)
+     and ms.role = 'speaker' and m.seq > ${unreadAfterSql("ms")} and ${stay}
 )`;
+
+/**
+ * Current stays only, for `insertMessage` under the conversation lock: `m.seq` is newly allocated
+ * past every ended stay's `left_seq`, so `ms.left_seq is null` is exact and lets Postgres use the
+ * partial index `memberships_one_current` instead of scanning past stays while holding the lock.
+ */
+export const currentAlertSeatsSql = alertSeats("ms.left_seq is null");
+
+/**
+ * Fallback for a stored message announced without the insert result (for example a recovered post),
+ * where someone who held a seat at `m.seq` may have left since. The exit notice ends a stay, and
+ * cannot itself ring. A later stay must never stand in for the one that saw the post.
+ */
+export const alertSeatsSql = alertSeats("(ms.left_seq is null or m.seq <= ms.left_seq)");
 
 /** As with the seat's floor, a reading on an older schema (138 taken back) means the old behaviour.
  * A mute never changes whether something is unread inside the chat. It changes only what rings and

@@ -722,7 +722,10 @@ export function registerAgentRoutes(
           for (const id of (interrupted as { errands?: string[] }).errands ?? []) app.deps.errands.afterCommit(id);
         }
         if (changed) {
-          conversations.publish({ messages: [], conversations: [{ conversationId: agent.conversationId, principalIds: [me.id] }] }, req.log);
+          conversations.publish(
+            { messages: [], conversations: [{ conversationId: agent.conversationId, principalIds: [me.id], ...("deleted" in change ? { seatChanged: [me.id] } : {}) }] },
+            req.log,
+          );
           app.realtime.pushAgentChanged(me.id, agent.id);
         }
         pushWhispers(app.realtime, whispers);

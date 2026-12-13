@@ -385,15 +385,20 @@ function afterRead(conv, list, state, oldRead, newRead) {
  * A page around a search hit can beat the socket, even across a gap. When a push or my own send fills
  * that gap, advance also passes the messages already here. Their pushes will be duplicates. Walk back
  * through just that part of the sorted list, leaving out anything the seat's snapshot already counted.
+ * For a watcher, compare against `serverReadSeq` and only move `watchSeq` forward: the list already
+ * hides the mark while an optimistic `readSeq` is in flight (`watchSeq > readSeq`), and recording the
+ * newest unconfirmed change ensures a failed read after an intervening snapshot still brings it back.
  */
 function countArrivals(conv, list, state, after) {
   const floor = Math.max(after, conv.countedThrough ?? 0);
   if (conv.position <= floor) return;
+  const watching = watchesGroup(conv);
+  const read = watching ? conv.serverReadSeq : conv.readSeq;
   for (let i = list.length - 1; i >= 0 && list[i].seq > floor; i--) {
     const m = list[i];
-    if (m.seq > conv.position || !asksForAttention(conv, m, state, conv.readSeq)) continue;
-    if (watchesGroup(conv)) {
-      conv.watchSeq = m.seq;
+    if (m.seq > conv.position || !asksForAttention(conv, m, state, read)) continue;
+    if (watching) {
+      conv.watchSeq = Math.max(conv.watchSeq ?? 0, m.seq);
       return;
     }
     conv.unread++;
@@ -945,7 +950,10 @@ function settleFailedAlbums(state, conversationId) {
  * Applies a `POST /api/sync/catchup` answer: drops the `gone` conversations and appends each
  * conversation's continuation, advancing the position message by message. Within one stay the
  * continuation starts at position + 1; a later start means I was removed and added again while away,
- * so what is held from before it belongs to the earlier stay and is dropped.
+ * so what is held from before it belongs to the earlier stay and is dropped. Leave `joinedSeq` to
+ * `/api/sync` (sync.js requests one whenever a stay counter moves): advancing it here would hide the
+ * new stay from `applySync`'s `entry.joinedSeq > prev.joinedSeq` check and leave the earlier stay's
+ * drafts and failed sends behind.
  */
 export function applyCatchup(state, response) {
   let next = state;
@@ -955,11 +963,11 @@ export function applyCatchup(state, response) {
     if (!conv || wire.seq <= conv.position) continue;
     if (wire.seq > conv.position + 1) {
       const later = (next.messages[conv.id] ?? []).filter((m) => m.seq >= wire.seq);
-      const joinedSeq = wire.seq - 1;
+      const from = wire.seq - 1;
       const fresh = groupSeat(conv) ? {
-        joinedSeq, attentionAfterSeq: joinedSeq, seatVersion: 1, readSeq: 0, serverReadSeq: 0, unread: 0, muted: false, unreadMentions: 0, hiddenUnread: null, watchSeq: 0, countedThrough: 0,
+        attentionAfterSeq: from, seatVersion: 1, readSeq: 0, serverReadSeq: 0, unread: 0, muted: false, unreadMentions: 0, hiddenUnread: null, watchSeq: 0, countedThrough: 0,
       } : {};
-      next = startNewStay(putConversation(next, { ...conv, ...fresh, position: joinedSeq, hasOlder: false }, later), conv.id);
+      next = startNewStay(putConversation(next, { ...conv, ...fresh, position: from, hasOlder: false }, later), conv.id);
     }
     next = applyMessage(next, wire, { pushed: false }).state;
   }
@@ -1587,12 +1595,27 @@ export function markReadDone(state, conversationId, confirmed) {
   return putConversation(state, backToConfirmedRead({ ...conv, readsInFlight }, state));
 }
 
-/** The shown read marker falls back to the one the service confirmed; what it covered counts as unread again. */
+/**
+ * The shown read marker falls back to the one the service confirmed; what it covered counts as unread
+ * again. For a watcher, keep `watchSeq` at least as high as both what was held (which may predate the
+ * held window) and any held change covered by the failed read, so the quiet mark returns either way.
+ */
 function backToConfirmedRead(conv, state) {
   if (conv.readSeq <= conv.serverReadSeq) return conv;
   const list = state.messages[conv.id] ?? [];
+  if (watchesGroup(conv)) {
+    let watchSeq = conv.watchSeq ?? 0;
+    for (let i = list.length - 1; i >= 0 && list[i].seq > conv.serverReadSeq; i--) {
+      const m = list[i];
+      if (m.seq <= conv.readSeq && m.seq <= conv.position && asksForAttention(conv, m, state, conv.serverReadSeq)) {
+        watchSeq = Math.max(watchSeq, m.seq);
+        break;
+      }
+    }
+    return { ...conv, readSeq: conv.serverReadSeq, watchSeq };
+  }
   const held = conv.hiddenUnread?.since === conv.serverReadSeq ? conv.hiddenUnread : null;
-  const again = held || watchesGroup(conv) ? [] : list.filter((m) => m.seq <= conv.readSeq && asksForAttention(conv, m, state, conv.serverReadSeq));
+  const again = held ? [] : list.filter((m) => m.seq <= conv.readSeq && asksForAttention(conv, m, state, conv.serverReadSeq));
   return {
     ...conv, readSeq: conv.serverReadSeq, unread: conv.unread + (held?.unread ?? again.length),
     ...(conv.muted ? { hiddenUnread: null, unreadMentions: conv.unreadMentions + (held?.mentions ?? again.filter((m) => callsMe(m, state)).length) } : {}),
