@@ -586,13 +586,21 @@ describe("what is pushed and to whom", () => {
     const b = await signUp(app, "past_b");
     const c = await signUp(app, "past_c");
     const conv = await group(app, a, "群聊", [b, c]);
-    // Seed many ended stays in this conversation so the planner clearly prefers the partial index
-    // `memberships_one_current` (WHERE left_seq IS NULL) over scanning every past stay.
+    // Drain the group-creation fan-out before taking an index rebuild lock on `memberships`.
+    await app.realtime.idle();
+    await app.push.idle();
+    // Seed many ended stays in this conversation and rebuild/analyze `memberships` indexes: the
+    // shared test database cleans tables with DELETE (never TRUNCATE), and B-tree indexes never
+    // shrink `relpages` on DELETE, so without REINDEX the wider two-column partial index
+    // `memberships_one_current` `(conversation_id, principal_id)` can retain more physical pages
+    // from prior tests than the narrower `memberships_conversation_idx` `(conversation_id)` and
+    // look more expensive in `genericcostestimate` when only a few conversations exist.
     await db.query(
       `insert into memberships (conversation_id, principal_id, role, joined_seq, left_seq)
-       select $1, $2, 'speaker', 0, 1 from generate_series(1, 200)`,
+       select $1, $2, 'speaker', 0, 1 from generate_series(1, 2000)`,
       [conv, c.id],
     );
+    await db.query("reindex table memberships");
     await db.query("analyze memberships");
     const indexes: string[] = [];
     const walk = (node: Record<string, unknown>): void => {
