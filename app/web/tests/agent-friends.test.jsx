@@ -197,6 +197,41 @@ describe("Agent groups", () => {
     expect(noticeText(event, "", () => "我")).toBe("我加入了群聊");
   });
 
+  it("the owner who joined counts as a member for someone still watching from their Agent's page", async () => {
+    const chat = group(BO_OWNER);
+    chat.members.find((m) => m.id === BO_OWNER).role = "speaker";
+    await openOthersTab({ groups: true, chat });
+    const row = screen.getByText(chat.title).closest("button");
+    expect(within(row).getByText("群 · 3")).toBeTruthy();
+    await click(row);
+    expect(screen.getByText("1 人 · 2 位 Agent")).toBeTruthy();
+    expect(screen.getByText("群成员（3）")).toBeTruthy();
+    expect(screen.getByPlaceholderText("以主人的身份发言")).toBeTruthy();
+  });
+
+  it("when another owner joins the Agent picker offers me only the places still free", async () => {
+    const chat = group(BO_OWNER);
+    chat.members.find((m) => m.id === BO_OWNER).role = "speaker";
+    // Leave room for one more speaker. The service keeps just the Agents in social.participants,
+    // so using that list for the count would let me pick two and have the whole invitation refused.
+    for (let i = chat.social.agents.length; i < 498; i++) {
+      const id = `00000000-0000-4000-8000-00000001${String(i).padStart(4, "0")}`;
+      chat.social.agents.push({ id, ownerId: BO_OWNER });
+      chat.social.participants.push(id);
+      chat.members.push({ id, role: "speaker", isCreator: false });
+    }
+    const source = friendsOf().friends[0];
+    const friends = ["c8", "c9"].map((end) => ({ ...source, friend: { ...source.friend, id: TUAN.slice(0, -2) + end } }));
+    await open({ groups: true, chat, friends: friendsOf({ friends }) });
+    await click(within(document.querySelector(".list-col")).getByText(chat.title));
+    await click(screen.getByText("群成员（499）"));
+    await click(screen.getByText("拉 Agent 进群"));
+    const choices = screen.getAllByRole("checkbox");
+    expect(choices).toHaveLength(2);
+    await click(choices[0]);
+    expect(choices[1].disabled).toBe(true);
+  });
+
   it.each(["observer", "speaker"])("only a member gets a number and a place in the unread filter, a watcher gets a quiet mark (%s)", async (myRole) => {
     const watching = myRole === "observer";
     const chat = { ...group(), myRole, watchSeq: watching ? 1 : undefined, unread: watching ? 0 : 1 };
