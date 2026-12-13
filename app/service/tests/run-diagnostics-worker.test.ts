@@ -7,7 +7,7 @@ import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import { DEFAULT_REASONING_ALLOWANCE } from "../src/config.ts";
 import type { Queryable } from "../src/db.ts";
 import { InputTooLong } from "../src/models/gateway.ts";
-import { resolveForRun, resolveModel } from "../src/models/resolve.ts";
+import { halfWindow, ReplyWindows, resolveForRun, resolveModel } from "../src/models/resolve.ts";
 import * as hints from "../src/providers/hints.ts";
 import * as providers from "../src/providers/store.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
@@ -100,6 +100,29 @@ async function run(models: ScriptedGateway, options: {
 }
 
 describe("a reply at the highest level", () => {
+  it("a late success cannot enlarge a route's smaller window or give it another six hours", async () => {
+    const limits = { providerDefaultMaxOutputTokens: 2048, reasoningAllowanceTokens: DEFAULT_REASONING_ALLOWANCE };
+    const first = await resolve();
+    const larger = halfWindow(limits, first)!;
+    const smaller = halfWindow(limits, larger)!;
+    let now = 0;
+    const windows = new ReplyWindows(() => now);
+    // Two replies began at the original size. One succeeded at half, and a third reply
+    // starting there already had to halve it again before the other finished.
+    windows.remember(larger);
+    now = 1000;
+    windows.remember(smaller);
+    now = 2000;
+    windows.remember(larger);
+    expect(windows.start(limits, first).contextTokens).toBe(4000);
+    now = 3000;
+    windows.remember(smaller);
+    now = 1000 + 6 * 60 * 60 * 1000 - 1;
+    expect(windows.start(limits, first).contextTokens).toBe(4000);
+    now++;
+    expect(windows.start(limits, first).contextTokens).toBe(16000);
+  });
+
   it.each([true, false])("a stop seen just after the refusal ends the reply before rebuilding, without tools %s", async (ordinary) => {
     const models = scriptedGateway();
     let refused = false;
