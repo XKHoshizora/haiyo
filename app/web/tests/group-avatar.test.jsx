@@ -40,20 +40,23 @@ const URL_OF = (v) => `/api/conversations/${G1}/avatar?v=${v}`;
 const picturesOf = (root) => [...root.querySelectorAll(".group-picture img")].map((i) => i.getAttribute("src"));
 
 describe("where it shows", () => {
-  it("a group without an avatar looks exactly as it always did: the composite of its members, in the list, the header and the group's page", async () => {
+  it("a group without an avatar looks exactly as it always did: the composite of its members, in the list and the group's page; never above the conversation", async () => {
     await openApp({ sync: () => mine() });
     expect(document.querySelector(".list-col .group-avatar")).toBeTruthy();
     expect(document.querySelector(".group-picture")).toBeNull();
+    await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
+    expect(document.querySelector(".chat-head .group-avatar")).toBeNull();
     await openProfile();
     expect(document.querySelector(".profile-head .group-avatar")).toBeTruthy();
     expect(document.querySelector(".group-picture")).toBeNull();
   });
 
-  it("a group with one shows it, versioned, in the list, the chat header, the side panel and the group's page; others' groups too", async () => {
+  it("a group with one shows it, versioned, in the list, the side panel and the group's page, not above the conversation; others' groups too", async () => {
     await openApp({ sync: () => mine({ avatarVersion: 3 }) });
     await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
     expect(picturesOf(document.querySelector(".list-col"))).toEqual([URL_OF(3)]);
-    expect(picturesOf(document.querySelector(".main-col"))).toEqual([URL_OF(3)]);
+    // (Owner, 2026-12-13: a group's picture is not drawn above its conversation.)
+    expect(picturesOf(document.querySelector(".main-col"))).toEqual([]);
     fireEvent.click(button("会话资料"));
     await flush();
     expect(picturesOf(document.querySelector(".side-col"))).toEqual([URL_OF(3)]);

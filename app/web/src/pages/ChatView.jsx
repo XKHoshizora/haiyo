@@ -681,10 +681,13 @@ export function ChatView({ conv }) {
     <section className={`chat${dropping ? " dropping" : ""}`} aria-label={convTitle(state, conv)} {...dropHandlers}>
       <header className="chat-head">
         <IconBtn label="返回列表" className="only-mobile" onClick={up}><ChevronLeft size={22} /></IconBtn>
-        {/* An Agent's avatar with a look (形象) is the button that opens it large; anything else is drawn as it is. */}
-        <LookAvatarButton agentId={lookAgentOf(state, conv)}>
-          <ConvAvatar conv={pictureConv(state, conv)} size={56} />
-        </LookAvatarButton>
+        {/* An Agent's avatar with a look (形象) is the button that opens it large; a person's is drawn as it is. A group's
+            picture is not drawn above its conversation (owner, 2026-12-13): the list and 群资料 show it, and the room goes to the name. */}
+        {["human", "agent"].includes(pictureConv(state, conv).type) && (
+          <LookAvatarButton agentId={lookAgentOf(state, conv)}>
+            <ConvAvatar conv={pictureConv(state, conv)} size={56} />
+          </LookAvatarButton>
+        )}
         <div className="chat-title">
           <h2>
             {convTitle(state, conv)}
