@@ -56,6 +56,26 @@ async function runIn(w: World, conv: string): Promise<string> {
 }
 
 describe("the owner's own remark, flagged", () => {
+  it("the write gate knows the reviewing Agent's owner in either room and only the gate sees other speakers", async () => {
+    const w = await world("wg");
+    await say(w.mia, w.g, "a");
+    await say(w.owner, w.g, "b");
+    await say(w.third, w.g, "c");
+    const seq = await say(w.owner, w.g, "d");
+    judge.answer(() => ({ sort: 1, general: 0, fact: 0, taste: 0, save_asked: 0 }));
+    gateway.reply(ops(add("A"), add("B", "self")));
+    await flag(w.agent.id, w.g, seq, "own");
+    await wake();
+    const owner = [{ who: "owner", text: "b" }, { who: "owner", text: "d" }];
+    const turns = [{ who: "other", text: "a" }, owner[0], { who: "other", text: "c" }, owner[1]];
+    expect(JSON.stringify(JSON.parse(textOf(reviewCalls()[0]!)).conversation) === JSON.stringify(owner)).toBe(true);
+    const checks = judge.calls.filter((c) => c.questions[0]?.key === "general");
+    expect(checks).toHaveLength(2);
+    for (const [i, note] of ["A", "B"].entries()) expect(checks[i]!.state === JSON.stringify({ turns, note })).toBe(true);
+    expect((await chips(w.owner, w.agent.conversationId))[0].system.lines).toHaveLength(2);
+    expect(await reviewedSeq(w.agent.id, w.g)).toBe(seq);
+  });
+
   it("two minutes of quiet: one review of the group, from the owner's lines after the Agent joined, though the Agent never replied there", async () => {
     const w = await world("a");
     await say(w.mia, w.g, "MIA-SAID 我喜欢香菜");
