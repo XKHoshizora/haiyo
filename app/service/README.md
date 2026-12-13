@@ -3366,10 +3366,14 @@ whether that address is its own (`override`).
   `reasoning` default to false. Omit `contextTokens` (1 000–2 000 000) for automatic sizing. Only a number the owner gave
   is stored and returned there. The read-only `effectiveContextTokens` gives that number, else the catalogue hint, else
   the operator's override or the current quartile. Migration 135 clears every old 16 000 once (its Down restores nothing).
-  An owner entering 16 000 afterwards keeps it, like any other size.
+  The listing shows its size until the first edit, leaving the model automatic. Migration 136 clears a number equal
+  to that model's own vendored catalogue entry, including the catalogue's usual aliases but never a prefix guess.
+  A coincidental choice becomes automatic too: the same size today, following the catalogue from now on. Down cannot
+  tell those choices apart. A number typed afterwards stays fixed, including 16 000 or the exact number shown.
   A reply whose first request is refused for input length before any event can try once more at half an estimated
-  window (the fallback or a catalogue prefix). The same provider admission holds zero site funds. A smaller request
-  that finishes teaches this process the size for that route for six hours, up to 1 000 routes. A site model uses its
+  window (the fallback or a catalogue prefix). The refusal teaches this process the smaller size for that route for
+  six hours, up to 1 000 routes. The ordinary preview, writer and render run again for the same assignment and provider
+  admission, still holding zero site funds. Only the estimate and file coverage are replaced. A site model uses its
   configured window and its original priced hold throughout.
   `reasoningLevels` (optional, only on a model flagged `reasoning`): the thinking levels it supports, 1–5 distinct ones of
   `low`, `medium`, `high`, `xhigh`, `max`, in that order; without it the model takes every level. (Stored with the
@@ -6966,8 +6970,11 @@ it is counted from what the reply loaded).
 
 On an in-site reply, after the preview transaction commits and before admission, `Reviewer.tidy` tries the same
 `summary` job on the memory reviewer's scheduler. It takes a free slot immediately or continues with the committed
-summary. A queued pair keeps the furthest requested place. Only the usual memory-call deadline applies. The writer
-checks its lease at publication too. The reply takes its locks again, reads the summary again and holds for that plan.
+summary. A queued pair keeps the furthest requested place. Before the writer starts, one committed update claims
+the original reply (follow `retry_of` to the root, migration 137). Even a crash before payment spends that chance.
+A group writer sees neither messages nor an earlier passage across the asker's boundary. The reply waits at most
+the usual memory-call timeout, including admission, and stops waiting on stop. The writer checks its lease at
+publication too. The reply takes its locks again, reads the summary again and holds for that plan.
 A gap that appears only after admission can still reach `Reviewer.summarise` at finish. A foreground attempt, including
 a partial write or a failure, never buys a second attempt at finish. Diagnostics v4 records `floor_kept` and `gist_outcome`.
 
