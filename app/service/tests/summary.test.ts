@@ -367,6 +367,36 @@ it("a stop while tidying aborts the writer and never admits the reply", async ()
   }
 });
 
+it("a retry with more left to fold cannot buy a second call for the original reply", async () => {
+  const w = await own("gistretry");
+  await longConversation(w, 100);
+  await say(w.owner, w.conv, "好");
+  const root = (await db.query("select id from agent_runs where conversation_id = $1 and status = 'queued'", [w.conv])).rows[0].id;
+  const memoryConfig = app.deps.config.memory;
+  const before = memoryConfig.reviewMessages;
+  memoryConfig.reviewMessages = 1;
+  try {
+    const tidy = memory().tidy;
+    let marked = false;
+    const writer = vi.spyOn(memory(), "tidy").mockImplementationOnce(async (...args) => {
+      marked = (await db.query("select gist_attempted from agent_runs where id = $1", [root])).rows[0].gist_attempted;
+      return tidy(...args);
+    });
+    gateway.reply(ANSWER).fail("provider_rejected");
+    await app.agentWorker.runOnce();
+    expect(summaryCalls().length).toBe(1);
+    writer.mockRestore();
+    expect(marked).toBe(true);
+    expect((await summaryOf(w.conv, w.agent.id))!.upto).toBeLessThan(60);
+    expect((await api(app, w.owner, "POST", `/api/conversations/${w.conv}/runs/retry`, { runId: root })).status).toBe(201);
+    await reply("好");
+    expect(summaryCalls().length).toBe(1);
+    expect(replyCalls().length).toBe(2);
+  } finally {
+    memoryConfig.reviewMessages = before;
+  }
+});
+
 it("a reply held back after the writer keeps its result when claimed again and pays just once", async () => {
   const w = await own("gistwait");
   await longConversation(w, 60);

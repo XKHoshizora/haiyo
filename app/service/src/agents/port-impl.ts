@@ -2150,6 +2150,23 @@ export class DbAgentPort implements AgentPort {
         }
       };
       try {
+        // Claim the original reply in a committed statement BEFORE entering the writer. A process can die
+        // anywhere after that, including after payment and before there is a result to record. Losing that
+        // attempt is safer than buying it twice. A retry may itself be retried: follow the entire chain.
+        const claimed = await this.deps.db.query(
+          `with recursive chain as (
+             select id, retry_of from agent_runs where id = $1 and status = 'running'
+             union
+             select r.id, r.retry_of from agent_runs r join chain c on r.id = c.retry_of
+           )
+           update agent_runs set gist_attempted = true
+            where id = (select id from chain where retry_of is null) and not gist_attempted`,
+          [run.id],
+        );
+        if (claimed.rowCount !== 1 || stop.signal.aborted) {
+          mine.gist = null;
+          return false;
+        }
         mine.gist = await memory.tidy(run.agentId, run.conversationId, loaded.leftOut.to, stop.signal, (upto) => {
           working = upto;
           announce("gist", upto);
