@@ -776,6 +776,54 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 /* An Agent's conversation: a new topic's divider, the folded thinking, a proposal's persona */
 .msg-divider { align-self: stretch; display: flex; align-items: center; gap: 10px; color: var(--ink-2); font-size: 13px; }
 .msg-divider::before, .msg-divider::after { content: ""; flex: 1; height: 1px; background: var(--line-strong); }
+
+/* Thinking back (pages/GistDivider.jsx). A 24 px line centred on the existing 12 px gap: its two margins take
+   back its own height and the one extra gap. Putting it in, settling it and taking it away all leave every message
+   and the end of the scroll exactly where they were. The rails grow out from the words, never by sizing the list. */
+.gist-divider {
+  position: relative; display: flex; align-items: center; gap: 8px; flex: 0 0 24px; margin: -18px 0;
+  color: var(--ink-3); font-size: 12px; line-height: 1; pointer-events: none;
+}
+.gist-rail { flex: 1; height: 1px; background: var(--line-strong); position: relative; overflow: hidden; transform-origin: right; }
+.gist-words + .gist-rail { transform-origin: left; }
+.gist-divider svg { width: 14px; height: 14px; color: var(--purple-text); flex: none; }
+.gist-divider circle { transform-origin: 12px 12px; }
+.gist-divider g circle { opacity: 0; }
+.gist-words { display: flex; min-width: 0; white-space: pre; }
+.gist-words bdi { overflow: hidden; text-overflow: ellipsis; }
+@media (prefers-reduced-motion: no-preference) {
+  .gist-divider[role="status"] { animation: gist-appear 240ms ease; }
+  .gist-divider[role="status"] .gist-rail { animation: gist-grow 240ms ease; }
+  .gist-divider[role="status"] .gist-rail::after {
+    content: ""; position: absolute; inset: 0 0 0 -36px; opacity: 0;
+    background: linear-gradient(var(--purple-text), var(--purple-text)) left / 36px 1px no-repeat;
+    animation: gist-run 1.2s linear infinite;
+  }
+  .gist-divider[role="status"] .gist-words + .gist-rail::after { inset: 0 -36px 0 0; background-position: right; --gist-end: -100%; }
+  .gist-divider[role="status"] svg > circle { animation: gist-pulse 1.4s ease-in-out infinite; }
+  .gist-divider[role="status"] g circle { animation: gist-draw 1.4s cubic-bezier(.5, 0, .3, 1) infinite; }
+  .gist-divider[role="status"] g circle:nth-child(2) { animation-delay: 180ms; }
+  .gist-divider[role="status"] g circle:nth-child(3) { animation-delay: 360ms; }
+  .gist-divider[role="status"] g circle:nth-child(4) { animation-delay: 540ms; }
+  .gist-divider[role="status"] .gist-words {
+    background: linear-gradient(90deg, var(--ink-3) 0 40%, var(--ink) 50%, var(--ink-3) 60% 100%); background-size: 220% 100%;
+    -webkit-background-clip: text; background-clip: text; color: transparent; animation: gist-shine 1.6s linear infinite;
+  }
+  .msg.gist-fold, .msg.gist-back { transform-origin: 50% 100%; transition: transform 300ms ease-out, opacity 300ms ease-out; }
+  .msg.gist-fold { transform: scale(.96); opacity: .55; transition-duration: 420ms; transition-timing-function: cubic-bezier(.2, .7, .2, 1); }
+  .gist-band {
+    position: absolute; bottom: 100%; left: 0; right: 0; height: 56px; border-radius: 12px; background: var(--purple);
+    opacity: 0; animation: gist-sweep 600ms ease-out;
+  }
+  .gist-leaving { animation: gist-appear 240ms ease reverse both; }
+}
+@keyframes gist-appear { from { opacity: 0; } to { opacity: 1; } }
+@keyframes gist-grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes gist-run { 0% { opacity: 0; } 30% { opacity: .9; } 100% { transform: translateX(var(--gist-end, 100%)); opacity: 0; } }
+@keyframes gist-draw { 0% { transform: scale(1); opacity: 0; } 20%, 80% { opacity: 1; } 100% { transform: scale(.12); opacity: 0; } }
+@keyframes gist-pulse { 0%, 60%, 100% { transform: scale(.8); } 80% { transform: scale(1.25); } }
+@keyframes gist-shine { from { background-position: 120% 0; } to { background-position: -120% 0; } }
+@keyframes gist-sweep { 0% { transform: translateY(var(--gist-from)); opacity: 0; } 25% { opacity: .14; } 100% { transform: translateY(var(--gist-to)); opacity: 0; } }
 /* What my Agent remembered: a small closed chip that opens to the lines (and 撤销), or a card asking first */
 .msg-memory { align-self: center; display: flex; flex-direction: column; align-items: center; gap: 6px; max-width: 78%; }
 .memory-chip {
