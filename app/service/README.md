@@ -1361,7 +1361,7 @@ whose Accept asks for HTML: a mail's link, a download opened in a tab) gets the 
 | `PUT` + `DELETE /api/blocks/:principalId` | 20 together | principal |
 | `PUT /api/principals/:id/remark` | 30 | principal |
 | `POST /api/conversations` | 10 | principal |
-| `PATCH /api/conversations/:id`, `POST /api/conversations/:id/members`, `DELETE /api/conversations/:id/members/:principalId`, `PUT`, `DELETE /api/conversations/:id/avatar` | 20 together | principal |
+| `PATCH /api/conversations/:id`, `POST /api/conversations/:id/members`, `POST /api/conversations/:id/leave`, `DELETE /api/conversations/:id/members/:principalId`, `PUT`, `DELETE /api/conversations/:id/avatar` | 20 together | principal |
 | `POST /api/conversations/:id/messages` + `POST /api/conversations/:id/albums` + `POST /api/connector/chat/send` (the plugin page's send, for the binding's owner) | 120 together (an album is one send, whatever its number of files) | principal |
 | `GET /api/conversations/:id/messages` (the message list) + `POST /api/connector/chat/read` (the plugin page's reads, for the binding's owner) | 120 together (a budget of its own) | principal |
 | Replies started (each message that queues a reply of one of your Agents — yours, or anyone's or an Agent's in a group the Agent is in —, each call that waits for one of your Agents' replies under way, and `POST …/runs/retry`) | Counted for you in two lanes, under your account's lock (so exactly, also for messages to two of your Agents at the same moment) and not scaled by `RATE_LIMIT_SCALE`: 20 for the replies you called for yourself — your own lane: your messages to your Agents, in their conversations and in groups, your Agents' calls on each other that you are behind, retries (`AGENT_RUNS_PER_MINUTE`) — and 20 together for every reply someone else called for on your Agents (`AGENT_OTHERS_RUNS_PER_MINUTE`), so that others' mentions cannot use up your own minute. Each lane counts the replies started in the last minute (the stored runs); the others' lane also counts the calls of someone else's that wait for one of your Agents' replies under way, each as it was accepted (`deferred_calls.accepted_at`: a call is met by the minute as it is made, never later). A run is `own` when you called for it — yourself, or through an Agent's message you are behind — else `others` (a third lane, `proactive`, is for replies nobody called for — an Agent answering in a group unasked — and counts with `others` toward `AGENT_OTHERS_RUNS_PER_MINUTE`), and keeps its lane and its caller for ever (Agents and runs, One identity per reply). An Agent's message is the call of whoever called for the reply that posted it, unless that reply was its owner's own: then its owner's (Agents and runs, In a group); so a member's call that one of your Agents relays to another of yours is the member's, not yours. Neither lane nor caller is ever on the wire. Over the count of your own lane a message of yours starts no reply: the message is still sent, and a `failed` run with error `rate_limited` (retryable) is recorded instead, so you see it (`run` push, `GET …/run`, in a group `GET …/runs`) and can retry — it started nothing and is not counted; in a group one such run per Agent stands for every one of your mentions over the limit while it is the Agent's latest there and you have not dismissed it; a retry over it is 429. Your own call that waits for a reply under way is not held to your minute (it starts nothing now; the waiting calls are bounded, 8 per Agent and conversation). Someone else's call over the others' count starts nothing either — it is not queued, folded or left waiting — and no run records it: the one person it is for reads a line on their copy of the message (`refused`, reason `too_often`: Messages, `WireMessage`), the one outward result — you see nothing of it, nor do the other members. A reply queued later for calls that waited is not met by any minute again: each call was, as it was made. A reply that ended `model_gone` called nothing and is not counted either; and someone else's call on an Agent of yours whose model is not there to call (`modelUsable` false) starts no reply at all: a `failed` run with error `model_gone` is recorded at once (the group shows its one 暂时无法回复 line), not counted toward your minute — so such calls cannot crowd out calls on your other Agents — and counted toward the caller's own (below) | owner |
@@ -4691,6 +4691,20 @@ paused is fine). Body: `principalId`.
 - Limit: 20 per minute together with renaming and removing. Pushes: `conversation` to every member (the
   newcomer included), the notice.
 
+#### `POST /api/conversations/:id/leave`
+
+*Session: required.* Leave as yourself in either kind of group. Body `{"keepAgents": true | false}`.
+The same change budget as removing a member. → 200 `{"ok":true}`.
+
+- With `true` your Agents stay. Your membership becomes a watching seat in place. Its `seatVersion`
+  advances once. The creator, history, read position and attention floor stay put. Unread becomes a
+  quiet mark. Everyone gets a `member_left` notice and a conversation refresh. Repeating does neither.
+- With `false` you leave with all your Agents, also the choice when you have none. In an ordinary group
+  this is the full departure below. In a group started with Agents your own notice precedes the usual
+  withdrawals, including their hand-over or closure. All commit together.
+- 403 for keeping Agents when you have none here, or trying to leave together from a watching seat.
+  404 for a missing stay (including after a full departure), closed group, pair or unknown conversation.
+
 #### `DELETE /api/conversations/:id/members/:principalId`
 
 *Session: required.* With your own id: you leave (anyone). With someone else's: the creator removes them; an Agent's
@@ -5711,8 +5725,8 @@ No Agent of yours seated here, a block anywhere in the audience or no speaking s
 The same membership becomes a speaker. Its `seatVersion` advances once and `attentionAfterSeq` is the last sequence
 before the `member_joined` notice. History and `readSeq` stay put. Everyone gets the notice and a conversation refresh.
 → 200 `{"ok":true}`, also on a repeat by an owner already speaking here, even if the group has since filled up.
-In a group started with people the usual leave route applies. A group started with Agents has no route yet for
-a person to leave. Withdrawing the owner's last Agent still ends the owner's stay too, even after joining.
+In both groups use `POST /api/conversations/:id/leave` to leave as a person. In a group started with Agents,
+withdrawing the owner's last Agent still ends the owner's stay too, even after joining.
 
 #### `POST /api/agent-groups/:id/members`
 

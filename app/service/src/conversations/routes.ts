@@ -197,6 +197,31 @@ export function registerConversationRoutes(app: FastifyInstance, agentGroupChang
     },
   );
 
+  // The choice belongs to the caller alone. Keep it off the old DELETE: a service that did not
+  // recognise a query option there could silently take the Agents away too. Both exits use the
+  // same change budget and deliver the same committed result to the other devices.
+  const remove = async (req: FastifyRequest, id: string, target: string | { keepAgents: boolean }) => {
+    const me = await requirePrincipal(req);
+    await changeLimit(req, me.id);
+    const who = typeof target === "string" ? target : { keepAgents: target.keepAgents, agentGroups: groupsOn(app.deps.config) };
+    const { change, ended, whispers, personLeft, droppedAvatar } = await db.tx((t) => removeMember(t, id, me.id, who));
+    // The replies of the Agents that left end (as a pause ends them) before the answer.
+    await announceEnded(app.agentPort, ended);
+    if (droppedAvatar) await discardBlob({ db, blobs }, droppedAvatar, req.log);
+    conversations.publish(change, req.log);
+    // The whispers that leaving expired, each to its owner (after the leaving's own pushes); and the person who left, her
+    // whispers elsewhere that point here, as they read now (found on her own queue: the hub's).
+    pushWhispers(app.realtime, whispers);
+    if (personLeft) app.realtime.pushWhispersPointingInto(personLeft, id);
+    return { ok: true as const };
+  };
+
+  api.post(
+    "/api/conversations/:id/leave",
+    { schema: { params: idParams, querystring: empty, body: z.object({ keepAgents: z.boolean() }), response: { 200: ok } } },
+    (req) => remove(req, req.params.id, req.body),
+  );
+
   api.delete(
     "/api/conversations/:id/members/:principalId",
     {
@@ -206,19 +231,6 @@ export function registerConversationRoutes(app: FastifyInstance, agentGroupChang
         response: { 200: ok },
       },
     },
-    async (req) => {
-      const me = await requirePrincipal(req);
-      await changeLimit(req, me.id);
-      const { change, ended, whispers, personLeft, droppedAvatar } = await db.tx((t) => removeMember(t, req.params.id, me.id, req.params.principalId));
-      // The replies of the Agents that left end (as a pause ends them) before the answer.
-      await announceEnded(app.agentPort, ended);
-      if (droppedAvatar) await discardBlob({ db, blobs }, droppedAvatar, req.log);
-      conversations.publish(change, req.log);
-      // The whispers that leaving expired, each to its owner (after the leaving's own pushes); and the person who left, her
-      // whispers elsewhere that point here, as they read now (found on her own queue: the hub's).
-      pushWhispers(app.realtime, whispers);
-      if (personLeft) app.realtime.pushWhispersPointingInto(personLeft, req.params.id);
-      return { ok: true as const };
-    },
+    (req) => remove(req, req.params.id, req.params.principalId),
   );
 }

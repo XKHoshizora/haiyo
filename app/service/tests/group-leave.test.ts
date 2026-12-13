@@ -32,7 +32,11 @@ async function start(kind: string) {
   const a = await person(), b = await person();
   await befriend(app, a, b);
   const x = await agent(a), y = await agent(b), z = await agent(a);
-  expect((await api(app, a, "POST", "/api/agent-friends", { agentId: x.id, with: y.id })).status).toBe(201);
+  const friendship = await api(app, a, "POST", "/api/agent-friends", { agentId: x.id, with: y.id });
+  expect(friendship.status).toBe(201);
+  // As in agent-group-turns, clear the pair's first hello. Otherwise a tick can quite correctly
+  // answer in that older conversation while the question in this one is still waiting.
+  await db.query("update agent_friendships set turn_agent = null, turn_kind = null, turn_at = null, turn_key = null where id = $1", [friendship.json.id]);
   const made = await api(app, a, "POST", "/api/conversations", {
     title: "群聊", memberIds: kind === "group" ? [b.id] : [], agentIds: [x.id, y.id, z.id],
   });
@@ -72,8 +76,11 @@ it.each(kinds)("leaving my Agents in %s changes my seat once and I can watch the
   expect((await say(a, id, `@${x.handle} 你怎么看？`)).status).toBe(201);
   await app.friends.idle();
   if (kind === "agent_social") {
+    expect((await db.query("select 1 from agent_groups where conversation_id = $1 and waiting[1] = $2", [id, x.id])).rowCount).toBe(1);
     expect(await app.friends.tick()).toBe(1);
-    judge.answer(() => ({ "ask_*": 0 }));
+    // Two owners share this room. The guard also needs its answer before the worker
+    // may post, unlike the single-owner examples where nobody else can learn anything.
+    judge.answer(() => ({ "ask_*": 0, "reveals_*": 0 }));
   }
   gateway.reply("好。");
   expect(await app.agentWorker.runOnce()).toBe(true);
