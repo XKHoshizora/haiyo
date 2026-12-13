@@ -244,7 +244,7 @@ const contextProblem = (text) => {
 };
 
 /**
- * A model of the provider as the form holds it: the context as text ("" means the service's default), `levels` the
+ * A model of the provider as the form holds it: the context as text ("" means automatic sizing), `levels` the
  * thinking levels it is offered with (null: every level), `reported` the levels the catalogue lists for it (what `levels` goes back to: the service
  * reads them beside the stored `levels`, `reportedLevels`, so the way back is there after a save too; null for a model the catalogue does not
  * know, whose levels its owner ticks one by one — its saved levels are its owner's word, never shown as the catalogue's), and `tools` whether its replies may be offered tools as its entry says it
@@ -261,6 +261,7 @@ const formModel = (m) => ({
   pdf: Boolean(m.pdf),
   reasoning: Boolean(m.reasoning),
   context: Number.isFinite(m.contextTokens) ? String(m.contextTokens) : "",
+  automatic: m.contextTokens == null ? m.effectiveContextTokens : undefined,
   levels: m.reasoning ? modelLevels(m.reasoningLevels) : null,
   reported: m.reasoning ? modelLevels(m.reportedLevels) : null,
   ...(typeof m.tools === "boolean" ? { tools: m.tools, loadedTools: m.tools } : {}),
@@ -313,7 +314,7 @@ const modelsKey = (list) => JSON.stringify(list.map((m) => [m.name, m.vision, m.
  */
 const listChanged = (wire, saved) => modelsKey(wire) !== modelsKey(saved) || wire.some((m) => "tools" in m || "interface" in m);
 /**
- * A model from the provider's own list (同步模型) as the form adds it: its hints as flags, a known model's context and levels.
+ * A model from the provider's own list (同步模型) as the form adds it: its hints as flags, a known model's levels and its context as a hint.
  * Nothing of `tools`: adding stores none (its mark comes from what the catalogue reports, carried along for the row).
  */
 const syncedModel = (m, listingRev = null) => ({
@@ -323,8 +324,10 @@ const syncedModel = (m, listingRev = null) => ({
   vision: m.vision,
   pdf: m.pdf,
   reasoning: m.reasoning,
-  // The catalogue's context, within what the form accepts for it.
-  context: Number.isInteger(m.contextTokens) ? String(Math.min(CONTEXT_MAX, Math.max(CONTEXT_MIN, m.contextTokens))) : "",
+  // The size from a listing may even be beyond the form's range. Typing it in for the owner would pin
+  // the model to today's catalogue and send it back on the next edit, even on a change of just one flag.
+  context: "",
+  automatic: m.contextTokens,
   levels: m.reasoning ? (m.reasoningLevels ?? null) : null,
   reported: m.reasoning ? (m.reasoningLevels ?? null) : null,
   ...reportedOf(m),
@@ -513,10 +516,11 @@ function routeLine(route) {
 function ModelRow({ model, open, error, defaults, interfaces, onToggle, onChange, onRemove }) {
   const panelId = useId();
   const context = contextNumber(model.context);
-  const shownContext = context ?? defaults?.contextTokens ?? null;
+  const automatic = model.automatic ?? defaults?.contextTokens ?? null;
+  const shownContext = context ?? automatic;
   const limit = defaults?.maxOutputTokens ?? null;
   const tooSmall = shownContext !== null && limit !== null && shownContext <= limit;
-  const after = shownContext !== null ? [`上下文 ${grouped(shownContext)}${context === null ? "（默认）" : ""}`] : [];
+  const after = shownContext !== null ? [`上下文 ${grouped(shownContext)}${context === null ? "（自动）" : ""}`] : [];
   // What it can do is the marks' (the picker's own); what they cannot say stays here: the thinking levels it is used with, its context.
   const thinking = model.reasoning ? `思考档位：${model.levels ? model.levels.map(levelLabel).join("、") : "全部"}` : null;
   const marks = abilityMarks(withLearnedTools(model));
@@ -571,7 +575,7 @@ function ModelRow({ model, open, error, defaults, interfaces, onToggle, onChange
   const parts = [model.pdf && "能直接读 PDF", thinking, ...after].filter(Boolean);
   const contextHint = [
     `模型一次能读的内容，以 token 计，${grouped(CONTEXT_MIN)} 到 ${grouped(CONTEXT_MAX)}。`,
-    defaults ? `留空时用默认的 ${grouped(defaults.contextTokens)}。` : "留空时用默认值。",
+    automatic === null ? "留空时自动选择。" : `留空时自动选择，当前为 ${grouped(automatic)}。`,
     limit !== null ? `需要大于每次回复的输出上限 ${grouped(limit)}，Agent 才能使用这个模型。` : "需要大于每次回复的输出上限，Agent 才能使用这个模型。",
   ].join("");
   // Not reasoning any more: the levels it listed go too.
@@ -664,7 +668,7 @@ function ModelRow({ model, open, error, defaults, interfaces, onToggle, onChange
                 onChange={(e) => onChange({ ...model, context: e.target.value })}
                 inputMode="numeric"
                 autoComplete="off"
-                placeholder={defaults ? String(defaults.contextTokens) : ""}
+                placeholder={automatic === null ? "" : String(automatic)}
               />
             </Field>
           </div>
@@ -1459,7 +1463,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     forgetDraft(draftKey);
     onBack(at);
   };
-  /** 同步模型's 完成 was saved: the form holds the list as saved now (a model without a context has the default one there). */
+  /** 同步模型's 完成 was saved: the form holds the list as saved now (an automatic size stays blank). */
   const synced = (value, patch) => {
     if (Array.isArray(value?.models)) setModels(value.models.map(formModel));
     dropRev();

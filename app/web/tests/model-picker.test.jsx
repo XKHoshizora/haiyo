@@ -770,6 +770,13 @@ describe("one provider, several interfaces", () => {
     expect(patchAgent).toHaveBeenCalledWith(AG1, { intro: "新的" });
   });
 
+  it("disables an automatic model whose effective size leaves nothing beside the output limit", async () => {
+    const provider = relay([{ name: "tiny", vision: false, pdf: false, reasoning: false, effectiveContextTokens: 2048, via: "openai_chat" }]);
+    await openForm({ providers: [provider] });
+    await openPicker();
+    expect(rowNote(rowOf("tiny"))).toBe("上下文太小");
+  });
+
   it("an Agent whose model is too small to use: its provider's row, checked and disabled (上下文太小); the button names it", async () => {
     const agent = agentOf(AG1, { model: { source: "provider", providerId: P1, model: "tiny" }, reasoning: "none" });
     const provider = relay([{ name: "tiny", vision: false, pdf: false, reasoning: false, contextTokens: 1000, via: "openai_chat" }]);

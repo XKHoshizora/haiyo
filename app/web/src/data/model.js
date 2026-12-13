@@ -2363,7 +2363,8 @@ export function publicProvider(answer) {
         vision: Boolean(m.vision),
         pdf: Boolean(m.pdf),
         reasoning: Boolean(m.reasoning),
-        contextTokens: m.contextTokens,
+        ...(Number.isInteger(m.contextTokens) ? { contextTokens: m.contextTokens } : {}),
+        ...(Number.isInteger(m.effectiveContextTokens) ? { effectiveContextTokens: m.effectiveContextTokens } : {}),
         ...(levels ? { reasoningLevels: levels } : {}),
         // What the catalogue lists for it (the service, read only): where the choice between those levels and every level goes back to.
         ...(reported ? { reportedLevels: reported } : {}),

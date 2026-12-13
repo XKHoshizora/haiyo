@@ -809,6 +809,21 @@ describe("the models of a provider", () => {
     });
   });
 
+  it("shows an automatic window in the empty field and saves only a number the owner typed", async () => {
+    const model = { name: "plain", vision: false, pdf: false, reasoning: false };
+    const app = await openProviders({ providers: [providerOf(P1, { models: [{ ...model, effectiveContextTokens: 131000 }] })] });
+    await click(inRow("我的 OpenAI").getByRole("button", { name: "编辑" }));
+    const row = within(modelRow("plain"));
+    expect(modelRow("plain").textContent).toContain("上下文 131,000");
+    await click(row.getByRole("button", { name: /高级/ }));
+    const field = row.getByLabelText("上下文容量");
+    expect(field.value).toBe("");
+    expect(field.placeholder).toBe("131000");
+    fireEvent.change(field, { target: { value: "16000" } });
+    await click(inMain().getByRole("button", { name: "保存" }));
+    expect(app.api.patchProvider).toHaveBeenCalledWith(P1, { models: [{ ...model, contextTokens: 16000 }] });
+  });
+
   it("a model's 高级 button says whether its panel is open: 高级 closed, 收起 open, with aria-expanded and its panel", async () => {
     await openProviders();
     await click(inRow("我的 OpenAI").getByRole("button", { name: "编辑" }));
@@ -1342,7 +1357,7 @@ describe("同步模型", () => {
     expect(inSync().getByRole("button", { name: /可能不是对话模型/ }).textContent).toContain("1");
   });
 
-  it("添加 puts the model in the form's list with its hints as flags, a known model's context (within 1,000–2,000,000) and levels; 完成 saves it when nothing else waits", async () => {
+  it("添加 puts the model in the form's list with its hints as flags, levels and automatic context; 完成 saves it when nothing else waits", async () => {
     const app = await openSync();
     await click(within(rowOf("gpt-6-sol")).getByRole("button", { name: "添加：gpt-6-sol" }));
     expect(rowOf("gpt-6-sol").textContent).toContain("已添加");
@@ -1358,8 +1373,8 @@ describe("同步模型", () => {
         { name: "gpt-x", vision: false, pdf: false, reasoning: true, contextTokens: 64000 },
         { name: "plain", vision: false, pdf: false, reasoning: false, contextTokens: 16000 },
         { name: "tiny", vision: false, pdf: false, reasoning: false, contextTokens: 1000 },
-        { name: "gpt-6-sol", vision: true, pdf: true, reasoning: true, contextTokens: 1050000, reasoningLevels: ALL },
-        { name: "claude-long", vision: true, pdf: true, reasoning: true, contextTokens: 2000000, reasoningLevels: ["low", "high"] },
+        { name: "gpt-6-sol", vision: true, pdf: true, reasoning: true, reasoningLevels: ALL },
+        { name: "claude-long", vision: true, pdf: true, reasoning: true, reasoningLevels: ["low", "high"] },
         { name: "house-blend", vision: false, pdf: false, reasoning: false },
       ],
     });
@@ -1394,7 +1409,7 @@ describe("同步模型", () => {
     for (const name of ["o1-mini", "o3-mini"]) await click(within(rowOf(name)).getByRole("button", { name: `添加：${name}` }));
     await done();
     const sent = Object.fromEntries(app.api.patchProvider.mock.calls.at(-1)[1].models.map((m) => [m.name, m]));
-    expect(sent["o1-mini"]).toEqual({ name: "o1-mini", vision: true, pdf: true, reasoning: true, contextTokens: 200000 });
+    expect(sent["o1-mini"]).toEqual({ name: "o1-mini", vision: true, pdf: true, reasoning: true });
     expect(sent["o3-mini"].reasoningLevels).toEqual(["low", "medium", "high"]);
     expect(modelRow("o1-mini").textContent).toContain("思考档位：全部");
     await click(within(modelRow("o1-mini")).getByRole("button", { name: /高级/ }));

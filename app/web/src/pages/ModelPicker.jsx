@@ -164,7 +164,9 @@ export function modelChoices(state) {
     addresses: [p.baseUrl, ...(p.endpoints ?? []).map((e) => e.baseUrl)].filter((a) => typeof a === "string"),
     models: p.models.map((m) => {
       const model = { source: "provider", providerId: p.id, model: m.name };
-      const tooSmall = Number.isFinite(m.contextTokens) && m.contextTokens <= limit;
+      // A blank choice has a real size too. Older answers sent only the stored number.
+      const room = m.effectiveContextTokens ?? m.contextTokens;
+      const tooSmall = Number.isFinite(room) && room <= limit;
       // The interface it is called through (`via`); an answer of before several interfaces has the provider's one protocol only.
       const via = m.via ?? p.protocol;
       // Why it cannot be called at all, as the service says it (null: it can).
