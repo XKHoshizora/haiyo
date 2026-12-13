@@ -615,7 +615,10 @@ describe.each([false, true])("what the judgement model is asked (memory %s)", (m
     expect(offered().sort()).toEqual(["anna", "nobody", "tess_bot"]);
   });
 
-  it(`beyond ${MAX_AGENT_OPTIONS} proactive Agents, the least recently judged take the places, still keyed in id order`, async () => {
+  // 255 Agents written and two real judgements over all of them: the fixture is as cheap as it gets (one setup transaction since
+  // 2026-12-13), and what remains is the judged work itself — about three seconds alone, past fifteen when four shards and other
+  // workers share the machine. So its own, longer limit; nothing here waits on a clock.
+  it(`beyond ${MAX_AGENT_OPTIONS} proactive Agents, the least recently judged take the places, still keyed in id order`, { timeout: 90_000 }, async () => {
     // A choice holds at most MAX_CHOICE_OPTIONS options, one of them nobody's.
     expect(MAX_AGENT_OPTIONS).toBe(MAX_CHOICE_OPTIONS - 1);
     // The Agents already come in one batch. world() and two sends would still spend part of the judgements' 15 s on
