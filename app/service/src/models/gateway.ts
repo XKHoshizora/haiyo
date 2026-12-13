@@ -262,6 +262,13 @@ export class ModelError extends AppError {
   }
 }
 
+/** A first request refused before any event. Only this distinction survives, never the provider's words. */
+export class InputTooLong extends ModelError {
+  constructor(status: number) {
+    super("provider_unavailable", status);
+  }
+}
+
 type ProviderOptions = NonNullable<Parameters<typeof streamText>[0]["providerOptions"]>;
 type StreamPart = TextStreamPart<ToolSet>;
 
@@ -362,6 +369,39 @@ const NAMES: Readonly<Record<OptionalField, RegExp>> = {
  */
 const TOO_LONG = /context.{0,20}(?:length|window|limit|size)|too long|maximum.{0,40}tokens|token limit|上下文|超出.{0,10}长度/i;
 const REFUSAL_CHARS = 4096;
+/**
+ * TOO_LONG can keep a refusal from being blamed on tools, but even an invalid output limit can match it.
+ * Sending a second request needs positive evidence about the INPUT. Read only the error's own short
+ * message or code, never an echoed request, and keep the same bound as the field checks.
+ */
+const OVERFLOW_CODES = new Set(["context_length_exceeded", "context_window_exceeded", "input_too_long", "prompt_too_long"]);
+const INPUT_LENGTH = [
+  /\b(?:input|prompt)(?: length)? (?:is )?too long\b/i,
+  /\binput token count (?:exceeds|exceeded) the maximum number of tokens allowed\b/i,
+  /\binput exceeds the context window\b/i,
+  /(?:输入内容|输入文本|提示词)过长/,
+];
+
+function inputRefusal(err: unknown): number | null {
+  const answer = apiFailure(err);
+  const status = answer?.statusCode;
+  if (status !== 400 && status !== 422 && status !== 413) return null;
+  const raw = (answer?.responseBody ?? "").slice(0, REFUSAL_CHARS);
+  let body: unknown;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    // A cut-off JSON object may contain quoted input anywhere. Treat only plain text as the message.
+    if (/^\s*[<{\[]/.test(raw)) return null;
+    body = raw;
+  }
+  const parsed = record(body);
+  const error = record(parsed?.error);
+  if ([error?.code, parsed?.code, error?.type, parsed?.type].some((v) => typeof v === "string" && OVERFLOW_CODES.has(v))) return status;
+  const message = [error?.message, parsed?.message, parsed?.error, body].find((m): m is string => typeof m === "string");
+  return message !== undefined && !/^\s*</.test(message) && INPUT_LENGTH.some((phrase) => phrase.test(message)) ? status : null;
+}
+
 /** Upstreams whose refusals are remembered at most; the one used longest ago is forgotten first. */
 export const MAX_REMEMBERED_UPSTREAMS = 1000;
 /** How long a refusal of tools is remembered: then the upstream is offered them again (6 hours). */
@@ -409,20 +449,24 @@ export class Refusals {
   }
 }
 
+function apiFailure(err: unknown): APICallError | undefined {
+  const seen = new Set<unknown>();
+  for (let e: unknown = err; e != null && !seen.has(e); e = (e as { cause?: unknown }).cause) {
+    seen.add(e);
+    if (APICallError.isInstance(e)) return e;
+  }
+  return undefined;
+}
+
 /**
  * Whether `err` is the upstream refusing `field`: a 400 or 422 whose body names it — for tools, and does not speak of
  * the request's length (`TOO_LONG`). Only read here; never kept.
  */
 function refuses(err: unknown, field: OptionalField): boolean {
-  const seen = new Set<unknown>();
-  for (let e: unknown = err; e != null && !seen.has(e); e = (e as { cause?: unknown }).cause) {
-    seen.add(e);
-    if (APICallError.isInstance(e)) {
-      const body = (e.responseBody ?? "").slice(0, REFUSAL_CHARS);
-      return (e.statusCode === 400 || e.statusCode === 422) && NAMES[field].test(body) && (field !== "tools" || !TOO_LONG.test(body));
-    }
-  }
-  return false;
+  const e = apiFailure(err);
+  if (!e) return false;
+  const body = (e.responseBody ?? "").slice(0, REFUSAL_CHARS);
+  return (e.statusCode === 400 || e.statusCode === 422) && NAMES[field].test(body) && (field !== "tools" || !TOO_LONG.test(body));
 }
 
 /** The codes that say the model is not served here (design 2026-12-04-provider-endpoints §7). */
@@ -493,15 +537,7 @@ const record = (v: unknown): Record<string, unknown> | undefined => (typeof v ==
  * Only read here; nothing of the body is kept.
  */
 function refusalOf(err: unknown, model: string): InterfaceRefusal | null {
-  const seen = new Set<unknown>();
-  let answer: APICallError | undefined;
-  for (let e: unknown = err; e != null && !seen.has(e); e = (e as { cause?: unknown }).cause) {
-    seen.add(e);
-    if (APICallError.isInstance(e)) {
-      answer = e;
-      break;
-    }
-  }
+  const answer = apiFailure(err);
   const status = answer?.statusCode;
   if (answer === undefined || status === undefined || status < 400 || status >= 500 || OWN_MEANING.has(status)) return null;
   const raw = answer.responseBody ?? "";
@@ -962,6 +998,15 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
         // `refusalOf`: words rejecting an optional field are that field's refusal, handled as always.
         const refusal = call.signal.aborted ? null : refusalOf(err, call.model);
         if (refusal !== null) throw new ModelError("model_refused", refusal.status);
+        // This must precede both kinds of gateway retry. Each attempt starts its own stream: after
+        // lowering replay or dropping a field, an empty stream no longer means a first request.
+        if (!started && !call.signal.aborted) {
+          const status = inputRefusal(err);
+          if (status !== null) {
+            if (!retry && !lowered && !laterRound(call)) throw new InputTooLong(status);
+            throw err;
+          }
+        }
         if (native && !started && !call.signal.aborted && rejected(err)) {
           lowered = true;
           yield { type: "replay_lowered" };

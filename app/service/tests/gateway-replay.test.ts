@@ -1,7 +1,7 @@
 import type http from "node:http";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PROTOCOLS, type Protocol } from "../src/config.ts";
-import { createModelGateway, type ModelCall, type ModelEvent, type ToolResult, type ToolSpec } from "../src/models/gateway.ts";
+import { createModelGateway, InputTooLong, type ModelCall, type ModelEvent, type ToolResult, type ToolSpec } from "../src/models/gateway.ts";
 import { createSlots } from "../src/slots.ts";
 import { answerCanned, CANNED_REASONING, cannedStream, protocolOfPath, protocolStub, STUB_MODEL, type ProtocolStub, type StubRequest } from "./helpers/models.ts";
 
@@ -233,6 +233,26 @@ describe.each(PROTOCOLS)("%s", (protocol) => {
       await collect(gateway.stream(call(protocol, { tools: [WEB], systemWithoutTools: WITHOUT, upstreamId })));
       expect(stub.requests.map((r) => r.raw)).toEqual([first]);
     }
+  });
+
+  it("identifies a first length refusal before lowering replay or dropping a named field", async () => {
+    stub.answer((_req, res) => {
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { code: "context_length_exceeded", message: "tools" } }));
+    });
+    await expect(collect(gateway.stream(call(protocol, { tools: [WEB] })))).rejects.toBeInstanceOf(InputTooLong);
+    expect(stub.requests.length).toBe(1);
+  });
+
+  it("a refusal of the lowered replay cannot be the first request", async () => {
+    stub.answer((req, res) => {
+      if (stub.requests.length === 1) return refusingFirst(1)(req, res);
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { code: "context_length_exceeded" } }));
+    });
+    const error = await collect(gateway.stream(call(protocol, { tools: [WEB] }))).catch((e: unknown) => e);
+    expect(stub.requests.length).toBe(2);
+    expect(error).not.toBeInstanceOf(InputTooLong);
   });
 
   it("the lowered request gets today's handling: a refusal of the tools to it leaves them out, as a call's always does (and only that is remembered)", async () => {

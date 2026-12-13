@@ -2,7 +2,7 @@ import type http from "node:http";
 import { inspect } from "node:util";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PROTOCOLS, type Protocol } from "../src/config.ts";
-import { createModelGateway, ModelError, type ModelCall, type ModelErrorCode, type ModelEvent } from "../src/models/gateway.ts";
+import { createModelGateway, InputTooLong, ModelError, type ModelCall, type ModelErrorCode, type ModelEvent } from "../src/models/gateway.ts";
 import { createSlots } from "../src/slots.ts";
 import { answerCanned, CANNED_TEXT_DELTAS, cannedKeyError, cannedStream, protocolOfPath, protocolStub, STUB_MODEL, type ProtocolStub, type StubHandler } from "./helpers/models.ts";
 
@@ -71,6 +71,26 @@ const respond = (status: number, body: string, type = "application/json") => (_r
 };
 
 describe("upstream refusals and failures become ModelError codes", () => {
+  it("recognises only positive refusals of the input, without retaining the upstream body", async () => {
+    for (const [status, body, positive] of [
+      [400, { error: { code: "context_length_exceeded" } }, true],
+      [422, { code: "context_window_exceeded" }, true],
+      [400, { error: { message: "prompt is too long" } }, true],
+      [400, { message: "The input token count exceeds the maximum number of tokens allowed" }, true],
+      [400, { error: { message: "输入内容过长" } }, true],
+      [400, { error: { message: "maximum output tokens too long, context window, token limit, 上下文" } }, false],
+      [400, { error: { message: "unsupported", request: { code: "context_length_exceeded" } } }, false],
+      [400, { message: "x".repeat(4096) + " prompt is too long" }, false],
+      [429, { code: "context_length_exceeded" }, false],
+      [500, { error: { message: "prompt is too long" } }, false],
+    ] as const) {
+      stub.answer(respond(status, JSON.stringify(body)));
+      const { error } = await run(gateway.stream(call("openai_chat")));
+      expectModelError(error, "provider_unavailable", status);
+      expect(error instanceof InputTooLong).toBe(positive);
+    }
+  });
+
   it.each(PROTOCOLS)("%s: the protocol's own key error (which echoes the key) is provider_rejected, and the key is nowhere", async (protocol) => {
     const { status, body } = cannedKeyError(protocol, KEY);
     expect(body).toContain(KEY);
