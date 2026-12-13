@@ -20,7 +20,8 @@ export const lookButtonLabel = (name) => `查看${name}的形象`;
  */
 export function lookAgentOf(state, conv) {
   if (conv.type === "agent") return conv.agentId ?? null;
-  if (isSocialConv(conv)) return socialEnds(state, conv).agentId ?? null;
+  // A group of Agents has no one Agent it is "of": its picture is the group's, never one member's look.
+  if (isSocialConv(conv)) return conv.social?.kind === "group" ? null : socialEnds(state, conv).agentId ?? null;
   return null;
 }
 

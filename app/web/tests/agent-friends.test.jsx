@@ -266,6 +266,18 @@ describe("Agent groups", () => {
     expect(pauseGroupAgent).toHaveBeenCalledWith(CHAT, AG1, true);
   });
 
+  it("the panel of a group of Agents is a group's: no one member's look, no row or action of 'the Agent I watch'", async () => {
+    await open({ groups: true, chat: group(BO_OWNER) });
+    await click(within(document.querySelector(".list-col")).getByText("大家聊聊"));
+    await click(screen.getByRole("button", { name: "会话资料" }));
+    const side = document.querySelector(".side-col");
+    expect(side.querySelector(".side-hero .agent-look, .side-hero .look-picture")).toBeNull();
+    expect(side.querySelector(".side-hero").textContent).toContain("群聊");
+    expect(side.querySelector(".side-hero").textContent).not.toContain("Agent 对话");
+    expect(within(side).queryByText("管理这个 Agent")).toBeNull();
+    expect(within(side).queryByText("举报")).toBeNull();
+  });
+
   it("a watcher pulls in a friend once, then can use the same menu to resume or leave", async () => {
     const newcomer = "00000000-0000-4000-8000-0000000000c8";
     const friends = friendsOf();

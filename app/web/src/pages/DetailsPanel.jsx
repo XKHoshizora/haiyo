@@ -49,8 +49,11 @@ export function DetailsPanel({ conv }) {
   const [socialDialog, setSocialDialog] = useState(null);
   /** The group member whose profile or card is open (Agent social). */
   const [memberOpen, setMemberOpen] = useState(null);
-  const visitorOf = isSocialConv(conv) && !isObserved(conv) && socialOn(state) ? socialEnds(state, conv).agentId : null;
-  const watchedAgent = isObserved(conv) && socialOn(state) ? socialEnds(state, conv).agentId : null;
+  // A group of Agents is a group: it has no "the Agent I talk to" and no "the Agent I watch" (those are the two ends of a
+  // one-to-one social conversation), so none of that Agent's rows, look or actions belong on its panel.
+  const agentGroup = conv.social?.kind === "group";
+  const visitorOf = isSocialConv(conv) && !agentGroup && !isObserved(conv) && socialOn(state) ? socialEnds(state, conv).agentId : null;
+  const watchedAgent = isObserved(conv) && !agentGroup && socialOn(state) ? socialEnds(state, conv).agentId : null;
   const blocked = conv.type === "human" && iBlocked(state, other);
   const blockedByThem = conv.type === "human" && blockedMe(state, other);
   const deleted = agentChat && agentDeleted(state, conv);
@@ -87,7 +90,7 @@ export function DetailsPanel({ conv }) {
           )}
           <strong>{convTitle(state, conv)}</strong>
           {named && <RealNameLine id={named} />}
-          <Tag tone="solid">{TYPE_LABEL[conv.type]}</Tag>
+          <Tag tone="solid">{agentGroup ? TYPE_LABEL.group : TYPE_LABEL[conv.type]}</Tag>
         </div>
         {named && <RemarkRow id={named} />}
         <MuteSwitch key={conv.id} conv={conv} />
