@@ -527,6 +527,8 @@ html[data-kbd="3"] .btn-primary[aria-disabled="true"] { background: var(--disabl
 /* A brand mark (its size is set where it is drawn): a brand's own colours, a single-colour one in the text's colour, or the generic chip. */
 .model-brand { flex: none; display: inline-block; }
 img.model-brand { object-fit: contain; }
+/* The two deep violets almost disappear against the dark menu's violet. Lift just those pictures, here and on the rail. */
+.dark img[data-brand="fireworks"], .dark img[data-brand="siliconcloud"] { filter: contrast(0.55) brightness(1.4); }
 span.model-brand {
   background-color: currentColor; -webkit-mask-size: contain; mask-size: contain; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
   -webkit-mask-position: center; mask-position: center;

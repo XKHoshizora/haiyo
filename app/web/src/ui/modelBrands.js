@@ -153,3 +153,18 @@ export function brandOfAddress(url) {
   if (host === "api.cloudflare.com" && /^\/client\/v4\/accounts\/[^/]+\/ai(?:\/|$)/.test(address.pathname)) return "workersai";
   return BRAND_HOSTS.find(([official]) => host === official || host.endsWith(`.${official}`))?.[1] ?? null;
 }
+
+/**
+ * One logo on the providers page and in the picker's rail. The main address speaks first, then each interface's in
+ * the order given (an older answer has none), then the provider's name. Never look at the models: a service can offer
+ * several makers' models, each still named by its own mark in its row.
+ */
+export function brandOfProvider(provider) {
+  const main = brandOfAddress(provider.baseUrl);
+  if (main) return main;
+  for (const endpoint of provider.endpoints ?? []) {
+    const brand = brandOfAddress(endpoint.baseUrl);
+    if (brand) return brand;
+  }
+  return providerBrandOf(provider.name);
+}

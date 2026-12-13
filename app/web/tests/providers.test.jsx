@@ -277,6 +277,21 @@ describe("the settings entries", () => {
 });
 
 describe("the provider list", () => {
+  it("shows the same mark as the rail from the main address, then an interface's, then the name", async () => {
+    const providers = [
+      providerOf(P1, { name: "我的 OpenAI", baseUrl: "https://api.groq.com/openai/v1", endpoints: [{ protocol: "openai_chat", baseUrl: "https://openrouter.ai/api/v1" }] }),
+      providerOf(P2, { name: "Groq", endpoints: [{ protocol: "openai_chat", baseUrl: "https://openrouter.ai/api/v1" }] }),
+      providerOf("00000000-0000-4000-8000-0000000000e3", { name: "我的：零一万物" }),
+      providerOf("00000000-0000-4000-8000-0000000000e4", { name: "我的中转站" }),
+    ];
+    await openProviders({ providers });
+    const mark = (name) => providerRow(name).querySelector("strong .model-brand");
+    expect(mark("我的 OpenAI").dataset.brand).toBe("groq");
+    expect(mark("Groq").dataset.brand).toBe("openrouter");
+    expect(mark("我的：零一万物").dataset.brand).toBe("yi");
+    expect(mark("我的中转站")).toBeNull();
+  });
+
   it("shows each provider's name, interface type, address, the key's last four characters and its models", async () => {
     const second = providerOf(P2, { name: "Gemini", protocol: "gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta", keyLast4: "wxyz", models: [] });
     await openProviders({ providers: [providerOf(), second] });

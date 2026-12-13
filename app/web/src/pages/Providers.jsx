@@ -9,6 +9,7 @@ import { forgetDraft, peekDraft, saveDraft } from "../data/drafts.js";
 import { useUp } from "../state/appHistory.js";
 import { levelLabel } from "./ModelPicker.jsx";
 import { LabLogo, labOfModel } from "../ui/LabLogo.jsx";
+import { brandOfProvider } from "../ui/modelBrands.js";
 import { ModelMarks, abilityMarks, reportedOf } from "../ui/ModelMarks.jsx";
 import { DETECTION_WORDS, INTERFACE_NAMES, interfaceName, modelUnavailableText, noModelList, routeChangeText, unlistedText } from "../data/errorTexts.js";
 
@@ -419,10 +420,11 @@ function ProviderRow({ provider, onEdit, onDelete }) {
   const { busy, run } = useAction();
   const { result, test } = useConnectionTest(provider.id, testModelOf(provider), run);
   const count = provider.models.length;
+  const brand = brandOfProvider(provider);
   return (
     <li>
       <div className="member-body">
-        <strong>{provider.name}</strong>
+        <strong>{brand && <LabLogo lab={brand} />}{provider.name}</strong>
         <p style={{ overflowWrap: "anywhere" }}>
           {endpointsOf(provider).map((e) => protocolLabel(e.protocol)).join("、")} · {provider.baseUrl}
         </p>
