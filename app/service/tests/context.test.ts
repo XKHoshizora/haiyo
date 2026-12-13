@@ -524,9 +524,13 @@ describe("a reply with no call", () => {
     const owner = await signUp(app, "smallctx");
     const provider = (await api(app, owner, "POST", "/api/providers", providerBody({ models: [{ name: "small", contextTokens: 16_000 }] }))).json;
     const agent = await mustCreateAgent(app, owner, { model: { source: "provider", providerId: provider.id, model: "small" }, persona: PERSONA });
-    // Its context is then set below the output limit its calls get (2 048): nothing is left for the conversation.
-    expect((await api(app, owner, "PATCH", `/api/providers/${provider.id}`, { models: [{ name: "small", contextTokens: 1000 }] })).status).toBe(200);
-    expect(app.deps.config.providerDefaultMaxOutputTokens).toBeGreaterThan(1000);
+    // A window no larger than the output limit makes the model unavailable before planning.
+    // Leave one token beside the answer so the route is usable, but the system text leaves
+    // no room for the owner's message. Only then is this the planner's refusal.
+    const contextTokens = app.deps.config.providerDefaultMaxOutputTokens + 1;
+    const changed = await api(app, owner, "PATCH", `/api/providers/${provider.id}`, { models: [{ name: "small", contextTokens }] });
+    expect(changed.status).toBe(200);
+    expect(changed.json.models[0].effectiveContextTokens).toBe(contextTokens);
     const calls = gateway.calls.length;
     await say(owner, agent.conversationId, "你好");
     expect(await app.agentWorker.runOnce()).toBe(true);
