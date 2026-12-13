@@ -29,7 +29,7 @@ import { diagnosticsOf, writeDiagnostics, type RunDiagnostics } from "./diagnost
 import { ASK_AGENT } from "./tools/ask.ts";
 import { toldHits, toldPassage } from "./tools/elsewhere.ts";
 import { RunRefs } from "./tools/refs.ts";
-import { CONSULT_OWNER, SEARCH_WEB, withAlbumWording, type RunScope } from "./tools/index.ts";
+import { CONSULT_OWNER, SEARCH_MESSAGES, SEARCH_WEB, withAlbumWording, type RunScope } from "./tools/index.ts";
 import { KeyUnreadableError } from "../providers/crypto.ts";
 import { markToolsOff, markToolsOn } from "../providers/store.ts";
 import type { Hub } from "../sync/hub.ts";
@@ -45,6 +45,8 @@ import {
   readPairSummary,
   GROUP_CONTEXT_MESSAGES,
   hasOwnerTurn,
+  historySystem,
+  measureHistory,
   loadContext,
   loadGroupScene,
   loadSocialScene,
@@ -1006,6 +1008,20 @@ export function smallerPlan(
     const definitions = estimateTokens(JSON.stringify(offer.tools), ratio * TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
     const room = budget(loaded.system, definitions);
     reserved = definitions + estimateTokens(`\n\n${FINAL_LINE}`, ratio) + resultReserve(config.tools.resultMaxWeight, ratio, Math.max(0, room));
+  }
+  if (loaded.history) {
+    const resize = (base: SystemText, bare: SystemText | undefined, search: boolean, reserve: number) => {
+      const history = { ...loaded.history!, base, bare, search, floor: { ...loaded.history!.floor, window: resolved.contextTokens } };
+      const measured = measureHistory(history, loaded.entries, ratio, (s) => budget(s, reserve));
+      return { ...loaded, ...measured, history, systemWithoutAlbumNote: bare && historySystem(history, bare), summary: history.shown ? loaded.summary : null };
+    };
+    const next = resize(loaded.history.base, loaded.history.bare, loaded.history.search, reserved);
+    if (fits(next.budget)) return { ...first, resolved, reserved, loaded: next };
+    if (!offer || !first.withoutTools) return null;
+    const album = loaded.history.bare !== undefined;
+    const plain = resize(withAlbumNote(first.withoutTools, album), album ? first.withoutTools : undefined, false, 0);
+    if (!fits(plain.budget)) return null;
+    return { ...first, resolved, offer: null, tools: null, withoutTools: null, removed: { draw: offer.draw === true }, reserved: 0, loaded: { ...plain, refs: null } };
   }
   const room = budget(loaded.system, reserved);
   if (fits(room)) return { ...first, resolved, reserved, loaded: { ...loaded, budget: room } };
@@ -2480,7 +2496,7 @@ export class DbAgentPort implements AgentPort {
       const planOf = async (numbered: boolean, reserved: number): Promise<{ loaded: LoadedContext; refs: RunRefs | null }> => {
         const refs = numbered ? new RunRefs({}, web === "offered") : null;
         const replay = refs !== null && place === "own" && offer !== null ? { replay: { tools: new Set(offer.tools.map((tool) => tool.name)), timeZone: zone, maxCalls: maxCallsOf(config.tools) } } : {};
-        const loaded = await loadContext(t, { ...plan, reserved, ...(refs ? { refs } : {}), ...replay }, asPlanned(resolved), system(refs !== null), this.deps.drawMark);
+        const loaded = await loadContext(t, { ...plan, reserved, ...(inSite ? { search: numbered && offer?.tools.some((tool) => tool.name === SEARCH_MESSAGES) === true } : {}), ...(refs ? { refs } : {}), ...replay }, asPlanned(resolved), system(refs !== null), this.deps.drawMark);
         // The empty conversation's greeting turn has to be there BEFORE holdsNewest decides if the picture tool fits.
         if (portrait?.kind === "create" && !hasOwnerTurn(loaded)) loaded.entries.push({ role: "user", text: GREETING_TURN, attachments: [] });
         return { loaded, refs };
@@ -2568,7 +2584,7 @@ export class DbAgentPort implements AgentPort {
     // saw, never a total inferred from the stamps. A stale plan below takes its estimates away with it.
     const { resolved, loaded, offer, removed } = first;
     const planned = planRatio(first.ratio);
-    const systemEstimate = systemTokens(loaded.system, planned);
+    let systemEstimate = systemTokens(loaded.system, planned);
     const diagnostics = diagnosticsOf({
       window_tokens: resolved.contextTokens,
       window_basis: resolved.windowBasis,
@@ -2578,6 +2594,7 @@ export class DbAgentPort implements AgentPort {
       system_tokens: systemEstimate,
       history_budget: loaded.budget,
       tool_reservation: first.reserved,
+      floor_kept: false,
       summary_backlog: loaded.leftOut?.messages ?? 0,
       summary_carried: loaded.summary !== null,
       tools_removed_for_room: removed !== undefined,
@@ -2600,13 +2617,20 @@ export class DbAgentPort implements AgentPort {
     }
     if (closing?.aborted) throw closing.reason;
 
+    if (loaded.history) {
+      diagnostics.floor_kept = context.floorKept;
+      diagnostics.history_budget = loaded.budget;
+      diagnostics.system_tokens = systemEstimate = systemTokens(context.system, planned);
+    }
     const { covers, key, ratio, reserved } = first;
     // The tools the reply is offered (step 1): `read_file` and the search in their album wording when what the call renders holds an album
     // (tools/index.ts `withAlbumWording`: the same bytes, so the same reservation and hold); else as before albums (de3c6525), byte for
     // byte. And the text it is sent when its tools are not, with the album's sentence on the same condition, as its own system text has
     // it (`context.system`).
     const tools = withAlbumWording(offer?.tools ?? [], context.albums);
-    const withoutTools = first.withoutTools === null ? null : albumNoted(first.withoutTools.text, context.albums);
+    const withoutTools = first.withoutTools === null ? null : loaded.history
+      ? historySystem(loaded.history, withAlbumNote(first.withoutTools, context.albums), false).text
+      : albumNoted(first.withoutTools.text, context.albums);
     const preparedFor = (proposes: boolean, acknowledged: boolean): Prepared => ({
       call: {
         ...resolved.call,

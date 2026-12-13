@@ -40,8 +40,9 @@ function consistent(r: Omit<z.infer<typeof fields>, "version">): boolean {
 
 // Replies made before this change remain readable for the balance of their thirty days. Do not add a
 // guessed answer to an old record or allow the extra field on version one: both shapes stay closed.
-export const runDiagnostics = fields.extend({ version: z.literal(2), window_retry: z.boolean() }).refine(consistent);
-export const storedDiagnostics = z.union([runDiagnostics, fields.refine(consistent)]);
+const second = fields.extend({ version: z.literal(2), window_retry: z.boolean() });
+export const runDiagnostics = second.extend({ version: z.literal(3), floor_kept: z.boolean() }).refine(consistent);
+export const storedDiagnostics = z.union([runDiagnostics, second.refine(consistent), fields.refine(consistent)]);
 export type StoredDiagnostics = z.infer<typeof storedDiagnostics>;
 export type RunDiagnostics = z.infer<typeof runDiagnostics>;
 
@@ -51,7 +52,8 @@ export type RunDiagnostics = z.infer<typeof runDiagnostics>;
  */
 export function diagnosticsOf(plan: Omit<RunDiagnostics, "version" | "window_retry" | "reasoning_sent" | "shown_entries" | "tools_offered" | "drawing" | "tool_rounds" | "forced_final" | "plain_fallback">): RunDiagnostics {
   return {
-    version: 2,
+    version: 3,
+    floor_kept: plan.floor_kept,
     window_retry: false,
     window_tokens: plan.window_tokens,
     window_basis: plan.window_basis,

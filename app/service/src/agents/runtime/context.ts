@@ -469,6 +469,16 @@ export interface PlanStamp {
   files: Array<{ index: number; attachment: ContextAttachment; content: TurnPart | null; labelled: boolean }>;
 }
 
+/**
+ * Entry indices, still in answered order: the newest request first, then the exchanges nearest it first. A group may have
+ * a whole page of other speakers between them. The indices survive numbering the files and measuring the reply again
+ * after a length refusal; a turn number would not even survive putting two consecutive lines into one turn.
+ */
+export interface ConversationFloor {
+  window: number;
+  units: number[][];
+}
+
 /** An entry as kept with none of its files' contents (yet). */
 const kept = (entry: ContextEntry, at: number): Kept => {
   const n = filesOf(entry).length;
@@ -538,6 +548,7 @@ export class ContextPlan {
     entries: readonly ContextEntry[],
     budget: number,
     private readonly ratio = 1,
+    private readonly floor?: ConversationFloor,
   ) {
     this.left = budget;
     const newestFirst = entries.flatMap((entry, at): Placed[] => (entry.text !== "" || filesOf(entry).length > 0 || (entry.lead ?? "") !== "" ? [{ entry, at }] : [])).reverse();
@@ -546,15 +557,46 @@ export class ContextPlan {
     const agentAt = shown.findIndex((p) => p.entry.role === "assistant");
     const turn = agentAt < 0 ? shown : shown.slice(0, agentAt);
     this.turn = turn;
+    // Set the room aside here, BEFORE even a file of the newest message can spend it. Give it back to its own entry as
+    // we reach it, so the order of the parts, the attachment slots and the ordinary plan are unchanged. The half-window
+    // bound is on the promise only: if everything fits as before, nothing is thrown out for being over that line.
+    if (floor) {
+      let room = Math.min(budget, Math.floor(floor.window / 2));
+      for (const unit of floor.units) {
+        const cost = unit.reduce((n, at) => n + minimalTokens(entries[at]!, ratio), 0);
+        if (cost > room) break;
+        room -= cost;
+        this.left -= cost;
+        for (const at of unit) this.reserved.add(at);
+      }
+    }
     let fits = true;
     for (const [i, p] of turn.entries()) {
+      if (this.keepReserved(p)) continue;
       if (i === 0) this.keepNewest(p);
       else if (fits && (fits = this.keep(p))) continue;
       // Past what fits, only a call of its assignment is kept (`ContextEntry.pinned`), cut if it must be.
       else if (p.entry.pinned) this.keepPinned(p);
     }
     this.current = this.kept.length;
-    this.older = fits ? shown.slice(turn.length) : shown.slice(turn.length).filter((p) => p.entry.pinned === true);
+    this.older = fits ? shown.slice(turn.length) : shown.slice(turn.length).filter((p) => p.entry.pinned === true || this.reserved.has(p.at));
+  }
+
+  private readonly reserved = new Set<number>();
+
+  private keepReserved(p: Placed): boolean {
+    if (!this.reserved.has(p.at)) return false;
+    this.kept.push(kept(p.entry, p.at));
+    return true;
+  }
+
+  /** What was shown whole, including files by label and any replay. A cut or a missing older unit is worth knowing
+   * about even when the cap or the room for the answer made keeping it impossible. */
+  floorKept(): boolean {
+    if (!this.floor) return false;
+    const shown = new Set(this.shownAt());
+    for (const k of this.kept) if (k.cut || k.dropped.includes(true)) shown.delete(k.at);
+    return this.floor.units.every((unit) => unit.every((at) => shown.has(at)));
   }
 
   /**
@@ -605,10 +647,26 @@ export class ContextPlan {
     return true;
   }
 
+  /** The current turn's files cost more than the preview had left for them beside all of history. Try them in the
+   * same order with room for saying so. Match by entry, as a different number of messages may fit this time. */
+  withLessRoom(entries: readonly ContextEntry[], budget: number): ContextPlan {
+    const next = new ContextPlan(entries, budget, this.ratio, this.floor);
+    const byEntry = new Map(this.kept.map((k) => [k.at, k]));
+    for (const [slot, , index] of next.attachments(false)) {
+      const old = byEntry.get(next.kept[slot]!.at);
+      const content = old?.contents[index];
+      if (content) next.offer(slot, content, index);
+      else next.omit(slot, index, old?.reasons[index] ?? "budget");
+    }
+    next.keepOlder();
+    return next;
+  }
+
   /** Step 3: older messages by name, newest first, while they fit. */
   keepOlder(): void {
     let fits = true;
     for (const p of this.older) {
+      if (this.keepReserved(p)) continue;
       if (fits && (fits = this.keep(p))) continue;
       if (p.entry.pinned) this.keepPinned(p);
     }
