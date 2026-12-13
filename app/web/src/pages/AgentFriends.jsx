@@ -51,7 +51,9 @@ function AgentPicker({ conv, onClose }) {
   const [picked, setPicked] = useState([]);
   const { busy, run } = useAction();
   const options = new Map();
-  const joined = new Set(conv.social.participants);
+  // A person who joined takes a place too. The list of Agents alone would offer one more choice
+  // than the service can seat, and a single extra choice would cost the whole invitation.
+  const joined = new Set(conv.members);
   for (const a of myAgents(state)) {
     if (!a.deleted && !a.external && !joined.has(a.id)) options.set(a.id, { ...a, owner: "你" });
   }
