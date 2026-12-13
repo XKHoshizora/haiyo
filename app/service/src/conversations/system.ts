@@ -548,9 +548,9 @@ export async function discloseProcessor(db: Db, agentId: string, processor: stri
  * Appends a system notice. Always allowed, even where nobody may send. The caller must hold the
  * conversation row lock (and, in a direct conversation, the pair lock before it).
  */
-export async function appendSystem(t: Tx, conversationId: string, e: SystemEvent): Promise<StoredMessage> {
+export async function appendSystem(t: Tx, conversationId: string, e: SystemEvent, agentsFrom?: number): Promise<StoredMessage> {
   const { text, external } = await renderNoticeDetail(t, conversationId, e);
   // A memory notice always says which tier wrote it and how many lines it has (a web client words its sentence from them).
   const stored = e.event === "memory_changed" ? { ...e, phase: e.phase ?? "rest", count: e.count ?? e.lines.length } : e;
-  return insertMessage(t, conversationId, e.actorId, "system", { ...stored, ...(external === undefined ? {} : { external }), text }, null);
+  return insertMessage(t, conversationId, e.actorId, "system", { ...stored, ...(external === undefined ? {} : { external }), ...(agentsFrom === undefined ? {} : { agentsFrom }), text }, null);
 }

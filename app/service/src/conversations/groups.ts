@@ -144,7 +144,7 @@ export async function addMember(t: Tx, conversationId: string, actorId: string, 
  * `forbidden`), the membership with `joined_seq` = the seq at this moment (the newcomer reads from the notice on), and
  * the `member_joined` notice (actor: whoever added).
  */
-async function seat(t: Tx, conversation: ConversationRow, actorId: string, principalId: string): Promise<Change> {
+async function seat(t: Tx, conversation: ConversationRow, actorId: string, principalId: string, agent = false): Promise<Change> {
   const conversationId = conversation.id;
   const before = await currentMemberIds(t, conversationId);
   if (before.length + 1 > MAX_GROUP_MEMBERS) throw forbidden();
@@ -152,7 +152,7 @@ async function seat(t: Tx, conversation: ConversationRow, actorId: string, princ
     `insert into memberships (conversation_id, principal_id, role, joined_seq) values ($1, $2, 'speaker', $3)`,
     [conversationId, principalId, conversation.seq],
   );
-  const notice = await appendSystem(t, conversationId, { event: "member_joined", actorId, principalId });
+  const notice = await appendSystem(t, conversationId, { event: "member_joined", actorId, principalId }, agent ? conversation.seq : undefined);
   return { messages: [notice], conversations: [{ conversationId, principalIds: [...before, principalId] }] };
 }
 
@@ -171,7 +171,7 @@ async function addAgent(t: Tx, conversationId: string, actorId: string, agentId:
   const { rows } = await t.query<{ deleted: boolean }>("select deleted_at is not null as deleted from agents where principal_id = $1 for update", [agentId]);
   if (rows[0]?.deleted !== false) throw forbidden();
   if (await currentMembership(t, conversationId, agentId)) throw new AppError(409, "already_member");
-  return seat(t, conversation, actorId, agentId);
+  return seat(t, conversation, actorId, agentId, true);
 }
 
 /**

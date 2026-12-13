@@ -50,6 +50,7 @@ import { createToolbox } from "./agents/tools/index.ts";
 import { deepseekEngine, exaEngine, type WebEngine } from "./agents/tools/web/engine.ts";
 import { fuseMicroUsd, sweepSearchDays } from "./agents/tools/web/hold.ts";
 import { decideProactive } from "./agents/proactive/decide.ts";
+import { groupsOn } from "./conversations/store.ts";
 import { createProactiveScheduler, type ProactiveScheduler } from "./agents/proactive/scheduler.ts";
 import { actOnTriggered, afterWaiting } from "./agents/runs.ts";
 import { registerRunRoutes } from "./agents/run-routes.ts";
@@ -146,7 +147,7 @@ export interface Deps {
   judge: Judge | null;
   /**
    * When a person's message in a group is judged for an unasked reply (src/agents/proactive/scheduler.ts); built with the
-   * reply worker's port, and null without a judgement model (and in tests unless they ask, `BuildOptions.proactive`).
+   * reply worker's port. Agent groups can open even without a judge (in tests only by request, `BuildOptions.proactive`).
    */
   proactive: ProactiveScheduler | null;
   /**
@@ -930,13 +931,13 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   //
   // Proactive replies (batch 2D): once people in a group stop writing, the scheduler has the group's latest message
   // judged (`decideProactive`) and acts on the outcome as the send route does on a mention's — notices published, runs
-  // announced (a queued one wakes the worker). Only with a judgement model. It is closed as the stop begins, with the
+  // announced (a queued one wakes the worker). It is closed as the stop begins, with the
   // worker (below): nothing more is judged, and what a decision in flight then decides is dropped.
   const proactiveAsked = options.proactive === false ? null : (options.proactive ?? {});
   deps.proactive =
     overrides.proactive !== undefined
       ? overrides.proactive
-      : proactiveAsked === null || deps.judge === null || config.judge === null
+      : proactiveAsked === null || (!groupsOn(config) && (deps.judge === null || config.judge === null))
         ? null
         : createProactiveScheduler({
             decide: async (conversationId, seq, asked) => {
@@ -957,6 +958,13 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
             log: app.log,
           });
   const proactive = deps.proactive;
+  // All three entrances publish the committed notices. The invitation's last arrival is the latest
+  // message to judge, just like a person's unaddressed line. A newer line replaces the wait as usual.
+  if (proactive) deps.conversations.onMessages((messages) => {
+    for (const m of messages) {
+      if (m.kind === "system" && typeof m.body.agentsFrom === "number") proactive.noted(m.conversationId, m.seq, m.senderId, false);
+    }
+  });
   // The memory counters (memory/stats.ts) count on the site's day and log through the app's logger.
   configureStats({ siteTimezone: config.siteTimezone, log: app.log });
   // The run ids of the memory calls this process is working on (memory/call.ts `memoryCall`'s `inFlight`): the stale-run sweep leaves them alone too.
