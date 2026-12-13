@@ -1,6 +1,7 @@
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import { formatPoints } from "../accounts/store.ts";
 import type { Config, ReasoningLevel } from "../config.ts";
+import { attentionAfterSql } from "../conversations/attention.ts";
 import { VISIBLE_JOIN, visibleJoin, type ConversationType } from "../conversations/store.ts";
 import { companyOf, externalOfSql, laterJoinerDisclosures, type ExternalOf } from "../conversations/system.ts";
 import type { Queryable } from "../db.ts";
@@ -1006,6 +1007,10 @@ export interface ReadResult {
   /** The marker before this call; equal to `readSeq` when nothing moved. */
   previous: number;
   type: ConversationType;
+  /** The reader's seat on this stay: only a speaker contributes to the app icon's number. */
+  role: "speaker" | "observer";
+  /** Lower bound from which messages ask for attention (`greatest(joined_seq, attention_after_seq)`). */
+  attentionAfterSeq: number;
 }
 
 /**
@@ -1014,20 +1019,28 @@ export interface ReadResult {
  * Null when not a current member. The row is locked first, so `previous` is exact under concurrency.
  */
 export async function markRead(q: Queryable, readerId: string, conversationId: string, seq: number): Promise<ReadResult | null> {
-  const { rows } = await q.query<{ read_seq: string; previous: string; type: ConversationType }>(
+  const { rows } = await q.query<{ read_seq: string; previous: string; type: ConversationType; role: "speaker" | "observer"; attention_after_seq: string }>(
     `with prev as (
-       select ms.id, ms.read_seq from memberships ms
+       select ms.id, ms.read_seq, ms.role, ${attentionAfterSql("ms")} as attention_after_seq from memberships ms
         where ms.conversation_id = $1 and ms.principal_id = $2 and ms.left_seq is null
         for update
      )
      update memberships ms set read_seq = greatest(prev.read_seq, least($3::bigint, c.seq))
        from prev, conversations c
       where ms.id = prev.id and c.id = ms.conversation_id
-      returning ms.read_seq, prev.read_seq as previous, c.type`,
+      returning ms.read_seq, prev.read_seq as previous, c.type, prev.role, prev.attention_after_seq`,
     [conversationId, readerId, seq],
   );
   const r = rows[0];
-  return r ? { readSeq: Number(r.read_seq), previous: Number(r.previous), type: r.type } : null;
+  return r
+    ? {
+        readSeq: Number(r.read_seq),
+        previous: Number(r.previous),
+        type: r.type,
+        role: r.role,
+        attentionAfterSeq: Number(r.attention_after_seq),
+      }
+    : null;
 }
 
 // --- read-marker events ---------------------------------------------------------------------

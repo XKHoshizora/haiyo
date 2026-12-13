@@ -744,4 +744,39 @@ describe("part 3: after a read elsewhere", () => {
     n.badgeMayHaveChanged(someone(1), "s");
     expect(c.timers()).toBe(0);
   });
+
+  test("an observer reading a watched group or a promoted speaker reading below the attention floor schedules no badge-only push", async () => {
+    const a = await signUp(app, "bd_seat_a");
+    const b = await signUp(app, "bd_seat_b");
+    const c = await signUp(app, "bd_seat_c");
+    const g = await group(app, a, "群聊", [b, c]);
+    const token = await phone(b);
+    const web = await anotherSession(b);
+    await db.query("update memberships set role = 'observer', seat_version = 2 where conversation_id = $1 and principal_id = $2", [g, b.id]);
+    const s1 = await say(a, g, "一");
+    const s2 = await say(a, g, "二");
+    fake.apns!.reset();
+    app.push.flush();
+    // Reading as an observer never changes the app icon's number.
+    await read(web, g, s1);
+    clock.advance(BADGE_DEBOUNCE_MS);
+    await app.push.idle();
+    expect(to(token)).toHaveLength(0);
+    expect(app.push.flush().badge_sent).toBeUndefined();
+
+    // Promoted to speaker with attention_after_seq at s2: reading s2 is at the floor, so no badge push;
+    // reading a later message s3 above the floor schedules one.
+    await db.query("update memberships set role = 'speaker', seat_version = 3, attention_after_seq = $3 where conversation_id = $1 and principal_id = $2", [g, b.id, s2]);
+    await read(web, g, s2);
+    clock.advance(BADGE_DEBOUNCE_MS);
+    await app.push.idle();
+    expect(to(token)).toHaveLength(0);
+
+    const s3 = await say(a, g, "三");
+    fake.apns!.reset();
+    await read(web, g, s3);
+    clock.advance(BADGE_DEBOUNCE_MS);
+    await app.push.idle();
+    expect(to(token).map((r) => r.body)).toEqual([JSON.stringify({ aps: { badge: 0 } })]);
+  });
 });
