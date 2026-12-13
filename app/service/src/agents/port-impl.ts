@@ -48,7 +48,6 @@ import {
   GROUP_CONTEXT_MESSAGES,
   hasOwnerTurn,
   historySystem,
-  measureHistory,
   loadContext,
   loadGroupScene,
   loadSocialScene,
@@ -988,58 +987,12 @@ interface FirstPlan {
   friend?: FriendTurn;
 }
 
-/**
- * A refused input has already passed every access check and been admitted. Keep that snapshot: reading
- * the conversation anew could pick up a later assignment or change the files and notes this run may use.
- * Measure the tool reserve again, including its one-third bound, then give the smaller budget to the same
- * context builder (attachments and all). As in the first plan, try the plain system if the tools crowd out
- * the newest message. Never turn an errand's whole instruction or required report into a fragment.
- */
-export function smallerPlan(
-  first: FirstPlan,
-  resolved: ResolvedRun,
-  config: Pick<Config, "tools" | "agentGroupContextTokens">,
-  flags: Pick<RunFlags, "place" | "errand">,
-): FirstPlan | null {
-  const { loaded, offer } = first;
-  const ratio = loaded.planRatio;
-  const budget = (system: SystemText, reserve: number) => {
-    const room = contextBudget(resolved.contextTokens, resolved.call.maxOutputTokens, system, ratio, reserve);
-    return flags.place === "own" || (flags.errand !== null && flags.errand !== "answer") ? room : Math.min(room, config.agentGroupContextTokens);
-  };
-  const fits = (room: number) => holdsNewest(loaded.entries, room, ratio) &&
-    (flags.errand !== "opening" && flags.errand !== "report" || loaded.entries.reduce((n, e) => n + minimalTokens(e, ratio), 0) <= room);
-  let reserved = 0;
-  if (offer !== null) {
-    const definitions = estimateTokens(JSON.stringify(offer.tools), ratio * TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
-    const room = budget(loaded.system, definitions);
-    reserved = definitions + estimateTokens(`\n\n${FINAL_LINE}`, ratio) + resultReserve(config.tools.resultMaxWeight, ratio, Math.max(0, room));
-  }
-  if (loaded.history) {
-    const resize = (base: SystemText, bare: SystemText | undefined, search: boolean, reserve: number) => {
-      const history = { ...loaded.history!, base, bare, search, floor: { ...loaded.history!.floor, window: resolved.contextTokens } };
-      const measured = measureHistory(history, loaded.entries, ratio, (s) => budget(s, reserve));
-      return { ...loaded, ...measured, history, systemWithoutAlbumNote: bare && historySystem(history, bare), summary: history.shown ? loaded.summary : null };
-    };
-    const next = resize(loaded.history.base, loaded.history.bare, loaded.history.search, reserved);
-    if (fits(next.budget)) return { ...first, resolved, reserved, loaded: next };
-    if (!offer || !first.withoutTools) return null;
-    const album = loaded.history.bare !== undefined;
-    const plain = resize(withAlbumNote(first.withoutTools, album), album ? first.withoutTools : undefined, false, 0);
-    if (!fits(plain.budget)) return null;
-    return { ...first, resolved, offer: null, tools: null, withoutTools: null, removed: { draw: offer.draw === true }, reserved: 0, loaded: { ...plain, refs: null } };
-  }
-  const room = budget(loaded.system, reserved);
-  if (fits(room)) return { ...first, resolved, reserved, loaded: { ...loaded, budget: room } };
-  if (!offer || !first.withoutTools) return null;
-  const album = loaded.systemWithoutAlbumNote !== undefined;
-  const system = withAlbumNote(first.withoutTools, album);
-  const plain = budget(system, 0);
-  if (!fits(plain)) return null;
-  return {
-    ...first, resolved, offer: null, tools: null, withoutTools: null, removed: { draw: offer.draw === true }, reserved: 0,
-    loaded: { ...loaded, system, systemWithoutAlbumNote: album ? first.withoutTools : undefined, refs: null, budget: plain, summary: null },
-  };
+/** A length refusal leaves the admission in place. Nothing rendered for it is a source of history. */
+interface WindowRetry {
+  prepared: Prepared;
+  basis: PlanBasis;
+  covers: number;
+  smaller: ResolvedRun;
 }
 
 /**
@@ -2123,7 +2076,7 @@ export class DbAgentPort implements AgentPort {
     return HELD_BACK;
   }
 
-  private async beginOnce(run: RunTicket, closing?: AbortSignal): Promise<Prepared | RunEnd | typeof STALE_PLAN> {
+  private async beginOnce(run: RunTicket, closing?: AbortSignal, retry?: WindowRetry): Promise<Prepared | RunEnd | typeof STALE_PLAN> {
     const { db } = this.deps;
     const now = new Date();
     // This attempt's flags (`claimNext` started them): a later attempt of the same run has flags of its own.
@@ -2131,7 +2084,14 @@ export class DbAgentPort implements AgentPort {
     const read = () => db.tx(async (t) => {
       // (The begin's read alone carries the look: `lookStateSql`.)
       const { agent, state, errand } = await this.lockRun(t, run, "running", undefined, true);
-      return this.planIn(t, run, agent, state, errand, now, this.siteModel);
+      const plan = await this.planIn(t, run, agent, state, errand, now, this.siteModel);
+      // An admitted provider call buys only this assignment on this route. Check on BOTH reads:
+      // the Agent, the provider or the callers can change while a writer runs. Never forward the
+      // old admission to a different model, nor try a larger window if a concurrent refresh intervened.
+      if (retry && "resolved" in plan && (!sameBasis(retry.basis, plan.basis) || retry.covers !== plan.covers ||
+        plan.resolved.providerId !== retry.smaller.providerId || routeOf(plan.resolved.call) !== routeOf(retry.smaller.call) ||
+        plan.resolved.contextTokens > retry.smaller.contextTokens)) return { end: BUSY };
+      return plan;
     });
     // An optional summary read can leave a PostgreSQL transaction aborted. Leave it entirely, then take
     // the ordinary locks and check access again without those reads. Never swallow a failure of the
@@ -2144,7 +2104,7 @@ export class DbAgentPort implements AgentPort {
     });
     let opened = await preview();
     if ("loaded" in opened && await this.tidy(run, mine, opened.loaded, closing)) opened = await preview();
-    return this.afterPlan(run, opened, mine, closing);
+    return this.afterPlan(run, opened, mine, closing, retry);
   }
 
   private async tidy(run: RunTicket, mine: RunFlags, loaded: LoadedContext, closing?: AbortSignal, rendered?: BuiltContext): Promise<boolean> {
@@ -2499,7 +2459,6 @@ export class DbAgentPort implements AgentPort {
         coversSeq: covers,
         group: cap,
         skipSummary,
-        mayResize: "source" in resolved && resolved.source === "provider",
         planRatio: planned,
         summary,
         // Nothing after its assignment's last call (limits redesign, Part 2): what came since is another reply's.
@@ -2664,9 +2623,10 @@ export class DbAgentPort implements AgentPort {
     opened: { end: RunEnd; recordedEnd?: Recorded | null; errandEnded?: ErrandNext | null } | FirstPlan | { pending: StepPending },
     mine: RunFlags,
     closing?: AbortSignal,
-    retryOf?: Prepared,
+    retry?: WindowRetry,
   ): Promise<Prepared | RunEnd | typeof STALE_PLAN> {
     const { db, config, blobs, log } = this.deps;
+    const retryOf = retry?.prepared;
     if ("end" in opened) {
       // Ended in that transaction (every call refused): what `finish` does once its transaction has committed, done here.
       if (opened.recordedEnd !== undefined) await this.afterEndedHere(run, opened.recordedEnd);
@@ -2722,9 +2682,9 @@ export class DbAgentPort implements AgentPort {
 
     // Occasionally only the bytes (never read with a lock held) uncover a gap. It is still a preview: nothing
     // has been admitted yet. At most one such restart, since tidy sets mine.gist even when it could do nothing.
-    if (!retryOf && loaded.afterFiles && !loaded.leftOut && loaded.history?.gap && !mine.stop) {
-      if (await this.tidy(run, mine, loaded, closing, context)) return this.beginOnce(run, closing);
-      diagnostics.summary_backlog = loaded.leftOut?.messages ?? 0;
+    if (loaded.afterFiles && !loaded.leftOut && loaded.history?.gap && !mine.stop) {
+      if (await this.tidy(run, mine, loaded, closing, context)) return this.beginOnce(run, closing, retry);
+      diagnostics.summary_backlog = first.loaded.leftOut?.messages ?? 0;
     }
     if (loaded.history) {
       diagnostics.floor_kept = context.floorKept;
@@ -2789,14 +2749,11 @@ export class DbAgentPort implements AgentPort {
       if (retryOf) {
         // The first request was refused before it started. A provider holds zero site funds (admit.ts),
         // but its admission still counted and ran the lane's hooks. Never admit, mark read or notify again.
-        // Use the very same route and the same inputs. Only the estimate and which files reached the call
+        // Keep the route and assignment. Only the estimate and which files reached the call
         // can change in storage. A run no longer ours, stopped or taken back in the meantime sends nothing.
         if (resolved.source !== "provider" || this.flags.get(run.id) !== mine || !mine.money) return { end: BUSY };
         const coverage = storedCoverage(context.coverage);
-        if (loaded.recountAt) {
-          loaded.leftOut = await loaded.recountAt(t, loaded.budget);
-          diagnostics.summary_backlog = loaded.leftOut?.messages ?? 0;
-        }
+        if (!sameBasis(first.basis, basisOf(state, agent, levelOf(agent, state.lane, first.forOthers)))) return { end: BUSY };
         const updated = await t.query(
           "update agent_runs set input_estimate = $2, attachment_coverage = $3::jsonb where id = $1 and source = 'provider' and hold_micro = 0 and route = $4",
           [run.id, context.fixedTokens === 0 && tools.length === 0 ? context.inputTokensEstimate : null, coverage === null ? null : JSON.stringify(coverage), routeOf(resolved.call)],
@@ -3073,19 +3030,18 @@ export class DbAgentPort implements AgentPort {
     // In its own conversation, where what its call shows begins (`RunScope.shownFrom`): known once its context is built.
     flags.tools = result.prepared.tools.length > 0 && first.tools !== null ? { ...first.tools, shownFrom: flags.place !== "own" ? null : context.shownFrom } : null;
     const smaller = retryOf ? null : halfWindow(config, resolved);
-    // Even a guessed window may have no smaller plan that keeps the newest instruction whole.
-    // Check that budget before promising the gateway a retry: otherwise it would give up the
-    // chance to lower a replay for a request we cannot rebuild. The reads still wait for refusal.
-    const next = smaller && smallerPlan(first, smaller, config, flags);
-    const retryWindow = next ? async () => {
-      const prepared = await this.afterPlan(run, next, mine, closing, result.prepared);
+    // The refusal tells us one thing about the route. Remember it before the next preview so that
+    // everything that spends room (notes, tools, the writer, the floor and the files) uses the same
+    // smaller window. Only admission differs: this run already has its zero hold and its assignment.
+    const retryWindow = smaller ? async () => {
+      this.windows.remember(smaller);
+      const prepared = await this.beginOnce(run, closing, { prepared: result.prepared, basis: first.basis, covers, smaller });
       return prepared === STALE_PLAN ? BUSY : prepared;
     } : undefined;
     // A stamp is an entry before merging. Stamps themselves carry what people wrote and files they sent.
     return {
       ...result.prepared,
       ...(retryWindow ? { retryWindow } : {}),
-      ...(retryOf ? { windowWorked: () => this.windows.remember(resolved) } : {}),
       diagnostics: { record: diagnostics, entries: context.stamps.length, drawing: removed?.draw ? "removed_for_room" : offer?.draw ? "offered" : "unavailable" },
     };
   }

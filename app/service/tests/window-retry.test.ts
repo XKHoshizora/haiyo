@@ -8,10 +8,9 @@ const nothing = async () => {};
 const tool = { name: "t", description: "", parameters: { type: "object", properties: {} } };
 
 async function run(options: { tools?: boolean; again?: boolean; started?: ModelEvent; ordinary?: boolean; eligible?: boolean; later?: boolean; expired?: boolean } = {}) {
-  const accepted = vi.fn();
   const smaller = vi.fn(async () => {
     if (options.expired) vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2_000_000);
-    return { ...plan(5024), windowWorked: accepted };
+    return plan(5024);
   });
   function plan(cap: number): Prepared {
     return {
@@ -52,32 +51,29 @@ async function run(options: { tools?: boolean; again?: boolean; started?: ModelE
   expect(await worker.runOnce()).toBe(true);
   expect(begin).toHaveBeenCalledTimes(1);
   expect(finish).toHaveBeenCalledTimes(1);
-  return { sent, smaller, accepted, post };
+  return { sent, smaller, post };
 }
 
 it.each([true, false])("a first refusal gets one new plan on the same admission, with tools offered %s", async (tools) => {
-  const { sent, smaller, accepted, post } = await run({ tools });
+  const { sent, smaller, post } = await run({ tools });
   expect(sent).toEqual([9024, 5024]);
   expect(smaller).toHaveBeenCalledTimes(1);
-  expect(accepted).toHaveBeenCalledTimes(1);
   expect(post).toHaveBeenCalledTimes(1);
 });
 
 it("the smaller plan cannot restart a reply whose clock has already run out", async () => {
   try {
-    const { sent, accepted } = await run({ expired: true });
+    const { sent } = await run({ expired: true });
     expect(sent).toEqual([9024]);
-    expect(accepted).not.toHaveBeenCalled();
   } finally {
     vi.restoreAllMocks();
   }
 });
 
-it("a second refusal ends the reply without teaching a window", async () => {
-  const { sent, smaller, accepted, post } = await run({ again: true });
+it("a second refusal ends the reply without another retry", async () => {
+  const { sent, smaller, post } = await run({ again: true });
   expect(sent).toEqual([9024, 5024]);
   expect(smaller).toHaveBeenCalledTimes(1);
-  expect(accepted).not.toHaveBeenCalled();
   expect(post).not.toHaveBeenCalled();
 });
 

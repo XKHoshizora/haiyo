@@ -58,6 +58,34 @@ const queue = async (catalogue: boolean) => (await conversation(catalogue)).id;
 const read = async (id: string) => (await db.query("select diagnostics from agent_runs where id = $1", [id])).rows[0].diagnostics;
 
 describe("what the reply was shown", () => {
+  it("a refusal that first uncovers a gap runs the ordinary writer before the second request", async () => {
+    const { id, conv } = await conversation(false, 100);
+    const { config, blobs, conversations, reads } = app.deps;
+    // Between the two budgets: five exchanges that all fit at first. Only the smaller preview has
+    // an uncovered answer. The same admission must buy the reply after that preview and the new one.
+    await db.query(`update messages set body = jsonb_set(body, '{text}', to_jsonb(repeat('字', 400))),
+                     sender_id = case when seq % 2 = 0 then (select agent_id from agent_runs where id = $2) else sender_id end
+                    where conversation_id = $1 and seq < (select covers_seq from agent_runs where id = $2) and kind = 'text'`, [conv, id]);
+    const tidy = vi.fn(async () => "busy" as const);
+    const memory = { tidy, noted: vi.fn(), summarise: vi.fn() };
+    const port = createAgentPort({ db: app.deps.db, config, blobs, conversations, reads, realtime: app.realtime, log: app.log, memory });
+    const admit = vi.spyOn(admission, "admitRun");
+    const counts: number[] = [];
+    const models: Pick<ModelGateway, "stream"> = {
+      async *stream() {
+        counts.push(tidy.mock.calls.length);
+        if (counts.length === 1) throw new InputTooLong(400);
+        yield { type: "text", delta: "1" };
+        yield { type: "finish", usage: null, truncated: false, assistant: [], toolCalls: [] };
+      },
+    };
+    const worker = createAgentWorker({ port, models, runTimeoutMs: config.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config.tools });
+    await worker.runOnce();
+    expect(counts).toEqual([0, 1]);
+    expect(admit.mock.calls.length).toBe(1);
+    await vi.waitFor(async () => expect(await read(id)).toMatchObject({ window_retry: true, window_tokens: 8000, gist_outcome: "busy" }));
+  });
+
   it.each([false, true])("rebuilds once on one provider admission and settles once even if refused again (%s)", async (again) => {
     // A newest turn longer than the smaller budget also proves the request was rebuilt: counting
     // the turns would miss the cut of the newest one when all the earlier turns were merged.

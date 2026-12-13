@@ -777,7 +777,6 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     const remaining = retried ? Math.max(0, start + limit - Date.now()) : limit;
     const round = await call(run, prepared.call, (kind, delta) => out.add(kind, delta), shutdown, remaining, prepared.diagnostics, !retried && prepared.retryWindow !== undefined);
     if (!retried && round.inputTooLong && (await retryWindow(run, prepared, shutdown, start))) return;
-    if (round.finished && !round.failure) prepared.windowWorked?.();
     const usage = round.finished?.usage ?? null;
     // A call never made (a stop or pause landed between `begin` and it) costs nothing, not even its input.
     const fallback = round.opened ? { inputChars: prepared.inputChars, outputChars: out.outputChars() } : NOTHING;
@@ -979,7 +978,6 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       );
       if (!plain && steps.length === 0) {
         if (!retried && round.inputTooLong && (await retryWindow(run, prepared, shutdown, start))) return;
-        if (round.finished && !round.failure) prepared.windowWorked?.();
       }
       if (patient) deadline += Date.now() - calledAt;
       const { finished } = round;

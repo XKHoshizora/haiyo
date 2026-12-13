@@ -100,8 +100,6 @@ export class SummaryReadFailed extends Error {}
 export interface ContextRun {
   /** Retry a preview whose optional read failed in a fresh transaction. No summary and no more counts. */
   skipSummary?: boolean;
-  /** A provider reply may have to measure the same history again at a smaller window after admission. */
-  mayResize?: boolean;
   /** Omitted by readers other than the in-site reply planner. */
   search?: boolean;
   agentId: string;
@@ -245,8 +243,6 @@ export interface LoadedContext {
    * job, `to` what it is to cover up to (the job weighs it before it makes a call). Null when none was left out.
    */
   leftOut: LeftOut | null;
-  /** Recount the ordinary backlog from the same places if a provider refuses the planned input. */
-  recountAt?: (q: Queryable, budget: number) => Promise<LeftOut | null>;
   /** A file of the newest turn may be the only reason a whole exchange was left out. Check its actual places
    * before the hold too, using the same membership and assignment as the labels-only preview. */
   afterFiles?: (q: Queryable, places: number[]) => Promise<LeftOut | null>;
@@ -1358,13 +1354,6 @@ export async function loadContext(
     text = measured.system;
     if (!history.shown) carried = null;
   }
-  // Admission may append a synthetic turn. Only entries the loader actually read have places, and a
-  // retry must not count the synthetic turn or read a later message into the admitted conversation.
-  const recountAt = async (db: Queryable, room: number) => {
-    const plan = new ContextPlan(entries.slice(0, ordered.length), room, ratio, floor);
-    plan.keepOlder();
-    return backlog(db, plan.shownAt());
-  };
   const attachments = new Map<string, Downloadable>();
   // Every file of each such message, an album's each (an image not when the model cannot see: `buildContext` records why) — looked
   // up as a file OF THAT MESSAGE (this conversation, its seq), so that a reference in a body to any other file the Agent may read is
@@ -1412,7 +1401,6 @@ export async function loadContext(
     attachments,
     topicStart: start,
     leftOut,
-    ...(run.mayResize ? { recountAt } : {}),
     ...(history && could.attachments(false).length ? { afterFiles: backlog } : {}),
     summary: carried,
     refs: run.refs ?? null,
