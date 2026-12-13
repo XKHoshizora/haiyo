@@ -29,6 +29,7 @@
   --glass-rgb: 255, 255, 255;
   --surface: rgba(var(--glass-rgb), 0.72);
   --surface-solid: #ffffff;
+  --violet-mark-filter: none;
   --picker-bg: #fcfaff;
   --mist-rgb: 120, 110, 180;
   --gray-rgb: 120, 116, 143;
@@ -127,6 +128,7 @@
   --on-disabled: rgba(236, 235, 248, 0.45);
   --glass-rgb: 43, 39, 71;
   --surface-solid: #2b2747;
+  --violet-mark-filter: contrast(0.55) brightness(1.4);
   --picker-bg: #2b2747;
   --mist-rgb: 170, 160, 255;
   --gray-rgb: 200, 196, 230;
@@ -203,6 +205,7 @@
     --on-disabled: rgba(236, 235, 248, 0.45);
     --glass-rgb: 43, 39, 71;
     --surface-solid: #2b2747;
+    --violet-mark-filter: contrast(0.55) brightness(1.4);
     --picker-bg: #2b2747;
     --mist-rgb: 170, 160, 255;
     --gray-rgb: 200, 196, 230;
@@ -528,7 +531,7 @@ html[data-kbd="3"] .btn-primary[aria-disabled="true"] { background: var(--disabl
 .model-brand { flex: none; display: inline-block; }
 img.model-brand { object-fit: contain; }
 /* The two deep violets almost disappear against the dark menu's violet. Lift just those pictures, here and on the rail. */
-.dark img[data-brand="fireworks"], .dark img[data-brand="siliconcloud"] { filter: contrast(0.55) brightness(1.4); }
+img[data-brand="fireworks"], img[data-brand="siliconcloud"] { filter: var(--violet-mark-filter); }
 span.model-brand {
   background-color: currentColor; -webkit-mask-size: contain; mask-size: contain; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
   -webkit-mask-position: center; mask-position: center;
