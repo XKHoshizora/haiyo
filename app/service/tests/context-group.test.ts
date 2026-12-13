@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { GROUP_CONTEXT_MESSAGES, loadContext, type LoadedContext } from "../src/agents/context.ts";
 import { contextBudget, ContextPlan } from "../src/agents/runtime/context.ts";
 import type { SystemText } from "../src/agents/runtime/prompt.ts";
@@ -83,6 +83,19 @@ function fitting(loaded: LoadedContext): number {
 }
 
 describe("a group's window", () => {
+  it("a full page that holds the whole conversation needs no other search for the asker", async () => {
+    const w = await world("full", Array.from({ length: GROUP_CONTEXT_MESSAGES }, () => "a"));
+    const spy = vi.spyOn(app.deps.db, "query");
+    try {
+      const loaded = await load(w, 200_000);
+      expect(loaded.leftOut).toBeNull();
+      expect(loaded.entries.length).toBe(GROUP_CONTEXT_MESSAGES);
+      expect(spy.mock.calls.filter(([sql]) => String(sql).includes("order by r.covers_seq desc")).length).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it(`the message count bites first: the newest ${GROUP_CONTEXT_MESSAGES}, and leftOut is exactly the rest`, async () => {
     const w = await world("ca", Array.from({ length: 120 }, (_, i) => `短${i}`));
     const loaded = await load(w, 200_000);

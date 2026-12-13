@@ -524,6 +524,7 @@ interface Loaded {
 }
 
 interface MessageRow {
+  earlier: boolean | null;
   seq: string;
   sender_id: string;
   /**
@@ -720,7 +721,8 @@ function askedOf(f: AskRow, asked: boolean): AskedFacts {
  * An errand's report (`notReport`) is never read here at all — neither as a message nor as the quote of one (an owner's reply to a
  * report shows its own text only, as a quote the Agent cannot see does): a report is inert, never the Agent's own words to a later
  * run (errands; it returns only inside a replayed `ask_agent` call, B11).
- * `more`: as many as `limit` (there may be older ones).
+ * `more`: as many as `limit`. A group stops at one page, so ask the oldest row whether anything visible
+ * precedes it. Even a whole page can be the whole conversation, and seqs alone cannot tell (joins leave notices).
  * `unread` (the Agent's own conversation, a run that answers its owner; whatever of the Agent's is read — T4 part 4, item B): when the
  * page is full, the
  * same statement gives the owner's file messages the run was addressed (`ContextRun.addressed`) older than it (`unreadSql`, on its oldest row) — every one,
@@ -752,6 +754,11 @@ async function loadPage(
   // (`unreadSql`), only when `unread` asks ($13).
   const { rows } = await q.query<MessageRow>(
     `select p.*,
+            case when $8::boolean and count(*) over () = $7 and p.seq::bigint = min(p.seq::bigint) over () then exists (
+              select 1 from messages m ${VISIBLE_JOIN}
+               where m.conversation_id = $2 and m.seq > $3 and m.seq < p.seq::bigint and m.kind in ('text', 'file')
+                 and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notReport("m")}
+            ) end as earlier,
             case when $13::boolean and count(*) over () = $7 and p.seq::bigint = min(p.seq::bigint) over () then (${unreadSql("p.seq::bigint")}) end as unread
        from (select m.seq::text as seq, m.sender_id, sp.display_name as sender_name, ${handleOf("sp")} as sender_handle, sp.kind as sender_kind,
             $8::boolean and exists (select 1 from memberships sm
@@ -935,7 +942,7 @@ async function loadPage(
     return [{ ...loadedOne, entry: created, build: () => created, excerpt: false, ask: false, reply: false, placed: false, hidden: null }, loadedOne];
   });
   const older = rows[rows.length - 1]?.unread ?? null;
-  return { loaded, oldest: rows.length > 0 ? Number(rows[rows.length - 1]!.seq) : null, more: rows.length === limit, unread: older === null ? null : unreadCoverage(run, older) };
+  return { loaded, oldest: rows.length > 0 ? Number(rows[rows.length - 1]!.seq) : null, more: rows.length === limit && (!group || rows.at(-1)?.earlier === true), unread: older === null ? null : unreadCoverage(run, older) };
 }
 
 /**

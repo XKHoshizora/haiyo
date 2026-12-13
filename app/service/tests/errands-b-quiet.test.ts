@@ -273,6 +273,21 @@ const DISABLE_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: s
   ["then null when e.end_cause = ? then ? when e.end_reason = ? then case", "then null when e.end_reason = ? then case", "B3: a person card's close reads the operator's end (errands/store.ts `personCloseSql`)"],
 ];
 const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
+  [shapeOf(`case when $8::boolean and count(*) over () = $7 and p.seq::bigint = min(p.seq::bigint) over () then exists (
+              select 1 from messages m ${VISIBLE_JOIN}
+               where m.conversation_id = $2 and m.seq > $3 and m.seq < p.seq::bigint and m.kind in ('text', 'file')
+                 and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notReport("m")}
+            ) end as earlier,`) + " ", "", "room for the conversation: whether the full group page has a predecessor"],
+  ["coalesce(r.call_seqs, array[r.covers_seq])::text[] as calls, ", "", "room for the conversation: which calls each answer covers"],
+  ["posting.remembered, ", "", "room for the conversation: the owner's caption"],
+  [shapeOf("c.type in ('agent', 'group') and m.body -> 'remembered' = 'true'::jsonb as remembered,") + " ", "", "room for the conversation: the caption on the posting run"],
+  [shapeOf(`case when c.type = 'agent' then (
+              select s.upto_seq from conversation_summaries s join principals p on p.id = s.agent_id and p.owner_id = me.principal_id
+               where s.agent_id = ac.agent_id and s.conversation_id = c.id and s.from_seq > me.joined_seq and s.from_seq > agm.joined_seq
+                 and jsonb_path_exists(s.items, '$.*[*].text')
+                 and not exists (select 1 from messages reset where reset.conversation_id = c.id and reset.seq >= s.from_seq
+                                  and reset.kind = 'system' and reset.body ->> 'event' = 'topic_reset')
+            ) end as gist_at, `) + " ", "", "room for the conversation: the owner's divider"],
   // One kind of group, slice 1 (owner's ruling 8): the people to alert are decided under the conversation lock, before a change of
   // seat can overtake the post. Pin both inserts separately, before multiattach T5 turns the person's into the Agent's. Spell out
   // the subquery here so a later change to the work it does cannot pass by changing the helper too. The seat columns of the sync
