@@ -102,6 +102,8 @@ describe("enumeration: an existing id that is not yours is answered like a rando
       ["members", (id) => json("GET", `/api/conversations/${id}/members`)],
       ["add member", (id) => json("POST", `/api/conversations/${id}/members`, { principalId: carol.id })],
       ["leave", (id) => json("DELETE", `/api/conversations/${id}/members/${eve.id}`)],
+      ["leave together", (id) => json("POST", `/api/conversations/${id}/leave`, { keepAgents: false })],
+      ["keep watching", (id) => json("POST", `/api/conversations/${id}/leave`, { keepAgents: true })],
       ["remove someone", (id) => json("DELETE", `/api/conversations/${id}/members/${bob.id}`)],
       ["send", (id) => json("POST", `/api/conversations/${id}/messages`, { text: "hi", clientTxn: "enum-1" })],
       ["send a quote", (id) => json("POST", `/api/conversations/${id}/messages`, { text: "hi", replyToSeq: 1, clientTxn: "enum-2" })],

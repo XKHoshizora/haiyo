@@ -36,5 +36,5 @@ export const WHEN_ADMIN_WIRED = [
   "GET /api/admin/runs/:id/diagnostics",
 ] as const;
 
-/** A preference on the person's seat, even in a conversation with an external Agent. Both builds serve it. */
-export const WITH_OR_WITHOUT_EXTERNAL = ["PUT /api/conversations/:id/mute"] as const;
+/** A person's seat, even in a conversation with an external Agent. Both builds serve these. */
+export const WITH_OR_WITHOUT_EXTERNAL = ["PUT /api/conversations/:id/mute", "POST /api/conversations/:id/leave"] as const;
