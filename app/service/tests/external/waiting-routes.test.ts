@@ -554,6 +554,43 @@ describe("the owner's push (push/notify.ts `waitingLeft`): of the Agent's inbox"
     expect(fake.apns!.requests.length).toBe(0);
   });
 
+  it("a call to the Agent in a group the owner muted leaves a notice without ringing the owner's phone", async () => {
+    const w = await world();
+    await phone(w.owner);
+    expect((await api(app, w.owner, "PUT", `/api/conversations/${w.g}/mute`, { muted: true })).status).toBe(200);
+    const { notice } = await leave(w);
+    expect(notice !== null).toBe(true);
+    app.push.waitingLeft(notice!);
+    await app.push.idle();
+    expect(fake.apns!.requests.length).toBe(0);
+
+    // A second group reaches the very same inbox. A waiting call in the quiet group must not
+    // silence the other group's caller, just as that caller must not make the quiet group ring.
+    const g = await group(app, w.owner, randomUUID(), [w.mia, w.ned]);
+    expect((await api(app, w.owner, "POST", `/api/conversations/${g}/members`, { principalId: w.x.id })).status).toBe(201);
+    const other = await leave({ ...w, g }, undefined, w.ned);
+    app.push.waitingLeft(other.notice!);
+    await app.push.idle();
+    expect(fake.apns!.requests.length).toBe(1);
+  });
+
+  it("muting the group while the first attempt waits for an answer stops the retry of its notice", async () => {
+    const w = await world();
+    await phone(w.owner);
+    const { notice } = await leave(w);
+    let answer!: (a: { status: number }) => void;
+    fake.apns!.answer({ hold: new Promise((resolve) => (answer = resolve)) });
+    app.push.waitingLeft(notice!);
+    await fake.apns!.waitFor(1);
+    try {
+      expect((await api(app, w.owner, "PUT", `/api/conversations/${w.g}/mute`, { muted: true })).status).toBe(200);
+    } finally {
+      answer({ status: 500 });
+    }
+    await app.push.idle();
+    expect(fake.apns!.requests.length).toBe(1);
+  });
+
   it("nothing of the Agent waiting any more (ignored before the push went out) pushes nothing", async () => {
     const w = await world();
     await phone(w.owner);

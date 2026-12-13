@@ -158,6 +158,49 @@ describe("unread and push", () => {
     expect(detail === "none" ? alert.title === "Haiyo" && alert.body === PUSH_BODY : alert.title !== "Haiyo" && alert.body === "发来一条消息").toBe(true);
   });
 
+  test("a question from a muted thread stays quiet in the Agent's chat and the other owner's failure still rings", async () => {
+    const s = await seedErrand(app, { a, b, state: "open" });
+    await phone(b);
+    const first = await phone(a);
+    expect((await api(app, b, "PUT", `/api/conversations/${s.s}/mute`, { muted: true })).status).toBe(200);
+    await db.tx((t) => addDelivery(t, { errandId: s.errand.id, ownerId: b.id, agentId: s.y, kind: "line", code: "asks_you" }));
+    await deliver(deps(), s.errand.id);
+    expect(await pushes()).toBe(0);
+    await db.tx((t) => addDelivery(t, { errandId: s.errand.id, ownerId: a.id, agentId: s.x, kind: "line", code: "unavailable_self" }));
+    await deliver(deps(), s.errand.id);
+    expect(await pushes()).toBe(1);
+    expect(fake.apns!.requests[0]!.path.endsWith(first)).toBe(true);
+  });
+
+  test("muting the thread before a receipt is retried stops the second attempt", async () => {
+    const s = await seedErrand(app, { a, b, state: "open" });
+    await phone(b);
+    let answer!: (a: { status: number }) => void;
+    fake.apns!.answer({ hold: new Promise((resolve) => (answer = resolve)) });
+    await db.tx((t) => addDelivery(t, { errandId: s.errand.id, ownerId: b.id, agentId: s.y, kind: "received" }));
+    await deliver(deps(), s.errand.id);
+    await fake.apns!.waitFor(1);
+    try {
+      expect((await api(app, b, "PUT", `/api/conversations/${s.s}/mute`, { muted: true })).status).toBe(200);
+    } finally {
+      answer({ status: 500 });
+    }
+    expect(await pushes()).toBe(1);
+  });
+
+  test("a report from a muted thread arrives as an unread message without ringing", async () => {
+    const s = await seedErrand(app, { a, b, state: "open" });
+    await phone(a);
+    expect((await api(app, a, "PUT", `/api/conversations/${s.s}/mute`, { muted: true })).status).toBe(200);
+    await db.tx(async (t) => {
+      await settleErrand(t, s.errand.id, 72);
+      await addReport(t, { errandId: s.errand.id, side: "initiator", kind: "final", text: "已完成" });
+    });
+    await deliver(deps(), s.errand.id);
+    expect(await unreadOf(a, s.own)).toBe(2);
+    expect(await pushes()).toBe(0);
+  });
+
   test("muting the owner's chat keeps a failure quiet without spending the phone's next errand window", async () => {
     const s = await seedErrand(app, { a, b, state: "open" });
     await phone(a);

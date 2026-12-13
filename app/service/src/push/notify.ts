@@ -311,22 +311,34 @@ export interface NotifierDeps {
 const ERRANDS_KEY = "errands";
 
 /**
+ * A call can leave a notice in the Agent's own chat, and an errand can send a question or a
+ * report there. Opening that chat must not give a muted conversation another way to ring. Only
+ * this phone's person can silence the source. They need not have a seat there at all (another
+ * person's chat with the Agent), and an errand that never opened has no thread to mute.
+ */
+const sourceAudible = (source: string): string =>
+  `not exists (select 1 from memberships ms where ms.conversation_id = ${source}
+                and ms.principal_id = d.principal_id and ms.left_seq is null and ${mutedSql("ms")})`;
+
+/**
  * Match the actual delivery, not merely a system message in a chat this person can see. A line to
  * one side of the errand never rings for the other, even when both sides are following it.
  */
 async function errandTargets(db: Db, r: { conversationId: string; ownerId: string; seq: number }): Promise<MessageTarget[]> {
-  const { rows } = await db.query<PhoneRow & { membership_id: string }>(
-    `select distinct ${PHONE_COLUMNS}, ms.id as membership_id
+  const { rows } = await db.query<PhoneRow & { membership_id: string; source_id: string | null }>(
+    `select distinct ${PHONE_COLUMNS}, ms.id as membership_id, e.conversation_id as source_id
        from memberships ms
        join messages m on m.conversation_id = ms.conversation_id and m.seq = $3 and m.kind = 'system'
        join errand_deliveries ed on ed.message_id = m.id and ed.owner_id = ms.principal_id and ed.agent_id = m.sender_id
+       join errands e on e.id = ed.errand_id
        join push_devices d on d.principal_id = ms.principal_id
        ${LASTING_SESSION}
       where ms.conversation_id = $1 and ms.principal_id = $2 and ms.left_seq is null and not ${mutedSql("ms")}
+        and ${sourceAudible("e.conversation_id")}
       order by d.id`,
     [r.conversationId, r.ownerId, r.seq],
   );
-  return rows.map((p) => ({ ...phoneOf(p), conversationId: r.conversationId, pushSeq: r.seq, membershipId: p.membership_id }));
+  return rows.map((p) => ({ ...phoneOf(p), conversationId: r.conversationId, pushSeq: r.seq, membershipId: p.membership_id, sourceId: p.source_id }));
 }
 
 /** A phone to push, as it was read when its push was decided. */
@@ -381,15 +393,18 @@ interface PushKind<T extends Phone> {
  * marker can cancel it. A later line from a blocked sender, from the reader or after a departure cannot
  * keep a read alert alive. An errand card has its own recipient rule and still uses the current own chat.
  */
-type MessageTarget = Phone & { conversationId: string; pushSeq: number; membershipId: string };
+type MessageTarget = Phone & { conversationId: string; pushSeq: number; membershipId: string; sourceId?: string | null };
 
 /** The read that cancels a message after a probe and at each send attempt. The parameters are the
- * original membership id and this message's seq, immediately after the phone's own parameters. */
-const notRead = (n: number): string =>
+ * original membership id and this message's seq, immediately after the phone's own parameters.
+ * Only a delivery from another thread has a third parameter. Keep the ordinary read as it was. */
+const messageParams = (t: MessageTarget) => [t.membershipId, t.pushSeq, ...(t.sourceId ? [t.sourceId] : [])];
+const notRead = (n: number, t: MessageTarget): string =>
   `exists (select 1 from memberships ms where ms.id = $${n} and ms.principal_id = d.principal_id and ms.read_seq < $${n + 1}
            and (not ${mutedSql("ms")} or exists (
                 select 1 from messages m where m.conversation_id = ms.conversation_id and m.seq = $${n + 1}
-                  and m.mentions @> jsonb_build_array(jsonb_build_object('id', ms.principal_id::text)))))`;
+                  and m.mentions @> jsonb_build_array(jsonb_build_object('id', ms.principal_id::text)))))
+   ${t.sourceId ? `and ${sourceAudible(`$${n + 2}`)}` : ""}`;
 
 /**
  * A message gets a banner of its own, even if the previous message is still waiting on a ping.
@@ -409,8 +424,8 @@ const MESSAGE_PUSH: PushKind<MessageTarget> = {
   absorb() {},
   async stillWanted(db, t) {
     const { rowCount } = await db.query(
-      `select 1 from push_devices d where ${unchangedPhone(1)} and ${notRead(5)}`,
-      [...phoneParams(t), t.membershipId, t.pushSeq],
+      `select 1 from push_devices d where ${unchangedPhone(1)} and ${notRead(5, t)}`,
+      [...phoneParams(t), ...messageParams(t)],
     );
     return (rowCount ?? 0) > 0;
   },
@@ -430,19 +445,25 @@ const ERRAND_PUSH: PushKind<MessageTarget> = {
  * Keep every eligible seq and its own stay together, even in a batch announced after a single commit.
  */
 async function messageTargets(db: Db, messages: StoredMessage[]): Promise<MessageTarget[]> {
-  const { rows } = await db.query<PhoneRow & { conversation_id: string; push_seq: string; membership_id: string }>(
-    `select distinct on (m.conversation_id, d.id, m.seq) ${PHONE_COLUMNS}, m.conversation_id, m.seq as push_seq, r.id as membership_id
-       from jsonb_to_recordset($1::jsonb) as m (conversation_id uuid, seq bigint, sender_id uuid, seats uuid[], mentioned uuid[])
+  // A report arrives as text. Take just the thread reference that errands/deliver.ts stored with
+  // it, also when the sweep announces it again. No part of the report itself goes to this lookup.
+  const { rows } = await db.query<PhoneRow & { conversation_id: string; push_seq: string; membership_id: string; source_id: string | null }>(
+    `select distinct on (m.conversation_id, d.id, m.seq) ${PHONE_COLUMNS}, m.conversation_id, m.seq as push_seq, r.id as membership_id, m.source_id
+       from jsonb_to_recordset($1::jsonb) as m (conversation_id uuid, seq bigint, sender_id uuid, seats uuid[], mentioned uuid[], source_id uuid)
        join principals snd on snd.id = m.sender_id
        join memberships r on r.id = any(coalesce(m.seats, ${alertSeatsSql}))
        join push_devices d on d.principal_id = r.principal_id
        ${LASTING_SESSION}
       where (not ${mutedSql("r")} or r.principal_id = any(m.mentioned))
+        and (m.source_id is null or ${sourceAudible("m.source_id")})
         and not ${blockedEitherWay("r.principal_id", "coalesce(snd.owner_id, snd.id)")}
       order by m.conversation_id, d.id, m.seq`,
-    [JSON.stringify(messages.map((m) => ({ conversation_id: m.conversationId, seq: m.seq, sender_id: m.senderId, seats: m.alertSeats, mentioned: m.mentions?.map((call) => call.id) ?? [] })))],
+    [JSON.stringify(messages.map((m) => ({
+      conversation_id: m.conversationId, seq: m.seq, sender_id: m.senderId, seats: m.alertSeats, mentioned: m.mentions?.map((call) => call.id) ?? [],
+      source_id: m.body.report === true ? (m.body.errand as { conversationId?: string } | undefined)?.conversationId : undefined,
+    })))],
   );
-  return rows.map((r) => ({ ...phoneOf(r), conversationId: r.conversation_id, pushSeq: Number(r.push_seq), membershipId: r.membership_id }));
+  return rows.map((r) => ({ ...phoneOf(r), conversationId: r.conversation_id, pushSeq: Number(r.push_seq), membershipId: r.membership_id, sourceId: r.source_id }));
 }
 
 type GroupTarget = MessageTarget & { removed: boolean; actorId: string };
@@ -632,25 +653,28 @@ const ACCEPTED_PUSH: PushKind<AcceptedTarget> = {
 };
 
 /** A 留言's push: a phone of the Agent's owner, and the Agent's own conversation it opens. */
-type WaitingTarget = Phone & { agentId: string; conversationId: string; noticeId: string };
+type WaitingTarget = Phone & { agentId: string; conversationId: string; noticeId: string; sourceId: string | null };
 
 /**
  * The phones a 留言's notice is pushed to: the Agent's owner's (a current member of the Agent's own conversation, which the push opens),
- * whose session still lasts — while any call of the Agent still waits. A notice is of the Agent's inbox (migration 101, S4R), never of a
- * group, which has no identity: it can never lose its target.
+ * whose session still lasts — while any call of the Agent still waits. The inbox can hold calls from
+ * several conversations. Only the stored notice says which conversation to check for this push,
+ * even if the owner has already answered the particular call that left it (migration 101, S4R).
  */
 async function waitingTargets(db: Db, n: { ownerId: string; agentId: string; noticeId: string }): Promise<WaitingTarget[]> {
-  const { rows } = await db.query<PhoneRow & { conversation_id: string }>(
-    `select distinct ${PHONE_COLUMNS}, ac.conversation_id
+  const { rows } = await db.query<PhoneRow & { conversation_id: string; source_id: string | null }>(
+    `select distinct ${PHONE_COLUMNS}, ac.conversation_id, n.conversation_id as source_id
        from agent_conversations ac
+       join external_waiting_notices n on n.id = $3 and n.agent_id = ac.agent_id and n.owner_id = $1
        join memberships ms on ms.conversation_id = ac.conversation_id and ms.principal_id = $1 and ms.left_seq is null and not ${mutedSql("ms")}
        join push_devices d on d.principal_id = $1
        ${LASTING_SESSION}
       where ac.agent_id = $2 and exists (select 1 from external_waiting c where c.agent_id = $2 and c.owner_id = $1 and c.state = 'waiting')
+        and ${sourceAudible("n.conversation_id")}
       order by d.id`,
-    [n.ownerId, n.agentId],
+    [n.ownerId, n.agentId, n.noticeId],
   );
-  return rows.map((r) => ({ ...phoneOf(r), agentId: n.agentId, noticeId: n.noticeId, conversationId: r.conversation_id }));
+  return rows.map((r) => ({ ...phoneOf(r), agentId: n.agentId, noticeId: n.noticeId, conversationId: r.conversation_id, sourceId: r.source_id }));
 }
 
 /**
@@ -669,8 +693,9 @@ const WAITING_PUSH: PushKind<WaitingTarget> = {
   async stillWanted(db, t) {
     const { rowCount } = await db.query(
       `select 1 from push_devices d where ${unchangedPhone(1)} and exists (select 1 from external_waiting c where c.agent_id = $5 and c.owner_id = d.principal_id and c.state = 'waiting')
-        and exists (select 1 from memberships ms where ms.principal_id = d.principal_id and ms.conversation_id = $6 and ms.left_seq is null and not ${mutedSql("ms")})`,
-      [...phoneParams(t), t.agentId, t.conversationId],
+        and exists (select 1 from memberships ms where ms.principal_id = d.principal_id and ms.conversation_id = $6 and ms.left_seq is null and not ${mutedSql("ms")})
+        and ${sourceAudible("$7")}`,
+      [...phoneParams(t), t.agentId, t.conversationId, t.sourceId],
     );
     return (rowCount ?? 0) > 0;
   },
@@ -792,8 +817,8 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       `select 1 from push_devices d
         where d.id = $1 and d.token = $2 and d.principal_id = $3
           and exists (select 1 from "session" s where s.id = d.session_id and s."expiresAt" > now())
-          ${"membershipId" in t ? `and ${notRead(4)}` : ""}`,
-      [t.id, t.token, t.principalId, ...("membershipId" in t ? [t.membershipId, t.pushSeq] : [])],
+          ${"membershipId" in t ? `and ${notRead(4, t)}` : ""}`,
+      [t.id, t.token, t.principalId, ...("membershipId" in t ? messageParams(t) : [])],
     );
     return (rowCount ?? 0) > 0;
   }

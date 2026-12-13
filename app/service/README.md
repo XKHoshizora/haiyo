@@ -6286,7 +6286,9 @@ progress, success and a person's own withdrawal stay quiet. All share the existi
 A 留言 uses the stored notice, never the original message. At full detail the receipt names the asking Agent
 and owner, a vault question leaves the contents out, and the other notices say what needs attention. At sender
 detail only the caller and the kind of notice or a new-message hint remain. At none each says 你有新消息.
-These pushes observe the same mute and session checks. For errands and 留言 the chat is the owner's with the Agent.
+These pushes observe the same mute and session checks. Errands and 留言 open the owner's chat with the Agent.
+Muting that chat silences them. So does the owner's mute of the conversation that left the 留言 or of the
+errand's thread, including for a report delivered as a message. The notice or report still arrives in the chat.
 
 **To whom.** Each phone of a person who was a member when the message was posted. The insert records the
 eligible speaking stays on the in-memory event under the conversation lock. The after-commit listener looks up
