@@ -760,7 +760,13 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
    * clocks and admission. Returning through this same path a second time cannot ask for another plan.
    */
   async function retryWindow(run: RunTicket, prepared: Prepared, shutdown: AbortSignal, start: number): Promise<boolean> {
-    if (!prepared.retryWindow || shutdown.aborted || port.shouldStop(run)) return false;
+    if (!prepared.retryWindow || shutdown.aborted) return false;
+    // The refusal closed the stream and its stop poll. A stop seen in the gap before rebuilding
+    // belongs to this reply: returning false would leave the caller to settle the upstream failure.
+    if (port.shouldStop(run)) {
+      await finish(run, { status: "stopped" }, null, NOTHING);
+      return true;
+    }
     let smaller;
     try {
       smaller = await prepared.retryWindow();
