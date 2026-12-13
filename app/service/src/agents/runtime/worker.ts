@@ -1,4 +1,5 @@
 import type { RunDiagnostics } from "../diagnostics.ts";
+import { untilAborted } from "../../until-aborted.ts";
 import { DEFAULT_TOOLS, type ToolsConfig } from "../../config.ts";
 import { LookedUp, type LookupFields } from "../../messages/lookups.ts";
 import { isCount } from "../../metering/prices.ts";
@@ -232,20 +233,6 @@ async function settledBefore<T>(promise: Promise<T>, at: number): Promise<T | ty
   } finally {
     clearTimeout(timer);
   }
-}
-
-/** `promise`, or `signal`'s reason as soon as it aborts (a rejection of `promise` after that is nobody's). */
-function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  promise.catch(() => {});
-  if (signal.aborted) return Promise.reject(signal.reason);
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(signal.reason);
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      (v) => (signal.removeEventListener("abort", onAbort), resolve(v)),
-      (e: unknown) => (signal.removeEventListener("abort", onAbort), reject(e)),
-    );
-  });
 }
 
 /**

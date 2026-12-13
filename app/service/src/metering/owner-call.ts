@@ -1,4 +1,5 @@
 import type { FastifyBaseLogger } from "fastify";
+import { untilAborted } from "../until-aborted.ts";
 import { lockAccount } from "../accounts/store.ts";
 import { contextBudget } from "../agents/runtime/context.ts";
 import { UNAVAILABLE } from "../agents/runtime/port.ts";
@@ -170,21 +171,28 @@ export async function ownerCall(deps: OwnerCallDeps, spec: OwnerCallSpec, closin
     try {
       spec.stop?.throwIfAborted();
       spec.onStart?.();
+      const signal = AbortSignal.any(spec.stop ? [closing, deadline, spec.stop] : [closing, deadline]);
       const stream = models.stream({
         ...started.call,
         system,
         messages: [{ role: "user", parts: [{ type: "text", text: user }] }],
         reasoning: "none",
-        signal: AbortSignal.any(spec.stop ? [closing, deadline, spec.stop] : [closing, deadline]),
+        signal,
       });
-      for await (const event of stream) {
-        if (event.type === "finish") {
-          finished = { usage: event.usage, truncated: event.truncated };
-          break;
+      // A vendor iterator can ignore abort even in return(). End the metered call on time in that
+      // case too. Nothing received afterwards may change what was settled or keep a reviewer slot.
+      const consume = async () => {
+        for await (const event of stream) {
+          if (signal.aborted) return;
+          if (event.type === "finish") {
+            finished = { usage: event.usage, truncated: event.truncated };
+            break;
+          }
+          if (event.type === "text") text += event.delta;
+          else if (event.type === "reasoning") reasoning += event.delta; // the call offers no tools: no tool call comes
         }
-        if (event.type === "text") text += event.delta;
-        else if (event.type === "reasoning") reasoning += event.delta; // the call offers no tools: no tool call comes
-      }
+      };
+      await untilAborted(consume(), signal);
     } catch (err) {
       if (spec.onClosing && closing.aborted) {
         await spec.onClosing(started.runId);

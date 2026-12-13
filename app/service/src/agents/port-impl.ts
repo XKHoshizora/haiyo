@@ -1,3 +1,4 @@
+import { untilAborted } from "../until-aborted.ts";
 import { randomUUID } from "node:crypto";
 import type { FastifyBaseLogger } from "fastify";
 import { lockAccount, MICRO_PER_POINT, siteDay } from "../accounts/store.ts";
@@ -43,6 +44,7 @@ import {
   buildContext,
   callsSeen,
   readPairSummary,
+  SummaryReadFailed,
   GROUP_CONTEXT_MESSAGES,
   hasOwnerTurn,
   historySystem,
@@ -639,6 +641,7 @@ interface RunFlags {
   /** The last plan we made, even if admission ended the reply. A stale plan is discarded with its record. */
   diagnostics?: RunDiagnostics;
   /** Undefined until this reply has had its one chance. Kept across stale plans and a provider's smaller retry. */
+  skipSummary?: boolean;
   gist?: RunDiagnostics["gist_outcome"];
   tidying?: AbortController;
   /** The price that went with the one invitation in the system text, for the message that carries it. */
@@ -2125,24 +2128,37 @@ export class DbAgentPort implements AgentPort {
     const now = new Date();
     // This attempt's flags (`claimNext` started them): a later attempt of the same run has flags of its own.
     const mine = this.flagsOf(run.id);
-    const preview = () => db.tx(async (t) => {
+    const read = () => db.tx(async (t) => {
       // (The begin's read alone carries the look: `lookStateSql`.)
       const { agent, state, errand } = await this.lockRun(t, run, "running", undefined, true);
       return this.planIn(t, run, agent, state, errand, now, this.siteModel);
+    });
+    // An optional summary read can leave a PostgreSQL transaction aborted. Leave it entirely, then take
+    // the ordinary locks and check access again without those reads. Never swallow a failure of the
+    // conversation or membership checks themselves: those decide whether the reply may be sent.
+    const preview = () => read().catch((err: unknown) => {
+      if (!(err instanceof SummaryReadFailed) || mine.skipSummary) throw err;
+      mine.skipSummary = true;
+      mine.gist = "failed";
+      return read();
     });
     let opened = await preview();
     if ("loaded" in opened && await this.tidy(run, mine, opened.loaded, closing)) opened = await preview();
     return this.afterPlan(run, opened, mine, closing);
   }
 
-  private async tidy(run: RunTicket, mine: RunFlags, loaded: LoadedContext, closing?: AbortSignal): Promise<boolean> {
+  private async tidy(run: RunTicket, mine: RunFlags, loaded: LoadedContext, closing?: AbortSignal, rendered?: BuiltContext): Promise<boolean> {
     const { memory, log } = this.deps;
     // The writer takes the conversation and Agent locks too. The preview MUST have committed before asking it,
     // and none of the preview's files or estimates may be admitted afterwards. This second reading is part of
     // one plan, not a stale attempt: a change during the call is subject to all the usual access checks.
-    if (loaded.history && loaded.leftOut && memory?.tidy && mine.gist === undefined && !mine.stop && !closing?.aborted) {
+    if (loaded.history && (loaded.leftOut || rendered) && mine.gist === undefined && !mine.stop && !closing?.aborted) {
+      // Start the memory call's ordinary clock here. It includes getting the slot and admission. An abort
+      // signal asks the writer to stop, but only racing the work ends our wait if the writer never answers.
+      const deadline = AbortSignal.timeout(this.deps.config.agentRunTimeoutMs);
       const stop = new AbortController();
       mine.tidying = stop;
+      const signal = AbortSignal.any(closing ? [stop.signal, deadline, closing] : [stop.signal, deadline]);
       let working: number | null = null;
       const announce = (activity: "gist" | null, gistAt: number | null) => {
         if (mine.place === "own" && !mine.silenced && this.flags.get(run.id) === mine) {
@@ -2150,10 +2166,14 @@ export class DbAgentPort implements AgentPort {
         }
       };
       try {
+        if (rendered && loaded.afterFiles) {
+          loaded.leftOut = await untilAborted(loaded.afterFiles(this.deps.db, rendered.stamps.map((s) => s.at)), signal);
+        }
+        if (!loaded.leftOut || !memory?.tidy) return false;
         // Claim the original reply in a committed statement BEFORE entering the writer. A process can die
         // anywhere after that, including after payment and before there is a result to record. Losing that
         // attempt is safer than buying it twice. A retry may itself be retried: follow the entire chain.
-        const claimed = await this.deps.db.query(
+        const claimed = await untilAborted(this.deps.db.query(
           `with recursive chain as (
              select id, retry_of from agent_runs where id = $1 and status = 'running'
              union
@@ -2162,23 +2182,30 @@ export class DbAgentPort implements AgentPort {
            update agent_runs set gist_attempted = true
             where id = (select id from chain where retry_of is null) and not gist_attempted`,
           [run.id],
-        );
-        if (claimed.rowCount !== 1 || stop.signal.aborted) {
+        ), signal);
+        if (claimed.rowCount !== 1 || signal.aborted) {
           mine.gist = null;
           return false;
         }
-        mine.gist = await memory.tidy(run.agentId, run.conversationId, loaded.leftOut.to, stop.signal, (upto) => {
+        mine.gist = await untilAborted(memory.tidy(run.agentId, run.conversationId, loaded.leftOut.to, signal, (upto) => {
+          if (signal.aborted) return;
           working = upto;
           announce("gist", upto);
-        }, loaded.history.lower);
+        }, loaded.history.lower), signal);
       } catch {
-        mine.gist = "failed";
+        mine.gist = deadline.aborted ? "timeout" : "failed";
         log.warn({ code: "summary_failed" }, "the reply continues with the earlier summary");
       } finally {
         delete mine.tidying;
         // The writer reports the place of the bounded window it actually claimed. Only a committed write
         // settles the line there. A failed attempt removes the provisional line and leaves any old one alone.
-        if (working !== null) announce(null, mine.gist === "made" ? working : null);
+        if (working !== null) {
+          try {
+            announce(null, mine.gist === "made" ? working : null);
+          } catch {
+            log.warn({ code: "summary_notice_failed" }, "the reply continues without the divider");
+          }
+        }
       }
       closing?.throwIfAborted();
       return true;
@@ -2463,13 +2490,15 @@ export class DbAgentPort implements AgentPort {
       // The pair's summary and what of it may be shown, read once for every plan below (round 2, N-4: two indexed reads at
       // most, nothing of the conversation's history), here, under the row its job writes it under.
       // No summary in a social conversation (none is made there: summary/job.ts): nothing of one is shown.
-      const summary = social ? { stored: null, shown: null } : await readPairSummary(t, { agentId: agent.id, ownerId: agent.ownerId, conversationId: run.conversationId, group }, config.memory.summaryMaxWeight);
+      const skipSummary = flagsOf().skipSummary === true;
+      const summary = social || skipSummary ? { stored: null, shown: null } : await readPairSummary(t, { agentId: agent.id, ownerId: agent.ownerId, conversationId: run.conversationId, group }, config.memory.summaryMaxWeight).catch(() => { throw new SummaryReadFailed(); });
       const plan = {
         agentId: agent.id,
         ownerId: agent.ownerId,
         conversationId: run.conversationId,
         coversSeq: covers,
         group: cap,
+        skipSummary,
         mayResize: "source" in resolved && resolved.source === "provider",
         planRatio: planned,
         summary,
@@ -2694,9 +2723,8 @@ export class DbAgentPort implements AgentPort {
     // Occasionally only the bytes (never read with a lock held) uncover a gap. It is still a preview: nothing
     // has been admitted yet. At most one such restart, since tidy sets mine.gist even when it could do nothing.
     if (!retryOf && loaded.afterFiles && !loaded.leftOut && loaded.history?.gap && !mine.stop) {
-      loaded.leftOut = await loaded.afterFiles(db, context.stamps.map((s) => s.at));
+      if (await this.tidy(run, mine, loaded, closing, context)) return this.beginOnce(run, closing);
       diagnostics.summary_backlog = loaded.leftOut?.messages ?? 0;
-      if (await this.tidy(run, mine, loaded, closing)) return this.beginOnce(run, closing);
     }
     if (loaded.history) {
       diagnostics.floor_kept = context.floorKept;

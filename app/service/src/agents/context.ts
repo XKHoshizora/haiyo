@@ -95,7 +95,11 @@ export class BlobStoreDown extends Error {
  * The run a context is built for: it answers up to `coversSeq` — its owner, in the Agent's own conversation, or, in a
  * group (`group`), whoever called it there.
  */
+export class SummaryReadFailed extends Error {}
+
 export interface ContextRun {
+  /** Retry a preview whose optional read failed in a fresh transaction. No summary and no more counts. */
+  skipSummary?: boolean;
   /** A provider reply may have to measure the same history again at a smaller window after admission. */
   mayResize?: boolean;
   /** Omitted by readers other than the in-site reply planner. */
@@ -1340,12 +1344,13 @@ export async function loadContext(
     // Counted in two parts, so that no read reaches past `to`: what is stored at or before it, and what was loaded after it
     // (every message after it is among those loaded) whose place is not — of what a summary is made of only (`placed`).
     const late = loaded.filter((l) => l.placed && l.seq > to && l.answers > after && l.answers <= to).length;
-    const messages = (await countPlaced(db, reader, after, to, to)) + late;
+    if (run.skipSummary) return null;
+    const messages = (await countPlaced(db, reader, after, to, to).catch(() => { throw new SummaryReadFailed(); })) + late;
     return messages > 0 ? { to, messages } : null;
   };
   let leftOut = await backlog(q, could.shownAt());
   if (history) {
-    history.earlier ||= leftOut !== null;
+    history.earlier ||= leftOut !== null || (run.skipSummary === true && more);
     const measured = measureHistory(history, entries, ratio, budgetWith);
     if (measured.budget !== budget) {
       budget = measured.budget;

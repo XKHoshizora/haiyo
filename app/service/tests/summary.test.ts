@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as summaryStore from "../src/agents/summary/store.ts";
+import * as context from "../src/agents/context.ts";
 import { loadContext, readPairSummary } from "../src/agents/context.ts";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { labelName } from "../src/agents/runtime/prompt.ts";
@@ -331,6 +333,91 @@ it("continues without waiting for a writer already at work and a lost lease cann
   }
   expect(await summaryOf(w.conv, w.agent.id)).toBeNull();
   expect(summaryCalls()).toHaveLength(1);
+});
+
+it.each(["readSummary", "countPlaced"] as const)("the reply survives an error in the preview at %s", async (step) => {
+  const w = await own("gistread");
+  await longConversation(w, 60);
+  await say(w.owner, w.conv, "好");
+  const failure = vi.spyOn(summaryStore, step).mockRejectedValue(new Error("preview"));
+  try {
+    gateway.reply("好");
+    await app.agentWorker.runOnce();
+    expect(failure.mock.calls.length).toBeGreaterThan(0);
+    await checkGap(w, "failed");
+  } finally {
+    failure.mockRestore();
+  }
+});
+
+it("a failed recount after the files still sends the rendered reply", async () => {
+  const w = await own("gistcount");
+  await longConversation(w, 60);
+  await say(w.owner, w.conv, "好");
+  const read = context.loadContext;
+  const recount = vi.fn(async () => { throw new Error("recount"); });
+  const loader = vi.spyOn(context, "loadContext").mockImplementation(async (...args) => {
+    const loaded = await read(...args);
+    loaded.leftOut = null;
+    loaded.afterFiles = recount;
+    return loaded;
+  });
+  try {
+    gateway.reply("好");
+    await app.agentWorker.runOnce();
+    expect(recount.mock.calls.length).toBe(1);
+    await checkGap(w, "failed");
+  } finally {
+    loader.mockRestore();
+  }
+});
+
+it("the reply clock for the writer starts before the reviewer begins and a late result cannot hold the reply", async () => {
+  const w = await own("gistlate");
+  await longConversation(w, 60);
+  await say(w.owner, w.conv, "好");
+  const before = app.deps.config.agentRunTimeoutMs;
+  const blocked = Promise.withResolvers<null>();
+  const writer = vi.spyOn(memory(), "tidy").mockImplementationOnce(() => blocked.promise);
+  app.deps.config.agentRunTimeoutMs = 200;
+  gateway.reply("好");
+  const working = app.agentWorker.runOnce();
+  try {
+    await vi.waitFor(() => expect(replyCalls().length).toBe(1), { timeout: 3000 });
+    await working;
+    await checkGap(w, "timeout");
+  } finally {
+    blocked.resolve(null);
+    await working;
+    writer.mockRestore();
+    app.deps.config.agentRunTimeoutMs = before;
+  }
+});
+
+it("a stop frees the reply and the writer slot even when the iterator ignores abort", async () => {
+  const w = await own("giststuck");
+  await longConversation(w, 60);
+  await say(w.owner, w.conv, "好");
+  const blocked = Promise.withResolvers<void>();
+  const entered = Promise.withResolvers<void>();
+  const stream = vi.spyOn(gateway, "stream").mockImplementationOnce(async function* () {
+    entered.resolve();
+    await blocked.promise;
+  });
+  const working = app.agentWorker.runOnce();
+  await entered.promise;
+  const id = (await db.query("select id from agent_runs where conversation_id = $1 and status = 'running'", [w.conv])).rows[0].id;
+  try {
+    expect((await api(app, w.owner, "POST", `/api/conversations/${w.conv}/runs/${id}/stop`)).status).toBe(200);
+    let ended = false;
+    void working.then(() => memory().idle()).then(() => { ended = true; });
+    await vi.waitFor(() => expect(ended).toBe(true), { timeout: 3000 });
+    expect(replyCalls().length).toBe(0);
+  } finally {
+    blocked.resolve();
+    await working;
+    stream.mockRestore();
+  }
 });
 
 it("uses the memory call's own timeout and still sends the reply", async () => {
