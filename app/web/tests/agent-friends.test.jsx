@@ -150,10 +150,7 @@ describe("Agent groups", () => {
     await click(screen.getByRole("button", { name: "群资料" }));
     expect(screen.getByText("共 3 位成员")).toBeTruthy();
     await click(screen.getByRole("tab", { name: "群设置" }));
-    // This storage still has no route for a person to leave. Sending them to the ordinary group's
-    // destructive confirmation would promise an exit and then always answer that there is no such group.
-    expect(screen.getByRole("button", { name: "退出群聊" }).disabled).toBe(true);
-    expect(screen.getByText("这个群暂时不支持成员退出。")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "退出群聊" }).disabled).toBe(false);
     // While I am on the settings page there is no open chat to read the next message for me.
     await push(transport, { type: "message", message: wire(CHAT, 2, BO_OWNER, "好") });
     expect(row().querySelector(".watch-dot")).toBeNull();
@@ -177,7 +174,73 @@ describe("Agent groups", () => {
     expect(screen.queryByRole("button", { name: "加入群聊" })).toBeNull();
     await click(screen.getByRole("button", { name: "群资料" }));
     await click(screen.getByRole("tab", { name: "群设置" }));
-    expect(screen.getByRole("button", { name: "退出本群" }).disabled).toBe(false);
+    expect(screen.getByRole("button", { name: "退出群聊" }).disabled).toBe(false);
+  });
+
+  async function leaving(kind, mine = true) {
+    const chat = { ...group(BO_OWNER), type: kind, myRole: "speaker", seatVersion: 2 };
+    if (kind === "group") chat.social = undefined;
+    chat.members = chat.members.filter((m) => mine || m.id !== AG1).map((m) =>
+      m.id === ME_OWNER || (kind === "group" && m.id === BO_OWNER) ? { ...m, role: "speaker" } : m);
+    if (chat.social && !mine) {
+      chat.social.participants = [TUAN];
+      chat.social.agents = chat.social.agents.filter((m) => m.id !== AG1);
+    }
+    const leaveGroup = vi.fn(async (_id, keepAgents) => {
+      if (keepAgents) {
+        chat.myRole = "observer";
+        chat.members = chat.members.map((m) => m.id === ME_OWNER ? { ...m, role: "observer" } : m);
+        chat.seatVersion++;
+        chat.watchSeq = 0;
+      }
+      return { ok: true };
+    });
+    const { transport } = await open({ groups: true, chat, api: { leaveGroup } });
+    const row = () => within(document.querySelector(".list-col")).queryByText(chat.title)?.closest("button");
+    await click(row());
+    await click(screen.getByRole("button", { name: "群资料" }));
+    await click(screen.getByRole("tab", { name: "群设置" }));
+    await click(screen.getByRole("button", { name: "退出群聊" }));
+    return { leaveGroup, row, transport };
+  }
+
+  it.each(["group", "agent_social"])("leaving just my seat in %s returns to the same chat with the owner's composer and a quiet mark", async (kind) => {
+    const { leaveGroup, row, transport } = await leaving(kind);
+    const sheet = within(screen.getByRole("dialog"));
+    expect(sheet.getByRole("button", { name: "我和我的 Agent 一起退出" })).toBeTruthy();
+    expect(sheet.queryByRole("button", { name: "确认退出" })).toBeNull();
+    expect(leaveGroup).not.toHaveBeenCalled();
+    await click(sheet.getByRole("button", { name: "只有我退出，Agent 留下" }));
+    expect(leaveGroup).toHaveBeenCalledTimes(1);
+    expect(leaveGroup).toHaveBeenCalledWith(CHAT, true);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByPlaceholderText("以主人的身份发言")).toBeTruthy();
+    expect(inMain().getByRole("button", { name: "加入群聊" }).disabled).toBe(false);
+    // Go to the other chat before the next reply so opening this one cannot read away
+    // the mark. The same conversation still receives pushes, with no number beside it.
+    await click([...document.querySelectorAll(".list-col .row")].find((r) => r !== row()));
+    await push(transport, { type: "message", message: wire(CHAT, 2, TUAN, "好") });
+    expect(Boolean(row().querySelector(".watch-dot"))).toBe(true);
+    expect(row().querySelector(".badge")).toBeNull();
+  });
+
+  it.each(["group", "agent_social"])("the one sheet in %s lets me cancel or leave together in one action", async (kind) => {
+    const { leaveGroup, row } = await leaving(kind);
+    await click(within(screen.getByRole("dialog")).getByRole("button", { name: "取消" }));
+    expect(leaveGroup).not.toHaveBeenCalled();
+    await click(screen.getByRole("button", { name: "退出群聊" }));
+    await click(within(screen.getByRole("dialog")).getByRole("button", { name: "我和我的 Agent 一起退出" }));
+    expect(leaveGroup).toHaveBeenCalledTimes(1);
+    expect(leaveGroup).toHaveBeenCalledWith(CHAT, false);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(row()).toBeUndefined();
+  });
+
+  it.each(["group", "agent_social"])("someone with no Agent in %s leaves without a question", async (kind) => {
+    const { leaveGroup, row } = await leaving(kind, false);
+    expect(leaveGroup).toHaveBeenCalledWith(CHAT, false);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(row()).toBeUndefined();
   });
 
   it("a refused join keeps me watching and leaves the button available", async () => {
