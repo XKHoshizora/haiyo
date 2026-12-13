@@ -125,7 +125,9 @@ describe("what it is told again", () => {
 
 describe("the marks it is given (one path on a 24 × 24 canvas)", () => {
   it("a brand file drawn only by paths gives its silhouette; one with anything else (hunyuan's circle) gives none; markup is never taken", () => {
-    expect(Object.keys(BRAND_PATHS).sort()).toEqual(["claude", "cohere", "deepseek", "doubao", "gemini", "grok", "meta", "minimax", "mistral", "moonshot", "openai", "perplexity", "qwen", "zhipu"]);
+    expect(Object.keys(BRAND_PATHS).sort()).toEqual(BRANDS.filter((b) => b !== "hunyuan").sort());
+    // Yi's dot is an ellipse in the file. Losing it would leave a different mark on the rail from the one beside the provider.
+    expect(brandPath("yi")).toContain("1.354 1.379");
     expect(brandPath("hunyuan")).toBeNull();
     expect(brandPath("toString")).toBeNull();
     expect(brandPath(null)).toBeNull();
@@ -148,6 +150,27 @@ describe("the site's mark and a provider's", () => {
     expect(pathOfIcon(undefined)).toBeNull();
   });
 
+  it.each([
+    ["OpenRouter", "openrouter"], ["SiliconFlow", "siliconcloud"], ["硅基流动", "siliconcloud"], ["Groq", "groq"],
+    ["Together", "together"], ["Fireworks", "fireworks"], ["Baidu Qianfan", "wenxin"], ["百度千帆", "wenxin"], ["文心", "wenxin"],
+    ["iFlytek Spark", "spark"], ["讯飞星火", "spark"], ["01.AI", "yi"], ["零一万物", "yi"], ["StepFun", "stepfun"], ["阶跃星辰", "stepfun"],
+    ["Baichuan", "baichuan"], ["百川", "baichuan"], ["Azure OpenAI", "azure"], ["Azure AI", "azureai"], ["AzureAI", "azureai"],
+    ["Google Vertex AI", "vertexai"], ["Vertex AI", "vertexai"], ["Amazon Bedrock", "bedrock"], ["AWS Bedrock", "bedrock"],
+    ["AWS", "aws"], ["Amazon Web Services", "aws"], ["NVIDIA", "nvidia"], ["Cloudflare Workers AI", "workersai"],
+    ["Workers AI", "workersai"], ["Cloudflare", "cloudflare"], ["Ollama", "ollama"], ["LM Studio", "lmstudio"],
+  ])("recognises a provider named %s with or without 我的", (name, brand) => {
+    expect(providerBrandOf(name)).toBe(brand);
+    expect(providerBrandOf(`我的：${name} 官方`)).toBe(brand);
+  });
+
+  it("recognises every mark by its own name without taking unrelated words for Spark or Yi", () => {
+    for (const brand of BRANDS) expect(providerBrandOf(brand)).toBe(brand);
+    expect(providerBrandOf("Sparkle")).toBeNull();
+    expect(providerBrandOf("Yield")).toBeNull();
+    expect(providerBrandOf("101.AI")).toBeNull();
+    expect(providerBrandOf("01xai")).toBeNull();
+  });
+
   it("a provider's name says its brand with a leading 我的 (and the spaces or punctuation after it) aside; nothing is guessed", () => {
     expect(bareProviderName("我的 OpenAI")).toBe("OpenAI");
     expect(bareProviderName("我的：中转站")).toBe("中转站");
@@ -166,6 +189,35 @@ describe("the site's mark and a provider's", () => {
 });
 
 describe("an official provider's address", () => {
+  it.each([
+    ["openrouter.ai", "openrouter"], ["api.siliconflow.cn", "siliconcloud"], ["siliconflow.com", "siliconcloud"],
+    ["api.groq.com", "groq"], ["together.ai", "together"], ["api.together.xyz", "together"], ["api.fireworks.ai", "fireworks"],
+    ["qianfan.baidubce.com", "wenxin"], ["aip.baidubce.com", "wenxin"], ["spark-api-open.xf-yun.com", "spark"], ["xfyun.cn", "spark"],
+    ["api.lingyiwanwu.com", "yi"], ["api.stepfun.com", "stepfun"], ["api.baichuan-ai.com", "baichuan"],
+    ["west.openai.azure.com", "azure"], ["west.services.ai.azure.com", "azureai"], ["west.inference.ai.azure.com", "azureai"],
+    ["aiplatform.googleapis.com", "vertexai"], ["bedrock-runtime.us-east-1.amazonaws.com", "bedrock"], ["s3.amazonaws.com", "aws"],
+    ["integrate.api.nvidia.com", "nvidia"], ["nvidia.com", "nvidia"],
+    ["api.cloudflare.com/client/v4/accounts/123/ai", "workersai"], ["gateway.ai.cloudflare.com", "workersai"], ["cloudflare.com", "cloudflare"],
+    ["ollama.com", "ollama"], ["lmstudio.ai", "lmstudio"],
+  ])("recognises the service at %s", (address, brand) => {
+    expect(brandOfAddress(`https://${address}/v1`)).toBe(brand);
+  });
+
+  it("keeps the whole host and the whole Workers AI path segment, even where two services share a domain", () => {
+    expect(brandOfAddress("https://API.GROQ.COM:443/openai/v1")).toBe("groq");
+    expect(brandOfAddress("https://bedrock-runtime.amazonaws.com")).toBe("aws");
+    expect(brandOfAddress("https://notbedrock-runtime.eu.amazonaws.com")).toBe("aws");
+    expect(brandOfAddress("https://api.cloudflare.com/client/v4/accounts/a/ai")).toBe("workersai");
+    expect(brandOfAddress("https://api.cloudflare.com/client/v4/accounts/a/air")).toBe("cloudflare");
+    expect(brandOfAddress("https://api.cloudflare.com/client/v4/accounts//ai")).toBe("cloudflare");
+    expect(brandOfAddress("https://other.cloudflare.com/client/v4/accounts/a/ai")).toBe("cloudflare");
+    expect(brandOfAddress("https://api.cloudflare.com/?path=/client/v4/accounts/a/ai")).toBe("cloudflare");
+    for (const host of ["notgroq.com", "groq.com.evil.example", "bedrock-runtime.eu.amazonaws.com.evil.example", "notinference.ai.azure.com",
+      "api.cloudflare.com.evil.example/client/v4/accounts/a/ai", "example.org/groq.com", "localhost:11434", "127.0.0.1:1234"]) {
+      expect(brandOfAddress(`https://${host}`)).toBeNull();
+    }
+  });
+
   it("says its brand (the host or a subdomain of it), only for brands with a logo; anything else says none", () => {
     expect(brandOfAddress("https://api.anthropic.com/v1")).toBe("claude");
     expect(brandOfAddress("https://generativelanguage.googleapis.com/v1beta")).toBe("gemini");

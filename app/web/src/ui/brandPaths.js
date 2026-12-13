@@ -1,11 +1,9 @@
 // A brand's mark as the owner's model selector draws one (vendor/hoshizora-design/ai-model-selector.mjs: a provider's or a model's
 // `mark`, ONE path on a 24 × 24 canvas, filled in the text's colour): read from the app's one set of marks (src/assets/model-brands,
 // lobe-icons, MIT; the same files src/ui/ModelBrand.jsx shows), never drawn by hand. A file is used when everything it draws is
-// <path> elements on a 24 × 24 viewBox with no transform: their path data joined is its silhouette (its colours are not kept). Checked
-// in Chromium on 2026-12-12: each such silhouette, filled nonzero as the component fills it, covers the file's own drawing to within
-// 0.4 % of its pixels (openai, moonshot and grok declare evenodd and draw the same). A file with any other element (hunyuan's circle)
-// has none: the component then shows the provider's first character. Only path data is taken (letters of the path grammar and
-// numbers), never markup.
+// paths on a 24 × 24 viewBox with no transform (Yi's dot becomes two arcs below): their path data joined is its silhouette,
+// its colours are not kept. A file with another drawing (hunyuan's circle) gives none; its colour picture needs no silhouette.
+// Only path data is taken (letters of the path grammar and numbers), never markup.
 
 import { messageCircleData } from "../icons.js";
 
@@ -24,12 +22,22 @@ export function silhouetteOf(svg) {
   return parts.join(" ");
 }
 
+/**
+ * Yi's dot: the file's one plain ellipse as the two halves of its outline. Without the dot the mark would read differently
+ * in the picker from on the page. Take only this form from the file: any other ellipse, or a transform, still rules it out.
+ */
+function yiWithDot(svg) {
+  return svg.replace(/<ellipse cx="([\d.]+)" cy="([\d.]+)" fill="#00FF25" rx="([\d.]+)" ry="([\d.]+)"><\/ellipse>/, (_, cx, cy, rx, ry) =>
+    `<path d="M${cx} ${cy}m-${rx} 0a${rx} ${ry} 0 1 0 ${2 * rx} 0a${rx} ${ry} 0 1 0 -${2 * rx} 0z"/>`,
+  );
+}
+
 /** brand → its silhouette, for the brands whose file can be one (the brand is the file's name, without `-color`). */
 export const BRAND_PATHS = Object.freeze(
   Object.fromEntries(
     Object.entries(FILES).flatMap(([file, svg]) => {
       const brand = /\/([a-z]+)(?:-color)?\.svg$/.exec(file)?.[1];
-      const d = brand ? silhouetteOf(svg) : null;
+      const d = brand ? silhouetteOf(brand === "yi" ? yiWithDot(svg) : svg) : null;
       return d ? [[brand, d]] : [];
     }),
   ),

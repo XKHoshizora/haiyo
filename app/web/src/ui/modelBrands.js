@@ -7,6 +7,8 @@
  */
 export const BRANDS = Object.freeze([
   "openai", "claude", "deepseek", "gemini", "qwen", "moonshot", "zhipu", "doubao", "minimax", "mistral", "meta", "grok", "hunyuan", "cohere", "perplexity",
+  "openrouter", "siliconcloud", "groq", "together", "fireworks", "wenxin", "spark", "yi", "stepfun", "baichuan",
+  "azure", "azureai", "vertexai", "bedrock", "aws", "nvidia", "cloudflare", "workersai", "ollama", "lmstudio",
 ]);
 
 // [how the name starts, brand]. The name is lower-cased and anything up to its last "/" ("openai/gpt-4o",
@@ -28,6 +30,12 @@ const RULES = [
   [/^(?:tencent-)?hunyuan/, "hunyuan"],
   [/^(?:command|cohere|aya(?![a-z]))/, "cohere"],
   [/^(?:sonar|pplx)/, "perplexity"],
+  [/^(?:ernie-|wenxin)/, "wenxin"],
+  [/^spark(?![a-z])/, "spark"],
+  [/^yi-/, "yi"],
+  [/^step-/, "stepfun"],
+  [/^baichuan/, "baichuan"],
+  [/^(?:nova|titan)-/, "aws"],
 ];
 
 /** The brand of a model's name or id (one of BRANDS), or null: then the generic mark is shown, never a guess. */
@@ -45,27 +53,41 @@ export function bareProviderName(name) {
   return text.replace(/^我的[\s\p{P}\p{S}]*/u, "").trim() || text;
 }
 
-/** Companies whose name is not their models' (the provider's name begins with it, in any case). */
+/** A service before the company that runs it: Google Vertex AI has its own mark, as do Azure AI and Workers AI. */
 const COMPANIES = [
+  [/^silicon\s*flow|^硅基流动/, "siliconcloud"],
+  [/^(?:baidu\s*)?qianfan|^(?:百度)?(?:千帆|文心)/, "wenxin"],
+  [/^iflytek\s*spark|^(?:讯飞)?星火/, "spark"],
+  [/^01\.ai|^零一万物/, "yi"],
+  [/^阶跃星辰/, "stepfun"],
+  [/^百川/, "baichuan"],
+  [/^azure\s*ai/, "azureai"],
+  [/^(?:google\s*)?vertex\s*ai/, "vertexai"],
+  [/^(?:amazon|aws)\s*bedrock/, "bedrock"],
+  [/^amazon\s*web\s*services/, "aws"],
+  [/^(?:cloudflare\s*)?workers\s*ai/, "workersai"],
+  [/^lm\s*studio/, "lmstudio"],
   [/^anthropic/, "claude"],
   [/^google/, "gemini"],
   [/^x\.?ai(?![a-z])/, "grok"],
 ];
 
 /**
- * The brand a provider's name says, or null: its name (without 我的, `bareProviderName`) read as a model's name is (`brandOf`: "Claude 中转"),
- * else begun by a brand's own name ("OpenAI", "DeepSeek 官方") or a company's ("Anthropic", "Google"). Never a guess.
+ * What begins a provider's name (a leading 我的 aside): a service or company, a brand itself, else a model name as before.
+ * Keep the short names Yi and Spark out of other words here too: the list of brands would take "Sparkle" even though
+ * the rule for a model quite rightly leaves it alone.
  */
 export function providerBrandOf(name) {
   const bare = bareProviderName(name);
   if (bare.length === 0 || bare.length > 300) return null;
   const lower = bare.toLowerCase();
-  return brandOf(bare) ?? BRANDS.find((brand) => lower.startsWith(brand)) ?? COMPANIES.find(([pattern]) => pattern.test(lower))?.[1] ?? null;
+  if (/^(?:spark|yi)[a-z]/.test(lower)) return null;
+  return COMPANIES.find(([pattern]) => pattern.test(lower))?.[1] ?? BRANDS.find((brand) => lower.startsWith(brand)) ?? brandOf(bare);
 }
 
 /**
  * The official addresses of the brands that have a mark (a provider's interface at one of them is that brand's own service; a host or any
- * of its subdomains). Brands of the set with no single official API address here: none.
+ * of its subdomains). The more specific host comes first (Cloudflare's AI gateway before Cloudflare itself).
  */
 export const BRAND_HOSTS = Object.freeze([
   ["api.openai.com", "openai"],
@@ -90,15 +112,59 @@ export const BRAND_HOSTS = Object.freeze([
   ["api.cohere.com", "cohere"],
   ["api.cohere.ai", "cohere"],
   ["api.perplexity.ai", "perplexity"],
+  ["openrouter.ai", "openrouter"],
+  ["siliconflow.cn", "siliconcloud"],
+  ["siliconflow.com", "siliconcloud"],
+  ["groq.com", "groq"],
+  ["together.ai", "together"],
+  ["together.xyz", "together"],
+  ["fireworks.ai", "fireworks"],
+  ["qianfan.baidubce.com", "wenxin"],
+  ["aip.baidubce.com", "wenxin"],
+  ["xf-yun.com", "spark"],
+  ["xfyun.cn", "spark"],
+  ["lingyiwanwu.com", "yi"],
+  ["stepfun.com", "stepfun"],
+  ["baichuan-ai.com", "baichuan"],
+  ["openai.azure.com", "azure"],
+  ["services.ai.azure.com", "azureai"],
+  ["aiplatform.googleapis.com", "vertexai"],
+  ["amazonaws.com", "aws"],
+  ["nvidia.com", "nvidia"],
+  ["gateway.ai.cloudflare.com", "workersai"],
+  ["cloudflare.com", "cloudflare"],
+  ["ollama.com", "ollama"],
+  ["lmstudio.ai", "lmstudio"],
 ]);
 
 /** The brand whose official address `url` is (`BRAND_HOSTS`), or null. */
 export function brandOfAddress(url) {
-  let host;
+  let address;
   try {
-    host = new URL(url).hostname.toLowerCase();
+    address = new URL(url);
   } catch {
     return null;
   }
+  const host = address.hostname.toLowerCase();
+  // These three need more than a fixed suffix. Azure names the deployment, Bedrock its region, and on the shared
+  // Cloudflare API only an account's /ai path is Workers AI. Read the path separately: a query can name any service.
+  if (host.endsWith(".inference.ai.azure.com")) return "azureai";
+  if (/(?:^|\.)bedrock-runtime\.[^.]+\.amazonaws\.com$/.test(host)) return "bedrock";
+  if (host === "api.cloudflare.com" && /^\/client\/v4\/accounts\/[^/]+\/ai(?:\/|$)/.test(address.pathname)) return "workersai";
   return BRAND_HOSTS.find(([official]) => host === official || host.endsWith(`.${official}`))?.[1] ?? null;
+}
+
+/**
+ * One logo on the providers page and in the picker's rail. The main address speaks first, then each interface's in
+ * the order given (an older answer has none), then the provider's name. Never look at the models: a service can offer
+ * several makers' models, each still named by its own mark in its row.
+ */
+export function brandOfProvider(provider) {
+  const main = brandOfAddress(provider.baseUrl);
+  if (main) return main;
+  for (const endpoint of provider.endpoints ?? []) {
+    const brand = brandOfAddress(endpoint.baseUrl);
+    if (brand) return brand;
+  }
+  return providerBrandOf(provider.name);
 }

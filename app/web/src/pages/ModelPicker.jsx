@@ -5,7 +5,7 @@ import { MODEL_GONE, modelUnavailableText } from "../data/errorTexts.js";
 import { Btn, Notice, Reason } from "../ui/primitives.jsx";
 import { ModelBrand } from "../ui/ModelBrand.jsx";
 import { abilityMarks, reportedOf } from "../ui/ModelMarks.jsx";
-import { brandOf, brandOfAddress, providerBrandOf } from "../ui/modelBrands.js";
+import { brandOf, brandOfProvider } from "../ui/modelBrands.js";
 import { ModelSelect } from "./ModelSelect.jsx";
 import { refusalText, settled, useAction } from "./useAction.js";
 
@@ -160,8 +160,7 @@ export function modelChoices(state) {
   const providers = Object.values(state.providers).map((p) => ({
     id: p.id,
     name: p.name,
-    // Where it is called (its base address and each interface's): what says whose official service it is (its logo in the picker).
-    addresses: [p.baseUrl, ...(p.endpoints ?? []).map((e) => e.baseUrl)].filter((a) => typeof a === "string"),
+    brand: brandOfProvider(p),
     models: p.models.map((m) => {
       const model = { source: "provider", providerId: p.id, model: m.name };
       // A blank choice has a real size too. Older answers sent only the stored number.
@@ -216,14 +215,6 @@ const rowOfChoice = (choice) => ({
 export const SITE_GROUP_LABEL = `${PRODUCT_NAME} 提供`;
 
 /**
- * A provider's logo in the picker's rail: the brand whose official address one of its interfaces is (`brandOfAddress`), else the brand its
- * name says (a leading 我的 aside); else none — the first character of its name stands instead.
- */
-function providerBrand(provider) {
-  return provider.addresses.map(brandOfAddress).find(Boolean) ?? providerBrandOf(provider.name) ?? null;
-}
-
-/**
  * The picker's groups (its rail's tabs) in the order the Agent form always had: the site's models, Haiyo 提供 (or what it says
  * when the site's models cannot be read or are none; its source's logo the app's own), then one
  * group per provider, 我的供应商 · <name> (its tab named by the provider, with its brand's logo), or one 我的供应商 saying there is none, or
@@ -239,7 +230,7 @@ export function pickerGroups(sources) {
   }
   return [
     siteGroup,
-    ...providers.map((p) => ({ id: `provider:${p.id}`, label: `我的供应商 · ${p.name}`, name: p.name, brand: providerBrand(p), empty: "没有可选的模型", options: p.models.map(rowOfChoice) })),
+    ...providers.map((p) => ({ id: `provider:${p.id}`, label: `我的供应商 · ${p.name}`, name: p.name, brand: p.brand, empty: "没有可选的模型", options: p.models.map(rowOfChoice) })),
   ];
 }
 

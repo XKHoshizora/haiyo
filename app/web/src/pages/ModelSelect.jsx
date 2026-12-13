@@ -216,7 +216,17 @@ export function ModelSelect({
     const template = (key) => kept.querySelector(`[data-template="${key}"]`);
     // Upstream gap (a source without a logo shows its name's first character): the one after 我的.
     for (const tab of menu.querySelectorAll('[role="tab"]')) {
-      if (tab.querySelector(".ams-icon")) continue;
+      // Give the rail's pictures the same data-brand as on the providers page, so the two deep violets can be
+      // lightened on a dark surface. Read the bundled picture: two providers can be named alike at different addresses.
+      const icon = tab.querySelector(".ams-icon");
+      if (icon) {
+        if (icon.tagName === "IMG" && !icon.dataset.brand) {
+          const source = cat.providers.find((p) => p.iconUrl === icon.getAttribute("src"));
+          const brand = cat.groupOf.get(source?.id)?.brand;
+          if (brand) icon.dataset.brand = brand;
+        }
+        continue;
+      }
       const initial = tabInitial(tab.title);
       if (initial && tab.textContent !== initial) tab.textContent = initial;
     }

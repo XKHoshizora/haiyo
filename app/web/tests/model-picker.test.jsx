@@ -12,6 +12,9 @@ import { AG1, MODELS, P1, PRINCIPALS, SITE_MODELS, agentConv, agentOf, agentPrin
 import { agentLevel, modelChoices, modelLab } from "../src/pages/ModelPicker.jsx";
 import { BRAND_PATHS, GENERIC_MARK } from "../src/ui/brandPaths.js";
 import claudeLogo from "../src/assets/model-brands/claude-color.svg";
+import metaLogo from "../src/assets/model-brands/meta-color.svg";
+import nvidiaLogo from "../src/assets/model-brands/nvidia-color.svg";
+import openrouterLogo from "../src/assets/model-brands/openrouter-color.svg";
 import { publicProvider } from "../src/data/model.js";
 import { click, flush, inMain, installBrowser, mainText, openApp } from "./harness.jsx";
 import { optionsOf } from "./select-helpers.js";
@@ -878,6 +881,29 @@ describe("the page's decoration of the selector's menu (logos, a thin scrollbar,
     expect(markOf(rowOf("gpt-x"))).toBe(BRAND_PATHS.openai);
     expect(markOf(rowOf("house-a"))).toBe(GENERIC_MARK);
     expect(markOf(rowOf("小模型"))).toBe(GENERIC_MARK);
+  });
+
+  it("the rail takes an address before a name while a row keeps its maker even through another provider", async () => {
+    const model = (name) => ({ name, vision: false, pdf: false, reasoning: false, contextTokens: 64000 });
+    const providers = [
+      providerOf(P1, { name: "我的 Groq", baseUrl: "https://openrouter.ai/api/v1", models: [model("gpt-4o")] }),
+      providerOf("00000000-0000-4000-8000-0000000000e2", {
+        name: "我的 OpenAI", endpoints: [{ protocol: "openai_chat", baseUrl: "https://integrate.api.nvidia.com/v1" }], models: [model("llama-3")],
+      }),
+      providerOf("00000000-0000-4000-8000-0000000000e3", { name: "我的：LM Studio", models: [] }),
+      providerOf("00000000-0000-4000-8000-0000000000e4", { name: "我的硅基流动", models: [] }),
+      providerOf("00000000-0000-4000-8000-0000000000e5", { name: "Fireworks", models: [] }),
+    ];
+    await openForm({ providers });
+    await openPicker();
+    const icon = (name) => pickerTabs().find((t) => t.title === name).querySelector(".ams-icon");
+    expect(icon("我的 Groq").getAttribute("src")).toBe(openrouterLogo);
+    expect(icon("我的 OpenAI").getAttribute("src")).toBe(nvidiaLogo);
+    expect(icon("我的：LM Studio").querySelector("path").getAttribute("d")).toBe(BRAND_PATHS.lmstudio);
+    expect(icon("我的硅基流动").dataset.brand).toBe("siliconcloud");
+    expect(icon("Fireworks").dataset.brand).toBe("fireworks");
+    expect(rowOf("gpt-4o").querySelector(".ams-mark path").getAttribute("d")).toBe(BRAND_PATHS.openai);
+    expect(rowOf("llama-3").querySelector(".ams-mark img").getAttribute("src")).toBe(metaLogo);
   });
 
   it("the gear (管理供应商) stands at the foot of the rail, outside its tabs; pressed, the menu closes and Settings › 模型供应商 opens", async () => {

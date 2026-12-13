@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// A model's brand mark: brandOf (a model's name or id → one of twelve brands, or null), <ModelBrand>, and the vendored
+// A model's brand mark: brandOf (a model's name or id → its maker, or null), <ModelBrand>, and the vendored
 // lobe-icons files behind it (each one checked as the lab logos are).
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
@@ -7,13 +7,14 @@ import React from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render } from "@testing-library/react";
 import { BRANDS, brandOf } from "../src/ui/modelBrands.js";
-import { ModelBrand } from "../src/ui/ModelBrand.jsx";
+import { ModelBrand, brandIcon } from "../src/ui/ModelBrand.jsx";
+import { brandPath } from "../src/ui/brandPaths.js";
 import { checkSvg } from "../scripts/check-logos.mjs";
-import { isBundledColourMark } from "./brand-marks.js";
 
 afterEach(cleanup);
 
 const DIR = path.join(__dirname, "..", "src", "assets", "model-brands");
+const FILES = import.meta.glob("../src/assets/model-brands/*.svg", { import: "default", eager: true });
 
 describe("brandOf", () => {
   it.each([
@@ -33,24 +34,28 @@ describe("brandOf", () => {
     ["hunyuan-turbo", "hunyuan"], ["tencent/Hunyuan-A13B-Instruct", "hunyuan"], ["tencent-hunyuan-large", "hunyuan"],
     ["command-r-plus", "cohere"], ["command-a-03-2025", "cohere"], ["cohere.command-r-plus-v1:0", "cohere"], ["cohere-rerank", "cohere"], ["aya-expanse-32b", "cohere"],
     ["sonar-pro", "perplexity"], ["perplexity/sonar-reasoning", "perplexity"], ["pplx-70b-online", "perplexity"],
+    ["ernie-4.5", "wenxin"], ["Wenxin", "wenxin"], ["spark", "spark"], ["Spark4.0", "spark"], ["spark-pro", "spark"],
+    ["01-ai/Yi-34B", "yi"], ["step-2-16k", "stepfun"], ["Baichuan2-13B", "baichuan"],
+    ["nova-lite", "aws"], ["Titan-text", "aws"], ["nvidia/llama-3.1", "meta"], ["openrouter/gpt-4o", "openai"],
     // anything else: no brand (the generic mark is drawn), never a guess
-    ["小模型", null], ["house-blend", null], ["plain", null], ["ernie-4.5", null], ["ayame-7b", null], ["tencent-foo", null],
-    ["o1x", null], ["o5-mini", null], ["o10", null], ["my-gpt", null], ["../openai", null],
+    ["小模型", null], ["house-blend", null], ["plain", null], ["sparkle-2", null], ["yield", null], ["steps", null], ["titanic", null], ["nova", null], ["ayame-7b", null], ["tencent-foo", null],
+    ["groq", null], ["openrouter", null], ["ollama", null], ["nvidia", null], ["azure", null], ["o1x", null], ["o5-mini", null], ["o10", null], ["my-gpt", null], ["../openai", null],
     ["", null], ["a".repeat(301), null], [undefined, null], [null, null], [42, null], [{ toString: () => "gpt-4o" }, null],
   ])("%j -> %j", (name, brand) => {
     expect(brandOf(name)).toBe(brand);
   });
-
-  it("knows exactly the fifteen brands, each one reachable", () => {
-    expect([...BRANDS].sort()).toEqual(
-      ["claude", "cohere", "deepseek", "doubao", "gemini", "grok", "hunyuan", "meta", "minimax", "mistral", "moonshot", "openai", "perplexity", "qwen", "zhipu"],
-    );
-  });
 });
 
-/** The brands drawn in their own colours (lobe-icons has a colour file for them); the other three are single-colour. */
-const COLOURED = ["claude", "cohere", "deepseek", "doubao", "gemini", "hunyuan", "meta", "minimax", "mistral", "perplexity", "qwen", "zhipu"];
-const MONO = ["grok", "moonshot", "openai"];
+/** AWS and Yi have colour files, but their lettering would stay black as pictures on a dark menu. */
+const COLOURED = [
+  "claude", "cohere", "deepseek", "doubao", "gemini", "hunyuan", "meta", "minimax", "mistral", "perplexity", "qwen", "zhipu",
+  "openrouter", "siliconcloud", "together", "fireworks", "wenxin", "spark", "stepfun", "baichuan", "azure", "azureai",
+  "vertexai", "bedrock", "nvidia", "cloudflare", "workersai",
+];
+const MONO = ["grok", "moonshot", "openai", "groq", "ollama", "lmstudio"];
+const MIXED = ["aws", "yi"];
+const fileOf = (brand) => MONO.includes(brand) ? `${brand}.svg` : `${brand}-color.svg`;
+const bundled = (brand) => FILES[`../src/assets/model-brands/${fileOf(brand)}`];
 
 describe("<ModelBrand>", () => {
   it.each(COLOURED.map((b) => [b]))("draws %s in its own colours: a decorative image of the bundled file, never inlined markup", (brand) => {
@@ -60,13 +65,14 @@ describe("<ModelBrand>", () => {
     expect(mark.classList.contains("model-brand")).toBe(true);
     expect(mark.dataset.brand).toBe(brand);
     expect(mark.getAttribute("alt")).toBe("");
-    expect(isBundledColourMark(mark.getAttribute("src"), brand)).toBe(true);
+    expect(mark.getAttribute("src")).toBe(bundled(brand));
+    expect(brandIcon(brand)).toEqual({ iconUrl: bundled(brand) });
     expect(mark.style.width).toBe("14px");
     expect(mark.style.height).toBe("14px");
     expect(container.querySelector("svg")).toBeNull();
   });
 
-  it.each(MONO.map((b) => [b]))("draws %s (no colour file upstream) as a mask in the text's colour", (brand) => {
+  it.each([...MONO, ...MIXED].map((b) => [b]))("draws %s in the text's colour as a mask on the page and a silhouette in the selector", (brand) => {
     const { container } = render(<ModelBrand brand={brand} />);
     const mark = container.firstChild;
     expect(mark.tagName).toBe("SPAN");
@@ -74,6 +80,9 @@ describe("<ModelBrand>", () => {
     expect(mark.dataset.brand).toBe(brand);
     expect(mark.getAttribute("aria-hidden")).toBe("true");
     expect(mark.style.width).toBe("16px");
+    expect(mark.style.maskImage).toContain(bundled(brand));
+    expect(brandPath(brand)).toBeTruthy();
+    expect(brandIcon(brand)).toEqual({ mark: brandPath(brand) });
     expect(container.querySelector("svg")).toBeNull();
     expect(container.querySelector("img")).toBeNull();
   });
@@ -98,8 +107,8 @@ describe("the vendored brand marks", () => {
   const svgs = readdirSync(DIR).filter((f) => f.endsWith(".svg"));
 
   it("one file per brand — its colour file where lobe-icons has one, else its single-colour one — and nothing else but the licence and the note", () => {
-    expect([...COLOURED, ...MONO].sort()).toEqual([...BRANDS].sort());
-    expect(svgs.sort()).toEqual([...COLOURED.map((b) => `${b}-color.svg`), ...MONO.map((b) => `${b}.svg`)].sort());
+    expect([...COLOURED, ...MONO, ...MIXED].sort()).toEqual([...BRANDS].sort());
+    expect(svgs.sort()).toEqual(BRANDS.map(fileOf).sort());
     expect(readdirSync(DIR).filter((f) => !f.endsWith(".svg")).sort()).toEqual(["LICENSE-lobe-icons.txt", "README.md"]);
   });
 
@@ -109,7 +118,7 @@ describe("the vendored brand marks", () => {
     expect(checkSvg(text, buf.length)).toEqual([]);
     expect(text).not.toMatch(/<script|<image|<foreignObject|\son[a-z]+\s*=|href/i);
     for (const ref of text.matchAll(/url\(([^)]*)\)/g)) expect(ref[1]).toMatch(/^#lobe-icons-[\w-]+$/);
-    if (file.endsWith("-color.svg")) expect(text).not.toContain("currentColor");
+    if (file.endsWith("-color.svg") && !MIXED.some((b) => file === fileOf(b))) expect(text).not.toContain("currentColor");
     else expect(text).toContain('fill="currentColor"');
   });
 
@@ -122,7 +131,11 @@ describe("the vendored brand marks", () => {
     expect(readme.split("\n")).toHaveLength(1);
     expect(readme).toContain("github.com/lobehub/lobe-icons");
     expect(readme).toContain("packages/static-svg/icons");
-    expect(readme).toContain("-color.svg");
+    expect(readme).toContain("2026-11-20");
+    const added = readme.split("2026-12-13")[1];
+    for (const brand of [...COLOURED.slice(12), ...MONO.slice(3), ...MIXED]) expect(added).toContain(fileOf(brand));
+    expect(readme).toContain("their owners' trademarks");
+    expect(readme).toContain("only to identify a provider or model");
   });
 
   it("the old lab-logo files are gone: every mark the app shows is one of these, bundled with the page", () => {
