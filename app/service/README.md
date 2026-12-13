@@ -4818,7 +4818,7 @@ reading one message: 120 per minute per principal, then 429 `rate_limited`. The 
 Returns 200 `{"ok": true}`, or 404 `not_found` without a current seat. Only your sessions get the conversation refresh.
 When on, only your own sync and single-conversation entry add `muted: true` and `unreadMentions` (unread messages
 that name you, once per message). Only those messages ring and count on the icon. The row shows a mark and a dot for
-unread, the chat keeps the whole `unread` number. A new stay starts unmuted (migration 136).
+unread, the chat keeps the whole `unread` number. A new stay starts unmuted (migration 136). Its Down forgets only the mute choices.
 
 #### `POST /api/conversations/:id/read`
 
@@ -5801,6 +5801,8 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
   "attentionAfterSeq": 12, // groups only, at least joinedSeq (migration 132, null in storage means joinedSeq)
   "watchSeq": 0,       // watching a group only, latest qualifying seq or zero when clear
   "unread": 2,         // visible qualifying messages from others above both readSeq and attentionAfterSeq, zero for a group I watch
+  "muted": true,       // only when my own current membership is muted
+  "unreadMentions": 1, // only with muted, unread messages that call me (the whole message counts once)
   "peerReadSeq": 41,   // direct chats: how far the other side has read; Agent conversations: how far the Agent has
                        // (it reads up to what a reply covers when the reply starts); absent in groups
   "whispers": 1        // how many of your own whispers there wait for your answer (Whispers: open, offering a button; a found_elsewhere one neither telling nor told, with a hit left); absent at 0, and nobody else's are counted
