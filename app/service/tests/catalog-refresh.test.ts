@@ -64,6 +64,16 @@ describe("the catalogue in this process", () => {
     expect(providerContext({}, unknown)).toBe(96_000);
   });
 
+  it("counts only chat models that give a window and keeps the last size when none do", () => {
+    const sizes = [6000, 15_999, 30_000, 50_000, 70_000, 80_000, 90_000, 100_000];
+    const few = SNAPSHOT.map(({ contextTokens, ...m }) =>
+      !m.chat ? { ...m, contextTokens: 1000 } : sizes.length === 0 ? m : { ...m, contextTokens: sizes.pop() });
+    replaceCatalogue(few, providers);
+    expect(providerContext({}, { name: added })).toBe(15_000);
+    expect(() => replaceCatalogue(SNAPSHOT.map(({ contextTokens, ...m }) => m), providers)).toThrow();
+    expect(providerContext({}, { name: added })).toBe(15_000);
+  });
+
   it("starts on the vendored files and publishes both indexes only after the second document arrives", async () => {
     expect(modelHints(SNAPSHOT[0]!.id).known).toBe(true);
     expect(catalogueModels(`https://${providers[0]!.hosts[0]}`)).toContain(providers[0]!.models[0]);
