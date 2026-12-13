@@ -37,7 +37,7 @@ export interface DeliverDeps {
    * completion (S4 fix round 1, #1) — the mark stays for the next `deliver` or the sweep (milestone 1's doubles may still return nothing).
    */
   realtime?: { pushNoticeAgain(conversationId: string, ownerId: string, seq: number): void | Promise<boolean> };
-  /** After commit: B's card was delivered, its push of its own kind (push/notify.ts `errandReceived`). */
+  /** After commit: a notice for this owner, under the shared errand quiet window (push/notify.ts `errandReceived`). */
   push?: { errandReceived(r: { conversationId: string; ownerId: string; seq: number }): void };
   log: Pick<FastifyBaseLogger, "info" | "error">;
   /**
@@ -502,7 +502,25 @@ export async function publishDelivered(deps: Pick<DeliverDeps, "db" | "conversat
 }
 
 /**
- * After a delivery committed: the messages to their sockets, B's card to its phones, an ending counted, and the cards drawn again. Whether
+ * Only the outbox knows which side this line is addressed to. Use the delivered code (a decline
+ * may have been worded as an unavailable Agent), in the ordinary delivery and in crash recovery.
+ * No general "system" rule: completion, progress, a person's own cancellation and the other side's
+ * normal ending are quiet. A new line code must be considered here before it can ring a phone.
+ */
+const NEEDS_OWNER: ReadonlySet<string> = new Set<LineCode>([
+  "asks_you", "private", "expired", "declined", "needs_approval", "unavailable_other", "unavailable_self", "too_long",
+  "fuse_turns", "fuse_hours", "points_self", "share_self", "privacy_spent", "peer_stopped", "stopped_b",
+  "no_summary", "no_summary_b", "late_spent", "unreachable", "declined_by_person", "no_reply", "supplement_unsent", "ended_operator",
+]);
+
+export function ringsForOwner(message: StoredMessage): boolean {
+  const { event, code } = message.body;
+  return message.kind === "system" && (event === "errand_received" || event === "errand_vault" ||
+    (event === "errand_line" && typeof code === "string" && NEEDS_OWNER.has(code)));
+}
+
+/**
+ * After a delivery committed: the messages to their sockets, the notices that call for their owner to that owner's phones, an ending counted, and the cards drawn again. Whether
  * it pushed the cards again.
  */
 async function afterDelivered(deps: DeliverDeps, errandId: string, done: Delivered): Promise<boolean> {
@@ -511,7 +529,7 @@ async function afterDelivered(deps: DeliverDeps, errandId: string, done: Deliver
   for (const { message, kind, code, reportKind } of done.messages) {
     // A report delivered (A10): its kind and side (`code`), never an id or a word of it.
     if (kind === "report") deps.log.info({ metric: "errand_report", kind: reportKind ?? "unknown", side: code }, "an errand's report was delivered");
-    if (kind === "received") deps.push?.errandReceived({ conversationId: done.conversationId, ownerId: done.ownerId, seq: message.seq });
+    if (ringsForOwner(message)) deps.push?.errandReceived({ conversationId: done.conversationId, ownerId: done.ownerId, seq: message.seq });
     if (kind === "line" && (ENDING.has(code) || (M2_ENDING.has(code) && m2Wire(deps.built)))) {
       // Milestone 2 (S4 K3; S6 fix round 1 #9): counted by `endingCounted` — B's own closing line never; A's closing lines of milestone 2.
       const reason = m2Wire(deps.built)

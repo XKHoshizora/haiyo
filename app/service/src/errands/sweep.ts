@@ -7,7 +7,7 @@ import type { Db, Tx } from "../db.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../messages/model.ts";
 import { BUILT, clampParams, extensionsBuilt, heldBackSql, queueClamp, toPersonBuilt, type Built, type QueueClamp } from "./basis.ts";
 import { endDeferred, lockForEnding } from "./deferred.ts";
-import { deliverPending, endingCounted, isEndingLine, m2Wire, republishCards, type DeliverDeps, type TargetLineCode } from "./deliver.ts";
+import { deliverPending, endingCounted, isEndingLine, m2Wire, republishCards, ringsForOwner, type DeliverDeps, type TargetLineCode } from "./deliver.ts";
 import { closingOf, DERIVES_LATER, fuseMet, pastLifetime, refuseReports, reportsBuilt, settleAtPost, takeTargetReport } from "./engine.ts";
 import { endLostExtension, EXTENSION_RETRY, recoverExtension } from "./extension.ts";
 import { closePerson, type How } from "./person-close.ts";
@@ -928,7 +928,7 @@ async function unpublished(deps: SweepDeps, swept: Swept): Promise<void> {
     if (r.delivered) {
       const message = toStored(r);
       deps.conversations?.publish({ messages: [message], conversations: [] }, deps.log);
-      if (r.d_kind === "received") deps.push?.errandReceived({ conversationId: message.conversationId, ownerId: r.d_owner, seq: message.seq });
+      if (ringsForOwner(message)) deps.push?.errandReceived({ conversationId: message.conversationId, ownerId: r.d_owner, seq: message.seq });
       if (lifted) {
         // Milestone 2 (S6 fix round 1 #9): counted as the outbox counts it (deliver.ts `endingCounted`): A's closing lines of milestone 2
         // too (a stop's, the fuse's, a provisional settling's), never B's copy.
