@@ -16,7 +16,7 @@ const { app, db } = useApp({ ...hermetic(SITE_ENV, { social: { enabled: true }, 
 let n = 0;
 const person = () => signUp(app, `watch${++n}`);
 const agent = async (a: Actor) => (await mustCreateAgent(app, a, { handle: `inside${++n}`, name: `成员${n}`, model: { source: "site", id: "fast" } })).id as string;
-const make = (a: Actor, agentId: string, ...memberIds: string[]) => api(app, a, "POST", "/api/agent-groups", { agentId, memberIds });
+const make = (a: Actor, ...agentIds: string[]) => api(app, a, "POST", "/api/conversations", { title: "g", memberIds: [], agentIds });
 const group = async (a: Actor, id: string) => (await api(app, a, "GET", "/api/sync")).json.conversations.find((c: { id: string }) => c.id === id);
 const pull = (a: Actor, id: string, ...memberIds: string[]) => api(app, a, "POST", `/api/agent-groups/${id}/members`, { memberIds });
 const take = (a: Actor, id: string, x: string) => api(app, a, "DELETE", `/api/agent-groups/${id}/members/${x}`);
@@ -32,7 +32,7 @@ async function pair() {
   expect(f.status).toBe(201);
   const made = await make(a, x, y);
   expect(made.status).toBe(201);
-  return { a, b, x, y, friendship: f.json.id, id: made.json.conversationId as string };
+  return { a, b, x, y, friendship: f.json.id, id: made.json.id as string };
 }
 
 it("a friend who blocked my Agent cannot be seated beside that Agent and the refusal gives nobody away", async () => {
@@ -57,7 +57,7 @@ it("a block between two of my friends refuses the whole group whichever friend I
   }
 });
 
-// The picker has two writers for now. Look at the actual stays: a room in the list alone would not tell us whether a
+// Look at the actual stays: a room in the list alone would not tell us whether a
 // creator who picked only Agents had quietly been counted as a person, or someone else's owner had been pulled in too.
 it("two friends, a friend and my Agent, and two Agents give exactly the chosen speakers and the right seat for me", async () => {
   const { a, b, x, y, id } = await pair();
@@ -79,17 +79,59 @@ it("two friends, a friend and my Agent, and two Agents give exactly the chosen s
   const mixed = await api(app, a, "POST", "/api/conversations", { title: "群聊", memberIds: [c.id], agentIds: [x] });
   expect(mixed.status).toBe(201);
   await seats(mixed.json.id, "group", [a.id, c.id, x], []);
+  // My Agent supplies consent, even when I did not pick that Agent. Picking the owner too must still give them
+  // just one seat, and it is their own speaking seat. Merely watching never makes the owner the other person's friend.
+  const visiting = await api(app, a, "POST", "/api/conversations", { title: "g", memberIds: [c.id], agentIds: [y] });
+  expect(visiting.status).toBe(201);
+  await seats(visiting.json.id, "group", [a.id, c.id, y], [b.id]);
+  expect((await group(b, visiting.json.id)).myRole).toBe("observer");
+  expect((await db.query("select 1 from friendships where a_id = least($1::uuid, $2::uuid) and b_id = greatest($1::uuid, $2::uuid)", [b.id, c.id])).rowCount).toBe(0);
+  const both = await api(app, a, "POST", "/api/conversations", { title: "g", memberIds: [b.id], agentIds: [x, y] });
+  expect(both.status).toBe(201);
+  await seats(both.json.id, "group", [a.id, b.id, x, y], []);
+  const reversed = await api(app, a, "POST", "/api/conversations", { title: "g", memberIds: [], agentIds: [y, x] });
+  expect(reversed.status).toBe(201);
+  await seats(reversed.json.id, "agent_social", [y, x], [a.id, b.id]);
+  expect((await group(a, reversed.json.id)).social.participants).toEqual([y, x]);
 });
 
-it("a refused last pick leaves no group and even a live Agent friendship cannot put another owner's Agent among people", async () => {
-  const { a, b, x, y } = await pair();
+it("a refused last pick leaves no group and a person's friendship cannot take the place of an Agent friendship", async () => {
+  const { a, b, x, y, friendship } = await pair();
   const start = (memberIds: string[], agentIds: string[]) => api(app, a, "POST", "/api/conversations", { title: "群聊", memberIds, agentIds });
+  expect((await api(app, a, "DELETE", `/api/agent-friends/${friendship}`)).status).toBe(200);
   expect((await start([b.id], [x, y])).status).toBe(403);
   expect((await start([b.id], [x, x])).status).toBe(400);
   expect((await start([b.id], [])).status).toBe(400);
-  expect((await start([], [x, y])).status).toBe(400);
+  expect((await start([], [x, y])).status).toBe(403);
+  expect((await start([b.id], [b.id])).status).toBe(400);
+  expect((await start([b.id], [(await person()).id])).status).toBe(403);
   expect((await start([b.id], [a.id])).status).toBe(400);
   expect((await start([(await person()).id], [x])).status).toBe(403);
+  expect((await db.query("select 1 from conversations where creator_id = $1 and type = 'group'", [a.id])).rowCount).toBe(0);
+});
+
+it("two Agent friends need one of mine when I only watch and two Agents of one owner bring just one watcher", async () => {
+  const { a, b, x, y } = await pair();
+  const c = await person(), z = await agent(b);
+  await befriend(app, a, c);
+  expect((await api(app, a, "POST", "/api/agent-friends", { agentId: x, with: z })).status).toBe(201);
+  const start = (memberIds: string[]) => api(app, a, "POST", "/api/conversations", { title: "g", memberIds, agentIds: [y, z] });
+  const refused = await start([]);
+  expect(refused.status).toBe(403);
+  expect(refused.json).toEqual({ error: "own_agent_required" });
+  const made = await start([c.id]);
+  expect(made.status).toBe(201);
+  expect((await db.query("select 1 from memberships where conversation_id = $1 and role = 'observer' and principal_id = $2", [made.json.id, b.id])).rowCount).toBe(1);
+});
+
+it("even a watching owner and a picked friend must be able to share the audience", async () => {
+  const { a, b, y } = await pair();
+  const c = await person();
+  await befriend(app, a, c);
+  expect((await api(app, b, "PUT", `/api/blocks/${c.id}`)).status).toBe(200);
+  const refused = await api(app, a, "POST", "/api/conversations", { title: "g", memberIds: [c.id], agentIds: [y] });
+  expect(refused.status).toBe(403);
+  expect(refused.json).toEqual({ error: "forbidden" });
   expect((await db.query("select 1 from conversations where creator_id = $1 and type = 'group'", [a.id])).rowCount).toBe(0);
 });
 
@@ -122,9 +164,11 @@ it("opening a first chat uses the owner's standing permission and cannot get pas
   expect((await db.query("select 1 from agent_groups")).rowCount).toBe(before.rowCount);
 });
 
-it("the routes are wired together and creating a group from an Agent fixes that Agent in it, counts only Agents and owes no hello", async () => {
+it("there is one creation route and a group of Agents counts only Agents and owes no hello", async () => {
   const routes = app.routeList.map((r) => `${r.method} ${r.url}`);
   for (const r of WHEN_GROUPS) expect(routes).toContain(r);
+  expect(routes).toContain("POST /api/conversations");
+  expect(routes).not.toContain("POST /api/agent-groups");
   const { a, b, x, y, id } = await pair();
   const pulled = await group(b, id);
   expect(pulled).toMatchObject({ type: "agent_social", myRole: "observer", creatorId: a.id, unread: 0, watchSeq: pulled.lastSeq, social: { kind: "group", participants: [x, y], paused: [] } });
@@ -135,11 +179,11 @@ it("the routes are wired together and creating a group from an Agent fixes that 
   expect((await api(app, a, "GET", "/api/sync")).json.unreadTotal).toBe(0);
   const roster = await api(app, b, "GET", `/api/conversations/${id}/members`);
   expect(roster.json.members.map((m: { id: string }) => m.id)).toEqual([x, y]);
-  expect((await group(a, id)).title.split("、")).toHaveLength(2);
+  expect((await group(a, id)).title).toBe("g");
   expect((await db.query("select 1 from social_pairs where conversation_id = $1 union all select 1 from agent_friendships where conversation_id = $1 union all select 1 from agent_runs where conversation_id = $1", [id])).rowCount).toBe(0);
   expect((await make(a, x)).status).toBe(400);
   expect((await make(a, x, x)).status).toBe(400);
-  expect((await make(a, y, x)).status).toBe(404);
+  expect((await make(a, y, x)).status).toBe(201);
   expect((await make(a, x, ...Array(500).fill(y))).status).toBe(400);
   expect((await pull(a, id, y)).status).toBe(400);
   expect((await say(await person(), id)).status).toBe(404);
@@ -230,11 +274,18 @@ it("the five hundredth Agent fits even with watchers and the next one is refused
   expect((await db.query("select 1 from memberships where conversation_id = $1 and left_seq is null and role = 'speaker'", [id])).rowCount).toBe(500);
 });
 
-it("an external Agent cannot start or enter a group, even at the hand of its own owner", async () => {
-  const { a, x, id } = await pair();
+it("only the owner can pick an external Agent at creation even with a live Agent friendship", async () => {
+  const { a, b, x, y, id } = await pair();
   const external = await agent(a);
   await db.query("update agents set producer = 'external', model_source = null, site_model_id = null where principal_id = $1", [external]);
-  expect((await make(a, external, x)).status).toBe(404);
+  const made = await api(app, a, "POST", "/api/conversations", { title: "g", memberIds: [], agentIds: [external, x] });
+  expect(made.status).toBe(201);
+  expect((await group(a, made.json.id)).myRole).toBe("observer");
+  expect((await group(a, made.json.id)).social.participants).toEqual([external, x]);
+  await db.query("update agents set producer = 'external', model_source = null, site_model_id = null where principal_id = $1", [y]);
+  for (const memberIds of [[], [b.id]]) {
+    expect((await api(app, a, "POST", "/api/conversations", { title: "g", memberIds, agentIds: [x, y] })).status).toBe(403);
+  }
   expect((await pull(a, id, external)).status).toBe(404);
   expect((await group(a, id)).social.participants).toHaveLength(2);
 });
