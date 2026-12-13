@@ -52,7 +52,7 @@ import { afterProactive, afterQuiet, thresholdNow, type GroupState } from "./thr
 export interface DecideDeps {
   db: Db;
   judge: Judge | null;
-  config: RunLimits & Pick<Config, "judge" | "proactive" | "memory" | "siteModels" | "reasoningAllowanceTokens">;
+  config: RunLimits & Pick<Config, "judge" | "proactive" | "memory" | "siteModels" | "reasoningAllowanceTokens" | "freeDailyMicro">;
   log: Pick<FastifyBaseLogger, "info" | "debug">;
   /** Called once per actual call. The maker's Choice also counts, and must still fit both hourly caps. */
   onAsk?: () => void;
@@ -85,11 +85,14 @@ export async function decideProactive(deps: DecideDeps, conversationId: string, 
   if (!source || (await decidedAlready(db, conversationId, seq))) return noneTriggered();
   if (invitation && !(await claimInvitation(db, conversationId, seq))) return noneTriggered();
   if ((!judge || !config.judge) && !invitation?.maker) return noneTriggered();
-  const candidates = async (makerOnly = false) => affordable(db, await optionsFor(db, conversationId, seq, source.senderId, config, makerOnly), config, new Date(), invitation?.social);
+  const day = siteDay(new Date(), config.siteTimezone);
+  const candidates = async (makerOnly = false) => {
+    const seats = invitation ? { makerOnly, day, freeDailyMicro: config.freeDailyMicro } : undefined;
+    return affordable(db, await optionsFor(db, conversationId, seq, source.senderId, config, seats), config, new Date(), invitation?.social);
+  };
   const options = await candidates();
   const listeners = invitation ? [] : await listenersFor(db, conversationId, seq);
   if (options.length === 0 && listeners.length === 0) return noneTriggered();
-  const day = siteDay(new Date(), config.siteTimezone);
   const room = async () => !!judge && !!config.judge && !(await atDailyLimit(db, day, config.judge.dailyLimit, log)) && (deps.mayAsk?.() ?? true);
   const canAsk = options.length === 0 ? await mayListen(db, day, config, log) : await room();
   if (!canAsk && !invitation?.maker) return noneTriggered();
@@ -372,8 +375,10 @@ async function affordable(db: Db, options: Option[], config: DecideDeps["config"
   const ownerOf = new Map(rows.map((r) => [r.id, r.owner_id]));
   const reached = new Map<string, boolean>();
   for (const ownerId of new Set(ownerOf.values())) {
-    reached.set(ownerId, await othersReached(db, config, ownerId, now) ||
-      (social && !!config.friends && await friendSpent(db, { ...config, friends: config.friends }, ownerId, now)));
+    // The friends' share already includes the owner's overall limit for others.
+    reached.set(ownerId, social && config.friends
+      ? await friendSpent(db, { ...config, friends: config.friends }, ownerId, now)
+      : await othersReached(db, config, ownerId, now));
   }
   // One that cannot be read now is left to the locked check where the pick is acted on.
   return options.filter((o) => {

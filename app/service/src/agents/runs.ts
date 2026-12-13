@@ -1668,6 +1668,20 @@ async function reachAgents(
     }
     const ask = decided;
     if (looked && (await refusedByOthersLimit(t, conversationId, [seq], agent, by.lane, told, config, by.id))) continue;
+    // Someone just called this Agent. A waiting opening has lost its occasion, and must not
+    // make that caller wait out the rest of its minute or three. The pair's run is already
+    // locked. Give way only while still queued with a due time: an ordinary volunteer has
+    // none, and a worker that already claimed the opening checks the silence itself.
+    if (pair.active?.caller.lane === "proactive" && !pair.waiting) {
+      const cancelled = await t.query<RunRow>(
+        `update agent_runs as r set status = 'cancelled', finished_at = now()
+          where r.id = $1 and r.status = 'queued' and r.not_before is not null returning ${RUN_COLUMNS}`, [pair.active.id],
+      );
+      if (cancelled.rows[0]) {
+        out.runs.push({ ownerId: agent.ownerId, conversationId, run: toWireRun(cancelled.rows[0]) });
+        pair.active = null;
+      }
+    }
     const idle = pair.active === null && pair.waiting === 0;
     if (by.lane !== "own") {
       // The 留言 a caller made count in their minute only on an external Agent's call: an in-site Agent's call reads what it always read.
