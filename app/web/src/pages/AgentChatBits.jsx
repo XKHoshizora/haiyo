@@ -98,6 +98,9 @@ const activityStatus = (activity) => {
 };
 /** A reply that writes, before its first piece of text (and with nothing else to say). */
 const REPLYING = Object.freeze({ label: "正在回复…", icon: "write" });
+// Thinking back belongs to the owner alone. It is a choice on the bubble in the Agent's own chat (`activity="gist"`),
+// deliberately absent from ACTIVITY_LINES: those are the activities a run can say to everyone, in a group too.
+const THINKING_BACK = Object.freeze({ label: "正在回想前面的对话…", icon: "think" });
 
 /**
  * What the waiting box of a picture being drawn says under it, by how long it has been drawing (ui/pictureTiming.js `pictureStage`): what
@@ -338,7 +341,7 @@ function StopButton({ conversationId, agentId = null, runId, disabled = false, o
  * words written before it stay in their bubble. A picture made (`picture`) keeps the box until the reply lands in it; a drawing that
  * ends without one fails its loader, and the box stays: the failed card, until the stored reply carries it on.
  */
-export function StreamBubble({ conv, finishing = null, onReveal = null, onFinished = null }) {
+export function StreamBubble({ conv, finishing = null, onReveal = null, onFinished = null, activity = null }) {
   const { state } = useStore();
   const run = finishing ? finishing.run : conv.run;
   const stream = finishing ? finishing.stream : conv.stream;
@@ -359,7 +362,7 @@ export function StreamBubble({ conv, finishing = null, onReveal = null, onFinish
   // above waits for it, and the picture comes in this reply's message.
   const picture = usePictureWait(run.redraws ? null : run.id, run.since, finishing ? null : run.activity ?? null);
   // What its tool looks at now, while one runs (a picture's box says it itself).
-  const doing = finishing || picture.line ? null : activityStatus(run.activity);
+  const doing = finishing || picture.line ? null : activity === "gist" ? THINKING_BACK : activityStatus(run.activity);
   // While the site offers web search, what any reply writes shows its links as plain text until it is stored (a reply that
   // searched keeps them so, WebSources.jsx): this page may not have seen it search (a reload, another tab).
   const linksPlain = state.webSearchAvailable === true ? PLAIN_LINKS : null;

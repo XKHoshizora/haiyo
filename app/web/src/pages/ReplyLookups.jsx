@@ -26,8 +26,12 @@ import { ChatHitRow } from "./SearchHits.jsx";
 import { noteSourcesChoice, openingScroll, sourcesChoice, WebSources } from "./WebSources.jsx";
 import { ChevronDown } from "../icons.js";
 
-/** The line under `msg` (a view message) in `conv`, or nothing; `onJump(conversationId, seq, attachmentId?)` opens a message found. */
-export function ReplyLookups({ msg, conv, onJump }) {
+/**
+ * The line under `msg` (a view message) in `conv`, or nothing; `onJump(conversationId, seq, attachmentId?)` opens a message found.
+ * `remembered`: the caller also has the owner's line about thinking back. It stands alone even when a search opens:
+ * it has nothing to open, and a reply that looked nothing up can still have thought back.
+ */
+export function ReplyLookups({ msg, conv, onJump, remembered = false }) {
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState(() => sourcesChoice(conv.id, msg.id));
   const pagesId = useId();
@@ -57,14 +61,15 @@ export function ReplyLookups({ msg, conv, onJump }) {
   const listed = pages.length > 0;
   // With pages to list, the web part of the line is their button; the rest of the line is as ever.
   const line = lookupLine(listed ? { ...msg.lookups, web: 0 } : msg.lookups);
-  if (!line && !listed) return null;
+  const gist = remembered ? <p className="msg-lookups">回想了前面的对话</p> : null;
+  if (!line && !listed) return gist;
   // The words are its owner's, in its own conversation: never shown in a group, whatever the message carries.
   const words = conv.type === "agent" ? msg.queries ?? [] : [];
   const wordsLine = words.length > 0 ? <p className="lookup-words">搜索词：{words.join("、")}</p> : null;
   const found = msg.found ?? [];
   // (The words open with the pages when there are pages: one place.)
   const opens = line !== null && (found.length > 0 || (!listed && words.length > 0));
-  if (!opens && !listed) return <p className="msg-lookups">{line}</p>;
+  if (!opens && !listed) return <><p className="msg-lookups">{line}</p>{gist}</>;
   // What is shown is this state; the record only says how a row shown again starts (it may have dropped this reply since).
   const note = (change) => {
     const next = { ...choice, ...change };
@@ -113,6 +118,7 @@ export function ReplyLookups({ msg, conv, onJump }) {
           <WebSources sources={pages} all={choice.all} onAll={() => note({ all: true })} />
         </div>
       )}
+      {gist}
     </>
   );
 }
