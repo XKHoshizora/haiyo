@@ -82,10 +82,14 @@ export const CONFIRMED_REPLY = "好了，新设定已经生效。以后想改，
 const OWN_WORDS_ASK = "（系统：你上一条回复只有设定卡片，没有你自己说的话。";
 export const OWN_WORDS_REPLY = "这是我整理的设定卡片，你点确认之前什么都不会变。";
 
-/** The words that tell a memory call from a reply: a distinctive phrase of the memory review's and the hearsay call's system text. */
-const MEMORY_MARKS = { review: "记忆整理员", hearsay: "听说整理员" };
+/**
+ * The words that tell a memory call from a reply: a distinctive phrase of the memory review's, the hearsay call's and the
+ * conversation summary writer's system text. The writer now runs BEFORE the reply it makes room for (agents/summary/prompt.ts):
+ * unrecognised, it would take the step scripted for that reply.
+ */
+const MEMORY_MARKS = { review: "记忆整理员", hearsay: "听说整理员", summary: "对话摘要整理员" };
 /** What a memory call answers when no rule matches it: nothing worth keeping. */
-const MEMORY_DEFAULTS = { review: '{"ops":[]}', hearsay: '{"entries":[],"drop":[]}' };
+const MEMORY_DEFAULTS = { review: '{"ops":[]}', hearsay: '{"entries":[],"drop":[]}', summary: "前面聊过几个问题，都已经回答。" };
 
 /** Decodes a base64 `data:` URL into `{mime, bytes, sha256}` (null when not a base64 data URL). */
 function decodeDataUrl(url) {
