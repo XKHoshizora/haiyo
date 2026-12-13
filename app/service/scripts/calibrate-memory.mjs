@@ -846,11 +846,14 @@ function parseArgs(argv) {
 
 // ---------- samples
 
-function loadSamples(path) {
+function loadSamples(path, mode) {
   const text = readFileSync(path, 'utf8')
   const samples = []
-  text.split('\n').forEach((line, i) => {
-    if (line.trim() === '') return
+  // The gate files are JSON Lines throughout. Only the newline ending the last record can have nothing after it.
+  const lines = text.split('\n')
+  if (lines.at(-1) === '') lines.pop()
+  lines.forEach((line, i) => {
+    if (mode !== 'gate' && line.trim() === '') return
     try {
       samples.push(JSON.parse(line))
     } catch {
@@ -1123,6 +1126,7 @@ function checkMergeHeldOut(samples, main) {
  */
 function checkGate(samples, main = []) {
   const errors = []
+  if (!samples.length) errors.push('没有样本')
   baseChecks(samples, errors, LANGS)
   const mainIds = new Set(main.map((s) => s?.id))
   const keys = ['one_item', 'this_task', 'standing', 'save_asked', 'keep']
@@ -2383,7 +2387,7 @@ function printCheck(mode, args) {
   const file = SAMPLE_FILE[mode]
   if (file) {
     const path = samplePath(args, mode)
-    const samples = loadSamples(path)
+    const samples = loadSamples(path, mode)
     const report = (label, { errors, counts }) => {
       lines.push(label)
       lines.push('  各类别：' + Object.entries(counts).map(([c, n]) => `${c} ${n}`).join('，'))
@@ -2395,11 +2399,11 @@ function printCheck(mode, args) {
     }
     const heldPath = HELD_OUT_FILE[mode] ? resolve(CAL, HELD_OUT_FILE[mode]) : null
     // The held-out set given as the file (--samples / --file) is checked as the held-out set.
-    if (heldPath !== null && path === heldPath) report(`[${mode}] 留出样本文件 ${path}：${samples.length} 条`, HELD_OUT_CHECKERS[mode](samples, loadSamples(resolve(CAL, SAMPLE_FILE[mode]))))
+    if (heldPath !== null && path === heldPath) report(`[${mode}] 留出样本文件 ${path}：${samples.length} 条`, HELD_OUT_CHECKERS[mode](samples, loadSamples(resolve(CAL, SAMPLE_FILE[mode]), mode)))
     else report(`[${mode}] 样本文件 ${path}：${samples.length} 条`, CHECKERS[mode](samples))
     // The held-out set too, when the default set was checked.
     if (heldPath !== null && args.samples === null) {
-      const held = loadSamples(heldPath)
+      const held = loadSamples(heldPath, mode)
       report(`[${mode}] 留出样本文件 ${heldPath}：${held.length} 条`, HELD_OUT_CHECKERS[mode](held, samples))
     }
   } else lines.push(`[${mode}] 样本在脚本里生成（固定种子），没有样本文件。`)
