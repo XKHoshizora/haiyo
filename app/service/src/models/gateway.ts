@@ -146,6 +146,12 @@ export interface ModelCall {
    */
   upstreamId?: string;
   /**
+   * The worker can rebuild this first request at a smaller window. Only then may a refusal of
+   * the input end the call before lowering a replay. A fixed window gets the same second
+   * attempt it always did: leaving the replay out may itself make the conversation fit.
+   */
+  resizeOnRefusal?: true;
+  /**
    * The tools the model may call in this round (none is run here: the caller runs them and sends their results in the
    * next call's `steps`). Absent or empty: the request is exactly a call's without tools. On a call without `steps`, an
    * upstream that refuses them is asked once more without them, and its later calls without `steps` leave them out for
@@ -1006,14 +1012,11 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
         // `refusalOf`: words rejecting an optional field are that field's refusal, handled as always.
         const refusal = call.signal.aborted ? null : refusalOf(err, call.model);
         if (refusal !== null) throw new ModelError("model_refused", refusal.status);
-        // This must precede both kinds of gateway retry. Each attempt starts its own stream: after
-        // lowering replay or dropping a field, an empty stream no longer means a first request.
-        if (!started && !call.signal.aborted) {
+        // Each attempt starts its own stream. After lowering replay or dropping a field, even an
+        // empty stream is no longer the first request on which the worker can change the window.
+        if (call.resizeOnRefusal && !started && !call.signal.aborted && !retry && !lowered && !laterRound(call)) {
           const status = inputRefusal(err);
-          if (status !== null) {
-            if (!retry && !lowered && !laterRound(call)) throw new InputTooLong(status);
-            throw err;
-          }
+          if (status !== null) throw new InputTooLong(status);
         }
         if (native && !started && !call.signal.aborted && rejected(err)) {
           lowered = true;

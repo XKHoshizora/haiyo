@@ -2938,17 +2938,18 @@ export class DbAgentPort implements AgentPort {
     // In its own conversation, where what its call shows begins (`RunScope.shownFrom`): known once its context is built.
     flags.tools = result.prepared.tools.length > 0 && first.tools !== null ? { ...first.tools, shownFrom: flags.place !== "own" ? null : context.shownFrom } : null;
     const smaller = retryOf ? null : halfWindow(config, resolved);
-    const retryWindow = async () => {
-      if (!smaller) return null;
-      const next = smallerPlan(first, smaller, config, flags);
-      if (!next) return null;
+    // Even a guessed window may have no smaller plan that keeps the newest instruction whole.
+    // Check that budget before promising the gateway a retry: otherwise it would give up the
+    // chance to lower a replay for a request we cannot rebuild. The reads still wait for refusal.
+    const next = smaller && smallerPlan(first, smaller, config, flags);
+    const retryWindow = next ? async () => {
       const prepared = await this.afterPlan(run, next, mine, closing, result.prepared);
       return prepared === STALE_PLAN ? BUSY : prepared;
-    };
+    } : undefined;
     // A stamp is an entry before merging. Stamps themselves carry what people wrote and files they sent.
     return {
       ...result.prepared,
-      ...(smaller ? { retryWindow } : {}),
+      ...(retryWindow ? { retryWindow } : {}),
       ...(retryOf ? { windowWorked: () => this.windows.remember(resolved) } : {}),
       diagnostics: { record: diagnostics, entries: context.stamps.length, drawing: removed?.draw ? "removed_for_room" : offer?.draw ? "offered" : "unavailable" },
     };

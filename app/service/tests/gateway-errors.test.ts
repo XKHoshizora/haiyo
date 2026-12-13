@@ -86,7 +86,7 @@ describe("upstream refusals and failures become ModelError codes", () => {
       ),
     ]) {
       stub.answer(respond(400, JSON.stringify(body)));
-      const { error } = await run(gateway.stream(call("openai_chat")));
+      const { error } = await run(gateway.stream(call("openai_chat", { resizeOnRefusal: true })));
       expectModelError(error, "provider_unavailable", 400);
       expect.soft(error instanceof InputTooLong).toBe(false);
     }
@@ -108,7 +108,7 @@ describe("upstream refusals and failures become ModelError codes", () => {
       [500, { error: { message: "prompt is too long" } }, false],
     ] as const) {
       stub.answer(respond(status, JSON.stringify(body)));
-      const { error } = await run(gateway.stream(call("openai_chat")));
+      const { error } = await run(gateway.stream(call("openai_chat", { resizeOnRefusal: true })));
       expectModelError(error, "provider_unavailable", status);
       expect(error instanceof InputTooLong).toBe(positive);
     }
