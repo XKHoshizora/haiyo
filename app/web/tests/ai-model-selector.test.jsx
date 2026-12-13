@@ -125,7 +125,9 @@ describe("what it is told again", () => {
 
 describe("the marks it is given (one path on a 24 × 24 canvas)", () => {
   it("a brand file drawn only by paths gives its silhouette; one with anything else (hunyuan's circle) gives none; markup is never taken", () => {
-    expect(Object.keys(BRAND_PATHS).sort()).toEqual(["claude", "cohere", "deepseek", "doubao", "gemini", "grok", "meta", "minimax", "mistral", "moonshot", "openai", "perplexity", "qwen", "zhipu"]);
+    expect(Object.keys(BRAND_PATHS).sort()).toEqual(BRANDS.filter((b) => b !== "hunyuan").sort());
+    // Yi's dot is an ellipse in the file. Losing it would leave a different mark on the rail from the one beside the provider.
+    expect(brandPath("yi")).toContain("1.354 1.379");
     expect(brandPath("hunyuan")).toBeNull();
     expect(brandPath("toString")).toBeNull();
     expect(brandPath(null)).toBeNull();

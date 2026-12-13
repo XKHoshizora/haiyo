@@ -7,6 +7,8 @@
  */
 export const BRANDS = Object.freeze([
   "openai", "claude", "deepseek", "gemini", "qwen", "moonshot", "zhipu", "doubao", "minimax", "mistral", "meta", "grok", "hunyuan", "cohere", "perplexity",
+  "openrouter", "siliconcloud", "groq", "together", "fireworks", "wenxin", "spark", "yi", "stepfun", "baichuan",
+  "azure", "azureai", "vertexai", "bedrock", "aws", "nvidia", "cloudflare", "workersai", "ollama", "lmstudio",
 ]);
 
 // [how the name starts, brand]. The name is lower-cased and anything up to its last "/" ("openai/gpt-4o",

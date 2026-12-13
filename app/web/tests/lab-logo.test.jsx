@@ -74,7 +74,7 @@ describe("the safety check's own run", () => {
   it("checks the bundled brand marks by default, by their file names (<brand>.svg or <brand>-color.svg), all accepted", () => {
     expect(LOGO_DIR.replaceAll("\\", "/")).toMatch(/\/src\/assets\/model-brands$/);
     const results = checkPaths([LOGO_DIR]).filter((r) => r.file.endsWith(".svg"));
-    expect(results.length).toBe(15);
+    expect(results.length).toBe(35);
     for (const r of results) expect(r.problems, r.file).toEqual([]);
     const tmp = mkdtempSync(path.join(tmpdir(), "logos-"));
     try {
