@@ -34,9 +34,12 @@ describe("brandOf", () => {
     ["hunyuan-turbo", "hunyuan"], ["tencent/Hunyuan-A13B-Instruct", "hunyuan"], ["tencent-hunyuan-large", "hunyuan"],
     ["command-r-plus", "cohere"], ["command-a-03-2025", "cohere"], ["cohere.command-r-plus-v1:0", "cohere"], ["cohere-rerank", "cohere"], ["aya-expanse-32b", "cohere"],
     ["sonar-pro", "perplexity"], ["perplexity/sonar-reasoning", "perplexity"], ["pplx-70b-online", "perplexity"],
+    ["ernie-4.5", "wenxin"], ["Wenxin", "wenxin"], ["spark", "spark"], ["Spark4.0", "spark"], ["spark-pro", "spark"],
+    ["01-ai/Yi-34B", "yi"], ["step-2-16k", "stepfun"], ["Baichuan2-13B", "baichuan"],
+    ["nova-lite", "aws"], ["Titan-text", "aws"], ["nvidia/llama-3.1", "meta"], ["openrouter/gpt-4o", "openai"],
     // anything else: no brand (the generic mark is drawn), never a guess
-    ["小模型", null], ["house-blend", null], ["plain", null], ["ernie-4.5", null], ["ayame-7b", null], ["tencent-foo", null],
-    ["o1x", null], ["o5-mini", null], ["o10", null], ["my-gpt", null], ["../openai", null],
+    ["小模型", null], ["house-blend", null], ["plain", null], ["sparkle-2", null], ["yield", null], ["steps", null], ["titanic", null], ["nova", null], ["ayame-7b", null], ["tencent-foo", null],
+    ["groq", null], ["openrouter", null], ["ollama", null], ["nvidia", null], ["azure", null], ["o1x", null], ["o5-mini", null], ["o10", null], ["my-gpt", null], ["../openai", null],
     ["", null], ["a".repeat(301), null], [undefined, null], [null, null], [42, null], [{ toString: () => "gpt-4o" }, null],
   ])("%j -> %j", (name, brand) => {
     expect(brandOf(name)).toBe(brand);
