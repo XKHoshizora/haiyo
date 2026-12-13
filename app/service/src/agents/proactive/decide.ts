@@ -80,7 +80,7 @@ export async function decideProactive(deps: DecideDeps, conversationId: string, 
   const { db, judge, config, log } = deps;
   if (!deps.notice && (!judge || !config.judge)) return noneTriggered();
   const message = deps.notice ? null : await judgeable(db, conversationId, seq);
-  const invitation = message ? null : await invitationAt(db, conversationId, seq, config);
+  const invitation = message || deps.notice === false ? null : await invitationAt(db, conversationId, seq, config);
   const source = message ?? invitation;
   if (!source || (await decidedAlready(db, conversationId, seq))) return noneTriggered();
   if (invitation && !(await claimInvitation(db, conversationId, seq))) return noneTriggered();

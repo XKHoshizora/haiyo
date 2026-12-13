@@ -31,7 +31,7 @@ export interface ProactiveScheduler {
    * there that is forgotten, and a late note about an older message starts a wait whose decision refuses it — a decision
    * judges only the group's latest message.
    */
-  noted(conversationId: string, seq: number, senderId: string, namesAgent: boolean): void;
+  noted(conversationId: string, seq: number, senderId: string, namesAgent: boolean, invitation?: boolean): void;
   /** After commit: an Agent posted in group `conversationId`. */
   cancelled(conversationId: string): void;
   /** Cancels every wait, and forgets what the hourly caps counted. */
@@ -51,7 +51,7 @@ export const MAX_DECISIONS_AT_ONCE = 8;
 
 export interface ProactiveSchedulerDeps {
   /** Counts every actual call. A second question for the maker needs room of its own. */
-  decide(conversationId: string, seq: number, asked: () => void, mayAsk: () => boolean): Promise<Triggered>;
+  decide(conversationId: string, seq: number, asked: () => void, mayAsk: () => boolean, invitation: boolean): Promise<Triggered>;
   act(conversationId: string, triggered: Triggered): void | Promise<void>;
   delayMs: number;
   /** Default `MAX_DECISIONS_AT_ONCE`. */
@@ -69,6 +69,7 @@ interface Group {
   /** The message the next judgement is about, and its sender; null when none waits. */
   seq: number | null;
   sender: string | null;
+  invitation: boolean;
   /** Its debounce is over and it waits for a decision's place (it is in the queue). */
   queued: boolean;
   /** The message the decision in flight is about; null when none is. */
@@ -134,6 +135,9 @@ export function createProactiveScheduler({
     } else {
       return false;
     }
+    // The caps are on calls. A creation can still have an opening without a call, even when
+    // this sender just used the last one in another group. Leave both questions to mayAsk.
+    if (g.invitation) return false;
     drop(id, g);
     return true;
   };
@@ -168,16 +172,16 @@ export function createProactiveScheduler({
       bySender.count(sender, now);
     };
     const mayAsk = () => !closed && !byGroup.full(id, Date.now()) && !bySender.full(sender, Date.now());
-    void decideAndAct(id, seq, asked, mayAsk)
+    void decideAndAct(id, seq, asked, mayAsk, g.invitation)
       .finally(() => settled(id, g))
       // Only a logger that throws gets here; nothing is left to tell, and nothing may go unhandled.
       .catch(() => {});
   };
 
-  const decideAndAct = async (id: string, seq: number, asked: () => void, mayAsk: () => boolean): Promise<void> => {
+  const decideAndAct = async (id: string, seq: number, asked: () => void, mayAsk: () => boolean, invitation: boolean): Promise<void> => {
     let triggered: Triggered | null = null;
     try {
-      triggered = await decide(id, seq, asked, mayAsk);
+      triggered = await decide(id, seq, asked, mayAsk, invitation);
     } catch (err) {
       log.error({ err, conversationId: id }, "a proactive judgement failed: no Agent replies unasked to that message");
     }
@@ -207,7 +211,7 @@ export function createProactiveScheduler({
   };
 
   return {
-    noted(conversationId, seq, senderId, namesAgent) {
+    noted(conversationId, seq, senderId, namesAgent, invitation = false) {
       if (closed) return;
       const known = groups.get(conversationId);
       if (known && seq <= Math.max(known.seq ?? 0, known.deciding ?? 0)) return;
@@ -215,10 +219,11 @@ export function createProactiveScheduler({
         if (known) drop(conversationId, known);
         return;
       }
-      const g = known ?? { timer: null, seq: null, sender: null, queued: false, deciding: null };
+      const g = known ?? { timer: null, seq: null, sender: null, invitation, queued: false, deciding: null };
       groups.set(conversationId, g);
       g.seq = seq;
       g.sender = senderId;
+      g.invitation = invitation;
       // A group waiting for a place keeps it, with the newer message; while a decision is in flight, the fresh debounce
       // starts once it settles (`settled`).
       if (g.deciding === null && !g.queued) wait(conversationId, g);

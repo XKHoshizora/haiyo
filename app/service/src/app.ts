@@ -934,14 +934,14 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   // announced (a queued one wakes the worker). It is closed as the stop begins, with the
   // worker (below): nothing more is judged, and what a decision in flight then decides is dropped.
   const proactiveAsked = options.proactive === false ? null : (options.proactive ?? {});
-  deps.proactive =
+  const proactive =
     overrides.proactive !== undefined
       ? overrides.proactive
-      : proactiveAsked === null || (!groupsOn(config) && (deps.judge === null || config.judge === null))
+      : proactiveAsked === null
         ? null
         : createProactiveScheduler({
-            decide: async (conversationId, seq, asked, mayAsk) => {
-              const decided = await decideProactive({ db: deps.db, judge: deps.judge, config, log: app.log, onAsk: asked, mayAsk, notice: !deps.judge || !config.judge }, conversationId, seq);
+            decide: async (conversationId, seq, asked, mayAsk, notice) => {
+              const decided = await decideProactive({ db: deps.db, judge: deps.judge, config, log: app.log, onAsk: asked, mayAsk, notice }, conversationId, seq);
               // The flags the judgement wrote are in the database: the reviewer acts on them once the group has been quiet.
               for (const f of decided.flags ?? []) deps.memory?.flagged(f.agentId, f.conversationId, f.kind);
               return decided;
@@ -957,12 +957,15 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
             perSenderHour: config.proactive.perSenderHour,
             log: app.log,
           });
-  const proactive = deps.proactive;
+  // The ordinary send route has no work to schedule without a judge. The notice listener
+  // still has the same scheduler: even with Agent friendships off, a person can make a
+  // group with their own Agents. The scheduler is closed and drained in either case.
+  deps.proactive = overrides.proactive === undefined && !groupsOn(config) && (!deps.judge || !config.judge) ? null : proactive;
   // All three entrances publish the committed notices. The invitation's last arrival is the latest
   // message to judge, just like a person's unaddressed line. A newer line replaces the wait as usual.
   if (proactive) deps.conversations.onMessages((messages) => {
     for (const m of messages) {
-      if (m.kind === "system" && typeof m.body.agentsFrom === "number") proactive.noted(m.conversationId, m.seq, m.senderId, false);
+      if (m.kind === "system" && typeof m.body.agentsFrom === "number") proactive.noted(m.conversationId, m.seq, m.senderId, false, true);
     }
   });
   // The memory counters (memory/stats.ts) count on the site's day and log through the app's logger.
