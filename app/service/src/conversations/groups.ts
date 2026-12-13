@@ -70,6 +70,16 @@ export async function createGroup(
   }
   if (picked.length + 1 > MAX_GROUP_MEMBERS) throw forbidden();
   await lockPairs(t, memberIds.map((m) => [creatorId, m] as const));
+  // Friendship only tells us who may invite whom. Even two friends of mine may have blocked one another, or
+  // one may have blocked an Agent I picked. As for a pull into an Agent group, protect the absence of a block
+  // until commit without taking a pair lock for every possible pair. Take the invitation locks BEFORE SHARE:
+  // a block writer holds its pair while it waits to write the table. Give no clue which two could not be seated.
+  await t.query("lock table blocks in share mode");
+  const blocked = await t.query(
+    "select 1 from blocks where blocker_id = any($1::uuid[]) and blocked_id = any($1::uuid[]) limit 1",
+    [[creatorId, ...picked]],
+  );
+  if (blocked.rowCount) throw forbidden();
   for (const m of memberIds) if (!(await mayAdd(t, creatorId, m))) throw forbidden();
 
   const { rows } = await t.query<{ id: string }>(

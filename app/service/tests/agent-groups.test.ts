@@ -35,6 +35,28 @@ async function pair() {
   return { a, b, x, y, friendship: f.json.id, id: made.json.conversationId as string };
 }
 
+it("a friend who blocked my Agent cannot be seated beside that Agent and the refusal gives nobody away", async () => {
+  const { a, b, x } = await pair();
+  expect((await api(app, b, "PUT", `/api/blocks/${x}`)).status).toBe(200);
+  const refused = await api(app, a, "POST", "/api/conversations", { title: "g", memberIds: [b.id], agentIds: [x] });
+  expect(refused.status).toBe(403);
+  expect(refused.json).toEqual({ error: "forbidden" });
+  expect((await db.query("select 1 from conversations where creator_id = $1 and type = 'group'", [a.id])).rowCount).toBe(0);
+});
+
+it("a block between two of my friends refuses the whole group whichever friend I picked first", async () => {
+  const a = await person(), b = await person(), c = await person();
+  await befriend(app, a, b);
+  await befriend(app, a, c);
+  await befriend(app, b, c);
+  expect((await api(app, c, "PUT", `/api/blocks/${b.id}`)).status).toBe(200);
+  for (const memberIds of [[b.id, c.id], [c.id, b.id]]) {
+    const refused = await api(app, a, "POST", "/api/conversations", { title: "g", memberIds });
+    expect(refused.status).toBe(403);
+    expect(refused.json).toEqual({ error: "forbidden" });
+  }
+});
+
 // The picker has two writers for now. Look at the actual stays: a room in the list alone would not tell us whether a
 // creator who picked only Agents had quietly been counted as a person, or someone else's owner had been pulled in too.
 it("two friends, a friend and my Agent, and two Agents give exactly the chosen speakers and the right seat for me", async () => {
