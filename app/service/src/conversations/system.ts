@@ -254,6 +254,7 @@ async function renderNoticeDetail(
       return { text: `${n(e.actorId)}创建了群聊「${e.title}」，并邀请${listed}${more}加入` };
     }
     case "member_joined": {
+      if (e.actorId === e.principalId) return { text: `${n(e.principalId)}加入了群聊` };
       const sentence = `${n(e.actorId)}邀请${n(e.principalId)}加入了群聊`;
       if (!on) return { text: sentence };
       // Only an external Agent's OWN join carries its company line; a human joining later is disclosed once on first open

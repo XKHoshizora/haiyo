@@ -3,7 +3,7 @@ import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { StoredMessage } from "../messages/model.ts";
 import { ownerActive } from "../principals/active.ts";
-import { checkGroupAgents, joiningAgents, seatGroupAgents } from "../social/agent-groups.ts";
+import { checkGroupAgents, checkGroupAudience, joiningAgents, seatGroupAgents } from "../social/agent-groups.ts";
 import { lockPair, lockPairs } from "../social/pair.ts";
 import { areFriends, blockBetween } from "../social/relations.ts";
 import type { Change } from "./events.ts";
@@ -86,10 +86,7 @@ export async function createGroup(
   // a block writer holds its pair while it waits to write the table. Give no clue which two could not be seated.
   const audience = [...new Set([...people, ...owners, ...agentIds])];
   await t.query("lock table blocks in share mode");
-  const blocked = await t.query(
-    "select 1 from blocks where blocker_id = any($1::uuid[]) and blocked_id = any($1::uuid[]) limit 1", [audience],
-  );
-  if (blocked.rowCount) throw forbidden();
+  await checkGroupAudience(t, audience);
   for (const m of memberIds) if (!(await mayAdd(t, creatorId, m))) throw forbidden();
   await checkGroupAgents(t, creatorId, agentIds, "create");
 
