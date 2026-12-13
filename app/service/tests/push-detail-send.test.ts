@@ -92,7 +92,7 @@ async function posted(
   return Number(rows[0]!.seq);
 }
 const today = (c: string) => `{"aps":{"alert":{"title":"Haiyo","body":"你有新消息"},"sound":"default","thread-id":"${c}"},"c":"${c}"}`;
-const todayRequest = `{"aps":{"alert":{"title":"Haiyo","body":"你有新的申请"},"sound":"default","thread-id":"requests"}}`;
+const todayRequest = `{"aps":{"alert":{"title":"Haiyo","body":"你有新的申请"},"sound":"default","thread-id":"requests"},"path":"/contacts","c":"00000000-0000-0000-0000-000000000000"}`;
 
 /**
  * The one APNs slot taken: a push to another person's phone, held at the fake APNs until `release` (then answered 200). Every push
@@ -207,7 +207,7 @@ describe("A — what a push says is decided when it is sent", () => {
     expect(unbadged(to(token)[1]!.body)).toBe(today(conversationId));
   });
 
-  test("two messages coalesced into one push: it says the second", async () => {
+  test("two messages waiting for a sender slot keep their own words", async () => {
     const a = await signUp(app, "ns_two_a");
     const b = await signUp(app, "ns_two_b");
     const { conversationId } = await befriend(app, a, b);
@@ -218,7 +218,7 @@ describe("A — what a push says is decided when it is sent", () => {
     await post(a, conversationId, "第二条");
     await queued();
     await slot.release();
-    expect(to(token).map((r) => alertOf(r.body))).toEqual([{ title: "ns_two_a", body: "第二条" }]);
+    expect(to(token).map((r) => alertOf(r.body).body).sort().join("") === ["第一条", "第二条"].sort().join("")).toBe(true);
   });
 
   test("a message deleted before the send: the generic text", async () => {
@@ -376,6 +376,7 @@ describe("E — cut by what a person sees", () => {
     expect(alertOf(to(token)[0]!.body)).toEqual({ title: "ns_cut_a", body: "👩‍💻 下班了 👍🏽 🇯🇵" });
 
     const g = await group(app, a, "g", [b, await signUp(app, "ns_cut_c")]);
+    await app.push.idle(); // This phone was registered before the invitation. Finish it before trying the long title.
     await db.query("update conversations set title = $2 where id = $1", [g, "👩‍💻".repeat(100)]);
     fake.apns!.reset();
     await posted(g, a.id, { text: "🇯🇵".repeat(300) });
@@ -509,6 +510,7 @@ describe("H — a sender cannot dress up as the product", () => {
       ["周末读书会", "周末读书会"],
     ]) {
       const g = await group(app, owner, "g", [b, await signUp(app, `ns_word_${++i}`)]);
+      await app.push.idle(); // Settle the invitation before counting what the group says.
       await db.query("update conversations set title = $2 where id = $1", [g, title]);
       fake.apns!.reset();
       await posted(g, owner.id, { text: "想加你为好友" });

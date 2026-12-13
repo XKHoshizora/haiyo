@@ -374,6 +374,19 @@ describe("deadlines and races across two connections", () => {
     expect((await db.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and id <> $3", [w.x.id, e.s!, busy])).rowCount).toBe(0);
   });
 
+  it("a failure to store a notice logs only the event even if the database repeats what someone wrote", async () => {
+    const w = await world();
+    const { due } = await leave(w, "1");
+    const warnings: unknown[] = [];
+    const broken = createWaitingSeam(standingSql, {
+      push: app.push,
+      log: { warn: (fields: unknown) => void warnings.push(fields) } as never,
+      db: { ...db, tx: async () => { throw new Error("1"); } },
+    });
+    await broken.pushAfterCommit(due);
+    expect(warnings.length === 1 && Object.keys(warnings[0] as object).join() === "metric").toBe(true);
+  });
+
   it("NOTICES ARE SERIALISED PER AGENT (review Important 5, R7; after commit since T4): the notices due of two hand-overs of the same sender's calls in TWO places, decided in their own transactions racing on two connections — the second waits on the Agent's row for the first's notice and stores none: ONE notice", async () => {
     const w = await world();
     const g2 = await group(app, w.owner, "另一个群", [w.mia, w.ned]);
@@ -487,6 +500,7 @@ describe("the owner's push (push/notify.ts `waitingLeft`): of the Agent's inbox"
   it("the stored notice due a push reaches the owner's phone once, content-free (no sender, group, Agent or text), opening the Agent's own conversation; the sender's phone gets nothing", async () => {
     const w = await world();
     const owners = await phone(w.owner);
+    expect((await api(app, w.owner, "PATCH", "/api/me", { notificationDetail: "none" })).status).toBe(200);
     await phone(w.mia);
     const { due } = await leave(w, "CanaryText", w.mia, false);
     expect(due).toEqual([{ ownerId: w.owner.id, agentId: w.x.id, conversationId: w.g, senderId: w.mia.id }]);
@@ -518,6 +532,63 @@ describe("the owner's push (push/notify.ts `waitingLeft`): of the Agent's inbox"
     await app.push.idle();
     expect(fake.apns!.requests.map((r) => r.path.replace("/3/device/", ""))).toEqual([owners]);
     app.push.flush();
+  });
+
+  it("the owner's preview shows the notice or just the caller and a muted inbox never rings", async () => {
+    const w = await world();
+    await phone(w.owner);
+    const { notice } = await leave(w);
+    for (const detail of ["full", "sender"]) {
+      expect((await api(app, w.owner, "PATCH", "/api/me", { notificationDetail: detail })).status).toBe(200);
+      app.push.waitingLeft(notice!);
+      await app.push.idle();
+      expect(fake.apns!.requests.length).toBe(1);
+      const alert = JSON.parse(fake.apns!.requests[0]!.body).aps.alert;
+      expect(alert.title === "米娅" && alert.body.includes("外接的群") === (detail === "full")).toBe(true);
+      expect(alert.body.includes("外接助手") === (detail === "full")).toBe(true);
+      fake.apns!.reset();
+    }
+    expect((await api(app, w.owner, "PUT", `/api/conversations/${w.x.conversationId}/mute`, { muted: true })).status).toBe(200);
+    app.push.waitingLeft(notice!);
+    await app.push.idle();
+    expect(fake.apns!.requests.length).toBe(0);
+  });
+
+  it("a call to the Agent in a group the owner muted leaves a notice without ringing the owner's phone", async () => {
+    const w = await world();
+    await phone(w.owner);
+    expect((await api(app, w.owner, "PUT", `/api/conversations/${w.g}/mute`, { muted: true })).status).toBe(200);
+    const { notice } = await leave(w);
+    expect(notice !== null).toBe(true);
+    app.push.waitingLeft(notice!);
+    await app.push.idle();
+    expect(fake.apns!.requests.length).toBe(0);
+
+    // A second group reaches the very same inbox. A waiting call in the quiet group must not
+    // silence the other group's caller, just as that caller must not make the quiet group ring.
+    const g = await group(app, w.owner, randomUUID(), [w.mia, w.ned]);
+    expect((await api(app, w.owner, "POST", `/api/conversations/${g}/members`, { principalId: w.x.id })).status).toBe(201);
+    const other = await leave({ ...w, g }, undefined, w.ned);
+    app.push.waitingLeft(other.notice!);
+    await app.push.idle();
+    expect(fake.apns!.requests.length).toBe(1);
+  });
+
+  it("muting the group while the first attempt waits for an answer stops the retry of its notice", async () => {
+    const w = await world();
+    await phone(w.owner);
+    const { notice } = await leave(w);
+    let answer!: (a: { status: number }) => void;
+    fake.apns!.answer({ hold: new Promise((resolve) => (answer = resolve)) });
+    app.push.waitingLeft(notice!);
+    await fake.apns!.waitFor(1);
+    try {
+      expect((await api(app, w.owner, "PUT", `/api/conversations/${w.g}/mute`, { muted: true })).status).toBe(200);
+    } finally {
+      answer({ status: 500 });
+    }
+    await app.push.idle();
+    expect(fake.apns!.requests.length).toBe(1);
   });
 
   it("nothing of the Agent waiting any more (ignored before the push went out) pushes nothing", async () => {

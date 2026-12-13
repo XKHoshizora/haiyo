@@ -18,8 +18,8 @@ pinMilestone1();
 
 /**
  * Errands, lane A, A8b (docs/design/2026-11-28-errands-plan.md; T11; X11, X13): in an own conversation B's card, a line and the vault card
- * count as unread (A's own card does not); B's card is pushed, content-free, as a push of its own kind with a quiet window of
- * `pushQuietMinutes` a phone (nothing else of errands' notices is); and the sync fields — S's `errand` for an owner observing it, an own
+ * count as unread (A's own card does not). Receipts, questions and failures share the same window per phone
+ * (`pushQuietMinutes`) at the owner's chosen detail. Check also the sync fields — S's `errand` for an owner observing it, an own
  * conversation's live `errands` for its owner — through `GET /api/sync` and `GET /api/conversations/:id`, never for anyone else.
  */
 const fake: { apns?: FakeApns } = {};
@@ -83,16 +83,14 @@ async function receivedFor(): Promise<{ errandId: string; y: string; x: string; 
 }
 
 describe("unread and push", () => {
-  test("B's card: B's unread rises by one and one push, content-free at every setting (a system card names no one); a second thread's card 9 min later is unread and coalesced; at 10 min it is pushed", async () => {
+  test("B's card: B's unread rises by one and one push naming the caller; a second thread's card 9 min later is unread and coalesced; at 10 min it is pushed", async () => {
     await phone(b);
     const one = await receivedFor();
     const bOwn = await ownOf(one.y);
     expect(await unreadOf(b, bOwn)).toBe(1);
     expect(await pushes()).toBe(1);
-    // B's card is a system card, not anyone's own message: at every setting, B's default (full) included, the generic text — never Y's
-    // name (Y is the addressee, not who wrote; NOTIF fix round 1, D).
-    expect(JSON.parse(unbadged(fake.apns!.requests[0]!.body))).toEqual({ aps: { alert: { title: "Haiyo", body: PUSH_BODY }, sound: "default", "thread-id": bOwn }, c: bOwn });
-    expect(PUSH_BODY).toBe("你有新消息");
+    const p = JSON.parse(unbadged(fake.apns!.requests[0]!.body));
+    expect(p.c === bOwn && p.aps.alert.body.includes("托办") && p.aps.alert.title !== "Haiyo").toBe(true);
     expect(errandPushCounts()).toEqual(["sent"]);
 
     clock.advance(9 * 60_000);
@@ -110,7 +108,7 @@ describe("unread and push", () => {
     expect(lines.filter((l) => l.includes("errand_push")).join("")).not.toContain(bOwn);
   });
 
-  test("A's ending line: unread, not pushed; the vault card: unread, not pushed; A's own card: neither", async () => {
+  test("only the vault question rings for its owner, never their own card or withdrawal", async () => {
     await phone(a);
     const s = await seedErrand(app, { a, b, state: "holding" });
     const own = s.own;
@@ -123,8 +121,95 @@ describe("unread and push", () => {
     await db.tx((t) => endErrand(t, s.errand.id, "withdrawn"));
     await deliver(deps(), s.errand.id);
     expect(await unreadOf(a, own)).toBe(2);
+    expect(await pushes()).toBe(1);
+    expect(errandPushCounts()).toEqual(["sent"]);
+    expect(JSON.parse(fake.apns!.requests[0]!.body).aps.alert.body.includes("保险箱")).toBe(true);
+  });
+
+  test("only the addressed owner hears an errand question or failure and they share the card window", async () => {
+    const s = await seedErrand(app, { a, b, state: "open" });
+    const ta = await phone(a);
+    const tb = await phone(b);
+    const line = async (code: string, target = false) => {
+      await db.tx((t) => addDelivery(t, { errandId: s.errand.id, ownerId: target ? b.id : a.id, agentId: target ? s.y : s.x, kind: "line", code }));
+      await deliver(deps(), s.errand.id);
+      await app.push.idle();
+    };
+    await line("said");
     expect(await pushes()).toBe(0);
-    expect(errandPushCounts()).toEqual([]);
+    await line("asks_you", true);
+    expect(await pushes()).toBe(1);
+    expect(fake.apns!.requests[0]!.path.endsWith(tb)).toBe(true);
+    expect(JSON.parse(fake.apns!.requests[0]!.body).aps.alert.body === "这次托办有件事要问你").toBe(true);
+    await line("unavailable_self");
+    expect(await pushes()).toBe(2);
+    expect(fake.apns!.requests[1]!.path.endsWith(ta)).toBe(true);
+    expect(JSON.parse(fake.apns!.requests[1]!.body).aps.alert.body !== PUSH_BODY).toBe(true);
+    await line("too_long");
+    expect(await pushes()).toBe(2);
+  });
+
+  test.each(["sender", "none"])("a received card at %s says no more than the chosen preview", async (detail) => {
+    await phone(b);
+    expect((await api(app, b, "PATCH", "/api/me", { notificationDetail: detail })).status).toBe(200);
+    await receivedFor();
+    expect(await pushes()).toBe(1);
+    const alert = JSON.parse(fake.apns!.requests[0]!.body).aps.alert;
+    expect(detail === "none" ? alert.title === "Haiyo" && alert.body === PUSH_BODY : alert.title !== "Haiyo" && alert.body === "发来一条消息").toBe(true);
+  });
+
+  test("a question from a muted thread stays quiet in the Agent's chat and the other owner's failure still rings", async () => {
+    const s = await seedErrand(app, { a, b, state: "open" });
+    await phone(b);
+    const first = await phone(a);
+    expect((await api(app, b, "PUT", `/api/conversations/${s.s}/mute`, { muted: true })).status).toBe(200);
+    await db.tx((t) => addDelivery(t, { errandId: s.errand.id, ownerId: b.id, agentId: s.y, kind: "line", code: "asks_you" }));
+    await deliver(deps(), s.errand.id);
+    expect(await pushes()).toBe(0);
+    await db.tx((t) => addDelivery(t, { errandId: s.errand.id, ownerId: a.id, agentId: s.x, kind: "line", code: "unavailable_self" }));
+    await deliver(deps(), s.errand.id);
+    expect(await pushes()).toBe(1);
+    expect(fake.apns!.requests[0]!.path.endsWith(first)).toBe(true);
+  });
+
+  test("muting the thread before a receipt is retried stops the second attempt", async () => {
+    const s = await seedErrand(app, { a, b, state: "open" });
+    await phone(b);
+    let answer!: (a: { status: number }) => void;
+    fake.apns!.answer({ hold: new Promise((resolve) => (answer = resolve)) });
+    await db.tx((t) => addDelivery(t, { errandId: s.errand.id, ownerId: b.id, agentId: s.y, kind: "received" }));
+    await deliver(deps(), s.errand.id);
+    await fake.apns!.waitFor(1);
+    try {
+      expect((await api(app, b, "PUT", `/api/conversations/${s.s}/mute`, { muted: true })).status).toBe(200);
+    } finally {
+      answer({ status: 500 });
+    }
+    expect(await pushes()).toBe(1);
+  });
+
+  test("a report from a muted thread arrives as an unread message without ringing", async () => {
+    const s = await seedErrand(app, { a, b, state: "open" });
+    await phone(a);
+    expect((await api(app, a, "PUT", `/api/conversations/${s.s}/mute`, { muted: true })).status).toBe(200);
+    await db.tx(async (t) => {
+      await settleErrand(t, s.errand.id, 72);
+      await addReport(t, { errandId: s.errand.id, side: "initiator", kind: "final", text: "已完成" });
+    });
+    await deliver(deps(), s.errand.id);
+    expect(await unreadOf(a, s.own)).toBe(2);
+    expect(await pushes()).toBe(0);
+  });
+
+  test("muting the owner's chat keeps a failure quiet without spending the phone's next errand window", async () => {
+    const s = await seedErrand(app, { a, b, state: "open" });
+    await phone(a);
+    for (const muted of [true, false]) {
+      expect((await api(app, a, "PUT", `/api/conversations/${s.own}/mute`, { muted })).status).toBe(200);
+      await db.tx((t) => addDelivery(t, { errandId: s.errand.id, ownerId: a.id, agentId: s.x, kind: "line", code: muted ? "too_long" : "unavailable_self" }));
+      await deliver(deps(), s.errand.id);
+      expect(await pushes()).toBe(muted ? 0 : 1);
+    }
   });
 
   test("a report counts and is pushed as an Agent's message (as before errands)", async () => {

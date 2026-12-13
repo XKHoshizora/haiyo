@@ -95,3 +95,36 @@ it("the owner can still see unread inside a watched pair and a deleted Agent's c
   await db.query("update agents set deleted_at = now() where principal_id = $1", [agent.id]);
   expect((await check(owner, 0)).find((c) => c.id === agent.conversationId)?.unread).toBe(1);
 });
+
+it("only my current membership can be muted and both readings keep the inside count but count only calls to me on the icon", async () => {
+  const me = await signUp(app, "mute_reader");
+  const peer = await signUp(app, "mute_peer");
+  const other = await signUp(app, "mute_other");
+  const { conversationId: direct } = await befriend(app, me, peer);
+  const agent = await mustCreateAgent(app, me);
+  const { conversationId: social } = await seedSocial(app, { owner: me, visitor: peer, agentId: agent.id });
+  const id = await group(app, peer, "群聊", [me, other]);
+  const set = async (who: Actor, chat: string, muted: boolean) => (await api(app, who, "PUT", `/api/conversations/${chat}/mute`, { muted })).status;
+  expect(await set(other, direct, true)).toBe(404);
+  for (const chat of [direct, agent.conversationId, social, id]) {
+    expect(await set(me, chat, true)).toBe(200);
+    expect(await set(me, chat, true)).toBe(200);
+    expect((await api(app, me, "GET", `/api/conversations/${chat}`)).json.muted).toBe(true);
+  }
+  await post(direct, peer.id);
+  await post(agent.conversationId, agent.id);
+  await post(id, peer.id);
+  const call = await api(app, peer, "POST", `/api/conversations/${id}/messages`, { text: `@${me.handle} @${me.handle}`, clientTxn: "mute_call" });
+  expect(call.status).toBe(201);
+  await post(id, peer.id);
+  const row = (await check(me, 1)).find((c) => c.id === id);
+  expect(row).toMatchObject({ unread: 3, muted: true, unreadMentions: 1 });
+  expect((await api(app, me, "GET", `/api/conversations/${id}`)).json).toEqual(row);
+  const theirs = (await check(other, 3)).find((c) => c.id === id);
+  expect(theirs).not.toHaveProperty("muted");
+  expect(theirs).not.toHaveProperty("unreadMentions");
+  expect((await api(app, me, "POST", `/api/conversations/${id}/read`, { seq: call.json.message.seq })).status).toBe(200);
+  expect((await check(me, 0)).find((c) => c.id === id)).toMatchObject({ unread: 1, unreadMentions: 0 });
+  expect(await set(me, id, false)).toBe(200);
+  expect((await check(me, 1)).find((c) => c.id === id)).not.toHaveProperty("muted");
+});

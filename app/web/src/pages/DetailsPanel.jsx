@@ -3,7 +3,7 @@ import { useUp } from "../state/appHistory.js";
 import { useStore } from "../data/store.jsx";
 import { agentDeleted, convTitle, isAgent, isMyAgent, lookRevisionFor, TYPE_LABEL, nameOf, otherMember } from "../state/selectors.js";
 import { blockedMe, iBlocked, isObserved, isSocialConv, pictureConv, socialEnds, socialOn } from "../state/social.js";
-import { Avatar, ConvAvatar, IdentityLine, IconBtn, Btn, Tag, KV, Reason } from "../ui/primitives.jsx";
+import { Avatar, ConvAvatar, IdentityLine, IconBtn, Btn, Tag, KV, Reason, Switch } from "../ui/primitives.jsx";
 import { externalOf } from "../data/viewmodel.js";
 import { BlockModal } from "./BlockModal.jsx";
 import { LeaveAgentModal } from "./LeaveAgentModal.jsx";
@@ -18,6 +18,24 @@ import { X } from "../icons.js";
 
 /** What my Agent does not get from its conversation with me. */
 const AGENT_NOT_GRANTED = "对方的其他会话";
+
+/** One switch for every kind of conversation. A saved change comes back through the same private
+ * refresh as one made on another device. Keep the old choice if the request did not reach the service. */
+function MuteSwitch({ conv }) {
+  const { actions, dispatch } = useStore();
+  const [pending, setPending] = useState(false);
+  const change = async (event) => {
+    setPending(true);
+    try {
+      await actions.setMute(conv.id, event.target.checked);
+    } catch {
+      dispatch({ type: "toast", text: "没能修改消息免打扰，请重试。" });
+    } finally {
+      setPending(false);
+    }
+  };
+  return <Switch label="消息免打扰" checked={Boolean(conv.muted)} disabled={pending} onChange={change} />;
+}
 
 export function DetailsPanel({ conv }) {
   const { state, dispatch } = useStore();
@@ -72,6 +90,7 @@ export function DetailsPanel({ conv }) {
           <Tag tone="solid">{TYPE_LABEL[conv.type]}</Tag>
         </div>
         {named && <RemarkRow id={named} />}
+        <MuteSwitch key={conv.id} conv={conv} />
 
         <h3>{conv.social?.kind === "group" ? "群成员" : "发言成员"}</h3>
         <ul className="side-list">

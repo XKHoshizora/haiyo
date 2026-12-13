@@ -2350,7 +2350,7 @@ An external Agent (external Agents design, 2026-12-01) whose run no act of its o
 subscription, any call but the owner's own words in a reduced form — does not answer it automatically: the call is kept as a
 **留言** (`src/agents/external/waiting.ts`, migration 101). Nothing is refused for that and nothing costs anything: the owner is
 told at once by the site (a stored notice 「{发送者} 给 你的 {Agent} 留了言」, in a group 「{发送者} 在「{群名}」里找 你的 {Agent}」, and a
-content-free push — one notice per sender and Agent per 10 minutes, a later call after them is news again; past six pushed in an
+push at the owner’s chosen detail — one notice per sender and Agent per 10 minutes, a later call after them is news again; past six pushed in an
 hour, 「{n} 人给 你的 {Agent} 留了言」, not pushed); the sender reads one neutral receipt, 「{Agent} 暂时不能自动回复，已告诉 {主人}。」,
 whatever the owner's device or billing; a call not released seven days after it arrived expires and its sender reads 「{主人} 7 天内
 没有处理这条留言，{Agent} 不会回复它了。」. Each call is kept on its own, with its own seven days, which nothing renews; what the list
@@ -4816,6 +4816,14 @@ send of yours there, it is someone else's, or you cannot read it now (you left, 
 reading one message: 120 per minute per principal, then 429 `rate_limited`. The service's request log records this route as
 `/api/conversations/<id>/sent/[key]`.
 
+#### `PUT /api/conversations/:id/mute`
+
+*Session: required.* Set 消息免打扰 for your own current membership in any conversation. Body `{"muted": boolean}`.
+Returns 200 `{"ok": true}`, or 404 `not_found` without a current seat. Only your sessions get the conversation refresh.
+When on, only your own sync and single-conversation entry add `muted: true` and `unreadMentions` (unread messages
+that name you, once per message). Only those messages ring and count on the icon. The row shows a mark and a dot for
+unread, the chat keeps the whole `unread` number. A new stay starts unmuted (migration `138_membership_mute`). Its Down forgets only the mute choices.
+
 #### `POST /api/conversations/:id/read`
 
 *Session: required.* Moves your read marker. Body: `seq` (positive integer).
@@ -5797,6 +5805,8 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
   "attentionAfterSeq": 12, // groups only, at least joinedSeq (migration 132, null in storage means joinedSeq)
   "watchSeq": 0,       // watching a group only, latest qualifying seq or zero when clear
   "unread": 2,         // visible qualifying messages from others above both readSeq and attentionAfterSeq, zero for a group I watch
+  "muted": true,       // only when my own current membership is muted
+  "unreadMentions": 1, // only with muted, unread messages that call me (the whole message counts once)
   "peerReadSeq": 41,   // direct chats: how far the other side has read; Agent conversations: how far the Agent has
                        // (it reads up to what a reply covers when the reply starts); absent in groups
   "whispers": 1        // how many of your own whispers there wait for your answer (Whispers: open, offering a button; a found_elsewhere one neither telling nor told, with a hit left); absent at 0, and nobody else's are counted
@@ -6230,7 +6240,9 @@ Counting starts strictly above the greatest of joining, reading and the seat's a
 replaces the previous count without moving the read marker or hiding history. A new stay replaces the history too.
 The other tab adds unexpired incoming friend requests
 and, with Agent social on, requests waiting on my Agents in 通讯录. No outgoing asks or separate Agent friendships.
-A whisper is separate. A notice counts only where the conversation counts it. The number is exact, including zero.
+A whisper is separate. A notice counts only where the conversation counts it. Muting leaves the chat's unread count
+alone. Of a muted chat's unread messages only those naming me in their stored mentions count on the icon or ring
+my phone. There is no whole-group mention. A new stay starts unmuted. The number is exact, including zero.
 One statement per reading, with indexed lookups by current membership and conversation/seq, recipient/status and
 owner/Agent. Work grows with my current memberships, messages beyond their read markers, my Agents and pending
 requests. Sync takes its individual counts from that reading too. A push needs only the number.
@@ -6242,8 +6254,8 @@ app sets it from sync), corrected soon after a read elsewhere, nothing more:
   of theirs in that preparation shares it; never while the push holds a place of the sender, never again for a retry. It goes
   in only if it is there when the payload is made: a slow or failed reading sends the alert without `badge` (the alert never
   waits for it). At most `BADGE_COUNTS_MAX` (2) readings are in flight at once, alerts' and corrections' together, so that an
-  optional number never crowds the database's pool: one more is not started (that alert goes without `badge`). A message folded
-  into a push still out leaves that push its own reading, the latest, and nothing of the earlier. A membership
+  optional number never crowds the database's pool: one more is not started (that alert goes without `badge`). Banners still waiting
+  together for a chat on a phone carry the reading of the latest preparation, even when sent out of order. A membership
   change in that conversation while a message alert waits replaces its reading too, even for someone who just left.
   Every alert passes the same final check, including 「只提示有新消息」 without a number. A failed preview lookup leaves
   the number out. The badge is a count under every preview choice (at 「只提示有新消息」 too: the system's setting for badges governs it)
@@ -6267,7 +6279,20 @@ app sets it from sync), corrected soon after a read elsewhere, nothing more:
   clears the icon at sign-out and sets it from sync at sign-in.
 
 **Which messages.** A person's message and an Agent's reply can ring a phone (`countsForPush`).
-System notices, acknowledgements, desk messages and whispers never ring through this path. An errand card has its own push.
+System notices, acknowledgements, desk messages and whispers never ring through this path.
+
+**Notices addressed to one person.** Group invitations (including the first members) and removals go only to
+the person whose stay began or ended with that notice. An invitation opens the group. A removal offers the list
+instead, without a chat id. At sender detail the group name stays out, as does a later rename at full detail.
+An errand rings only for its delivered owner, on receipt, a vault question, `asks_you`, or a failure (including
+expiry, limits and a missing reply or summary, enumerated in `src/errands/deliver.ts` `NEEDS_OWNER`). Routine
+progress, success and a person's own withdrawal stay quiet. All share the existing errand window per phone.
+A 留言 uses the stored notice, never the original message. At full detail the receipt names the asking Agent
+and owner, a vault question leaves the contents out, and the other notices say what needs attention. At sender
+detail only the caller and the kind of notice or a new-message hint remain. At none each says 你有新消息.
+These pushes observe the same mute and session checks. Errands and 留言 open the owner's chat with the Agent.
+Muting that chat silences them. So does the owner's mute of the conversation that left the 留言 or of the
+errand's thread, including for a report delivered as a message. The notice or report still arrives in the chat.
 
 **To whom.** Each phone of a person who was a member when the message was posted. The insert records the
 eligible speaking stays on the in-memory event under the conversation lock. The after-commit listener looks up
@@ -6275,9 +6300,9 @@ their phones. Leaving, removal or becoming a watcher does not cancel an earlier 
 to one. The badge still uses the current total. Excluded are the sender,
 anyone with a block either way between them and the sender — an Agent's message by its owner's blocks (an Agent is
 blocked as its owner is, `coalesce(owner_id, id)`, as the reply rules do); a phone whose session has ended or expired (an
-expired session's row is never pushed to, and the periodic sweep deletes it: below). One push per phone and conversation
-at a time: a message while that phone's push for the same conversation is still out (being asked, queued, sent or
-retried) adds none (`coalesced`) — it would carry the same content and collapse id.
+expired session's row is never pushed to, and the periodic sweep deletes it: below). One banner per message, grouped by conversation.
+Each keeps its own read check. Repeat announcements of the same message still join a push in flight. Banners waiting
+together on that phone in the same chat share the most recent preparation's number.
 
 **Present.** A phone is not pushed to while **its own session** is present: it has an `OPEN` socket at the hub
 (`Hub.hasSocketFor`, `src/sync/hub.ts`; a socket whose close has begun delivers nothing and does not count) **and** that
@@ -6289,7 +6314,7 @@ opens it again in front (`haiyo:resume`), so:
 - the app in the background: no socket, pushed at once — also while the same person has the web open on a desktop
   (another session, another socket) or a second phone in front (its own session);
 - the app suspended before its close got out (or killed, or its network gone): its socket is still open here but cannot
-  answer, so the phone is pushed when the probe ends (3 s late, never lost: a message coalesced during the probe counts in its re-check); a socket that closes during the probe, at
+  answer, so the phone is pushed when the probe ends (3 s late, each message re-checked separately); a socket that closes during the probe, at
   once. The heartbeat still drops such a socket on its own (30–60 s, `HEARTBEAT_MS`);
 - the web in a browser registers no phone, so a browser is never pushed to.
 The probe needs no client change. It costs one ping per probe, and one probe per session runs at a time (a second ask
@@ -6347,43 +6372,45 @@ the real number (fewer than 3 if members have left). An `avatar` is there for an
 `GET /api/push/avatar/…` serves it as a square JPEG of at most 512 px, converted; whether it decodes is decided when the push is
 built), never for one that does not, a generated one, a deleted Agent's, nor while
 `APP_ORIGIN` is not https. Within 4 KB always: if it would not fit, `group.avatar` goes, then `from.avatar`, then the body is cut
-further (its prefix kept whole), and if even that cannot fit, the `none` payload. A push that does not name its sender — `none`,
-every fallback above, a system card, a request — carries none of it: its bytes are those of before but the badge, which every
-rung and fallback keeps (counted in the 4 KB).
+further (its prefix kept whole), and if even that cannot fit, the `none` payload. A generic alert, a system notice and a request carry no
+communication avatar or identity fields. The badge counts in the 4 KB at every detail.
 
 **What a push says is decided when it is sent**: the APNs client asks for the payload once it holds a place, right before
 each attempt — the first and every retry — and the notifier reads everything then: that the phone is still the one the push was
 decided for (same device, token and account, a lasting session; else nothing is sent to it — even `你有新消息` names the first
-account's conversation — counted `stale`, checked again once the alert is made), that account's choice then, the newest
-message the push stands for then (a message folded into it while it waited is the one said), a block either way then between
+account's conversation — counted `stale`, checked again once the alert is made), that account's choice then, the particular
+message this banner stands for, a block either way then between
 the reader and the sender (an Agent's own or its owner's: then `你有新消息`, as before the choice existed), and the message
 through the same reading the app gives that reader then (`messages/read.ts` `toWireForReaders`: THE visibility rule and every
 owner-only rule of the wire). When that reader is given nothing of the message any more (deleted, not theirs to read, an
-errand's card or report that is not theirs), for any system card (a notice, B's errand card, a preview, a vault offer: no one's
-own message, never named at any setting), or when anything of it cannot be read — the setting included (a column taken back,
+errand's card or report that is not theirs), for a system card outside the notices above,
+or when anything of it cannot be read — the setting included (a column taken back,
 a timeout: never `full` by default) — the push says `你有新消息` as before; a failed reading is counted (`unreadDetail` in the
 counters' line), never logged with a name, a text or an id. Whispers are never messages. A push already sent is not recalled.
 The cut is by what a person sees (grapheme clusters: never inside an emoji sequence, a flag or a letter's marks): a name at 40,
 a title at 60, the whole body — its prefix included — at 120, then 「…」; each also bounded in bytes, so every payload stays
 under APNs' 4 KB. Headers: `apns-topic` (the bundle id),
-`apns-push-type: alert`, `apns-priority: 10`, `apns-collapse-id` (the conversation's id: a later push of the same
-conversation replaces the earlier on the phone), `apns-expiration` (a day: an older push is no news). The badge is not read
+`apns-push-type: alert`, `apns-priority: 10`, `apns-expiration` (a day: an older push is no news). A message's
+`apns-collapse-id` is `message:` followed by the base64url SHA-256 digest of its stored id as decimal text. A retry
+after a lost answer replaces just that banner. Other messages stack under the conversation's `thread-id`. The badge is not read
 then: it is the number read while the push was prepared (The number, above), put in at each attempt if it is there.
 
 **Requests.** A request that newly waits for a person's answer is pushed to that person's phones: a friend request
 (`POST /api/friend-requests` → 201, to its recipient) and an add of an Agent that waits for its owner's decision
 (`POST /api/agent-contacts` → 202 for a request this call made, to the Agent's owner; such a request exists only while
-`SOCIAL.enabled`). Nothing else: not asking again while one waits, not an add let in at once (201), not a refusal (asking
-back while the other's request is pending is 409 and makes no friendship), not an accept, reject, withdrawal, decline,
-approval or expiry. The route calls `Notifier.requestWaiting` after its commit and never waits for it. The push reads the
+`SOCIAL.enabled`) or a request between Agents. A repeated ask, immediate admission by policy, refusal, withdrawal or expiry is quiet.
+An acceptance (also asking back between Agents) tells only the original asker or the asking Agent's owner. It opens the
+chat with `c`, under a separate collapse id and quiet window per accepted chat. Full and sender name the parties, none says
+「你的申请已通过」. The route calls `Notifier.requestWaiting` after its commit and never waits for it. The push reads the
 request itself (`waitingSql`: still pending and not past its deadline, an Agent not deleted, no block either way between
 the two sides — what the request's own checks require) and then goes as a message's does: the recipient's phones whose
 session lasts, not while their own session is present, re-checked after a probe without an answer (the phone unchanged
 and a request it stands for still waiting, else `stale`), one push per phone for all requests at a time (`coalesced`), the
 same counters. It carries `{"aps": {"alert": {"title": "Haiyo", "body": "<body>"}, "sound": "default", "thread-id":
-"requests", "badge"?: <n>}}` with `apns-collapse-id: requests` (one notification for every request waiting), and no `c` — the shell reads
-only `c` of a tapped notification, so a tap opens the app as it was. The body by the person's choice (above): `none` —
-「你有新的申请」, the payload of before byte for byte but the badge; `full` and `sender` (a request has no words of its own) — of the newest
+"requests", "badge"?: <n>}, "path": "/contacts", "c": "00000000-0000-0000-0000-000000000000"}` with
+`apns-collapse-id: requests`. A shell reading only `c` forwards the nil UUID as a chat path. The web recognises it as
+the requests list, including links to Agent friendships. The body by the person's choice (above): `none` —
+「你有新的申请」; `full` and `sender` (a request has no words of its own) — of the newest
 request it stands for that still waits for them, read when it is sent (`push/alert.ts` `requestAlert`), what their own list
 shows of it: a friend request 「{name} 想加你为好友」, an add of one of their Agents 「{name} 想加你的 {Agent}」 (the subject, a
 person or an Agent, by the reader's 备注名 for it when they gave one, else its display name). None still waiting: 「你有新的申请」.

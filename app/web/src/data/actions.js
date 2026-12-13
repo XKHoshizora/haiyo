@@ -2069,6 +2069,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     // groups
     createGroup: (title, memberIds) =>
       call(() => api.createGroup({ title, memberIds: memberIds.map(realId) }), () => request({ sync: true })),
+    setMute: (conversationId, muted) =>
+      call(() => api.setMute(conversationId, muted), () => request({ conversation: conversationId }), staleConversation(conversationId)),
     renameGroup: (conversationId, title) =>
       call(() => api.renameGroup(conversationId, title), () => request({ conversation: conversationId }), staleConversation(conversationId)),
     /** The group's new avatar (the creator): the conversation is fetched again, with its new avatar version. */

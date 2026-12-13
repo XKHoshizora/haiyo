@@ -5,7 +5,7 @@ import { quiet, convTitle, entity, lastPreview, listedConvs, listUnread, TYPE_LA
 import { isSocialConv, pictureConv } from "../state/social.js";
 import { ConvAvatar, IconBtn, LoadingRow, Tag } from "../ui/primitives.jsx";
 import { isEscape } from "../ui/keys.js";
-import { Plus, Search, UserPlus, Users } from "../icons.js";
+import { BellOff, Plus, Search, UserPlus, Users } from "../icons.js";
 import { NewGroupModal } from "./GroupModals.jsx";
 import { AddFriendModal } from "./AddFriendModal.jsx";
 import { GlobalHitRow, SearchFooter } from "./SearchHits.jsx";
@@ -138,11 +138,14 @@ export function ChatList() {
                   <span className="row-name">{convTitle(state, c)}</span>
                   {c.social?.kind === "group" ? <Tag>群 · {c.social.agents.length}</Tag> : (c.type === "agent" || isSocialConv(c)) && !quiet(state, c) && <Tag>Agent</Tag>}
                   {c.type === "agent" && quiet(state, c) && <Tag tone="muted">已删除</Tag>}
+                  {c.muted && <BellOff size={14} role="img" aria-label="消息免打扰" />}
                   <time>{c.at}</time>
                 </span>
                 <span className="row-sub">
                   <span className="row-preview">{lastPreview(state, c)}</span>
-                  {listUnread(state, c) > 0 && <span className="badge inline">{c.unread}</span>}
+                  {listUnread(state, c) > 0 && (c.muted
+                    ? <span className="watch-dot" role="img" aria-label="有未读消息" title="有未读消息" />
+                    : <span className="badge inline">{c.unread}</span>)}
                   {c.hasNew && <span className="watch-dot" role="img" aria-label="有新动态" title="有新动态" />}
                   {/* My whispers there that wait for me (悄悄话): a small dot, gone once none is open and offering a button. */}
                   {c.openWhispers > 0 && <span className="whisper-dot" role="img" aria-label="有只给你的悄悄话" title="有只给你的悄悄话" />}

@@ -5,7 +5,7 @@ import { BUILT } from "../src/errands/basis.ts";
 import { api, signUp } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
 import { WHEN_GROUPS } from "./helpers/agent-group-routes.ts";
-import { WHEN_ADMIN_WIRED, WHEN_WIRED } from "./helpers/external-routes.ts";
+import { WHEN_ADMIN_WIRED, WHEN_WIRED, WITH_OR_WITHOUT_EXTERNAL } from "./helpers/external-routes.ts";
 import { useApp } from "./helpers/harness.ts";
 
 /**
@@ -42,6 +42,7 @@ describe("README route reference", () => {
     const duplicates = documented.filter((r, i) => documented.indexOf(r) !== i);
     expect(duplicates).toEqual([]);
     const served = servedRoutes();
+    for (const r of WITH_OR_WITHOUT_EXTERNAL) expect([documented.includes(r), served.includes(r)]).toEqual([true, true]);
     expect(served.length).toBeGreaterThan(30);
     // Errands milestone 2 (R2, carried C3): routes documented for the milestone but registered only once it is built (errands/basis.ts
     // `BUILT`, I3's flip) — until then NOT served (milestone 1 unchanged: the app's own 404), from then served like any other.

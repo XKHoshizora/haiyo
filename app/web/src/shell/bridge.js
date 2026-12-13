@@ -331,6 +331,9 @@ export function appPathOf(raw) {
   if (url.origin !== PLACEHOLDER_ORIGIN) return null;
   const path = url.pathname.replace(/\/+$/, "") || "/";
   // (`/` with a query is not the list: `/?error=…` is the verification landing, a page of its own.)
+  // Older shells look only at the UUID in c and send /chat/<c>. The nil UUID is never assigned
+  // to a chat. It carries the same address as the path on a request, even on a cold start.
+  if (path === "/chat/00000000-0000-0000-0000-000000000000") return "/contacts";
   if (path === "/") return url.search === "" ? path : null;
   // (An address the app does not know is read as its first list: only a real page is `pane: main` or in another section.)
   const page = navOfAddress({ path });

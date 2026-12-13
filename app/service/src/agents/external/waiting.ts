@@ -30,7 +30,7 @@ import {
  * §8.4; tasks S4 and S4R). runs.ts hands it over through the seam (`ExternalSeam.leaveWaiting`) once THE evaluator (authority.ts
  * `partition`) has let it not run; it is KEPT here, never refused for that and never lost:
  * - its owner is told at once, by the site itself (no model call): a notice of the Agent's inbox stored in the same transaction, in the
- *   exact copy, and a content-free push after commit (`ExternalSeam.pushAfterCommit` → push/notify.ts `waitingLeft`) — one per sender and
+ *   exact copy, and a push at the owner’s chosen detail after commit (`ExternalSeam.pushAfterCommit` → push/notify.ts `waitingLeft`) — one per sender and
  *   Agent per 10 minutes; past six pushed an hour, the fold line, not pushed;
  * - its sender reads ONE neutral receipt (`receiptsFor`), the same whatever the owner's device state or billing;
  * - the owner releases it (让它处理 / 全部让它处理 / a schedule tick: `releaseWaiting`, `releaseAllNow`) — exactly the calls named, by id,
@@ -383,8 +383,9 @@ export function createWaitingSeam(standingSql: ExternalSeam["standingSql"], deps
       if (notices.length === 0) return;
       try {
         for (const n of await deps.db.tx((t) => storeNotices(t, notices))) deps.push.waitingLeft(n);
-      } catch (err) {
-        deps.log.warn({ metric: "external_waiting_notice_failed", err: (err as Error).message }, "external Agents: the owner's notice of a 留言 was not stored after commit");
+      } catch {
+        // A driver's error can repeat part of the row, including the notice. Count only the failure.
+        deps.log.warn({ metric: "external_waiting_notice_failed" }, "external Agents: the owner's notice of a 留言 was not stored after commit");
       }
     },
   };

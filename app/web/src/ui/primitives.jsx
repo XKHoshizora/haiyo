@@ -256,15 +256,15 @@ export function Field({ label, hint, error, children }) {
 }
 
 /** A labelled on/off switch with a line saying what it does (`hintClass` styles that line). */
-export function Switch({ checked, onChange, label, hint, hintClass }) {
+export function Switch({ checked, onChange, label, hint, hintClass, disabled }) {
   const hintId = useId();
   return (
     <>
       <label className="check">
-        <input type="checkbox" role="switch" checked={checked} aria-describedby={hintId} onChange={onChange} />
+        <input type="checkbox" role="switch" disabled={disabled} checked={checked} aria-describedby={hint ? hintId : undefined} onChange={onChange} />
         {label}
       </label>
-      <p id={hintId} className={hintClass}>{hint}</p>
+      {hint && <p id={hintId} className={hintClass}>{hint}</p>}
     </>
   );
 }

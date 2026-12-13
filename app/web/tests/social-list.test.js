@@ -259,3 +259,28 @@ describe("the composer's reason, by the service's code", () => {
     expect(text).not.toMatch(/停止|拉黑|对方/);
   });
 });
+
+it("a muted chat keeps all its unread inside but only calls to me follow live arrivals, a failed read and an unmute on another device", () => {
+  const id = sid(10);
+  const entry = group(id, { muted: true, lastSeq: 4, unread: 4, unreadMentions: 1 });
+  let s = M.applySync(M.initial(), syncOf([entry], [wire(id, 4, ANN)], PEOPLE));
+  const check = (inside, tab) => {
+    const v = toView(s);
+    expect(v.convs[id].unread).toBe(inside);
+    expect(unreadTotal(v)).toBe(tab);
+  };
+  check(4, 1);
+  const arrived = (seq, who) => {
+    s = M.applyMessage(s, { ...wire(id, seq, ANN), mentions: [{ id: who, start: 0, length: 2 }] }).state;
+  };
+  arrived(5, BO);
+  arrived(6, ME_ID);
+  arrived(7, BO);
+  check(7, 2);
+  s = M.markReading(s, id, 7);
+  check(0, 0);
+  s = M.markReadDone(s, id, null);
+  check(7, 2);
+  s = M.applyConversation(s, { ...entry, muted: false, lastSeq: 7, unread: 7 });
+  check(7, 7);
+});

@@ -308,7 +308,7 @@ describe("a generic push is byte for byte what it was", () => {
     fake.apns!.reset();
     expect((await api(app, asker, "POST", "/api/friend-requests", { handle: b.handle })).status).toBe(201);
     await app.push.idle();
-    expect(to(token).map((r) => unbadged(r.body))).toEqual([`{"aps":{"alert":{"title":"Haiyo","body":"na_gen_asker 想加你为好友"},"sound":"default","thread-id":"requests"}}`]);
+    expect(to(token).map((r) => unbadged(r.body))).toEqual([`{"aps":{"alert":{"title":"Haiyo","body":"na_gen_asker 想加你为好友"},"sound":"default","thread-id":"requests"},"path":"/contacts","c":"00000000-0000-0000-0000-000000000000"}`]);
   });
 
   test("a block on the Agent in a shared group: the generic bytes", async () => {
@@ -326,7 +326,7 @@ describe("a generic push is byte for byte what it was", () => {
     expect(to(token).map((r) => unbadged(r.body))).toEqual([today(g)]);
   });
 
-  test("an errand's card to an Agent's owner (a system card that is pushed): the generic bytes at full", async () => {
+  test("a system message passed off as an errand without a delivery to its owner sends nothing", async () => {
     const a = await signUp(app, "na_card_sys");
     const b = await signUp(app, "na_card_sys_b");
     const { conversationId } = await befriend(app, a, b);
@@ -336,7 +336,7 @@ describe("a generic push is byte for byte what it was", () => {
     const seq = await posted(conversationId, a.id, { text: "card" }, { kind: "system", noWait: true });
     app.push.errandReceived({ conversationId, ownerId: b.id, seq });
     await app.push.idle();
-    expect(to(token).map((r) => unbadged(r.body))).toEqual([today(conversationId)]);
+    expect(to(token).length).toBe(0);
   });
 });
 

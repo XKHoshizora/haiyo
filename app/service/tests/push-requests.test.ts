@@ -12,7 +12,7 @@ import { closeAllSockets, connect, issueTicket, rawUpgrade, type RawSocket } fro
 /**
  * A phone is told when someone newly waits for its person's answer (src/push/notify.ts `requestWaiting`; README "Push
  * notifications"): a friend request sent to them, an add of one of their Agents that waits for their decision. Nothing else of a
- * request is pushed — not an accept, a reject, a withdrawal, a decline or an expiry, not an add let in at once, not asking again
+ * request rings for the recipient, acceptance for the asker. Never a reject, a withdrawal, a decline or an expiry, not an add let in at once, not asking again
  * while it waits. The same discipline as a message's push: content-free at 只提示有新消息 (what it says at the other settings is
  * tests/push-detail.test.ts), the recipient's lasting phones only, not while their own
  * session is present, re-checked after a probe without an answer, one at a time per phone, counters only in the log. And one
@@ -68,7 +68,7 @@ const withdraw = (from: Actor, id: string) => api(app, from, "POST", `/api/frien
 const add = (who: Actor, agentId: string) => api(app, who, "POST", "/api/agent-contacts", { agentId });
 const agentOf = async (owner: Actor, handle: string): Promise<string> => ((await mustCreateAgent(app, owner, { handle })) as { id: string }).id;
 /** What every push about a request carries, whoever it is for and whatever was asked. */
-const PAYLOAD = { aps: { alert: { title: "Haiyo", body: REQUEST_PUSH_BODY }, sound: "default", "thread-id": REQUESTS_COLLAPSE_ID } };
+const PAYLOAD = { aps: { alert: { title: "Haiyo", body: REQUEST_PUSH_BODY }, sound: "default", "thread-id": REQUESTS_COLLAPSE_ID }, path: "/contacts", c: "00000000-0000-0000-0000-000000000000" };
 
 /** A socket of `who`'s session that never answers (a raw connection: no pong, no close): a suspended phone's. */
 async function silentSocket(who: Actor): Promise<RawSocket> {
@@ -99,7 +99,7 @@ async function untilPinged(raw: RawSocket): Promise<void> {
 }
 
 describe("what is pushed, to whom, and what it carries", () => {
-  test("a friend request: one push to the recipient's phone, the fixed wording and no `c`, nothing of who asks; the sender's phone gets nothing", async () => {
+  test("a friend request: one push to the recipient's phone, the fixed wording and the path of the list, nothing of who asks; the sender's phone gets nothing", async () => {
     const a = await signUp(app, "CanaryAsker");
     const b = await signUp(app, "req_b");
     // b chooses 只提示有新消息: the fixed wording (what the other settings say is tests/push-detail.test.ts).
@@ -165,7 +165,7 @@ describe("what is pushed, to whom, and what it carries", () => {
     expect(requests()).toEqual([]);
   });
 
-  test("nothing but a new request: asking back while one is pending (refused, no friendship at once), an accept, a reject, a withdrawal, a decline, an approval — no push", async () => {
+  test("acceptance rings only for the asker and a refusal or withdrawal stays quiet", async () => {
     const a = await signUp(app, "rqnot_a");
     const b = await signUp(app, "rqnot_b");
     const c = await signUp(app, "rqnot_c");
@@ -196,7 +196,8 @@ describe("what is pushed, to whom, and what it carries", () => {
     // b asks a back while a's request waits: refused, and no friendship is made by it — nothing to push.
     expect(await step(async () => expect(await ask(b, a)).toMatchObject({ status: 409, json: { error: "request_pending" } }))).toEqual([]);
     expect((await api(app, a, "GET", "/api/social")).json.friends).toEqual([]);
-    expect(await step(async () => expect((await api(app, b, "POST", `/api/friend-requests/${first}/accept`)).status).toBe(200))).toEqual([]);
+    expect(await step(async () => expect((await api(app, b, "POST", `/api/friend-requests/${first}/accept`)).status).toBe(200))).toEqual([ta]);
+    expect(JSON.parse(requests().at(-1)!.body).aps.alert.body === "rqnot_b 通过了你的好友申请").toBe(true);
     let toB = "";
     let toC = "";
     expect(
@@ -212,8 +213,11 @@ describe("what is pushed, to whom, and what it carries", () => {
     expect(await step(async () => expect((await add(a, agentId)).status).toBe(202))).toEqual([tOwner]);
     expect(await step(async () => expect((await add(c, agentId)).status).toBe(202))).toEqual([tOwner]);
     expect(await step(async () => expect((await api(app, owner, "POST", `/api/agent-contacts/${agentId}/${a.id}/decline`)).status).toBe(200))).toEqual([]);
-    expect(await step(async () => expect((await api(app, owner, "POST", `/api/agent-contacts/${agentId}/${c.id}/approve`)).status).toBe(200))).toEqual([]);
-    expect(pushedTo()).not.toContain(ta);
+    expect(await step(async () => expect((await api(app, owner, "POST", `/api/agent-contacts/${agentId}/${c.id}/approve`)).status).toBe(200))).toEqual([tc]);
+    const accepted = JSON.parse(requests().at(-1)!.body);
+    const name = (await db.query("select display_name from principals where id = $1", [agentId])).rows[0].display_name;
+    expect(accepted.aps.alert.body === `${name} 通过了你的好友申请`).toBe(true);
+    expect((await api(app, c, "GET", `/api/conversations/${accepted.c}`)).json.type).toBe("agent_social");
   });
 
   test("the push reads the request itself: one that is blocked either way, past its deadline, no longer pending, or of a deleted Agent is pushed to nobody", async () => {
@@ -291,7 +295,7 @@ describe("one at a time, and not while the app is in front", () => {
     expect(pushedTo()).toEqual([tb, tb]);
   });
 
-  test("a message's push and a request's are not one: a message while the request's push is out is pushed too, with its own collapse id", async () => {
+  test("a message sent while a request is out keeps its own banner", async () => {
     const a = await signUp(app, "rqmix_a");
     const b = await signUp(app, "rqmix_b");
     const c = await signUp(app, "rqmix_c");
@@ -307,7 +311,7 @@ describe("one at a time, and not while the app is in front", () => {
     await fake.apns!.waitFor(2);
     release({ status: 200 });
     await app.push.idle();
-    expect(requests().map((r) => r.headers["apns-collapse-id"])).toEqual(["requests", conversationId]);
+    expect(requests().map((r) => r.headers["apns-collapse-id"])).toEqual(["requests", expect.stringMatching(/^message:/)]);
     expect(app.push.flush()).toMatchObject({ sent: 2, coalesced: 0 });
   });
 
@@ -505,7 +509,7 @@ describe("the quiet window: after one was sent to a phone, no other for REQUEST_
         .slice(3)
         .map((r) => [r.path.replace("/3/device/", ""), r.headers["apns-collapse-id"]])
         .sort(),
-    ).toEqual([[p1, conversationId], [p2, conversationId]].sort());
+    ).toEqual([[p1, expect.stringMatching(/^message:/)], [p2, expect.stringMatching(/^message:/)]].sort());
     expect(app.push.flush()).toMatchObject({ sent: 5, coalesced: 1 });
   });
 
@@ -620,4 +624,38 @@ describe("the social switch off", () => {
     await off.push.idle();
     expect(pushedTo()).toEqual([token]);
   });
+});
+
+test.each(["full", "sender", "none"])("the asker opens the accepted chat at their own preview choice (%s)", async (detail) => {
+  const a = await signUp(app, "asked_first");
+  const b = await signUp(app, "answered");
+  await phone(a);
+  expect((await api(app, a, "PATCH", "/api/me", { notificationDetail: detail })).status).toBe(200);
+  const sent = await ask(a, b);
+  const yes = await api(app, b, "POST", `/api/friend-requests/${sent.json.id}/accept`);
+  await app.push.idle();
+  expect(requests().length).toBe(1);
+  const p = JSON.parse(requests()[0]!.body);
+  expect(p.c === yes.json.conversationId && p.aps.alert.title === "Haiyo").toBe(true);
+  expect(p.aps.alert.body === (detail === "none" ? "你的申请已通过" : "answered 通过了你的好友申请")).toBe(true);
+});
+
+test.each(["approve", "ask back", "decline"])("a friendship between Agents tells the asking owner only when approved (%s)", async (decision) => {
+  const a = await signUp(app, "friendask");
+  const b = await signUp(app, "friendreply");
+  const x = await mustCreateAgent(app, a, { name: "甲" });
+  const y = await mustCreateAgent(app, b, { name: "乙" });
+  const token = await phone(a);
+  const sent = await api(app, a, "POST", "/api/agent-friends", { agentId: x.id, with: y.id });
+  expect(sent.status).toBe(202);
+  const answer = decision === "ask back"
+    ? await api(app, b, "POST", "/api/agent-friends", { agentId: y.id, with: x.id })
+    : await api(app, b, "POST", `/api/agent-friends/${sent.json.id}/${decision}`);
+  await app.push.idle();
+  expect(answer.status).toBe(decision === "ask back" ? 201 : 200);
+  expect(requests().length).toBe(decision === "decline" ? 0 : 1);
+  if (decision === "decline") return;
+  const p = JSON.parse(requests()[0]!.body);
+  expect(pushedTo()[0] === token && p.c === answer.json.conversationId).toBe(true);
+  expect(p.aps.alert.body === "乙 通过了甲的好友申请").toBe(true);
 });

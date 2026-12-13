@@ -180,6 +180,24 @@ describe("nobody is labelled a person", () => {
 });
 
 describe("reading", () => {
+  it("a muted row has a mark and a dot and its own switch turns the sound back on", async () => {
+    const chat = group(G1, { lastSeq: 3, readSeq: 0, muted: true, unread: 2, unreadMentions: 1 });
+    const { api, transport } = await openApp({ sync: () => syncOf([chat], range(G1, 1, 3)), api: { setMute: vi.fn(async () => ({ ok: true })) } });
+    transport.handlers.conversation = () => ({ ...chat, muted: false });
+    const row = () => screen.getByText(chat.title, { selector: ".row-name" }).closest("button");
+    expect(Boolean(row().querySelector('[aria-label="消息免打扰"]'))).toBe(true);
+    expect(Boolean(row().querySelector(".watch-dot"))).toBe(true);
+    expect(row().querySelector(".badge") === null).toBe(true);
+    await openChat(chat.title);
+    fireEvent.click(screen.getByRole("button", { name: "会话资料" }));
+    const toggle = screen.getByRole("switch", { name: "消息免打扰" });
+    expect(toggle.checked).toBe(true);
+    await act(async () => fireEvent.click(toggle));
+    await flush();
+    expect(api.setMute).toHaveBeenCalledWith(G1, false);
+    expect(toggle.checked).toBe(false);
+  });
+
   it.each(["observer", "speaker"])("opening a group clears its mark or its number by reading the same messages (%s)", async (myRole) => {
     const watching = myRole === "observer";
     const chat = group(G1, { myRole, lastSeq: 3, readSeq: 0, unread: watching ? 0 : 2, watchSeq: watching ? 3 : undefined, attentionAfterSeq: 1 });

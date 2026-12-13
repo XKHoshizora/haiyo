@@ -76,7 +76,7 @@ async function posted(conv: string, senderId: string, body: Record<string, unkno
 /** Today's payload of a message's push, as its bytes. */
 const today = (c: string) => `{"aps":{"alert":{"title":"Haiyo","body":"你有新消息"},"sound":"default","thread-id":"${c}"},"c":"${c}"}`;
 /** Today's payload of a request's push, as its bytes. */
-const todayRequest = `{"aps":{"alert":{"title":"Haiyo","body":"你有新的申请"},"sound":"default","thread-id":"requests"}}`;
+const todayRequest = `{"aps":{"alert":{"title":"Haiyo","body":"你有新的申请"},"sound":"default","thread-id":"requests"},"path":"/contacts","c":"00000000-0000-0000-0000-000000000000"}`;
 const file = (n: number, inline: boolean) => ({ id: `00000000-0000-4000-8000-00000000000${n}`, name: inline ? `p${n}.png` : `f${n}.pdf`, size: 10, inline, mime: inline ? "image/png" : "application/pdf" });
 
 describe("the setting (GET / PATCH /api/me `notificationDetail`)", () => {
@@ -118,8 +118,8 @@ describe("what a message's push says", () => {
       await say(a, conversationId, "晚上七点 楼下见\n别迟到");
       expect(requests()).toHaveLength(1);
       got[d] = unbadged(requests()[0]!.body);
-      // Everything but the alert is as ever: the thread, the collapse id, `c`.
-      expect(requests()[0]!.headers["apns-collapse-id"]).toBe(conversationId);
+      // The thread and destination stay the same. No earlier message should be overwritten.
+      expect(requests()[0]!.headers["apns-collapse-id"]).toMatch(/^message:[\w-]{43}$/);
       expect(JSON.parse(got[d]!)).toMatchObject({ c: conversationId, aps: { "thread-id": conversationId, sound: "default" } });
     }
     expect(JSON.parse(got.full!).aps.alert).toEqual({ title: "Lin Xiaoyu", body: "晚上七点 楼下见 别迟到" });

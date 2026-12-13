@@ -11,7 +11,7 @@ import { toWireFor, type ReadConfig } from "../messages/read.ts";
 import { friendChatShapes, type FriendChatShape } from "../social/friend-chat.ts";
 import { canDirectSendMany, type DirectRefusal } from "../social/relations.ts";
 import { waitingSql, whispersFrom } from "../whispers/store.ts";
-import { attentionAfterSql } from "../conversations/attention.ts";
+import { attentionAfterSql, mutedSql } from "../conversations/attention.ts";
 import { readingSql, unreadTotal, type Reading } from "./unread.ts";
 import { wireWhispers, type WireOptions, type WireWhisper } from "../whispers/wire.ts";
 
@@ -80,6 +80,8 @@ export interface SyncConversation {
   attentionAfterSeq?: number;
   watchSeq?: number;
   unread: number;
+  muted?: true;
+  unreadMentions?: number;
   /** Direct chats: how far the other party has read; Agent conversations: how far the Agent has (it reads when it starts a reply). */
   peerReadSeq?: number;
   /**
@@ -209,6 +211,7 @@ async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whis
     joined_seq: string;
     seat_version: number;
     attention_after_seq: string;
+    muted: boolean;
     reading: Reading | null;
     agent_id: string | null;
     agent_paused: boolean | null;
@@ -232,7 +235,7 @@ async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whis
             ) end as gist_at,
             ac.agent_id, ag.paused as agent_paused, ag.deleted_at is not null as agent_deleted, agm.read_seq as agent_read_seq,
             me.joined_seq, coalesce((to_jsonb(me) ->> 'seat_version')::integer, 1) as seat_version,
-            ${attentionAfterSql("me")} as attention_after_seq,
+            ${attentionAfterSql("me")} as attention_after_seq, ${mutedSql("me")} as muted,
             ${counts ? "null" : `(${readingSql(config)})`} as reading,
             -- The caller's own whispers there that wait for an answer (open, offering a button; a found-elsewhere one neither
             -- told nor telling, with a hit left to read: whispers/store.ts), and nobody else's (owner_id is the reader).
@@ -317,6 +320,7 @@ async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whis
       ...(c.type === "agent" && c.gist_at != null ? { gistAt: Number(c.gist_at) } : {}),
       readSeq: Number(c.read_seq),
       unread: watching ? 0 : reading?.unread ?? 0,
+      ...(c.muted ? { muted: true as const, unreadMentions: watching ? 0 : reading?.mentions ?? 0 } : {}),
       ...(watching ? { watchSeq: reading?.latest ?? 0 } : {}),
       ...(c.type === "direct" && c.peer_read_seq !== null ? { peerReadSeq: Number(c.peer_read_seq) } : {}),
       ...(c.type === "agent" && c.agent_read_seq !== null ? { peerReadSeq: Number(c.agent_read_seq) } : {}),
