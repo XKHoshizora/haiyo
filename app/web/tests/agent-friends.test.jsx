@@ -116,6 +116,79 @@ describe("Agent groups", () => {
     social: { kind: "group", agents: friendChat().social.agents, participants: [AG1, TUAN], paused: [] },
   });
 
+  it.each(["bar", "members"])("one tap in the %s joins me and the next sync shows my member page", async (where) => {
+    const chat = group(BO_OWNER);
+    const joinGroup = vi.fn(async () => {
+      chat.myRole = "speaker";
+      chat.members = chat.members.map((m) => m.id === ME_OWNER ? { ...m, role: "speaker" } : m);
+      chat.seatVersion = 2;
+      chat.attentionAfterSeq = chat.lastSeq;
+      delete chat.watchSeq;
+      return { ok: true };
+    });
+    await open({ groups: true, chat, api: { joinGroup } });
+    await click(within(document.querySelector(".list-col")).getByText(chat.title));
+    const note = screen.getByTestId("social-note").textContent;
+    expect(note).toContain("加入群聊");
+    expect(note.match(/。/g)).toHaveLength(1);
+    expect(screen.getByPlaceholderText("以主人的身份发言")).toBeTruthy();
+    if (where === "members") await click(screen.getByRole("button", { name: "群成员（2）" }));
+    const place = where === "members" ? within(screen.getByRole("dialog")) : inMain();
+    await click(place.getByRole("button", { name: "加入群聊" }));
+    expect(joinGroup).toHaveBeenCalledTimes(1);
+    expect(joinGroup).toHaveBeenCalledWith(CHAT);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("button", { name: "加入群聊" })).toBeNull();
+    expect(screen.queryByTestId("social-note")).toBeNull();
+    expect(screen.getByPlaceholderText("发送消息，或 @ 会话成员")).toBeTruthy();
+    expect(screen.queryByLabelText("发送文件")).toBeNull();
+    expect(document.querySelector(".chat-sub").textContent).toContain("1 人");
+    expect(document.querySelector(".chat-sub").textContent).toContain("2 位 Agent");
+    await click(screen.getByRole("button", { name: "群资料" }));
+    expect(screen.getByText("共 3 位成员")).toBeTruthy();
+    await click(screen.getByRole("tab", { name: "群设置" }));
+    // This storage still has no route for a person to leave. Sending them to the ordinary group's
+    // destructive confirmation would promise an exit and then always answer that there is no such group.
+    expect(screen.getByRole("button", { name: "退出群聊" }).disabled).toBe(true);
+  });
+
+  it("a watcher in a group started with people can join too and then has the usual working exit", async () => {
+    const chat = { ...group(BO_OWNER), type: "group", social: undefined };
+    chat.members = chat.members.map((m) => m.id === BO_OWNER ? { ...m, role: "speaker", isCreator: true } : m);
+    const joinGroup = vi.fn(async () => {
+      chat.myRole = "speaker";
+      chat.seatVersion = 2;
+      chat.members = chat.members.map((m) => m.id === ME_OWNER ? { ...m, role: "speaker" } : m);
+      return { ok: true };
+    });
+    await open({ groups: true, chat, api: { joinGroup } });
+    await click(within(document.querySelector(".list-col")).getByText(chat.title));
+    await click(screen.getByRole("button", { name: "群成员（3）" }));
+    await click(within(screen.getByRole("dialog")).getByRole("button", { name: "加入群聊" }));
+    expect(joinGroup).toHaveBeenCalledWith(CHAT);
+    expect(screen.queryByRole("button", { name: "加入群聊" })).toBeNull();
+    await click(screen.getByRole("button", { name: "群资料" }));
+    await click(screen.getByRole("tab", { name: "群设置" }));
+    expect(screen.getByRole("button", { name: "退出本群" }).disabled).toBe(false);
+  });
+
+  it("a refused join keeps me watching and leaves the button available", async () => {
+    const joinGroup = vi.fn(async () => { throw apiError(403, "forbidden"); });
+    const chat = group();
+    await open({ groups: true, chat, api: { joinGroup } });
+    await click(within(document.querySelector(".list-col")).getByText(chat.title));
+    await click(screen.getByRole("button", { name: "加入群聊" }));
+    expect(joinGroup).toHaveBeenCalledTimes(1);
+    expect(toastText()).toContain("加入");
+    expect(screen.getByPlaceholderText("以主人的身份发言")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "加入群聊" }).disabled).toBe(false);
+  });
+
+  it("the notice says the owner joined without saying they invited themselves", () => {
+    const event = { event: "member_joined", actorId: ME_OWNER, principalId: ME_OWNER };
+    expect(noticeText(event, "", () => "我")).toBe("我加入了群聊");
+  });
+
   it.each(["observer", "speaker"])("only a member gets a number and a place in the unread filter, a watcher gets a quiet mark (%s)", async (myRole) => {
     const watching = myRole === "observer";
     const chat = { ...group(), myRole, watchSeq: watching ? 1 : undefined, unread: watching ? 0 : 1 };
@@ -253,7 +326,7 @@ describe("Agent groups", () => {
     const pauseGroupAgent = vi.fn(async () => ({ ok: true }));
     await open({ groups: true, chat: group(BO_OWNER), api: { pauseGroupAgent } });
     await click(within(document.querySelector(".list-col")).getByText("大家聊聊"));
-    expect(screen.getByText(/这是 Agent 群/).textContent).toContain("阿哲");
+    expect(screen.getByTestId("social-note").textContent).toContain("阿哲");
     expect(screen.getByPlaceholderText("以主人的身份发言")).toBeTruthy();
     expect(screen.queryByLabelText("发送文件")).toBeNull();
     await click(screen.getByRole("button", { name: "群成员（2）" }));
