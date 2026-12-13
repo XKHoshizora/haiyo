@@ -251,13 +251,14 @@ export function ChatView({ conv }) {
   const run = agentChat && !detached ? conv.run : null;
   // An external Agent's reply shows as being written only once its run is running (§2.5, `runActive`); its owner reads where it is meanwhile.
   const replying = isReplying(run, Boolean(agent?.external));
-  // Only the dedicated chat has a place. Keep one divider as it settles, and put it back beside the actual
-  // message when an older page arrives. A working line outside the page still has words on the replying row.
+  // Only the dedicated chat has a place. While the Agent tidies, the working line sits right above the reply being
+  // written — where the person is looking — and goes with a fade when tidying ends (owner, 2026-12-14). The settled
+  // line is at the actual place in the history, drawn quietly; it comes back beside its message when an older page arrives.
   const [divider, setDivider] = useState(null);
   const tidying = agentChat && replying && run?.tidyingAt;
   const [head, setHead] = useState(null);
   useRoomForGroupName(head, convTitle(state, conv), conv.avatar);
-  const gistAt = agentChat ? tidying || conv.gistAt : null;
+  const gistAt = agentChat ? conv.gistAt : null;
   // The service names the place by the owner's message a reply answered, and that reply is tidied with it. Draw the
   // line where the next exchange begins — after the Agent's lines that follow that message — so it never falls
   // between a question and its answer.
@@ -271,8 +272,7 @@ export function ChatView({ conv }) {
     }
     return last && last.seq >= gistAt ? last.id : null;
   }, [messages, gistAt]);
-  const gistState = tidying ? "working" : "done";
-  useGistFold(divider?.parentElement, divider, gistState);
+  useGistFold(divider?.parentElement, divider, tidying ? "working" : "done");
   const externalLine = externalRunLine(agent, run);
   // The header's Agent (mine, or the one I talk to in a social conversation) carries its mark when it is external (§3.5).
   const headAgentId = agentChat ? conv.agentId : isSocialConv(conv) && !isObserved(conv) ? socialEnds(state, conv).agentId : null;
@@ -822,7 +822,8 @@ export function ChatView({ conv }) {
               </li>
             )}
             {rows.flatMap(({ msg, whisper, bubble }) =>
-              bubble ? (
+              bubble ? [
+                tidying ? <GistDivider key="gist-working" state="working" agentName={agent?.name ?? convTitle(state, conv)} ref={setDivider} /> : null,
                 // One key wherever it is in the list: from written to finishing it is the same bubble, never made again.
                 <StreamBubble
                   key="stream-bubble"
@@ -833,12 +834,12 @@ export function ChatView({ conv }) {
                     revealedAll.current = { runId, done };
                   }}
                   onFinished={() => setFinish(null)}
-                />
-              ) : whisper ? (
+                />,
+              ] : whisper ? (
                 <Whisper key={`w:${whisper.id}`} whisper={whisper} conv={conv} />
               ) : [
                 <MessageItem key={msg.id} remote={remote} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={arrivals.get(msg.id) ?? null} pictureRedrawing={Boolean(msg.pictureFailed) && redrawing.has(`${msg.from}:${msg.pictureFor}`)} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : quote} onJump={jumpTo} />,
-                gistAfterId !== null && msg.id === gistAfterId ? <GistDivider key={`gist:${gistAt}`} state={gistState} agentName={agent?.name ?? convTitle(state, conv)} ref={setDivider} /> : null,
+                gistAfterId !== null && msg.id === gistAfterId ? <GistDivider key={`gist:${gistAt}`} state="done" agentName={agent?.name ?? convTitle(state, conv)} /> : null,
               ],
             )}
             {failedRun && <RunStatusLine key={failedRun.id} conv={conv} run={failedRun} />}

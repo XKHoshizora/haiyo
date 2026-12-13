@@ -133,20 +133,33 @@ describe("the owner's notice when others' use of my Agents reached my number tod
 });
 
 describe("the owner's place in the earlier conversation", () => {
-  it("shows a working line in the list, settles it and moves it when the next reply tidies again", async () => {
+  it("shows the working line right above the reply being written, takes it away when tidying ends, and keeps the settled line at its place", async () => {
     const { transport } = await openAgentChat();
     const activity = (activity, gistAt) => push(transport, { type: "run", conversationId: A1, run: runOf(R1, "running"), activity, gistAt });
+    const working = () => timeline().querySelector(".gist-divider[role=status]");
+    const settled = () => [...timeline().querySelectorAll(".gist-divider:not(.gist-leaving):not([role=status])")];
     await activity("gist", 1);
-    const line = () => timeline().querySelector(".gist-divider:not(.gist-leaving)");
-    expect(line().previousElementSibling.matches(".msg[data-msg]")).toBe(true);
-    expect(line().textContent).toContain("正在整理前面的对话");
+    // (Owner, 2026-12-14: where the person is looking — above the reply being written — never up in the history.)
+    expect(working().nextElementSibling.matches(".msg.streaming")).toBe(true);
+    expect(working().textContent).toContain("正在整理前面的对话");
     expect(timeline().textContent).toContain("正在整理前面的对话…");
+    expect(settled()).toHaveLength(0);
     await activity(null, 1);
-    expect(line().textContent).toContain("已经整理好啦");
+    expect(working()).toBeNull();
+    expect(settled()).toHaveLength(1);
+    expect(settled()[0].textContent).toContain("已经整理好啦");
+    expect(settled()[0].previousElementSibling.textContent.includes(BASE[0].text)).toBe(true);
+    // The next reply tidies again: the settled line stays where it was while the working one is above the reply.
     await activity("gist", 2);
-    expect(timeline().querySelectorAll(".gist-divider:not(.gist-leaving)")).toHaveLength(1);
+    expect(working().nextElementSibling.matches(".msg.streaming")).toBe(true);
+    expect(settled()).toHaveLength(1);
     await activity(null, 2);
-    expect(line().previousElementSibling.textContent.includes(BASE[1].text)).toBe(true);
+    expect(working()).toBeNull();
+    expect(settled()).toHaveLength(1);
+    // (The working line's ink is still fading in its own gap for a moment: step over it.)
+    let before = settled()[0].previousElementSibling;
+    while (before?.matches(".gist-leaving")) before = before.previousElementSibling;
+    expect(before.textContent.includes(BASE[1].text)).toBe(true);
     await messagePush(transport, wire(A1, 3, AG1, "三", { remembered: true }));
     expect(timeline().textContent).toContain("整理了前面的对话");
   });
