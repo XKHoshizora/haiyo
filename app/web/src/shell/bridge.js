@@ -17,8 +17,10 @@ export const HANDLED_EVENTS = Object.freeze(["pause", "resume", "open"]);
  * How long a request waits for its answer (ms); null: as long as the page lives. `push.register` has no limit of ours: the shell does not time
  * the system's question (its own 30 s start once permission is granted), and a limit here would lose a late "Allow". `photo.pick` waits while the
  * person looks through their photos: a long limit, only so that a shell that never answers does not hold the avatar editor's button for ever.
+ * Give `photo.save` the same ten minutes: the first tap can ask permission, and even after that a large original on a slow
+ * connection has to reach the phone before Photos can take it. This only frees the button if the shell never answers.
  */
-export const TIMEOUT_MS = Object.freeze({ default: 8_000, hello: 8_000, "push.register": null, "photo.pick": 10 * 60_000 });
+export const TIMEOUT_MS = Object.freeze({ default: 8_000, hello: 8_000, "push.register": null, "photo.pick": 10 * 60_000, "photo.save": 10 * 60_000 });
 
 /** A request that did not succeed: `code` is `unavailable` (no shell), `timeout`, or the shell's own word (`forbidden`, `malformed`, `unknown`) or `failed`. */
 export class ShellError extends Error {
@@ -243,6 +245,50 @@ export async function pickPhoto({ maxPixel = PICK_MAX_PIXEL } = {}) {
   } catch {
     return { fallback: true };
   }
+}
+
+// ───────── a picture to Photos (`photo.save`, docs/design/2026-12-13-photo-save-bridge.md)
+// Only where to find the picture goes over the bridge with its name and type. The shell fetches it with the web view's session:
+// even an original too large to hold twice on a phone can go straight to a file.
+const SAVE_NAME = /^[^./\\\u0000-\u001f\u007f][^/\\\u0000-\u001f\u007f]{0,254}$/;
+
+const SAVE_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
+const ATTACHMENT_ID = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
+const SAVE_PATH = new RegExp(`^/api/(?:attachments/${ATTACHMENT_ID}|pictures/${ATTACHMENT_ID}/original)$`);
+
+/**
+ * Just the two paths the viewer gets from api/routes.js, on the page's own HTTPS origin. Compare the spelling too: a URL
+ * parser alone would quietly drop a dot segment, or read a backslash as a slash. Neither, nor credentials, a query or a
+ * fragment, belongs to either link. The shell checks the absolute address again against its own idea of the app's origin.
+ */
+export function pictureAddress(raw) {
+  if (typeof raw !== "string") return null;
+  const { origin } = window.location;
+  const url = new URL(raw, origin);
+  if (url.protocol !== "https:" || url.origin !== origin || !SAVE_PATH.test(url.pathname)) return null;
+  const address = origin + url.pathname;
+  return raw === url.pathname || raw === address ? address : null;
+}
+
+/**
+ * Resolves with the shell's one word about the write, or `{ fallback: true }` (also for a refusal, a timeout or an error). Once a
+ * save was asked for, fallback means we cannot say it was saved: never start another download, as a late write may still succeed.
+ */
+export async function savePhoto(photo) {
+  try {
+    if (!shellOffers("photo.save")) return { fallback: true };
+    const { type, name } = photo;
+    const url = pictureAddress(photo.url);
+    if (!url || typeof name !== "string" || !name.trim() || !SAVE_NAME.test(name) || !SAVE_TYPES.has(type)) return { fallback: true };
+    const reply = await request("photo.save", { url, type, name });
+    if (reply && typeof reply === "object" && !Array.isArray(reply) && Object.keys(reply).length === 1) {
+      if (Object.hasOwn(reply, "saved") && reply.saved === true) return { saved: true };
+      if (Object.hasOwn(reply, "denied") && reply.denied === true) return { denied: true };
+    }
+  } catch {
+    // (Anything we could not read or send is the same as a shell that could not save.)
+  }
+  return { fallback: true };
 }
 
 // ───────── events

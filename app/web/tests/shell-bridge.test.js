@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// @vitest-environment-options {"url":"https://app.invalid/"}
 // The page's one client of the iOS shell's bridge (src/shell/bridge.js). The shell's README, "Bridge", is the contract.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HELLO, PICK_HELLO, installShell, jpegBase64 } from "./shell-fake.js";
@@ -358,6 +359,103 @@ describe("pickPhoto", () => {
     await vi.advanceTimersByTimeAsync(bridge.TIMEOUT_MS["photo.pick"]);
     expect(result).toEqual({ fallback: true });
     expect(shell.named("photo.pick")).toHaveLength(1);
+  });
+});
+
+describe("savePhoto", () => {
+  const id = "00000000-0000-4000-8000-000000000001";
+  const photo = { url: "/api/attachments/" + id, type: "image/jpeg", name: "picture.jpg" };
+  async function offering(reply) {
+    const shell = installShell({ hello: { ...HELLO, calls: ["photo.save"] } });
+    shell.replies["photo.save"] = reply;
+    await bridge.startShell();
+    return shell;
+  }
+
+  it("sends only the absolute address, type and file name for each kind of picture kept", async () => {
+    const shell = await offering({ saved: true });
+    for (const type of ["image/jpeg", "image/png", "image/webp", "image/gif"]) {
+      const url = type === "image/png" ? window.location.origin + "/api/pictures/" + id + "/original" : photo.url;
+      expect(await bridge.savePhoto({ ...photo, url, type, size: 90_000_000 })).toEqual({ saved: true });
+      const sent = shell.named("photo.save").at(-1).args;
+      expect(Object.keys(sent).length === 3 && sent.url === new URL(url, window.location.origin).href && sent.type === type && sent.name === photo.name).toBe(true);
+    }
+    expect(shell.named("photo.save")).toHaveLength(4);
+  });
+
+  it("only a plain denial means permission was refused", async () => {
+    await offering({ denied: true });
+    expect(await bridge.savePhoto(photo)).toEqual({ denied: true });
+  });
+
+  it("never gives a picture to a browser, a shell still to answer hello, or one that offers only the picker", async () => {
+    expect(await bridge.savePhoto(photo)).toEqual({ fallback: true });
+    const shell = installShell({ hello: PICK_HELLO });
+    expect(await bridge.savePhoto(photo)).toEqual({ fallback: true });
+    await bridge.startShell();
+    expect(await bridge.savePhoto(photo)).toEqual({ fallback: true });
+    expect(shell.named("photo.save")).toHaveLength(0);
+  });
+
+  it("believes neither a malformed answer nor a save or a denial with anything beside it", async () => {
+    const shell = await offering(undefined);
+    for (const reply of [undefined, null, [], true, {}, { saved: 1 }, { denied: false }, { saved: true, denied: true }, { denied: true, error: "busy" }, { saved: true, extra: 1 }, { error: "busy" }, { error: "download" }, { error: "unreadable" }, { error: "failed" }]) {
+      shell.replies["photo.save"] = reply;
+      expect(await bridge.savePhoto(photo)).toEqual({ fallback: true });
+    }
+  });
+
+  it("allows ten minutes for permission, a slow download and the write before giving up on a shell that never answers", async () => {
+    vi.useFakeTimers();
+    const shell = await offering(() => new Promise(() => {}));
+    const pending = bridge.savePhoto(photo);
+    let answered = false;
+    pending.then(() => { answered = true; });
+    await vi.advanceTimersByTimeAsync(10 * 60_000 - 1);
+    expect(answered).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await pending).toEqual({ fallback: true });
+    expect(shell.named("photo.save")).toHaveLength(1);
+  });
+
+  it("checks the file name and the type before giving the shell an address", async () => {
+    const shell = await offering({ saved: true });
+    for (const bad of [
+      { name: "" }, { name: "../file.jpg" }, { name: "a\\b.jpg" }, { name: ".hidden.jpg" }, { name: "a\n.jpg" }, { name: 1 }, { name: "a".repeat(256) },
+      { type: "image/svg+xml" }, { type: ["image/jpeg"] }, { type: null }, { type: undefined }, { type: "IMAGE/PNG" }, { type: "text/plain" },
+    ]) {
+      expect(await bridge.savePhoto({ ...photo, ...bad })).toEqual({ fallback: true });
+    }
+    expect(shell.named("photo.save")).toHaveLength(0);
+  });
+
+  it("only accepts the viewer's two addresses on this site's own secure origin", async () => {
+    const shell = await offering({ saved: true });
+    const path = photo.url;
+    const { origin, host } = window.location;
+    for (const url of [
+      undefined, null, {}, [path], "", "blob:" + origin + path, "data:image/png,", "http://" + host + path,
+      "https://other.invalid" + path, "https://" + host + ".other.invalid" + path, "https://" + host + ":444" + path,
+      "https://user@" + host + path, "//" + host + path, path + "?download", path + "#", path + "/", path + "/file",
+      "/api/attachments/", "/api/attachments/bad", "/api/pictures/" + id, "/api/pictures/" + id + "/redraw",
+      "/api/attachments/" + id + "%2Fother", "/api/attachments/" + id + "%5cother", "/api/attachments/" + id + "/original",
+      "/api/other/.." + path, "/%2e" + path, "/api\\attachments/" + id, path + "\n", "/api/me", "/",
+    ]) {
+      expect(await bridge.savePhoto({ ...photo, url })).toEqual({ fallback: true });
+    }
+    expect(shell.named("photo.save")).toHaveLength(0);
+  });
+
+  it("even a path on the page itself is refused when the page is served over HTTP", async () => {
+    const shell = await offering({ saved: true });
+    const here = window.location.href;
+    try {
+      globalThis.jsdom.reconfigure({ url: "http://app.invalid/" });
+      expect(await bridge.savePhoto(photo)).toEqual({ fallback: true });
+    } finally {
+      globalThis.jsdom.reconfigure({ url: here });
+    }
+    expect(shell.named("photo.save")).toHaveLength(0);
   });
 });
 
