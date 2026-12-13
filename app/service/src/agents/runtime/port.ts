@@ -25,6 +25,10 @@ export interface Prepared {
    * the record until the worker opens the first stream. Neither the record nor those facts go on the request.
    */
   readonly diagnostics?: { record: RunDiagnostics; entries: number; drawing: "unavailable" | "removed_for_room" | "offered" };
+  /** Only for an estimated provider window. Rebuild on the admitted inputs, once, before anything
+   * starts. The smaller plan alone can teach a size, and only after its first request finishes. */
+  readonly retryWindow?: () => Promise<Prepared | RunEnd | null>;
+  readonly windowWorked?: () => void;
   /** Holds a provider's key in plaintext: hand it to the gateway and nowhere else. Never carries `tools` itself. */
   readonly call: Omit<ModelCall, "signal">;
   /**

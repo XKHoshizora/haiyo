@@ -3,7 +3,7 @@ import { DEFAULT_TOOLS, type ToolsConfig } from "../../config.ts";
 import { LookedUp, type LookupFields } from "../../messages/lookups.ts";
 import { isCount } from "../../metering/prices.ts";
 import { estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weightWithin } from "../../metering/tokens.ts";
-import { mayThink, ModelError, type ModelCall, type ModelEvent, type ModelGateway, type ToolCall, type ToolResult } from "../../models/gateway.ts";
+import { InputTooLong, mayThink, ModelError, type ModelCall, type ModelEvent, type ModelGateway, type ToolCall, type ToolResult } from "../../models/gateway.ts";
 import { cleanModelText, hasVisibleText } from "../../schemas.ts";
 import { creditAfterCut, cutResult, FINAL_LINE, fitsSchema, isRefusal, LoopGuard, OVER_CAP, REPEATED, UNUSABLE, withFinalLine } from "./loop.ts";
 import {
@@ -162,6 +162,8 @@ interface Round {
   said: boolean;
   /** The gateway made this round's request again without an earlier reply's replayed tool use (`replay_lowered`). */
   lowered?: boolean;
+  /** A positive refusal before the gateway emitted anything, including reasoning or a tool call. */
+  inputTooLong?: true;
 }
 
 /**
@@ -379,6 +381,9 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     shutdown.addEventListener("abort", onShutdown, { once: true });
     if (shutdown.aborted) interrupt("shutdown");
     if (port.shouldStop(run)) interrupt("stop");
+    // Rebuilding a refused call used some of the reply's time. A zero-delay timer would still allow
+    // the gateway to dispatch before the next turn of the event loop.
+    if (timeoutMs <= 0) interrupt("timeout");
 
     let finished: Finished | null = null;
     let failure: RunErrorCode | null = null;
@@ -388,11 +393,14 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     let sent: boolean | undefined;
     let spoke = false;
     let lowered = false;
+    let started = false;
+    let inputTooLong = false;
     try {
       if (why === null) {
         opened = true;
         stream = models.stream({ ...request, signal: controller.signal }, first ? (tools) => { sent = tools; } : undefined);
         for await (const event of stream) {
+          started = true;
           if (event.type === "finish") {
             const { usage, truncated, toolCalls, assistant } = event;
             finished = { usage, truncated, toolCalls, assistant, toolsRefused: event.toolsRefused === true };
@@ -421,6 +429,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       }
     } catch (err) {
       if (why === null) {
+        inputTooLong = !started && err instanceof InputTooLong;
         failure = err instanceof ModelError ? err.code : "provider_unavailable";
         // A failure the upstream reported usage for (`thinking_exhausted`: the model did finish) is charged that usage.
         if (err instanceof ModelError && err.usage) finished = { usage: err.usage, truncated: true, toolCalls: [], assistant: [], toolsRefused: false };
@@ -451,7 +460,10 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       record.tool_rounds = 0;
       record.plain_fallback = false;
     }
-    return { finished, failure, ...(status === undefined ? {} : { status }), why: why as Interruption | null, opened, said: spoke, ...(lowered ? { lowered } : {}) };
+    return {
+      finished, failure, ...(status === undefined ? {} : { status }), why: why as Interruption | null, opened, said: spoke,
+      ...(lowered ? { lowered } : {}), ...(inputTooLong ? { inputTooLong: true as const } : {}),
+    };
   }
 
   /**
@@ -738,12 +750,41 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       return finish(run, BUSY, null, NOTHING);
     }
     if (isRunEnd(prepared)) return finish(run, prepared, null, NOTHING);
-    if (prepared.tools.length > 0 && prepared.toolRun !== null) return toolReply(run, prepared, prepared.toolRun, shutdown);
+    return answer(run, prepared, shutdown, Date.now());
+  }
+
+  /**
+   * A refused first request has produced no events, no usage and no tool work. Discard its empty stream
+   * and start the reply on the smaller plan, which may offer a different set of tools. Keep the original
+   * clocks and admission. Returning through this same path a second time cannot ask for another plan.
+   */
+  async function retryWindow(run: RunTicket, prepared: Prepared, shutdown: AbortSignal, start: number): Promise<boolean> {
+    if (!prepared.retryWindow || shutdown.aborted || port.shouldStop(run)) return false;
+    let smaller;
+    try {
+      smaller = await prepared.retryWindow();
+    } catch {
+      if (shutdown.aborted) await release(run);
+      else await finish(run, BUSY, null, NOTHING);
+      return true;
+    }
+    if (!smaller) return false;
+    if (isRunEnd(smaller)) await finish(run, smaller, null, NOTHING);
+    else await answer(run, smaller, shutdown, start, true);
+    return true;
+  }
+
+  async function answer(run: RunTicket, prepared: Prepared, shutdown: AbortSignal, start: number, retried = false): Promise<void> {
+    if (prepared.tools.length > 0 && prepared.toolRun !== null) return toolReply(run, prepared, prepared.toolRun, shutdown, start, retried);
 
     // A reply that offers no tools: one call, as before tools existed.
     const out = new ReplyStream((delta) => port.emit(run, delta));
     // Its one call: within a reply's time, or, to a model that may think, only within the far ceiling.
-    const round = await call(run, prepared.call, (kind, delta) => out.add(kind, delta), shutdown, mayThink(prepared.call) ? ceilingMs : opts.runTimeoutMs, prepared.diagnostics);
+    const limit = mayThink(prepared.call) ? ceilingMs : opts.runTimeoutMs;
+    const remaining = retried ? Math.max(0, start + limit - Date.now()) : limit;
+    const round = await call(run, prepared.call, (kind, delta) => out.add(kind, delta), shutdown, remaining, prepared.diagnostics);
+    if (!retried && round.inputTooLong && (await retryWindow(run, prepared, shutdown, start))) return;
+    if (round.finished && !round.failure) prepared.windowWorked?.();
     const usage = round.finished?.usage ?? null;
     // A call never made (a stop or pause landed between `begin` and it) costs nothing, not even its input.
     const fallback = round.opened ? { inputChars: prepared.inputChars, outputChars: out.outputChars() } : NOTHING;
@@ -798,7 +839,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
    * at the model's ratio — no tools for a round whose upstream refused them; what it wrote, its calls included); a round
    * that failed counts only the usage its upstream reported. Only counts and outcome classes are logged.
    */
-  async function toolReply(run: RunTicket, prepared: Prepared, bounds: ToolRun, shutdown: AbortSignal): Promise<void> {
+  async function toolReply(run: RunTicket, prepared: Prepared, bounds: ToolRun, shutdown: AbortSignal, start: number, retried: boolean): Promise<void> {
     const limits = opts.tools ?? DEFAULT_TOOLS;
     /**
      * The reply's time. A model that cannot be thinking: `runTimeoutMs` in all, each call also within a call's time. A
@@ -806,8 +847,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
      * `deadline` then bounds its tools' time alone — the time each call took is given back to it.
      */
     const patient = mayThink(prepared.call);
-    let deadline = Date.now() + limits.runTimeoutMs;
-    const ceiling = Date.now() + ceilingMs;
+    let deadline = start + limits.runTimeoutMs;
+    const ceiling = start + ceilingMs;
     const timeUp = (): boolean => Date.now() >= deadline || (patient && Date.now() >= ceiling);
     const tools = [...prepared.tools];
     // The ordinary call, made once after a later round its upstream refused: no tools, so the text for going without
@@ -942,6 +983,10 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         Math.max(0, patient ? ceiling - Date.now() : Math.min(opts.runTimeoutMs, deadline - Date.now())),
         diagnostics?.shown_entries === null ? prepared.diagnostics : undefined,
       );
+      if (!plain && steps.length === 0) {
+        if (!retried && round.inputTooLong && (await retryWindow(run, prepared, shutdown, start))) return;
+        if (round.finished && !round.failure) prepared.windowWorked?.();
+      }
       if (patient) deadline += Date.now() - calledAt;
       const { finished } = round;
       // A stop can still win after the hold, even inside call(). Count only what actually opened, once per worker
