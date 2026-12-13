@@ -170,6 +170,29 @@ function finishable(reply, stream) {
   return stored.length >= streamed.length && stored.startsWith(streamed);
 }
 
+/**
+ * On a phone, a group's picture above its conversation steps aside when the whole name cannot be shown beside it (owner,
+ * 2026-12-13); the name then has that room. Everywhere else, and whenever the name fits, the picture stays. Measured with the
+ * picture in place, on each change of the name, the picture or the header's width; nothing is stored.
+ */
+function useRoomForGroupName(head, title, picture) {
+  useLayoutEffect(() => {
+    if (!head) return undefined;
+    const fit = () => {
+      const pic = head.querySelector(':scope > [aria-label="群头像"]');
+      const name = head.querySelector(".chat-title h2");
+      if (!pic || !name) return;
+      pic.style.display = "";
+      const phone = typeof window.matchMedia === "function" && window.matchMedia("(max-width: 860px)").matches;
+      if (phone && (name.scrollHeight > name.clientHeight + 1 || name.scrollWidth > name.clientWidth + 1)) pic.style.display = "none";
+    };
+    fit();
+    const watch = typeof ResizeObserver === "function" ? new ResizeObserver(fit) : null;
+    watch?.observe(head);
+    return () => watch?.disconnect();
+  }, [head, title, picture]);
+}
+
 export function ChatView({ conv }) {
   const { state, dispatch, actions } = useStore();
   const phone = usePhone();
@@ -232,6 +255,8 @@ export function ChatView({ conv }) {
   // message when an older page arrives. A working line outside the page still has words on the replying row.
   const [divider, setDivider] = useState(null);
   const tidying = agentChat && replying && run?.tidyingAt;
+  const [head, setHead] = useState(null);
+  useRoomForGroupName(head, convTitle(state, conv), conv.avatar);
   const gistAt = agentChat ? tidying || conv.gistAt : null;
   const gistState = tidying ? "working" : "done";
   useGistFold(divider?.parentElement, divider, gistState);
@@ -679,15 +704,13 @@ export function ChatView({ conv }) {
 
   return (
     <section className={`chat${dropping ? " dropping" : ""}`} aria-label={convTitle(state, conv)} {...dropHandlers}>
-      <header className="chat-head">
+      <header className="chat-head" ref={setHead}>
         <IconBtn label="返回列表" className="only-mobile" onClick={up}><ChevronLeft size={22} /></IconBtn>
-        {/* An Agent's avatar with a look (形象) is the button that opens it large; a person's is drawn as it is. A group's
-            picture is not drawn above its conversation (owner, 2026-12-13): the list and 群资料 show it, and the room goes to the name. */}
-        {["human", "agent"].includes(pictureConv(state, conv).type) && (
-          <LookAvatarButton agentId={lookAgentOf(state, conv)}>
-            <ConvAvatar conv={pictureConv(state, conv)} size={56} />
-          </LookAvatarButton>
-        )}
+        {/* An Agent's avatar with a look (形象) is the button that opens it large; anything else is drawn as it is.
+            (On a phone a group's picture steps aside when its name would not fit beside it: `useRoomForGroupName`.) */}
+        <LookAvatarButton agentId={lookAgentOf(state, conv)}>
+          <ConvAvatar conv={pictureConv(state, conv)} size={56} />
+        </LookAvatarButton>
         <div className="chat-title">
           <h2>
             {convTitle(state, conv)}

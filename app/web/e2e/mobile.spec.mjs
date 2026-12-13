@@ -1006,9 +1006,16 @@ test("ui2 B, C, F, M: the tab pages sit on the page itself, the detail pages scr
   expect(metrics.pad).toBeGreaterThanOrEqual(28);
   await polishShot(page, "ui2-memory-bottom");
   await page.getByRole("button", { name: /^返回/ }).first().click();
-  // M: a group's picture is not drawn above its conversation (owner, 2026-12-13): the name has the room.
+  // M: the composite picture in the header has its three members inside its own box.
   const chat = await openChat(page, title);
-  await expect(chat.locator(".chat-head .group-avatar, .chat-head .group-picture")).toHaveCount(0);
+  const box = await chat.locator(".chat-head .group-avatar").boundingBox();
+  for (const member of await chat.locator(".chat-head .group-avatar > .avatar").all()) {
+    const m = await member.boundingBox();
+    expect(m.x).toBeGreaterThanOrEqual(box.x - 2);
+    expect(m.y).toBeGreaterThanOrEqual(box.y - 2);
+    expect(m.x + m.width).toBeLessThanOrEqual(box.x + box.width + 2);
+    expect(m.y + m.height).toBeLessThanOrEqual(box.y + box.height + 2);
+  }
   await polishShot(page, "ui2-group-header");
 });
 
