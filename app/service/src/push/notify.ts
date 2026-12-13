@@ -848,15 +848,20 @@ export function createNotifier(deps: NotifierDeps): Notifier {
 
   const messagesOut = new Map<string, Prepared<MessageTarget>>();
   const pushMessages = pushesOf(MESSAGE_PUSH, messagesOut);
-  // A phone can be waiting for a place in the sender when its person leaves. The membership event
-  // includes the people who just lost their seats. Replace the pending number as for a newer message,
+  // A phone can be waiting for a place in the sender when its person leaves or changes seats. Refresh
+  // only those people — never everyone else in the conversation, or three waiting phones would exhaust
+  // BADGE_COUNTS_MAX and strip later phones' badges — and skip entries still probing (not prepared yet:
+  // their own prepare() reads the post-change number once the probe ends). Replace the pending number
   // once per person across phones. Never withdraw the alert, start another one or make a send wait.
-  const offMembership = deps.conversations.onMembershipChanged((id, people) => {
-    if (messagesOut.size === 0 || !ready()) return;
-    const affected = new Set(people);
+  const offMembership = deps.conversations.onMembershipChanged((id, _people, seatChanged) => {
+    if (messagesOut.size === 0 || !ready() || seatChanged.length === 0) return;
+    const conv = id.toLowerCase();
+    const affected = new Set(seatChanged.map((p) => p.toLowerCase()));
     const badgeOf = badgesOf();
     for (const entry of messagesOut.values()) {
-      if (entry.t.conversationId === id && affected.has(entry.t.principalId)) entry.latest = badgeOf(entry.t.principalId);
+      if (entry.t.conversationId === conv && entry.latest !== undefined && affected.has(entry.t.principalId)) {
+        entry.latest = badgeOf(entry.t.principalId);
+      }
     }
   });
   const pushRequests = pushesOf(REQUEST_PUSH);

@@ -2,7 +2,7 @@ import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import type { StoredMessage } from "../messages/model.ts";
 
 export type MessagesListener = (messages: StoredMessage[]) => void | Promise<void>;
-export type MembershipListener = (conversationId: string, principalIds: string[]) => void | Promise<void>;
+export type MembershipListener = (conversationId: string, principalIds: string[], seatChanged: string[]) => void | Promise<void>;
 
 /** What a committed write announces. */
 export interface Change {
@@ -11,8 +11,10 @@ export interface Change {
   /**
    * Conversations whose members, title, creator, open state or sendability changed, each with everyone
    * affected: members before and after the change (so someone who just left is included).
+   * `seatChanged`: only the people who left or changed seats (whose app-icon number may have changed);
+   * absent when nobody's seat ended or changed (joins, renames, avatar swaps, sendability flips).
    */
-  conversations: Array<{ conversationId: string; principalIds: string[] }>;
+  conversations: Array<{ conversationId: string; principalIds: string[]; seatChanged?: string[] }>;
 }
 
 /** Per-app registry of conversation listeners (on `Deps`), in the style of `SocialEvents`. */
@@ -44,14 +46,14 @@ function listeners<A extends unknown[]>(label: string) {
 
 export function createConversationEvents(): ConversationEvents {
   const messages = listeners<[StoredMessage[]]>("messages");
-  const membership = listeners<[string, string[]]>("membership");
+  const membership = listeners<[string, string[], string[]]>("membership");
   return {
     onMessages: messages.on,
     onMembershipChanged: membership.on,
     publish(change, log) {
       // Each listener gets its own arrays, so one cannot disturb what the next one sees.
       if (change.messages.length > 0) messages.emit(log, () => [[...change.messages]]);
-      for (const c of change.conversations) membership.emit(log, () => [c.conversationId, [...c.principalIds]]);
+      for (const c of change.conversations) membership.emit(log, () => [c.conversationId, [...c.principalIds], [...(c.seatChanged ?? [])]]);
     },
   };
 }

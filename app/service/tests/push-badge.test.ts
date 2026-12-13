@@ -180,12 +180,95 @@ describe("part 2: every alert carries the number", () => {
     expect(await Promise.all(numbers)).toEqual([2]);
     // This notifier listens on its own bus. Give it the same after-commit membership change as the app's.
     expect((await api(app, a, "DELETE", `/api/conversations/${g}/members/${b.id}`)).status).toBe(200);
-    events.publish({ messages: [], conversations: [{ conversationId: g, principalIds: [a.id, b.id, c.id] }] }, app.log);
+    events.publish({ messages: [], conversations: [{ conversationId: g, principalIds: [a.id, b.id, c.id], seatChanged: [b.id] }] }, app.log);
     await Promise.all(numbers);
     gate.resolve();
     await n.idle();
     expect(to(token).map((r) => badgeOf(r.body))).toEqual([1]);
     expect(n.flush()).toMatchObject({ sent: 1, stale: 0 });
+  });
+
+  test("with three phones waiting in one conversation, a rename or one departure refreshes only the leaver and keeps every phone's badge", async () => {
+    const a = await signUp(app, "bd_three_a");
+    const b = await signUp(app, "bd_three_b");
+    const c = await signUp(app, "bd_three_c");
+    const d = await signUp(app, "bd_three_d");
+    const g = await group(app, a, "群聊", [b, c, d]);
+    const tb = await phone(b);
+    const tc = await phone(c);
+    const td = await phone(d);
+    const dSession = (await db.query<{ session_id: string }>("select session_id from push_devices where token = $1", [td])).rows[0]!.session_id;
+    const dAsked = deferred<void>();
+    const dProbe = deferred<boolean>();
+    const gate = deferred<void>();
+    let waiting = 0;
+    const allWaiting = deferred<void>();
+    const sent = new Map<string, string | null>();
+    const asked: string[] = [];
+    const numbers: Promise<number>[] = [];
+    let holdRefresh = false;
+    const heldRefreshes: Array<() => void> = [];
+    hook = async () => ({ outcome: "sent" });
+    const n = createNotifier({
+      db,
+      apns: {
+        send: async (x) => {
+          if (++waiting === 3) allWaiting.resolve();
+          await gate.promise;
+          sent.set(x.token, typeof x.payload === "function" ? await x.payload() : x.payload);
+          return { outcome: "sent" };
+        },
+        close: async () => {},
+      },
+      presence: {
+        hasSocketFor: (s) => s === dSession,
+        probe: () => (dAsked.resolve(), dProbe.promise),
+      },
+      conversations: app.deps.conversations,
+      log: app.log,
+      missing: [],
+      malformed: [],
+      links: true,
+      everyMs: 0,
+      read: app.deps.config,
+      unreadTotal: (p) => {
+        asked.push(p);
+        const read = () => unreadTotal(db, p, app.deps.config).then((x) => x.total);
+        const r = holdRefresh
+          ? new Promise<void>((resolve) => heldRefreshes.push(resolve)).then(read)
+          : read();
+        numbers.push(r);
+        return r;
+      },
+    });
+    owned.push(n);
+    expect((await api(app, a, "POST", `/api/conversations/${g}/messages`, { text: "1", clientTxn: `bd${++txn}` })).status).toBe(201);
+    await dAsked.promise;
+    await vi.waitFor(() => expect(waiting).toBe(2));
+    await Promise.all(numbers);
+    await new Promise((r) => setImmediate(r));
+    dProbe.resolve(false);
+    await allWaiting.promise;
+    await Promise.all(numbers);
+    await new Promise((r) => setImmediate(r));
+    asked.length = 0;
+
+    holdRefresh = true;
+    // A rename changes nobody's seat: no phone is refreshed.
+    expect((await api(app, a, "PATCH", `/api/conversations/${g}`, { title: "改名" })).status).toBe(200);
+    expect(asked).toEqual([]);
+    // Removing d refreshes only d, never b or c (which would otherwise exhaust BADGE_COUNTS_MAX and strip d's badge).
+    expect((await api(app, a, "DELETE", `/api/conversations/${g}/members/${d.id}`)).status).toBe(200);
+    expect(asked).toEqual([d.id]);
+    for (const release of heldRefreshes.splice(0)) release();
+    await Promise.all(numbers);
+    await new Promise((r) => setImmediate(r));
+    gate.resolve();
+    await n.idle();
+    await app.push.idle();
+    expect(badgeOf(sent.get(tb)!)).toBe(1);
+    expect(badgeOf(sent.get(tc)!)).toBe(1);
+    expect(badgeOf(sent.get(td)!)).toBe(0);
   });
 
   test("a read while a group alert waits for the sender cancels it even without a presence probe", async () => {
