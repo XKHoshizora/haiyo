@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NEW_MARK, NOBODY, PICK } from "../src/agents/proactive/candidates.ts";
 import { decideProactive } from "../src/agents/proactive/decide.ts";
 import { createGroup } from "../src/conversations/groups.ts";
+import { insertMessage } from "../src/messages/model.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -108,17 +109,58 @@ describe("when a group gains its Agents", () => {
     expect(judge.calls.some((call) => call.questions.some((q) => q.key.startsWith("ask_")))).toBe(true);
   });
 
-  it("a person seated as a member leaves nobody as an answer even after the same notices arrive again", async () => {
+  // Bring the stored time forward instead of sleeping or replacing the worker's own clock. The wait
+  // starts at the creation, even when the two questions took time, and no replay gets a fresh draw.
+  const due = async (id: string) => (await db.query<{ at: Date; seconds: number }>(
+    `select r.not_before as at, extract(epoch from r.not_before - c.created_at)::float8 as seconds
+       from conversations c join agent_runs r on r.conversation_id = c.id where c.id = $1`, [id],
+  )).rows[0];
+  const arrive = (id: string) => db.query("update agent_runs set not_before = now() - interval '1 second' where conversation_id = $1 and not_before is not null", [id]);
+
+  it("with a person seated the maker's chosen Agent waits one to three minutes from creation and a replay never redraws the wait", async () => {
     const owner = await person(), other = await mixed(owner);
     const a = await agent(owner), b = await agent(owner);
     const { change, conversationId: id } = await db.tx((t) => createGroup(t, owner.id, "g", [other.id], [a.id, b.id], true));
+    judge.answer((state, questions) => byName(judge.calls.length === 1 ? {} : { [b.name]: 1 })(state, questions));
+    let at;
     for (const pass of [1, 2]) {
       app.deps.conversations.publish(change, app.log);
       await idle();
-      expect(judge.calls.length, String(pass)).toBe(1);
+      expect(judge.calls.length, String(pass)).toBe(2);
+      expect(await runs(id)).toEqual(oneRun(b, 3));
+      const turn = (await due(id))!;
+      expect(turn.seconds).toBeGreaterThanOrEqual(60);
+      expect(turn.seconds).toBeLessThanOrEqual(180);
+      if (pass === 1) at = turn.at;
+      else expect(turn.at).toEqual(at);
+      expect(await app.agentWorker.runOnce()).toBe(false);
     }
     expect(judge.calls[0]!.state.includes(other.handle)).toBe(true);
-    expect(await runs(id)).toEqual([]);
+    await arrive(id);
+    await posted(id, b, 0);
+  });
+
+  it.each(["person", "Agent"])("a %s spoke while the maker's Agent waited so the opening vanishes without a call or a notice", async (who) => {
+    const owner = await person(), other = await mixed(owner);
+    const a = await agent(owner), b = await agent(owner, false);
+    const id = await group(owner, [a, b], other);
+    expect(await runs(id)).toEqual(oneRun(a, 3));
+    expect(judge.calls.length).toBe(1);
+    await db.tx((t) => insertMessage(t, id, who === "person" ? other.id : b.id, "text", { text: next() }, null));
+    await arrive(id);
+    await app.agentWorker.runOnce();
+    expect(gateway.calls.length).toBe(0);
+    expect((await db.query("select 1 from messages where conversation_id = $1 and seq > 4", [id])).rowCount).toBe(0);
+    expect((await db.query("select 1 from agent_runs where conversation_id = $1 and status in ('queued', 'running')", [id])).rowCount).toBe(0);
+  });
+
+  it("a notice during the wait is no person's or Agent's word", async () => {
+    const owner = await person(), other = await mixed(owner), a = await agent(owner);
+    const id = await group(owner, [a], other);
+    expect(await runs(id)).toEqual(oneRun(a, 2));
+    await db.tx((t) => insertMessage(t, id, other.id, "system", { event: "group_renamed" }, null));
+    await arrive(id);
+    await posted(id, a, 0);
   });
 
   it("an Agent in a group with people can open on creation and a later join gives another Agent the same opportunity", async () => {
@@ -164,13 +206,13 @@ describe("when a group gains its Agents", () => {
     expect((await runs(id)).some((r) => r.agent_id === c.id)).toBe(true);
   });
 
-  it("two workers racing the same notice and a later replay share one question even when nobody replies", async () => {
+  it("two workers racing the same notice and a later replay share one question and one waiting opening", async () => {
     const owner = await person(), other = await mixed(owner), a = await agent(owner);
     const { conversationId: id } = await db.tx((t) => createGroup(t, owner.id, "g", [other.id], [a.id], true));
     await Promise.all([decide(id, 2), decide(id, 2)]);
     await decide(id, 2);
     expect(judge.calls.length).toBe(1);
-    expect(await runs(id)).toEqual([]);
+    expect(await runs(id)).toEqual(oneRun(a, 2));
   });
 
   it("only the maker's able Agents enter one further Choice and the top option wins even below the ordinary threshold", async () => {
@@ -233,7 +275,7 @@ describe("when a group gains its Agents", () => {
     const { conversationId: id } = await db.tx((t) => createGroup(t, owner.id, "g", [], [a.id, b.id], true));
     const ask = judge.ask;
     vi.spyOn(judge, "ask").mockImplementationOnce(async (...args) => {
-      await db.query("update conversations set seq = seq + 1 where id = $1", [id]);
+      await db.tx((t) => insertMessage(t, id, owner.id, "text", { text: next() }, null));
       return ask(...args);
     });
     await decide(id, 2);
@@ -251,7 +293,13 @@ describe("without a configured decision model", () => {
   it("the first able Agent in selection order opens a new group with only watchers", async () => {
     const owner = await signUp(app, next());
     const agents = [];
-    for (const proactive of [false, true, true]) agents.push(await mustCreateAgent(app, owner, { proactive, model }));
+    // A switch already on survives a missing judge. The settings route rightly refuses turning
+    // it on *after* that loss, so reproduce the earlier state without changing the route.
+    for (const proactive of [false, true, true]) {
+      const made = await mustCreateAgent(app, owner, { model });
+      if (proactive) await db.query("update agents set proactive = true where principal_id = $1", [made.id]);
+      agents.push(made);
+    }
     const made = await api(app, owner, "POST", "/api/conversations", { title: "g", memberIds: [], agentIds: agents.map((m) => m.id) });
     expect(made.status).toBe(201);
     await app.deps.proactive?.idle();
