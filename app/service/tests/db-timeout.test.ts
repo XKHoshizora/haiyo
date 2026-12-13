@@ -29,7 +29,15 @@ describe("the pool's statement timeout (DB_STATEMENT_TIMEOUT_MS)", () => {
     } finally {
       for (const c of clients) c.release();
     }
-    await expect(db.query("select pg_sleep($1)", [(POOL_MS + 300) / 1000])).rejects.toMatchObject({ code: "57014" });
+    // A sleep ends on its own. If the server is busy when the timeout falls due, the sleep too can be over by the
+    // time it runs again. Hold the table on another connection until the statement has ended: even with no rows to
+    // read, the select cannot finish first. Check Postgres's cancellation itself, before any route translates it.
+    const unlock = await lockTable("principals", "access exclusive");
+    try {
+      await expect(db.query("select 1 from principals limit 1")).rejects.toMatchObject({ code: "57014" });
+    } finally {
+      await unlock();
+    }
   });
 
   it("a route whose statement runs over it answers 503 busy, and the next request is served", async () => {
