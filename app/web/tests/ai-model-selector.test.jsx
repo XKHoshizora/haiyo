@@ -158,6 +158,8 @@ describe("the site's mark and a provider's", () => {
     ["Google Vertex AI", "vertexai"], ["Vertex AI", "vertexai"], ["Amazon Bedrock", "bedrock"], ["AWS Bedrock", "bedrock"],
     ["AWS", "aws"], ["Amazon Web Services", "aws"], ["NVIDIA", "nvidia"], ["Cloudflare Workers AI", "workersai"],
     ["Workers AI", "workersai"], ["Cloudflare", "cloudflare"], ["Ollama", "ollama"], ["LM Studio", "lmstudio"],
+    ["阿里云百炼", "qwen"], ["百炼", "qwen"], ["千问", "qwen"], ["通义千问", "qwen"], ["阿里千问", "qwen"], ["Bailian", "qwen"],
+    ["Alibaba Cloud Model Studio", "qwen"], ["Qianwen", "qwen"], ["DashScope", "qwen"],
   ])("recognises a provider named %s with or without 我的", (name, brand) => {
     expect(providerBrandOf(name)).toBe(brand);
     expect(providerBrandOf(`我的：${name} 官方`)).toBe(brand);
@@ -224,6 +226,10 @@ describe("an official provider's address", () => {
     expect(brandOfAddress("https://api.openai.com/v1")).toBe("openai");
     expect(brandOfAddress("https://api.deepseek.com")).toBe("deepseek");
     expect(brandOfAddress("https://dashscope.aliyuncs.com/compatible-mode/v1")).toBe("qwen");
+    // (Owner, 2026-12-14: a 阿里云百炼 workspace address showed only 「阿」.)
+    expect(brandOfAddress("https://ws-abc123.cn-beijing.maas.aliyuncs.com/compatible-mode/v1")).toBe("qwen");
+    expect(brandOfAddress("https://api.qianwenai.com/v1")).toBe("qwen");
+    expect(brandOfAddress("https://oss-cn-beijing.aliyuncs.com/v1")).toBeNull();
     expect(brandOfAddress("https://eu.api.openai.com/v1")).toBe("openai");
     expect(brandOfAddress("https://api.openai.com.evil.example/v1")).toBeNull();
     expect(brandOfAddress("https://relay.example.com/v1")).toBeNull();

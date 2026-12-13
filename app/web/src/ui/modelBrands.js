@@ -60,6 +60,7 @@ const COMPANIES = [
   [/^iflytek\s*spark|^(?:讯飞)?星火/, "spark"],
   [/^01\.ai|^零一万物/, "yi"],
   [/^阶跃星辰/, "stepfun"],
+  [/^(?:阿里云?\s*)?(?:百炼|千问|通义)|^(?:alibaba\s*cloud\s*)?(?:bailian|model\s*studio)|^(?:qianwen|tongyi|dashscope)/, "qwen"],
   [/^百川/, "baichuan"],
   [/^azure\s*ai/, "azureai"],
   [/^(?:google\s*)?vertex\s*ai/, "vertexai"],
@@ -96,6 +97,10 @@ export const BRAND_HOSTS = Object.freeze([
   ["api.deepseek.com", "deepseek"],
   ["dashscope.aliyuncs.com", "qwen"],
   ["dashscope-intl.aliyuncs.com", "qwen"],
+  // Alibaba's model service by its other doors: a workspace's own address (ws-….<region>.maas.aliyuncs.com) and the
+  // 千问 AI platform. All of them are the 千问 service, whose mark is Qwen's.
+  ["maas.aliyuncs.com", "qwen"],
+  ["qianwenai.com", "qwen"],
   ["api.moonshot.cn", "moonshot"],
   ["api.moonshot.ai", "moonshot"],
   ["open.bigmodel.cn", "zhipu"],
