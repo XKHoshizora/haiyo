@@ -1357,6 +1357,25 @@ describe("同步模型", () => {
     expect(inSync().getByRole("button", { name: /可能不是对话模型/ }).textContent).toContain("1");
   });
 
+  it("a listed window is shown in the field and only editing that field makes the size fixed", async () => {
+    const app = await openSync();
+    for (const name of ["gpt-6-sol", "o3-mini"]) await click(within(rowOf(name)).getByRole("button", { name: `添加：${name}` }));
+    const field = async (name) => {
+      const row = within(modelRow(name));
+      await click(row.getByRole("button", { name: /高级/ }));
+      return row.getByLabelText("上下文容量");
+    };
+    expect((await field("gpt-6-sol")).value).toBe("1050000");
+    const edited = await field("o3-mini");
+    expect(edited.value).toBe("200000");
+    fireEvent.change(edited, { target: { value: "" } });
+    fireEvent.change(edited, { target: { value: "200000" } });
+    await done();
+    const sent = app.api.patchProvider.mock.calls.at(-1)[1].models;
+    expect(sent.find((m) => m.name === "gpt-6-sol").contextTokens).toBeUndefined();
+    expect(sent.find((m) => m.name === "o3-mini").contextTokens).toBe(200000);
+  });
+
   it("添加 puts the model in the form's list with its hints as flags, levels and automatic context; 完成 saves it when nothing else waits", async () => {
     const app = await openSync();
     await click(within(rowOf("gpt-6-sol")).getByRole("button", { name: "添加：gpt-6-sol" }));

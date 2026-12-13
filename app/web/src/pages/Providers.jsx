@@ -324,8 +324,9 @@ const syncedModel = (m, listingRev = null) => ({
   vision: m.vision,
   pdf: m.pdf,
   reasoning: m.reasoning,
-  // The size from a listing may even be beyond the form's range. Typing it in for the owner would pin
-  // the model to today's catalogue and send it back on the next edit, even on a change of just one flag.
+  // Show the listing in the field until its first edit. Keep the edit itself separate: even a size
+  // beyond what the form accepts may be shown, and typing the very same number is still a choice.
+  prefilled: m.contextTokens != null,
   context: "",
   automatic: m.contextTokens,
   levels: m.reasoning ? (m.reasoningLevels ?? null) : null,
@@ -664,8 +665,8 @@ function ModelRow({ model, open, error, defaults, interfaces, onToggle, onChange
             {levelChoice}
             <Field label="上下文容量" hint={contextHint} error={error}>
               <input
-                value={model.context}
-                onChange={(e) => onChange({ ...model, context: e.target.value })}
+                value={model.prefilled ? String(automatic) : model.context}
+                onChange={(e) => onChange({ ...model, prefilled: false, context: e.target.value })}
                 inputMode="numeric"
                 autoComplete="off"
                 placeholder={automatic === null ? "" : String(automatic)}
