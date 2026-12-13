@@ -244,6 +244,27 @@ describe("the write gate", () => {
     expect(await counted("gate_replace_would_drop")).toBe(before + 3);
   });
 
+  it("a picture before the first line of a full review window stays beside the answer to it, without bringing back an older exchange", async () => {
+    const w = await owned("gateedge");
+    const agent = (await readOwnedAgent(db, w.owner.id, w.agent.id))!;
+    const picture = () => ({ id: crypto.randomUUID(), name: "x", size: 1, inline: true });
+    const beforeAnswer = await db.tx(async (t) => {
+      await insertMessage(t, w.conv, w.owner.id, "file", { attachment: picture() }, null);
+      await insertMessage(t, w.conv, w.owner.id, "text", { text: "1" }, null);
+      const sent = await insertMessage(t, w.conv, w.agent.id, "text", { attachment: picture() }, null);
+      await insertMessage(t, w.conv, w.owner.id, "text", { text: "2" }, null);
+      return sent.seq;
+    });
+    const config = PLAIN();
+    config.memory.reviewMessages = 1;
+    const opts = { kinds: new Set(["owner"] as const), config, now: new Date() };
+    const full = (await reviewInput(db, agent, w.conv, 0, opts))!;
+    const justAnswer = (await reviewInput(db, agent, w.conv, beforeAnswer, opts))!;
+    expect(full.user === justAnswer.user && full.system === justAnswer.system).toBe(true);
+    expect(justAnswer.turns.map((m) => m.who)).toEqual(["owner"]);
+    expect(full.turns.map((m) => [m.who, m.sent_picture === true])).toEqual([["assistant", true], ["owner", false]]);
+  });
+
   it("uses only the turns through the last owner line, with a picture fact even without a caption and no file details in either call", async () => {
     const w = await owned("wgpicture");
     const file = { id: crypto.randomUUID(), name: "x", size: 1, inline: false };

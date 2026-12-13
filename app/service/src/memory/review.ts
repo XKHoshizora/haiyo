@@ -211,8 +211,12 @@ export async function readReview(
       where m.conversation_id = $2 and m.seq > $3 and m.kind in ('text', 'file') and m.sender_id in ($1, $4)
         and ${UNSPOKEN}${desk}
       order by m.seq desc limit $5`,
-    [agent.id, conversationId, afterSeq, agent.ownerId, memory.reviewMessages],
+    [agent.id, conversationId, afterSeq, agent.ownerId, memory.reviewMessages + 1],
   );
+  // Read one line past the window for its position alone. The first line shown can itself be an answer to a picture
+  // without a caption or to another speaker in a group. Start the gate's context after the last line left out, so that
+  // exchange stays together even with a full window. Discard the extra line before choosing a topic or building either input.
+  const beforeWindow = rows.length > memory.reviewMessages ? Number(rows.pop()!.seq) : afterSeq;
   const window = rows.reverse();
   const seen = window.length > 0 ? Number(window.at(-1)!.newest ?? window.at(-1)!.seq) : null;
   // The new topics the owner started after what was reviewed (`topic_reset` notices): which topic each line belongs to.
@@ -246,7 +250,7 @@ export async function readReview(
   // an owner's words, perhaps the very ones that made the review due. Fill only the gaps in this topic, under the same visibility
   // and message rules and the same bound on the extra read. Never reach behind a window cut short by reviewMessages, nor into
   // the trailing replies that only a `used` may name. Exclude by seq: a caption that cleaned to nothing can still have a picture.
-  const start = Math.max(afterSeq, resets[first.topic - 1] ?? 0, window.length === memory.reviewMessages ? Number(window[0]!.seq) - 1 : 0);
+  const start = Math.max(beforeWindow, resets[first.topic - 1] ?? 0);
   const context: Array<{ seq: number; who: GateTurn["who"]; text: string; picture: boolean }> = shownLines.map(({ seq, who, text, picture }) => ({
     seq, who: who === "owner" ? "owner" : "assistant", text, picture,
   }));
