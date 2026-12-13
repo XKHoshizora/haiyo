@@ -74,7 +74,7 @@
     later(() => olds.slice().reverse().forEach((b, i) => later(() => b.classList.add("fold"), 40 * i)), 240); // 2: from the line upwards, 40 ms apart
     later(() => { band.style.setProperty("--from", line.offsetTop - 56 + "px"); band.classList.add("go"); }, 500); // 3
   }
-  function finish() { olds.forEach((b) => b.classList.remove("fold")); line.classList.remove("busy"); line.classList.add("done"); txt.textContent = "更早的对话 · 〈Agent 的名字〉记住了大意"; } // 4: 300 ms back
+  function finish() { olds.forEach((b) => b.classList.remove("fold")); line.classList.remove("busy"); line.classList.add("done"); txt.textContent = "更早的对话 · 〈Agent 的名字〉已经整理好啦"; } // 4: 300 ms back
   document.getElementById("play").onclick = () => { start(); later(finish, 3400); };
   document.getElementById("hold").onclick = start;
   document.getElementById("reset").onclick = reset;

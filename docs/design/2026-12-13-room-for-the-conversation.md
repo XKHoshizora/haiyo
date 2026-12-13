@@ -71,7 +71,7 @@ Goal: the person sees a long conversation being distilled, the space stays conti
 3. A soft band of light travels up through them once and fades — the "being read" pass (600 ms). While the summary call
    runs, the mark on the line breathes slowly (opacity 0.55 ↔ 1, 1.6 s).
 4. When the gist is ready the messages ease back to full size and opacity (300 ms) and the line settles into a quiet
-   divider 「更早的对话 · {Agent 的名字} 记住了大意」. Tapping it opens the gist. The divider stays where it is as the
+   divider 「更早的对话 · {Agent 的名字} 已经整理好啦」. Tapping it opens the gist. The divider stays where it is as the
    conversation goes on, and moves down the next time the Agent thinks back.
 
 If the summary could not be made the line fades out and nothing remains. With "reduce motion" on: no scale, no band — the
@@ -168,3 +168,4 @@ length retry.
 - **The mark on the line is icon A**: four points drawn into a core, one after another, the core pulsing as each arrives;
   when the gist is ready the points are gone and the core stays as the divider's mark. The words carry a light passing left
   to right and the two hairlines a short light running towards the centre while it works (prototype v2 of 2026-12-13).
+- **The divider's words** (owner, 2026-12-13): 「更早的对话 · {Agent 的名字} 已经整理好啦」 — not 「记住了大意」.
