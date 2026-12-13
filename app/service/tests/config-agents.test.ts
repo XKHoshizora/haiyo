@@ -690,6 +690,7 @@ describe("the memory configuration", () => {
     explicitAt: 0.7,
     personaFactAt: 0.38,
     mergeAuto: "on",
+    writeGate: "observe",
     roomNotes: 150,
     passageShare: 0.25,
     freeDailyPoints: 20,
@@ -736,6 +737,11 @@ describe("the memory configuration", () => {
     for (const bad of ['{"mergeAuto":"observe"}', '{"mergeAuto":"yes"}', '{"mergeAuto":true}', '{"mergeAuto":null}']) expect(() => loadConfig({ ...base, MEMORY: bad }), bad).toThrow(/MEMORY.*mergeAuto/);
     for (const bad of ['{"reviewMergeAt":0.7}', '{"reviewMergeAt":0.7,"mergeAuto":"on"}']) expect(() => loadConfig({ ...base, MEMORY: bad }), bad).toThrow(/MEMORY.*reviewMergeAt/);
     expect(loadConfig({ ...base, MEMORY: "{}" }).memory).not.toHaveProperty("reviewMergeAt");
+  });
+
+  test("the write gate observes by default and accepts only off, observe and on", () => {
+    for (const writeGate of ["off", "observe", "on"]) expect(loadConfig({ ...base, MEMORY: JSON.stringify({ writeGate }) }).memory.writeGate).toBe(writeGate);
+    for (const writeGate of ["yes", "", true, null]) expect(() => loadConfig({ ...base, MEMORY: JSON.stringify({ writeGate }) })).toThrow(/MEMORY.*writeGate/);
   });
 
   test("the rolling summary: a summary of at most 1000 weight as shown, a call only for at least summaryMinFoldWeight of material, half the cap by default; whole numbers, the cap at most 2000 (the database guards a summary's items at 256 KiB); the removed summaryMinMessages is refused at start-up, as any unknown key is", () => {
