@@ -22,7 +22,7 @@ import { APP_ORIGIN, closeAllSockets, connect, issueTicket, listen, type TestSoc
  * or one whose socket died, gets the push even while the same person has the web open elsewhere.
  *
  * What a push SAYS is the person's choice (tests/push-detail.test.ts); at 「只提示有新消息」 (`none`) it is content-free: the fixed system
- * wording, the conversation's id (to open it), and a collapse id. The tests here that look at the words choose `none`.
+ * wording, the conversation's id (to open it), and a thread id. The tests here that look at the words choose `none`.
  */
 
 const fake: { apns?: FakeApns } = {};
@@ -158,7 +158,7 @@ describe("what a push carries", () => {
     const r = requests()[0]!;
     expect(JSON.parse(unbadged(r.body))).toEqual({ aps: { alert: { title: "Haiyo", body: PUSH_BODY }, sound: "default", "thread-id": conversationId }, c: conversationId });
     expect(PUSH_BODY).toBe("你有新消息");
-    expect(r.headers["apns-collapse-id"]).toBe(conversationId);
+    expect(r.headers["apns-collapse-id"]).toBeUndefined();
     const everything = JSON.stringify({ body: r.body, headers: r.headers });
     for (const canary of ["CANARY", "晚上见", "CanarySender", a.handle, a.id]) expect([canary, everything.includes(canary)]).toEqual([canary, false]);
     // The default (full): who, and what.
@@ -187,7 +187,7 @@ describe("what a push carries", () => {
     }
   });
 
-  test("collapse per conversation: two conversations, two collapse ids; the same one twice, the same id", async () => {
+  test("each message has its own banner and the messages of one chat stay in one thread", async () => {
     const a = await signUp(app, "two_convs_a");
     const b = await signUp(app, "two_convs_b");
     const c = await signUp(app, "two_convs_c");
@@ -198,7 +198,8 @@ describe("what a push carries", () => {
     await say(a, direct, "one");
     await say(a, conv, "two");
     await say(a, direct, "three");
-    expect(requests().map((r) => r.headers["apns-collapse-id"])).toEqual([direct, conv, direct]);
+    expect(requests().map((r) => JSON.parse(r.body).aps["thread-id"])).toEqual([direct, conv, direct]);
+    expect(requests().every((r) => r.headers["apns-collapse-id"] === undefined)).toBe(true);
   });
 });
 
@@ -268,7 +269,7 @@ describe("present: the phone's own session has a socket", () => {
     }
   });
 
-  test("the first message read elsewhere during the ask, a newer one coalesced into it: the push still goes, for the newer one", async () => {
+  test("a read during the ping cancels only the first banner", async () => {
     const a = await signUp(app, "newer_a");
     const b = await signUp(app, "newer_b");
     const { conversationId } = await befriend(app, a, b);
@@ -277,15 +278,15 @@ describe("present: the phone's own session has a socket", () => {
     const first = await api(app, a, "POST", `/api/conversations/${conversationId}/messages`, { text: "one", clientTxn: "newer1" });
     expect(first.status).toBe(201);
     for (let i = 0; i < 100 && !frames(raw.received()).includes(0x9); i++) await new Promise((r) => setTimeout(r, 5));
-    // On the desktop, b reads the first; then a newer message comes, coalesced into the push that is being decided.
+    // On the desktop, b reads the first; the next banner must still go.
     expect((await api(app, b, "POST", `/api/conversations/${conversationId}/read`, { seq: first.json.message.seq })).status).toBe(200);
     expect((await api(app, a, "POST", `/api/conversations/${conversationId}/messages`, { text: "two", clientTxn: "newer2" })).status).toBe(201);
     await app.push.idle();
     expect(pushedTo()).toEqual([token]);
-    expect(app.push.flush()).toMatchObject({ sent: 1, coalesced: 1, stale: 0 });
+    expect(app.push.flush()).toMatchObject({ sent: 1, coalesced: 0, stale: 1 });
   });
 
-  test("many messages during one ask: one ping for the session, one push per conversation", async () => {
+  test("many messages during one ask: one ping for the session, one push per message", async () => {
     const a = await signUp(app, "burst_a");
     const b = await signUp(app, "burst_b");
     const c = await signUp(app, "burst_c");
@@ -298,10 +299,10 @@ describe("present: the phone's own session has a socket", () => {
       expect((await api(app, a, "POST", `/api/conversations/${where}/messages`, { text: `m${n}`, clientTxn: `burst-${where}-${n}` })).status).toBe(201);
     }
     await app.push.idle();
-    expect(pushedTo()).toEqual([token, token]);
-    expect(requests().map((r) => r.headers["apns-collapse-id"]).sort()).toEqual([direct, conv].sort());
+    expect(pushedTo()).toEqual(Array(5).fill(token));
+    expect(requests().map((r) => JSON.parse(r.body).aps["thread-id"]).sort()).toEqual([direct, direct, direct, conv, conv].sort());
     expect(frames(raw.received()).filter((f) => f === 0x9)).toHaveLength(1);
-    expect(app.push.flush()).toMatchObject({ sent: 2, present: 0, coalesced: 3 });
+    expect(app.push.flush()).toMatchObject({ sent: 5, present: 0, coalesced: 0 });
   });
 
   test("paused (the page closed its socket): the next message is pushed at once", async () => {
@@ -605,7 +606,7 @@ describe("what APNs answers, and what is logged", () => {
     for (const secret of [token, conversationId, "CANARY", a.id, b.id]) expect([secret, all.includes(secret)]).toEqual([secret, false]);
   });
 
-  test("a message while that phone's push for the same conversation is still out adds no second push (coalesced)", async () => {
+  test("a second message keeps its banner while the first is still out", async () => {
     const a = await signUp(app, "out_a");
     const b = await signUp(app, "out_b");
     const { conversationId } = await befriend(app, a, b);
@@ -618,11 +619,10 @@ describe("what APNs answers, and what is logged", () => {
     await new Promise((r) => setTimeout(r, 50));
     release({ status: 200 });
     await app.push.idle();
-    expect(requests()).toHaveLength(1);
-    expect(app.push.flush()).toMatchObject({ sent: 1, coalesced: 1 });
-    // Once it is over, the next message pushes again.
+    expect(requests().length).toBe(2);
+    expect(app.push.flush()).toMatchObject({ sent: 2, coalesced: 0 });
     await say(a, conversationId, "three");
-    expect(requests()).toHaveLength(2);
+    expect(requests().length).toBe(3);
   });
 
   test("APNs refusing the configuration: no phone is deleted, every push pauses, ONE warning names the class and nothing else", async () => {

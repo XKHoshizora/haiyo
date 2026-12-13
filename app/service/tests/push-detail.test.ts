@@ -119,7 +119,7 @@ describe("what a message's push says", () => {
       expect(requests()).toHaveLength(1);
       got[d] = unbadged(requests()[0]!.body);
       // Everything but the alert is as ever: the thread, the collapse id, `c`.
-      expect(requests()[0]!.headers["apns-collapse-id"]).toBe(conversationId);
+      expect(requests()[0]!.headers["apns-collapse-id"]).toBeUndefined();
       expect(JSON.parse(got[d]!)).toMatchObject({ c: conversationId, aps: { "thread-id": conversationId, sound: "default" } });
     }
     expect(JSON.parse(got.full!).aps.alert).toEqual({ title: "Lin Xiaoyu", body: "晚上七点 楼下见 别迟到" });

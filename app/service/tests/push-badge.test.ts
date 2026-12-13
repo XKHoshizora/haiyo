@@ -257,7 +257,7 @@ describe("part 2: every alert carries the number", () => {
     expect(requests()).toHaveLength(1);
   });
 
-  test("a message folded into a push still out leaves it the newer number, as it leaves it the newer message", async () => {
+  test("two messages waiting for a place keep both banners and each reads the number once", async () => {
     const { a, b, conversationId } = await pair("fold");
     const token = await phone(b);
     let numbers = 0;
@@ -276,9 +276,8 @@ describe("part 2: every alert carries the number", () => {
     await vi.waitFor(() => expect(numbers).toBe(2));
     open();
     await n.idle();
-    expect(to(token)).toHaveLength(1);
-    expect(JSON.parse(to(token)[0]!.body).aps).toMatchObject({ alert: { body: "新" }, badge: 2 });
-    expect(n.flush()).toMatchObject({ sent: 1, coalesced: 1 });
+    expect(to(token).map((r) => JSON.parse(r.body).aps.badge).sort()).toEqual([2, 2]);
+    expect(n.flush()).toMatchObject({ sent: 2, coalesced: 0 });
   });
 
   test("a read on another device during the setting lookup cancels even a generic alert whose number is not ready", async () => {
@@ -393,7 +392,7 @@ describe("part 2: every alert carries the number", () => {
     }
   });
 
-  test("a waiting alert keeps only the latest preparation's badge: 5 000 messages folded into it, then it is made", async () => {
+  test("a waiting alert keeps only the latest preparation's badge: 5 000 repeated announcements folded into it, then it is made", async () => {
     const { a, b, conversationId } = await pair("deep");
     const token = await phone(b);
     const readings: Array<ReturnType<typeof deferred<number>>> = [];
@@ -424,13 +423,13 @@ describe("part 2: every alert carries the number", () => {
     const seen = tally(n);
     // Each its own preparation, a hundred at a time (the pool is not flooded).
     for (let at = 1; at <= FOLDS; at += 100) {
-      for (const m of messages.slice(at, at + 100)) events.publish({ messages: [m], conversations: [] }, app.log);
+      for (let i = 0; i < 100; i++) events.publish({ messages: [messages[0]!], conversations: [] }, app.log);
       await vi.waitFor(() => expect(seen().coalesced).toBe(Math.min(at + 99, FOLDS)), { timeout: 30_000 });
     }
     gate.resolve();
     await vi.waitFor(() => expect(to(token)).toHaveLength(1), { timeout: 30_000 });
     const p = JSON.parse(to(token)[0]!.body) as { aps: { alert: { body: string }; badge?: number } };
-    expect(p.aps.alert.body).toBe(`m${FOLDS + 1}`);
+    expect(p.aps.alert.body === "m1").toBe(true);
     expect(p.aps.badge).toBeUndefined();
     for (const r of readings) r.resolve(1);
     await n.idle();

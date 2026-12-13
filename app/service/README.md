@@ -6279,9 +6279,9 @@ their phones. Leaving, removal or becoming a watcher does not cancel an earlier 
 to one. The badge still uses the current total. Excluded are the sender,
 anyone with a block either way between them and the sender — an Agent's message by its owner's blocks (an Agent is
 blocked as its owner is, `coalesce(owner_id, id)`, as the reply rules do); a phone whose session has ended or expired (an
-expired session's row is never pushed to, and the periodic sweep deletes it: below). One push per phone and conversation
-at a time: a message while that phone's push for the same conversation is still out (being asked, queued, sent or
-retried) adds none (`coalesced`) — it would carry the same content and collapse id.
+expired session's row is never pushed to, and the periodic sweep deletes it: below). One banner per message, grouped by conversation.
+Each keeps its own read check. Repeat announcements of the same message still join a push in flight. Banners waiting
+together on that phone in the same chat share the most recent preparation's number.
 
 **Present.** A phone is not pushed to while **its own session** is present: it has an `OPEN` socket at the hub
 (`Hub.hasSocketFor`, `src/sync/hub.ts`; a socket whose close has begun delivers nothing and does not count) **and** that
@@ -6370,8 +6370,7 @@ counters' line), never logged with a name, a text or an id. Whispers are never m
 The cut is by what a person sees (grapheme clusters: never inside an emoji sequence, a flag or a letter's marks): a name at 40,
 a title at 60, the whole body — its prefix included — at 120, then 「…」; each also bounded in bytes, so every payload stays
 under APNs' 4 KB. Headers: `apns-topic` (the bundle id),
-`apns-push-type: alert`, `apns-priority: 10`, `apns-collapse-id` (the conversation's id: a later push of the same
-conversation replaces the earlier on the phone), `apns-expiration` (a day: an older push is no news). The badge is not read
+`apns-push-type: alert`, `apns-priority: 10`, no `apns-collapse-id` on messages, `apns-expiration` (a day: an older push is no news). The badge is not read
 then: it is the number read while the push was prepared (The number, above), put in at each attempt if it is there.
 
 **Requests.** A request that newly waits for a person's answer is pushed to that person's phones: a friend request

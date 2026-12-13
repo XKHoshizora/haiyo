@@ -207,7 +207,7 @@ describe("A — what a push says is decided when it is sent", () => {
     expect(unbadged(to(token)[1]!.body)).toBe(today(conversationId));
   });
 
-  test("two messages coalesced into one push: it says the second", async () => {
+  test("two messages waiting for a sender slot keep their own words", async () => {
     const a = await signUp(app, "ns_two_a");
     const b = await signUp(app, "ns_two_b");
     const { conversationId } = await befriend(app, a, b);
@@ -218,7 +218,7 @@ describe("A — what a push says is decided when it is sent", () => {
     await post(a, conversationId, "第二条");
     await queued();
     await slot.release();
-    expect(to(token).map((r) => alertOf(r.body))).toEqual([{ title: "ns_two_a", body: "第二条" }]);
+    expect(to(token).map((r) => alertOf(r.body).body).sort().join("") === ["第一条", "第二条"].sort().join("")).toBe(true);
   });
 
   test("a message deleted before the send: the generic text", async () => {

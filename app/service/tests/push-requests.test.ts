@@ -291,7 +291,7 @@ describe("one at a time, and not while the app is in front", () => {
     expect(pushedTo()).toEqual([tb, tb]);
   });
 
-  test("a message's push and a request's are not one: a message while the request's push is out is pushed too, with its own collapse id", async () => {
+  test("a message's push and a request's are not one: a message while the request's push is out is pushed too, without a collapse id", async () => {
     const a = await signUp(app, "rqmix_a");
     const b = await signUp(app, "rqmix_b");
     const c = await signUp(app, "rqmix_c");
@@ -307,7 +307,7 @@ describe("one at a time, and not while the app is in front", () => {
     await fake.apns!.waitFor(2);
     release({ status: 200 });
     await app.push.idle();
-    expect(requests().map((r) => r.headers["apns-collapse-id"])).toEqual(["requests", conversationId]);
+    expect(requests().map((r) => r.headers["apns-collapse-id"])).toEqual(["requests", undefined]);
     expect(app.push.flush()).toMatchObject({ sent: 2, coalesced: 0 });
   });
 
@@ -505,7 +505,7 @@ describe("the quiet window: after one was sent to a phone, no other for REQUEST_
         .slice(3)
         .map((r) => [r.path.replace("/3/device/", ""), r.headers["apns-collapse-id"]])
         .sort(),
-    ).toEqual([[p1, conversationId], [p2, conversationId]].sort());
+    ).toEqual([[p1, undefined], [p2, undefined]].sort());
     expect(app.push.flush()).toMatchObject({ sent: 5, coalesced: 1 });
   });
 
