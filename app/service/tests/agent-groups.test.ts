@@ -278,6 +278,14 @@ it("a watcher joins without a friend, keeps their stay and counts only what come
   expect((await group(a, id)).members.some((m: { id: string; role: string }) => m.id === b.id && m.role === "speaker")).toBe(true);
   expect((await api(app, b, "GET", `/api/conversations/${id}`)).json).toEqual(entry);
   expect((await api(app, b, "GET", "/api/sync")).json.unreadTotal).toBe(1);
+  // A person speaking here for the first time still writes in the same conversation. A second
+  // owner can join too, and only what was sent after that owner's own promotion asks for attention.
+  expect((await say(b, id)).status).toBe(201);
+  expect((await group(a, id)).unread).toBe(0);
+  expect((await join(a, id)).status).toBe(200);
+  expect((await group(a, id)).unread).toBe(0);
+  expect((await say(b, id)).status).toBe(201);
+  expect((await group(a, id)).unread).toBe(1);
 });
 
 it("the owner watching through an Agent in a group started with people joins on the same terms", async () => {

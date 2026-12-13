@@ -10,7 +10,7 @@ const { app } = useApp({
   agentWorker: false,
 });
 
-it("unsuccessful removals count against the same twenty changes a minute as a rename", async () => {
+it("unsuccessful removals count against the same twenty changes a minute as joining or renaming", async () => {
   const owner = await signUp(app, "grouplimit");
   const make = (handle: string) => mustCreateAgent(app, owner, { handle, model: { source: "site", id: "fast" } });
   const first = await make("first"), second = await make("second"), outside = await make("outside");
@@ -21,5 +21,6 @@ it("unsuccessful removals count against the same twenty changes a minute as a re
   // Creation was the first change. A nonexistent stay still costs an attempt.
   for (let i = 1; i < 20; i++) expect((await remove()).status).toBe(404);
   expect((await remove()).status).toBe(429);
+  expect((await api(app, owner, "POST", `${group}/join`)).status).toBe(429);
   expect((await api(app, owner, "PATCH", group, { title: "闲聊" })).status).toBe(429);
 });
