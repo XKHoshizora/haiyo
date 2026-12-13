@@ -189,8 +189,8 @@ async function addAgent(t: Tx, conversationId: string, actorId: string, agentId:
  *
  * Only a person choosing for themselves can give up just their speaking seat. A removal, the old DELETE and
  * leaving together take their Agents along. In an ordinary group, under the group's row: each Agent first, in
- * join order, with a `member_left` of its
- * own (actor: its owner) whose seq ends its membership, then the person's own notice. The Agents' replies in this group
+ * join order, with a `member_left` of its own (actor: its owner) whose seq ends its membership, then the
+ * person's own notice. The Agents' replies in this group
  * end (`endRunsInGroup`, `agent_removed`), as do a removed Agent's: the caller announces them after commit
  * (`announceEnded`). No `agents` row is locked for this: the group's row serialises it with sends and the worker.
  *

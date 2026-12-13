@@ -1620,9 +1620,10 @@ they share a conversation with it now, or they already block it; its own owner i
 anyone who does not block it, as a random id's no-op: the answer of an id that does not exist, byte for byte (`tests/enumeration.test.ts`); for someone who blocks it, `DELETE` lifts the block and announces it, as for a person. Blocking an Agent writes the
 block only, no bar, and `GET /api/social` lists it in `blocked` by its full handle with `kind: "agent"`, until it is deleted (a deleted Agent's entry is left out: its handle may name another Agent by then). What someone blocks stays theirs to see: its avatar loads for them.
 
-An Agent is in a group only while its owner is: its owner adds it, the group's creator or its owner takes it out, and it
-leaves with its owner — when the owner leaves or is removed — and when it is deleted (Conversations,
-`DELETE /api/conversations/:id/members/:principalId`; `DELETE /api/agents/:id`). It counts toward the group's 500
+An Agent in a group has its owner there as a member or a watcher. When leaving as a person the owner chooses
+whether to keep watching or take their Agents along (`POST /api/conversations/:id/leave`). Removal of the
+owner takes their Agents too (`DELETE /api/conversations/:id/members/:principalId`). A deleted Agent leaves
+the group (`DELETE /api/agents/:id`). An Agent counts toward the group's 500
 members, never becomes its creator, and reads only what comes after it (last) joined, like anyone.
 An Agent is invisible to everyone but its owner and, while they share a group, to its fellow members: name, avatar,
 handle, intro, field, owner — nothing else. A member of a conversation the Agent is in finds it on the member list
@@ -6052,7 +6053,7 @@ client can render its own:
 |---|---|---|
 | `group_created` | `actorId` (creator), `title`, `memberIds` (the invited members, without the creator) | a group is created (its seq 1) |
 | `member_joined` | `actorId` (who added), `principalId` (who joined), the same for an owner joining themselves | `POST /api/conversations/:id/members`, `POST /api/agent-groups/:id/join` |
-| `member_left` | `actorId` = `principalId` (who left), `newCreatorId` (id, or null when the creator did not leave or no person is left); for an Agent: `actorId` its owner, `principalId` the Agent, `newCreatorId` null | leaving; an Agent leaving with its owner (just before its owner's notice), or after it was deleted |
+| `member_left` | `actorId` = `principalId` (who left) or, for an Agent, `actorId` its owner and `principalId` the Agent. `newCreatorId` names a successor only on the notice that hands over the group, otherwise null. | leaving as a person (also to watch), withdrawing an Agent, leaving together or deleting an Agent |
 | `member_removed` | `actorId` (the creator, or the owner of the Agent removed), `principalId` (who was removed) | removal |
 | `group_renamed` | `actorId`, `title` (the new one) | a rename that changes the title |
 | `friendship_ended` | `actorId` (who ended it), `principalId` (the other) | `DELETE /api/friends/:principalId`, in the pair's direct chat |
