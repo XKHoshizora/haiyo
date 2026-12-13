@@ -154,6 +154,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "131's Down drops agent_runs.group_look_shown: whether an answer being written in a group was shown the look. A run in flight at that moment is prepared again by the next worker, which decides afresh; nothing said or charged changes. It must be undone before 130.",
   "132_group_seats":
     "132's Down drops memberships.seat_version and attention_after_seq. A change of seat and where counting began are forgotten. Roles, stays and read markers remain. It must be undone before 131.",
+  "135_provider_window":
+    "135's Down restores nothing. The old 16000 gave no evidence of a choice, and a model added or edited since may now be automatic too. It must be undone before 134.",
   "134_run_diagnostics":
     "134's Down drops agent_runs.diagnostics and its expiry index. What a reply was shown and why its tool rounds ended are forgotten. No reply or charge changes. It must be undone before 133.",
   "127_external_desk_turns":
