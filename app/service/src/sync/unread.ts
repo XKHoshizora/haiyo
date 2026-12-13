@@ -30,7 +30,7 @@ export interface Reading { unread: number; latest: number | null; mentions: numb
 
 // Use the ids resolved at posting. Reading the words again could call someone who only acquired the
 // handle later. Keep the count even outside the latest message window, in the same scan as unread.
-const mentions = `count(*) filter (where ${mutedSql("me")} and m.mentions @> jsonb_build_array(jsonb_build_object('id', ($1::uuid)::text)))`;
+const mentions = `count(*) filter (where m.mentions is not null and ${mutedSql("me")} and m.mentions @> jsonb_build_array(jsonb_build_object('id', ($1::uuid)::text)))`;
 
 export const readingSql = (config: Switches): string =>
   `select jsonb_build_object('unread', count(*), 'latest', max(m.seq), 'mentions', ${mentions}) as reading ${unreadMessagesSql(config)}`;

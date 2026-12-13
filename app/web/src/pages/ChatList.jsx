@@ -1,4 +1,3 @@
-import { BellOff } from "../icons.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { PRODUCT_NAME } from "../brand.js";
 import { useStore } from "../data/store.jsx";
@@ -6,7 +5,7 @@ import { quiet, convTitle, entity, lastPreview, listedConvs, listUnread, TYPE_LA
 import { isSocialConv, pictureConv } from "../state/social.js";
 import { ConvAvatar, IconBtn, LoadingRow, Tag } from "../ui/primitives.jsx";
 import { isEscape } from "../ui/keys.js";
-import { Plus, Search, UserPlus, Users } from "../icons.js";
+import { BellOff, Plus, Search, UserPlus, Users } from "../icons.js";
 import { NewGroupModal } from "./GroupModals.jsx";
 import { AddFriendModal } from "./AddFriendModal.jsx";
 import { GlobalHitRow, SearchFooter } from "./SearchHits.jsx";
