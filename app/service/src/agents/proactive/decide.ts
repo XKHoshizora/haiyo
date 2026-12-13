@@ -8,12 +8,13 @@ import { AppError } from "../../errors.ts";
 import { JudgeError, type Answer, type Judge } from "../../judge/client.ts";
 import type { StoredMessage } from "../../messages/model.ts";
 import { count } from "../../memory/stats.ts";
-import { othersAdmissible, othersReached } from "../../metering/others.ts";
+import { friendSpent, othersAdmissible, othersReached } from "../../metering/others.ts";
+import { friendRoom } from "../friends/turns.ts";
 import { noneTriggered, overLaneLimit, queueRun, toldSince, type RunLimits, type Triggered } from "../runs.ts";
 import { lockAgent, type AgentRow } from "../store.ts";
 import { judgeable, judgedAgentIds, mayAnswerUnasked, NOBODY, optionsFor, PICK, quietKey, requestFor, type Flaggable, type JudgeRequest, type Option } from "./candidates.ts";
 import { listenersFor, writeFlags, type MemoryFlag } from "./listeners.ts";
-import { topOption } from "./occasion.ts";
+import { chooseOpener, claimInvitation, invitationAt, noticeRequest, topOption } from "./occasion.ts";
 import { decidedAlready, lockStates, othersSinceSurcharge, saveState, stampJudged } from "./state.ts";
 import { afterProactive, afterQuiet, thresholdNow, type GroupState } from "./threshold.ts";
 
@@ -43,8 +44,8 @@ import { afterProactive, afterQuiet, thresholdNow, type GroupState } from "./thr
  * so that listening never uses up what unasked replies need. The transcript starts after the latest join among the
  * options (among the listeners when there are none): a listener never narrows what the options are shown, and what it
  * is asked about and flagged is only what came after its own join.
- * Every failure of the judgement — none configured, over the daily limit, an error, no answer in time, an answer missing
- * any option asked — means nobody replies. What it decides is returned, to act on after commit as a send does
+ * Every failure means nobody replies to a message. Only a new group has a fallback (2026-12-14):
+ * its maker's able Agent opens, after a wait if a person is seated. What it decides is returned, to act on after commit as a send does
  * (`actOnTriggered`, the notices published). Nothing of it reaches a wire shape; the log carries ids and reasons only.
  */
 
@@ -53,8 +54,11 @@ export interface DecideDeps {
   judge: Judge | null;
   config: RunLimits & Pick<Config, "judge" | "proactive" | "memory" | "siteModels" | "reasoningAllowanceTokens">;
   log: Pick<FastifyBaseLogger, "info" | "debug">;
-  /** Called as the judgement model is asked, once (the scheduler counts its hourly caps by it); not when it is not. */
+  /** Called once per actual call. The maker's Choice also counts, and must still fit both hourly caps. */
   onAsk?: () => void;
+  mayAsk?: () => boolean;
+  /** A committed invitation can still need its maker when there is no judgement model at all. */
+  notice?: boolean;
 }
 
 /** Why the winner did not reply (`proactive_skipped`). */
@@ -74,22 +78,43 @@ export type Decided = Triggered & { flags?: MemoryFlag[] };
 
 export async function decideProactive(deps: DecideDeps, conversationId: string, seq: number): Promise<Decided> {
   const { db, judge, config, log } = deps;
-  if (judge === null || config.judge === null) return noneTriggered();
-
-  const message = await judgeable(db, conversationId, seq);
-  if (message === null || (await decidedAlready(db, conversationId, seq))) return noneTriggered();
-  const options = await affordable(db, await optionsFor(db, conversationId, seq, message.senderId, config), config, new Date());
-  const listeners = await listenersFor(db, conversationId, seq);
+  if (!deps.notice && (!judge || !config.judge)) return noneTriggered();
+  const message = deps.notice ? null : await judgeable(db, conversationId, seq);
+  const invitation = message ? null : await invitationAt(db, conversationId, seq, config);
+  const source = message ?? invitation;
+  if (!source || (await decidedAlready(db, conversationId, seq))) return noneTriggered();
+  if (invitation && !(await claimInvitation(db, conversationId, seq))) return noneTriggered();
+  if ((!judge || !config.judge) && !invitation?.maker) return noneTriggered();
+  const candidates = async (makerOnly = false) => affordable(db, await optionsFor(db, conversationId, seq, source.senderId, config, makerOnly), config, new Date(), invitation?.social);
+  const options = await candidates();
+  const listeners = invitation ? [] : await listenersFor(db, conversationId, seq);
   if (options.length === 0 && listeners.length === 0) return noneTriggered();
   const day = siteDay(new Date(), config.siteTimezone);
-  if (options.length === 0 ? !(await mayListen(db, day, config, log)) : await atDailyLimit(db, day, config.judge.dailyLimit, log)) return noneTriggered();
-  const request = await requestFor(db, conversationId, seq, options, config.proactive, listeners);
+  const room = async () => !!judge && !!config.judge && !(await atDailyLimit(db, day, config.judge.dailyLimit, log)) && (deps.mayAsk?.() ?? true);
+  const canAsk = options.length === 0 ? await mayListen(db, day, config, log) : await room();
+  if (!canAsk && !invitation?.maker) return noneTriggered();
+  const request = invitation ? noticeRequest(invitation.statement, options) : await requestFor(db, conversationId, seq, options, config.proactive, listeners);
   if (request === null) return noneTriggered();
   const { questions, flaggable } = request;
 
-  const answers = await askJudgement(deps, request, conversationId, day);
-  // Whatever came of it, each option judged now — up to this message when it was answered.
-  await stampJudged(db, conversationId, judgedAgentIds(options, listeners), answers === null ? null : seq);
+  const ask = (r: JudgeRequest) => askJudgement(deps, r, conversationId, day);
+  const answers = canAsk ? await ask(request) : null;
+  // Nothing was said on an invitation. Don't move the transcript's new-message marker past
+  // something a listener hasn't heard, or a request to keep quiet that wasn't put to the judge.
+  if (canAsk) await stampJudged(db, conversationId, judgedAgentIds(options, listeners), invitation || answers === null ? null : seq);
+  if (invitation?.maker) {
+    const pick = answers?.get(PICK);
+    const best = topOption(options, pick, true);
+    if (!best || (pick?.type === "choice" && pick.probabilities.get(NOBODY)! > best.p)) {
+      // A failure to reach the judge is not an invitation to retry it. If the pick did answer,
+      // read the maker's options afresh before asking the separate, threshold-free Choice.
+      if (!(await invitationAt(db, conversationId, seq, config))?.maker) return noneTriggered();
+      const able = await candidates(true);
+      const option = await chooseOpener(invitation.statement, able, answers && await room() ? ask : null);
+      if (!option) return noneTriggered();
+      return db.tx((t) => settle(t, { conversationId, seq, options: able, config, log, winner: { option, p: 1 }, quiet: new Map(), invitation, opening: true }));
+    }
+  }
   if (answers === null) return noneTriggered();
 
   const P = config.proactive;
@@ -111,7 +136,7 @@ export async function decideProactive(deps: DecideDeps, conversationId: string, 
   const contender = winner !== null && winner.p >= Math.min(P.cap, P.base.less, P.base.normal, P.base.more) ? winner : null;
   if (winner !== null && contender === null) logSkipped(log, "under_threshold", winner.option.agentId, conversationId);
   if (contender === null && !options.some((o) => (quiet.get(o.agentId) ?? 0) >= P.quietSmall.at)) return done(noneTriggered());
-  return done(await db.tx((t) => settle(t, { conversationId, seq, options, config, log, winner: contender, quiet })));
+  return done(await db.tx((t) => settle(t, { conversationId, seq, options, config, log, winner: contender, quiet, invitation })));
 }
 
 /**
@@ -230,6 +255,8 @@ function answered(options: readonly Option[], answers: ReadonlyMap<string, Answe
 }
 
 interface Judged extends Answered {
+  invitation: Awaited<ReturnType<typeof invitationAt>>;
+  opening?: boolean;
   conversationId: string;
   seq: number;
   options: readonly Option[];
@@ -242,7 +269,7 @@ async function settle(t: Tx, j: Judged): Promise<Triggered> {
   const { conversationId, seq, config, log } = j;
   const P = config.proactive;
   if (!(await lockConversation(t, conversationId))) return noneTriggered();
-  const still = await judgeable(t, conversationId, seq);
+  const still = j.invitation ? await invitationAt(t, conversationId, seq, config) : await judgeable(t, conversationId, seq);
   if (still === null) return noneTriggered();
   const now = new Date();
 
@@ -268,6 +295,12 @@ async function settle(t: Tx, j: Judged): Promise<Triggered> {
 
   const agent = j.winner ? agents.get(j.winner.option.agentId) : undefined;
   if (!j.winner || !agent) return told;
+  // In the older storage a group of Agents admits and guards only a turn at this revision. Lock its
+  // row before the owner's account. No turn may be pending here (invitationAt); never replace one.
+  const group = j.invitation?.social ? (await t.query<{ revision: number }>(
+    "select revision from agent_groups where conversation_id = $1 for update", [conversationId],
+  )).rows[0] : null;
+  if (j.invitation?.social && !group) return told;
   const stored = states.get(agent.id)!;
   // Others' messages since its surcharge was stamped: what its threshold now, and its surcharge stamped again, decay by.
   stored.state = { ...stored.state, othersSince: await othersSinceSurcharge(t, conversationId, agent.id, stored, seq, P.surchargeHalfMessages) };
@@ -278,7 +311,23 @@ async function settle(t: Tx, j: Judged): Promise<Triggered> {
   }
   // Nobody called it, but it answers the message's sender (Task 10b): what it is shown starts no earlier than their joining. The
   // message is its origin, stated on its row (`origin_seq`), never a call: it answers none (agents/origin.ts; T2 fix 2, R1).
-  const run = await queueRun(t, agent, conversationId, seq, "human", { id: null, lane: "proactive" }, [still.senderId], [], seq);
+  if (group) {
+    if (!config.friends || await friendRoom(t, { ...config, friends: config.friends }, agent.ownerId)) return told;
+    // One speaker in flight, no successors. Its post goes through groupPosted and is judged like any
+    // other Agent's line. No timer is due for this turn: we are queueing it in this very transaction.
+    await t.query("update agent_groups set waiting = array[$2::uuid], turn_at = null, redraft = false where conversation_id = $1", [conversationId, agent.id]);
+  }
+  const run = await queueRun(t, agent, conversationId, seq, group ? "agent" : "human", { id: null, lane: "proactive" }, j.invitation ? null : [still.senderId], [], seq);
+  if (group) await t.query("update agent_runs set agent_group_revision = $2 where id = $1", [run.run.id, group.revision]);
+  if (j.opening && j.invitation?.people) {
+    // One draw under the same lock as the run and its surcharge. The ordinary worker already leaves a
+    // queued run alone until not_before, across a restart too. Count from creation, never from the
+    // end of either question. A volunteer who won the ordinary pick never has this wait.
+    await t.query(
+      `update agent_runs r set not_before = c.created_at + interval '1 minute' + random() * interval '2 minutes'
+         from conversations c where r.id = $1 and c.id = r.conversation_id`, [run.run.id],
+    );
+  }
   await saveState(t, agent.id, conversationId, { state: afterProactive(stored.state, now, P), surchargeSeq: seq });
   return { ...told, runs: [run] };
 }
@@ -315,14 +364,17 @@ async function lockOptions(t: Tx, conversationId: string, seq: number, ids: read
  * The owners are read in one statement and each owner's number asked once, however many of their Agents are options: a group of
  * `MAX_AGENT_OPTIONS` Agents asked it once per Agent — three statements each, 759 one after another before every judgement.
  */
-async function affordable(db: Db, options: Option[], config: DecideDeps["config"], now: Date): Promise<Option[]> {
+async function affordable(db: Db, options: Option[], config: DecideDeps["config"], now: Date, social = false): Promise<Option[]> {
   if (options.length === 0) return [];
   const { rows } = await db.query<{ id: string; owner_id: string }>("select id, owner_id from principals where id = any($1::uuid[])", [
     options.map((o) => o.agentId),
   ]);
   const ownerOf = new Map(rows.map((r) => [r.id, r.owner_id]));
   const reached = new Map<string, boolean>();
-  for (const ownerId of new Set(ownerOf.values())) reached.set(ownerId, await othersReached(db, config, ownerId, now));
+  for (const ownerId of new Set(ownerOf.values())) {
+    reached.set(ownerId, await othersReached(db, config, ownerId, now) ||
+      (social && !!config.friends && await friendSpent(db, { ...config, friends: config.friends }, ownerId, now)));
+  }
   // One that cannot be read now is left to the locked check where the pick is acted on.
   return options.filter((o) => {
     const ownerId = ownerOf.get(o.agentId);

@@ -4,6 +4,7 @@ import { MAX_CHOICE_OPTIONS, type Question } from "../../judge/client.ts";
 import { modelsUsable } from "../../models/resolve.ts";
 import { attachmentsSql, notAcknowledgement, notReport, type Mention } from "../../messages/model.ts";
 import { handleOf } from "../../principals/store.ts";
+import { disabledSql } from "../../principals/active.ts";
 import { refusedInGroup } from "../refusal.ts";
 import { agentModelOf } from "../store.ts";
 import { labelName, oneLine } from "../runtime/prompt.ts";
@@ -129,6 +130,7 @@ export async function namesAnAgent(q: Queryable, mentions: readonly Mention[] | 
  */
 export const mayAnswerUnasked = (seq: string, sender: string): string =>
   `m.left_seq is null and m.joined_seq < ${seq} and p.kind = 'agent'
+   and not m.group_stopped and a.producer <> 'external' and a.disabled_at is null and not ${disabledSql("p.owner_id")}
    and a.proactive and not a.paused and a.deleted_at is null and a.model_source is not null
    and not ${refusedInGroup(sender, "p.id")}`;
 
@@ -138,7 +140,7 @@ export const mayAnswerUnasked = (seq: string, sender: string): string =>
  * `MAX_AGENT_OPTIONS`: beyond that, those judged here least recently (`agent_group_state.judged_at`, never first) take
  * the places. Keyed and returned in id order.
  */
-export async function optionsFor(q: Queryable, conversationId: string, seq: number, senderId: string, config: Pick<Config, "siteModels">): Promise<Option[]> {
+export async function optionsFor(q: Queryable, conversationId: string, seq: number, senderId: string, config: Pick<Config, "siteModels">, makerOnly = false): Promise<Option[]> {
   const found = await q.query<
     { id: string; owner_id: string; handle: string; name: string; intro: string; field: string; joined_seq: string } & Parameters<typeof agentModelOf>[0]
   >(
@@ -148,7 +150,7 @@ export async function optionsFor(q: Queryable, conversationId: string, seq: numb
        join principals p on p.id = m.principal_id
        join agents a on a.principal_id = p.id
        left join agent_group_state s on s.agent_id = p.id and s.conversation_id = m.conversation_id
-      where m.conversation_id = $1 and ${mayAnswerUnasked("$3", "$2::uuid")}
+      where m.conversation_id = $1 and ${mayAnswerUnasked("$3", "$2::uuid")}${makerOnly ? " and p.owner_id = $2" : ""}
       order by s.judged_at nulls first, p.id`,
     [conversationId, senderId, seq],
   );

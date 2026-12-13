@@ -50,8 +50,8 @@ export interface ProactiveScheduler {
 export const MAX_DECISIONS_AT_ONCE = 8;
 
 export interface ProactiveSchedulerDeps {
-  /** Decides about message `seq` of the group; calls `asked` as it asks the judgement model (at most once). */
-  decide(conversationId: string, seq: number, asked: () => void): Promise<Triggered>;
+  /** Counts every actual call. A second question for the maker needs room of its own. */
+  decide(conversationId: string, seq: number, asked: () => void, mayAsk: () => boolean): Promise<Triggered>;
   act(conversationId: string, triggered: Triggered): void | Promise<void>;
   delayMs: number;
   /** Default `MAX_DECISIONS_AT_ONCE`. */
@@ -167,16 +167,17 @@ export function createProactiveScheduler({
       byGroup.count(id, now);
       bySender.count(sender, now);
     };
-    void decideAndAct(id, seq, asked)
+    const mayAsk = () => !closed && !byGroup.full(id, Date.now()) && !bySender.full(sender, Date.now());
+    void decideAndAct(id, seq, asked, mayAsk)
       .finally(() => settled(id, g))
       // Only a logger that throws gets here; nothing is left to tell, and nothing may go unhandled.
       .catch(() => {});
   };
 
-  const decideAndAct = async (id: string, seq: number, asked: () => void): Promise<void> => {
+  const decideAndAct = async (id: string, seq: number, asked: () => void, mayAsk: () => boolean): Promise<void> => {
     let triggered: Triggered | null = null;
     try {
-      triggered = await decide(id, seq, asked);
+      triggered = await decide(id, seq, asked, mayAsk);
     } catch (err) {
       log.error({ err, conversationId: id }, "a proactive judgement failed: no Agent replies unasked to that message");
     }

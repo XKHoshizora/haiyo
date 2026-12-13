@@ -940,8 +940,8 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
       : proactiveAsked === null || (!groupsOn(config) && (deps.judge === null || config.judge === null))
         ? null
         : createProactiveScheduler({
-            decide: async (conversationId, seq, asked) => {
-              const decided = await decideProactive({ db: deps.db, judge: deps.judge, config, log: app.log, onAsk: asked }, conversationId, seq);
+            decide: async (conversationId, seq, asked, mayAsk) => {
+              const decided = await decideProactive({ db: deps.db, judge: deps.judge, config, log: app.log, onAsk: asked, mayAsk, notice: !deps.judge || !config.judge }, conversationId, seq);
               // The flags the judgement wrote are in the database: the reviewer acts on them once the group has been quiet.
               for (const f of decided.flags ?? []) deps.memory?.flagged(f.agentId, f.conversationId, f.kind);
               return decided;
