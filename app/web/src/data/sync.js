@@ -53,6 +53,7 @@ import {
   setPeerRead,
   setPrincipalHandle,
   setRead,
+  stayOf,
   unknownMembers,
 } from "./model.js";
 
@@ -344,7 +345,14 @@ export function start(
         if (Object.keys(positions).length === 0) break;
         const res = await transport.catchUp(positions);
         if (my !== conn) return;
-        setModel(applyCatchup(getModel(), res).state);
+        const before = getModel();
+        const after = applyCatchup(before, res).state;
+        setModel(after);
+        // Catch-up jumped into a later stay while keeping the conversation: ask for a full sync so
+        // `applySync` sees the higher `joinedSeq` and clears the earlier stay's drafts and failed sends.
+        if (after.stays !== before.stays && Object.keys(positions).some((id) => after.conversations[id] && stayOf(after, id) !== stayOf(before, id))) {
+          need.sync = true;
+        }
         if (!res.more || !res.messages?.length) break; // `more` always comes with progress; never spin without it
         chunk = chunk.filter((id) => getModel().conversations[id]);
       }

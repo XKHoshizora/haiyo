@@ -937,7 +937,10 @@ function settleFailedAlbums(state, conversationId) {
  * Applies a `POST /api/sync/catchup` answer: drops the `gone` conversations and appends each
  * conversation's continuation, advancing the position message by message. Within one stay the
  * continuation starts at position + 1; a later start means I was removed and added again while away,
- * so what is held from before it belongs to the earlier stay and is dropped.
+ * so what is held from before it belongs to the earlier stay and is dropped. Leave `joinedSeq` to
+ * `/api/sync` (sync.js requests one whenever a stay counter moves): advancing it here would hide the
+ * new stay from `applySync`'s `entry.joinedSeq > prev.joinedSeq` check and leave the earlier stay's
+ * drafts and failed sends behind.
  */
 export function applyCatchup(state, response) {
   let next = state;
@@ -947,11 +950,11 @@ export function applyCatchup(state, response) {
     if (!conv || wire.seq <= conv.position) continue;
     if (wire.seq > conv.position + 1) {
       const later = (next.messages[conv.id] ?? []).filter((m) => m.seq >= wire.seq);
-      const joinedSeq = wire.seq - 1;
+      const from = wire.seq - 1;
       const fresh = groupSeat(conv) ? {
-        joinedSeq, attentionAfterSeq: joinedSeq, seatVersion: 1, readSeq: 0, serverReadSeq: 0, unread: 0, watchSeq: 0, countedThrough: 0,
+        attentionAfterSeq: from, seatVersion: 1, readSeq: 0, serverReadSeq: 0, unread: 0, watchSeq: 0, countedThrough: 0,
       } : {};
-      next = startNewStay(putConversation(next, { ...conv, ...fresh, position: joinedSeq, hasOlder: false }, later), conv.id);
+      next = startNewStay(putConversation(next, { ...conv, ...fresh, position: from, hasOlder: false }, later), conv.id);
     }
     next = applyMessage(next, wire, { pushed: false }).state;
   }

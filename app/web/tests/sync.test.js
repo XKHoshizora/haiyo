@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initial } from "../src/data/model.js";
+import { initial, markFailed, markSending, setDraft } from "../src/data/model.js";
 import { backoffDelay, start } from "../src/data/sync.js";
 import {
   ANN,
@@ -14,6 +14,7 @@ import {
   fakeTimers,
   fakeTransport,
   group,
+  notice,
   range,
   settle,
   syncOf,
@@ -159,6 +160,42 @@ describe("live pushes", () => {
     expect(t.log.slice(-2)).toEqual([["conversation", G1], "sync"]);
     expect(seqs(box.model, G1)).toEqual([9]);
     expect(box.model.conversations[G1]).toMatchObject({ unread: 0, watchSeq: 9, myRole: "observer" });
+  });
+
+  it("leaving and rejoining while offline or across a live gap triggers sync and clears earlier drafts and failed sends", async () => {
+    const startEntry = group(G1, { joinedSeq: 0, lastSeq: 5, readSeq: 5, unread: 0 });
+    const t = fakeTransport({ sync: () => syncOf([startEntry], range(G1, 1, 5, [ANN, BO])) });
+    const { box, timers } = run(t);
+    await settle();
+    // Offline leave and rejoin: catch-up runs before sync on reconnect.
+    box.model = setDraft(box.model, G1, "offline draft");
+    box.model = markFailed(markSending(box.model, { clientTxn: "off-fail", conversationId: G1, text: "offline fail", at: 1 }), "off-fail", { code: "network_error", reason: null });
+    t.socket.drop(1006);
+    const join1 = notice(G1, 9, "", { event: "member_joined", actorId: ANN, principalId: ME_ID });
+    const back1 = group(G1, { joinedSeq: 8, attentionAfterSeq: 8, lastSeq: 9, readSeq: 8, unread: 0 });
+    t.handlers.catchUp = () => ({ messages: [join1], gone: [], more: false });
+    t.handlers.sync = () => syncOf([back1], [join1]);
+    timers.advance(timers.delays()[0]);
+    await settle();
+    expect(box.model.conversations[G1]).toMatchObject({ joinedSeq: 8, position: 9 });
+    expect(box.model.drafts[G1]).toBeUndefined();
+    expect(box.model.pending["off-fail"]).toBeUndefined();
+
+    // Live gap hitting another new stay (without a reconnect): catch-up sees the stay counter move and asks for sync.
+    box.model = setDraft(box.model, G1, "gap draft");
+    box.model = markFailed(markSending(box.model, { clientTxn: "gap-fail", conversationId: G1, text: "gap fail", at: 2 }), "gap-fail", { code: "network_error", reason: null });
+    const join2 = notice(G1, 15, "", { event: "member_joined", actorId: ANN, principalId: ME_ID });
+    const msg16 = wire(G1, 16, ANN);
+    const back2 = group(G1, { joinedSeq: 14, attentionAfterSeq: 14, lastSeq: 16, readSeq: 14, unread: 1 });
+    t.handlers.catchUp = () => ({ messages: [join2, msg16], gone: [], more: false });
+    t.handlers.sync = () => syncOf([back2], [join2, msg16]);
+    t.log.length = 0;
+    t.socket.emit(push(msg16));
+    await settle();
+    expect(t.log).toEqual([["catchup", { [G1]: 9 }], "sync"]);
+    expect(box.model.conversations[G1]).toMatchObject({ joinedSeq: 14, position: 16 });
+    expect(box.model.drafts[G1]).toBeUndefined();
+    expect(box.model.pending["gap-fail"]).toBeUndefined();
   });
 
   it("a member nobody has named yet falls back to a full sync", async () => {
