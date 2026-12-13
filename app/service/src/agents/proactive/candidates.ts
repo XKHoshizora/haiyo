@@ -5,7 +5,7 @@ import { modelsUsable } from "../../models/resolve.ts";
 import { attachmentsSql, notAcknowledgement, notReport, type Mention } from "../../messages/model.ts";
 import { anySourceSql } from "../../metering/admit.ts";
 import { handleOf } from "../../principals/store.ts";
-import { disabledSql } from "../../principals/active.ts";
+import { ownerDisabledSql } from "../../social/reach.ts";
 import { refusedInGroup } from "../refusal.ts";
 import { agentModelOf } from "../store.ts";
 import { labelName, oneLine } from "../runtime/prompt.ts";
@@ -131,7 +131,7 @@ export async function namesAnAgent(q: Queryable, mentions: readonly Mention[] | 
  */
 export const mayAnswerUnasked = (seq: string, sender: string): string =>
   `m.left_seq is null and m.joined_seq < ${seq} and p.kind = 'agent'
-   and not m.group_stopped and a.producer <> 'external' and a.disabled_at is null and not ${disabledSql("p.owner_id")}
+   and not m.group_stopped and a.producer <> 'external' and a.disabled_at is null and not ${ownerDisabledSql("a")}
    and a.proactive and not a.paused and a.deleted_at is null and a.model_source is not null
    and not ${refusedInGroup(sender, "p.id")}`;
 

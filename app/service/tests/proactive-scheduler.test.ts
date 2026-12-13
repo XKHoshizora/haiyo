@@ -4,6 +4,7 @@ import { createProactiveScheduler, type ProactiveScheduler } from "../src/agents
 import { noneTriggered, type Triggered } from "../src/agents/runs.ts";
 import { buildApp } from "../src/app.ts";
 import { lockConversation } from "../src/conversations/store.ts";
+import { addMember } from "../src/conversations/groups.ts";
 import type { Db } from "../src/db.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
@@ -661,10 +662,10 @@ async function agentIn(app: FastifyInstance, owner: Actor, handle: string, conv:
     id: string;
     conversationId: string;
   };
-  if (conv) {
-    const added = await api(app, owner, "POST", `/api/conversations/${conv}/members`, { principalId: agent.id });
-    if (added.status !== 201) throw new Error(`agentIn: ${added.status} ${JSON.stringify(added.json)}`);
-  }
+  // These are existing seats when the send under test happens. Publishing the join here would
+  // race that send and spend one of the very hourly calls these tests count. The real join and
+  // its after-commit judgement are exercised together in proactive-opening.test.ts.
+  if (conv) await app.deps.db.tx((t) => addMember(t, conv, owner.id, agent.id));
   return agent;
 }
 
