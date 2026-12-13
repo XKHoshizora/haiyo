@@ -88,8 +88,10 @@ export const OWN_WORDS_REPLY = "这是我整理的设定卡片，你点确认之
  * unrecognised, it would take the step scripted for that reply.
  */
 const MEMORY_MARKS = { review: "记忆整理员", hearsay: "听说整理员", summary: "对话摘要整理员" };
-/** What a memory call answers when no rule matches it: nothing worth keeping. */
-const MEMORY_DEFAULTS = { review: '{"ops":[]}', hearsay: '{"entries":[],"drop":[]}', summary: "前面聊过几个问题，都已经回答。" };
+/** The writer's answer has four fixed lists (agents/summary/prompt.ts SECTIONS); one item nobody in particular said, so it is kept. */
+const SUMMARY_DEFAULT = JSON.stringify({ 人物与称呼: [], 说过的事: [{ said_by: null, text: "前面问过几个问题，都已经回答" }], 定下的事: [], 还没解决的: [] });
+/** What a memory call answers when no rule matches it: nothing worth keeping (the summary: one line, so the fold is written). */
+const MEMORY_DEFAULTS = { review: '{"ops":[]}', hearsay: '{"entries":[],"drop":[]}', summary: SUMMARY_DEFAULT };
 
 /** Decodes a base64 `data:` URL into `{mime, bytes, sha256}` (null when not a base64 data URL). */
 function decodeDataUrl(url) {
