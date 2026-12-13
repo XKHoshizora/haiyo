@@ -91,12 +91,13 @@ export class BlobStoreDown extends Error {
   }
 }
 
+/** Lets the port abandon just the optional reads and restart outside a failed transaction. */
+export class SummaryReadFailed extends Error {}
+
 /**
  * The run a context is built for: it answers up to `coversSeq` — its owner, in the Agent's own conversation, or, in a
  * group (`group`), whoever called it there.
  */
-export class SummaryReadFailed extends Error {}
-
 export interface ContextRun {
   /** Retry a preview whose optional read failed in a fresh transaction. No summary and no more counts. */
   skipSummary?: boolean;
@@ -1104,7 +1105,7 @@ function misses(h: HistoryPlan, plan: ContextPlan): boolean {
 }
 
 /** Measure the disclosure itself. Losing the passage also loses its coverage: don't leave a promise in either prompt.
- * The last resort on a window down to its last label is the old newest-message admission rule, including whole albums. */
+ * Even a whole album has to fit beside the line. The caller handles a refusal by the usual admission rule. */
 export function measureHistory(h: HistoryPlan, entries: ContextEntry[], ratio: number, budgetWith: (s: SystemText) => number) {
   h.gap = h.earlier;
   let system = historySystem(h, h.base);
@@ -1318,7 +1319,7 @@ export async function loadContext(
   // itself a gap: the query started beyond it. A gist and a gap can both be true even on a successful write.
   const history: HistoryPlan | undefined = floor ? {
     floor, lower, search: run.search === true, base: carried === null ? text : noted(mark ?? "", speakers), shown: carried === null ? null : pair.shown,
-    gap: false, earlier: summary !== null && carried === null, ordinary: ordered.flatMap((l, i) => ordinary.has(l) && l.placed ? [i] : []),
+    gap: false, earlier: summary !== null && carried === null, ordinary: ordered.flatMap((l, i) => l.placed && (ordinary.has(l) || l.answers > from) ? [i] : []),
   } : undefined;
   // What it left out, by place: from where the conversation part starts — or, past it, what the pair's summary covers
   // already, shown to this run or not — to the oldest message it shows (after `from`).
@@ -1339,11 +1340,26 @@ export async function loadContext(
     const late = loaded.filter((l) => l.placed && l.seq > to && l.answers > after && l.answers <= to).length;
     if (run.skipSummary) return null;
     const messages = (await countPlaced(db, reader, after, to, to).catch(() => { throw new SummaryReadFailed(); })) + late;
+    // The count reaches above the page. A quote or an addressed exchange can have brought back
+    // every one of those rows. Only actual entries in the rendered order count, and only once:
+    // never pay the writer for them or reserve a line claiming that anything is missing.
+    if (reader.group && floor && messages > 0) {
+      const restored = shownAt.filter((at) => {
+        const l = ordered[at]!;
+        return l.placed && l.answers > after && l.answers <= to;
+      });
+      if (restored.length === messages) return null;
+    }
     return messages > 0 ? { to, messages } : null;
   };
   let leftOut = await backlog(q, could.shownAt());
   if (history) {
-    history.earlier ||= leftOut !== null || (run.skipSummary === true && more);
+    // Only messages outside the entries require a separate fact. Those we did load are checked
+    // against the final stamps, even when the labels-only plan left some of them out.
+    if (leftOut) {
+      const { to, messages } = leftOut;
+      history.earlier ||= messages > ordered.filter((l) => l.placed && l.answers > after && l.answers <= to).length;
+    } else if (run.skipSummary && more) history.earlier = true;
     const measured = measureHistory(history, entries, ratio, budgetWith);
     if (measured.budget !== budget) {
       budget = measured.budget;

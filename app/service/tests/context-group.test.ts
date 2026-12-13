@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { GROUP_CONTEXT_MESSAGES, loadContext, type LoadedContext } from "../src/agents/context.ts";
+import { GROUP_CONTEXT_MESSAGES, buildContext, historySystem, loadContext, type LoadedContext } from "../src/agents/context.ts";
 import { contextBudget, ContextPlan } from "../src/agents/runtime/context.ts";
 import type { SystemText } from "../src/agents/runtime/prompt.ts";
 import { insertMessage } from "../src/messages/model.ts";
@@ -130,6 +130,18 @@ describe("a group's window", () => {
     expect(kept).toBeLessThan(GROUP_CONTEXT_MESSAGES);
     const firstShown = w.seqs.length - kept;
     expect(loaded.leftOut).toEqual({ to: w.seqs[firstShown - 1], messages: firstShown });
+  });
+
+  it("a quote that brings back the only message above the page leaves no gap for either prompt", async () => {
+    const w = await world("allseen", Array.from({ length: GROUP_CONTEXT_MESSAGES }, () => "a"));
+    const sender = (await db.query("select sender_id from messages where conversation_id = $1 and seq = $2", [w.g, w.seqs[0]])).rows[0].sender_id;
+    w.seqs.push((await db.tx((t) => insertMessage(t, w.g, sender, "text", { text: "b", replyToSeq: w.seqs[0]! }, null))).seq);
+    const loaded = await load(w, 200_000);
+    const final = await buildContext({} as never, loaded, { vision: false, pdf: false }, {} as never);
+    expect(final.stamps.length).toBe(GROUP_CONTEXT_MESSAGES + 1);
+    expect(final.system === SYSTEM).toBe(true);
+    expect(historySystem(loaded.history!, SYSTEM, false) === SYSTEM).toBe(true);
+    expect(loaded.leftOut).toBeNull();
   });
 
   it("finds the asker's last two calls, their answers and a quoted line even above the group's page", async () => {

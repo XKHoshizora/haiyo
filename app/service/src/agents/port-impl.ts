@@ -639,8 +639,9 @@ const isHello = (state: Pick<RunState, "greets">, agent: { persona: string }, pl
 interface RunFlags {
   /** The last plan we made, even if admission ended the reply. A stale plan is discarded with its record. */
   diagnostics?: RunDiagnostics;
-  /** Undefined until this reply has had its one chance. Kept across stale plans and a provider's smaller retry. */
+  /** The optional reads failed in an earlier transaction of this plan. */
   skipSummary?: boolean;
+  /** Undefined until this reply has had its one chance. Kept across stale plans and a provider's smaller retry. */
   gist?: RunDiagnostics["gist_outcome"];
   tidying?: AbortController;
   /** The price that went with the one invitation in the system text, for the message that carries it. */
