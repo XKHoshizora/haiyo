@@ -1,75 +1,160 @@
-# Room for the conversation — keep the last exchanges, and say what did not fit
+# Room for the conversation — remember the gist, keep the last exchanges word for word
 
-2026-12-13. Second of the harness improvements (after the run summary, `2026-12-13-run-diagnostics.md`).
+2026-12-13, rewritten after the owner's rulings of the same day. Second of the harness improvements (after the run summary,
+`2026-12-13-run-diagnostics.md`).
+
+## The owner's rulings
+
+- No "start a new topic" and no "lower the thinking level" button: a chat between people has no second window, and the
+  owner's settings are not ours to change. Withdrawn.
+- Compress the context, as the mature agents do, in a way that fits a chat product: seamless, nothing to tap.
+- While the context is being compressed, the chat shows it: one line of words and a motion that lets the person see the long
+  conversation being distilled, keeps the space continuous, and makes nothing vanish abruptly.
+- The default window for a model nothing is known of must follow what current models have, not a number from years ago.
 
 ## Why
 
-A reply is planned by taking, in this order: the output limit with the thinking allowance; the system text with the notes;
-the tool definitions and a reserve for their results; ten per cent headroom — and the conversation gets what is left. The only
-thing the conversation is promised is 200 tokens of the newest message (`MIN_CONVERSATION_TOKENS`, runtime/context.ts
-`holdsNewest`). When that promise fails the tools are removed; when history does not fit it is left out. Neither the model
-nor the owner is told.
+A reply is planned by taking the output limit with its thinking allowance, the system text with the notes, the tool
+definitions and a reserve for their results — and the conversation gets what is left, promised only 200 tokens of the newest
+message. When history does not fit it is left out and nobody is told: on 2026-12-13 an Agent asked "which thing do you mean?"
+one minute after being told. The rolling summary that would have carried the gist is written only AFTER a reply that already
+left history out.
 
-So on a small window (a model the catalogue does not know, a relay with a real 16k limit, a local model) the Agent answers
-"which thing do you mean?" one minute after being told, and searches its own chat for what was said a line above.
+## How a person does it
 
-Mature harnesses (Pi, OpenHands, FreeHand; sources in the harness review of 2026-12-13) keep the recent exchanges, compact or
-drop the rest, and tell the model that something earlier is missing.
+The last things said are remembered word for word. What was said earlier is remembered as its gist. A detail that will not
+come back is looked up. And when someone notices they have lost the thread, they think back for a moment before answering.
+The Agent already does the first three (history, the rolling summary, the search tool). This design adds the fourth, and
+makes the first a promise.
 
 ## The rule
 
-**The conversation comes first, up to a floor.** The floor is the newest message of the person asking and the two exchanges
-before it (a person's turn and the Agent's answer to it, with the tool facts replayed beside that answer), where the
-conversation has them. In a group: the asker's message, the messages it replies to or mentions, and the last exchanges of
-that asker with this Agent.
+1. **The floor.** The newest message of the person asking and the two exchanges before it (a person's turn, the Agent's
+   answer, the tool facts replayed beside it) are shown word for word, where the conversation has them. In a group: the
+   asker's message, what it replies to or mentions, and that asker's last exchanges with this Agent. Capped at half the
+   window; above the cap the newest message is cut as today.
+2. **Everything older is carried as the gist** — the rolling summary — whenever it does not fit word for word.
+3. **Thinking back.** When the plan would leave out messages that no summary covers yet, the summary is brought up to date
+   FIRST, in the run, and then the reply is planned with it. One summary call, on the site's summary model, charged as the
+   rolling summary is charged today; at most once per reply. When the summary cannot be made (no allowance, the model
+   fails, it takes longer than its bound) the reply goes on as today and the model is told that earlier messages are not
+   shown — never a failed reply because of it.
+4. **Order of giving room back**, only when even the floor plus the gist does not fit: the notes about other people → the
+   reserve for tool results down to one ordinary result → the thinking allowance down to the lowest level's (the level
+   asked stays the Agent's setting; the run records the level it ran at) → the tools, and the model is told why.
+5. **The model is told what is so**: that what precedes the shown messages is carried as a gist (or is not shown), and that
+   it can be looked up when the search tool is offered. It answers in its own words.
 
-When the first plan does not hold the floor, room is taken back in this order, and the plan is made again after each step
-only as far as needed:
+A reply whose first plan already holds everything is planned exactly as today.
 
-1. **The notes' passage** down to the owner's own notes about the Agent (what the Agent has learned about other people goes first — it is the least needed for answering "why?").
-2. **The reserve for tool results** down to one result of ordinary size.
-3. **The thinking allowance** down to the lowest level's allowance. The level asked stays what the Agent is set to; the run
-   records the level it ran at, as it does today when a model lacks a level.
-4. **The tools**, as today — and the model is told (below).
-5. Only then is the floor itself cut, oldest part first, never the newest message.
+## What the person sees
 
-The floor is capped at half the window, so one enormous message cannot claim everything; above the cap the newest message is
-cut as today.
+Only the Agent's owner sees any of it, and only in a conversation where they can see the Agent's own lines (their own chat
+with it; in a group, the line under its reply).
 
-Nothing changes for a reply whose first plan already holds the floor — which is every reply on a window of ordinary size.
+- **While it thinks back** (own chat): the Agent's "is replying" row says 「正在回想前面的对话…」 in place of the usual
+  activity words, and the motion below plays. This is interface status, like 「正在思考」 — not something the Agent says.
+- **Afterwards**: under the reply, beside 「查了 1 次聊天记录」, a line 「回想了前面的对话」; tapping it opens the gist as
+  the Agent holds it (the owner may already read the rolling summary; this is the same text).
+- **Nothing is removed from the chat.** The person's history stays whole and scrollable; what is compressed is what the
+  Agent is shown, never what the person sees.
 
-## Saying it
+### The motion (own chat, phone and web)
 
-**To the model, as part of what is so, not as a sentence to repeat.** When messages of the conversation that would have been
-shown are not, the system text says so in one line with the number left out, and — when the search tool is offered — that
-they can be looked up. When tools were removed for room, the line that already says no tools are offered gives the reason
-(room). When a final is forced, the last line gives the reason (the third item of the list). The Agent answers in its own
-words; nothing it says is written by us.
+Goal: the person sees a long conversation being distilled, the space stays continuous, nothing jumps.
 
-**To the owner, under the reply.** The line that already shows the model, the level and the points gains a quiet mark when
-the floor could not be kept or tools were removed for room. One tap opens what happened in plain words and the one thing
-that helps. Two candidates for that one thing — the owner chooses:
+1. A hairline with a small mark appears between the last message that is being folded into the gist and the first that
+   stays word for word — it grows from the centre outwards (240 ms).
+2. The messages above the line that are on screen draw together towards the line: each eases to 96 % scale and 55 %
+   opacity, staggered from the line upwards by 40 ms, as if being gathered (420 ms, ease-out). Their positions do not
+   change: no layout shift, the scroll offset is untouched.
+3. A soft band of light travels up through them once and fades — the "being read" pass (600 ms). While the summary call
+   runs, the mark on the line breathes slowly (opacity 0.55 ↔ 1, 1.6 s).
+4. When the gist is ready the messages ease back to full size and opacity (300 ms) and the line settles into a quiet
+   divider 「更早的对话 · {Agent 的名字} 记住了大意」. Tapping it opens the gist. The divider stays where it is as the
+   conversation goes on, and moves down the next time the Agent thinks back.
 
-- 「开始新话题」: the simplest; it is the existing action, and it is honest that the Agent will not see the earlier talk.
-- 「调低思考程度」: keeps the conversation and gives it more room; one tap sets the Agent's level one step down.
+If the summary could not be made the line fades out and nothing remains. With "reduce motion" on: no scale, no band — the
+line appears, the status words show, the divider settles. If the folded messages are not on screen (the person is at the
+bottom of a long chat, the usual case) only the status words and, once done, the divider above are there — nothing scrolls
+by itself. Colours and radii are the theme's; the band is the accent at low opacity; dark mode by tokens.
 
-(My recommendation: show the mark and explain; offer 「调低思考程度」 when step 3 above was not enough, 「开始新话题」
-otherwise. Nobody else in a group sees the mark: it is the owner's.)
+## The default window
+
+The default for a provider model nothing is known of was 16,000 — below 95 % of the 638 chat models in the catalogue of
+2026-12-13 (lower quartile 131,072; median 262,144; Anthropic's smallest 200,000, xAI's 256,000, Moonshot's 131,072).
+
+- The default becomes **the lower quartile of the chat models in the catalogue the service holds**, rounded down to a
+  thousand (today 131,000), recomputed whenever the catalogue is refreshed (hourly). `PROVIDER_DEFAULT_CONTEXT_TOKENS`
+  remains as an override for an operator who wants a fixed number; unset, the quartile is used. A model saved with the old
+  default (16,000) or with no size is "nobody chose": it follows the catalogue's own entry, else this default.
+- **When the guess is too big** — an upstream answers that the request is too long (its status and the fixed list of
+  phrases the gateway already recognises for length) on the FIRST call of a reply, before anything was streamed: the reply
+  is planned once more at half the window and sent again, once. The size that worked is remembered for that provider's
+  model (as tool refusals are remembered, with their expiry) so the next reply starts there. A second refusal is the
+  reply's failure, as today.
+
+## What is recorded
+
+The run summary (`agent_runs.diagnostics`, a new version) gains: `gist_made` (the summary was brought up to date in this
+run), `gist_outcome` (`made`, `no_allowance`, `failed`, `timeout`, or null), `floor_kept`, `room_given_back` (the steps of
+rule 4 taken, from the fixed list), `window_retry` (the reply was planned again at a smaller window). No text.
 
 ## What is not here
 
-- No summarising in the reply's path (latency, cost, and a summary can distort). The rolling summary stays as it is; a
-  synchronous "emergency summary" is a later question, to be decided with the run summaries' numbers in hand.
-- No new limit, switch or setting. The floor and the order above are the design; the numbers (two exchanges, half the
-  window) are tuned from the run summaries on the acceptance site.
-- No change to billing: the hold is computed from the plan that is finally used, as today.
+- No button, no setting, no switch, no limit of rounds or counts.
+- No change to what the person's chat holds or shows of the past, to search, or to the rolling summary's own job after a
+  reply (it keeps running; thinking back uses the same writer).
+- No summary of a summary beyond what the rolling summary already does.
 
 ## How it is checked
 
-- The incident: 16,000 window, highest level, twelve messages → the plan gives back thinking allowance and result reserve,
-  the last two exchanges and the newest message are shown, the tools are still offered; the run summary says
-  `shown_entries` 5, `thinking_allowance` lowered, nothing removed.
-- A window so small that step 4 is reached → the tools go, the model's system text says why, the owner's mark is there.
-- A window of ordinary size → byte-identical plans to today's (the golden tests do not move).
-- A group: the asker's floor is kept; another member's long message does not push it out.
-- Money: the hold equals the plan used; a lowered allowance lowers the hold.
+- The incident (a window that cannot hold twelve messages at the highest level): the reply thinks back once, then shows the
+  gist and the last two exchanges word for word, the tools stay; the status words and the divider appear for the owner; the
+  run summary says `gist_made`, `floor_kept`.
+- No allowance / summary model down / too slow: the reply is made without the gist, the model is told earlier messages are
+  not shown, no divider, `gist_outcome` says which.
+- A window of ordinary size: byte-identical plans to today's (the golden tests do not move); no summary call.
+- A group: the asker's floor is kept; another member sees nothing of it; the line under the reply is the owner's only.
+- An upstream that refuses the first call for length: one more call at half the window, the size remembered; a second
+  refusal fails as today; a refusal after streaming began is not retried.
+- The default follows a refreshed catalogue; an operator's fixed number wins.
+- Money: one summary charge at most per reply, as the rolling summary's; the hold equals the plan used.
+- The motion: reduced-motion variant; no layout shift (the scroll offset before and after is equal); nothing plays for a
+  non-owner; the divider opens the gist.
+
+## After the design review (2026-12-13-room-for-the-conversation.review.md) — these replace what is above where they differ
+
+- **Cut: rule 4's ladder** (notes → result reserve → thinking allowance → tools). With the floor, the gist and a default
+  window that follows current models, a reply that still does not fit is planned as today. One mechanism less; the run
+  summaries will say whether it is ever needed.
+- **Cut: the divider opening the gist.** The owner has no gist view today, and one needs its own access rules (ownership,
+  membership, visibility over the whole range it covers). The divider and the line under the reply are words only for now.
+- **Thinking back runs between the preview and admission**, never inside the planning transaction: commit the preview, see
+  that messages no summary covers would be left out, try the existing writer (its slot, cap, threshold, cooldown, allowance,
+  its own `purpose = memory` run and charge), then lock again, read the summary again and plan. If a summary job for the
+  conversation is running or there is no capacity, go on with the gist that is there. The foreground wait is bounded at
+  five seconds in all (less when the reply is stopped or short of time); the reply's own finish hook does not start a second
+  paid attempt. The writer's final write also checks its lease, which it omits today.
+- **The floor is reserved before rendering**: entries marked in answered order before equal-role turns merge and before
+  attachments take room; the newest first, then up to two whole exchanges, within half the window, the oldest whole unit
+  dropped first; an album's admission as today. In a group the asker's exchanges are found by the addressed calls, the
+  quoted message and the posting run's `call_seqs`.
+- **The model is told what reached it**, on affected plans only (the system object of an ordinary reply is the same
+  object as today), in the measured system text, with the no-tools variant carrying the same facts.
+- **Who sees it is enforced by the service**: the owner-only `run` event carries the activity and a provisional place;
+  the ordinary activity push goes to every member and is not used. The divider's place is the summary's `uptoSeq` — a
+  logical line ("the gist covers up to here"), which may sit above bubbles that were also shown word for word.
+- **"Nobody chose" is stored as absence**: a provider model's `contextTokens` is omitted when automatic; every number
+  entered is kept, 16,000 included; stored 16,000 of before is migrated to absent (pre-launch data; the intent cannot be
+  recovered). Order: the owner's number → the catalogue's entry for the model → the operator's override or the catalogue's
+  lower quartile (131,000 on the vendored snapshot), published with each accepted snapshot. The effective size goes to the
+  picker and the display; an automatic field stays blank in the form.
+- **The length retry needs a positive classification**: an explicit context-overflow code or an unambiguous input-length
+  phrase, on the first request, before anything started (the gateway's `started`), and only for a GUESSED window. Half the
+  window, once, on the same admitted run; the size that worked is remembered by route for six hours in bounded memory.
+- **The run summary** gains `gist_outcome` (`made`, `no_allowance`, `busy`, `failed`, `timeout`, null), `floor_kept`,
+  `window_retry` — not `gist_made` (it is `gist_outcome = made`).
+
+Build order: 1 automatic sizing · 2 the floor and telling the model · 3 thinking back and what the owner sees · 4 the
+length retry.
