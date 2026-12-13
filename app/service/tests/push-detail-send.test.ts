@@ -376,6 +376,7 @@ describe("E — cut by what a person sees", () => {
     expect(alertOf(to(token)[0]!.body)).toEqual({ title: "ns_cut_a", body: "👩‍💻 下班了 👍🏽 🇯🇵" });
 
     const g = await group(app, a, "g", [b, await signUp(app, "ns_cut_c")]);
+    await app.push.idle(); // This phone was registered before the invitation. Finish it before trying the long title.
     await db.query("update conversations set title = $2 where id = $1", [g, "👩‍💻".repeat(100)]);
     fake.apns!.reset();
     await posted(g, a.id, { text: "🇯🇵".repeat(300) });
