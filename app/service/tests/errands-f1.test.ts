@@ -1,6 +1,8 @@
 import type { FastifyBaseLogger } from "fastify";
 import { beforeEach, describe, expect, test } from "vitest";
-import { CONSULT_OWNER, runTool, type RunScope, type ToolDeps } from "../src/agents/tools/index.ts";
+import type { WebEngine } from "../src/agents/tools/web/engine.ts";
+import { WEB_QUERY_PRIVATE } from "../src/agents/tools/web/tool.ts";
+import { CONSULT_OWNER, createToolbox, runTool, SEARCH_WEB, type RunScope, type ToolDeps } from "../src/agents/tools/index.ts";
 import { OPENING_ANSWERING, OPENING_DATA, OPENING_TASK, OPENING_THEIR_OWNER, openingSystemText } from "../src/agents/runtime/prompt.ts";
 import { errandReach } from "../src/errands/ground.ts";
 import { withoutLinksAndCalls } from "../src/errands/text.ts";
@@ -267,12 +269,14 @@ describe("F1: an owner's answer to a report goes back (binding, both sides, afte
     return { ...s, delivered };
   }
 
-  function answering() {
+  function answering(webEngine?: WebEngine) {
     const gateway = scriptedGateway();
     const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, afterCommit: () => {}, askerAdmissible: async () => "ok", routeChecks: async () => ({ outcome: "done", consults: false }) };
-    const { db: pool, blobs, conversations, reads } = app.deps;
+    const { db: pool, blobs, conversations, reads, searches } = app.deps;
     const c = config();
-    const port = createAgentPort({ db: pool, config: c, blobs, realtime: app.realtime, conversations, reads, log, errands, built: LIFTED });
+    if (webEngine) c.tools = { ...c.tools, web: { ...c.tools.web, enabled: true } };
+    const toolbox = webEngine ? createToolbox({ db: pool, blobs, searches, config: c, log, webEngine }) : undefined;
+    const port = createAgentPort({ db: pool, config: c, blobs, realtime: app.realtime, conversations, reads, log, errands, built: LIFTED, toolbox });
     const worker = createAgentWorker({ port, models: gateway, runTimeoutMs: c.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: c.tools });
     return { gateway, worker };
   }
@@ -343,6 +347,42 @@ describe("F1: an owner's answer to a report goes back (binding, both sides, afte
     expect(JSON.stringify(gateway.calls[0]).includes(withoutLinksAndCalls(instruction))).toBe(true);
     expect(await count("agent_runs where errand_id = $1 and errand_step = 'answer'", [s.errand.id])).toBe(1);
     expect(await count("errand_owed where errand_id = $1 and kind = 'answer'", [s.errand.id])).toBe(0);
+  });
+
+  test("B's private nickname is replaced in the answer Y reads for the visitor", async () => {
+    await question();
+    const remark = crypto.randomUUID().slice(0, 8);
+    await db.query("insert into contact_remarks (owner_id, target_id, remark) values ($1, $2, $3)", [b.id, a.id, remark]);
+    const real = (await db.query<{ display_name: string }>("select display_name from principals where id = $1", [a.id])).rows[0]!.display_name;
+    const instruction = "可以，午饭后到。" + remark;
+    const answer = await turn(b, y, instruction);
+    expect(answer.got.state).toBe("extended");
+    await db.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [answer.runId]);
+    const { gateway, worker } = answering();
+    gateway.reply("主人说午饭后能到。");
+    expect(await worker.runOnce()).toBe(true);
+    const shown = JSON.stringify(gateway.calls[0]);
+    expect(shown.includes(remark)).toBe(false);
+    expect(shown.includes(withoutLinksAndCalls(instruction.replace(remark, real)))).toBe(true);
+    expect(await count("messages where conversation_id = $1 and seq = $2 and body ->> 'text' = $3", [y.own, answer.seq, instruction])).toBe(1);
+  });
+
+  test("Y cannot search with the booking number B gave in answer to a question", async () => {
+    await question();
+    const reference = "12345678";
+    const answer = await turn(b, y, "可以，午饭后到。" + reference);
+    expect(answer.got.state).toBe("extended");
+    await db.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [answer.runId]);
+    let searches = 0;
+    const { gateway, worker } = answering({ name: "fake", searchWeb: async () => {
+      searches++;
+      return { results: [] };
+    } });
+    gateway.callTools([{ name: SEARCH_WEB, input: { query: reference } }]).reply("主人说午饭后能到。");
+    expect(await worker.runOnce()).toBe(true);
+    expect(gateway.calls.length).toBe(2);
+    expect(searches).toBe(0);
+    expect(JSON.stringify(gateway.calls[1]).includes(WEB_QUERY_PRIVATE)).toBe(true);
   });
 
   test("two candidate threads → `ambiguous` with their other Agents; nothing judged, nothing made", async () => {

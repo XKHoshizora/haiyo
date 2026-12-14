@@ -108,7 +108,7 @@ import {
 } from "./runtime/port.ts";
 import { detectLanguage, type ReplyLanguage } from "./runtime/language.ts";
 import { TEST_TURN, remarksPassage } from "./runtime/prompt.ts";
-import { remarksSaidSql } from "../principals/remarks.ts";
+import { remarksSaidSql, saidOutward } from "../principals/remarks.ts";
 import { cleanText, CONFIRMED_LINE, CONFIRMED_TURN, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, helloLine, LOOK_CLOSED_LINE, lookPassage, newMark, NO_NOTES, offerLookLine, openingSystemText, OWN_WORDS_RULES, passageBudget, portraitLine, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type DrawPrompt, type SystemText, type ToolsPrompt, type WebPrompt, FRIEND_REDRAFT_TURN, friendChatOpens, friendHelloTurn, friendStartTurn, friendSystemText, labelName, speakerLabel } from "./runtime/prompt.ts";
 import { errandSearch, holdSearch as preHoldSearch, SearchRefused, type HeldSearch, type RefusedBy } from "./tools/web/hold.ts";
 import { fuseLine, WEB_NO_MONEY, WEB_QUERY_PRIVATE, WEB_UNAVAILABLE, type ErrandGuard, type WebScope } from "./tools/web/tool.ts";
@@ -2409,9 +2409,13 @@ export class DbAgentPort implements AgentPort {
       // A reply to Y's interim is the owner's instruction for Y's next post only. Keep it out of S's history and
       // X's released revisions. Reading the original seqs again also gives a lost turn's retry the same instruction.
       let answer = "";
+      let instructions: string[] = [];
       if (answering && extensionsBuilt(this.deps.built)) {
+        // Here B is the speaker and X the recipient. The ordinary outward substitution must read B's contacts
+        // and break a shared nickname in X's favour, the reverse of an opening. Leave B's own message alone.
         const { rows } = await t.query<{ key: string; text: string }>(
-          `select k.key, m.body ->> 'text' as text from errand_instructions i
+          `select k.key, ${saidOutward("b", "m.body ->> 'text'")} as text from errand_instructions i
+             cross join (select $3::uuid as owner_id, $4::uuid as target_id) b
              join errand_marks k on k.key = 'errand-answer:' || i.id::text
              join agent_conversations ac on ac.conversation_id = i.own_conversation_id and ac.agent_id = $2
              join messages m on m.conversation_id = ac.conversation_id and m.seq = any(i.call_seqs) and m.sender_id = $3 and m.kind = 'text'
@@ -2420,7 +2424,8 @@ export class DbAgentPort implements AgentPort {
           [errand.id, agent.id, agent.ownerId, errand.initiatorId],
         );
         if (rows.length > 0) {
-          answer = `这是主人对你刚才转述的事的答复。用自己的话把答复带给对方，只说和这件事有关的内容。\n${JSON.stringify(rows.map((r) => withoutLinksAndCalls(r.text)))}`;
+          instructions = rows.map((r) => withoutLinksAndCalls(r.text));
+          answer = `这是主人对你刚才转述的事的答复。用自己的话把答复带给对方，只说和这件事有关的内容。\n${JSON.stringify(instructions)}`;
           flagsOf().answerMarks = rows.map((r) => r.key);
         }
       }
@@ -2670,7 +2675,9 @@ export class DbAgentPort implements AgentPort {
       // query — never for a reply that is the owner's own only by their 重试 of someone else's call, nor for a relay. In the Agent's own
       // conversation every reply answers what its owner wrote.
       const ownerWrote = offer?.web !== "offered" ? false : place === "own" ? state.lane === "own" && state.triggered_by === "human" : await ownerWroteACall(t, run.id);
-      const shown = offer?.web === "offered" ? { shown: shownTexts(notes), ownerAsked: ownerWrote } : {};
+      // A search can leave before the guard ever sees Y's reply. Protect the words Y actually read, after
+      // the same substitutions as in its prompt, just as we protect a note (without the prompt's wording).
+      const shown = offer?.web === "offered" ? { shown: [...shownTexts(notes), ...instructions], ownerAsked: ownerWrote } : {};
       // (Pictures in chat: a reply offered `generate_image` keeps the owner's message it may draw for.)
       // (A redraw — the owner's 重新生成 for this very message, `redraw_seq` — may make the next attempt: tools/image.ts.)
       const draw = offer?.draw === true && drawFor !== null ? { draw: { triggerSeq: drawFor.seq, ownerText: drawFor.text, ...(drawFor.redraw ? { redraw: true } : {}), ...(portrait ? { portrait } : {}) } } : {};
