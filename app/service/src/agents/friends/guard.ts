@@ -35,13 +35,13 @@ export async function friendGuard(
   speaker: { ownerId: string; agentId: string },
   text: string,
   stands: () => Promise<boolean> = async () => true,
-): Promise<{ verdict: FriendVerdict; basis: string }> {
+): Promise<{ verdict: FriendVerdict; basis: string; at?: "verbatim" | "reveals" }> {
   const E = deps.config.errands;
   const items = await guardItemsOf(deps.db, speaker);
   const basis = friendBasis(items);
-  const said = (verdict: "hit" | "no_count", at: "verbatim" | "reveals"): { verdict: FriendVerdict; basis: string } => {
+  const said = (verdict: "hit" | "no_count", at: "verbatim" | "reveals") => {
     deps.log.info({ metric: "friend_guard", verdict, at }, "a friend chat's line was held back by the guard");
-    return { verdict, basis };
+    return { verdict, basis, at };
   };
   if (guardHit(text, items)) return said("hit", "verbatim");
   const eligible = (i: GuardItem): boolean => !(E.unjudgedVault === "exclude" && i.unjudged);

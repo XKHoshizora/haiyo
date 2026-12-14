@@ -205,6 +205,10 @@ it("a private date is held twice, the only redraft has no tool or private note, 
   await run("5月2日去医院复查");
   expect((await row(id)).redraft).toBe(true);
   await run("5月2日去医院复查");
+  const second = gateway.calls.at(-1)!;
+  expect(second.messages.length).toBe(1);
+  expect(second.system.includes("原文") && second.system.includes("日期") && second.system.includes("换个话题") === false).toBe(true);
+  expect(JSON.stringify(second.messages).includes("（系统")).toBe(false);
   expect(await eventCount(x.conversationId, "group_line_withheld")).toBe(1);
   expect((await db.query("select 1 from messages where conversation_id = $1 and sender_id = $2", [id, x.id])).rowCount).toBe(0);
   const call = gateway.calls.at(-1)!;
@@ -307,6 +311,9 @@ it("the first guard hit leaves the same Agent first and a clean redraft pays onl
   await run("好。");
   expect(await row(id)).toMatchObject({ redraft: false, waiting: [y.id] });
   await answersAlone(id, y.id);
+  const cause = (await db.query("select min(seq)::int as seq from messages where conversation_id = $1 and kind = 'text'", [id])).rows[0];
+  const turns = await db.query("select group_cause, triggered_by from agent_runs where conversation_id = $1", [id]);
+  expect(turns.rows).toEqual(Array(3).fill({ group_cause: { seq: cause.seq, writer: "person", why: "addressed" }, triggered_by: "human" }));
 });
 
 it("a second guard hit tells only that owner and lets the next Agent answer without a redraft", async () => {
@@ -315,6 +322,10 @@ it("a second guard hit tells only that owner and lets the next Agent answer with
   gateway.reply("5月2日去医院复查");
   await app.agentWorker.runOnce();
   await run("5月2日去医院复查");
+  const second = gateway.calls.at(-1)!;
+  expect(second.messages.length).toBe(1);
+  expect(second.system.includes("原文") && second.system.includes("日期") && second.system.includes("换个话题") === false).toBe(true);
+  expect(JSON.stringify(second.messages).includes("（系统")).toBe(false);
   expect(await eventCount(x.conversationId, "group_line_withheld")).toBe(1);
   expect(await eventCount(id, "group_line_withheld")).toBe(0);
   expect(await row(id)).toMatchObject({ waiting: [y.id], redraft: false });

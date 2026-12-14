@@ -161,7 +161,7 @@ import type { Judge } from "../judge/client.ts";
 import { friendChatOf } from "../social/friend-chat.ts";
 import { fuseAfterPost } from "./friends/continue.ts";
 import { agentGroupSystemText } from "./runtime/prompt.ts";
-import { finishGroupTurn, groupPosted, groupRoster, groupWithheld, turnRoster, turnSpeaks, type FriendTurn } from "./friends/groups.ts";
+import { finishGroupTurn, groupPosted, groupPeople, groupRoster, groupWithheld, turnSpeaks, type FriendTurn, type GroupCause } from "./friends/groups.ts";
 import { friendGuard } from "./friends/guard.ts";
 import { tellFriendSpent } from "./friends/spent.ts";
 import { chatLines, friendFacts, lineWithheld } from "./friends/turns.ts";
@@ -3123,9 +3123,12 @@ export class DbAgentPort implements AgentPort {
    */
   private async friendPlan(t: Tx, run: RunTicket, agent: AgentRow, state: RunState, now: Date, zone: string, windows: Pick<ReplyWindows, "start">): Promise<{ end: RunEnd } | FirstPlan> {
     const { config, log } = this.deps;
-    const named = await t.query<{ agent_group_revision: number | null; friendship_id: string | null; friendship_revision: number | null; opener: "hello" | "start" | null; redraft: boolean }>(
-      `select agent_group_revision, friendship_id, friendship_revision, opener, coalesce(friend_redraft, false) as redraft
-         from agent_runs where id = $1`,
+    const named = await t.query<{
+      group_cause: GroupCause | null; redraft_kind: "verbatim" | "reveals" | "changed" | null;
+      agent_group_revision: number | null; friendship_id: string | null; friendship_revision: number | null; opener: "hello" | "start" | null; redraft: boolean }>(
+      `select agent_group_revision, friendship_id, friendship_revision, opener, coalesce(friend_redraft, false) as redraft,
+              group_cause, g.redraft_kind
+         from agent_runs r left join agent_groups g on g.conversation_id = r.conversation_id where r.id = $1`,
       [run.id],
     );
     const row = named.rows[0];
@@ -3162,18 +3165,26 @@ export class DbAgentPort implements AgentPort {
     const ratio = await readRatio(t, key);
     const planned = planRatio(ratio);
     const owner = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [agent.ownerId]);
-    // A turn volunteered on a notice carries that notice as its origin. Its one turn is the same
-    // fact the pick saw, never an earlier question in this group or a pair's opening instruction.
-    // Leave the group roster, the guard before posting and the ordinary judgement after posting in place.
-    const opening = turn.kind === "group" && state.origin_seq !== null;
-    const invitation = opening ? await invitationAt(t, run.conversationId, Number(state.origin_seq), config, true) : null;
-    if (opening && (!invitation || !agent.proactive)) return { end: ENDED_QUIETLY };
-    const lines = invitation ? [] : await chatLines(t, run.conversationId, agent.id, GROUP_CONTEXT_MESSAGES);
-    // The run's mark: in nothing it is shown (as a group's: `newMark`).
+    // A notice opens with the room alone. Even a redraft is still answering that notice. Validate it again,
+    // but leave the statement the pick saw out of the speaker's history. Older openings already have origin_seq.
+    const cause = row.group_cause;
+    const opening = turn.kind === "group" && (cause?.writer === "notice" || state.origin_seq !== null);
+    if (opening && (!agent.proactive || !await invitationAt(t, run.conversationId, cause?.seq ?? Number(state.origin_seq), config, true))) return { end: ENDED_QUIETLY };
+    const lines = opening ? [] : await chatLines(t, run.conversationId, agent.id, GROUP_CONTEXT_MESSAGES);
+    const roster = friend ? [] : await groupRoster(t, run.conversationId);
+    const people = friend ? [] : await groupPeople(t, run.conversationId);
+    // Do not guess from lines.at(-1). Another Agent can have spoken in the meantime, even enough Agents
+    // to move the original question outside the history window. Only the public identity is needed here.
+    const answer = cause && !opening ? (await t.query<{ name: string; agent: boolean; id: string }>(
+      `select p.display_name as name, p.kind = 'agent' as agent, p.id from messages m join principals p on p.id = m.sender_id
+        where m.conversation_id = $1 and m.seq = $2 and m.kind = 'text'`, [run.conversationId, cause.seq],
+    )).rows[0] : null;
     const mark = newMark((m) => lines.some((l) => l.text.includes(m) || l.name.includes(m)) || agent.persona.includes(m), this.deps.drawMark);
     const system = friend
       ? friendSystemText(agent, { displayName: owner.rows[0]!.display_name }, friend, now, zone, mark)
-      : agentGroupSystemText(agent, owner.rows[0]!.display_name, turnRoster(await groupRoster(t, run.conversationId), agent.id, lines), now, zone, mark);
+      : agentGroupSystemText(agent, owner.rows[0]!.display_name, roster, now, zone, mark, {
+          people, opening, answering: answer ?? null, redraft: row.redraft ? row.redraft_kind ?? "changed" : null,
+        });
     const entries: ContextEntry[] = lines.map((l) =>
       l.senderId === agent.id
         ? { role: "assistant", text: l.text, attachments: [] }
@@ -3192,12 +3203,11 @@ export class DbAgentPort implements AgentPort {
       places.unshift(0);
     }
     // An opener's seed, last: what is so, in the system's voice — never a message of anyone's.
-    if (invitation) entries.push({ role: "user", text: invitation.statement, attachments: [], created: true });
     if (row.opener !== null) entries.push({ role: "user", text: row.opener === "hello" ? friendHelloTurn(name) : friendStartTurn(name), attachments: [], created: true });
     // The one redraft of a line the guard refused (§3.2): told only that, last — the refused line itself is nowhere (it was never posted).
-    if (row.redraft) entries.push({ role: "user", text: FRIEND_REDRAFT_TURN, attachments: [], created: true });
+    if (friend && row.redraft) entries.push({ role: "user", text: FRIEND_REDRAFT_TURN, attachments: [], created: true });
     // Nothing to answer: the chat is empty and this is no opener, or its last word is the Agent's own (it has said what it wanted).
-    if (entries.length === 0 || entries.at(-1)!.role !== "user") return { end: NOTHING_LEFT };
+    if (!opening && entries.at(-1)?.role !== "user") return { end: NOTHING_LEFT };
     const covers = lines.at(-1)?.seq ?? Number(state.covers_seq ?? 0);
     const loaded: LoadedContext = {
       system,
@@ -3213,7 +3223,7 @@ export class DbAgentPort implements AgentPort {
       summary: null,
       refs: null,
     };
-    if (!holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) return { end: TOO_SMALL };
+    if (!opening && !holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) return { end: TOO_SMALL };
     return {
       basis: basisOf(state, agent, level),
       resolved,
@@ -5333,10 +5343,10 @@ export class DbAgentPort implements AgentPort {
         if ((live.rowCount ?? 0) === 0) return false;
         return (await turnSpeaks(t, config, run, friend)) === null;
       });
-    const { verdict, basis } = await friendGuard({ db, judge: this.deps.judge ?? null, config, log }, { ownerId: run.ownerId, agentId: run.agentId }, text, stands);
+    const { verdict, basis, at } = await friendGuard({ db, judge: this.deps.judge ?? null, config, log }, { ownerId: run.ownerId, agentId: run.agentId }, text, stands);
     if (verdict === "clean") return { ...friend, text, basis };
     if (verdict === "gone") return "withheld";
-    await this.friendWithheld(run, friend, true);
+    await this.friendWithheld(run, friend, true, at);
     return "withheld";
   }
 
@@ -5346,9 +5356,9 @@ export class DbAgentPort implements AgentPort {
    * to the speaker's owner alone. In order: conversation, Agent, then friendship or group; any notice is a second
    * transaction, taking the dedicated conversation then the Agent.
    */
-  private async friendWithheld(run: RunTicket, friend: FriendTurn, tell: boolean): Promise<void> {
+  private async friendWithheld(run: RunTicket, friend: FriendTurn, tell: boolean, kind: "verbatim" | "reveals" | "changed" = "changed"): Promise<void> {
     const { db, config, log } = this.deps;
-    const next = await db.tx((t) => friend.kind === "group" ? groupWithheld(t, config, run, friend.revision) : lineWithheld(t, config, run, friend));
+    const next = await db.tx((t) => friend.kind === "group" ? groupWithheld(t, config, run, friend.revision, kind) : lineWithheld(t, config, run, friend));
     log.info({ metric: "friend_line_withheld", next, moved: !tell }, "a friend chat's line was not posted");
     if (next === "tell" && tell) {
       // The owner's line, in a transaction of its own (one conversation row a transaction): the Agent's own conversation, its owner's alone.

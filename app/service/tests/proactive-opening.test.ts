@@ -74,15 +74,22 @@ describe("when a group gains its Agents", () => {
   async function posted(id: string, speaker: { id: string }, at: number) {
     const statement = judge.calls[at]!.state.split(NEW_MARK).at(-1)!;
     const answer = next();
-    judge.answer(() => ({ "ask_*": 0 }));
+    judge.answer(() => ({ closing: 1, "addressed_*": 0, "adds_*": 0 }));
     gateway.reply(answer);
     expect(await app.agentWorker.runOnce()).toBe(true);
     await app.friends.idle();
     const sent = gateway.calls.at(-1)!.messages;
-    expect(sent.map((m) => m.role)).toEqual(["user"]);
-    expect(sent[0]!.parts.length).toBe(1);
-    const part = sent[0]!.parts[0]!;
-    expect(part.type === "text" && part.text === statement).toBe(true);
+    if ((await db.query("select 1 from agent_groups where conversation_id = $1", [id])).rowCount) {
+      const turn = gateway.calls.at(-1)!;
+      expect(sent.length).toBe(0);
+      expect(turn.system.includes("还没有人说话") && turn.system.includes("其他成员") && turn.system.includes("旁观")).toBe(true);
+      expect(turn.tools?.length ?? 0).toBe(0);
+    } else {
+      expect(sent.map((m) => m.role)).toEqual(["user"]);
+      expect(sent[0]!.parts.length).toBe(1);
+      const part = sent[0]!.parts[0]!;
+      expect(part.type === "text" && part.text === statement).toBe(true);
+    }
     expect((await db.query(
       "select 1 from messages where conversation_id = $1 and kind = 'text' and sender_id = $2 and body ->> 'text' = $3",
       [id, speaker.id, answer],
@@ -103,11 +110,13 @@ describe("when a group gains its Agents", () => {
     expect(await runs(id)).toEqual(oneRun(b, 3));
     await decide(id, 3);
     expect(judge.calls.length).toBe(1);
+    const cause = await db.query("select triggered_by, group_cause, origin_seq::int as seq from agent_runs where conversation_id = $1", [id]);
+    expect(cause.rows[0]).toMatchObject({ triggered_by: "notice", group_cause: { seq: cause.rows[0].seq, writer: "notice", why: "opening" } });
     await posted(id, b, 0);
     expect(await waiting(id)).toEqual([]);
     expect(await app.friends.tick()).toBe(0);
     expect(await runs(id)).toEqual(oneRun(b, 3));
-    expect(judge.calls.some((call) => call.questions.some((q) => q.key.startsWith("ask_")))).toBe(true);
+    expect(judge.calls.some((call) => call.questions.some((q) => q.key.startsWith("addressed_")))).toBe(true);
   });
 
   // Bring the stored time forward instead of sleeping or replacing the worker's own clock. The wait

@@ -84,23 +84,6 @@ export async function groupPeople(q: Queryable, id: string) {
   return rows.map((m) => ({ ...m, name: labelSafe(m.name) }));
 }
 
-/**
- * The speaker is always on the short roster. Give the other places to those whose lines the turn has just read, newest
- * first, then to other members in join order. Even a group of five hundred costs at most six entries. A line's label is
- * independent of this choice: an Agent outside these six is still an Agent, even after leaving.
- */
-export function turnRoster(roster: Member[], speaker: string, lines: readonly { senderId: string }[]): Member[] {
-  const members = new Map(roster.map((m) => [m.id, m]));
-  const order = new Set([speaker, ...lines.map((l) => l.senderId).reverse(), ...members.keys()]);
-  const result: Member[] = [];
-  for (const id of order) {
-    const member = members.get(id);
-    if (member) result.push(member);
-    if (result.length === GROUP_OPTIONS) break;
-  }
-  return result;
-}
-
 /** What a turn is held to at both admissions, before each guard call and at the post. Only a pair has a friendship. */
 export type FriendTurn =
   | { kind: "pair"; friendshipId: string; revision: number; friendId: string }
@@ -348,7 +331,7 @@ export async function finishGroupTurn(t: Tx, run: { id: string; conversationId: 
 
 /** The conversation, the Agent, then the group, as for a post. Leave the first hit due for the same Agent; a second hit
  * ends only that Agent's turn. Nobody is told if a stop, interjection or change of audience got here first. */
-export async function groupWithheld(t: Tx, config: Config, run: { id: string; agentId: string; conversationId: string }, revision: number): Promise<"redraft" | "tell" | "gone"> {
+export async function groupWithheld(t: Tx, config: Config, run: { id: string; agentId: string; conversationId: string }, revision: number, kind: "verbatim" | "reveals" | "changed"): Promise<"redraft" | "tell" | "gone"> {
   await lockAgent(t, run.agentId, run.conversationId);
   if (await groupSpeaks(t, config, run, revision)) return "gone";
   const draft = (await t.query<{ friend_redraft: boolean | null }>(
@@ -359,7 +342,7 @@ export async function groupWithheld(t: Tx, config: Config, run: { id: string; ag
     await skipGroupHead(t, run, revision);
     return "tell";
   }
-  await t.query("update agent_groups set turn_at = now(), redraft = true where conversation_id = $1", [run.conversationId]);
+  await t.query("update agent_groups set turn_at = now(), redraft = true, redraft_kind = $2 where conversation_id = $1", [run.conversationId, kind]);
   return "redraft";
 }
 

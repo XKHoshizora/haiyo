@@ -82,7 +82,8 @@ export async function claimInvitation(q: Queryable, id: string, seq: number): Pr
 /**
  * The last notice of one invitation stands for the whole invitation. At creation the group was empty
  * (from zero). On a pull each new stay begins at or after the seq just before the first arrival. A watcher
- * is not a member. Give the judge and the speaker the same fact, in the system's voice: nobody said it,
+ * is not a member. In an Agent group only the judge gets this statement. Its speaker opens from the
+ * room facts in the system text, with empty history. In an ordinary group the speaker gets this too: nobody said it,
  * asked a question or supplied a line for the Agent to repeat. The whole notice gets one line's
  * allowance (Unicode characters, as in candidates.ts). Leave out the roster before losing who
  * arrived. Even without the roster a large pull can fill the line: keep arrivals in order, with
