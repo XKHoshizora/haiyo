@@ -8,6 +8,7 @@ import { A1, AG1, ANN, D1, G1, MODELS, PRINCIPALS, agentConv, agentOf, agentPrin
 import Shell from "../src/AppShell.jsx";
 import { StoreProvider, createDataLayer } from "../src/data/store.jsx";
 import { elapse, flush, goContacts, installBrowser, openApp, toastText } from "./harness.jsx";
+import { installShell } from "./shell-fake.js";
 import { COARSE_QUERY, PHONE_QUERY } from "../src/ui/pointer.js";
 import { AvatarDialog } from "../src/pages/AvatarDialog.jsx";
 
@@ -344,18 +345,56 @@ describe("on a tablet or a desktop", () => {
 describe("hints for a keyboard and a mouse", () => {
   const composerHint = () => document.querySelector(".composer-hint")?.textContent ?? "";
 
-  it("show on a mouse and are gone on a touch screen", async () => {
-    await openApp({ sync });
+  async function openComposer() {
+    const { api } = await openApp({ sync });
     fireEvent.click(document.querySelector(".list-col .row"));
     await flush();
+    return { box: screen.getByLabelText("消息内容"), send: api.sendMessage };
+  }
+
+  it.each([
+    ["a phone browser", [PHONE_QUERY, COARSE_QUERY], false],
+    ["the iOS app before hello, even when the web view reports no coarse pointer", [PHONE_QUERY], true],
+  ])("Return starts another line and only the button sends in %s", async (_where, queries, inApp) => {
+    media(queries);
+    const shell = inApp ? installShell({ hello: () => new Promise(() => {}) }) : null;
+    try {
+      const { box, send } = await openComposer();
+      expect(composerHint()).toBe("");
+      fireEvent.change(box, { target: { value: "1" } });
+      // jsdom does not edit a textarea for an uncancelled key. Check that Return belongs to the browser, then give
+      // React the edit the browser makes for it (e2e/mobile.spec.mjs checks the keystroke itself, and the box growing).
+      expect(fireEvent.keyDown(box, { key: "Enter" })).toBe(true);
+      expect(send).not.toHaveBeenCalled();
+      expect(box.getAttribute("enterkeyhint")).toBe("enter");
+      fireEvent.change(box, { target: { value: "1\n2" } });
+      fireEvent.click(screen.getByRole("button", { name: "发送" }));
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0][1].text).toBe("1\n2");
+      expect(box.value).toBe("");
+    } finally {
+      shell?.remove();
+    }
+  });
+
+  it("a tablet with a fine pointer as well as touch keeps the keyboard hint and shortcuts", async () => {
+    media([COARSE_QUERY, "(any-pointer: fine)"]);
+    const { box, send } = await openComposer();
     expect(composerHint()).toBe("Enter 发送 · Shift+Enter 换行");
-    cleanup();
-    media([COARSE_QUERY]);
-    await openApp({ sync });
-    fireEvent.click(document.querySelector(".list-col .row"));
-    await flush();
-    expect(composerHint()).toBe("");
-    expect(document.body.textContent).not.toContain("Shift+Enter");
+    fireEvent.change(box, { target: { value: "1" } });
+    expect(fireEvent.keyDown(box, { key: "Enter", shiftKey: true })).toBe(true);
+    expect(send).not.toHaveBeenCalled();
+    expect(fireEvent.keyDown(box, { key: "Enter" })).toBe(false);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("Return on the phone still makes a line while a mention is offered", async () => {
+    media([PHONE_QUERY, COARSE_QUERY]);
+    const { box, send } = await openComposer();
+    fireEvent.change(box, { target: { value: "@" } });
+    expect(box.getAttribute("aria-expanded")).toBe("true");
+    expect(fireEvent.keyDown(box, { key: "Enter" })).toBe(true);
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("the avatar dialog's help says what a finger does", async () => {

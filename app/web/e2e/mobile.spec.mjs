@@ -4,7 +4,7 @@
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, createGroupApi, sendApi, uniq } from "./support/accounts.mjs";
 import { agentApi } from "./support/tools.mjs";
-import { chatPane, chooseModelUi, createAgentUi, goTo, listRow, openAgentDetail, openChat, pickAvatarUi, sendFile } from "./support/app.mjs";
+import { chatPane, chooseModelUi, composer, createAgentUi, expectStored, goTo, listRow, openAgentDetail, openChat, pickAvatarUi, sendFile } from "./support/app.mjs";
 import { canControlService } from "./support/control.mjs";
 import { modelStub } from "./support/model-stub.mjs";
 import { png } from "./support/files.mjs";
@@ -16,6 +16,31 @@ const BIG_PHONE = { viewport: { width: 402, height: 874 }, hasTouch: true, isMob
 const bar = (page) => page.getByRole("navigation", { name: "主导航" });
 const noSideways = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 const picture = (name, width, height) => ({ name, mimeType: "image/png", buffer: png(width, height) });
+
+test("Return on a phone grows the box and the button sends both lines together", async ({ people }) => {
+  const ann = await people.member("a", { contextOptions: PHONE });
+  const bo = await people.member("b");
+  await befriend(ann, bo);
+  const chat = await openChat(ann.page, bo.displayName);
+  const box = composer(chat);
+  await expect(chat.locator(".composer-hint")).toHaveCount(0);
+  const height = async () => (await box.boundingBox()).height;
+  await box.fill("1");
+  const oneLine = await height();
+  await box.fill("1\n2");
+  expect(await height()).toBeGreaterThan(oneLine);
+  await box.fill("1");
+  // A real key: filling two lines at once would pass even if the composer intercepted Return and sent the first.
+  await box.press("Enter");
+  await box.press("2");
+  expect((await box.inputValue()) === "1\n2").toBe(true);
+  expect(await height()).toBeGreaterThan(oneLine);
+  await expect(box).toHaveAttribute("enterkeyhint", "enter");
+  await chat.getByRole("button", { name: "发送", exact: true }).click();
+  await expectStored(chat, "1\n2");
+  await expect(box).toHaveValue("");
+  expect(await height()).toBe(oneLine);
+});
 
 /** The font sizes of every field that is on the page now and could take the keyboard. */
 const fieldSizes = (page) =>

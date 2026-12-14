@@ -1,6 +1,7 @@
 // What kind of screen this is, read from the browser's media queries (and kept current): a phone is narrower than
 // PHONE_QUERY (styles.css has the same number); a touch screen is one whose main pointer is coarse (a finger).
 import { useMemo, useSyncExternalStore } from "react";
+import { inShell } from "../shell/bridge.js";
 import { PHONE_MAX } from "./breakpoints.js";
 
 export const PHONE_QUERY = `(max-width: ${PHONE_MAX}px)`;
@@ -25,3 +26,15 @@ export function useMediaQuery(query) {
 export const usePhone = () => useMediaQuery(PHONE_QUERY);
 /** A finger, not a mouse: the hints that name a keyboard or a wheel give way. */
 export const useCoarsePointer = () => useMediaQuery(COARSE_QUERY);
+
+/**
+ * Whether the composer should leave Return to the on-screen keyboard. The phone app identifies itself by its bridge
+ * before hello answers, even when the web view does not report a coarse pointer. In a browser there is no query for
+ * a hardware keyboard: a fine pointer alongside touch is our clue to a keyboard and trackpad. Keep listening for
+ * either pointer to change (a tablet can be docked with the conversation open). Window width says nothing about it.
+ */
+export function useOnScreenKeyboard() {
+  const coarse = useCoarsePointer();
+  const fine = useMediaQuery("(any-pointer: fine)");
+  return inShell() || (coarse && !fine);
+}
