@@ -64,8 +64,14 @@ async function answer(id: string, speaker: string, text = "赞成。") {
 it.each([3, 9])("a question to everybody gives each candidate one answer and never asks a seventh (%i members)", async (size) => {
   const { id, owner, ids, members } = await makeGroup(size);
   judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, "addressed_*": 1 }));
+  const before = judge.calls.length;
   await say(owner, id, "大家怎么看？");
-  expect(judge.calls.at(-1)!.questions).toHaveLength(Math.min(6, size) * 2 + 2);
+  const requests = judge.calls.slice(before);
+  expect(requests.length).toBe(Math.min(6, size));
+  expect(requests.every((r, i) => JSON.parse(r.state).x === members[i]!.name)).toBe(true);
+  const keys = requests.flatMap((r) => r.questions.map((q) => q.key));
+  expect(keys.filter((k) => k === "hush" || k === "closing")).toEqual(["hush", "closing"]);
+  expect(keys).toHaveLength(Math.min(6, size) * 2 + 2);
   expect(await waiting(id)).toEqual(ids.slice(0, 6));
   judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
   for (const speaker of ids.slice(0, 6)) {
@@ -84,7 +90,7 @@ it("an answer asking the third member puts that member next and a later question
   await say(owner, id, "大家怎么看？");
   judge.answer(() => ({ closing: 0, "adds_*": 0, addressed_0: 1, addressed_1: 0 }));
   await answer(id, ids[0]!, `@${members[2]!.handle} 你觉得呢？`);
-  expect(judge.calls.at(-1)!.questions[0]!.instructions.includes(members[2]!.name)).toBe(true);
+  expect(judge.calls.at(-2)!.questions[0]!.instructions.includes(members[2]!.name)).toBe(true);
   expect(await waiting(id)).toEqual([ids[2], ids[1]]);
   judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
   await answer(id, ids[2]!);
@@ -103,7 +109,7 @@ it("a picked mention distinguishes two identically named Agents and brings the n
   await db.query("update agents set proactive = false where principal_id = $1", [picked.id]);
   const address = `@${picked.name}`;
   await say(owner, id, `${address} 你怎么看？`, [{ id: picked.id, start: 0, length: address.length }]);
-  const call = judge.calls.at(-1)!;
+  const call = judge.calls.at(-5)!;
   expect(call.questions.some((q) => q.instructions.includes(picked.handle))).toBe(false);
   expect(call.questions.some((q) => q.instructions.includes(first.handle))).toBe(true);
   expect(call.state.includes(picked.handle)).toBe(true);

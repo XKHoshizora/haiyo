@@ -66,7 +66,7 @@ export const groupState = (
   x,
 });
 
-/** Exactly the three measured wordings and criteria. Only the keys change when several candidates share the one call.
+/** Exactly the three measured wordings and criteria. Only the keys change to keep the answers distinct.
  * An explicit mention needs no judgement about that Agent. Closing and a possible stop belong to the line itself. */
 const measured = (s: { x: string }) => ({
   addressed_a: { type: "noul", instructions: `\`latest\` 这句话是不是说给 ${s.x} 听的——点了 ${s.x} 的名、按意思指的是 ${s.x}，或者是对群里所有人说的（向大家打招呼、问大家）？`,
@@ -77,16 +77,25 @@ const measured = (s: { x: string }) => ({
     criteria: { true: "结束：好的、谢谢、再见、同意、一个表情、不需要回应的一句", false: "还在继续：提问、请求、打招呼、抛出一个可以接的话题" } },
 } as const);
 
-export function groupQuestions(options: readonly Option[], person: boolean, talk: Rules["groupTalk"]): Question[] {
-  const questions: Question[] = person ? [{ ...hushQuestion(), instructions: "主人在最新这条里，是不是让群里的助手停下、别再聊了？" }] : [];
+/** All 240 measured states have exactly one x, a member of room. Keep that invariant even with several
+ * candidates. The first request carries the questions about the line. When every candidate was called
+ * only the line needs judging, so the first name supplies x but no question about that Agent is asked. */
+export function groupQuestions(options: readonly Option[], person: boolean, talk: Rules["groupTalk"]) {
+  const requests: Array<{ x: string; questions: Question[] }> = [];
   for (const [i, m] of options.entries()) {
     if (m.mentioned) continue;
     const q = measured({ x: m.label });
-    questions.push({ key: `addressed_${i}`, ...q.addressed_a });
+    const questions: Question[] = [{ key: `addressed_${i}`, ...q.addressed_a }];
     if (person || talk !== "off") questions.push({ key: `adds_${i}`, ...q.adds_b });
+    requests.push({ x: m.label, questions });
   }
-  questions.push({ key: "closing", ...measured({ x: "" }).closing_a });
-  return questions;
+  if (requests.length === 0 && options.length) requests.push({ x: options[0]!.label, questions: [] });
+  const first = requests[0];
+  if (first) {
+    if (person) first.questions.unshift({ ...hushQuestion(), instructions: "主人在最新这条里，是不是让群里的助手停下、别再聊了？" });
+    first.questions.push({ key: "closing", ...measured(first).closing_a });
+  }
+  return requests;
 }
 
 /** Decide only NEW places. An unanswered judgement cannot take an older place away. Observation counts just the extra
@@ -95,7 +104,7 @@ export function groupQuestions(options: readonly Option[], person: boolean, talk
 export function decideLine(
   options: readonly Option[], answers: ReadonlyMap<string, Answer> | null, person: boolean, rules: Rules,
 ): { picks: Picked[]; observed?: { candidates: number; would_speak: number; closing: boolean } } {
-  if (!answers || !answeredAll(answers, groupQuestions(options, person, rules.groupTalk))) return { picks: [] };
+  if (!answers || !groupQuestions(options, person, rules.groupTalk).every((r) => answeredAll(answers, r.questions))) return { picks: [] };
   const score = (key: string) => {
     const a = answers.get(key);
     return a?.type === "noul" ? a.p : 0;
@@ -115,7 +124,7 @@ export function decideLine(
     const fresh = !closing && adds >= rules.groupAddsAt;
     if (fresh && !addressed) extra++;
     const addition = fresh && (person || rules.groupTalk === "on");
-    if (addressed || addition) ranked.push({ id: m.id, why: addressed ? "addressed" : "adds", p: Math.max(address, addition ? adds : 0) });
+    if (addressed || addition) ranked.push({ id: m.id, why: addressed ? "addressed" : "adds", p: Math.max(addressed ? address : 0, addition ? adds : 0) });
   }
   const picks = ranked.sort((a, b) => b.p - a.p).map(({ id, why }) => ({ id, why }));
   return !person && rules.groupTalk === "observe"

@@ -44,7 +44,7 @@ const run = async (text: string) => {
 };
 const eventCount = async (id: string, event: string) => (await db.query("select 1 from messages where conversation_id = $1 and body ->> 'event' = $2", [id, event])).rowCount;
 
-it("one call is charged to the writer's owner, each Agent answers once at its own owner's expense and the far fuse announces itself once", async () => {
+it("each candidate call is charged to the writer's owner, each Agent answers once at its own owner's expense and the far fuse announces itself once", async () => {
   const { a, b, x, y, id } = await group();
   const calls = judge.calls.length;
   judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 0.7, addressed_1: 0.9 }));
@@ -53,8 +53,9 @@ it("one call is charged to the writer's owner, each Agent answers once at its ow
   judge.answer(() => ({ closing: 0, "adds_*": 0, addressed_0: 0 }));
   await run("赞成。");
   expect((await row(id)).waiting).toEqual([x.id]);
-  expect(judge.calls.length - calls).toBe(2);
-  expect((await db.query("select owner_id from friend_judge_usage where continue_calls = 1 order by owner_id")).rows.map((r) => r.owner_id)).toEqual([a.id, b.id].sort());
+  expect(judge.calls.length - calls).toBe(3);
+  expect((await db.query("select owner_id, continue_calls from friend_judge_usage order by continue_calls")).rows)
+    .toEqual([{ owner_id: b.id, continue_calls: 1 }, { owner_id: a.id, continue_calls: 2 }]);
   await run("好。");
   expect((await row(id)).fused).toBe(true);
   expect(await eventCount(id, "agent_group_fused")).toBe(1);
@@ -175,7 +176,7 @@ it("a late judgement cannot put its answer back after another owner has written,
     await write(b, "late");
     release();
     await app.friends.idle();
-    expect(calls).toBe(2);
+    expect(calls).toBe(4);
     expect((await row(id)).waiting).toEqual([]);
     expect(await app.friends.tick()).toBe(0);
   } finally {
@@ -193,7 +194,7 @@ it("the writer pays for asking and only the answering Agent's owner pays for che
   const usage = async (owner: Actor) => (await db.query(
     "select continue_calls, guard_calls, start_calls from friend_judge_usage where owner_id = $1", [owner.id],
   )).rows[0];
-  expect(await usage(a)).toEqual({ continue_calls: 1, guard_calls: 0, start_calls: 0 });
+  expect(await usage(a)).toEqual({ continue_calls: 2, guard_calls: 0, start_calls: 0 });
   expect(await usage(b)).toEqual({ continue_calls: 1, guard_calls: 1, start_calls: 0 });
   expect((await row(id)).waiting).toEqual([]);
 });
@@ -413,7 +414,7 @@ it.each(["said", "posted"] as const)("a restart between commit and the worker's 
   judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 0, addressed_1: 1 }));
   await app.friends.tick();
   await app.friends.idle();
-  expect(judge.calls.length - calls).toBe(which === "said" ? 1 : 2);
+  expect(judge.calls.length - calls).toBe(which === "said" ? 2 : 3);
   expect((await row(id)).waiting).toEqual([y.id]);
   await app.friends.tick();
   gateway.reply("好。");
@@ -437,14 +438,14 @@ it("a restart during a judgement reuses its reservation and an old response cann
     await api(app, a, "POST", `/api/conversations/${id}/messages`, { text: "大家怎么看？", clientTxn: "restart" });
     await begun;
     await app.friends.tick();
-    expect(first).toHaveBeenCalledTimes(1);
+    expect(first).toHaveBeenCalledTimes(2);
     // The first process died here. Move only its lease past the database's clock, as the next worker would find it.
     await db.query("update agent_groups set judge_at = now() where conversation_id = $1", [id]);
     await app.friends.tick();
-    await vi.waitFor(() => expect(first).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(first).toHaveBeenCalledTimes(4));
     release();
     await app.friends.idle();
-    expect((await db.query("select continue_calls from friend_judge_usage where owner_id = $1", [a.id])).rows).toEqual([{ continue_calls: 1 }]);
+    expect((await db.query("select continue_calls from friend_judge_usage where owner_id = $1", [a.id])).rows).toEqual([{ continue_calls: 2 }]);
     expect((await row(id)).waiting).toEqual([y.id]);
     await app.friends.tick();
     gateway.reply("好。");
@@ -572,7 +573,7 @@ it.each(["stop", "leave", "pull", "disable"])("a change while an Agent's line is
     await working;
     expect((await row(id)).turn_at).toBeNull();
     expect(await app.friends.tick()).toBe(0);
-    expect(during).toHaveBeenCalledTimes(1);
+    expect(during).toHaveBeenCalledTimes(2);
     release();
     await app.friends.idle();
     // Availability is checked at queueing. Even a head that can no longer speak must not release the next one early.
@@ -668,6 +669,7 @@ it("a question already being judged survives a pull but a new stay cannot inheri
   let started!: () => void, release!: () => void;
   const begun = new Promise<void>((resolve) => { started = resolve; });
   const delayed = new Promise<void>((resolve) => { release = resolve; });
+  judge.answer(() => ({ "addressed_*": 1, "adds_*": 0 }));
   const during = vi.spyOn(judge, "ask").mockImplementationOnce(async (_state, questions) => {
     started();
     await delayed;

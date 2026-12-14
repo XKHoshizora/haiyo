@@ -186,15 +186,17 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   // No candidates, no transcript, no room in the bucket and a failed or partial call all reach the SAME final write.
   // Nobody new may speak in those cases. A possible stop costs the owner the list; an Agent's answer never does.
   const lines = options.length ? await continueLines(db, id, seq, config.proactive) : null;
-  // One reserved call per line. The measured x is a name. When the call asks about several, list their labels
-  // in question order in that same field. Each question names just its own X. Give namesakes the same label here.
-  const labels = new Map(options.map((m) => [m.id, m.label]));
+  // One lease and one decision for the line. Reserve all the calls together before sending any.
+  // Each state names a single X as on the bench. Ask concurrently within the one lease timeout.
+  // The keys are disjoint. A single missing answer leaves the whole decision incomplete.
+  const requests = groupQuestions(options, message.human, config.friends.groupTalk);
+  const labels = new Map(ranked.map((m) => [m.id, m.label]));
   const room = roster.map((m) => ({ ...m, name: labels.get(m.id) ?? m.name }));
   const watchers = snapshot.people.filter((m) => m.watching).map((m) => m.name);
-  const answers = lines && await reserveGroupJudgement(deps, message.owner, id, message.lease) === null
-    ? await askFriendJudge(deps, groupState(room, watchers, lines, options.map((m) => m.label).join("、")),
-        groupQuestions(options, message.human, config.friends.groupTalk))
+  const replies = lines && await reserveGroupJudgement(deps, message.owner, id, message.lease, requests.length) === null
+    ? await Promise.all(requests.map(({ x, questions }) => askFriendJudge(deps, groupState(room, watchers, lines, x), questions)))
     : null;
+  const answers = replies ? new Map(replies.flatMap((reply) => reply ? [...reply] : [])) : null;
   return db.tx(async (t) => {
     if (!(await lockConversation(t, id))) return null;
     const current = await t.query<{ waiting: string[] }>(
@@ -223,7 +225,7 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
        update agent_groups set waiting = eligible.ids,
               causes = coalesce((select jsonb_object_agg(key, value) from jsonb_each(causes || $5::jsonb)
                                   where key::uuid = any(eligible.ids)), '{}'::jsonb),
-              redraft = false, judged_seq = $2, judge_at = null, judge_reserved = false,
+              redraft = false, judged_seq = $2, judge_at = null, judge_reserved = 0,
               turn_at = case when cardinality(eligible.ids) > 0 then now() + make_interval(secs => $4::double precision / 1000) end
          from eligible where conversation_id = $1 returning turn_at`, [id, seq, waiting, config.friends.turnDelayMs, JSON.stringify(causes)],
     );
@@ -361,7 +363,7 @@ export async function groupWithheld(t: Tx, config: Config, run: { id: string; ag
 export async function groupPosted(t: Tx, config: Config, run: { conversationId: string; agentId: string }): Promise<StoredMessage | null> {
   const { rows } = await t.query<{ fused: boolean }>(
     `update agent_groups set waiting = waiting[2:], causes = causes - waiting[1]::text, turn_at = null, redraft = false,
-       judge_at = now(), judge_reserved = false, fused = (
+       judge_at = now(), judge_reserved = 0, fused = (
        select count(*) filter (where p.kind = 'agent') >= $2
        from (select sender_id from messages where conversation_id = $1 and kind = 'text' order by seq desc limit $2) recent
        join principals p on p.id = recent.sender_id)

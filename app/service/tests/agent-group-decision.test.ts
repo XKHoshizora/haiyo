@@ -25,9 +25,12 @@ it("mentions and unambiguous names come first even in a group of 500, then the q
 
 it("the judge sees the measured room shape and each namesake has a distinct label", () => {
   const two = candidates(roster, "9", "", []).slice(0, 2);
-  const q = groupQuestions(two, true, "off");
-  expect(q.map((r) => r.key)).toEqual(["hush", "addressed_0", "adds_0", "addressed_1", "adds_1", "closing"]);
-  expect(two.every((m, i) => q.slice(1 + i * 2, 3 + i * 2).every((r) => r.instructions.includes(m.handle)))).toBe(true);
+  const requests = groupQuestions(two, true, "off");
+  expect(requests.length).toBe(2);
+  expect(requests.every((r, i) => r.x === two[i]!.label)).toBe(true);
+  const q = requests.flatMap((r) => r.questions);
+  expect(q.map((r) => r.key)).toEqual(["hush", "addressed_0", "adds_0", "closing", "addressed_1", "adds_1"]);
+  expect(two.every((m, i) => requests[i]!.questions.filter((q) => q.key.endsWith(`_${i}`)).every((r) => r.instructions.includes(m.handle)))).toBe(true);
   const room = two.map((m) => ({ name: m.label, owner: "a", persona: "b" }));
   const latest = { name: "c", agent: false, text: "d" };
   const state = groupState(room, ["a"], { earlier: [{ ...latest, agent: true }], latest }, two[0]!.label);
@@ -41,7 +44,7 @@ it("only a resolved call reaches a quiet Agent and neither a call nor a name bri
   const quiet = roster.slice(0, 3).map((m) => ({ ...m, proactive: false }));
   expect(candidates(quiet, "0", quiet[2]!.name, ["0"])).toHaveLength(0);
   const called = candidates(quiet, "0", "", ["1"]);
-  expect(groupQuestions(called, true, "on").map((q) => q.key)).toEqual(["hush", "closing"]);
+  expect(groupQuestions(called, true, "on")[0]!.questions.map((q) => q.key)).toEqual(["hush", "closing"]);
   expect(decideLine(called, votes({ hush: 0, closing: 1 }), true, settings).picks).toEqual([{ id: "1", why: "called" }]);
   expect(decideLine(called, votes({ hush: 0.5, closing: 0 }), true, settings).picks).toEqual([]);
 });
@@ -58,7 +61,7 @@ it("an address survives a closing and only a fresh addition below the closing th
       const agent = decideLine(one, ballot, false, config);
       expect(agent.picks).toEqual(why && (why === "addressed" || groupTalk === "on") ? [{ id: "0", why }] : []);
       expect(agent.observed).toEqual(groupTalk === "observe" ? { candidates: 1, would_speak: Number(why === "adds"), closing: closing >= 0.5 } : undefined);
-      expect(groupQuestions(one, false, groupTalk).map((q) => q.key)).toEqual(groupTalk === "off" ? ["addressed_0", "closing"] : ["addressed_0", "adds_0", "closing"]);
+      expect(groupQuestions(one, false, groupTalk)[0]!.questions.map((q) => q.key)).toEqual(groupTalk === "off" ? ["addressed_0", "closing"] : ["addressed_0", "adds_0", "closing"]);
     }
   }
 });

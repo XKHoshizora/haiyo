@@ -150,6 +150,15 @@ describe("the judgement client, choice questions", () => {
 });
 
 describe("the judgement client", () => {
+  test("a structured room reaches the judge as an object and an ordinary transcript remains a string", async () => {
+    const a = await stub(answering({ need: { noul: 0.7 } }));
+    const judge = make([a.url]);
+    const state = JSON.stringify({ room: [], earlier: [], watching_people: [], latest: {}, x: "" });
+    await judge.ask(state, [Q[0]!], undefined, "json");
+    await judge.ask(state, [Q[0]!]);
+    expect(a.seen.map((r) => typeof JSON.parse(r.body).state)).toEqual(["object", "string"]);
+  });
+
   test("sends the exact request: POST, both headers, body shape, the model, UTF-8 intact", async () => {
     const a = await stub(answering({ need: { noul: 0.7 }, addr: { noul: 0.2 } }));
     const got = await make([a.url]).ask("小明：你好，今天天气怎么样？", Q);

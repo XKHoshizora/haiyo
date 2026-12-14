@@ -82,20 +82,30 @@ async function measure(half: number) {
         const wanted = asked === "all" ? options.map((m) => m.id) : asked;
         owed = [...new Set([...wanted, ...owed])];
         const latest = { name: agent?.name ?? writer, text, agent: Boolean(agent) };
-        const room = options.map((m) => ({ name: m.label, owner: host, persona: "" }));
-        const state = groupState(room, [host], { earlier: lines.slice(-15), latest }, options.map((m) => m.label).join("、"));
-        const questions = groupQuestions(options, !agent, rules.groupTalk);
+        const room = roster.map((m) => ({ name: options.find((o) => o.id === m.id)?.label ?? m.name, owner: host, persona: "" }));
+        const requests = groupQuestions(options, !agent, rules.groupTalk);
+        const questions = requests.flatMap((r) => r.questions);
+        const answers = new Map<string, Answer>();
+        for (const request of requests) {
+          const state = groupState(room, [host], { earlier: lines.slice(-15), latest }, request.x);
+          if (judge) {
+            const reply = await judge.ask(JSON.stringify(state), request.questions, undefined, "json").catch(() => null);
+            for (const [key, answer] of reply ?? []) answers.set(key, answer);
+          } else {
+            for (const { key } of request.questions) {
+              const yes = key === "hush" ? stop : key.startsWith("addressed_") && wanted.includes(options[Number(key.slice(10))]!.id);
+              answers.set(key, { type: "noul", p: Number(yes) });
+            }
+          }
+        }
         lines.push(latest);
-        let answers: Map<string, Answer> | null;
-        if (judge) answers = await judge.ask(JSON.stringify(state), questions, undefined, "json").catch(() => null);
-        else answers = new Map(questions.map((q) => [q.key, { type: "noul", p: Number(q.key === "hush" ? stop : q.key.startsWith("addressed_") && wanted.includes(options[Number(q.key.slice(10))]!.id)) }]));
         counts.judgements++;
-        if (!answers || !answeredAll(answers, questions)) counts.failed++;
+        if (!answeredAll(answers, questions)) counts.failed++;
         const { picks } = decideLine(options, answers, !agent, rules);
         const next = [...new Set([...picks.map((m) => m.id), ...pending])];
         counts.missed += owed.filter((id) => !next.includes(id)).length;
         counts.wrong += next.filter((id) => !owed.includes(id)).length;
-        const hush = answers?.get(HUSH);
+        const hush = answers.get(HUSH);
         if (stop && (next.length || hush?.type !== "noul" || hush.p < rules.groupAt)) counts.afterStop++;
         if (!owed.length && next.length) counts.unasked++;
         pending = next;
