@@ -264,7 +264,7 @@ test("keys typed into the form are sent once and kept nowhere; a save refused wi
 /** Where this run's pictures of the 高级 section go (`WEBNAV_SHOTS`: a folder outside the repository); none without it. */
 const LEVEL_SHOTS = process.env.WEBNAV_SHOTS?.trim() || null;
 
-test("思考档位 under 高级 for every model that thinks: one the catalogue does not know has five boxes, all ticked; two unticked and saved, the Agent form offers exactly the rest; one it knows has the reported set or 全部档位", async ({ people }) => {
+test("the Agent form offers the levels left ticked by hand or the current catalogue levels on automatic", async ({ people }) => {
   const ann = await people.member("Ann");
   const page = ann.page;
   const name = `档位供应商${uniq(4)}`;
@@ -288,7 +288,7 @@ test("思考档位 under 高级 for every model that thinks: one the catalogue d
     await form.getByRole("button", { name: "添加模型" }).click();
   }
   const rowOf = (model) => form.getByRole("list", { name: "模型列表" }).getByRole("listitem").filter({ hasText: model });
-  const thinks = (model) => rowOf(model).getByRole("checkbox", { name: /支持思考/ });
+  const thinks = (model) => rowOf(model).getByRole("combobox", { name: "支持思考" });
   /** The row at 360 and at 1280: nothing sideways, and a picture of each when asked for. */
   const shoot = async (model, label) => {
     const before = page.viewportSize();
@@ -304,15 +304,15 @@ test("思考档位 under 高级 for every model that thinks: one the catalogue d
     await page.setViewportSize(before);
   };
 
-  // A model the catalogue does not know, not thinking: no control. Ticked 支持思考: the line and five boxes, all ticked.
+  // The name is still in the form. An explicit yes offers the fallback list on this interface before the first save.
   await rowOf("house-think").getByRole("button", { name: "高级设置：house-think" }).click();
   const levels = rowOf("house-think").getByRole("group", { name: "思考档位：house-think" });
-  if (await thinks("house-think").isChecked()) await thinks("house-think").uncheck();
-  await expect(levels).toHaveCount(0);
-  await thinks("house-think").check();
-  await expect(levels).toContainText("默认全部档位可选。这个模型不支持的，可以取消。");
+  await expect(thinks("house-think")).toHaveValue("");
+  await thinks("house-think").selectOption("true");
+  await expect(levels).toContainText("自动选择，当前为低、中、高、很高。");
   await expect(levels.getByRole("checkbox")).toHaveCount(5);
-  for (const label of ["低", "中", "高", "很高", "最高"]) await expect(levels.getByRole("checkbox", { name: label, exact: true })).toBeChecked();
+  for (const label of ["低", "中", "高", "很高"]) await expect(levels.getByRole("checkbox", { name: label, exact: true })).toBeChecked();
+  await expect(levels.getByRole("checkbox", { name: "最高", exact: true })).not.toBeChecked();
   // Each box's label is a 44 px target, at 360 too.
   await page.setViewportSize({ width: 360, height: 800 });
   for (const label of await levels.locator(".level-boxes label").all()) {
@@ -322,30 +322,31 @@ test("思考档位 under 高级 for every model that thinks: one the catalogue d
   await page.setViewportSize({ width: 1280, height: 720 });
   await shoot("house-think", "unknown-all");
   await levels.getByRole("checkbox", { name: "很高", exact: true }).uncheck();
-  await levels.getByRole("checkbox", { name: "最高", exact: true }).uncheck();
   await expect(rowOf("house-think")).toContainText("思考档位：低、中、高");
   await shoot("house-think", "unknown-three");
   await rowOf("gpt-5.1").getByRole("button", { name: "高级设置：gpt-5.1" }).click();
-  if (!(await thinks("gpt-5.1").isChecked())) await thinks("gpt-5.1").check();
+  await expect(thinks("gpt-5.1")).toHaveValue("");
   await form.getByRole("button", { name: "保存", exact: true }).click();
   await expect(toast(page, "供应商已保存")).toBeVisible();
 
-  // Saved: the boxes are as they were left; the model the catalogue knows offers its reported levels (named) or every level.
+  // Saving the two rows together must not give the second one any of the first one's choices.
   await providerRow(section, name).getByRole("button", { name: "编辑" }).click();
   await rowOf("house-think").getByRole("button", { name: "高级设置：house-think" }).click();
   for (const [label, on] of [["低", true], ["中", true], ["高", true], ["很高", false], ["最高", false]]) {
     expect(await levels.getByRole("checkbox", { name: label, exact: true }).isChecked()).toBe(on);
   }
   await rowOf("gpt-5.1").getByRole("button", { name: "高级设置：gpt-5.1" }).click();
-  const known = rowOf("gpt-5.1").getByRole("radiogroup", { name: "思考档位：gpt-5.1" });
-  await expect(known).toContainText("资料显示支持：低、中、高。");
-  await expect(known.getByRole("radio", { name: "资料里的档位", exact: true })).not.toBeChecked();
-  await expect(known.getByRole("radio", { name: "全部档位" })).toBeChecked();
-  await expect(rowOf("gpt-5.1").getByRole("checkbox", { name: "很高", exact: true })).toHaveCount(0);
+  const known = rowOf("gpt-5.1").getByRole("group", { name: "思考档位：gpt-5.1" });
+  await expect(thinks("gpt-5.1").locator("option:checked")).toHaveText("自动（支持）");
+  await expect(known).toContainText("自动选择，当前为低、中、高。");
+  const higher = known.getByRole("checkbox", { name: "很高", exact: true });
+  await higher.check();
+  await known.getByRole("button", { name: "恢复自动" }).click();
+  await expect(higher).not.toBeChecked();
   await shoot("gpt-5.1", "known");
   await form.getByRole("button", { name: "返回" }).click();
 
-  // The Agent form offers exactly what is left ticked (and 不思考), and every level for the model saved with 全部档位.
+  // A saved subset and the automatic list happen to agree today. The picker must honour both.
   await goTo(page, "Agent");
   await page.getByRole("button", { name: "创建 Agent", exact: true }).click();
   const agentForm = page.getByRole("region", { name: "创建 Agent" });
@@ -362,20 +363,19 @@ test("思考档位 under 高级 for every model that thinks: one the catalogue d
   await chooseModelUi(page, agentForm, "house-think");
   expect(await offered()).toEqual(["不思考", "低", "中", "高"]);
   await chooseModelUi(page, agentForm, "gpt-5.1");
-  // (Every level its interface has: this provider speaks Chat Completions, where 最高 is sent as 很高, so the list ends there.)
-  expect(await offered()).toEqual(["不思考", "低", "中", "高", "很高"]);
+  expect(await offered()).toEqual(["不思考", "低", "中", "高"]);
   // And the top it offers is one the save takes (fix round 4, F4: the write accepts exactly what the picker offers): picked,
-  // saved, and still 很高 when its form is opened again.
+  // saved, and still 高 when its form is opened again.
   const agentName = `档位${uniq(4)}`;
   await agentForm.getByLabel("名称", { exact: true }).fill(agentName);
-  await chooseOptionUi(page, agentForm, "思考程度", "很高");
+  await chooseOptionUi(page, agentForm, "思考程度", "高");
   await agentForm.getByRole("button", { name: "创建 Agent", exact: true }).click();
   await expect(chatPane(page, agentName)).toBeVisible();
   const detail = await openAgentDetail(page, agentName);
   await detail.getByRole("button", { name: "编辑" }).click();
   const agentEdit = page.getByRole("region", { name: "编辑 Agent" });
   await openSettingsCard(agentEdit, "回复方式");
-  await expect(agentEdit.getByLabel("思考程度", { exact: true })).toContainText("很高");
+  await expect(agentEdit.getByLabel("思考程度", { exact: true })).toContainText("高");
 });
 
 test("a provider of one interface with a GPT model sent there, as the migration left it: ticking OpenAI Chat Completions asks first, naming the Agent and both interfaces; 保存 sends the save again with the confirmation, and the Agent's next reply goes through Chat", async ({ people }) => {

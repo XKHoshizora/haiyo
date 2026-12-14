@@ -712,7 +712,11 @@ test("a model's 高级 opens its panel (what it can do, its context) and 收起 
   const panelId = await fold.getAttribute("aria-controls");
   expect(panelId).toBeTruthy();
   const panel = row.locator(`[id="${panelId}"]`);
-  for (const ability of ["能看图片", "能直接读 PDF", "支持思考"]) await expect(panel.getByRole("checkbox", { name: new RegExp(`^${ability}`) })).toBeVisible();
+  for (const ability of ["能看图片", "能直接读 PDF", "支持思考"]) {
+    const choice = panel.getByRole("combobox", { name: ability, exact: true });
+    await expect(choice).toBeVisible();
+    await expect(choice.locator("option").first()).toHaveText(/^自动/);
+  }
   await expect(panel.getByLabel("上下文容量")).toBeVisible();
   // The other model's stays folded.
   await expect(form.getByRole("button", { name: "高级设置：gpt-4o-mini" })).toHaveAttribute("aria-expanded", "false");
