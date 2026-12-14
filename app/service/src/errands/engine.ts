@@ -248,9 +248,9 @@ export async function stopForBudget(
  *   1. the far fuse — either side's counted acts at `turnsPerSide` → settled `fuse_turns` (with or without a route: D3 is no routing);
  *   2. consultations — either side's at `CONSULTS_SETTLE` → settled provisionally;
  *   3. the grace — `unsure_run` at `routeGrace` + 2 → settled provisionally;
- *   4. a confident `done` or `circles` → settled;
- *   5. otherwise the thread goes on: the writer's owner consulted when the post consults (Y: B's `asks_you` at the message's seq, `seq`,
- *      through `routed.asksYou`; X: an interim report owed, taken at X's run's end), and the other side's turn queued (`queueTurn`).
+ *   4. a confident `done` or `circles` → settled, except that either with an unanswered consultation leaves the thread idle;
+ *   5. each consultation owes the writer's interim at its run's end (Y also leaves B's `asks_you` at the message's seq). Unless
+ *      the other side has already said it is done it gets its turn, so a second unanswered consultation can still end the thread.
  * Each settling owes X's final at the frozen endpoint (`settleAtPost`) and hands back the thread's counts (`thread`).
  *
  * External Agents, slice B (D6: one round): between 4 and 5, Y's post on a thread whose initiator is an EXTERNAL Agent — X cannot take
@@ -297,6 +297,10 @@ export async function postTurn(
     }
     const grace = config.errands.routeGrace;
     if (routing !== undefined && grace === undefined) throw new Error("errands: a routed post needs ERRANDS.routeGrace");
+    // Repeating the last word while the other Agent checks with its owner tells us as little about that owner's
+    // answer as a polite acknowledgement does. Stop the exchange here, leaving the question open until D2's cutoff.
+    const closing = routing?.route.outcome === "done" || routing?.route.outcome === "circles";
+    const waiting = closing && (e.initiatorConsults > 0 || e.targetConsults > 0);
     // (R4, carried K4: the 72 hours at the queue too — no turn is queued past them.)
     const how: ThreadOutcome | null = fuseMet(e, cap, config.errands.lifetimeHours) !== null
       ? fuseMet(e, cap, config.errands.lifetimeHours)
@@ -306,7 +310,7 @@ export async function postTurn(
           ? "provisional"
           : e.unsureRun >= grace! + 2
             ? "provisional"
-            : routing.route.outcome === "done" || routing.route.outcome === "circles"
+            : closing && !waiting
               ? "done"
               : null;
     // (Slice B, D6: read only when the thread would otherwise go on to X's step.)
@@ -320,7 +324,20 @@ export async function postTurn(
       const side = claim.side;
       if (consults(routing)) {
         if (side === "target") await routing.asksYou(t, e.id, routing.seq);
-        else await owe(t, e.id, "initiator", "interim", { keep: true, ...clamp });
+        await owe(t, e.id, side, "interim", { keep: true, ...clamp });
+      }
+      if (waiting) {
+        // A polite acknowledgement has no answer due from either Agent. Both columns matter: the sweep would repair a
+        // missing turn, and would settle a thread stranded with nobody to act. Only the existing lifetime still runs.
+        // The owner's words in S or an extension clear idle_since in the same write that gives the next turn.
+        await t.query("update errands set next_side = null, idle_since = now() where id = $1", [e.id]);
+        if (e.targetConsults > 0 && e.initiatorConsults === 0 && e.ownerId !== e.targetOwnerId) {
+          // A is owed news, never a closing line. When X just posted, its own run's end takes this report.
+          await owe(t, e.id, "initiator", "interim", { keep: true, ...clamp });
+          if (side === "target" && e.conversationId !== null) posted.queued = await takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId }, clamp);
+        }
+        await bumpCard(t, e.id, clamp.built);
+        return posted;
       }
       const other: Side = side === "initiator" ? "target" : "initiator";
       if (e.nextSide === other && e.conversationId !== null) {
@@ -1050,7 +1067,7 @@ export const runEnded = (async (
       case "report": {
         // Fix round 4, item 2: at M1 a report of the target's side is never admitted (Y's end report is B9y, M2): its end changes nothing of
         // the errand — not X's markers, not the listening.
-        if (run.side !== "initiator") break;
+        if (run.side !== "initiator" && !(reportsBuilt(clamp.built) && run.report === "interim" && e.targetConsults > 0)) break;
         // Fix round 3, ruling 1: a report whose access ended (refused at its begin or at its post: a switch off, `reach` refused; or marked so
         // by an ending elsewhere) is not tried again. A live errand was ended where that was found; a `done` one gets its one outcome here:
         // it stops listening (no later message owes a report), no report of it stays owed, and X's final closes on A's screen (`done` line).
@@ -1094,8 +1111,8 @@ export const runEnded = (async (
             const spent = await t.query("update errands set requeued = true where id = $1 and not requeued", [e.id]);
             if ((spent.rowCount ?? 0) === 0) break;
           }
-          await owe(t, e.id, "initiator", "interim", { keep: true, ...clamp });
-          if (e.conversationId !== null) queued = await takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId }, clamp);
+          await owe(t, e.id, run.side, "interim", { keep: true, ...clamp });
+          if (e.conversationId !== null) queued = await takeOwed(t, { agentId: run.side === "initiator" ? e.initiatorId : e.targetId, conversationId: e.conversationId }, clamp);
           break;
         }
         // A late report owed behind this final (B's message while it ran: `lateMessage`). One marker a side, and the final outranks the

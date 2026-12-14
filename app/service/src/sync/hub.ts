@@ -4,7 +4,7 @@ import { runAudience, toldSlotOf, type GroupRunState, type RunAudience, type Wir
 import type { Activity } from "../agents/runtime/port.ts";
 import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
-import { currentMemberIds, peekConversation } from "../conversations/store.ts";
+import { currentMemberIds, currentMembership, peekConversation } from "../conversations/store.ts";
 import type { Db, Queryable } from "../db.ts";
 import type { LookState } from "../agents/look-store.ts";
 import type { Built } from "../errands/basis.ts";
@@ -152,7 +152,7 @@ export interface HubDeps {
  *   to those who are not (more than once, when a change announced before they left is delivered after
  *   it) — so after `gone` nothing more of that conversation reaches them until they are added again, except
  *   the `run` of a reply of their own Agent there (below), so that its end reaches them;
- * - read markers: only in direct chats and Agent conversations, to its current members;
+ * - read markers: the reader's own sockets everywhere, a peer's only in direct chats or for an Agent reading its owner's chat;
  * - a reply's progress (`run`, `delta`), in order with the conversation's messages: `delta` to the Agent's owner only;
  *   `run` to the owner the run's row names (also after they left a group), and in a group also its state
  *   (`replying` / `unavailable` / null) to every other current member, read once per delivery whatever their number
@@ -876,13 +876,17 @@ export class Hub {
   }
 
   private async announceRead(conversationId: string, marker: ReadMarker): Promise<void> {
-    const peek = await peekConversation(this.deps.db, conversationId);
-    // Read positions are shown in direct chats and, for the Agent's, in its owner's conversation with it; not in groups.
-    if (peek?.type === "direct" ? !peek.pair || this.connectedAmong(peek.pair).length === 0 : peek?.type !== "agent") return;
-    const readers = this.connectedAmong(await currentMemberIds(this.deps.db, conversationId));
-    for (const id of readers) {
-      this.push(id, { type: "read", conversationId, principalId: marker.principalId.toLowerCase(), seq: marker.seq });
+    const reader = marker.principalId.toLowerCase();
+    const event = { type: "read" as const, conversationId, principalId: reader, seq: marker.seq };
+    if (marker.selfOnly) {
+      // Look up just that seat, however large the group: a departure may have committed while the push waited its turn.
+      if (this.byPrincipal.has(reader) && (await currentMembership(this.deps.db, conversationId, reader))) this.push(reader, event);
+      return;
     }
+    // Receipts keep their own delivery check: only a direct peer or the Agent's owner can hear of one.
+    const peek = await peekConversation(this.deps.db, conversationId);
+    if (peek?.type === "direct" ? !peek.pair || this.connectedAmong(peek.pair).length === 0 : peek?.type !== "agent") return;
+    for (const id of this.connectedAmong(await currentMemberIds(this.deps.db, conversationId))) this.push(id, event);
   }
 
   // --- sockets ----------------------------------------------------------------------------

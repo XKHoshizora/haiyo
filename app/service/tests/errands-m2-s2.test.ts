@@ -120,6 +120,14 @@ describe("A's card at milestone 2 (lifted)", () => {
 });
 
 describe("B's card at milestone 2 (lifted)", () => {
+  test("B's question stays on the card when X also asks A and goes away when the thread closes", async () => {
+    const s = await delivered();
+    await db.query("update errands set consulting = 'initiator', target_consults = 1, initiator_consults = 1 where id = $1", [s.errand.id]);
+    expect((await bCard(s, LIFTED)).asking).toBe(true);
+    await db.query("update errands set state = 'done', consulting = null where id = $1", [s.errand.id]);
+    expect((await bCard(s, LIFTED)).asking).toBe(false);
+  });
+
   test("asking while Y consults B (not while X consults A); endReport once Y's final is written; summary of the target's side", async () => {
     const s = await delivered();
     expect(await bCard(s, LIFTED)).toMatchObject({ asking: false, endReport: false, summary: null });

@@ -355,7 +355,7 @@ export interface AskedFacts {
 }
 
 /** An `ask_agent` call's result (`resultOf`): `{to, status, date}`; with reports, those under the material sentence first. */
-function askResultOf(asked: AskedFacts | null | undefined, day: string): unknown {
+export function askResultOf(asked: AskedFacts | null | undefined, day: string): unknown {
   if (!asked) return { status: ASK_NOT_STARTED, date: day };
   const to = asked.to === null ? {} : { to: keptText(asked.to, null, ASK_TO_MAX_WEIGHT) };
   const status = keptText(asked.status, null, 30);

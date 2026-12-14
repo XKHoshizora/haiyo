@@ -121,11 +121,16 @@ export function errandEnded(conv, errandId) {
  * 查看对话 (or `children`): opens S (the conversation of the two Agents), or asks for it first when this page has not heard of it yet.
  * `more`: drawn with a › after it (a card's footer), which is not part of its name.
  */
-export function ThreadLink({ conversationId, children = VIEW_THREAD, more = false, className = "" }) {
+export function ThreadLink({ conversationId, seq, children = VIEW_THREAD, more = false, className = "" }) {
   const { state, dispatch, actions } = useStore();
   const open = (event) => {
     event.preventDefault();
-    if (state.convs?.[conversationId]) dispatch({ type: "nav/openConv", convId: conversationId });
+    // The notice may arrive before the thread. Give the shell the place to jump to as well: this link
+    // leaves the screen as soon as the thread opens, often before the page around the question arrives.
+    if (Number.isSafeInteger(seq) && seq > 0) {
+      dispatch({ type: "nav", patch: { opening: { convId: conversationId, seq } } });
+      if (!state.convs?.[conversationId]) actions.syncNow();
+    } else if (state.convs?.[conversationId]) dispatch({ type: "nav/openConv", convId: conversationId });
     else {
       dispatch({ type: "nav", patch: { opening: { convId: conversationId } } });
       actions.syncNow();

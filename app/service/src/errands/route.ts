@@ -200,6 +200,7 @@ export function routeEnd(
 ): "consults" | "grace" | "settled" | null {
   if (after.initiatorConsults >= CONSULTS_LIMIT || after.targetConsults >= CONSULTS_LIMIT) return "consults";
   if (route.outcome.startsWith("unsure_")) return after.unsureRun >= config.errands.routeGrace + 2 ? "grace" : null;
+  if (after.initiatorConsults > 0 || after.targetConsults > 0) return null;
   return route.outcome === "done" || route.outcome === "circles" ? "settled" : null;
 }
 

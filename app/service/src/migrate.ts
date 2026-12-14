@@ -156,6 +156,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "132's Down drops memberships.seat_version and attention_after_seq. A change of seat and where counting began are forgotten. Roles, stays and read markers remain. It must be undone before 131.",
   "139_catalogue_abilities":
     "139's Down restores nothing. Abilities and thinking levels equal to their catalogue entry became automatic. A coincidental choice can no longer be distinguished from a blank. It must be undone before 138.",
+  "141_errand_consult":
+    "141's Down restores the earlier side check on errand_obligations. It refuses while a target interim is owed. Finish those reports before rolling back. Delivered reports remain. It must be undone before the migration right under it in migrations/.",
   "138_membership_mute":
     "138's Down drops memberships.muted. Each member's notification choice for each chat is forgotten. Stays and read markers remain. It must be undone before 137.",
   "137_reply_gist":

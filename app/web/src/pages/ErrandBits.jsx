@@ -51,7 +51,11 @@ export function ErrandLine({ msg, conv }) {
   const code = msg.system.card.code;
   const card = errandCardOf(conv, msg.system.errandId);
   const text = namesY(card) || NAMELESS.has(code) ? lineText(code, cardNames(state, conv, card)) : msg.text;
-  const s = code === "done" && typeof card?.conversationId === "string" ? card.conversationId : null;
+  // The question may be the only part of the errand on this page. Its own wire names the thread, even for a
+  // same-owner visit where there is no received card at all. Older notices can still use the card held here.
+  const thread = code === "asks_you" ? msg.system.card.conversationId ?? errandCardOf(conv, msg.system.errandId, "errand_received")?.conversationId
+    : code === "done" ? card?.conversationId : null;
+  const s = typeof thread === "string" && thread !== "" ? thread : null;
   return (
     <li className="msg-system errand-line" data-msg={msg.id}>
       <span>
@@ -59,7 +63,7 @@ export function ErrandLine({ msg, conv }) {
         {s && (
           <>
             {" · "}
-            <ThreadLink conversationId={s} />
+            <ThreadLink conversationId={s} seq={code === "asks_you" ? msg.system.n : null} />
           </>
         )}
       </span>

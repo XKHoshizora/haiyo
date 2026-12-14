@@ -11,6 +11,7 @@ import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { errandsNotBuilt, type AskTool, type ErrandsDeps } from "../src/errands/seams.ts";
 import { addReport, settleErrand } from "../src/errands/store.ts";
+import { deliver } from "../src/errands/deliver.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { handleOf } from "../src/principals/store.ts";
@@ -227,6 +228,36 @@ describe("B11: ask_agent in the replay", () => {
 
   // Fix round 3, ruling 6: ordinary replies pay nothing, also with history. Errands off: a page holding an earlier ask makes no errand query
   // (the stored call is not offered, so the asking reply returns as its text alone, its other calls too). On: a page with no ask makes none.
+  it("Y remembers only reports actually delivered to B while the errand still listens, with no asking call in B's history", async () => {
+    const a = await owned("replayax");
+    const b = await owned("replayby");
+    const e = await seedErrand(app, { a: a.owner, b: b.owner, x: a.agent.id, y: b.agent.id, state: "open" });
+    const r = rig();
+    const sees = async () => {
+      await say(b.owner, b.own, "你找过我吗？");
+      r.gateway.reply("好的。");
+      expect(await r.worker.runOnce()).toBe(true);
+      const request = JSON.stringify(r.gateway.calls.at(-1)!);
+      expect(request.includes("INITIATOR_ONLY") || request.includes("UNDISPATCHED") || request.includes("private.example")).toBe(false);
+      // Like X's replay, a received report is material. Otherwise the next opening could take this reply for
+      // ordinary words of the Agent's and carry another owner's business into an unrelated conversation.
+      const last = await db.query("select body ->> 'material' as material from messages where conversation_id = $1 and sender_id = $2 order by seq desc limit 1", [b.own, b.agent.id]);
+      expect(last.rows[0]?.material === "true").toBe(request.includes("QUESTION_DELIVERED"));
+      return request.includes("QUESTION_DELIVERED");
+    };
+    await db.tx(async (t) => {
+      await addReport(t, { errandId: e.errand.id, side: "initiator", kind: "interim", text: "INITIATOR_ONLY" });
+      await addReport(t, { errandId: e.errand.id, side: "target", kind: "interim", text: "QUESTION_DELIVERED https://private.example/q" });
+    });
+    await deliver({ db, config: configWith(), log: app.log }, e.errand.id);
+    await db.tx((t) => addReport(t, { errandId: e.errand.id, side: "target", kind: "late", text: "UNDISPATCHED" }));
+    expect(await sees()).toBe(true);
+    await db.query("update errands set state = 'done', listening_until = now() + interval '1 hour' where id = $1", [e.errand.id]);
+    expect(await sees()).toBe(true);
+    await db.query("update errands set listening_until = now() - interval '1 hour' where id = $1", [e.errand.id]);
+    expect(await sees()).toBe(false);
+  });
+
   it("errands off with an ask in the page, or on with none: the reply sends no statement about errands", async () => {
     const { owner, own } = await owned("rpq");
     planned = [{ kind: "new", b: await signUp(app, "Rpq2") }];

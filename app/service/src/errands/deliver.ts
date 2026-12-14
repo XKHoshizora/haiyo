@@ -1016,6 +1016,7 @@ interface M2Facts {
   target_turns: number;
   next_side: Side | null;
   consulting: Side | null;
+  target_asking: boolean;
   provisional: boolean;
   fuse: Fuse | null;
   /** Each side's final summary (D12; `summarySql`): `running` while a final of that side's Agent is queued or runs, `refused` while its final stands refused. */
@@ -1057,6 +1058,7 @@ export async function summaryState(q: Queryable, errandId: string, side: Side): 
  */
 const M2_FACTS = `, json_build_object('initiator_turns', e.initiator_turns, 'target_turns', e.target_turns, 'next_side', e.next_side,
             'consulting', case when e.state = 'open' then e.consulting end, 'provisional', e.provisional, 'fuse', e.fuse,
+            'target_asking', e.state = 'open' and e.target_consults > 0,
             'initiator_summary', ${summarySql("initiator")}, 'target_summary', ${summarySql("target")},
             'end_report', exists (select 1 from errand_reports p where p.errand_id = e.id and p.side = 'target' and p.kind = 'final')) as m2`;
 
@@ -1217,7 +1219,8 @@ function ownerCardM2(f: M2Facts): ErrandCardM2 {
 
 /** What B's card adds at milestone 2 (S2; §4, W2): Y is asking B (D4), Y's final is written, and Y's final summary (D12). */
 function receivedCardM2(f: M2Facts): ReceivedCardM2 {
-  return { asking: f.consulting === "target", endReport: f.end_report, summary: f.target_summary };
+  // The latest speaker can have asked A too. Only B's own answer (or a closing) takes B's question off this card.
+  return { asking: f.consulting === "target" || f.target_asking, endReport: f.end_report, summary: f.target_summary };
 }
 
 /**

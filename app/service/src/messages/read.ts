@@ -1050,11 +1050,13 @@ export async function markRead(q: Queryable, readerId: string, conversationId: s
 
 // --- read-marker events ---------------------------------------------------------------------
 
-/** A principal's read marker moved forward to `seq`: someone's in a direct conversation, or an Agent's in its conversation. */
+/** A principal's read marker moved forward to `seq`: a person's in any conversation, or an Agent's in its conversation. */
 export interface ReadMarker {
   conversationId: string;
   principalId: string;
   seq: number;
+  /** A person's read outside a direct chat is private, even in the chat where the Agent's own reads are receipts. */
+  selfOnly?: true;
 }
 
 export type ReadListener = (marker: ReadMarker) => void | Promise<void>;
@@ -1085,7 +1087,7 @@ export function createReadEvents(): ReadEvents {
   };
 }
 
-/** Subscribe to read-marker moves (direct chats; an Agent's in its conversation). Returns unsubscribe. */
+/** Subscribe to read-marker moves. Returns unsubscribe. */
 export function onRead(app: FastifyInstance, fn: ReadListener): () => void {
   return app.deps.reads.onRead(fn);
 }
