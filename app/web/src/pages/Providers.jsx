@@ -615,7 +615,7 @@ function ModelRow({ model, open, error, defaults, interfaces, onToggle, onChange
         </p>
         {open && (
           <div id={panelId} className="model-panel">
-            <Field label="接口" hint="自动：按供应商的说明和模型家族选择接口。">
+            <Field label="接口" hint="自动选择时优先保留原来的接口。">
               <select value={model.iface ?? ""} onChange={(e) => onChange({ ...model, iface: e.target.value === "" ? null : e.target.value })}>
                 <option value="">自动</option>
                 {choices.map((p) => (
