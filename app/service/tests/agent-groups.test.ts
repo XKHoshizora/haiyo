@@ -20,7 +20,7 @@ const agent = async (a: Actor) => (await mustCreateAgent(app, a, { handle: `insi
 const make = (a: Actor, ...agentIds: string[]) => api(app, a, "POST", "/api/conversations", { title: "g", memberIds: [], agentIds });
 const group = async (a: Actor, id: string) => (await api(app, a, "GET", "/api/sync")).json.conversations.find((c: { id: string }) => c.id === id);
 const pull = (a: Actor, id: string, ...memberIds: string[]) => api(app, a, "POST", `/api/agent-groups/${id}/members`, { memberIds });
-const join = (a: Actor, id: string) => api(app, a, "POST", `/api/agent-groups/${id}/join`);
+const join = (a: Actor, id: string) => api(app, a, "POST", `/api/conversations/${id}/join`);
 const take = (a: Actor, id: string, x: string) => api(app, a, "DELETE", `/api/agent-groups/${id}/members/${x}`);
 const pause = (a: Actor, id: string, x: string, paused: boolean) => api(app, a, "PUT", `/api/agent-groups/${id}/members/${x}/pause`, { paused });
 const rename = (a: Actor, id: string) => api(app, a, "PATCH", `/api/agent-groups/${id}`, { title: "新群聊" });

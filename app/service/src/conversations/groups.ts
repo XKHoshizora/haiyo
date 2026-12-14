@@ -3,7 +3,7 @@ import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { StoredMessage } from "../messages/model.ts";
 import { ownerActive } from "../principals/active.ts";
-import { checkGroupAgents, checkGroupAudience, joinGroup, joiningAgents, leaveAgentGroups, seatGroupAgents } from "../social/agent-groups.ts";
+import { checkGroupAgents, checkGroupAudience, joiningAgents, leaveAgentGroups, seatGroupAgents } from "../social/agent-groups.ts";
 import { lockPair, lockPairs } from "../social/pair.ts";
 import { areFriends, blockBetween } from "../social/relations.ts";
 import type { Change } from "./events.ts";
@@ -46,7 +46,12 @@ async function lockGroup(
 ): Promise<{ conversation: ConversationRow; membership: Membership }> {
   const peek = await peekConversation(t, conversationId);
   if (peek?.type !== "group" && !(agentGroups && peek?.type === "agent_social" && await isAgentGroup(t, conversationId))) throw notFound();
-  if (pairWith !== undefined && pairWith !== actorId) await lockPair(t, actorId, pairWith);
+  if (pairWith !== undefined && pairWith !== actorId) {
+    await lockPair(t, actorId, pairWith);
+    // A friend may already be watching. Protect the same audience check as a self-join
+    // before taking the conversation, and always after the pair lock as at creation.
+    await t.query("lock table blocks in share mode");
+  }
   const conversation = await lockConversation(t, conversationId);
   if (!conversation || conversation.closedAt) throw notFound();
   const membership = await currentMembership(t, conversationId, actorId);
@@ -125,23 +130,52 @@ async function principalOf(q: Queryable, principalId: string): Promise<{ kind: "
 }
 
 /**
+ * Give an existing reader a speaking seat, whether they asked for it or a friend invited them.
+ * Both paths hold SHARE on blocks and the conversation. Keep the stay, history and actual read
+ * position. No new reader has arrived, so leave every draft and the judgement queue alone.
+ */
+async function promote(t: Tx, c: ConversationRow, member: Membership, actorId: string): Promise<Change> {
+  const principalId = member.principalId;
+  const members = await currentMembers(t, c.id);
+  if (!members.some((m) => m.ownerId === principalId)) throw forbidden();
+  if (members.filter((m) => m.role === "speaker").length >= MAX_GROUP_MEMBERS) throw forbidden();
+  const audience = members.map((m) => m.principalId);
+  await checkGroupAudience(t, audience);
+  await t.query(
+    `update memberships set role = 'speaker', seat_version = seat_version + 1, attention_after_seq = $2
+      where id = $1`, [member.id, c.seq],
+  );
+  const notice = await appendSystem(t, c.id, { event: "member_joined", actorId, principalId });
+  return { messages: [notice], conversations: [{ conversationId: c.id, principalIds: audience, seatChanged: [principalId] }] };
+}
+
+/** My Agent is enough to join, even when nobody here is my friend. Test the seat under the
+ * same lock as a withdrawal. A retry must not move the floor past a later message, even if
+ * the group has filled up or the Agent through which I first watched has since left. */
+export async function joinGroup(t: Tx, id: string, actorId: string, agentGroups: boolean): Promise<Change> {
+  await t.query("lock table blocks in share mode");
+  const { conversation, membership } = await lockGroup(t, id, actorId, undefined, agentGroups);
+  if (membership.role === "speaker") return { messages: [], conversations: [] };
+  return promote(t, conversation, membership, actorId);
+}
+
+/**
  * Any current member adds one of their own friends, or their own Agent (`addAgent`). The newcomer's `joined_seq` is
  * the seq at this moment, so they see the "joined" notice and nothing before it. 409 `already_member`; 403 `forbidden`
  * for non-friends, blocks either way, or a 501st member.
  */
-export async function addMember(t: Tx, conversationId: string, actorId: string, targetId: string): Promise<Change> {
-  // Ordinary groups can have my own Agents even at a site without the Agent group routes.
-  // I can add myself back there. Look before taking the group's lock because joining takes
-  // SHARE on blocks first. The join checks the actual stay and my Agent again under lock.
-  if (actorId === targetId && (await peekConversation(t, conversationId))?.type === "group"
-    && (await currentMembership(t, conversationId, actorId))?.role === "observer") {
-    return joinGroup(t, actorId, conversationId);
-  }
+export async function addMember(t: Tx, conversationId: string, actorId: string, targetId: string, agentGroups = false): Promise<Change> {
   const target = await principalOf(t, targetId);
   if (target?.kind === "agent") return addAgent(t, conversationId, actorId, targetId, target.ownerId);
-  const { conversation } = await lockGroup(t, conversationId, actorId, targetId);
-  if (await currentMembership(t, conversationId, targetId)) throw new AppError(409, "already_member");
+  const { conversation, membership } = await lockGroup(t, conversationId, actorId, targetId, agentGroups);
+  const current = await currentMembership(t, conversationId, targetId);
+  // Only a member inviting a friend can change someone else's seat. This invitation
+  // cannot bring a new reader into a group started with Agents, or stand in for /join.
+  if (conversation.type === "agent_social" && !current) throw notFound();
+  if (actorId === targetId || current?.role === "speaker") throw new AppError(409, "already_member");
+  if (current && membership.role !== "speaker") throw forbidden();
   if (!(await mayAdd(t, actorId, targetId))) throw forbidden();
+  if (current) return promote(t, conversation, current, actorId);
   return seat(t, conversation, actorId, targetId);
 }
 

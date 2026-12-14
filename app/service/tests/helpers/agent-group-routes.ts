@@ -2,7 +2,6 @@
  * the site has no Agent groups. Wiring an external Agent adds none of these routes. */
 export const WHEN_GROUPS = [
   "POST /api/agent-contacts/open",
-  "POST /api/agent-groups/:id/join",
   "POST /api/agent-groups/:id/members",
   "DELETE /api/agent-groups/:id/members/:agentId",
   "PATCH /api/agent-groups/:id",

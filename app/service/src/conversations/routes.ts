@@ -10,7 +10,7 @@ import { agentProfileShape, remarkShape } from "../messages/principals.ts";
 import { groupTitle, uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
 import type { Change } from "./events.ts";
-import { addMember, assertMayChangeAvatar, createGroup, groupAvatarKey, removeMember, renameGroup, swapGroupAvatar } from "./groups.ts";
+import { addMember, assertMayChangeAvatar, createGroup, groupAvatarKey, joinGroup, removeMember, renameGroup, swapGroupAvatar } from "./groups.ts";
 import { groupsOn, listMembers } from "./store.ts";
 import { pushWhispers } from "../whispers/routes.ts";
 
@@ -191,9 +191,24 @@ export function registerConversationRoutes(app: FastifyInstance, agentGroupChang
     async (req, reply) => {
       const me = await requirePrincipal(req);
       await changeLimit(req, me.id);
-      const change = await db.tx((t) => addMember(t, req.params.id, me.id, req.body.principalId));
+      const change = await db.tx((t) => addMember(t, req.params.id, me.id, req.body.principalId, groupsOn(app.deps.config)));
       conversations.publish(change, req.log);
       return reply.code(201).send({ ok: true as const });
+    },
+  );
+
+  // A watcher can be here through an ordinary group even on a site with Agent groups off.
+  // One address and the same twenty attempts for both. The switch only decides which
+  // conversations are visible, never where to retry a join.
+  api.post(
+    "/api/conversations/:id/join",
+    { schema: { params: idParams, querystring: empty, response: { 200: ok } } },
+    async (req) => {
+      const me = await requirePrincipal(req);
+      await agentGroupChanges(req, me.id);
+      const change = await db.tx((t) => joinGroup(t, req.params.id, me.id, groupsOn(app.deps.config)));
+      conversations.publish(change, req.log);
+      return { ok: true as const };
     },
   );
 

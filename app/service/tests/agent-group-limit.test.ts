@@ -40,6 +40,6 @@ it("unsuccessful removals count against the same twenty changes a minute as join
   // Creation was the first change. A nonexistent stay still costs an attempt.
   for (let i = 1; i < 20; i++) expect((await remove()).status).toBe(404);
   expect((await remove()).status).toBe(429);
-  expect((await api(app, owner, "POST", `${group}/join`)).status).toBe(429);
+  expect((await api(app, owner, "POST", `/api/conversations/${made.json.id}/join`)).status).toBe(429);
   expect((await api(app, owner, "PATCH", group, { title: "闲聊" })).status).toBe(429);
 });

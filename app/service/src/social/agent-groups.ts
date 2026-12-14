@@ -29,20 +29,16 @@ const invalid = () => new AppError(400, "invalid");
 type Changed = Change & EndedRuns;
 const empty = (): Changed => ({ messages: [], conversations: [], cancelled: [], running: [] });
 
-/** Only someone here now may even learn that the group exists. Either kind of group can have a watcher
- * since the single creation dialog. Only joining oneself applies to both: the other changes here need
- * the Agent group's own judgement row, and must still refuse a pair even when both ends are Agents. */
-async function lockWatchedGroup(t: Tx, id: string, actor: string, action: "join" | "manage" = "manage") {
+/** Only someone here now may even learn that the group exists. Managing Agents needs
+ * the group's own judgement row, and must still refuse a pair even when both ends are Agents. */
+async function lockWatchedGroup(t: Tx, id: string, actor: string) {
   const c = await lockConversation(t, id);
-  if (!c || c.closedAt) throw notFound();
-  if (c.type === "agent_social") {
-    if (!(await isAgentGroup(t, id))) throw notFound();
-  } else if (c.type !== "group" || action !== "join") throw notFound();
+  if (!c || c.closedAt || c.type !== "agent_social" || !(await isAgentGroup(t, id))) throw notFound();
   const all = await currentMembers(t, id);
   const owners = all.filter((m) => m.kind === "human").map((m) => m.principalId);
   const me = all.find((m) => m.principalId === actor && m.kind === "human");
   if (!me) throw notFound();
-  return { c, me, all, owners, agents: all.filter((m) => m.kind === "agent"), speakers: all.filter((m) => m.role === "speaker").length };
+  return { c, all, owners, agents: all.filter((m) => m.kind === "agent"), speakers: all.filter((m) => m.role === "speaker").length };
 }
 
 /** At creation and when I join for myself, check the whole audience, including owners who only watch.
@@ -52,26 +48,6 @@ export async function checkGroupAudience(t: Tx, audience: string[]): Promise<voi
     "select 1 from blocks where blocker_id = any($1::uuid[]) and blocked_id = any($1::uuid[]) limit 1", [audience],
   );
   if (blocked.rowCount) throw forbidden();
-}
-
-/** My own Agent here is enough, even if nobody here is my friend. Under the same lock as a send or
- * withdrawal, two devices see one change. A retry must not move the floor past a later message, even
- * if the group has since filled up. Keep the stay, its history and the actual read position. Nobody
- * new can read the conversation, so leave every draft and the judgement queue alone. */
-export async function joinGroup(t: Tx, actor: string, id: string): Promise<Changed> {
-  await t.query("lock table blocks in share mode");
-  const { c, me, owners, agents, speakers } = await lockWatchedGroup(t, id, actor, "join");
-  if (!agents.some((m) => m.ownerId === actor)) throw forbidden();
-  if (me.role === "speaker") return empty();
-  if (speakers >= MAX_GROUP_MEMBERS) throw forbidden();
-  const audience = [...owners, ...agents.map((m) => m.principalId)];
-  await checkGroupAudience(t, audience);
-  await t.query(
-    `update memberships set role = 'speaker', seat_version = seat_version + 1, attention_after_seq = $2
-      where id = $1`, [me.membershipId, c.seq],
-  );
-  const notice = await appendSystem(t, id, { event: "member_joined", actorId: actor, principalId: actor });
-  return { ...empty(), messages: [notice], conversations: [{ conversationId: id, principalIds: audience, seatChanged: [actor] }] };
 }
 
 /**
@@ -316,11 +292,6 @@ export function registerAgentGroups(app: FastifyInstance, limit: PrincipalLimit)
     await publishGroupChange(app, await db.tx(fn));
     return { ok: true as const };
   };
-  api.post("/api/agent-groups/:id/join", { schema: { params, response } }, async (req) => {
-    const me = await requirePrincipal(req);
-    await limit(req, me.id);
-    return change((t) => joinGroup(t, me.id, req.params.id));
-  });
   api.post("/api/agent-groups/:id/members", { schema: { params, body: z.object({ memberIds }), response } }, async (req) => {
     const me = await requirePrincipal(req);
     await limit(req, me.id);

@@ -156,7 +156,7 @@ describe("adding an Agent to a group", () => {
     const before = await seat();
     expect((await api(app, me, "POST", `/api/conversations/${id}/leave`, { keepAgents: true })).status).toBe(200);
     expect(await seat()).toEqual([{ ...before[0], role: "observer", seat_version: 2 }]);
-    expect((await add(me, id, me.id)).status).toBe(201);
+    expect((await api(app, me, "POST", `/api/conversations/${id}/join`)).status).toBe(200);
     expect(await seat()).toEqual([{ ...before[0], seat_version: 3 }]);
   });
 

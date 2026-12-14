@@ -64,6 +64,7 @@ describe("README route reference", () => {
     const me = await signUp(app, "groupsoff");
     expect((await api(app, me, "POST", `/api/conversations/${me.id}/leave`, {})).status).toBe(400);
     expect((await api(app, me, "POST", `/api/conversations/${me.id}/leave`, { keepAgents: false })).status).toBe(404);
+    expect((await api(app, me, "POST", `/api/conversations/${me.id}/join`)).status).toBe(404);
     expect((await app.inject({ method: "POST", url: `/api/agent-groups/${me.id}/join` })).statusCode).toBe(404);
     expect((await app.inject({ method: "POST", url: `/api/agent-groups/${me.id}/members` })).statusCode).toBe(404);
     expect((await app.inject({ method: "POST", url: "/api/agent-contacts/open" })).statusCode).toBe(404);

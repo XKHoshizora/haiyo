@@ -22,7 +22,7 @@ const { app, db } = useApp({
 let n = 0;
 const person = () => signUp(app, `leaver${++n}`);
 const agent = (owner: Actor) => mustCreateAgent(app, owner, { handle: `helper${++n}`, model: { source: "site", id: "fast" } });
-const join = (me: Actor, id: string) => api(app, me, "POST", `/api/agent-groups/${id}/join`);
+const join = (me: Actor, id: string) => api(app, me, "POST", `/api/conversations/${id}/join`);
 const leave = (me: Actor, id: string, keepAgents: boolean) => api(app, me, "POST", `/api/conversations/${id}/leave`, { keepAgents });
 const sync = async (me: Actor) => (await api(app, me, "GET", "/api/sync")).json;
 const group = async (me: Actor, id: string) => (await sync(me)).conversations.find((c: { id: string }) => c.id === id);

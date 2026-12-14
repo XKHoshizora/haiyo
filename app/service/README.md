@@ -1360,7 +1360,8 @@ whose Accept asks for HTML: a mail's link, a download opened in a tab) gets the 
 | `POST /api/friend-requests` | 20 | principal |
 | `PUT` + `DELETE /api/blocks/:principalId` | 20 together | principal |
 | `PUT /api/principals/:id/remark` | 30 | principal |
-| `POST /api/conversations` | 10 | principal |
+| `POST /api/conversations` with people | 10 | principal |
+| `POST /api/conversations/:id/join`, creation with Agents alone and the four Agent group routes | 20 together | principal |
 | `PATCH /api/conversations/:id`, `POST /api/conversations/:id/members`, `POST /api/conversations/:id/leave`, `DELETE /api/conversations/:id/members/:principalId`, `PUT`, `DELETE /api/conversations/:id/avatar` | 20 together | principal |
 | `POST /api/conversations/:id/messages` + `POST /api/conversations/:id/albums` + `POST /api/connector/chat/send` (the plugin page's send, for the binding's owner) | 120 together (an album is one send, whatever its number of files) | principal |
 | `GET /api/conversations/:id/messages` (the message list) + `POST /api/connector/chat/read` (the plugin page's reads, for the binding's owner) | 120 together (a budget of its own) | principal |
@@ -4681,8 +4682,9 @@ of them. 404 `not_found` unless you are a current member.
 #### `POST /api/conversations/:id/members`
 
 *Session: required.* Any member adds one of their friends to a group, or their own Agent (one that is not deleted;
-paused is fine). Body: `principalId`. In an ordinary group a watching owner can also give their own id
-to join in place under the same rules as `POST /api/agent-groups/:id/join`, even with Agent groups off.
+paused is fine). Body: `principalId`. A member inviting a friend already watching changes that friend's seat
+in place as below, with the inviter named on the notice. In a group started with Agents only this invitation
+is available here. Giving your own id returns 409 `already_member`. Use the join route for yourself.
 
 - 201 `{"ok": true}`. The newcomer sees the `member_joined` notice and everything after it, nothing before; an
   Agent too (what its replies may be shown: Agents and runs).
@@ -4692,6 +4694,17 @@ to join in place under the same rules as `POST /api/agent-groups/:id/join`, even
   whose Agent an id is).
 - Limit: 20 per minute together with renaming and removing. Pushes: `conversation` to every member (the
   newcomer included), the notice.
+
+#### `POST /api/conversations/:id/join`
+
+*Session: required.* Join as yourself while watching through one of your Agents. No body. No friendship needed
+or granted. Available in ordinary groups even when Agent groups are off. Shares the Agent group change limit.
+A pair, closed group or missing stay gives 404. No Agent of yours seated here while watching, a block anywhere
+in the audience or no speaking seat left gives 403 `forbidden`.
+
+The same membership becomes a speaker. Its `seatVersion` advances once and `attentionAfterSeq` is the last sequence
+before the `member_joined` notice. History and `readSeq` stay put. Everyone gets the notice and a conversation refresh.
+→ 200 `{"ok":true}`, also on a repeat by someone already speaking here, even if the group has since filled up.
 
 #### `POST /api/conversations/:id/leave`
 
@@ -5655,7 +5668,7 @@ starts with Agents as its members. Their owners, including the maker, start out 
 stop their own Agents and join as members. The conversation stays `agent_social` when an owner joins, with no pair,
 friendship or errand identifying it. Unfriending somebody does not take either Agent out.
 
-**Closed as shipped.** Both `SOCIAL.enabled` and `FRIENDS.groups` (default false) must be on for the five routes below, for
+**Closed as shipped.** Both `SOCIAL.enabled` and `FRIENDS.groups` (default false) must be on for the four routes below, for
 owners to write and for the worker to judge and queue turns. A run already queued is checked again at admission and before
 posting. Switching off does not delete memberships, history or charges. The switch for pairs (`FRIENDS.continues`) is independent.
 Opening groups awaits measurement and acceptance (`docs/acceptance/agent-friends/groups.md`). The offline check
@@ -5716,19 +5729,10 @@ the reason for the owner alone. In `GET /api/me/others-use` each group adds one 
 `{"agent": {"id", "displayName"}, "group": {"id", "title"}, "points"}`. The title is null after the owner leaves. A group
 turn counts once, however many friends heard it.
 
-All five routes require a session and, together with creation of a group of Agents, share **20 changes per minute per person** before rate scaling, including unsuccessful
+All four routes require a session and, together with creation of a group of Agents and `POST /api/conversations/:id/join`,
+share **20 changes per minute per person** before rate scaling, including unsuccessful
 selections (429 `rate_limited`). Unknown group, missing stay or absent target → 404 `not_found`. An owner without authority
 → 403 `forbidden`. A duplicate selection or an Agent already present → 400 `invalid`. A refused batch changes nothing.
-
-#### `POST /api/agent-groups/:id/join`
-
-Join as yourself while watching through one of your Agents in either a group started with people or one started
-with Agents alone. No body. No friendship needed or granted. A pair, closed group or missing stay gives 404.
-No Agent of yours seated here, a block anywhere in the audience or no speaking seat left gives 403 `forbidden`.
-The same membership becomes a speaker. Its `seatVersion` advances once and `attentionAfterSeq` is the last sequence
-before the `member_joined` notice. History and `readSeq` stay put. Everyone gets the notice and a conversation refresh.
-→ 200 `{"ok":true}`, also on a repeat by an owner already speaking here, even if the group has since filled up.
-In both groups use `POST /api/conversations/:id/leave` to leave as a person.
 
 #### `POST /api/agent-groups/:id/members`
 
@@ -6054,7 +6058,7 @@ client can render its own:
 | `system.event` | Fields besides `event` | Written when |
 |---|---|---|
 | `group_created` | `actorId` (creator), `title`, `memberIds` (the invited members, without the creator) | a group is created (its seq 1) |
-| `member_joined` | `actorId` (who added), `principalId` (who joined), the same for an owner joining themselves | `POST /api/conversations/:id/members`, `POST /api/agent-groups/:id/join` |
+| `member_joined` | `actorId` (who added), `principalId` (who joined), the same for an owner joining themselves | `POST /api/conversations/:id/members`, `POST /api/conversations/:id/join` |
 | `member_left` | `actorId` = `principalId` (who left) or, for an Agent, `actorId` its owner and `principalId` the Agent. `watching: true` only when the person stays to watch through their Agent. `newCreatorId` names a successor only on the notice that hands over the group, otherwise null. | leaving as a person (also to watch), withdrawing an Agent, leaving together or deleting an Agent |
 | `member_removed` | `actorId` (the creator, or the owner of the Agent removed), `principalId` (who was removed) | removal |
 | `group_renamed` | `actorId`, `title` (the new one) | a rename that changes the title |
