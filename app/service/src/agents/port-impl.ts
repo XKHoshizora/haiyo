@@ -3178,15 +3178,13 @@ export class DbAgentPort implements AgentPort {
     const cause = row.group_cause;
     const opening = turn.kind === "group" && (cause?.writer === "notice" || state.origin_seq !== null);
     if (opening && (!agent.proactive || !await invitationAt(t, run.conversationId, cause?.seq ?? Number(state.origin_seq), config, true))) return { end: ENDED_QUIETLY };
-    const lines = opening ? [] : await chatLines(t, run.conversationId, agent.id, GROUP_CONTEXT_MESSAGES);
+    const lines = opening ? [] : await chatLines(t, run.conversationId, agent.id, GROUP_CONTEXT_MESSAGES, cause?.seq);
     const roster = friend ? [] : await groupRoster(t, run.conversationId);
     const people = friend ? [] : await groupPeople(t, run.conversationId);
-    // Do not guess from lines.at(-1). Another Agent can have spoken in the meantime, even enough Agents
-    // to move the original question outside the history window. Only the public identity is needed here.
-    const answer = cause && !opening ? (await t.query<{ name: string; agent: boolean; id: string }>(
-      `select p.display_name as name, p.kind = 'agent' as agent, p.id from messages m join principals p on p.id = m.sender_id
-        where m.conversation_id = $1 and m.seq = $2 and m.kind = 'text'`, [run.conversationId, cause.seq],
-    )).rows[0] : null;
+    // Take the writer from the very line we will show. A recorded cause confers no right to see
+    // across a departure and rejoin. If it is no longer visible there is nothing here to answer.
+    const answer = cause && !opening ? lines.find((l) => l.seq === cause.seq) : null;
+    if (cause && !opening && !answer) return { end: NOTHING_LEFT };
     const mark = newMark((m) => lines.some((l) => l.text.includes(m) || l.name.includes(m)) || agent.persona.includes(m), this.deps.drawMark);
     const systemFor = (offer: Offer | null) => friend
       ? friendSystemText(agent, { displayName: owner.rows[0]!.display_name }, friend, now, zone, mark)
@@ -3222,20 +3220,36 @@ export class DbAgentPort implements AgentPort {
     // Nothing to answer: the chat is empty and this is no opener, or its last word is the Agent's own (it has said what it wanted).
     if (entries.at(-1)?.role !== "user") return { end: NOTHING_LEFT };
     const covers = lines.at(-1)?.seq ?? Number(state.covers_seq ?? 0);
-    const load = (system: SystemText, reserved: number): LoadedContext => ({
-      system,
-      speakers: [],
-      mark,
-      budget: Math.min(contextBudget(resolved.contextTokens, resolved.call.maxOutputTokens, system, planned, reserved), config.agentGroupContextTokens),
-      planRatio: planned,
-      entries,
-      places,
-      attachments: new Map(),
-      topicStart: 0,
-      leftOut: null,
-      summary: null,
-      refs: null,
-    });
+    // A group turn has text alone, so the cost of each labelled line is known here. Set aside the
+    // answer's cause BEFORE the newest replies spend the budget. A pin alone could be left with no
+    // words at all. Keep the newest suffix that fits after it, once and in order. If even the cause
+    // alone is too long it gets the usual treatment of the newest message, including the minimum.
+    const at = answer ? places.indexOf(answer.seq) : -1;
+    const history = (budget: number) => {
+      if (at < 0 || at === entries.length - 1) return { entries, places };
+      let room = budget - minimalTokens(entries[at]!, planned);
+      for (let i = entries.length - 1; i > at; i--) {
+        room -= minimalTokens(entries[i]!, planned);
+        if (room < 0) return { entries: [entries[at]!, ...entries.slice(i + 1)], places: [places[at]!, ...places.slice(i + 1)] };
+      }
+      return { entries, places };
+    };
+    const load = (system: SystemText, reserved: number): LoadedContext => {
+      const budget = Math.min(contextBudget(resolved.contextTokens, resolved.call.maxOutputTokens, system, planned, reserved), config.agentGroupContextTokens);
+      return {
+        system,
+        speakers: [],
+        mark,
+        budget,
+        planRatio: planned,
+        ...history(budget),
+        attachments: new Map(),
+        topicStart: 0,
+        leftOut: null,
+        summary: null,
+        refs: null,
+      };
+    };
     const plain = {
       basis: basisOf(state, agent, level), resolved, key, ratio, covers,
       told: false, forOthers: true, social: null, mayAsk: false, friend: turn,
@@ -3247,7 +3261,7 @@ export class DbAgentPort implements AgentPort {
     // Take the clock and the web from the real offer, never history search, files, errands or pictures.
     const without = systemFor(null);
     let removed: RemovedTools | undefined;
-    if (turn.kind === "group" && cause?.writer === "person" && answer?.id === agent.ownerId
+    if (turn.kind === "group" && cause?.writer === "person" && answer?.senderId === agent.ownerId
         && roster.every((m) => m.ownerId === agent.ownerId) && people.every((m) => m.id === agent.ownerId)
         && lines.every((l) => l.ownerId === agent.ownerId) && this.toolsOn() && this.siteModel.tools(resolved)) {
       const all = this.deps.toolbox!.offer(run, { place: "social", ...(agent.webSearch ? { web: true } : {}) });
@@ -3266,7 +3280,7 @@ export class DbAgentPort implements AgentPort {
         const first = load(system, definitions);
         const reserved = definitions + finalLineTokens(planned) + resultReserve(config.tools.resultMaxWeight, planned, first.budget);
         const loaded = load(system, reserved);
-        if (holdsNewest(entries, loaded.budget, planned)) {
+        if (holdsNewest(loaded.entries, loaded.budget, planned)) {
           const refs = new RunRefs({}, web);
           return {
             ...plain, loaded, offer, reserved, withoutTools: without,
@@ -3277,7 +3291,7 @@ export class DbAgentPort implements AgentPort {
       }
     }
     const loaded = load(without, 0);
-    if (!holdsNewest(entries, loaded.budget, planned)) return { end: TOO_SMALL };
+    if (!holdsNewest(loaded.entries, loaded.budget, planned)) return { end: TOO_SMALL };
     return { ...plain, loaded, removed, offer: null, reserved: 0, withoutTools: null, tools: null };
   }
 

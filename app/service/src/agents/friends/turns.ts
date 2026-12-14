@@ -144,15 +144,20 @@ export interface ChatLine {
  * turn is given of the chat's history, and nothing else of anything (design §3.1: this pair's history alone — no note, no summary, no
  * other conversation). Notices are not messages; an owner's file is shown as its caption and its names.
  */
-export async function chatLines(q: Queryable, conversationId: string, agentId: string, limit: number): Promise<ChatLine[]> {
-  const { rows } = await q.query<{ seq: string; sender_id: string; owner_id: string; agent: boolean; name: string; handle: string; body: MessageBody }>(
-    `select m.seq::text as seq, m.sender_id, coalesce(p.owner_id, p.id) as owner_id, p.kind = 'agent' as agent,
-            p.display_name as name, ${handleOf("p")} as handle, m.body
-       from messages m ${VISIBLE_JOIN} join principals p on p.id = m.sender_id
-      where m.conversation_id = $2 and m.kind in ('text', 'file')
-      order by m.seq desc limit $3`,
-    [agentId, conversationId, limit],
-  );
+export async function chatLines(q: Queryable, conversationId: string, agentId: string, limit: number, cause?: number): Promise<ChatLine[]> {
+  type Row = { seq: string; sender_id: string; owner_id: string; agent: boolean; name: string; handle: string; body: MessageBody };
+  const visible = `select m.seq::text as seq, m.sender_id, coalesce(p.owner_id, p.id) as owner_id, p.kind = 'agent' as agent,
+                          p.display_name as name, ${handleOf("p")} as handle, m.body
+                     from messages m ${VISIBLE_JOIN} join principals p on p.id = m.sender_id
+                    where m.conversation_id = $2 and m.kind in ('text', 'file')`;
+  const { rows } = await q.query<Row>(`${visible} order by m.seq desc limit $3`, [agentId, conversationId, limit]);
+  // Another speaker may have started a long exchange before this Agent's place came up. Give the
+  // question one of the limit's places, still under this stay's visibility rule. Look up that one
+  // seq only when needed so the ordinary read can still walk the newest messages and stop at the cap.
+  if (cause !== undefined && rows.length === limit && cause < Number(rows.at(-1)?.seq)) {
+    const original = await q.query<Row>(`${visible} and m.seq = $3`, [agentId, conversationId, cause]);
+    if (original.rows[0]) rows[limit - 1] = original.rows[0];
+  }
   return rows.reverse().map((r) => {
     const files = attachmentsOf(r.body).map((a) => a.name);
     const said = typeof r.body.text === "string" ? r.body.text : "";

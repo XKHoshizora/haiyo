@@ -176,6 +176,44 @@ it("a turn sees the newest eighty lines without a memory, a summary or a whisper
   expect((await db.query("select 1 from agent_runs where conversation_id = $1 and (shown_notes is not null or whisper_id is not null)", [id])).rowCount).toBe(0);
 });
 
+// A speaker can still owe the first question after the others have filled the window. Exercise
+// the two limits separately. The question keeps one place, in order, and is never repeated as
+// a new message at the end. The late lines are from a different Agent of the same owner.
+it.each(["messages", "tokens"])("the speaker still sees the question it owes when later replies fill the room for %s", async (limit) => {
+  const { owner, id, ids } = await makeGroup(3);
+  const question = "GROUP_ORIGINAL_QUESTION";
+  judge.answer(() => ({ hush: 0, closing: 0, addressed_0: 1, "addressed_*": 0, "adds_*": 0 }));
+  await say(owner, id, question);
+  const count = limit === "messages" ? GROUP_CONTEXT_MESSAGES : 6;
+  await earlier(id, ids[1]!, count);
+  if (limit === "tokens") {
+    await db.query(
+      `update messages set body = jsonb_build_object('text', repeat('问', 3000))
+        where conversation_id = $1 and sender_id = $2 and kind = 'text'`, [id, ids[1]],
+    );
+  }
+  await db.query(
+    `update messages set body = jsonb_build_object('text', 'GROUP_LATER_' || seq)
+      where conversation_id = $1 and seq = (select seq from conversations where id = $1)`, [id],
+  );
+  judge.answer(() => ({ closing: 1, "addressed_*": 0, "adds_*": 0 }));
+  await answer(id, ids[0]!);
+  const call = gateway.calls.at(-1)!;
+  const history = JSON.stringify(call.messages);
+  expect(history.split(question).length - 1).toBe(1);
+  expect(history.indexOf("GROUP_LATER_")).toBeGreaterThan(history.indexOf(question));
+  expect(call.system.includes(question)).toBe(false);
+  expect(call.tools?.some((t) => t.name === "current_time")).toBe(true);
+  if (limit === "messages") {
+    const lines = (await db.query<{ text: string }>(
+      `select body ->> 'text' as text from messages where conversation_id = $1 and sender_id = $2 and kind = 'text' order by seq`,
+      [id, ids[1]],
+    )).rows;
+    expect(history.includes(lines[0]!.text)).toBe(false);
+    expect(lines.filter((l) => history.includes(l.text)).length).toBe(GROUP_CONTEXT_MESSAGES - 1);
+  }
+});
+
 it("the far fuse lets the 199th Agent line through and stops at exactly 200 until an owner writes", async () => {
   const { owner, id, ids } = await makeGroup(3);
   expect(app.deps.config.friends.fuse).toBe(200);
