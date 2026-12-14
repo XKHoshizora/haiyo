@@ -576,6 +576,38 @@ it("when the share changes during a search the speaker can finish but cannot sta
   }
 });
 
+it("with no tools at the site the speaker still answers the owner outside the friend share", async () => {
+  const { a, id, x } = await group();
+  const tools = app.deps.config.tools;
+  const enabled = tools.enabled;
+  try {
+    tools.enabled = false;
+    judge.answer(() => ({ hush: 0, closing: 0, addressed_0: 1, addressed_1: 0, "adds_*": 0 }));
+    await say(a, id);
+    await answersAlone(id, x.id);
+    const call = gateway.calls.at(-1)!;
+    expect(call.tools?.length ?? 0).toBe(0);
+    expect(call.system.includes("search_web") || call.system.includes("current_time")).toBe(false);
+    expect(await friendUseToday(db, app.deps.config, a.id, new Date())).toBe(0n);
+  } finally {
+    tools.enabled = enabled;
+  }
+});
+
+it("a whole short vault note stays out of a longer query even when it is too short for a shared run of words", async () => {
+  const { a, b, id, x } = await group();
+  const note = "orchardcode";
+  await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [a.id, note]);
+  judge.answer(() => ({ hush: 0, closing: 0, addressed_0: 1, addressed_1: 0, "adds_*": 0 }));
+  await say(b, id);
+  judge.answer(() => ({ closing: 1, "addressed_*": 0, "adds_*": 0, "reveals_*": 0 }));
+  const called = searches, stopped = refused;
+  gateway.callTools([{ name: "search_web", input: { query: `forecast ${note}` } }]);
+  await run("查不到。");
+  expect([refused - stopped, searches - called]).toEqual([1, 0]);
+  expect((await db.query("select 1 from messages where conversation_id = $1 and sender_id = $2", [id, x.id])).rowCount).toBe(1);
+});
+
 // Neither the model nor the search engine should see a private note. Count actual departures and
 // refusals separately: a tool missing from the offer, a bad call and an empty wallet all send nothing.
 // The model tries again in its answer. Only the guard before the post can keep that out of the room.

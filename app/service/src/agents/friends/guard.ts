@@ -1,11 +1,30 @@
 import { createHash } from "node:crypto";
 import type { Config } from "../../config.ts";
-import type { Tx } from "../../db.ts";
+import type { Db, Tx } from "../../db.ts";
 import { guardHit, guardItemsOf, type GuardItem } from "../../errands/guard.ts";
 import { REVEALS_PER_CALL, revealsRequest } from "../../errands/judge.ts";
 import { ranked } from "../../errands/notes.ts";
 import { lockHearsay, lockRoom } from "../../memory/write.ts";
+import { compared } from "../tools/web/text.ts";
 import { askFriendJudge, reserveFriendCalls, type FriendJudgeDeps } from "./judge.ts";
+
+/**
+ * An Agent group is shown no notes. Checking just the texts shown to this run would miss a private
+ * fact repeated in the room or guessed by the model. Read the same items as for the post, afresh
+ * for each search. Even a question from the owner releases nothing to the outside search service.
+ * The verbatim guard catches parts of a note, dates and numbers. A whole note may be shorter than
+ * any of those runs, even a single word. Look for that too, in the web guard's comparison form.
+ * Only the verdict goes back to the caller. Nothing from this read goes to the model or the log.
+ */
+export async function groupQueryHit(db: Db, speaker: { ownerId: string; agentId: string }, query: string): Promise<boolean> {
+  const items = await guardItemsOf(db, speaker);
+  if (guardHit(query, items)) return true;
+  const form = compared(query);
+  return items.some((item) => {
+    const note = compared(item.text);
+    return note !== "" && form.includes(note);
+  });
+}
 
 /** What the guard said of a line: posted only `clean`; `gone` — its turn no longer stands (nothing more was sent; nothing is redrafted). */
 export type FriendVerdict = "clean" | "hit" | "no_count" | "gone";

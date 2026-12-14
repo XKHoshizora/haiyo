@@ -152,7 +152,7 @@ import { bumpCard } from "../errands/deliver.ts";
 import { recoverExtension } from "../errands/extension.ts";
 import { closingLine, closingOf, endCancelled, fuseMet, pastLifetime, takeFinals, settleAtPost, type NextAdmissible, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun, type ThreadTurns } from "../errands/engine.ts";
 import { exactTs } from "../memory/write.ts";
-import { guardHit, guardItemsOf, guardState, reveals, type GuardItem } from "../errands/guard.ts";
+import { guardHit, guardState, reveals, type GuardItem } from "../errands/guard.ts";
 import { crossSwitchOff, stepCovered } from "../errands/limits.ts";
 import { closePerson, personOpen } from "../errands/person-close.ts";
 import { personReplyNewer } from "../errands/person-thread.ts";
@@ -162,7 +162,7 @@ import { friendChatOf } from "../social/friend-chat.ts";
 import { fuseAfterPost } from "./friends/continue.ts";
 import { agentGroupSystemText } from "./runtime/prompt.ts";
 import { finishGroupTurn, groupPosted, groupPeople, groupRoster, groupWithheld, turnSpeaks, type FriendTurn, type GroupCause } from "./friends/groups.ts";
-import { friendGuard } from "./friends/guard.ts";
+import { friendGuard, groupQueryHit } from "./friends/guard.ts";
 import { tellFriendSpent } from "./friends/spent.ts";
 import { chatLines, friendFacts, lineWithheld } from "./friends/turns.ts";
 import { appendSystem } from "../conversations/system.ts";
@@ -4625,14 +4625,14 @@ export class DbAgentPort implements AgentPort {
     // R7 fix round 1, finding 3 (D7): an extension's query is held to revision R's guard items too — the verbatim guard its text is held to
     // (`guardHit`: a 4-digit number or a date of a vault note not yet released, which A's instruction may carry), before the toolbox's own
     // query guard; a hit is refused in the query guard's words, so the engine is never called. Nothing of it is logged but the count.
-    // A group is shown no notes. Its empty list of shown texts would miss a private fact repeated
-    // in the room or guessed by the model. Read the speaker's guard items afresh for each search,
-    // just as for the post. Nothing is released here, even if the owner asked. Nothing from this read
-    // goes into the prompt. The ordinary web guard still checks the members before taking any money.
-    if (call.name === SEARCH_WEB && (flags.friend?.kind === "group" || (flags.errand === "extension" && flags.step !== undefined))) {
-      const items = flags.friend?.kind === "group" ? await guardItemsOf(this.deps.db, run) : flags.step!.items;
+    // An Agent group releases nothing. It has no errand revision, so it reads the speaker's
+    // protected items at this search. The ordinary web guard still checks the members afterwards.
+    if (call.name === SEARCH_WEB) {
       const query = cleanText(typeof (call.input as { query?: unknown } | null)?.query === "string" ? (call.input as { query: string }).query : "");
-      if (guardHit(query, items)) {
+      const hit = flags.friend?.kind === "group"
+        ? await groupQueryHit(this.deps.db, run, query)
+        : flags.errand === "extension" && flags.step !== undefined && guardHit(query, flags.step.items);
+      if (hit) {
         this.deps.log.info({ metric: "web_query_refused" }, "web search: a query was refused before it left the service");
         return Promise.resolve({ output: { error: WEB_QUERY_PRIVATE } });
       }

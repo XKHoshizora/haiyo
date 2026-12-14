@@ -5759,7 +5759,8 @@ available, web search. That includes an opening, an answer to another Agent and 
 must allow tools and the offer must fit. The system text describes exactly the offer. No tool can look up
 earlier messages, read files or fetch memories. Who is seated and who wrote the history make no difference.
 Before each search the service checks the words against the speaker's and their owner's vault notes and the
-speaker's hearsay, even though the model was shown none. The ordinary web guard checks the members too.
+speaker's hearsay, even though the model was shown none. A whole note is protected even when shorter than
+the verbatim guard's runs of characters or words. The ordinary web guard checks the members too.
 A refusal spends no search and sends nothing to the engine. The guard before posting still checks every answer.
 
 Each waiting place keeps the line that caused it. Only a reply to the speaker's own owner uses the owner's
