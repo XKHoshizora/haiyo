@@ -4,12 +4,14 @@ import { NEW_MARK, NOBODY, PICK } from "../src/agents/proactive/candidates.ts";
 import { decideProactive } from "../src/agents/proactive/decide.ts";
 import { createGroup } from "../src/conversations/groups.ts";
 import { insertMessage } from "../src/messages/model.ts";
+import { createModelGateway } from "../src/models/gateway.ts";
+import { createSlots } from "../src/slots.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { byName, scriptedJudge } from "./helpers/judge.ts";
-import { scriptedGateway } from "./helpers/models.ts";
+import { protocolStub, scriptedGateway, STUB_MODEL } from "./helpers/models.ts";
 
 // Make the group through the real entrance. Nobody writes to get the scheduler going. Hold the worker back so
 // we can distinguish asking, queueing and actually getting a first line through the guard and into the group.
@@ -24,7 +26,10 @@ const model = { source: "site", id: "fast" };
 describe("when a group gains its Agents", () => {
   const judge = scriptedJudge();
   const gateway = scriptedGateway();
-  const { app, db } = useApp({ ...settings, models: gateway, judge, agentWorker: false, proactive: { delayMs: 1 } });
+  const { app, db } = useApp({
+    ...settings, models: gateway, judge, agentWorker: false, proactive: { delayMs: 1 }, tools: true,
+    webEngine: { name: "test", async searchWeb() { return { results: [] }; } },
+  });
   const person = () => signUp(app, next());
   const idle = () => app.deps.proactive!.idle();
   const decide = (id: string, seq: number) => decideProactive({ db, judge, log: app.log, config: app.deps.config }, id, seq);
@@ -74,15 +79,25 @@ describe("when a group gains its Agents", () => {
   async function posted(id: string, speaker: { id: string }, at: number) {
     const statement = judge.calls[at]!.state.split(NEW_MARK).at(-1)!;
     const answer = next();
-    judge.answer(() => ({ "ask_*": 0 }));
+    judge.answer(() => ({ closing: 1, "addressed_*": 0, "adds_*": 0 }));
     gateway.reply(answer);
     expect(await app.agentWorker.runOnce()).toBe(true);
     await app.friends.idle();
     const sent = gateway.calls.at(-1)!.messages;
-    expect(sent.map((m) => m.role)).toEqual(["user"]);
-    expect(sent[0]!.parts.length).toBe(1);
-    const part = sent[0]!.parts[0]!;
-    expect(part.type === "text" && part.text === statement).toBe(true);
+    if ((await db.query("select 1 from agent_groups where conversation_id = $1", [id])).rowCount) {
+      const turn = gateway.calls.at(-1)!;
+      expect(sent.map((m) => m.role)).toEqual(["user"]);
+      const part = sent[0]!.parts[0]!;
+      expect(sent[0]!.parts.length === 1 && part.type === "text" && part.text === "（系统：群里还没有人说话。）").toBe(true);
+      expect(turn.system.includes("还没有人说话") && turn.system.includes("其他成员") && turn.system.includes("旁观")).toBe(true);
+      expect(turn.tools?.map((t) => t.name).sort()).toEqual(["current_time", "search_web"]);
+      expect(turn.system.includes("current_time") && turn.system.includes("search_web")).toBe(true);
+    } else {
+      expect(sent.map((m) => m.role)).toEqual(["user"]);
+      expect(sent[0]!.parts.length).toBe(1);
+      const part = sent[0]!.parts[0]!;
+      expect(part.type === "text" && part.text === statement).toBe(true);
+    }
     expect((await db.query(
       "select 1 from messages where conversation_id = $1 and kind = 'text' and sender_id = $2 and body ->> 'text' = $3",
       [id, speaker.id, answer],
@@ -103,11 +118,41 @@ describe("when a group gains its Agents", () => {
     expect(await runs(id)).toEqual(oneRun(b, 3));
     await decide(id, 3);
     expect(judge.calls.length).toBe(1);
+    const cause = await db.query("select triggered_by, group_cause, origin_seq::int as seq from agent_runs where conversation_id = $1", [id]);
+    expect(cause.rows[0]).toMatchObject({ triggered_by: "notice", group_cause: { seq: cause.rows[0].seq, writer: "notice", why: "opening" } });
     await posted(id, b, 0);
     expect(await waiting(id)).toEqual([]);
     expect(await app.friends.tick()).toBe(0);
     expect(await runs(id)).toEqual(oneRun(b, 3));
-    expect(judge.calls.some((call) => call.questions.some((q) => q.key.startsWith("ask_")))).toBe(true);
+    expect(judge.calls.some((call) => call.questions.some((q) => q.key.startsWith("addressed_")))).toBe(true);
+  });
+
+  // The scripted gateway will happily answer an empty list. Let the SDK build this request and check
+  // what actually crossed the wire. Only the system knows the members. Nobody has written a line yet.
+  it("the gateway can open a room of Agents before anyone has spoken", async () => {
+    const owner = await person();
+    const a = await agent(owner), b = await agent(owner);
+    judge.answer(byName({ [a.name]: 1 }));
+    const id = await group(owner, [a, b]);
+    judge.answer(() => ({ closing: 1, "addressed_*": 0, "adds_*": 0 }));
+    const stub = await protocolStub();
+    const real = createModelGateway({ calls: createSlots(1), allowInsecureLocal: true });
+    const stream = vi.spyOn(gateway, "stream").mockImplementationOnce((call, opening) => real.stream({
+      ...call, protocol: "openai_chat", baseUrl: stub.baseUrl, model: STUB_MODEL, apiKey: "stub", reasoning: "none",
+    }, opening));
+    try {
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      await app.friends.idle();
+      expect(stub.requests.length).toBe(1);
+      const messages = stub.requests[0]!.body.messages;
+      expect(messages.length).toBe(2);
+      expect(messages[0].role === "system" && [a, b].every((m) => messages[0].content.includes(m.name))).toBe(true);
+      expect(messages[1].role === "user" && messages[1].content === "（系统：群里还没有人说话。）").toBe(true);
+      expect((await db.query("select 1 from messages where conversation_id = $1 and kind = 'text' and sender_id = $2", [id, a.id])).rowCount).toBe(1);
+    } finally {
+      stream.mockRestore();
+      await stub.close();
+    }
   });
 
   // Bring the stored time forward instead of sleeping or replacing the worker's own clock. The wait

@@ -1,3 +1,4 @@
+import { friendUseToday } from "../src/metering/others.ts";
 import { expect, it } from "vitest";
 import { GROUP_CONTEXT_MESSAGES } from "../src/agents/context.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -7,6 +8,7 @@ import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 
+const observed: Array<{ candidates: number; would_speak: number; closing: boolean }> = [];
 const judge = scriptedJudge();
 const gateway = scriptedGateway();
 const { app, db } = useApp({
@@ -14,7 +16,12 @@ const { app, db } = useApp({
     social: { enabled: true }, friends: { groups: true, turnDelayMs: 0 }, agentOthersRunsPerMinute: 100,
     judge: { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 500, dailyLimit: 1000 } as never,
   }),
-  models: gateway, judge, agentWorker: false,
+  models: gateway, judge, agentWorker: false, tools: true,
+  logStream: { write(line) {
+    const e = JSON.parse(line);
+    if (e.metric === "group_talk_observed") observed.push({ candidates: e.candidates, would_speak: e.would_speak, closing: e.closing });
+  } },
+  webEngine: { name: "fake", async searchWeb() { return { results: [] }; } },
 });
 
 let n = 0;
@@ -23,7 +30,7 @@ async function makeGroup(size: number, twins = false) {
   const members = [];
   for (let i = 0; i < size; i++) {
     const name = twins && (i === 0 || i === size - 1) ? "同名" : `成员${i}号`;
-    const made = await mustCreateAgent(app, owner, { name, handle: `talker${++n}z`, model: { source: "site", id: "fast" } });
+    const made = await mustCreateAgent(app, owner, { name, handle: `talker${++n}z`, proactive: true, model: { source: "site", id: "fast" } });
     members.push({ id: made.id as string, handle: made.handle as string, name });
   }
   const ids = members.map((m) => m.id);
@@ -56,15 +63,21 @@ async function answer(id: string, speaker: string, text = "赞成。") {
 
 it.each([3, 9])("a question to everybody gives each candidate one answer and never asks a seventh (%i members)", async (size) => {
   const { id, owner, ids, members } = await makeGroup(size);
-  judge.answer(() => ({ hush: 0, "ask_*": 1 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, "addressed_*": 1 }));
+  const before = judge.calls.length;
   await say(owner, id, "大家怎么看？");
-  expect(judge.calls.at(-1)!.questions).toHaveLength(Math.min(6, size) + 1);
+  const requests = judge.calls.slice(before);
+  expect(requests.length).toBe(Math.min(6, size));
+  expect(requests.every((r, i) => JSON.parse(r.state).x === members[i]!.name)).toBe(true);
+  const keys = requests.flatMap((r) => r.questions.map((q) => q.key));
+  expect(keys.filter((k) => k === "hush" || k === "closing")).toEqual(["hush", "closing"]);
+  expect(keys).toHaveLength(Math.min(6, size) * 2 + 2);
   expect(await waiting(id)).toEqual(ids.slice(0, 6));
-  judge.answer(() => ({ "ask_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
   for (const speaker of ids.slice(0, 6)) {
     await answer(id, speaker);
     const system = gateway.calls.at(-1)!.system;
-    expect(members.filter((m) => system.includes(m.handle))).toHaveLength(Math.min(6, size));
+    expect(members.filter((m) => system.includes(m.handle))).toHaveLength(size);
     expect(system.includes(members.find((m) => m.id === speaker)!.handle)).toBe(true);
   }
   expect(await waiting(id)).toEqual([]);
@@ -73,16 +86,18 @@ it.each([3, 9])("a question to everybody gives each candidate one answer and nev
 
 it("an answer asking the third member puts that member next and a later question finds the quietest by actual message order", async () => {
   const { id, owner, ids, members } = await makeGroup(3);
-  judge.answer(() => ({ hush: 0, "ask_*": 1 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, "addressed_*": 1 }));
   await say(owner, id, "大家怎么看？");
-  judge.answer(() => ({ ask_0: 1, ask_1: 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, addressed_0: 1, addressed_1: 0 }));
   await answer(id, ids[0]!, `@${members[2]!.handle} 你觉得呢？`);
-  expect(judge.calls.at(-1)!.questions[0]!.instructions.includes(members[2]!.name)).toBe(true);
+  expect(judge.calls.at(-2)!.questions[0]!.instructions.includes(members[2]!.name)).toBe(true);
   expect(await waiting(id)).toEqual([ids[2], ids[1]]);
-  judge.answer(() => ({ "ask_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
   await answer(id, ids[2]!);
   await answer(id, ids[1]!);
-  judge.answer(() => ({ hush: 0, "ask_*": 1 }));
+  const turns = await db.query("select triggered_by, group_cause ->> 'writer' as writer from agent_runs where conversation_id = $1 order by created_at", [id]);
+  expect(turns.rows).toEqual([{ triggered_by: "human", writer: "person" }, { triggered_by: "agent", writer: "agent" }, { triggered_by: "human", writer: "person" }]);
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, "addressed_*": 1 }));
   await say(owner, id, "大家还有别的想法吗？");
   expect(await waiting(id)).toEqual([ids[0], ids[2], ids[1]]);
 });
@@ -90,30 +105,32 @@ it("an answer asking the third member puts that member next and a later question
 it("a picked mention distinguishes two identically named Agents and brings the ninth into the six", async () => {
   const { id, owner, members } = await makeGroup(9, true);
   const first = members[0]!, picked = members[8]!;
-  judge.answer(() => ({ hush: 0, ask_0: 1, "ask_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1, "addressed_*": 0 }));
+  await db.query("update agents set proactive = false where principal_id = $1", [picked.id]);
   const address = `@${picked.name}`;
   await say(owner, id, `${address} 你怎么看？`, [{ id: picked.id, start: 0, length: address.length }]);
-  const call = judge.calls.at(-1)!;
-  expect(call.questions[1]!.instructions.includes(picked.handle)).toBe(true);
-  expect(call.questions[2]!.instructions.includes(first.handle)).toBe(true);
-  expect(call.state.split(picked.handle).length).toBeGreaterThan(call.state.split(first.handle).length);
+  const call = judge.calls.at(-5)!;
+  expect(call.questions.some((q) => q.instructions.includes(picked.handle))).toBe(false);
+  expect(call.questions.some((q) => q.instructions.includes(first.handle))).toBe(true);
+  expect(call.state.includes(picked.handle)).toBe(true);
   expect(await waiting(id)).toEqual([picked.id]);
-  judge.answer(() => ({ "ask_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
   await answer(id, picked.id);
+  expect((await db.query("select group_cause ->> 'why' as why from agent_runs where conversation_id = $1", [id])).rows).toEqual([{ why: "called" }]);
   expect(await app.friends.tick()).toBe(0);
 });
 
 it("the old line of a departed Agent is still labelled as an Agent's", async () => {
   const { id, owner, members } = await makeGroup(3);
   const first = members[0]!;
-  judge.answer(() => ({ hush: 0, ask_0: 1, "ask_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1, "addressed_*": 0 }));
   await say(owner, id, "谁先来？");
-  judge.answer(() => ({ "ask_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
   await answer(id, first.id);
   expect((await api(app, owner, "DELETE", `/api/agent-groups/${id}/members/${first.id}`)).status).toBe(200);
-  judge.answer(() => ({ hush: 0, ask_0: 1, "ask_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1, "addressed_*": 0 }));
   await say(owner, id, "还有呢？");
-  judge.answer(() => ({ "ask_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
   await answer(id, members[1]!.id);
   const history = JSON.stringify(gateway.calls.at(-1)!.messages);
   expect(history.includes(`${first.name}｜Agent`)).toBe(true);
@@ -131,7 +148,7 @@ async function earlier(id: string, sender: string, count: number) {
   );
 }
 
-it("a turn sees the newest eighty lines, without a memory, a summary, a whisper or a tool", async () => {
+it("a turn sees the newest eighty lines without a memory, a summary or a whisper", async () => {
   const { owner, id, ids } = await makeGroup(3);
   expect(GROUP_CONTEXT_MESSAGES).toBe(80);
   await earlier(id, ids[1]!, 80);
@@ -145,9 +162,9 @@ it("a turn sees the newest eighty lines, without a memory, a summary, a whisper 
      values ($1, $2, $3, 0, 'found_elsewhere', $4::jsonb, 'open')`,
     [id, owner.id, ids[0], JSON.stringify({ text: "GROUP_PRIVATE_WHISPER", actions: ["tell", "dismiss"], detail: { hits: [], askedSeq: 1 } })],
   );
-  judge.answer(() => ({ hush: 0, ask_0: 1, "ask_*": 0, "reveals_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1, "addressed_*": 0, "reveals_*": 0 }));
   await say(owner, id, "还有呢？");
-  judge.answer(() => ({ "ask_*": 0, "reveals_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0, "reveals_*": 0 }));
   await answer(id, ids[0]!);
   const call = gateway.calls.at(-1)!;
   const context = JSON.stringify([call.messages, call.system]);
@@ -155,18 +172,56 @@ it("a turn sees the newest eighty lines, without a memory, a summary, a whisper 
   expect(context.includes("history-2-end")).toBe(true);
   expect(context.includes("history-80-end")).toBe(true);
   expect(context.includes("GROUP_PRIVATE_")).toBe(false);
-  expect(call.tools?.length ?? 0).toBe(0);
+  expect(call.tools?.some((t) => t.name === "current_time")).toBe(true);
   expect((await db.query("select 1 from agent_runs where conversation_id = $1 and (shown_notes is not null or whisper_id is not null)", [id])).rowCount).toBe(0);
+});
+
+// A speaker can still owe the first question after the others have filled the window. Exercise
+// the two limits separately. The question keeps one place, in order, and is never repeated as
+// a new message at the end. The late lines are from a different Agent of the same owner.
+it.each(["messages", "tokens"])("the speaker still sees the question it owes when later replies fill the room for %s", async (limit) => {
+  const { owner, id, ids } = await makeGroup(3);
+  const question = "GROUP_ORIGINAL_QUESTION";
+  judge.answer(() => ({ hush: 0, closing: 0, addressed_0: 1, "addressed_*": 0, "adds_*": 0 }));
+  await say(owner, id, question);
+  const count = limit === "messages" ? GROUP_CONTEXT_MESSAGES : 6;
+  await earlier(id, ids[1]!, count);
+  if (limit === "tokens") {
+    await db.query(
+      `update messages set body = jsonb_build_object('text', repeat('问', 3000))
+        where conversation_id = $1 and sender_id = $2 and kind = 'text'`, [id, ids[1]],
+    );
+  }
+  await db.query(
+    `update messages set body = jsonb_build_object('text', 'GROUP_LATER_' || seq)
+      where conversation_id = $1 and seq = (select seq from conversations where id = $1)`, [id],
+  );
+  judge.answer(() => ({ closing: 1, "addressed_*": 0, "adds_*": 0 }));
+  await answer(id, ids[0]!);
+  const call = gateway.calls.at(-1)!;
+  const history = JSON.stringify(call.messages);
+  expect(history.split(question).length - 1).toBe(1);
+  expect(history.indexOf("GROUP_LATER_")).toBeGreaterThan(history.indexOf(question));
+  expect(call.system.includes(question)).toBe(false);
+  expect(call.tools?.some((t) => t.name === "current_time")).toBe(true);
+  if (limit === "messages") {
+    const lines = (await db.query<{ text: string }>(
+      `select body ->> 'text' as text from messages where conversation_id = $1 and sender_id = $2 and kind = 'text' order by seq`,
+      [id, ids[1]],
+    )).rows;
+    expect(history.includes(lines[0]!.text)).toBe(false);
+    expect(lines.filter((l) => history.includes(l.text)).length).toBe(GROUP_CONTEXT_MESSAGES - 1);
+  }
 });
 
 it("the far fuse lets the 199th Agent line through and stops at exactly 200 until an owner writes", async () => {
   const { owner, id, ids } = await makeGroup(3);
   expect(app.deps.config.friends.fuse).toBe(200);
-  judge.answer(() => ({ hush: 0, "ask_*": 1 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, "addressed_*": 1 }));
   await say(owner, id, "大家怎么看？");
   await earlier(id, ids[2]!, 198);
   expect((await api(app, owner, "PATCH", `/api/agent-groups/${id}`, { title: "闲聊" })).status).toBe(200);
-  judge.answer(() => ({ "ask_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
   await answer(id, ids[0]!);
   const fused = async () => (await db.query("select 1 from messages where conversation_id = $1 and body ->> 'event' = 'agent_group_fused'", [id])).rowCount;
   expect(await fused()).toBe(0);
@@ -174,7 +229,88 @@ it("the far fuse lets the 199th Agent line through and stops at exactly 200 unti
   expect(await fused()).toBe(1);
   expect(await waiting(id)).toEqual([]);
   expect(await app.friends.tick()).toBe(0);
-  judge.answer(() => ({ hush: 0, ask_0: 1, "ask_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1, "addressed_*": 0 }));
   await say(owner, id, "再问一个问题。");
   expect(await waiting(id)).toEqual([ids[2]]);
+});
+
+
+it("a greeting is answered one at a time and an Agent ending the exchange leaves the others quiet", async () => {
+  const { id, owner, ids } = await makeGroup(3);
+  await db.query("update agents set proactive = false where principal_id = $1", [ids[2]]);
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 1, "adds_*": 0 }));
+  await say(owner, id, "大家好呀");
+  expect(await waiting(id)).toEqual(ids.slice(0, 2));
+  judge.answer(() => ({ closing: 1, "addressed_*": 0, "adds_*": 1 }));
+  for (const speaker of ids.slice(0, 2)) await answer(id, speaker);
+  expect(await app.friends.tick()).toBe(0);
+  expect(await waiting(id)).toEqual([]);
+});
+
+// Each reply really is addressed to everyone, even the Agent who has just spoken. Keep the same judgement
+// for every reply so the script cannot end the exchange by changing its mind on the last one.
+it("when the Agents thank everyone in turn the first one is not asked to thank everyone again", async () => {
+  const { id, owner, ids } = await makeGroup(2);
+  judge.answer(() => ({ hush: 0, closing: 1, "addressed_*": 1, "adds_*": 0 }));
+  await say(owner, id, "谢谢大家");
+  expect(await waiting(id)).toEqual(ids);
+  for (const speaker of ids) await answer(id, speaker, "谢谢大家");
+  expect((await waiting(id)).length).toBe(0);
+  expect(await app.friends.tick()).toBe(0);
+});
+
+it("the owner and the next Agent both get an answer with search and only the second answer spends the friend share", async () => {
+  const { id, owner, ids, members } = await makeGroup(2);
+  await db.query("update agents set web_search = true where principal_id = $1", [ids[0]]);
+  judge.answer(() => ({ hush: 0, closing: 0, addressed_0: 0, addressed_1: 0, adds_0: 1, adds_1: 0 }));
+  await say(owner, id, "明天的天气怎么样？");
+  expect(await app.friends.tick()).toBe(1);
+  judge.answer(() => ({ closing: 0, addressed_0: 1, adds_0: 0 }));
+  gateway.callTools([{ name: "search_web", input: { query: "明天天气" } }]);
+  gateway.reply("你觉得呢？");
+  const at = gateway.calls.length;
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  await app.friends.idle();
+  const call = gateway.calls[at]!;
+  expect(call.tools?.map((t) => t.name).sort()).toEqual(["current_time", "search_web"]);
+  expect(["search_web", "current_time", "旁观", "真人"].every((word) => call.system.includes(word))).toBe(true);
+  const paid = await db.query(
+    `select r.lane, r.group_cause ->> 'why' as why, r.web_searches, r.hold_micro = 0 as released, u.web_micro > 0 as settled
+       from agent_runs r join usage_records u on u.run_id = r.id where r.conversation_id = $1`, [id],
+  );
+  expect(paid.rows).toEqual([{ lane: "own", why: "adds", web_searches: 1, released: true, settled: true }]);
+  expect(await friendUseToday(db, app.deps.config, owner.id, new Date())).toBe(0n);
+  judge.answer(() => ({ closing: 1, addressed_0: 0, adds_0: 1 }));
+  // Both Agents belong to this owner. Even so, answering the first Agent spends the share.
+  // Follow the second search all the way to the day's total so that a model-only debit cannot pass.
+  const second = gateway.calls.length;
+  gateway.callTools([{ name: "search_web", input: { query: "weekend forecast" } }]);
+  await answer(id, ids[1]!);
+  const reply = gateway.calls[second]!;
+  expect(reply.tools?.map((t) => t.name).sort()).toEqual(["current_time", "search_web"]);
+  expect(reply.system.includes("search_web") && reply.system.includes("current_time")).toBe(true);
+  const other = await db.query(
+    `select r.lane, r.web_searches, r.hold_micro = 0 as released, u.cost_micro > 0 as model, u.web_micro > 0 as searched,
+            (u.free_micro + u.balance_micro)::text as total
+       from agent_runs r join usage_records u on u.run_id = r.id
+      where r.conversation_id = $1 and r.group_cause ->> 'writer' = 'agent'`, [id],
+  );
+  expect(other.rows).toMatchObject([{ lane: "proactive", web_searches: 1, released: true, model: true, searched: true }]);
+  expect(await friendUseToday(db, app.deps.config, owner.id, new Date())).toBe(BigInt(other.rows[0].total));
+  expect(reply.system.includes("回应") && reply.system.includes(members[0]!.name + "（Agent）")).toBe(true);
+});
+
+it("without web access a reply to the owner has just the clock and observation spends no second turn", async () => {
+  const { id, owner, ids } = await makeGroup(2);
+  await db.query("update agents set web_search = false where principal_id = $1", [ids[0]]);
+  judge.answer(() => ({ hush: 0, closing: 0, addressed_0: 1, addressed_1: 0, "adds_*": 0 }));
+  await say(owner, id, "大家好呀");
+  const before = observed.length;
+  judge.answer(() => ({ closing: 0, addressed_0: 0, adds_0: 1 }));
+  await answer(id, ids[0]!);
+  const reply = gateway.calls.at(-1)!;
+  expect(reply.tools?.map((t) => t.name)).toEqual(["current_time"]);
+  expect(reply.system.includes("current_time") && !reply.system.includes("search_web")).toBe(true);
+  expect(observed.slice(before)).toEqual([{ candidates: 1, would_speak: 1, closing: false }]);
+  expect(await app.friends.tick()).toBe(0);
 });

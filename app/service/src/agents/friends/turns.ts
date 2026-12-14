@@ -101,16 +101,17 @@ export async function queueTurn(t: Tx, config: RunLimits & Pick<Config, "friends
 /** The same place for a pair and a group. After the conversation, Agent and friendship or group, take the owner's account
  * last. It stays locked through the insert, so two workers cannot each see the other's place as free. The settled share is
  * advisory here: admission reserves the actual cost under that same lock. */
-export async function friendRoom(t: Tx, config: RunLimits & Pick<Config, "friends">, ownerId: string): Promise<"spent" | "friend_run" | "visitor" | "pace" | null> {
+export async function friendRoom(t: Tx, config: RunLimits & Pick<Config, "friends">, ownerId: string, own = false): Promise<"spent" | "friend_run" | "visitor" | "pace" | null> {
   await lockAccount(t, ownerId);
   const busy = await t.query<{ friend: boolean; visitor: boolean }>(
     `select exists (select 1 from agent_runs r where r.owner_id = $1 and ${FRIEND_TURN_SQL} and r.status in ('queued', 'running')) as friend,
             exists (select 1 from agent_runs r where r.owner_id = $1 and r.purpose = 'reply' and r.lane = 'others' and r.status = 'queued') as visitor`,
     [ownerId],
   );
-  if (await friendSpent(t, config, ownerId, new Date())) return "spent";
+  if (!own && await friendSpent(t, config, ownerId, new Date())) return "spent";
   if (busy.rows[0]!.friend) return "friend_run";
   if (busy.rows[0]!.visitor) return "visitor";
+  if (own) return await overLaneLimit(t, ownerId, "own", config, { waiting: false }) ? "pace" : null;
   const minute = { ...config, agentOthersRunsPerMinute: Math.max(1, Math.floor(config.agentOthersRunsPerMinute * config.friends.share)) };
   return await overLaneLimit(t, ownerId, "proactive", minute, { waiting: false }) ? "pace" : null;
 }
@@ -141,19 +142,26 @@ export interface ChatLine {
  * turn is given of the chat's history, and nothing else of anything (design §3.1: this pair's history alone — no note, no summary, no
  * other conversation). Notices are not messages; an owner's file is shown as its caption and its names.
  */
-export async function chatLines(q: Queryable, conversationId: string, agentId: string, limit: number): Promise<ChatLine[]> {
-  const { rows } = await q.query<{ seq: string; sender_id: string; agent: boolean; name: string; handle: string; body: MessageBody }>(
-    `select m.seq::text as seq, m.sender_id, p.kind = 'agent' as agent, p.display_name as name, ${handleOf("p")} as handle, m.body
-       from messages m ${VISIBLE_JOIN} join principals p on p.id = m.sender_id
-      where m.conversation_id = $2 and m.kind in ('text', 'file')
-      order by m.seq desc limit $3`,
-    [agentId, conversationId, limit],
-  );
+export async function chatLines(q: Queryable, conversationId: string, agentId: string, limit: number, cause?: number): Promise<ChatLine[]> {
+  type Row = { seq: string; sender_id: string; agent: boolean; name: string; handle: string; body: MessageBody };
+  const visible = `select m.seq::text as seq, m.sender_id, p.kind = 'agent' as agent,
+                          p.display_name as name, ${handleOf("p")} as handle, m.body
+                     from messages m ${VISIBLE_JOIN} join principals p on p.id = m.sender_id
+                    where m.conversation_id = $2 and m.kind in ('text', 'file')`;
+  const { rows } = await q.query<Row>(`${visible} order by m.seq desc limit $3`, [agentId, conversationId, limit]);
+  // Another speaker may have started a long exchange before this Agent's place came up. Give the
+  // question one of the limit's places, still under this stay's visibility rule. Look up that one
+  // seq only when needed so the ordinary read can still walk the newest messages and stop at the cap.
+  if (cause !== undefined && rows.length === limit && cause < Number(rows.at(-1)?.seq)) {
+    const original = await q.query<Row>(`${visible} and m.seq = $3`, [agentId, conversationId, cause]);
+    if (original.rows[0]) rows[limit - 1] = original.rows[0];
+  }
   return rows.reverse().map((r) => {
     const files = attachmentsOf(r.body).map((a) => a.name);
     const said = typeof r.body.text === "string" ? r.body.text : "";
     const sent = files.length === 0 ? "" : `（发了文件：${files.join("、")}）`;
-    return { seq: Number(r.seq), senderId: r.sender_id, agent: r.agent, name: r.name, handle: r.handle, text: said === "" ? sent : sent === "" ? said : `${said}\n${sent}` };
+    return { seq: Number(r.seq), senderId: r.sender_id, agent: r.agent, name: r.name, handle: r.handle,
+      text: said === "" ? sent : sent === "" ? said : `${said}\n${sent}` };
   });
 }
 

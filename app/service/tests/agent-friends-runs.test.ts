@@ -14,7 +14,13 @@ import { seedSocial } from "./helpers/social.ts";
  * judgement model either: after the hello nobody speaks by themselves. Real Postgres, a scripted model. Synthetic people only.
  */
 const gateway = scriptedGateway();
-const { app, db } = useApp({ ...hermetic({ ...SITE_ENV }, { social: { enabled: true }, friends: { continues: false, startAt: null } }), models: gateway, agentWorker: false });
+// Give the site a working search engine. Otherwise the absence of tools on a pair's hello
+// could be the test harness turning the whole toolbox off before the friendship is even read.
+const { app, db } = useApp({
+  ...hermetic({ ...SITE_ENV }, { social: { enabled: true }, friends: { continues: false, startAt: null } }),
+  models: gateway, agentWorker: false, tools: true,
+  webEngine: { name: "test", async searchWeb() { return { results: [] }; } },
+});
 
 const FAST = { source: "site", id: "fast" } as const;
 type A = { id: string; conversationId: string };

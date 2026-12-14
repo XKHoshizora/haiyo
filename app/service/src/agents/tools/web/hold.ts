@@ -4,7 +4,7 @@ import type { Config } from "../../../config.ts";
 import type { Db, Tx } from "../../../db.ts";
 import type { ChargeTo } from "../../../metering/admit.ts";
 import { ADMITTED_PRICE_SQL, admittedPrice, chargeableModelMicro, costSoFarMicro, type Price } from "../../../metering/prices.ts";
-import { othersRoomFor } from "../../../metering/others.ts";
+import { friendAdmissible, othersRoomFor } from "../../../metering/others.ts";
 import { fuseCost, inBand, searchCharge, tool } from "../../../metering/pool.ts";
 import { lockPots, readParts } from "../../../metering/wallet.ts";
 import { budgetReachedWith, type Lane } from "../../runs.ts";
@@ -165,13 +165,14 @@ export async function recordSearchCost(db: Db, held: HeldSearch, actual: bigint 
  *    room kept for a last call included (metering/prices.ts `chargeableModelMicro`, as port-impl.ts `extend` counts it), that whole
  *    part when `spent` is not given; 0 for a provider's model —
  *    with what its searches are charged so far and this one's price, within `TOOLS.maxPoints` (`reply_cap`); no chain budget
- *    reached (runs.ts `budgetReachedWith`; `lane_budget`), and for a reply somebody other than the owner caused, the owner's one number not
+ *    reached (runs.ts `budgetReachedWith`; `lane_budget`), and for an ordinary reply to others, the owner's one number not
  *    reached by that spend less this search's price (the last spend may pass it) beside others' use today and what the owner's other replies for others hold
  *    (metering/others.ts `othersRoomFor`, admission's measure, under the account lock; `lane_budget`); and on the owner's pots beside every
  *    promise (pool.ts `tool`, class `AB` whatever the model's tier — the allowance first at settlement —, under the account lock) the
  *    price held whole when it fits, else the last of what they leave (owner's ruling 2026-12-12: while anything is left the next spend
  *    goes through; the rest of the price is the site's, charged to no one and recorded nowhere); refused only when nothing is left
- *    (`no_points`);
+ *    (`no_points`). In an Agent group a turn on the friend share must fit the whole promise, this search included,
+ *    in the same share and number that admitted it (metering/others.ts `friendAdmissible`; `lane_budget`);
  * 3. today's money fuse of the whole site (`takeFuse`, at the configured estimate) — past it, refused (`site_fuse`, and
  *    all of the above given back);
  * 4. `web_searches + 1`, and `web_micro`, `web_charge_micro` and `hold_micro` each + what was held (the price, or the last of the
@@ -182,11 +183,11 @@ export async function recordSearchCost(db: Db, held: HeldSearch, actual: bigint 
  */
 export async function holdSearch(
   t: Tx,
-  config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "tools" | "others"> & Partial<Pick<Config, "images">>,
+  config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "tools" | "others" | "friends"> & Partial<Pick<Config, "images">>,
   o: {
     run: { id: string; ownerId: string; conversationId: string };
     agent: Pick<AgentRow, "id" | "conversationId" | "chainBudgetMicro">;
-    lane: { lane: Lane; coversSeq: number };
+    lane: { lane: Lane; coversSeq: number; agentGroup?: boolean };
     /** What the reply's calls have cost so far (`AgentPort.tool`'s `spent`) at the price `begin` resolved (null: a provider's model). */
     spent?: { price: Price | null; usage: { inputTokens: number; outputTokens: number } | null; estimated: { inputChars: number; outputChars: number } };
   },
@@ -226,11 +227,19 @@ export async function holdSearch(
   // A reply somebody other than the owner caused: while the owner's one number is not reached by admission's own measure, the
   // reply's own spend in it as its hold shows it — the same that holds its rounds (port-impl.ts `extend`).
   // This search's price aside (owner's ruling 2026-12-12): the last spend may pass the number, never be refused for what it would cost.
-  if (o.lane.lane !== "own" && !(await othersRoomFor(t, config, o.run.ownerId, o.run.id, spent - price, at))) throw new SearchRefused("lane_budget");
+  const share = o.lane.agentGroup && o.lane.lane !== "own";
+  if (!share && o.lane.lane !== "own" && !(await othersRoomFor(t, config, o.run.ownerId, o.run.id, spent - price, at))) throw new SearchRefused("lane_budget");
   const { pots } = await lockPots(t, config, o.run.ownerId, at);
   // Held: the price, or the last of what the pots have left (pool.ts `tool`); refused only when nothing is left.
   const part = tool(pots, await readParts(t, o.run.ownerId, null, ledgerForMoney(config)), { run: o.run.id, cls: "AB", x: price });
   if (part === null) throw new SearchRefused("no_points");
+  // An Agent group answering anyone but the speaker's owner already reserves against the
+  // friend share AND the whole number. Keep the model's room to finish and each search held
+  // so far. Only now do we know how much this search adds: the wallet may promise less than
+  // its price. Ask under the same account lock, before counting a search or touching the fuse.
+  if (share && !(await friendAdmissible(t, config, { ownerId: o.run.ownerId, runId: o.run.id, holdMicro: hold + part.promised }, at))) {
+    throw new SearchRefused("lane_budget");
+  }
   // Last of the rows it takes: the site's (see above).
   const day = siteDay(at, config.siteTimezone);
   const estimate = BigInt(web.costMicroUsdPerSearch);

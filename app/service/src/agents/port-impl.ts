@@ -30,7 +30,7 @@ import { diagnosticsOf, writeDiagnostics, type RunDiagnostics } from "./diagnost
 import { ASK_AGENT } from "./tools/ask.ts";
 import { toldHits, toldPassage } from "./tools/elsewhere.ts";
 import { RunRefs } from "./tools/refs.ts";
-import { CONSULT_OWNER, SEARCH_MESSAGES, SEARCH_WEB, withAlbumWording, type RunScope } from "./tools/index.ts";
+import { CONSULT_OWNER, CURRENT_TIME, SEARCH_MESSAGES, SEARCH_WEB, withAlbumWording, type RunScope } from "./tools/index.ts";
 import { KeyUnreadableError } from "../providers/crypto.ts";
 import { markRouteResult, markToolsOff, markToolsOn } from "../providers/store.ts";
 import type { Hub } from "../sync/hub.ts";
@@ -162,8 +162,8 @@ import type { Judge } from "../judge/client.ts";
 import { friendChatOf } from "../social/friend-chat.ts";
 import { fuseAfterPost } from "./friends/continue.ts";
 import { agentGroupSystemText } from "./runtime/prompt.ts";
-import { finishGroupTurn, groupPosted, groupRoster, groupWithheld, turnRoster, turnSpeaks, type FriendTurn } from "./friends/groups.ts";
-import { friendBasisNow, friendGuard } from "./friends/guard.ts";
+import { finishGroupTurn, groupPosted, groupPeople, groupRoster, groupWithheld, turnSpeaks, type FriendTurn, type GroupCause } from "./friends/groups.ts";
+import { friendBasisNow, friendGuard, groupQueryHit } from "./friends/guard.ts";
 import { siteDateTime } from "./tools/clock.ts";
 import { tellFriendSpent } from "./friends/spent.ts";
 import { chatLines, friendFacts, lineWithheld } from "./friends/turns.ts";
@@ -434,6 +434,10 @@ const sameBasis = (a: PlanBasis, b: PlanBasis): boolean => a.calls === b.calls &
 /** The level a run of `agent` in `lane` is made at (`forOthers`: its level for others or for replies nobody asked for). */
 const levelOf = (agent: AgentRow, lane: Lane, forOthers: boolean): AgentRow["reasoning"] => (forOthers ? othersWanted(agent, lane) : agent.reasoning);
 
+// An admitted owner answer still belongs to the room's keeper. A provider can replan it and a restart
+// can find it in the owner lane. Neither may send it through visitor access or an ordinary automatic retry.
+const keeperTurn = (s: RunState) => s.social && s.caller_id === null && s.errand_id === null && (s.lane === "proactive" || s.group_turn);
+
 /** Why `postAsAgent` refuses a run's reply (409): the Agent's state, or what interrupted the run. */
 const REFUSED: ReadonlySet<string> = new Set(["agent_paused", "agent_deleted", "agent_removed", "halted", "owner_spoke", "access_ended", "notes_changed", "errand_ended"]);
 
@@ -453,8 +457,8 @@ interface RunState {
   marked: boolean;
   /** Its owner asked it to stop while it ran (runs.ts `stopRun`). */
   stop_asked: boolean;
-  /** Whose message called for it: a person's, or an Agent's (`agent_runs.triggered_by`; the web search's guard reads it). */
-  triggered_by: "human" | "agent";
+  /** Whose message called for it. A group opening answers a notice, never a person's words. */
+  triggered_by: "human" | "agent" | "notice";
   /**
    * A reply `告诉他们` queued (`whisper_id`): it answers nobody's call — what it covers is merely the group's latest message
    * when it was queued, anyone's — so `begin` holds none of it to the block rule; a call meanwhile waits behind it.
@@ -476,6 +480,7 @@ interface RunState {
   progressed: boolean;
   /** The run is in a social conversation (`agent_social`): how an ended access is recorded (`interruptionEnd`). */
   social: boolean;
+  group_turn: boolean;
   /** The errand the run serves (errands, migration 079); null for every other run. */
   errand_id: string | null;
   /** What the run is of its errand (`agent_runs.errand_step`, `errand_report`, `errand_turn`, `errand_revision`); null without one. */
@@ -503,6 +508,8 @@ const RUN_STATE =
   "errand_id, errand_step, errand_report, errand_turn, errand_revision, errand_thread_seq::text as errand_thread_seq, " +
   "case when auto_attempt > 0 then (select o.created_at from agent_runs o where o.id = agent_runs.retry_of) end as original_at, " +
   "coalesce((select sc.type = 'agent_social' from conversations sc where sc.id = agent_runs.conversation_id), false) as social, " +
+  // Recovery also runs on schemas older than 128. Read the optional revision only for a possible owner-paid group turn.
+  "case when lane = 'own' and caller_id is null then to_jsonb(agent_runs) ->> 'agent_group_revision' is not null else false end as group_turn, " +
   "(select to_jsonb(za) ->> 'time_zone' from accounts za where za.principal_id = coalesce(agent_runs.caller_id, agent_runs.owner_id)) as hearer_zone";
 /**
  * The look's column (task L3), read by the begin's state read alone (`lockRun`'s `withLook`): every other read of a run's state — its
@@ -998,6 +1005,8 @@ interface FirstPlan {
   pageModel?: Resolved;
   /** Agent friends: a friend chat's turn (`friendPlan`): its friendship, read again at admission. */
   friend?: FriendTurn;
+  /** Only an Agent group answering this speaker's own owner. The keeper and the model level stay the group's. */
+  ownerGroup?: boolean;
 }
 
 /** A length refusal leaves the admission in place. Nothing rendered for it is a source of history. */
@@ -2263,10 +2272,9 @@ export class DbAgentPort implements AgentPort {
         // Milestone 2, R7 (D7): X's extension once extensions are built (admission refuses it before) — a run of its own kind in S, its
         // request `loadExtension`'s alone (revision R and its own instruction), read after this transaction in one snapshot as a step's is.
         if (inSite && state.errand_step === "extension" && extensionsBuilt(this.deps.built)) return this.stepPlan(t, run, agent, state, errand!, true, zone, windows);
-      } else if (inSite && social && state.lane === "proactive" && state.caller_id === null) {
-        // Agent friends (step A §3.1): a run in a social conversation that nobody called for is a friend chat's turn — a run of its own
-        // kind, its request `friendPlan`'s alone (the persona and this pair's chat; no notes, no tools). Before friends no such run was
-        // ever made (a social run had a visitor as its caller, or served an errand), and `runAccess` below refused it outright.
+      } else if (inSite && keeperTurn(state)) {
+        // A turn of a friend chat or an Agent group belongs to its keeper even if its owner is paying for
+        // tools. The speaker never gets the visitor plan or access to private notes.
         // (In-site only — `inSite`: M is the site's own resolution here. An external Agent has no friend chat, `EXTERNAL_FRIEND_CHAT`: a
         // run of that shape on one falls to `runAccess` below, which refuses it.)
         return (await this.friendPlan(t, run, agent, state, now, zone, windows)) as { end: RunEnd } | FirstPlanOf<M>;
@@ -2938,8 +2946,13 @@ export class DbAgentPort implements AgentPort {
       // Agent friends (step A §5): a friend chat's turn is admitted only while the friend share of its owner's number covers what is
       // settled plus what is reserved — its own hold as admission is about to write it — under the owner's account lock
       // (metering/others.ts `friendAdmissible`); else it ends here, before any call, nothing held. No other run is asked.
+      // A group always queues under its keeper. The writer of the visible cause decides who pays,
+      // even for a model with no tools. Change the lane under the run lock before admitRun reads it:
+      // the first hold, later rounds, every search and settlement must all see the same payer.
+      const ownerGroup = first.ownerGroup;
+      if (ownerGroup) await t.query("update agent_runs set lane = 'own' where id = $1", [run.id]);
       const friendHook =
-        first.friend === undefined
+        first.friend === undefined || ownerGroup
           ? undefined
           : async (at: Date): Promise<void> => {
               const hold = maxCostMicro(resolved, held) + (resolved.tier === "free" ? lastCall : 0n);
@@ -2982,6 +2995,7 @@ export class DbAgentPort implements AgentPort {
           // ended unseen (each leaves `running` in a transaction that takes that lock): `claimNext` passes it over until
           // one of them has, and the owner's younger replies on the same source behind it. Its assignment is as it was (its mark
           // keeps a call of its identity from being folded into it: runs.ts `pairOf`).
+          if (ownerGroup) await t.query("update agent_runs set lane = 'proactive' where id = $1", [run.id]);
           await t.query("update agent_runs set status = 'queued', started_at = null, held_back_by = $2::uuid[], held_back_on = $3 where id = $1", [run.id, err.behind, err.on]);
 
           const queued = await t.query<RunRow>(`select ${RUN_COLUMNS} from agent_runs r where r.id = $1`, [run.id]);
@@ -3149,25 +3163,24 @@ export class DbAgentPort implements AgentPort {
    * there is one. A group holds the speaker to the first place at the queued revision. A pair is held to its
    * friendship as its row names it (`friendship_id`, `friendship_revision`: live at that revision, its side not stopped by its owner, no
    * fuse, the chat writable — friend-chat.ts `friendSpeaks`; anything else ends it quietly, before any call). Its request is this one
-   * chat and the persona, and NOTHING else of anything: no notes, no hearsay, no summary, no other conversation, no tool (no search
-   * term can carry a private word) — the pair or short group roster (whom it talks with, as itself; the owners read; it finishes
-   * when it has said what it wanted; it promises nothing for its owner), then the chat's newest `GROUP_CONTEXT_MESSAGES` messages within
-   * a group's token cap (`AGENT_GROUP_CONTEXT_TOKENS`: the existing limits of a conversation among several), each of someone else's
-   * labelled by who they are to it (对方, 你的主人, 对方的主人). An opener (`agent_runs.opener`) answers no message: its seed is one
-   * turn of what is so (`friendHelloTurn`, `friendStartTurn`), after the chat's tail. Made at the Agent's level for replies nobody asked
-   * for (`proactiveReasoning`), for others (`forOthers`): never the owner's own lane.
+   * chat and the persona, with no notes, hearsay, summary or other conversation. Keep the group token and message
+   * caps. A pair opens from its seed and has no tools. An Agent group opens from facts in the system text
+   * and has the same public tools on every turn. All speakers keep the level used for turns in these rooms.
    */
   private async friendPlan(t: Tx, run: RunTicket, agent: AgentRow, state: RunState, now: Date, zone: string, windows: Pick<ReplyWindows, "start">): Promise<{ end: RunEnd } | FirstPlan> {
     const { config, log } = this.deps;
-    const named = await t.query<{ agent_group_revision: number | null; friendship_id: string | null; friendship_revision: number | null; opener: "hello" | "start" | null; redraft: boolean }>(
-      `select agent_group_revision, friendship_id, friendship_revision, opener, coalesce(friend_redraft, false) as redraft
-         from agent_runs where id = $1`,
+    const named = await t.query<{
+      group_cause: GroupCause | null; redraft_kind: "verbatim" | "reveals" | "changed" | null;
+      agent_group_revision: number | null; friendship_id: string | null; friendship_revision: number | null; opener: "hello" | "start" | null; redraft: boolean }>(
+      `select agent_group_revision, friendship_id, friendship_revision, opener, coalesce(friend_redraft, false) as redraft,
+              group_cause, g.redraft_kind
+         from agent_runs r left join agent_groups g on g.conversation_id = r.conversation_id where r.id = $1`,
       [run.id],
     );
     const row = named.rows[0];
     if (!row) return { end: ACCESS_ENDED };
-    // A pair names its friendship, a group only this conversation. Both go through the same tool-free plan, reservation, guard
-    // and settlement. Neither can ever fall back to an owner's own reply or a visitor's access when its authority is gone.
+    // A pair names its friendship, a group only this conversation. Both keep their guard and revision checks
+    // regardless of who pays. Neither can fall back to another kind of reply when its authority is gone.
     let turn: FriendTurn;
     if (row.agent_group_revision !== null) {
       turn = { kind: "group", revision: row.agent_group_revision };
@@ -3198,18 +3211,25 @@ export class DbAgentPort implements AgentPort {
     const ratio = await readRatio(t, key);
     const planned = planRatio(ratio);
     const owner = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [agent.ownerId]);
-    // A turn volunteered on a notice carries that notice as its origin. Its one turn is the same
-    // fact the pick saw, never an earlier question in this group or a pair's opening instruction.
-    // Leave the group roster, the guard before posting and the ordinary judgement after posting in place.
-    const opening = turn.kind === "group" && state.origin_seq !== null;
-    const invitation = opening ? await invitationAt(t, run.conversationId, Number(state.origin_seq), config, true) : null;
-    if (opening && (!invitation || !agent.proactive)) return { end: ENDED_QUIETLY };
-    const lines = invitation ? [] : await chatLines(t, run.conversationId, agent.id, GROUP_CONTEXT_MESSAGES);
-    // The run's mark: in nothing it is shown (as a group's: `newMark`).
+    // A notice opens with the room alone. Even a redraft is still answering that notice. Validate it again,
+    // but leave the statement the pick saw out of the speaker's history. Older openings already have origin_seq.
+    const cause = row.group_cause;
+    const opening = turn.kind === "group" && (cause?.writer === "notice" || state.origin_seq !== null);
+    if (opening && (!agent.proactive || !await invitationAt(t, run.conversationId, cause?.seq ?? Number(state.origin_seq), config, true))) return { end: ENDED_QUIETLY };
+    const lines = opening ? [] : await chatLines(t, run.conversationId, agent.id, GROUP_CONTEXT_MESSAGES, cause?.seq);
+    const roster = friend ? [] : await groupRoster(t, run.conversationId);
+    const people = friend ? [] : await groupPeople(t, run.conversationId);
+    // Take the writer from the very line we will show. A recorded cause confers no right to see
+    // across a departure and rejoin. If it is no longer visible there is nothing here to answer.
+    const answer = cause && !opening ? lines.find((l) => l.seq === cause.seq) : null;
+    if (cause && !opening && !answer) return { end: NOTHING_LEFT };
     const mark = newMark((m) => lines.some((l) => l.text.includes(m) || l.name.includes(m)) || agent.persona.includes(m), this.deps.drawMark);
-    const system = friend
+    const systemFor = (offer: Offer | null) => friend
       ? friendSystemText(agent, { displayName: owner.rows[0]!.display_name }, friend, now, zone, mark)
-      : agentGroupSystemText(agent, owner.rows[0]!.display_name, turnRoster(await groupRoster(t, run.conversationId), agent.id, lines), now, zone, mark);
+      : agentGroupSystemText(agent, owner.rows[0]!.display_name, roster, now, zone, mark, {
+          people, opening, answering: answer ?? null, redraft: row.redraft ? row.redraft_kind ?? "changed" : null,
+          ...(offer ? { tools: offer.web ? { web: offer.web } : {} } : {}),
+        });
     const entries: ContextEntry[] = lines.map((l) =>
       l.senderId === agent.id
         ? { role: "assistant", text: l.text, attachments: [] }
@@ -3228,45 +3248,87 @@ export class DbAgentPort implements AgentPort {
       places.unshift(0);
     }
     // An opener's seed, last: what is so, in the system's voice — never a message of anyone's.
-    if (invitation) entries.push({ role: "user", text: invitation.statement, attachments: [], created: true });
-    if (row.opener !== null) entries.push({ role: "user", text: row.opener === "hello" ? friendHelloTurn(name) : friendStartTurn(name), attachments: [], created: true });
+    // The SDK needs a turn even with empty history. As for a friend's hello and a proactive opening,
+    // give it a fact marked as the system's own. The room is in the system text already. There is no
+    // speaker to label here and no reason to repeat the judge's notice or invite an answer to the owner.
+    if (opening) entries.push({ role: "user", text: "（系统：群里还没有人说话。）", attachments: [], created: true });
+    else if (row.opener !== null) entries.push({ role: "user", text: row.opener === "hello" ? friendHelloTurn(name) : friendStartTurn(name), attachments: [], created: true });
     // The one redraft of a line the guard refused (§3.2): told only that, last — the refused line itself is nowhere (it was never posted).
-    if (row.redraft) entries.push({ role: "user", text: FRIEND_REDRAFT_TURN, attachments: [], created: true });
+    if (friend && row.redraft) entries.push({ role: "user", text: FRIEND_REDRAFT_TURN, attachments: [], created: true });
     // Nothing to answer: the chat is empty and this is no opener, or its last word is the Agent's own (it has said what it wanted).
-    if (entries.length === 0 || entries.at(-1)!.role !== "user") return { end: NOTHING_LEFT };
+    if (entries.at(-1)?.role !== "user") return { end: NOTHING_LEFT };
     const covers = lines.at(-1)?.seq ?? Number(state.covers_seq ?? 0);
-    const loaded: LoadedContext = {
-      system,
-      speakers: [],
-      mark,
-      budget: Math.min(contextBudget(resolved.contextTokens, resolved.call.maxOutputTokens, system, planned, 0), config.agentGroupContextTokens),
-      planRatio: planned,
-      entries,
-      places,
-      attachments: new Map(),
-      topicStart: 0,
-      leftOut: null,
-      summary: null,
-      refs: null,
+    // A group turn has text alone, so the cost of each labelled line is known here. Set aside the
+    // answer's cause BEFORE the newest replies spend the budget. A pin alone could be left with no
+    // words at all. Keep the newest suffix that fits after it, once and in order. If even the cause
+    // alone is too long it gets the usual treatment of the newest message, including the minimum.
+    const at = answer ? places.indexOf(answer.seq) : -1;
+    const history = (budget: number) => {
+      if (at < 0 || at === entries.length - 1) return { entries, places };
+      let room = budget - minimalTokens(entries[at]!, planned);
+      for (let i = entries.length - 1; i > at; i--) {
+        room -= minimalTokens(entries[i]!, planned);
+        if (room < 0) return { entries: [entries[at]!, ...entries.slice(i + 1)], places: [places[at]!, ...places.slice(i + 1)] };
+      }
+      return { entries, places };
     };
-    if (!holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) return { end: TOO_SMALL };
-    return {
-      basis: basisOf(state, agent, level),
-      resolved,
-      key,
-      ratio,
-      covers,
-      loaded,
-      offer: null,
-      reserved: 0,
-      withoutTools: null,
-      tools: null,
-      told: false,
-      forOthers: true,
-      social: null,
-      mayAsk: false,
-      friend: turn,
+    const load = (system: SystemText, reserved: number): LoadedContext => {
+      const budget = Math.min(contextBudget(resolved.contextTokens, resolved.call.maxOutputTokens, system, planned, reserved), config.agentGroupContextTokens);
+      return {
+        system,
+        speakers: [],
+        mark,
+        budget,
+        planRatio: planned,
+        ...history(budget),
+        attachments: new Map(),
+        topicStart: 0,
+        leftOut: null,
+        summary: null,
+        refs: null,
+      };
     };
+    const plain = {
+      basis: basisOf(state, agent, level), resolved, key, ratio, covers,
+      told: false, forOthers: true, social: null, mayAsk: false, friend: turn,
+      ownerGroup: turn.kind === "group" && cause?.writer === "person" && answer?.senderId === agent.ownerId,
+    };
+    // Even an opening has the clock and can look up public facts. Ask the real toolbox so the
+    // site's engine and the Agent's switch decide about the web just as in the owner's own chat.
+    // Take only these two definitions: a new tool in social conversations must never silently give
+    // the room a way to read files, earlier messages or anyone's private material.
+    const without = systemFor(null);
+    let removed: RemovedTools | undefined;
+    if (turn.kind === "group" && this.toolsOn() && this.siteModel.tools(resolved)) {
+      const all = this.deps.toolbox!.offer(run, { place: "social", ...(agent.webSearch ? { web: true } : {}) });
+      const tools = all.tools.filter((tool) => tool.name === CURRENT_TIME || (tool.name === SEARCH_WEB && agent.webSearch));
+      const web = tools.some((tool) => tool.name === SEARCH_WEB);
+      if (tools.length) {
+        const offer: Offer = {
+          tools, web: web ? "offered" : "unavailable",
+          perTool: Object.fromEntries(tools.map(({ name }) => [name, all.perTool[name]!])),
+          kinds: Object.fromEntries(tools.map(({ name }) => [name, all.kinds[name]!])),
+        };
+        // As in the owner's own chat, reserve the definitions, a final call and room for the results.
+        // The same admission and settlement below will hold and release the money, including each search.
+        const system = systemFor(offer);
+        const definitions = estimateTokens(JSON.stringify(tools), planned * TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
+        const first = load(system, definitions);
+        const reserved = definitions + finalLineTokens(planned) + resultReserve(config.tools.resultMaxWeight, planned, first.budget);
+        const loaded = load(system, reserved);
+        if (holdsNewest(loaded.entries, loaded.budget, planned)) {
+          const refs = new RunRefs({}, web);
+          return {
+            ...plain, loaded, offer, reserved, withoutTools: without,
+            tools: { refs, heardTo: covers, timeZone: zone, ...(web ? { shown: [], ownerAsked: plain.ownerGroup } : {}) },
+          };
+        }
+        removed = removedForRoom(offer);
+      }
+    }
+    const loaded = load(without, 0);
+    if (!holdsNewest(loaded.entries, loaded.budget, planned)) return { end: TOO_SMALL };
+    return { ...plain, loaded, removed, offer: null, reserved: 0, withoutTools: null, tools: null };
   }
 
   /**
@@ -4536,7 +4598,7 @@ export class DbAgentPort implements AgentPort {
    * `AgentPort.tool`: through the toolbox that offered the tool (`begin`), for the run's scope as `begin` set it; with no
    * toolbox, or for a run this process did not begin with tools, nothing was offered and nothing runs.
    */
-  tool(run: RunTicket, call: ToolCall, signal: AbortSignal, until?: number, spent?: SpentSoFar): Promise<ToolOutcome> {
+  async tool(run: RunTicket, call: ToolCall, signal: AbortSignal, until?: number, spent?: SpentSoFar): Promise<ToolOutcome> {
     const box = this.deps.toolbox;
     const flags = this.flags.get(run.id);
     if (!box || !flags?.tools) return Promise.reject(new Error("no tool is offered to this run"));
@@ -4628,9 +4690,14 @@ export class DbAgentPort implements AgentPort {
     // R7 fix round 1, finding 3 (D7): an extension's query is held to revision R's guard items too — the verbatim guard its text is held to
     // (`guardHit`: a 4-digit number or a date of a vault note not yet released, which A's instruction may carry), before the toolbox's own
     // query guard; a hit is refused in the query guard's words, so the engine is never called. Nothing of it is logged but the count.
-    if (call.name === SEARCH_WEB && flags.errand === "extension" && flags.step !== undefined) {
+    // An Agent group releases nothing. It has no errand revision, so it reads the speaker's
+    // protected items at this search. The ordinary web guard still checks the members afterwards.
+    if (call.name === SEARCH_WEB) {
       const query = cleanText(typeof (call.input as { query?: unknown } | null)?.query === "string" ? (call.input as { query: string }).query : "");
-      if (guardHit(query, flags.step.items)) {
+      const hit = flags.friend?.kind === "group"
+        ? await groupQueryHit(this.deps.db, run, query)
+        : flags.errand === "extension" && flags.step !== undefined && guardHit(query, flags.step.items);
+      if (hit) {
         this.deps.log.info({ metric: "web_query_refused" }, "web search: a query was refused before it left the service");
         return Promise.resolve({ output: { error: WEB_QUERY_PRIVATE } });
       }
@@ -4658,7 +4725,8 @@ export class DbAgentPort implements AgentPort {
    * milestone 1's statements exactly (the run's status only).
    */
   private async holdSearch(run: RunTicket, spent?: SpentSoFar): Promise<string | HeldSearch> {
-    const money = this.flags.get(run.id)?.money;
+    const flags = this.flags.get(run.id);
+    const money = flags?.money;
     if (!money) return WEB_NO_MONEY;
     const { db, config } = this.deps;
     try {
@@ -4679,7 +4747,10 @@ export class DbAgentPort implements AgentPort {
         }
         // (What its calls have cost so far, at the price `begin` resolved; the pre-hold prices it as the reply was admitted, as `extend`.)
         const sofar = spent === undefined ? {} : { spent: { price: money.price, ...spent } };
-        return preHoldSearch(t, config, { run, agent, lane: { lane: state.lane, coversSeq: Number(state.covers_seq ?? 0) }, ...sofar }, () => new Date());
+        // Admission already resolved this turn's cause into its lane. A proactive turn belongs to
+        // the friend share only in an Agent group. The same lane in an ordinary group never does.
+        const lane = { lane: state.lane, coversSeq: Number(state.covers_seq ?? 0), agentGroup: flags.friend?.kind === "group" };
+        return preHoldSearch(t, config, { run, agent, lane, ...sofar }, () => new Date());
       });
       if (held.at80) fuseLine(this.deps.log);
       return held;
@@ -4707,7 +4778,8 @@ export class DbAgentPort implements AgentPort {
    *    owner caused (lanes `others`, `proactive`: every reply admission holds to the owner's number) — the owner's number for
    *    others' use reached by admission's own measure with so far and the next call's most in it (metering/others.ts
    *    `othersRoomFor`, under the owner's account lock), makes the answer at most "final" — the owner's own reply and one for
-   *    others take the same path, the number alone added for the latter (owner's ruling 2026-12-12);
+   *    others take the same path, the number alone added for the latter (owner's ruling 2026-12-12). A turn on the
+   *    friend share instead needs that share and the whole number to cover the hold with the next round in it;
    * 2. step 1 not reached, the raise fitting beside every promise on the owner's pots and the reply holding nothing over
    *    (admit.ts `raiseHold`, the pool): the model's part of the hold raised to so far and the next call's most — "ok";
    * 3. else that part raised to so far and the next call's most, past what is left if it must, also below zero — "final":
@@ -4715,7 +4787,7 @@ export class DbAgentPort implements AgentPort {
    * "stop" only for a run no longer running, or one this process did not begin. A hold is never lowered. A provider's model costs
    * nothing: nothing is held, and the answer is "ok", or "final" once a budget of its lane is reached with the web searches it held —
    * its chain budget, or, for a reply for others, the owner's number with what its searches were charged as its spend (read without
-   * the account's lock: it raises no hold, and a search is decided under the lock at its pre-hold) — its rounds and its context bound it
+   * the account's lock except on the friend share: it raises no hold, and a search is decided under the lock at its pre-hold) — its rounds and its context bound it
    * otherwise, in the worker.
    */
   async extend(run: RunTicket, spent: Usage | null, estimated: Estimated, nextInputTokens: number): Promise<"ok" | "final" | "stop"> {
@@ -4758,10 +4830,18 @@ export class DbAgentPort implements AgentPort {
         const price = money.price === null ? null : (admittedPrice(row) ?? money.price);
         // A reply somebody other than its owner caused: held to the owner's number for others' use as admission holds it.
         const forOthers = state.lane !== "own";
-        // A provider's model costs nothing but the searches its tool held: those count with its lane, and for a reply for others
-        // with the owner's number (no lock: nothing is held here).
+        // The keeper has reserved against the share at admission. A later round may only keep
+        // or raise that hold. Ask again even on a provider: the owner's number may have changed
+        // during the search, and its promise counts beside the provider's already counted nominal.
+        const share = forOthers && flags.friend?.kind === "group";
+        const fits = async (holdMicro: bigint) => {
+          await lockAccount(t, run.ownerId);
+          return friendAdmissible(t, config, { ownerId: run.ownerId, runId: run.id, holdMicro }, new Date());
+        };
+        // A provider's model costs nothing but the searches its tool held.
         if (price === null || row.charge_to === null) {
           if (await budgetReachedWith(t, lane, agent, searchedCharge)) return "final";
+          if (share) return await fits(BigInt(row.hold)) ? "ok" : "final";
           return !forOthers || (await othersRoomFor(t, config, run.ownerId, run.id, searchedCharge, new Date())) ? "ok" : "final";
         }
         const cost = costSoFarMicro(price, spent, estimated);
@@ -4789,7 +4869,13 @@ export class DbAgentPort implements AgentPort {
         // in the same order), so two of the owner's replies between rounds at once each see the other's hold.
         const throughNext = chargeable + searchedCharge + next;
         let tools = throughNext <= BigInt(config.tools.maxPoints) * MICRO_PER_POINT && !(await budgetReachedWith(t, lane, agent, chargeable + searchedCharge));
-        if (tools && forOthers) {
+        const wanted = { ok: sofar + next + renewed, final: sofar + next };
+        if (tools && share) {
+          // raiseHold never lowers the model's part. The last call remains available even
+          // when there is no room for another round, as for any reply already admitted.
+          const proposed = wanted.ok + searched;
+          tools = await fits(proposed > held ? proposed : held);
+        } else if (tools && forOthers) {
           await lockAccount(t, run.ownerId);
           // What it has spent so far only (owner's ruling 2026-12-12): the next call may pass the number, never be refused for what it might cost.
           tools = await othersRoomFor(t, config, run.ownerId, run.id, chargeable + searchedCharge, new Date());
@@ -4798,7 +4884,7 @@ export class DbAgentPort implements AgentPort {
           t,
           config,
           { id: run.id, ownerId: run.ownerId, chargeTo: row.charge_to },
-          { ok: sofar + next + renewed, final: sofar + next },
+          wanted,
           tools,
           new Date(),
         );
@@ -5420,10 +5506,10 @@ export class DbAgentPort implements AgentPort {
         if ((live.rowCount ?? 0) === 0) return false;
         return (await turnSpeaks(t, config, run, friend)) === null;
       });
-    const { verdict, basis } = await friendGuard({ db, judge: this.deps.judge ?? null, config, log }, { ownerId: run.ownerId, agentId: run.agentId }, text, stands);
+    const { verdict, basis, at } = await friendGuard({ db, judge: this.deps.judge ?? null, config, log }, { ownerId: run.ownerId, agentId: run.agentId }, text, stands);
     if (verdict === "clean") return { ...friend, text, basis };
     if (verdict === "gone") return "withheld";
-    await this.friendWithheld(run, friend, true);
+    await this.friendWithheld(run, friend, true, at);
     return "withheld";
   }
 
@@ -5433,9 +5519,9 @@ export class DbAgentPort implements AgentPort {
    * to the speaker's owner alone. In order: conversation, Agent, then friendship or group; any notice is a second
    * transaction, taking the dedicated conversation then the Agent.
    */
-  private async friendWithheld(run: RunTicket, friend: FriendTurn, tell: boolean): Promise<void> {
+  private async friendWithheld(run: RunTicket, friend: FriendTurn, tell: boolean, kind: "verbatim" | "reveals" | "changed" = "changed"): Promise<void> {
     const { db, config, log } = this.deps;
-    const next = await db.tx((t) => friend.kind === "group" ? groupWithheld(t, config, run, friend.revision) : lineWithheld(t, config, run, friend));
+    const next = await db.tx((t) => friend.kind === "group" ? groupWithheld(t, config, run, friend.revision, kind) : lineWithheld(t, config, run, friend));
     log.info({ metric: "friend_line_withheld", next, moved: !tell }, "a friend chat's line was not posted");
     if (next === "tell" && tell) {
       // The owner's line, in a transaction of its own (one conversation row a transaction): the Agent's own conversation, its owner's alone.
@@ -5774,9 +5860,9 @@ export class DbAgentPort implements AgentPort {
       // stop is its owner's choice: settled as any reply (security review S2, finding 1: else stream, pause before the post, repeat).
       const s = state.rows[0];
       // A refusal at admission comes here too, sometimes before friendPlan even ran. Read the turn from the run itself.
-      // The conversation, Agent and run are ours, then the group row before settlement takes the account. A proactive
-      // run cannot be retried by scheduleAutoRetry. The guard's redraft, if any, already has its own due time.
-      if (!posted && s.social && s.lane === "proactive") await finishGroupTurn(t, run);
+      // The conversation, Agent and run are ours, then the group row before settlement takes the account.
+      // Only the keeper can queue another turn. The guard's redraft, if any, already has its own due time.
+      if (!posted && keeperTurn(s)) await finishGroupTurn(t, run);
       const undelivered = (s.greets || s.confirms) && reply === undefined && !s.progressed && s.interrupted === null && (final.status === "failed" || final.status === "cancelled");
       // Pictures in chat (design 2026-12-07 §5): a run that is over holds no reservation — whatever record of it is still open is closed
       // here, under its locks and BEFORE it is settled (a picture its post captured is not open; one stored that no post took is
@@ -5806,7 +5892,7 @@ export class DbAgentPort implements AgentPort {
       // Failed for a passing reason: the system tries it again by itself (runs.ts `scheduleAutoRetry`), the retry keeping its
       // assignment and taking the slot BEFORE anything that waits behind it (never one its owner asked to stop). Otherwise, THE
       // consumption takes what waited (runs.ts `takeDeferred`), in this same transaction.
-      const retried = transientFailure(final) && !state.rows[0].stop_asked ? await scheduleAutoRetry(t, run.id, agent, run.conversationId, now, config) : null;
+      const retried = transientFailure(final) && !keeperTurn(s) && !state.rows[0].stop_asked ? await scheduleAutoRetry(t, run.id, agent, run.conversationId, now, config) : null;
       // Errands (B2b): the engine for a run that serves one; for any run, what an errand owes of the Agent here, before what waited.
       const errandNext = retried !== null && "retry" in retried ? null : await errandAfterEnd(t, config, run, state.rows[0], errand, final, owedHere, this.deps.built);
       const next = (retried !== null && "retry" in retried) || ext?.skipDeferred ? nextOf(null) : await takeDeferred(t, agent, run.conversationId, Number(state.rows[0].covers_seq ?? 0), config);
@@ -6220,7 +6306,7 @@ async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<Fastif
           : failedEnd("provider_unavailable", { kind: "lost", progress: state.progressed || progress });
   // Conversation, Agent, run, then the group before the account, as in recordIn. A post found by its transaction id
   // already changed the list in that post's transaction. Recovery has nothing to pay a second time.
-  if (!posted && reply && state.social && state.lane === "proactive") {
+  if (!posted && reply && keeperTurn(state)) {
     await finishGroupTurn(t, { id: runId, agentId: reply.agent.id, conversationId: reply.conversationId });
   }
   // A run settled already had its hold released with its record.
@@ -6240,7 +6326,7 @@ async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<Fastif
   // A run the service lost mid-call failed for a passing reason: the system tries it again by itself (runs.ts
   // `scheduleAutoRetry`), the retry keeping its assignment and taking the slot first (never one its owner asked to stop: a stop of
   // a run nobody here works on releases it so). Otherwise THE consumption takes what waited behind it, in this transaction.
-  const retried = transientFailure(end) && !state.stop_asked ? await scheduleAutoRetry(t, runId, agent, conversationId, now, config) : null;
+  const retried = transientFailure(end) && !keeperTurn(state) && !state.stop_asked ? await scheduleAutoRetry(t, runId, agent, conversationId, now, config) : null;
   // Errands (B2b): the engine for a run that serves one (a run lost to a restart is run again once); for any run, what an errand owes
   // of the Agent here, before what waited.
   const errandNext = retried !== null && "retry" in retried ? null : await errandAfterEnd(t, config, { id: runId, agentId: agent.id, conversationId }, state, errand, end, owes, built);

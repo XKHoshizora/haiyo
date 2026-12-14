@@ -154,6 +154,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "131's Down drops agent_runs.group_look_shown: whether an answer being written in a group was shown the look. A run in flight at that moment is prepared again by the next worker, which decides afresh; nothing said or charged changes. It must be undone before 130.",
   "132_group_seats":
     "132's Down drops memberships.seat_version and attention_after_seq. A change of seat and where counting began are forgotten. Roles, stays and read markers remain. It must be undone before 131.",
+  "140_agent_group_causes":
+    "140's Down forgets which line each Agent group turn answered and why. Notice turns again count as Agent turns. A reserved batch becomes a single reservation. Stop workers before rolling back. It must be undone before 139.",
   "139_catalogue_abilities":
     "139's Down restores nothing. Abilities and thinking levels equal to their catalogue entry became automatic. A coincidental choice can no longer be distinguished from a blank. It must be undone before 138.",
   "141_errand_consult":

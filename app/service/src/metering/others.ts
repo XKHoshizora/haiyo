@@ -230,9 +230,13 @@ export class OthersLimit extends Error {
 // below N and may overshoot by what is in flight — a friend chat's turn is admitted only while the share covers what is settled PLUS what
 // is reserved (the controller's decision, 2026-12-07). The share is an internal split of the one number: nothing ever shows it.
 
-/** THE turns that draw on the friend share: a pair by its friendship and a group by the revision of its conversation. Read these
- * together even if the group switch was turned off since the charge. A lookup of one friendship below still answers for it alone. */
+/** THE turns that take the same active place: a pair by its friendship and a group by the revision of its conversation.
+ * A turn keeps its place even when the owner pays directly. Only the money below needs to distinguish the two cases. */
 export const FRIEND_TURN_SQL = "(r.friendship_id is not null or r.agent_group_revision is not null)";
+
+// The one active place follows who keeps the turn, even while a tool is running. Only the share follows
+// who pays. Admission puts an answer to the speaker's own owner in the owner's lane before taking the hold.
+const FRIEND_COST_SQL = "(r.friendship_id is not null or (r.agent_group_revision is not null and r.lane <> 'own'))";
 
 /** The friend share of the owner's N, in micro-points: `FRIENDS.share` of it as it is now (rounded down). */
 export async function friendShareOf(q: Queryable, config: Pick<Config, "others" | "friends">, ownerId: string): Promise<bigint> {
@@ -250,9 +254,9 @@ export async function friendUseToday(q: Queryable, config: Pick<Config, "siteTim
   const { rows } = await q.query<{ n: string }>(
     `select ((select coalesce(sum(u.free_micro + u.balance_micro), 0)
                 from usage_records u join agent_runs r on r.id = u.run_id
-               where u.owner_id = $1 and u.created_at >= $2 and u.created_at < $3 and ${FRIEND_TURN_SQL} and ($5::uuid is null or r.friendship_id = $5::uuid))
+               where u.owner_id = $1 and u.created_at >= $2 and u.created_at < $3 and ${FRIEND_COST_SQL} and ($5::uuid is null or r.friendship_id = $5::uuid))
            + $4::bigint * (select count(*) from agent_runs r
-                            where r.owner_id = $1 and ${FRIEND_TURN_SQL} and ($5::uuid is null or r.friendship_id = $5::uuid) and r.source = 'provider'
+                            where r.owner_id = $1 and ${FRIEND_COST_SQL} and ($5::uuid is null or r.friendship_id = $5::uuid) and r.source = 'provider'
                               and r.admitted_at >= $2 and r.admitted_at < $3))::text as n`,
     [ownerId, siteDayStart(now, config.siteTimezone, 0), nextSiteMidnight(now, config.siteTimezone), OWN_KEY_NOMINAL_MICRO.toString(), friendshipId ?? null],
   );
@@ -270,13 +274,15 @@ export async function friendSpent(q: Queryable, config: Pick<Config, "others" | 
 }
 
 /**
- * THE admission rule of a friend chat's turn (`admitRun`'s hook, for a run with a `friendship_id`), under the owner's account lock
+ * THE admission rule of a turn paid by the friend share (a pair or an Agent group), under the owner's account lock
  * (taken here: a no-op when the caller holds it): admitted only while
  *   settled friend-chat use today + the holds of the owner's OTHER friend-chat runs in flight + this turn's hold ≤ the friend share, and
  *   settled others' use today (every lane others cause) + the holds of every reply others caused in flight (a visitor's too) + this
  *   turn's hold ≤ N.
  * `holdMicro`: what admission is about to hold for it (the wallet's own `hold_micro`: the most its call can cost); a turn on the
- * owner's own provider key holds nothing and counts `OWN_KEY_NOMINAL_MICRO` instead, as it will once admitted. A run in flight whose
+ * owner's own provider key counts `OWN_KEY_NOMINAL_MICRO` instead at admission (`provider`). After admission that nominal
+ * is already in today's use. A search or a later round passes only the whole proposed hold, including earlier searches,
+ * even on a provider. Counting just the increase would lose the rest: the query excludes this run. A run in flight whose
  * hold is not written yet (claimed, not admitted) reserves nothing: one friend-chat run of an owner is active at a time
  * (agents/friends/turns.ts), and each admission reads what the one before it wrote under this same lock.
  */
@@ -289,12 +295,14 @@ export async function friendAdmissible(
   await lockAccount(t, turn.ownerId);
   // What is in flight: the friend chats' holds (the share's), and the holds of every reply others caused (N's: a visitor's reply running
   // with the last of N leaves none of it to a friend chat — review #8).
+  // A provider holds nothing for the model. Its searches are ordinary promises against the wallet,
+  // just as on a site model. Until settlement those promises are visible only here, in the hold.
   const held = await t.query<{ friends: string; others: string }>(
-    `select coalesce(sum(case when r.source = 'provider' then 0 else r.hold_micro end) filter (where ${FRIEND_TURN_SQL}), 0)::text as friends,
-            coalesce(sum(case when r.source = 'provider' then 0 else r.hold_micro end), 0)::text as others
+    `select coalesce(sum(r.hold_micro) filter (where ${FRIEND_COST_SQL}), 0)::text as friends,
+            coalesce(sum(r.hold_micro), 0)::text as others
        from agent_runs r
       where r.owner_id = $1 and r.status = 'running' and r.id <> $2
-        and (${FRIEND_TURN_SQL} or (r.purpose = 'reply' and r.lane = any($3::text[])))`,
+        and (${FRIEND_COST_SQL} or (r.purpose = 'reply' and r.lane = any($3::text[])))`,
     [turn.ownerId, turn.runId, OTHERS_LANES],
   );
   const own = turn.provider === true ? OWN_KEY_NOMINAL_MICRO : turn.holdMicro;
@@ -332,7 +340,7 @@ export async function friendChatsByFriend(q: Queryable, config: Pick<Config, "si
               coalesce(sum(u.free_micro + u.balance_micro), 0) + $4::bigint * count(*) filter (
                 where r.source = 'provider' and r.admitted_at >= $2 and r.admitted_at < $3) as micro
          from agent_runs r left join usage_records u on u.run_id = r.id and u.created_at >= $2 and u.created_at < $3
-        where r.owner_id = $1 and ${FRIEND_TURN_SQL}
+        where r.owner_id = $1 and ${FRIEND_COST_SQL}
           and (u.id is not null or (r.source = 'provider' and r.admitted_at >= $2 and r.admitted_at < $3))
         group by r.friendship_id, group_id, r.agent_id)
      select me.id as agent_id, me.display_name as agent_name, o.id as friend_id, o.display_name as friend_name,
