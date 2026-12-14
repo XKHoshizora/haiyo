@@ -526,19 +526,21 @@ function ModelRow({ model, open, error, defaults, interfaces, onToggle, onChange
   const abilities = providerAbilities(model);
   const marks = abilityMarks({ ...withLearnedTools(model), ...abilities });
   const via = model.iface ?? model.route?.via ?? model.listedVia ?? interfaces[0];
-  // A level left unticked by the protocol (最高 on Chat Completions) is still a choice its owner can make.
-  // The boxes edit the model's own list. The summary says what the interface sends, as the picker does.
-  const automaticLevels = model.reported ?? unlistedLevels(via).filter((level) => level !== "none");
+  // A saved or synced model has an answer: null means the catalogue lists no levels, so the protocol
+  // supplies them. A typed name has no answer yet (reported is absent). Wait for the first save even
+  // when the owner says it can think: a single click would save every other tick from a guessed list.
+  const automaticLevels = model.reported === undefined ? null : model.reported ?? unlistedLevels(via).filter((level) => level !== "none");
   const levels = model.levels ?? automaticLevels;
+  // The boxes edit the model's own list. The summary says what the interface sends, as the picker does.
   const shownLevels = (list) => sendableLevels(via, list).slice(1).map(levelLabel).join("、");
-  const thinking = abilities.reasoning ? `思考档位：${shownLevels(levels)}${model.levels === null ? "（自动）" : ""}` : null;
+  const thinking = abilities.reasoning && levels ? `思考档位：${shownLevels(levels)}${model.levels === null ? "（自动）" : ""}` : null;
   const toggleLevel = (level) => {
     const next = MODEL_LEVELS.filter((l) => (l === level ? !levels.includes(l) : levels.includes(l)));
     // Even all five, or ticking a level back on to match the hint, is a choice. Only 恢复自动 clears it.
     if (next.length > 0) onChange({ ...model, levels: next });
   };
   const levelHint = () => {
-    if (abilities.reasoning) {
+    if (abilities.reasoning && automaticLevels) {
       const current = shownLevels(automaticLevels);
       return model.levels === null ? `自动选择，当前为${current}。` : `自动选择时为${current}。`;
     }
@@ -551,7 +553,7 @@ function ModelRow({ model, open, error, defaults, interfaces, onToggle, onChange
       <small id={`${panelId}-levels-hint`} className="muted">
         {levelHint()}
       </small>
-      {abilities.reasoning && (
+      {abilities.reasoning && levels && (
         <div className="level-boxes">
           {MODEL_LEVELS.map((level) => {
             const last = levels.length === 1 && levels[0] === level;
@@ -564,7 +566,7 @@ function ModelRow({ model, open, error, defaults, interfaces, onToggle, onChange
           })}
         </div>
       )}
-      {abilities.reasoning && levels.length === 1 && <small id={`${panelId}-levels-last`} className="muted">至少保留一个档位。不需要思考时，在「支持思考」中选「不支持」。</small>}
+      {abilities.reasoning && levels?.length === 1 && <small id={`${panelId}-levels-last`} className="muted">至少保留一个档位。不需要思考时，在「支持思考」中选「不支持」。</small>}
       {model.levels && <Btn onClick={() => onChange({ ...model, levels: null })}>恢复自动</Btn>}
     </fieldset>
   );

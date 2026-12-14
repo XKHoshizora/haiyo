@@ -730,7 +730,19 @@ with catalogue(id, vision, pdf, reasoning, levels) as (
            case when l.m -> 'pdf' = to_jsonb(c.pdf) then 'pdf' end,
            case when l.m -> 'reasoning' = to_jsonb(c.reasoning) then 'reasoning' end,
            case when l.m -> 'reasoningLevels' = c.levels then 'reasoningLevels' end
-         ], null) end order by l.ordinal) as models
+         ], null)
+         -- The old form stored 全部档位 by omitting the list. A level an Agent uses outside the
+         -- catalogue is evidence of that choice: making it automatic could turn thinking off.
+         -- Check all three settings on this very provider and model. Every list allows none.
+         || case when l.m ->> 'reasoning' = 'true' and not (l.m ? 'reasoningLevels') and c.levels is not null
+                   and exists (
+                     select 1 from agents a
+                      where a.provider_id = l.id and a.provider_model = l.m ->> 'name'
+                        and not ((c.levels || '["none"]'::jsonb) ?& array[a.reasoning, a.others_reasoning, a.proactive_reasoning])
+                   )
+                 then '{"reasoningLevels":["low","medium","high","xhigh","max"]}'::jsonb
+                 else '{}'::jsonb end
+         end order by l.ordinal) as models
     from listed l left join catalogue exact on exact.id = l.model
     left join catalogue c on c.id = coalesce(exact.id, regexp_replace(regexp_replace(l.model, '-latest$', ''), '-([0-9]{8}|[0-9]{4}-[0-9]{2}-[0-9]{2})$', ''))
    group by l.id
