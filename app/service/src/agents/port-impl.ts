@@ -163,7 +163,7 @@ import { friendChatOf } from "../social/friend-chat.ts";
 import { fuseAfterPost } from "./friends/continue.ts";
 import { agentGroupSystemText } from "./runtime/prompt.ts";
 import { finishGroupTurn, groupPosted, groupRoster, groupWithheld, turnRoster, turnSpeaks, type FriendTurn } from "./friends/groups.ts";
-import { friendGuard } from "./friends/guard.ts";
+import { friendBasisNow, friendGuard } from "./friends/guard.ts";
 import { siteDateTime } from "./tools/clock.ts";
 import { tellFriendSpent } from "./friends/spent.ts";
 import { chatLines, friendFacts, lineWithheld } from "./friends/turns.ts";
@@ -737,6 +737,8 @@ interface RunFlags {
    * its post's claim (`RoutedPost.consulted`). Absent otherwise. Nothing of what was asked is kept.
    */
   consulted?: true;
+  /** B's instruction is private until Y writes its answer through the outward guard. Never keep its text here. */
+  carriesAnswer?: true;
   /**
    * Pictures in chat (design 2026-12-07 §5): the picture the reply's `generate_image` call stored — its record and its unlinked
    * attachment — which its post carries and captures (`posting` → `postAsAgent`), whatever the reply says. Set by `tool` once the
@@ -2401,6 +2403,24 @@ export class DbAgentPort implements AgentPort {
       // (`askedByOf`, plan D28) and no `read_file`.
       const answering = social && state.errand_step === "answer" && errand !== null;
       const askedBy = answering ? await askedByOf(t, errand.id) : null;
+      // A reply to Y's interim is the owner's instruction for Y's next post only. Keep it out of S's history and
+      // X's released revisions. Reading the original seqs again also gives a lost turn's retry the same instruction.
+      let answer = "";
+      if (answering && extensionsBuilt(this.deps.built)) {
+        const { rows } = await t.query<{ text: string }>(
+          `select m.body ->> 'text' as text from errand_instructions i
+             join agent_conversations ac on ac.conversation_id = i.own_conversation_id and ac.agent_id = $2
+             join messages m on m.conversation_id = ac.conversation_id and m.seq = any(i.call_seqs) and m.sender_id = $3 and m.kind = 'text'
+            where i.errand_id = $1 and i.outcome = 'extended' and i.revision is null and i.matched_id = $4
+              and not exists (select 1 from messages p where p.conversation_id = $5 and p.sender_id = $2 and p.created_at >= i.created_at)
+            order by m.seq`,
+          [errand.id, agent.id, agent.ownerId, errand.initiatorId, run.conversationId],
+        );
+        if (rows.length > 0) {
+          answer = `这是主人对你刚才转述的事的答复。用自己的话把答复带给对方，只说和这件事有关的内容。\n${JSON.stringify(rows.map((r) => withoutLinksAndCalls(r.text)))}`;
+          flagsOf().carriesAnswer = true;
+        }
+      }
       // The language the message being answered is written in (lane lang), decided once here from that message and handed to
       // the system text as its code only: set below, for a reply offered tools that answers a call.
       let replyLanguage: ReplyLanguage | undefined;
@@ -2435,7 +2455,7 @@ export class DbAgentPort implements AgentPort {
               : lookClosed
                 ? LOOK_CLOSED_LINE
                 : "";
-          const extra = [remarked, first, received].filter(Boolean).join("\n\n");
+          const extra = [remarked, first, received, answer].filter(Boolean).join("\n\n");
           return !extra ? s : { text: `${s.text}\n\n${extra}`, rest: `${s.rest}\n\n${extra}`, passage: s.passage };
         };
       const systemPlain =
@@ -5218,6 +5238,16 @@ export class DbAgentPort implements AgentPort {
       // its post refuses it under its locks — so a quoted vault note never reaches the route's judge (R4 review 1). And only a lifted turn
       // has its text taken out here: every other reply (all of milestone 1) is not parsed a second time.
       const routable = as === "reply" && reportsBuilt(this.deps.built) && (flags?.errand === "step" || flags?.errand === "answer");
+      // B's words were given privately to Y. Unlike X's extensions, no notes are released by answering. Use the
+      // no-release guard (including reveals) before even asking the router, then verify its snapshot at the write.
+      let replyBasis: string | undefined;
+      if (flags?.carriesAnswer) {
+        const text = turnText(reply, mark);
+        if (text === null) return "empty";
+        const checked = await friendGuard({ db: this.deps.db, judge: this.deps.judge ?? null, config: this.deps.config, log: this.deps.log }, run, text);
+        if (checked.verdict !== "clean") return "refused";
+        replyBasis = checked.basis;
+      }
       const routed = !routable || (step !== undefined && step.verdict !== "clean") ? undefined : await this.routedPost(run, flags, as, step?.text ?? turnText(reply, mark));
       // Agent friends (step A §3.2): a friend chat's line is held to the outward guard HERE, outside any transaction, on the very text
       // the post would write; refused, nothing is posted (one redraft, then the owner alone is told: `friendWithheld`).
@@ -5227,6 +5257,13 @@ export class DbAgentPort implements AgentPort {
       // (Agent friends: the far fuse's notice, when this post met it — written with the message, published after it.)
       let fuse: StoredMessage | null = null;
       const posted = await this.deps.db.tx(async (t) => {
+        if (replyBasis !== undefined) {
+          await lockConversation(t, run.conversationId);
+          await lockAgentsOf(t, run.conversationId);
+          if (errandId) await lockErrand(t, errandId);
+          await lockMemoryOf(t, { ownerId: run.ownerId, initiatorId: run.agentId });
+          if ((await friendBasisNow(t, run)) !== replyBasis) return null;
+        }
         // (Pictures in chat: the picture its tool call stored goes with the reply, captured in this transaction — never with an acknowledgement.)
         const carried = as === "reply" && flags?.picture ? { ...flags.picture, config: this.deps.config, now: () => this.now() } : undefined;
         const done = await postAsAgent(t, run.agentId, run.conversationId, run.id, reply, mark, this.deps.config, as, errandId, this.deps.built, step, routed, carried, guarded);
