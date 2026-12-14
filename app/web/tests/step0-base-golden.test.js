@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import * as M from "../src/data/model.js";
 import { ME } from "../src/data/identities.js";
 import { mentionsIn } from "../src/data/mentions.js";
-import { formatAt, hitText, PROPOSAL_ONLY, searchHitView, toView } from "../src/data/viewmodel.js";
+import { formatAt, hitText, PROPOSAL_ONLY, rowMessage, searchHitView, toView } from "../src/data/viewmodel.js";
 import { Copy, Download, Reply } from "../src/icons.js";
 import { messageActions } from "../src/pages/messageActions.js";
 import { drawnTextOf, isAgent, lastPreview, senderName } from "../src/state/selectors.js";
@@ -203,7 +203,7 @@ describe("a message's menu (pages/messageActions.js), every old kind", () => {
 describe("the chat list's line (state/selectors.js lastPreview), every old last message", () => {
   it("as de3c6525 had it, and now the same", () => {
     const { view } = world();
-    const conv = (id, messages) => ({ ...view.convs[id], messages });
+    const conv = (id, messages) => ({ ...view.convs[id], messages, rowMessage: rowMessage(messages) });
     const g = view.convs[G1].messages;
     const cases = [
       ["a group: a notice alone", conv(G1, g.slice(0, 1))],

@@ -142,25 +142,12 @@ export function albumLabel(files) {
   return images === 0 ? `[${files.length} 个文件]` : `[${files.length} 个附件]`;
 }
 
-/** An errand card's states before its opening leaves (data/errandCopy.js: drafting, holding). */
-const ERRAND_WAITING = new Set(["drafting", "holding"]);
-
 /**
- * The chat list's one line for a conversation: its newest message — never an Agent's acknowledgement (`ack`: the answer
- * after it is). An Agent's text is Markdown: its markers are taken out (ui/markdownPreview.js); a person's text is shown
- * as written.
+ * The chat list's one line for a conversation: draw the very message that gave the row its time and place (data/viewmodel.js).
+ * An Agent's text is Markdown: its markers are taken out (ui/markdownPreview.js). A person's text is shown as written.
  */
 export function lastPreview(state, conv) {
-  // (A notice of an event this client does not know shows nothing: it is never the preview either.)
-  const shown = conv.messages.filter((x) => !x.hidden && !x.ack);
-  // (One notice is the line while it is the newest thing there: the persona aid's card still waiting for my answer, a question to me; an
-  // errand's card while its opening is being written or held before it leaves, something I may still withdraw.)
-  const newest = shown[shown.length - 1];
-  const waitingCard =
-    newest?.kind === "system" &&
-    ((newest.system?.event === "persona_fact" && newest.system.card?.answer == null && newest.system.card?.expired !== true) ||
-      (newest.system?.event === "errand" && ERRAND_WAITING.has(newest.system.card?.state)));
-  const last = waitingCard ? newest : [...shown].reverse().find((x) => x.kind !== "system") || newest;
+  const last = conv.rowMessage;
   if (!last) return "暂无消息";
   // (Its words as drawn, a mention as @name; an Agent's text is Markdown: its markers are taken out too.)
   const drawn = last.kind !== "system" && typeof last.text === "string" ? drawnTextOf(state, last) : last.text;
