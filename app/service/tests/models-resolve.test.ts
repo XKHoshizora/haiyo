@@ -125,6 +125,7 @@ describe("resolveModel", () => {
       reasoning: "xhigh",
       // The provider's row: what the model's learned token ratio is kept under (metering/tokens.ts `ratioKey`).
       providerId: provider.id,
+      keyStamp: expect.stringMatching(/^[a-f0-9]{64}$/),
       // Its entry says nothing of tools: not known yet, so its replies may be offered them.
       tools: true,
       toolsUnknown: true,

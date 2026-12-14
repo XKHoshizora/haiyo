@@ -9,6 +9,7 @@ import {
   destinationChanges,
   loadProviderForCall,
   lockProviderModels,
+  markRouteResult,
   markToolsOff,
   markToolsOn,
   mergeListedModels,
@@ -350,6 +351,21 @@ describe("keeping a route", () => {
     expect(restored.models[0]?.interface).toBeUndefined();
   });
 
+  it("a late reply cannot vouch for a new address or key, or erase learned tools", async () => {
+    const owner = await signUp(app, "pe_late");
+    const made = await create(owner, { protocol: "anthropic", baseUrl: "https://relay.example.com/v1", models: [model("one")] });
+    const before = (await loadProviderForCall(db, owner.id, made.id, secret()))!;
+    const record = () => db.tx((t) => markRouteResult(t, owner.id, { providerId: made.id, name: "one", protocol: "anthropic", baseUrl: before.baseUrl, keyStamp: before.keyStamp }, "reply"));
+    await db.tx((t) => markToolsOff(t, owner.id, made.id, "one", "anthropic"));
+    expect(await record()).toBe(true);
+    expect((await update(owner, made.id, { name: "new" })).models[0]?.learned?.anthropic?.tools).toBe(false);
+    const moved = await update(owner, made.id, { main: { url: "https://relay.example.com/other", asTyped: false } });
+    expect(moved.models[0]?.learned).toEqual({ anthropic: { tools: false } });
+    expect(await record()).toBe(false);
+    await update(owner, made.id, { apiKey: before.apiKey, main: { url: "https://relay.example.com", asTyped: false } });
+    expect(await record()).toBe(false);
+  });
+
   it("a migration pin which had already expired does not take a model back from Chat", async () => {
     const owner = await signUp(app, "pe_old");
     const made = await create(owner, { main: { url: "https://relay.example.com", asTyped: false }, interfaces: ["anthropic", "openai_chat"], models: [model("gpt-6")] });
@@ -360,7 +376,7 @@ describe("keeping a route", () => {
 });
 
 describe("destination changes (route_change)", () => {
-  it("the pure rule: a change of interface, of origin, or between usable and unavailable — per model, with its Agents; nothing else", () => {
+  it("a change of request URL is grouped by model, and availability changes still reach the Agents", () => {
     const one = { baseUrl: "https://relay.example.com", baseAsTyped: false, endpoints: [{ protocol: "anthropic" as const, baseUrl: null }] };
     const two = { ...one, endpoints: [{ protocol: "openai_chat" as const, baseUrl: null }, ...one.endpoints] };
     const pinned = { ...model("gpt-6"), interface: "anthropic" as const, interfaceBy: "migration" as const };
@@ -377,32 +393,46 @@ describe("destination changes (route_change)", () => {
           { id: "a1", name: "甲" },
           { id: "a2", name: "乙" },
         ],
-        from: { protocol: "anthropic", origin: "https://relay.example.com" },
-        to: { protocol: "openai_chat", origin: "https://relay.example.com" },
+        from: { protocol: "anthropic", url: "https://relay.example.com/v1/messages", state: "unverified" },
+        to: { protocol: "openai_chat", url: "https://relay.example.com/v1/chat/completions", state: "unverified" },
       },
     ]);
     // A new origin for the interface it goes through.
     const moved = { ...one, endpoints: [{ protocol: "anthropic" as const, baseUrl: "https://claude.example.net/v1" }] };
     expect(destinationChanges({ interfaces: one, models }, { interfaces: moved, models }, agents).map((c) => [c.model, c.to])).toEqual([
-      ["gpt-6", { protocol: "anthropic", origin: "https://claude.example.net" }],
-      ["claude-sonnet-5-5", { protocol: "anthropic", origin: "https://claude.example.net" }],
+      ["gpt-6", { protocol: "anthropic", url: "https://claude.example.net/v1/messages", state: "unverified" }],
+      ["claude-sonnet-5-5", { protocol: "anthropic", url: "https://claude.example.net/v1/messages", state: "unverified" }],
     ]);
     // Usable → unavailable: it declares only Gemini now.
     const declared = [pinned, { ...model("claude-sonnet-5-5"), sources: [{ address: "https://relay.example.com/v1", kind: "list" as const, declared: ["gemini" as const] }] }];
     expect(destinationChanges({ interfaces: one, models }, { interfaces: one, models: declared }, agents).map((c) => [c.model, c.from, c.to])).toEqual([
-      ["claude-sonnet-5-5", { protocol: "anthropic", origin: "https://relay.example.com" }, null],
+      ["claude-sonnet-5-5", { protocol: "anthropic", url: "https://relay.example.com/v1/messages", state: "unverified" }, null],
     ]);
     // A path on the same origin, a model no Agent uses: no change to ask about.
     const path = { ...one, endpoints: [{ protocol: "anthropic" as const, baseUrl: "https://relay.example.com/v2" }] };
-    expect(destinationChanges({ interfaces: one, models }, { interfaces: path, models }, agents)).toEqual([]);
+    expect(destinationChanges({ interfaces: one, models }, { interfaces: path, models }, agents).map((c) => c.to?.url)).toEqual([
+      "https://relay.example.com/v2/messages",
+      "https://relay.example.com/v2/messages",
+    ]);
     expect(destinationChanges({ interfaces: one, models }, { interfaces: one, models }, [{ id: "a4", name: "丁", model: "nobody-has-it" }])).toEqual([]);
     // Fix round 1: a model taken off the list is usable → unavailable, one put back unavailable → usable (a missing side is null).
-    const RELAY = { protocol: "anthropic", origin: "https://relay.example.com" };
-    expect(destinationChanges({ interfaces: one, models }, { interfaces: path, models: [pinned] }, agents).map((c) => [c.model, c.from, c.to])).toEqual([
+    const RELAY = { protocol: "anthropic", url: "https://relay.example.com/v1/messages", state: "unverified" };
+    expect(destinationChanges({ interfaces: one, models }, { interfaces: one, models: [pinned] }, agents).map((c) => [c.model, c.from, c.to])).toEqual([
       ["claude-sonnet-5-5", RELAY, null],
     ]);
     expect(destinationChanges({ interfaces: one, models: [pinned] }, { interfaces: one, models }, agents).map((c) => [c.model, c.from, c.to])).toEqual([
       ["claude-sonnet-5-5", null, RELAY],
+    ]);
+  });
+
+  it("a Gemini destination is the streaming URL the SDK uses, including a model already given as a path", () => {
+    const interfaces = { baseUrl: "https://relay.example.com", baseAsTyped: false, endpoints: [{ protocol: "gemini" as const, baseUrl: null }] };
+    const models = [model("models/first"), model("second")];
+    const changes = destinationChanges({ interfaces, models }, { interfaces: { ...interfaces, baseUrl: "https://relay.example.com/team" }, models },
+      models.map((m) => ({ id: m.name, name: m.name, model: m.name })));
+    expect(changes.map((c) => c.to?.url)).toEqual([
+      "https://relay.example.com/team/v1beta/models/first:streamGenerateContent?alt=sse",
+      "https://relay.example.com/team/v1beta/models/second:streamGenerateContent?alt=sse",
     ]);
   });
 
@@ -422,8 +452,8 @@ describe("destination changes (route_change)", () => {
           {
             model: "gpt-6",
             agents: [{ id: agent.id, name }],
-            from: { protocol: "anthropic", origin: "https://relay.example.com" },
-            to: { protocol: "openai_chat", origin: "https://relay.example.com" },
+            from: { protocol: "anthropic", url: "https://relay.example.com/v1/messages", state: "unverified" },
+            to: { protocol: "openai_chat", url: "https://relay.example.com/v1/chat/completions", state: "unverified" },
           },
         ],
       },

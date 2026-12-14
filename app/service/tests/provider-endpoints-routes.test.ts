@@ -337,20 +337,22 @@ describe("route_change (§6)", () => {
     const refused = await patch(owner, p.id, move);
     expect(refused).toEqual({
       status: 409,
-      json: { error: "route_change", changes: [{ model: "gpt-6-sol", agents: [{ id: agent.id, name: "Sol" }], from: { protocol: "anthropic", origin }, to: { protocol: "openai_chat", origin } }] },
+      json: { error: "route_change", changes: [{ model: "gpt-6-sol", agents: [{ id: agent.id, name: "Sol" }], from: { protocol: "anthropic", url: `${origin}/v1/messages`, state: "unverified" }, to: { protocol: "openai_chat", url: `${origin}/v1/chat/completions`, state: "unverified" } }] },
     });
     expect(await patch(owner, p.id, { ...move, confirm: false })).toEqual(refused);
     expect(await endpointRows(p.id)).toEqual([{ protocol: "anthropic", base_url: null }]);
 
-    // Taking the model off the list makes it unavailable: a change to null.
-    expect((await patch(owner, p.id, { models: [{ name: "idle" }] })).json.changes).toEqual([{ model: "gpt-6-sol", agents: [{ id: agent.id, name: "Sol" }], from: { protocol: "anthropic", origin }, to: null }]);
-    // What moves nobody's Agent needs no confirmation.
+    // A changed path alone moves the conversation. A rename alone does not.
+    expect((await patch(owner, p.id, { baseUrl: `${origin}/team/v1` })).json.changes[0].to.url).toBe(`${origin}/team/v1/messages`);
     expect((await patch(owner, p.id, { name: "Renamed", models: [{ name: "gpt-6-sol" }, { name: "idle", vision: true }] })).status).toBe(200);
 
     const saved = await patch(owner, p.id, { ...move, confirm: true });
     expect(saved.status).toBe(200);
     expect(saved.json.models[0]).toMatchObject({ name: "gpt-6-sol", via: "openai_chat" });
     expect(await endpointRows(p.id)).toEqual([{ protocol: "anthropic", base_url: null }, { protocol: "openai_chat", base_url: null }]);
+    // Removing a model makes it unavailable. Adding it back is a first destination, and neither sends turns elsewhere.
+    expect((await patch(owner, p.id, { models: [] })).status).toBe(200);
+    expect((await patch(owner, p.id, move)).status).toBe(200);
   });
 });
 

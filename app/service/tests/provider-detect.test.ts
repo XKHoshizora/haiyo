@@ -300,6 +300,25 @@ describe("detect: where the key may go", () => {
 });
 
 describe("detect: the probe model", () => {
+  it("a saved DeepSeek goes through Messages even when there is no listing and the interface has no native model", async () => {
+    stub.answer(byRoute({ "POST /anthropic/v1/messages": (res) => send(res, 200, SHAPES.messages) }));
+    const detected = await probeWith().detect(at({
+      overrides: { anthropic: `${origin(stub)}/anthropic/v1` },
+      saved: [{ name: "deepseek-chat", via: "anthropic" }],
+    }));
+    expect(seen()).toContain("GET /anthropic/v1/models");
+    expect(posts()).toContain("POST /anthropic/v1/messages");
+    expect(detected.find((d) => d.protocol === "anthropic")?.result).toBe("present");
+  });
+
+  it("a Chat override supplies the listing, and an untried interface is distinct from a failed request", async () => {
+    stub.answer(byRoute({ "GET /relay/v1/models": (res) => send(res, 200, list(gateway("deepseek-chat", "deepseek"))) }));
+    const detected = await probeWith().detect(at({ overrides: { openai_chat: `${origin(stub)}/relay/v1` } }));
+    expect(seen()[0]).toBe("GET /relay/v1/models");
+    expect(detected[0]).toMatchObject({ result: "not_detected", upstreamStatus: "404" });
+    expect(detected[2]).toEqual({ protocol: "anthropic", result: "not_detected" });
+  });
+
   it("no candidate means no request: a listing of GPT models only gives Anthropic and Gemini no request", async () => {
     stub.answer(allServed(list(gateway("gpt-4o-mini", "openai"), gateway("o3", "openai"))));
     const detected = await probeWith().detect(at());
