@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runDiagnostics } from "../src/agents/diagnostics.ts";
 import { createAgentPort, type Toolbox } from "../src/agents/port-impl.ts";
+import { NO_TOOLS } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import type { Db } from "../src/db.ts";
 import * as admission from "../src/metering/admit.ts";
@@ -18,17 +19,16 @@ const { app, db } = useApp({ env: { ...SITE_ENV, PROVIDER_DEFAULT_CONTEXT_TOKENS
 afterEach(() => vi.restoreAllMocks());
 
 /** The real plan and settlement. Just the offer, the tool and the model's two answers are scripted. */
-function worker(pool: Db, remove = false) {
+function worker(pool: Db, remove = false, draw = remove, models = scriptedGateway()) {
   const { config, blobs, conversations, reads } = app.deps;
   const toolbox: Toolbox = {
     offer: () => ({
       tools: [{ name: "t", description: "字".repeat(remove ? 8000 : 1), parameters: { type: "object", properties: { a: { type: "string" } } } }],
-      perTool: { t: 1 }, kinds: { t: "search" }, ...(remove ? { draw: true } : {}),
+      perTool: { t: 1 }, kinds: { t: "search" }, ...(draw ? { draw: true } : {}),
     }),
     run: async () => ({ output: {}, activity: "search" }),
   };
   const port = createAgentPort({ db: pool, config, blobs, conversations, reads, realtime: app.realtime, log: app.log, toolbox });
-  const models = scriptedGateway();
   if (!remove) models.callTools([{ name: "t", input: { a: "字".repeat(5000) } }]);
   models.reply("1");
   return createAgentWorker({ port, models, runTimeoutMs: config.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config.tools });
@@ -59,6 +59,21 @@ const queue = async (catalogue: boolean) => (await conversation(catalogue)).id;
 const read = async (id: string) => (await db.query("select diagnostics from agent_runs where id = $1", [id])).rows[0].diagnostics;
 
 describe("what the reply was shown", () => {
+  it.each([false, true])("says once that tools did not fit and mentions drawing only if offered (drawing offered: %s)", async (draw) => {
+    const id = await queue(false);
+    const models = scriptedGateway();
+    expect(await worker(app.deps.db, true, draw, models).runOnce()).toBe(true);
+    expect(models.calls.length).toBe(1);
+    const { system } = models.calls[0]!;
+    const fact = "上下文空间不足，本次回复不能使用工具";
+    expect(system.split(fact).length - 1).toBe(1);
+    expect(system.split("也不能画图").length - 1).toBe(draw ? 1 : 0);
+    // The explanation must itself fit beside a newest message that only just fit without the tools.
+    const line = system.split("\n").find((s) => s.startsWith(fact))!;
+    expect(Buffer.byteLength(line)).toBeLessThanOrEqual(Buffer.byteLength(NO_TOOLS));
+    await vi.waitFor(async () => expect(await read(id)).toMatchObject({ tools_removed_for_room: true, drawing: draw ? "removed_for_room" : "unavailable" }));
+  });
+
   it.each([
     { late: false, what: "runs the writer before the second request" },
     { late: true, what: "still sends the smaller request without the gist when the writer uses up the reply's time" },

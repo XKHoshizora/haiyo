@@ -7223,14 +7223,14 @@ model that cannot use them (`Resolved.tools`, `tests/tools-capability.test.ts`: 
 `tools: false`, a provider's model whose owner said `tools: false`, or, when its owner said nothing, on which a reply
 through the same interface found them unusable — Model providers, Models; every other model is given them); none when the
 toolbox offers none; and none when the plan has no room for them (below). A reply offered none is the one call it always
-was, its system text saying it has no tools. The tools are part of the context plan, and so is room for what they bring
-back:
+was, its system text saying it has no tools. When the tools would not fit, that line says why they are unavailable for
+this reply and mentions drawing if the offer included it. The explanation fits in the space of the usual examples.
 
 **What a reply offered tools reserves in its plan** (`port-impl.ts` `begin`; `tests/tool-loop-money.test.ts`). Kept out
 of the conversation's budget as the system text is: the tools' definitions, their weight at the plan's ratio times 1.5
 (`TOOL_TEXT_FACTOR`: JSON and punctuation cost up to 1.5 tokens a weight on the dearest provider measured, prose 0.6 to
 1.16 — so every text of the tools, definitions, rounds and results alike, is planned at it; never held or charged at
-it); 400 tokens for what providers add around them (`TOOL_PREAMBLE_TOKENS`); the last call's line (below); and room for
+it); 400 tokens for what providers add around them (`TOOL_PREAMBLE_TOKENS`); the longest possible last line (below); and room for
 the results — two results of `TOOLS.resultMaxWeight` at that (9 000 tokens at the default), but at most a third of what
 the plan would give the conversation beside the system text and the definitions (on a small model, a third of its
 room; in a group, a third of `AGENT_GROUP_CONTEXT_TOKENS`, 4 000 tokens, which on a model with a large context comes out
@@ -7238,9 +7238,9 @@ of the context beyond the group's cap, not out of its messages). A long conversa
 messages when tools are offered, and the rounds may fill that room and whatever the conversation left unused of what
 it may take. When, with all of that reserved, the conversation would not get the room a call needs at least (200
 tokens of the owner's newest message, or all of it: `context_too_small`), the reply is offered no tools and is planned
-as one offered none. None of the reservation is charged, or held, unless it is sent: the plan only decides what the
-model is shown; admission and every later call are held for what each call really sends, at its bytes (Metering,
-Admission and Extension), and settlement charges what the rounds used (or their estimate).
+as one offered none. The plan decides what the model is shown. Admission holds the input at its bytes and later
+tool rounds also allow for the longest last line (Metering, Admission and Extension). Settlement charges what
+the rounds used (or their estimate).
 
 A reply offered none is exactly the one call above, as before tools existed. A reply offered some calls the model round
 by round (Calling a model, Tools): each round carries the tools and, after the first, every round so far; a round that
@@ -7265,11 +7265,14 @@ calls no tool is the answer. Each call of a round that called tools is answered 
 
 Before every call after the first the port holds what it can cost (`extend`, Metering, Extension). The tool phase ends —
 the next call is the last, sent with the same tools and every round, the model told it may call none (`toolChoice`
-`none`), and the system text ending with `你已经不能再查了，请用上面查到的内容直接回答。` — after `TOOLS.maxRounds`
+`none`), and the system text ending with the reason and a direction to answer from what it has (`runtime/loop.ts`
+`FINAL_LINES`) — after `TOOLS.maxRounds`
 rounds that called tools, a call made a third time, the second garbled call, once the rounds fill what the context plan
 leaves (the plan's limit — the system text, the reservation above and what the conversation may take before a group's
-cap, `ToolRun.limit` — less the planned input, the tools' definitions and that line, at the plan's ratio, and the 400
-for what providers add around the definitions: at least the room kept for results), or when `extend` says so. A tool
+cap, `ToolRun.limit` — less the planned input, the tools' definitions and the longest line, at the plan's ratio, and the 400
+for what providers add around the definitions: at least the room kept for results), or when `extend` says so. The next
+hold includes the longest line because the hold itself can end tool use. The estimate for a call without reported
+usage counts only the line sent. A tool
 call in the last round is not run and no call follows: its text is the reply (with none, the run fails as an empty
 answer). An upstream that refused the tools
 (the first round: Calling a model) marks them unusable (`toolsUnusable`, `refused`); that round's text is the reply, and
@@ -7491,7 +7494,7 @@ every model (the product owner's rules of 2026-11-22): its owner's own conversat
 someone else's call, a reply nobody asked for, an Agent's relay; a site model or the owner's own provider's, whose
 searches are then paid from the owner's points (Metering, A web search's price). A run offered tools but not this one
 (its Agent's switch off), while the site offers it, is told in one line that it cannot go online in this reply
-(`NO_WEB_HERE`); one offered no tools keeps `NO_TOOLS`. In every lane the guard below reads what that run was shown
+(`NO_WEB_HERE`). A reply offered no tools keeps `NO_TOOLS` unless the plan dropped them for room. In every lane the guard below reads what that run was shown
 (its notes and hearsay: a group's run, a reply nobody asked for and a relay are shown the group's), and the owner's
 own words are the owner's only: someone else's call carrying text of the owner's notes is refused, whoever typed it;
 web text reaching an Agents' chain adds no mention to it (mentions are taken out of titles and snippets), though a reply

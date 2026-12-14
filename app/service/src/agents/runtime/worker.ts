@@ -6,7 +6,7 @@ import { isCount } from "../../metering/prices.ts";
 import { estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weightWithin } from "../../metering/tokens.ts";
 import { InputTooLong, mayThink, ModelError, type ModelCall, type ModelEvent, type ModelGateway, type ToolCall, type ToolResult } from "../../models/gateway.ts";
 import { cleanModelText, hasVisibleText } from "../../schemas.ts";
-import { creditAfterCut, cutResult, FINAL_LINE, fitsSchema, isRefusal, LoopGuard, OVER_CAP, REPEATED, UNUSABLE, withFinalLine } from "./loop.ts";
+import { creditAfterCut, cutResult, FINAL_LINES, finalLineTokens, fitsSchema, isRefusal, LONGEST_FINAL_LINE, LoopGuard, OVER_CAP, REPEATED, UNUSABLE, withFinalLine } from "./loop.ts";
 import {
   BUSY,
   failedEnd,
@@ -815,7 +815,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
    * Then the port holds what the next call can cost (`extend`; its bound: the call's text, the tools and every step at
    * their bytes, as admission holds a call, and what providers add around tool definitions, `TOOL_PREAMBLE_TOKENS`). The
    * tool phase ends — the next call is the last: the same tools and steps,
-   * `toolChoice` `none`, the system text with `FINAL_LINE` — after `maxRounds` such rounds, a call made a third time, the
+   * `toolChoice` `none`, the system text with the reason (`FINAL_LINES`) — after `maxRounds` such rounds, a call made a third time, the
    * second garbled call, once the steps have filled the room, or when `extend` says "final"; a tool call that comes in
    * the last round is not run, and no call follows. An upstream that refused the tools (the first round): they are marked
    * unusable, and that round's text is the answer. A later round the upstream refuses (400 or 422: something in the
@@ -855,7 +855,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     const texts = prepared.call.messages.flatMap((m) => m.parts.flatMap((p) => partText(p) ?? []));
     /** What the tools' text — definitions, steps, results — is planned at: the plan's ratio times `TOOL_TEXT_FACTOR`. */
     const toolRatio = bounds.planRatio * TOOL_TEXT_FACTOR;
-    const room = bounds.limit - bounds.planned - estimateTokens(toolsText, toolRatio) - estimateTokens(`\n\n${FINAL_LINE}`, bounds.planRatio) - TOOL_PREAMBLE_TOKENS;
+    const room = bounds.limit - bounds.planned - estimateTokens(toolsText, toolRatio) - finalLineTokens(bounds.planRatio) - TOOL_PREAMBLE_TOKENS;
     // A file call is the same call whatever form of its file's number it gives (refs.ts `fileNumber`): `f1`, `〔f1〕`; a web
     // search the same whatever spacing, width or case its query has (tools/web/text.ts `queryForm`).
     const same = (c: ToolCall): unknown => {
@@ -882,7 +882,6 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     const tally = { rounds: 0, calls: 0, ran: 0, repeats: 0, over: 0, garbled: 0, failed: 0, plain: false };
     const diagnostics = prepared.diagnostics?.record;
     let forced: RunDiagnostics["forced_final"] = null;
-    let final = false;
     /** The upstream refused a later round: the reply is asked for once more as one without tools (`prepared.call`). */
     let plain = false;
     /** A round so far was answered with the earlier replies' replayed tool use reaching the model (`Answered`, ruling i). */
@@ -954,7 +953,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         ? ordinary
         : {
             ...prepared.call,
-            ...(final ? { system: withFinalLine(prepared.call.system), toolChoice: "none" as const } : {}),
+            ...(forced !== null ? { system: withFinalLine(prepared.call.system, FINAL_LINES[forced]), toolChoice: "none" as const } : {}),
             tools,
             ...(steps.length > 0 ? { steps: [...steps] } : {}),
           };
@@ -987,7 +986,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       // call: the gateway can make attempts of its own. A plain retry of a refused final carries no tool choice.
       if (diagnostics && round.opened) {
         if (plain) diagnostics.plain_fallback = true;
-        else if (final) diagnostics.forced_final = forced;
+        else if (forced !== null) diagnostics.forced_final = forced;
       }
       if (round.said) progress = true;
       // The steps this request carried reached the model, which answered (it finished, or said something before it was stopped): the
@@ -1001,9 +1000,11 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       // A round answered with the earlier replies' replayed tool use as the request carried it: not the plain call (it sends none),
       // not one the gateway made again without it (`lowered`), not one whose upstream refused the tools (answered without them).
       if (round.opened && (round.said || finished !== null) && !plain && round.lowered !== true && finished?.toolsRefused !== true) replayed = true;
+      // Only the hold and the plan need the longest line. When usage is missing count exactly the
+      // suffix sent with this request, including its paragraph break only if there was one.
       const input = plain
         ? prepared.inputChars
-        : prepared.inputChars + estimateTokens(toolsText + (steps.length > 0 ? JSON.stringify(steps) : "") + (final ? `\n\n${FINAL_LINE}` : ""), bounds.ratio);
+        : prepared.inputChars + estimateTokens(toolsText + (steps.length > 0 ? JSON.stringify(steps) : "") + request.system.slice(prepared.call.system.length), bounds.ratio);
       if (round.failure !== null) {
         // A failed round counts only what its upstream reported.
         if (finished?.usage) meter.add(finished.usage, input, 0);
@@ -1032,7 +1033,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       }
       const calls = finished.toolCalls.length > 0 ? estimateTokens(JSON.stringify(finished.toolCalls)) : 0;
       // A round whose upstream refused the tools was answered without them: its input is the conversation's alone.
-      const refused = finished.toolsRefused && !final;
+      const refused = finished.toolsRefused && forced === null;
       meter.add(finished.usage, refused ? prepared.inputChars : input, estimateTokens(said.text) + estimateTokens(said.reasoning) + calls);
       if (refused) {
         // Its upstream refused the tools: this round's text is the answer, and nothing more is called.
@@ -1042,7 +1043,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       }
       // An answer; or the last round, whose tool calls are not run. Its request carried `carried` steps: their calls are
       // what the answer was written with (harness design §3).
-      if (final || plain || finished.toolCalls.length === 0) {
+      if (forced !== null || plain || finished.toolCalls.length === 0) {
         ending = { last: round };
         trace = traces.slice(0, carried).flat();
         break;
@@ -1170,7 +1171,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       // and the room below), so one bound is held, the last call's. When no further call can be made, what the reply
       // wrote stands, as cut.
       const next = await extend(
-        holdTokens([withFinalLine(prepared.call.system), ...texts, toolsText, JSON.stringify(steps)], bounds.contextTokens, prepared.call.maxOutputTokens) +
+        holdTokens([withFinalLine(prepared.call.system, LONGEST_FINAL_LINE), ...texts, toolsText, JSON.stringify(steps)], bounds.contextTokens, prepared.call.maxOutputTokens) +
           TOOL_PREAMBLE_TOKENS,
       );
       if (next === "stop" || next === "busy") {
@@ -1179,7 +1180,6 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       }
       // The first test that ends tool use, in the same short-circuit order. This is only a decision so far.
       forced = next === "final" ? "spend" : guard.exhausted() ? "rounds" : guard.mustEnd() ? "repeat" : unusable ? "malformed" : stepsTokens >= room ? "room" : null;
-      final = forced !== null;
     }
 
     // The picture calls it abandoned, settled before anything of its end: each one's signal is aborted, so its vendor request ends at
@@ -1202,7 +1202,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       if (outcome !== null) carry(outcome);
     }
     quiet();
-    log.info({ metric: "tool_rounds", runId: run.id, ...tally, final }, "agent run: its tool rounds");
+    log.info({ metric: "tool_rounds", runId: run.id, ...tally, final: forced !== null }, "agent run: its tool rounds");
     // A card that came bare is asked once more for its words, with no tools (`withOwnWords`).
     if (ending.noAnswer === undefined && (await withOwnWords(run, prepared, ordinary, out, ending.last, meter, shutdown))) progress = true;
     const estimate = meter.estimated();

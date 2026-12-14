@@ -79,7 +79,7 @@ import { ledgerOn } from "../images/settings.ts";
 import { ALBUM_MIN, albumCoverageSchema, type AttachmentCoverage, type AttachmentRef, type StoredMessage } from "../messages/model.ts";
 import { IMAGE_AFTER_FILE, imageMessageFull, SEND_FILE, type SendScope } from "./tools/send-file.ts";
 import { coveredSince, loadEndReport, loadExtension, loadOpening, loadReport, loadStep, pageBefore, writtenSince, type EndReportLoad, type OpeningLoad, type ReportLoad, type ReportRange } from "../errands/loaders.ts";
-import { FINAL_LINE, RESULT_FRAMING_BYTES, UNUSABLE } from "./runtime/loop.ts";
+import { finalLineTokens, RESULT_FRAMING_BYTES, UNUSABLE } from "./runtime/loop.ts";
 import { citedFields, openingText, postAsAgent, postPictureAlone, routeBeforePost, standingAcknowledgement, turnPlaced, turnText, type AgentReply, type RoutedPost, type StepPost } from "./conversation.ts";
 import { mayPropose } from "./persona.ts";
 import { namePartCalls } from "./mentions.ts";
@@ -108,7 +108,7 @@ import {
 import { detectLanguage, type ReplyLanguage } from "./runtime/language.ts";
 import { TEST_TURN, remarksPassage } from "./runtime/prompt.ts";
 import { remarksSaidSql } from "../principals/remarks.ts";
-import { cleanText, CONFIRMED_LINE, CONFIRMED_TURN, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, helloLine, LOOK_CLOSED_LINE, lookPassage, newMark, NO_NOTES, offerLookLine, openingSystemText, OWN_WORDS_RULES, passageBudget, portraitLine, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type DrawPrompt, type SystemText, type ToolsPrompt, type WebPrompt, FRIEND_REDRAFT_TURN, friendChatOpens, friendHelloTurn, friendStartTurn, friendSystemText, labelName, speakerLabel } from "./runtime/prompt.ts";
+import { cleanText, CONFIRMED_LINE, CONFIRMED_TURN, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, helloLine, LOOK_CLOSED_LINE, lookPassage, newMark, NO_NOTES, noTools, offerLookLine, openingSystemText, OWN_WORDS_RULES, passageBudget, portraitLine, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type DrawPrompt, type RemovedTools, type SystemText, type ToolsPrompt, type WebPrompt, FRIEND_REDRAFT_TURN, friendChatOpens, friendHelloTurn, friendStartTurn, friendSystemText, labelName, speakerLabel } from "./runtime/prompt.ts";
 import { errandSearch, holdSearch as preHoldSearch, SearchRefused, type HeldSearch, type RefusedBy } from "./tools/web/hold.ts";
 import { fuseLine, WEB_NO_MONEY, WEB_QUERY_PRIVATE, WEB_UNAVAILABLE, type ErrandGuard, type WebScope } from "./tools/web/tool.ts";
 import {
@@ -263,6 +263,9 @@ export interface Toolbox {
 
 /** What a toolbox offers a run. */
 type Offer = ReturnType<Toolbox["offer"]>;
+
+/** Remember the offer before discarding it. The prompt and the record must agree even after replanning. */
+const removedForRoom = (offer: Offer | null): RemovedTools | undefined => offer === null ? undefined : offer.draw ? "drawing_removed_for_room" : "removed_for_room";
 
 /**
  * Tokens a reply offered tools keeps in its context plan for what they bring back (`begin`): two results of
@@ -966,7 +969,7 @@ interface FirstPlan {
   ratio: number;
   offer: Offer | null;
   /** The final offer alone cannot say whether the plan had to give up tools to make room for the newest message. */
-  removed?: { draw: boolean };
+  removed?: RemovedTools;
   reserved: number;
   withoutTools: SystemText | null;
   /**
@@ -2029,7 +2032,7 @@ export class DbAgentPort implements AgentPort {
    *    is not), their definitions
    *    (at the plan's ratio) and what providers add around them (`TOOL_PREAMBLE_TOKENS`) reserved in the plan as the
    *    system text is — and, from what that plan gives the conversation, room for what the tools bring back
-   *    (`resultReserve`) and the last call's line (`FINAL_LINE`), reserved with them, so that the conversation is planned
+   *    (`resultReserve`) and the longest last call's line (`finalLineTokens`), reserved with them, so that the conversation is planned
    *    once more; when, with that reservation, the conversation would not get the room a call needs at least (the
    *    `context_too_small` rule), none are offered and the run is planned, and goes on, as one that offers none. The
    *    reservation is a plan only: nothing is held or charged for it (step 3 holds what is sent).
@@ -2387,6 +2390,7 @@ export class DbAgentPort implements AgentPort {
       let web: WebPrompt | undefined;
       /** Pictures in chat: what the reply's system text says of drawing (prompt.ts `DrawPrompt`), set with the offer below. */
       let drawing: DrawPrompt | undefined;
+      let removed: RemovedTools | undefined;
       // Errands: whether the reply may be offered `ask_agent` (`mayAsk`), and whether the toolbox then offered it (its rules in the
       // system text). Never anything but its owner's own reply to their own words in its own conversation.
       const ask = mayAsk(config, agent, place, state);
@@ -2437,7 +2441,7 @@ export class DbAgentPort implements AgentPort {
       const systemPlain =
         (offered: boolean) =>
         (mark: string, speakers: readonly Speaker[]): SystemText => {
-          const plain: ToolsPrompt = offered && asking ? { ...(web !== undefined ? { web } : {}), ask: true } : offered && web !== undefined ? { web } : offered;
+          const plain: ToolsPrompt = !offered ? removed ?? false : asking ? { ...(web !== undefined ? { web } : {}), ask: true } : web !== undefined ? { web } : true;
           // (Pictures in chat: its word on drawing, when it has one — the text is otherwise exactly what it was.)
           const said: ToolsPrompt = offered && drawing !== undefined ? { ...(typeof plain === "object" ? plain : {}), draw: drawing } : plain;
           // Y's answer in an errand's conversation is offered no `read_file` (B6b): its passage does not name it.
@@ -2597,19 +2601,18 @@ export class DbAgentPort implements AgentPort {
         return { loaded, refs };
       };
       const definitions = offer === null ? 0 : estimateTokens(JSON.stringify(offer.tools), planned * TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
-      let removed: FirstPlan["removed"];
       let reserved = definitions;
       let { loaded, refs } = await planOf(offer !== null, reserved);
       if (refs !== null && holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) {
         // And room for what the tools bring back, from what that plan gives the conversation (`resultReserve`), with
         // the last call's line: reserved as the definitions are.
-        reserved = definitions + estimateTokens(`\n\n${FINAL_LINE}`, planned) + resultReserve(config.tools.resultMaxWeight, planned, loaded.budget);
+        reserved = definitions + finalLineTokens(planned) + resultReserve(config.tools.resultMaxWeight, planned, loaded.budget);
         ({ loaded, refs } = await planOf(true, reserved));
       }
       if (refs !== null && !holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) {
         // With the tools reserved the conversation would not get the room a call needs at least: none are offered, and
         // the reply is planned, and made, as one that offers none (its system text saying so).
-        removed = { draw: offer?.draw === true };
+        removed = removedForRoom(offer);
         offer = null;
         reserved = 0;
         ({ loaded, refs } = await planOf(false, 0));
@@ -3078,7 +3081,7 @@ export class DbAgentPort implements AgentPort {
       ...result.prepared,
       ...(retryWindow ? { retryWindow } : {}),
       ...(retry ? { tidyMs: retry.tidyMs, rememberWindow: () => this.windows.remember(resolved) } : {}),
-      diagnostics: { record: diagnostics, entries: context.stamps.length, drawing: removed?.draw ? "removed_for_room" : offer?.draw ? "offered" : "unavailable" },
+      diagnostics: { record: diagnostics, entries: context.stamps.length, drawing: removed === "drawing_removed_for_room" ? "removed_for_room" : offer?.draw ? "offered" : "unavailable" },
     };
   }
 
@@ -3765,15 +3768,16 @@ export class DbAgentPort implements AgentPort {
         const system = systemWith(OWN_WORDS_RULES, history);
         const definitions = estimateTokens(JSON.stringify(offer.tools), planned * TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
         const first = loadedWith(system, definitions);
-        const reserved = definitions + estimateTokens(`\n\n${FINAL_LINE}`, planned) + resultReserve(config.tools.resultMaxWeight, planned, first.budget);
+        const reserved = definitions + finalLineTokens(planned) + resultReserve(config.tools.resultMaxWeight, planned, first.budget);
         const loaded = loadedWith(system, reserved);
         if (whole(loaded)) {
           // Ruling 2: what it may search ends where its history does — at the instruction (never what the run covers: A's later words).
           return { ...plain, loaded, offer, reserved, withoutTools: systemWith(null, history), tools: { refs: new RunRefs({}, false), heardTo: input.instructionSeq, timeZone: zone } };
         }
       }
-      const loaded = loadedWith(systemWith(null, history), 0);
-      if (whole(loaded)) return { ...plain, loaded, offer: null, removed: offer ? { draw: offer.draw === true } : undefined, reserved: 0, withoutTools: null, tools: null };
+      const removed = removedForRoom(offer);
+      const loaded = loadedWith(systemWith(removed ? noTools(removed) : null, history), 0);
+      if (whole(loaded)) return { ...plain, loaded, offer: null, removed, reserved: 0, withoutTools: null, tools: null };
     }
     return { end: TOO_SMALL };
   }
@@ -3896,7 +3900,7 @@ export class DbAgentPort implements AgentPort {
         // R7 (D7): an extension reads revision R and its own instruction (`loadExtension` at its revision R + 1), nothing staged.
         const extended = p.extension ? await loadExtension(s, { ...range, revision: p.revision + 1 }) : null;
         const input = extended ?? (await loadStep(s, range));
-        const systemWith = (tool: boolean): SystemText =>
+        const systemWith = (tool: boolean | RemovedTools): SystemText =>
           extended !== null
             ? extensionSystemText({ name: x.name, persona: x.persona }, { displayName: x.owner }, { ...extended, ...person }, now, p.timeZone, tool)
             : stepSystemText({ name: x.name, persona: x.persona }, { displayName: x.owner }, { ...input, ...person }, now, p.timeZone, tool);
@@ -3906,7 +3910,7 @@ export class DbAgentPort implements AgentPort {
         const mark = newMark((m) => without.text.includes(m) || (withTool?.text.includes(m) ?? false), this.deps.drawMark ?? drawMark);
         if (p.offer !== null && withTool !== null) {
           const definitions = estimateTokens(JSON.stringify(p.offer.tools), planned * TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
-          const reserved = definitions + estimateTokens(`\n\n${FINAL_LINE}`, planned) + resultReserve(config.tools.resultMaxWeight, planned, loadedWith(withTool, definitions, mark).budget);
+          const reserved = definitions + finalLineTokens(planned) + resultReserve(config.tools.resultMaxWeight, planned, loadedWith(withTool, definitions, mark).budget);
           const loaded = loadedWith(withTool, reserved, mark);
           // R6 (D11): offered the web search, its query's guard keeps what this snapshot gave it — every listed note (`shown`) and the
           // four names, frozen and as now (`guard`); no owner's words exempt a query here (`ownerAsked` false).
@@ -3924,8 +3928,9 @@ export class DbAgentPort implements AgentPort {
           if (web) refs.plant(withTool.text);
           if (fits(loaded)) return { ...plain, loaded, offer: p.offer, reserved, withoutTools: without, tools: { refs, heardTo: p.covers, timeZone: p.timeZone, ...searching } };
         }
-        const loaded = loadedWith(without, 0, mark);
-        if (fits(loaded)) return { ...plain, loaded, offer: null, removed: p.offer ? { draw: p.offer.draw === true } : undefined, reserved: 0, withoutTools: null, tools: null };
+        const removed = removedForRoom(p.offer);
+        const loaded = loadedWith(removed ? systemWith(removed) : without, 0, mark);
+        if (fits(loaded)) return { ...plain, loaded, offer: null, removed, reserved: 0, withoutTools: null, tools: null };
         // (R7 fix round 1, finding 6 — D7, O3: an extension is given the WHOLE thread or nothing: never a part of it, so it never answers
         // with an earlier condition silently missing. It ends `context_too_small` — `too_long`, which A reads, X's final still owed.)
         if (p.extension) return { end: TOO_SMALL };

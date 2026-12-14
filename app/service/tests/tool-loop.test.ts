@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { LoopGuard } from "../src/agents/runtime/loop.ts";
+import { LONGEST_FINAL_LINE, LoopGuard } from "../src/agents/runtime/loop.ts";
 import type { Activity, AgentPort, Delta, Estimated, FileCredit, Prepared, Reply, RunEnd, RunTicket, ToolOutcome, ToolRun, Usage } from "../src/agents/runtime/port.ts";
 import { createAgentWorker, SHUTDOWN_GRACE_MS, type ToolLimits, type WorkerLog } from "../src/agents/runtime/worker.ts";
 import { partText } from "../src/agents/runtime/context.ts";
@@ -18,7 +19,15 @@ import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
 const REPEATED = "这个已经查过了，结果和上次一样。请用已经查到的内容回答。";
 const OVER_CAP = "这类查询这次回复里不能再用了。";
 const UNUSABLE = "这个请求无法执行。";
-const FINAL_LINE = "你已经不能再查了，请用上面查到的内容直接回答。";
+// What already fit before the last call could say why.
+const ORIGINAL_LINE = "你已经不能再查了，请用上面查到的内容直接回答。";
+const REASONS = {
+  spend: "本次回复的点数不够再查，请用已有信息回答。",
+  rounds: "本次回复的查询轮数已达上限，请用已有信息回答。",
+  repeat: "你重复了同一请求，未再查询，请用已有信息回答。",
+  malformed: "有工具调用无法识别，未执行，请用已有信息回答。",
+  room: "上下文已放不下更多查询结果，请用已有信息回答。",
+};
 const CUT_MARK = "…（结果太长，后面的省略了）";
 
 const SEARCH: ToolSpec = {
@@ -203,7 +212,7 @@ async function runOn(fake: Fake, gateway: Pick<ModelGateway, "stream">, over: { 
 const stepsOf = (call: ModelCall) => call.steps ?? [];
 const resultsOf = (call: ModelCall, step: number) => stepsOf(call)[step]!.results;
 const outputsOf = (call: ModelCall, step: number) => resultsOf(call, step).map((r) => r.output);
-const isFinal = (call: ModelCall) => call.toolChoice === "none" && call.system === `${SYSTEM}\n\n${FINAL_LINE}`;
+const isFinal = (call: ModelCall) => call.toolChoice === "none" && Object.values(REASONS).some((line) => call.system === `${SYSTEM}\n\n${line}`);
 const finishedAs = (fake: Fake) => fake.finished.map((f) => f.end);
 
 describe("LoopGuard", () => {
@@ -268,6 +277,63 @@ describe("LoopGuard", () => {
 });
 
 describe("a reply that offers tools", () => {
+  it.each(["spend", "rounds", "repeat", "malformed", "room"] as const)("tells only the reason that ended tool use when it was %s", async (reason) => {
+    const call = { name: SEARCH.name, input: { query: "1" } };
+    const bad = { ...call, input: null };
+    const gateway = scriptedGateway().callTools(reason === "malformed" ? [bad, bad] : reason === "repeat" ? [call, call, call] : [call]).reply("1");
+    const fake = fakePort({
+      extend: () => reason === "spend" ? "final" : "ok",
+      toolRun: reason === "room" ? { limit: 120 } : {},
+    });
+    const log = recordingLog();
+    // Money wins even if the round count ran out at the same time. This port supplies no diagnostics:
+    // what the model hears cannot depend on whether there is a record to write.
+    await runOn(fake, gateway, { log, tools: { maxRounds: reason === "rounds" || reason === "spend" ? 1 : LIMITS.maxRounds } });
+    expect(gateway.calls.map((c) => c.toolChoice)).toEqual([undefined, "none"]);
+    expect(gateway.calls[0]!.system === SYSTEM).toBe(true);
+    const last = gateway.calls[1]!;
+    const line = `\n\n${REASONS[reason]}`;
+    expect(last.system === SYSTEM + line).toBe(true);
+    expect(JSON.stringify(log.lines).includes(REASONS[reason])).toBe(false);
+    // The upper bound is held before the cause is known. A provider that reports no usage is
+    // settled on the request that actually went out, even for a shorter line.
+    const tools = JSON.stringify(TOOLS);
+    expect(fake.finished[0]!.fallback.inputChars).toBe(2 * fake.prepared.inputChars + estimateTokens(tools) + estimateTokens(tools + JSON.stringify(last.steps) + line));
+  });
+
+  it("still fits the longest last line exactly where the old one fit and lets one more token keep the tools open", async () => {
+    // Measure a complete step with no result text to cut. At the old boundary the step fills the room
+    // exactly. A reservation too small would let another round through, one too large would end both.
+    const again = () => scriptedGateway().callTools([{ name: SEARCH.name, input: { query: "1" } }]).reply("1");
+    const tool = async () => ({ output: "", activity: "search" as const });
+    const probe = again();
+    await runOn(fakePort({ tool }), probe);
+    const ratio = 1.5;
+    const step = estimateTokens(JSON.stringify(stepsOf(probe.calls[1]!)[0]), ratio * TOOL_TEXT_FACTOR);
+    const framing = 120 + estimateTokens(JSON.stringify(TOOLS), ratio * TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
+    const limit = framing + step + estimateTokens(`\n\n${ORIGINAL_LINE}`, ratio);
+    expect(Math.max(...Object.values(REASONS).map((line) => Buffer.byteLength(line)))).toBe(Buffer.byteLength(ORIGINAL_LINE));
+    for (const extra of [0, 1]) {
+      const gateway = again();
+      await runOn(fakePort({ tool, toolRun: { limit: limit + extra, planRatio: ratio } }), gateway);
+      const last = gateway.calls[1]!;
+      expect(last.toolChoice).toBe(extra ? undefined : "none");
+      if (extra === 0) {
+        expect(last.system === `${SYSTEM}\n\n${REASONS.room}`).toBe(true);
+        expect(framing + estimateTokens(JSON.stringify(stepsOf(last)[0]), ratio * TOOL_TEXT_FACTOR) + estimateTokens(last.system.slice(SYSTEM.length), ratio)).toBe(limit);
+      }
+    }
+  });
+
+  it("sends exactly the same requests when the model answers of its own accord", async () => {
+    // Recorded with this port and gateway before the last call could say why. Keep only the fingerprint:
+    // it covers both requests in full, including the tool definitions and the step that came back.
+    const gateway = scriptedGateway().callTools([{ name: SEARCH.name, input: { query: "1" } }]).reply("1");
+    await runOn(fakePort(), gateway);
+    expect(gateway.calls.length).toBe(2);
+    expect(createHash("sha256").update(JSON.stringify(gateway.calls)).digest("hex")).toMatchInlineSnapshot(`"6f9d3b9c135fbc2697c28729b2543e6bcec1b49850ea14adf68b7b733f2b30c3"`);
+  });
+
   it("answers after one tool round: the call runs once through the port, its result goes back with the call's own id and name, and the reply is posted", async () => {
     const gateway = scriptedGateway().callTools([{ name: "search", input: { query: "川菜" } }], { usage: U(300, 20) }).reply("去吃川菜吧。", { usage: U(400, 30) });
     const fake = fakePort();
@@ -884,7 +950,7 @@ describe("a reply that offers tools", () => {
     expect(isFinal(last)).toBe(true);
     // What the last call carries, by the same estimate the plan uses, beside what the plan had: within the plan's limit.
     const limit = Math.floor((contextTokens - 1000) * (1 - CONTEXT_HEADROOM));
-    const sent = planned + estimateTokens(JSON.stringify(TOOLS) + JSON.stringify(last.steps) + `\n\n${FINAL_LINE}`);
+    const sent = planned + estimateTokens(JSON.stringify(TOOLS) + JSON.stringify(last.steps) + `\n\n${REASONS.room}`);
     expect(sent).toBeLessThanOrEqual(limit + 50);
     expect(sent).toBeLessThan(contextTokens - 1000);
     const [first, second] = outputsOf(last, 0) as [string, string];
@@ -902,7 +968,7 @@ describe("a reply that offers tools", () => {
     const room = 300;
     // The definitions at the factor, the line as prose.
     expect(TOOL_TEXT_FACTOR).toBe(1.5);
-    const limit = 120 + estimateTokens(JSON.stringify(TOOLS), TOOL_TEXT_FACTOR) + estimateTokens(`\n\n${FINAL_LINE}`) + 400 + room;
+    const limit = 120 + estimateTokens(JSON.stringify(TOOLS), TOOL_TEXT_FACTOR) + estimateTokens(`\n\n${LONGEST_FINAL_LINE}`) + 400 + room;
     const fake = fakePort({ toolRun: { limit }, tool: async () => ({ output: "很长的结果。".repeat(500), activity: "search" }) });
     await runOn(fake, gateway);
     expect(gateway.calls).toHaveLength(2);
@@ -1412,7 +1478,7 @@ describe("what a reply that ends as an answer hands over of its rounds (Reply.to
     const next = scriptedGateway().callTools([{ name: "search", input: { query: "川菜" } }]).reply("去吃川菜吧。");
     const round = fakePort({ call: { messages } });
     await runOn(round, next);
-    expect(round.extends[0]!.next).toBe(holdTokens([`${SYSTEM}\n\n${FINAL_LINE}`, ...texts, JSON.stringify(TOOLS), JSON.stringify(next.calls[1]!.steps)], 100_000, 1000) + TOOL_PREAMBLE_TOKENS);
+    expect(round.extends[0]!.next).toBe(holdTokens([`${SYSTEM}\n\n${LONGEST_FINAL_LINE}`, ...texts, JSON.stringify(TOOLS), JSON.stringify(next.calls[1]!.steps)], 100_000, 1000) + TOOL_PREAMBLE_TOKENS);
     // The plain call's: its text and every part, as it is sent lowered (no tools: the gateway's lowering, which only shrinks it).
     const PLAIN = "你是一个助手。你没有任何工具。";
     const refused = scriptedGateway().callTools([{ name: "search", input: { query: "川菜" } }]).fail("provider_unavailable", { status: 400 }).reply("不查也能说：川菜。");

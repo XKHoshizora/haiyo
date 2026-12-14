@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { FINAL_LINE, OVER_CAP, REPEATED, UNUSABLE } from "../src/agents/runtime/loop.ts";
+import { FINAL_LINES, OVER_CAP, REPEATED, UNUSABLE } from "../src/agents/runtime/loop.ts";
 import type { Config } from "../src/config.ts";
 import type { ModelCall, ModelGateway, ToolCall } from "../src/models/gateway.ts";
 import { isRunEnd, type Prepared } from "../src/agents/runtime/port.ts";
@@ -31,7 +31,7 @@ afterEach(async () => {
   lines.length = 0;
 });
 
-const isFinal = (call: ModelCall) => call.toolChoice === "none" && call.system.endsWith(`\n\n${FINAL_LINE}`);
+const isFinal = (call: ModelCall) => call.toolChoice === "none" && Object.values(FINAL_LINES).some((line) => call.system.endsWith(`\n\n${line}`));
 const q = (query: string) => ({ name: "search", input: { query } });
 const resultsOf = (call: ModelCall) => (call.steps ?? []).flatMap((s) => s.results.map((r) => r.output));
 const U = (inputTokens: number, outputTokens: number) => ({ inputTokens, outputTokens });

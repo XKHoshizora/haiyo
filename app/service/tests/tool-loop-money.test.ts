@@ -6,8 +6,9 @@ import { lockAgent } from "../src/agents/store.ts";
 import { SEARCH_WEB, WEB_LANE_BUDGET, WEB_REPLY_CAP } from "../src/agents/tools/web/words.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { contextBudget } from "../src/agents/runtime/context.ts";
+import { FINAL_LINES, LONGEST_FINAL_LINE } from "../src/agents/runtime/loop.ts";
 import { isRunEnd, type Prepared, type ToolOutcome } from "../src/agents/runtime/port.ts";
-import { NO_TOOLS, REPLY_LANGUAGE_FOR, systemPrompt, toolsPassage, withHistory } from "../src/agents/runtime/prompt.ts";
+import { NO_TOOLS, noTools, REPLY_LANGUAGE_FOR, systemPrompt, toolsPassage, withHistory } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import type { Config } from "../src/config.ts";
 import { CONTEXT_HEADROOM, estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR } from "../src/metering/tokens.ts";
@@ -58,7 +59,6 @@ afterEach(async () => {
   await closeAllSockets();
 });
 
-const FINAL_LINE = "你已经不能再查了，请用上面查到的内容直接回答。";
 const FREE = { source: "site", id: "meter_free" } as const;
 const PAID = { source: "site", id: "meter_paid" } as const;
 const DEAR = { source: "site", id: "pricey" } as const;
@@ -169,15 +169,15 @@ const setFreeUsed = (ownerId: string, micro: bigint) =>
 
 /** The text parts a call sends. */
 const textsOf = (call: Pick<ModelCall, "messages">) => call.messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])));
-const isFinal = (call: ModelCall) => call.toolChoice === "none" && call.system.endsWith(`\n\n${FINAL_LINE}`);
-/** A system text with the last call's line (once). */
-const withLine = (system: string) => (system.endsWith(`\n\n${FINAL_LINE}`) ? system : `${system}\n\n${FINAL_LINE}`);
+const isFinal = (call: ModelCall) => call.toolChoice === "none" && Object.values(FINAL_LINES).some((line) => call.system.endsWith(`\n\n${line}`));
+/** The hold precedes the choice of line, so even a shorter one was held at the longest. */
+const withLine = (call: ModelCall) => `${call.toolChoice === "none" ? call.system.slice(0, call.system.lastIndexOf("\n\n")) : call.system}\n\n${LONGEST_FINAL_LINE}`;
 /**
  * The most the call after `call`'s rounds can take as input, as the hold counts it: what `call` sends — the last call's
  * line too, the tools' definitions and every step at their bytes — and what providers add around tool definitions.
  */
 const nextInput = (call: ModelCall, context = CONTEXT, maxOut = MAX_OUT) =>
-  holdTokens([withLine(call.system), ...textsOf(call), JSON.stringify(call.tools), JSON.stringify(call.steps ?? [])], context, maxOut) + TOOL_PREAMBLE_TOKENS;
+  holdTokens([withLine(call), ...textsOf(call), JSON.stringify(call.tools), JSON.stringify(call.steps ?? [])], context, maxOut) + TOOL_PREAMBLE_TOKENS;
 /** The most one call of `inputTokens` can cost on a meter model. */
 const callMax = (inputTokens: number) => BigInt(inputTokens) * 100n + BigInt(MAX_OUT) * 1000n;
 /** The same on `pricey`. */
@@ -923,9 +923,9 @@ describe("the tools' definitions, and room for what they bring back, in the cont
   const NO_TOOLS_LINE = `\n${NO_TOOLS}`;
   const PASSAGE_LINES = `\n${REPLY_LANGUAGE_FOR.zh}\n${toolsPassage("own")}`;
   /** `system` as a reply offered tools would have it. */
-  const offered = (system: string) => {
-    expect(system).toContain(NO_TOOLS_LINE);
-    return system.replace(NO_TOOLS_LINE, PASSAGE_LINES);
+  const offered = (system: string, line = NO_TOOLS_LINE) => {
+    expect(system.includes(line)).toBe(true);
+    return system.replace(line, PASSAGE_LINES);
   };
   /** A toolbox offering `BIG`. */
   const big: Toolbox = { offer: () => ({ tools: [BIG], perTool: { search: 6 }, kinds: { search: "search" } }), run: async () => ({ output: { hits: [] }, activity: "search" }) };
@@ -954,7 +954,7 @@ describe("the tools' definitions, and room for what they bring back, in the cont
     expect(room).toBeGreaterThan(400);
     expect(room).toBeLessThan(530);
     // With the tools offered the system text would have the tools' passage in place of its line saying there are none.
-    expect(contextBudget(8192, call.maxOutputTokens, { rest: offered(call.system), passage: "" }, 1, definitions + TOOL_PREAMBLE_TOKENS)).toBeLessThan(
+    expect(contextBudget(8192, call.maxOutputTokens, { rest: offered(call.system, `\n${noTools("removed_for_room")}`), passage: "" }, 1, definitions + TOOL_PREAMBLE_TOKENS)).toBeLessThan(
       estimateTokens("附近有什么好吃的？"),
     );
     // Exactly a reply without tools: answered, and its estimate recorded for the ratio.
@@ -1010,7 +1010,7 @@ describe("the tools' definitions, and room for what they bring back, in the cont
     expect(complete.maxOutputTokens).toBe(a.maxOutputTokens);
     expect(Math.floor(full / 3)).toBe(1161);
     expect(results).toBe(1158);
-    const reserved = definitions + estimateTokens(`\n\n${FINAL_LINE}`) + results;
+    const reserved = definitions + estimateTokens(`\n\n${LONGEST_FINAL_LINE}`) + results;
     const shown = (budget: number) => 1 + Math.min(older.length, Math.floor((budget - estimateTokens("附近有什么好吃的？")) / 310));
     const plans = [contextBudget(8192, b.maxOutputTokens, { rest: b.system, passage: "" }), contextBudget(8192, a.maxOutputTokens, { rest: a.system, passage: "" }, 1, reserved)];
     expect([textsOf(b).length, textsOf(a).length]).toEqual(plans.map(shown));
@@ -1047,10 +1047,10 @@ describe("the tools' definitions, and room for what they bring back, in the cont
     const conversation = contextBudget(CONTEXT, MAX_OUT, system, 1, definitions);
     const results = Math.min(Math.ceil(2 * app.deps.config.tools.resultMaxWeight * TOOL_TEXT_FACTOR), Math.floor(conversation / 3));
     expect(results).toBe(9000);
-    const reserved = definitions + estimateTokens(`\n\n${FINAL_LINE}`) + results;
+    const reserved = definitions + estimateTokens(`\n\n${LONGEST_FINAL_LINE}`) + results;
     const shown = (budget: number) => 1 + Math.min(older.length, Math.floor((budget - estimateTokens(question)) / 3000));
     const planned = (texts: number) => estimateTokens(first.system) + estimateTokens(question) + (texts - 1) * 3000;
-    const framing = estimateTokens(JSON.stringify(TOOLS), TOOL_TEXT_FACTOR) + estimateTokens(`\n\n${FINAL_LINE}`) + TOOL_PREAMBLE_TOKENS;
+    const framing = estimateTokens(JSON.stringify(TOOLS), TOOL_TEXT_FACTOR) + estimateTokens(`\n\n${LONGEST_FINAL_LINE}`) + TOOL_PREAMBLE_TOKENS;
     // Before: the definitions alone reserved, 28 older messages shown, and the rounds left what the context leaves
     // beside the output limit, less its headroom, that input, the definitions, the line and the 400 — less than nothing:
     // the result went back as the mark alone, and the next call was the last.
@@ -1073,7 +1073,7 @@ describe("the tools' definitions, and room for what they bring back, in the cont
 
   it("the plan's limit the rounds fill (ToolRun.limit): the system text, the reservation, and what the conversation may take before a group's cap — so the rounds get the room kept for results and what the conversation left unused; in a group, where a third of the cap is kept, the context beyond the cap too", async () => {
     const { port } = toolWorker(scriptedGateway());
-    const lineTokens = estimateTokens(`\n\n${FINAL_LINE}`);
+    const lineTokens = estimateTokens(`\n\n${LONGEST_FINAL_LINE}`);
     const definitions = estimateTokens(JSON.stringify(TOOLS), TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
     /** What `prepared` was planned with, with the conversation's room capped at `cap` (a group's). */
     const planOf = (prepared: Prepared, cap: number | null, maxOut = MAX_OUT) => {
@@ -1139,12 +1139,12 @@ describe("the tools' definitions, and room for what they bring back, in the cont
     // What the conversation would get beside the definitions (enough: at least the 200 a call needs), and beside the
     // definitions, the line and the room for results (not enough).
     expect(estimateTokens(question)).toBeGreaterThan(200);
-    const system = { rest: offered(call.system), passage: "" };
+    const system = { rest: offered(call.system, `\n${noTools("removed_for_room")}`), passage: "" };
     const definitions = estimateTokens(JSON.stringify(TOOLS), TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
     const conversation = contextBudget(8192, call.maxOutputTokens, system, 1, definitions);
     expect(conversation).toBeGreaterThanOrEqual(200);
     const results = Math.min(Math.ceil(2 * app.deps.config.tools.resultMaxWeight * TOOL_TEXT_FACTOR), Math.floor(conversation / 3));
-    expect(contextBudget(8192, call.maxOutputTokens, system, 1, definitions + estimateTokens(`\n\n${FINAL_LINE}`) + results)).toBeLessThan(200);
+    expect(contextBudget(8192, call.maxOutputTokens, system, 1, definitions + estimateTokens(`\n\n${LONGEST_FINAL_LINE}`) + results)).toBeLessThan(200);
     // Exactly a reply without tools: answered, and its estimate recorded for the ratio.
     expect(await runOf(owner.id)).toMatchObject({ status: "done" });
     expect((await runOf(owner.id)).input_estimate).not.toBe(null);

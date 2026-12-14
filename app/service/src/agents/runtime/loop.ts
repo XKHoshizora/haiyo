@@ -1,5 +1,6 @@
-import { cutToWeight, weight } from "../../metering/tokens.ts";
+import { cutToWeight, estimateTokens, weight } from "../../metering/tokens.ts";
 import type { ToolCall } from "../../models/gateway.ts";
+import type { RunDiagnostics } from "../diagnostics.ts";
 import type { FileCredit } from "./port.ts";
 
 /**
@@ -16,13 +17,32 @@ export const OVER_CAP = "这类查询这次回复里不能再用了。";
 export const UNUSABLE = "这个请求无法执行。";
 /** What a hold counts, for one tool result, besides the result itself (port-impl.ts `roomGrowth`: its id, its name, its JSON). */
 export const RESULT_FRAMING_BYTES = 200;
-/** The line the system text gains for the last call of a reply that used tools. */
-export const FINAL_LINE = "你已经不能再查了，请用上面查到的内容直接回答。";
 /** What ends a result cut to its weight. */
 export const CUT_MARK = "…（结果太长，后面的省略了）";
 
-/** The system text of a reply's last call: the fixed line after it. */
-export const withFinalLine = (system: string): string => (system === "" ? FINAL_LINE : `${system}\n\n${FINAL_LINE}`);
+/**
+ * What ended tool use, for the model alone. A call that could not be read was never made, but reaching
+ * a limit says nothing about which calls went through. In particular the hold can fall short of another
+ * round while the owner still has points. No part of the request or its results belongs in these lines.
+ */
+export const FINAL_LINES = {
+  spend: "本次回复的点数不够再查，请用已有信息回答。",
+  rounds: "本次回复的查询轮数已达上限，请用已有信息回答。",
+  repeat: "你重复了同一请求，未再查询，请用已有信息回答。",
+  malformed: "有工具调用无法识别，未执行，请用已有信息回答。",
+  room: "上下文已放不下更多查询结果，请用已有信息回答。",
+} as const satisfies Record<NonNullable<RunDiagnostics["forced_final"]>, string>;
+
+/**
+ * Neither the plan nor the next hold knows the reason yet (the hold itself can end tool use). The longest
+ * in bytes covers both: a hold counts bytes and the plan weighs those same bytes in threes, then applies
+ * its ratio. Keep the paragraph break in the reservation too.
+ */
+export const LONGEST_FINAL_LINE = Object.values(FINAL_LINES).reduce((a, b) => Buffer.byteLength(a) >= Buffer.byteLength(b) ? a : b);
+export const finalLineTokens = (ratio: number): number => estimateTokens(`\n\n${LONGEST_FINAL_LINE}`, ratio);
+
+/** The system text of a reply's last call: its reason after it. */
+export const withFinalLine = (system: string, line: string): string => (system === "" ? line : `${system}\n\n${line}`);
 
 /**
  * `value` as JSON text with every object's keys in order, at every depth, and every string and key in one Unicode form
