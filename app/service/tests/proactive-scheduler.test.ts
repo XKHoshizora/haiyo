@@ -184,6 +184,47 @@ describe("the scheduler", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("a creation and two pulls in one wait get a decision each even when the notices arrive out of order", async () => {
+    const f = fake();
+    f.scheduler.noted("g", 3, "p", false, true);
+    f.scheduler.noted("g", 5, "q", false, true);
+    f.scheduler.noted("g", 4, "q", false, true);
+    f.scheduler.noted("g", 3, "p", false, true);
+    f.scheduler.noted("g", 5, "q", false, true);
+    await vi.runAllTimersAsync();
+    expect(f.decided).toEqual([["g", 3], ["g", 4], ["g", 5]]);
+    expect(f.mostAtOnce).toBe(1);
+    expect(await settlesNow(f.scheduler.idle())).toBe(true);
+  });
+
+  it("a pull leaves the latest person's message and its wait alone and a replay during the pull starts nothing", async () => {
+    const f = fake({ hold: true });
+    f.scheduler.noted("g", 1, "p", false);
+    f.scheduler.noted("g", 2, "p", false);
+    await vi.advanceTimersByTimeAsync(DELAY - 1);
+    f.scheduler.noted("g", 3, "q", false, true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.decided).toEqual([["g", 2]]);
+    f.held[0]!.resolve(noneTriggered());
+    await vi.advanceTimersByTimeAsync(DELAY);
+    expect(f.decided).toEqual([["g", 2], ["g", 3]]);
+    f.scheduler.noted("g", 3, "q", false, true);
+    f.held[1]!.resolve(noneTriggered());
+    await flush();
+    expect(await settlesNow(f.scheduler.idle())).toBe(true);
+  });
+
+  it("a cap on the person's message leaves the invitation behind it to decide for itself", async () => {
+    const f = fake({ perSenderHour: 1 });
+    f.scheduler.noted("g", 1, "p", false);
+    await vi.advanceTimersByTimeAsync(DELAY);
+    f.scheduler.noted("g", 2, "p", false);
+    f.scheduler.noted("g", 3, "q", false, true);
+    await vi.runAllTimersAsync();
+    expect(f.infos.length).toBe(1);
+    expect(f.decided).toEqual([["g", 1], ["g", 3]]);
+  });
+
   it("each message starts the wait again: people are waited for until they stop", async () => {
     const f = fake();
     f.scheduler.noted("g", 1, "p", false);
