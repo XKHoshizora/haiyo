@@ -3240,13 +3240,16 @@ export class DbAgentPort implements AgentPort {
       basis: basisOf(state, agent, level), resolved, key, ratio, covers,
       told: false, forOthers: true, social: null, mayAsk: false, friend: turn,
     };
-    // Only this particular person's line, in a room of their own Agents. Re-read the whole audience under
-    // the conversation lock. The group revision binds both admissions and the post to this same audience.
+    // Check both directions under the conversation lock. A person may read the answer without having
+    // spoken, or stay on after withdrawing their last Agent. Conversely, a person who left and their
+    // Agents may still have words here that could become search terms. Use the writers of this history,
+    // never today's roster or a display name, to decide whose words they are.
     // Take the clock and the web from the real offer, never history search, files, errands or pictures.
     const without = systemFor(null);
     let removed: RemovedTools | undefined;
     if (turn.kind === "group" && cause?.writer === "person" && answer?.id === agent.ownerId
-        && roster.every((m) => m.ownerId === agent.ownerId) && this.toolsOn() && this.siteModel.tools(resolved)) {
+        && roster.every((m) => m.ownerId === agent.ownerId) && people.every((m) => m.id === agent.ownerId)
+        && lines.every((l) => l.ownerId === agent.ownerId) && this.toolsOn() && this.siteModel.tools(resolved)) {
       const all = this.deps.toolbox!.offer(run, { place: "social", ...(agent.webSearch ? { web: true } : {}) });
       const tools = all.tools.filter((tool) => tool.name === CURRENT_TIME || (tool.name === SEARCH_WEB && agent.webSearch));
       const web = tools.some((tool) => tool.name === SEARCH_WEB);

@@ -77,8 +77,8 @@ export async function groupRoster(q: Queryable, id: string): Promise<Member[]> {
 /** The owner watching a group can also take a speaking seat. A person's seat, never the ownership of an Agent,
  * tells us which it is. Keep the speakers too: they are part of the room the Agent needs to know about. */
 export async function groupPeople(q: Queryable, id: string) {
-  const { rows } = await q.query<{ name: string; watching: boolean }>(
-    `select p.display_name as name, m.role = 'observer' as watching from memberships m join principals p on p.id = m.principal_id
+  const { rows } = await q.query<{ id: string; name: string; watching: boolean }>(
+    `select p.id, p.display_name as name, m.role = 'observer' as watching from memberships m join principals p on p.id = m.principal_id
       where m.conversation_id = $1 and m.left_seq is null and p.kind = 'human' order by m.joined_seq, m.id`, [id],
   );
   return rows.map((m) => ({ ...m, name: labelSafe(m.name) }));

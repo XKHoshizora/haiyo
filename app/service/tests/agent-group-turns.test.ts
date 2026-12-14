@@ -488,6 +488,29 @@ async function addMember(a: Actor, id: string) {
   return z;
 }
 
+// Removing the other owner's last Agent can leave the person in a speaking seat, or leave no seat
+// at all but words already spoken. Even a lone observer row still grants a read of the next reply.
+// In every case the two Agents now seated belong to the asker and search is on for the one answering.
+it.each(["joined", "watching", "person left", "Agent left", "left quietly"])("the clock and search need both the seats and the history to belong to the asker (%s)", async (what) => {
+  const { a, b, x, y, id } = await group();
+  await addMember(a, id);
+  await db.query("update agents set web_search = true where principal_id = $1", [x.id]);
+  if (what === "joined") expect((await api(app, b, "POST", `/api/conversations/${id}/join`)).status).toBe(200);
+  if (what === "person left" || what === "Agent left") {
+    judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 0, "adds_*": 0, addressed_1: Number(what === "Agent left") }));
+    await say(what === "person left" ? b : a, id);
+    if (what === "Agent left") await answersAlone(id, y.id);
+  }
+  expect((await api(app, b, "DELETE", `/api/agent-groups/${id}/members/${y.id}`)).status).toBe(200);
+  if (what === "watching") {
+    await db.query("insert into memberships (conversation_id, principal_id, role, joined_seq) select id, $2, 'observer', seq from conversations where id = $1", [id, b.id]);
+  }
+  judge.answer(() => ({ hush: 0, closing: 0, addressed_0: 1, addressed_1: 0, "adds_*": 0 }));
+  await say(a, id);
+  await answersAlone(id, x.id);
+  expect(gateway.calls.at(-1)!.tools?.length ?? 0).toBe(what === "left quietly" ? 2 : 0);
+});
+
 it.each(["pull", "leave", "remove", "delete", "delete speaker", "rename"])("the answers still owed go round once when the audience changes during a draft (%s)", async (what) => {
   const { a, b, x, y, id } = await group();
   const z = await addMember(a, id);

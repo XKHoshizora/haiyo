@@ -129,6 +129,8 @@ export async function dueTurns(q: Queryable, now: Date | null, limit: number): P
 export interface ChatLine {
   seq: number;
   senderId: string;
+  /** A person's own id or the Agent's owner, even when neither still has a seat here. */
+  ownerId: string;
   /** The writer's kind never changes with a later departure, or with who fits on the turn's short roster. */
   agent: boolean;
   name: string;
@@ -143,8 +145,9 @@ export interface ChatLine {
  * other conversation). Notices are not messages; an owner's file is shown as its caption and its names.
  */
 export async function chatLines(q: Queryable, conversationId: string, agentId: string, limit: number): Promise<ChatLine[]> {
-  const { rows } = await q.query<{ seq: string; sender_id: string; agent: boolean; name: string; handle: string; body: MessageBody }>(
-    `select m.seq::text as seq, m.sender_id, p.kind = 'agent' as agent, p.display_name as name, ${handleOf("p")} as handle, m.body
+  const { rows } = await q.query<{ seq: string; sender_id: string; owner_id: string; agent: boolean; name: string; handle: string; body: MessageBody }>(
+    `select m.seq::text as seq, m.sender_id, coalesce(p.owner_id, p.id) as owner_id, p.kind = 'agent' as agent,
+            p.display_name as name, ${handleOf("p")} as handle, m.body
        from messages m ${VISIBLE_JOIN} join principals p on p.id = m.sender_id
       where m.conversation_id = $2 and m.kind in ('text', 'file')
       order by m.seq desc limit $3`,
@@ -154,7 +157,8 @@ export async function chatLines(q: Queryable, conversationId: string, agentId: s
     const files = attachmentsOf(r.body).map((a) => a.name);
     const said = typeof r.body.text === "string" ? r.body.text : "";
     const sent = files.length === 0 ? "" : `（发了文件：${files.join("、")}）`;
-    return { seq: Number(r.seq), senderId: r.sender_id, agent: r.agent, name: r.name, handle: r.handle, text: said === "" ? sent : sent === "" ? said : `${said}\n${sent}` };
+    return { seq: Number(r.seq), senderId: r.sender_id, ownerId: r.owner_id, agent: r.agent, name: r.name, handle: r.handle,
+      text: said === "" ? sent : sent === "" ? said : `${said}\n${sent}` };
   });
 }
 
