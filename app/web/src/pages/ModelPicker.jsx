@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { PRODUCT_NAME } from "../brand.js";
+import { providerAbilities } from "../data/model.js";
 import { useStore } from "../data/store.jsx";
 import { MODEL_GONE, modelUnavailableText } from "../data/errorTexts.js";
 import { Btn, Notice, Reason } from "../ui/primitives.jsx";
@@ -112,7 +113,7 @@ export function agentThinks(state, agent) {
   const levels = agentLevels(state, agent);
   if (levels) return levels.length > 1;
   const model = agent.model?.source === "provider" ? state.providers[agent.model.providerId]?.models.find((m) => m.name === agent.model.model) : null;
-  return Boolean(model?.reasoning && modelUnavailableText(model.unavailable, model.declared));
+  return Boolean(model && providerAbilities(model).reasoning && modelUnavailableText(model.unavailable, model.declared));
 }
 
 /** A level as the line under a reply says it: 不思考, or 思考：中. */
@@ -170,13 +171,14 @@ export function modelChoices(state) {
       const via = m.via ?? p.protocol;
       // Why it cannot be called at all, as the service says it (null: it can).
       const why = modelUnavailableText(m.unavailable, m.declared);
-      // A model that lists the levels it supports offers those (as a site model does), else every level when it reasons (on Chat
-      // Completions but 最高: `unlistedLevels`). One that is called through no interface (`via` is none: unavailable) has no level to
-      // speak of — no interface's limits decide it — so its Agent shows the level it was saved with.
-      const levels = why ? null : !m.reasoning ? ["none"] : sendableLevels(via, m.reasoningLevels ?? unlistedLevels(via, m.reportedLevels));
+      // The owner's list, else the catalogue's own list, else the protocol's. A model with no route
+      // has no level to speak of, so its Agent still shows the level it was saved with.
+      const abilities = providerAbilities(m);
+      const listed = m.reasoningLevels ?? m.reportedLevels ?? unlistedLevels(via);
+      const levels = why ? null : !abilities.reasoning ? ["none"] : sendableLevels(via, listed);
       // 工具 by the table's one rule (src/ui/ModelMarks.jsx): the owner's own setting, else what was learned on the interface
       // it is called through (what a migrated model's `tools` became: §1), else what the catalogue reports.
-      const marks = abilityMarks({ ...reportedOf(m), vision: m.vision, pdf: m.pdf, reasoning: m.reasoning, tools: m.tools ?? m.learnedTools });
+      const marks = abilityMarks({ ...reportedOf(m), ...abilities, tools: m.tools ?? m.learnedTools });
       return {
         key: modelKey(model),
         model,
