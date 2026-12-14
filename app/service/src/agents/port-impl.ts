@@ -39,6 +39,7 @@ import {
   albumNoted,
   withAlbumNote,
   askedByOf,
+  receivedReports,
   askerLine,
   BlobStoreDown,
   buildContext,
@@ -163,6 +164,7 @@ import { fuseAfterPost } from "./friends/continue.ts";
 import { agentGroupSystemText } from "./runtime/prompt.ts";
 import { finishGroupTurn, groupPosted, groupRoster, groupWithheld, turnRoster, turnSpeaks, type FriendTurn } from "./friends/groups.ts";
 import { friendGuard } from "./friends/guard.ts";
+import { siteDateTime } from "./tools/clock.ts";
 import { tellFriendSpent } from "./friends/spent.ts";
 import { chatLines, friendFacts, lineWithheld } from "./friends/turns.ts";
 import { appendSystem } from "../conversations/system.ts";
@@ -2389,6 +2391,9 @@ export class DbAgentPort implements AgentPort {
       // Errands: whether the reply may be offered `ask_agent` (`mayAsk`), and whether the toolbox then offered it (its rules in the
       // system text). Never anything but its owner's own reply to their own words in its own conversation.
       const ask = mayAsk(config, agent, place, state);
+      const received = ask && reportsBuilt(this.deps.built)
+        ? await receivedReports(t, run, Math.min(...(state.call_seqs ?? []).map(Number)), siteDateTime(now, zone).date)
+        : "";
       let asking = false;
       // Milestone 2 (R2 fix round 1, finding 10): whether the toolbox offered `consult_owner` (Y's lifted answer) — its passage then.
       let consulting = false;
@@ -2430,7 +2435,7 @@ export class DbAgentPort implements AgentPort {
               : lookClosed
                 ? LOOK_CLOSED_LINE
                 : "";
-          const extra = [remarked, first].filter(Boolean).join("\n\n");
+          const extra = [remarked, first, received].filter(Boolean).join("\n\n");
           return !extra ? s : { text: `${s.text}\n\n${extra}`, rest: `${s.rest}\n\n${extra}`, passage: s.passage };
         };
       const systemPlain =
