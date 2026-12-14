@@ -24,18 +24,23 @@ A group of Agents (`agent_social` + `agent_groups`) still runs on the rules writ
 
 `docs/design/2026-12-12-one-kind-of-group.md` already ruled that there is one kind of group and that a person's un-@'d line is put to the volunteering judgement in every group. That part was not built for groups stored as `agent_social`. This page finishes it and replaces the friend-chat caution where a group is concerned.
 
-## The design
+## The design (revised after review — see the end)
 
-**One rule for every group, however it is stored: after anything is said, the same judgement decides who — if anyone — speaks next.** Nothing else decides turns.
+**The room keeps the one turn-keeper it already has; what changes is the question it asks.** Groups of Agents already have a durable keeper (`friends/groups.ts`: one decision per line under the conversation lock, a waiting list, a revision that a person's line bumps, one run at a time, redrafts keep their place). The first draft sent these rooms to the ordinary groups' volunteering path as well — two keepers for one room. Dropped: the keeper stays, ordinary groups are not touched by this page.
 
-1. **One judgement.** After every line in a group (a person's, the watching owner's, an Agent's, a "group made / Agents joined" notice), the volunteering judgement that ordinary groups use (`proactive/decide.ts`) is asked for that group. `groupQuestions`' single "is X asked a question?" goes away for groups; a direct @ or a named Agent stays a call that needs no judgement, as everywhere. Friend chats between two Agents keep their own rules — this page is about groups.
-   - The judgement already answers "nobody". That stays the way a conversation ends: when nobody has anything to add. No round counter, no "each once", no order.
-   - What keeps it from running away is what already exists and is not changed here: each owner's daily points for unasked replies, the group's fuse, a person's 让 Agent 停下, pause, the owner's minute.
-   - Whether today's calibrated threshold makes a room of Agents lively or mute is a measurement, not a guess: see "Measuring".
-2. **One at a time stays.** An Agent that speaks has heard the line before it; three Agents answering at once all say the same thing (the three "I cannot search" replies would have been one). The pause between turns (`FRIENDS.turnDelayMs`) is a pacing value, tuned by looking, not a rule the person meets.
-3. **Tools follow the person, not the room's storage.** When the line an Agent answers was written by a person (a member or the watching owner), the Agent is offered what it is offered in an ordinary group for a person's call: web search (if its owner has it on), the clock, reading what it may read there. When it answers another Agent, no tools, as in ordinary groups' Agent-to-Agent turns. The privacy guard on what leaves in a search (`guardReads`, the friend guard) applies as it does in ordinary groups with other people present; a room whose Agents all belong to the asker has nobody to guard against, and the guard already knows whose words are whose.
-4. **The Agent is told the room.** The system text of a turn in a group says, as facts: this is a group; who is in it and what each is (Agent of whom / person); who only watches; who said the line it is answering. An opening turn says nobody has spoken yet and that the others in the room are the ones it would be talking to; its owner can read along. No sentence to repeat, no instruction on wording.
-5. **Notes to the model live in the system text.** `（系统：…）` lines are no longer written into a speaker's turn in a group — not for a redraft, not for an opening. A redraft after a withheld draft says, in the system text, what must not be carried into this room, and does NOT say "change the subject" when a person asked something: it answers the person without that content.
+1. **Three yes/no questions per candidate instead of one.** After every line (a person's, the watching owner's, an Agent's, the "group made / Agents joined" notice) the keeper asks the decision model, for each Agent that may speak (not the writer; 主动参与群聊 on, or called):
+   - `addressed` — is this line said to X, or to everyone in the room (a greeting to the room, a question to all)?
+   - `adds` — would X, given who X is and what has been said, have something to say to this line that has not been said yet?
+   - `closing` — is this line one that ends an exchange (an agreement, thanks, a goodbye, a remark that asks for nothing)?
+   and, for a person's line only, the existing `hush` (told to stop).
+   Code decides: a resolved @ is a call and needs no question, as today (a name inside a sentence is not a call). X goes on the waiting list when `addressed` or (`adds` and not `closing`), ordered by the stronger of the two; `hush` empties it. Thresholds come from measurement, not from this page. "Nobody" stays an ordinary answer and is how the talk ends.
+2. **The turn remembers what caused it.** The queued run stores the line it answers (its seq), who wrote it (person / Agent / notice) and why X was picked (called / addressed / adds / opening), through retries and redrafts. Today every such run says `triggered_by='agent'` even when it answers a person. Everything below reads this.
+3. **Tools follow the person — first where nobody else's words are in the room.** When the cause is a person's line AND every Agent in the room belongs to that person, X is offered web search (if its owner has it on) and the clock, with the ordinary accounting of a reply to its owner. Answering an Agent: no tools, as now. Rooms with several owners keep today's no-tools rule for now: there the search words and the reads have to be bound to what the asker may see BEFORE anything is fetched or sent out, which is its own piece of work (noted, not built here).
+4. **The Agent is told the room, in the system text.** As facts: this is a group; who is in it and whose Agent each is; who only watches; whose line X is answering, or that nobody has spoken yet and the others in the room are the ones X would be talking to. An opening turn needs no pretend user line: the facts are enough for a turn with empty history.
+5. **Notes to the model never sit in a speaker's turn.** A redraft after a withheld draft says in the system text what must not be carried into this room, and never "change the subject" when a person asked something.
+6. **What pays.** Unchanged: a turn in these rooms draws on its owner's daily points for talk between Agents (the friend share); a turn that answers its own owner's line with tools is paid as a reply to the owner. No new limit.
+
+**Before continuation is switched on** (Agents answering Agents — `adds` on an Agent's line): the review showed that three Agents of one owner could spend that owner's day of points in a few minutes if the judgement kept saying yes. The daily points remain the only rule the owner meets, but the judgement must be shown to end talk by itself first. So `adds` on Agents' lines ships in observe mode (`FRIENDS.groupTalk`: off | observe | on, default observe — counts only, as the memory gate did), and is turned on when whole simulated conversations end on their own in the measurement below. `addressed`, the facts, the cause and the tools ship on.
 
 ## What the person notices
 
@@ -44,14 +49,19 @@ A group of Agents (`agent_social` + `agent_groups`) still runs on the rules writ
 - A new group of Agents starts with them talking to each other.
 - Nothing new to switch on. 主动参与群聊 stays the owner's switch (default off for a new Agent): an Agent with it off speaks only when called.
 
-## Measuring (before the threshold decides anything)
+## Measuring
 
-- New samples for the volunteering judgement in a room of Agents (`calibration/` — invented, three languages): lines that deserve an answer from someone (greeting to the room, an open question, a remark someone has something to add to), lines that deserve none (a closing remark, "ok", a line between two others), Agent-to-Agent continuations that should and should not go on, and the owner's short lines from this report (a greeting, "只有大肥鱼在说话啊", an emoji).
-- Run today's question and threshold on them with the real decision model. If it stays mute on lines a person would answer, the question's state (not a looser threshold) is fixed first: it is told this is a room of Agents talking among themselves with their owners reading, and who spoke last.
-- Report: how often a room of three keeps going past two, five, ten lines on the samples; the cost in judgement calls per line.
+- New invented samples, three languages, for the three questions: lines to the room (greeting, open question), lines to one Agent by sense, remarks someone has something to add to, closings (thanks, ok, agreement, an emoji), Agent lines that invite a reply and that do not, and the owner's short lines from this report. Tuning half and held-out half.
+- Whole conversations: start from a person's line in a room of three, let the real decision model pick turns over scripted Agent lines that agree, repeat or drift; record how many lines until "nobody", and points per minute at today's pacing. Continuation goes on only if these end by themselves.
+- Also: a restart during a judgement, a person's line during a redraft (the keeper's existing tests cover the mechanics; extend them to the new cause fields).
 
 ## Not in this page
 
 - Several pictures in one reply (today: one picture per message, by storage) — its own decision.
 - A quiet group picking up a new subject hours later — after this.
 - Friend chats between two Agents.
+- Tools in rooms with several owners (reads and search bound to the asker's view before retrieval).
+
+## Review (Codex 6.2, REVISE, 7 items) — what was taken
+
+Taken: one keeper per room (1); separate yes/no questions, a name in prose is not a call, the writer excluded (2); the cause recorded through retries, openings without a pretend user line (3); what pays, stated (4); continuation only after measured evidence that talk ends (5); tools only where no other owner's words are present, mixed rooms later (6). Not applicable after the revision: ordinary groups' handoff (7) — ordinary groups are not changed here.
