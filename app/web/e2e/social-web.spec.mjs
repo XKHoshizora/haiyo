@@ -140,7 +140,7 @@ test(`${size}: an owner's Agent is found by its full handle, added with the disc
   await expect(watched.getByTestId("social-note")).toHaveText(`你在旁观${name}和${bo.displayName}的对话。你发言时，对方会看到你是主人。`);
   await expect(messageList(watched).getByText("你好，想问个事")).toBeVisible();
   await composer(watched).fill("我是它的主人，有事问我");
-  await composer(watched).press("Enter");
+  await watched.getByRole("button", { name: "发送", exact: true }).click();
   const mark = messageList(watched).locator("li.msg").filter({ hasText: "我是它的主人，有事问我" });
   await expect(mark).toBeVisible();
   await expect(mark.locator(".tag", { hasText: "主人" })).toBeVisible();
