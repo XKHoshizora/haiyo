@@ -42,7 +42,10 @@ async function start(kind: string) {
   });
   expect(made.status).toBe(201);
   const id = made.json.id as string;
-  if (kind === "agent_social") expect((await join(a, id)).status).toBe(200);
+  if (kind === "agent_social") {
+    expect((await join(a, id)).status).toBe(200);
+    await db.query("update agents set proactive = true where principal_id = any($1::uuid[])", [[x.id, y.id, z.id]]);
+  }
   expect(await group(a, id)).toMatchObject({ type: kind, myRole: "speaker" });
   return { a, b, x, y, z, id };
 }
@@ -124,7 +127,7 @@ it.each(kinds)("leaving my Agents in %s changes my seat once and I can watch the
   const history = (await api(app, b, "GET", `/api/conversations/${id}/messages`)).json.messages;
   expect(history.at(-1).system).toMatchObject({ event: "member_left", principalId: a.id, actorId: a.id, newCreatorId: null });
 
-  if (kind === "agent_social") judge.answer(() => ({ hush: 0, ask_0: 1, "ask_*": 0 }));
+  if (kind === "agent_social") judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1, "addressed_*": 0 }));
   expect((await say(a, id, `@${x.handle} 你怎么看？`)).status).toBe(201);
   await app.friends.idle();
   if (kind === "agent_social") {
@@ -132,7 +135,7 @@ it.each(kinds)("leaving my Agents in %s changes my seat once and I can watch the
     expect(await app.friends.tick()).toBe(1);
     // Two owners share this room. The guard also needs its answer before the worker
     // may post, unlike the single-owner examples where nobody else can learn anything.
-    judge.answer(() => ({ "ask_*": 0, "reveals_*": 0 }));
+    judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0, "reveals_*": 0 }));
   }
   gateway.reply("好。");
   expect(await app.agentWorker.runOnce()).toBe(true);
@@ -151,12 +154,12 @@ it.each(kinds)("leaving my Agents in %s changes my seat once and I can watch the
 
 it("an owner who joined an idle group can call their Agent and see one reply", async () => {
   const { a, x, id } = await start("agent_social");
-  judge.answer(() => ({ hush: 0, ask_0: 1, "ask_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1, "addressed_*": 0 }));
   expect((await say(a, id, `@${x.handle}`)).status).toBe(201);
   await app.friends.idle();
   expect((await db.query("select 1 from agent_groups where conversation_id = $1 and waiting[1] = $2", [id, x.id])).rowCount).toBe(1);
   expect(await app.friends.tick()).toBe(1);
-  judge.answer(() => ({ "ask_*": 0, "reveals_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0, "reveals_*": 0 }));
   gateway.reply("1");
   expect(await app.agentWorker.runOnce()).toBe(true);
   await app.friends.idle();

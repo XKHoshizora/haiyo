@@ -30,10 +30,10 @@ import { principalDisabledSql } from "../../principals/active.ts";
 import { handleOf } from "../../principals/store.ts";
 import { friendSpeaks, type FriendRefusal } from "../../social/friend-chat.ts";
 import { RUN_COLUMNS, toWireRun, type RunRow } from "../runs.ts";
-import { labelName, labelSafe } from "../runtime/prompt.ts";
+import { labelName, labelSafe, oneLine } from "../runtime/prompt.ts";
 import { lockAgent } from "../store.ts";
 import { continueLines } from "./continue.ts";
-import { candidates, GROUP_OPTIONS, groupQuestions, groupState, waitingAfter, type Candidate } from "./group-decision.ts";
+import { candidates, GROUP_OPTIONS, groupQuestions, groupState, decideLine, type Candidate } from "./group-decision.ts";
 import { askFriendJudge, reserveGroupJudgement } from "./judge.ts";
 import { tellFriendSpent } from "./spent.ts";
 import { friendRoom, type Queued } from "./turns.ts";
@@ -43,13 +43,14 @@ interface Member extends Candidate {
   ownerId: string;
   owner: string;
   joined: number;
+  persona: string;
 }
 
 /** One fact per Agent, in join order. A stop and the last time somebody spoke are for choosing candidates only: the system text gets
  * the public facts alone. A former stay is never counted towards how long a member has been quiet in this one. */
 export async function groupRoster(q: Queryable, id: string): Promise<Member[]> {
-  const { rows } = await q.query<Member>(
-    `select p.id, p.display_name as name, ${handleOf("p")} as handle, p.owner_id as "ownerId", o.display_name as owner,
+  const { rows } = await q.query<Member & { intro: string; field: string }>(
+    `select p.id, p.display_name as name, ${handleOf("p")} as handle, p.owner_id as "ownerId", o.display_name as owner, a.proactive, a.intro, a.field,
             (m.group_stopped or a.paused or a.deleted_at is not null or a.disabled_at is not null or a.model_source is null
               or a.producer = 'external' or ${principalDisabledSql("o")}) as unavailable,
             m.joined_seq::float8 as joined, coalesce(s.last_seq, m.joined_seq)::float8 as last
@@ -59,7 +60,22 @@ export async function groupRoster(q: Queryable, id: string): Promise<Member[]> {
          on s.sender_id = p.id and s.last_seq > m.joined_seq
       where m.conversation_id = $1 and m.left_seq is null order by m.joined_seq, m.id`, [id],
   );
-  return rows.map((m) => ({ ...m, name: labelName(m.name, m.handle), owner: labelSafe(m.owner) }));
+  // The opening judge already sees introduction and specialty (optionsFor, 200 characters). A private
+  // persona belongs only to its own speaker. Never read one for the judge, even to shorten it.
+  return rows.map(({ intro, field, ...m }) => ({
+    ...m, name: labelName(m.name, m.handle), owner: labelSafe(m.owner),
+    persona: Array.from([oneLine(intro), oneLine(field)].filter(Boolean).join("；")).slice(0, 200).join(""),
+  }));
+}
+
+/** The owner watching a group can also take a speaking seat. A person's seat, never the ownership of an Agent,
+ * tells us which it is. Keep the speakers too: they are part of the room the Agent needs to know about. */
+export async function groupPeople(q: Queryable, id: string) {
+  const { rows } = await q.query<{ name: string; watching: boolean }>(
+    `select p.display_name as name, m.role = 'observer' as watching from memberships m join principals p on p.id = m.principal_id
+      where m.conversation_id = $1 and m.left_seq is null and p.kind = 'human' order by m.joined_seq, m.id`, [id],
+  );
+  return rows.map((m) => ({ ...m, name: labelSafe(m.name) }));
 }
 
 /**
@@ -158,13 +174,13 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     const message = found.rows[0];
     if (!message) return null;
     const roster = (await groupRoster(t, id)).filter((m) => m.joined < seq);
-    return { message, roster };
+    return { message, roster, people: await groupPeople(t, id) };
   });
   if (!snapshot) return null;
   const { message, roster } = snapshot;
   const ranked = candidates(roster, message.sender, message.text, (message.mentions ?? []).map((m) => m.id));
   const spent = new Map<string, boolean>();
-  const options: Array<Member & { label: string }> = [];
+  const options: typeof ranked = [];
   const now = new Date();
   if (roster.length >= 2) {
     for (const member of ranked) {
@@ -177,8 +193,14 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   // No candidates, no transcript, no room in the bucket and a failed or partial call all reach the SAME final write.
   // Nobody new may speak in those cases. A possible stop costs the owner the list; an Agent's answer never does.
   const lines = options.length ? await continueLines(db, id, seq, config.proactive) : null;
+  // One reserved call per line. The measured x is a name. When the call asks about several, list their labels
+  // in question order in that same field. Each question names just its own X. Give namesakes the same label here.
+  const labels = new Map(options.map((m) => [m.id, m.label]));
+  const room = roster.map((m) => ({ ...m, name: labels.get(m.id) ?? m.name }));
+  const watchers = snapshot.people.filter((m) => m.watching).map((m) => m.name);
   const answers = lines && await reserveGroupJudgement(deps, message.owner, id, message.lease) === null
-    ? await askFriendJudge(deps, groupState(options, lines), groupQuestions(options, message.human))
+    ? await askFriendJudge(deps, groupState(room, watchers, lines, options.map((m) => m.label).join("、")),
+        groupQuestions(options, message.human, config.friends.groupTalk))
     : null;
   return db.tx(async (t) => {
     if (!(await lockConversation(t, id))) return null;
@@ -187,7 +209,9 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
          select 1 from messages where conversation_id = $1 and kind = 'text' and seq > $3) for update`, [id, message.lease, seq],
     );
     if (!current.rows[0]) return null;
-    const waiting = waitingAfter(options, current.rows[0].waiting, answers, message.human, config.friends.groupAt);
+    const { picks, observed } = decideLine(options, answers, message.human, config.friends);
+    if (observed) deps.log.info({ metric: "group_talk_observed", ...observed }, "possible replies to an Agent");
+    const waiting = [...new Set([...picks.map((m) => m.id), ...(message.human ? [] : current.rows[0].waiting)])];
     const written = await t.query<{ turn_at: Date | null }>(
       `with eligible as (
          select array(

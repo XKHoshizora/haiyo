@@ -53,7 +53,7 @@ export interface Judge {
    * caller reads that as "no answer"); so is a question that cannot be sent (`askable`), and a key asked again after the
    * first. Rejects with a `JudgeError` when every channel failed, and with the signal's reason when `signal` aborts.
    */
-  ask(state: string, questions: readonly Question[], signal?: AbortSignal): Promise<Map<string, Answer>>;
+  ask(state: string, questions: readonly Question[], signal?: AbortSignal, format?: "json"): Promise<Map<string, Answer>>;
 }
 
 /** The most options one choice question is sent with; one with more is not sent (`askable`). */
@@ -74,7 +74,7 @@ export function askable(q: Question): boolean {
 }
 
 /** The request's body: each question under its key, in an object with no prototype (a key is only ever a key). */
-function bodyOf(model: string, state: string, questions: readonly Question[]): string {
+function bodyOf(model: string, state: string | object, questions: readonly Question[]): string {
   const sent: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
   for (const q of questions) {
     sent[q.key] =
@@ -166,7 +166,7 @@ export function createJudge(
   }
 
   return {
-    async ask(state, questions, signal) {
+    async ask(state, questions, signal, format) {
       signal?.throwIfAborted();
       // What can be sent, each key once (the first question asked under it).
       const keys = new Set<string>();
@@ -176,7 +176,9 @@ export function createJudge(
         return true;
       });
       if (sendable.length === 0) return new Map();
-      const body = bodyOf(config.model, state, sendable);
+      // The group bench used a JSON object as state. All existing callers send strings, including transcripts
+      // which happen to be valid JSON. Only an explicit request may change their wire representation.
+      const body = bodyOf(config.model, format === "json" ? JSON.parse(state) : state, sendable);
       let failure: JudgeFailure = "network";
       let sent = false;
       let busy = false;

@@ -22,7 +22,7 @@ let n = 0;
 async function group(paid = false) {
   const a = await signUp(app, `gma${++n}`), b = await signUp(app, `gmb${++n}`);
   await befriend(app, a, b);
-  const agent = (who: Actor) => mustCreateAgent(app, who, { handle: `gmember${++n}`, name: `成员${n}`, model: { source: "site", id: paid && who === a ? "thinker" : "fast" } });
+  const agent = (who: Actor) => mustCreateAgent(app, who, { handle: `gmember${++n}`, name: `成员${n}`, proactive: true, model: { source: "site", id: paid && who === a ? "thinker" : "fast" } });
   const x = await agent(a), y = await agent(b);
   const f = await api(app, a, "POST", "/api/agent-friends", { agentId: x.id, with: y.id });
   // That friendship owes a hello. Here it must not be the turn we are testing.
@@ -46,10 +46,10 @@ const eventCount = async (id: string, event: string) => (await db.query("select 
 it("one call is charged to the writer's owner, each Agent answers once at its own owner's expense and the far fuse announces itself once", async () => {
   const { a, b, x, y, id } = await group();
   const calls = judge.calls.length;
-  judge.answer(() => ({ hush: 0, ask_0: 0.7, ask_1: 0.9 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 0.7, addressed_1: 0.9 }));
   await say(a, id);
   expect((await row(id)).waiting).toEqual([y.id, x.id]);
-  judge.answer(() => ({ ask_0: 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, addressed_0: 0 }));
   await run("赞成。");
   expect((await row(id)).waiting).toEqual([x.id]);
   expect(judge.calls.length - calls).toBe(2);
@@ -59,22 +59,22 @@ it("one call is charged to the writer's owner, each Agent answers once at its ow
   expect(await eventCount(id, "agent_group_fused")).toBe(1);
   expect(await app.friends.tick()).toBe(0);
   expect((await db.query("select owner_id from agent_runs where conversation_id = $1 and lane = 'proactive' and caller_id is null and friendship_id is null and agent_group_revision is not null order by created_at", [id])).rows.map((r) => r.owner_id)).toEqual([b.id, a.id]);
-  judge.answer(() => ({ hush: 1, ask_0: 1, ask_1: 1 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 1, addressed_0: 1, addressed_1: 1 }));
   await say(b, id);
   expect(await row(id)).toMatchObject({ fused: false, waiting: [] });
 });
 
 it("two workers cannot queue two replies, an interjection cancels the turn, and a stop excludes only that Agent", async () => {
   const { a, b, x, y, id } = await group();
-  judge.answer(() => ({ hush: 0, ask_0: 1, ask_1: 1 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1, addressed_1: 1 }));
   await say(a, id);
   expect((await Promise.all([app.friends.tick(), app.friends.tick()])).sort()).toEqual([0, 1]);
-  judge.answer(() => ({ hush: 1, ask_0: 1, ask_1: 1 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 1, addressed_0: 1, addressed_1: 1 }));
   await say(b, id);
   expect((await row(id)).waiting).toEqual([]);
   expect((await db.query("select status from agent_runs where conversation_id = $1", [id])).rows).toEqual([{ status: "cancelled" }]);
   await api(app, a, "PUT", `/api/agent-groups/${id}/members/${x.id}/pause`, { paused: true });
-  judge.answer(() => ({ hush: 0, ask_0: 1 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1 }));
   await say(a, id);
   expect((await row(id)).waiting).toEqual([y.id]);
   await api(app, b, "DELETE", `/api/agent-groups/${id}/members/${y.id}`);
@@ -84,7 +84,7 @@ it("two workers cannot queue two replies, an interjection cancels the turn, and 
 
 it.each(["revision", "stop", "fuse"])("a queued turn is checked again before the model is called when the group has changed (%s)", async (what) => {
   const { a, x, id } = await group();
-  judge.answer(() => ({ hush: 0, ask_0: 1, ask_1: 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1, addressed_1: 0 }));
   await say(a, id);
   expect(await app.friends.tick()).toBe(1);
   const before = gateway.calls.length;
@@ -99,7 +99,7 @@ it.each(["revision", "stop", "fuse"])("a queued turn is checked again before the
 
 it.each(["revision", "leave", "pause", "interject"])("a change while drafting leaves no post for the old audience (%s)", async (change) => {
   const { a, b, x, y, id } = await group();
-  judge.answer(() => ({ hush: 0, ask_0: 1, ask_1: 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1, addressed_1: 0 }));
   await say(a, id);
   expect(await app.friends.tick()).toBe(1);
   const hold = gateway.hang();
@@ -109,7 +109,7 @@ it.each(["revision", "leave", "pause", "interject"])("a change while drafting le
   if (change === "leave") await api(app, b, "DELETE", `/api/agent-groups/${id}/members/${y.id}`);
   if (change === "pause") await api(app, a, "PUT", `/api/agent-groups/${id}/members/${x.id}/pause`, { paused: true });
   if (change === "interject") {
-    judge.answer(() => ({ hush: 1, ask_0: 0, ask_1: 0 }));
+    judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 1, addressed_0: 0, addressed_1: 0 }));
     await say(b, id);
   }
   hold.release("好的。");
@@ -123,9 +123,9 @@ it("an Agent joining again gets only the new stay's history with the roster, no 
   await api(app, a, "POST", `/api/conversations/${id}/messages`, { text: "旧消息", clientTxn: "oldstay" });
   await app.friends.idle();
   await api(app, a, "POST", `/api/agent-groups/${id}/members`, { memberIds: [y.id] });
-  judge.answer(() => ({ hush: 0, ask_0: 0, ask_1: 1 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 0, addressed_1: 1 }));
   await say(a, id);
-  judge.answer(() => ({ ask_0: 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, addressed_0: 0 }));
   await run("好。");
   const call = gateway.calls.at(-1)!;
   expect(JSON.stringify(call.messages).includes("旧消息")).toBe(false);
@@ -137,7 +137,7 @@ it("an Agent joining again gets only the new stay's history with the roster, no 
 
 it("a pair spending the last of a share excludes its owner from group candidates, and a spent head gives way to the next", async () => {
   const { a, b, x, y, chat, id, pair } = await group();
-  judge.answer(() => ({ hush: 0, ask_0: 1, ask_1: 1 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1, addressed_1: 1 }));
   await say(a, id);
   const paid = await paidReply(db, { agentId: x.id, ownerId: a.id, conversationId: chat, lane: "proactive", micro: 150_000_000n });
   await db.query("update agent_runs set friendship_id = $2, friendship_revision = 1 where id = $1", [paid, pair]);
@@ -146,7 +146,7 @@ it("a pair spending the last of a share excludes its owner from group candidates
   expect(await eventCount(x.conversationId, "friend_share_reached")).toBe(1);
   expect((await row(id)).waiting).toEqual([y.id]);
   await say(b, id);
-  expect(judge.calls.at(-1)!.questions.map((q) => q.key)).toEqual(["hush", "ask_0"]);
+  expect(judge.calls.at(-1)!.questions.map((q) => q.key)).toEqual(["hush", "addressed_0", "adds_0", "closing"]);
   expect((await row(id)).waiting).toEqual([y.id]);
 });
 
@@ -186,7 +186,7 @@ it("a late judgement cannot put its answer back after another owner has written,
 it("the writer pays for asking and only the answering Agent's owner pays for checking a line against private facts", async () => {
   const { a, b, id } = await group();
   await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [b.id, "下周去外地见客户"]);
-  judge.answer(() => ({ hush: 0, ask_0: 0, ask_1: 1, "reveals_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 0, addressed_1: 1, "reveals_*": 0 }));
   await say(a, id);
   await run("好。");
   const usage = async (owner: Actor) => (await db.query(
@@ -200,7 +200,7 @@ it("the writer pays for asking and only the answering Agent's owner pays for che
 it("a private date is held twice, the only redraft has no tool or private note, and only the owner is told", async () => {
   const { a, x, id } = await group();
   await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [a.id, "5月2日去医院复查"]);
-  judge.answer(() => ({ hush: 0, ask_0: 1, ask_1: 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1, addressed_1: 0 }));
   await say(a, id);
   await run("5月2日去医院复查");
   expect((await row(id)).redraft).toBe(true);
@@ -233,7 +233,7 @@ it("settled charges, own keys, reservations and the single active place are shar
 // and a check of the wake-up alone misses a second run for the very Agent that just failed.
 async function bothAsked(paid = false) {
   const g = await group(paid);
-  judge.answer(() => ({ hush: 0, ask_0: 1, ask_1: 1 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1, addressed_1: 1 }));
   await say(g.a, g.id);
   expect((await row(g.id)).waiting).toEqual([g.x.id, g.y.id]);
   expect(await app.friends.tick()).toBe(1);
@@ -241,7 +241,7 @@ async function bothAsked(paid = false) {
 }
 
 async function answersAlone(id: string, speaker: string) {
-  judge.answer(() => ({ "ask_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
   await run("好。");
   const sent = await db.query(
     `select m.sender_id from messages m join principals p on p.id = m.sender_id
@@ -303,7 +303,7 @@ it("the first guard hit leaves the same Agent first and a clean redraft pays onl
   gateway.reply("5月2日去医院复查");
   await app.agentWorker.runOnce();
   expect(await row(id)).toMatchObject({ redraft: true, waiting: [x.id, y.id] });
-  judge.answer(() => ({ "ask_*": 0, "reveals_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0, "reveals_*": 0 }));
   await run("好。");
   expect(await row(id)).toMatchObject({ redraft: false, waiting: [y.id] });
   await answersAlone(id, y.id);
@@ -344,7 +344,7 @@ it.each(["failed", "partial", "refused"])("an owner's possible stop discards eve
   const limit = friends.judgePerOwnerDay;
   try {
     if (why === "refused") friends.judgePerOwnerDay = 1;
-    judge.answer(() => why === "failed" ? new Error("down") : { "ask_*": 1 });
+    judge.answer(() => why === "failed" ? new Error("down") : { "addressed_*": 1 });
     await say(a, id);
     expect((await row(id)).waiting).toEqual([]);
     expect(await app.friends.tick()).toBe(0);
@@ -356,7 +356,7 @@ it.each(["failed", "partial", "refused"])("an owner's possible stop discards eve
 it("a queued run survives recovery and still answers before the next Agent", async () => {
   const { y, id } = await bothAsked();
   expect(await recoverRuns(app.deps.db, app.deps.config, app.log)).toBe(0);
-  judge.answer(() => ({ "ask_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
   gateway.reply("好。");
   expect(await app.agentWorker.runOnce()).toBe(true);
   await app.friends.idle();
@@ -367,7 +367,7 @@ it.each(["lost", "posted", "withheld"])("a recovered turn respects the decision 
   const { a, x, y, id } = await bothAsked();
   const ticket = (await app.agentPort.claimNext())!;
   if (how === "withheld") await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [a.id, "5月2日去医院复查"]);
-  judge.answer(() => ({ "ask_*": 0, "reveals_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0, "reveals_*": 0 }));
   if (how !== "lost") {
     await app.agentPort.begin(ticket);
     expect(await app.agentPort.post(ticket, { text: how === "posted" ? "好。" : "5月2日去医院复查", reasoning: "", stopped: false, truncated: false }))
@@ -388,17 +388,17 @@ it.each(["said", "posted"] as const)("a restart between commit and the worker's 
   const calls = judge.calls.length;
   const lost = vi.spyOn(app.friends, which).mockImplementationOnce(() => {});
   try {
-    judge.answer(() => ({ hush: 0, ask_0: 1, ask_1: 1 }));
+    judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1, addressed_1: 1 }));
     await say(a, id);
     if (which === "posted") {
-      judge.answer(() => ({ "ask_*": 0 }));
+      judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
       await run("好。");
     }
     expect(lost).toHaveBeenCalledTimes(1);
   } finally {
     lost.mockRestore();
   }
-  judge.answer(() => ({ hush: 0, ask_0: 0, ask_1: 1 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 0, addressed_1: 1 }));
   await app.friends.tick();
   await app.friends.idle();
   expect(judge.calls.length - calls).toBe(which === "said" ? 1 : 2);
@@ -421,7 +421,7 @@ it("a restart during a judgement reuses its reservation and an old response cann
     return new Map();
   });
   try {
-    judge.answer(() => ({ hush: 0, ask_0: 0, ask_1: 1 }));
+    judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 0, addressed_1: 1 }));
     await api(app, a, "POST", `/api/conversations/${id}/messages`, { text: "大家怎么看？", clientTxn: "restart" });
     await begun;
     await app.friends.tick();
@@ -463,14 +463,14 @@ it.each(["friend_run", "visitor"])("an owner's fifty older groups cannot hide a 
        values ('reply', $1, $2, $3, 'queued', 'others', 0)`, [chat, x.id, a.id],
     );
   }
-  judge.answer(() => ({ hush: 0, ask_0: 0, ask_1: 1 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 0, addressed_1: 1 }));
   await say(a, id);
   expect(await app.friends.tick()).toBe(why === "friend_run" ? 2 : 1);
   expect((await db.query("select agent_id from agent_runs where conversation_id = $1 and status = 'queued'", [id])).rows).toEqual([{ agent_id: y.id }]);
 });
 
 async function addMember(a: Actor, id: string) {
-  const z = await mustCreateAgent(app, a, { handle: `gmember${++n}`, name: `成员${n}`, model: { source: "site", id: "fast" } });
+  const z = await mustCreateAgent(app, a, { handle: `gmember${++n}`, name: `成员${n}`, proactive: true, model: { source: "site", id: "fast" } });
   expect((await api(app, a, "POST", `/api/agent-groups/${id}/members`, { memberIds: [z.id] })).status).toBe(200);
   return z;
 }
@@ -482,7 +482,7 @@ it.each(["pull", "leave", "remove", "delete", "delete speaker", "rename"])("the 
   const fuse = friends.fuse;
   friends.fuse = 200;
   try {
-    judge.answer(() => ({ hush: 0, "ask_*": 1 }));
+    judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, "addressed_*": 1 }));
     await say(a, id);
     expect(await app.friends.tick()).toBe(1);
     const gate = gateway.hang();
@@ -502,7 +502,7 @@ it.each(["pull", "leave", "remove", "delete", "delete speaker", "rename"])("the 
       else expect((await api(app, what === "leave" ? b : a, "DELETE", `/api/agent-groups/${id}/members/${y.id}`)).status).toBe(200);
       owed = [x.id, z.id];
     }
-    judge.answer(() => ({ "ask_*": 0 }));
+    judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
     gate.release("好。");
     await drafting;
     await app.friends.idle();
@@ -534,7 +534,7 @@ it("a change of audience does not buy the first Agent a second redraft", async (
 it.each(["stop", "leave", "pull", "disable"])("a change while an Agent's line is being judged cannot release a later speaker early (%s)", async (what) => {
   const { a, b, x, y, id } = await group();
   const z = await addMember(a, id);
-  judge.answer(() => ({ hush: 0, "ask_*": 1 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, "addressed_*": 1 }));
   await say(a, id);
   expect(await app.friends.tick()).toBe(1);
   let started!: () => void, release!: () => void;
@@ -600,7 +600,7 @@ it("a pause racing deletion with a queued turn cannot leave either group waiting
   const z = await addMember(a, id);
   const other = await api(app, a, "POST", "/api/conversations", { title: "g", memberIds: [], agentIds: [x.id, y.id, z.id] });
   expect(other.status).toBe(201);
-  judge.answer(() => ({ hush: 0, "ask_*": 1 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, "addressed_*": 1 }));
   await say(a, id);
   await say(a, other.json.id);
   expect(await app.friends.tick()).toBe(1);
@@ -618,9 +618,9 @@ it("a question to a spent Agent alone rests, even when another Agent is free", a
   const { a, b, x, id, chat, pair } = await group();
   const paid = await paidReply(db, { agentId: x.id, ownerId: a.id, conversationId: chat, lane: "proactive", micro: 150_000_000n });
   await db.query("update agent_runs set friendship_id = $2, friendship_revision = 1 where id = $1", [paid, pair]);
-  judge.answer(() => ({ hush: 0, ask_0: 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 0 }));
   await say(b, id, `@${x.handle} 你怎么看？`);
-  expect(judge.calls.at(-1)!.questions.map((q) => q.key)).toEqual(["hush", "ask_0"]);
+  expect(judge.calls.at(-1)!.questions.map((q) => q.key)).toEqual(["hush", "addressed_0", "adds_0", "closing"]);
   expect(await eventCount(id, "friend_idle")).toBe(1);
   expect((await row(id)).waiting).toEqual([]);
   expect(await app.friends.tick()).toBe(0);
@@ -669,7 +669,7 @@ it("a question already being judged survives a pull but a new stay cannot inheri
     release();
     await writing;
     expect((await row(id)).waiting).toEqual([x.id, z.id]);
-    judge.answer(() => ({ "ask_*": 0 }));
+    judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
     await run("好。");
     await answersAlone(id, z.id);
   } finally {
@@ -681,7 +681,7 @@ it("a question already being judged survives a pull but a new stay cannot inheri
 it("taking out all of one owner's Agents at once leaves the other owner's answers due in their old order", async () => {
   const { a, b, x, y, id } = await group();
   const third = await addMember(a, id), fourth = await addMember(b, id);
-  judge.answer(() => ({ hush: 0, "ask_*": 1 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, "addressed_*": 1 }));
   await say(a, id);
   expect((await row(id)).waiting).toEqual([x.id, y.id, third.id, fourth.id]);
   expect(await app.friends.tick()).toBe(1);
@@ -690,7 +690,7 @@ it("taking out all of one owner's Agents at once leaves the other owner's answer
   const leaving = { ownerId: a.id };
   await db.tx(async (t) => leaveAgentGroups(t, leaving, await lockGroupsForDeletion(t, leaving)));
   expect((await row(id)).waiting).toEqual([y.id, fourth.id]);
-  judge.answer(() => ({ "ask_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
   await run("好。");
   await answersAlone(id, fourth.id);
 });

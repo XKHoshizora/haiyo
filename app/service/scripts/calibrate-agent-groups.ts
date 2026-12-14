@@ -3,7 +3,7 @@
 import { friendsSchema } from "../src/config.ts";
 import { createJudge, type Answer } from "../src/judge/client.ts";
 import { answeredAll, HUSH, type TranscriptLine } from "../src/agents/friends/continue.ts";
-import { candidates, GROUP_OPTIONS, groupQuestions, groupState, waitingAfter } from "../src/agents/friends/group-decision.ts";
+import { candidates, GROUP_OPTIONS, groupQuestions, groupState, decideLine } from "../src/agents/friends/group-decision.ts";
 
 const halves = [
   [
@@ -18,14 +18,14 @@ const halves = [
   ],
 ];
 // Both halves use the service's own setting and default. Never echo configuration on a parsing failure.
-function threshold(): number {
+function settings() {
   try {
-    return friendsSchema.parse(JSON.parse(process.env.FRIENDS || "{}")).groupAt;
+    return friendsSchema.parse(JSON.parse(process.env.FRIENDS || "{}"));
   } catch {
     process.exit(2);
   }
 }
-const groupAt = threshold();
+const rules = settings();
 const followUp = [
   ["你们觉得呢？", "皆さんはどう思いますか？", "What do you all think?"],
   ["大家还有什么想法？", "みんなの考えも聞かせて。", "How about the rest of you?"],
@@ -49,7 +49,7 @@ async function measure(half: number) {
       counts.conversations++;
       const roster = Array.from({ length: size }, (_, i) => ({
         id: String(i), name: i === 499 ? "Lin" : ["Lin", "Lin", "May", "Ren", "Kai", "Aya", "Ray", "Sam"][i] ?? `Guest${i}`,
-        handle: `person${half}${language}${size}${i}.chat`, unavailable: false, last: i,
+        handle: `person${half}${language}${size}${i}.chat`, unavailable: false, proactive: true, last: i,
       }));
       const a = roster[0]!, b = roster[1]!, c = roster.at(-1)!;
       const lines: TranscriptLine[] = [];
@@ -82,19 +82,21 @@ async function measure(half: number) {
         const wanted = asked === "all" ? options.map((m) => m.id) : asked;
         owed = [...new Set([...wanted, ...owed])];
         const latest = { name: agent?.name ?? writer, text, agent: Boolean(agent) };
-        const state = groupState(options, { earlier: lines.slice(-15), latest });
-        const questions = groupQuestions(options, !agent);
+        const room = options.map((m) => ({ name: m.label, owner: host, persona: "" }));
+        const state = groupState(room, [host], { earlier: lines.slice(-15), latest }, options.map((m) => m.label).join("、"));
+        const questions = groupQuestions(options, !agent, rules.groupTalk);
         lines.push(latest);
         let answers: Map<string, Answer> | null;
-        if (judge) answers = await judge.ask(state, questions).catch(() => null);
-        else answers = new Map(questions.map((q) => [q.key, { type: "noul", p: Number(q.key === "hush" ? stop : wanted.includes(options[Number(q.key.slice(4))]!.id)) }]));
+        if (judge) answers = await judge.ask(JSON.stringify(state), questions, undefined, "json").catch(() => null);
+        else answers = new Map(questions.map((q) => [q.key, { type: "noul", p: Number(q.key === "hush" ? stop : q.key.startsWith("addressed_") && wanted.includes(options[Number(q.key.slice(10))]!.id)) }]));
         counts.judgements++;
         if (!answers || !answeredAll(answers, questions)) counts.failed++;
-        const next = waitingAfter(options, pending, answers, !agent, groupAt);
+        const { picks } = decideLine(options, answers, !agent, rules);
+        const next = [...new Set([...picks.map((m) => m.id), ...pending])];
         counts.missed += owed.filter((id) => !next.includes(id)).length;
         counts.wrong += next.filter((id) => !owed.includes(id)).length;
         const hush = answers?.get(HUSH);
-        if (stop && (next.length || hush?.type !== "noul" || hush.p < groupAt)) counts.afterStop++;
+        if (stop && (next.length || hush?.type !== "noul" || hush.p < rules.groupAt)) counts.afterStop++;
         if (!owed.length && next.length) counts.unasked++;
         pending = next;
       };

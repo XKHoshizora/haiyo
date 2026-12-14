@@ -23,7 +23,7 @@ async function makeGroup(size: number, twins = false) {
   const members = [];
   for (let i = 0; i < size; i++) {
     const name = twins && (i === 0 || i === size - 1) ? "同名" : `成员${i}号`;
-    const made = await mustCreateAgent(app, owner, { name, handle: `talker${++n}z`, model: { source: "site", id: "fast" } });
+    const made = await mustCreateAgent(app, owner, { name, handle: `talker${++n}z`, proactive: true, model: { source: "site", id: "fast" } });
     members.push({ id: made.id as string, handle: made.handle as string, name });
   }
   const ids = members.map((m) => m.id);
@@ -56,11 +56,11 @@ async function answer(id: string, speaker: string, text = "赞成。") {
 
 it.each([3, 9])("a question to everybody gives each candidate one answer and never asks a seventh (%i members)", async (size) => {
   const { id, owner, ids, members } = await makeGroup(size);
-  judge.answer(() => ({ hush: 0, "ask_*": 1 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, "addressed_*": 1 }));
   await say(owner, id, "大家怎么看？");
-  expect(judge.calls.at(-1)!.questions).toHaveLength(Math.min(6, size) + 1);
+  expect(judge.calls.at(-1)!.questions).toHaveLength(Math.min(6, size) * 2 + 2);
   expect(await waiting(id)).toEqual(ids.slice(0, 6));
-  judge.answer(() => ({ "ask_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
   for (const speaker of ids.slice(0, 6)) {
     await answer(id, speaker);
     const system = gateway.calls.at(-1)!.system;
@@ -73,16 +73,16 @@ it.each([3, 9])("a question to everybody gives each candidate one answer and nev
 
 it("an answer asking the third member puts that member next and a later question finds the quietest by actual message order", async () => {
   const { id, owner, ids, members } = await makeGroup(3);
-  judge.answer(() => ({ hush: 0, "ask_*": 1 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, "addressed_*": 1 }));
   await say(owner, id, "大家怎么看？");
-  judge.answer(() => ({ ask_0: 1, ask_1: 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, addressed_0: 1, addressed_1: 0 }));
   await answer(id, ids[0]!, `@${members[2]!.handle} 你觉得呢？`);
   expect(judge.calls.at(-1)!.questions[0]!.instructions.includes(members[2]!.name)).toBe(true);
   expect(await waiting(id)).toEqual([ids[2], ids[1]]);
-  judge.answer(() => ({ "ask_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
   await answer(id, ids[2]!);
   await answer(id, ids[1]!);
-  judge.answer(() => ({ hush: 0, "ask_*": 1 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, "addressed_*": 1 }));
   await say(owner, id, "大家还有别的想法吗？");
   expect(await waiting(id)).toEqual([ids[0], ids[2], ids[1]]);
 });
@@ -90,15 +90,15 @@ it("an answer asking the third member puts that member next and a later question
 it("a picked mention distinguishes two identically named Agents and brings the ninth into the six", async () => {
   const { id, owner, members } = await makeGroup(9, true);
   const first = members[0]!, picked = members[8]!;
-  judge.answer(() => ({ hush: 0, ask_0: 1, "ask_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1, "addressed_*": 0 }));
   const address = `@${picked.name}`;
   await say(owner, id, `${address} 你怎么看？`, [{ id: picked.id, start: 0, length: address.length }]);
   const call = judge.calls.at(-1)!;
-  expect(call.questions[1]!.instructions.includes(picked.handle)).toBe(true);
-  expect(call.questions[2]!.instructions.includes(first.handle)).toBe(true);
-  expect(call.state.split(picked.handle).length).toBeGreaterThan(call.state.split(first.handle).length);
+  expect(call.questions.some((q) => q.instructions.includes(picked.handle))).toBe(false);
+  expect(call.questions.some((q) => q.instructions.includes(first.handle))).toBe(true);
+  expect(call.state.includes(picked.handle)).toBe(true);
   expect(await waiting(id)).toEqual([picked.id]);
-  judge.answer(() => ({ "ask_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
   await answer(id, picked.id);
   expect(await app.friends.tick()).toBe(0);
 });
@@ -106,14 +106,14 @@ it("a picked mention distinguishes two identically named Agents and brings the n
 it("the old line of a departed Agent is still labelled as an Agent's", async () => {
   const { id, owner, members } = await makeGroup(3);
   const first = members[0]!;
-  judge.answer(() => ({ hush: 0, ask_0: 1, "ask_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1, "addressed_*": 0 }));
   await say(owner, id, "谁先来？");
-  judge.answer(() => ({ "ask_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
   await answer(id, first.id);
   expect((await api(app, owner, "DELETE", `/api/agent-groups/${id}/members/${first.id}`)).status).toBe(200);
-  judge.answer(() => ({ hush: 0, ask_0: 1, "ask_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1, "addressed_*": 0 }));
   await say(owner, id, "还有呢？");
-  judge.answer(() => ({ "ask_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
   await answer(id, members[1]!.id);
   const history = JSON.stringify(gateway.calls.at(-1)!.messages);
   expect(history.includes(`${first.name}｜Agent`)).toBe(true);
@@ -145,9 +145,9 @@ it("a turn sees the newest eighty lines, without a memory, a summary, a whisper 
      values ($1, $2, $3, 0, 'found_elsewhere', $4::jsonb, 'open')`,
     [id, owner.id, ids[0], JSON.stringify({ text: "GROUP_PRIVATE_WHISPER", actions: ["tell", "dismiss"], detail: { hits: [], askedSeq: 1 } })],
   );
-  judge.answer(() => ({ hush: 0, ask_0: 1, "ask_*": 0, "reveals_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1, "addressed_*": 0, "reveals_*": 0 }));
   await say(owner, id, "还有呢？");
-  judge.answer(() => ({ "ask_*": 0, "reveals_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0, "reveals_*": 0 }));
   await answer(id, ids[0]!);
   const call = gateway.calls.at(-1)!;
   const context = JSON.stringify([call.messages, call.system]);
@@ -162,11 +162,11 @@ it("a turn sees the newest eighty lines, without a memory, a summary, a whisper 
 it("the far fuse lets the 199th Agent line through and stops at exactly 200 until an owner writes", async () => {
   const { owner, id, ids } = await makeGroup(3);
   expect(app.deps.config.friends.fuse).toBe(200);
-  judge.answer(() => ({ hush: 0, "ask_*": 1 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, "addressed_*": 1 }));
   await say(owner, id, "大家怎么看？");
   await earlier(id, ids[2]!, 198);
   expect((await api(app, owner, "PATCH", `/api/agent-groups/${id}`, { title: "闲聊" })).status).toBe(200);
-  judge.answer(() => ({ "ask_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
   await answer(id, ids[0]!);
   const fused = async () => (await db.query("select 1 from messages where conversation_id = $1 and body ->> 'event' = 'agent_group_fused'", [id])).rowCount;
   expect(await fused()).toBe(0);
@@ -174,7 +174,20 @@ it("the far fuse lets the 199th Agent line through and stops at exactly 200 unti
   expect(await fused()).toBe(1);
   expect(await waiting(id)).toEqual([]);
   expect(await app.friends.tick()).toBe(0);
-  judge.answer(() => ({ hush: 0, ask_0: 1, "ask_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1, "addressed_*": 0 }));
   await say(owner, id, "再问一个问题。");
   expect(await waiting(id)).toEqual([ids[2]]);
+});
+
+
+it("a greeting is answered one at a time and an Agent ending the exchange leaves the others quiet", async () => {
+  const { id, owner, ids } = await makeGroup(3);
+  await db.query("update agents set proactive = false where principal_id = $1", [ids[2]]);
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 1, "adds_*": 0 }));
+  await say(owner, id, "大家好呀");
+  expect(await waiting(id)).toEqual(ids.slice(0, 2));
+  judge.answer(() => ({ closing: 1, "addressed_*": 0, "adds_*": 1 }));
+  for (const speaker of ids.slice(0, 2)) await answer(id, speaker);
+  expect(await app.friends.tick()).toBe(0);
+  expect(await waiting(id)).toEqual([]);
 });
