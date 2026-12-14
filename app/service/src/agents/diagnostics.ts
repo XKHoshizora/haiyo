@@ -42,8 +42,12 @@ function consistent(r: Omit<z.infer<typeof fields>, "version">): boolean {
 // guessed answer to an old record or allow a newer field on an older version: all shapes stay closed.
 const second = fields.extend({ version: z.literal(2), window_retry: z.boolean() });
 const third = second.extend({ version: z.literal(3), floor_kept: z.boolean() });
-export const runDiagnostics = third.extend({ version: z.literal(4), gist_outcome: z.enum(["made", "no_allowance", "busy", "failed", "timeout"]).nullable() }).refine(consistent);
-export const storedDiagnostics = z.union([runDiagnostics, third.refine(consistent), second.refine(consistent), fields.refine(consistent)]);
+const fourth = third.extend({ version: z.literal(4), gist_outcome: z.enum(["made", "no_allowance", "busy", "failed", "timeout"]).nullable() });
+export const runDiagnostics = fourth.extend({
+  version: z.literal(5),
+  reasoning_basis: z.enum(["site", "saved", "catalogue", "default"]).nullable(),
+}).refine((r) => consistent(r) && (r.reasoning_basis !== null) === (r.reasoning_sent !== null));
+export const storedDiagnostics = z.union([runDiagnostics, fourth.refine(consistent), third.refine(consistent), second.refine(consistent), fields.refine(consistent)]);
 export type StoredDiagnostics = z.infer<typeof storedDiagnostics>;
 export type RunDiagnostics = z.infer<typeof runDiagnostics>;
 
@@ -51,9 +55,9 @@ export type RunDiagnostics = z.infer<typeof runDiagnostics>;
  * An owner can stop the reply between admission and its first call. Even zero tools or rounds would claim
  * something about a call that never took place. Only the worker opening the stream can fill those fields in.
  */
-export function diagnosticsOf(plan: Omit<RunDiagnostics, "version" | "gist_outcome" | "window_retry" | "reasoning_sent" | "shown_entries" | "tools_offered" | "drawing" | "tool_rounds" | "forced_final" | "plain_fallback">): RunDiagnostics {
+export function diagnosticsOf(plan: Omit<RunDiagnostics, "version" | "gist_outcome" | "window_retry" | "reasoning_sent" | "reasoning_basis" | "shown_entries" | "tools_offered" | "drawing" | "tool_rounds" | "forced_final" | "plain_fallback">): RunDiagnostics {
   return {
-    version: 4,
+    version: 5,
     gist_outcome: null,
     floor_kept: plan.floor_kept,
     window_retry: false,
@@ -63,6 +67,7 @@ export function diagnosticsOf(plan: Omit<RunDiagnostics, "version" | "gist_outco
     thinking_allowance: plan.thinking_allowance,
     reasoning_asked: plan.reasoning_asked,
     reasoning_sent: null,
+    reasoning_basis: null,
     system_tokens: plan.system_tokens,
     history_budget: plan.history_budget,
     tool_reservation: plan.tool_reservation,

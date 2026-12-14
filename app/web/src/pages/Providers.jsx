@@ -1,13 +1,13 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
-import { modelLevels } from "../data/model.js";
+import { MODEL_LEVELS, modelLevels, providerAbilities } from "../data/model.js";
 import { Btn, Field, Modal, Notice, Reason, Tag, focusInvalid } from "../ui/primitives.jsx";
 import { isEnter } from "../ui/keys.js";
 import { ChevronDown, ChevronLeft, Plus, Search } from "../icons.js";
 import { refusalText, settled, useAction } from "./useAction.js";
 import { forgetDraft, peekDraft, saveDraft } from "../data/drafts.js";
 import { useUp } from "../state/appHistory.js";
-import { levelLabel } from "./ModelPicker.jsx";
+import { levelLabel, sendableLevels, unlistedLevels } from "./ModelPicker.jsx";
 import { LabLogo, labOfModel } from "../ui/LabLogo.jsx";
 import { brandOfProvider } from "../ui/modelBrands.js";
 import { ModelMarks, abilityMarks, reportedOf } from "../ui/ModelMarks.jsx";
@@ -245,11 +245,8 @@ const contextProblem = (text) => {
 };
 
 /**
- * A model of the provider as the form holds it: the context as text ("" means automatic sizing), `levels` the
- * thinking levels it is offered with (null: every level), `reported` the levels the catalogue lists for it (what `levels` goes back to: the service
- * reads them beside the stored `levels`, `reportedLevels`, so the way back is there after a save too; null for a model the catalogue does not
- * know, whose levels its owner ticks one by one — its saved levels are its owner's word, never shown as the catalogue's), and `tools` whether its replies may be offered tools as its entry says it
- * (undefined: it says nothing — not known yet, so they are; the service may set it false when the model turns out unable).
+ * A blank context, an absent boolean and null levels each mean automatic. Carry the current answers beside
+ * them so a change to another row or a trip through 同步模型 never saves what the owner merely saw.
  * `loadedTools` is that `tools` as the form read it (absent when the entry said nothing), never changed afterwards: `tools` is sent only
  * when it differs from it (`wireModel`).
  * It also carries what the catalogue reports of the model (`reportedOf`: `reportedTools` and what it takes and answers with),
@@ -258,13 +255,14 @@ const contextProblem = (text) => {
  */
 const formModel = (m) => ({
   name: m.name,
-  vision: Boolean(m.vision),
-  pdf: Boolean(m.pdf),
-  reasoning: Boolean(m.reasoning),
+  vision: m.vision,
+  pdf: m.pdf,
+  reasoning: m.reasoning,
+  automaticAbilities: m.automaticAbilities,
   context: Number.isFinite(m.contextTokens) ? String(m.contextTokens) : "",
   automatic: m.contextTokens == null ? m.effectiveContextTokens : undefined,
-  levels: m.reasoning ? modelLevels(m.reasoningLevels) : null,
-  reported: m.reasoning ? modelLevels(m.reportedLevels) : null,
+  levels: modelLevels(m.reasoningLevels),
+  reported: modelLevels(m.reportedLevels),
   ...(typeof m.tools === "boolean" ? { tools: m.tools, loadedTools: m.tools } : {}),
   ...reportedOf(m),
   // What replies through its interface learned of tools (design §8, read-only, never sent): beside the owner's `tools`, which wins.
@@ -287,7 +285,7 @@ const ownChoice = (m) => (m.interfaceBy === "owner" && typeof m.interface === "s
 /** A model new to the form (typed by hand, or from the list): 自动, and nothing said yet of how it is called. */
 const NEW_MODEL_ROUTE = { iface: null, loadedIface: null, route: null };
 /**
- * As it is sent: the flags always, the context only when one is given, the levels only on a model that reasons, and `tools`
+ * As it is sent: only choices for the flags, context and levels (even a level list now inactive), and `tools`
  * ONLY when its owner's click left it other than the form loaded it (`loadedTools`). A stored true or false that was not
  * touched — or was clicked and clicked back — is not sent: left out, the service keeps what it has, so a page left open can
  * never write the value it read over one the service learned since (a model found unable, or able). Never because the
@@ -297,11 +295,11 @@ const wireModel = (m) => {
   const n = contextNumber(m.context);
   return {
     name: m.name,
-    vision: m.vision,
-    pdf: m.pdf,
-    reasoning: m.reasoning,
+    ...(typeof m.vision === "boolean" ? { vision: m.vision } : {}),
+    ...(typeof m.pdf === "boolean" ? { pdf: m.pdf } : {}),
+    ...(typeof m.reasoning === "boolean" ? { reasoning: m.reasoning } : {}),
     ...(n === null ? {} : { contextTokens: n }),
-    ...(m.reasoning && m.levels ? { reasoningLevels: m.levels } : {}),
+    ...(m.levels ? { reasoningLevels: m.levels } : {}),
     ...(typeof m.tools === "boolean" && m.tools !== m.loadedTools ? { tools: m.tools } : {}),
     // Its interface only when its owner changed it here (null: back to 自动); left out, the service keeps what is stored.
     ...((m.iface ?? null) !== (m.loadedIface ?? null) ? { interface: m.iface ?? null } : {}),
@@ -315,23 +313,22 @@ const modelsKey = (list) => JSON.stringify(list.map((m) => [m.name, m.vision, m.
  */
 const listChanged = (wire, saved) => modelsKey(wire) !== modelsKey(saved) || wire.some((m) => "tools" in m || "interface" in m);
 /**
- * A model from the provider's own list (同步模型) as the form adds it: its hints as flags, a known model's levels and its context as a hint.
+ * A model from the provider's own list (同步模型) as the form adds it: all four hints and the context stay automatic.
  * Nothing of `tools`: adding stores none (its mark comes from what the catalogue reports, carried along for the row).
  */
 const syncedModel = (m, listingRev = null) => ({
   // Taken from a listing that has a revision: saved only with it (design §5), so its sources come along.
   ...(Number.isInteger(listingRev) ? { fromListing: true } : {}),
   name: m.name,
-  vision: m.vision,
-  pdf: m.pdf,
-  reasoning: m.reasoning,
+  automaticAbilities: providerAbilities(m),
+  listedVia: m.via,
   // Show the listing in the field until its first edit. Keep the edit itself separate: even a size
   // beyond what the form accepts may be shown, and typing the very same number is still a choice.
   prefilled: m.contextTokens != null,
   context: "",
   automatic: m.contextTokens,
-  levels: m.reasoning ? (m.reasoningLevels ?? null) : null,
-  reported: m.reasoning ? (m.reasoningLevels ?? null) : null,
+  levels: null,
+  reported: m.reasoningLevels ?? null,
   ...reportedOf(m),
   ...NEW_MODEL_ROUTE,
 });
@@ -493,11 +490,12 @@ function DeleteModal({ provider, onClose }) {
   );
 }
 
-/** The levels a model that thinks may list, in the service's order (不思考 is not one: it is always offered). */
-const LEVEL_IDS = ["low", "medium", "high", "xhigh", "max"];
-
-/** Whether the levels in use are the reported ones (the first option is checked only then; otherwise neither is, and a tap on either decides). */
-const sameLevels = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((level, i) => level === b[i]);
+/** A typed name has no answer until the service has seen it. Never suggest that silence means no. */
+const ABILITY_FIELDS = [
+  ["vision", "能看图片", "支持时会把图片交给模型，否则只告诉模型文件名。"],
+  ["pdf", "能直接读 PDF", "支持时会把 PDF 原样交给模型，否则只告诉模型文件名。"],
+  ["reasoning", "支持思考", "支持时可以为 Agent 选择思考程度。"],
+];
 
 /**
  * How a saved model is called, as the service said (design §3, §9): its interface and why, or why it cannot be called and the
@@ -525,64 +523,57 @@ function ModelRow({ model, open, error, defaults, interfaces, onToggle, onChange
   const tooSmall = shownContext !== null && limit !== null && shownContext <= limit;
   const after = shownContext !== null ? [`上下文 ${grouped(shownContext)}${context === null ? "（自动）" : ""}`] : [];
   // What it can do is the marks' (the picker's own); what they cannot say stays here: the thinking levels it is used with, its context.
-  const thinking = model.reasoning ? `思考档位：${model.levels ? model.levels.map(levelLabel).join("、") : "全部"}` : null;
-  const marks = abilityMarks(withLearnedTools(model));
-  // A box of the unknown model's levels: ticked while the level is in use (no list: every level). All five ticked is every level again
-  // (nothing stored); the last ticked one stays (a model that thinks has a level — none at all is 支持思考 unticked).
-  const levelUsed = (level) => model.levels === null || model.levels.includes(level);
+  const abilities = providerAbilities(model);
+  const marks = abilityMarks({ ...withLearnedTools(model), ...abilities });
+  const via = model.iface ?? model.route?.via ?? model.listedVia ?? interfaces[0];
+  // A level left unticked by the protocol (最高 on Chat Completions) is still a choice its owner can make.
+  // The boxes edit the model's own list. The summary says what the interface sends, as the picker does.
+  const automaticLevels = model.reported ?? unlistedLevels(via).filter((level) => level !== "none");
+  const levels = model.levels ?? automaticLevels;
+  const shownLevels = (list) => sendableLevels(via, list).slice(1).map(levelLabel).join("、");
+  const thinking = abilities.reasoning ? `思考档位：${shownLevels(levels)}${model.levels === null ? "（自动）" : ""}` : null;
   const toggleLevel = (level) => {
-    const next = LEVEL_IDS.filter((l) => (l === level ? !levelUsed(l) : levelUsed(l)));
-    if (next.length === 0) return;
-    onChange({ ...model, levels: next.length === LEVEL_IDS.length ? null : next });
+    const next = MODEL_LEVELS.filter((l) => (l === level ? !levels.includes(l) : levels.includes(l)));
+    // Even all five, or ticking a level back on to match the hint, is a choice. Only 恢复自动 clears it.
+    if (next.length > 0) onChange({ ...model, levels: next });
   };
-  // 思考档位, for every model that thinks. One the catalogue lists levels for: the choice between those and every level, both ways open
-  // until it is saved. One it does not know: every level by default, and a box for each to say otherwise (不思考 is always offered).
-  const levelChoice = !model.reasoning ? null : model.reported ? (
-      <fieldset className="checks" role="radiogroup" aria-label={`思考档位：${model.name}`} aria-describedby={`${panelId}-levels-hint`}>
-        <legend>思考档位</legend>
-        <label>
-          <input type="radio" name={`levels-${panelId}`} checked={sameLevels(model.levels, model.reported)} onChange={() => onChange({ ...model, levels: model.reported })} onClick={() => !sameLevels(model.levels, model.reported) && onChange({ ...model, levels: model.reported })} />
-          <span>资料里的档位</span>
-        </label>
-        <label>
-          <input type="radio" name={`levels-${panelId}`} checked={model.levels === null} onChange={() => onChange({ ...model, levels: null })} />
-          <span>全部档位</span>
-        </label>
-        {/* The levels are named once, here. Levels in use that are neither choice (ticked by hand before the catalogue knew the model, or
-            the catalogue's list changed since) are named too: neither radio is chosen then, and the choice must not look lost. */}
-        <small id={`${panelId}-levels-hint`} className="muted">
-          {model.levels !== null && !sameLevels(model.levels, model.reported) && `现在用的是：${model.levels.map(levelLabel).join("、")}。`}
-          资料显示支持：{model.reported.map(levelLabel).join("、")}。档位不对或不全时，选全部档位。
-        </small>
-      </fieldset>
-    ) : (
-      <fieldset className="checks level-checks" aria-label={`思考档位：${model.name}`} aria-describedby={`${panelId}-levels-hint`}>
-        <legend>思考档位</legend>
-        {/* (It says nothing of the catalogue: for a model not saved as thinking the form does not know what the catalogue holds.) */}
-        <small id={`${panelId}-levels-hint`} className="muted">默认全部档位可选。这个模型不支持的，可以取消。</small>
+  const levelHint = () => {
+    if (abilities.reasoning) {
+      const current = shownLevels(automaticLevels);
+      return model.levels === null ? `自动选择，当前为${current}。` : `自动选择时为${current}。`;
+    }
+    if (model.levels) return `当前不思考。已保留${model.levels.map(levelLabel).join("、")}。`;
+    return model.reasoning === false || model.automaticAbilities ? "自动（当前不思考）" : "自动（保存后显示）";
+  };
+  const levelChoice = (
+    <fieldset className="checks level-checks" aria-label={`思考档位：${model.name}`} aria-describedby={`${panelId}-levels-hint`}>
+      <legend>思考档位</legend>
+      <small id={`${panelId}-levels-hint`} className="muted">
+        {levelHint()}
+      </small>
+      {abilities.reasoning && (
         <div className="level-boxes">
-          {LEVEL_IDS.map((level) => {
-            // The last one ticked stays: it says so itself (`aria-disabled`, described by the line), and still takes the focus.
-            const last = model.levels?.length === 1 && model.levels[0] === level;
+          {MODEL_LEVELS.map((level) => {
+            const last = levels.length === 1 && levels[0] === level;
             return (
               <label key={level}>
-                <input type="checkbox" checked={levelUsed(level)} aria-disabled={last || undefined} aria-describedby={last ? `${panelId}-levels-last` : undefined} onChange={() => toggleLevel(level)} />
+                <input type="checkbox" checked={levels.includes(level)} aria-disabled={last || undefined} aria-describedby={last ? `${panelId}-levels-last` : undefined} onChange={() => toggleLevel(level)} />
                 <span>{levelLabel(level)}</span>
               </label>
             );
           })}
         </div>
-        {model.levels?.length === 1 && <small id={`${panelId}-levels-last`} className="muted">至少保留一个档位。不需要思考时，取消上面的「支持思考」。</small>}
-      </fieldset>
-    );
-  const parts = [model.pdf && "能直接读 PDF", thinking, ...after].filter(Boolean);
+      )}
+      {abilities.reasoning && levels.length === 1 && <small id={`${panelId}-levels-last`} className="muted">至少保留一个档位。不需要思考时，在「支持思考」中选「不支持」。</small>}
+      {model.levels && <Btn onClick={() => onChange({ ...model, levels: null })}>恢复自动</Btn>}
+    </fieldset>
+  );
+  const parts = [abilities.pdf && "能直接读 PDF", thinking, ...after].filter(Boolean);
   const contextHint = [
     `模型一次能读的内容，以 token 计，${grouped(CONTEXT_MIN)} 到 ${grouped(CONTEXT_MAX)}。`,
     automatic === null ? "留空时自动选择。" : `留空时自动选择，当前为 ${grouped(automatic)}。`,
     limit !== null ? `需要大于每次回复的输出上限 ${grouped(limit)}，Agent 才能使用这个模型。` : "需要大于每次回复的输出上限，Agent 才能使用这个模型。",
   ].join("");
-  // Not reasoning any more: the levels it listed go too.
-  const flag = (key) => (event) => onChange({ ...model, [key]: event.target.checked, ...(key === "reasoning" && !event.target.checked ? { levels: null } : {}) });
   // 会用工具: a box that says yes or no flips. The mixed one (the entry says nothing) goes first to the word its owner can add to
   // what the row already shows: for a model the catalogue reports — marked 工具 as it is — that word is "it cannot" (unticked,
   // as its helper says), and yes on the click after; for a model nothing is reported of it is yes. By mouse, touch or Space alike.
@@ -624,20 +615,20 @@ function ModelRow({ model, open, error, defaults, interfaces, onToggle, onChange
                 ))}
               </select>
             </Field>
+            {ABILITY_FIELDS.map(([key, label, hint]) => {
+              const automatic = model.automaticAbilities?.[key];
+              return (
+                <Field key={key} label={label} hint={hint}>
+                  <select value={model[key] ?? ""} onChange={(e) => onChange({ ...model, [key]: e.target.value === "" ? undefined : e.target.value === "true" })}>
+                    <option value="">自动（{automatic === undefined ? "保存后显示" : automatic ? "支持" : "不支持"}）</option>
+                    <option value="true">支持</option>
+                    <option value="false">不支持</option>
+                  </select>
+                </Field>
+              );
+            })}
             <fieldset className="checks">
               <legend className="sr-only">{model.name} 能做什么</legend>
-              <label>
-                <input type="checkbox" checked={model.vision} onChange={flag("vision")} />
-                <span>能看图片 <small>图片会交给模型，否则只告诉模型文件名</small></span>
-              </label>
-              <label>
-                <input type="checkbox" checked={model.pdf} onChange={flag("pdf")} />
-                <span>能直接读 PDF <small>PDF 会原样交给模型，否则只告诉模型文件名</small></span>
-              </label>
-              <label>
-                <input type="checkbox" checked={model.reasoning} onChange={flag("reasoning")} />
-                <span>支持思考 <small>用它的 Agent 可以选择思考程度</small></span>
-              </label>
               <label>
                 {/* As its entry says, the mark's own story: ticked for true, unticked for false, the native mixed box while the entry says nothing (the
                     service still offers it tools until a reply finds it unable) — also when the catalogue reports the model uses them: that is not
@@ -695,9 +686,11 @@ const ADDED_AT_LIMIT = (n) => `已添加 ${n} 个模型。每个供应商最多 
 /** One model of the provider's own list: its name (and the catalogue's), its hints as tags, and 添加 or 已添加 · 移除. */
 function SyncRow({ model, added, stored, full, onAdd, onRemove }) {
   const label = model.label && model.label.toLowerCase() !== model.name.toLowerCase() ? model.label : null;
-  // What the list says the model can do: the picker's own marks (工具 here is only what the catalogue reports: a listed row stores nothing).
-  // One it is already saved as (`stored`: the form's model) adds what is stored of its tools, so a model turned off shows no 工具 here either.
-  const marks = abilityMarks(stored ? withLearnedTools({ ...model, tools: stored.tools, learnedTools: stored.learnedTools }) : model);
+  // Prefer an explicit edit in the open form over this listing's hints. A model already saved also
+  // carries what its replies taught the service about tools, which still wins over the listing.
+  const marks = abilityMarks(stored ? {
+    ...model, ...providerAbilities({ ...stored, automaticAbilities: model }), tools: stored.tools ?? stored.learnedTools,
+  } : model);
   return (
     <li>
       <div className="member-body">
@@ -1322,7 +1315,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     const problem = modelNameProblem(name, models);
     setNewModelError(problem);
     if (problem) return;
-    setModels((cur) => [...cur, { name, vision: false, pdf: false, reasoning: false, context: "", levels: null, ...NEW_MODEL_ROUTE }]);
+    setModels((cur) => [...cur, { name, context: "", levels: null, ...NEW_MODEL_ROUTE }]);
     setNewModel("");
   };
   /**

@@ -1705,8 +1705,7 @@ to 100 000 with at most 6 decimals, no sign or exponent: `"50"`, `"12.5"`; defau
   account lock, so concurrent creates cannot pass it); 400 for a site `model` id that is not configured, a provider
   that is not yours or does not list that model name, a provider model whose `effectiveContextTokens` is not larger than the
   output limit its calls get (`PROVIDER_DEFAULT_MAX_OUTPUT_TOKENS`, default 2 048: nothing would be left for the conversation), or a `reasoning` the model does not
-  allow (a site model: `none` and its own levels; a provider model: `none` only unless it is flagged `reasoning`, then
-  `none` and its `reasoningLevels`, every level when it lists none, every level but `max` through Chat Completions; with no model any level).
+  allow (a site model: `none` and its own levels; a provider model: `none` and its resolved thinking levels (Model providers); with no model any level).
 - The conversation is created with the Agent, empty: nothing is ever posted as the Agent from a fixed string. With a
   model, its first reply is queued at once, a persona given or not (`agent_runs.greets`, `src/agents/conversation.ts`
   `createAgent`; `tests/agent-greeting.test.ts`; owner, 2026-12-04: the first meeting always has a hello): an ordinary
@@ -3328,7 +3327,7 @@ A provider is a person's own account at a model service, which their Agents can 
 Agent cannot be pointed at their provider (400).
 
 **Provider** (owner only): `{"id", "name", "baseUrl", "keyLast4", "endpoints": [{"protocol", "baseUrl", "override"}],
-"models": [{"name", "vision", "pdf", "reasoning", "contextTokens"?, "effectiveContextTokens", "reasoningLevels"?, "reportedLevels"?, "tools"?, "reportedTools"?, "audioIn"?, "videoIn"?, "imageOut"?, "videoOut"?, "audioOut"?, "interface"?, "interfaceBy"?, "via"?, "basis"?, "unavailable"?, "declared"?, "learnedTools"?}]}`.
+"models": [{"name", "vision"?, "pdf"?, "reasoning"?, "automaticAbilities", "contextTokens"?, "effectiveContextTokens", "reasoningLevels"?, "reportedLevels"?, "tools"?, "reportedTools"?, "audioIn"?, "videoIn"?, "imageOut"?, "videoOut"?, "audioOut"?, "interface"?, "interfaceBy"?, "via"?, "basis"?, "unavailable"?, "declared"?, "learnedTools"?}]}`.
 A provider has no `protocol` of its own any more: it has one to four **interfaces** (Interfaces, below). `baseUrl` is its
 main address as the form shows it; `endpoints` are its interfaces in the order `openai_chat`, `openai_responses`,
 `anthropic`, `gemini` (`ENDPOINT_ORDER`, `src/providers/interfaces.ts`), each with the address it is called at and
@@ -3366,7 +3365,12 @@ whether that address is its own (`override`).
   then; with `/v1` after it when it is not used as typed and ends in `/`, `/v1` or `/v1beta` (`rootUrl` takes that `/v1`
   off again); else as stored.
 - **Models**: at most 100; `name` 1–100 characters, one line, trimmed, unique within the provider; `vision`, `pdf` and
-  `reasoning` default to false. Omit `contextTokens` (1 000–2 000 000) for automatic sizing. Only a number the owner gave
+  `reasoning` are optional choices. An explicit boolean wins, including false. Omit any of them to follow the
+  corresponding read-only `automaticAbilities` boolean (the current catalogue, including prefix matches, then
+  the existing name rules). The listing, a refresh and a save of unrelated fields leave automatic choices blank.
+  Migration 139 clears each old choice, including the level list, equal to the model's own vendored answer
+  under the same matching rule as 136. Blanks, differing answers and unknowns stay as they were. Down cannot
+  recover a coincidentally equal choice. Omit `contextTokens` (1 000–2 000 000) for automatic sizing. Only a number the owner gave
   is stored and returned there. The read-only `effectiveContextTokens` gives that number, else the catalogue hint, else
   the operator's override or the current quartile. Migration 135 clears every old 16 000 once (its Down restores nothing).
   The listing shows its size until the first edit, leaving the model automatic. Migration 136 clears a number equal
@@ -3378,11 +3382,10 @@ whether that address is its own (`override`).
   six hours, up to 1 000 routes. The ordinary preview, writer and render run again for the same assignment and provider
   admission, still holding zero site funds. Only the estimate and file coverage are replaced. A site model uses its
   configured window and its original priced hold throughout.
-  `reasoningLevels` (optional, only on a model flagged `reasoning`): the thinking levels it supports, 1–5 distinct ones of
-  `low`, `medium`, `high`, `xhigh`, `max`, in that order; without it the model takes every level. (Stored with the
-  models, in the provider's `models` JSON.) An Agent may use only a listed model that one of the provider's interfaces
-  can call (not `unavailable`, below), and a reasoning level other than `none` only on a model flagged `reasoning`, and
-  one of its `reasoningLevels` when it lists them, as the interface it is called through sends them (`sendableLevels`,
+  `reasoningLevels` (optional) is the owner's own list of 1–5 distinct levels among `low`, `medium`, `high`, `xhigh`, `max`
+  in that order. Without it the current `reportedLevels` apply, then the protocol fallback (all levels except
+  unlisted `max` on Chat Completions). Turning reasoning off leaves a saved list inactive. An Agent may use only
+  a model an interface can call and only its resolved levels as that interface sends them (`sendableLevels`,
   Calling a model) — checked when the Agent is created or edited, 400 `invalid_request` otherwise; a run sends the saved
   level, see Replies. Removing a model from the list, or narrowing its levels, does not change the Agents that use it.
   `interface` (optional): the interface the owner chose for the model (the form's 高级). A body may send a protocol (stored
@@ -3396,8 +3399,7 @@ whether that address is its own (`override`).
   it per interface (`learned`) are stored and never shown; a body that sends either, or any read-only field, is 400.
   `reportedLevels` (read only, never accepted: a body that has it is 400): the levels the catalogue lists for this model (`modelHints`)
   when it reasons and the catalogue lists the model itself (the name as it is, or without its `-latest` and date — never a name that
-  merely starts with a known id: `o1-mini` is not reported `o1`'s levels, see Hints, From the catalogue); absent otherwise. It is read when the provider is shown, not stored, so a model set to every
-  level (no `reasoningLevels`) still shows what the catalogue lists for it and can be put back to it, also after a reload.
+  merely starts with a known id: `o1-mini` is not reported `o1`'s levels, see Hints, From the catalogue); absent otherwise. Read on every view even with an override, so returning to automatic needs no new listing.
   `tools` (optional, a boolean): the owner's word on whether its replies may be offered tools (Agents and runs, Tools in
   a reply). It is only ever what the owner sent; the service never writes it. An edit whose model does not name `tools`
   keeps what is stored for that name, and a refresh (`…/models/refresh`) never changes it. Once sent it cannot be
@@ -3652,7 +3654,7 @@ provider's saved models (another name is 400 `invalid_request`, and nothing is s
 model may have — one tiny real call to that model through the gateway, the way a reply goes (Calling a model), through
 `protocol`, else the interface the model is called through (`via`; an unavailable model with no `protocol` is 400
 `invalid_request`): no system text, one user message `hi`, reasoning `none` (with the thinking switch when the saved
-model is flagged `reasoning`), an output limit of 16 tokens, given up after 15 s → 200 `{"ok": true, "mode": "chat",
+model resolves to `reasoning`), an output limit of 16 tokens, given up after 15 s → 200 `{"ok": true, "mode": "chat",
 "protocol", "latencyMs"}` (a model that spent those 16 tokens thinking did answer: that is a success too). It names its
 upstream as a reply does (`provider:<id>:<interface>@<address>`), so what the gateway remembers an upstream refused is
 shared with replies. `latencyMs`: how long the call took, whole milliseconds. The call costs no points, as any provider
@@ -3759,7 +3761,7 @@ speech, image or video model…).
   itself** — the name as it is, or without its `-latest` and date — never for a name that merely starts with an id:
   `o1-mini` is not given `o1`'s (neither its tools nor its levels), a relay's `gpt-4-all` not `gpt-4`'s,
   `qwen-plus-anything` not `qwen-plus`'s (`vision`, `pdf`, `reasoning`, `chat`, `label` and `contextTokens` are still the
-  base model's: those are prefills its owner edits, while an ability or the levels are shown as the catalogue's fact —
+  base model's: these are hints used by automatic settings, while an ability or the levels are shown as the catalogue's fact —
   so what a page calls the catalogue's word is always this one kind of match). An id two labs list
   has an ability only when both entries say so. A client adding a listed model does not save `tools` from
   `reportedTools`: the saved model shows `reportedTools` again by itself (Models, above), and its `tools` is learned
@@ -3831,7 +3833,7 @@ for that step: `docs/dev/ci.md`, Limits) and no other secret.
 uses `…/models/list` and a `PATCH`). Every interface address is read as `…/models/list` reads it, but without sibling
 listings or the catalogue, and each answer is read once. The model names (`data[].id`, or `models[].name` without the
 `models/` prefix for Gemini; the one page the endpoint returns) are merged into `models`: models already there keep
-their flags (`tools` too), levels and interface choice, new names get the defaults (nothing said of tools), up to 100 in
+their flags (`tools` too), levels and interface choice, new names stay automatic (nothing said of tools), up to 100 in
 all. Only the first 1 000 entries of a list are looked at, so `listed` holds at most 1 000 names; among them, names that
 would not be accepted as a model name, any containing the key, and repeats are skipped. In the same transaction, under
 the provider's row lock, the snapshot is stored as a new revision and applied (Listings and sync). → 200 `{"listed":
@@ -3914,7 +3916,7 @@ the system text goes as a `developer` message, and Chat Completions sends the li
 models it recognises by name the SDK adapts further (an Anthropic model that cannot turn thinking off has `thinking`
 dropped).
 
-With `thinkingSwitch` (a site model's configuration, or a provider model its owner marked as one that reasons) an
+With `thinkingSwitch` (a site model's configuration, or a provider model whose resolved `reasoning` is true) an
 `openai_chat` call also carries `thinking: {"type": "disabled"}` at `none` and `thinking: {"type": "enabled"}` at any
 other level, next to `reasoning_effort`: the switch that upstreams thinking by default (DeepSeek and others) read —
 without it `none` does not stop them. An upstream that answers 400 or 422 naming `thinking`, or a Responses upstream
@@ -6991,8 +6993,7 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
 - The reasoning level is the Agent's *effective* level (`callLevel`): its saved level when the model lists it, else the
   nearest level below it that the model lists (order `none` < `low` < `medium` < `high` < `xhigh` < `max`), `none` when
   there is none — `none` is always listed. One rule for site and provider models: a site model lists `none` and its
-  configured `reasoning`; a provider model `none` only, unless flagged `reasoning`: then `none` and its
-  `reasoningLevels` (every level when it lists none, but `max` through Chat Completions). So an Agent saved with a level its model has since stopped listing
+  configured `reasoning`; a provider model `none` and its resolved thinking levels (Model providers). So an Agent saved with a level its model has since stopped listing
   keeps answering (the run is not failed), at a level the model lists, never at the one it dropped. The saved level is
   not rewritten by a run or by a read: `GET /api/agents` shows what was saved, the app shows the effective level beside
   the model's list, and an edit that names the model or the level is checked against the list again (400 otherwise).

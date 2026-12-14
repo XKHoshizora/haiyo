@@ -34,6 +34,7 @@ async function resolve(window?: number, saved?: number) {
   expect(model.call.maxOutputTokens).toBe(ordinary.call.maxOutputTokens);
   expect(Object.keys(model.call)).toEqual(Object.keys(ordinary.call));
   expect(Object.hasOwn(ordinary, "windowBasis")).toBe(false);
+  expect(Object.hasOwn(ordinary, "reasoningBasis")).toBe(false);
   return model;
 }
 
@@ -60,7 +61,7 @@ async function run(models: ScriptedGateway, options: {
     floor_kept: true, summary_backlog: 0, summary_carried: false, tools_removed_for_room: false,
   });
   const prepared: Prepared = {
-    diagnostics: { record: diagnostics, entries: context.stamps.length, drawing: options.ordinary ? "unavailable" : "offered" },
+    diagnostics: { record: diagnostics, reasoningBasis: model.reasoningBasis, entries: context.stamps.length, drawing: options.ordinary ? "unavailable" : "offered" },
     call: { ...model.call, reasoning: model.reasoning, system: system.rest, messages: context.messages },
     tools: options.ordinary ? [] : [tool],
     inputChars: context.tokens + systemTokens(system),
@@ -166,7 +167,7 @@ describe("a reply at the highest level", () => {
     expect(models.calls.length).toBe(0);
     expect(diagnostics).toMatchObject({
       window_tokens: 16_000, output_cap: 9024, reasoning_asked: "max", floor_kept: true, summary_backlog: 0, summary_carried: false,
-      reasoning_sent: null, shown_entries: null, tools_offered: null, drawing: null, tool_rounds: null, forced_final: null, plain_fallback: null,
+      reasoning_basis: null, reasoning_sent: null, shown_entries: null, tools_offered: null, drawing: null, tool_rounds: null, forced_final: null, plain_fallback: null,
     });
   });
 
@@ -175,14 +176,14 @@ describe("a reply at the highest level", () => {
     models.stream = () => { throw new Error(); };
     const { diagnostics } = await run(models);
     expect(diagnostics).toMatchObject({
-      reasoning_sent: null, shown_entries: null, tools_offered: null, drawing: null, tool_rounds: null, forced_final: null, plain_fallback: null,
+      reasoning_basis: null, reasoning_sent: null, shown_entries: null, tools_offered: null, drawing: null, tool_rounds: null, forced_final: null, plain_fallback: null,
     });
   });
 
   it("a first stream without tools still shows entries and has zero rounds even if it fails", async () => {
     const { diagnostics } = await run(scriptedGateway().fail("provider_unavailable"), { ordinary: true });
     expect(diagnostics).toMatchObject({
-      reasoning_sent: "max", shown_entries: 1, tools_offered: 0, drawing: "unavailable", tool_rounds: 0, forced_final: null, plain_fallback: false,
+      reasoning_basis: "saved", reasoning_sent: "max", shown_entries: 1, tools_offered: 0, drawing: "unavailable", tool_rounds: 0, forced_final: null, plain_fallback: false,
     });
   });
 
@@ -196,7 +197,7 @@ describe("a reply at the highest level", () => {
     const { diagnostics } = await run(models);
     expect(models.calls.length).toBe(1);
     expect(diagnostics).toMatchObject({
-      shown_entries: 1, reasoning_sent: "max", tool_rounds: 0, tools_offered: sent === false ? 0 : 1,
+      shown_entries: 1, reasoning_basis: "saved", reasoning_sent: "max", tool_rounds: 0, tools_offered: sent === false ? 0 : 1,
       drawing: sent === undefined ? "unknown" : sent ? "offered" : "omitted_by_gateway",
     });
   });
@@ -210,7 +211,7 @@ describe("a reply at the highest level", () => {
     expect(models.calls[1]!.toolChoice).toBe(window ? undefined : "none");
     expect(diagnostics).toMatchObject({
       window_tokens: window ?? 16_000, window_basis: window ? "catalogue" : "default", thinking_allowance: window ? 48_000 : 6976, output_cap: window ? 50_048 : 9024,
-      reasoning_asked: "max", reasoning_sent: "max", shown_entries: window ? 11 : 1, tool_rounds: 1, forced_final: window ? null : "room",
+      reasoning_asked: "max", reasoning_basis: "saved", reasoning_sent: "max", shown_entries: window ? 11 : 1, tool_rounds: 1, forced_final: window ? null : "room",
     });
     if (!window) expect(diagnostics.history_budget).toBe(3578);
   });
@@ -223,7 +224,7 @@ describe("a reply at the highest level", () => {
       }],
       siteKeys: { siteKey: () => "" }, providerKeySecret: "", providerDefaultMaxOutputTokens: 2048, reasoningAllowanceTokens: DEFAULT_REASONING_ALLOWANCE,
     }, { ownerId: "o", model: { source: "site", id: "s" }, reasoning: "max" });
-    expect([resolved?.windowBasis, resolved?.reasoning, resolved?.thinkingAllowance]).toEqual(["site", "low", 2000]);
+    expect([resolved?.windowBasis, resolved?.reasoningBasis, resolved?.reasoning, resolved?.thinkingAllowance]).toEqual(["site", "site", "low", 2000]);
   });
 
   it("a saved size stays saved and a catalogue size equal to the default still came from the catalogue", async () => {

@@ -439,6 +439,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       const { record, entries, drawing } = first;
       record.shown_entries = entries;
       record.reasoning_sent = request.reasoning;
+      record.reasoning_basis = first.reasoningBasis;
       record.tools_offered = sent === false ? 0 : request.tools?.length ?? 0;
       record.drawing = drawing;
       if (drawing === "offered") {

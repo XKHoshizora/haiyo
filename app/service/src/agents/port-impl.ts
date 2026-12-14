@@ -3081,7 +3081,7 @@ export class DbAgentPort implements AgentPort {
       ...result.prepared,
       ...(retryWindow ? { retryWindow } : {}),
       ...(retry ? { tidyMs: retry.tidyMs, rememberWindow: () => this.windows.remember(resolved) } : {}),
-      diagnostics: { record: diagnostics, entries: context.stamps.length, drawing: removed === "drawing_removed_for_room" ? "removed_for_room" : offer?.draw ? "offered" : "unavailable" },
+      diagnostics: { record: diagnostics, reasoningBasis: resolved.reasoningBasis, entries: context.stamps.length, drawing: removed === "drawing_removed_for_room" ? "removed_for_room" : offer?.draw ? "offered" : "unavailable" },
     };
   }
 

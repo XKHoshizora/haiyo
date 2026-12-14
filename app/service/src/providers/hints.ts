@@ -7,8 +7,8 @@ export { ABILITY_KEYS, abilitiesOf, mergedAbilities, type Abilities } from "./hi
 
 /**
  * What a provider's model can do, as far as its name tells: hints for its owner, who can change them when adding it
- * (README "Model providers", `POST /api/providers/:id/models/list`). The context, family and top thinking level also
- * inform calls (models/resolve.ts).
+ * (README "Model providers", `POST /api/providers/:id/models/list`). Automatic settings read these hints again for every
+ * call (models/resolve.ts).
  *
  * `modelHints` looks the name up in the current models.dev catalogue (the vendored snapshot until a refresh succeeds);
  * a name it does not know is judged by `inferModelHints`, the name rules.
@@ -116,12 +116,12 @@ export function contextByPrefix(raw: string): boolean {
  *
  * The abilities (`ABILITY_KEYS`) and the levels (`reasoningLevels`) are answered only for the model itself — the name as
  * it is, or without its `-latest` and date — never for a name that merely starts with an id: `vision`, `pdf`, `reasoning`,
- * the label and the context of a prefix supply the form (also the context of a call still at the default), while
+ * the label and the context of a prefix supply the form and automatic settings, while
  * an ability or the levels are shown as the catalogue's fact (the levels as `reportedLevels`, read each time a saved
  * model is shown), and nothing says a variant
  * has its base's (`o1-mini` never called tools as `o1` does, nor took its levels; a relay's `gpt-4-all` is its own thing).
  * So whatever a page calls the catalogue's word is one kind of match. Such a model's tools are learned from its replies
- * instead (providers/store.ts `markToolsOn`, `markToolsOff`), and it is offered every level.
+ * instead (providers/store.ts `markToolsOn`, `markToolsOff`), and its levels fall back to the protocol.
  *
  * Beside the hints, `family`: the family of the lab of the entry found for the name (undefined when none is found, or
  * its lab names nobody). It is not a hint — never shown, never sent — and not enumerable, so that what a caller spreads

@@ -2426,18 +2426,21 @@ export function publicProvider(answer) {
     ...(endpoints.length > 0 ? { endpoints } : {}),
     models: (Array.isArray(p.models) ? p.models : []).map((m) => {
       const levels = modelLevels(m.reasoningLevels);
-      const reported = m.reasoning ? modelLevels(m.reportedLevels) : null;
+      const reported = modelLevels(m.reportedLevels);
       // What its sources declare it is served on (in the order interfaces are listed); nothing for a model that declares nothing.
       const declared = Array.isArray(m.declared) ? Object.keys(INTERFACE_NAMES).filter((id) => m.declared.includes(id)) : [];
       return {
         name: m.name,
-        vision: Boolean(m.vision),
-        pdf: Boolean(m.pdf),
-        reasoning: Boolean(m.reasoning),
+        // An explicit false wins even over a positive hint. Filling a missing field with false here
+        // would turn a reload followed by a change to another row into three permanent choices.
+        ...(typeof m.vision === "boolean" ? { vision: m.vision } : {}),
+        ...(typeof m.pdf === "boolean" ? { pdf: m.pdf } : {}),
+        ...(typeof m.reasoning === "boolean" ? { reasoning: m.reasoning } : {}),
+        ...(m.automaticAbilities ? { automaticAbilities: providerAbilities(m.automaticAbilities) } : {}),
         ...(Number.isInteger(m.contextTokens) ? { contextTokens: m.contextTokens } : {}),
         ...(Number.isInteger(m.effectiveContextTokens) ? { effectiveContextTokens: m.effectiveContextTokens } : {}),
         ...(levels ? { reasoningLevels: levels } : {}),
-        // What the catalogue lists for it (the service, read only): where the choice between those levels and every level goes back to.
+        // What the catalogue lists for it (the service, read only): what returning to automatic would use.
         ...(reported ? { reportedLevels: reported } : {}),
         // Whether its replies may be offered tools, only when its entry says it (absent: not known yet, so they are).
         ...(typeof m.tools === "boolean" ? { tools: m.tools } : {}),
@@ -2458,9 +2461,21 @@ export function publicProvider(answer) {
   };
 }
 
+/**
+ * The three answers as the service resolves them. Keep this separate from the model used for an edit:
+ * the form, the picker and the warning under an image need today's answers, a save needs only the choices.
+ */
+export function providerAbilities(model) {
+  return {
+    vision: model.vision ?? model.automaticAbilities?.vision ?? false,
+    pdf: model.pdf ?? model.automaticAbilities?.pdf ?? false,
+    reasoning: model.reasoning ?? model.automaticAbilities?.reasoning ?? false,
+  };
+}
+
 /** The thinking levels a provider model may list as the ones it supports, in the service's order. */
 export const MODEL_LEVELS = ["low", "medium", "high", "xhigh", "max"];
-/** A model's `reasoningLevels` as the service gives them: the known levels, in order; null when there are none (every level). */
+/** A model's `reasoningLevels` as the service gives them: the known levels, in order; null when there is no list. */
 export function modelLevels(value) {
   if (!Array.isArray(value)) return null;
   const levels = MODEL_LEVELS.filter((level) => value.includes(level));

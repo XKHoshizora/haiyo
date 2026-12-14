@@ -7,6 +7,7 @@
 import React, { useEffect, useReducer, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { MODEL_GONE, runFailureText } from "../data/errorTexts.js";
+import { providerAbilities } from "../data/model.js";
 import { externalFailureText, retryOffered } from "../data/viewmodel.js";
 import { ACTIVITY_ASK } from "../data/errandCopy.js";
 import { nameOf, ownerOf, publishBlock } from "../state/selectors.js";
@@ -35,7 +36,8 @@ const ABOUT_ITEM_MAX = 100;
 export function seesImages(state, model) {
   if (!model) return null;
   if (model.source === "site") return state.siteModels.find((m) => m.id === model.id)?.vision ?? null;
-  return state.providers[model.providerId]?.models.find((m) => m.name === model.model)?.vision ?? null;
+  const listed = state.providers[model.providerId]?.models.find((m) => m.name === model.model);
+  return listed ? providerAbilities(listed).vision : null;
 }
 
 

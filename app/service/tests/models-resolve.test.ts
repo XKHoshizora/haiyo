@@ -2,7 +2,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { readOwnedAgent } from "../src/agents/store.ts";
 import { REASONING_LEVELS, type Protocol, type ReasoningLevel } from "../src/config.ts";
 import { REASONING_PARAMS, type ModelEvent } from "../src/models/gateway.ts";
-import { callLevel, KeyOriginError, modelsUsable, outputLimit, resolveModel, sendableLevels, sentLevel, unlistedLevels } from "../src/models/resolve.ts";
+import { callLevel, KeyOriginError, modelsUsable, outputLimit, resolveForRun, resolveModel, sendableLevels, sentLevel, unlistedLevels } from "../src/models/resolve.ts";
+import { catalogue, replaceCatalogue } from "../src/providers/catalogue.ts";
 import * as hints from "../src/providers/hints.ts";
 import { KeyUnreadableError } from "../src/providers/crypto.ts";
 import { createProvider, type ProviderModel } from "../src/providers/store.ts";
@@ -341,6 +342,73 @@ describe("resolveModel through a provider's interfaces", () => {
   const of = (owner: Actor, providerId: string, model: string, reasoning?: ReasoningLevel) =>
     resolveModel(db, config(), { model: { source: "provider", providerId, model }, ownerId: owner.id, ...(reasoning ? { reasoning } : {}) });
   const listed = (kind: "list" | "sibling", address: string, declared: Protocol[]) => ({ sources: [{ address, kind, declared }] });
+
+  it("a model the catalogue learns about starts reading and thinking without an edit and the picker can save exactly those levels", async () => {
+    const owner = await signUp(app, "later");
+    const name = "unlisted-later";
+    const made = await make(owner, ["openai_chat"], [{ name }]);
+    const model = { source: "provider", providerId: made.id, model: name } as const;
+    const read = async () => {
+      const resolved = await of(owner, made.id, name, "max");
+      return [resolved?.vision, resolved?.pdf, resolved?.call.thinkingSwitch, resolved?.call.thinks, resolved?.reasoningAllowed, resolved?.reasoning];
+    };
+    const original = catalogue();
+    try {
+      expect(await read()).toEqual([false, false, false, false, ["none"], "none"]);
+      const entry = { id: name, name, lab: "test", vision: true, pdf: true, reasoning: true, chat: true };
+      replaceCatalogue([...original.models, { ...entry, reasoningLevels: ["low", "high"] }], original.providers);
+      expect(await read()).toEqual([true, true, true, true, ["none", "low", "high"], "high"]);
+      expect((await createAgent(app, owner, { model, reasoning: "high" })).status).toBe(201);
+      expect((await createAgent(app, owner, { model, reasoning: "medium" })).status).toBe(400);
+      replaceCatalogue([...original.models, { ...entry, vision: false, reasoningLevels: ["medium"] }], original.providers);
+      expect(await read()).toEqual([false, true, true, true, ["none", "medium"], "medium"]);
+      const shown = (await api(app, owner, "GET", "/api/providers")).json.providers[0].models[0];
+      expect(shown.automaticAbilities).toEqual({ vision: false, pdf: true, reasoning: true });
+      expect(shown.reportedLevels).toEqual(["medium"]);
+    } finally {
+      replaceCatalogue(original.models, original.providers);
+    }
+  });
+
+  it("each saved answer wins separately and only an unlisted level list falls back to the protocol", async () => {
+    const owner = await signUp(app, "ability");
+    const made = await make(owner, ["openai_chat"], [
+      { name: "gpt-5.1", vision: false, pdf: true, reasoningLevels: ["max"] },
+      { name: "gpt-5.1-latest", reasoning: false, reasoningLevels: ["max"] },
+      { name: "gpt-5.1-20261001", reasoning: true },
+      { name: "gpt-5.1-custom" },
+      { name: "custom-vision-reason" },
+      { name: "unlisted-owner", vision: true, pdf: true, reasoning: true },
+    ]);
+    const read = async (name: string) => {
+      const resolved = await of(owner, made.id, name, "max");
+      return [resolved?.vision, resolved?.pdf, resolved?.call.thinks, resolved?.reasoningAllowed];
+    };
+    expect(await read("gpt-5.1")).toEqual([false, true, true, ["none", "max"]]);
+    expect(await read("gpt-5.1-latest")).toEqual([true, false, false, ["none"]]);
+    expect(await read("gpt-5.1-20261001")).toEqual([true, false, true, ["none", "low", "medium", "high"]]);
+    const chat = ["none", "low", "medium", "high", "xhigh"];
+    expect(await read("gpt-5.1-custom")).toEqual([true, false, true, chat]);
+    expect(await read("custom-vision-reason")).toEqual([true, false, true, chat]);
+    expect(await read("unlisted-owner")).toEqual([true, true, true, chat]);
+  });
+
+  it("the basis follows the level list when thinking is on and the decision against thinking otherwise", async () => {
+    const owner = await signUp(app, "basis");
+    const made = await make(owner, ["openai_chat"], [
+      { name: "gpt-5.1", reasoning: true },
+      { name: "gpt-5.1-latest", reasoningLevels: ["high"] },
+      { name: "gpt-5.1-20261001", reasoning: false },
+      { name: "unlisted", reasoning: true },
+    ]);
+    const basis = async (model: string) => (await resolveForRun(db, config(), {
+      ownerId: owner.id, model: { source: "provider", providerId: made.id, model }, reasoning: "max",
+    }))?.reasoningBasis;
+    expect(await basis("gpt-5.1")).toBe("catalogue");
+    expect(await basis("gpt-5.1-latest")).toBe("saved");
+    expect(await basis("gpt-5.1-20261001")).toBe("saved");
+    expect(await basis("unlisted")).toBe("default");
+  });
 
   it("via and basis: the owner's pin, a declaration on the address that listed it, else the family or the default; the call goes through via at its effective address", async () => {
     const owner = await signUp(app, "ifa");

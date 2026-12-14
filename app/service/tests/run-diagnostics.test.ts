@@ -5,7 +5,8 @@ import type { Queryable } from "../src/db.ts";
 
 const runId = "r";
 const example = {
-  version: 4,
+  version: 5,
+  reasoning_basis: "saved",
   gist_outcome: null,
   floor_kept: true,
   window_retry: false,
@@ -33,17 +34,20 @@ describe("what may be kept of a reply", () => {
   it("a plan alone says nothing about what reached a first call, even how many rounds it took", () => {
     const record = diagnosticsOf(example);
     expect(record).toEqual({
-      ...example, reasoning_sent: null, shown_entries: null, tools_offered: null, drawing: null, tool_rounds: null, forced_final: null, plain_fallback: null,
+      ...example, reasoning_basis: null, reasoning_sent: null, shown_entries: null, tools_offered: null, drawing: null, tool_rounds: null, forced_final: null, plain_fallback: null,
     });
     expect(runDiagnostics.safeParse(record).success).toBe(true);
-    for (const field of ["reasoning_sent", "shown_entries", "tools_offered", "drawing", "tool_rounds", "forced_final", "plain_fallback"] as const) {
+    for (const field of ["reasoning_basis", "reasoning_sent", "shown_entries", "tools_offered", "drawing", "tool_rounds", "forced_final", "plain_fallback"] as const) {
       expect(runDiagnostics.safeParse({ ...record, [field]: example[field] ?? "room" }).success).toBe(false);
     }
   });
 
   it("reads older versions without inventing a floor or a retry", () => {
-    const { floor_kept, window_retry, gist_outcome, ...rest } = example;
+    const { floor_kept, window_retry, gist_outcome, reasoning_basis, ...rest } = example;
     const before = { ...rest, version: 1 };
+    const fourth = { ...rest, version: 4, floor_kept, window_retry, gist_outcome };
+    expect(storedDiagnostics.parse(fourth)).toEqual(fourth);
+    expect(storedDiagnostics.safeParse({ ...fourth, reasoning_basis }).success).toBe(false);
     expect(storedDiagnostics.parse({ ...rest, version: 3, floor_kept, window_retry }).version).toBe(3);
     expect(storedDiagnostics.parse(before)).toEqual(before);
     expect(storedDiagnostics.safeParse({ ...before, window_retry }).success).toBe(false);
@@ -61,9 +65,9 @@ describe("what may be kept of a reply", () => {
     expect(/\b(?:create|drop)\s+(?:trigger|function)\b/i.test(sql)).toBe(false);
   });
 
-  it("the written record has exactly the keys of version four, even when the source has more", async () => {
+  it("the written record has exactly the keys of version five, even when the source has more", async () => {
     const record = diagnosticsOf({ ...example, extra: true } as Parameters<typeof diagnosticsOf>[0]);
-    Object.assign(record, { reasoning_sent: "max", shown_entries: 1, tools_offered: 2, drawing: "offered", tool_rounds: 0, plain_fallback: false });
+    Object.assign(record, { reasoning_basis: "saved", reasoning_sent: "max", shown_entries: 1, tools_offered: 2, drawing: "offered", tool_rounds: 0, plain_fallback: false });
     const query = vi.fn(async (_sql: string, _values: unknown[]) => ({}));
     const warn = vi.fn();
     await writeDiagnostics({ query } as unknown as Queryable, { warn }, runId, "1", record);
@@ -89,7 +93,7 @@ describe("what may be kept of a reply", () => {
       }
       if (key !== "forced_final" && key !== "gist_outcome") expect(valid({ ...example, [key]: null })).toBe(false);
     }
-    expect(valid({ ...example, version: 5 })).toBe(false);
+    expect(valid({ ...example, version: 6 })).toBe(false);
     expect(valid({ ...example, extra: 1 })).toBe(false);
     expect(valid({ ...example, ["__proto__"]: 0 })).toBe(false);
     const levels = ["none", "low", "medium", "high", "xhigh", "max"];
@@ -98,6 +102,7 @@ describe("what may be kept of a reply", () => {
     const shape = runDiagnostics.shape;
     for (const [key, schema, values] of [
       ["window_basis", shape.window_basis, ["site", "saved", "catalogue", "default"]],
+      ["reasoning_basis", shape.reasoning_basis.unwrap(), ["site", "saved", "catalogue", "default"]],
       ["reasoning_asked", shape.reasoning_asked, levels],
       ["reasoning_sent", shape.reasoning_sent.unwrap(), levels],
       ["gist_outcome", shape.gist_outcome.unwrap(), ["made", "no_allowance", "busy", "failed", "timeout"]],

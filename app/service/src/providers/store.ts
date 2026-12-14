@@ -38,15 +38,18 @@ export interface LearnedOn {
   tools?: boolean;
 }
 
-/** What a provider's model can do. Stored as this JSON in `providers.models`. */
+/**
+ * Stored as this JSON in `providers.models`. Each ability is the owner's word alone. Even false is a choice:
+ * filling it in for a model a listing cannot describe would keep it off long after the catalogue caught up.
+ */
 export interface ProviderModel {
   name: string;
-  vision: boolean;
-  pdf: boolean;
-  reasoning: boolean;
+  vision?: boolean;
+  pdf?: boolean;
+  reasoning?: boolean;
   /** Absent follows the catalogue. Even a number equal to today's default is the owner's own choice. */
   contextTokens?: number;
-  /** The thinking levels it supports (only with `reasoning`); absent: every level. */
+  /** Independent of the switch. A saved list can wait while automatic reasoning is off. */
   reasoningLevels?: ModelLevel[];
   /**
    * Whether its replies may be offered tools, as its OWNER said (the form): it wins over what was learned (`learned`;
@@ -85,9 +88,9 @@ const learnedOn = z.strictObject({ tools: z.boolean().optional() });
 const storedModel = z
   .strictObject({
     name: modelName,
-    vision: z.boolean(),
-    pdf: z.boolean(),
-    reasoning: z.boolean(),
+    vision: z.boolean().optional(),
+    pdf: z.boolean().optional(),
+    reasoning: z.boolean().optional(),
     contextTokens: z.number().int().min(CONTEXT_TOKENS.min).max(CONTEXT_TOKENS.max).optional(),
     reasoningLevels: modelLevels.optional(),
     tools: z.boolean().optional(),
@@ -96,8 +99,7 @@ const storedModel = z
     // A source that is not whole is left out; the model stays.
     sources: z.array(z.unknown()).optional(),
     learned: z.partialRecord(protocolEnum, learnedOn).optional(),
-  })
-  .refine((m) => m.reasoning || m.reasoningLevels === undefined);
+  });
 
 /** A parsed entry as a `ProviderModel`, with only the keys it holds (no key set to undefined). */
 function toModel(m: z.infer<typeof storedModel>): ProviderModel {
@@ -497,8 +499,8 @@ export async function updateProvider(t: Tx, ownerId: string, id: string, patch: 
 }
 
 /**
- * Adds the names a provider listed to its models (new ones with conservative defaults: no vision, no PDF, no
- * reasoning, automatic context, nothing said of tools), keeping every model already there with its flags — `tools`
+ * Adds the names a provider listed to its models (new ones entirely automatic, including the window
+ * and thinking levels), keeping every model already there with its flags — `tools`
  * too —, up to `MAX_MODELS`. With `listing` (`/models/refresh`: list and apply in one transaction, under the row lock), the
  * snapshot is stored as a new revision and its sources applied to every model (`applyListing`); one read at addresses the
  * provider no longer has (it was fetched before an edit committed), or with a key saved since (`keyStamp`, the stamp of the key it
@@ -521,7 +523,7 @@ export async function mergeListedModels(
     if (models.length >= MAX_MODELS) break;
     if (known.has(name)) continue;
     known.add(name);
-    models.push({ name, vision: false, pdf: false, reasoning: false });
+    models.push({ name });
   }
   if (opts.listing !== undefined) models = applyListing(models, opts.listing);
   if (opts.confirm === false) {

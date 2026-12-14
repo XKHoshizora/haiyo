@@ -4,6 +4,7 @@
 // search over all of them, the marks in words under a model's name, what it says when there is nothing to choose, the privacy notice
 // beside it, how it loads, how it is used with the keyboard, where it opens, and its sheet on a phone.
 import React from "react";
+import { seesImages } from "../src/pages/AgentChatBits.jsx";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -657,6 +658,32 @@ describe("one provider, several interfaces", () => {
   const OFF = "供应商说明这个模型要通过 OpenAI Responses 使用，但这个供应商没有启用它。请在“各接口地址”里勾选它，或在这个模型的“高级”里选一个接口。";
   const CHANGED = "接口地址改过以后还没有重新同步，不知道这个模型该走哪个接口。请点“同步模型”，或在这个模型的“高级”里选一个接口。";
   const RELAY = "我的中转站";
+
+  it("the composer reads the same automatic vision mark and respects an explicit no", () => {
+    const automaticAbilities = { vision: true, pdf: false, reasoning: false };
+    const provider = relay([{ name: "auto", automaticAbilities }, { name: "off", automaticAbilities, vision: false }]);
+    const state = { providers: { [P1]: publicProvider(provider) } };
+    const sees = (model) => seesImages(state, { source: "provider", providerId: P1, model });
+    expect([sees("auto"), sees("off"), sees("gone")]).toEqual([true, false, null]);
+  });
+
+  it("the marks and sendable levels follow automatic answers until an owner chooses otherwise", () => {
+    const automatic = {
+      via: "openai_chat", automaticAbilities: { vision: true, pdf: true, reasoning: true },
+      reportedLevels: ["low", "high"], reportedTools: true,
+    };
+    const provider = relay([
+      { name: "follows", ...automatic },
+      { name: "off", ...automatic, vision: false, reasoning: false, learnedTools: false },
+      { name: "custom", ...automatic, vision: false, reasoningLevels: ["max"], via: "gemini" },
+    ]);
+    const { providers } = modelChoices({ siteModels: [], providerDefaults: MODELS.providerDefaults, providers: { [P1]: publicProvider(provider) } });
+    expect(providers[0].models.map(({ marks, levels }) => [marks, levels])).toEqual([
+      [["vision", "reasoning", "tools"], ["none", "low", "high"]],
+      [[], ["none"]],
+      [["reasoning", "tools"], ["none", "xhigh"]],
+    ]);
+  });
 
   it("levels: what the interface the model is called through (via) can send — a listed 最高 on Chat Completions and Anthropic Messages, 很高 for it on Gemini; a model listing none, every level (on Chat Completions but 最高)", async () => {
     const provider = relay([

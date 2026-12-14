@@ -4,7 +4,7 @@ import { lockConversation } from "../conversations/store.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import { handleOf } from "../principals/store.ts";
-import { providerContext, providerRoute, sendableLevels, unlistedLevels } from "../models/resolve.ts";
+import { providerAbilities, providerContext, providerRoute, sendableLevels } from "../models/resolve.ts";
 import { lockProviderModels } from "../providers/store.ts";
 import { dropLook } from "./look-store.ts";
 import { forgetSummaries } from "./summary/store.ts";
@@ -302,12 +302,12 @@ export async function countLiveAgents(q: Queryable, ownerId: string): Promise<nu
  * interfaces (models/resolve.ts `providerRoute`: an unavailable model is no choice; its levels are those of that interface), with a context
  * larger than the output limit its calls get (`providerDefaultMaxOutputTokens`; a site model's is checked when the
  * configuration loads), and allows `none` only, unless its `reasoning` flag is set: then `none` and its
- * `reasoningLevels` (every level when it lists none). With no model chosen yet any level is accepted (it is checked when
+ * resolved levels (`providerAbilities`). With no model chosen yet any level is accepted (it is checked when
  * a model is chosen). A run does not check again and never fails for it: it is made at the Agent's effective level
  * (models/resolve.ts `callLevel`) — the saved one when the model still lists it, else the nearest listed level below it.
  *
  * The levels a save accepts are EXACTLY the ones the picker offers (fix round 4, F4): `none` and the levels the model can RUN at
- * (models/resolve.ts `sendableLevels`: each level it lists as its protocol sends it — a Chat Completions or Gemini model that
+ * (models/resolve.ts `sendableLevels`: each level it lists as its protocol sends it — a Gemini model that
  * lists `max` offers `xhigh`, and `max` itself is no choice). Each of `levels` is held to that: the Agent's own level and its two
  * levels for others (`othersReasoning`, `proactiveReasoning`). One exception, so that nothing saved before stops being saveable:
  * a level sent back UNCHANGED for an Agent whose model is unchanged (`saved`) is accepted as it stands — the Agent's own when the
@@ -343,7 +343,7 @@ export async function assertModelChoice(
     // Through the interface it is called through (design §3); one no interface can call (unavailable) is no choice.
     const route = provider && entry ? providerRoute(entry, provider.interfaces) : null;
     if (!entry || route === null || providerContext(config, entry) <= config.providerDefaultMaxOutputTokens) throw new AppError(400, "invalid_request");
-    listed = entry.reasoning ? (entry.reasoningLevels ?? unlistedLevels(route.via, entry.name)) : [];
+    listed = providerAbilities(entry, route.via).levels;
     protocol = route.via;
   }
   const offered = sendableLevels(protocol, listed);

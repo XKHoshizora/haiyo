@@ -282,7 +282,7 @@ describe("the listing snapshot and applying a sync", () => {
     const merged = await db.tx((t) => mergeListedModels(t, owner.id, made.id, ["kept", "added"], { listing: snapshot }));
     expect(merged.models).toEqual([
       { ...model("kept", { tools: false }), sources: [{ address: CHAT, kind: "list" }] },
-      { name: "added", vision: false, pdf: false, reasoning: false, sources: [{ address: CHAT, kind: "list", declared: ["openai_chat"] }] },
+      { name: "added", sources: [{ address: CHAT, kind: "list", declared: ["openai_chat"] }] },
     ]);
     expect(merged.listingRev).toBe(1);
     // Without a listing it adds names as it always did.
