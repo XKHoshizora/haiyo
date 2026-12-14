@@ -138,7 +138,7 @@ describe("a review", () => {
     await exchange(w, "我不吃香菜");
     judging(0.95);
     await quietThen(ops(add("不吃香菜")));
-    expect(await stats()).toEqual({ review_run: 1, note_added: 1, judge_memory_call_same: 1, judge_memory_call_sort: 1, judge_memory_call_gate: 1, gate_candidates: 1, gate_unjudged: 1 });
+    expect(await stats()).toEqual({ review_run: 1, note_added: 1, judge_memory_call_same: 1, judge_memory_call_sort: 1, judge_memory_call_gate_observe: 1, gate_candidates: 1, gate_unjudged: 1 });
   });
 
   it("counts the write gate's additions separately from a replace and counts each bundle of questions once", async () => {
@@ -153,7 +153,7 @@ describe("a review", () => {
     await sayAndReview(w, "remember", ops(add("A"), add("B"), add("C"), { op: "replace", ref: "n1", text: "E" }));
     expect(await stats()).toMatchObject({
       gate_candidates: 3, gate_would_drop: 1, gate_kept_asked: 1, gate_unjudged: 1, gate_replace_would_drop: 1,
-      judge_memory_call_gate: 4, note_added: 3, note_replaced: 1,
+      judge_memory_call_gate_observe: 4, note_added: 3, note_replaced: 1,
     });
   });
 

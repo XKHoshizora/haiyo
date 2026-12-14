@@ -437,9 +437,9 @@ describe("the write gate", () => {
   const ask = (d = deps(), closing?: AbortSignal) => worthKeeping(d, turns, "y", closing);
   const low = { general: 0, fact: 0.499, taste: 0, save_asked: 0 };
 
-  it("asks all four measured questions together once, with only the turns and the candidate, charged once to this owner", async () => {
+  it("with the gate on asks all four measured questions together once, with only the turns and the candidate, charged once to this owner", async () => {
     judge.answer(() => low);
-    expect(await ask()).toBe("drop");
+    expect(await ask(deps({}, withMemory({ writeGate: "on" })))).toBe("drop");
     expect(judge.calls).toHaveLength(1);
     const { state, questions } = judge.calls[0]!;
     expect(state === JSON.stringify({ turns, note: "y" })).toBe(true);
@@ -449,6 +449,20 @@ describe("the write gate", () => {
     const texts = Object.fromEntries(questions.map((q) => [q.key, q.instructions]));
     expect(createHash("sha256").update(JSON.stringify(texts)).digest("hex")).toBe("c7ed0a3556327775a16e9dc987ab34cb732f3175de4d2cbd8cd9b9938d8db1bd");
     expect([await ownerUsed(), await ownerUsed(rival), await used()]).toEqual([1, 0, 1]);
+  });
+
+  it("an observation spends neither the owner's last judgement nor the site's, even when the request fails", async () => {
+    const checks = (writeGate: "observe" | "on") =>
+      deps({}, { ...withMemory({ writeGate, judgePerOwnerDay: 1, judgeShare: 1 }), judge: { ...JUDGE, dailyLimit: 1 } });
+    judge.answer(() => new JudgeError("network"));
+    expect(await ask(checks("observe"))).toBe("unjudged");
+    judge.answer(() => low);
+    expect(await ask(checks("observe"))).toBe("drop");
+    expect([await ownerUsed(), await used()]).toEqual([0, 0]);
+    expect(await ask(checks("on"))).toBe("drop");
+    expect([await ownerUsed(), await used()]).toEqual([1, 1]);
+    expect(await ask(checks("observe"))).toBe("unjudged");
+    expect(judge.calls.length).toBe(3);
   });
 
   it("any one reason at half keeps the addition, and an explicit ask counts even alongside another reason", async () => {
@@ -481,13 +495,13 @@ describe("the write gate", () => {
     expect(await ask(deps(), AbortSignal.abort())).toBe("unjudged");
     expect(judge.calls).toHaveLength(0);
     judge.answer(() => new JudgeError("network"));
-    expect(await ask()).toBe("unjudged");
+    expect(await ask(deps({}, withMemory({ writeGate: "on" })))).toBe("unjudged");
     const closing = new AbortController();
     judge.answer(() => {
       closing.abort();
       return low;
     });
-    expect(await ask(deps(), closing.signal)).toBe("unjudged");
+    expect(await ask(deps({}, withMemory({ writeGate: "on" })), closing.signal)).toBe("unjudged");
     judge.answer(() => low);
     expect(await ask(deps({}, withMemory({ judgePerOwnerDay: 1 })))).toBe("unjudged");
     expect(await ask(deps({}, withMemory({ judgeShare: 0 })))).toBe("unjudged");

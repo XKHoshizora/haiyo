@@ -79,7 +79,7 @@ describe("README memory settings", () => {
   it("lists the write gate, with the default the service starts with, and every counter it adds", () => {
     const row = README.split("\n").find((line) => line.startsWith("| `writeGate` |"));
     expect(row?.split("|")[2]?.trim()).toBe(`\`"${app.deps.config.memory.writeGate}"\` (\`"off"\`, \`"observe"\`, \`"on"\`)`);
-    for (const counter of ["gate_candidates", "gate_would_drop", "gate_kept_asked", "gate_unjudged", "gate_replace_would_drop", "judge_memory_call_gate"]) {
+    for (const counter of ["gate_candidates", "gate_would_drop", "gate_kept_asked", "gate_unjudged", "gate_replace_would_drop", "judge_memory_call_gate", "judge_memory_call_gate_observe"]) {
       expect(README.includes(`\`${counter}\``)).toBe(true);
     }
   });

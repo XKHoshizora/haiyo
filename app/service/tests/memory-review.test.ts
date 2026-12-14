@@ -165,6 +165,29 @@ describe("the write gate", () => {
     for (const ask of [false, true]) expect((await run("off", ask)) === (await run("observe", ask))).toBe(true);
   });
 
+  it("observing an addition leaves the last judgement for the next review to forget it at once", async () => {
+    const { memory, siteTimezone } = app.deps.config;
+    judge.answer(() => ({ sort: 1, ...ASKED, ...no }));
+    const run = async (mode: "off" | "observe") => {
+      memory.writeGate = mode;
+      const w = await owned(`wglast${mode}`);
+      // Sorting takes the first of two. If observing takes the second, the very same forget that would have removed the
+      // note at once gets no answer and has to wait for a card. Look at what was both written and told across the two reviews.
+      await db.query("insert into memory_judge_usage (owner_id, day, calls) values ($1, $2::date, $3)", [w.owner.id, siteDay(new Date(), siteTimezone), memory.judgePerOwnerDay - 2]);
+      const before = gates().length;
+      await sayAndReview(w, "remember", ops(add("A")));
+      expect(gates().length - before).toBe(mode === "observe" ? 1 : 0);
+      expect((await notes(w)).length).toBe(1);
+      await sayAndReview(w, "forget", ops({ op: "remove", ref: "n1" }));
+      const notices = await told(w);
+      expect(notices.map((n) => n.pending)).toEqual([false, false]);
+      expect((await notes(w)).length).toBe(0);
+      return JSON.stringify(notices);
+    };
+    expect((await run("off")) === (await run("observe"))).toBe(true);
+    expect(explicitCalls()).toHaveLength(2);
+  });
+
   it("with the gate on only a settled no disappears from a write or a card, and an unanswered candidate stays", async () => {
     app.deps.config.memory.writeGate = "on";
     judge.answer((state, qs) => {
