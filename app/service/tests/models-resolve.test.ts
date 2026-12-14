@@ -125,6 +125,7 @@ describe("resolveModel", () => {
       reasoning: "xhigh",
       // The provider's row: what the model's learned token ratio is kept under (metering/tokens.ts `ratioKey`).
       providerId: provider.id,
+      keyStamp: expect.stringMatching(/^[a-f0-9]{64}$/),
       // Its entry says nothing of tools: not known yet, so its replies may be offered them.
       tools: true,
       toolsUnknown: true,
@@ -192,13 +193,15 @@ describe("resolveModel", () => {
 
     // Its address changed: another upstream, so what the old one refused (src/models/gateway.ts `Refusals`) is not
     // carried over to it.
-    expect((await api(app, owner, "PATCH", `/api/providers/${provider.id}`, { baseUrl: "https://api.example.com/v2beta" })).status).toBe(200);
+    const moved = { baseUrl: "https://api.example.com/v2beta" };
+    expect((await api(app, owner, "PATCH", `/api/providers/${provider.id}`, moved)).status).toBe(409);
+    expect((await api(app, owner, "PATCH", `/api/providers/${provider.id}`, { ...moved, confirm: true })).status).toBe(200);
     expect((await resolveModel(db, config(), deep))?.call).toMatchObject({
       baseUrl: "https://api.example.com/v2beta",
       upstreamId: `provider:${provider.id}:gemini@https://api.example.com/v2beta`,
     });
 
-    // The model taken off the provider's list: nothing to call. (It moves a live Agent's next turn: confirmed, design 2026-12-04 §6.)
+    // The model taken off the provider’s list: nothing to call.
     expect((await api(app, owner, "PATCH", `/api/providers/${provider.id}`, { models: [models[1]], confirm: true })).status).toBe(200);
     expect(await resolveModel(db, config(), deep)).toBeNull();
     expect(await resolveModel(db, config(), plain)).not.toBeNull();

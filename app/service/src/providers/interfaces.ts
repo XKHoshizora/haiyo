@@ -73,8 +73,8 @@ export interface RoutableModel {
   name: string;
   /** The interface stored for the model (null or absent: 自动). */
   interface?: Protocol | null;
-  /** Whose choice `interface` is: the owner's, or the migration's pin. Absent: none, whatever `interface` holds. */
-  interfaceBy?: "owner" | "migration";
+  /** Whose choice `interface` is: the owner’s, the migration’s pin, or the route kept by an edit. Absent: none, whatever `interface` holds. */
+  interfaceBy?: "owner" | "migration" | "kept";
   sources?: readonly ModelSource[] | null;
 }
 
@@ -180,7 +180,7 @@ export function familyOf(ownedBy: string | null | undefined, name: string): Mode
 // --- which interface a model is called through (§3) --------------------------------------------------------------
 
 /** Why a model is called through an interface: it was chosen (the owner's, or the migration's pin), or a rule chose it. */
-export type RouteBasis = "owner" | "declared" | "family" | "default";
+export type RouteBasis = "owner" | "kept" | "declared" | "family" | "default";
 
 /** Why a model cannot be called at all: no declared interface is enabled, or none is on an address that listed it. */
 export type RouteUnavailable = "interface_off" | "address_changed";
@@ -283,9 +283,9 @@ function familyOfModel(model: RoutableModel, provider: ProviderInterfaces): Mode
 
 /**
  * Which interface a model is called through on a provider, or why it cannot be. The first rule that applies wins:
- *  1. The interface stored for the model with `interfaceBy: "owner"`, when the provider has it. A migration pin
- *     (`interfaceBy: "migration"`) counts only while it is the provider's only interface: once another is enabled the
- *     model is 自动 again.
+ *  1. The interface chosen by the owner or kept by an edit. A migration pin on an already expanded provider expired
+ *     under the previous rule: reviving it here would move a model back, possibly off a working route. The store reads
+ *     the route BEFORE the edit and keeps that one, including the still effective pin on a single interface.
  *  2. What the model's sources declare: if it declares anything, the first declared interface the provider has on an
  *     address that listed it, in the family's preference; if it has none of the declared interfaces, `interface_off`;
  *     if it has one but not on an address that listed the model, `address_changed`.
@@ -298,6 +298,7 @@ function familyOfModel(model: RoutableModel, provider: ProviderInterfaces): Mode
 export function modelRoute(model: RoutableModel, provider: ProviderInterfaces): ModelRoute {
   const has = (protocol: Protocol): boolean => provider.endpoints.some((endpoint) => endpoint.protocol === protocol);
   const pinned = model.interface !== undefined && model.interface !== null && isProtocol(model.interface) ? model.interface : null;
+  if (pinned !== null && model.interfaceBy === "kept" && has(pinned)) return { via: pinned, basis: "kept" };
   const chosen = model.interfaceBy === "owner" || (model.interfaceBy === "migration" && provider.endpoints.length === 1);
   if (pinned !== null && chosen && has(pinned)) return { via: pinned, basis: "owner" };
 

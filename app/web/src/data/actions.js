@@ -1375,7 +1375,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     return failure(error, providerErrorText(action, error, others));
   };
   /** What detection found (design 2026-12-04 §4), only as the service may say it: each interface once, a known result. */
-  const DETECTION_RESULTS = ["present", "not_detected", "key_refused", "blocked"];
+  const DETECTION_RESULTS = ["present", "not_detected", "failed", "key_refused", "blocked"];
   const detectedOf = (answer) => {
     const seen = new Set();
     const detected = [];

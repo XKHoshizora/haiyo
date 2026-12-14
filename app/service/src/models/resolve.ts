@@ -31,6 +31,8 @@ export interface Resolved {
   tier?: "free" | "paid";
   /** Provider models only (always set for them): the `providers` row the model is on — what its learned ratio is kept under (metering/tokens.ts `ratioKey`). */
   providerId?: string;
+  /** The sealed key generation at resolution. Held by the run, never part of the request or of agent_runs.route. */
+  keyStamp?: string;
   /**
    * Provider models only (always set for them): the interface the model is called through (providers/interfaces.ts `modelRoute`;
    * `call.protocol` is the same), and why. What was learned of it and its ratio are kept by it (design §8).
@@ -454,6 +456,7 @@ export async function resolveForRun(
     reasoningAllowed,
     reasoning,
     providerId: choice.providerId,
+    keyStamp: provider.keyStamp,
     via,
     basis,
     // Its owner's word, else what was learned on the interface it is called through (providers/store.ts `toolsOf`).

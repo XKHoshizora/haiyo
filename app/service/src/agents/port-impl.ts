@@ -32,7 +32,7 @@ import { toldHits, toldPassage } from "./tools/elsewhere.ts";
 import { RunRefs } from "./tools/refs.ts";
 import { CONSULT_OWNER, SEARCH_MESSAGES, SEARCH_WEB, withAlbumWording, type RunScope } from "./tools/index.ts";
 import { KeyUnreadableError } from "../providers/crypto.ts";
-import { markToolsOff, markToolsOn } from "../providers/store.ts";
+import { markRouteResult, markToolsOff, markToolsOn } from "../providers/store.ts";
 import type { Hub } from "../sync/hub.ts";
 import { createWhisper, pictureToldAbout, type WhisperBody } from "../whispers/store.ts";
 import {
@@ -289,7 +289,7 @@ export const TOOLS_OFF: WhisperBody = { text: "这个模型不支持查东西，
  * `toolsWorked` mark. `toolsUnknown`: its entry said nothing of tools when the reply began (`Resolved.toolsUnknown`).
  */
 /** A provider model's `protocol`: the interface its reply is called through, as resolved when it began (what `markTools*` learn on). */
-type RunModel = { source: "site"; id: string } | { source: "provider"; providerId: string; name: string; protocol: Protocol; toolsUnknown: boolean };
+type RunModel = { source: "site"; id: string } | { source: "provider"; providerId: string; name: string; protocol: Protocol; baseUrl: string; keyStamp: string; toolsUnknown: boolean };
 
 /** What `extend` prices a reply's later calls by, kept from `begin` in this process (`RunFlags.money`). */
 interface RunMoney {
@@ -3098,7 +3098,10 @@ export class DbAgentPort implements AgentPort {
     flags.toldMaterial = first.told;
     if (first.step !== undefined) flags.step = first.step;
     if (first.friend !== undefined) flags.friend = first.friend;
-    flags.model = resolved.source === "site" ? { source: "site", id: resolved.name } : { source: "provider", providerId: resolved.providerId!, name: resolved.name, protocol: resolved.call.protocol, toolsUnknown: resolved.toolsUnknown === true };
+    flags.model = resolved.source === "site"
+      ? { source: "site", id: resolved.name }
+      : { source: "provider", providerId: resolved.providerId!, name: resolved.name, protocol: resolved.call.protocol,
+          baseUrl: resolved.call.baseUrl, keyStamp: resolved.keyStamp!, toolsUnknown: resolved.toolsUnknown === true };
     // In its own conversation, where what its call shows begins (`RunScope.shownFrom`): known once its context is built.
     flags.tools = result.prepared.tools.length > 0 && first.tools !== null ? { ...first.tools, shownFrom: flags.place !== "own" ? null : context.shownFrom } : null;
     const smaller = retryOf ? null : halfWindow(config, resolved);
@@ -5541,6 +5544,18 @@ export class DbAgentPort implements AgentPort {
     if (!result) return;
     await this.afterRecorded(run, result, { leftOut, social: known !== undefined ? known.place === "social" : result.social === true });
     // Only this settlement's own commit, never a run we merely announced after somebody else ended it.
+    // Settlement has released the Agent and conversation locks. Learning takes the provider lock on its own, and
+    // must never turn a posted reply into a failure. Only a completed reply or the gateway's permanent refusal
+    // teaches us anything: cancellation, a tool round by itself and a passing failure all leave the route alone.
+    const model = known?.model;
+    const outcome = end.status === "done" ? "reply" : end.status === "failed" && end.error === "model_refused" ? "refused" : null;
+    if (model?.source === "provider" && outcome && result.revision && !result.interrupted) {
+      try {
+        await this.deps.db.tx((t) => markRouteResult(t, run.ownerId, model, outcome));
+      } catch {
+        this.deps.log.warn("provider reply outcome could not be recorded");
+      }
+    }
     if (known?.diagnostics && result.revision) void writeDiagnostics(this.deps.db, this.deps.log, run.id, result.revision, known.diagnostics);
   }
 

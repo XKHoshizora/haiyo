@@ -8,8 +8,8 @@
 // https address that is never called (their interface ticked by hand; the first save's detection is answered in the spec with
 // nothing present): a key typed in reaches the service once per request and stays nowhere in the page or the browser's storage.
 // Last, a provider of one interface as the migration left it (§1: its model pinned there), at the stub's own http address (the form
-// checks an address only when it is typed): ticking Chat asks before the Agent on its GPT model moves (§6), and the next reply goes
-// through Chat.
+// checks an address only when it is typed). Ticking Chat leaves the Agent on Messages. Choosing Chat in 高级
+// asks before moving the conversation (§6), and the next reply goes through Chat.
 import { randomBytes } from "node:crypto";
 import { test, expect } from "./support/fixtures.mjs";
 import { uniq } from "./support/accounts.mjs";
@@ -113,20 +113,23 @@ test("my own provider from one address: 检测接口 finds the stub's two interf
   await add.getByLabel("密钥", { exact: true }).fill(key);
 
   // One address, 检测接口: a word for every interface; the two the stub serves are ticked, each asked once with a model of its own
-  // (by its maker: the stub's Claude on Messages); Responses is asked too and refused; Gemini has no Google model to ask with.
+  // (by its maker: the stub's Claude on Messages). Even without a Google model, Gemini gets the listed chat model
+  // in its URL, so its 404 is a failed check just like the one on Responses. Neither interface should be ticked.
   await add.getByRole("button", { name: "检测接口", exact: true }).click();
-  await expect(add.locator(".detect-line")).toHaveText("OpenAI Chat Completions 已检测到 · OpenAI Responses 未检测到 · Anthropic Messages 已检测到 · Gemini API 未检测到");
+  await expect(add.locator(".detect-line")).toHaveText("OpenAI Chat Completions 检测通过 · OpenAI Responses 检测失败 · Anthropic Messages 检测通过 · Gemini API 检测失败");
   await expect(add.getByRole("button", { name: /^各接口地址/ })).toContainText("OpenAI Chat Completions、Anthropic Messages");
   expect((await modelStub.probes()).sort()).toEqual([
     ["/v1/chat/completions", "stub-chat"],
     ["/v1/messages", "claude-sonnet-5-5"],
     ["/v1/responses", "stub-chat"],
+    ["/v1beta/models/stub-chat:generateContent", undefined],
   ]);
   const rows = await openInterfaces(add);
   await expect(rows.getByRole("checkbox", { name: "OpenAI Chat Completions", exact: true })).toBeChecked();
   await expect(rows.getByRole("checkbox", { name: "Anthropic Messages", exact: true })).toBeChecked();
   await expect(rows.getByRole("checkbox", { name: "OpenAI Responses", exact: true })).not.toBeChecked();
-  await expect(rows.getByRole("listitem").filter({ hasText: "OpenAI Responses" })).toContainText("未检测到，可手动勾选");
+  await expect(rows.getByRole("checkbox", { name: "Gemini API", exact: true })).not.toBeChecked();
+  await expect(rows.getByRole("listitem").filter({ hasText: "OpenAI Responses" })).toContainText("检测失败，可手动勾选");
   await holdsWidths(page);
   await capture(page, "settings-providers-detected");
   // Nothing was a model call of an Agent's: the probes take no scripted step and are not among the stub's calls.
@@ -135,7 +138,7 @@ test("my own provider from one address: 检测接口 finds the stub's two interf
   await add.getByRole("button", { name: "保存并选择模型", exact: true }).click();
   await expect(editForm(page).getByRole("status").filter({ hasText: "已添加。请选择要使用的模型。" })).toBeVisible();
   // Detected already for exactly what was typed: the save did not ask again.
-  expect(await modelStub.probes()).toHaveLength(3);
+  expect(await modelStub.probes()).toHaveLength(4);
 
   // Added without models: 同步模型 opens by itself with the provider's own list, asked for with the key.
   const sync = page.getByRole("dialog", { name: `${name} 的模型（${STUB_MODELS.length}）` });
@@ -387,14 +390,14 @@ test("the Agent form offers the levels left ticked by hand or the current catalo
   await expect(agentEdit.getByLabel("思考程度", { exact: true })).toContainText("高");
 });
 
-test("a provider of one interface with a GPT model sent there, as the migration left it: ticking OpenAI Chat Completions asks first, naming the Agent and both interfaces; 保存 sends the save again with the confirmation, and the Agent's next reply goes through Chat", async ({ people }) => {
+test("a provider of one interface with a GPT model sent there, as the migration left it: ticking Chat keeps Messages and choosing Chat in 高级 asks before moving the next reply", async ({ people }) => {
   const ann = await people.member("Ann");
   const page = ann.page;
   const tag = uniq(4);
   const name = `迁移供应商${tag}`;
   const model = "gpt-4o-e2e";
   // As the migration leaves a provider of before (design §1, §3): its one interface, Anthropic Messages, and a GPT model pinned
-  // there by the migration (`interfaceBy: "migration"`), a pin that counts only while it is the one interface.
+  // there by the migration (`interfaceBy: "migration"`), a pin whose route is kept when a second interface is ticked.
   const res = await ann.request.post("/api/providers", { data: { name, protocol: "anthropic", baseUrl: modelStub.baseUrl, apiKey: fakeKey(), models: [{ name: model }] } });
   expect(res.status(), await res.text()).toBe(201);
   const provider = await res.json();
@@ -429,21 +432,31 @@ test("a provider of one interface with a GPT model sent there, as the migration 
   await holdsWidths(page);
   await form.getByRole("button", { name: "保存", exact: true }).click();
 
-  // The question: the Agent, its model, from Messages to Chat; nothing is saved yet.
+  await expect(toast(page, "供应商已保存")).toBeVisible();
+  await expect(providerRow(section, name)).toContainText("OpenAI Chat Completions、Anthropic Messages · ");
+  expect(patches).toEqual([{ interfaces: ["openai_chat", "anthropic"] }]);
+  await providerRow(section, name).getByRole("button", { name: "编辑" }).click();
+  await expect(modelRow.locator(".model-route")).toHaveText("Anthropic Messages（原来的接口）");
+  await modelRow.getByRole("button", { name: `高级设置：${model}` }).click();
+  await modelRow.getByLabel("接口", { exact: true }).selectOption("openai_chat");
+  await form.getByRole("button", { name: "保存", exact: true }).click();
+
+  // Only the explicit change moves a conversation. Show both full URLs before the second save.
   const question = page.getByRole("dialog", { name: "确认保存" });
   await expect(question).toContainText(`${agentName}（${model}）：Anthropic Messages · `);
-  await expect(question).toContainText("→ OpenAI Chat Completions");
+  await expect(question).toContainText(`${stubOrigin}/v1/messages → OpenAI Chat Completions · ${stubOrigin}/v1/chat/completions（未验证）`);
   await expect(question).toContainText("确定保存吗？");
   await holdsWidths(page);
   await capture(page, "settings-providers-route-change");
-  expect(patches).toEqual([{ interfaces: ["openai_chat", "anthropic"] }]);
+  expect(patches).toHaveLength(2);
+  expect(patches[1].models[0].interface).toBe("openai_chat");
   await question.getByRole("button", { name: "保存", exact: true }).click();
   await expect(question).toBeHidden();
   await expect(toast(page, "供应商已保存")).toBeVisible();
-  expect(patches).toEqual([{ interfaces: ["openai_chat", "anthropic"] }, { interfaces: ["openai_chat", "anthropic"], confirm: true }]);
+  expect(patches[2]).toEqual({ ...patches[1], confirm: true });
   await expect(providerRow(section, name)).toContainText("OpenAI Chat Completions、Anthropic Messages · ");
 
-  // After: the GPT model goes through Chat (its family's interface), the Agent unchanged.
+  // After: the GPT model goes through Chat by explicit choice, the Agent unchanged.
   await modelStub.reply("从新的接口回答。");
   await openChat(page, agentName);
   await sendText(page, agentName, `再说一句 ${uniq(4)}`);

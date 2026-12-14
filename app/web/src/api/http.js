@@ -31,8 +31,12 @@ export class ApiError extends Error {
   }
 }
 
-/** A destination of `route_change`: `{protocol, origin}`, or null (not called at all). */
-const destinationOf = (d) => (d && typeof d.protocol === "string" && typeof d.origin === "string" ? { protocol: d.protocol, origin: d.origin } : null);
+/** Keep the full path in a destination: a relay may serve different customers on the same origin. */
+function destinationOf(d) {
+  if (!d || typeof d.protocol !== "string") return null;
+  if (typeof d.url === "string") return { protocol: d.protocol, url: d.url, state: d.state === "recent" ? "recent" : "unverified" };
+  return typeof d.origin === "string" ? { protocol: d.protocol, origin: d.origin } : null;
+}
 /**
  * A `route_change`'s `changes` as the service gives them: `{model, agents: [{id, name}], from, to}` entries with a model name and
  * at least one Agent; null when none.

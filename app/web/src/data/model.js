@@ -2407,7 +2407,7 @@ const siteReported = (m) => {
 };
 
 /** Why a model is called through its interface (`basis` of the service's route): the owner's choice, a declaration, its family, or the default. */
-const ROUTE_BASES = ["owner", "declared", "family", "default"];
+const ROUTE_BASES = ["owner", "kept", "declared", "family", "default"];
 
 /** A provider's public fields, and nothing else: whatever an answer carries, no key is ever kept (or passed on). */
 export function publicProvider(answer) {
@@ -2453,7 +2453,10 @@ export function publicProvider(answer) {
         ...(m.unavailable === "interface_off" || m.unavailable === "address_changed" ? { unavailable: m.unavailable } : {}),
         ...(declared.length > 0 ? { declared } : {}),
         ...(isInterface(m.interface) ? { interface: m.interface } : {}),
-        ...(m.interfaceBy === "owner" || m.interfaceBy === "migration" ? { interfaceBy: m.interfaceBy } : {}),
+        ...(m.interfaceBy === "owner" || m.interfaceBy === "migration" || m.interfaceBy === "kept" ? { interfaceBy: m.interfaceBy } : {}),
+        // Only the interface names travel here. The saved key's generation and the reply record stay at the service.
+        ...(Array.isArray(m.replied) ? { replied: m.replied.filter(isInterface) } : {}),
+        ...(m.refused === true ? { refused: true } : {}),
         // What was learned of its tools on the interface it is called through (read only, for the page's mark).
         ...(typeof m.learnedTools === "boolean" ? { learnedTools: m.learnedTools } : {}),
       };

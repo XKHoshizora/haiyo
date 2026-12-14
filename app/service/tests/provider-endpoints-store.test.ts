@@ -9,10 +9,13 @@ import {
   destinationChanges,
   loadProviderForCall,
   lockProviderModels,
+  markRouteResult,
   markToolsOff,
   markToolsOn,
   mergeListedModels,
+  providerInterfaces,
   readListing,
+  repliedOn,
   storeListing,
   toolsOf,
   updateProvider,
@@ -329,8 +332,120 @@ describe("what is learned is per interface", () => {
   });
 });
 
+describe("keeping a route", () => {
+  /** Chat would win for a new model here. Only the order in which the owner enabled the interfaces keeps this one on Messages. */
+  async function keptMessages(owner: Actor) {
+    const baseUrl = "https://relay.example.com/v1";
+    const name = "deepseek-chat";
+    const { id } = await create(owner, { protocol: "anthropic", baseUrl, models: [model(name)] });
+    await update(owner, id, { interfaces: ["anthropic", "openai_chat", "openai_responses"] });
+    const { keyStamp, apiKey } = (await loadProviderForCall(db, owner.id, id, secret()))!;
+    const record = (protocol: Protocol, result: "reply" | "refused") =>
+      db.tx((t) => markRouteResult(t, owner.id, { providerId: id, name, protocol, baseUrl, keyStamp }, result));
+    return { id, name, apiKey, record };
+  }
+
+  it("replacing the key forgets what answered and keeps a live Agent on Messages without asking to move", async () => {
+    const owner = await signUp(app, "pe_keep_key");
+    const { id, name, apiKey, record } = await keptMessages(owner);
+    await mustCreateAgent(app, owner, { model: { source: "provider", providerId: id, model: name } });
+    expect(await record("anthropic", "reply")).toBe(true);
+    const next = await update(owner, id, { apiKey: apiKey + "2", confirm: false });
+    expect(modelRoute(next.models[0]!, providerInterfaces(next))).toEqual({ via: "anthropic", basis: "kept" });
+    expect(repliedOn(next.models[0]!)).toEqual([]);
+  });
+
+  it("changing the Messages path asks about that path and keeps Messages, while removing it asks about the ordinary first choice", async () => {
+    const owner = await signUp(app, "pe_keep_path");
+    const { id, name, record } = await keptMessages(owner);
+    await mustCreateAgent(app, owner, { model: { source: "provider", providerId: id, model: name } });
+    expect(await record("anthropic", "reply")).toBe(true);
+    const path = { overrides: [{ protocol: "anthropic", baseUrl: "https://relay.example.com/other/v1" }] } as const;
+    const moved = { protocol: "anthropic", url: "https://relay.example.com/other/v1/messages", state: "unverified" };
+    expect(await refusal(update(owner, id, { ...path, confirm: false }))).toMatchObject({
+      code: "route_change", details: { changes: [{ from: { protocol: "anthropic", state: "recent" }, to: moved }] },
+    });
+    const next = await update(owner, id, { ...path, confirm: true });
+    expect(modelRoute(next.models[0]!, providerInterfaces(next))).toEqual({ via: "anthropic", basis: "kept" });
+    expect(repliedOn(next.models[0]!)).toEqual([]);
+
+    const remove = { interfaces: ["openai_responses", "openai_chat"] } as const;
+    expect(await refusal(update(owner, id, { ...remove, confirm: false }))).toMatchObject({
+      code: "route_change", details: { changes: [{ from: moved, to: { protocol: "openai_chat", state: "unverified" } }] },
+    });
+    const removed = await update(owner, id, { ...remove, confirm: true });
+    expect(modelRoute(removed.models[0]!, providerInterfaces(removed))).toEqual(modelRoute(model(name), providerInterfaces(removed)));
+  });
+
+  it("a reply from years ago still supports a repair until the same interface refuses the model", async () => {
+    const owner = await signUp(app, "pe_old_reply");
+    const { id, record } = await keptMessages(owner);
+    expect(await record("openai_chat", "reply")).toBe(true);
+    await db.query(`update providers set models = jsonb_set(models, '{0,learned,openai_chat,reply,at}', '"2020-01-01T00:00:00.000Z"') where id = $1`, [id]);
+    expect(await record("anthropic", "refused")).toBe(true);
+    const repaired = await update(owner, id, { confirm: false });
+    expect(repliedOn(repaired.models[0]!)).toEqual(["openai_chat"]);
+    expect(modelRoute(repaired.models[0]!, providerInterfaces(repaired)).via).toBe("openai_chat");
+    expect(await record("openai_chat", "refused")).toBe(true);
+    const read = (await loadProviderForCall(db, owner.id, id, secret()))!;
+    expect(repliedOn(read.models[0]!)).toEqual([]);
+  });
+
+  it("enabling Chat and Responses leaves both migrated and automatic DeepSeek models on Messages, including a live Agent", async () => {
+    const owner = await signUp(app, "pe_keep");
+    const baseUrl = "https://api.deepseek.com/anthropic/v1";
+    const made = await create(owner, { protocol: "anthropic", baseUrl, models: [model("deepseek-chat"), model("deepseek-reasoner")] });
+    await db.query(`update providers set models = jsonb_set(models, '{0}', (models->0) || '{"interface":"anthropic","interfaceBy":"migration"}') where id = $1`, [made.id]);
+    await mustCreateAgent(app, owner, { model: { source: "provider", providerId: made.id, model: "deepseek-chat" } });
+    const enabled = await update(owner, made.id, { interfaces: ["anthropic", "openai_chat", "openai_responses"], confirm: false });
+    expect(enabled.models.map((m) => m.interfaceBy)).toEqual(["kept", "kept"]);
+    const read = await loadProviderForCall(db, owner.id, made.id, secret());
+    for (const m of read!.models) expect(modelRoute(m, read!.interfaces)).toEqual({ via: "anthropic", basis: "kept" });
+    expect(enabled.endpoints.find((e) => e.protocol === "anthropic")?.baseUrl).toBe(baseUrl);
+    const next = await update(owner, made.id, { interfaces: ["anthropic", "openai_chat"], models: [...made.models.map((m) => model(m.name)), model("new-model")], confirm: false });
+    expect(next.models[0]?.interface).toBe("anthropic");
+    expect(next.models[2]?.interface).toBeUndefined();
+    const removed = await update(owner, made.id, { interfaces: ["openai_chat"], confirm: true });
+    expect(removed.models[0]?.interface).toBeUndefined();
+    const restored = await update(owner, made.id, { interfaces: ["openai_chat", "anthropic"], confirm: false });
+    expect(restored.models[0]?.interface).toBeUndefined();
+  });
+
+  it("a late reply cannot vouch for a new address or key, or erase learned tools", async () => {
+    const owner = await signUp(app, "pe_late");
+    const made = await create(owner, { protocol: "anthropic", baseUrl: "https://relay.example.com/v1", models: [model("one")] });
+    const before = (await loadProviderForCall(db, owner.id, made.id, secret()))!;
+    const record = () => db.tx((t) => markRouteResult(t, owner.id, { providerId: made.id, name: "one", protocol: "anthropic", baseUrl: before.baseUrl, keyStamp: before.keyStamp }, "reply"));
+    await db.tx((t) => markToolsOff(t, owner.id, made.id, "one", "anthropic"));
+    expect(await record()).toBe(true);
+    expect((await update(owner, made.id, { name: "new" })).models[0]?.learned?.anthropic?.tools).toBe(false);
+    const moved = await update(owner, made.id, { main: { url: "https://relay.example.com/other", asTyped: false } });
+    expect(moved.models[0]?.learned).toEqual({ anthropic: { tools: false } });
+    expect(await record()).toBe(false);
+    await update(owner, made.id, { apiKey: before.apiKey, main: { url: "https://relay.example.com", asTyped: false } });
+    expect(await record()).toBe(false);
+  });
+
+  it("enabling an interface an old choice named while it was off keeps the route in use", async () => {
+    const owner = await signUp(app, "pe_oldchoice");
+    const made = await create(owner, { protocol: "anthropic", baseUrl: "https://relay.example.com/v1", models: [model("gpt-6", { interface: "openai_chat" })] });
+    const next = await update(owner, made.id, { interfaces: ["anthropic", "openai_chat"] });
+    expect(next.models[0]).toMatchObject({ interface: "anthropic", interfaceBy: "kept" });
+    const chosen = await update(owner, made.id, { models: [model("gpt-6", { interface: "openai_chat" })] });
+    expect(chosen.models[0]).toMatchObject({ interface: "openai_chat", interfaceBy: "owner" });
+  });
+
+  it("a migration pin which had already expired does not take a model back from Chat", async () => {
+    const owner = await signUp(app, "pe_old");
+    const made = await create(owner, { main: { url: "https://relay.example.com", asTyped: false }, interfaces: ["anthropic", "openai_chat"], models: [model("gpt-6")] });
+    await db.query(`update providers set models = jsonb_set(models, '{0}', (models->0) || '{"interface":"anthropic","interfaceBy":"migration"}') where id = $1`, [made.id]);
+    const after = await update(owner, made.id, { interfaces: ["anthropic", "openai_chat", "openai_responses"] });
+    expect(modelRoute(after.models[0]!, { baseUrl: after.mainUrl, baseAsTyped: false, endpoints: after.endpoints }).via).toBe("openai_chat");
+  });
+});
+
 describe("destination changes (route_change)", () => {
-  it("the pure rule: a change of interface, of origin, or between usable and unavailable — per model, with its Agents; nothing else", () => {
+  it("a change of request URL is grouped by model, and availability changes still reach the Agents", () => {
     const one = { baseUrl: "https://relay.example.com", baseAsTyped: false, endpoints: [{ protocol: "anthropic" as const, baseUrl: null }] };
     const two = { ...one, endpoints: [{ protocol: "openai_chat" as const, baseUrl: null }, ...one.endpoints] };
     const pinned = { ...model("gpt-6"), interface: "anthropic" as const, interfaceBy: "migration" as const };
@@ -347,32 +462,46 @@ describe("destination changes (route_change)", () => {
           { id: "a1", name: "甲" },
           { id: "a2", name: "乙" },
         ],
-        from: { protocol: "anthropic", origin: "https://relay.example.com" },
-        to: { protocol: "openai_chat", origin: "https://relay.example.com" },
+        from: { protocol: "anthropic", url: "https://relay.example.com/v1/messages", state: "unverified" },
+        to: { protocol: "openai_chat", url: "https://relay.example.com/v1/chat/completions", state: "unverified" },
       },
     ]);
     // A new origin for the interface it goes through.
     const moved = { ...one, endpoints: [{ protocol: "anthropic" as const, baseUrl: "https://claude.example.net/v1" }] };
     expect(destinationChanges({ interfaces: one, models }, { interfaces: moved, models }, agents).map((c) => [c.model, c.to])).toEqual([
-      ["gpt-6", { protocol: "anthropic", origin: "https://claude.example.net" }],
-      ["claude-sonnet-5-5", { protocol: "anthropic", origin: "https://claude.example.net" }],
+      ["gpt-6", { protocol: "anthropic", url: "https://claude.example.net/v1/messages", state: "unverified" }],
+      ["claude-sonnet-5-5", { protocol: "anthropic", url: "https://claude.example.net/v1/messages", state: "unverified" }],
     ]);
     // Usable → unavailable: it declares only Gemini now.
     const declared = [pinned, { ...model("claude-sonnet-5-5"), sources: [{ address: "https://relay.example.com/v1", kind: "list" as const, declared: ["gemini" as const] }] }];
     expect(destinationChanges({ interfaces: one, models }, { interfaces: one, models: declared }, agents).map((c) => [c.model, c.from, c.to])).toEqual([
-      ["claude-sonnet-5-5", { protocol: "anthropic", origin: "https://relay.example.com" }, null],
+      ["claude-sonnet-5-5", { protocol: "anthropic", url: "https://relay.example.com/v1/messages", state: "unverified" }, null],
     ]);
     // A path on the same origin, a model no Agent uses: no change to ask about.
     const path = { ...one, endpoints: [{ protocol: "anthropic" as const, baseUrl: "https://relay.example.com/v2" }] };
-    expect(destinationChanges({ interfaces: one, models }, { interfaces: path, models }, agents)).toEqual([]);
+    expect(destinationChanges({ interfaces: one, models }, { interfaces: path, models }, agents).map((c) => c.to?.url)).toEqual([
+      "https://relay.example.com/v2/messages",
+      "https://relay.example.com/v2/messages",
+    ]);
     expect(destinationChanges({ interfaces: one, models }, { interfaces: one, models }, [{ id: "a4", name: "丁", model: "nobody-has-it" }])).toEqual([]);
     // Fix round 1: a model taken off the list is usable → unavailable, one put back unavailable → usable (a missing side is null).
-    const RELAY = { protocol: "anthropic", origin: "https://relay.example.com" };
-    expect(destinationChanges({ interfaces: one, models }, { interfaces: path, models: [pinned] }, agents).map((c) => [c.model, c.from, c.to])).toEqual([
+    const RELAY = { protocol: "anthropic", url: "https://relay.example.com/v1/messages", state: "unverified" };
+    expect(destinationChanges({ interfaces: one, models }, { interfaces: one, models: [pinned] }, agents).map((c) => [c.model, c.from, c.to])).toEqual([
       ["claude-sonnet-5-5", RELAY, null],
     ]);
     expect(destinationChanges({ interfaces: one, models: [pinned] }, { interfaces: one, models }, agents).map((c) => [c.model, c.from, c.to])).toEqual([
       ["claude-sonnet-5-5", null, RELAY],
+    ]);
+  });
+
+  it("a Gemini destination is the streaming URL the SDK uses, including a model already given as a path", () => {
+    const interfaces = { baseUrl: "https://relay.example.com", baseAsTyped: false, endpoints: [{ protocol: "gemini" as const, baseUrl: null }] };
+    const models = [model("models/first"), model("second")];
+    const changes = destinationChanges({ interfaces, models }, { interfaces: { ...interfaces, baseUrl: "https://relay.example.com/team" }, models },
+      models.map((m) => ({ id: m.name, name: m.name, model: m.name })));
+    expect(changes.map((c) => c.to?.url)).toEqual([
+      "https://relay.example.com/team/v1beta/models/first:streamGenerateContent?alt=sse",
+      "https://relay.example.com/team/v1beta/models/second:streamGenerateContent?alt=sse",
     ]);
   });
 
@@ -382,7 +511,8 @@ describe("destination changes (route_change)", () => {
     const agent = await mustCreateAgent(app, owner, { model: { source: "provider", providerId: made.id, model: "gpt-6" }, persona: "简短。" });
     const before = await endpointsOf(made.id);
     const name = (await db.query<{ n: string }>("select display_name as n from principals where id = $1", [agent.id])).rows[0]!.n;
-    const answer = await refusal(update(owner, made.id, { interfaces: ["openai_chat", "anthropic"], confirm: false }));
+    const change = { interfaces: ["openai_chat", "anthropic"] as const, models: [model("gpt-6", { interface: "openai_chat" })] };
+    const answer = await refusal(update(owner, made.id, { ...change, confirm: false }));
     expect(answer).toEqual({
       status: 409,
       code: "route_change",
@@ -391,15 +521,15 @@ describe("destination changes (route_change)", () => {
           {
             model: "gpt-6",
             agents: [{ id: agent.id, name }],
-            from: { protocol: "anthropic", origin: "https://relay.example.com" },
-            to: { protocol: "openai_chat", origin: "https://relay.example.com" },
+            from: { protocol: "anthropic", url: "https://relay.example.com/v1/messages", state: "unverified" },
+            to: { protocol: "openai_chat", url: "https://relay.example.com/v1/chat/completions", state: "unverified" },
           },
         ],
       },
     });
     expect(await endpointsOf(made.id)).toEqual(before);
     expect((await update(owner, made.id, { name: "renamed", confirm: false })).name).toBe("renamed");
-    const confirmed = await update(owner, made.id, { interfaces: ["openai_chat", "anthropic"], confirm: true });
+    const confirmed = await update(owner, made.id, { ...change, confirm: true });
     expect(confirmed.endpoints.map((e) => e.protocol)).toEqual(["openai_chat", "anthropic"]);
   });
 });

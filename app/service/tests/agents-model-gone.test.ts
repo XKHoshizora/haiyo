@@ -94,10 +94,9 @@ describe("modelUsable, the owner's view of whether the Agent's model is there to
     // Another of the owner's Agents, on the model that stays: never pushed.
     await mustCreateAgent(app, w.owner, { model: { source: "provider", providerId: w.provider, model: "keep-1" } });
     const pushed = vi.spyOn(app.realtime, "pushAgentChanged");
-    // Not confirmed: 409 route_change, nothing written, nobody pushed (design 2026-12-04 §6).
-    expect((await api(app, w.owner, "PATCH", `/api/providers/${w.provider}`, { models: [{ name: "keep-1" }] })).json.error).toBe("route_change");
-    expect(pushed).not.toHaveBeenCalled();
-    await w.trim();
+    // No other destination receives this conversation, so saving needs no confirmation. The Agent still has
+    // to lose its usable mark in every session: availability and redirection are different changes.
+    expect((await api(app, w.owner, "PATCH", `/api/providers/${w.provider}`, { models: [{ name: "keep-1" }] })).status).toBe(200);
     expect(pushed.mock.calls).toEqual([[w.owner.id, w.agent.id]]);
     // An edit that changes no model (its name; the same list sent again, as the web's editor does) pushes nothing.
     pushed.mockClear();
@@ -105,7 +104,7 @@ describe("modelUsable, the owner's view of whether the Agent's model is there to
     expect((await api(app, w.owner, "PATCH", `/api/providers/${w.provider}`, { models: [{ name: "keep-1" }] })).status).toBe(200);
     expect(pushed).not.toHaveBeenCalled();
     // Putting it back pushes it again.
-    expect((await api(app, w.owner, "PATCH", `/api/providers/${w.provider}`, { models: [{ name: "keep-1" }, { name: "gone-1" }], confirm: true })).status).toBe(200);
+    expect((await api(app, w.owner, "PATCH", `/api/providers/${w.provider}`, { models: [{ name: "keep-1" }, { name: "gone-1" }] })).status).toBe(200);
     expect(pushed.mock.calls).toEqual([[w.owner.id, w.agent.id]]);
   });
 });

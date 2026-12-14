@@ -6,7 +6,7 @@ import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worke
 import { createToolbox } from "../src/agents/tools/index.ts";
 import type { Config, Protocol } from "../src/config.ts";
 import { causeOf } from "../src/errands/engine.ts";
-import { createProvider, updateProvider, type ProviderModel } from "../src/providers/store.ts";
+import { createProvider, loadProviderForCall, updateProvider, type ProviderModel } from "../src/providers/store.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -89,6 +89,55 @@ function answerBy(refuse: ReadonlySet<Protocol>, kinds: Array<"tool" | "text"> =
 const paths = () => stub.requests.map((r) => r.path);
 
 describe("a reply goes through its model's interface, and a refusal there is final (design §3, §7)", () => {
+  it("a refused migrated GPT stays on Messages until Chat actually answers that model, then a confirmed save repairs the route", async () => {
+    const s = await scene("aif_repair");
+    const id = s.provider.id;
+    await db.tx((t) => updateProvider(t, s.owner.id, id, { interfaces: ["anthropic"] }, secret()));
+    await db.query(`update providers set models = jsonb_set(models, '{0}', (models->0) || '{"interface":"anthropic","interfaceBy":"migration"}') where id = $1`, [id]);
+    const path = `/api/providers/${id}`;
+    const save = (patch: Record<string, unknown>) => api(app, s.owner, "PATCH", path, patch);
+    const read = () => loadProviderForCall(db, s.owner.id, id, secret());
+    answerBy(new Set(["anthropic"]));
+    await say(s.owner, s.conv, "你好");
+    expect(await instance().runOnce()).toBe(true);
+    expect(paths()).toEqual(["/v1/messages"]);
+    const enabled = await save({ interfaces: ["anthropic", "openai_chat"] });
+    expect(enabled.status).toBe(200);
+    expect(enabled.json.models[0]).toMatchObject({ via: "anthropic", refused: true });
+    expect((await read())!.models[0]!.learned?.anthropic?.refused?.baseUrl).toBe(stub.baseUrl);
+
+    // A fresh provider has never sent a conversation to Chat. A real streamed answer for this very model to 测试
+    // lets the owner prove Chat without sending the Agent's history or first changing that history's destination.
+    const tested = await api(app, s.owner, "POST", `${path}/test`, { protocol: "openai_chat", model: GPT });
+    expect(tested.json).toMatchObject({ ok: true, mode: "chat" });
+    const ask = await save({});
+    expect(ask.status).toBe(409);
+    expect(ask.json.changes[0]).toMatchObject({ from: { protocol: "anthropic" }, to: { protocol: "openai_chat" } });
+    expect((await read())!.models[0]!.interface).toBe("anthropic");
+    const moved = await save({ confirm: true });
+    expect(moved.json.models[0]).toMatchObject({ via: "openai_chat", basis: "kept", replied: ["openai_chat"] });
+    expect(JSON.stringify(moved.json).includes("keyStamp")).toBe(false);
+    await say(s.owner, s.conv, "你好");
+    expect(await instance().runOnce()).toBe(true);
+    expect(paths()).toEqual(["/v1/messages", "/v1/chat/completions", "/v1/chat/completions"]);
+    expect((await runsOf(s.conv)).map((r) => r.status)).toEqual(["failed", "done"]);
+  });
+
+  it("a real reply records its address, time and credential generation, and a new key invalidates it", async () => {
+    const s = await scene("aif_proof");
+    const read = () => loadProviderForCall(db, s.owner.id, s.provider.id, secret());
+    const before = await read();
+    answerBy(new Set());
+    await say(s.owner, s.conv, "你好");
+    expect(await instance().runOnce()).toBe(true);
+    const on = (await read())!.models[0]!.learned?.openai_chat;
+    expect(on?.reply?.baseUrl).toBe(stub.baseUrl);
+    expect(Number.isFinite(Date.parse(on!.reply!.at))).toBe(true);
+    expect(on!.reply!.keyStamp === before!.keyStamp).toBe(true);
+    await db.tx((t) => updateProvider(t, s.owner.id, s.provider.id, { apiKey: before!.apiKey }, secret()));
+    expect((await read())!.models[0]!.learned?.openai_chat?.reply).toBeUndefined();
+  });
+
   it("an owner pin to Anthropic for GPT: one request to Anthropic Messages, failed model_refused, not tried again", async () => {
     const s = await scene("aif_pin", "anthropic");
     answerBy(new Set(["anthropic"]));
@@ -179,6 +228,9 @@ describe("a reply goes through its model's interface, and a refusal there is fin
     await say(s.owner, s.conv, "你好");
     expect(await instance().runOnce()).toBe(true);
     expect((await runsOf(s.conv)).map((r) => r.status)).toEqual(["failed", "queued"]);
+    const current = await loadProviderForCall(db, s.owner.id, s.provider.id, secret());
+    expect(current?.models[0]?.learned?.anthropic?.refused).toBeUndefined();
+    expect(current?.models[0]?.learned?.anthropic?.reply).toBeUndefined();
     expect(await instance().runOnce()).toBe(true);
     expect(stub.requests).toHaveLength(2);
   });

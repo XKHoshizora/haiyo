@@ -36,6 +36,9 @@ export { MODEL_LEVELS, modelLevels, type ModelLevel } from "./levels.ts";
 /** What was learned of a model on one interface (design 2026-12-04 §8): whether its replies there could use tools. */
 export interface LearnedOn {
   tools?: boolean;
+  /** The last conclusive answer for this model here. A temporary failure can neither grant nor revoke one. */
+  reply?: RouteObservation;
+  refused?: RouteObservation;
 }
 
 /**
@@ -58,10 +61,11 @@ export interface ProviderModel {
   tools?: boolean;
   /**
    * The interface it is called through when chosen (providers/interfaces.ts `modelRoute`): with `interfaceBy: "owner"` the
-   * owner's choice; with `"migration"` migration 085's pin, which holds only while the provider has one interface. Absent: 自动.
+   * owner's choice; with `"migration"` migration 085's original pin; with "kept" the previous automatic route an edit
+   * would otherwise have displaced. The last two are still 自动 in the form.
    */
   interface?: Protocol;
-  interfaceBy?: "owner" | "migration";
+  interfaceBy?: "owner" | "migration" | "kept";
   /** Where the model was listed (design §5): set by the server from its listing snapshot only, never taken from a client. */
   sources?: ModelSource[];
   /**
@@ -84,7 +88,9 @@ const storedSource = z.strictObject({
   declared: z.array(protocolEnum).optional(),
   ownedBy: z.string().optional(),
 });
-const learnedOn = z.strictObject({ tools: z.boolean().optional() });
+const observation = z.strictObject({ baseUrl: z.string(), keyStamp: z.string(), at: z.iso.datetime() });
+type RouteObservation = z.infer<typeof observation>;
+const learnedOn = z.strictObject({ tools: z.boolean().optional(), reply: observation.optional(), refused: observation.optional() });
 const storedModel = z
   .strictObject({
     name: modelName,
@@ -95,7 +101,7 @@ const storedModel = z
     reasoningLevels: modelLevels.optional(),
     tools: z.boolean().optional(),
     interface: protocolEnum.optional(),
-    interfaceBy: z.enum(["owner", "migration"]).optional(),
+    interfaceBy: z.enum(["owner", "migration", "kept"]).optional(),
     // A source that is not whole is left out; the model stays.
     sources: z.array(z.unknown()).optional(),
     learned: z.partialRecord(protocolEnum, learnedOn).optional(),
@@ -128,7 +134,7 @@ function learnedOf(raw: Partial<Record<Protocol, LearnedOn | undefined>>): Provi
   const out: Partial<Record<Protocol, LearnedOn>> = {};
   for (const protocol of ENDPOINT_ORDER) {
     const on = raw[protocol];
-    if (on?.tools !== undefined) out[protocol] = { tools: on.tools };
+    if (on && (on.tools !== undefined || on.reply || on.refused)) out[protocol] = withoutUndefined({ ...on });
   }
   return Object.keys(out).length === 0 ? undefined : out;
 }
@@ -198,6 +204,7 @@ interface ProviderDbRow {
   key_origins: string[];
   listing_rev: number;
   key_last4: string;
+  key_stamp: string;
   models: unknown;
   endpoints: Array<{ protocol: string; baseUrl: string | null }> | null;
 }
@@ -207,7 +214,7 @@ const endpointsOf = (row: string) =>
   `coalesce((select json_agg(json_build_object('protocol', e.protocol, 'baseUrl', e.base_url)) from provider_endpoints e where e.provider_id = ${row}.id), '[]'::json) as endpoints`;
 const ENDPOINTS = endpointsOf("p");
 /** The columns of `ProviderRow`, of `providers p`. `key_cipher` is read by `loadProviderForCall` alone. */
-const COLUMNS = `p.id, p.name, p.base_url, p.base_as_typed, p.key_origins, p.listing_rev, p.key_last4, p.models, ${ENDPOINTS}`;
+const COLUMNS = `p.id, p.name, p.base_url, p.base_as_typed, p.key_origins, p.listing_rev, p.key_last4, encode(sha256(p.key_cipher), 'hex') as key_stamp, p.models, ${ENDPOINTS}`;
 
 /** The interfaces as stored, in `ENDPOINT_ORDER`, with their effective addresses. Throws for none: every provider has one. */
 function endpointRows(main: string, asTyped: boolean, raw: ProviderDbRow["endpoints"]): EndpointRow[] {
@@ -232,7 +239,7 @@ const toRow = (r: ProviderDbRow): ProviderRow => {
     protocol: endpoints[0]!.protocol,
     baseUrl: endpoints[0]!.baseUrl,
     keyLast4: r.key_last4,
-    models: parseModels(r.models),
+    models: parseModels(r.models).map((m) => validObservations(m, endpoints, r.key_stamp)),
   };
 };
 
@@ -477,8 +484,10 @@ export async function updateProvider(t: Tx, ownerId: string, id: string, patch: 
     }
     models = applyListing(models, listing.snapshot);
   }
+  const interfaces = providerInterfaces({ mainUrl: main.url, baseAsTyped: main.asTyped, endpoints });
+  models = keepRoutes(current, interfaces, models.map((m) => validObservations(m, endpoints, patch.apiKey === undefined ? undefined : null)), patch);
   if (patch.confirm === false) {
-    await refuseRouteChanges(t, id, { interfaces: providerInterfaces(current), models: current.models }, { interfaces: { baseUrl: main.url, baseAsTyped: main.asTyped, endpoints: endpoints.map((e) => ({ protocol: e.protocol, baseUrl: e.override })) }, models });
+    await refuseRouteChanges(t, id, { interfaces: providerInterfaces(current), models: current.models }, { interfaces, models });
   }
 
   const name = patch.name ?? current.name;
@@ -525,7 +534,7 @@ export async function mergeListedModels(
     known.add(name);
     models.push({ name });
   }
-  if (opts.listing !== undefined) models = applyListing(models, opts.listing);
+  if (opts.listing !== undefined) models = keepRoutes(current, providerInterfaces(current), applyListing(models, opts.listing));
   if (opts.confirm === false) {
     const interfaces = providerInterfaces(current);
     await refuseRouteChanges(t, id, { interfaces, models: current.models }, { interfaces, models });
@@ -651,12 +660,69 @@ export function applyListing(models: readonly ProviderModel[], snapshot: Listing
   });
 }
 
+/**
+ * Keep the route a model actually has before an edit, under the same lock as the edit. A family or a new declaration
+ * can tell us where to try a NEW model. Neither tells us that a relay serves an existing one there. Only write a pin
+ * when the rules would change their answer (or the original migration pin would expire): this also leaves the reason
+ * for an unchanged choice visible. A pin the old rules already ignored must never spring back to life.
+ *
+ * 高级 chooses an interface explicitly, or hands an owner choice back to 自动. A new key or a changed address
+ * invalidates what answered there (validObservations) but says nothing about which protocol the relay speaks.
+ * Only removing the interface leaves us needing a first choice again, by the same rules as for a new model.
+ * The caller compares the full destinations afterwards, including a changed path on the very same interface.
+ */
+function keepRoutes(current: ProviderRow, interfaces: ProviderInterfaces, models: ProviderModel[], patch: ProviderPatch = {}): ProviderModel[] {
+  const before = providerInterfaces(current);
+  return models.map((model) => {
+    const saved = current.models.find((m) => m.name === model.name);
+    if (!saved) return model;
+    const { interface: pin, interfaceBy, ...automatic } = model;
+    const enabled = pin !== undefined && interfaces.endpoints.some((e) => e.protocol === pin);
+    const choice = patch.models?.find((m) => m.name === model.name)?.interface;
+    const { via } = modelRoute(saved, before);
+    // An old owner pin could name an interface that was off. Bringing that interface back must not revive
+    // the pin over today's route. A choice made in this very edit is of course deliberate.
+    if (interfaceBy === "owner" && enabled && (pin === via || choice === pin)) return model;
+    if (saved.interfaceBy === "owner" && choice === null) return automatic;
+    if (!via || !interfaces.endpoints.some((e) => e.protocol === via)) return automatic;
+    // Never replay a turn elsewhere on failure. A later save can offer a repair (with the same confirmation
+    // as any other destination change) only after this model was permanently refused AND actually answered
+    // on an enabled alternative. An explicit owner choice above wins even over this evidence.
+    if (model.learned?.[via]?.refused) {
+      const proven = repliedOn(model).filter((p) => p !== via);
+      if (proven.length > 0) {
+        const preferred = modelRoute(automatic, interfaces).via;
+        return { ...automatic, interface: preferred && proven.includes(preferred) ? preferred : proven[0]!, interfaceBy: "kept" };
+      }
+    }
+    if (interfaceBy === "migration" && current.endpoints.length === 1 && interfaces.endpoints.length === 1) return model;
+    if (saved.interfaceBy === "kept" || (saved.interfaceBy === "migration" && current.endpoints.length === 1) || modelRoute(automatic, interfaces).via !== via) {
+      return { ...automatic, interface: via, interfaceBy: "kept" };
+    }
+    // An already expired migration pin is inert on a provider that still has several interfaces. Keep that stored
+    // history on an unrelated edit; the owner can still clear it with an explicit null.
+    return interfaceBy === "migration" && enabled && interfaces.endpoints.length > 1 ? model : automatic;
+  });
+}
+
 // --- destination changes (design §6) -------------------------------------------------------------------------------
 
-/** Where a model's next turn goes: the interface and the origin of its effective address. */
+/** The actual destination, including the relay path. The probe request can have a different path (Gemini). */
 export interface Destination {
   protocol: Protocol;
-  origin: string;
+  url: string;
+  state: "recent" | "unverified";
+}
+
+/** Mirror the streaming SDK paths used in models/gateway.ts. Google accepts both a bare id and a resource path. */
+function requestUrl(address: string, protocol: Protocol, model: string): string {
+  const base = address.replace(/\/$/, "");
+  switch (protocol) {
+    case "openai_chat": return `${base}/chat/completions`;
+    case "openai_responses": return `${base}/responses`;
+    case "anthropic": return `${base}/messages`;
+    case "gemini": return new URL(`${base}/${model.includes("/") ? model : `models/${model}`}:streamGenerateContent?alt=sse`).href;
+  }
 }
 
 /** A model whose next turn would go elsewhere, and the live Agents on it. Null: it cannot be called (unavailable). */
@@ -679,13 +745,18 @@ function destinationOf(model: ProviderModel, interfaces: ProviderInterfaces): De
   if (route.via === undefined) return null;
   const endpoint = interfaces.endpoints.find((e) => e.protocol === route.via)!;
   const address = effectiveBaseUrl(interfaces.baseUrl, interfaces.baseAsTyped, route.via, endpoint.baseUrl);
-  return { protocol: route.via, origin: originOf(address) ?? address };
+  const proof = model.learned?.[route.via]?.reply;
+  return {
+    protocol: route.via,
+    url: requestUrl(address, route.via, model.name),
+    state: proof?.baseUrl === address && repliedOn(model).includes(route.via) ? "recent" : "unverified",
+  };
 }
 
-const sameDestination = (a: Destination | null, b: Destination | null): boolean => (a === null || b === null ? a === b : a.protocol === b.protocol && a.origin === b.origin);
+const sameDestination = (a: Destination | null, b: Destination | null): boolean => (a === null || b === null ? a === b : a.url === b.url);
 
 /**
- * Every model a live Agent uses whose next turn would go elsewhere: another interface, another origin, or between usable and
+ * Every model a live Agent uses whose next turn would go elsewhere: another request URL, or between usable and
  * unavailable (design §6). A model not on the list (before or after) cannot be called there, as an unavailable one: taking it off
  * the list is a change to null, putting it back one from null. In the order of the Agents given; each model once, with its Agents.
  */
@@ -723,12 +794,76 @@ async function liveAgents(q: Queryable, providerId: string): Promise<Array<{ id:
 
 /** 409 `route_change` with the changes when the edit from `before` to `after` would move a live Agent of provider `providerId`. */
 async function refuseRouteChanges(q: Queryable, providerId: string, before: RouteState, after: RouteState): Promise<void> {
-  const changes = destinationChanges(before, after, await liveAgents(q, providerId));
+  // Availability changes still refresh the Agent in other sessions. Only a move between two real destinations
+  // can send the conversation somewhere else; removing a model or making one callable is not such a move.
+  const changes = destinationChanges(before, after, await liveAgents(q, providerId)).filter((c) => c.from && c.to);
   // The changes are nested records; the error body carries them as they are (errors.ts sends details as JSON).
   if (changes.length > 0) throw new AppError(409, "route_change", { changes } as unknown as ErrorDetails);
 }
 
 // --- what is learned (design §8) -----------------------------------------------------------------------------------
+
+/**
+ * Proof travels with one model and one effective address. Check the generation on every read (the SQL digest is the
+ * same SHA-256 of the sealed bytes as stampOf, without selecting the cipher into a view). On edit, undefined keeps
+ * the already checked generation; null retires it. Prune on write too, so reverting an address cannot revive old
+ * evidence. Tool support has its own lifetime and follows the existing rules.
+ */
+function validObservations(model: ProviderModel, endpoints: readonly EndpointRow[], stamp: string | null | undefined): ProviderModel {
+  if (!model.learned) return model;
+  const learned: NonNullable<ProviderModel["learned"]> = {};
+  for (const protocol of ENDPOINT_ORDER) {
+    const on = model.learned[protocol];
+    if (!on) continue;
+    const baseUrl = endpoints.find((e) => e.protocol === protocol)?.baseUrl;
+    const valid = (value?: RouteObservation) => value && value.baseUrl === baseUrl && (stamp === undefined || value.keyStamp === stamp);
+    const kept: LearnedOn = on.tools === undefined ? {} : { tools: on.tools };
+    if (valid(on.refused)) kept.refused = on.refused!;
+    else if (valid(on.reply)) kept.reply = on.reply!;
+    if (Object.keys(kept).length > 0) learned[protocol] = kept;
+  }
+  const { learned: _old, ...fields } = model;
+  return Object.keys(learned).length > 0 ? { ...fields, learned } : fields;
+}
+
+/**
+ * A refusal replaces the reply on that interface, and validObservations has removed evidence for a different
+ * address or key. Time alone tells us nothing about whether a model can still answer on a seldom used interface.
+ */
+export function repliedOn(model: ProviderModel): Protocol[] {
+  return ENDPOINT_ORDER.filter((p) => model.learned?.[p]?.reply !== undefined);
+}
+
+/**
+ * A real reply, or the vendor's permanent refusal of this very model. Keep the address and generation captured at
+ * admission: reading them anew at the end would vouch for a key or path the run never used. As for markTools, lock
+ * the provider first, read its interfaces after waiting, and replace just the one learned entry. No conversation,
+ * upstream words, key or request body is kept. agent_runs.route records admission and has no credential generation.
+ */
+export async function markRouteResult(
+  t: Tx,
+  ownerId: string,
+  call: { providerId: string; name: string; protocol: Protocol; baseUrl: string; keyStamp: string },
+  result: "reply" | "refused",
+): Promise<boolean> {
+  const { providerId, name, protocol, baseUrl, keyStamp } = call;
+  const at = new Date().toISOString();
+  const { rows } = await t.query<{ models: unknown }>("select models from providers where id = $1 and owner_id = $2 for no key update", [providerId, ownerId]);
+  const stored = rows[0]?.models;
+  if (!Array.isArray(stored) || (await keyStampOf(t, providerId)) !== keyStamp) return false;
+  const current = await readOwned(t, ownerId, providerId);
+  if (current?.endpoints.find((e) => e.protocol === protocol)?.baseUrl !== baseUrl) return false;
+  const i = stored.findIndex((entry) => storedModel.safeParse(entry).data?.name === name);
+  if (i < 0) return false;
+  const on = current.models.find((m) => m.name === name)?.learned?.[protocol];
+  const previous = on?.reply ?? on?.refused;
+  if (previous && previous.at > at) return false;
+  const next = { tools: on?.tools, [result]: { baseUrl, keyStamp, at } };
+  const entry = stored[i];
+  stored[i] = { ...entry, learned: { ...entry.learned, [protocol]: next } };
+  await t.query("update providers set models = $2::jsonb where id = $1", [providerId, JSON.stringify(stored)]);
+  return true;
+}
 
 /**
  * Marks that the owner's provider model `model` cannot use tools through `protocol` — the interface the reply was called

@@ -3,7 +3,7 @@ import { AppError } from "../errors.ts";
 import { catalogueModels } from "./catalogue.ts";
 import { GuardGaveUp } from "./guard.ts";
 import { makerFamily, modelHints, type ModelFamily } from "./hints.ts";
-import { derivedBaseUrl, effectiveBaseUrl, ENDPOINT_ORDER, familyOf, keyMaySend, mapEndpointTypes, protocolSet, type ListedEntry, type ModelSource } from "./interfaces.ts";
+import { effectiveBaseUrl, ENDPOINT_ORDER, familyOf, keyMaySend, mapEndpointTypes, protocolSet, type ListedEntry, type ModelSource } from "./interfaces.ts";
 import { siblingListingUrls, SIBLING_TABLE, type SiblingTable } from "./listing-siblings.ts";
 import { modelName } from "./store.ts";
 import { DETAIL_BODY_BYTES, keyPieceMatcher, readHead, upstreamDetail, type UpstreamDetail } from "./upstream-detail.ts";
@@ -55,6 +55,8 @@ export interface DetectTarget {
   apiKey: string;
   /** An interface's own address, where one is given (else it is derived from the main address). */
   overrides?: Partial<Record<Protocol, string>>;
+  /** From the owner's saved row only. The form can change the address to try, never supply a model to this probe. */
+  saved?: ReadonlyArray<{ name: string; via: Protocol | undefined }>;
   /**
    * The origins the key may be sent to, always said: a saved key's, its saved `key_origins` (on edit); `"typed"`, a key typed now
    * (before saving, or a new key on edit): the typed origins — the main address's and every effective address's. So a saved key
@@ -76,7 +78,7 @@ export interface DetectOptions {
 }
 
 /** What detection found for one interface (§10 wire: `detected[]`). */
-export type DetectResult = "present" | "not_detected" | "key_refused" | "blocked";
+export type DetectResult = "present" | "failed" | "not_detected" | "key_refused" | "blocked";
 export interface Detected {
   protocol: Protocol;
   result: DetectResult;
@@ -361,7 +363,10 @@ function familyOfEntry(entry: ListedEntry): ModelFamily | undefined {
 }
 
 /**
- * The model detection asks on `protocol` (§4):
+ * The model detection asks on `protocol` (§4): one already routed there, then the listing's candidates below.
+ * Without any of those the provider's first saved model is still worth a try, whatever its maker. On a new
+ * relay the only evidence may be a listing with no declarations at all: try a chat model from it even when
+ * the family points elsewhere. As above, prefer one that can answer in the probe's few tokens.
  * - one that declares `protocol`, whatever its name says — the provider's own word that it is served there, so what its name
  *   says only orders them: the first that chats by its hints and does not reason, else the first that does not reason (the
  *   probe's one or few output tokens suit a model that does not think first), else the first that chats, else the first;
@@ -371,7 +376,11 @@ function familyOfEntry(entry: ListedEntry): ModelFamily | undefined {
  *   chats by its hints and does not reason, else the first that chats by its hints, else the first.
  * None: undefined, and the interface gets no request.
  */
-export function probeModel(entries: readonly ListedEntry[], protocol: Protocol): string | undefined {
+export function probeModel(entries: readonly ListedEntry[], protocol: Protocol, saved: DetectTarget["saved"] = []): string | undefined {
+  // A relay can expose Messages for DeepSeek alone. The model actually routed there says more about what
+  // to try than its maker. Keep the listing's preferences on a new provider, which has no saved models.
+  const routed = saved.find((m) => m.via === protocol);
+  if (routed) return routed.name;
   const hinted = (list: readonly ListedEntry[]) => list.map((entry) => ({ name: entry.name, hints: modelHints(entry.name) }));
   const declaring = hinted(entries.filter((entry) => declaredBy(entry).includes(protocol)));
   if (declaring.length > 0) {
@@ -388,7 +397,12 @@ export function probeModel(entries: readonly ListedEntry[], protocol: Protocol):
       return family !== undefined && NATIVE[family].includes(protocol) && (modelHints(entry.name).chat || declaredBy(entry).length > 0);
     }),
   );
-  return (native.find(({ hints }) => hints.chat && !hints.reasoning) ?? native.find(({ hints }) => hints.chat) ?? native[0])?.name;
+  const preferred = native.find(({ hints }) => hints.chat && !hints.reasoning) ?? native.find(({ hints }) => hints.chat) ?? native[0] ?? saved[0];
+  if (preferred) return preferred.name;
+  // A relay may serve only DeepSeek through Messages. Silence about the interface is worth a try here,
+  // but a model declared only elsewhere or one that cannot chat gives us no reason to guess.
+  const listed = hinted(entries.filter((entry) => declaredBy(entry).length === 0)).filter(({ hints }) => hints.chat);
+  return (listed.find(({ hints }) => !hints.reasoning) ?? listed[0])?.name;
 }
 
 /** Where a listing's failure happened, when not at the address asked (a sibling listing): what `detect` hands its caller. */
@@ -413,7 +427,7 @@ const failedAt = new WeakMap<ProviderCallError, string>();
  * lists either and the base's own failure says "no list here", the public catalogue's models for the host answer
  * instead (`catalogueModels`), as the routes' listing does.
  *
- * `detect` (§4): one listing at the derived OpenAI Chat address, with discovery; a probe model per interface
+ * `detect` (§4): one listing at an effective address, with discovery on OpenAI; a probe model per interface
  * (`probeModel`); then one request per interface that has one, all at once (each waiting for a free slot of the guard),
  * to its effective address — every one of them, the listing and the siblings within the one `detectDeadlineMs` (and the
  * caller's signal). A listing that failed is handed to `onListingFailure`.
@@ -560,7 +574,7 @@ export function createProviderProbe(
         signal,
       );
     } catch (err) {
-      return { protocol, result: toProviderCallError(err).code === "address_not_allowed" ? "blocked" : "not_detected" };
+      return { protocol, result: toProviderCallError(err).code === "address_not_allowed" ? "blocked" : "failed" };
     }
     const upstreamStatus = String(res.status);
     if (res.status !== 200) {
@@ -581,15 +595,23 @@ export function createProviderProbe(
   async function detectWithin(t: DetectTarget, options: DetectOptions, signal: AbortSignal): Promise<Detected[]> {
     const addresses = ENDPOINT_ORDER.map((protocol) => [protocol, effectiveBaseUrl(t.baseUrl, t.baseAsTyped, protocol, t.overrides?.[protocol] ?? null)] as const);
     const keyOrigins = t.keyOrigins === "typed" ? originsOf(t.baseUrl, ...addresses.map(([, address]) => address)) : t.keyOrigins;
-    const listedAt = derivedBaseUrl(t.baseUrl, t.baseAsTyped, "openai_chat");
+    // Start where a saved model is actually called, or at Chat for a new provider. A Chat override supplies
+    // its own listing too: guessing a sibling under the main address could miss an entire relay. If this
+    // listing fails we can still ask the saved models, under the same deadline and final-URL key guard.
+    const holdsKey = keyPieceMatcher(t.apiKey);
+    const saved = t.saved?.filter((m) => !holdsKey(m.name)) ?? [];
+    const first = t.overrides?.openai_chat ? "openai_chat" : saved.find((m) => m.via)?.via ?? "openai_chat";
+    const listedAt = addresses.find(([protocol]) => protocol === first)![1];
     let listed: ListedEntry[] = [];
+    let blockedListing = false;
     try {
       // Waiting for a free slot as the probes do: a moment's want of one is not "no list".
-      listed = await entries({ protocol: "openai_chat", baseUrl: listedAt, apiKey: t.apiKey, keyOrigins }, { discover: true, signal }, true);
+      listed = await entries({ protocol: first, baseUrl: listedAt, apiKey: t.apiKey, keyOrigins }, { discover: first === "openai_chat" || first === "openai_responses", signal }, true);
     } catch (err) {
-      // No list: no candidate anywhere, so no interface gets a request; the caller is told why, and where (a sibling's refusal at
-      // the sibling). Its callback cannot make the detection fail.
+      // An override used for the listing is itself a checked address. Say when the guard blocked it, even
+      // when that leaves us with no candidate for a POST. Never attribute a sibling's failure to this address.
       const failure = toProviderCallError(err);
+      blockedListing = failure.code === "address_not_allowed" && t.overrides?.[first] !== undefined && (failedAt.get(failure) ?? listedAt) === listedAt;
       try {
         options.onListingFailure?.(failure, failedAt.get(failure) ?? listedAt);
       } catch {
@@ -598,8 +620,9 @@ export function createProviderProbe(
     }
     return Promise.all(
       addresses.map(([protocol, address]): Promise<Detected> | Detected => {
-        // No candidate: no request, not_detected (§4) — whatever else is known of the address.
-        const model = probeModel(listed, protocol);
+        if (protocol === first && blockedListing) return { protocol, result: "blocked" };
+        // Without either a candidate or an attempted request, the interface is unverified.
+        const model = probeModel(listed, protocol, saved);
         if (model === undefined) return { protocol, result: "not_detected" };
         // A refused address (`keyMaySend`, the guard) is blocked there, before anything is sent.
         return probe(protocol, address, model, t, keyOrigins, signal);

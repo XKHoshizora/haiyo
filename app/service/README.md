@@ -869,8 +869,8 @@ keeps no shape for the old code. What its Up does (`tests/migration-085-provider
   else (it was typed with `#`) it gives itself, used as typed. The last statement checks every provider and raises if
   one would not keep its URL; then nothing is applied (one transaction).
 - The key's origins are the origin of the old URL.
-- Every model gets `interface: <old protocol>` and `interfaceBy: "migration"`: a pin that holds only while the provider
-  has one interface. A `tools` a model held becomes what was learned on that interface (`learned.<old protocol>.tools`).
+- Every model gets `interface: <old protocol>` and `interfaceBy: "migration"`: a pin on its one interface. A later edit
+  that adds another keeps the route in use. A `tools` a model held becomes what was learned on that interface (`learned.<old protocol>.tools`).
 - Token ratios are re-keyed from `provider:<id>:<model>` to `provider:<id>:<old protocol>:<model>` (Metering), also on
   replies queued or running; every value is checked to have moved.
 
@@ -3327,7 +3327,7 @@ A provider is a person's own account at a model service, which their Agents can 
 Agent cannot be pointed at their provider (400).
 
 **Provider** (owner only): `{"id", "name", "baseUrl", "keyLast4", "endpoints": [{"protocol", "baseUrl", "override"}],
-"models": [{"name", "vision"?, "pdf"?, "reasoning"?, "automaticAbilities", "contextTokens"?, "effectiveContextTokens", "reasoningLevels"?, "reportedLevels"?, "tools"?, "reportedTools"?, "audioIn"?, "videoIn"?, "imageOut"?, "videoOut"?, "audioOut"?, "interface"?, "interfaceBy"?, "via"?, "basis"?, "unavailable"?, "declared"?, "learnedTools"?}]}`.
+"models": [{"name", "vision"?, "pdf"?, "reasoning"?, "automaticAbilities", "contextTokens"?, "effectiveContextTokens", "reasoningLevels"?, "reportedLevels"?, "tools"?, "reportedTools"?, "audioIn"?, "videoIn"?, "imageOut"?, "videoOut"?, "audioOut"?, "interface"?, "interfaceBy"?, "via"?, "basis"?, "unavailable"?, "declared"?, "learnedTools"?, "replied"?, "refused"?}]}`.
 A provider has no `protocol` of its own any more: it has one to four **interfaces** (Interfaces, below). `baseUrl` is its
 main address as the form shows it; `endpoints` are its interfaces in the order `openai_chat`, `openai_responses`,
 `anthropic`, `gemini` (`ENDPOINT_ORDER`, `src/providers/interfaces.ts`), each with the address it is called at and
@@ -3390,10 +3390,12 @@ whether that address is its own (`override`).
   level, see Replies. Removing a model from the list, or narrowing its levels, does not change the Agents that use it.
   `interface` (optional): the interface the owner chose for the model (the form's 高级). A body may send a protocol (stored
   with `interfaceBy: "owner"`), `null` (自动: the choice is cleared) or leave it out (what is stored stays).
-  `interfaceBy` (read only): `"owner"`, or `"migration"` for the pin the provider-interfaces migration gave every model
-  it found (Deployment), which holds only while the provider has one interface. `via` and `basis` (read only): the
-  interface the model is called through now and why (`owner`, `declared`, `family`, `default`: Which interface a model
-  is called through, below); or, instead, `unavailable` (`interface_off` | `address_changed`): no interface can call it.
+  `interfaceBy` (read only) is `owner`, `migration` or `kept`. Only the first is an explicit choice in 高级.
+  `replied` lists the enabled interfaces on which this model answered with the current address and key and
+  has not since been refused. `refused: true` means that the
+  provider permanently refused this model on the current interface. Both are read only.
+  `via` and `basis` give the interface in use and why (`owner`, `kept`, `declared`, `family`, `default`), or
+  `unavailable` (`interface_off` | `address_changed`) says why the model cannot be called.
   `declared` (read only): for a model with `via`, the declared interfaces it was routed by, when there are any; for an
   unavailable model, every interface its listings declare. Where a model was listed (`sources`) and what was learned of
   it per interface (`learned`) are stored and never shown; a body that sends either, or any read-only field, is 400.
@@ -3457,9 +3459,16 @@ A site model's call carries no origins: its key is the operator's.
 wins:
 
 1. **The owner's choice**: the model's `interface` with `interfaceBy: "owner"`, when the provider has that interface.
-   The migration's pin (`interfaceBy: "migration"`) counts only while the provider has one interface; once a second is
-   ticked, the model is 自动. A choice of an interface the provider does not have counts for nothing. `basis: "owner"`
-   (also for a pin that holds).
+   Otherwise keep the route in use before an edit or sync, including a migration pin still in effect. An old
+   migration pin already superseded on a provider with several interfaces stays superseded. Changing the effective
+   address or saving a new key clears the affected evidence and keeps the protocol. Removing that interface
+   returns the model to the same first choice as a new model under the remaining rules.
+   A permanent `model_refused` can repair an automatic choice on a subsequent save, only to an enabled interface
+   where the same model answered with the current address and key generation, however long ago. The usual
+   automatic choice wins among proven options, then interface order. No replay or switch on a temporary failure.
+   The last conclusive result in `learned[protocol]` records time, effective base URL and sealed-key stamp. A
+   completed Agent reply or a model-specific streaming test with text and a finish counts. Detection, a listing,
+   admission and an empty stream do not. Only the server sees this history.
 2. **What its listings declare** (`supported_endpoint_types`, below). A declaration counts only where the interface's
    address is the address that listed the model: the same address for the address's own list, the same origin for a
    sibling listing. The catalogue declares nothing. When the model declares anything: the first declared interface the
@@ -3508,12 +3517,12 @@ sources. Saving the key again clears the stored snapshot and keeps the revision 
 `apiKey` and `listingRev` is refused. Save the key first and read a new list. A later sync using the old snapshot, a revision other than the stored one or a list read at addresses the provider no longer has is
 409 `listing_stale`, and nothing is written.
 
-**Destination changes are confirmed** (`destinationChanges`, `src/providers/store.ts`). A `PATCH` or a refresh that would
-change where a live Agent's next turn goes — its model's interface, the origin of that interface's address, or between
-callable and not (a model taken off the list, or put back, included) — is answered 409 `route_change` unless the body
-says `"confirm": true`, and nothing is written: `{"error": "route_change", "changes": [{"model", "agents": [{"id",
-"name"}], "from": {"protocol", "origin"} | null, "to": {"protocol", "origin"} | null}]}` (`null`: not callable). Each
-model once, its Agents oldest first. After a confirmed save, each Agent so moved is pushed to your sockets (`agent`).
+**Destination changes are confirmed** (`destinationChanges`, `src/providers/store.ts`). When a PATCH or refresh
+would send a live Agent's conversations to a different request URL, including a different path at the same origin,
+it answers 409 `route_change` without writing anything until confirmed with `"confirm": true`. Each change lists
+`model`, its `agents` (id and name, oldest first), and `from` and `to`, each with `protocol`, full streaming `url` and
+`state` (`recent` or `unverified`). The form also knows the result of a probe at the address under edit. Availability
+changes refresh the affected Agents but send no conversation to a second address, so do not ask for confirmation.
 
 **What a gateway operator can do.** List each model's interfaces in `GET /v1/models` as `supported_endpoint_types`, as New
 API and One API do: `{"id": "claude-sonnet-5-5", "owned_by": "anthropic", "supported_endpoint_types": ["anthropic",
@@ -3569,17 +3578,17 @@ Provider. The key's origins are the main address's and every interface's.
 *Session: required.* Which interfaces a provider serves, before it is saved (design §4). Body (no other key): `baseUrl`
 (the main address), `apiKey` and optionally `overrides` (`[{"protocol", "baseUrl"}]`, as on creation). The typed key is
 sent only to the typed origins: the main address's and each interface's address's. Nothing is stored. → 200
-`{"detected": [{"protocol", "result": "present" | "not_detected" | "key_refused" | "blocked", "upstreamStatus"?}]}`, one
+`{"detected": [{"protocol", "result": "present" | "not_detected" | "failed" | "key_refused" | "blocked", "upstreamStatus"?}]}`, one
 entry per interface, all four, in `ENDPOINT_ORDER`. A refused override is 400 `invalid_request`. Limit: one of the 10
 provider calls a minute (Rate limits).
 
 How it detects (`detect`, `src/providers/probe.ts`; at most 20 s in all, `DETECT_DEADLINE_MS`, for everything below):
-1. The model list at the address the main address gives OpenAI Chat, with sibling listings and the catalogue as
-   `…/models/list` asks them (at most three requests). No names at all: no interface gets a request.
-2. A model to ask on each interface (`probeModel`): one whose listing declares that interface; else one whose family's
-   own interface it is (OpenAI Chat and Responses for every maker but Anthropic and Google) and whose name hints say it
-   chats. Among those, first one that chats and does not reason, then one that chats, then the first. None: that
-   interface gets no request and is `not_detected`. A Gemini model id goes into the path as one encoded segment.
+1. Start listing at the effective Chat override, else the first routed model's effective address, else Chat.
+   OpenAI listings retain sibling and catalogue discovery. One deadline covers listing and generation.
+2. Prefer a saved model routed through this interface. Otherwise use a declaration, then the family preference,
+   then a saved model even when the listing failed. With none saved, try a listed chat model that declares
+   no interfaces, whatever its family, preferring one that does not reason. With no candidate the interface is unverified
+   (`not_detected` without a status). The Gemini probe encodes the id as one path segment.
 3. One small request per interface that has a model, all at once, each to that interface's address, not streamed. A
    request that finds no free slot of the guard waits for one (every 50 ms), within the deadline.
 
@@ -3591,8 +3600,8 @@ How it detects (`detect`, `src/providers/probe.ts`; at most 20 s in all, `DETECT
 | `gemini` | `POST /models/{model}:generateContent` `{"contents": [{"parts": [{"text": "hi"}]}], "generationConfig": {"maxOutputTokens": 1}}` | 200, JSON with a `candidates` array |
 
 401 or 403 is `key_refused`; an address the key may not go to, or the guard refuses, is `blocked` (nothing sent); any
-other answer is `not_detected`. `upstreamStatus` is the HTTP status when there was an answer; nothing else of an answer is
-kept. Only `present` means the interface works; the others are shown so that the owner can tick by hand. Cost: up to
+other HTTP answer is `not_detected` with `upstreamStatus`. A failed probe without a response is `failed`; nothing else of an answer is
+kept. Only `present` passes detection for the candidate; the others are shown so that the owner can tick by hand. Cost: up to
 three model-list requests and four generation requests of a few input tokens and at most 1, 16, 1 and 1 output tokens,
 on the owner's key, billed by their provider. No points are charged.
 
