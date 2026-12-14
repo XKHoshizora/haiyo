@@ -5,7 +5,7 @@ import { PROTOCOLS, type Config, type Protocol } from "../config.ts";
 import type { Queryable } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import { perPrincipalLimit, type PrincipalLimit } from "../limits.ts";
-import { providerContext } from "../models/resolve.ts";
+import { providerAbilities, providerContext } from "../models/resolve.ts";
 import { ModelError } from "../models/gateway.ts";
 import { uuidParam, userText } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
@@ -32,8 +32,6 @@ import {
   storeListing,
   unlistedOf,
   updateProvider,
-  type ModelLevel,
-  type ModelPatch,
   type ProviderModel,
   type ProviderRow,
 } from "./store.ts";
@@ -90,8 +88,7 @@ const modelInput = z
     tools: z.boolean().optional(),
     /** The interface the owner chose for it (高级); null: 自动. Absent: what is stored stays. */
     interface: protocolEnum.nullable().optional(),
-  })
-  .refine((m) => m.reasoningLevels === undefined || m.reasoning === true, "reasoningLevels only for a model that reasons");
+  });
 const modelList = z
   .array(modelInput)
   .max(MAX_MODELS)
@@ -100,13 +97,14 @@ const modelList = z
 const levelsView = z.array(z.enum(MODEL_LEVELS));
 const modelView = z.object({
   name: z.string(),
-  vision: z.boolean(),
-  pdf: z.boolean(),
-  reasoning: z.boolean(),
+  vision: z.boolean().optional(),
+  pdf: z.boolean().optional(),
+  reasoning: z.boolean().optional(),
+  automaticAbilities: z.object({ vision: z.boolean(), pdf: z.boolean(), reasoning: z.boolean() }),
   contextTokens: z.number().optional(),
   effectiveContextTokens: z.number(),
   reasoningLevels: levelsView.optional(),
-  /** What the catalogue says the model supports (only on a model that reasons and that it lists itself — as named, or without its date — never by a prefix): kept apart from `reasoningLevels`, the levels in use. */
+  /** Only the model's own levels, never a prefix's. Also shown when the owner has turned reasoning off. */
   reportedLevels: levelsView.optional(),
   /** Only its owner's word (the form); what was learned on `via` is `learnedTools`, the catalogue's word `reportedTools`. */
   tools: z.boolean().optional(),
@@ -212,18 +210,9 @@ const listedModel = z.object({
 });
 
 /**
- * The levels the catalogue lists for a model that reasons, read when it is shown (not stored: the choice in `reasoningLevels` — none: every level — never
- * loses them, an old row has them too, and a catalogue update reaches the page at once), so the choice between them and every level stays open.
- */
-const reported = (m: ProviderModel): { reportedLevels?: ModelLevel[] } => {
-  const levels = m.reasoning ? modelHints(m.name).reasoningLevels : undefined;
-  return levels === undefined ? {} : { reportedLevels: levels };
-};
-
-/**
- * A provider as its owner sees it: each model as stored, and beside it what the catalogue says of its name, read when
- * it is shown and never stored (so there is nothing to migrate and a catalogue update reaches the page at once):
- * `reportedLevels` (`reported`) and the abilities (hints.ts `abilitiesView`).
+ * Keep the automatic answers beside the owner's choices even when the two agree. The form needs both to show
+ * what going back to automatic would do, and only the latter may travel back on an unrelated edit. Read the
+ * hints afresh here as on a call, so that a listing never freezes a guess or an old catalogue entry.
  *
  * `tools` is only what is stored — its owner's choice or a reply that failed for lack of them (`false`, or `true`;
  * `markToolsOff`), or a reply whose tool call ran (`true`, written only over nothing; `markToolsOn`) — and
@@ -241,21 +230,26 @@ const providerOf = (config: Config, p: ProviderRow): z.infer<typeof providerView
     baseUrl: shownMainAddress(p.mainUrl, p.baseAsTyped),
     keyLast4: p.keyLast4,
     endpoints: p.endpoints.map((e) => ({ protocol: e.protocol, baseUrl: e.baseUrl, override: e.override !== null })),
-    models: p.models.map((m) => ({
-      name: m.name,
-      vision: m.vision,
-      pdf: m.pdf,
-      reasoning: m.reasoning,
-      ...(m.contextTokens === undefined ? {} : { contextTokens: m.contextTokens }),
-      effectiveContextTokens: providerContext(config, m),
-      ...(m.reasoningLevels === undefined ? {} : { reasoningLevels: m.reasoningLevels }),
-      ...reported(m),
-      ...(m.tools === undefined ? {} : { tools: m.tools }),
-      ...abilitiesOf(modelHints(m.name)),
-      ...(m.interface === undefined ? {} : { interface: m.interface }),
-      ...(m.interfaceBy === undefined ? {} : { interfaceBy: m.interfaceBy }),
-      ...routeView(m, interfaces),
-    })),
+    models: p.models.map((m) => {
+      const hints = modelHints(m.name);
+      const { vision, pdf, reasoning } = hints;
+      return {
+        name: m.name,
+        vision: m.vision,
+        pdf: m.pdf,
+        reasoning: m.reasoning,
+        automaticAbilities: { vision, pdf, reasoning },
+        contextTokens: m.contextTokens,
+        effectiveContextTokens: providerContext(config, m),
+        reasoningLevels: m.reasoningLevels,
+        reportedLevels: hints.reasoningLevels,
+        tools: m.tools,
+        ...abilitiesOf(hints),
+        interface: m.interface,
+        interfaceBy: m.interfaceBy,
+        ...routeView(m, interfaces),
+      };
+    }),
   };
 };
 
@@ -299,19 +293,6 @@ export function registerProviderRoutes(
     if (list !== undefined && new Set(list.map((o) => o.protocol)).size !== list.length) throw new AppError(400, "invalid_request");
     return list;
   };
-  /** Models as given, with the conservative defaults filled in (`tools` and `interface` only when given: an edit keeps the stored ones). */
-  const withDefaults = (list: z.infer<typeof modelList>): ModelPatch[] =>
-    list.map((m) => ({
-      name: m.name,
-      vision: m.vision ?? false,
-      pdf: m.pdf ?? false,
-      reasoning: m.reasoning ?? false,
-      ...(m.contextTokens === undefined ? {} : { contextTokens: m.contextTokens }),
-      ...(m.reasoningLevels === undefined ? {} : { reasoningLevels: m.reasoningLevels }),
-      ...(m.tools === undefined ? {} : { tools: m.tools }),
-      ...(m.interface === undefined ? {} : { interface: m.interface }),
-    }));
-
   /** Logs a failed provider call with what may be logged: never the key, an address, the upstream's body or its headers. */
   const logFailure = (log: FastifyBaseLogger, providerId: string, protocol: Protocol, err: { code: string; upstreamStatus?: number | string }) =>
     log.info({ providerId, protocol, error: err.code, upstreamStatus: err.upstreamStatus }, "provider call failed");
@@ -408,7 +389,7 @@ export function registerProviderRoutes(
       const me = await requirePrincipal(req);
       await writeLimit(req, me.id);
       const b = req.body;
-      const common = { name: b.name, apiKey: b.apiKey, models: withDefaults(b.models ?? []) };
+      const common = { name: b.name, apiKey: b.apiKey, models: b.models ?? [] };
       const input =
         b.protocol !== undefined
           ? { ...common, protocol: b.protocol, baseUrl: storedBaseUrl(b.protocol, b.baseUrl) }
@@ -533,7 +514,7 @@ export function registerProviderRoutes(
             ...(b.overrides === undefined
               ? {}
               : { overrides: onceEach(b.overrides)!.map((o) => ({ protocol: o.protocol, baseUrl: o.baseUrl === null ? null : storedOverride(o.protocol, o.baseUrl) })) }),
-            ...(b.models === undefined ? {} : { models: withDefaults(b.models) }),
+            ...(b.models === undefined ? {} : { models: b.models }),
             ...(b.listingRev === undefined ? {} : { listingRev: b.listingRev }),
             // Not confirmed (absent or false): a save that would move a live Agent is 409 `route_change`.
             confirm: b.confirm === true,
@@ -616,6 +597,7 @@ export function registerProviderRoutes(
         return failed(failure, protocol);
       }
       // A call through the gateway like a reply's, but nothing is metered or recorded: a provider costs no points.
+      const { reasoning } = providerAbilities(saved ?? { name: model }, protocol);
       const signal = AbortSignal.timeout(CHAT_TEST.timeoutMs);
       try {
         const events = models.stream({
@@ -627,9 +609,9 @@ export function registerProviderRoutes(
           messages: [{ role: "user", parts: [{ type: "text", text: CHAT_TEST.text }] }],
           reasoning: "none",
           maxOutputTokens: CHAT_TEST.maxOutputTokens,
-          thinkingSwitch: saved?.reasoning === true,
+          thinkingSwitch: reasoning,
           // As a reply's call says it (`ModelCall.thinks`); the test's own 15 s (`signal`) bound it whatever it allows.
-          thinks: saved?.reasoning === true,
+          thinks: reasoning,
           // As a reply names it (src/models/resolve.ts, design §8): what this upstream refused on this interface is remembered for both.
           upstreamId: `provider:${req.params.id}:${protocol}@${address}`,
           signal,
