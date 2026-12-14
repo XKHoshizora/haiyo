@@ -61,12 +61,15 @@ const timeOf = (iso) => {
 
 /** An errand card's states before its opening leaves (data/errandCopy.js: drafting, holding). */
 const ERRAND_WAITING = new Set(["drafting", "holding"]);
+/** What an errand writes into the visited owner's own chat (the service's one sentence each): shown in the list as news. */
+const ERRAND_NEWS = new Set(["errand_received", "errand_line", "errand_vault"]);
 
 /**
  * Which message the conversation list shows, dates and sorts by. An acknowledgement is already there in the chat, even while
  * the Agent goes on working: it is only the unread count that waits for the answer (model.js). A hidden notice says nothing.
- * Of the notices, keep a question still waiting for my answer or an errand I may still withdraw while it is the newest thing
- * there. Otherwise keep what was last said, falling back to the newest notice only when there is nothing else to show.
+ * Of the notices, keep a question still waiting for my answer, an errand I may still withdraw, and what an errand
+ * brought here (another Agent came, mine wants to ask me, it is over, a card of what it may tell) while it is the newest
+ * thing there: that is news for the person, not housekeeping. Otherwise keep what was last said, falling back to the newest notice only when there is nothing else to show.
  */
 export function rowMessage(messages) {
   const newest = messages.findLast((m) => !m.hidden);
@@ -74,6 +77,7 @@ export function rowMessage(messages) {
   const system = newest.system;
   if (system?.event === "persona_fact" && system.card?.answer == null && system.card?.expired !== true) return newest;
   if (system?.event === "errand" && ERRAND_WAITING.has(system.card?.state)) return newest;
+  if (ERRAND_NEWS.has(system?.event) && typeof newest.text === "string" && newest.text) return newest;
   return messages.findLast((m) => !m.hidden && m.kind !== "system") ?? newest;
 }
 
