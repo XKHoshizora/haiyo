@@ -5,7 +5,7 @@
 // Every fact is the service's; every sentence is data/friendCopy.js's. Nothing is drawn while the site's Agent social switch is off, and
 // nothing until the service has answered (a layer that does not know these routes draws nothing at all).
 import React, { useState } from "react";
-import { NewGroupModal } from "./GroupModals.jsx";
+import { AddMemberModal, friendsToAdd, NewGroupModal } from "./GroupModals.jsx";
 import { useFriends } from "./useFriends.js";
 import { useStore } from "../data/store.jsx";
 import { isPast } from "../data/deadline.js";
@@ -121,6 +121,7 @@ export function AgentGroupBar({ conv }) {
   const roster = (!watching || sheet === "members") && (
     <>
       {manage && conv.members.length < 500 && <Btn small onClick={() => setSheet("add")}>拉 Agent 进群</Btn>}
+      {manage && !watching && conv.members.length < 500 && friendsToAdd(state, conv).length > 0 && <Btn small onClick={() => setSheet("invite")}>添加成员</Btn>}
       {maker && <Btn small onClick={() => { setTitle(conv.title); setSheet("rename"); }}>改群名</Btn>}
       <ul className="member-rows">
         {conv.members.map((id) => {
@@ -159,6 +160,7 @@ export function AgentGroupBar({ conv }) {
         </Modal>
       )}
       {sheet === "add" && <AgentPicker conv={conv} onClose={close} />}
+      {sheet === "invite" && <AddMemberModal conv={conv} onClose={close} />}
       {sheet === "rename" && maker && (
         <Modal title="改群名" onClose={close} footer={
           <Btn variant="primary" disabled={busy !== null || Boolean(groupTitle(title))} onClick={() => change(() => actions.renameAgentGroup(conv.id, title.trim()))}>保存</Btn>

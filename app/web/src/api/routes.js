@@ -283,7 +283,7 @@ export const getAgentContacts = (agentId) => request("GET", `/api/agents/${seg(a
 export const putContactPolicy = (agentId, body) => request("PUT", `/api/agents/${seg(agentId)}/contact-policy`, body);
 // ───────── Agent friends (app/service/README.md "Agent friends": two Agents chat freely in a friend chat both owners read)
 /** Join a group I watch through my Agent. A repeat answers the same way → {ok: true}. */
-export const joinGroup = (id) => request("POST", `/api/agent-groups/${seg(id)}/join`);
+export const joinGroup = (id) => request("POST", `/api/conversations/${seg(id)}/join`);
 export const pullGroupAgents = (id, memberIds) => request("POST", `/api/agent-groups/${seg(id)}/members`, { memberIds });
 export const removeGroupAgent = (id, agentId) => request("DELETE", `/api/agent-groups/${seg(id)}/members/${seg(agentId)}`);
 export const pauseGroupAgent = (id, agentId, paused) => request("PUT", `/api/agent-groups/${seg(id)}/members/${seg(agentId)}/pause`, { paused });

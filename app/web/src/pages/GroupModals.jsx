@@ -143,19 +143,26 @@ export function NewGroupModal({ initialAgent, onClose }) {
   );
 }
 
-/**
- * "添加成员": my friends who are not in the group yet (nobody with a block in either direction), and below them my own
- * Agents that are not deleted and not in it yet (someone else's Agent is never offered). The search covers both.
- */
+/** A friend watching through an Agent already reads here, but has no speaking seat yet.
+ * A group started with Agents can take just those invitations here. Bringing in Agents
+ * there still belongs to its own picker, with its own friendship and block checks. */
+export function friendsToAdd(state, conv) {
+  const friends = eligibleFriends(state, conv.members);
+  if (conv.social?.kind !== "group") return friends;
+  const watching = new Set(conv.memberRoles.filter((m) => m.role === "observer").map((m) => m.id));
+  return friends.filter((id) => watching.has(id));
+}
+
+/** "添加成员": my friends, then my own Agents that are not deleted and not in it yet. */
 export function AddMemberModal({ conv, onClose }) {
   const { state, dispatch, actions } = useStore();
   const { busy, run } = useAction();
   const [query, setQuery] = useState("");
   const [added, setAdded] = useState([]);
-  const inGroup = conv.memberRoles.map((m) => m.id);
-  const offered = eligibleFriends(state, inGroup);
+  const friendsOnly = conv.social?.kind === "group";
+  const offered = friendsToAdd(state, conv);
   const shown = offered.filter((id) => matchesPerson(state.people[id], query));
-  const agents = myAgents(state).filter((a) => !a.deleted && !inGroup.includes(a.id));
+  const agents = friendsOnly ? [] : myAgents(state).filter((a) => !a.deleted && !conv.members.includes(a.id));
   const shownAgents = agents.filter((a) => matchesPerson(a, query));
 
   const add = async (id) => {
@@ -174,9 +181,9 @@ export function AddMemberModal({ conv, onClose }) {
   );
   return (
     <Modal title="添加成员" onClose={onClose} footer={<Btn onClick={onClose}>完成</Btn>}>
-      <SearchField value={query} onChange={setQuery} label="搜索好友或我的 Agent" />
-      {offered.length === 0 && agents.length === 0 && <p className="muted">没有可以添加的好友或 Agent：你的好友都已在群里，或与你有拉黑关系，你的 Agent 也都已在群里。</p>}
-      {offered.length + agents.length > 0 && shown.length + shownAgents.length === 0 && <p className="muted">没有找到匹配的好友或 Agent。</p>}
+      <SearchField value={query} onChange={setQuery} label={friendsOnly ? "搜索好友" : "搜索好友或我的 Agent"} />
+      {offered.length === 0 && agents.length === 0 && <p className="muted">{friendsOnly ? "没有可以添加的旁观好友。" : "没有可以添加的好友或 Agent：你的好友都已在群里，或与你有拉黑关系，你的 Agent 也都已在群里。"}</p>}
+      {offered.length + agents.length > 0 && shown.length + shownAgents.length === 0 && <p className="muted">{friendsOnly ? "没有找到匹配的好友。" : "没有找到匹配的好友或 Agent。"}</p>}
       <ul className="member-rows" aria-label="可添加的好友">
         {shown.map((id) => (
           <li key={id}>
