@@ -26,7 +26,9 @@ import {
   deleteProvider,
   listProviders,
   loadProviderForCall,
+  markRouteResult,
   mergeListedModels,
+  repliedOn,
   modelName,
   providerInterfaces,
   storeListing,
@@ -120,6 +122,8 @@ const modelView = z.object({
   declared: z.array(protocolEnum).optional(),
   /** What a reply through `via` found of tools (read-only; the owner's `tools` wins). */
   learnedTools: z.boolean().optional(),
+  replied: z.array(protocolEnum).optional(),
+  refused: z.literal(true).optional(),
 });
 const providerView = z.object({
   id: z.string(),
@@ -188,7 +192,7 @@ function chatFailure(err: unknown, protocol: Protocol): CallFailure {
 
 /** What detection found, per interface (design §4, §10). */
 const detectedView = z.object({
-  detected: z.array(z.object({ protocol: protocolEnum, result: z.enum(["present", "not_detected", "key_refused", "blocked"]), upstreamStatus: z.string().optional() })),
+  detected: z.array(z.object({ protocol: protocolEnum, result: z.enum(["present", "failed", "not_detected", "key_refused", "blocked"]), upstreamStatus: z.string().optional() })),
 });
 const listedModel = z.object({
   name: z.string(),
@@ -233,6 +237,8 @@ const providerOf = (config: Config, p: ProviderRow): z.infer<typeof providerView
     models: p.models.map((m) => {
       const hints = modelHints(m.name);
       const { vision, pdf, reasoning } = hints;
+      const route = routeView(m, interfaces);
+      const replied = repliedOn(m);
       return {
         name: m.name,
         vision: m.vision,
@@ -247,7 +253,9 @@ const providerOf = (config: Config, p: ProviderRow): z.infer<typeof providerView
         ...abilitiesOf(hints),
         interface: m.interface,
         interfaceBy: m.interfaceBy,
-        ...routeView(m, interfaces),
+        ...route,
+        ...(replied.length > 0 ? { replied } : {}),
+        ...("via" in route && m.learned?.[route.via]?.refused ? { refused: true as const } : {}),
       };
     }),
   };
@@ -460,7 +468,13 @@ export function registerProviderRoutes(
         if (o.baseUrl === null) delete overrides[o.protocol];
         else overrides[o.protocol] = storedOverride(o.protocol, o.baseUrl);
       }
-      return { detected: await detect({ baseUrl: main.url, baseAsTyped: main.asTyped, apiKey: target.apiKey, overrides, keyOrigins: target.keyOrigins }) };
+      const saved = target.models.map((m) => ({ name: m.name, via: modelRoute(m, target.interfaces).via }));
+      return {
+        detected: await detect({
+          baseUrl: main.url, baseAsTyped: main.asTyped, apiKey: target.apiKey, overrides, keyOrigins: target.keyOrigins,
+          ...(saved.length > 0 ? { saved } : {}),
+        }),
+      };
     },
   );
 
@@ -599,6 +613,17 @@ export function registerProviderRoutes(
       // A call through the gateway like a reply's, but nothing is metered or recorded: a provider costs no points.
       const { reasoning } = providerAbilities(saved ?? { name: model }, protocol);
       const signal = AbortSignal.timeout(CHAT_TEST.timeoutMs);
+      // Unlike detection and the list-only test, this sends a real chat request for the selected model through
+      // the same streaming gateway as a reply. Require actual output AND finish, never just a 200 or a token limit.
+      const call = { providerId: req.params.id, name: model, protocol, baseUrl: address, keyStamp: target.keyStamp };
+      const remember = async (result: "reply" | "refused") => {
+        if (saved === undefined) return;
+        try {
+          await db.tx((t) => markRouteResult(t, me.id, call, result));
+        } catch {
+          req.log.warn("provider test outcome could not be recorded");
+        }
+      };
       try {
         const events = models.stream({
           protocol,
@@ -616,11 +641,19 @@ export function registerProviderRoutes(
           upstreamId: `provider:${req.params.id}:${protocol}@${address}`,
           signal,
         });
-        for await (const event of events) if (event.type === "finish") break;
+        let answered = false;
+        for await (const event of events) {
+          if (event.type === "text" && event.delta.trim()) answered = true;
+          if (event.type === "finish") {
+            if (answered) await remember("reply");
+            break;
+          }
+        }
       } catch (err) {
         // A model that spent its 16 tokens thinking did answer: the connection works.
         if (!(err instanceof ModelError && err.code === "thinking_exhausted")) {
           const failure = chatFailure(err, protocol);
+          if (failure.error === "model_refused") await remember("refused");
           logFailure(req.log, req.params.id, protocol, { code: failure.error, ...(failure.upstreamStatus === undefined ? {} : { upstreamStatus: failure.upstreamStatus }) });
           return failure;
         }

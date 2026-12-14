@@ -420,9 +420,9 @@ describe("detect: one deadline", () => {
     expect([took >= 380, took < 650]).toEqual([true, true]);
     expect(results(detected)).toEqual([
       ["openai_chat", "present"],
-      ["openai_responses", "not_detected"],
-      ["anthropic", "not_detected"],
-      ["gemini", "not_detected"],
+      ["openai_responses", "failed"],
+      ["anthropic", "failed"],
+      ["gemini", "failed"],
     ]);
   });
 
@@ -622,7 +622,7 @@ describe("detect: parked findings of the T3 re-review (night of 12-08)", () => {
       await vi.advanceTimersByTimeAsync(1);
       await until(() => settled);
       expect(settled).toBe(true);
-      expect((await detection).map((d) => d.result)).toEqual(["not_detected", "not_detected", "not_detected", "not_detected"]);
+      expect((await detection).map((d) => d.result)).toEqual(["failed", "failed", "failed", "failed"]);
     } finally {
       vi.useRealTimers();
     }
