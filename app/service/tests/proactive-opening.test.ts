@@ -147,11 +147,36 @@ describe("when a group gains its Agents", () => {
     expect(await runs(id)).toEqual(oneRun(a, 3));
     expect(judge.calls.length).toBe(1);
     await db.tx((t) => insertMessage(t, id, who === "person" ? other.id : b.id, "text", { text: next() }, null));
+    // By the time the message commits a call or a judgement about it can already need this
+    // Agent's place. Waiting for the worker to discover the speech at the due time is too late.
+    expect((await db.query("select 1 from agent_runs where conversation_id = $1 and status = 'cancelled'", [id])).rowCount).toBe(1);
     await arrive(id);
     await app.agentWorker.runOnce();
     expect(gateway.calls.length).toBe(0);
     expect((await db.query("select 1 from messages where conversation_id = $1 and seq > 4", [id])).rowCount).toBe(0);
     expect((await db.query("select 1 from agent_runs where conversation_id = $1 and status in ('queued', 'running')", [id])).rowCount).toBe(0);
+  });
+
+  it("a person's question without a mention can get an immediate answer from the Agent whose opening was waiting", async () => {
+    const owner = await person(), other = await mixed(owner), a = await agent(owner);
+    const id = await group(owner, [a], other);
+    expect((await due(id))!.seconds).toBeGreaterThanOrEqual(60);
+    // The opening never spoke. A pick just over the ordinary threshold must work even within
+    // the fuse's first seconds, with no surcharge left behind by the cancelled opening.
+    judge.answer(byName({ [a.name]: app.deps.config.proactive.base.normal + 0.01 }));
+    const sent = await api(app, other, "POST", `/api/conversations/${id}/messages`, { text: next(), clientTxn: next() });
+    expect(sent.status).toBe(201);
+    await idle();
+    expect(judge.calls.length).toBe(2);
+    const reply = await db.query(
+      `select 1 from agent_runs where conversation_id = $1 and agent_id = $2 and lane = 'proactive'
+         and origin_seq = 3 and status = 'queued' and not_before is null`, [id, a.id],
+    );
+    expect(reply.rowCount).toBe(1);
+    gateway.reply(next());
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(gateway.calls.length).toBe(1);
+    expect((await db.query("select 1 from messages where conversation_id = $1 and sender_id = $2 and kind = 'text'", [id, a.id])).rowCount).toBe(1);
   });
 
   it("a notice during the wait is no person's or Agent's word", async () => {
