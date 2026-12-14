@@ -154,12 +154,12 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "131's Down drops agent_runs.group_look_shown: whether an answer being written in a group was shown the look. A run in flight at that moment is prepared again by the next worker, which decides afresh; nothing said or charged changes. It must be undone before 130.",
   "132_group_seats":
     "132's Down drops memberships.seat_version and attention_after_seq. A change of seat and where counting began are forgotten. Roles, stays and read markers remain. It must be undone before 131.",
-  "140_agent_group_causes":
-    "140's Down forgets which line each Agent group turn answered and why. Notice turns again count as Agent turns. A reserved batch becomes a single reservation. Stop workers before rolling back. It must be undone before 139.",
+  "142_agent_group_causes":
+    "142's Down forgets which line each Agent group turn answered and why. Notice turns again count as Agent turns. A reserved batch becomes a single reservation. Stop workers before rolling back. It must be undone before 141.",
+  "141_errand_consult":
+    "141's Down restores the earlier side check on errand_obligations. It refuses while a target interim is owed. Finish those reports before rolling back. Delivered reports remain. It must be undone before 139.",
   "139_catalogue_abilities":
     "139's Down restores nothing. Abilities and thinking levels equal to their catalogue entry became automatic. A coincidental choice can no longer be distinguished from a blank. It must be undone before 138.",
-  "141_errand_consult":
-    "141's Down restores the earlier side check on errand_obligations. It refuses while a target interim is owed. Finish those reports before rolling back. Delivered reports remain. It must be undone before the migration right under it in migrations/.",
   "138_membership_mute":
     "138's Down drops memberships.muted. Each member's notification choice for each chat is forgotten. Stays and read markers remain. It must be undone before 137.",
   "137_reply_gist":

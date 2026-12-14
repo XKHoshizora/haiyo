@@ -133,11 +133,11 @@ const BEFORE_SHAPES: Record<string, string> = {
   // conversation lock) and `messages/read.ts` `markRead`'s CTE and `returning` clause (also selecting and
   // returning `prev.role, prev.attention_after_seq` so badge corrections key on the seat, not conversation
   // type). `pause` and `socialOff` run neither statement and keep their fingerprints unchanged.
-  own: "e3fb410257336b60",
-  ownTool: "11a790255c2b79ce",
-  ownAsk: "e3fb410257336b60",
-  group: "583ddcf840fbd8d1",
-  social: "bbd1d7c7902bcf20",
+  own: "97e1e285765120a7",
+  ownTool: "4f8f2e070d1332a9",
+  ownAsk: "97e1e285765120a7",
+  group: "59b38381fd511997",
+  social: "8d5ec7dd3a591b80",
   pause: "3f614528c090573a",
   interjection: "3831e88964d92be8",
   socialOff: "64031ddbc4b8d7c7",
