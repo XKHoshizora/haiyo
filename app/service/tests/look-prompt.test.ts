@@ -329,6 +329,9 @@ describe("a reply nobody asked for (proactive)", () => {
 
   it("on a person's message: included (it answers a person); the judgement's request never holds a look", async () => {
     judge.calls.splice(0);
+    // The pull now asks its own question. Let it choose nobody and finish before scripting the
+    // answer to the person's message: either call could otherwise get that answer on a slow send.
+    judge.answer(byName({}));
     const [owner, member, third] = [await signUp(pro.app, `lpp${++n}`), await signUp(pro.app, `lppm${n}`), await signUp(pro.app, `lppt${n}`)];
     const g = await group(pro.app, owner, "做饭群", [member, third]);
     const agent = await mustCreateAgent(pro.app, owner, { handle: "anna", name: "anna", model: FAST, persona: PERSONA, proactive: true, intro: "会做饭的助手" });
@@ -337,13 +340,15 @@ describe("a reply nobody asked for (proactive)", () => {
       `insert into agent_looks (agent_id, revision, state, full_key, card_key, description, description_source) values ($1::uuid, 1, 'shown', 'f-' || $1::text, 'c-' || $1::text, $2, 'owner')`,
       [agent.id, MINE],
     );
+    await pro.app.deps.proactive!.idle();
+    expect(judge.calls.length).toBe(1);
     judge.answer(byName({ anna: 0.9 }));
     const sent = await api(pro.app, member, "POST", `/api/conversations/${g}/messages`, { text: "今晚做什么菜好？", clientTxn: `lpp${n}` });
     expect(sent.status).toBe(201);
     await new Promise((r) => setTimeout(r, 60));
     await pro.app.deps.proactive!.idle();
-    expect(judge.calls).toHaveLength(1);
-    expect(JSON.stringify(judge.calls)).not.toContain(MINE);
+    expect(judge.calls.length).toBe(2);
+    expect(JSON.stringify(judge.calls).includes(MINE)).toBe(false);
     expect((await pro.db.query("select lane, triggered_by from agent_runs where agent_id = $1 and status = 'queued'", [agent.id])).rows).toEqual([{ lane: "proactive", triggered_by: "human" }]);
     gateway.reply("番茄炒蛋。");
     expect(await pro.app.agentWorker.runOnce()).toBe(true);
