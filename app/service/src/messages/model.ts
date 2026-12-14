@@ -542,15 +542,16 @@ export async function insertMessage(
        update agent_group_state s set surcharge = 0, surcharge_at = null, surcharge_seq = null from cancelled c
         where s.conversation_id = $1 and s.agent_id = c.agent_id and s.surcharge_seq = c.origin_seq
      )`;
+  const next = `with next as (update conversations set seq = seq + 1 where id = $1 returning seq${release ? ", type" : ""})${release}`;
   const returning = release ? `${columns}, (select jsonb_build_object('id', id, 'ownerId', owner_id) from cancelled) as cancelled_opening` : columns;
   const { rows } = await t.query<MessageRow & { alert_seats?: string[]; cancelled_opening?: StoredMessage["cancelledOpening"] }>(
     // A person's send stores its request's fingerprint in the same statement (design 2026-12-01 §4.3); every other caller's text is unchanged.
     fingerprint === null
-      ? `with next as (update conversations set seq = seq + 1 where id = $1 returning seq, type)${release}
+      ? `${next}
      insert into messages as m (conversation_id, seq, sender_id, kind, body, client_txn, mentions, asks_agent)
      select $1, next.seq, $2, $3, $4::jsonb, $5, $6::jsonb, $7 from next
      returning ${returning}`
-      : `with next as (update conversations set seq = seq + 1 where id = $1 returning seq, type)${release}
+      : `${next}
      insert into messages as m (conversation_id, seq, sender_id, kind, body, client_txn, mentions, asks_agent, client_fingerprint)
      select $1, next.seq, $2, $3, $4::jsonb, $5, $6::jsonb, $7, $8 from next
      returning ${returning}`,
