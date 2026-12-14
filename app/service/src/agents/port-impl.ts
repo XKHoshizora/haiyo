@@ -4660,7 +4660,8 @@ export class DbAgentPort implements AgentPort {
    * milestone 1's statements exactly (the run's status only).
    */
   private async holdSearch(run: RunTicket, spent?: SpentSoFar): Promise<string | HeldSearch> {
-    const money = this.flags.get(run.id)?.money;
+    const flags = this.flags.get(run.id);
+    const money = flags?.money;
     if (!money) return WEB_NO_MONEY;
     const { db, config } = this.deps;
     try {
@@ -4681,7 +4682,10 @@ export class DbAgentPort implements AgentPort {
         }
         // (What its calls have cost so far, at the price `begin` resolved; the pre-hold prices it as the reply was admitted, as `extend`.)
         const sofar = spent === undefined ? {} : { spent: { price: money.price, ...spent } };
-        return preHoldSearch(t, config, { run, agent, lane: { lane: state.lane, coversSeq: Number(state.covers_seq ?? 0) }, ...sofar }, () => new Date());
+        // Admission already resolved this turn's cause into its lane. A proactive turn belongs to
+        // the friend share only in an Agent group. The same lane in an ordinary group never does.
+        const lane = { lane: state.lane, coversSeq: Number(state.covers_seq ?? 0), agentGroup: flags.friend?.kind === "group" };
+        return preHoldSearch(t, config, { run, agent, lane, ...sofar }, () => new Date());
       });
       if (held.at80) fuseLine(this.deps.log);
       return held;
@@ -4760,10 +4764,18 @@ export class DbAgentPort implements AgentPort {
         const price = money.price === null ? null : (admittedPrice(row) ?? money.price);
         // A reply somebody other than its owner caused: held to the owner's number for others' use as admission holds it.
         const forOthers = state.lane !== "own";
-        // A provider's model costs nothing but the searches its tool held: those count with its lane, and for a reply for others
-        // with the owner's number (no lock: nothing is held here).
+        // The keeper has reserved against the share at admission. A later round may only keep
+        // or raise that hold. Ask again even on a provider: the owner's number may have changed
+        // during the search, and its promise counts beside the provider's already counted nominal.
+        const share = forOthers && flags.friend?.kind === "group";
+        const fits = async (holdMicro: bigint) => {
+          await lockAccount(t, run.ownerId);
+          return friendAdmissible(t, config, { ownerId: run.ownerId, runId: run.id, holdMicro }, new Date());
+        };
+        // A provider's model costs nothing but the searches its tool held.
         if (price === null || row.charge_to === null) {
           if (await budgetReachedWith(t, lane, agent, searchedCharge)) return "final";
+          if (share) return await fits(BigInt(row.hold)) ? "ok" : "final";
           return !forOthers || (await othersRoomFor(t, config, run.ownerId, run.id, searchedCharge, new Date())) ? "ok" : "final";
         }
         const cost = costSoFarMicro(price, spent, estimated);
@@ -4791,7 +4803,13 @@ export class DbAgentPort implements AgentPort {
         // in the same order), so two of the owner's replies between rounds at once each see the other's hold.
         const throughNext = chargeable + searchedCharge + next;
         let tools = throughNext <= BigInt(config.tools.maxPoints) * MICRO_PER_POINT && !(await budgetReachedWith(t, lane, agent, chargeable + searchedCharge));
-        if (tools && forOthers) {
+        const wanted = { ok: sofar + next + renewed, final: sofar + next };
+        if (tools && share) {
+          // raiseHold never lowers the model's part. The last call remains available even
+          // when there is no room for another round, as for any reply already admitted.
+          const proposed = wanted.ok + searched;
+          tools = await fits(proposed > held ? proposed : held);
+        } else if (tools && forOthers) {
           await lockAccount(t, run.ownerId);
           // What it has spent so far only (owner's ruling 2026-12-12): the next call may pass the number, never be refused for what it might cost.
           tools = await othersRoomFor(t, config, run.ownerId, run.id, chargeable + searchedCharge, new Date());
@@ -4800,7 +4818,7 @@ export class DbAgentPort implements AgentPort {
           t,
           config,
           { id: run.id, ownerId: run.ownerId, chargeTo: row.charge_to },
-          { ok: sofar + next + renewed, final: sofar + next },
+          wanted,
           tools,
           new Date(),
         );

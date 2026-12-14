@@ -246,6 +246,13 @@ it("settled charges, own keys, reservations and the single active place are shar
   expect(await app.friends.tick()).toBe(0);
   await db.query("update agent_runs set source = 'provider', charge_to = null, hold_micro = 0 where conversation_id = $1 and status = 'running'", [id]);
   expect(await friendUseToday(db, config, a.id, now)).toBe(1_000_000n + OWN_KEY_NOMINAL_MICRO);
+  // The key was counted once at admission. A provider's later search still promises real
+  // points, so it takes room beside the nominal until it is settled, just as on a site model.
+  await db.query("update agent_runs set hold_micro = 13000000, web_micro = 13000000, web_charge_micro = 13000000, web_searches = 1 where conversation_id = $1 and status = 'running'", [id]);
+  const left = 149_000_000n - OWN_KEY_NOMINAL_MICRO - 13_000_000n;
+  const fits = (holdMicro: bigint) => db.tx((t) => friendAdmissible(t, config, { ownerId: a.id, runId: paid, holdMicro }, now));
+  expect(await fits(left)).toBe(true);
+  expect(await fits(left + 1n)).toBe(false);
 });
 
 // Leave a real second debtor behind every way the first run can end. A check of the array alone misses a lost wake-up,
@@ -521,6 +528,52 @@ it.each(["joined", "watching", "person left", "Agent left", "left quietly"])("th
   await say(a, id);
   await answersAlone(id, x.id);
   expect(gateway.calls.at(-1)!.tools?.map((t) => t.name).sort()).toEqual(["current_time", "search_web"]);
+});
+
+// The default search costs thirteen points. Ten left in the share pays for this model but cannot
+// cover that search, even though the whole number for others and the wallet both can. With twenty
+// left the same request goes through. An owner's own question needs none of the share at all.
+it.each(["owner", "ten", "twenty"])("a search for another person goes out only if the share covers it alongside the model (%s)", async (room) => {
+  const { a, b, id, x } = await group();
+  const own = room === "owner";
+  await db.query("update accounts set others_points_micro = $2 where principal_id = $1", [a.id, own ? 1_000_000 : room === "ten" ? 20_000_000 : 40_000_000]);
+  judge.answer(() => ({ hush: 0, closing: 0, addressed_0: 1, addressed_1: 0, "adds_*": 0 }));
+  await say(own ? a : b, id);
+  const before = searches, start = gateway.calls.length;
+  gateway.callTools([{ name: "search_web", input: { query: "local weather" } }]);
+  await answersAlone(id, x.id);
+  expect(gateway.calls[start]!.tools?.map((t) => t.name).sort()).toEqual(["current_time", "search_web"]);
+  const count = room === "ten" ? 0 : 1;
+  expect(searches - before).toBe(count);
+  const paid = (await db.query(
+    `select r.lane, r.web_searches, r.hold_micro = 0 as released, u.cost_micro > 0 as model, u.web_micro > 0 as searched,
+            (u.free_micro + u.balance_micro)::text as total
+       from agent_runs r join usage_records u on u.run_id = r.id where r.conversation_id = $1`, [id],
+  )).rows[0];
+  expect(paid).toMatchObject({ lane: own ? "own" : "proactive", web_searches: count, released: true, model: true, searched: !!count });
+  expect(await friendUseToday(db, app.deps.config, a.id, new Date())).toBe(own ? 0n : BigInt(paid.total));
+  expect(await friendUseToday(db, app.deps.config, b.id, new Date())).toBe(0n);
+});
+
+it("when the share changes during a search the speaker can finish but cannot start another tool round", async () => {
+  const { a, b, id, x } = await group();
+  judge.answer(() => ({ hush: 0, closing: 0, addressed_0: 1, addressed_1: 0, "adds_*": 0 }));
+  await say(b, id);
+  // The search was already bought when the owner lowered the number. Thirteen spent now
+  // exceeds the new share of ten. Checking just the new whole number of twenty would miss it.
+  const engine = vi.spyOn(app.deps.webEngine!, "searchWeb").mockImplementationOnce(async () => {
+    await db.query("update accounts set others_points_micro = 20000000 where principal_id = $1", [a.id]);
+    return { results: [] };
+  });
+  try {
+    const start = gateway.calls.length;
+    gateway.callTools([{ name: "search_web", input: { query: "local weather" } }]);
+    await answersAlone(id, x.id);
+    expect(engine.mock.calls.length).toBe(1);
+    expect(gateway.calls.slice(start).map((c) => c.toolChoice === "none")).toEqual([false, true]);
+  } finally {
+    engine.mockRestore();
+  }
 });
 
 // Neither the model nor the search engine should see a private note. Count actual departures and
