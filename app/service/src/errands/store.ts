@@ -470,7 +470,10 @@ const admittedSql = (col: string, side: Side): string =>
 export async function owe(t: Tx, errandId: string, side: Side, what: Owed, o: { keep?: boolean } & QueueClamp = {}): Promise<void> {
   const s = prefix(side);
   if (!OWED_RANK.includes(what)) throw new Error("errands: not a marker");
-  if (s === "target" ? !TARGET_OWED.has(what) : what === "answer") throw new Error(`errands: the ${s}'s side is never owed ${what}`);
+  // A target interim requires the lifted report reader. The milestone 1 worker could never take it and an
+  // impossible marker there would keep a real answer waiting, so keep that build's original rejection.
+  const targetInterim = what === "interim" && !(o.built ?? BUILT).steps;
+  if (s === "target" ? !TARGET_OWED.has(what) || targetInterim : what === "answer") throw new Error(`errands: the ${s}'s side is never owed ${what}`);
   const kind = await t.query<{ person: boolean; state: string }>(`select ${PERSON_SQL} as person, state from errands where id = $1 for update`, [errandId]);
   // An errand to a person (migration 086, N1): its target side is a person, who owes nothing — no target obligation is ever written.
   if (s === "target" && kind.rows[0]?.person === true) return;
