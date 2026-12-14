@@ -366,6 +366,15 @@ describe("keeping a route", () => {
     expect(await record()).toBe(false);
   });
 
+  it("enabling an interface an old choice named while it was off keeps the route in use", async () => {
+    const owner = await signUp(app, "pe_oldchoice");
+    const made = await create(owner, { protocol: "anthropic", baseUrl: "https://relay.example.com/v1", models: [model("gpt-6", { interface: "openai_chat" })] });
+    const next = await update(owner, made.id, { interfaces: ["anthropic", "openai_chat"] });
+    expect(next.models[0]).toMatchObject({ interface: "anthropic", interfaceBy: "kept" });
+    const chosen = await update(owner, made.id, { models: [model("gpt-6", { interface: "openai_chat" })] });
+    expect(chosen.models[0]).toMatchObject({ interface: "openai_chat", interfaceBy: "owner" });
+  });
+
   it("a migration pin which had already expired does not take a model back from Chat", async () => {
     const owner = await signUp(app, "pe_old");
     const made = await create(owner, { main: { url: "https://relay.example.com", asTyped: false }, interfaces: ["anthropic", "openai_chat"], models: [model("gpt-6")] });

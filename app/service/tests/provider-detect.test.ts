@@ -240,11 +240,11 @@ describe("detect: what counts as present", () => {
     }
   });
 
-  it("a redirect is not followed: not_detected, and the other origin receives nothing", async () => {
+  it("a redirect is not followed: failed, and the other origin receives nothing", async () => {
     stub.answer((req, res) => (req.path === "/v1/models" ? send(res, 200, THREE) : send(res, 307, "", { location: `${origin(other)}${req.path}` })));
     other.answer(allServed());
     const detected = await probeWith().detect(at());
-    expect(detected.map((d) => d.result)).toEqual(["not_detected", "not_detected", "not_detected", "not_detected"]);
+    expect(detected.map((d) => d.result)).toEqual(["failed", "failed", "failed", "failed"]);
     expect(other.requests).toEqual([]);
   });
 });

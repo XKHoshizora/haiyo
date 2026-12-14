@@ -228,6 +228,9 @@ describe("a reply goes through its model's interface, and a refusal there is fin
     await say(s.owner, s.conv, "你好");
     expect(await instance().runOnce()).toBe(true);
     expect((await runsOf(s.conv)).map((r) => r.status)).toEqual(["failed", "queued"]);
+    const current = await loadProviderForCall(db, s.owner.id, s.provider.id, secret());
+    expect(current?.models[0]?.learned?.anthropic?.refused).toBeUndefined();
+    expect(current?.models[0]?.learned?.anthropic?.reply).toBeUndefined();
     expect(await instance().runOnce()).toBe(true);
     expect(stub.requests).toHaveLength(2);
   });
