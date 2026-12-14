@@ -279,7 +279,9 @@ export function noticeText(system, fallback, nameOf, where = {}) {
       break;
     }
     case "member_left":
-      text = `${n(system.principalId)}退出了群聊${system.newCreatorId ? `，${n(system.newCreatorId)}成为新的创建者` : ""}`;
+      text = system.watching
+        ? `${n(system.principalId)}不再是群成员，因 Agent 还在群里，仍可旁观`
+        : `${n(system.principalId)}退出了群聊${system.newCreatorId ? `，${n(system.newCreatorId)}成为新的创建者` : ""}`;
       break;
     case "member_removed":
       text = `${n(system.actorId)}将${n(system.principalId)}移出了群聊`;

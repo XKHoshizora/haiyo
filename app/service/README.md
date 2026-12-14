@@ -4700,7 +4700,7 @@ The same change budget as removing a member. → 200 `{"ok":true}`.
 
 - With `true` your Agents stay. Your membership becomes a watching seat in place. Its `seatVersion`
   advances once. The creator, history, read position and attention floor stay put. Unread becomes a
-  quiet mark. Everyone gets a `member_left` notice and a conversation refresh. Repeating does neither.
+  quiet mark. Everyone gets a `member_left` notice with `watching: true` and a conversation refresh. Repeating does neither.
 - With `false` you leave with all your Agents, also the choice when you have none. In an ordinary group
   this is the full departure below. In a group started with Agents your own notice precedes the usual
   withdrawals, including their hand-over or closure. All commit together.
@@ -6055,7 +6055,7 @@ client can render its own:
 |---|---|---|
 | `group_created` | `actorId` (creator), `title`, `memberIds` (the invited members, without the creator) | a group is created (its seq 1) |
 | `member_joined` | `actorId` (who added), `principalId` (who joined), the same for an owner joining themselves | `POST /api/conversations/:id/members`, `POST /api/agent-groups/:id/join` |
-| `member_left` | `actorId` = `principalId` (who left) or, for an Agent, `actorId` its owner and `principalId` the Agent. `newCreatorId` names a successor only on the notice that hands over the group, otherwise null. | leaving as a person (also to watch), withdrawing an Agent, leaving together or deleting an Agent |
+| `member_left` | `actorId` = `principalId` (who left) or, for an Agent, `actorId` its owner and `principalId` the Agent. `watching: true` only when the person stays to watch through their Agent. `newCreatorId` names a successor only on the notice that hands over the group, otherwise null. | leaving as a person (also to watch), withdrawing an Agent, leaving together or deleting an Agent |
 | `member_removed` | `actorId` (the creator, or the owner of the Agent removed), `principalId` (who was removed) | removal |
 | `group_renamed` | `actorId`, `title` (the new one) | a rename that changes the title |
 | `friendship_ended` | `actorId` (who ended it), `principalId` (the other) | `DELETE /api/friends/:principalId`, in the pair's direct chat |

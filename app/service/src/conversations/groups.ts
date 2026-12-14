@@ -229,7 +229,11 @@ export async function removeMember(
     }
     if (choice.keepAgents || (conversation.type === "agent_social" && along.length)) {
       change.conversations.push({ conversationId, principalIds: members.map((m) => m.principalId), seatChanged: [actorId] });
-      change.messages.push(await appendSystem(t, conversationId, { event: "member_left", actorId, principalId: actorId, newCreatorId: null }));
+      // Record who could still read at the time. The Agent might have left too by the time
+      // someone opens the history, and a present-day roster cannot tell these choices apart.
+      change.messages.push(await appendSystem(t, conversationId, {
+        event: "member_left", actorId, principalId: actorId, newCreatorId: null, ...(choice.keepAgents ? { watching: true as const } : {}),
+      }));
       if (choice.keepAgents) {
         // Exactly the same readers, including the maker. Keep the read marker and the floor so an
         // unread tail becomes a quiet mark. Joining again sets a fresh floor. No draft, judgement,
