@@ -610,9 +610,9 @@ describe("an acknowledgement while an owner is being asked", () => {
     expect((await db.query("select 1 from errand_reports where errand_id = $1 and side = 'target'", [th.errand.id])).rowCount).toBe(0);
   });
 
-  test("Y asks in B's own chat and X reports progress to A, then B can still answer in the thread", async () => {
+  test.each(["done", "circles"] as const)("Y asks in B's own chat and X reports progress to A after %s, then B can still answer in the thread", async (outcome) => {
     const th = await answerQueued("askb");
-    const r = rig(async (errand) => ({ outcome: errand.side === "target" ? "owner" : "done", consults: false }));
+    const r = rig(async (errand) => ({ outcome: errand.side === "target" ? "owner" : outcome, consults: false }));
     r.gateway.reply(ANSWER);
     expect(await r.worker.runOnce()).toBe(true);
     // The step and the report use different Agents' slots. Drive the real queue in its own order, including the

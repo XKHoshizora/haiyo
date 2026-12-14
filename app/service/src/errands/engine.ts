@@ -248,7 +248,7 @@ export async function stopForBudget(
  *   1. the far fuse — either side's counted acts at `turnsPerSide` → settled `fuse_turns` (with or without a route: D3 is no routing);
  *   2. consultations — either side's at `CONSULTS_SETTLE` → settled provisionally;
  *   3. the grace — `unsure_run` at `routeGrace` + 2 → settled provisionally;
- *   4. a confident `done` or `circles` → settled, except that a `done` with an unanswered consultation leaves the thread idle;
+ *   4. a confident `done` or `circles` → settled, except that either with an unanswered consultation leaves the thread idle;
  *   5. each consultation owes the writer's interim at its run's end (Y also leaves B's `asks_you` at the message's seq). Unless
  *      the other side has already said it is done it gets its turn, so a second unanswered consultation can still end the thread.
  * Each settling owes X's final at the frozen endpoint (`settleAtPost`) and hands back the thread's counts (`thread`).
@@ -297,7 +297,10 @@ export async function postTurn(
     }
     const grace = config.errands.routeGrace;
     if (routing !== undefined && grace === undefined) throw new Error("errands: a routed post needs ERRANDS.routeGrace");
-    const waiting = routing?.route.outcome === "done" && (e.initiatorConsults > 0 || e.targetConsults > 0);
+    // Repeating the last word while the other Agent checks with its owner tells us as little about that owner's
+    // answer as a polite acknowledgement does. Stop the exchange here, leaving the question open until D2's cutoff.
+    const closing = routing?.route.outcome === "done" || routing?.route.outcome === "circles";
+    const waiting = closing && (e.initiatorConsults > 0 || e.targetConsults > 0);
     // (R4, carried K4: the 72 hours at the queue too — no turn is queued past them.)
     const how: ThreadOutcome | null = fuseMet(e, cap, config.errands.lifetimeHours) !== null
       ? fuseMet(e, cap, config.errands.lifetimeHours)
@@ -307,7 +310,7 @@ export async function postTurn(
           ? "provisional"
           : e.unsureRun >= grace! + 2
             ? "provisional"
-            : (routing.route.outcome === "done" && !waiting) || routing.route.outcome === "circles"
+            : closing && !waiting
               ? "done"
               : null;
     // (Slice B, D6: read only when the thread would otherwise go on to X's step.)
