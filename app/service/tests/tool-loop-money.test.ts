@@ -8,7 +8,7 @@ import { insertMessage } from "../src/messages/model.ts";
 import { contextBudget } from "../src/agents/runtime/context.ts";
 import { FINAL_LINES, LONGEST_FINAL_LINE } from "../src/agents/runtime/loop.ts";
 import { isRunEnd, type Prepared, type ToolOutcome } from "../src/agents/runtime/port.ts";
-import { NO_TOOLS, REPLY_LANGUAGE_FOR, systemPrompt, toolsPassage, withHistory } from "../src/agents/runtime/prompt.ts";
+import { NO_TOOLS, noTools, REPLY_LANGUAGE_FOR, systemPrompt, toolsPassage, withHistory } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import type { Config } from "../src/config.ts";
 import { CONTEXT_HEADROOM, estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR } from "../src/metering/tokens.ts";
@@ -923,9 +923,9 @@ describe("the tools' definitions, and room for what they bring back, in the cont
   const NO_TOOLS_LINE = `\n${NO_TOOLS}`;
   const PASSAGE_LINES = `\n${REPLY_LANGUAGE_FOR.zh}\n${toolsPassage("own")}`;
   /** `system` as a reply offered tools would have it. */
-  const offered = (system: string) => {
-    expect(system).toContain(NO_TOOLS_LINE);
-    return system.replace(NO_TOOLS_LINE, PASSAGE_LINES);
+  const offered = (system: string, line = NO_TOOLS_LINE) => {
+    expect(system.includes(line)).toBe(true);
+    return system.replace(line, PASSAGE_LINES);
   };
   /** A toolbox offering `BIG`. */
   const big: Toolbox = { offer: () => ({ tools: [BIG], perTool: { search: 6 }, kinds: { search: "search" } }), run: async () => ({ output: { hits: [] }, activity: "search" }) };
@@ -954,7 +954,7 @@ describe("the tools' definitions, and room for what they bring back, in the cont
     expect(room).toBeGreaterThan(400);
     expect(room).toBeLessThan(530);
     // With the tools offered the system text would have the tools' passage in place of its line saying there are none.
-    expect(contextBudget(8192, call.maxOutputTokens, { rest: offered(call.system), passage: "" }, 1, definitions + TOOL_PREAMBLE_TOKENS)).toBeLessThan(
+    expect(contextBudget(8192, call.maxOutputTokens, { rest: offered(call.system, `\n${noTools("removed_for_room")}`), passage: "" }, 1, definitions + TOOL_PREAMBLE_TOKENS)).toBeLessThan(
       estimateTokens("附近有什么好吃的？"),
     );
     // Exactly a reply without tools: answered, and its estimate recorded for the ratio.
@@ -1139,7 +1139,7 @@ describe("the tools' definitions, and room for what they bring back, in the cont
     // What the conversation would get beside the definitions (enough: at least the 200 a call needs), and beside the
     // definitions, the line and the room for results (not enough).
     expect(estimateTokens(question)).toBeGreaterThan(200);
-    const system = { rest: offered(call.system), passage: "" };
+    const system = { rest: offered(call.system, `\n${noTools("removed_for_room")}`), passage: "" };
     const definitions = estimateTokens(JSON.stringify(TOOLS), TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
     const conversation = contextBudget(8192, call.maxOutputTokens, system, 1, definitions);
     expect(conversation).toBeGreaterThanOrEqual(200);
