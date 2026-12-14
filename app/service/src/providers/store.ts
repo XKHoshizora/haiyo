@@ -858,6 +858,11 @@ export async function markRouteResult(
   const on = current.models.find((m) => m.name === name)?.learned?.[protocol];
   const previous = on?.reply ?? on?.refused;
   if (previous && previous.at > at) return false;
+  // Nothing new to know: the same result, for the same address and key, is already stored. A reply is not a reason to
+  // rewrite the provider's row (it would be one write, under the row's lock, for every reply an Agent gives): the time
+  // kept is when this was first found, and only a change of what is known is written.
+  const same = on?.[result];
+  if (same && same.baseUrl === baseUrl && same.keyStamp === keyStamp) return false;
   const next = { tools: on?.tools, [result]: { baseUrl, keyStamp, at } };
   const entry = stored[i];
   stored[i] = { ...entry, learned: { ...entry.learned, [protocol]: next } };

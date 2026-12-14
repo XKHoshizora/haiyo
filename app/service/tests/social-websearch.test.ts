@@ -258,8 +258,9 @@ describe("a visitor's turn on the owner's provider model whose entry says nothin
     // The whole change of the provider's row: the one fact, on the model that ran — learned on the interface its reply went
     // through (design 2026-12-04 §8), apart from its owner's own `tools`.
     const after = await stored();
+    // (With it, the proof that the model answered through that interface: its address and the key's stamp, no words.)
     expect(after.map((m) => [m.name, m.tools, m.learned])).toEqual([
-      ["pm", undefined, { openai_chat: { tools: true } }],
+      ["pm", undefined, { openai_chat: { tools: true, reply: { baseUrl: expect.any(String), keyStamp: expect.any(String), at: expect.any(String) } } }],
       ["pm2", undefined, undefined],
     ]);
     const rest = (models: Array<Record<string, unknown>>) => models.map(({ learned: _learned, ...other }) => other);

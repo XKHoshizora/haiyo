@@ -377,8 +377,15 @@ describe("a provider's model: given tools until it is found unable, then marked 
 });
 
 describe("a provider's model found able: stored `tools: true` once, after a reply whose tool call ran", () => {
-  /** The provider's row version: changes with every write of it. */
-  const version = async (providerId: string) => (await db.query<{ v: string }>("select xmin::text as v from providers where id = $1", [providerId])).rows[0]!.v;
+  /**
+   * What the provider's row says of tools, model by model (the owner's word and what was learned on each interface): it
+   * changes with every write of that. (The row itself is also written when a model first answers through an interface
+   * — the proof of a working route, providers/store.ts `markRouteResult` — which says nothing of tools and is left out.)
+   */
+  const version = async (providerId: string) => {
+    const { rows } = await db.query<{ models: Array<{ name: string; tools?: boolean; learned?: Record<string, { tools?: boolean }> }> }>("select models from providers where id = $1", [providerId]);
+    return JSON.stringify(rows[0]!.models.map((m) => [m.name, m.tools ?? null, Object.entries(m.learned ?? {}).map(([p, on]) => [p, on.tools ?? null]).filter(([, t]) => t !== null)]));
+  };
 
   it("unknown, and its reply's tool call ran: that model alone is stored `tools: true`, nobody is told, and its owner reads it; later replies write nothing", async () => {
     const { owner, providerId, own } = await providerAgent("hana");
