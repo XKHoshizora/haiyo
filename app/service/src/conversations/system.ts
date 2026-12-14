@@ -254,6 +254,7 @@ async function renderNoticeDetail(
       return { text: `${n(e.actorId)}创建了群聊「${e.title}」，并邀请${listed}${more}加入` };
     }
     case "member_joined": {
+      if (e.actorId === e.principalId) return { text: `${n(e.principalId)}加入了群聊` };
       const sentence = `${n(e.actorId)}邀请${n(e.principalId)}加入了群聊`;
       if (!on) return { text: sentence };
       // Only an external Agent's OWN join carries its company line; a human joining later is disclosed once on first open
@@ -262,6 +263,7 @@ async function renderNoticeDetail(
       return { text: withLines(sentence, lines), ...(external === undefined ? {} : { external }) };
     }
     case "member_left":
+      if (e.watching) return { text: `${n(e.principalId)}不再是群成员，因 Agent 还在群里，仍可旁观` };
       return { text: `${n(e.principalId)}退出了群聊${e.newCreatorId ? `，${n(e.newCreatorId)}成为新的创建者` : ""}` };
     case "member_removed":
       return { text: `${n(e.actorId)}将${n(e.principalId)}移出了群聊` };

@@ -227,7 +227,7 @@ describe.each(LAYOUTS)("a wider random walk keeps the same promises, and the dra
     const app = await openApp({
       sync: world2(alive),
       social: { ...emptySocial(), friends: [PEOPLE[ANN]] },
-      api: { listProviders: vi.fn(async () => ({ providers: [providerOf(P1)] })), removeMember: vi.fn(async () => ({ ok: true })) },
+      api: { listProviders: vi.fn(async () => ({ providers: [providerOf(P1)] })), leaveGroup: vi.fn(async () => ({ ok: true })) },
       handlers: { agents: () => ({ agents: [agentOf(AG1)] }), models: () => MODELS },
     });
     // (On a phone the tab bar is there on the lists only.)
@@ -269,12 +269,11 @@ describe.each(LAYOUTS)("a wider random walk keeps the same promises, and the dra
       else if (pick === 11) await press(screen.queryByText("模型供应商", { selector: ".list-col .row-name" }));
       else if (pick === 12) await press(within(document.querySelector(".main-col")).queryAllByRole("button", { name: /添加供应商|编辑/ })[0]);
       else if (screen.queryByRole("tab", { name: "群设置" })) {
-        // The leave chosen in the UI: 群设置, 退出本群, 确认退出 (the service then removes the conversation).
+        // Nobody here is my Agent. Leaving from 群设置 ends my stay in one step.
         await press(screen.queryByRole("tab", { name: "群设置" }));
-        await press(screen.queryByRole("button", { name: "退出本群" }));
-        const confirm = document.querySelector('[role="dialog"]') && within(document.querySelector('[role="dialog"]')).queryByRole("button", { name: "确认退出" });
-        if (confirm) {
-          await press(confirm);
+        const leave = screen.queryByRole("button", { name: "退出群聊" });
+        if (leave) {
+          await press(leave);
           await remove(app, alive, G1);
         }
       }

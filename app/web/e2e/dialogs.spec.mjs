@@ -7,7 +7,7 @@ import path from "node:path";
 import { mkdirSync } from "node:fs";
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, createGroupApi, uniq } from "./support/accounts.mjs";
-import { agentApi } from "./support/tools.mjs";
+import { addApi, agentApi } from "./support/tools.mjs";
 import { chatPane, goTo, listRow, openAgentDetail, openChat, openContact, pickAvatarUi, sendFile } from "./support/app.mjs";
 import { png } from "./support/files.mjs";
 import { OUTPUT_DIR } from "./support/env.mjs";
@@ -66,7 +66,12 @@ test("the chats', contacts' and groups' dialogs at 402 px: inert page, focus in 
   await befriend(ann, bo);
   await befriend(ann, cy);
   const title = `对话框${uniq(4)}`;
-  await createGroupApi(ann, [bo, cy], title);
+  // Only an owner with an Agent actually seated here has a choice to make. Give the
+  // dialog contract a real sheet to open, dismiss and open again. The other two exits
+  // below have no Agent and should go straight to the list on the first click.
+  const groupId = await createGroupApi(ann, [bo, cy], title);
+  const agent = await agentApi(ann, { name: `Agent${uniq()}` });
+  await addApi(ann, groupId, agent.id);
   const page = ann.page;
 
   // 发起群聊, from the 新建 menu (whose item goes away with the menu: the focus comes back to 新建).
@@ -116,7 +121,7 @@ test("the chats', contacts' and groups' dialogs at 402 px: inert page, focus in 
   const remove = profile.getByRole("listitem").filter({ hasText: cy.displayName }).getByRole("button", { name: "移除" });
   await contract(page, { open: () => remove.click(), dialog: page.getByRole("dialog", { name: `移除${cy.displayName}` }), opener: remove, shot: "dialog-remove-member-402" });
   await profile.getByRole("tab", { name: "群设置" }).click();
-  const leave = profile.getByRole("button", { name: "退出本群" });
+  const leave = profile.getByRole("button", { name: "退出群聊", exact: true });
   await contract(page, { open: () => leave.click(), dialog: page.getByRole("dialog", { name: `退出群聊「${title}」` }), opener: leave, shot: "dialog-leave-402" });
 
   // 调整头像, from 设置 › 我的资料.
@@ -154,10 +159,9 @@ test("a dialog's own action never leaves the focus on <body>; Forward onto a clo
   await expect(profile.getByRole("listitem").filter({ hasText: cy.displayName })).toHaveCount(0);
   expect(await onBody(), "移除: the focus is not on <body>").toBe(false);
 
-  // 退出群聊 › 确认退出: the page changes to the list; the focus is on it.
+  // 退出群聊 takes a member without an Agent straight to the list, with focus on it.
   await profile.getByRole("tab", { name: "群设置" }).click();
-  await profile.getByRole("button", { name: "退出本群" }).click();
-  await page.getByRole("dialog", { name: `退出群聊「${title}」` }).getByRole("button", { name: "确认退出" }).click();
+  await profile.getByRole("button", { name: "退出群聊", exact: true }).click();
   await expect(listRow(page, title)).toHaveCount(0);
   expect(await onBody(), "退出群聊: the focus is not on <body>").toBe(false);
   expect(await page.evaluate(() => Boolean(document.activeElement.closest(".list-col")))).toBe(true);
@@ -190,8 +194,7 @@ test("a tab that starts on group info: 退出群聊 makes that first entry the l
   await expect(profile).toBeVisible();
   expect(await page.evaluate(() => [history.length, history.state?.index])).toEqual([1, 0]);
   await profile.getByRole("tab", { name: "群设置" }).click();
-  await profile.getByRole("button", { name: "退出本群" }).click();
-  await page.getByRole("dialog", { name: `退出群聊「${title}」` }).getByRole("button", { name: "确认退出" }).click();
+  await profile.getByRole("button", { name: "退出群聊", exact: true }).click();
   const list = page.getByRole("heading", { name: "消息", level: 1 });
   await expect(list).toBeVisible();
   await expect.poll(() => new URL(page.url()).pathname).toBe("/");

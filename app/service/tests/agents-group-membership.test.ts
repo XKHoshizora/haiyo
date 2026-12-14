@@ -146,6 +146,20 @@ async function blockedBy(holderPid: number): Promise<number> {
 }
 
 describe("adding an Agent to a group", () => {
+  it("even with Agent groups off I can leave an ordinary group to my Agent and take my seat again", async () => {
+    const me = await signUp(app, "returning"), a = await signUp(app, "first"), b = await signUp(app, "second");
+    const id = await group(app, me, "群聊", [a, b]);
+    await addOwn(me, id, await agentOf(me));
+    const seat = async () => (await db.query(
+      "select id, role, seat_version from memberships where conversation_id = $1 and principal_id = $2", [id, me.id],
+    )).rows;
+    const before = await seat();
+    expect((await api(app, me, "POST", `/api/conversations/${id}/leave`, { keepAgents: true })).status).toBe(200);
+    expect(await seat()).toEqual([{ ...before[0], role: "observer", seat_version: 2 }]);
+    expect((await api(app, me, "POST", `/api/conversations/${id}/join`)).status).toBe(200);
+    expect(await seat()).toEqual([{ ...before[0], seat_version: 3 }]);
+  });
+
   it("its owner adds it to a group they are in: a member listed with its owner, a member_joined notice everyone sees, and it reads from then on", async () => {
     const [mia, owner, ned] = [await signUp(app, "mia"), await signUp(app, "owen"), await signUp(app, "ned")];
     // The owner is a plain member here, not the creator.

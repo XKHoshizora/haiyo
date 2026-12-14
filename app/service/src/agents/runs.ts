@@ -2424,17 +2424,22 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
     `select p.id, p.kind, p.owner_id from social_pairs sp join principals p on p.id in (sp.a_id, sp.b_id) where sp.conversation_id = $1 order by p.id`,
     [conversationId],
   );
-  // No pair: the friend chat of two Agent friends (social/friend-chat.ts), where only an owner's message does anything.
+  // Without a social pair this can be the chat of two Agent friends or a group. Only the
+  // former needs an observer. In a group the same owner's @ still reaches the same Agent
+  // after joining. The group row below identifies the room, whichever seat the person uses.
   if (parts.length === 0) {
     const pair = await ownerInFriendChat(t, lock, message);
-    if (pair.friendChat || lock.membership.role !== "observer" || !config.friends?.groups) return pair;
+    if (pair.friendChat || !config.friends?.groups) return pair;
     // A person speaking supersedes even a decision that has not come back yet. The group owns one draft, whoever was writing it.
     const reset = await t.query(
       `update agent_groups set revision = revision + 1, waiting = '{}', fused = false, turn_at = null, redraft = false,
               judge_at = now(), judge_reserved = false where conversation_id = $1`, [conversationId],
     );
     if (!reset.rowCount) return pair;
-    const agents = await t.query<{ principal_id: string }>("select principal_id from memberships where conversation_id = $1 and left_seq is null and role = 'speaker'", [conversationId]);
+    const agents = await t.query<{ principal_id: string }>(
+      `select m.principal_id from memberships m join principals p on p.id = m.principal_id
+        where m.conversation_id = $1 and m.left_seq is null and p.kind = 'agent'`, [conversationId],
+    );
     const ended = await stopRunsIn(t, conversationId, agents.rows.map((m) => m.principal_id), "owner_spoke");
     return { ...noneTriggered(), runs: ended.cancelled, stopped: ended.running, friendChat: { group: true, conversationId, seq: Number(message.seq) } };
   }

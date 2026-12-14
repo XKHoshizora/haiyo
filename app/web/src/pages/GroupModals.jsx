@@ -5,7 +5,7 @@ import { useStore } from "../data/store.jsx";
 import { groupErrorText, socialErrorText } from "../data/errorTexts.js";
 import { groupTitle } from "../auth/validation.js";
 import { ME } from "../data/identities.js";
-import { convTitle, isAgent, isMyAgent, myAgents, nameOf, shownNameOf } from "../state/selectors.js";
+import { convTitle, isAgent, myAgents, nameOf, shownNameOf } from "../state/selectors.js";
 import { blockBetween, directConvWith, eligibleFriends, matchesPerson, myOwnAgentRows } from "../state/social.js";
 import { Avatar, Btn, Field, IdentityLine, Modal, Notice, Tag, focusInvalid } from "../ui/primitives.jsx";
 import { openAgentChat } from "./AgentForm.jsx";
@@ -143,19 +143,26 @@ export function NewGroupModal({ initialAgent, onClose }) {
   );
 }
 
-/**
- * "添加成员": my friends who are not in the group yet (nobody with a block in either direction), and below them my own
- * Agents that are not deleted and not in it yet (someone else's Agent is never offered). The search covers both.
- */
+/** A friend watching through an Agent already reads here, but has no speaking seat yet.
+ * A group started with Agents can take just those invitations here. Bringing in Agents
+ * there still belongs to its own picker, with its own friendship and block checks. */
+export function friendsToAdd(state, conv) {
+  const friends = eligibleFriends(state, conv.members);
+  if (conv.social?.kind !== "group") return friends;
+  const watching = new Set(conv.memberRoles.filter((m) => m.role === "observer").map((m) => m.id));
+  return friends.filter((id) => watching.has(id));
+}
+
+/** "添加成员": my friends, then my own Agents that are not deleted and not in it yet. */
 export function AddMemberModal({ conv, onClose }) {
   const { state, dispatch, actions } = useStore();
   const { busy, run } = useAction();
   const [query, setQuery] = useState("");
   const [added, setAdded] = useState([]);
-  const inGroup = conv.memberRoles.map((m) => m.id);
-  const offered = eligibleFriends(state, inGroup);
+  const friendsOnly = conv.social?.kind === "group";
+  const offered = friendsToAdd(state, conv);
   const shown = offered.filter((id) => matchesPerson(state.people[id], query));
-  const agents = myAgents(state).filter((a) => !a.deleted && !inGroup.includes(a.id));
+  const agents = friendsOnly ? [] : myAgents(state).filter((a) => !a.deleted && !conv.members.includes(a.id));
   const shownAgents = agents.filter((a) => matchesPerson(a, query));
 
   const add = async (id) => {
@@ -174,9 +181,9 @@ export function AddMemberModal({ conv, onClose }) {
   );
   return (
     <Modal title="添加成员" onClose={onClose} footer={<Btn onClick={onClose}>完成</Btn>}>
-      <SearchField value={query} onChange={setQuery} label="搜索好友或我的 Agent" />
-      {offered.length === 0 && agents.length === 0 && <p className="muted">没有可以添加的好友或 Agent：你的好友都已在群里，或与你有拉黑关系，你的 Agent 也都已在群里。</p>}
-      {offered.length + agents.length > 0 && shown.length + shownAgents.length === 0 && <p className="muted">没有找到匹配的好友或 Agent。</p>}
+      <SearchField value={query} onChange={setQuery} label={friendsOnly ? "搜索好友" : "搜索好友或我的 Agent"} />
+      {offered.length === 0 && agents.length === 0 && <p className="muted">{friendsOnly ? "没有可以添加的旁观好友。" : "没有可以添加的好友或 Agent：你的好友都已在群里，或与你有拉黑关系，你的 Agent 也都已在群里。"}</p>}
+      {offered.length + agents.length > 0 && shown.length + shownAgents.length === 0 && <p className="muted">{friendsOnly ? "没有找到匹配的好友。" : "没有找到匹配的好友或 Agent。"}</p>}
       <ul className="member-rows" aria-label="可添加的好友">
         {shown.map((id) => (
           <li key={id}>
@@ -250,52 +257,50 @@ export function RemoveMemberModal({ conv, memberId, onClose }) {
 }
 
 /**
- * Who becomes creator when I (the creator) leave, as the service decides it: the earliest remaining person (never an
- * Agent). The conversation lists its members in join order, so that is the first one who is neither me nor an Agent;
- * null when no person is left (the group closes), `undefined` when I cannot tell who it is (not known by name here).
+ * Only leaving together can pass the group on. An ordinary group uses the earliest remaining
+ * person, including someone watching. In a group started with Agents the withdrawal of my last
+ * Agent passes it to the owner of the earliest remaining Agent. Their join orders can differ.
  */
 export function successorOf(state, conv) {
-  const next = conv.memberRoles.find((m) => m.id !== ME && !isAgent(state, m.id));
-  if (!next) return null;
-  return state.people[next.id] ? next.id : undefined;
+  const id = conv.social?.kind === "group"
+    ? conv.social.agents.find((m) => m.ownerId !== state.account.id)?.ownerId
+    : conv.memberRoles.find((m) => m.id !== ME && !isAgent(state, m.id))?.id;
+  if (!id) return null;
+  return state.people[id] ? id : undefined;
 }
 
-/**
- * Leaving: confirm first; the creator is told who takes over (people only: an Agent never does), and anyone whose own
- * Agents are in the group that they leave with them.
- */
-export function LeaveModal({ conv, onLeave, onClose }) {
+/** Someone leaving alone has no second step. Tell the creator what will happen beside the
+ * button in that case, and beside the choice that ends the stay when there are Agents here. */
+export function LeaveNotice({ conv, together = false }) {
   const { state } = useStore();
-  const creator = conv.admin === ME;
-  const successor = creator ? successorOf(state, conv) : null;
-  const mineHere = conv.memberRoles.some((m) => isMyAgent(state, m.id));
-  const withMine = mineHere ? "你的 Agent 会一起离开。" : "";
+  if (conv.admin !== ME) return null;
+  const successor = successorOf(state, conv);
+  if (successor === null) {
+    return <Notice tone="warn">{together ? "一起退出后，这个群会关闭。" : "你是群里的最后一位成员，退出后这个群会关闭。"}</Notice>;
+  }
+  const next = conv.social?.kind === "group" ? "最早加入的 Agent 的主人" : "最早加入的成员";
+  return (
+    <Notice tone="info">
+      你是这个群的创建者。{together ? "一起退出后" : "退出后"}，{next}{successor ? nameOf(state, successor) : ""}会成为新的创建者。
+    </Notice>
+  );
+}
+
+export function LeaveModal({ conv, onLeave, onClose, busy }) {
+  const { state } = useStore();
   return (
     <Modal
       title={`退出群聊「${convTitle(state, conv)}」`}
       onClose={onClose}
-      footer={
-        <>
-          <Btn data-autofocus onClick={onClose}>取消</Btn>
-          <Btn variant="danger" onClick={onLeave}>确认退出</Btn>
-        </>
-      }
+      locked={busy}
+      footer={<Btn data-autofocus disabled={busy} onClick={onClose}>取消</Btn>}
     >
-      <p>退出后你不会再收到这个群的消息，也看不到群里的历史消息；需要群里的人重新邀请你才能回来。</p>
-      {creator && successor === null && (
-        <Notice tone="warn">
-          {mineHere ? "群里除了 Agent 只剩你了，退出后这个群会关闭。" : "你是群里的最后一位成员，退出后这个群会关闭。"}
-          {withMine}
-        </Notice>
-      )}
-      {creator && successor !== null && (
-        <Notice tone="info">
-          你是这个群的创建者。
-          {successor ? `退出后，最早加入的成员${nameOf(state, successor)}会成为新的创建者。` : "退出后，最早加入的成员会成为新的创建者。"}
-          {withMine}
-        </Notice>
-      )}
-      {!creator && mineHere && <Notice tone="info">{withMine}</Notice>}
+      <p>一起退出后，你将看不到群里的消息。Agent 留下，你还能旁观、发言，随时加入群聊。</p>
+      <LeaveNotice conv={conv} together />
+      <div className="stack-actions">
+        <Btn variant="danger" disabled={busy} onClick={() => onLeave(false)}>我和我的 Agent 一起退出</Btn>
+        <Btn disabled={busy} onClick={() => onLeave(true)}>只有我退出，Agent 留下</Btn>
+      </div>
     </Modal>
   );
 }

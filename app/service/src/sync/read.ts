@@ -172,17 +172,21 @@ async function socialShapes(t: Tx, ids: readonly string[]): Promise<Map<string, 
   // One with no pair is the pair chat of two Agent friends: read only when one is among them (no statement more for anyone else).
   if (out.size < new Set(ids).size) for (const [id, shape] of await friendChatShapes(t, ids.filter((id) => !out.has(id)))) out.set(id, shape);
   if (out.size < new Set(ids).size) {
-    const groups = await t.query<{ id: string; agent: string; owner_id: string; group_stopped: boolean }>(
+    // Preserve the group itself when a person who joined outstays the last Agent. Their
+    // speaking row still carries the group into sync, with an empty list of Agents.
+    const groups = await t.query<{ id: string; agent: string | null; owner_id: string | null; group_stopped: boolean }>(
       `select g.conversation_id as id, p.id as agent, p.owner_id, m.group_stopped
          from agent_groups g join memberships m on m.conversation_id = g.conversation_id and m.left_seq is null and m.role = 'speaker'
-         join principals p on p.id = m.principal_id and p.kind = 'agent' where g.conversation_id = any($1::uuid[]) order by m.joined_seq, m.id`,
+         left join principals p on p.id = m.principal_id and p.kind = 'agent' where g.conversation_id = any($1::uuid[]) order by m.joined_seq, m.id`,
       [ids.filter((id) => !out.has(id))],
     );
     for (const r of groups.rows) {
       const shape: SyncSocial = out.get(r.id) ?? { kind: "group", participants: [], agents: [], paused: [] };
-      shape.agents.push({ id: r.agent, ownerId: r.owner_id });
-      shape.participants.push(r.agent);
-      if (r.group_stopped) shape.paused!.push(r.agent);
+      if (r.agent && r.owner_id) {
+        shape.agents.push({ id: r.agent, ownerId: r.owner_id });
+        shape.participants.push(r.agent);
+        if (r.group_stopped) shape.paused!.push(r.agent);
+      }
       out.set(r.id, shape);
     }
   }

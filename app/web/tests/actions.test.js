@@ -52,6 +52,7 @@ function fakeApi(overrides = {}) {
     renameGroup: vi.fn(async (id, title) => ({ id, title })),
     addMember: ok(),
     removeMember: ok(),
+    leaveGroup: ok(),
     ...overrides,
   };
 }
@@ -323,7 +324,7 @@ describe("social and group wrappers", () => {
   it("leaveGroup removes me and drops the conversation at once", async () => {
     const { actions, api, layer } = await loaded();
     await actions.leaveGroup(G1);
-    expect(api.removeMember).toHaveBeenCalledWith(G1, ME_ID);
+    expect(api.leaveGroup).toHaveBeenCalledWith(G1, false);
     expect(layer.getSnapshot().model.conversations[G1]).toBeUndefined();
   });
 
@@ -360,7 +361,7 @@ describe("refusals that show the screen is stale refresh what it showed", () => 
 
   it("a refused group change refetches that conversation", async () => {
     const { actions, transport } = await loaded({
-      api: fakeApi({ addMember: refused(409, "already_member"), renameGroup: refused(403, "forbidden"), removeMember: refused(404, "not_found") }),
+      api: fakeApi({ addMember: refused(409, "already_member"), renameGroup: refused(403, "forbidden"), leaveGroup: refused(404, "not_found") }),
     });
     transport.handlers.conversation = (id) => group(id, { lastSeq: 40 });
     await expect(actions.addMember(G1, ANN)).rejects.toMatchObject({ code: "already_member" });

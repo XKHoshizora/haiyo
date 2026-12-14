@@ -1222,14 +1222,17 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   };
   const socialChanged = (principalId) => () => request({ social: true, conversation: principalId ? peerConversation(principalId) : null });
 
-  function removeMember(conversationId, principalId) {
+  function removeMember(conversationId, principalId, keepAgents) {
     const target = realId(principalId);
     const leaving = target === getModel().me?.id;
     const token = tokenFor(conversationId);
     return call(
-      () => api.removeMember(conversationId, target),
+      () => keepAgents === undefined ? api.removeMember(conversationId, target) : api.leaveGroup(conversationId, keepAgents),
       () => {
-        if (!leaving) request({ conversation: conversationId });
+        // The watching seat still owns the whole history. Removing the conversation even for
+        // one render would discard its drafts and make the open chat look like a removal.
+        if (keepAgents) request({ sync: true });
+        else if (!leaving) request({ conversation: conversationId });
         else if (!staleness(token)) setModel(applyGone(getModel(), conversationId));
       },
       staleConversation(conversationId),
@@ -1965,6 +1968,9 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     deleteBar: (personId) => call(() => api.deleteBar(realId(personId)), () => request({ social: true })),
     // Agent friends: thin as the contacts' — the route's answer or its error; a change asks for a fresh sync (the friend chat appears,
     // shuts, or its pauses change there). A layer whose routes do not know them (an older fake) answers as a route that failed.
+    // Joining belongs to my seat in the conversation, even at a site without Agent groups.
+    // The same request after a late sync succeeds without moving my attention floor again.
+    joinGroup: (id) => call(() => api.joinGroup(id), () => request({ sync: true })),
     pullGroupAgents: (id, memberIds) => call(() => api.pullGroupAgents(id, memberIds), () => request({ sync: true })),
     removeGroupAgent: (id, agentId) => call(() => api.removeGroupAgent(id, agentId), () => request({ sync: true })),
     pauseGroupAgent: (id, agentId, paused) => call(() => api.pauseGroupAgent(id, agentId, paused), () => request({ sync: true })),
@@ -2087,7 +2093,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
         staleConversation(conversationId),
       ),
     removeMember,
-    leaveGroup: (conversationId) => removeMember(conversationId, ME),
+    leaveGroup: (conversationId, keepAgents = false) => removeMember(conversationId, ME, keepAgents),
   };
   return {
     actions,

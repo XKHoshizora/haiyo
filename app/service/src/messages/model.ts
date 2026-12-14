@@ -11,7 +11,7 @@ export type MessageKind = "text" | "file" | "system";
 export type SystemEvent =
   | { event: "group_created"; actorId: string; title: string; memberIds: string[] }
   | { event: "member_joined"; actorId: string; principalId: string }
-  | { event: "member_left"; actorId: string; principalId: string; newCreatorId: string | null }
+  | { event: "member_left"; actorId: string; principalId: string; newCreatorId: string | null; watching?: true }
   | { event: "member_removed"; actorId: string; principalId: string }
   | { event: "agent_pulled"; actorId: string; agentId: string; ownerId: string }
   | { event: "agent_group_fused" | "group_line_withheld"; actorId: string; agentId: string }

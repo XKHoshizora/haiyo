@@ -151,10 +151,11 @@ export function friendChatOf(state, conv) {
 
 /** The line an observing owner reads in the header (plan "A12a"); in an errand's thread, the errand's header (`errandHeaderText`); in a friend chat, its banner. */
 export function supervisionText(state, conv) {
-  if (conv.social?.kind === "group") {
-    // Every member and every owner can be read in the sheet. Leave room for messages in a large group.
-    const list = (ids) => ids.slice(0, 5).map((id) => nameOf(state, id)).join("、") + (ids.length > 5 ? `等 ${ids.length} 位` : "");
-    return `这是 Agent 群。群里有${list(conv.social.participants)}，各位主人（${list(socialOwners(state, conv))}）都能看到，也可以插话。`;
+  if (conv.social?.kind === "group" || conv.type === "group") {
+    // The list of owners is a disclosure. The full roster is one tap away even in a large group.
+    const owners = socialOwners(state, conv);
+    const list = owners.slice(0, 5).map((id) => nameOf(state, id)).join("、") + (owners.length > 5 ? `等 ${owners.length} 位` : "");
+    return `群里 Agent 的主人${list ? `（${list}）` : ""}都能看到对话，你可以直接发言，也可以加入群聊。`;
   }
   const friends = friendChatOf(state, conv);
   if (friends) return friendBanner(nameOf(state, friends.mineId), nameOf(state, friends.theirsId), nameOf(state, friends.theirOwnerId));
@@ -231,7 +232,7 @@ function personBanner(state, errand) {
 
 /** The label of a speaker who is a supervising owner here (decided by the membership role alone), or null: 「主人」, with two owners 「{A}的主人」. */
 export function supervisorLabel(state, conv, id) {
-  if (!isSocialConv(conv)) return null;
+  if (!isSocialConv(conv) && conv.social?.kind !== "group") return null;
   const roles = conv.memberRoles ?? [];
   if (roles.find((m) => m.id === id)?.role !== "observer") return null;
   if (conv.social?.kind === "group") {
@@ -247,7 +248,7 @@ export function supervisorLabel(state, conv, id) {
 /** The conversation as its picture is drawn: a social one by its Agent (the one I talk to, or my own that I watch), never a composite with an owner's face. */
 export function pictureConv(state, conv) {
   if (!isSocialConv(conv)) return conv;
-  if (conv.social?.kind === "group") return { ...conv, type: "group", members: conv.social.participants };
+  if (conv.social?.kind === "group") return { ...conv, type: "group" };
   const { agentId, otherId } = socialEnds(state, conv);
   return { ...conv, type: "agent", members: [ME, agentId ?? otherId].filter(Boolean) };
 }

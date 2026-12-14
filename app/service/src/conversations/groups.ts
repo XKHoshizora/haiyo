@@ -1,9 +1,9 @@
-import { endRunsInGroup, type EndedRuns } from "../agents/group-leave.ts";
+import { departure, endRunsInGroup, endStays, type EndedRuns } from "../agents/group-leave.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { StoredMessage } from "../messages/model.ts";
 import { ownerActive } from "../principals/active.ts";
-import { checkGroupAgents, joiningAgents, seatGroupAgents } from "../social/agent-groups.ts";
+import { checkGroupAgents, checkGroupAudience, joiningAgents, leaveAgentGroups, seatGroupAgents } from "../social/agent-groups.ts";
 import { lockPair, lockPairs } from "../social/pair.ts";
 import { areFriends, blockBetween } from "../social/relations.ts";
 import type { Change } from "./events.ts";
@@ -12,15 +12,16 @@ import {
   currentMemberIds,
   currentMembers,
   currentMembership,
+  isAgentGroup,
   lockConversation,
   peekConversation,
+  watcherLeavingWith,
   type ConversationRow,
   type Membership,
 } from "./store.ts";
 import { appendSystem } from "./system.ts";
 import { expireOnLeave, type Whisper } from "../whispers/store.ts";
 import { forgetSummaries } from "../agents/summary/store.ts";
-import { holdBlob } from "../attachments/pending.ts";
 
 const forbidden = () => new AppError(403, "forbidden");
 
@@ -41,10 +42,16 @@ async function lockGroup(
   conversationId: string,
   actorId: string,
   pairWith?: string,
+  agentGroups = false,
 ): Promise<{ conversation: ConversationRow; membership: Membership }> {
   const peek = await peekConversation(t, conversationId);
-  if (peek?.type !== "group") throw notFound();
-  if (pairWith !== undefined && pairWith !== actorId) await lockPair(t, actorId, pairWith);
+  if (peek?.type !== "group" && !(agentGroups && peek?.type === "agent_social" && await isAgentGroup(t, conversationId))) throw notFound();
+  if (pairWith !== undefined && pairWith !== actorId) {
+    await lockPair(t, actorId, pairWith);
+    // A friend may already be watching. Protect the same audience check as a self-join
+    // before taking the conversation, and always after the pair lock as at creation.
+    await t.query("lock table blocks in share mode");
+  }
   const conversation = await lockConversation(t, conversationId);
   if (!conversation || conversation.closedAt) throw notFound();
   const membership = await currentMembership(t, conversationId, actorId);
@@ -86,10 +93,7 @@ export async function createGroup(
   // a block writer holds its pair while it waits to write the table. Give no clue which two could not be seated.
   const audience = [...new Set([...people, ...owners, ...agentIds])];
   await t.query("lock table blocks in share mode");
-  const blocked = await t.query(
-    "select 1 from blocks where blocker_id = any($1::uuid[]) and blocked_id = any($1::uuid[]) limit 1", [audience],
-  );
-  if (blocked.rowCount) throw forbidden();
+  await checkGroupAudience(t, audience);
   for (const m of memberIds) if (!(await mayAdd(t, creatorId, m))) throw forbidden();
   await checkGroupAgents(t, creatorId, agentIds, "create");
 
@@ -126,16 +130,52 @@ async function principalOf(q: Queryable, principalId: string): Promise<{ kind: "
 }
 
 /**
+ * Give an existing reader a speaking seat, whether they asked for it or a friend invited them.
+ * Both paths hold SHARE on blocks and the conversation. Keep the stay, history and actual read
+ * position. No new reader has arrived, so leave every draft and the judgement queue alone.
+ */
+async function promote(t: Tx, c: ConversationRow, member: Membership, actorId: string): Promise<Change> {
+  const principalId = member.principalId;
+  const members = await currentMembers(t, c.id);
+  if (!members.some((m) => m.ownerId === principalId)) throw forbidden();
+  if (members.filter((m) => m.role === "speaker").length >= MAX_GROUP_MEMBERS) throw forbidden();
+  const audience = members.map((m) => m.principalId);
+  await checkGroupAudience(t, audience);
+  await t.query(
+    `update memberships set role = 'speaker', seat_version = seat_version + 1, attention_after_seq = $2
+      where id = $1`, [member.id, c.seq],
+  );
+  const notice = await appendSystem(t, c.id, { event: "member_joined", actorId, principalId });
+  return { messages: [notice], conversations: [{ conversationId: c.id, principalIds: audience, seatChanged: [principalId] }] };
+}
+
+/** My Agent is enough to join, even when nobody here is my friend. Test the seat under the
+ * same lock as a withdrawal. A retry must not move the floor past a later message, even if
+ * the group has filled up or the Agent through which I first watched has since left. */
+export async function joinGroup(t: Tx, id: string, actorId: string, agentGroups: boolean): Promise<Change> {
+  await t.query("lock table blocks in share mode");
+  const { conversation, membership } = await lockGroup(t, id, actorId, undefined, agentGroups);
+  if (membership.role === "speaker") return { messages: [], conversations: [] };
+  return promote(t, conversation, membership, actorId);
+}
+
+/**
  * Any current member adds one of their own friends, or their own Agent (`addAgent`). The newcomer's `joined_seq` is
  * the seq at this moment, so they see the "joined" notice and nothing before it. 409 `already_member`; 403 `forbidden`
  * for non-friends, blocks either way, or a 501st member.
  */
-export async function addMember(t: Tx, conversationId: string, actorId: string, targetId: string): Promise<Change> {
+export async function addMember(t: Tx, conversationId: string, actorId: string, targetId: string, agentGroups = false): Promise<Change> {
   const target = await principalOf(t, targetId);
   if (target?.kind === "agent") return addAgent(t, conversationId, actorId, targetId, target.ownerId);
-  const { conversation } = await lockGroup(t, conversationId, actorId, targetId);
-  if (await currentMembership(t, conversationId, targetId)) throw new AppError(409, "already_member");
+  const { conversation, membership } = await lockGroup(t, conversationId, actorId, targetId, agentGroups);
+  const current = await currentMembership(t, conversationId, targetId);
+  // Only a member inviting a friend can change someone else's seat. This invitation
+  // cannot bring a new reader into a group started with Agents, or stand in for /join.
+  if (conversation.type === "agent_social" && !current) throw notFound();
+  if (actorId === targetId || current?.role === "speaker") throw new AppError(409, "already_member");
+  if (current && membership.role !== "speaker") throw forbidden();
   if (!(await mayAdd(t, actorId, targetId))) throw forbidden();
+  if (current) return promote(t, conversation, current, actorId);
   return seat(t, conversation, actorId, targetId);
 }
 
@@ -146,8 +186,10 @@ export async function addMember(t: Tx, conversationId: string, actorId: string, 
  */
 async function seat(t: Tx, conversation: ConversationRow, actorId: string, principalId: string): Promise<Change> {
   const conversationId = conversation.id;
-  const before = await currentMemberIds(t, conversationId);
-  if (before.length + 1 > MAX_GROUP_MEMBERS) throw forbidden();
+  // A watcher still receives the notice, but the place they gave back is free for this arrival.
+  const members = await currentMembers(t, conversationId);
+  if (members.filter((m) => m.role === "speaker").length >= MAX_GROUP_MEMBERS) throw forbidden();
+  const before = members.map((m) => m.principalId);
   await t.query(
     `insert into memberships (conversation_id, principal_id, role, joined_seq) values ($1, $2, 'speaker', $3)`,
     [conversationId, principalId, conversation.seq],
@@ -179,9 +221,10 @@ async function addAgent(t: Tx, conversationId: string, actorId: string, agentId:
  * anyone else gets 403 `forbidden`, the same for an Agent as for any id). `left_seq` is the seq of the notice, so the
  * one who left does not see it.
  *
- * A person who leaves or is removed takes their Agents in the group along (design rule 4: an Agent is only ever where
- * its owner is), in this transaction under the group's row: each Agent first, in join order, with a `member_left` of its
- * own (actor: its owner) whose seq ends its membership, then the person's own notice. The Agents' replies in this group
+ * Only a person choosing for themselves can give up just their speaking seat. A removal, the old DELETE and
+ * leaving together take their Agents along. In an ordinary group, under the group's row: each Agent first, in
+ * join order, with a `member_left` of its own (actor: its owner) whose seq ends its membership, then the
+ * person's own notice. The Agents' replies in this group
  * end (`endRunsInGroup`, `agent_removed`), as do a removed Agent's: the caller announces them after commit
  * (`announceEnded`). No `agents` row is locked for this: the group's row serialises it with sends and the worker.
  *
@@ -193,21 +236,61 @@ export async function removeMember(
   t: Tx,
   conversationId: string,
   actorId: string,
-  targetId: string,
+  target: string | { keepAgents: boolean; agentGroups: boolean },
 ): Promise<{ change: Change; ended: EndedRuns; whispers: Whisper[]; personLeft: string | null; droppedAvatar: string | null }> {
-  const target = await principalOf(t, targetId);
-  const { conversation, membership } = await lockGroup(t, conversationId, actorId);
+  const choice = typeof target === "string" ? null : target;
+  const targetId = typeof target === "string" ? target : actorId;
+  const principal = await principalOf(t, targetId);
+  const { conversation, membership } = await lockGroup(t, conversationId, actorId, undefined, choice?.agentGroups);
   const leaving = targetId === actorId;
-  const agent = target?.kind === "agent";
-  if (!leaving && conversation.creatorId !== actorId && !(agent && target.ownerId === actorId)) throw forbidden();
+  const agent = principal?.kind === "agent";
+  if (!leaving && conversation.creatorId !== actorId && !(agent && principal.ownerId === actorId)) throw forbidden();
   const targetMembership = leaving ? membership : await currentMembership(t, conversationId, targetId);
   if (!targetMembership) throw notFound();
 
   const members = await currentMembers(t, conversationId);
   const along = agent ? [] : members.filter((m) => m.ownerId === targetId);
+  if (choice) {
+    const change: Change = { messages: [], conversations: [] };
+    const ended: EndedRuns = { cancelled: [], running: [] };
+    const result = { change, ended, whispers: [], personLeft: null, droppedAvatar: null };
+    // The other device may have done this already. In particular, never turn an old choice into
+    // a withdrawal after the owner chose to watch, or into loss of history if the Agent went first.
+    if (choice.keepAgents && !along.length) throw forbidden();
+    if (membership.role === "observer") {
+      if (!choice.keepAgents) throw forbidden();
+      return result;
+    }
+    if (choice.keepAgents || (conversation.type === "agent_social" && along.length)) {
+      change.conversations.push({ conversationId, principalIds: members.map((m) => m.principalId), seatChanged: [actorId] });
+      // Record who could still read at the time. The Agent might have left too by the time
+      // someone opens the history, and a present-day roster cannot tell these choices apart.
+      change.messages.push(await appendSystem(t, conversationId, {
+        event: "member_left", actorId, principalId: actorId, newCreatorId: null, ...(choice.keepAgents ? { watching: true as const } : {}),
+      }));
+      if (choice.keepAgents) {
+        // Exactly the same readers, including the maker. Keep the read marker and the floor so an
+        // unread tail becomes a quiet mark. Joining again sets a fresh floor. No draft, judgement,
+        // whisper or summary has lost its audience, so none of the full departure cleanup applies.
+        await t.query("update memberships set role = 'observer', seat_version = seat_version + 1 where id = $1", [membership.id]);
+      } else {
+        // Withdrawal needs the owner's stay until the last Agent. That withdrawal ends the stay,
+        // passes the group on or closes it. Publish all its notices in order and refresh the roster
+        // once, after commit, so no device can see the owner leave with only some of their Agents.
+        for (const withdrawal of await leaveAgentGroups(t, { ownerId: actorId }, [conversationId])) {
+          change.messages.push(...withdrawal.messages);
+          ended.cancelled.push(...withdrawal.cancelled);
+          ended.running.push(...withdrawal.running);
+        }
+      }
+      return result;
+    }
+  }
   const out = new Set([targetId, ...along.map((m) => m.principalId)]);
-  const people = members.filter((m) => m.kind === "human" && !out.has(m.principalId));
-  const newCreatorId = targetId === conversation.creatorId ? (people[0]?.principalId ?? null) : null;
+  const personLeft = agent ? watcherLeavingWith(members, targetId) : targetId;
+  if (personLeft) out.add(personLeft);
+  const stays = departure(conversation, members, personLeft);
+  const { newCreatorId } = stays;
 
   const messages: StoredMessage[] = [];
   for (const m of along) {
@@ -218,25 +301,12 @@ export async function removeMember(
   const notice = await appendSystem(
     t,
     conversationId,
-    leaving
-      ? { event: "member_left", actorId, principalId: actorId, newCreatorId }
+    leaving || (agent && personLeft === actorId)
+      ? { event: "member_left", actorId, principalId: targetId, newCreatorId }
       : { event: "member_removed", actorId, principalId: targetId },
   );
-  await t.query("update memberships set left_seq = $2 where id = $1", [targetMembership.id, notice.seq]);
+  const droppedAvatar = await endStays(t, conversationId, targetId, notice.seq, stays);
   messages.push(notice);
-  if (newCreatorId) await t.query("update conversations set creator_id = $2 where id = $1", [conversationId, newCreatorId]);
-  // A group that closes keeps no avatar: nobody can read it any more, and a referenced blob is never swept. Its key is held
-  // here and the route deletes the blob after commit (as `dropAvatar` does).
-  let droppedAvatar: string | null = null;
-  if (people.length === 0) {
-    const { rows } = await t.query<{ avatar_key: string | null }>("select avatar_key from conversations where id = $1", [conversationId]);
-    droppedAvatar = rows[0]?.avatar_key ?? null;
-    await t.query(
-      "update conversations set closed_at = now(), avatar_key = null, avatar_version = avatar_version + (avatar_key is not null)::int where id = $1",
-      [conversationId],
-    );
-    if (droppedAvatar) await holdBlob(t, droppedAvatar);
-  }
   const ended = await endRunsInGroup(t, conversationId, agent ? [targetId] : along.map((m) => m.principalId));
   // The whispers there of whoever left, and about the Agents that left, expire (src/whispers/): pushed to their owners after commit.
   const whispers = await expireOnLeave(t, conversationId, [...out]);
@@ -248,11 +318,11 @@ export async function removeMember(
   return {
     change: {
       messages,
-      conversations: [{ conversationId, principalIds: members.map((m) => m.principalId), ...(agent ? {} : { seatChanged: [targetMembership.principalId] }) }],
+      conversations: [{ conversationId, principalIds: members.map((m) => m.principalId), ...(personLeft ? { seatChanged: [personLeft] } : {}) }],
     },
     ended,
     whispers,
-    personLeft: agent ? null : targetId,
+    personLeft,
     droppedAvatar,
   };
 }

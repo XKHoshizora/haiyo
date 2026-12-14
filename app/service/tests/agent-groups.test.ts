@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { MAX_GROUP_MEMBERS } from "../src/conversations/store.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../src/messages/model.ts";
 import { countsForPush } from "../src/push/notify.ts";
 import { connect } from "./helpers/ws.ts";
@@ -19,6 +20,7 @@ const agent = async (a: Actor) => (await mustCreateAgent(app, a, { handle: `insi
 const make = (a: Actor, ...agentIds: string[]) => api(app, a, "POST", "/api/conversations", { title: "g", memberIds: [], agentIds });
 const group = async (a: Actor, id: string) => (await api(app, a, "GET", "/api/sync")).json.conversations.find((c: { id: string }) => c.id === id);
 const pull = (a: Actor, id: string, ...memberIds: string[]) => api(app, a, "POST", `/api/agent-groups/${id}/members`, { memberIds });
+const join = (a: Actor, id: string) => api(app, a, "POST", `/api/conversations/${id}/join`);
 const take = (a: Actor, id: string, x: string) => api(app, a, "DELETE", `/api/agent-groups/${id}/members/${x}`);
 const pause = (a: Actor, id: string, x: string, paused: boolean) => api(app, a, "PUT", `/api/agent-groups/${id}/members/${x}/pause`, { paused });
 const rename = (a: Actor, id: string) => api(app, a, "PATCH", `/api/agent-groups/${id}`, { title: "新群聊" });
@@ -217,20 +219,127 @@ it("any watcher may pull in their own Agent, only its owner stops it and only th
   expect((await db.query("select count(*)::int as n from memberships where conversation_id = $1 and principal_id = $2", [id, b.id])).rows[0].n).toBe(2);
 });
 
-it("a person in a group started with Agents counts only what came after their own seat began", async () => {
+it("the owner watching three of their own Agents joins once even when two devices ask together", async () => {
+  const a = await person();
+  const { id } = (await make(a, await agent(a), await agent(a), await agent(a))).json;
+  const before = await group(a, id);
+  const changes: string[][] = [];
+  const off = app.deps.conversations.onMembershipChanged((room, _, changed) => {
+    if (room === id) changes.push(changed);
+  });
+  try {
+    const replies = await Promise.all([join(a, id), join(a, id)]);
+    expect(replies.map((r) => r.status)).toEqual([200, 200]);
+    for (const r of replies) expect(r.json).toEqual({ ok: true });
+    expect(changes).toEqual([[a.id]]);
+    expect(await group(a, id)).toMatchObject({ myRole: "speaker", seatVersion: 2, lastSeq: before.lastSeq + 1, unread: 0 });
+  } finally {
+    off();
+  }
+});
+
+it("a watcher joins without a friend, keeps their stay and counts only what comes after joining", async () => {
   const { a, b, x, y, id } = await pair();
+  expect((await api(app, a, "DELETE", `/api/friends/${b.id}`)).status).toBe(200);
   expect((await say(a, id)).status).toBe(201);
   const before = await group(b, id);
   expect(before).toMatchObject({ unread: 0, watchSeq: before.lastSeq });
-  await db.query(`update memberships set role = 'speaker', seat_version = 2, attention_after_seq = $3
-                  where conversation_id = $1 and principal_id = $2`, [id, b.id, before.lastSeq]);
+  const stays = async () => (await db.query(
+    "select id, joined_seq, read_seq, left_seq from memberships where conversation_id = $1 and principal_id = $2", [id, b.id],
+  )).rows;
+  const watching = await stays();
+  // Both the newly speaking owner and someone still watching must get the notice AND a reason to refresh
+  // the roster. A sync by the device that pressed the button alone would never tell the other owner.
+  const sockets = await Promise.all([connect(app, a), connect(app, b)]);
+  try {
+    expect((await join(b, id)).status).toBe(200);
+    for (const socket of sockets) {
+      await expect.poll(() => socket.events.some((e) => e.type === "conversation" && e.id === id)).toBe(true);
+      await expect.poll(() => socket.events.some((e) => e.type === "message" && e.message?.conversationId === id &&
+        e.message.system?.event === "member_joined" && e.message.system.actorId === b.id && e.message.system.principalId === b.id)).toBe(true);
+    }
+  } finally {
+    for (const socket of sockets) socket.close();
+    await Promise.all(sockets.map((s) => s.closed));
+  }
+  expect(await stays()).toEqual(watching);
+  const history = (await api(app, b, "GET", `/api/conversations/${id}/messages`)).json.messages;
+  expect(history.some((m: { seq: number }) => m.seq === before.lastSeq)).toBe(true);
+  expect(history.filter((m: { system?: { event: string } }) => m.system?.event === "member_joined")).toHaveLength(1);
+  expect(history.at(-1).text.includes("邀请")).toBe(false);
+  expect(await group(b, id)).toMatchObject({ unread: 0, attentionAfterSeq: before.lastSeq });
   expect((await say(a, id)).status).toBe(201);
+  // A retry after a new message must neither consume that message nor announce the owner again.
+  expect((await join(b, id)).status).toBe(200);
   const entry = await group(b, id);
-  expect(entry).toMatchObject({ myRole: "speaker", unread: 1, seatVersion: 2, attentionAfterSeq: before.lastSeq,
+  expect(entry).toMatchObject({ myRole: "speaker", unread: 1, lastSeq: before.lastSeq + 2, seatVersion: 2, attentionAfterSeq: before.lastSeq,
     readSeq: before.readSeq, social: { kind: "group", participants: [x, y] } });
   expect(entry.watchSeq).toBeUndefined();
+  expect((await group(a, id)).members.some((m: { id: string; role: string }) => m.id === b.id && m.role === "speaker")).toBe(true);
   expect((await api(app, b, "GET", `/api/conversations/${id}`)).json).toEqual(entry);
   expect((await api(app, b, "GET", "/api/sync")).json.unreadTotal).toBe(1);
+  // A person speaking here for the first time still writes in the same conversation. A second
+  // owner can join too, and only what was sent after that owner's own promotion asks for attention.
+  expect((await say(b, id)).status).toBe(201);
+  expect((await group(a, id)).unread).toBe(0);
+  expect((await join(a, id)).status).toBe(200);
+  expect((await group(a, id)).unread).toBe(0);
+  expect((await say(b, id)).status).toBe(201);
+  expect((await group(a, id)).unread).toBe(1);
+});
+
+it("the owner watching through an Agent in a group started with people joins on the same terms", async () => {
+  const { a, b, y } = await pair();
+  const c = await person();
+  await befriend(app, a, c);
+  const { id } = (await api(app, a, "POST", "/api/conversations", { title: "g", memberIds: [c.id], agentIds: [y] })).json;
+  expect(await group(b, id)).toMatchObject({ type: "group", myRole: "observer" });
+  expect((await join(b, id)).status).toBe(200);
+  expect(await group(b, id)).toMatchObject({ type: "group", myRole: "speaker", seatVersion: 2 });
+});
+
+it("joining needs both a current stay and an Agent of my own there and never opens a pair or a closed group", async () => {
+  const { a, b, id, friendship } = await pair();
+  const c = await person();
+  await agent(c);
+  expect((await join(c, id)).status).toBe(404);
+  const room = (await db.query("select conversation_id from agent_friendships where id = $1", [friendship])).rows[0].conversation_id;
+  expect((await join(b, room)).status).toBe(404);
+  const before = await group(a, id);
+  // Even an observer row left behind without its Agent cannot stand in for one of mine seated here.
+  await db.query("insert into memberships (conversation_id, principal_id, role, joined_seq) values ($1, $2, 'observer', 0)", [id, c.id]);
+  expect((await join(c, id)).status).toBe(403);
+  await db.query("update conversations set closed_at = now() where id = $1", [id]);
+  expect((await join(a, id)).status).toBe(404);
+  expect((await db.query("select 1 from conversations where id = $1 and seq = $2", [id, before.lastSeq])).rowCount).toBe(1);
+});
+
+it("a block across the audience refuses a join without changing the seat or telling anyone who blocked whom", async () => {
+  const { a, b, x, id } = await pair();
+  const before = await group(b, id);
+  expect((await api(app, b, "PUT", `/api/blocks/${x}`)).status).toBe(200);
+  for (const watcher of [a, b]) {
+    const refused = await join(watcher, id);
+    expect(refused.status).toBe(403);
+    expect(refused.json).toEqual({ error: "forbidden" });
+  }
+  expect(await group(b, id)).toMatchObject({ lastSeq: before.lastSeq, myRole: "observer", seatVersion: 1 });
+  expect((await api(app, b, "DELETE", `/api/blocks/${x}`)).status).toBe(200);
+  expect((await api(app, a, "PUT", `/api/blocks/${b.id}`)).status).toBe(200);
+  expect((await join(b, id)).status).toBe(403);
+});
+
+it("a watcher can take the last speaking seat and repeat the join but neither another watcher nor another Agent fits", async () => {
+  const { a, b, id } = await pair();
+  await db.query(`with fill as (insert into principals (kind, handle, display_name, owner_id)
+                   select 'agent', 'seat_' || n, 'Seat ' || n, $1 from generate_series(1, $3::int) n returning id)
+                  insert into memberships (conversation_id, principal_id, role, joined_seq) select $2, id, 'speaker', 0 from fill`,
+    [a.id, id, MAX_GROUP_MEMBERS - 3]);
+  expect((await join(a, id)).status).toBe(200);
+  expect((await join(a, id)).status).toBe(200);
+  expect((await join(b, id)).status).toBe(403);
+  expect((await pull(a, id, await agent(a))).status).toBe(403);
+  expect((await db.query("select 1 from memberships where conversation_id = $1 and left_seq is null and role = 'speaker'", [id])).rowCount).toBe(MAX_GROUP_MEMBERS);
 });
 
 it("the pull gives a quiet mark without a phone push, live delivery ends on the last withdrawal and search starts over on return", async () => {

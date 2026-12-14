@@ -258,7 +258,7 @@ export function noticeText(system, fallback, nameOf, where = {}) {
       break;
     }
     case "member_joined": {
-      text = `${n(system.actorId)}邀请${n(system.principalId)}加入了群聊`;
+      text = system.actorId === system.principalId ? `${n(system.principalId)}加入了群聊` : `${n(system.actorId)}邀请${n(system.principalId)}加入了群聊`;
       // An external Agent joining: the line naming the company that processes what it reads (§3.5).
       const company = companyLineOf(system, n);
       if (company !== null) text = `${text}。${company}`;
@@ -279,7 +279,9 @@ export function noticeText(system, fallback, nameOf, where = {}) {
       break;
     }
     case "member_left":
-      text = `${n(system.principalId)}退出了群聊${system.newCreatorId ? `，${n(system.newCreatorId)}成为新的创建者` : ""}`;
+      text = system.watching
+        ? `${n(system.principalId)}不再是群成员，因 Agent 还在群里，仍可旁观`
+        : `${n(system.principalId)}退出了群聊${system.newCreatorId ? `，${n(system.newCreatorId)}成为新的创建者` : ""}`;
       break;
     case "member_removed":
       text = `${n(system.actorId)}将${n(system.principalId)}移出了群聊`;
@@ -1691,16 +1693,22 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
   for (const conv of Object.values(model.conversations)) {
     const direct = conv.type === "direct";
     const agentChat = conv.type === "agent";
-    // A social conversation (`agent_social`: Agent social) is its own kind of chat, never mapped as a group; it is read like one
-    // where an Agent's replies are concerned (an owner's own Agents' thinking is kept, a reply in progress has its row).
+    // A person who joined gets the ordinary group's page. Keep the underlying social shape too: this
+    // group still uses its own Agent controls and cannot take attachments. Only a fresh seat from the
+    // service changes the page, so a refusal leaves the owner watching and another device can join us.
     const socialChat = conv.type === "agent_social";
+    const agentGroup = conv.social?.kind === "group";
+    const group = conv.type === "group" || agentGroup;
     // An errand's thread S (托办): what is said there is relayed and drawn inert (`messageView`'s `relayed`).
     const errandThread = socialChat && (Boolean(conv.errand) || threads.has(conv.id));
     const held = model.messages[conv.id] ?? [];
-    let members = conv.members.map((m) => alias(m.id));
+    // Keep every reader in memberRoles for owner labels and 谁能看. Only the speakers have a place
+    // in a group's picture, its count and its member list, whichever seat I have myself.
+    const memberRoles = conv.members.map((m) => ({ id: alias(m.id), role: m.role, isCreator: Boolean(m.isCreator) }));
+    let members = memberRoles.filter((m) => !group || m.role !== "observer").map((m) => m.id);
     if (direct) members = [ME, conv.peerId ?? members.find((id) => id !== ME)].filter(Boolean);
     else if (agentChat) members = [ME, conv.agentId ?? members.find((id) => id !== ME)].filter(Boolean);
-    else if (!members.includes(ME)) members.unshift(ME);
+    else if (!group && !members.includes(ME)) members.unshift(ME);
 
     // Whose replies' thinking and `via` are kept (the service sends them only to their owner; whatever a message
     // carries, nothing else is): in my Agent's own conversation that Agent's; in a group my own Agents', never someone
@@ -1751,7 +1759,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
       .map((w) => ({ ...whisperAsOf(w, offersAt), text: whisperText(w), agentId: alias(w.agentId) }));
     convs[conv.id] = {
       id: conv.id,
-      type: direct ? "human" : agentChat ? "agent" : socialChat ? "social" : "group",
+      type: direct ? "human" : agentChat ? "agent" : socialChat && !(agentGroup && conv.myRole === "speaker") ? "social" : "group",
       ...(socialChat ? { social: conv.social ?? null, errand: conv.errand ?? null, errandThread } : {}),
       agentId: conv.agentId ?? null,
       ...(agentChat && conv.gistAt ? { gistAt: conv.gistAt } : {}),
@@ -1772,7 +1780,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
       /** A group's own picture (its URL, versioned), or null: the composite of its members then shows as it always did. */
       avatar: conv.type === "group" && conv.avatarVersion !== null && conv.avatarVersion !== undefined ? groupAvatarUrl(conv.id, conv.avatarVersion) : null,
       members,
-      memberRoles: conv.members.map((m) => ({ id: alias(m.id), role: m.role, isCreator: Boolean(m.isCreator) })),
+      memberRoles,
       admin: direct ? null : alias(conv.creatorId),
       creatorId: direct ? null : alias(conv.creatorId),
       peerId: conv.peerId,
