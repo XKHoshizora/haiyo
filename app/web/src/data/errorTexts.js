@@ -246,6 +246,8 @@ export function modelUnavailableText(unavailable, declared = []) {
 /** Where a model would be called: "接口 · 域名" (the port with it when it is not the scheme's own: a change of port alone is a change of address); "不可用" when it would not be called at all. */
 function destination(where) {
   if (!where || typeof where !== "object") return "不可用";
+  if (where.url) return `${interfaceName(where.protocol) ?? "未知接口"} · ${where.url}`;
+  // A question already open when the service was upgraded can still have only the old origin.
   let host = "";
   try {
     host = new URL(where.origin).host;
@@ -257,20 +259,29 @@ function destination(where) {
 
 /**
  * The question asked before a save that would change where a live Agent's next turn is sent (the service's 409
- * `route_change`): `changes` is what it lists — `{ model, agents: [{ id, name }], from: { protocol, origin } | null,
- * to: { protocol, origin } | null }`. The buttons (保存 / 取消) belong to the dialog.
+ * `route_change`): the path is as important as the host on a relay. Only the new URL needs the state: that is
+ * the one the owner is being asked to trust. The buttons (保存 / 取消) belong to the dialog.
  */
 export function routeChangeText(changes) {
   const lines = (Array.isArray(changes) ? changes : []).flatMap((change) => {
     const agents = Array.isArray(change?.agents) ? change.agents : [];
-    return agents.map((agent) => `${agent?.name ?? "未命名 Agent"}（${change.model}）：${destination(change.from)} → ${destination(change.to)}`);
+    const state = change?.to?.url ? `（${DETECTION_WORDS[change.to.state] ?? "未验证"}）` : "";
+    return agents.map((agent) => `${agent?.name ?? "未命名 Agent"}（${change.model}）：${destination(change.from)} → ${destination(change.to)}${state}`);
   });
   const list = lines.length > 0 ? `：${lines.join("；")}` : "";
   return `保存后，下面的 Agent 之后的对话会发到新的接口或地址${list}。确定保存吗？`;
 }
 
 /** What each result of a detection (POST /api/providers/detect) is called. */
-export const DETECTION_WORDS = Object.freeze({ present: "已检测到", not_detected: "未检测到", key_refused: "密钥被拒绝", blocked: "地址被阻止" });
+export const DETECTION_WORDS = Object.freeze({
+  recent: "最近调用成功",
+  present: "检测通过",
+  not_detected: "未验证",
+  unverified: "未验证",
+  failed: "检测失败",
+  key_refused: "检测失败（密钥被拒绝）",
+  blocked: "检测失败（地址被阻止）",
+});
 
 /** The line for an interface whose address gave no model list (`unlisted` of the list answer). */
 export const unlistedText = (protocol) => `${interfaceName(protocol) ?? "有的接口"} 没有给出模型列表。`;

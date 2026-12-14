@@ -112,6 +112,14 @@ const CONTEXT_MAX = 2000000;
 
 /** Spec §6.8: what is said wherever a model source is chosen or added. */
 const PRIVACY_TEXT = "你和选用这个供应商模型的 Agent 的对话内容，包括发给 Agent 的图片和文件，会发送给这个供应商。";
+/**
+ * A reviewed list of official addresses can later suggest an address beside 跟随主地址. A suggestion is never a
+ * destination: until the owner fills in the row, the request still goes to the address the service derives.
+ */
+export function suggestedAddresses(_main) {
+  return undefined;
+}
+
 /** The service never sends a saved key to another origin than the one it was saved for. */
 const KEY_AGAIN = "接口地址换了域名，需要重新填写密钥。";
 const KEY_CLEARED = "为了安全，刚才填写的密钥已经清空，请重新填写。";
@@ -178,7 +186,7 @@ const LISTING_EXPIRED = `${CHANGED_ELSEWHERE}之前读取的模型列表已经�
  */
 const listingUnread = (names) => `${CHANGED_ELSEWHERE}需要重新读取模型列表，但这次没能读取，所以没有保存。请再点一次“保存”；如果一直不行，可以先移除 ${names.join("、")}，再保存。`;
 /** Why a model goes through its interface (the service's `basis`, design §3). */
-const BASIS_WORDS = { owner: "你选的", declared: "供应商声明", family: "模型家族", default: "默认" };
+const BASIS_WORDS = { owner: "你选的", kept: "原来的接口", declared: "供应商声明", family: "模型家族", default: "默认" };
 /** A migration's pin (the interface it had before several interfaces) while it is the only one. */
 const MIGRATION_BASIS = "原来的接口";
 
@@ -874,7 +882,7 @@ function SyncDialog({ provider, models, onAdd, onRemove, onDone, onClose, onList
  * interface that is saved, 测试 on the saved values (`test`: `{providerId, model, run, busy, disabled}`, null for one not saved;
  * a change of `stamp` drops its result).
  */
-function InterfaceRow({ protocol, ticked, last, own, ownError, address, detected, test, stamp, onTick, onOpenOwn, onOwn, onClearOwn }) {
+function InterfaceRow({ protocol, ticked, last, own, ownError, address, suggestion, detected, test, stamp, onTick, onOpenOwn, onOwn, onClearOwn }) {
   const name = protocolLabel(protocol);
   const lastId = useId();
   const busyKey = `test:${protocol}`;
@@ -883,7 +891,7 @@ function InterfaceRow({ protocol, ticked, last, own, ownError, address, detected
   useEffect(() => clear(), [stamp, clear]);
   const path = REQUEST_PATH[protocol] ?? "";
   const where = own === undefined ? `跟随主地址${address ? ` · ${address}${path}` : ""}` : address ? `${address}${path}` : "";
-  const word = detected ? `${DETECTION_WORDS[detected]}${!ticked && detected !== "present" ? "，可手动勾选" : ""}` : null;
+  const word = detected ? `${DETECTION_WORDS[detected]}${!ticked && detected !== "present" && detected !== "recent" ? "，可手动勾选" : ""}` : null;
   return (
     <li>
       <div className="member-body">
@@ -897,6 +905,7 @@ function InterfaceRow({ protocol, ticked, last, own, ownError, address, detected
           </Field>
         )}
         {where && <p className="muted interface-address" style={{ overflowWrap: "anywhere" }}>{where}</p>}
+        {own === undefined && suggestion && suggestion !== address && <p className="muted">建议地址 · {suggestion}</p>}
         {word && <p className="muted">{word}</p>}
         {last && <small id={lastId} className="muted">{LAST_TICK}</small>}
         {test && <TestResult result={tested.result} />}
@@ -1220,8 +1229,11 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
       return { ...cur, own };
     });
   };
-  /** The first saved model a reply sends through `p`, for its 测试 (`testModelOf`). */
-  const testModelFor = (p) => testModelOf(provider, p);
+  // A new interface has no routed model to try. When the relay refused one on its current interface, let 测试
+  // ask for an actual answer from that same model here, without sending the conversation. A listing alone
+  // cannot prove a repair. An explicit 高级 choice remains the owner's, even on a refusal.
+  const refusedModel = editing && provider.models.find((m) => m.refused && m.interfaceBy !== "owner");
+  const testModelFor = (p) => refusedModel && refusedModel.via !== p ? refusedModel.name : testModelOf(provider, p);
 
   /**
    * The own addresses of the ticked interfaces, for a detection with the typed key (§4: to the typed addresses only), each as its row
@@ -1263,7 +1275,17 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
    * What the last detection said of interface `p`, when it was asked at the address its row shows now (its own address, or the one
    * the main address derives): an answer about another address is not shown beside this one.
    */
-  const detectedFor = (p) => (detection?.found && detection.asked[p] === ownOf(p) ? (detection.found.find((d) => d.protocol === p)?.result ?? null) : null);
+  const probeFor = (p) => {
+    const answer = detection?.found && detection.asked[p] === ownOf(p) ? detection.found.find((d) => d.protocol === p) : null;
+    // Older probes also used not_detected after a real HTTP answer. No answer because there was no candidate is
+    // still unverified. A refusal or an unexpected reply means we tried and the check failed.
+    return answer?.result === "not_detected" && answer.upstreamStatus !== undefined ? "failed" : answer?.result ?? "not_detected";
+  };
+  const detectedFor = (p) => {
+    const endpoint = saved.find((e) => e.protocol === p);
+    if (!key.given && endpoint && endpoint.baseUrl === rowAddress(p) && provider.models.some((m) => m.replied?.includes(p))) return "recent";
+    return probeFor(p);
+  };
 
   /**
    * 检测接口 (design §4): adding, or editing with a new key typed, the typed key to the typed addresses only; editing without
@@ -1478,7 +1500,15 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     const code = res.error?.error?.code;
     if (code === "route_change") {
       pendingSave.current = { patch, kind };
-      setQuestion({ changes: res.error.error.changes ?? [], kind });
+      // Detection belongs to this edit only. A different model's success can light up the interface row but
+      // must never vouch for this model in the question. Its own real reply comes from the service.
+      const changes = (res.error.error.changes ?? []).map((change) => {
+        const to = change.to;
+        if (!to?.url || to.state === "recent") return change;
+        const address = rowAddress(to.protocol);
+        return address && to.url.startsWith(`${address}/`) ? { ...change, to: { ...to, state: probeFor(to.protocol) } } : change;
+      });
+      setQuestion({ changes, kind });
       if (kind === "sync") closeSync();
       return undefined;
     }
@@ -1531,7 +1561,9 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     if (rev !== null && listingWaits()) patch.listingRev = rev;
     const apiKey = keyRef.current.value.trim();
     if (apiKey) patch.apiKey = apiKey;
-    if (Object.keys(patch).length === 0) {
+    // A test since the provider was opened may now have proved an alternative. The server checks the stored
+    // evidence under lock even on an otherwise empty save and asks before moving any live Agent.
+    if (Object.keys(patch).length === 0 && !refusedModel) {
       // (After 保留原密钥 the owner made a choice: it is confirmed, quietly, rather than met with nothing.)
       if (keptKey.current) dispatch({ type: "toast", text: KEY_KEPT });
       forgetDraft(draftKey);
@@ -1636,7 +1668,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   };
 
   const ticked = inOrder(f.ticks);
-  const detectionLine = detection?.found?.map((d) => `${protocolLabel(d.protocol)} ${DETECTION_WORDS[d.result]}`).join(" · ");
+  const detectionLine = detection?.found?.map((d) => `${protocolLabel(d.protocol)} ${DETECTION_WORDS[detectedFor(d.protocol)]}`).join(" · ");
 
   return (
     <section className="page" aria-label={editing ? "编辑模型供应商" : "添加模型供应商"}>
@@ -1676,6 +1708,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
               {detectionLine}
             </p>
           )}
+          {refusedModel && <p className="field-hint">供应商拒绝了当前接口上的 {refusedModel.name}。可以在其他接口点“测试”，收到回复后点“保存”来更换接口。</p>}
           {detectStop && <p className="field-msg" role="alert">{detectStop}</p>}
         </div>
         <div className="field">
@@ -1702,6 +1735,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
                   own={f.own[p]}
                   ownError={touched ? (ownErrors[p] ?? "") : ""}
                   address={rowAddress(p)}
+                  suggestion={suggestedAddresses(address)?.[p]}
                   detected={detectedFor(p)}
                   test={editing && savedTicks.includes(p) ? { providerId: provider.id, model: testModelFor(p), run, busy, disabled: unsaved } : null}
                   stamp={testStamp}

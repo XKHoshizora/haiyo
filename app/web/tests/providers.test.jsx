@@ -2067,6 +2067,21 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
     expect(interfaceRow("Anthropic Messages").textContent).not.toContain("最近调用成功");
   });
 
+  it("after a permanent refusal the other interface can answer that model before a save offers repair", async () => {
+    const provider = relayOf({
+      endpoints: [ep("openai_chat"), ep("anthropic")],
+      models: [m("gpt-6-sol", { via: "anthropic", basis: "kept", interface: "anthropic", interfaceBy: "kept", refused: true })],
+    });
+    const testProvider = vi.fn(async () => ({ ok: true, mode: "chat", protocol: "openai_chat", latencyMs: 4 }));
+    const patchProvider = vi.fn(async () => provider);
+    await openEdit(provider, { testProvider, patchProvider });
+    await openInterfaces();
+    await click(inMain().getByRole("button", { name: "测试：OpenAI Chat Completions" }));
+    expect(testProvider.mock.calls[0].slice(0, 3)).toEqual([P1, "gpt-6-sol", "openai_chat"]);
+    await save();
+    expect(patchProvider).toHaveBeenCalledWith(P1, {});
+  });
+
   it("editing, 检测接口 asks with the saved key (only an address typed over the saved one is sent), or with a new key typed; it ticks nothing", async () => {
     const detectProviderInterfaces = vi.fn(async () => detected("present", "not_detected", "present", "blocked"));
     const app = await openEdit(relayOf(), { detectProviderInterfaces });
