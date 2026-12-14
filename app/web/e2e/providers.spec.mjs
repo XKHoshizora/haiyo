@@ -304,11 +304,22 @@ test("the Agent form offers the levels left ticked by hand or the current catalo
     await page.setViewportSize(before);
   };
 
-  // The name is still in the form. An explicit yes offers the fallback list on this interface before the first save.
+  // The name is still in the form: what "automatic" resolves to is not known before the first save, so the levels stay
+  // automatic and cannot be edited from a guess.
   await rowOf("house-think").getByRole("button", { name: "高级设置：house-think" }).click();
   const levels = rowOf("house-think").getByRole("group", { name: "思考档位：house-think" });
   await expect(thinks("house-think")).toHaveValue("");
   await thinks("house-think").selectOption("true");
+  await expect(levels).toContainText("自动（保存后显示）");
+  await expect(levels.getByRole("checkbox")).toHaveCount(0);
+  await rowOf("gpt-5.1").getByRole("button", { name: "高级设置：gpt-5.1" }).click();
+  await expect(thinks("gpt-5.1")).toHaveValue("");
+  await form.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(toast(page, "供应商已保存")).toBeVisible();
+
+  // Saved: an explicit yes on a model the catalogue does not know offers the fallback list of this interface.
+  await providerRow(section, name).getByRole("button", { name: "编辑" }).click();
+  await rowOf("house-think").getByRole("button", { name: "高级设置：house-think" }).click();
   await expect(levels).toContainText("自动选择，当前为低、中、高、很高。");
   await expect(levels.getByRole("checkbox")).toHaveCount(5);
   for (const label of ["低", "中", "高", "很高"]) await expect(levels.getByRole("checkbox", { name: label, exact: true })).toBeChecked();
@@ -324,8 +335,6 @@ test("the Agent form offers the levels left ticked by hand or the current catalo
   await levels.getByRole("checkbox", { name: "很高", exact: true }).uncheck();
   await expect(rowOf("house-think")).toContainText("思考档位：低、中、高");
   await shoot("house-think", "unknown-three");
-  await rowOf("gpt-5.1").getByRole("button", { name: "高级设置：gpt-5.1" }).click();
-  await expect(thinks("gpt-5.1")).toHaveValue("");
   await form.getByRole("button", { name: "保存", exact: true }).click();
   await expect(toast(page, "供应商已保存")).toBeVisible();
 

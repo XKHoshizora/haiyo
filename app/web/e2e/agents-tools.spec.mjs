@@ -203,7 +203,7 @@ test("an Agent that says it will look first has that as a message of its own bef
   expect(items.findIndex((t) => t.includes(ack)), JSON.stringify(items)).toBeLessThan(items.findIndex((t) => t.includes(answer)));
 });
 
-test("while an Agent acknowledges and looks, the list shows no unread and no new preview; with the answer it shows both", async ({ people }) => {
+test("while an Agent acknowledges and looks, the list shows what it just said and no unread; with the answer it shows that and the unread", async ({ people }) => {
   const { ann, bo, agent, word, directId } = await lookupWorld(people);
   // Ann reads another conversation while her Agent works; its row in the list is what is looked at.
   const dm = bo.displayName;
@@ -233,8 +233,8 @@ test("while an Agent acknowledges and looks, the list shows no unread and no new
   await modelStub.release("");
   await modelStub.waitForCalls(2);
   await modelStub.holding(1);
-  // (The acknowledgement is a message in the Agent's conversation, shown when Ann opens it; here it changes nothing.)
-  await expect(row.locator(".row-preview")).toContainText(question);
+  // (The acknowledgement is the newest thing said there, so the row shows it; it is not counted as unread until the answer.)
+  await expect(row.locator(".row-preview")).toContainText(ack);
   await expect(row.locator(".badge")).toHaveCount(0);
 
   await modelStub.release(rest);

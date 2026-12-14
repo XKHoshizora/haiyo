@@ -165,7 +165,8 @@ describe("the web's list line agrees with the push's", () => {
     type WebSelectors = { lastPreview(state: unknown, conv: unknown): string };
     const w = (await import(/* @vite-ignore */ new URL("../../web/src/state/selectors.js", import.meta.url).href)) as WebSelectors;
     const state = { people: {}, agents: { a1: { name: "小橘" } }, account: { id: "me" } };
-    const conv = (m: Record<string, unknown>) => ({ type: "agent", messages: [{ id: "m1", seq: 1, from: "a1", kind: "text", mentions: [], ...m }] });
+    // (The row's message is chosen by the view model; the list's line draws that one.)
+    const conv = (m: Record<string, unknown>) => { const message = { id: "m1", seq: 1, from: "a1", kind: "text", mentions: [], ...m }; return { type: "agent", messages: [message], rowMessage: message }; };
     const o = { fromAgent: true, known: () => null };
     for (const text of ["画好了，**一只**橘猫", ""]) {
       expect(w.lastPreview(state, conv({ text, picture: { id: "x", name: "图片.webp", inline: true, url: "/x" } }))).toBe(messageLine({ kind: "text", text, attachment: { inline: true } }, o).text);

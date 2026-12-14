@@ -326,7 +326,8 @@ test("the toast: a live region there before any message, at the top inside the s
   const chat = await openChat(page, bo.displayName);
   const box = chat.getByRole("textbox", { name: "消息内容" });
   await box.fill("复制这一句");
-  await box.press("Enter");
+  // (A phone's Return breaks the line: the button sends.)
+  await chat.getByRole("button", { name: "发送", exact: true }).click();
   const bubble = chat.locator(".bubble").filter({ hasText: "复制这一句" });
   await bubble.click({ button: "right" });
   await page.getByRole("menuitem", { name: "复制" }).click();
