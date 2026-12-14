@@ -364,7 +364,9 @@ function familyOfEntry(entry: ListedEntry): ModelFamily | undefined {
 
 /**
  * The model detection asks on `protocol` (§4): one already routed there, then the listing's candidates below.
- * Without any of those the provider's first saved model is still worth a try, whatever its maker.
+ * Without any of those the provider's first saved model is still worth a try, whatever its maker. On a new
+ * relay the only evidence may be a listing with no declarations at all: try a chat model from it even when
+ * the family points elsewhere. As above, prefer one that can answer in the probe's few tokens.
  * - one that declares `protocol`, whatever its name says — the provider's own word that it is served there, so what its name
  *   says only orders them: the first that chats by its hints and does not reason, else the first that does not reason (the
  *   probe's one or few output tokens suit a model that does not think first), else the first that chats, else the first;
@@ -395,7 +397,12 @@ export function probeModel(entries: readonly ListedEntry[], protocol: Protocol, 
       return family !== undefined && NATIVE[family].includes(protocol) && (modelHints(entry.name).chat || declaredBy(entry).length > 0);
     }),
   );
-  return (native.find(({ hints }) => hints.chat && !hints.reasoning) ?? native.find(({ hints }) => hints.chat) ?? native[0])?.name ?? saved[0]?.name;
+  const preferred = native.find(({ hints }) => hints.chat && !hints.reasoning) ?? native.find(({ hints }) => hints.chat) ?? native[0] ?? saved[0];
+  if (preferred) return preferred.name;
+  // A relay may serve only DeepSeek through Messages. Silence about the interface is worth a try here,
+  // but a model declared only elsewhere or one that cannot chat gives us no reason to guess.
+  const listed = hinted(entries.filter((entry) => declaredBy(entry).length === 0)).filter(({ hints }) => hints.chat);
+  return (listed.find(({ hints }) => !hints.reasoning) ?? listed[0])?.name;
 }
 
 /** Where a listing's failure happened, when not at the address asked (a sibling listing): what `detect` hands its caller. */

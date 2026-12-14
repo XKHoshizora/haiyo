@@ -3586,7 +3586,8 @@ How it detects (`detect`, `src/providers/probe.ts`; at most 20 s in all, `DETECT
 1. Start listing at the effective Chat override, else the first routed model's effective address, else Chat.
    OpenAI listings retain sibling and catalogue discovery. One deadline covers listing and generation.
 2. Prefer a saved model routed through this interface. Otherwise use a declaration, then the family preference,
-   then a saved model even when the listing failed. With no candidate the interface is unverified
+   then a saved model even when the listing failed. With none saved, try a listed chat model that declares
+   no interfaces, whatever its family, preferring one that does not reason. With no candidate the interface is unverified
    (`not_detected` without a status). The Gemini probe encodes the id as one path segment.
 3. One small request per interface that has a model, all at once, each to that interface's address, not streamed. A
    request that finds no free slot of the guard waits for one (every 50 ms), within the deadline.
