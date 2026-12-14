@@ -169,12 +169,15 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   if (!snapshot) return null;
   const { message, roster } = snapshot;
   const ranked = candidates(roster, message.sender, message.text, (message.mentions ?? []).map((m) => m.id));
+  // Admission knows whether the model can use tools and whether they fit. Until then the friend's
+  // share cannot exclude an answer that may be the owner's own. The full roster counts, even quiet Agents.
+  const own = config.tools.enabled && message.human && roster.every((m) => m.ownerId === message.sender);
   const spent = new Map<string, boolean>();
   const options: typeof ranked = [];
   const now = new Date();
   if (roster.length >= 2) {
     for (const member of ranked) {
-      if (!spent.has(member.ownerId)) spent.set(member.ownerId, await friendSpent(db, config, member.ownerId, now));
+      if (!own && !spent.has(member.ownerId)) spent.set(member.ownerId, await friendSpent(db, config, member.ownerId, now));
       if (!spent.get(member.ownerId)) options.push(member);
       else if (member.named) await tellFriendSpent(deps, { conversationId: id, agentId: member.id, ownerId: member.ownerId });
       if (options.length === GROUP_OPTIONS) break;
@@ -286,7 +289,13 @@ export async function queueGroup(t: Tx, config: Config, id: string, now: Date | 
     await skip();
     return { dropped: "agent" };
   }
-  const room = await friendRoom(t, config, agent.ownerId);
+  const own = cause?.writer === "person" && config.tools.enabled && (await t.query(
+    `select 1 from messages where conversation_id = $1 and seq = $2 and sender_id = $3 and not exists (
+       select 1 from memberships m join principals p on p.id = m.principal_id
+        where m.conversation_id = $1 and m.left_seq is null and m.role = 'speaker' and p.kind = 'agent' and p.owner_id <> $3)`,
+    [id, cause.seq, agent.ownerId],
+  )).rowCount === 1;
+  const room = await friendRoom(t, config, agent.ownerId, own);
   if (room === "spent") {
     await skip();
     return { spent: speaker };

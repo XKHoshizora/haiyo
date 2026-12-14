@@ -1,3 +1,4 @@
+import { friendUseToday } from "../src/metering/others.ts";
 import { expect, it } from "vitest";
 import { GROUP_CONTEXT_MESSAGES } from "../src/agents/context.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -7,6 +8,7 @@ import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 
+const observed: Array<{ candidates: number; would_speak: number; closing: boolean }> = [];
 const judge = scriptedJudge();
 const gateway = scriptedGateway();
 const { app, db } = useApp({
@@ -14,7 +16,12 @@ const { app, db } = useApp({
     social: { enabled: true }, friends: { groups: true, turnDelayMs: 0 }, agentOthersRunsPerMinute: 100,
     judge: { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 500, dailyLimit: 1000 } as never,
   }),
-  models: gateway, judge, agentWorker: false,
+  models: gateway, judge, agentWorker: false, tools: true,
+  logStream: { write(line) {
+    const e = JSON.parse(line);
+    if (e.metric === "group_talk_observed") observed.push({ candidates: e.candidates, would_speak: e.would_speak, closing: e.closing });
+  } },
+  webEngine: { name: "fake", async searchWeb() { return { results: [] }; } },
 });
 
 let n = 0;
@@ -64,7 +71,7 @@ it.each([3, 9])("a question to everybody gives each candidate one answer and nev
   for (const speaker of ids.slice(0, 6)) {
     await answer(id, speaker);
     const system = gateway.calls.at(-1)!.system;
-    expect(members.filter((m) => system.includes(m.handle))).toHaveLength(Math.min(6, size));
+    expect(members.filter((m) => system.includes(m.handle))).toHaveLength(size);
     expect(system.includes(members.find((m) => m.id === speaker)!.handle)).toBe(true);
   }
   expect(await waiting(id)).toEqual([]);
@@ -82,6 +89,8 @@ it("an answer asking the third member puts that member next and a later question
   judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
   await answer(id, ids[2]!);
   await answer(id, ids[1]!);
+  const turns = await db.query("select triggered_by, group_cause ->> 'writer' as writer from agent_runs where conversation_id = $1 order by created_at", [id]);
+  expect(turns.rows).toEqual([{ triggered_by: "human", writer: "person" }, { triggered_by: "agent", writer: "agent" }, { triggered_by: "human", writer: "person" }]);
   judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, "addressed_*": 1 }));
   await say(owner, id, "大家还有别的想法吗？");
   expect(await waiting(id)).toEqual([ids[0], ids[2], ids[1]]);
@@ -91,6 +100,7 @@ it("a picked mention distinguishes two identically named Agents and brings the n
   const { id, owner, members } = await makeGroup(9, true);
   const first = members[0]!, picked = members[8]!;
   judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1, "addressed_*": 0 }));
+  await db.query("update agents set proactive = false where principal_id = $1", [picked.id]);
   const address = `@${picked.name}`;
   await say(owner, id, `${address} 你怎么看？`, [{ id: picked.id, start: 0, length: address.length }]);
   const call = judge.calls.at(-1)!;
@@ -100,6 +110,7 @@ it("a picked mention distinguishes two identically named Agents and brings the n
   expect(await waiting(id)).toEqual([picked.id]);
   judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
   await answer(id, picked.id);
+  expect((await db.query("select group_cause ->> 'why' as why from agent_runs where conversation_id = $1", [id])).rows).toEqual([{ why: "called" }]);
   expect(await app.friends.tick()).toBe(0);
 });
 
@@ -131,7 +142,7 @@ async function earlier(id: string, sender: string, count: number) {
   );
 }
 
-it("a turn sees the newest eighty lines, without a memory, a summary, a whisper or a tool", async () => {
+it("a turn sees the newest eighty lines without a memory, a summary or a whisper", async () => {
   const { owner, id, ids } = await makeGroup(3);
   expect(GROUP_CONTEXT_MESSAGES).toBe(80);
   await earlier(id, ids[1]!, 80);
@@ -155,7 +166,7 @@ it("a turn sees the newest eighty lines, without a memory, a summary, a whisper 
   expect(context.includes("history-2-end")).toBe(true);
   expect(context.includes("history-80-end")).toBe(true);
   expect(context.includes("GROUP_PRIVATE_")).toBe(false);
-  expect(call.tools?.length ?? 0).toBe(0);
+  expect(call.tools?.some((t) => t.name === "current_time")).toBe(true);
   expect((await db.query("select 1 from agent_runs where conversation_id = $1 and (shown_notes is not null or whisper_id is not null)", [id])).rowCount).toBe(0);
 });
 
@@ -190,4 +201,45 @@ it("a greeting is answered one at a time and an Agent ending the exchange leaves
   for (const speaker of ids.slice(0, 2)) await answer(id, speaker);
   expect(await app.friends.tick()).toBe(0);
   expect(await waiting(id)).toEqual([]);
+});
+
+it("only a reply to the one owner has the clock and the web and its searches settle outside the friend share", async () => {
+  const { id, owner, ids, members } = await makeGroup(2);
+  await db.query("update agents set web_search = true where principal_id = $1", [ids[0]]);
+  judge.answer(() => ({ hush: 0, closing: 0, addressed_0: 0, addressed_1: 0, adds_0: 1, adds_1: 0 }));
+  await say(owner, id, "明天的天气怎么样？");
+  expect(await app.friends.tick()).toBe(1);
+  judge.answer(() => ({ closing: 0, addressed_0: 1, adds_0: 0 }));
+  gateway.callTools([{ name: "search_web", input: { query: "明天天气" } }]);
+  gateway.reply("你觉得呢？");
+  const at = gateway.calls.length;
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  await app.friends.idle();
+  const call = gateway.calls[at]!;
+  expect(call.tools?.map((t) => t.name).sort()).toEqual(["current_time", "search_web"]);
+  expect(["search_web", "current_time", "旁观", "真人"].every((word) => call.system.includes(word))).toBe(true);
+  const paid = await db.query(
+    `select r.lane, r.group_cause ->> 'why' as why, r.web_searches, r.hold_micro = 0 as released, u.web_micro > 0 as settled
+       from agent_runs r join usage_records u on u.run_id = r.id where r.conversation_id = $1`, [id],
+  );
+  expect(paid.rows).toEqual([{ lane: "own", why: "adds", web_searches: 1, released: true, settled: true }]);
+  expect(await friendUseToday(db, app.deps.config, owner.id, new Date())).toBe(0n);
+  judge.answer(() => ({ closing: 1, addressed_0: 0, adds_0: 1 }));
+  await answer(id, ids[1]!);
+  const reply = gateway.calls.at(-1)!;
+  expect(reply.tools?.length ?? 0).toBe(0);
+  expect(reply.system.includes("回应") && reply.system.includes(members[0]!.name + "（Agent）")).toBe(true);
+});
+
+it("without web access a reply to the owner has just the clock and observation spends no second turn", async () => {
+  const { id, owner, ids } = await makeGroup(2);
+  await db.query("update agents set web_search = false where principal_id = $1", [ids[0]]);
+  judge.answer(() => ({ hush: 0, closing: 0, addressed_0: 1, addressed_1: 0, "adds_*": 0 }));
+  await say(owner, id, "大家好呀");
+  const before = observed.length;
+  judge.answer(() => ({ closing: 0, addressed_0: 0, adds_0: 1 }));
+  await answer(id, ids[0]!);
+  expect(gateway.calls.at(-1)!.tools?.map((t) => t.name)).toEqual(["current_time"]);
+  expect(observed.slice(before)).toEqual([{ candidates: 1, would_speak: 1, closing: false }]);
+  expect(await app.friends.tick()).toBe(0);
 });

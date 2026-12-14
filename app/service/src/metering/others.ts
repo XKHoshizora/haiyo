@@ -234,6 +234,10 @@ export class OthersLimit extends Error {
  * together even if the group switch was turned off since the charge. A lookup of one friendship below still answers for it alone. */
 export const FRIEND_TURN_SQL = "(r.friendship_id is not null or r.agent_group_revision is not null)";
 
+// The one active place follows who keeps the turn, even while a tool is running. Only the share follows
+// who pays. Admission puts a group answer with tools in the owner's lane before taking the hold.
+const FRIEND_COST_SQL = `(${FRIEND_TURN_SQL} and r.lane <> 'own')`;
+
 /** The friend share of the owner's N, in micro-points: `FRIENDS.share` of it as it is now (rounded down). */
 export async function friendShareOf(q: Queryable, config: Pick<Config, "others" | "friends">, ownerId: string): Promise<bigint> {
   const n = await othersLimitOf(q, config, ownerId);
@@ -250,9 +254,9 @@ export async function friendUseToday(q: Queryable, config: Pick<Config, "siteTim
   const { rows } = await q.query<{ n: string }>(
     `select ((select coalesce(sum(u.free_micro + u.balance_micro), 0)
                 from usage_records u join agent_runs r on r.id = u.run_id
-               where u.owner_id = $1 and u.created_at >= $2 and u.created_at < $3 and ${FRIEND_TURN_SQL} and ($5::uuid is null or r.friendship_id = $5::uuid))
+               where u.owner_id = $1 and u.created_at >= $2 and u.created_at < $3 and ${FRIEND_COST_SQL} and ($5::uuid is null or r.friendship_id = $5::uuid))
            + $4::bigint * (select count(*) from agent_runs r
-                            where r.owner_id = $1 and ${FRIEND_TURN_SQL} and ($5::uuid is null or r.friendship_id = $5::uuid) and r.source = 'provider'
+                            where r.owner_id = $1 and ${FRIEND_COST_SQL} and ($5::uuid is null or r.friendship_id = $5::uuid) and r.source = 'provider'
                               and r.admitted_at >= $2 and r.admitted_at < $3))::text as n`,
     [ownerId, siteDayStart(now, config.siteTimezone, 0), nextSiteMidnight(now, config.siteTimezone), OWN_KEY_NOMINAL_MICRO.toString(), friendshipId ?? null],
   );
@@ -290,11 +294,11 @@ export async function friendAdmissible(
   // What is in flight: the friend chats' holds (the share's), and the holds of every reply others caused (N's: a visitor's reply running
   // with the last of N leaves none of it to a friend chat — review #8).
   const held = await t.query<{ friends: string; others: string }>(
-    `select coalesce(sum(case when r.source = 'provider' then 0 else r.hold_micro end) filter (where ${FRIEND_TURN_SQL}), 0)::text as friends,
+    `select coalesce(sum(case when r.source = 'provider' then 0 else r.hold_micro end) filter (where ${FRIEND_COST_SQL}), 0)::text as friends,
             coalesce(sum(case when r.source = 'provider' then 0 else r.hold_micro end), 0)::text as others
        from agent_runs r
       where r.owner_id = $1 and r.status = 'running' and r.id <> $2
-        and (${FRIEND_TURN_SQL} or (r.purpose = 'reply' and r.lane = any($3::text[])))`,
+        and (${FRIEND_COST_SQL} or (r.purpose = 'reply' and r.lane = any($3::text[])))`,
     [turn.ownerId, turn.runId, OTHERS_LANES],
   );
   const own = turn.provider === true ? OWN_KEY_NOMINAL_MICRO : turn.holdMicro;
@@ -332,7 +336,7 @@ export async function friendChatsByFriend(q: Queryable, config: Pick<Config, "si
               coalesce(sum(u.free_micro + u.balance_micro), 0) + $4::bigint * count(*) filter (
                 where r.source = 'provider' and r.admitted_at >= $2 and r.admitted_at < $3) as micro
          from agent_runs r left join usage_records u on u.run_id = r.id and u.created_at >= $2 and u.created_at < $3
-        where r.owner_id = $1 and ${FRIEND_TURN_SQL}
+        where r.owner_id = $1 and ${FRIEND_COST_SQL}
           and (u.id is not null or (r.source = 'provider' and r.admitted_at >= $2 and r.admitted_at < $3))
         group by r.friendship_id, group_id, r.agent_id)
      select me.id as agent_id, me.display_name as agent_name, o.id as friend_id, o.display_name as friend_name,

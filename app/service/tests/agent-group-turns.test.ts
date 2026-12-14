@@ -16,7 +16,8 @@ const gateway = scriptedGateway();
 const { app, db } = useApp({
   ...hermetic(SITE_ENV, { social: { enabled: true }, friends: { groups: true, fuse: 2, turnDelayMs: 0 },
     judge: { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 500, dailyLimit: 1000 } as never }),
-  models: gateway, judge, agentWorker: false,
+  models: gateway, judge, agentWorker: false, tools: true,
+  webEngine: { name: "fake", async searchWeb() { return { results: [] }; } },
 });
 let n = 0;
 async function group(paid = false) {

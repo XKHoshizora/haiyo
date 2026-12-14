@@ -101,16 +101,17 @@ export async function queueTurn(t: Tx, config: RunLimits & Pick<Config, "friends
 /** The same place for a pair and a group. After the conversation, Agent and friendship or group, take the owner's account
  * last. It stays locked through the insert, so two workers cannot each see the other's place as free. The settled share is
  * advisory here: admission reserves the actual cost under that same lock. */
-export async function friendRoom(t: Tx, config: RunLimits & Pick<Config, "friends">, ownerId: string): Promise<"spent" | "friend_run" | "visitor" | "pace" | null> {
+export async function friendRoom(t: Tx, config: RunLimits & Pick<Config, "friends">, ownerId: string, own = false): Promise<"spent" | "friend_run" | "visitor" | "pace" | null> {
   await lockAccount(t, ownerId);
   const busy = await t.query<{ friend: boolean; visitor: boolean }>(
     `select exists (select 1 from agent_runs r where r.owner_id = $1 and ${FRIEND_TURN_SQL} and r.status in ('queued', 'running')) as friend,
             exists (select 1 from agent_runs r where r.owner_id = $1 and r.purpose = 'reply' and r.lane = 'others' and r.status = 'queued') as visitor`,
     [ownerId],
   );
-  if (await friendSpent(t, config, ownerId, new Date())) return "spent";
+  if (!own && await friendSpent(t, config, ownerId, new Date())) return "spent";
   if (busy.rows[0]!.friend) return "friend_run";
   if (busy.rows[0]!.visitor) return "visitor";
+  if (own) return await overLaneLimit(t, ownerId, "own", config, { waiting: false }) ? "pace" : null;
   const minute = { ...config, agentOthersRunsPerMinute: Math.max(1, Math.floor(config.agentOthersRunsPerMinute * config.friends.share)) };
   return await overLaneLimit(t, ownerId, "proactive", minute, { waiting: false }) ? "pace" : null;
 }
