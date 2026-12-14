@@ -3391,7 +3391,8 @@ whether that address is its own (`override`).
   `interface` (optional): the interface the owner chose for the model (the form's 高级). A body may send a protocol (stored
   with `interfaceBy: "owner"`), `null` (自动: the choice is cleared) or leave it out (what is stored stays).
   `interfaceBy` (read only) is `owner`, `migration` or `kept`. Only the first is an explicit choice in 高级.
-  `replied` lists the enabled interfaces on which this model recently answered. `refused: true` means that the
+  `replied` lists the enabled interfaces on which this model answered with the current address and key and
+  has not since been refused. `refused: true` means that the
   provider permanently refused this model on the current interface. Both are read only.
   `via` and `basis` give the interface in use and why (`owner`, `kept`, `declared`, `family`, `default`), or
   `unavailable` (`interface_off` | `address_changed`) says why the model cannot be called.
@@ -3459,11 +3460,11 @@ wins:
 
 1. **The owner's choice**: the model's `interface` with `interfaceBy: "owner"`, when the provider has that interface.
    Otherwise keep the route in use before an edit or sync, including a migration pin still in effect. An old
-   migration pin already superseded on a provider with several interfaces stays superseded. A changed effective
-   address, removed interface or new credential generation retires a kept choice. The remaining rules choose
-   the first route without requiring detection.
+   migration pin already superseded on a provider with several interfaces stays superseded. Changing the effective
+   address or saving a new key clears the affected evidence and keeps the protocol. Removing that interface
+   returns the model to the same first choice as a new model under the remaining rules.
    A permanent `model_refused` can repair an automatic choice on a subsequent save, only to an enabled interface
-   where the same model answered in the last 30 days with the current address and key generation. The usual
+   where the same model answered with the current address and key generation, however long ago. The usual
    automatic choice wins among proven options, then interface order. No replay or switch on a temporary failure.
    The last conclusive result in `learned[protocol]` records time, effective base URL and sealed-key stamp. A
    completed Agent reply or a model-specific streaming test with text and a finish counts. Detection, a listing,

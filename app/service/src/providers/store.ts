@@ -666,9 +666,10 @@ export function applyListing(models: readonly ProviderModel[], snapshot: Listing
  * when the rules would change their answer (or the original migration pin would expire): this also leaves the reason
  * for an unchanged choice visible. A pin the old rules already ignored must never spring back to life.
  *
- * 高级 chooses an interface explicitly, or hands an owner choice back to 自动. Removing the interface retires its
- * pin, and changing the address or replacing the key retires a kept route. Compare effective addresses: editing the
- * main one need not have changed an overridden one at all.
+ * 高级 chooses an interface explicitly, or hands an owner choice back to 自动. A new key or a changed address
+ * invalidates what answered there (validObservations) but says nothing about which protocol the relay speaks.
+ * Only removing the interface leaves us needing a first choice again, by the same rules as for a new model.
+ * The caller compares the full destinations afterwards, including a changed path on the very same interface.
  */
 function keepRoutes(current: ProviderRow, interfaces: ProviderInterfaces, models: ProviderModel[], patch: ProviderPatch = {}): ProviderModel[] {
   const before = providerInterfaces(current);
@@ -683,11 +684,7 @@ function keepRoutes(current: ProviderRow, interfaces: ProviderInterfaces, models
     // the pin over today's route. A choice made in this very edit is of course deliberate.
     if (interfaceBy === "owner" && enabled && (pin === via || choice === pin)) return model;
     if (saved.interfaceBy === "owner" && choice === null) return automatic;
-    if (!via) return automatic;
-    const endpoint = interfaces.endpoints.find((e) => e.protocol === via);
-    if (!endpoint || patch.apiKey !== undefined) return automatic;
-    const address = effectiveBaseUrl(interfaces.baseUrl, interfaces.baseAsTyped, via, endpoint.baseUrl);
-    if (address !== current.endpoints.find((e) => e.protocol === via)!.baseUrl) return automatic;
+    if (!via || !interfaces.endpoints.some((e) => e.protocol === via)) return automatic;
     // Never replay a turn elsewhere on failure. A later save can offer a repair (with the same confirmation
     // as any other destination change) only after this model was permanently refused AND actually answered
     // on an enabled alternative. An explicit owner choice above wins even over this evidence.
@@ -829,13 +826,12 @@ function validObservations(model: ProviderModel, endpoints: readonly EndpointRow
   return Object.keys(learned).length > 0 ? { ...fields, learned } : fields;
 }
 
-/** A reply in the last thirty days. Ageing out of this list never withdraws a route already in use. */
+/**
+ * A refusal replaces the reply on that interface, and validObservations has removed evidence for a different
+ * address or key. Time alone tells us nothing about whether a model can still answer on a seldom used interface.
+ */
 export function repliedOn(model: ProviderModel): Protocol[] {
-  const since = Date.now() - 30 * 24 * 60 * 60 * 1000;
-  return ENDPOINT_ORDER.filter((p) => {
-    const reply = model.learned?.[p]?.reply;
-    return reply !== undefined && Date.parse(reply.at) >= since;
-  });
+  return ENDPOINT_ORDER.filter((p) => model.learned?.[p]?.reply !== undefined);
 }
 
 /**
