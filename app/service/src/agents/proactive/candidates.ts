@@ -3,7 +3,9 @@ import type { Queryable } from "../../db.ts";
 import { MAX_CHOICE_OPTIONS, type Question } from "../../judge/client.ts";
 import { modelsUsable } from "../../models/resolve.ts";
 import { attachmentsSql, notAcknowledgement, notReport, type Mention } from "../../messages/model.ts";
+import { anySourceSql } from "../../metering/admit.ts";
 import { handleOf } from "../../principals/store.ts";
+import { ownerDisabledSql } from "../../social/reach.ts";
 import { refusedInGroup } from "../refusal.ts";
 import { agentModelOf } from "../store.ts";
 import { labelName, oneLine } from "../runtime/prompt.ts";
@@ -53,6 +55,17 @@ export interface Option {
   /** Its option's description, and the name in it (a label's name, `labelName`). */
   name: string;
   description: string;
+}
+
+/** The same measured question whether the latest line is someone's message or a notice. Keep the
+ * descriptions, including nobody's, with the question: only what is in the record changes. */
+export function pickQuestion(options: readonly Option[]): Question {
+  return {
+    key: PICK,
+    type: "choice",
+    instructions: PICK_INSTRUCTIONS,
+    options: Object.fromEntries([...options.map((o) => [o.key, o.description]), [NOBODY, NOBODY_DESCRIPTION]]),
+  };
 }
 
 /** The key of option `o`'s quiet question. */
@@ -118,6 +131,7 @@ export async function namesAnAgent(q: Queryable, mentions: readonly Mention[] | 
  */
 export const mayAnswerUnasked = (seq: string, sender: string): string =>
   `m.left_seq is null and m.joined_seq < ${seq} and p.kind = 'agent'
+   and not m.group_stopped and a.producer <> 'external' and a.disabled_at is null and not ${ownerDisabledSql("a")}
    and a.proactive and not a.paused and a.deleted_at is null and a.model_source is not null
    and not ${refusedInGroup(sender, "p.id")}`;
 
@@ -127,7 +141,19 @@ export const mayAnswerUnasked = (seq: string, sender: string): string =>
  * `MAX_AGENT_OPTIONS`: beyond that, those judged here least recently (`agent_group_state.judged_at`, never first) take
  * the places. Keyed and returned in id order.
  */
-export async function optionsFor(q: Queryable, conversationId: string, seq: number, senderId: string, config: Pick<Config, "siteModels">): Promise<Option[]> {
+export async function optionsFor(
+  q: Queryable, conversationId: string, seq: number, senderId: string, config: Pick<Config, "siteModels">,
+  invitation?: { makerOnly: boolean; day: string; freeDailyMicro: bigint },
+): Promise<Option[]> {
+  // In particular a paid model cannot open on the free allowance, even if the owner still has
+  // plenty left of the number for others. Use admission's own rule before offering the options.
+  // As at admission a provider model needs no site balance. Holds and the final check stay with
+  // admission: what the owner can pay may change while the judge answers or an opening waits.
+  const source = anySourceSql({
+    freeTier: "a.site_model_id = any($4::text[])",
+    freeLeft: "$5::bigint - coalesce((select used_micro from free_usage where owner_id = p.owner_id and day = $6::date), 0)",
+    balance: "(select balance_micro from accounts where principal_id = p.owner_id)",
+  });
   const found = await q.query<
     { id: string; owner_id: string; handle: string; name: string; intro: string; field: string; joined_seq: string } & Parameters<typeof agentModelOf>[0]
   >(
@@ -137,9 +163,12 @@ export async function optionsFor(q: Queryable, conversationId: string, seq: numb
        join principals p on p.id = m.principal_id
        join agents a on a.principal_id = p.id
        left join agent_group_state s on s.agent_id = p.id and s.conversation_id = m.conversation_id
-      where m.conversation_id = $1 and ${mayAnswerUnasked("$3", "$2::uuid")}
+      where m.conversation_id = $1 and ${mayAnswerUnasked("$3", "$2::uuid")}${invitation?.makerOnly ? " and p.owner_id = $2" : ""}
+        ${invitation ? `and (a.model_source = 'provider' or ${source} is not null)` : ""}
       order by s.judged_at nulls first, p.id`,
-    [conversationId, senderId, seq],
+    [conversationId, senderId, seq, ...(invitation ? [
+      config.siteModels.filter((m) => m.tier === "free").map((m) => m.id), invitation.freeDailyMicro.toString(), invitation.day,
+    ] : [])],
   );
   const usable = new Set<string>();
   for (const ownerId of new Set(found.rows.map((r) => r.owner_id))) {
@@ -230,12 +259,7 @@ export async function requestFor(
   const questions: Question[] = [];
   if (options.length > 0) {
     const spoke = new Set(rows.map((r) => r.sender_id));
-    questions.push({
-      key: PICK,
-      type: "choice",
-      instructions: PICK_INSTRUCTIONS,
-      options: Object.fromEntries([...options.map((o) => [o.key, o.description]), [NOBODY, NOBODY_DESCRIPTION]]),
-    });
+    questions.push(pickQuestion(options));
     for (const o of options) if (spoke.has(o.agentId)) questions.push({ key: quietKey(o), type: "noul", instructions: quietInstructions(o.name) });
   }
   const flaggable = await listenerQuestions(q, rows, judged, listeners);

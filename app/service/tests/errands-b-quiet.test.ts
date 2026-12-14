@@ -279,6 +279,32 @@ const DISABLE_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: s
   ["then null when e.end_cause = ? then ? when e.end_reason = ? then case", "then null when e.end_reason = ? then case", "B3: a person card's close reads the operator's end (errands/store.ts `personCloseSql`)"],
 ];
 const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
+  // A group's first words release the maker's delayed opening in the insert itself. Neither
+  // change matches a row in these scenarios. Pin the exact clauses independently of the
+  // helpers: a further write here, or another exemption from the minute, must fail again.
+  [
+    shapeOf(`returning seq, type), cancelled as (
+       update agent_runs r set status = 'cancelled', finished_at = now() from next
+        where next.type = 'group' and r.conversation_id = $1 and r.status = 'queued'
+          and r.lane = 'proactive' and r.not_before is not null and r.origin_seq < next.seq
+        returning r.id, r.owner_id, r.agent_id, r.origin_seq
+     ), unstamped as (
+       update agent_group_state s set surcharge = 0, surcharge_at = null, surcharge_seq = null from cancelled c
+        where s.conversation_id = $1 and s.agent_id = c.agent_id and s.surcharge_seq = c.origin_seq
+     ) insert into messages as m`),
+    "returning seq) insert into messages as m",
+    "messages/model.ts: only a group with an opening still waiting gives up the run and its surcharge",
+  ],
+  [
+    shapeOf(", (select jsonb_build_object('id', id, 'ownerId', owner_id) from cancelled) as cancelled_opening"),
+    "",
+    "messages/model.ts: the same insert returns the cancelled opening for announcement",
+  ],
+  [
+    shapeOf("error is distinct from 'model_gone' and not (lane = 'proactive' and not_before is not null and status = 'cancelled' and admitted_at is null)"),
+    "error is distinct from ?",
+    "agents/runs.ts: a delayed opening cancelled before admission started no reply in its owner's minute",
+  ],
   [shapeOf(`case when $8::boolean and count(*) over () = $7 and p.seq::bigint = min(p.seq::bigint) over () then exists (
               select 1 from messages m ${VISIBLE_JOIN}
                where m.conversation_id = $2 and m.seq > $3 and m.seq < p.seq::bigint and m.kind in ('text', 'file')

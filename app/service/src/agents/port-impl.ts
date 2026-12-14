@@ -85,6 +85,7 @@ import { mayPropose } from "./persona.ts";
 import { namePartCalls } from "./mentions.ts";
 import type { Reviewer } from "../memory/reviewer.ts";
 import type { ProactiveScheduler } from "./proactive/scheduler.ts";
+import { invitationAt } from "./proactive/occasion.ts";
 import {
   BUSY,
   failedEnd,
@@ -2467,16 +2468,22 @@ export class DbAgentPort implements AgentPort {
       // A social run has no asker's line: the Agent is shown the whole conversation it can see (`after` 0), up to a group's cap (ring 1b:
       // `AGENT_GROUP_CONTEXT_TOKENS` of its latest `GROUP_CONTEXT_MESSAGES`), and the calls it answers.
       const calls = away ? await callsSeen(t, agent.id, run.id, line) : [];
-      if (away && calls.length === 0 && told === null) return { end: NOTHING_LEFT };
+      // An invitation has an origin but no text or file to pin. Only that exact system notice can
+      // supply the missing turn. Read it under the conversation lock, including for a waiting opening:
+      // if anybody spoke since, the occasion has passed. No call, charge or notice of our own.
+      const invitation = group && inSite && calls.length === 0 && state.origin_seq !== null
+        ? await invitationAt(t, run.conversationId, Number(state.origin_seq), config, true)
+        : null;
+      if (away && calls.length === 0 && told === null && !invitation) return { end: NOTHING_LEFT };
       const cap = group
-        ? { maxTokens: config.agentGroupContextTokens, maxMessages: GROUP_CONTEXT_MESSAGES, after: line, calls }
+        ? { maxTokens: config.agentGroupContextTokens, maxMessages: GROUP_CONTEXT_MESSAGES, after: invitation ? covers : line, calls }
         : social
           ? { maxTokens: config.agentGroupContextTokens, maxMessages: GROUP_CONTEXT_MESSAGES, after: 0, calls, place: "social" as const }
           : null;
       // The pair's summary and what of it may be shown, read once for every plan below (round 2, N-4: two indexed reads at
       // most, nothing of the conversation's history), here, under the row its job writes it under.
       // No summary in a social conversation (none is made there: summary/job.ts): nothing of one is shown.
-      const skipSummary = flagsOf().skipSummary === true;
+      const skipSummary = invitation !== null || flagsOf().skipSummary === true;
       const summary = social || skipSummary ? { stored: null, shown: null } : await readPairSummary(t, { agentId: agent.id, ownerId: agent.ownerId, conversationId: run.conversationId, group }, config.memory.summaryMaxWeight).catch(() => { throw new SummaryReadFailed(); });
       const plan = {
         agentId: agent.id,
@@ -2512,7 +2519,7 @@ export class DbAgentPort implements AgentPort {
       // member's call the owner retried, a reply nobody asked for, a greeting, a told reply, a confirmation, an errand's run or a social
       // conversation). Read only while the site can draw and the reply may be offered tools at all: one statement, none otherwise.
       const capable = this.toolsOn() && source.tools(resolved);
-      const mayOffer = told === null && !state.greets && !state.confirms && capable;
+      const mayOffer = invitation === null && told === null && !state.greets && !state.confirms && capable;
       let drawFor = mayOffer && this.deps.pictures != null && !social && errand === null && state.lane === "own" && !unasked ? await ownerCallOf(t, run.id) : null;
       // A greeting cannot draw on the strength of being a greeting. It has to be the very run named by the owner's press,
       // at that price. One tool, words only, zero as the ledger key (no owner message). For an answer to the offer, the
@@ -2584,6 +2591,7 @@ export class DbAgentPort implements AgentPort {
         const refs = numbered ? new RunRefs({}, web === "offered") : null;
         const replay = refs !== null && place === "own" && offer !== null ? { replay: { tools: new Set(offer.tools.map((tool) => tool.name)), timeZone: zone, maxCalls: maxCallsOf(config.tools) } } : {};
         const loaded = await loadContext(t, { ...plan, reserved, ...(inSite ? { search: numbered && offer?.tools.some((tool) => tool.name === SEARCH_MESSAGES) === true } : {}), ...(refs ? { refs } : {}), ...replay }, asPlanned(resolved), system(refs !== null), this.deps.drawMark);
+        if (invitation) loaded.entries.push({ role: "user", text: invitation.statement, attachments: [], created: true });
         // The empty conversation's greeting turn has to be there BEFORE holdsNewest decides if the picture tool fits.
         if (portrait?.kind === "create" && !hasOwnerTurn(loaded)) loaded.entries.push({ role: "user", text: GREETING_TURN, attachments: [] });
         return { loaded, refs };
@@ -2618,7 +2626,9 @@ export class DbAgentPort implements AgentPort {
       // A proposal's confirmation: the 确认 posts nothing, so the turn it answers is what is so (`CONFIRMED_TURN`), after the reply that
       // carried the card.
       if (state.confirms && place === "own" && loaded.entries.at(-1)?.role !== "user") loaded.entries.push({ role: "user", text: CONFIRMED_TURN, attachments: [] });
-      if (!hasOwnerTurn(loaded)) return { end: loaded.topicStart > 0 && covers <= loaded.topicStart ? STARTED_OVER : BUSY };
+      // The system's fact is deliberately marked created. It supplies this turn without ever
+      // counting as something the owner wrote (hasOwnerTurn excludes exactly such entries).
+      if (!invitation && !hasOwnerTurn(loaded)) return { end: loaded.topicStart > 0 && covers <= loaded.topicStart ? STARTED_OVER : BUSY };
       if (!holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) return { end: TOO_SMALL };
       // A reply offered tools also carries the text a reply offered none is sent (the same mark and roster), for whenever
       // its tools are not sent: an upstream that refuses them, or the ordinary call after a later round it refused
@@ -3149,7 +3159,13 @@ export class DbAgentPort implements AgentPort {
     const ratio = await readRatio(t, key);
     const planned = planRatio(ratio);
     const owner = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [agent.ownerId]);
-    const lines = await chatLines(t, run.conversationId, agent.id, GROUP_CONTEXT_MESSAGES);
+    // A turn volunteered on a notice carries that notice as its origin. Its one turn is the same
+    // fact the pick saw, never an earlier question in this group or a pair's opening instruction.
+    // Leave the group roster, the guard before posting and the ordinary judgement after posting in place.
+    const opening = turn.kind === "group" && state.origin_seq !== null;
+    const invitation = opening ? await invitationAt(t, run.conversationId, Number(state.origin_seq), config, true) : null;
+    if (opening && (!invitation || !agent.proactive)) return { end: ENDED_QUIETLY };
+    const lines = invitation ? [] : await chatLines(t, run.conversationId, agent.id, GROUP_CONTEXT_MESSAGES);
     // The run's mark: in nothing it is shown (as a group's: `newMark`).
     const mark = newMark((m) => lines.some((l) => l.text.includes(m) || l.name.includes(m)) || agent.persona.includes(m), this.deps.drawMark);
     const system = friend
@@ -3173,6 +3189,7 @@ export class DbAgentPort implements AgentPort {
       places.unshift(0);
     }
     // An opener's seed, last: what is so, in the system's voice — never a message of anyone's.
+    if (invitation) entries.push({ role: "user", text: invitation.statement, attachments: [], created: true });
     if (row.opener !== null) entries.push({ role: "user", text: row.opener === "hello" ? friendHelloTurn(name) : friendStartTurn(name), attachments: [], created: true });
     // The one redraft of a line the guard refused (§3.2): told only that, last — the refused line itself is nowhere (it was never posted).
     if (row.redraft) entries.push({ role: "user", text: FRIEND_REDRAFT_TURN, attachments: [], created: true });
@@ -3247,7 +3264,7 @@ export class DbAgentPort implements AgentPort {
     // What its lane is held to, once more: replies settled while it waited count now, and its owner may have turned a
     // reply nobody asked for off.
     // (A friend chat's turn is not held to 「主动参与群聊」: a friendship is its owner's own act — design §3.1.)
-    const told = friend !== undefined ? null : refusedAtAdmission(agent, state.lane);
+    const told = friend !== undefined && state.origin_seq === null ? null : refusedAtAdmission(agent, state.lane);
     if (told) return { end: ENDED_QUIETLY, told };
     return null;
   }

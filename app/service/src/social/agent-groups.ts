@@ -150,6 +150,10 @@ async function addGroupMembers(t: Tx, actor: string, group: string, ids: string[
 export async function seatGroupAgents(t: Tx, id: string, actor: string, incoming: Incoming[], prior: string[], seq: number, mixed = false) {
   const messages: Change["messages"] = [];
   const watching = new Set(prior);
+  // One invitation, one opportunity to speak. Only the last arrival carries the starting seq, so a
+  // replay can recognise the very same invitation without inferring batches from timestamps. A mixed
+  // creation already wrote group_created; with only Agents the arrivals themselves are the creation.
+  const from = mixed ? 0 : seq;
   for (const m of incoming) {
     // Give each arrival its own seq: the transfer order is then unambiguous even when a single click brought everyone in. The
     // observer starts just before the notice, so the first pull can mark the row, and an earlier stay is never reopened.
@@ -163,7 +167,7 @@ export async function seatGroupAgents(t: Tx, id: string, actor: string, incoming
     await t.query("insert into memberships (conversation_id, principal_id, role, joined_seq) values ($1, $2, 'speaker', $3)", [id, m.id, seq]);
     const notice = await appendSystem(t, id, mixed && m.owner_id === actor
       ? { event: "member_joined", actorId: actor, principalId: m.id }
-      : { event: "agent_pulled", actorId: actor, agentId: m.id, ownerId: m.owner_id });
+      : { event: "agent_pulled", actorId: actor, agentId: m.id, ownerId: m.owner_id }, m === incoming.at(-1) ? from : undefined);
     messages.push(notice);
     seq = Number(notice.seq);
   }

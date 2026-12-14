@@ -6,8 +6,10 @@ import { createHourlyCap } from "./hourly.ts";
  * When a group's judgement is asked (batch 2D, design rules 3–5): after a person's message in a group that calls no Agent,
  * the scheduler waits for people to stop writing — `delayMs` after the group's latest such message, the debounce — then
  * decides once, about that latest message (`decide`: decide.ts `decideProactive`), and acts on what it decided as the send
- * route does on a mention's outcome after commit (`act`: its notices published, its runs announced). One wait per group: a
- * newer message replaces the one waiting, so several quick messages lead to one judgement. A message that calls an Agent
+ * route does on a mention's outcome after commit (`act`: its notices published, its runs announced). One timer per group: a
+ * newer message replaces the one waiting, so several quick messages lead to one judgement. An invitation is its own
+ * occasion: a pull cannot stand in for creation (only creation can fall back on the maker), or for what someone said.
+ * Keep each notice alongside the latest message and decide them in sequence. A message that calls an Agent
  * cancels what was waiting (an explicit call is under way, rule 3), and so does an Agent's post (the group moved on; the
  * decision would refuse the older message anyway — this only saves asking). Never two judgements of one group at once: a
  * message while one is in flight waits for it to settle, then for a fresh debounce. At most `maxAtOnce` decisions are in
@@ -31,7 +33,7 @@ export interface ProactiveScheduler {
    * there that is forgotten, and a late note about an older message starts a wait whose decision refuses it — a decision
    * judges only the group's latest message.
    */
-  noted(conversationId: string, seq: number, senderId: string, namesAgent: boolean): void;
+  noted(conversationId: string, seq: number, senderId: string, namesAgent: boolean, invitation?: boolean): void;
   /** After commit: an Agent posted in group `conversationId`. */
   cancelled(conversationId: string): void;
   /** Cancels every wait, and forgets what the hourly caps counted. */
@@ -50,8 +52,8 @@ export interface ProactiveScheduler {
 export const MAX_DECISIONS_AT_ONCE = 8;
 
 export interface ProactiveSchedulerDeps {
-  /** Decides about message `seq` of the group; calls `asked` as it asks the judgement model (at most once). */
-  decide(conversationId: string, seq: number, asked: () => void): Promise<Triggered>;
+  /** Counts every actual call. A second question for the maker needs room of its own. */
+  decide(conversationId: string, seq: number, asked: () => void, mayAsk: () => boolean, invitation: boolean): Promise<Triggered>;
   act(conversationId: string, triggered: Triggered): void | Promise<void>;
   delayMs: number;
   /** Default `MAX_DECISIONS_AT_ONCE`. */
@@ -63,16 +65,20 @@ export interface ProactiveSchedulerDeps {
   log: Pick<FastifyBaseLogger, "error" | "info">;
 }
 
+interface Pending {
+  seq: number;
+  sender: string;
+  invitation: boolean;
+}
+
 /** A group with a judgement waiting (on its debounce, or for a place) or in flight; a group with none has no entry. */
 interface Group {
   timer: NodeJS.Timeout | null;
-  /** The message the next judgement is about, and its sender; null when none waits. */
-  seq: number | null;
-  sender: string | null;
+  pending: Pending[];
   /** Its debounce is over and it waits for a decision's place (it is in the queue). */
   queued: boolean;
   /** The message the decision in flight is about; null when none is. */
-  deciding: number | null;
+  deciding: Pending | null;
 }
 
 export function createProactiveScheduler({
@@ -96,11 +102,11 @@ export function createProactiveScheduler({
 
   /** Forgets group `id` once nothing waits or is in flight there; tells `idle()` when no group is left. */
   const tidy = (id: string, g: Group): void => {
-    if (g.timer === null && g.seq === null && g.deciding === null) groups.delete(id);
+    if (g.timer === null && !g.pending.length && g.deciding === null) groups.delete(id);
     if (groups.size === 0) for (const done of idlers.splice(0)) done();
   };
 
-  /** (Re)starts the group's debounce for `g.seq`. */
+  /** (Re)starts the group's debounce for the first judgement waiting. */
   const wait = (id: string, g: Group): void => {
     if (g.timer !== null) clearTimeout(g.timer);
     g.timer = setTimeout(() => ready(id, g), delayMs);
@@ -113,18 +119,17 @@ export function createProactiveScheduler({
     g.timer = null;
     if (g.queued) queue.splice(queue.indexOf(id), 1);
     g.queued = false;
-    g.seq = null;
-    g.sender = null;
+    g.pending.length = 0;
     tidy(id, g);
   };
 
   /**
-   * Whether the group, or the sender of the message it waits with, has had its judgements of the hour: then nothing waits
-   * there any more (`drop`). Logged once an hour of each group and each sender.
+   * Whether the group, or the sender of the message it waits with, has had its judgements of the hour. Skip just this
+   * message: an invitation behind it may have another sender or need no call. Logged once an hour of each group and each sender.
    */
   const capped = (id: string, g: Group): boolean => {
     const now = Date.now();
-    const sender = g.sender!;
+    const { sender, invitation } = g.pending[0]!;
     if (byGroup.full(id, now)) {
       if (byGroup.tell(id, now)) log.info({ metric: "judge_capped", scope: "group", conversationId: id }, "a group's judgements of the hour are used up: its messages are not judged for now");
     } else if (bySender.full(sender, now)) {
@@ -134,7 +139,12 @@ export function createProactiveScheduler({
     } else {
       return false;
     }
-    drop(id, g);
+    // The caps are on calls. A creation can still have an opening without a call, even when
+    // this sender just used the last one in another group. Leave both questions to mayAsk.
+    if (invitation) return false;
+    g.pending.shift();
+    if (g.pending.length) wait(id, g);
+    else tidy(id, g);
     return true;
   };
 
@@ -154,12 +164,9 @@ export function createProactiveScheduler({
    * it asks the judgement model — acted on unless the scheduler closed meanwhile.
    */
   const judge = (id: string, g: Group): void => {
-    const seq = g.seq!;
-    const sender = g.sender!;
-    g.seq = null;
-    g.sender = null;
+    g.deciding = g.pending.shift()!;
+    const { seq, sender, invitation } = g.deciding;
     g.queued = false;
-    g.deciding = seq;
     running++;
     const asked = (): void => {
       if (closed) return;
@@ -167,16 +174,17 @@ export function createProactiveScheduler({
       byGroup.count(id, now);
       bySender.count(sender, now);
     };
-    void decideAndAct(id, seq, asked)
+    const mayAsk = () => !closed && !byGroup.full(id, Date.now()) && !bySender.full(sender, Date.now());
+    void decideAndAct(id, seq, asked, mayAsk, invitation)
       .finally(() => settled(id, g))
       // Only a logger that throws gets here; nothing is left to tell, and nothing may go unhandled.
       .catch(() => {});
   };
 
-  const decideAndAct = async (id: string, seq: number, asked: () => void): Promise<void> => {
+  const decideAndAct = async (id: string, seq: number, asked: () => void, mayAsk: () => boolean, invitation: boolean): Promise<void> => {
     let triggered: Triggered | null = null;
     try {
-      triggered = await decide(id, seq, asked);
+      triggered = await decide(id, seq, asked, mayAsk, invitation);
     } catch (err) {
       log.error({ err, conversationId: id }, "a proactive judgement failed: no Agent replies unasked to that message");
     }
@@ -195,7 +203,7 @@ export function createProactiveScheduler({
   const settled = (id: string, g: Group): void => {
     running--;
     g.deciding = null;
-    if (!closed && g.seq !== null) wait(id, g);
+    if (!closed && g.pending.length) wait(id, g);
     tidy(id, g);
     while (!closed && running < maxAtOnce && queue.length > 0) {
       const next = queue.shift()!;
@@ -206,21 +214,29 @@ export function createProactiveScheduler({
   };
 
   return {
-    noted(conversationId, seq, senderId, namesAgent) {
+    noted(conversationId, seq, senderId, namesAgent, invitation = false) {
       if (closed) return;
-      const known = groups.get(conversationId);
-      if (known && seq <= Math.max(known.seq ?? 0, known.deciding ?? 0)) return;
-      if (namesAgent) {
-        if (known) drop(conversationId, known);
-        return;
+      const g: Group = groups.get(conversationId) ?? { timer: null, pending: [], queued: false, deciding: null };
+      if (invitation) {
+        // After-commit callbacks can arrive out of order. Only the very same notice is a replay;
+        // once it has been decided its durable claim keeps a still later delivery from asking again.
+        if (g.deciding?.seq === seq || g.pending.some((p) => p.seq === seq)) return;
+      } else {
+        const message = g.pending.find((p) => !p.invitation);
+        if (seq <= (message?.seq ?? 0) || (g.deciding && !g.deciding.invitation && seq <= g.deciding.seq)) return;
+        if (namesAgent) {
+          g.pending = g.pending.filter((p) => p.seq > seq);
+          if (!g.pending.length) drop(conversationId, g);
+          return;
+        }
+        if (message) g.pending.splice(g.pending.indexOf(message), 1);
       }
-      const g = known ?? { timer: null, seq: null, sender: null, queued: false, deciding: null };
       groups.set(conversationId, g);
-      g.seq = seq;
-      g.sender = senderId;
-      // A group waiting for a place keeps it, with the newer message; while a decision is in flight, the fresh debounce
-      // starts once it settles (`settled`).
-      if (g.deciding === null && !g.queued) wait(conversationId, g);
+      g.pending.push({ seq, sender: senderId, invitation });
+      g.pending.sort((a, b) => a.seq - b.seq);
+      // A later notice neither restarts a person's debounce nor takes away a group's place in
+      // the queue. Once a decision in flight settles, the next gets its own wait (`settled`).
+      if (g.deciding === null && !g.queued && g.pending[0]!.seq === seq) wait(conversationId, g);
     },
     cancelled(conversationId) {
       if (closed) return;

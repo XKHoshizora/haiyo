@@ -466,7 +466,8 @@ function toWire(
     wire.mentions = msg.mentions.map(({ id, start, length }) => ({ id, start, length }));
   }
   if (msg.kind === "system" && typeof msg.body.event === "string") {
-    const { text: _text, ...event } = msg.body;
+    // Which pull closed an invitation and whether the judgement took it are private to the service.
+    const { text: _text, agentsFrom: _from, agentsJudged: _judged, ...event } = msg.body;
     wire.system = { ...event, event: msg.body.event };
   }
   if (msg.kind === "text") {
