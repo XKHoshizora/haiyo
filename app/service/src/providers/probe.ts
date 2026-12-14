@@ -363,7 +363,8 @@ function familyOfEntry(entry: ListedEntry): ModelFamily | undefined {
 }
 
 /**
- * The model detection asks on `protocol` (§4):
+ * The model detection asks on `protocol` (§4): one already routed there, then the listing's candidates below.
+ * Without any of those the provider's first saved model is still worth a try, whatever its maker.
  * - one that declares `protocol`, whatever its name says — the provider's own word that it is served there, so what its name
  *   says only orders them: the first that chats by its hints and does not reason, else the first that does not reason (the
  *   probe's one or few output tokens suit a model that does not think first), else the first that chats, else the first;
@@ -419,7 +420,7 @@ const failedAt = new WeakMap<ProviderCallError, string>();
  * lists either and the base's own failure says "no list here", the public catalogue's models for the host answer
  * instead (`catalogueModels`), as the routes' listing does.
  *
- * `detect` (§4): one listing at the derived OpenAI Chat address, with discovery; a probe model per interface
+ * `detect` (§4): one listing at an effective address, with discovery on OpenAI; a probe model per interface
  * (`probeModel`); then one request per interface that has one, all at once (each waiting for a free slot of the guard),
  * to its effective address — every one of them, the listing and the siblings within the one `detectDeadlineMs` (and the
  * caller's signal). A listing that failed is handed to `onListingFailure`.
@@ -595,13 +596,15 @@ export function createProviderProbe(
     const first = t.overrides?.openai_chat ? "openai_chat" : saved.find((m) => m.via)?.via ?? "openai_chat";
     const listedAt = addresses.find(([protocol]) => protocol === first)![1];
     let listed: ListedEntry[] = [];
+    let blockedListing = false;
     try {
       // Waiting for a free slot as the probes do: a moment's want of one is not "no list".
       listed = await entries({ protocol: first, baseUrl: listedAt, apiKey: t.apiKey, keyOrigins }, { discover: first === "openai_chat" || first === "openai_responses", signal }, true);
     } catch (err) {
-      // No list: no candidate anywhere, so no interface gets a request; the caller is told why, and where (a sibling's refusal at
-      // the sibling). Its callback cannot make the detection fail.
+      // An override used for the listing is itself a checked address. Say when the guard blocked it, even
+      // when that leaves us with no candidate for a POST. Never attribute a sibling's failure to this address.
       const failure = toProviderCallError(err);
+      blockedListing = failure.code === "address_not_allowed" && t.overrides?.[first] !== undefined && (failedAt.get(failure) ?? listedAt) === listedAt;
       try {
         options.onListingFailure?.(failure, failedAt.get(failure) ?? listedAt);
       } catch {
@@ -610,7 +613,8 @@ export function createProviderProbe(
     }
     return Promise.all(
       addresses.map(([protocol, address]): Promise<Detected> | Detected => {
-        // No candidate: no request, not_detected (§4) — whatever else is known of the address.
+        if (protocol === first && blockedListing) return { protocol, result: "blocked" };
+        // Without either a candidate or an attempted request, the interface is unverified.
         const model = probeModel(listed, protocol, saved);
         if (model === undefined) return { protocol, result: "not_detected" };
         // A refused address (`keyMaySend`, the guard) is blocked there, before anything is sent.

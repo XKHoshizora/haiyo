@@ -677,13 +677,17 @@ function keepRoutes(current: ProviderRow, interfaces: ProviderInterfaces, models
     if (!saved) return model;
     const { interface: pin, interfaceBy, ...automatic } = model;
     const enabled = pin !== undefined && interfaces.endpoints.some((e) => e.protocol === pin);
-    if (interfaceBy === "owner" && enabled) return model;
-    if (saved.interfaceBy === "owner" && patch.models?.some((m) => m.name === model.name && m.interface === null)) return automatic;
+    const choice = patch.models?.find((m) => m.name === model.name)?.interface;
     const { via } = modelRoute(saved, before);
+    // An old owner pin could name an interface that was off. Bringing that interface back must not revive
+    // the pin over today's route. A choice made in this very edit is of course deliberate.
+    if (interfaceBy === "owner" && enabled && (pin === via || choice === pin)) return model;
+    if (saved.interfaceBy === "owner" && choice === null) return automatic;
     if (!via) return automatic;
     const endpoint = interfaces.endpoints.find((e) => e.protocol === via);
-    if (!endpoint || patch.apiKey !== undefined ||
-        effectiveBaseUrl(interfaces.baseUrl, interfaces.baseAsTyped, via, endpoint.baseUrl) !== current.endpoints.find((e) => e.protocol === via)!.baseUrl) return automatic;
+    if (!endpoint || patch.apiKey !== undefined) return automatic;
+    const address = effectiveBaseUrl(interfaces.baseUrl, interfaces.baseAsTyped, via, endpoint.baseUrl);
+    if (address !== current.endpoints.find((e) => e.protocol === via)!.baseUrl) return automatic;
     // Never replay a turn elsewhere on failure. A later save can offer a repair (with the same confirmation
     // as any other destination change) only after this model was permanently refused AND actually answered
     // on an enabled alternative. An explicit owner choice above wins even over this evidence.
