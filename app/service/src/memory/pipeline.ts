@@ -674,8 +674,9 @@ function vaultBesideVaultRemoves(ops: readonly Op[], refs: ReadonlyMap<string, R
 }
 
 /**
- * Last of the answer's judgements, still outside the transaction. Even a check that only counts spends one of the owner's
- * calls, so the duplicates, the vault and the forget question all go first, then additions before the count of replaces.
+ * Last of the answer's judgements, still outside the transaction. With the gate on it spends the owner's calls, so the
+ * duplicates, the vault and the forget question all go first, then additions before the count of replaces. Observation
+ * has its own count so that even a later review has every call it would have had with the gate off.
  * A repeat already went to strength. Leave it to the usual duplicate handling, and leave an unjudged addition to the usual
  * write. Only a settled no with the gate on removes an op, before room, cards and notices are worked out from the same list.
  */

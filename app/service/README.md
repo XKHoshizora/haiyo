@@ -8619,7 +8619,8 @@ container `node dist/cli.js memory:stats --days 7` (`npm run memory:stats`, `mem
 | `dream_merge`, `dream_rewrite`, `dream_split`, `dream_lock` | the model's op was applied (not a pending card's, not a language conversion's) |
 | `dream_resort_locked` | a new open note locked again by the dream's re-sort (not by an op of the model) |
 | `judge_memory_call_sort`, `_same`, `_faithful`, `_precheck`, `_explicit`, `_persona` | the judgement model was asked, by purpose (after the owner's and the site's limits let it; `_persona`: a sentence of a persona, by the persona aid) |
-| `judge_memory_call_gate` | one request for the write gate's four questions, after the owner's and site's limits let it through |
+| `judge_memory_call_gate` | one request for the write gate's four questions with the gate on, charged to the owner and the site after the other checks |
+| `judge_memory_call_gate_observe` | one request in observation (also a replace with the gate off). The same limits must let it through, but this is its only count. Both the owner's and the site's allowances stay available to later reviews |
 | `gate_candidates` | additions reaching the gate in observation or with the gate on, after duplicates are out, including those it could not judge |
 | `gate_would_drop` | additions with all four answers below 0.5 (left out only with the gate on) |
 | `gate_kept_asked` | judged additions kept with the owner's request to remember at 0.5 or above, whatever other reasons there were |

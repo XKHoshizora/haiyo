@@ -14,7 +14,7 @@ type NoteKind = "owner" | "self";
 
 export interface SortDeps {
   db: Db;
-  /** The owner whose memory the call is made for: their allowance (`MEMORY.judgePerOwnerDay`) is checked and counted. */
+  /** The owner whose memory the call is made for: their allowance (`MEMORY.judgePerOwnerDay`) is checked, and charged for live calls. */
   ownerId: string;
   judge: Judge | null;
   config: Pick<Config, "judge" | "memory" | "siteTimezone"> & Partial<Pick<Config, "errands">>;
@@ -91,9 +91,9 @@ const UNSURE_FROM = 0.2;
 
 /**
  * What a memory judgement is for (`judge_memory_call_<purpose>` counts them): sorting a note, the duplicate test, the faithful check, the
- * hearsay pre-check, whether the owner asked, the write gate, a sentence of a persona (the persona aid, persona-aid.ts).
+ * hearsay pre-check, whether the owner asked, the write gate (live or observed), a sentence of a persona (the persona aid, persona-aid.ts).
  */
-export type JudgePurpose = "sort" | "same" | "faithful" | "precheck" | "explicit" | "gate" | "persona";
+export type JudgePurpose = "sort" | "same" | "faithful" | "precheck" | "explicit" | "gate" | "gate_observe" | "persona";
 
 /**
  * The owner's memory judgements of site day `day` so far (`memory_judge_usage`), counted as `askAllOutcome` counts them. A read that
@@ -142,9 +142,9 @@ export interface AskOptions {
 }
 
 /**
- * One judgement call with `questions` about `state`, counted in `judge_usage`, bounded as the proactive decision is (each
+ * One judgement call with `questions` about `state`, bounded as the proactive decision is (each
  * channel its `timeoutMs`). Asked only when it can be (each refusal is a `NoAnswer`; the limits at `ceiling` of them); once `closing`
- * has fired nothing is sent, and a request under way ends with it (no answer). A call of the client is counted for the site and the
+ * has fired nothing is sent, and a request under way ends with it (no answer). A live call of the client is counted for the site and the
  * owner whatever came of it (unless it sent nothing and `chargeUnsent` is false). The answers are the ones it did give: a key left out
  * is no answer.
  */
@@ -203,8 +203,10 @@ export async function askAllOutcome(deps: SortDeps, state: string, questions: re
   // Whether a request went out: an answer, or a JudgeError that says so; any other failure (an abort, a timeout) came while one was
   // out — unless the stop had come before the client was called.
   const sent = answers !== null || (!stoppedBefore && (!(failure instanceof JudgeError) || failure.sent));
-  // Counted whatever came of the call (unless it sent nothing and the caller asked so); a failure of the count never changes the result.
-  if (sent || chargeUnsent) {
+  // Observation stops at the same limits, but its own purpose above is its whole count. Asking last protects only this review:
+  // spending even one of the owner's calls could leave the next review's forget waiting for a card. Spending one of the site's
+  // could do the same to any owner. Count a live call whatever came of it (unless it sent nothing and the caller asked so).
+  if (purpose !== "gate_observe" && (sent || chargeUnsent)) {
     await countJudgement(db, day).catch((err: unknown) => log.info({ metric: "judge_count_failed", err }, "a judgement could not be counted"));
     await countOwner(db, deps.ownerId, day).catch((err: unknown) => log.info({ metric: "judge_count_failed", err }, "a judgement could not be counted"));
   }
@@ -304,7 +306,8 @@ export interface GateTurn {
  * question or a counter. What this may change (nothing in observation, never a replace) is the pipeline's decision.
  */
 export async function worthKeeping(deps: SortDeps, turns: readonly GateTurn[], note: string, closing?: AbortSignal): Promise<"keep" | "asked" | "drop" | "unjudged"> {
-  const { answers } = await askAllOutcome(deps, JSON.stringify({ turns, note }), GATE_QUESTIONS, "gate", { ...(closing ? { closing } : {}), chargeUnsent: false });
+  const purpose = deps.config.memory.writeGate === "on" ? "gate" : "gate_observe";
+  const { answers } = await askAllOutcome(deps, JSON.stringify({ turns, note }), GATE_QUESTIONS, purpose, { ...(closing ? { closing } : {}), chargeUnsent: false });
   if (answers === null || closing?.aborted) return "unjudged";
   let keep = false;
   let asked = false;
