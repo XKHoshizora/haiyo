@@ -26,7 +26,10 @@ const model = { source: "site", id: "fast" };
 describe("when a group gains its Agents", () => {
   const judge = scriptedJudge();
   const gateway = scriptedGateway();
-  const { app, db } = useApp({ ...settings, models: gateway, judge, agentWorker: false, proactive: { delayMs: 1 } });
+  const { app, db } = useApp({
+    ...settings, models: gateway, judge, agentWorker: false, proactive: { delayMs: 1 }, tools: true,
+    webEngine: { name: "test", async searchWeb() { return { results: [] }; } },
+  });
   const person = () => signUp(app, next());
   const idle = () => app.deps.proactive!.idle();
   const decide = (id: string, seq: number) => decideProactive({ db, judge, log: app.log, config: app.deps.config }, id, seq);
@@ -87,7 +90,8 @@ describe("when a group gains its Agents", () => {
       const part = sent[0]!.parts[0]!;
       expect(sent[0]!.parts.length === 1 && part.type === "text" && part.text === "（系统：群里还没有人说话。）").toBe(true);
       expect(turn.system.includes("还没有人说话") && turn.system.includes("其他成员") && turn.system.includes("旁观")).toBe(true);
-      expect(turn.tools?.length ?? 0).toBe(0);
+      expect(turn.tools?.map((t) => t.name).sort()).toEqual(["current_time", "search_web"]);
+      expect(turn.system.includes("current_time") && turn.system.includes("search_web")).toBe(true);
     } else {
       expect(sent.map((m) => m.role)).toEqual(["user"]);
       expect(sent[0]!.parts.length).toBe(1);

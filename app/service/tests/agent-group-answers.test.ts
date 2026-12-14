@@ -259,7 +259,7 @@ it("when the Agents thank everyone in turn the first one is not asked to thank e
   expect(await app.friends.tick()).toBe(0);
 });
 
-it("only a reply to the one owner has the clock and the web and its searches settle outside the friend share", async () => {
+it("the owner and the next Agent both get an answer with search and only the second answer spends the friend share", async () => {
   const { id, owner, ids, members } = await makeGroup(2);
   await db.query("update agents set web_search = true where principal_id = $1", [ids[0]]);
   judge.answer(() => ({ hush: 0, closing: 0, addressed_0: 0, addressed_1: 0, adds_0: 1, adds_1: 0 }));
@@ -281,9 +281,22 @@ it("only a reply to the one owner has the clock and the web and its searches set
   expect(paid.rows).toEqual([{ lane: "own", why: "adds", web_searches: 1, released: true, settled: true }]);
   expect(await friendUseToday(db, app.deps.config, owner.id, new Date())).toBe(0n);
   judge.answer(() => ({ closing: 1, addressed_0: 0, adds_0: 1 }));
+  // Both Agents belong to this owner. Even so, answering the first Agent spends the share.
+  // Follow the second search all the way to the day's total so that a model-only debit cannot pass.
+  const second = gateway.calls.length;
+  gateway.callTools([{ name: "search_web", input: { query: "weekend forecast" } }]);
   await answer(id, ids[1]!);
-  const reply = gateway.calls.at(-1)!;
-  expect(reply.tools?.length ?? 0).toBe(0);
+  const reply = gateway.calls[second]!;
+  expect(reply.tools?.map((t) => t.name).sort()).toEqual(["current_time", "search_web"]);
+  expect(reply.system.includes("search_web") && reply.system.includes("current_time")).toBe(true);
+  const other = await db.query(
+    `select r.lane, r.web_searches, r.hold_micro = 0 as released, u.cost_micro > 0 as model, u.web_micro > 0 as searched,
+            (u.free_micro + u.balance_micro)::text as total
+       from agent_runs r join usage_records u on u.run_id = r.id
+      where r.conversation_id = $1 and r.group_cause ->> 'writer' = 'agent'`, [id],
+  );
+  expect(other.rows).toMatchObject([{ lane: "proactive", web_searches: 1, released: true, model: true, searched: true }]);
+  expect(await friendUseToday(db, app.deps.config, owner.id, new Date())).toBe(BigInt(other.rows[0].total));
   expect(reply.system.includes("回应") && reply.system.includes(members[0]!.name + "（Agent）")).toBe(true);
 });
 
@@ -295,7 +308,9 @@ it("without web access a reply to the owner has just the clock and observation s
   const before = observed.length;
   judge.answer(() => ({ closing: 0, addressed_0: 0, adds_0: 1 }));
   await answer(id, ids[0]!);
-  expect(gateway.calls.at(-1)!.tools?.map((t) => t.name)).toEqual(["current_time"]);
+  const reply = gateway.calls.at(-1)!;
+  expect(reply.tools?.map((t) => t.name)).toEqual(["current_time"]);
+  expect(reply.system.includes("current_time") && !reply.system.includes("search_web")).toBe(true);
   expect(observed.slice(before)).toEqual([{ candidates: 1, would_speak: 1, closing: false }]);
   expect(await app.friends.tick()).toBe(0);
 });

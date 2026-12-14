@@ -152,7 +152,7 @@ import { bumpCard } from "../errands/deliver.ts";
 import { recoverExtension } from "../errands/extension.ts";
 import { closingLine, closingOf, endCancelled, fuseMet, pastLifetime, takeFinals, settleAtPost, type NextAdmissible, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun, type ThreadTurns } from "../errands/engine.ts";
 import { exactTs } from "../memory/write.ts";
-import { guardHit, guardState, reveals, type GuardItem } from "../errands/guard.ts";
+import { guardHit, guardItemsOf, guardState, reveals, type GuardItem } from "../errands/guard.ts";
 import { crossSwitchOff, stepCovered } from "../errands/limits.ts";
 import { closePerson, personOpen } from "../errands/person-close.ts";
 import { personReplyNewer } from "../errands/person-thread.ts";
@@ -3128,8 +3128,8 @@ export class DbAgentPort implements AgentPort {
    * friendship as its row names it (`friendship_id`, `friendship_revision`: live at that revision, its side not stopped by its owner, no
    * fuse, the chat writable — friend-chat.ts `friendSpeaks`; anything else ends it quietly, before any call). Its request is this one
    * chat and the persona, with no notes, hearsay, summary or other conversation. Keep the group token and message
-   * caps. A pair opens from its seed and has no tools. An Agent group opens from facts in the system text. Only
-   * an answer to its one owner can have tools. All speakers keep the level used for turns in these rooms.
+   * caps. A pair opens from its seed and has no tools. An Agent group opens from facts in the system text
+   * and has the same public tools on every turn. All speakers keep the level used for turns in these rooms.
    */
   private async friendPlan(t: Tx, run: RunTicket, agent: AgentRow, state: RunState, now: Date, zone: string, windows: Pick<ReplyWindows, "start">): Promise<{ end: RunEnd } | FirstPlan> {
     const { config, log } = this.deps;
@@ -3257,16 +3257,13 @@ export class DbAgentPort implements AgentPort {
       told: false, forOthers: true, social: null, mayAsk: false, friend: turn,
       ownerGroup: turn.kind === "group" && cause?.writer === "person" && answer?.senderId === agent.ownerId,
     };
-    // Check both directions under the conversation lock. A person may read the answer without having
-    // spoken, or stay on after withdrawing their last Agent. Conversely, a person who left and their
-    // Agents may still have words here that could become search terms. Use the writers of this history,
-    // never today's roster or a display name, to decide whose words they are.
-    // Take the clock and the web from the real offer, never history search, files, errands or pictures.
+    // Even an opening has the clock and can look up public facts. Ask the real toolbox so the
+    // site's engine and the Agent's switch decide about the web just as in the owner's own chat.
+    // Take only these two definitions: a new tool in social conversations must never silently give
+    // the room a way to read files, earlier messages or anyone's private material.
     const without = systemFor(null);
     let removed: RemovedTools | undefined;
-    if (turn.kind === "group" && cause?.writer === "person" && answer?.senderId === agent.ownerId
-        && roster.every((m) => m.ownerId === agent.ownerId) && people.every((m) => m.id === agent.ownerId)
-        && lines.every((l) => l.ownerId === agent.ownerId) && this.toolsOn() && this.siteModel.tools(resolved)) {
+    if (turn.kind === "group" && this.toolsOn() && this.siteModel.tools(resolved)) {
       const all = this.deps.toolbox!.offer(run, { place: "social", ...(agent.webSearch ? { web: true } : {}) });
       const tools = all.tools.filter((tool) => tool.name === CURRENT_TIME || (tool.name === SEARCH_WEB && agent.webSearch));
       const web = tools.some((tool) => tool.name === SEARCH_WEB);
@@ -3287,7 +3284,7 @@ export class DbAgentPort implements AgentPort {
           const refs = new RunRefs({}, web);
           return {
             ...plain, loaded, offer, reserved, withoutTools: without,
-            tools: { refs, heardTo: covers, timeZone: zone, ...(web ? { shown: [], ownerAsked: true } : {}) },
+            tools: { refs, heardTo: covers, timeZone: zone, ...(web ? { shown: [], ownerAsked: plain.ownerGroup } : {}) },
           };
         }
         removed = removedForRoom(offer);
@@ -4536,7 +4533,7 @@ export class DbAgentPort implements AgentPort {
    * `AgentPort.tool`: through the toolbox that offered the tool (`begin`), for the run's scope as `begin` set it; with no
    * toolbox, or for a run this process did not begin with tools, nothing was offered and nothing runs.
    */
-  tool(run: RunTicket, call: ToolCall, signal: AbortSignal, until?: number, spent?: SpentSoFar): Promise<ToolOutcome> {
+  async tool(run: RunTicket, call: ToolCall, signal: AbortSignal, until?: number, spent?: SpentSoFar): Promise<ToolOutcome> {
     const box = this.deps.toolbox;
     const flags = this.flags.get(run.id);
     if (!box || !flags?.tools) return Promise.reject(new Error("no tool is offered to this run"));
@@ -4628,9 +4625,14 @@ export class DbAgentPort implements AgentPort {
     // R7 fix round 1, finding 3 (D7): an extension's query is held to revision R's guard items too — the verbatim guard its text is held to
     // (`guardHit`: a 4-digit number or a date of a vault note not yet released, which A's instruction may carry), before the toolbox's own
     // query guard; a hit is refused in the query guard's words, so the engine is never called. Nothing of it is logged but the count.
-    if (call.name === SEARCH_WEB && flags.errand === "extension" && flags.step !== undefined) {
+    // A group is shown no notes. Its empty list of shown texts would miss a private fact repeated
+    // in the room or guessed by the model. Read the speaker's guard items afresh for each search,
+    // just as for the post. Nothing is released here, even if the owner asked. Nothing from this read
+    // goes into the prompt. The ordinary web guard still checks the members before taking any money.
+    if (call.name === SEARCH_WEB && (flags.friend?.kind === "group" || (flags.errand === "extension" && flags.step !== undefined))) {
+      const items = flags.friend?.kind === "group" ? await guardItemsOf(this.deps.db, run) : flags.step!.items;
       const query = cleanText(typeof (call.input as { query?: unknown } | null)?.query === "string" ? (call.input as { query: string }).query : "");
-      if (guardHit(query, flags.step.items)) {
+      if (guardHit(query, items)) {
         this.deps.log.info({ metric: "web_query_refused" }, "web search: a query was refused before it left the service");
         return Promise.resolve({ output: { error: WEB_QUERY_PRIVATE } });
       }

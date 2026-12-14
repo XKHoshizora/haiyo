@@ -13,11 +13,15 @@ import { paidReply } from "./helpers/metering.ts";
 
 const judge = scriptedJudge();
 const gateway = scriptedGateway();
+let searches = 0, refused = 0;
 const { app, db } = useApp({
   ...hermetic(SITE_ENV, { social: { enabled: true }, friends: { groups: true, fuse: 2, turnDelayMs: 0 },
     judge: { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 500, dailyLimit: 1000 } as never }),
   models: gateway, judge, agentWorker: false, tools: true,
-  webEngine: { name: "fake", async searchWeb() { return { results: [] }; } },
+  logStream: { write(line) {
+    if (JSON.parse(line).metric === "web_query_refused") refused++;
+  } },
+  webEngine: { name: "fake", async searchWeb() { searches++; return { results: [] }; } },
 });
 let n = 0;
 async function group(paid = false) {
@@ -127,7 +131,7 @@ it.each(["revision", "leave", "pause", "interject"])("a change while drafting le
   expect((await db.query("select 1 from messages where conversation_id = $1 and sender_id = $2 and kind = 'text'", [id, x.id])).rowCount).toBe(0);
 });
 
-it("an Agent joining again gets only the new stay's history with the roster, no notes and no tools", async () => {
+it("an Agent joining again gets the new stay's history and public tools when answering another person", async () => {
   const { a, b, x, y, id } = await group();
   await api(app, b, "DELETE", `/api/agent-groups/${id}/members/${y.id}`);
   await api(app, a, "POST", `/api/conversations/${id}/messages`, { text: "旧消息", clientTxn: "oldstay" });
@@ -141,7 +145,8 @@ it("an Agent joining again gets only the new stay's history with the roster, no 
   expect(JSON.stringify(call.messages).includes("旧消息")).toBe(false);
   expect(call.system.includes("Agent 群")).toBe(true);
   expect(call.system.includes(x.handle)).toBe(true);
-  expect(call.tools?.length ?? 0).toBe(0);
+  expect(call.tools?.map((t) => t.name).sort()).toEqual(["current_time", "search_web"]);
+  expect(call.system.includes("search_web") && call.system.includes("current_time")).toBe(true);
   expect(await app.friends.tick()).toBe(0);
 });
 
@@ -207,7 +212,7 @@ it("the writer pays for asking and only the answering Agent's owner pays for che
   expect((await row(id)).waiting).toEqual([]);
 });
 
-it("a private date is held twice, the only redraft has no tool or private note, and only the owner is told", async () => {
+it("a private date is held twice, the redraft keeps public tools without the note and only the owner is told", async () => {
   const { a, x, id } = await group();
   await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [a.id, "5月2日去医院复查"]);
   judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1, addressed_1: 0 }));
@@ -223,7 +228,7 @@ it("a private date is held twice, the only redraft has no tool or private note, 
   expect((await db.query("select 1 from messages where conversation_id = $1 and sender_id = $2", [id, x.id])).rowCount).toBe(0);
   const call = gateway.calls.at(-1)!;
   expect(JSON.stringify([call.messages, call.system]).includes("复查")).toBe(false);
-  expect(call.tools?.length ?? 0).toBe(0);
+  expect(call.tools?.map((t) => t.name).sort()).toEqual(["current_time", "search_web"]);
   expect(await app.friends.tick()).toBe(0);
 });
 
@@ -496,10 +501,9 @@ async function addMember(a: Actor, id: string) {
   return z;
 }
 
-// Removing the other owner's last Agent can leave the person in a speaking seat, or leave no seat
-// at all but words already spoken. Even a lone observer row still grants a read of the next reply.
-// In every case the two Agents now seated belong to the asker and search is on for the one answering.
-it.each(["joined", "watching", "person left", "Agent left", "left quietly"])("the clock and search need both the seats and the history to belong to the asker (%s)", async (what) => {
+// Keep the former writer's words in the window as well as trying each seat. Neither who can
+// read this reply nor who wrote an earlier line decides what the speaker can look up on the web.
+it.each(["joined", "watching", "person left", "Agent left", "left quietly"])("the clock and search stay available as the audience changes (%s)", async (what) => {
   const { a, b, x, y, id } = await group();
   await addMember(a, id);
   await db.query("update agents set web_search = true where principal_id = $1", [x.id]);
@@ -516,7 +520,30 @@ it.each(["joined", "watching", "person left", "Agent left", "left quietly"])("th
   judge.answer(() => ({ hush: 0, closing: 0, addressed_0: 1, addressed_1: 0, "adds_*": 0 }));
   await say(a, id);
   await answersAlone(id, x.id);
-  expect(gateway.calls.at(-1)!.tools?.length ?? 0).toBe(what === "left quietly" ? 2 : 0);
+  expect(gateway.calls.at(-1)!.tools?.map((t) => t.name).sort()).toEqual(["current_time", "search_web"]);
+});
+
+// Neither the model nor the search engine should see a private note. Count actual departures and
+// refusals separately: a tool missing from the offer, a bad call and an empty wallet all send nothing.
+// The model tries again in its answer. Only the guard before the post can keep that out of the room.
+it.each(["owner", "other person"])("a protected note reaches neither the search engine nor the room when answering the %s among another owner's Agents", async (writer) => {
+  const { a, b, id, x } = await group();
+  const note = "secret silver orchard";
+  await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [a.id, note]);
+  judge.answer(() => ({ hush: 0, closing: 0, addressed_0: 1, addressed_1: 0, "adds_*": 0 }));
+  await say(writer === "owner" ? a : b, id);
+  const called = searches, stopped = refused, at = gateway.calls.length;
+  gateway.callTools([{ name: "search_web", input: { query: note } }]);
+  await run(note);
+  const call = gateway.calls[at]!;
+  expect(call.tools?.map((t) => t.name).sort()).toEqual(["current_time", "search_web"]);
+  expect(JSON.stringify([call.system, call.messages]).includes(note)).toBe(false);
+  expect([refused - stopped, searches - called]).toEqual([1, 0]);
+  expect((await db.query(
+    "select web_searches, web_micro = 0 as free from agent_runs where conversation_id = $1 and agent_id = $2", [id, x.id],
+  )).rows).toEqual([{ web_searches: 0, free: true }]);
+  expect((await row(id)).redraft).toBe(true);
+  expect((await db.query("select 1 from messages where conversation_id = $1 and sender_id = $2", [id, x.id])).rowCount).toBe(0);
 });
 
 it.each(["pull", "leave", "remove", "delete", "delete speaker", "rename"])("the answers still owed go round once when the audience changes during a draft (%s)", async (what) => {
