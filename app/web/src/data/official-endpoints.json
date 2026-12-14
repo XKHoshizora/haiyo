@@ -1,0 +1,564 @@
+{
+ "checked": "2026-12-15",
+ "note": "Official API base addresses per vendor, region and interface, each stated on the vendor own documentation page (url). Suggestions only: never widens where a saved key may be sent. Plans meant for coding tools only, beta bases and regional hosts that need a regional key are left out on purpose.",
+ "vendors": [
+  {
+   "vendor": "openai",
+   "names": [
+    "OpenAI",
+    "OpenAI API",
+    "OpenAI 开放平台"
+   ],
+   "hosts": [
+    "api.openai.com",
+    "us.api.openai.com",
+    "eu.api.openai.com",
+    "au.api.openai.com",
+    "jp.api.openai.com",
+    "in.api.openai.com",
+    "ae.api.openai.com",
+    "ca.api.openai.com",
+    "sg.api.openai.com",
+    "kr.api.openai.com",
+    "gb.api.openai.com"
+   ],
+   "regions": [
+    {
+     "region": "global",
+     "endpoints": {
+      "openai_chat": {
+       "base": "https://api.openai.com/v1",
+       "source": "https://developers.openai.com/api/reference/overview"
+      },
+      "openai_responses": {
+       "base": "https://api.openai.com/v1",
+       "source": "https://developers.openai.com/api/docs/guides/migrate-to-responses"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "vendor": "anthropic",
+   "names": [
+    "Anthropic",
+    "Claude API",
+    "Anthropic Claude",
+    "克劳德"
+   ],
+   "hosts": [
+    "api.anthropic.com"
+   ],
+   "regions": [
+    {
+     "region": "global",
+     "endpoints": {
+      "anthropic": {
+       "base": "https://api.anthropic.com/v1",
+       "source": "https://platform.claude.com/docs/en/get-started"
+      },
+      "openai_chat": {
+       "base": "https://api.anthropic.com/v1",
+       "source": "https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "vendor": "google_gemini",
+   "names": [
+    "Google Gemini",
+    "Google AI Studio",
+    "Gemini API",
+    "Gemini Developer API",
+    "谷歌 Gemini"
+   ],
+   "hosts": [
+    "generativelanguage.googleapis.com"
+   ],
+   "regions": [
+    {
+     "region": "global",
+     "endpoints": {
+      "gemini": {
+       "base": "https://generativelanguage.googleapis.com/v1beta",
+       "source": "https://aistudio.google.com/api-reference/generate-content/generate-content"
+      },
+      "openai_chat": {
+       "base": "https://generativelanguage.googleapis.com/v1beta/openai",
+       "source": "https://aistudio.google.com/docs/openai"
+      }
+     }
+    },
+    {
+     "region": "global",
+     "endpoints": {
+      "gemini": {
+       "base": "https://generativelanguage.googleapis.com/v1",
+       "source": "https://aistudio.google.com/api-reference/generate-content/generate-content?api-version=v1"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "vendor": "deepseek",
+   "names": [
+    "DeepSeek",
+    "深度求索"
+   ],
+   "hosts": [
+    "api.deepseek.com"
+   ],
+   "regions": [
+    {
+     "region": "global",
+     "endpoints": {
+      "openai_chat": {
+       "base": "https://api.deepseek.com",
+       "source": "https://api-docs.deepseek.com/"
+      },
+      "openai_responses": {
+       "base": "https://api.deepseek.com",
+       "source": "https://api-docs.deepseek.com/guides/responses_api"
+      },
+      "anthropic": {
+       "base": "https://api.deepseek.com/anthropic/v1",
+       "source": "https://api-docs.deepseek.com/api/create-message"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "vendor": "alibaba_dashscope",
+   "names": [
+    "Alibaba Cloud Model Studio",
+    "Alibaba Bailian",
+    "DashScope",
+    "Qwen",
+    "阿里云百炼",
+    "通义千问"
+   ],
+   "hosts": [
+    "dashscope.aliyuncs.com",
+    "dashscope-intl.aliyuncs.com",
+    "dashscope-us.aliyuncs.com",
+    "cn-hongkong.dashscope.aliyuncs.com",
+    "{WorkspaceId}.cn-beijing.maas.aliyuncs.com",
+    "{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com",
+    "{WorkspaceId}.ap-northeast-1.maas.aliyuncs.com",
+    "{WorkspaceId}.eu-central-1.maas.aliyuncs.com",
+    "{WorkspaceId}.us-east-1.maas.aliyuncs.com",
+    "{WorkspaceId}.cn-hongkong.maas.aliyuncs.com",
+    "token-plan.cn-beijing.maas.aliyuncs.com",
+    "token-plan.ap-southeast-1.maas.aliyuncs.com",
+    "coding.dashscope.aliyuncs.com",
+    "coding-intl.dashscope.aliyuncs.com"
+   ],
+   "regions": [
+    {
+     "region": "cn",
+     "endpoints": {
+      "anthropic": {
+       "base": "https://dashscope.aliyuncs.com/apps/anthropic/v1",
+       "source": "https://www.alibabacloud.com/help/en/model-studio/base-url"
+      }
+     }
+    },
+    {
+     "region": "intl",
+     "endpoints": {
+      "anthropic": {
+       "base": "https://dashscope-intl.aliyuncs.com/apps/anthropic/v1",
+       "source": "https://www.alibabacloud.com/help/en/model-studio/base-url"
+      }
+     }
+    },
+    {
+     "region": "us",
+     "endpoints": {
+      "anthropic": {
+       "base": "https://dashscope-us.aliyuncs.com/apps/anthropic/v1",
+       "source": "https://www.alibabacloud.com/help/en/model-studio/base-url"
+      }
+     }
+    },
+    {
+     "region": "hk",
+     "endpoints": {
+      "anthropic": {
+       "base": "https://cn-hongkong.dashscope.aliyuncs.com/apps/anthropic/v1",
+       "source": "https://www.alibabacloud.com/help/en/model-studio/base-url"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "vendor": "moonshot_kimi",
+   "names": [
+    "Moonshot AI",
+    "Kimi",
+    "Kimi Open Platform",
+    "Kimi Code",
+    "月之暗面",
+    "Kimi 开放平台"
+   ],
+   "hosts": [
+    "api.moonshot.cn",
+    "api.moonshot.ai",
+    "api.kimi.com",
+    "api.kimi.ai"
+   ],
+   "regions": [
+    {
+     "region": "cn",
+     "endpoints": {
+      "openai_chat": {
+       "base": "https://api.moonshot.cn/v1",
+       "source": "https://platform.kimi.com/docs/api/overview"
+      },
+      "openai_responses": {
+       "base": "https://api.moonshot.cn/v1",
+       "source": "https://platform.kimi.com/docs/api/overview"
+      },
+      "anthropic": {
+       "base": "https://api.moonshot.cn/anthropic/v1",
+       "source": "https://platform.kimi.com/docs/api/overview"
+      }
+     }
+    },
+    {
+     "region": "global",
+     "endpoints": {
+      "openai_chat": {
+       "base": "https://api.moonshot.ai/v1",
+       "source": "https://platform.kimi.ai/docs/api/overview"
+      },
+      "openai_responses": {
+       "base": "https://api.moonshot.ai/v1",
+       "source": "https://platform.kimi.ai/docs/api/overview"
+      },
+      "anthropic": {
+       "base": "https://api.moonshot.ai/anthropic/v1",
+       "source": "https://platform.kimi.ai/docs/api/overview"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "vendor": "zhipu_zai",
+   "names": [
+    "Zhipu AI",
+    "Z.AI",
+    "BigModel",
+    "GLM",
+    "智谱 AI",
+    "智谱清言",
+    "智谱开放平台"
+   ],
+   "hosts": [
+    "open.bigmodel.cn",
+    "api.z.ai"
+   ],
+   "regions": [
+    {
+     "region": "cn",
+     "endpoints": {
+      "openai_chat": {
+       "base": "https://open.bigmodel.cn/api/paas/v4",
+       "source": "https://docs.bigmodel.cn/cn/guide/develop/http/introduction"
+      },
+      "openai_responses": {
+       "base": "https://open.bigmodel.cn/api/v1",
+       "source": "https://docs.bigmodel.cn/cn/guide/develop/responses/introduction"
+      },
+      "anthropic": {
+       "base": "https://open.bigmodel.cn/api/anthropic/v1",
+       "source": "https://docs.bigmodel.cn/cn/guide/develop/claude/introduction"
+      }
+     }
+    },
+    {
+     "region": "intl",
+     "endpoints": {
+      "openai_chat": {
+       "base": "https://api.z.ai/api/paas/v4",
+       "source": "https://docs.z.ai/guides/develop/http/introduction"
+      },
+      "openai_responses": {
+       "base": "https://api.z.ai/api/v1",
+       "source": "https://docs.z.ai/devpack/notice/api-key-management"
+      },
+      "anthropic": {
+       "base": "https://api.z.ai/api/anthropic/v1",
+       "source": "https://docs.z.ai/devpack/notice/api-key-management"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "vendor": "minimax",
+   "names": [
+    "MiniMax",
+    "MiniMax Open Platform",
+    "MiniMax 开放平台",
+    "稀宇科技"
+   ],
+   "hosts": [
+    "api.minimax.cn",
+    "api.minimax.io"
+   ],
+   "regions": [
+    {
+     "region": "cn",
+     "endpoints": {
+      "openai_chat": {
+       "base": "https://api.minimax.cn/v1",
+       "source": "https://platform.minimax.cn/docs/api-reference/text/api/openapi-chat-openai.json"
+      },
+      "openai_responses": {
+       "base": "https://api.minimax.cn/v1",
+       "source": "https://platform.minimax.cn/docs/api-reference/text/api/openapi-responses.json"
+      },
+      "anthropic": {
+       "base": "https://api.minimax.cn/anthropic/v1",
+       "source": "https://platform.minimax.cn/docs/api-reference/text-anthropic-api"
+      }
+     }
+    },
+    {
+     "region": "global",
+     "endpoints": {
+      "openai_chat": {
+       "base": "https://api.minimax.io/v1",
+       "source": "https://platform.minimax.io/docs/api-reference/text-openai-api"
+      },
+      "openai_responses": {
+       "base": "https://api.minimax.io/v1",
+       "source": "https://platform.minimax.io/docs/api-reference/text/api/openapi-responses.json"
+      },
+      "anthropic": {
+       "base": "https://api.minimax.io/anthropic/v1",
+       "source": "https://platform.minimax.io/docs/api-reference/text-anthropic-api"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "vendor": "volcengine_ark",
+   "names": [
+    "Volcengine Ark",
+    "Doubao",
+    "BytePlus ModelArk",
+    "火山方舟",
+    "豆包"
+   ],
+   "hosts": [
+    "ark.cn-beijing.volces.com",
+    "ark.ap-southeast.bytepluses.com",
+    "ark.eu-west.bytepluses.com"
+   ],
+   "regions": [
+    {
+     "region": "cn",
+     "endpoints": {
+      "openai_chat": {
+       "base": "https://ark.cn-beijing.volces.com/api/v3",
+       "source": "https://ark.volcengine.com/region:cn-beijing/docs/text-generation.md"
+      },
+      "openai_responses": {
+       "base": "https://ark.cn-beijing.volces.com/api/v3",
+       "source": "https://ark.volcengine.com/region:cn-beijing/docs/responses-api-text-generation.md"
+      },
+      "anthropic": {
+       "base": "https://ark.cn-beijing.volces.com/api/compatible/v1",
+       "source": "https://ark.volcengine.com/region:cn-beijing/docs/messages-api.md"
+      }
+     }
+    },
+    {
+     "region": "ap-southeast",
+     "endpoints": {
+      "openai_chat": {
+       "base": "https://ark.ap-southeast.bytepluses.com/api/v3",
+       "source": "https://docs.byteplus.com/en/docs/modelark/region-availability"
+      },
+      "openai_responses": {
+       "base": "https://ark.ap-southeast.bytepluses.com/api/v3",
+       "source": "https://ai.byteplus.com/ark/region:ap-southeast-1/docs/responses-api-text-generation.md"
+      },
+      "anthropic": {
+       "base": "https://ark.ap-southeast.bytepluses.com/api/compatible/v1",
+       "source": "https://ai.byteplus.com/ark/region:ap-southeast-1/docs/messages-api.md"
+      }
+     }
+    },
+    {
+     "region": "eu-west",
+     "endpoints": {
+      "openai_chat": {
+       "base": "https://ark.eu-west.bytepluses.com/api/v3",
+       "source": "https://docs.byteplus.com/en/docs/modelark/region-availability"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "vendor": "siliconflow",
+   "names": [
+    "SiliconFlow",
+    "SiliconCloud",
+    "硅基流动"
+   ],
+   "hosts": [
+    "api.siliconflow.cn",
+    "api.siliconflow.com"
+   ],
+   "regions": [
+    {
+     "region": "cn",
+     "endpoints": {
+      "openai_chat": {
+       "base": "https://api.siliconflow.cn/v1",
+       "source": "https://docs.siliconflow.cn/docs/api/chat-completions-post"
+      },
+      "anthropic": {
+       "base": "https://api.siliconflow.cn/v1",
+       "source": "https://api-docs.siliconflow.cn/docs/api/messages-post"
+      }
+     }
+    },
+    {
+     "region": "global",
+     "endpoints": {
+      "openai_chat": {
+       "base": "https://api.siliconflow.com/v1",
+       "source": "https://docs.siliconflow.com/en/api-reference/chat-completions/chat-completions.md"
+      },
+      "anthropic": {
+       "base": "https://api.siliconflow.com/v1",
+       "source": "https://docs.siliconflow.com/en/api-reference/chat-completions/messages.md"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "vendor": "openrouter",
+   "names": [
+    "OpenRouter"
+   ],
+   "hosts": [
+    "openrouter.ai",
+    "eu.openrouter.ai",
+    "us.openrouter.ai"
+   ],
+   "regions": [
+    {
+     "region": "global",
+     "endpoints": {
+      "openai_chat": {
+       "base": "https://openrouter.ai/api/v1",
+       "source": "https://openrouter.ai/docs/api_reference/overview.md"
+      },
+      "openai_responses": {
+       "base": "https://openrouter.ai/api/v1",
+       "source": "https://openrouter.ai/docs/api_reference/responses/overview.md"
+      },
+      "anthropic": {
+       "base": "https://openrouter.ai/api/v1",
+       "source": "https://openrouter.ai/docs/api/api-reference/anthropic-messages/create-a-message.md"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "vendor": "xai",
+   "names": [
+    "xAI",
+    "Grok",
+    "Grok API",
+    "xAI Grok"
+   ],
+   "hosts": [
+    "api.x.ai",
+    "us.api.x.ai"
+   ],
+   "regions": [
+    {
+     "region": "global",
+     "endpoints": {
+      "openai_responses": {
+       "base": "https://api.x.ai/v1",
+       "source": "https://docs.grok.com/developers/rest-api-reference/inference/responses.md"
+      },
+      "openai_chat": {
+       "base": "https://api.x.ai/v1",
+       "source": "https://docs.grok.com/developers/model-capabilities/legacy/chat-completions.md"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "vendor": "mistral",
+   "names": [
+    "Mistral",
+    "Mistral AI"
+   ],
+   "hosts": [
+    "api.mistral.ai",
+    "api.eu.mistral.ai",
+    "api.us.mistral.ai"
+   ],
+   "regions": [
+    {
+     "region": "global",
+     "endpoints": {
+      "openai_chat": {
+       "base": "https://api.mistral.ai/v1",
+       "source": "https://docs.mistral.ai/llms/api/endpoint/chat/llms.txt"
+      },
+      "openai_responses": {
+       "base": "https://api.mistral.ai/v1",
+       "source": "https://docs.mistral.ai/llms/api/endpoint/responses/llms.txt"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "vendor": "groq",
+   "names": [
+    "Groq",
+    "GroqCloud"
+   ],
+   "hosts": [
+    "api.groq.com"
+   ],
+   "regions": [
+    {
+     "region": "global",
+     "endpoints": {
+      "openai_chat": {
+       "base": "https://api.groq.com/openai/v1",
+       "source": "https://console.groq.com/docs/api-reference"
+      },
+      "openai_responses": {
+       "base": "https://api.groq.com/openai/v1",
+       "source": "https://console.groq.com/docs/responses-api"
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

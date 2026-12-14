@@ -12,6 +12,7 @@ import { LabLogo, labOfModel } from "../ui/LabLogo.jsx";
 import { brandOfProvider } from "../ui/modelBrands.js";
 import { ModelMarks, abilityMarks, reportedOf } from "../ui/ModelMarks.jsx";
 import { DETECTION_WORDS, INTERFACE_NAMES, interfaceName, modelUnavailableText, noModelList, routeChangeText, unlistedText } from "../data/errorTexts.js";
+import OFFICIAL from "../data/official-endpoints.json";
 
 /**
  * The four interfaces a provider can have (the service's `protocol`s), in the service's order (`ENDPOINT_ORDER`), named as
@@ -113,10 +114,26 @@ const CONTEXT_MAX = 2000000;
 /** Spec §6.8: what is said wherever a model source is chosen or added. */
 const PRIVACY_TEXT = "你和选用这个供应商模型的 Agent 的对话内容，包括发给 Agent 的图片和文件，会发送给这个供应商。";
 /**
- * A reviewed list of official addresses can later suggest an address beside 跟随主地址. A suggestion is never a
- * destination: until the owner fills in the row, the request still goes to the address the service derives.
+ * The vendor's own address for each interface, when the main address is on a host of a vendor in the reviewed list
+ * (data/official-endpoints.json: each address is stated on that vendor's documentation page). Many vendors serve their
+ * Anthropic-style interface under another path than their OpenAI-style one, so "the main address plus /v1" is wrong
+ * for one of them. A suggestion is never a destination by itself: it becomes one when the owner ticks the row (it is
+ * filled in for them, and can be changed) or presses 用这个地址. Given in the form the service stores an own address in.
  */
-export function suggestedAddresses(_main) {
+export function suggestedAddresses(main) {
+  let host;
+  try {
+    host = new URL(typedAddress(main).base ?? "").host;
+  } catch {
+    return undefined;
+  }
+  for (const vendor of OFFICIAL.vendors) {
+    for (const region of vendor.regions) {
+      const bases = Object.values(region.endpoints).map((e) => e.base);
+      if (!bases.some((base) => new URL(base).host === host)) continue;
+      return Object.fromEntries(Object.entries(region.endpoints).map(([protocol, e]) => [protocol, storedBaseUrl(protocol, e.base) ?? e.base]));
+    }
+  }
   return undefined;
 }
 
@@ -883,6 +900,7 @@ function SyncDialog({ provider, models, onAdd, onRemove, onDone, onClose, onList
  * a change of `stamp` drops its result).
  */
 function InterfaceRow({ protocol, ticked, last, own, ownError, address, suggestion, detected, test, stamp, onTick, onOpenOwn, onOwn, onClearOwn }) {
+  const official = own === undefined && suggestion && suggestion !== address ? suggestion : null;
   const name = protocolLabel(protocol);
   const lastId = useId();
   const busyKey = `test:${protocol}`;
@@ -905,7 +923,12 @@ function InterfaceRow({ protocol, ticked, last, own, ownError, address, suggesti
           </Field>
         )}
         {where && <p className="muted interface-address" style={{ overflowWrap: "anywhere" }}>{where}</p>}
-        {own === undefined && suggestion && suggestion !== address && <p className="muted">建议地址 · {suggestion}</p>}
+        {official && (
+          <p className="muted" style={{ overflowWrap: "anywhere" }}>
+            官方地址 · {official}{" "}
+            <Btn small aria-label={`用官方地址：${name}`} onClick={() => onOwn(official)}>用这个地址</Btn>
+          </p>
+        )}
         {word && <p className="muted">{word}</p>}
         {last && <small id={lastId} className="muted">{LAST_TICK}</small>}
         {test && <TestResult result={tested.result} />}
@@ -1209,7 +1232,11 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     setF((cur) => {
       const on = cur.ticks.includes(p);
       if (on && cur.ticks.length === 1) return cur;
-      return { ...cur, ticks: on ? cur.ticks.filter((x) => x !== p) : inOrder([...cur.ticks, p]), autoTicks: cur.autoTicks.filter((x) => x !== p) };
+      // Ticking an interface whose vendor documents another address for it than the main one gives: that address is
+      // filled in (the owner sees it in the row and may change or clear it), so the tick never points at a path the vendor lacks.
+      const official = !on && cur.own[p] === undefined ? suggestedAddresses(cur.baseUrl)?.[p] : undefined;
+      const own = official && official !== rowAddress(p) ? { ...cur.own, [p]: official } : cur.own;
+      return { ...cur, own, ticks: on ? cur.ticks.filter((x) => x !== p) : inOrder([...cur.ticks, p]), autoTicks: cur.autoTicks.filter((x) => x !== p) };
     });
   };
   const openOwn = (p) => setF((cur) => ({ ...cur, own: { ...cur.own, [p]: "" } }));
