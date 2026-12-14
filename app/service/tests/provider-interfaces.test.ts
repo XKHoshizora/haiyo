@@ -445,7 +445,9 @@ describe("modelRoute: 1. the owner's choice", () => {
     }
   });
 
-  it("a migration pin holds only while the provider has that one interface; once a second is enabled the model is automatic", () => {
+  it("a migration pin on an already expanded provider has expired, while a route kept on expansion survives family and listing changes", () => {
+    const kept = { name: "gpt-6-sol", interface: "anthropic" as const, interfaceBy: "kept" as const, sources: [listed("https://host.example/v1", ["openai_chat"])] };
+    expect(modelRoute(kept, follows("https://host.example", "anthropic", "openai_chat"))).toEqual({ via: "anthropic", basis: "kept" });
     const gpt = { name: "gpt-6-sol", interface: "anthropic" as const, interfaceBy: "migration" as const };
     expect(modelRoute(gpt, follows("https://host.example", "anthropic"))).toEqual({ via: "anthropic", basis: "owner" });
     // The measured case: Chat is enabled beside Anthropic, and the GPT model goes to Chat (its family's).

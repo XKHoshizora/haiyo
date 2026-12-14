@@ -333,12 +333,13 @@ describe("route_change (§6)", () => {
     const origin = root();
 
     // Enabling Chat moves the GPT model there (rule 4: Chat when the provider has it).
-    const refused = await patch(owner, p.id, { interfaces: ["openai_chat", "anthropic"] });
+    const move = { interfaces: ["openai_chat", "anthropic"], models: [{ name: "gpt-6-sol", interface: "openai_chat" }] };
+    const refused = await patch(owner, p.id, move);
     expect(refused).toEqual({
       status: 409,
       json: { error: "route_change", changes: [{ model: "gpt-6-sol", agents: [{ id: agent.id, name: "Sol" }], from: { protocol: "anthropic", origin }, to: { protocol: "openai_chat", origin } }] },
     });
-    expect(await patch(owner, p.id, { interfaces: ["openai_chat", "anthropic"], confirm: false })).toEqual(refused);
+    expect(await patch(owner, p.id, { ...move, confirm: false })).toEqual(refused);
     expect(await endpointRows(p.id)).toEqual([{ protocol: "anthropic", base_url: null }]);
 
     // Taking the model off the list makes it unavailable: a change to null.
@@ -346,7 +347,7 @@ describe("route_change (§6)", () => {
     // What moves nobody's Agent needs no confirmation.
     expect((await patch(owner, p.id, { name: "Renamed", models: [{ name: "gpt-6-sol" }, { name: "idle", vision: true }] })).status).toBe(200);
 
-    const saved = await patch(owner, p.id, { interfaces: ["openai_chat", "anthropic"], confirm: true });
+    const saved = await patch(owner, p.id, { ...move, confirm: true });
     expect(saved.status).toBe(200);
     expect(saved.json.models[0]).toMatchObject({ name: "gpt-6-sol", via: "openai_chat" });
     expect(await endpointRows(p.id)).toEqual([{ protocol: "anthropic", base_url: null }, { protocol: "openai_chat", base_url: null }]);
@@ -492,20 +493,14 @@ describe("listing and applying a sync (§5): one read per distinct address, carr
     expect((await stored(p.id)).listing_rev).toBe(1);
   });
 
-  it("/models/refresh: a change of where a live Agent's turn goes is 409 route_change unless confirmed", async () => {
+  it("refresh keeps a live Agent on the same interface when a listing declares a different one", async () => {
     const owner = await signUp(app, "refc");
     // The model routes by default to Chat; once listed, Responses-only (declared) moves it.
     const p = await mustCreate(owner, aggregatorBody({ models: [{ name: "o9-pro" }] }));
-    const agent = await mustCreateAgent(app, owner, { name: "Nine", model: { source: "provider", providerId: p.id, model: "o9-pro" } });
-    const refused = await api(app, owner, "POST", `/api/providers/${p.id}/models/refresh`);
-    expect(refused).toEqual({
-      status: 409,
-      json: { error: "route_change", changes: [{ model: "o9-pro", agents: [{ id: agent.id, name: "Nine" }], from: { protocol: "openai_chat", origin: root() }, to: { protocol: "openai_responses", origin: root() } }] },
-    });
-    expect((await stored(p.id)).models.map((m) => m.name)).toEqual(["o9-pro"]);
-    const done = await api(app, owner, "POST", `/api/providers/${p.id}/models/refresh`, { confirm: true });
+    await mustCreateAgent(app, owner, { name: "Nine", model: { source: "provider", providerId: p.id, model: "o9-pro" } });
+    const done = await api(app, owner, "POST", `/api/providers/${p.id}/models/refresh`);
     expect(done.status).toBe(200);
-    expect(done.json.provider.models[0]).toMatchObject({ name: "o9-pro", via: "openai_responses" });
+    expect(done.json.provider.models[0]).toMatchObject({ via: "openai_chat", basis: "kept", declared: ["openai_responses"] });
   });
 
   it("T5 (parked, night of 12-08): a key saved again while refresh or the list read upstream: what the old key read is listing_stale, and nothing is written", async () => {

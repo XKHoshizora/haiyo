@@ -329,6 +329,36 @@ describe("what is learned is per interface", () => {
   });
 });
 
+describe("keeping a route", () => {
+  it("enabling Chat and Responses leaves both migrated and automatic DeepSeek models on Messages, including a live Agent", async () => {
+    const owner = await signUp(app, "pe_keep");
+    const baseUrl = "https://api.deepseek.com/anthropic/v1";
+    const made = await create(owner, { protocol: "anthropic", baseUrl, models: [model("deepseek-chat"), model("deepseek-reasoner")] });
+    await db.query(`update providers set models = jsonb_set(models, '{0}', (models->0) || '{"interface":"anthropic","interfaceBy":"migration"}') where id = $1`, [made.id]);
+    await mustCreateAgent(app, owner, { model: { source: "provider", providerId: made.id, model: "deepseek-chat" } });
+    const enabled = await update(owner, made.id, { interfaces: ["anthropic", "openai_chat", "openai_responses"], confirm: false });
+    expect(enabled.models.map((m) => m.interfaceBy)).toEqual(["kept", "kept"]);
+    const read = await loadProviderForCall(db, owner.id, made.id, secret());
+    for (const m of read!.models) expect(modelRoute(m, read!.interfaces)).toEqual({ via: "anthropic", basis: "kept" });
+    expect(enabled.endpoints.find((e) => e.protocol === "anthropic")?.baseUrl).toBe(baseUrl);
+    const next = await update(owner, made.id, { interfaces: ["anthropic", "openai_chat"], models: [...made.models.map((m) => model(m.name)), model("new-model")], confirm: false });
+    expect(next.models[0]?.interface).toBe("anthropic");
+    expect(next.models[2]?.interface).toBeUndefined();
+    const removed = await update(owner, made.id, { interfaces: ["openai_chat"], confirm: true });
+    expect(removed.models[0]?.interface).toBeUndefined();
+    const restored = await update(owner, made.id, { interfaces: ["openai_chat", "anthropic"], confirm: false });
+    expect(restored.models[0]?.interface).toBeUndefined();
+  });
+
+  it("a migration pin which had already expired does not take a model back from Chat", async () => {
+    const owner = await signUp(app, "pe_old");
+    const made = await create(owner, { main: { url: "https://relay.example.com", asTyped: false }, interfaces: ["anthropic", "openai_chat"], models: [model("gpt-6")] });
+    await db.query(`update providers set models = jsonb_set(models, '{0}', (models->0) || '{"interface":"anthropic","interfaceBy":"migration"}') where id = $1`, [made.id]);
+    const after = await update(owner, made.id, { interfaces: ["anthropic", "openai_chat", "openai_responses"] });
+    expect(modelRoute(after.models[0]!, { baseUrl: after.mainUrl, baseAsTyped: false, endpoints: after.endpoints }).via).toBe("openai_chat");
+  });
+});
+
 describe("destination changes (route_change)", () => {
   it("the pure rule: a change of interface, of origin, or between usable and unavailable — per model, with its Agents; nothing else", () => {
     const one = { baseUrl: "https://relay.example.com", baseAsTyped: false, endpoints: [{ protocol: "anthropic" as const, baseUrl: null }] };
@@ -382,7 +412,8 @@ describe("destination changes (route_change)", () => {
     const agent = await mustCreateAgent(app, owner, { model: { source: "provider", providerId: made.id, model: "gpt-6" }, persona: "简短。" });
     const before = await endpointsOf(made.id);
     const name = (await db.query<{ n: string }>("select display_name as n from principals where id = $1", [agent.id])).rows[0]!.n;
-    const answer = await refusal(update(owner, made.id, { interfaces: ["openai_chat", "anthropic"], confirm: false }));
+    const change = { interfaces: ["openai_chat", "anthropic"] as const, models: [model("gpt-6", { interface: "openai_chat" })] };
+    const answer = await refusal(update(owner, made.id, { ...change, confirm: false }));
     expect(answer).toEqual({
       status: 409,
       code: "route_change",
@@ -399,7 +430,7 @@ describe("destination changes (route_change)", () => {
     });
     expect(await endpointsOf(made.id)).toEqual(before);
     expect((await update(owner, made.id, { name: "renamed", confirm: false })).name).toBe("renamed");
-    const confirmed = await update(owner, made.id, { interfaces: ["openai_chat", "anthropic"], confirm: true });
+    const confirmed = await update(owner, made.id, { ...change, confirm: true });
     expect(confirmed.endpoints.map((e) => e.protocol)).toEqual(["openai_chat", "anthropic"]);
   });
 });
