@@ -4,12 +4,14 @@ import { NEW_MARK, NOBODY, PICK } from "../src/agents/proactive/candidates.ts";
 import { decideProactive } from "../src/agents/proactive/decide.ts";
 import { createGroup } from "../src/conversations/groups.ts";
 import { insertMessage } from "../src/messages/model.ts";
+import { createModelGateway } from "../src/models/gateway.ts";
+import { createSlots } from "../src/slots.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { byName, scriptedJudge } from "./helpers/judge.ts";
-import { scriptedGateway } from "./helpers/models.ts";
+import { protocolStub, scriptedGateway, STUB_MODEL } from "./helpers/models.ts";
 
 // Make the group through the real entrance. Nobody writes to get the scheduler going. Hold the worker back so
 // we can distinguish asking, queueing and actually getting a first line through the guard and into the group.
@@ -81,7 +83,9 @@ describe("when a group gains its Agents", () => {
     const sent = gateway.calls.at(-1)!.messages;
     if ((await db.query("select 1 from agent_groups where conversation_id = $1", [id])).rowCount) {
       const turn = gateway.calls.at(-1)!;
-      expect(sent.length).toBe(0);
+      expect(sent.map((m) => m.role)).toEqual(["user"]);
+      const part = sent[0]!.parts[0]!;
+      expect(sent[0]!.parts.length === 1 && part.type === "text" && part.text === "（系统：群里还没有人说话。）").toBe(true);
       expect(turn.system.includes("还没有人说话") && turn.system.includes("其他成员") && turn.system.includes("旁观")).toBe(true);
       expect(turn.tools?.length ?? 0).toBe(0);
     } else {
@@ -117,6 +121,34 @@ describe("when a group gains its Agents", () => {
     expect(await app.friends.tick()).toBe(0);
     expect(await runs(id)).toEqual(oneRun(b, 3));
     expect(judge.calls.some((call) => call.questions.some((q) => q.key.startsWith("addressed_")))).toBe(true);
+  });
+
+  // The scripted gateway will happily answer an empty list. Let the SDK build this request and check
+  // what actually crossed the wire. Only the system knows the members. Nobody has written a line yet.
+  it("the gateway can open a room of Agents before anyone has spoken", async () => {
+    const owner = await person();
+    const a = await agent(owner), b = await agent(owner);
+    judge.answer(byName({ [a.name]: 1 }));
+    const id = await group(owner, [a, b]);
+    judge.answer(() => ({ closing: 1, "addressed_*": 0, "adds_*": 0 }));
+    const stub = await protocolStub();
+    const real = createModelGateway({ calls: createSlots(1), allowInsecureLocal: true });
+    const stream = vi.spyOn(gateway, "stream").mockImplementationOnce((call, opening) => real.stream({
+      ...call, protocol: "openai_chat", baseUrl: stub.baseUrl, model: STUB_MODEL, apiKey: "stub", reasoning: "none",
+    }, opening));
+    try {
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      await app.friends.idle();
+      expect(stub.requests.length).toBe(1);
+      const messages = stub.requests[0]!.body.messages;
+      expect(messages.length).toBe(2);
+      expect(messages[0].role === "system" && [a, b].every((m) => messages[0].content.includes(m.name))).toBe(true);
+      expect(messages[1].role === "user" && messages[1].content === "（系统：群里还没有人说话。）").toBe(true);
+      expect((await db.query("select 1 from messages where conversation_id = $1 and kind = 'text' and sender_id = $2", [id, a.id])).rowCount).toBe(1);
+    } finally {
+      stream.mockRestore();
+      await stub.close();
+    }
   });
 
   // Bring the stored time forward instead of sleeping or replacing the worker's own clock. The wait

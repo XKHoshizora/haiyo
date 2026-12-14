@@ -3212,11 +3212,15 @@ export class DbAgentPort implements AgentPort {
       places.unshift(0);
     }
     // An opener's seed, last: what is so, in the system's voice — never a message of anyone's.
-    if (row.opener !== null) entries.push({ role: "user", text: row.opener === "hello" ? friendHelloTurn(name) : friendStartTurn(name), attachments: [], created: true });
+    // The SDK needs a turn even with empty history. As for a friend's hello and a proactive opening,
+    // give it a fact marked as the system's own. The room is in the system text already. There is no
+    // speaker to label here and no reason to repeat the judge's notice or invite an answer to the owner.
+    if (opening) entries.push({ role: "user", text: "（系统：群里还没有人说话。）", attachments: [], created: true });
+    else if (row.opener !== null) entries.push({ role: "user", text: row.opener === "hello" ? friendHelloTurn(name) : friendStartTurn(name), attachments: [], created: true });
     // The one redraft of a line the guard refused (§3.2): told only that, last — the refused line itself is nowhere (it was never posted).
     if (friend && row.redraft) entries.push({ role: "user", text: FRIEND_REDRAFT_TURN, attachments: [], created: true });
     // Nothing to answer: the chat is empty and this is no opener, or its last word is the Agent's own (it has said what it wanted).
-    if (!opening && entries.at(-1)?.role !== "user") return { end: NOTHING_LEFT };
+    if (entries.at(-1)?.role !== "user") return { end: NOTHING_LEFT };
     const covers = lines.at(-1)?.seq ?? Number(state.covers_seq ?? 0);
     const load = (system: SystemText, reserved: number): LoadedContext => ({
       system,
@@ -3270,7 +3274,7 @@ export class DbAgentPort implements AgentPort {
       }
     }
     const loaded = load(without, 0);
-    if (!opening && !holdsNewest(entries, loaded.budget, planned)) return { end: TOO_SMALL };
+    if (!holdsNewest(entries, loaded.budget, planned)) return { end: TOO_SMALL };
     return { ...plain, loaded, removed, offer: null, reserved: 0, withoutTools: null, tools: null };
   }
 
