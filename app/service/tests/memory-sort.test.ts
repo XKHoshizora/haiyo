@@ -1,10 +1,11 @@
+import { createHash } from "node:crypto";
 import type { FastifyBaseLogger } from "fastify";
 import { beforeEach, describe, expect, it } from "vitest";
 import { siteDay } from "../src/accounts/store.ts";
 import type { Config } from "../src/config.ts";
 import type { Db } from "../src/db.ts";
 import { JudgeError, type Answer, type Judge } from "../src/judge/client.ts";
-import { addsNothing, askAll, askAllOutcome, duplicateOf, ownerAsked, resortNote, sortNote, type AskOptions, type SortDeps } from "../src/memory/sort.ts";
+import { addsNothing, askAll, askAllOutcome, duplicateOf, ownerAsked, resortNote, sortNote, worthKeeping, type AskOptions, type SortDeps } from "../src/memory/sort.ts";
 import { signUp } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -428,6 +429,83 @@ describe("addsNothing", () => {
     expect(await addsNothing(deps({}, { judge: { ...JUDGE, timeoutMs: 60_000 } }), change, 0.6, closing.signal)).toBe(false);
     expect(Date.now() - started).toBeLessThan(5_000);
     expect(judge.calls).toHaveLength(1);
+  });
+});
+
+describe("the write gate", () => {
+  const turns = [{ who: "assistant", text: "", sent_picture: true }, { who: "owner", text: "x" }] as const;
+  const ask = (d = deps(), closing?: AbortSignal) => worthKeeping(d, turns, "y", closing);
+  const low = { general: 0, fact: 0.499, taste: 0, save_asked: 0 };
+
+  it("with the gate on asks all four measured questions together once, with only the turns and the candidate, charged once to this owner", async () => {
+    judge.answer(() => low);
+    expect(await ask(deps({}, withMemory({ writeGate: "on" })))).toBe("drop");
+    expect(judge.calls).toHaveLength(1);
+    const { state, questions } = judge.calls[0]!;
+    expect(state === JSON.stringify({ turns, note: "y" })).toBe(true);
+    expect(questions.map((q) => q.key)).toEqual(Object.keys(low));
+    expect(questions.every((q) => q.type === "noul")).toBe(true);
+    // The measured texts, in order, as the JSON object they were frozen in. Even a change of spacing needs measuring again.
+    const texts = Object.fromEntries(questions.map((q) => [q.key, q.instructions]));
+    expect(createHash("sha256").update(JSON.stringify(texts)).digest("hex")).toBe("c7ed0a3556327775a16e9dc987ab34cb732f3175de4d2cbd8cd9b9938d8db1bd");
+    expect([await ownerUsed(), await ownerUsed(rival), await used()]).toEqual([1, 0, 1]);
+  });
+
+  it("an observation spends neither the owner's last judgement nor the site's, even when the request fails", async () => {
+    const checks = (writeGate: "observe" | "on") =>
+      deps({}, { ...withMemory({ writeGate, judgePerOwnerDay: 1, judgeShare: 1 }), judge: { ...JUDGE, dailyLimit: 1 } });
+    judge.answer(() => new JudgeError("network"));
+    expect(await ask(checks("observe"))).toBe("unjudged");
+    judge.answer(() => low);
+    expect(await ask(checks("observe"))).toBe("drop");
+    expect([await ownerUsed(), await used()]).toEqual([0, 0]);
+    expect(await ask(checks("on"))).toBe("drop");
+    expect([await ownerUsed(), await used()]).toEqual([1, 1]);
+    expect(await ask(checks("observe"))).toBe("unjudged");
+    expect(judge.calls.length).toBe(3);
+  });
+
+  it("any one reason at half keeps the addition, and an explicit ask counts even alongside another reason", async () => {
+    for (const key of Object.keys(low)) {
+      judge.answer(() => ({ ...low, [key]: 0.5 }));
+      expect(await ask()).toBe(key === "save_asked" ? "asked" : "keep");
+    }
+    judge.answer(() => ({ ...low, fact: 1, save_asked: 1 }));
+    expect(await ask()).toBe("asked");
+  });
+
+  it("a missing answer, a choice or anything but a finite probability keeps it unjudged, even beside a yes", async () => {
+    for (const key of Object.keys(low)) {
+      judge.answer(() => Object.fromEntries(Object.entries(low).filter(([k]) => k !== key)));
+      expect(await ask()).toBe("unjudged");
+    }
+    for (const p of [-0.1, 1.2, Infinity, NaN, "0", undefined]) {
+      const raw: Judge = { ask: async (_s, qs) => new Map(qs.map((q) => [q.key, { type: "noul", p: q.key === "taste" ? p : 0 } as Answer])) };
+      expect(await ask(deps({ judge: raw }))).toBe("unjudged");
+    }
+    const choice: Judge = { ask: async (_s, qs) => new Map<string, Answer>(qs.map((q) =>
+      [q.key, q.key === "fact" ? { type: "choice", probabilities: new Map() } : { type: "noul", p: 1 }],
+    )) };
+    expect(await ask(deps({ judge: choice }))).toBe("unjudged");
+  });
+
+  it("a failed or aborted request keeps it unjudged, as do a missing judge and exhausted allowances without a request", async () => {
+    expect(await ask(deps({ judge: null }))).toBe("unjudged");
+    expect(await ask(deps({}, { judge: null }))).toBe("unjudged");
+    expect(await ask(deps(), AbortSignal.abort())).toBe("unjudged");
+    expect(judge.calls).toHaveLength(0);
+    judge.answer(() => new JudgeError("network"));
+    expect(await ask(deps({}, withMemory({ writeGate: "on" })))).toBe("unjudged");
+    const closing = new AbortController();
+    judge.answer(() => {
+      closing.abort();
+      return low;
+    });
+    expect(await ask(deps({}, withMemory({ writeGate: "on" })), closing.signal)).toBe("unjudged");
+    judge.answer(() => low);
+    expect(await ask(deps({}, withMemory({ judgePerOwnerDay: 1 })))).toBe("unjudged");
+    expect(await ask(deps({}, withMemory({ judgeShare: 0 })))).toBe("unjudged");
+    expect(judge.calls).toHaveLength(2);
   });
 });
 

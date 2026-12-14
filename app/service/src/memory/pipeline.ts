@@ -16,7 +16,7 @@ import { memoryCall, type MemoryCallReport } from "./call.ts";
 import { joinedNote, joinNotes, modelNote } from "./clean.ts";
 import { lookedAt, parseAnswer, parseOps, refusedInPlace, sameKey, type Op } from "./ops.ts";
 import { linesOf, readReview, type RefNote, type ReviewInput } from "./review.ts";
-import { duplicateOf, ownerAsked, sortNote, type KnownNote, type SortDeps } from "./sort.ts";
+import { duplicateOf, ownerAsked, sortNote, worthKeeping, type KnownNote, type SortDeps } from "./sort.ts";
 import { count, countNoteOps } from "./stats.ts";
 import { getMemoryLanguage, getNewNotes, listAgentNotes, listOwnerNotes, roomOf, type NoteKind } from "./store.ts";
 import { markUsed, type UseClaim } from "./used.ts";
@@ -425,10 +425,12 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
   });
   const repeats = [...sorted.repeats, ...mentioned, ...(await exactRepeats(deps, agent, kinds, answer, ops))];
   // A `seen` only says the owner mentioned a note again (above): there is nothing in it to apply, record or tell.
-  const changing = ops.filter((o) => o.op !== "seen");
+  const changes = ops.filter((o) => o.op !== "seen");
   // Judged outside any transaction: for the replaces and removes, whether the owner asked to forget (one request for the answer, when it
   // can matter). A lock needs nothing.
-  const asked = await askedFor(deps, agent, inPlaceLeft(changing, true), input, group, ctx.closing);
+  const asked = await askedFor(deps, agent, inPlaceLeft(changes, true), input, group, ctx.closing);
+  if (ctx.closing.aborted) return;
+  const changing = await gateOps({ db, judge: deps.judge, ownerId: agent.ownerId, config, log }, changes, sorted.duplicates, input.turns, ctx.closing);
   if (ctx.closing.aborted) return;
 
   // What took effect, counted once the transaction has committed (`stats.ts`).
@@ -669,6 +671,37 @@ function vaultBesideVaultRemoves(ops: readonly Op[], refs: ReadonlyMap<string, R
     const kind = op.op === "replace" ? refs.get(op.ref)?.kind : op.op === "add" ? op.kind : undefined;
     if ((op.op === "replace" || op.op === "add") && kind !== undefined) vaults.set(vaultKey(kind, op.text), { vault: true, unsure: false });
   }
+}
+
+/**
+ * Last of the answer's judgements, still outside the transaction. With the gate on it spends the owner's calls, so the
+ * duplicates, the vault and the forget question all go first, then additions before the count of replaces. Observation
+ * has its own count so that even a later review has every call it would have had with the gate off.
+ * A repeat already went to strength. Leave it to the usual duplicate handling, and leave an unjudged addition to the usual
+ * write. Only a settled no with the gate on removes an op, before room, cards and notices are worked out from the same list.
+ */
+async function gateOps(deps: SortDeps, ops: Op[], duplicates: ReadonlySet<string>, turns: ReviewInput["turns"], closing: AbortSignal): Promise<Op[]> {
+  const mode = deps.config.memory.writeGate;
+  const dropped = new Set<Op>();
+  if (mode !== "off") {
+    for (const op of ops) {
+      if (closing.aborted) break;
+      if (op.op !== "add" || duplicates.has(op.text)) continue;
+      count(deps.db, "gate_candidates");
+      const result = await worthKeeping(deps, turns, op.text, closing);
+      if (result === "drop") {
+        count(deps.db, "gate_would_drop");
+        if (mode === "on") dropped.add(op);
+      } else if (result === "asked") count(deps.db, "gate_kept_asked");
+      else if (result === "unjudged") count(deps.db, "gate_unjudged");
+    }
+  }
+  // A one-task detail can come in with an old note. Measure how often, even with additions switched off, never refuse the change.
+  for (const op of ops) {
+    if (closing.aborted) break;
+    if (op.op === "replace" && (await worthKeeping(deps, turns, op.text, closing)) === "drop") count(deps.db, "gate_replace_would_drop");
+  }
+  return dropped.size === 0 ? ops : ops.filter((op) => !dropped.has(op));
 }
 
 /** The duplicate test and the vault sorting for what the ops add or replace, outside any transaction. */

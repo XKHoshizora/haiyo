@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { settled } from "../src/memory/stats.ts";
+import { insertMessage } from "../src/messages/model.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -28,6 +30,7 @@ beforeEach(() => {
   judge.answer(() => ({ sort: 0.05 }));
 });
 afterEach(async () => {
+  app.deps.config.memory.writeGate = "observe";
   await closeAllSockets();
   await app.deps.proactive!.idle();
   await memory().idle();
@@ -56,6 +59,108 @@ async function runIn(w: World, conv: string): Promise<string> {
 }
 
 describe("the owner's own remark, flagged", () => {
+  it("after catch-up neither the review nor the write gate hears anything through the new hearing position, even with the review behind", async () => {
+    const w = await world("wgh");
+    // The first catch-up step can leave these positions apart. A line of the owner's before the cut must not be evidence,
+    // and a line from somebody else right on the cut must not come back as the context of what the owner says next.
+    const seq = await db.tx(async (t) => {
+      const before = await insertMessage(t, w.g, w.owner.id, "text", { text: "a" }, null);
+      await insertMessage(t, w.g, w.owner.id, "text", { text: "b" }, null);
+      const through = await insertMessage(t, w.g, w.mia.id, "text", { text: "c" }, null);
+      await t.query(
+        `insert into memory_review_state (agent_id, conversation_id, reviewed_seq) values ($1, $2, $3)
+         on conflict (agent_id, conversation_id) do update set reviewed_seq = excluded.reviewed_seq`,
+        [w.agent.id, w.g, before.seq],
+      );
+      await t.query(
+        `insert into agent_group_state (agent_id, conversation_id, heard_from_seq) values ($1, $2, $3)
+         on conflict (agent_id, conversation_id) do update set heard_from_seq = excluded.heard_from_seq`,
+        [w.agent.id, w.g, through.seq],
+      );
+      await insertMessage(t, w.g, w.third.id, "text", { text: "d" }, null);
+      return (await insertMessage(t, w.g, w.owner.id, "text", { text: "e" }, null)).seq;
+    });
+    gateway.reply(ops(add("A")));
+    await flag(w.agent.id, w.g, seq, "own");
+    await wake();
+    const checks = judge.calls.filter((c) => c.questions[0]?.key === "general");
+    expect(checks).toHaveLength(1);
+    const owner = { who: "owner", text: "e" };
+    const turns = [{ who: "other", text: "d" }, owner];
+    expect(checks[0]!.state === JSON.stringify({ turns, note: "A" })).toBe(true);
+    expect(JSON.stringify(JSON.parse(textOf(reviewCalls()[0]!)).conversation) === JSON.stringify([owner])).toBe(true);
+    expect(await reviewedSeq(w.agent.id, w.g)).toBe(seq);
+  });
+
+  it("counts all speakers together against the review window and gives the gate every turn in order when they just fit", async () => {
+    for (const over of [0, 1]) {
+      const w = await world(`wgfit${over}`);
+      const turns = Array.from({ length: app.deps.config.memory.reviewMessages + over }, (_, i) => ({
+        who: i === 0 || i === app.deps.config.memory.reviewMessages + over - 1 ? "owner" : "other",
+        text: String(i),
+      }));
+      const seq = await db.tx(async (t) => {
+        let last = 0;
+        for (const turn of turns) last = (await insertMessage(t, w.g, turn.who === "owner" ? w.owner.id : w.third.id, "text", { text: turn.text }, null)).seq;
+        return last;
+      });
+      const before = judge.calls.length;
+      gateway.reply(ops(add("A")));
+      await flag(w.agent.id, w.g, seq, "own");
+      await wake();
+      const checks = judge.calls.slice(before).filter((c) => c.questions[0]?.key === "general");
+      expect(checks.length).toBe(over === 0 ? 1 : 0);
+      if (over === 0) expect(checks[0]!.state === JSON.stringify({ turns, note: "A" })).toBe(true);
+      expect(await reviewedSeq(w.agent.id, w.g)).toBe(seq);
+    }
+  });
+
+  it("keeps each addition unjudged when the group exchange between the owner's lines cannot fit whole", async () => {
+    const w = await world("wgb");
+    app.deps.config.memory.writeGate = "on";
+    // Either line can be the reason for either note. Even leaving just the first intervening turn out can make an answer
+    // look as though it belonged to a different question. A judge ready to refuse both must never be given that exchange.
+    const seq = await db.tx(async (t) => {
+      await insertMessage(t, w.g, w.owner.id, "text", { text: "a" }, null);
+      for (let i = 0; i <= app.deps.config.memory.reviewMessages; i++) {
+        await insertMessage(t, w.g, w.mia.id, "text", { text: String(i) }, null);
+      }
+      return (await insertMessage(t, w.g, w.owner.id, "text", { text: "b" }, null)).seq;
+    });
+    judge.answer(() => ({ sort: 1, general: 0, fact: 0, taste: 0, save_asked: 0 }));
+    gateway.reply(ops(add("A"), add("B")));
+    await flag(w.agent.id, w.g, seq, "own");
+    await wake();
+    expect(JSON.parse(textOf(reviewCalls()[0]!)).conversation.length).toBe(2);
+    expect(judge.calls.filter((c) => c.questions[0]?.key === "general").length).toBe(0);
+    await settled();
+    const counts = await db.query("select name, sum(n)::int as n from memory_stats where name like 'gate_%' group by name order by name");
+    expect(counts.rows).toEqual([{ name: "gate_candidates", n: 2 }, { name: "gate_unjudged", n: 2 }]);
+    expect((await notesOf(w.owner)).length).toBe(2);
+    expect((await chips(w.owner, w.agent.conversationId))[0].system.lines.length).toBe(2);
+    expect(await reviewedSeq(w.agent.id, w.g)).toBe(seq);
+  });
+
+  it("the write gate knows the reviewing Agent's owner in either room and only the gate sees other speakers", async () => {
+    const w = await world("wg");
+    await say(w.mia, w.g, "a");
+    await say(w.owner, w.g, "b");
+    await say(w.third, w.g, "c");
+    const seq = await say(w.owner, w.g, "d");
+    judge.answer(() => ({ sort: 1, general: 0, fact: 0, taste: 0, save_asked: 0 }));
+    gateway.reply(ops(add("A"), add("B", "self")));
+    await flag(w.agent.id, w.g, seq, "own");
+    await wake();
+    const owner = [{ who: "owner", text: "b" }, { who: "owner", text: "d" }];
+    const turns = [{ who: "other", text: "a" }, owner[0], { who: "other", text: "c" }, owner[1]];
+    expect(JSON.stringify(JSON.parse(textOf(reviewCalls()[0]!)).conversation) === JSON.stringify(owner)).toBe(true);
+    const checks = judge.calls.filter((c) => c.questions[0]?.key === "general");
+    expect(checks).toHaveLength(2);
+    for (const [i, note] of ["A", "B"].entries()) expect(checks[i]!.state === JSON.stringify({ turns, note })).toBe(true);
+    expect((await chips(w.owner, w.agent.conversationId))[0].system.lines).toHaveLength(2);
+    expect(await reviewedSeq(w.agent.id, w.g)).toBe(seq);
+  });
+
   it("two minutes of quiet: one review of the group, from the owner's lines after the Agent joined, though the Agent never replied there", async () => {
     const w = await world("a");
     await say(w.mia, w.g, "MIA-SAID 我喜欢香菜");

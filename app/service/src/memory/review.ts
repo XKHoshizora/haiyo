@@ -2,9 +2,10 @@ import { personZone } from "../accounts/zone.ts";
 import type { Config } from "../config.ts";
 import { VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Queryable } from "../db.ts";
-import { notAcknowledgement, notDesk, notReport } from "../messages/model.ts";
+import { attachmentsSql, notAcknowledgement, notDesk, notReport } from "../messages/model.ts";
 import { cleanText } from "./clean.ts";
 import { languageRule, type MemoryLanguage } from "./language.ts";
+import type { GateTurn } from "./sort.ts";
 import { getMemoryLanguage, listAgentNotes, listOwnerNotes, notesFor, roomOf, type Note, type NoteKind } from "./store.ts";
 import { cutToWeight, weightOf } from "./weight.ts";
 
@@ -35,7 +36,18 @@ export const EXPLICIT = new RegExp([REMEMBER, ASKS_TO_FORGET, ASKS_TO_LOCK].map(
  * (`notReport`, errands A10: a report is inert, never the Agent's own words, and in no memory review; hearsay.ts reads groups, where no
  * report is ever delivered, so it reads exactly what it read).
  */
-export const UNSPOKEN = `coalesce(m.body ->> 'text', '') <> '' and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notAcknowledgement("m")} and ${notReport("m")}`;
+const SPOKEN = `(m.body -> 'fixed') is distinct from 'true'::jsonb and ${notAcknowledgement("m")} and ${notReport("m")}`;
+export const UNSPOKEN = `coalesce(m.body ->> 'text', '') <> '' and ${SPOKEN}`;
+
+/**
+ * SQL, `$1` the Agent and `$2` the conversation. Even within a current stay (`VISIBLE_JOIN`), memory hears nothing through this
+ * position, whether as evidence or as context. Catch-up can move it past the review's position when it leaves older lines out.
+ * The group's flags and hearsay windows use the same rule (hearsay.ts). Without a group row there is no further cut.
+ */
+export const HEARD_FROM = "coalesce((select h.heard_from_seq from agent_group_state h where h.agent_id = $1 and h.conversation_id = $2), 0)";
+
+// A single picture or one anywhere in an album, by the same rule as the chat reader. Only the fact leaves the database.
+const PICTURE = `${attachmentsSql("m")} @> '[{"inline":true}]'::jsonb`;
 
 /**
  * Whether what was said at the desk (`body.desk`: a turn of the owner's native DeepSeek Harness session with the Agent, recorded in the
@@ -72,6 +84,8 @@ export interface ReviewInput {
   upToSeq: number;
   /** What the owner said in the review's window, oldest first, each entry as the review is shown it: what the judgement is asked about (`ownerAsked`). */
   said: string[];
+  /** The write gate's whole exchange through the last owner line, null if it cannot fit. The review's request is unchanged either way. */
+  turns: GateTurn[] | null;
   /** When each owner entry of the window was sent: a replace of a note needs one, after the note's last change (and so at least one). */
   ownerAt: Date[];
   /** The owner said something in a later topic than the one reviewed (a review never reaches across a new topic): another review is due after it. */
@@ -179,8 +193,8 @@ export const shown = (text: string, max: number): string => cutToWeight(cleanTex
  * passed over.
  *
  * The user message is JSON (`JSON.stringify`): `conversation` the newest `reviewMessages` of the owner's and the Agent's
- * own messages, oldest first (text, and a file's caption; in a group only those sent after the Agent joined, as the Agent
- * itself reads them), from one topic only — the earliest after `afterSeq` the owner said something in — and ending at the owner's
+ * own messages, oldest first (text, and a file's caption; in a group only those after both the Agent's join and its hearing
+ * position), from one topic only — the earliest after `afterSeq` the owner said something in — and ending at the owner's
  * last line there (an Agent's lines only before it; a trailing one waits for the next review), each `{ who: "owner" | "agent", text }`; `notes` the notes the Agent may see there (`notesFor`, so in
  * a group nothing of the vault) as `{ ref: "n1"…, room, text }` — the owner's room first, then its own; `room_left` the
  * space left in each room this review may change (counted over all its notes: a number, not a note). Texts go in as
@@ -195,29 +209,45 @@ export async function readReview(
   opts: ReviewOpts,
 ): Promise<{ input: ReviewInput | null; seen: number | null }> {
   const { memory } = opts.config;
-  const { rows } = await q.query<{ seq: string; sender_id: string; text: string; newest: string | null; created_at: Date }>(
-    `select m.seq::text, m.sender_id, m.created_at, m.body ->> 'text' as text,
-            (select max(x.seq)::text from messages x where x.conversation_id = $2) as newest
-       from messages m ${VISIBLE_JOIN}
-      where m.conversation_id = $2 and m.seq > $3 and m.kind in ('text', 'file') and m.sender_id in ($1, $4)
-        and ${UNSPOKEN}${(opts.deskEvidence ?? DESK_ROWS_ARE_MEMORY_EVIDENCE) ? "" : ` and ${notDesk("m")}`}
-      order by m.seq desc limit $5`,
-    [agent.id, conversationId, afterSeq, agent.ownerId, memory.reviewMessages],
+  const desk = (opts.deskEvidence ?? DESK_ROWS_ARE_MEMORY_EVIDENCE) ? "" : ` and ${notDesk("m")}`;
+  const group = conversationId !== agent.conversationId;
+  // One read for both calls. The review still takes the newest reviewMessages texts of these two accounts alone. The next
+  // older one's position is the cut, so a picture without a caption or another member's question just before the first
+  // answer belongs with it. Neither can displace a line from the review. Apply the hearing position even to those turns
+  // and to topic changes: after catch-up the review cursor alone can still be back among lines this Agent must not hear.
+  //
+  // Number the turns of each topic BEFORE leaving any out. Keep the review's lines even past the bound, but the gate
+  // gets a topic only when its last piece of evidence fits: then every turn through that line is here, in order.
+  type TurnRow = { seq: string; sender_id: string; created_at: Date; text: string; picture: boolean; in_review: boolean; topic: number; fits: boolean; newest: string };
+  const { rows } = await q.query<TurnRow>(
+    `with visible as not materialized (
+       select m.seq, m.sender_id, m.created_at, coalesce(m.body ->> 'text', '') as text, ${PICTURE} as picture,
+              m.kind = 'system' as reset,
+              m.kind <> 'system' and m.sender_id in ($1, $4) and coalesce(m.body ->> 'text', '') <> '' as in_review
+         from messages m ${VISIBLE_JOIN}
+        where m.conversation_id = $2 and m.seq > greatest($3::bigint, ${HEARD_FROM})
+          and ((m.kind = 'system' and m.body ->> 'event' = 'topic_reset')
+            or (m.kind in ('text', 'file') and ($6::boolean or m.sender_id in ($1, $4))
+                and ${SPOKEN}${desk} and (coalesce(m.body ->> 'text', '') <> '' or ${PICTURE})))
+     ), recent as (
+       select m.seq from visible m where m.in_review order by m.seq desc limit ($5::int + 1)
+     ), topics as (
+       select *, (count(*) filter (where reset) over (order by seq))::int as topic
+         from visible
+        where seq > coalesce((select seq from recent order by seq desc offset $5), 0)
+          and seq <= (select max(seq) from recent)
+     ), numbered as (
+       select *, row_number() over (partition by topic order by seq) <= $5 as fits from topics where not reset
+     )
+     select *, (select max(x.seq)::text from messages x where x.conversation_id = $2) as newest
+       from numbered where in_review or fits order by seq`,
+    [agent.id, conversationId, afterSeq, agent.ownerId, memory.reviewMessages, group],
   );
-  const window = rows.reverse();
-  const seen = window.length > 0 ? Number(window.at(-1)!.newest ?? window.at(-1)!.seq) : null;
-  // The new topics the owner started after what was reviewed (`topic_reset` notices): which topic each line belongs to.
-  const resets = (
-    await q.query<{ seq: string }>(
-      `select m.seq::text from messages m ${VISIBLE_JOIN}
-        where m.conversation_id = $2 and m.seq > $3 and m.kind = 'system' and m.body ->> 'event' = 'topic_reset' order by m.seq`,
-      [agent.id, conversationId, afterSeq],
-    )
-  ).rows.map((r) => Number(r.seq));
-  const lines = window.flatMap((m) => {
+  const seen = rows.length > 0 ? Number(rows[0]!.newest) : null;
+  const lines = rows.flatMap((m) => {
+    if (!m.in_review) return [];
     const text = shown(m.text, memory.reviewMessageWeight);
-    const seq = Number(m.seq);
-    return text === "" ? [] : [{ who: m.sender_id === agent.ownerId ? ("owner" as const) : ("agent" as const), text, seq, at: m.created_at, topic: resets.filter((r) => r < seq).length }];
+    return text === "" ? [] : [{ who: m.sender_id === agent.ownerId ? ("owner" as const) : ("agent" as const), text, seq: Number(m.seq), at: m.created_at, topic: m.topic, fits: m.fits }];
   });
   // A review never reaches back across a new topic: it reads the earliest topic the owner said something in. An older topic's Agent
   // lines that no owner line answered there are not shown; an owner line of a later topic is left for the next review (`more`).
@@ -231,7 +261,18 @@ export async function readReview(
   const lastOwner = spoken.findLastIndex((m) => m.who === "owner");
   const shownLines = spoken.slice(0, lastOwner + 1);
 
-  const group = conversationId !== agent.conversationId;
+  const upToSeq = spoken[lastOwner]!.seq;
+  // An add names no evidence line. Any of the owner's lines in this review could be the one it rests on, so never
+  // substitute a shorter exchange or join two ends across a gap. A null here keeps every candidate without asking.
+  const turns = spoken[lastOwner]!.fits
+    ? rows.flatMap<GateTurn>((m) => {
+        if (m.topic !== first.topic || Number(m.seq) > upToSeq) return [];
+        const text = shown(m.text, memory.reviewMessageWeight);
+        const who = m.sender_id === agent.ownerId ? "owner" : m.sender_id === agent.id ? "assistant" : "other";
+        if (m.picture) return [{ who, text, sent_picture: true }];
+        return text === "" ? [] : [{ who, text }];
+      })
+    : null;
   const visible = await notesFor(q, agent, { conversationId, group });
   const all = group
     ? { owner: agent.sharedNotes ? await listOwnerNotes(q, agent.ownerId) : [], self: await listAgentNotes(q, agent.id) }
@@ -281,7 +322,7 @@ export async function readReview(
   const owner = spoken.filter((m) => m.who === "owner");
   const said = owner.map((m) => m.text);
   return {
-    input: { system, user, refs, existing, upToSeq: spoken[lastOwner]!.seq, said, ownerAt: owner.map((m) => m.at), more, replies },
+    input: { system, user, refs, existing, upToSeq, said, turns, ownerAt: owner.map((m) => m.at), more, replies },
     seen,
   };
 }

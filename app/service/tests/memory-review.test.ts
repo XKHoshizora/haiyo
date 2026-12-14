@@ -10,6 +10,7 @@ import { weight } from "../src/memory/weight.ts";
 import { notesFor, setNewNotes } from "../src/memory/store.ts";
 import { settled } from "../src/memory/stats.ts";
 import { lockAgent, readOwnedAgent } from "../src/agents/store.ts";
+import { insertMessage } from "../src/messages/model.ts";
 import { toWireForReaders } from "../src/messages/read.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -61,6 +62,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   app.deps.config.memory.mergeAuto = "on";
+  app.deps.config.memory.writeGate = "observe";
   await closeAllSockets();
   await memory().idle();
   expect(gateway.pending()).toBe(0);
@@ -133,6 +135,181 @@ const memoryRecords = async (ownerId: string) =>
 
 /** The configuration with 用上了 switched off: the review's request exactly as it was before it (越用越懂你 T0.3). */
 const PLAIN = () => ({ ...app.deps.config, memory: { ...app.deps.config.memory, learn: { ...app.deps.config.memory.learn, used: "off" as const } } });
+
+describe("the write gate", () => {
+  const no = { general: 0, fact: 0, taste: 0, save_asked: 0 };
+  const gates = () => judge.calls.filter((c) => c.questions[0]?.key === "general");
+  const notes = async (w: World) => (await roomOf(w.owner)).notes.map((n: { text: string; vault: boolean }) => [n.text, n.vault]);
+  const changes = async (w: World) => (await db.query("select ops from memory_changes where owner_id = $1", [w.owner.id])).rows;
+  const told = async (w: World) => (await chips(w.owner, w.conv)).map((c) => {
+    const { status, pending, lines, vaultLines, full } = c.system;
+    return { status, pending, lines, vaultLines, full };
+  });
+
+  it("observing writes and tells exactly what turning the gate off does, including a waiting card", async () => {
+    judge.answer((state, qs) => ({ sort: 1, ...no, save_asked: qs[0]?.key === "general" && JSON.parse(state).note === "B" ? 0.5 : 0 }));
+    const run = async (mode: "observe" | "off", memoryAsk: boolean) => {
+      app.deps.config.memory.writeGate = mode;
+      const w = await owned(`wg${mode}${Number(memoryAsk)}`, { memoryAsk });
+      const before = gates().length;
+      await sayAndReview(w, "remember", ops(add("A"), add("B")));
+      expect(gates().length - before).toBe(mode === "observe" ? 2 : 0);
+      const notices = await told(w);
+      expect(notices).toHaveLength(1);
+      expect(notices[0]!.lines).toHaveLength(2);
+      expect(notices[0]!.pending).toBe(memoryAsk);
+      const written = await notes(w);
+      expect(written).toHaveLength(memoryAsk ? 0 : 2);
+      return JSON.stringify({ written, notices });
+    };
+    for (const ask of [false, true]) expect((await run("off", ask)) === (await run("observe", ask))).toBe(true);
+  });
+
+  it("observing an addition leaves the last judgement for the next review to forget it at once", async () => {
+    const { memory, siteTimezone } = app.deps.config;
+    judge.answer(() => ({ sort: 1, ...ASKED, ...no }));
+    const run = async (mode: "off" | "observe") => {
+      memory.writeGate = mode;
+      const w = await owned(`wglast${mode}`);
+      // Sorting takes the first of two. If observing takes the second, the very same forget that would have removed the
+      // note at once gets no answer and has to wait for a card. Look at what was both written and told across the two reviews.
+      await db.query("insert into memory_judge_usage (owner_id, day, calls) values ($1, $2::date, $3)", [w.owner.id, siteDay(new Date(), siteTimezone), memory.judgePerOwnerDay - 2]);
+      const before = gates().length;
+      await sayAndReview(w, "remember", ops(add("A")));
+      expect(gates().length - before).toBe(mode === "observe" ? 1 : 0);
+      expect((await notes(w)).length).toBe(1);
+      await sayAndReview(w, "forget", ops({ op: "remove", ref: "n1" }));
+      const notices = await told(w);
+      expect(notices.map((n) => n.pending)).toEqual([false, false]);
+      expect((await notes(w)).length).toBe(0);
+      return JSON.stringify(notices);
+    };
+    expect((await run("off")) === (await run("observe"))).toBe(true);
+    expect(explicitCalls()).toHaveLength(2);
+  });
+
+  it("with the gate on only a settled no disappears from a write or a card, and an unanswered candidate stays", async () => {
+    app.deps.config.memory.writeGate = "on";
+    judge.answer((state, qs) => {
+      const note = qs[0]?.key === "general" ? JSON.parse(state).note : null;
+      if (note === "A") return no;
+      if (note === "B") return { ...no, fact: 0.5 };
+      return { sort: 1 };
+    });
+    for (const ask of [false, true]) {
+      const w = await owned(`wgon${Number(ask)}`, { memoryAsk: ask });
+      await sayAndReview(w, "remember", ops(add("A"), add("B"), add("C")));
+      const notices = await told(w);
+      expect(notices).toHaveLength(1);
+      expect(notices[0]!.pending).toBe(ask);
+      expect(notices[0]!.lines).toHaveLength(2);
+      const stored = await changes(w);
+      expect(stored).toHaveLength(1);
+      expect(stored[0]!.ops).toHaveLength(2);
+      for (const part of [stored[0]!.ops, notices[0]!.lines]) {
+        expect(["A", "B", "C"].map((s) => part.some((line: string | { after: string }) => typeof line === "string" ? line.endsWith(s) : line.after === s))).toEqual([false, true, true]);
+      }
+      expect((await notes(w)).length).toBe(ask ? 0 : 2);
+    }
+  });
+
+  it("when every addition is left out the review advances without a note, a change, a notice or a card", async () => {
+    app.deps.config.memory.writeGate = "on";
+    judge.answer(() => ({ ...no, sort: 1 }));
+    for (const ask of [false, true]) {
+      const w = await owned(`wgsilent${Number(ask)}`, { memoryAsk: ask });
+      await sayAndReview(w, "remember", ops(add("A"), add("B", "self")));
+      expect(await reviewedSeq(w.agent.id, w.conv)).toBeGreaterThan(0);
+      expect([(await notes(w)).length, (await changes(w)).length, (await told(w)).length]).toEqual([0, 0, 0]);
+    }
+  });
+
+  it("checks every duplicate and vault first, leaves a duplicate out of the gate and still strengthens the note", async () => {
+    const w = await owned("wgorder");
+    await seeded(w.owner, w.agent.id, "D", false);
+    judge.answer((state, qs) => ({ d0: qs[0]?.key === "d0" && JSON.parse(state).new === "D2" ? 1 : 0, sort: 1, ...no }));
+    await sayAndReview(w, "remember", ops(add("A"), add("D2"), add("B"), add("D")));
+    expect(judge.calls.map((c) => c.questions[0]?.key)).toEqual(["d0", "sort", "d0", "d0", "sort", "general", "general"]);
+    expect(gates().map((c) => JSON.parse(c.state).note).join("") === "AB").toBe(true);
+    expect((await roomOf(w.owner)).notes.find((n: { text: string }) => n.text === "D").strength).toBe(1);
+  });
+
+  it("leaves the owner's last checks for sorting and the forget question, then counts the addition unjudged without asking", async () => {
+    const w = await owned("wglast");
+    await seeded(w.owner, w.agent.id, "D", false);
+    const { memory, siteTimezone } = app.deps.config;
+    await db.query("insert into memory_judge_usage (owner_id, day, calls) values ($1, $2::date, $3)", [w.owner.id, siteDay(new Date(), siteTimezone), memory.judgePerOwnerDay - 3]);
+    judge.answer(() => ({ d0: 0, sort: 1, ...ASKED, ...no }));
+    const before = await counted("gate_unjudged");
+    await sayAndReview(w, "remember", ops(add("A"), { op: "remove", ref: "n1" }));
+    expect(judge.calls.map((c) => c.questions[0]?.key)).toEqual(["d0", "sort", "explicit_forget"]);
+    expect(await counted("gate_unjudged")).toBe(before + 1);
+    expect(JSON.stringify(await notes(w)) === JSON.stringify([["A", false]])).toBe(true);
+    expect((await told(w))[0]!.pending).toBe(false);
+  });
+
+  it("a replace is only counted, even when the gate is on or off, and a dropped addition takes nothing else with it", async () => {
+    judge.answer(() => ({ d0: 0, sort: 1, ...no }));
+    const before = await counted("gate_replace_would_drop");
+    for (const mode of ["off", "observe", "on"] as const) {
+      app.deps.config.memory.writeGate = mode;
+      const w = await owned(`wgrepl${mode}`);
+      await seeded(w.owner, w.agent.id, "D", false);
+      const n = gates().length;
+      await sayAndReview(w, "remember", ops({ op: "replace", ref: "n1", text: "E" }, add("A")));
+      const asked = gates().slice(n).map((c) => JSON.parse(c.state).note);
+      expect(asked.includes("E")).toBe(true);
+      expect(asked.length).toBe(mode === "off" ? 1 : 2);
+      const written = await notes(w);
+      expect(written.some(([text]: [string]) => text === "E")).toBe(true);
+      expect(written.length).toBe(mode === "on" ? 1 : 2);
+    }
+    expect(await counted("gate_replace_would_drop")).toBe(before + 3);
+  });
+
+  it("a picture and the first line that answers it go to the gate together or neither goes when only one fits", async () => {
+    const w = await owned("gateedge");
+    const agent = (await readOwnedAgent(db, w.owner.id, w.agent.id))!;
+    const picture = () => ({ id: crypto.randomUUID(), name: "x", size: 1, inline: true });
+    const { beforePicture, beforeAnswer } = await db.tx(async (t) => {
+      await insertMessage(t, w.conv, w.owner.id, "file", { attachment: picture() }, null);
+      const earlier = await insertMessage(t, w.conv, w.owner.id, "text", { text: "1" }, null);
+      const sent = await insertMessage(t, w.conv, w.agent.id, "text", { attachment: picture() }, null);
+      await insertMessage(t, w.conv, w.owner.id, "text", { text: "2" }, null);
+      return { beforePicture: earlier.seq, beforeAnswer: sent.seq };
+    });
+    const config = PLAIN();
+    config.memory.reviewMessages = 1;
+    const opts = { kinds: new Set(["owner"] as const), config, now: new Date() };
+    const full = (await reviewInput(db, agent, w.conv, 0, opts))!;
+    const justAnswer = (await reviewInput(db, agent, w.conv, beforeAnswer, opts))!;
+    expect(full.user === justAnswer.user && full.system === justAnswer.system).toBe(true);
+    expect(justAnswer.turns?.map((m) => m.who)).toEqual(["owner"]);
+    expect(full.turns === null).toBe(true);
+    config.memory.reviewMessages = 2;
+    const both = (await reviewInput(db, agent, w.conv, beforePicture, opts))!;
+    expect(both.turns?.map((m) => [m.who, m.sent_picture === true])).toEqual([["assistant", true], ["owner", false]]);
+  });
+
+  it("uses only the turns through the last owner line, with a picture fact even without a caption and no file details in either call", async () => {
+    const w = await owned("wgpicture");
+    const file = { id: crypto.randomUUID(), name: "x", size: 1, inline: false };
+    const picture = { ...file, id: crypto.randomUUID(), inline: true };
+    await db.tx(async (t) => {
+      await insertMessage(t, w.conv, w.owner.id, "file", { text: "a\nb", attachments: [file, picture] }, null);
+      await insertMessage(t, w.conv, w.agent.id, "text", { text: "", attachment: picture }, null);
+      await insertMessage(t, w.conv, w.owner.id, "file", { text: "  ", attachment: picture }, null);
+      await insertMessage(t, w.conv, w.agent.id, "text", { text: "c", attachment: file }, null);
+    });
+    await sayAndReview(w, "remember", ops(add("A")));
+    const input = JSON.parse(textOf(reviewCalls()[0]!));
+    const conversation = [{ who: "owner", text: "a b" }, { who: "agent", text: "c" }, { who: "owner", text: "remember" }];
+    expect(JSON.stringify(input.conversation) === JSON.stringify(conversation)).toBe(true);
+    expect(gates()).toHaveLength(1);
+    const turns = [{ ...conversation[0], sent_picture: true }, { who: "assistant", text: "", sent_picture: true }, { who: "owner", text: "", sent_picture: true }, { who: "assistant", text: "c" }, conversation[2]];
+    expect(gates()[0]!.state === JSON.stringify({ turns, note: "A" })).toBe(true);
+  });
+});
 
 describe("reviewInput", () => {
   it("shows the owner's lines and the Agent's own (marked as no evidence), then the existing notes apart, numbered, with the room left", async () => {
@@ -1153,7 +1330,9 @@ describe("what a review does with an answer", () => {
     const own = await api(app, w.owner, "GET", `/api/agents/${w.agent.id}/memory`);
     expect(own.json.notes).toMatchObject([{ text: "回答简短" }]);
     // Nothing the owner room could not take is asked of the judgement model.
-    expect(judge.calls.map((c) => c.state)).toEqual(["笔记：回答简短"]);
+    expect(judge.calls.map((c) => c.questions[0]?.key)).toEqual(["sort", "general"]);
+    expect(judge.calls[0]!.state === "笔记：回答简短").toBe(true);
+    expect(JSON.parse(judge.calls[1]!.state).note === own.json.notes[0].text).toBe(true);
   });
 });
 
@@ -1347,6 +1526,7 @@ describe("less of the Agent's own words, and destructive ops need the owner's", 
     await exchange(w, "好的", "好。");
     const agent = (await readOwnedAgent(db, w.owner.id, w.agent.id))!;
     const input = (await reviewInput(db, agent, w.conv, reviewed, { kinds: new Set(["owner", "self"]), config: app.deps.config, now: new Date() }))!;
+    expect(JSON.stringify(input.turns) === JSON.stringify(JSON.parse(input.user).conversation)).toBe(true);
     expect(JSON.parse(input.user).conversation).toEqual([{ who: "owner", text: "好的" }]);
     await quietThen(ops());
   });

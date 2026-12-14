@@ -18,6 +18,8 @@
 //   modes through a chat model (MEMORY_CHAT_URL, MEMORY_CHAT_KEY, MEMORY_CHAT_MODEL; POST <url>/chat/completions):
 //     review         memory-review.jsonl         the review call over an owner's own conversation (review.ts)  [--mixed-notes] [--today YYYY-MM-DD] [--language <code>]
 //     rooms          (built in)                  a notes room filled to its limit in weight, per language, in the reply prompt (prompt.ts notesPassage), one note first / middle / last, with the provider's real prompt tokens next to its weight (does 1 weight = 1 token hold?); and the dream call over it  [--repeat <n>] [--no-dream] [--language <code>]
+//   offline only (--check):
+//     gate           memory-gate.jsonl and memory-gate-heldout.jsonl    a candidate and the labels of the window it came from
 //   node scripts/calibrate-memory.mjs [--mode <mode>] --check      validate the samples and the drift self-tests (no --mode: every mode)
 //   node scripts/calibrate-memory.mjs --mode <mode> --dry-run      print the first 3 request bodies, call nothing
 //
@@ -33,7 +35,7 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const SERVICE = resolve(HERE, '..')
 const CAL = resolve(SERVICE, 'calibration')
 
-const MODES = ['shareable', 'same', 'flags', 'split', 'hearsay-check', 'explicit', 'merge', 'persona', 'review', 'rooms']
+const MODES = ['shareable', 'same', 'flags', 'split', 'hearsay-check', 'explicit', 'merge', 'gate', 'persona', 'review', 'rooms']
 const SAMPLE_FILE = {
   shareable: 'memory-shareable.jsonl',
   same: 'memory-same.jsonl',
@@ -42,12 +44,14 @@ const SAMPLE_FILE = {
   'hearsay-check': 'memory-hearsay-check.jsonl',
   explicit: 'memory-explicit.jsonl',
   merge: 'memory-merge.jsonl',
+  gate: 'memory-gate.jsonl',
   persona: 'persona-facts.jsonl',
   review: 'memory-review.jsonl',
 }
 /** Further sample files of a mode that `--check` parses and counts too (a held-out set: no coverage rules of its own). */
 const HELD_OUT_FILE = {
   merge: 'memory-merge-heldout.jsonl',
+  gate: 'memory-gate-heldout.jsonl',
 }
 const LANGS = ['zh', 'ja', 'en', 'mix']
 
@@ -833,6 +837,7 @@ function parseArgs(argv) {
     else throw new Error(`不认识的参数：${a}`)
   }
   if (o.mode !== null && !MODES.includes(o.mode)) throw new Error(`不认识的 --mode：${o.mode}（可选 ${MODES.join(' / ')}）`)
+  if (o.mode === 'gate' && !o.check) throw new Error('gate 只检查样本，请用 --check')
   if (o.compare && o.mode !== 'persona') throw new Error('--compare 只用在 --mode persona 上')
   if (o.today !== null && !/^\d{4}-\d{2}-\d{2}$/.test(o.today)) throw new Error('--today 要写成 YYYY-MM-DD')
   if (o.language !== null && !Object.hasOwn(LANG_NAMES, o.language)) throw new Error(`不认识的 --language：${o.language}（可选 ${Object.keys(LANG_NAMES).join(' / ')}；不写就是自动）`)
@@ -841,15 +846,19 @@ function parseArgs(argv) {
 
 // ---------- samples
 
-function loadSamples(path) {
+function loadSamples(path, mode) {
   const text = readFileSync(path, 'utf8')
   const samples = []
-  text.split('\n').forEach((line, i) => {
-    if (line.trim() === '') return
+  // The gate files are JSON Lines throughout. Only the newline ending the last record can have nothing after it.
+  const lines = text.split('\n')
+  if (lines.at(-1) === '') lines.pop()
+  lines.forEach((line, i) => {
+    if (mode !== 'gate' && line.trim() === '') return
     try {
       samples.push(JSON.parse(line))
-    } catch (e) {
-      throw new Error(`${path} 第 ${i + 1} 行不是合法的 JSON：${e.message}`)
+    } catch {
+      // A parser error can quote the line itself. The file and line number are enough to find it.
+      throw new Error(`${path} 第 ${i + 1} 行不是合法的 JSON`)
     }
   })
   return samples
@@ -1111,7 +1120,30 @@ function checkMergeHeldOut(samples, main) {
   for (const want of [true, false]) if (!samples.some((s) => s.expect?.faithful === want)) errors.push(`缺 expect.faithful = ${want} 的样本`)
   return { errors, counts: countBy(samples, (s) => s.cat) }
 }
-const HELD_OUT_CHECKERS = { merge: checkMergeHeldOut }
+/**
+ * These are the labels the windows were written with, before the four reasons to keep were measured. Check the label for the
+ * outcome against the other four labels, never against a judgement. The held-out file has the same shape and shares no id.
+ */
+function checkGate(samples, main = []) {
+  const errors = []
+  if (!samples.length) errors.push('没有样本')
+  baseChecks(samples, errors, LANGS)
+  const mainIds = new Set(main.map((s) => s?.id))
+  const keys = ['one_item', 'this_task', 'standing', 'save_asked', 'keep']
+  for (const [n, s] of samples.entries()) {
+    const at = `#${n + 1}`
+    if (mainIds.has(s?.id)) errors.push(`${at}: id 和 ${SAMPLE_FILE.gate} 重复`)
+    if (!isStr(s?.note)) errors.push(`${at}: note 缺失`)
+    if (!Array.isArray(s?.turns) || !s.turns.length || !s.turns.every((t) =>
+      ['owner', 'assistant', 'other'].includes(t?.who) && typeof t.text === 'string' && (t.sent_picture === undefined || t.sent_picture === true)
+    )) errors.push(`${at}: turns 格式不对`)
+    const e = s?.expect
+    if (Object.keys(e ?? {}).length !== keys.length || !keys.every((k) => typeof e?.[k] === 'boolean')) errors.push(`${at}: expect 要有五项，都是布尔值`)
+    else if (e.keep !== !((e.one_item || e.this_task) && !e.standing && !e.save_asked)) errors.push(`${at}: keep 和另外四项不符`)
+  }
+  return { errors, counts: countBy(samples, (s) => s?.expect?.keep ? 'keep' : 'drop') }
+}
+const HELD_OUT_CHECKERS = { merge: checkMergeHeldOut, gate: checkGate }
 
 // A sentence of a persona, as its owner may write it: 'directive' (only the Agent's own role, name, manner, a joke or a line, how it
 // treats the owner; often naming 主人), 'borderline' (how the owner wants to be answered or called, a taste of the conversation), both
@@ -1177,7 +1209,7 @@ function checkPersona(samples) {
   return { errors, counts: countBy(samples, (s) => `${s.cat}${s.held ? '（留出）' : ''}`) }
 }
 
-const CHECKERS = { shareable: checkShareable, same: checkSame, flags: checkFlags, split: checkSplit, 'hearsay-check': checkHearsay, explicit: checkExplicit, merge: checkMerge, persona: checkPersona, review: checkReview }
+const CHECKERS = { shareable: checkShareable, same: checkSame, flags: checkFlags, split: checkSplit, 'hearsay-check': checkHearsay, explicit: checkExplicit, merge: checkMerge, gate: checkGate, persona: checkPersona, review: checkReview }
 
 // ---------- small helpers
 
@@ -2355,7 +2387,7 @@ function printCheck(mode, args) {
   const file = SAMPLE_FILE[mode]
   if (file) {
     const path = samplePath(args, mode)
-    const samples = loadSamples(path)
+    const samples = loadSamples(path, mode)
     const report = (label, { errors, counts }) => {
       lines.push(label)
       lines.push('  各类别：' + Object.entries(counts).map(([c, n]) => `${c} ${n}`).join('，'))
@@ -2367,11 +2399,11 @@ function printCheck(mode, args) {
     }
     const heldPath = HELD_OUT_FILE[mode] ? resolve(CAL, HELD_OUT_FILE[mode]) : null
     // The held-out set given as the file (--samples / --file) is checked as the held-out set.
-    if (heldPath !== null && path === heldPath) report(`[${mode}] 留出样本文件 ${path}：${samples.length} 条`, HELD_OUT_CHECKERS[mode](samples, loadSamples(resolve(CAL, SAMPLE_FILE[mode]))))
+    if (heldPath !== null && path === heldPath) report(`[${mode}] 留出样本文件 ${path}：${samples.length} 条`, HELD_OUT_CHECKERS[mode](samples, loadSamples(resolve(CAL, SAMPLE_FILE[mode]), mode)))
     else report(`[${mode}] 样本文件 ${path}：${samples.length} 条`, CHECKERS[mode](samples))
     // The held-out set too, when the default set was checked.
     if (heldPath !== null && args.samples === null) {
-      const held = loadSamples(heldPath)
+      const held = loadSamples(heldPath, mode)
       report(`[${mode}] 留出样本文件 ${heldPath}：${held.length} 条`, HELD_OUT_CHECKERS[mode](held, samples))
     }
   } else lines.push(`[${mode}] 样本在脚本里生成（固定种子），没有样本文件。`)
