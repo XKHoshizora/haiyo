@@ -313,7 +313,7 @@ export interface EndReportLoad {
   cut: number | null;
 }
 
-/** What `loadEndReport` is asked for: an errand's Y report (`final` or `late`), one page of its whole range up to `upTo` to `maxWeight`. */
+/** What `loadEndReport` is asked for: one page of a final or late report, or the recent turns for a question. */
 export interface EndReportRange {
   errandId: string;
   conversationId: string;
@@ -321,6 +321,7 @@ export interface EndReportRange {
   maxWeight: number;
   after: number | null;
   from?: number | null;
+  interim?: boolean;
 }
 
 /**
@@ -343,6 +344,13 @@ export async function loadEndReport(q: Queryable, o: EndReportRange): Promise<En
   const h = head.rows[0];
   if (!h) throw new Error("errands: no such errand");
   const since = await targetSince(q, o.errandId);
+  // A question gets one call. Starting at the opening as a paged final does can spend the entire call before
+  // Y even sees what prompted it. Use the step's recent turns alone, with Y's labels. The final still starts
+  // at the opening and reads every page, including anything that did not fit here.
+  if (o.interim) {
+    const { thread } = await recentThread(q, o, "target");
+    return { from: { name: h.x, handle: h.x_handle, owner: h.a }, since, thread, endpoint: o.upTo, last: true, cut: null };
+  }
   const page = await reportPage(q, {
     errandId: o.errandId,
     conversationId: o.conversationId,
@@ -602,6 +610,21 @@ export async function loadStep(
       order by i.revision, i.created_at, i.id`,
     [o.errandId, o.revision],
   );
+  return {
+    to: { name: disclosed.names.y, handle: disclosed.names.yHandle },
+    opening: disclosed.opening,
+    instructions: instructions.rows.map((r) => r.text ?? "").filter((t) => t !== ""),
+    notes: disclosed.notes.map((n) => n.text),
+    ...(await recentThread(q, o, "initiator")),
+  };
+}
+
+/** Only the shared thread. The step reads its owner's approved material separately so Y can never inherit it. */
+async function recentThread(
+  q: Queryable,
+  o: { errandId: string; conversationId: string; upTo: number; maxWeight: number; person?: boolean },
+  side: Side,
+): Promise<Pick<StepLoad, "thread" | "leftOut">> {
   const thread: ReportTurn[] = [];
   let used = 0;
   let leftOut = 0;
@@ -617,8 +640,7 @@ export async function loadStep(
     }>(
       `select m.seq::text as seq, m.body ->> 'text' as text, m.kind = 'file' as caption,
               case when m.kind = 'file' then jsonb_array_length(${attachmentsSql("m")}) else 0 end as files,
-              case when m.sender_id = e.initiator_id then 'you' when m.sender_id = e.target_id then 'them'
-                   when m.sender_id = e.owner_id then 'your_owner' else 'their_owner' end as who
+              ${whoSql(side)} as who
          from errands e
          join messages m on m.conversation_id = e.conversation_id
         where e.id = $1 and m.conversation_id = $2 and m.seq <= $3 and ($4::bigint is null or m.seq < $4::bigint)
@@ -653,14 +675,7 @@ export async function loadStep(
     if (rows.length < 200) break;
     before = rows.at(-1)!.seq;
   }
-  return {
-    to: { name: disclosed.names.y, handle: disclosed.names.yHandle },
-    opening: disclosed.opening,
-    instructions: instructions.rows.map((r) => r.text ?? "").filter((t) => t !== ""),
-    notes: disclosed.notes.map((n) => n.text),
-    thread: thread.reverse(),
-    leftOut,
-  };
+  return { thread: thread.reverse(), leftOut };
 }
 
 /** What `loadExtension` read: X's extension's whole input (D7) — a step's at revision R, and the extension's own instruction apart. */

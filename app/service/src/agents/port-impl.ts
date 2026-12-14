@@ -4214,12 +4214,13 @@ export class DbAgentPort implements AgentPort {
   ): Promise<{ end: RunEnd } | FirstPlanOf<M>> {
     const { config } = this.deps;
     const { resolved, planned, covers, kind, upTo, before } = p;
-    const after = before !== null ? before.after : kind === "final" ? null : await coveredSince(t, errand.id, "target");
+    const after = before !== null ? before.after : kind === "late" ? await coveredSince(t, errand.id, "target") : null;
     const owner = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [agent.ownerId]);
     for (let weight = p.maxWeight; ; ) {
       const input = await loadEndReport(t, {
         errandId: errand.id,
         conversationId: run.conversationId,
+        interim: kind === "interim",
         upTo,
         maxWeight: weight,
         after,

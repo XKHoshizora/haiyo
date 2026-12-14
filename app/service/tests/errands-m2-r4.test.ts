@@ -576,6 +576,28 @@ async function stepQueued(tag: string, set: Record<string, number | string | nul
 }
 
 describe("an acknowledgement while an owner is being asked", () => {
+  test("Y sees the turn that called for a question even when the opening alone fills a report", async () => {
+    const th = await answerQueued("asklong");
+    await db.query("update messages set body = jsonb_set(body, '{text}', to_jsonb(repeat('a', 256))) where conversation_id = $1 and sender_id = $2", [th.s, th.x]);
+    const r = rig(async () => ({ outcome: "done", consults: true }), LIFTED, { stepThreadWeight: 64 });
+    r.gateway.reply(ANSWER).reply(SUMMARY).reply(SUMMARY);
+    expect(await r.worker.runOnce()).toBe(true);
+    expect((await errandOf(th.errand.id)).targetConsults).toBe(1);
+    expect((await textsOf(th.s, th.y)).length).toBe(1);
+    expect((await queuedRuns(th.errand.id)).filter((r) => r.agent === th.y && r.step === "report").length).toBe(1);
+    let sawTurn = false;
+    for (let n = 0; n < 2; n++) {
+      const next = (await queuedRuns(th.errand.id))[0];
+      if (!next) break;
+      expect(await r.worker.runOnce()).toBe(true);
+      if (next.agent === th.y && next.step === "report") {
+        expect(r.gateway.calls.length).toBe(n + 2);
+        sawTurn = JSON.stringify(r.gateway.calls.at(-1)).includes(withoutLinksAndCalls(ANSWER));
+      }
+    }
+    expect(sawTurn).toBe(true);
+  });
+
   test("a question that would reveal A's private note is never written to B", async () => {
     const th = await answerQueued("askguard");
     await db.query("insert into owner_notes (owner_id, text, vault) values ($1, '号码 607132', true)", [th.a.id]);
