@@ -166,19 +166,22 @@ describe("creating with interfaces, and with the shorthand (§10)", () => {
 });
 
 describe("detection (§4)", () => {
-  /** What detection answers when the stub is the aggregator: three interfaces present, Gemini with no candidate. */
+  /** The aggregator serves three interfaces. Trying a listed chat model on Gemini gets a real 404. */
   const AGG_DETECTED = [
     { protocol: "openai_chat", result: "present", upstreamStatus: "200" },
     { protocol: "openai_responses", result: "present", upstreamStatus: "200" },
     { protocol: "anthropic", result: "present", upstreamStatus: "200" },
-    { protocol: "gemini", result: "not_detected" },
+    { protocol: "gemini", result: "not_detected", upstreamStatus: "404" },
   ];
 
   it("before saving: the typed key to the typed address only; one listing and one request per interface with a candidate; nothing stored", async () => {
     const owner = await signUp(app, "dete");
     const res = await api(app, owner, "POST", "/api/providers/detect", { baseUrl: `${root()}/v1`, apiKey: KEY });
     expect(res).toEqual({ status: 200, json: { detected: AGG_DETECTED } });
-    expect(paths().sort()).toEqual(["GET /v1/models openai", "POST /v1/chat/completions openai", "POST /v1/messages anthropic", "POST /v1/responses openai"]);
+    expect(paths().sort()).toEqual([
+      "GET /v1/models openai", "POST /v1/chat/completions openai", "POST /v1/messages anthropic", "POST /v1/responses openai",
+      expect.stringMatching(/^POST \/v1beta\/models\/[^/]+:generateContent gemini$/),
+    ]);
     // Every request carried the typed key, the way its interface presents it.
     expect(stub.requests.every((r) => form(r) !== null)).toBe(true);
     expect((await api(app, owner, "GET", "/api/providers")).json.providers).toEqual([]);

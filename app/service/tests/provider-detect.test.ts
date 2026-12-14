@@ -152,7 +152,7 @@ describe("detect: the requests", () => {
     const id = "tuned/gemini x:1?a#b";
     stub.answer(byRoute({ "GET /v1/models": (res) => send(res, 200, list(gateway(id, "google"))) }));
     await probeWith().detect(at());
-    expect(posts()).toEqual([`POST /v1beta/models/${encodeURIComponent(id)}:generateContent`]);
+    expect(posts().sort()).toEqual(["POST /v1/chat/completions", "POST /v1/messages", "POST /v1/responses", `POST /v1beta/models/${encodeURIComponent(id)}:generateContent`]);
     expect(encodeURIComponent(id)).toBe("tuned%2Fgemini%20x%3A1%3Fa%23b");
   });
 });
@@ -205,9 +205,9 @@ describe("detect: what counts as present", () => {
     );
     const detected = await probeWith().detect(at());
     expect(detected.find((d) => d.protocol === "openai_chat")).toEqual({ protocol: "openai_chat", result: "present", upstreamStatus: "200" });
-    // No Anthropic-family model is listed: Anthropic gets no request, and is not_detected.
-    expect(detected.find((d) => d.protocol === "anthropic")).toEqual({ protocol: "anthropic", result: "not_detected" });
-    expect(posts()).not.toContain("POST /v1/messages");
+    // Even without a declaration the relay had a candidate. Its refusal tells us more than the model's family.
+    expect(detected.find((d) => d.protocol === "anthropic")).toEqual({ protocol: "anthropic", result: "not_detected", upstreamStatus: "400" });
+    expect(posts()).toContain("POST /v1/messages");
 
     // With a model that declares Anthropic Messages, the request is made, and the measured 400 is not_detected.
     stub.reset();
@@ -311,16 +311,23 @@ describe("detect: the probe model", () => {
     expect(detected.find((d) => d.protocol === "anthropic")?.result).toBe("present");
   });
 
-  it("a Chat override supplies the listing, and an untried interface is distinct from a failed request", async () => {
+  it("a new relay listing only DeepSeek can answer on Messages before the owner has saved any model", async () => {
+    stub.answer(allServed(list(gateway("deepseek-chat", "deepseek"))));
+    const detected = await probeWith().detect(at());
+    expect(posts().filter((path) => path === "POST /v1/messages")).toHaveLength(1);
+    expect(detected.find((d) => d.protocol === "anthropic")).toEqual({ protocol: "anthropic", result: "present", upstreamStatus: "200" });
+  });
+
+  it("a Chat override supplies the listing and a failed request on another family has a status too", async () => {
     stub.answer(byRoute({ "GET /relay/v1/models": (res) => send(res, 200, list(gateway("deepseek-chat", "deepseek"))) }));
     const detected = await probeWith().detect(at({ overrides: { openai_chat: `${origin(stub)}/relay/v1` } }));
     expect(seen()[0]).toBe("GET /relay/v1/models");
     expect(detected[0]).toMatchObject({ result: "not_detected", upstreamStatus: "404" });
-    expect(detected[2]).toEqual({ protocol: "anthropic", result: "not_detected" });
+    expect(detected[2]).toEqual({ protocol: "anthropic", result: "not_detected", upstreamStatus: "404" });
   });
 
-  it("no candidate means no request: a listing of GPT models only gives Anthropic and Gemini no request", async () => {
-    stub.answer(allServed(list(gateway("gpt-4o-mini", "openai"), gateway("o3", "openai"))));
+  it("the last choice skips embeddings and a model declared only on another interface", async () => {
+    stub.answer(allServed(list(gateway("text-embedding-3-small", "openai"), { ...gateway("gpt-4o-mini", "openai"), supported_endpoint_types: ["openai"] })));
     const detected = await probeWith().detect(at());
     expect(results(detected)).toEqual([
       ["openai_chat", "present"],
@@ -366,7 +373,7 @@ describe("detect: the probe model", () => {
   it("owned_by that names nobody: the catalogue's family", async () => {
     stub.answer(allServed(list(gateway("claude-3-5-haiku-20241022", "custom"), gateway("gemini-2.0-flash", "system"))));
     await probeWith().detect(at());
-    expect(posts().sort()).toEqual(["POST /v1/messages", "POST /v1beta/models/gemini-2.0-flash:generateContent"]);
+    expect(posts().sort()).toEqual(["POST /v1/chat/completions", "POST /v1/messages", "POST /v1/responses", "POST /v1beta/models/gemini-2.0-flash:generateContent"]);
   });
 
   it("a listed id that holds a piece of the key is never sent as a model", async () => {
