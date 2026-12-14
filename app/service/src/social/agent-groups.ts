@@ -63,6 +63,7 @@ async function changeAudience(t: Tx, id: string, agents: string[], owners: strin
        select case when $3 then '{}'::uuid[] else array_remove(waiting, $2::uuid) end as ids
          from agent_groups where conversation_id = $1)
      update agent_groups g set revision = revision + 1, waiting = remaining.ids,
+            causes = case when $3 then '{}'::jsonb when $2::uuid is null then causes else causes - ($2::uuid)::text end,
             redraft = redraft and cardinality(remaining.ids) > 0 and waiting[1] = remaining.ids[1],
             turn_at = case when judge_at is null and cardinality(remaining.ids) > 0 then now() end
        from remaining where g.conversation_id = $1`,
@@ -200,7 +201,7 @@ async function pauseGroupMember(t: Tx, actor: string, id: string, agentId: strin
   const change = empty();
   if (paused) {
     await t.query(
-      `update agent_groups set waiting = array_remove(waiting, $2::uuid),
+      `update agent_groups set waiting = array_remove(waiting, $2::uuid), causes = causes - ($2::uuid)::text,
               redraft = redraft and waiting[1] <> $2,
               turn_at = case when judge_at is not null then null
                              when waiting[1] <> $2 then turn_at

@@ -39,6 +39,12 @@ import { tellFriendSpent } from "./spent.ts";
 import { friendRoom, type Queued } from "./turns.ts";
 import type { FriendsWorkerDeps } from "./worker.ts";
 
+export interface GroupCause {
+  seq: number;
+  writer: "person" | "agent" | "notice";
+  why: "called" | "addressed" | "adds" | "opening";
+}
+
 interface Member extends Candidate {
   ownerId: string;
   owner: string;
@@ -121,6 +127,7 @@ async function groupSpeaks(t: Tx, config: Pick<Config, "social">, run: { convers
        join memberships m on m.conversation_id = c.id and m.principal_id = $2 and m.left_seq is null and not m.group_stopped
        join agents a on a.principal_id = m.principal_id join principals p on p.id = a.principal_id join principals o on o.id = p.owner_id
       where c.id = $1 and c.closed_at is null and not g.fused and g.revision = $3 and g.waiting[1] = $2
+        and (a.proactive or g.causes -> ($2::uuid)::text ->> 'why' = 'called')
         and not a.paused and a.deleted_at is null and a.disabled_at is null and a.producer <> 'external' and not ${principalDisabledSql("o")}
         and exists (select 1 from memberships b where b.conversation_id = c.id and b.role = 'speaker' and b.left_seq is null and b.principal_id <> $2)
       for update of g`, [run.conversationId, run.agentId, revision],
@@ -212,6 +219,9 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     const { picks, observed } = decideLine(options, answers, message.human, config.friends);
     if (observed) deps.log.info({ metric: "group_talk_observed", ...observed }, "possible replies to an Agent");
     const waiting = [...new Set([...picks.map((m) => m.id), ...(message.human ? [] : current.rows[0].waiting)])];
+    // The speaker answering second can still be answering the person, even though the last line is now
+    // another Agent's. Keep each surviving cause unless a fresh invitation moved that Agent to the front.
+    const causes = Object.fromEntries(picks.map(({ id, why }) => [id, { seq, writer: message.human ? "person" : "agent", why }]));
     const written = await t.query<{ turn_at: Date | null }>(
       `with eligible as (
          select array(
@@ -224,9 +234,12 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
                   and s.body ->> 'event' = 'friend_paused' and s.body ->> 'agentId' = m.principal_id::text)
             order by array_position($3::uuid[], m.principal_id)
          ) as ids)
-       update agent_groups set waiting = eligible.ids, redraft = false, judged_seq = $2, judge_at = null, judge_reserved = false,
+       update agent_groups set waiting = eligible.ids,
+              causes = coalesce((select jsonb_object_agg(key, value) from jsonb_each(causes || $5::jsonb)
+                                  where key::uuid = any(eligible.ids)), '{}'::jsonb),
+              redraft = false, judged_seq = $2, judge_at = null, judge_reserved = false,
               turn_at = case when cardinality(eligible.ids) > 0 then now() + make_interval(secs => $4::double precision / 1000) end
-         from eligible where conversation_id = $1 returning turn_at`, [id, seq, waiting, config.friends.turnDelayMs],
+         from eligible where conversation_id = $1 returning turn_at`, [id, seq, waiting, config.friends.turnDelayMs, JSON.stringify(causes)],
     );
     return written.rows[0]?.turn_at ?? null;
   });
@@ -268,8 +281,8 @@ export async function queueGroup(t: Tx, config: Config, id: string, now: Date | 
     "select 1 from agent_runs where conversation_id = $1 and status in ('queued', 'running') limit 1", [id],
   );
   if (active.rowCount) return { waits: "active" };
-  const turn = (await t.query<{ revision: number; first: string; successor: string | null; redraft: boolean; cancelled: boolean }>(
-    `select revision, waiting[1] as first, waiting[2] as successor, redraft, turn_at is null as cancelled
+  const turn = (await t.query<{ revision: number; first: string; successor: string | null; causes: Record<string, GroupCause>; redraft: boolean; cancelled: boolean }>(
+    `select revision, waiting[1] as first, waiting[2] as successor, causes, redraft, turn_at is null as cancelled
        from agent_groups where conversation_id = $1 and not fused and judge_at is null and cardinality(waiting) > 0
         and (turn_at is null or turn_at <= coalesce($2::timestamptz, now()))`, [id, now],
   )).rows[0];
@@ -285,7 +298,8 @@ export async function queueGroup(t: Tx, config: Config, id: string, now: Date | 
   const speaker = { conversationId: id, agentId: agent.id, ownerId: agent.ownerId };
   const { revision } = turn;
   const skip = () => skipGroupHead(t, speaker, revision);
-  if (!agent.model || await groupSpeaks(t, config, speaker, turn.revision)) {
+  const cause = turn.causes[agent.id];
+  if (!agent.model || (!agent.proactive && cause?.why !== "called") || await groupSpeaks(t, config, speaker, turn.revision)) {
     await skip();
     return { dropped: "agent" };
   }
@@ -297,9 +311,11 @@ export async function queueGroup(t: Tx, config: Config, id: string, now: Date | 
   if (room) return { waits: room };
   const made = await t.query<RunRow>(
     `insert into agent_runs as r (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by,
-                                 caller_id, lane, asker_ids, call_seqs, agent_group_revision, friend_redraft)
-     values ('reply', $1, $2, $3, 'queued', $4, 'agent', null, 'proactive', null, '{}'::bigint[], $5, $6) returning ${RUN_COLUMNS}`,
-    [id, agent.id, agent.ownerId, c.seq, turn.revision, (!turn.cancelled && turn.redraft) || null],
+                                 caller_id, lane, asker_ids, call_seqs, agent_group_revision, friend_redraft, group_cause, origin_seq)
+     values ('reply', $1, $2, $3, 'queued', $4, $7, null, 'proactive', null, '{}'::bigint[], $5, $6, $8::jsonb, $9) returning ${RUN_COLUMNS}`,
+    [id, agent.id, agent.ownerId, c.seq, turn.revision, (!turn.cancelled && turn.redraft) || null,
+      cause?.writer === "person" ? "human" : cause?.writer ?? "agent", cause ? JSON.stringify(cause) : null,
+      cause?.writer === "notice" ? cause.seq : null],
   );
   await t.query("update agent_groups set turn_at = null where conversation_id = $1", [id]);
   return { queued: { ownerId: agent.ownerId, conversationId: id, run: toWireRun(made.rows[0]!) } };
@@ -311,7 +327,7 @@ export async function queueGroup(t: Tx, config: Config, id: string, now: Date | 
  */
 async function skipGroupHead(t: Tx, run: { conversationId: string; agentId: string }, revision: number): Promise<void> {
   await t.query(
-    `update agent_groups set waiting = waiting[2:], redraft = false,
+    `update agent_groups set waiting = waiting[2:], causes = causes - waiting[1]::text, redraft = false,
             turn_at = case when cardinality(waiting) > 1 then now() end
       where conversation_id = $1 and waiting[1] = $2 and revision = $3 and not fused and judge_at is null`,
     [run.conversationId, run.agentId, revision],
@@ -352,7 +368,7 @@ export async function groupWithheld(t: Tx, config: Config, run: { id: string; ag
  * lifts the fuse in its own transaction. */
 export async function groupPosted(t: Tx, config: Config, run: { conversationId: string; agentId: string }): Promise<StoredMessage | null> {
   const { rows } = await t.query<{ fused: boolean }>(
-    `update agent_groups set waiting = waiting[2:], turn_at = null, redraft = false,
+    `update agent_groups set waiting = waiting[2:], causes = causes - waiting[1]::text, turn_at = null, redraft = false,
        judge_at = now(), judge_reserved = false, fused = (
        select count(*) filter (where p.kind = 'agent') >= $2
        from (select sender_id from messages where conversation_id = $1 and kind = 'text' order by seq desc limit $2) recent
@@ -360,6 +376,6 @@ export async function groupPosted(t: Tx, config: Config, run: { conversationId: 
      where conversation_id = $1 returning fused`, [run.conversationId, config.friends.fuse],
   );
   if (!rows[0]?.fused) return null;
-  await t.query("update agent_groups set waiting = '{}', judge_at = null where conversation_id = $1", [run.conversationId]);
+  await t.query("update agent_groups set waiting = '{}', causes = '{}', judge_at = null where conversation_id = $1", [run.conversationId]);
   return appendSystem(t, run.conversationId, { event: "agent_group_fused", actorId: run.agentId, agentId: run.agentId });
 }

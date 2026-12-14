@@ -2436,7 +2436,7 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
     if (pair.friendChat || !config.friends?.groups) return pair;
     // A person speaking supersedes even a decision that has not come back yet. The group owns one draft, whoever was writing it.
     const reset = await t.query(
-      `update agent_groups set revision = revision + 1, waiting = '{}', fused = false, turn_at = null, redraft = false,
+      `update agent_groups set revision = revision + 1, waiting = '{}', causes = '{}', fused = false, turn_at = null, redraft = false,
               judge_at = now(), judge_reserved = false where conversation_id = $1`, [conversationId],
     );
     if (!reset.rowCount) return pair;

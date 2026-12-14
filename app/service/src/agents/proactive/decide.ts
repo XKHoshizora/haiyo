@@ -339,10 +339,19 @@ async function settle(t: Tx, j: Judged): Promise<Triggered> {
     if (!config.friends || await friendRoom(t, { ...config, friends: config.friends }, agent.ownerId)) return told;
     // One speaker in flight, no successors. Its post goes through groupPosted and is judged like any
     // other Agent's line. No timer is due for this turn: we are queueing it in this very transaction.
-    await t.query("update agent_groups set waiting = array[$2::uuid], turn_at = null, redraft = false where conversation_id = $1", [conversationId, agent.id]);
+    const cause = { seq, writer: "notice", why: "opening" };
+    await t.query(
+      "update agent_groups set waiting = array[$2::uuid], causes = $3::jsonb, turn_at = null, redraft = false where conversation_id = $1",
+      [conversationId, agent.id, JSON.stringify({ [agent.id]: cause })],
+    );
   }
   const run = await queueRun(t, agent, conversationId, seq, group ? "agent" : "human", { id: null, lane: "proactive" }, j.invitation ? null : [still.senderId], [], seq);
-  if (group) await t.query("update agent_runs set agent_group_revision = $2 where id = $1", [run.run.id, group.revision]);
+  if (group) {
+    await t.query(
+      `update agent_runs r set agent_group_revision = $2, group_cause = g.causes -> r.agent_id::text, triggered_by = 'notice'
+         from agent_groups g where r.id = $1 and g.conversation_id = r.conversation_id`, [run.run.id, group.revision],
+    );
+  }
   if (j.winner.p === null && j.invitation?.people) {
     // One draw under the same lock as the run and its surcharge. The ordinary worker already leaves a
     // queued run alone until not_before, across a restart too. Count from creation, never from the

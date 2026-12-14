@@ -452,7 +452,7 @@ interface RunState {
   /** Its owner asked it to stop while it ran (runs.ts `stopRun`). */
   stop_asked: boolean;
   /** Whose message called for it: a person's, or an Agent's (`agent_runs.triggered_by`; the web search's guard reads it). */
-  triggered_by: "human" | "agent";
+  triggered_by: "human" | "agent" | "notice";
   /**
    * A reply `告诉他们` queued (`whisper_id`): it answers nobody's call — what it covers is merely the group's latest message
    * when it was queued, anyone's — so `begin` holds none of it to the block rule; a call meanwhile waits behind it.
