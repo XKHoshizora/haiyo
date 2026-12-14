@@ -113,19 +113,22 @@ test("my own provider from one address: 检测接口 finds the stub's two interf
   await add.getByLabel("密钥", { exact: true }).fill(key);
 
   // One address, 检测接口: a word for every interface; the two the stub serves are ticked, each asked once with a model of its own
-  // (by its maker: the stub's Claude on Messages); Responses is asked too and refused; Gemini has no Google model to ask with.
+  // (by its maker: the stub's Claude on Messages). Even without a Google model, Gemini gets the listed chat model
+  // in its URL, so its 404 is a failed check just like the one on Responses. Neither interface should be ticked.
   await add.getByRole("button", { name: "检测接口", exact: true }).click();
-  await expect(add.locator(".detect-line")).toHaveText("OpenAI Chat Completions 检测通过 · OpenAI Responses 检测失败 · Anthropic Messages 检测通过 · Gemini API 未验证");
+  await expect(add.locator(".detect-line")).toHaveText("OpenAI Chat Completions 检测通过 · OpenAI Responses 检测失败 · Anthropic Messages 检测通过 · Gemini API 检测失败");
   await expect(add.getByRole("button", { name: /^各接口地址/ })).toContainText("OpenAI Chat Completions、Anthropic Messages");
   expect((await modelStub.probes()).sort()).toEqual([
     ["/v1/chat/completions", "stub-chat"],
     ["/v1/messages", "claude-sonnet-5-5"],
     ["/v1/responses", "stub-chat"],
+    ["/v1beta/models/stub-chat:generateContent", undefined],
   ]);
   const rows = await openInterfaces(add);
   await expect(rows.getByRole("checkbox", { name: "OpenAI Chat Completions", exact: true })).toBeChecked();
   await expect(rows.getByRole("checkbox", { name: "Anthropic Messages", exact: true })).toBeChecked();
   await expect(rows.getByRole("checkbox", { name: "OpenAI Responses", exact: true })).not.toBeChecked();
+  await expect(rows.getByRole("checkbox", { name: "Gemini API", exact: true })).not.toBeChecked();
   await expect(rows.getByRole("listitem").filter({ hasText: "OpenAI Responses" })).toContainText("检测失败，可手动勾选");
   await holdsWidths(page);
   await capture(page, "settings-providers-detected");
@@ -135,7 +138,7 @@ test("my own provider from one address: 检测接口 finds the stub's two interf
   await add.getByRole("button", { name: "保存并选择模型", exact: true }).click();
   await expect(editForm(page).getByRole("status").filter({ hasText: "已添加。请选择要使用的模型。" })).toBeVisible();
   // Detected already for exactly what was typed: the save did not ask again.
-  expect(await modelStub.probes()).toHaveLength(3);
+  expect(await modelStub.probes()).toHaveLength(4);
 
   // Added without models: 同步模型 opens by itself with the provider's own list, asked for with the key.
   const sync = page.getByRole("dialog", { name: `${name} 的模型（${STUB_MODELS.length}）` });
