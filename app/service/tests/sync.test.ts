@@ -1,8 +1,9 @@
 import net from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, befriend, cookieHeaderFrom, group, mailLink, signIn, signUp, type Actor } from "./helpers/actors.ts";
-import { PNG } from "./helpers/agents.ts";
+import { mustCreateAgent, PNG } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
+import { seedSocial } from "./helpers/social.ts";
 import { closeAllSockets, connect, issueTicket, listen, rawUpgrade, tryConnect, type Push } from "./helpers/ws.ts";
 
 const { app, db } = useApp();
@@ -613,6 +614,31 @@ describe("websocket pushes", () => {
     expect(sc.events.slice(0, at).filter((e) => e.type === "read")).toEqual([]);
     const syncC = (await sync(c)).json.conversations.find((x: any) => x.id === g);
     expect(syncC).not.toHaveProperty("peerReadSeq");
+  });
+
+  it.each(["group", "agent", "agent_social"])("reading a %s chat clears the reader's other session without telling anyone else", async (type) => {
+    const [a, b, c] = await people("alice", "bob", "carol");
+    const agent = await mustCreateAgent(app, a);
+    const id = type === "group" ? await group(app, a, "team", [b, c])
+      : type === "agent" ? agent.conversationId
+      : (await seedSocial(app, { owner: a, agentId: agent.id, visitor: b })).conversationId;
+    await bulk(id, type === "agent" ? agent.id : b.id, 1);
+    const seq = await lastSeq(id);
+    const phone = await connect(app, a);
+    const computer = await connect(app, await secondSession(a));
+    const peer = await connect(app, b);
+    expect((await markRead(a, id, seq)).status).toBe(200);
+    expect((await markRead(a, id, seq)).status).toBe(200);
+
+    // A later event on the same queue has passed all three sockets' fanout by the time we count. Even the observer in
+    // the social chat has two screens to keep together, and even its speaker has no business seeing that observer read.
+    app.deps.conversations.publish({ messages: [], conversations: [{ conversationId: id, principalIds: [a.id, b.id] }] }, app.log);
+    for (const socket of [phone, computer, peer]) {
+      await socket.waitFor((e) => (e.type === "conversation" || e.type === "gone") && e.id === id);
+      const reads = socket.events.filter((e) => e.type === "read" && e.conversationId === id);
+      expect(reads.length).toBe(socket === peer ? 0 : 1);
+      if (socket !== peer) expect(reads[0]?.seq === seq && reads[0]?.principalId === a.id).toBe(true);
+    }
   });
 
   it("the read position pushed for one reader never goes back, whatever order the marker announcements arrive in", async () => {

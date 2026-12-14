@@ -383,8 +383,9 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
       const me = await requirePrincipal(req);
       const marked = await markRead(db, me.id, req.params.id, req.body.seq);
       if (!marked) throw notFound();
-      // Only a direct chat shows the other side's read position, and only when it actually moved.
-      if (marked.type === "direct" && marked.readSeq > marked.previous) {
+      // Reading on one screen clears the reader's others too, even for a chat nobody else gets a receipt in. The hub
+      // decides who may hear of the move when it delivers it, under the membership then in force.
+      if (marked.readSeq > marked.previous) {
         reads.publish({ conversationId: req.params.id, principalId: me.id, seq: marked.readSeq }, req.log);
       }
       // The number on my phones' icon may be lower now: they are corrected a little later (push/notify.ts), all but this session's.
