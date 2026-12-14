@@ -149,6 +149,54 @@ it.each(kinds)("leaving my Agents in %s changes my seat once and I can watch the
   expect(await group(a, id)).toMatchObject({ myRole: "speaker", unread: 0, attentionAfterSeq: answered.lastSeq, seatVersion: watching.seatVersion + 1 });
 });
 
+it("an owner who joined an idle group can call their Agent and see one reply", async () => {
+  const { a, x, id } = await start("agent_social");
+  judge.answer(() => ({ hush: 0, ask_0: 1, "ask_*": 0 }));
+  expect((await say(a, id, `@${x.handle}`)).status).toBe(201);
+  await app.friends.idle();
+  expect((await db.query("select 1 from agent_groups where conversation_id = $1 and waiting[1] = $2", [id, x.id])).rowCount).toBe(1);
+  expect(await app.friends.tick()).toBe(1);
+  judge.answer(() => ({ "ask_*": 0, "reveals_*": 0 }));
+  gateway.reply("1");
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  await app.friends.idle();
+  expect((await db.query("select 1 from messages where conversation_id = $1 and sender_id = $2 and kind = 'text'", [id, x.id])).rowCount).toBe(1);
+});
+
+it.each(kinds)("a member can invite a friend watching %s without starting a new stay", async (kind) => {
+  const { a, b, id } = await start(kind);
+  if (kind === "group") expect((await leave(b, id, true)).status).toBe(200);
+  const stays = async () => (await db.query(
+    "select id, joined_seq, read_seq, left_seq from memberships where conversation_id = $1 and principal_id = $2", [id, b.id],
+  )).rows;
+  const before = await group(b, id);
+  expect(before.myRole).toBe("observer");
+  const original = await stays();
+  const pull = () => api(app, a, "POST", `/api/conversations/${id}/members`, { principalId: b.id });
+  expect((await pull()).status).toBe(201);
+  expect(await stays()).toEqual(original);
+  expect(await group(b, id)).toMatchObject({ myRole: "speaker", seatVersion: before.seatVersion + 1, attentionAfterSeq: before.lastSeq,
+    lastSeq: before.lastSeq + 1, unread: 0 });
+  const history = (await api(app, b, "GET", `/api/conversations/${id}/messages`)).json.messages;
+  expect(history.at(-1).system).toMatchObject({ event: "member_joined", actorId: a.id, principalId: b.id });
+  expect((await join(b, id)).status).toBe(200);
+  expect((await group(b, id)).lastSeq).toBe(before.lastSeq + 1);
+});
+
+it.each(kinds)("the notice in %s says I still watch through my Agent only when I stay", async (kind) => {
+  const { a, b, id } = await start(kind);
+  expect((await leave(a, id, true)).status).toBe(200);
+  const history = async () => (await api(app, b, "GET", `/api/conversations/${id}/messages`)).json.messages;
+  const notice = (await history()).at(-1);
+  expect(notice.system).toMatchObject({ event: "member_left", watching: true });
+  expect(notice.text.endsWith("不再是群成员，因 Agent 还在群里，仍可旁观")).toBe(true);
+  expect((await join(a, id)).status).toBe(200);
+  expect((await leave(a, id, false)).status).toBe(200);
+  const left = (await history()).findLast((m: { system?: { principalId: string } }) => m.system?.principalId === a.id);
+  expect(left.system.watching).toBeUndefined();
+  expect(left.text.includes("退出了群聊")).toBe(true);
+});
+
 it.each(kinds)("when I leave %s with my Agents only our stays end and the next owner takes over once", async (kind) => {
   const { a, b, x, y, z, id } = await start(kind);
   const before = await group(b, id);
