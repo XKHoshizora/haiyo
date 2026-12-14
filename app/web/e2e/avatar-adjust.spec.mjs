@@ -227,7 +227,7 @@ test("a group's avatar: the creator sets and removes it, a member sees it and ha
   const boProfile = bo.page.getByRole("region", { name: "群资料" });
   await expect(boProfile.locator(".profile-head .group-picture img")).toBeVisible();
   await boProfile.getByRole("tab", { name: "群设置" }).click();
-  await expect(boProfile.getByRole("button", { name: "退出本群" })).toBeVisible();
+  await expect(boProfile.getByRole("button", { name: "退出群聊", exact: true })).toBeVisible();
   for (const name of ["更换头像", "移除头像"]) await expect(boProfile.getByRole("button", { name })).toHaveCount(0);
   await expect(boProfile.getByLabel("选择头像图片")).toHaveCount(0);
   const refused = await bo.request.put(`/api/conversations/${groupId}/avatar`, { headers: { "content-type": "image/png" }, data: png(8, 8) });

@@ -541,11 +541,11 @@ test("the owner (the group's creator) leaves: the Agent leaves with them, both n
   await openChat(ann.page, title);
   const profile = await openMembers(ann.page, title);
   await profile.getByRole("tab", { name: "群设置" }).click();
-  await profile.getByRole("button", { name: "退出本群" }).click();
+  await profile.getByRole("button", { name: "退出群聊", exact: true }).click();
   const dialog = ann.page.getByRole("dialog", { name: `退出群聊「${title}」` });
-  await expect(dialog).toContainText("你的 Agent 会一起离开。");
+  await expect(dialog.getByRole("button", { name: "只有我退出，Agent 留下" })).toBeVisible();
   await shot(ann.page, "group-leave-with-agent");
-  await dialog.getByRole("button", { name: "确认退出" }).click();
+  await dialog.getByRole("button", { name: "我和我的 Agent 一起退出" }).click();
   await expect(ann.page.getByRole("status").filter({ hasText: "已退出群聊" })).toBeVisible();
 
   await expect(notices(boChat, `${agent.name}退出了群聊`)).toHaveCount(1);
