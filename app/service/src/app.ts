@@ -961,11 +961,16 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   // still has the same scheduler: even with Agent friendships off, a person can make a
   // group with their own Agents. The scheduler is closed and drained in either case.
   deps.proactive = overrides.proactive === undefined && !groupsOn(config) && (!deps.judge || !config.judge) ? null : proactive;
-  // All three entrances publish the committed notices. The invitation's last arrival is the latest
-  // message to judge, just like a person's unaddressed line. A newer line replaces the wait as usual.
-  if (proactive) deps.conversations.onMessages((messages) => {
+  // All three entrances publish the committed notices. One judgement per invitation, even if
+  // another follows at once. Announce a waiting opening's end separately: counting it among
+  // the runs a message called for would keep an unaddressed question out of the scheduler.
+  deps.conversations.onMessages((messages) => {
     for (const m of messages) {
-      if (m.kind === "system" && typeof m.body.agentsFrom === "number") proactive.noted(m.conversationId, m.seq, m.senderId, false, true);
+      if (m.kind === "system" && typeof m.body.agentsFrom === "number") proactive?.noted(m.conversationId, m.seq, m.senderId, false, true);
+      if (m.cancelledOpening) {
+        const { id, ownerId } = m.cancelledOpening;
+        agentPort.announce({ ownerId, conversationId: m.conversationId, run: { id, status: "cancelled", retryable: false } });
+      }
     }
   });
   // The memory counters (memory/stats.ts) count on the site's day and log through the app's logger.

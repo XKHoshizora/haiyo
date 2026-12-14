@@ -419,6 +419,8 @@ export interface MentionsRead {
 }
 
 export interface StoredMessage {
+  /** On the first words after creation only, for the run announcement after commit. Never part of the message on the wire. */
+  cancelledOpening?: { id: string; ownerId: string };
   /** Only on the just-inserted message, for the after-commit phone notification. Never in the body or on the wire. */
   alertSeats?: string[];
   /** `messages.id`, a bigint, as a string. Never exposed on the wire. */
@@ -525,15 +527,30 @@ export async function insertMessage(
   // anything, a person could already be watching instead of participating, on the very same stay.
   // Keep just the eligible membership ids on the event, in the insert's own statement. Phone ownership,
   // blocks, presence, the badge and what the alert may show are still read by the notifier.
-  const returning = countsForPush({ kind, body }) ? `${MESSAGE_COLUMNS}, ${currentAlertSeatsSql} as alert_seats` : MESSAGE_COLUMNS;
-  const { rows } = await t.query<MessageRow & { alert_seats?: string[] }>(
+  const columns = countsForPush({ kind, body }) ? `${MESSAGE_COLUMNS}, ${currentAlertSeatsSql} as alert_seats` : MESSAGE_COLUMNS;
+  // The first words, whoever wrote them, cost the maker's waiting opening its place. Release it
+  // under the same conversation lock, before even a mention can find the pair busy. The due time
+  // distinguishes it from an ordinary volunteer, the lane from a retry. Leave a claimed run to
+  // the worker. Only creation can have this wait, so there is at most one and no earlier surcharge
+  // to restore. A later stamp, quiet answers and the notice's own replay protection all stand.
+  const release = kind === "system" ? "" : `, cancelled as (
+       update agent_runs r set status = 'cancelled', finished_at = now() from next
+        where next.type = 'group' and r.conversation_id = $1 and r.status = 'queued'
+          and r.lane = 'proactive' and r.not_before is not null and r.origin_seq < next.seq
+        returning r.id, r.owner_id, r.agent_id, r.origin_seq
+     ), unstamped as (
+       update agent_group_state s set surcharge = 0, surcharge_at = null, surcharge_seq = null from cancelled c
+        where s.conversation_id = $1 and s.agent_id = c.agent_id and s.surcharge_seq = c.origin_seq
+     )`;
+  const returning = release ? `${columns}, (select jsonb_build_object('id', id, 'ownerId', owner_id) from cancelled) as cancelled_opening` : columns;
+  const { rows } = await t.query<MessageRow & { alert_seats?: string[]; cancelled_opening?: StoredMessage["cancelledOpening"] }>(
     // A person's send stores its request's fingerprint in the same statement (design 2026-12-01 §4.3); every other caller's text is unchanged.
     fingerprint === null
-      ? `with next as (update conversations set seq = seq + 1 where id = $1 returning seq)
+      ? `with next as (update conversations set seq = seq + 1 where id = $1 returning seq, type)${release}
      insert into messages as m (conversation_id, seq, sender_id, kind, body, client_txn, mentions, asks_agent)
      select $1, next.seq, $2, $3, $4::jsonb, $5, $6::jsonb, $7 from next
      returning ${returning}`
-      : `with next as (update conversations set seq = seq + 1 where id = $1 returning seq)
+      : `with next as (update conversations set seq = seq + 1 where id = $1 returning seq, type)${release}
      insert into messages as m (conversation_id, seq, sender_id, kind, body, client_txn, mentions, asks_agent, client_fingerprint)
      select $1, next.seq, $2, $3, $4::jsonb, $5, $6::jsonb, $7, $8 from next
      returning ${returning}`,
@@ -541,6 +558,7 @@ export async function insertMessage(
   );
   if (!rows[0]) throw new Error(`insertMessage: conversation ${conversationId} does not exist`);
   const message = toStored(rows[0]);
+  if (rows[0].cancelled_opening) message.cancelledOpening = rows[0].cancelled_opening;
   if (rows[0].alert_seats) message.alertSeats = rows[0].alert_seats;
   return message;
 }

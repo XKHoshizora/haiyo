@@ -10,7 +10,7 @@ import type { StoredMessage } from "../../messages/model.ts";
 import { count } from "../../memory/stats.ts";
 import { friendSpent, othersAdmissible, othersReached } from "../../metering/others.ts";
 import { friendRoom } from "../friends/turns.ts";
-import { noneTriggered, overLaneLimit, queueRun, toldSince, type RunLimits, type Triggered } from "../runs.ts";
+import { CANCELLED_OPENING, noneTriggered, overLaneLimit, queueRun, toldSince, type RunLimits, type Triggered } from "../runs.ts";
 import { lockAgent, type AgentRow } from "../store.ts";
 import { judgeable, judgedAgentIds, mayAnswerUnasked, NOBODY, optionsFor, PICK, quietKey, requestFor, type Flaggable, type JudgeRequest, type Option } from "./candidates.ts";
 import { listenersFor, writeFlags, type MemoryFlag } from "./listeners.ts";
@@ -430,7 +430,8 @@ async function whyNot(
   const fuse = await t.query<{ recent: number; hour: number }>(
     `select count(*) filter (where created_at > now() - make_interval(secs => $3))::int as recent, count(*)::int as hour
        from agent_runs
-      where agent_id = $1 and conversation_id = $2 and purpose = 'reply' and lane = 'proactive' and created_at > now() - interval '1 hour'`,
+      where agent_id = $1 and conversation_id = $2 and purpose = 'reply' and lane = 'proactive'
+        and not (${CANCELLED_OPENING}) and created_at > now() - interval '1 hour'`,
     [agent.id, conversationId, P.fuse.perSeconds],
   );
   if (fuse.rows[0]!.recent > 0 || fuse.rows[0]!.hour >= P.fuse.perHour) return "fuse";

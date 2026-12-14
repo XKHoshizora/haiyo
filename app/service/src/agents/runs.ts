@@ -496,12 +496,16 @@ export type RunLimits = Pick<
  */
 const STARTED_LAST_MINUTE = "purpose = 'reply' and created_at > now() - interval '1 minute' and error is distinct from 'rate_limited' and (error is distinct from 'owner_spoke' or admitted_at is not null)";
 
+/** A waiting opening that gave way before admission started no reply. Otherwise the very next
+ * message could find the Agent free but still lose it to the owner's minute or the proactive fuse. */
+export const CANCELLED_OPENING = "lane = 'proactive' and not_before is not null and status = 'cancelled' and admitted_at is null";
+
 /**
  * `STARTED_LAST_MINUTE` as an owner's minute counts it (`startedLastMinute`): not a reply whose model was not there to
  * call either (`model_gone`) — it called nothing and spent nothing of the owner's, so calls on an Agent whose model is gone
  * cannot crowd out calls on the owner's other Agents. A caller's own minute counts it (`calledLastMinute`).
  */
-const OWNER_STARTED_LAST_MINUTE = `${STARTED_LAST_MINUTE} and error is distinct from 'model_gone'`;
+const OWNER_STARTED_LAST_MINUTE = `${STARTED_LAST_MINUTE} and error is distinct from 'model_gone' and not (${CANCELLED_OPENING})`;
 
 /**
  * Replies `ownerId` has started in the last minute in one lane: their own (`own`, `agentRunsPerMinute`), or else
@@ -1668,20 +1672,6 @@ async function reachAgents(
     }
     const ask = decided;
     if (looked && (await refusedByOthersLimit(t, conversationId, [seq], agent, by.lane, told, config, by.id))) continue;
-    // Someone just called this Agent. A waiting opening has lost its occasion, and must not
-    // make that caller wait out the rest of its minute or three. The pair's run is already
-    // locked. Give way only while still queued with a due time: an ordinary volunteer has
-    // none, and a worker that already claimed the opening checks the silence itself.
-    if (pair.active?.caller.lane === "proactive" && !pair.waiting) {
-      const cancelled = await t.query<RunRow>(
-        `update agent_runs as r set status = 'cancelled', finished_at = now()
-          where r.id = $1 and r.status = 'queued' and r.not_before is not null returning ${RUN_COLUMNS}`, [pair.active.id],
-      );
-      if (cancelled.rows[0]) {
-        out.runs.push({ ownerId: agent.ownerId, conversationId, run: toWireRun(cancelled.rows[0]) });
-        pair.active = null;
-      }
-    }
     const idle = pair.active === null && pair.waiting === 0;
     if (by.lane !== "own") {
       // The 留言 a caller made count in their minute only on an external Agent's call: an in-site Agent's call reads what it always read.
