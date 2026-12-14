@@ -411,7 +411,10 @@ describe("one provider, several interfaces: what the owner reads (§9)", () => {
   });
 
   it("detection words and the line for an interface that gave no list", () => {
-    expect(DETECTION_WORDS).toEqual({ present: "已检测到", not_detected: "未检测到", key_refused: "密钥被拒绝", blocked: "地址被阻止" });
+    expect(DETECTION_WORDS).toMatchObject({ recent: "最近调用成功", present: "检测通过", not_detected: "未验证", failed: "检测失败", key_refused: "检测失败（密钥被拒绝）", blocked: "检测失败（地址被阻止）" });
+    const from = { protocol: "anthropic", url: "https://relay.example/one/v1/messages" };
+    const to = { protocol: "anthropic", url: "https://relay.example/two/v1/messages", state: "recent" };
+    expect(routeChangeText([{ agents: [{ name: "A" }], model: "M", from, to }])).toContain(`${from.url} → Anthropic Messages · ${to.url}（最近调用成功）`);
     expect(unlistedText("gemini")).toBe("Gemini API 没有给出模型列表。");
     expect(unlistedText("openai_chat")).toBe("OpenAI Chat Completions 没有给出模型列表。");
   });

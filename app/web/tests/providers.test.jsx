@@ -1955,13 +1955,13 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
       await click(inMain().getByRole("button", { name: "检测接口" }));
       expect(detectInterfaces).toHaveBeenCalledTimes(1);
       expect(detectInterfaces).toHaveBeenCalledWith({ baseUrl: "https://relay.example/v1", apiKey: KEY });
-      expect(detectLine()).toBe("OpenAI Chat Completions 已检测到 · OpenAI Responses 已检测到 · Anthropic Messages 已检测到 · Gemini API 未检测到");
+      expect(detectLine()).toBe("OpenAI Chat Completions 检测通过 · OpenAI Responses 检测通过 · Anthropic Messages 检测通过 · Gemini API 未验证");
       // Folded, it names what is ticked.
       expect(interfacesButton().getAttribute("aria-expanded")).toBe("false");
       expect(interfacesButton().textContent).toBe("各接口地址 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages");
       await openInterfaces();
       expect(ticks()).toEqual([true, true, true, false]);
-      expect(interfaceRow("Gemini API").textContent).toContain("未检测到，可手动勾选");
+      expect(interfaceRow("Gemini API").textContent).toContain("未验证，可手动勾选");
       // The key stays in its field (for the save), and nowhere else.
       expect(keyBox().value).toBe(KEY);
       expect(document.documentElement.outerHTML).not.toContain(KEY);
@@ -1976,7 +1976,7 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
       const detectInterfaces = vi.fn(async () => detected("key_refused", "key_refused", "blocked", "not_detected"));
       await start({ detectInterfaces });
       await click(inMain().getByRole("button", { name: "检测接口" }));
-      expect(detectLine()).toBe("OpenAI Chat Completions 密钥被拒绝 · OpenAI Responses 密钥被拒绝 · Anthropic Messages 地址被阻止 · Gemini API 未检测到");
+      expect(detectLine()).toBe("OpenAI Chat Completions 检测失败（密钥被拒绝） · OpenAI Responses 检测失败（密钥被拒绝） · Anthropic Messages 检测失败（地址被阻止） · Gemini API 未验证");
       expect(interfacesButton().textContent).toBe("各接口地址");
     });
 
@@ -2052,13 +2052,28 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
     });
   });
 
+  it("a recent reply on the current address survives a missing probe candidate, and an edited address has no such history", async () => {
+    const provider = relayOf({ models: [m("deepseek-chat", { via: "anthropic", basis: "kept", interface: "anthropic", interfaceBy: "kept", replied: ["anthropic"] })] });
+    const detectProviderInterfaces = vi.fn(async () => detected("present", "failed", "not_detected", "not_detected"));
+    await openEdit(provider, { detectProviderInterfaces });
+    await openInterfaces();
+    expect(interfaceRow("Anthropic Messages").textContent).toContain("最近调用成功");
+    expect(interfaceRow("OpenAI Chat Completions").textContent).toContain("未验证");
+    expect(modelRow("deepseek-chat").querySelector(".model-route").textContent).toContain("原来的接口");
+    await click(inMain().getByRole("button", { name: "检测接口" }));
+    expect(detectLine()).toBe("OpenAI Chat Completions 检测通过 · OpenAI Responses 检测失败 · Anthropic Messages 最近调用成功 · Gemini API 未验证");
+    type("地址", "https://relay.example/other");
+    expect(interfaceRow("Anthropic Messages").textContent).toContain("未验证");
+    expect(interfaceRow("Anthropic Messages").textContent).not.toContain("最近调用成功");
+  });
+
   it("editing, 检测接口 asks with the saved key (only an address typed over the saved one is sent), or with a new key typed; it ticks nothing", async () => {
     const detectProviderInterfaces = vi.fn(async () => detected("present", "not_detected", "present", "blocked"));
     const app = await openEdit(relayOf(), { detectProviderInterfaces });
     await click(inMain().getByRole("button", { name: "检测接口" }));
     expect(detectProviderInterfaces.mock.calls[0][0]).toBe(P1);
     expect(detectProviderInterfaces.mock.calls[0][1]).toBeUndefined();
-    expect(detectLine()).toBe("OpenAI Chat Completions 已检测到 · OpenAI Responses 未检测到 · Anthropic Messages 已检测到 · Gemini API 地址被阻止");
+    expect(detectLine()).toBe("OpenAI Chat Completions 检测通过 · OpenAI Responses 未验证 · Anthropic Messages 检测通过 · Gemini API 检测失败（地址被阻止）");
     await openInterfaces();
     expect(ticks()).toEqual([false, false, true, false]);
     type("地址", "https://relay.example/api/v3");
@@ -2221,8 +2236,8 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
   });
 
   describe("route_change: the one question before a save that sends a live Agent's turns elsewhere", () => {
-    const CHANGES = [{ model: "gpt-6-sol", agents: [{ id: AG1, name: "Sol" }], from: { protocol: "anthropic", origin: RELAY }, to: { protocol: "openai_chat", origin: RELAY } }];
-    const QUESTION = "保存后，下面的 Agent 之后的对话会发到新的接口或地址：Sol（gpt-6-sol）：Anthropic Messages · relay.example → OpenAI Chat Completions · relay.example。确定保存吗？";
+    const CHANGES = [{ model: "gpt-6-sol", agents: [{ id: AG1, name: "Sol" }], from: { protocol: "anthropic", url: `${RELAY}/v1/messages` }, to: { protocol: "openai_chat", url: `${RELAY}/v1/chat/completions`, state: "unverified" } }];
+    const QUESTION = "保存后，下面的 Agent 之后的对话会发到新的接口或地址：Sol（gpt-6-sol）：Anthropic Messages · https://relay.example/v1/messages → OpenAI Chat Completions · https://relay.example/v1/chat/completions（未验证）。确定保存吗？";
     const refusingOnce = () => {
       const patchProvider = vi.fn(async (_id, patch) => ({ ...relayOf({ endpoints: [ep("openai_chat"), ep("anthropic")] }), ...(patch.apiKey ? { keyLast4: patch.apiKey.slice(-4) } : {}) }));
       patchProvider.mockRejectedValueOnce(apiError(409, "route_change", null, { changes: CHANGES }));
@@ -2894,7 +2909,7 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
         expect(said).not.toContain("稍后");
       });
 
-      it("no interface answered at all (no status anywhere: the list could not be read): said as that, with the next step, not as four plain 未检测到", async () => {
+      it("no interface answered at all (no status anywhere: the list could not be read): said as that, with the next step, not as four plain 未验证", async () => {
         const app = await startAdding({ detectInterfaces: vi.fn(async () => structuredClone(silent)) });
         await click(inMain().getByRole("button", { name: "检测接口" }));
         expect(inMain().getByRole("alert").textContent).toBe(NO_ANSWER);
@@ -2986,11 +3001,11 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
       await click(inMain().getByRole("button", { name: "检测接口" }));
       expect(detectProviderInterfaces).toHaveBeenLastCalledWith(P1, { overrides: [{ protocol: "anthropic", baseUrl: null }] });
       expect(addressOf("Anthropic Messages")).toBe("https://other.example/custom/messages");
-      expect(interfaceRow("Anthropic Messages").textContent).not.toContain("已检测到");
-      expect(interfaceRow("Gemini API").textContent).toContain("已检测到");
+      expect(interfaceRow("Anthropic Messages").textContent).not.toContain("检测通过");
+      expect(interfaceRow("Gemini API").textContent).toContain("检测通过");
       // Ticked again after the detection: still not asked at its own address.
       await click(interfaceBox("Anthropic Messages"));
-      expect(interfaceRow("Anthropic Messages").textContent).not.toContain("已检测到");
+      expect(interfaceRow("Anthropic Messages").textContent).not.toContain("检测通过");
     });
 
     // The migration could append a version to an address already at the old field's limit. The service still knows that
