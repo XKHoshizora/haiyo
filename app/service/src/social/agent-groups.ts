@@ -4,7 +4,7 @@ import { z } from "zod";
 import { announceEnded, type EndedRuns } from "../agents/group-leave.ts";
 import { stopRunsIn } from "../agents/runs.ts";
 import type { Change } from "../conversations/events.ts";
-import { currentMembers, isAgentGroup, lockConversation, MAX_GROUP_MEMBERS } from "../conversations/store.ts";
+import { currentMembers, isAgentGroup, lockConversation, MAX_GROUP_MEMBERS, watcherLeavingWith } from "../conversations/store.ts";
 import { appendSystem } from "../conversations/system.ts";
 import type { Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
@@ -42,7 +42,7 @@ async function lockWatchedGroup(t: Tx, id: string, actor: string, action: "join"
   const owners = all.filter((m) => m.kind === "human").map((m) => m.principalId);
   const me = all.find((m) => m.principalId === actor && m.kind === "human");
   if (!me) throw notFound();
-  return { c, me, owners, agents: all.filter((m) => m.kind === "agent"), speakers: all.filter((m) => m.role === "speaker").length };
+  return { c, me, all, owners, agents: all.filter((m) => m.kind === "agent"), speakers: all.filter((m) => m.role === "speaker").length };
 }
 
 /** At creation and when I join for myself, check the whole audience, including owners who only watch.
@@ -235,27 +235,31 @@ async function pauseGroupMember(t: Tx, actor: string, id: string, agentId: strin
 }
 
 /** Conversation, group, run, then the stays protected by that conversation. Leaving and removal differ only in authority
- * and in the notice. A maker owning several Agents passes the group on only with the last one, in join order. */
-async function removeGroupMember(t: Tx, actor: string, id: string, agentId: string): Promise<Changed> {
-  const { c, owners, agents } = await lockWatchedGroup(t, id, actor);
+ * and in the notice. Taking out one Agent can end a watcher's stay. Only an explicit choice to
+ * leave together ends a speaker's too, at the last withdrawal and under the same lock. */
+async function removeGroupMember(t: Tx, actor: string, id: string, agentId: string, together = false): Promise<Changed> {
+  const { c, all, owners, agents } = await lockWatchedGroup(t, id, actor);
   const member = agents.find((m) => m.principalId === agentId);
   if (!member) throw notFound();
   if (member.ownerId !== actor && actor !== c.creatorId) throw forbidden();
   const rest = agents.filter((m) => m !== member);
-  const last = !rest.some((m) => m.ownerId === member.ownerId);
-  const next = last && member.ownerId === c.creatorId ? rest[0]?.ownerId ?? null : null;
+  const personLeft = together && !rest.some((m) => m.ownerId === actor) ? actor : watcherLeavingWith(all, agentId);
+  // A person who joined may outstay every Agent. Keep the usual succession among the
+  // remaining Agents' owners, falling back to a remaining person when there are no Agents.
+  const people = owners.filter((owner) => owner !== personLeft);
+  const next = personLeft === c.creatorId ? rest[0]?.ownerId ?? people[0] ?? null : null;
   const result = await changeAudience(t, id, agents.map((m) => m.principalId), owners, agentId);
-  if (last && member.ownerId && result.conversations[0]) result.conversations[0].seatChanged = [member.ownerId];
+  if (personLeft && result.conversations[0]) result.conversations[0].seatChanged = [personLeft];
   const notice = await appendSystem(t, id, member.ownerId === actor
     ? { event: "member_left", actorId: actor, principalId: agentId, newCreatorId: next }
     : { event: "member_removed", actorId: actor, principalId: agentId });
   await t.query(
     `update memberships set left_seq = $3
       where conversation_id = $1 and principal_id = any($2::uuid[]) and left_seq is null`,
-    [id, last ? [agentId, member.ownerId] : [agentId], notice.seq],
+    [id, personLeft ? [agentId, personLeft] : [agentId], notice.seq],
   );
   if (next) await t.query("update conversations set creator_id = $2 where id = $1", [id, next]);
-  if (!rest.length) await t.query("update conversations set closed_at = now() where id = $1", [id]);
+  if (!rest.length && !people.length) await t.query("update conversations set closed_at = now() where id = $1", [id]);
   result.messages.push(notice);
   return result;
 }
@@ -282,13 +286,13 @@ export async function lockGroupsForDeletion(t: Tx, who: Leaving): Promise<string
 
 /** After lockGroupsForDeletion, the dedicated conversation, Agent and friendships: take the groups and their runs.
  * The conversations are already locked. Re-read the stays, since a withdrawal could have won before we got the locks.
- * Omitting agentId takes all this owner's Agents out, with the observer leaving once on the last one. */
+ * Omitting agentId means the person explicitly chose to leave with all their Agents. */
 export async function leaveAgentGroups(t: Tx, who: Leaving, conversations: readonly string[]): Promise<Changed[]> {
   const changes: Changed[] = [];
   for (const id of conversations) {
     for (const member of await currentMembers(t, id)) {
       if (member.ownerId === who.ownerId && (!who.agentId || who.agentId === member.principalId)) {
-        changes.push(await removeGroupMember(t, who.ownerId, id, member.principalId));
+        changes.push(await removeGroupMember(t, who.ownerId, id, member.principalId, who.agentId === undefined));
       }
     }
   }

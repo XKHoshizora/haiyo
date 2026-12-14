@@ -1,4 +1,4 @@
-import { endRunsInGroup, type EndedRuns } from "../agents/group-leave.ts";
+import { departure, endRunsInGroup, endStays, type EndedRuns } from "../agents/group-leave.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { StoredMessage } from "../messages/model.ts";
@@ -15,13 +15,13 @@ import {
   isAgentGroup,
   lockConversation,
   peekConversation,
+  watcherLeavingWith,
   type ConversationRow,
   type Membership,
 } from "./store.ts";
 import { appendSystem } from "./system.ts";
 import { expireOnLeave, type Whisper } from "../whispers/store.ts";
 import { forgetSummaries } from "../agents/summary/store.ts";
-import { holdBlob } from "../attachments/pending.ts";
 
 const forbidden = () => new AppError(403, "forbidden");
 
@@ -249,8 +249,10 @@ export async function removeMember(
     }
   }
   const out = new Set([targetId, ...along.map((m) => m.principalId)]);
-  const people = members.filter((m) => m.kind === "human" && !out.has(m.principalId));
-  const newCreatorId = targetId === conversation.creatorId ? (people[0]?.principalId ?? null) : null;
+  const personLeft = agent ? watcherLeavingWith(members, targetId) : targetId;
+  if (personLeft) out.add(personLeft);
+  const stays = departure(conversation, members, personLeft);
+  const { newCreatorId } = stays;
 
   const messages: StoredMessage[] = [];
   for (const m of along) {
@@ -261,25 +263,12 @@ export async function removeMember(
   const notice = await appendSystem(
     t,
     conversationId,
-    leaving
-      ? { event: "member_left", actorId, principalId: actorId, newCreatorId }
+    leaving || (agent && personLeft === actorId)
+      ? { event: "member_left", actorId, principalId: targetId, newCreatorId }
       : { event: "member_removed", actorId, principalId: targetId },
   );
-  await t.query("update memberships set left_seq = $2 where id = $1", [targetMembership.id, notice.seq]);
+  const droppedAvatar = await endStays(t, conversationId, targetId, notice.seq, stays);
   messages.push(notice);
-  if (newCreatorId) await t.query("update conversations set creator_id = $2 where id = $1", [conversationId, newCreatorId]);
-  // A group that closes keeps no avatar: nobody can read it any more, and a referenced blob is never swept. Its key is held
-  // here and the route deletes the blob after commit (as `dropAvatar` does).
-  let droppedAvatar: string | null = null;
-  if (people.length === 0) {
-    const { rows } = await t.query<{ avatar_key: string | null }>("select avatar_key from conversations where id = $1", [conversationId]);
-    droppedAvatar = rows[0]?.avatar_key ?? null;
-    await t.query(
-      "update conversations set closed_at = now(), avatar_key = null, avatar_version = avatar_version + (avatar_key is not null)::int where id = $1",
-      [conversationId],
-    );
-    if (droppedAvatar) await holdBlob(t, droppedAvatar);
-  }
   const ended = await endRunsInGroup(t, conversationId, agent ? [targetId] : along.map((m) => m.principalId));
   // The whispers there of whoever left, and about the Agents that left, expire (src/whispers/): pushed to their owners after commit.
   const whispers = await expireOnLeave(t, conversationId, [...out]);
@@ -291,11 +280,11 @@ export async function removeMember(
   return {
     change: {
       messages,
-      conversations: [{ conversationId, principalIds: members.map((m) => m.principalId), ...(agent ? {} : { seatChanged: [targetMembership.principalId] }) }],
+      conversations: [{ conversationId, principalIds: members.map((m) => m.principalId), ...(personLeft ? { seatChanged: [personLeft] } : {}) }],
     },
     ended,
     whispers,
-    personLeft: agent ? null : targetId,
+    personLeft,
     droppedAvatar,
   };
 }

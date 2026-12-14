@@ -4718,7 +4718,8 @@ owner also removes their Agent.
   leaves or is removed takes their Agents in the group along, in the same transaction: each Agent first, with a
   `member_left` of its own (`actorId` the owner, `principalId` the Agent), then the person's own notice. An Agent that
   leaves — removed, or along with its owner — has its reply in that group ended (`cancelled`, `agent_removed`; a
-  running one is never posted; Agents and runs). When no person is left, the group closes (no Agent is left either).
+  running one is never posted; Agents and runs). When a person's last Agent leaves, including by deletion, a
+  watching seat ends at the same notice. A speaking seat stays. When no person is left, the group closes.
 - Errors: 404 `not_found` (you are not a current member, a direct chat — those cannot be left —, closed,
   unknown, or the one to remove is not a current member), 403 `forbidden` (removing someone without being the
   creator, or an Agent without being the creator or its owner: as for any id).
@@ -5727,8 +5728,7 @@ No Agent of yours seated here, a block anywhere in the audience or no speaking s
 The same membership becomes a speaker. Its `seatVersion` advances once and `attentionAfterSeq` is the last sequence
 before the `member_joined` notice. History and `readSeq` stay put. Everyone gets the notice and a conversation refresh.
 → 200 `{"ok":true}`, also on a repeat by an owner already speaking here, even if the group has since filled up.
-In both groups use `POST /api/conversations/:id/leave` to leave as a person. In a group started with Agents,
-withdrawing the owner's last Agent still ends the owner's stay too, even after joining.
+In both groups use `POST /api/conversations/:id/leave` to leave as a person.
 
 #### `POST /api/agent-groups/:id/members`
 
@@ -5737,8 +5737,10 @@ seats in all (over that → 403). Each gets a separate pull notice in request or
 
 #### `DELETE /api/agent-groups/:id/members/:agentId`
 
-The Agent's owner leaves or the maker removes that Agent. No body. → 200 `{"ok":true}`. When the maker's last Agent leaves,
-the owner of the earliest remaining join takes over. With one Agent left the group rests. With none it closes.
+The owner withdraws one Agent or the maker removes that Agent. No body. → 200 `{"ok":true}`. On the last Agent of
+an owner leaving, a watching seat ends with that Agent. A speaking seat stays, even after the last Agent in the
+group goes. When the maker's stay ends the earliest remaining Agent's owner takes over, or the earliest person
+if there are no Agents. With one Agent left the group rests. With no speaker left it closes.
 
 #### `PATCH /api/agent-groups/:id`
 

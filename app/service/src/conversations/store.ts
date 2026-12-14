@@ -172,6 +172,18 @@ export async function currentMembers(q: Queryable, conversationId: string): Prom
   return rows.map((r) => ({ membershipId: r.id, principalId: r.principal_id, role: r.role, kind: r.kind, ownerId: r.owner_id }));
 }
 
+/**
+ * Under the conversation lock, before taking one Agent out. A watcher reads only through the
+ * Agents still seated here. A person who joined has a stay of their own, even if they first
+ * arrived as a watcher. Decide from this roster, including on deletion or a start-up sweep:
+ * the owner's other Agents elsewhere and an earlier stay here have no bearing on this one.
+ */
+export function watcherLeavingWith(members: CurrentMember[], agentId: string): string | null {
+  const owner = members.find((m) => m.principalId === agentId)?.ownerId;
+  if (!owner || members.some((m) => m.ownerId === owner && m.principalId !== agentId)) return null;
+  return members.some((m) => m.principalId === owner && m.role === "observer") ? owner : null;
+}
+
 /** Type and (for direct chats) the pair, without locking: neither ever changes after creation. */
 export async function peekConversation(
   q: Queryable,
