@@ -30,7 +30,10 @@ const routed = (name: string) => {
   const route = modelRoute({ name }, ONE_CHAT);
   return { via: route.via, basis: route.basis };
 };
-const model = (name: string, over: Record<string, unknown> = {}) => ({ name, vision: false, pdf: false, reasoning: false, effectiveContextTokens: over.contextTokens ?? modelHints(name).contextTokens ?? 131000, ...routed(name), ...over });
+const model = (name: string, over: Record<string, unknown> = {}) => {
+  const { vision, pdf, reasoning, contextTokens } = modelHints(name);
+  return { name, automaticAbilities: { vision, pdf, reasoning }, effectiveContextTokens: over.contextTokens ?? contextTokens ?? 131000, ...routed(name), ...over };
+};
 /** A test's answer without the interface it names (design §10: the test's answers carry `protocol`; the list's do not). */
 const withoutProtocol = ({ protocol: _, ...rest }: Record<string, unknown>) => rest;
 const useModel = (providerId: string, name: string) => ({ source: "provider", providerId, model: name });
@@ -75,7 +78,7 @@ describe("creating and reading providers", () => {
       apiKey: "sk-live-abcdef-WXYZ1234",
       // The view adds how each is called and the size a call would get today. Only a size the
       // owner chose belongs in storage: keep contextTokens in this comparison for the second model.
-      models: res.json.models.map(({ via: _via, basis: _basis, effectiveContextTokens: _effective, ...stored }: Record<string, unknown>) => stored),
+      models: res.json.models.map(({ via: _via, basis: _basis, effectiveContextTokens: _effective, automaticAbilities: _automatic, ...stored }: Record<string, unknown>) => stored),
       // Its one interface, following its main address, and where the key may go (design 2026-12-04 §2).
       interfaces: { baseUrl: "https://api.example.com", baseAsTyped: false, endpoints: [{ protocol: "openai_chat", baseUrl: null }] },
       keyOrigins: ["https://api.example.com"],
@@ -126,7 +129,7 @@ describe("creating and reading providers", () => {
       { models: [{ name: "m", vision: "yes" }] },
       { models: [{ name: "m", extra: 1 }] },
       { models: "m1,m2" },
-      // reasoningLevels: distinct levels above none, in order, only on a model that reasons.
+      // reasoningLevels: distinct levels above none, in order. Each choice is independent.
       { models: [{ name: "m", reasoning: true, reasoningLevels: ["high", "low"] }] },
       { models: [{ name: "m", reasoning: true, reasoningLevels: ["low", "low"] }] },
       { models: [{ name: "m", reasoning: true, reasoningLevels: ["none", "low"] }] },
@@ -134,8 +137,7 @@ describe("creating and reading providers", () => {
       { models: [{ name: "m", reasoning: true, reasoningLevels: ["turbo"] }] },
       { models: [{ name: "m", reasoning: true, reasoningLevels: [] }] },
       { models: [{ name: "m", reasoning: true, reasoningLevels: "low" }] },
-      { models: [{ name: "m", reasoning: false, reasoningLevels: ["low"] }] },
-      { models: [{ name: "m", reasoningLevels: ["low"] }] },
+      { models: [{ name: "m", automaticAbilities: { vision: true, pdf: true, reasoning: true } }] },
       { keyLast4: "1234" },
       { ownerId: owner.id },
     ];
@@ -466,6 +468,37 @@ describe("testing the connection", () => {
 });
 
 describe("refreshing the model list", () => {
+  it("adding and refreshing models leave the four choices blank even when the catalogue has no answers", async () => {
+    const owner = await signUp(app, "automatic");
+    const p = await mustCreate(owner, { baseUrl: stub.baseUrl(), models: [{ name: "gpt-5.1" }, { name: "unlisted-a" }] });
+    const choices = async () => {
+      const { rows } = await db.query("select models from providers where id = $1", [p.id]);
+      return rows[0].models.map((m: Record<string, unknown>) => Object.keys(m).filter((k) => ["vision", "pdf", "reasoning", "reasoningLevels"].includes(k)));
+    };
+    expect(await choices()).toEqual([[], []]);
+    expect(p.models[0]).toMatchObject({ automaticAbilities: { vision: true, pdf: false, reasoning: true }, reportedLevels: ["low", "medium", "high"] });
+    expect(p.models[1].automaticAbilities).toEqual({ vision: false, pdf: false, reasoning: false });
+    stub.answer(() => ({ status: 200, body: JSON.stringify({ data: [{ id: "gpt-6-sol" }, { id: "unlisted-b" }] }) }));
+    const refresh = await api(app, owner, "POST", `/api/providers/${p.id}/models/refresh`);
+    expect(refresh.status).toBe(200);
+    expect(await choices()).toEqual([[], [], [], []]);
+    expect(refresh.json.provider.models[2].automaticAbilities.reasoning).toBe(true);
+  });
+
+  it("each explicit choice survives a read even when equal and returning to automatic removes just that choice", async () => {
+    const owner = await signUp(app, "choices");
+    const name = "gpt-5.1";
+    const chosen = { name, vision: true, pdf: false, reasoning: true, reasoningLevels: ["low", "medium", "high"] };
+    const p = await mustCreate(owner, { models: [chosen] });
+    const read = async () => (await db.query("select models from providers where id = $1", [p.id])).rows[0].models[0];
+    expect(await read()).toEqual(chosen);
+    const edit = (entry: object) => api(app, owner, "PATCH", `/api/providers/${p.id}`, { models: [entry] });
+    for (const next of [{ name, reasoningLevels: ["high"] }, { name, reasoning: false, reasoningLevels: ["high"] }, { name }]) {
+      expect((await edit(next)).status).toBe(200);
+      expect(await read()).toEqual(next);
+    }
+  });
+
   it("merges the names the provider lists into models, keeping the flags of the ones already there", async () => {
     const owner = await signUp(app, "rita");
     const p = await mustCreate(owner, { baseUrl: stub.baseUrl(), models: [{ name: "keep", reasoning: true, vision: true, contextTokens: 50000 }] });
