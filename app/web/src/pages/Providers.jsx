@@ -1282,9 +1282,13 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     return answer?.result === "not_detected" && answer.upstreamStatus !== undefined ? "failed" : answer?.result ?? "not_detected";
   };
   const detectedFor = (p) => {
+    // A refusal today matters even where a real call once succeeded. Only a probe with no candidate
+    // tells us nothing new: in that case the earlier reply still describes this address and key.
+    const result = probeFor(p);
+    if (result !== "not_detected") return result;
     const endpoint = saved.find((e) => e.protocol === p);
     if (!key.given && endpoint && endpoint.baseUrl === rowAddress(p) && provider.models.some((m) => m.replied?.includes(p))) return "recent";
-    return probeFor(p);
+    return result;
   };
 
   /**
