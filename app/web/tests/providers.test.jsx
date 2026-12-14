@@ -1092,6 +1092,35 @@ describe("the models of a provider", () => {
     });
   });
 
+  it("a typed model waits for its automatic levels before the owner can change them", async () => {
+    const provider = providerOf(P1, { protocol: "openai_chat", models: [] });
+    const app = await openEdit({ providers: [provider] });
+    const name = "gpt-5.1";
+    type("模型名称", name);
+    await click(inMain().getByRole("button", { name: "添加模型" }));
+    const row = () => within(modelRow(name));
+    const levels = () => row().getByRole("group", { name: `思考档位：${name}` });
+    await click(row().getByRole("button", { name: /高级/ }));
+    fireEvent.change(row().getByLabelText("支持思考"), { target: { value: "true" } });
+    // Chat Completions would tick 很高. Unticking one of the other boxes then saves a level
+    // the owner never chose and the catalogue would never have offered for this model.
+    expect(within(levels()).queryAllByRole("checkbox").length).toBe(0);
+    expect(levels().textContent).toContain("自动（保存后显示）");
+    expect(modelRow(name).textContent).not.toContain("很高");
+    const saved = { name, reasoning: true };
+    const answered = { ...saved, via: "openai_chat", automaticAbilities: { vision: true, pdf: false, reasoning: true }, reportedLevels: ["low", "medium", "high"] };
+    app.api.patchProvider.mockResolvedValueOnce({ ...provider, models: [answered] });
+    await click(inMain().getByRole("button", { name: "保存" }));
+    expect(app.api.patchProvider.mock.calls[0][1].models).toStrictEqual([saved]);
+
+    await click(inRow(provider.name).getByRole("button", { name: "编辑" }));
+    await click(row().getByRole("button", { name: /高级/ }));
+    expect(within(levels()).getAllByRole("checkbox").map((box) => box.checked)).toEqual([true, true, true, false, false]);
+    await click(within(levels()).getByRole("checkbox", { name: "中" }));
+    await click(inMain().getByRole("button", { name: "保存" }));
+    expect(app.api.patchProvider.mock.calls[1][1].models).toStrictEqual([{ ...saved, reasoningLevels: ["low", "high"] }]);
+  });
+
   it("the three automatic answers and the current levels show together and an explicit match is a choice", async () => {
     const model = { name: "auto", automaticAbilities: { vision: true, pdf: false, reasoning: true }, reportedLevels: ["low", "high"], via: "openai_chat" };
     const app = await openEdit({ providers: [providerOf(P1, { models: [model] })] });
