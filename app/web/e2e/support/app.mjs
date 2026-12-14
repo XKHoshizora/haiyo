@@ -56,8 +56,12 @@ export async function openChat(page, title) {
 /** Types and sends `text` in the open conversation `title`; resolves once the service stored it (it has a seq). */
 export async function sendText(page, title, text) {
   const chat = chatPane(page, title);
-  await composer(chat).fill(text);
-  await composer(chat).press("Enter");
+  const box = composer(chat);
+  await box.fill(text);
+  // The same walk runs on a desktop and on a phone. Where the box offers a line break on Return, send by the
+  // button, as the person must. The phone's Return itself is exercised in mobile.spec.mjs.
+  if ((await box.getAttribute("enterkeyhint")) === "enter") await chat.getByRole("button", { name: "发送", exact: true }).click();
+  else await box.press("Enter");
   await expectStored(chat, text);
 }
 

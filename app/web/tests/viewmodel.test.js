@@ -215,7 +215,8 @@ describe("messages", () => {
       ["没有事件", false],
     ]);
     // An unknown notice is never the list's preview line either.
-    expect(lastPreview(v, { ...v.convs[G1], messages: v.convs[G1].messages.slice(0, 7) })).toBe("不认识的 Agent");
+    const first = toView(M.applySync(M.initial(), { ...sync, messages: sync.messages.slice(0, 7) }), { now: NOW });
+    expect(lastPreview(first, first.convs[G1])).toBe("不认识的 Agent");
   });
 
   it("the owner's notice that others' use of their Agents reached the number today says the number and that replies under way finish; the old group notice of a spent daily budget is no notice any more", () => {

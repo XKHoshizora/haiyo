@@ -13,7 +13,7 @@ import { MENTION_LIMIT, afterEdit, capped, caretOutside, mentionName, mentionSeg
 import { formatSize } from "../data/viewmodel.js";
 import { retryHopeless } from "../data/uploadErrors.js";
 import { Smile, Image, Paperclip, AtSign, X, FileText } from "../icons.js";
-import { useCoarsePointer } from "../ui/pointer.js";
+import { useOnScreenKeyboard } from "../ui/pointer.js";
 import { useComposerKeyboard } from "../ui/composerKeyboard.js";
 import { useAbove } from "../ui/abovePlacement.js";
 import { kbdMode, useKbdMode } from "../ui/kbdFlags.js";
@@ -95,7 +95,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   // The message replied to, as the list shows it (its name for a file, its caption or 「N 个附件」 for an album).
   const replyTo = quoteSeq === null ? null : staged.quote ? replyTarget(staged.quote) : { seq: quoteSeq, from: null, text: "一条较早的消息", mentions: [] };
   const setReplyTo = (msg) => actions.setQuote(conv.id, msg?.seq ?? null);
-  const touch = useCoarsePointer();
+  const onScreen = useOnScreenKeyboard();
   const [draft, setDraftState] = useState(() => draftOf(state.drafts?.[conv.id]));
   const { text } = draft;
   /** The tags that are mentions (not what is left of one an IME composition cut into, `broken`). */
@@ -420,6 +420,9 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   const keyFrom = useRef(null);
   const keyDown = e => {
     if(composing(e)) return;
+    // Leave Return to the textarea, even with the mention picker open: on a phone there is no Shift+Return to
+    // fall back on. The browser inserts the break at the selection and keeps its own history for Undo.
+    if(onScreen && isEnter(e)) return;
     if(["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End","PageUp","PageDown"].includes(e.key)) keyFrom.current = e.currentTarget.selectionStart;
     if(isEscape(e)) {setMention(null);setEmojiOpen(false);return;}
     if(mention && !e.shiftKey && (isEnter(e) || ["ArrowDown","ArrowUp","Tab"].includes(e.key))) {
@@ -500,7 +503,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
           onDoubleClick={()=>setHeight(64)}
           onKeyDown={e=>{if(["ArrowUp","ArrowDown","Home","End"].includes(e.key)){e.preventDefault();setHeight(e.key==="Home"?56:e.key==="End"?maxHeight():clampHeight(height+(e.key==="ArrowUp"?20:-20)));}}} />
         {mention && !disabled && <div className="mention-picker" ref={mentionPicker} id="mention-picker" role="listbox" aria-label="选择要提及的成员">
-          <div className="mention-heading">提及会话中的成员 {!touch && <small>↑↓ 选择 · Enter 确认</small>}</div>
+          <div className="mention-heading">提及会话中的成员 {!onScreen && <small>↑↓ 选择 · Enter 确认</small>}</div>
           {full ? <p className="mention-empty">{MENTIONS_FULL_TEXT}</p> : !matches.length && <p className="mention-empty">没有匹配的成员</p>}
           {matches.map((id,i)=><button key={id} id={`mention-${id}`} role="option" aria-selected={i===selected} type="button" onMouseDown={e=>e.preventDefault()} onClick={()=>chooseMention(id)}>
             <Avatar id={id} size={28}/><span><strong>{nameOf(state,id)}</strong><small>{isAgent(state,id)?<>{`${entity(state,id).handle} · Agent`}{externalOf(state,id)&&<>{" · "}<ExternalMark id={id}/></>}{` · 主人：${nameOf(state,ownerOf(state,id))}${state.agents[id].paused?" · 已暂停":""}`}</>:"会话成员"}</small></span>
@@ -514,7 +517,10 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
                 (after a final space that hangs past the edge, the character would start a line the textarea does not have). */}
             {text.endsWith("\n") && "\u200b"}
           </div>
-          <textarea ref={inputRef} rows={1} value={text} style={{height}} disabled={disabled} placeholder={disabled?"当前无法发送新消息":conv.myRole==="observer"?"以主人的身份发言":conv.type==="social"?"发送消息":"发送消息，或 @ 会话成员"} aria-label="消息内容" aria-autocomplete="list" aria-controls={mention?"mention-picker":undefined} aria-expanded={Boolean(mention)} aria-activedescendant={mention&&matches[selected]?`mention-${matches[selected]}`:undefined} aria-describedby={tags.length>0?tagsId:undefined}
+          {/* On a phone the chosen height is the minimum. Size to the contents up to the existing CSS limit. For web views
+              without field-sizing, one row per explicit line also counts the empty line after Return, before the next key. */}
+          <textarea ref={inputRef} rows={onScreen ? text.split("\n").length : 1} enterKeyHint={onScreen ? "enter" : undefined}
+            value={text} style={onScreen ? {minHeight:height,fieldSizing:"content"} : {height}} disabled={disabled} placeholder={disabled?"当前无法发送新消息":conv.myRole==="observer"?"以主人的身份发言":conv.type==="social"?"发送消息":"发送消息，或 @ 会话成员"} aria-label="消息内容" aria-autocomplete="list" aria-controls={mention?"mention-picker":undefined} aria-expanded={Boolean(mention)} aria-activedescendant={mention&&matches[selected]?`mention-${matches[selected]}`:undefined} aria-describedby={tags.length>0?tagsId:undefined}
             onChange={e=>{const kept=changed(e.target.value,e.nativeEvent?.inputType);const caret=kept===e.target.value?e.target.selectionStart:caretAfter.current;const end=kept===e.target.value?e.target.selectionEnd:caret;detect(kept,caret,end,current.current.tags);}}
             onSelect={e=>{selection.current={start:e.target.selectionStart,end:e.target.selectionEnd};}}
             onMouseUp={e=>settleCaret(e.currentTarget)}
@@ -540,7 +546,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     {((replyEnded && (text !== "" || refill)) || (endedWords && text !== "") || refill?.ended) && <p className="composer-hint" role="status">{QUESTION_ENDED}</p>}
     {staged?.notice && <p className="composer-hint">{staged.notice.text}</p>}
     {staleNote && <p className="composer-hint">{staleNote}</p>}
-    {(disabled || sendNote || !touch) && <p className="composer-hint">{disabled?block.text:sendNote?<span className="failed">{sendNote}</span>:"Enter 发送 · Shift+Enter 换行"}</p>}
+    {(disabled || sendNote || !onScreen) && <p className="composer-hint">{disabled?block.text:sendNote?<span className="failed">{sendNote}</span>:"Enter 发送 · Shift+Enter 换行"}</p>}
     {note && <p className="composer-hint" role="status">{note}</p>}
   </footer>;
 }

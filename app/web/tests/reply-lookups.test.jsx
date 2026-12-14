@@ -8,7 +8,7 @@ import "./markdown-ready.js";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { A1, AG1, ANN, BO, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, at, group, runOf, syncOf, wire } from "./fixtures.js";
+import { A1, AG1, ANN, BO, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, at, group, notice, runOf, syncOf, wire } from "./fixtures.js";
 import { click, elapse, flush, installBrowser, openApp, push } from "./harness.jsx";
 import { forgetRevealed } from "../src/pages/AgentChatBits.jsx";
 import { REVEAL_MAX_LAG_MS } from "../src/ui/reveal.js";
@@ -255,15 +255,35 @@ describe("while a reply's tool runs", () => {
     expect(storedLi(4).querySelector(".bubble").textContent).toContain("叫蜀香。");
   });
 
-  it("an acknowledgement adds nothing to unread and is never the chat list's line; the answer is both", async () => {
+  it("an acknowledgement is the preview straight away and only the answer after it adds to unread", async () => {
     const { transport } = await openChats({ open: "周末小组" });
     const row = () => screen.getByText("小助手", { selector: ".list-col .row-name" }).closest(".row");
     const badge = () => row().querySelector(".badge")?.textContent ?? null;
     expect([row().querySelector(".row-preview").textContent, badge()]).toEqual(["在吗", null]);
-    await push(transport, { type: "message", message: wire(A1, 3, AG1, "我先查一下。", { ack: true }) });
-    expect([row().querySelector(".row-preview").textContent, badge()]).toEqual(["在吗", null]);
+    const ack = wire(A1, 3, AG1, "我先查一下。", { ack: true });
+    await push(transport, { type: "message", message: ack });
+    expect([row().querySelector(".row-preview").textContent, badge()]).toEqual([ack.text, null]);
     await push(transport, { type: "message", message: wire(A1, 4, AG1, "叫蜀香。") });
     expect([row().querySelector(".row-preview").textContent, badge()]).toEqual(["叫蜀香。", "1"]);
+  });
+
+  it("the preview, time and order all follow the same message even when a later notice arrives", async () => {
+    const ack = wire(A1, 3, AG1, undefined, { ack: true });
+    const { transport } = await openChats({
+      messages: [...BASE, ack],
+      groupMessages: [wire(G1, 1, ANN, undefined, { createdAt: at(4) })],
+    });
+    const row = () => screen.getByText("小助手", { selector: ".list-col .row-name" }).closest(".row");
+    // The group spoke between the acknowledgement and the notice. Taking the time from the notice would also put the wrong row first.
+    await push(transport, { type: "message", message: { ...notice(A1, 4, "", { event: "topic_reset" }), createdAt: at(5) } });
+    expect(row().querySelector("time").textContent).toBe("09:03");
+    expect(row().querySelector(".row-preview").textContent).toBe(ack.text);
+    expect(document.querySelector(".list-col .row") === row()).toBe(false);
+    const answer = wire(A1, 5, AG1, undefined, { createdAt: at(6) });
+    await push(transport, { type: "message", message: answer });
+    expect(row().querySelector(".row-preview").textContent).toBe(answer.text);
+    expect(row().querySelector("time").textContent).toBe("09:06");
+    expect(document.querySelector(".list-col .row") === row()).toBe(true);
   });
 
   it("in a group someone's acknowledgement leaves their reply shown as being written, until the answer comes", async () => {

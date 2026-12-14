@@ -59,6 +59,24 @@ const timeOf = (iso) => {
   return Number.isFinite(ms) ? ms : null;
 };
 
+/** An errand card's states before its opening leaves (data/errandCopy.js: drafting, holding). */
+const ERRAND_WAITING = new Set(["drafting", "holding"]);
+
+/**
+ * Which message the conversation list shows, dates and sorts by. An acknowledgement is already there in the chat, even while
+ * the Agent goes on working: it is only the unread count that waits for the answer (model.js). A hidden notice says nothing.
+ * Of the notices, keep a question still waiting for my answer or an errand I may still withdraw while it is the newest thing
+ * there. Otherwise keep what was last said, falling back to the newest notice only when there is nothing else to show.
+ */
+export function rowMessage(messages) {
+  const newest = messages.findLast((m) => !m.hidden);
+  if (newest?.kind !== "system") return newest ?? null;
+  const system = newest.system;
+  if (system?.event === "persona_fact" && system.card?.answer == null && system.card?.expired !== true) return newest;
+  if (system?.event === "errand" && ERRAND_WAITING.has(system.card?.state)) return newest;
+  return messages.findLast((m) => !m.hidden && m.kind !== "system") ?? newest;
+}
+
 /** What a reply that is only a persona proposal reads as wherever its text would be shown (it has none). */
 export const PROPOSAL_ONLY = "[设定提议]";
 /** What a one-line preview says of a picture, and before the words of an Agent's reply that carries one (the service's push says the same). */
@@ -912,7 +930,7 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
     if (question !== null) view.question = question;
     if (replyOf !== null) view.errandReplyOf = replyOf;
   }
-  // An Agent's acknowledgement: shown as any message, but never the chat list's preview (state/selectors.js).
+  // An Agent's acknowledgement: shown as any message, including in the chat list (rowMessage).
   if (m.ack === true) view.ack = true;
   // Said at the desk (`desk`: mine or my Agent's, recorded from my DeepSeek Harness session with it): its small mark by the time
   // (pages/Messages.jsx). No key on any other message, so an old view is unchanged.
@@ -1726,7 +1744,6 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     const messages = latestAttempts(held.map(viewOf));
     const win = model.windows?.[conv.id] ?? null;
     const claimed = new Set();
-    let lastPendingAt = null;
     for (const p of pendingByConv.get(conv.id) ?? []) {
       if (p.status === "sending") {
         const twin = held.find((m) => !claimed.has(m.seq) && m.senderId === meId && !m.clientTxn && m.seq > p.afterSeq && sameContent(m, p));
@@ -1736,14 +1753,12 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
         }
       }
       messages.push(p.attachments ? pendingAlbumView(p, { held, alias, now, model }) : pendingView(p, { held, alias, now, model }));
-      lastPendingAt = p.at;
     }
 
-    // (A notice this client does not know is hidden: it is no activity, as it is no preview.)
-    let lastShown = held.length - 1;
-    while (lastShown >= 0 && messages[lastShown].hidden) lastShown--;
-    const lastHeld = lastShown >= 0 ? timeOf(held[lastShown].createdAt) : null;
-    const activity = Math.max(lastHeld ?? 0, lastPendingAt ?? 0) || timeOf(conv.createdAt) || 0;
+    // Choose after folding in my pending sends. Taking the later of the two clocks (my device's and the service's) could
+    // date my pending message by a different message altogether. An empty conversation still has its creation time.
+    const last = rowMessage(messages);
+    const activity = timeOf(last?.createdAt) ?? timeOf(conv.createdAt) ?? 0;
     ranking.push({ id: conv.id, activity, index: conv.syncIndex ?? 0 });
     // The reply in progress: its run (none while its state is unknown), and its streamed text as one bubble while it
     // runs in order with the pushes and its message has not come (never both: the stored message replaces the bubble).
@@ -1798,6 +1813,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
       /** A detached window around a search hit, shown instead of `messages` (the newest ones) while it exists: {messages, hasOlder, focusSeq} or null. */
       window: win ? { messages: win.messages.map(viewOf), hasOlder: win.hasOlder, focusSeq: win.focusSeq } : null,
       detached: Boolean(win),
+      rowMessage: last,
       at: formatAt(activity || null, now),
       lastActivity: activity,
       cutoffs: {},

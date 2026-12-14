@@ -378,7 +378,7 @@ test("the chip, 402x874: removed, P's message is ordinary (not of the thread); �
   await expect(composer(back)).toHaveValue(draft);
   await expect(chipOf(back)).toContainText(chipText(A_NAME));
   // Sent: it is of the thread (tagged), as its chip said.
-  await composer(back).press("Enter");
+  await back.getByRole("button", { name: "发送", exact: true }).click();
   await expectStored(back, draft);
   await expect(messagesWith(back, draft).locator(".tag", { hasText: threadTag(A_NAME) })).toBeVisible();
   expect((await historyOf(pat, s)).find((m) => m.text === draft)?.errandReplyOf).toBeTruthy();
@@ -419,7 +419,7 @@ test("closed, 402x874: A ends the errand while P has typed a reply; P's send is 
 
   // P sends: refused, the words back in the box, the line under it, the chip gone, the card ended; nothing stored.
   const refused = pat.page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === `/api/conversations/${s}/messages`);
-  await composer(chat).press("Enter");
+  await chat.getByRole("button", { name: "发送", exact: true }).click();
   const answer = await refused;
   expect(answer.status()).toBe(409);
   expect((await answer.json()).error).toBe("errand_closed");

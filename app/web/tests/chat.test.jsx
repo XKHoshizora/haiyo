@@ -545,13 +545,15 @@ describe("older history", () => {
 });
 
 describe("composer", () => {
-  it("send: appears at once as sending, then sent; Shift+Enter and IME composition do not send", async () => {
+  it("on a desktop Enter sends at once while Shift+Enter and the input method keep the key", async () => {
     const answer = deferred();
     const { api } = await openApp({ api: { sendMessage: vi.fn(() => answer.promise) } });
     await openChat("小安");
     type("第一行");
-    press("Enter", { shiftKey: true });
-    press("Enter", { keyCode: 229 });
+    expect(document.querySelector(".composer-hint").textContent).toBe("Enter 发送 · Shift+Enter 换行");
+    expect(press("Enter", { shiftKey: true })).toBe(true);
+    expect(press("Enter", { isComposing: true })).toBe(true);
+    expect(press("Enter", { keyCode: 229 })).toBe(true);
     expect(api.sendMessage).not.toHaveBeenCalled();
     type("  你好  ");
     press("Enter");

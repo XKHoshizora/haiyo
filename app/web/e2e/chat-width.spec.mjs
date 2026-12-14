@@ -80,7 +80,7 @@ test("hostile content in every kind of message never makes the column wider than
   const agentChat = chatPane(page, agent.name);
   await expect(agentChat).toBeVisible();
   await agentChat.getByLabel("消息内容").fill(`给我一段长内容 ${tag}`);
-  await agentChat.getByLabel("消息内容").press("Enter");
+  await agentChat.getByRole("button", { name: "发送", exact: true }).click();
   await expect(agentMessagesWith(agentChat, tag)).toHaveCount(1);
   const res = await ann.request.get(`/api/conversations/${agent.conversationId}/messages`);
   const stored = (await res.json()).messages.find((m) => m.senderId === agent.id && m.text.includes(tag));
