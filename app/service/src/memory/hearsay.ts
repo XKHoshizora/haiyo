@@ -12,7 +12,7 @@ import { allowanceRefuses, memoryCall, type MemoryCallReport } from "./call.ts";
 import { cleanText, modelNote } from "./clean.ts";
 import { parseAnswer, sameKey } from "./ops.ts";
 import { announce, errInfo, inLockedAgent, inSocial, kindsFor, reviewableAgent, runReview, type PipelineDeps, type ReviewContext } from "./pipeline.ts";
-import { shown, UNSPOKEN } from "./review.ts";
+import { HEARD_FROM, shown, UNSPOKEN } from "./review.ts";
 import { languageRule, type MemoryLanguage } from "./language.ts";
 import { nextSiteMidnight } from "../accounts/store.ts";
 import { askAll } from "./sort.ts";
@@ -256,14 +256,6 @@ const ABUSE_KEY = "hearsay_abuse";
 
 const HOUR = 3_600_000;
 const DELETE_FLAGS = "delete from memory_flags where agent_id = $1 and conversation_id = $2 and kind = $3 and seq = any($4::bigint[])";
-
-/**
- * SQL, `$1` the Agent and `$2` the group: where the Agent hears from there (`agent_group_state.heard_from_seq`, 0 without a row). Nothing
- * at or below it is read for the Agent — no flag, no line of a hearsay call's window, flagged or context — as `VISIBLE_JOIN` reads
- * nothing from before its join: what was said while its memory was off (and, without catchUp, until it was switched on again) is never
- * heard.
- */
-const HEARD_FROM = "coalesce((select h.heard_from_seq from agent_group_state h where h.agent_id = $1 and h.conversation_id = $2), 0)";
 
 /** The flags of `kind` the pair has now that the Agent may hear (above `HEARD_FROM`), by seq. */
 async function flagSeqs(q: Queryable, agentId: string, conversationId: string, kind: FlagKind): Promise<number[]> {

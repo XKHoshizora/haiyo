@@ -267,16 +267,16 @@ describe("the write gate", () => {
     expect(await counted("gate_replace_would_drop")).toBe(before + 3);
   });
 
-  it("a picture before the first line of a full review window stays beside the answer to it, without bringing back an older exchange", async () => {
+  it("a picture and the first line that answers it go to the gate together or neither goes when only one fits", async () => {
     const w = await owned("gateedge");
     const agent = (await readOwnedAgent(db, w.owner.id, w.agent.id))!;
     const picture = () => ({ id: crypto.randomUUID(), name: "x", size: 1, inline: true });
-    const beforeAnswer = await db.tx(async (t) => {
+    const { beforePicture, beforeAnswer } = await db.tx(async (t) => {
       await insertMessage(t, w.conv, w.owner.id, "file", { attachment: picture() }, null);
-      await insertMessage(t, w.conv, w.owner.id, "text", { text: "1" }, null);
+      const earlier = await insertMessage(t, w.conv, w.owner.id, "text", { text: "1" }, null);
       const sent = await insertMessage(t, w.conv, w.agent.id, "text", { attachment: picture() }, null);
       await insertMessage(t, w.conv, w.owner.id, "text", { text: "2" }, null);
-      return sent.seq;
+      return { beforePicture: earlier.seq, beforeAnswer: sent.seq };
     });
     const config = PLAIN();
     config.memory.reviewMessages = 1;
@@ -284,8 +284,11 @@ describe("the write gate", () => {
     const full = (await reviewInput(db, agent, w.conv, 0, opts))!;
     const justAnswer = (await reviewInput(db, agent, w.conv, beforeAnswer, opts))!;
     expect(full.user === justAnswer.user && full.system === justAnswer.system).toBe(true);
-    expect(justAnswer.turns.map((m) => m.who)).toEqual(["owner"]);
-    expect(full.turns.map((m) => [m.who, m.sent_picture === true])).toEqual([["assistant", true], ["owner", false]]);
+    expect(justAnswer.turns?.map((m) => m.who)).toEqual(["owner"]);
+    expect(full.turns === null).toBe(true);
+    config.memory.reviewMessages = 2;
+    const both = (await reviewInput(db, agent, w.conv, beforePicture, opts))!;
+    expect(both.turns?.map((m) => [m.who, m.sent_picture === true])).toEqual([["assistant", true], ["owner", false]]);
   });
 
   it("uses only the turns through the last owner line, with a picture fact even without a caption and no file details in either call", async () => {

@@ -305,7 +305,8 @@ export interface GateTurn {
  * answer missing or malformed makes the judgement incomplete, counted apart. The words go only in the state, never in a
  * question or a counter. What this may change (nothing in observation, never a replace) is the pipeline's decision.
  */
-export async function worthKeeping(deps: SortDeps, turns: readonly GateTurn[], note: string, closing?: AbortSignal): Promise<"keep" | "asked" | "drop" | "unjudged"> {
+export async function worthKeeping(deps: SortDeps, turns: readonly GateTurn[] | null, note: string, closing?: AbortSignal): Promise<"keep" | "asked" | "drop" | "unjudged"> {
+  if (turns === null) return "unjudged";
   const purpose = deps.config.memory.writeGate === "on" ? "gate" : "gate_observe";
   const { answers } = await askAllOutcome(deps, JSON.stringify({ turns, note }), GATE_QUESTIONS, purpose, { ...(closing ? { closing } : {}), chargeUnsent: false });
   if (answers === null || closing?.aborted) return "unjudged";

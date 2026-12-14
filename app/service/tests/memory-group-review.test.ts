@@ -92,6 +92,29 @@ describe("the owner's own remark, flagged", () => {
     expect(await reviewedSeq(w.agent.id, w.g)).toBe(seq);
   });
 
+  it("counts all speakers together against the review window and gives the gate every turn in order when they just fit", async () => {
+    for (const over of [0, 1]) {
+      const w = await world(`wgfit${over}`);
+      const turns = Array.from({ length: app.deps.config.memory.reviewMessages + over }, (_, i) => ({
+        who: i === 0 || i === app.deps.config.memory.reviewMessages + over - 1 ? "owner" : "other",
+        text: String(i),
+      }));
+      const seq = await db.tx(async (t) => {
+        let last = 0;
+        for (const turn of turns) last = (await insertMessage(t, w.g, turn.who === "owner" ? w.owner.id : w.third.id, "text", { text: turn.text }, null)).seq;
+        return last;
+      });
+      const before = judge.calls.length;
+      gateway.reply(ops(add("A")));
+      await flag(w.agent.id, w.g, seq, "own");
+      await wake();
+      const checks = judge.calls.slice(before).filter((c) => c.questions[0]?.key === "general");
+      expect(checks.length).toBe(over === 0 ? 1 : 0);
+      if (over === 0) expect(checks[0]!.state === JSON.stringify({ turns, note: "A" })).toBe(true);
+      expect(await reviewedSeq(w.agent.id, w.g)).toBe(seq);
+    }
+  });
+
   it("keeps each addition unjudged when the group exchange between the owner's lines cannot fit whole", async () => {
     const w = await world("wgb");
     app.deps.config.memory.writeGate = "on";

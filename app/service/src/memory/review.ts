@@ -39,6 +39,13 @@ export const EXPLICIT = new RegExp([REMEMBER, ASKS_TO_FORGET, ASKS_TO_LOCK].map(
 const SPOKEN = `(m.body -> 'fixed') is distinct from 'true'::jsonb and ${notAcknowledgement("m")} and ${notReport("m")}`;
 export const UNSPOKEN = `coalesce(m.body ->> 'text', '') <> '' and ${SPOKEN}`;
 
+/**
+ * SQL, `$1` the Agent and `$2` the conversation. Even within a current stay (`VISIBLE_JOIN`), memory hears nothing through this
+ * position, whether as evidence or as context. Catch-up can move it past the review's position when it leaves older lines out.
+ * The group's flags and hearsay windows use the same rule (hearsay.ts). Without a group row there is no further cut.
+ */
+export const HEARD_FROM = "coalesce((select h.heard_from_seq from agent_group_state h where h.agent_id = $1 and h.conversation_id = $2), 0)";
+
 // A single picture or one anywhere in an album, by the same rule as the chat reader. Only the fact leaves the database.
 const PICTURE = `${attachmentsSql("m")} @> '[{"inline":true}]'::jsonb`;
 
@@ -77,8 +84,8 @@ export interface ReviewInput {
   upToSeq: number;
   /** What the owner said in the review's window, oldest first, each entry as the review is shown it: what the judgement is asked about (`ownerAsked`). */
   said: string[];
-  /** Context for the write gate alone, through the last owner line. No part of it is added to the review request. */
-  turns: GateTurn[];
+  /** The write gate's whole exchange through the last owner line, null if it cannot fit. The review's request is unchanged either way. */
+  turns: GateTurn[] | null;
   /** When each owner entry of the window was sent: a replace of a note needs one, after the note's last change (and so at least one). */
   ownerAt: Date[];
   /** The owner said something in a later topic than the one reviewed (a review never reaches across a new topic): another review is due after it. */
@@ -186,8 +193,8 @@ export const shown = (text: string, max: number): string => cutToWeight(cleanTex
  * passed over.
  *
  * The user message is JSON (`JSON.stringify`): `conversation` the newest `reviewMessages` of the owner's and the Agent's
- * own messages, oldest first (text, and a file's caption; in a group only those sent after the Agent joined, as the Agent
- * itself reads them), from one topic only — the earliest after `afterSeq` the owner said something in — and ending at the owner's
+ * own messages, oldest first (text, and a file's caption; in a group only those after both the Agent's join and its hearing
+ * position), from one topic only — the earliest after `afterSeq` the owner said something in — and ending at the owner's
  * last line there (an Agent's lines only before it; a trailing one waits for the next review), each `{ who: "owner" | "agent", text }`; `notes` the notes the Agent may see there (`notesFor`, so in
  * a group nothing of the vault) as `{ ref: "n1"…, room, text }` — the owner's room first, then its own; `room_left` the
  * space left in each room this review may change (counted over all its notes: a number, not a note). Texts go in as
@@ -203,34 +210,44 @@ export async function readReview(
 ): Promise<{ input: ReviewInput | null; seen: number | null }> {
   const { memory } = opts.config;
   const desk = (opts.deskEvidence ?? DESK_ROWS_ARE_MEMORY_EVIDENCE) ? "" : ` and ${notDesk("m")}`;
-  type TurnRow = { seq: string; sender_id: string; text: string; picture: boolean };
-  const { rows } = await q.query<TurnRow & { newest: string | null; created_at: Date }>(
-    `select m.seq::text, m.sender_id, m.created_at, m.body ->> 'text' as text, ${PICTURE} as picture,
-            (select max(x.seq)::text from messages x where x.conversation_id = $2) as newest
-       from messages m ${VISIBLE_JOIN}
-      where m.conversation_id = $2 and m.seq > $3 and m.kind in ('text', 'file') and m.sender_id in ($1, $4)
-        and ${UNSPOKEN}${desk}
-      order by m.seq desc limit $5`,
-    [agent.id, conversationId, afterSeq, agent.ownerId, memory.reviewMessages + 1],
+  const group = conversationId !== agent.conversationId;
+  // One read for both calls. The review still takes the newest reviewMessages texts of these two accounts alone. The next
+  // older one's position is the cut, so a picture without a caption or another member's question just before the first
+  // answer belongs with it. Neither can displace a line from the review. Apply the hearing position even to those turns
+  // and to topic changes: after catch-up the review cursor alone can still be back among lines this Agent must not hear.
+  //
+  // Number the turns of each topic BEFORE leaving any out. Keep the review's lines even past the bound, but the gate
+  // gets a topic only when its last piece of evidence fits: then every turn through that line is here, in order.
+  type TurnRow = { seq: string; sender_id: string; created_at: Date; text: string; picture: boolean; in_review: boolean; topic: number; fits: boolean; newest: string };
+  const { rows } = await q.query<TurnRow>(
+    `with visible as not materialized (
+       select m.seq, m.sender_id, m.created_at, coalesce(m.body ->> 'text', '') as text, ${PICTURE} as picture,
+              m.kind = 'system' as reset,
+              m.kind <> 'system' and m.sender_id in ($1, $4) and coalesce(m.body ->> 'text', '') <> '' as in_review
+         from messages m ${VISIBLE_JOIN}
+        where m.conversation_id = $2 and m.seq > greatest($3::bigint, ${HEARD_FROM})
+          and ((m.kind = 'system' and m.body ->> 'event' = 'topic_reset')
+            or (m.kind in ('text', 'file') and ($6::boolean or m.sender_id in ($1, $4))
+                and ${SPOKEN}${desk} and (coalesce(m.body ->> 'text', '') <> '' or ${PICTURE})))
+     ), recent as (
+       select m.seq from visible m where m.in_review order by m.seq desc limit ($5::int + 1)
+     ), topics as (
+       select *, (count(*) filter (where reset) over (order by seq))::int as topic
+         from visible
+        where seq > coalesce((select seq from recent order by seq desc offset $5), 0)
+          and seq <= (select max(seq) from recent)
+     ), numbered as (
+       select *, row_number() over (partition by topic order by seq) <= $5 as fits from topics where not reset
+     )
+     select *, (select max(x.seq)::text from messages x where x.conversation_id = $2) as newest
+       from numbered where in_review or fits order by seq`,
+    [agent.id, conversationId, afterSeq, agent.ownerId, memory.reviewMessages, group],
   );
-  // Read one line past the window for its position alone. The first line shown can itself be an answer to a picture
-  // without a caption or to another speaker in a group. Start the gate's context after the last line left out, so that
-  // exchange stays together even with a full window. Discard the extra line before choosing a topic or building either input.
-  const beforeWindow = rows.length > memory.reviewMessages ? Number(rows.pop()!.seq) : afterSeq;
-  const window = rows.reverse();
-  const seen = window.length > 0 ? Number(window.at(-1)!.newest ?? window.at(-1)!.seq) : null;
-  // The new topics the owner started after what was reviewed (`topic_reset` notices): which topic each line belongs to.
-  const resets = (
-    await q.query<{ seq: string }>(
-      `select m.seq::text from messages m ${VISIBLE_JOIN}
-        where m.conversation_id = $2 and m.seq > $3 and m.kind = 'system' and m.body ->> 'event' = 'topic_reset' order by m.seq`,
-      [agent.id, conversationId, afterSeq],
-    )
-  ).rows.map((r) => Number(r.seq));
-  const lines = window.flatMap((m) => {
+  const seen = rows.length > 0 ? Number(rows[0]!.newest) : null;
+  const lines = rows.flatMap((m) => {
+    if (!m.in_review) return [];
     const text = shown(m.text, memory.reviewMessageWeight);
-    const seq = Number(m.seq);
-    return text === "" ? [] : [{ who: m.sender_id === agent.ownerId ? ("owner" as const) : ("agent" as const), text, seq, picture: m.picture, at: m.created_at, topic: resets.filter((r) => r < seq).length }];
+    return text === "" ? [] : [{ who: m.sender_id === agent.ownerId ? ("owner" as const) : ("agent" as const), text, seq: Number(m.seq), at: m.created_at, topic: m.topic, fits: m.fits }];
   });
   // A review never reaches back across a new topic: it reads the earliest topic the owner said something in. An older topic's Agent
   // lines that no owner line answered there are not shown; an owner line of a later topic is left for the next review (`more`).
@@ -244,35 +261,18 @@ export async function readReview(
   const lastOwner = spoken.findLastIndex((m) => m.who === "owner");
   const shownLines = spoken.slice(0, lastOwner + 1);
 
-  const group = conversationId !== agent.conversationId;
   const upToSeq = spoken[lastOwner]!.seq;
-  // Keep the review's own read intact. Counting other speakers or pictures without a caption towards its limit would push out
-  // an owner's words, perhaps the very ones that made the review due. Fill only the gaps in this topic, under the same visibility
-  // and message rules and the same bound on the extra read. Never reach behind a window cut short by reviewMessages, nor into
-  // the trailing replies that only a `used` may name. Exclude by seq: a caption that cleaned to nothing can still have a picture.
-  const start = Math.max(beforeWindow, resets[first.topic - 1] ?? 0);
-  const context: Array<{ seq: number; who: GateTurn["who"]; text: string; picture: boolean }> = shownLines.map(({ seq, who, text, picture }) => ({
-    seq, who: who === "owner" ? "owner" : "assistant", text, picture,
-  }));
-  if (upToSeq - start > shownLines.length) {
-    const extra = await q.query<TurnRow>(
-      `select m.seq::text, m.sender_id, coalesce(m.body ->> 'text', '') as text, ${PICTURE} as picture
-         from messages m ${VISIBLE_JOIN}
-        where m.conversation_id = $2 and m.seq > $3 and m.seq < $4 and m.kind in ('text', 'file')
-          and ${SPOKEN}${desk}
-          and ($5::boolean or m.sender_id in ($1, $6)) and m.seq <> all($7::bigint[])
-          and (coalesce(m.body ->> 'text', '') <> '' or ${PICTURE})
-        order by m.seq desc limit $8`,
-      [agent.id, conversationId, start, upToSeq, group, agent.ownerId, shownLines.map((m) => m.seq), memory.reviewMessages],
-    );
-    for (const m of extra.rows) {
-      const text = shown(m.text, memory.reviewMessageWeight);
-      const who = m.sender_id === agent.ownerId ? "owner" : m.sender_id === agent.id ? "assistant" : "other";
-      if (text || m.picture) context.push({ seq: Number(m.seq), who, text, picture: m.picture });
-    }
-    context.sort((a, b) => a.seq - b.seq);
-  }
-  const turns: GateTurn[] = context.map(({ who, text, picture }) => picture ? { who, text, sent_picture: true } : { who, text });
+  // An add names no evidence line. Any of the owner's lines in this review could be the one it rests on, so never
+  // substitute a shorter exchange or join two ends across a gap. A null here keeps every candidate without asking.
+  const turns = spoken[lastOwner]!.fits
+    ? rows.flatMap<GateTurn>((m) => {
+        if (m.topic !== first.topic || Number(m.seq) > upToSeq) return [];
+        const text = shown(m.text, memory.reviewMessageWeight);
+        const who = m.sender_id === agent.ownerId ? "owner" : m.sender_id === agent.id ? "assistant" : "other";
+        if (m.picture) return [{ who, text, sent_picture: true }];
+        return text === "" ? [] : [{ who, text }];
+      })
+    : null;
   const visible = await notesFor(q, agent, { conversationId, group });
   const all = group
     ? { owner: agent.sharedNotes ? await listOwnerNotes(q, agent.ownerId) : [], self: await listAgentNotes(q, agent.id) }
