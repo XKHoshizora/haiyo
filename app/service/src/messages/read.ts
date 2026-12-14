@@ -1055,6 +1055,8 @@ export interface ReadMarker {
   conversationId: string;
   principalId: string;
   seq: number;
+  /** A person's read outside a direct chat is private, even in the chat where the Agent's own reads are receipts. */
+  selfOnly?: true;
 }
 
 export type ReadListener = (marker: ReadMarker) => void | Promise<void>;

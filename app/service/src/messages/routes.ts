@@ -386,7 +386,7 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
       // Reading on one screen clears the reader's others too, even for a chat nobody else gets a receipt in. The hub
       // decides who may hear of the move when it delivers it, under the membership then in force.
       if (marked.readSeq > marked.previous) {
-        reads.publish({ conversationId: req.params.id, principalId: me.id, seq: marked.readSeq }, req.log);
+        reads.publish({ conversationId: req.params.id, principalId: me.id, seq: marked.readSeq, ...(marked.type === "direct" ? {} : { selfOnly: true }) }, req.log);
       }
       // The number on my phones' icon may be lower now: they are corrected a little later (push/notify.ts), all but this session's.
       // Only a speaker reading above their attention floor contributes to that number (sync/unread.ts): an observer reading a watched

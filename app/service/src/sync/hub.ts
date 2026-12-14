@@ -4,7 +4,7 @@ import { runAudience, toldSlotOf, type GroupRunState, type RunAudience, type Wir
 import type { Activity } from "../agents/runtime/port.ts";
 import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
-import { currentMemberIds, currentMembers, currentMembership, peekConversation } from "../conversations/store.ts";
+import { currentMemberIds, currentMembership, peekConversation } from "../conversations/store.ts";
 import type { Db, Queryable } from "../db.ts";
 import type { LookState } from "../agents/look-store.ts";
 import type { Built } from "../errands/basis.ts";
@@ -876,22 +876,17 @@ export class Hub {
   }
 
   private async announceRead(conversationId: string, marker: ReadMarker): Promise<void> {
-    const peek = await peekConversation(this.deps.db, conversationId);
-    if (!peek) return;
     const reader = marker.principalId.toLowerCase();
     const event = { type: "read" as const, conversationId, principalId: reader, seq: marker.seq };
-    // In a group (including a watched one) or a social chat this is only a move between the reader's own screens.
-    // Look up just that seat, however large the group: a departure may have committed while the push waited its turn.
-    if (peek.type === "direct") {
-      if (!peek.pair || this.connectedAmong(peek.pair).length === 0) return;
-      for (const id of this.connectedAmong(await currentMemberIds(this.deps.db, conversationId))) this.push(id, event);
-    } else if (peek.type === "agent") {
-      const members = await currentMembers(this.deps.db, conversationId);
-      const who = members.find((m) => m.principalId === reader);
-      if (who) for (const m of members) if (m.principalId === reader || m.principalId === who.ownerId) this.push(m.principalId, event);
-    } else if (this.byPrincipal.has(reader) && (await currentMembership(this.deps.db, conversationId, reader))) {
-      this.push(reader, event);
+    if (marker.selfOnly) {
+      // Look up just that seat, however large the group: a departure may have committed while the push waited its turn.
+      if (this.byPrincipal.has(reader) && (await currentMembership(this.deps.db, conversationId, reader))) this.push(reader, event);
+      return;
     }
+    // Receipts keep their own delivery check: only a direct peer or the Agent's owner can hear of one.
+    const peek = await peekConversation(this.deps.db, conversationId);
+    if (peek?.type === "direct" ? !peek.pair || this.connectedAmong(peek.pair).length === 0 : peek?.type !== "agent") return;
+    for (const id of this.connectedAmong(await currentMemberIds(this.deps.db, conversationId))) this.push(id, event);
   }
 
   // --- sockets ----------------------------------------------------------------------------
