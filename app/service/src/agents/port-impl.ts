@@ -738,7 +738,7 @@ interface RunFlags {
    */
   consulted?: true;
   /** B's instruction is private until Y writes its answer through the outward guard. Never keep its text here. */
-  carriesAnswer?: true;
+  answerMarks?: string[];
   /** A delivered report in the system text is material on the plain call too, even if the tool replay was lowered. */
   receivedMaterial?: true;
   /**
@@ -2410,18 +2410,18 @@ export class DbAgentPort implements AgentPort {
       // X's released revisions. Reading the original seqs again also gives a lost turn's retry the same instruction.
       let answer = "";
       if (answering && extensionsBuilt(this.deps.built)) {
-        const { rows } = await t.query<{ text: string }>(
-          `select m.body ->> 'text' as text from errand_instructions i
+        const { rows } = await t.query<{ key: string; text: string }>(
+          `select k.key, m.body ->> 'text' as text from errand_instructions i
+             join errand_marks k on k.key = 'errand-answer:' || i.id::text
              join agent_conversations ac on ac.conversation_id = i.own_conversation_id and ac.agent_id = $2
              join messages m on m.conversation_id = ac.conversation_id and m.seq = any(i.call_seqs) and m.sender_id = $3 and m.kind = 'text'
             where i.errand_id = $1 and i.outcome = 'extended' and i.revision is null and i.matched_id = $4
-              and not exists (select 1 from messages p where p.conversation_id = $5 and p.sender_id = $2 and p.created_at >= i.created_at)
             order by m.seq`,
-          [errand.id, agent.id, agent.ownerId, errand.initiatorId, run.conversationId],
+          [errand.id, agent.id, agent.ownerId, errand.initiatorId],
         );
         if (rows.length > 0) {
           answer = `这是主人对你刚才转述的事的答复。用自己的话把答复带给对方，只说和这件事有关的内容。\n${JSON.stringify(rows.map((r) => withoutLinksAndCalls(r.text)))}`;
-          flagsOf().carriesAnswer = true;
+          flagsOf().answerMarks = rows.map((r) => r.key);
         }
       }
       // The language the message being answered is written in (lane lang), decided once here from that message and handed to
@@ -5245,7 +5245,7 @@ export class DbAgentPort implements AgentPort {
       // B's words were given privately to Y. Unlike X's extensions, no notes are released by answering. Use the
       // no-release guard (including reveals) before even asking the router, then verify its snapshot at the write.
       let replyBasis: string | undefined;
-      if (flags?.carriesAnswer) {
+      if (flags?.answerMarks) {
         const text = turnText(reply, mark);
         if (text === null) return "empty";
         const checked = await friendGuard({ db: this.deps.db, judge: this.deps.judge ?? null, config: this.deps.config, log: this.deps.log }, run, text);
@@ -5271,6 +5271,11 @@ export class DbAgentPort implements AgentPort {
         // (Pictures in chat: the picture its tool call stored goes with the reply, captured in this transaction — never with an acknowledgement.)
         const carried = as === "reply" && flags?.picture ? { ...flags.picture, config: this.deps.config, now: () => this.now() } : undefined;
         const done = await postAsAgent(t, run.agentId, run.conversationId, run.id, reply, mark, this.deps.config, as, errandId, this.deps.built, step, routed, carried, guarded);
+        // B's answer is spent with the guarded post, never at admission or by the clock. Taking just the marks
+        // this plan read also leaves a later instruction intact if the claim lost to the owner's next words.
+        if (as === "reply" && flags?.answerMarks && done !== null && !("refused" in done) && !done.duplicate) {
+          await t.query("delete from errand_marks where key = any($1::text[])", [flags.answerMarks]);
+        }
         if (as === "reply" && flags?.tools?.draw?.portrait && !carried) {
           const reason = flags.pictureNote?.status;
           await firstLookFailed(t, run.id, reason === "no_points" ? "no_points" : reason === "unavailable" ? "unavailable" : "failed");

@@ -2,7 +2,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { canReply, parseStanding, standingKind, type WithExternal } from "../agents/external/authority.ts";
 import { hubControl } from "../agents/external/contracts.ts";
 import { EXTERNAL_TAKES_ERRANDS } from "../agents/external/profile.ts";
-import { calledLastMinute, lockAccounts, overLaneLimit } from "../agents/runs.ts";
+import { calledLastMinute, lockAccounts, lockActiveRuns, overLaneLimit } from "../agents/runs.ts";
 import { agentModelOf, lockAgents } from "../agents/store.ts";
 import type { Config } from "../config.ts";
 import { lockConversation, lockConversationKeys } from "../conversations/store.ts";
@@ -1275,18 +1275,33 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
                 [run.conversationId, maxSeq, instruction, run.runId, e.id, e.initiatorId],
               );
               await storeRecord(t, inserted.rows[0]!.id, { v: 2, reason: "none", strong: null, saidSha256: saidSha256(said), turns, asked: [], mapped: [], keys: [], answers: bound.messageId });
+              // Move the position a turn claims, without counting a post or raising X's disclosed revision (there
+              // may already be an extension staged at R + 1). Only a post that read the instruction can take its
+              // mark. A message of Y's in the same conversation is no evidence that Y read anything in this chat.
+              await t.query("insert into errand_marks (key) values ($1)", [`errand-answer:${inserted.rows[0]!.id}`]);
               await t.query(
-                `update errands set target_consults = 0, consulting = case when initiator_consults > 0 then 'initiator' end,
+                `update errands set thread_seq = thread_seq + 1, target_consults = 0, consulting = case when initiator_consults > 0 then 'initiator' end,
                         unsure_run = 0, idle_since = null, next_side = 'target' where id = $1`, [e.id],
               );
+              // As for an owner speaking in S, a queued answer reads the new position at begin. A running one's
+              // end owes its successor free (even on its last try). Neither needs a second answer behind it.
+              const active = await lockActiveRuns(t, "r.errand_id = $1 and r.agent_id = $2 and r.errand_step = 'answer'", [e.id, run.agentId]);
+              await bumpCard(t, e.id, deps.built);
+              if (active.length > 0) {
+                const stopped = await t.query<{ id: string }>(
+                  "update agent_runs set interrupted = coalesce(interrupted, 'owner_spoke') where id = any($1::uuid[]) and status = 'running' returning id",
+                  [active],
+                );
+                return { queued: null, running: stopped.rows.map((r) => r.id) };
+              }
               const clamp = queueClamp(config.errands.turnsPerSide, deps.built, config.errands.lifetimeHours);
               await owe(t, e.id, "target", "answer", { keep: true, ...clamp });
-              await bumpCard(t, e.id, deps.built);
               return { queued: await takeOwed(t, { agentId: run.agentId, conversationId: s }, clamp) };
             });
             if (result === null) return { state: "unavailable" };
             if (result.stored) return winner(result.stored);
-            deps.afterCommit?.(head.id, { queued: result.queued });
+            const ended = result.running?.length ? { cancelled: [], running: result.running } : null;
+            deps.afterCommit?.(head.id, { queued: result.queued, ended });
             return { state: "extended" };
           }
           const [peer] = await visibleHandles(deps, run.ownerId, [bound.otherId]);

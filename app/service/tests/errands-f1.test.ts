@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { CONSULT_OWNER, runTool, type RunScope, type ToolDeps } from "../src/agents/tools/index.ts";
 import { OPENING_ANSWERING, OPENING_DATA, OPENING_TASK, OPENING_THEIR_OWNER, openingSystemText } from "../src/agents/runtime/prompt.ts";
 import { errandReach } from "../src/errands/ground.ts";
+import { withoutLinksAndCalls } from "../src/errands/text.ts";
 import { postOpening, recordAccepted } from "../src/errands/opening.ts";
 import { readErrand as readErrandRow } from "../src/errands/store.ts";
 import { befriend } from "./helpers/actors.ts";
@@ -256,13 +257,28 @@ describe("F1: an owner's answer to a report goes back (binding, both sides, afte
     expect((await errandsOf(y.id)).rows).toEqual([]);
   });
 
-  test("the answer to Y's question in B's own chat wakes Y once on the same thread, even if the tool retries", async () => {
+  async function question() {
     const s = await thread("open");
     await message(s.s!, x.id, "明天能来吗？");
     await message(s.s!, y.id, "我先问问主人。");
     await message(s.s!, x.id, "好的。");
     await db.query("update errands set target_consults = 1, consulting = 'target', next_side = null, idle_since = now() where id = $1", [s.errand.id]);
-    await report(s.errand.id, "target", "明天能来吗？", "interim");
+    const delivered = await report(s.errand.id, "target", "明天能来吗？", "interim");
+    return { ...s, delivered };
+  }
+
+  function answering() {
+    const gateway = scriptedGateway();
+    const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, afterCommit: () => {}, askerAdmissible: async () => "ok", routeChecks: async () => ({ outcome: "done", consults: false }) };
+    const { db: pool, blobs, conversations, reads } = app.deps;
+    const c = config();
+    const port = createAgentPort({ db: pool, config: c, blobs, realtime: app.realtime, conversations, reads, log, errands, built: LIFTED });
+    const worker = createAgentWorker({ port, models: gateway, runTimeoutMs: c.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: c.tools });
+    return { gateway, worker };
+  }
+
+  test("the answer to Y's question in B's own chat wakes Y once on the same thread, even if the tool retries", async () => {
+    const s = await question();
     const answer = await turn(b, y, "可以，午饭后到。");
     expect(answer.got.state).toBe("extended");
     expect((await answer.ask()).state).toBe("extended");
@@ -271,12 +287,7 @@ describe("F1: an owner's answer to a report goes back (binding, both sides, afte
     expect(await count("agent_runs where errand_id = $1 and agent_id = $2 and errand_step = 'answer' and status = 'queued'", [s.errand.id, y.id])).toBe(1);
     expect((await errandsOf(y.id)).rows).toHaveLength(0);
     await db.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [answer.runId]);
-    const gateway = scriptedGateway();
-    const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, afterCommit: () => {}, askerAdmissible: async () => "ok", routeChecks: async () => ({ outcome: "done", consults: false }) };
-    const { db: pool, blobs, conversations, reads } = app.deps;
-    const c = config();
-    const port = createAgentPort({ db: pool, config: c, blobs, realtime: app.realtime, conversations, reads, log, errands, built: LIFTED });
-    const worker = createAgentWorker({ port, models: gateway, runTimeoutMs: c.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: c.tools });
+    const { gateway, worker } = answering();
     gateway.reply("主人说午饭后能到。");
     expect(await worker.runOnce()).toBe(true);
     expect(gateway.calls.length).toBe(1);
@@ -284,6 +295,54 @@ describe("F1: an owner's answer to a report goes back (binding, both sides, afte
     expect(await count("messages where conversation_id = $1 and sender_id = $2 and kind = 'text'", [s.s, y.id])).toBe(2);
     expect(await count("messages where conversation_id = $1 and sender_id = $2", [s.s, b.id])).toBe(0);
     expect(await count("errands where id = $1 and state = 'done'", [s.errand.id])).toBe(1);
+  });
+
+  test("B answering while Y is writing replaces that turn and only the replacement can settle the thread", async () => {
+    const s = await question();
+    await db.query("update errands set next_side = 'target', idle_since = null, requeued = true where id = $1", [s.errand.id]);
+    await db.tx((t) => queueTurn(t, s.errand.id, "target", "answer", { built: LIFTED, turnsPerSide: 20 }));
+    const { gateway, worker } = answering();
+    const held = gateway.hang();
+    const first = worker.runOnce();
+    const instruction = "可以，午饭后到。";
+    expect(JSON.stringify(await held.reached).includes(withoutLinksAndCalls(instruction))).toBe(false);
+    const answer = await turn(b, y, instruction);
+    const marked = await count("agent_runs where errand_id = $1 and interrupted = 'owner_spoke'", [s.errand.id]);
+    held.release("主人说午饭后能到。");
+    expect(await first).toBe(true);
+    expect(answer.got.state).toBe("extended");
+    expect(marked).toBe(1);
+    expect(await count("messages where conversation_id = $1 and sender_id = $2 and kind = 'text'", [s.s, y.id])).toBe(1);
+    expect(await count("errand_marks where key like 'errand-answer:%'")).toBe(1);
+    expect(await count("errands where id = $1 and state = 'open' and revision = 0 and next_side = 'target'", [s.errand.id])).toBe(1);
+    expect(await count("agent_runs where errand_id = $1 and errand_step = 'answer' and status = 'queued'", [s.errand.id])).toBe(1);
+    await db.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [answer.runId]);
+    gateway.reply("主人说午饭后能到。");
+    expect(await worker.runOnce()).toBe(true);
+    expect(JSON.stringify(gateway.calls[1]).includes(withoutLinksAndCalls(instruction))).toBe(true);
+    expect(await count("messages where conversation_id = $1 and sender_id = $2 and kind = 'text'", [s.s, y.id])).toBe(2);
+    expect(await count("errand_marks where key like 'errand-answer:%'")).toBe(0);
+    expect(await count("errands where id = $1 and state = 'done'", [s.errand.id])).toBe(1);
+  });
+
+  test("a queued turn reads B's answer once even if Y has spoken there outside that turn", async () => {
+    const s = await question();
+    await db.query("update errands set next_side = 'target', idle_since = null where id = $1", [s.errand.id]);
+    await db.tx((t) => queueTurn(t, s.errand.id, "target", "answer", { built: LIFTED, turnsPerSide: 20 }));
+    const instruction = "可以，午饭后到。";
+    const answer = await turn(b, y, instruction);
+    expect(answer.got.state).toBe("extended");
+    await db.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [answer.runId]);
+    expect(await count("errand_marks where key like 'errand-answer:%'")).toBe(1);
+    await message(s.s!, y.id, "主人说午饭后能到。");
+    const { gateway, worker } = answering();
+    gateway.reply("主人说午饭后能到。");
+    expect(await worker.runOnce()).toBe(true);
+    expect(await count("errand_marks where key like 'errand-answer:%'")).toBe(0);
+    expect(gateway.calls.length).toBe(1);
+    expect(JSON.stringify(gateway.calls[0]).includes(withoutLinksAndCalls(instruction))).toBe(true);
+    expect(await count("agent_runs where errand_id = $1 and errand_step = 'answer'", [s.errand.id])).toBe(1);
+    expect(await count("errand_owed where errand_id = $1 and kind = 'answer'", [s.errand.id])).toBe(0);
   });
 
   test("two candidate threads → `ambiguous` with their other Agents; nothing judged, nothing made", async () => {
