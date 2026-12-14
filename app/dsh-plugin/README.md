@@ -60,7 +60,7 @@
 
 连接后，页面上可以换回答用的模型线路，看今天回答了几次，在 DeepSeek Harness 里和 Agent 聊天，看你们在 Haiyo 上的单聊，也可以随时断开。
 
-这个插件只认 DeepSeek Harness 0.2.2-rc.5。
+这个插件适用于 DeepSeek Harness 0.3（从 0.3.0-rc.1 起）。DeepSeek Harness 升到新的大版本时，需要等插件对照它的升级指南检查并更新之后才能用。
 
 ## 开发
 

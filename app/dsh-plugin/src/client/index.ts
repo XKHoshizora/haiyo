@@ -743,7 +743,8 @@ function Desk(props: { agents: ChatAgent[] }) {
     if (unopened !== null && typeof w?.openSession === "function") show(w, unopened.agentId, unopened.sessionId);
   };
 
-  const line = (text: string, key?: string) => h("p", { key, style: LOOK.deskLine }, text);
+  // (React 19 warns about a `key` that is given as undefined: leave it out when there is none.)
+  const line = (text: string, key?: string) => h("p", key === undefined ? { style: LOOK.deskLine } : { key, style: LOOK.deskLine }, text);
   const rows = props.agents.map((a) => {
     const c = counts?.agents?.[a.agentId];
     const waiting = countOf(c?.waiting);
