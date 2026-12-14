@@ -34,13 +34,18 @@ const received = (seq, card) =>
     card: { askedBy: { owner: "阿波", agent: "小米" }, conversationId: S1, state: "open", cause: null, endedBy: null, ...card },
   });
 
-async function openOwn(messages, { readSeq } = {}) {
+async function openOwn(messages, { readSeq, thread, held = [], later = false, listMessages } = {}) {
   const record = agentOf(AG1, { model: SITE_FREE });
   const lastSeq = messages.reduce((max, m) => Math.max(max, m.seq), 0);
   const conversation = agentConv(A1, AG1, { lastSeq, readSeq: readSeq ?? lastSeq, agent: { paused: false, deleted: false }, canSend: { ok: true } });
+  let ready = !later;
   const app = await openApp({
-    sync: () => ({ ...syncOf([conversation], messages, PEOPLE), social: { enabled: true } }),
-    api: { listProviders: vi.fn(async () => ({ providers: [] })) },
+    sync: () => {
+      const conversations = thread && ready ? [conversation, thread] : [conversation];
+      ready = true;
+      return { ...syncOf(conversations, [...messages, ...held], PEOPLE), social: { enabled: true } };
+    },
+    api: { ...(listMessages ? { listMessages } : {}), listProviders: vi.fn(async () => ({ providers: [] })) },
     handlers: { agents: () => ({ agents: [record] }), agent: () => record, run: () => ({ run: null }), models: () => MODELS },
   });
   await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
@@ -67,6 +72,38 @@ describe("B's card", () => {
       event: "errand_line", actorId: AG1, errandId: E1, code: "asks_you", n: 7, card: { code: "asks_you", conversationId: S1 },
     })]);
     expect(li(3).querySelector("a")?.getAttribute("href")).toBe(`/chat/${S1}`);
+  });
+
+  it.each(["the message is held", "the question is on an earlier page", "the thread arrives on sync"])("the notice opens at the question when %s", async (where) => {
+    const thread = {
+      id: S1,
+      type: "agent_social",
+      title: null,
+      myRole: "observer",
+      closed: false,
+      canSend: { ok: true },
+      social: { participants: [AG1, XB], agents: [{ id: AG1, ownerId: ME_ID }, { id: XB, ownerId: BO }] },
+      members: [
+        { id: AG1, role: "speaker", isCreator: false },
+        { id: XB, role: "speaker", isCreator: false },
+        { id: ME_ID, role: "observer", isCreator: false },
+        { id: BO, role: "observer", isCreator: false },
+      ],
+      lastSeq: 100,
+      readSeq: 100,
+      unread: 0,
+    };
+    const question = wire(S1, 7, AG1);
+    const listMessages = vi.fn(async () => ({ messages: [question], nextBefore: null }));
+    const line = notice(A1, 3, "说要先问问你", {
+      event: "errand_line", actorId: AG1, errandId: E1, code: "asks_you", n: 7, card: { code: "asks_you", conversationId: S1 },
+    });
+    const held = where === "the message is held";
+    await openOwn([...BASE, line], { thread, listMessages, held: held ? [question] : [], later: where === "the thread arrives on sync" });
+    await click(within(li(3)).getByRole("link"));
+    await flush();
+    if (!held) expect(listMessages.mock.calls.some(([id, page]) => id === S1 && page.before === 32)).toBe(true);
+    expect(li(7)?.classList.contains("flash")).toBe(true);
   });
 
   it("once the opening is posted: who came on whose behalf, and 查看对话 opening S", async () => {

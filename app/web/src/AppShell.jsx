@@ -29,6 +29,7 @@ import { AgentsList, AgentMain } from "./pages/Agents.jsx";
 import { SettingsList, SettingsMain } from "./pages/Settings.jsx";
 import { SharedAgent } from "./pages/AgentCard.jsx";
 import { useNow } from "./pages/useAction.js";
+import { useJumpTo } from "./pages/useJumpTo.js";
 
 // `counts`: what an entry's number is, as its name says it to a screen reader (「消息，2 条未读」).
 const NAV = [
@@ -134,6 +135,7 @@ export const OPENING_WAIT_MS = 8000;
  */
 function useOpenWhenPresent(state, dispatch) {
   const { opening } = state.nav;
+  const jumpTo = useJumpTo();
   const here = addressOf(state.nav).path;
   const askedAt = useRef(null);
   useEffect(() => {
@@ -148,8 +150,13 @@ function useOpenWhenPresent(state, dispatch) {
   const targetId = target?.id ?? null;
   useEffect(() => {
     if (!opening || !targetId) return;
+    if (opening.seq) {
+      dispatch({ type: "nav", patch: { opening: null } });
+      jumpTo(targetId, opening.seq);
+      return;
+    }
     dispatch({ type: "nav/openConv", convId: targetId, replace: opening.replace === true && askedAt.current === here, patch: { opening: null } });
-  }, [opening, targetId, dispatch]);
+  }, [opening, targetId, dispatch, jumpTo]);
   useEffect(() => {
     if (!opening) return undefined;
     const handle = window.setTimeout(() => {

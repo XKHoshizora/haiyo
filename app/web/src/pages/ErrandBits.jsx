@@ -63,7 +63,7 @@ export function ErrandLine({ msg, conv }) {
         {s && (
           <>
             {" · "}
-            <ThreadLink conversationId={s} />
+            <ThreadLink conversationId={s} seq={code === "asks_you" ? msg.system.n : null} />
           </>
         )}
       </span>
