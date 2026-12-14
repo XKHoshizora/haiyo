@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { reserveFriendCalls } from "../src/agents/friends/judge.ts";
 import { NEW_MARK, NOBODY, PICK } from "../src/agents/proactive/candidates.ts";
 import { decideProactive } from "../src/agents/proactive/decide.ts";
 import { createGroup } from "../src/conversations/groups.ts";
@@ -326,10 +327,44 @@ describe("when a group gains its Agents", () => {
     expect(await runs(id)).toEqual([]);
   });
 
+  it.each(["owner", "share"])("when the %s allowance is gone neither question is asked and the first able Agent opens", async (limit) => {
+    const owner = await person(), a = await agent(owner), b = await agent(owner);
+    const { conversationId: id } = await db.tx((t) => createGroup(t, owner.id, next(), [], [a.id, b.id], true));
+    // Spend the last unit on a guard. For the shared ceiling spend it on someone else's, so
+    // the maker has their whole allowance left. Neither refusal should charge the site again.
+    const config = { ...app.deps.config, friends: { ...app.deps.config.friends, judgePerOwnerDay: 1, judgeShare: 0.001, startShare: 0 } };
+    if (limit === "owner") config.friends.judgeShare = 1;
+    const deps = { db, judge, log: app.log, config };
+    expect(await reserveFriendCalls(deps, limit === "owner" ? owner.id : (await person()).id, 1, "guard")).toBeNull();
+    judge.answer(byName({ [b.name]: 1 }));
+    await decideProactive(deps, id, 2);
+    expect(judge.calls.length).toBe(0);
+    expect((await db.query("select calls from judge_usage")).rows).toEqual([{ calls: 1 }]);
+    expect(await runs(id)).toEqual(oneRun(a, 2));
+  });
+
+  it.each(["owner", "share", "neither"])("the pick and the maker's Choice each reserve once when the pick exhausts %s", async (limit) => {
+    const owner = await person(), a = await agent(owner), b = await agent(owner);
+    const { conversationId: id } = await db.tx((t) => createGroup(t, owner.id, next(), [], [a.id, b.id], true));
+    const friends = { ...app.deps.config.friends, judgePerOwnerDay: limit === "owner" ? 1 : 2, judgeShare: limit === "share" ? 0.001 : 1, startShare: 0 };
+    const config = { ...app.deps.config, friends };
+    judge.answer((state, questions) => byName(judge.calls.length === 1 ? {} : { [b.name]: 1 })(state, questions));
+    let asked = 0;
+    await decideProactive({ db, judge, log: app.log, config, onAsk: () => { asked++; } }, id, 2);
+    const calls = limit === "neither" ? 2 : 1;
+    expect(judge.calls.length).toBe(calls);
+    expect(asked).toBe(calls);
+    expect((await db.query("select calls from judge_usage")).rows).toEqual([{ calls }]);
+    expect((await db.query("select continue_calls, start_calls from friend_judge_usage where owner_id = $1", [owner.id])).rows)
+      .toEqual([{ continue_calls: calls, start_calls: 0 }]);
+    expect(await runs(id)).toEqual(oneRun(calls === 2 ? b : a, 2));
+  });
+
   it("the last judgement of the day leaves no call for the maker's Choice", async () => {
     const owner = await person(), a = await agent(owner), b = await agent(owner);
     const { conversationId: id } = await db.tx((t) => createGroup(t, owner.id, "g", [], [a.id, b.id], true));
-    const config = { ...app.deps.config, judge: { ...app.deps.config.judge!, dailyLimit: 1 } };
+    // Leave the entire one-call day to friend chats: the usual fraction would refuse even the pick.
+    const config = { ...app.deps.config, judge: { ...app.deps.config.judge!, dailyLimit: 1 }, friends: { ...app.deps.config.friends, judgeShare: 1 } };
     await decideProactive({ db, judge, log: app.log, config }, id, 2);
     expect(judge.calls.length).toBe(1);
     expect(await runs(id)).toEqual(oneRun(a, 2));
