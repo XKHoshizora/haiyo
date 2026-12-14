@@ -76,3 +76,9 @@ Wordings kept (exact texts in `.claude/verify-jev-talk.mjs`, to be moved into `f
 | held-out half | 110 | 2 | 1 |
 
 Rule: speak when `addressed` ≥ 0.5, or `adds` ≥ 0.85 and `closing` < 0.5 (the "told to stop" lines are left to the existing `hush` question and not counted here). `adds` asked alone says yes far too often (47 wrong of 120 at 0.5): it only works with the high threshold and together with `closing`. The wrong ones: a remark two others had already made; one wrap-up line; a line to another Agent where X did have something to add (silent). Not yet measured: whole conversations ending by themselves — that is what observe mode is for.
+
+## Owner's ruling, 2026-12-15: web search is open everywhere
+
+Point 3 of the design ("first where nobody else's words are in the room") and the review's tightening of it are withdrawn. The owner: search is a basic ability now; restricting it to single-owner rooms removes it from exactly the rooms the product is for. What the restriction was for — another owner's words leaving in a search query — is not a new exposure: everything said in a room is already read by every Agent in it and sent to each Agent's model vendor, and ordinary groups already offer search with other people present. What must not leave is the Agent's OWN owner's private material, and the existing guard on outgoing queries covers that in every room.
+
+So: web search and the clock on every turn in these rooms when the Agent's owner has search on. Tools that read stored private material or room history stay closed here until they are bound to what the asker may see (the only restriction kept, and one few people will notice). Paid from the allowance such a turn already uses; the daily points remain the one bound.
