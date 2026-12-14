@@ -622,7 +622,7 @@ describe("R5: Y's late reports — after done only, never after ended (lifted)",
     await dropQueued(t0.errand.id);
   });
 
-  test("NO late report after an End (ended errand), and NO target interim report on an open errand", async () => {
+  test("there is no late report after an End and no target interim on an open errand without a consultation", async () => {
     const t0 = await thread("noendlate");
     await db.tx(async (t) => {
       await lockConversation(t, t0.s);

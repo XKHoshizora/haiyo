@@ -8,6 +8,8 @@ import { postAsAgent, type RoutedPost, type StepPost } from "../src/agents/conve
 import { basisHash, type Built, type QueueClamp } from "../src/errands/basis.ts";
 import { resetsBy, runEnded, type NextAdmissible } from "../src/errands/engine.ts";
 import { guardState } from "../src/errands/guard.ts";
+import { deliver } from "../src/errands/deliver.ts";
+import { withoutLinksAndCalls } from "../src/errands/text.ts";
 import { triggerInSocial } from "../src/agents/runs.ts";
 import { sweep } from "../src/errands/sweep.ts";
 import { lockForWrite } from "../src/conversations/store.ts";
@@ -505,7 +507,7 @@ describe("K1 (R3 finding 1): the worker's post is routed (lifted)", () => {
     const e = await errandOf(th.errand.id);
     expect([e.targetConsults, e.consulting, e.unsureRun]).toEqual([1, "target", 0]);
     expect(await linesOf(th.errand.id)).toEqual([{ owner_id: th.b.id, code: "asks_you", n: posted[0]!.seq }]);
-    expect(await queuedOf(th.errand.id)).toEqual([["step", 2]]);
+    expect(await queuedOf(th.errand.id)).toEqual(expect.arrayContaining([["step", 2], ["report", "interim"]]));
   });
 
   test("the seam failing is `unsure_failed`: the post still goes, unsure_run + 1", async () => {
@@ -572,6 +574,64 @@ async function stepQueued(tag: string, set: Record<string, number | string | nul
   if (q === "deferred") throw new Error("step not queued");
   return { ...e, s, a, b, run: q.run.id };
 }
+
+describe("an acknowledgement while an owner is being asked", () => {
+  test("a question that would reveal A's private note is never written to B", async () => {
+    const th = await answerQueued("askguard");
+    await db.query("insert into owner_notes (owner_id, text, vault) values ($1, '号码 607132', true)", [th.a.id]);
+    const r = rig(async () => ({ outcome: "done", consults: true }));
+    r.gateway.reply(ANSWER);
+    expect(await r.worker.runOnce()).toBe(true);
+    expect((await errandOf(th.errand.id)).targetConsults).toBe(1);
+    for (let i = 0; i < 4; i++) r.gateway.reply("607132 可以吗？");
+    await drain(r.worker, 4);
+    expect((await db.query("select 1 from errand_reports where errand_id = $1 and side = 'target'", [th.errand.id])).rowCount).toBe(0);
+  });
+
+  test("Y asks in B's own chat and X reports progress to A, then B can still answer in the thread", async () => {
+    const th = await answerQueued("askb");
+    const r = rig(async (errand) => ({ outcome: errand.side === "target" ? "owner" : "done", consults: false }));
+    r.gateway.reply(ANSWER);
+    expect(await r.worker.runOnce()).toBe(true);
+    // The step and the report use different Agents' slots. Drive the real queue in its own order, including the
+    // acknowledgement arriving before the report. The other owner hears only the progress report prepared for them.
+    const question = "对方想约周末吃饭，你哪天方便？";
+    for (let n = 0; n < 3; n++) {
+      const next = (await db.query("select agent_id, errand_step from agent_runs where errand_id = $1 and status = 'queued' order by created_at, id limit 1", [th.errand.id])).rows[0];
+      if (!next) break;
+      r.gateway.reply(next.errand_step === "step" ? "好的。" : next.agent_id === th.y ? question : SUMMARY);
+      expect(await r.worker.runOnce()).toBe(true);
+    }
+    const e = await errandOf(th.errand.id);
+    expect([e.state, e.nextSide, e.consulting, e.targetConsults, e.endSeq]).toEqual(["open", null, "target", 1, null]);
+    expect(e.idleSince).not.toBeNull();
+    expect(await queuedOf(e.id)).toEqual([]);
+    expect(await oweds(db, e.id)).toEqual([]);
+    await deliver({ db, config: config(), log }, e.id);
+    const own = (await db.query("select conversation_id from agent_conversations where agent_id = $1", [th.y])).rows[0].conversation_id;
+    const found = await db.query("select conversation_id, sender_id, body ->> 'text' as text from messages where body ->> 'report' = 'true'");
+    expect(found.rows.length).toBe(2);
+    expect(found.rows.some((m) => m.conversation_id === own && m.sender_id === th.y && m.text === withoutLinksAndCalls(question))).toBe(true);
+    expect(found.rows.some((m) => m.conversation_id === th.own && m.sender_id === th.x && m.text === withoutLinksAndCalls(SUMMARY))).toBe(true);
+    expect((await linesOf(e.id)).map((l) => l.code)).toEqual(["asks_you"]);
+    await ownerSays(th.s, th.b, "周日可以。", "askb-b");
+    expect((await errandOf(e.id)).targetConsults).toBe(0);
+    expect(await queuedOf(e.id)).toEqual([["step", 3]]);
+    r.gateway.reply("那就周日。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect((await errandOf(e.id)).state).toBe("done");
+  });
+
+  test("Y saying done leaves X's unanswered question open and does not count as a second question", async () => {
+    const th = await answerQueued("aska", { set: { initiator_consults: 1, consulting: "initiator" } });
+    const r = rig(async () => ({ outcome: "done", consults: false }));
+    r.gateway.reply(ANSWER);
+    expect(await r.worker.runOnce()).toBe(true);
+    const e = await errandOf(th.errand.id);
+    expect([e.state, e.nextSide, e.initiatorConsults, e.consulting]).toEqual(["open", null, 1, "initiator"]);
+    expect(await queuedOf(e.id)).toEqual([]);
+  });
+});
 
 describe("R4 (D10): an owner's message in an open thread (lifted)", () => {
   test("B answers Y's consultation in S while X's step is queued: counted once on Y's side; Y's consultations, `consulting` and unsure_run reset; X's queued step reads B's words (covers_seq refreshed) — nothing more queued", async () => {

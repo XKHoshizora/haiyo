@@ -269,7 +269,7 @@ function prefix(side: Side): "initiator" | "target" {
 }
 
 /** The only markers the target's side takes. */
-const TARGET_OWED: ReadonlySet<Owed> = new Set(["answer", "final", "late"]);
+const TARGET_OWED: ReadonlySet<Owed> = new Set(["answer", "interim", "final", "late"]);
 /** Markers of a run in the owner's own conversation (the rest are in S). */
 const OWN_OWED: ReadonlySet<Owed> = new Set(["opening", "rewrite"]);
 /** The states that admit each marker. */

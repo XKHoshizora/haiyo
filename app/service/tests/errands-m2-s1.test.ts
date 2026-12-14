@@ -272,7 +272,8 @@ describe("D2: what an outcome does to the counters, and when the thread ends", (
     expect(routeEnd(cfg(), { outcome: "reply", consults: false }, counters(0, 2, 0))).toBe("consults");
     expect(routeEnd(cfg(), { outcome: "unsure_low", consults: true }, counters(4, 2, 0))).toBe("consults");
     expect(routeEnd(cfg(), { outcome: "done", consults: true }, counters(0, 0, 2))).toBe("consults");
-    expect(routeEnd(cfg(), { outcome: "done", consults: false }, counters(0, 1, 1))).toBe("settled");
+    expect(routeEnd(cfg(), { outcome: "done", consults: false }, counters(0, 1, 1))).toBeNull();
+    expect(routeEnd(cfg(), { outcome: "done", consults: false }, counters(0))).toBe("settled");
     expect(routeEnd(cfg(), { outcome: "circles", consults: false }, counters(0))).toBe("settled");
     expect(routeEnd(cfg(), { outcome: "reply", consults: false }, counters(0, 1, 1))).toBeNull();
   });
