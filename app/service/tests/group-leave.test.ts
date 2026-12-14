@@ -48,6 +48,58 @@ async function start(kind: string) {
 }
 
 const kinds = ["group", "agent_social"];
+it.each(["removal", "withdrawal", "deletion"])("a watcher's access ends with their last Agent on %s in an ordinary group", async (how) => {
+  const { a, b, y, id } = await start("group");
+  const other = await agent(b);
+  const members = `/api/conversations/${id}/members`;
+  expect((await api(app, b, "POST", members, { principalId: other.id })).status).toBe(201);
+  expect((await leave(b, id, true)).status).toBe(200);
+  const takeOut = (agentId: string) => how === "deletion"
+    ? api(app, b, "DELETE", `/api/agents/${agentId}`)
+    : api(app, how === "removal" ? a : b, "DELETE", `${members}/${agentId}`);
+  expect((await takeOut(other.id)).status).toBe(200);
+  expect((await group(b, id)).myRole).toBe("observer");
+  expect((await takeOut(y.id)).status).toBe(200);
+  // Both stays end at that one notice. Checking the roster alone would miss a lost refresh
+  // or a server that still accepts a send at the old address after hiding the row from sync.
+  const after = await group(a, id);
+  expect((await db.query(
+    "select 1 from memberships where conversation_id = $1 and principal_id = any($2::uuid[]) and left_seq = $3",
+    [id, [y.id, b.id], after.lastSeq],
+  )).rowCount).toBe(2);
+  expect(await group(b, id)).toBeUndefined();
+  expect((await api(app, b, "GET", `/api/conversations/${id}/messages`)).status).toBe(404);
+  expect((await say(b, id, "1")).status).toBe(404);
+});
+
+it.each(["withdrawal", "removal", "deletion"])("a speaker in a group started with Agents keeps the same seat after the last Agent's %s", async (how) => {
+  const { a, b, y, id } = await start("agent_social");
+  expect((await join(b, id)).status).toBe(200);
+  const before = await group(b, id);
+  const removed = how === "deletion"
+    ? await api(app, b, "DELETE", `/api/agents/${y.id}`)
+    : await api(app, how === "removal" ? a : b, "DELETE", `/api/agent-groups/${id}/members/${y.id}`);
+  expect(removed.status).toBe(200);
+  expect(await group(b, id)).toMatchObject({ myRole: "speaker", seatVersion: before.seatVersion, lastSeq: before.lastSeq + 1 });
+  expect((await api(app, b, "GET", `/api/conversations/${id}/messages`)).status).toBe(200);
+  expect((await leave(b, id, false)).status).toBe(200);
+  expect(await group(b, id)).toBeUndefined();
+});
+
+it("the maker who joined can stay on after every Agent has gone and close the group by leaving", async () => {
+  const { a, b, x, y, z, id } = await start("agent_social");
+  const withdraw = (me: Actor, agentId: string) => api(app, me, "DELETE", `/api/agent-groups/${id}/members/${agentId}`);
+  for (const agent of [x, z]) expect((await withdraw(a, agent.id)).status).toBe(200);
+  expect((await group(b, id)).creatorId).toBe(a.id);
+  expect((await withdraw(b, y.id)).status).toBe(200);
+  expect(await group(b, id)).toBeUndefined();
+  expect(await group(a, id)).toMatchObject({ myRole: "speaker", creatorId: a.id, closed: false });
+  expect((await say(a, id, "1")).status).toBe(201);
+  await app.friends.idle();
+  expect((await leave(a, id, false)).status).toBe(200);
+  expect((await db.query("select 1 from conversations where id = $1 and closed_at is not null", [id])).rowCount).toBe(1);
+});
+
 it.each(kinds)("leaving my Agents in %s changes my seat once and I can watch them answer and join again", async (kind) => {
   const { a, b, x, y, z, id } = await start(kind);
   const stays = async () => (await db.query(
