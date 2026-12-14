@@ -50,6 +50,25 @@ const li = (seq) => document.querySelector(`ol.messages li[data-msg="m${seq}"]`)
 const BASE = [wire(A1, 1, ME_ID, "早"), wire(A1, 2, AG1, "早上好。")];
 
 describe("B's card", () => {
+  it("the card asks while the owner has yet to answer and both it and the notice open the thread", async () => {
+    const line = notice(A1, 4, "小助手 说要先问问你。", {
+      event: "errand_line", actorId: AG1, errandId: E1, code: "asks_you", n: 7, card: { code: "asks_you", conversationId: S1 },
+    });
+    await openOwn([...BASE, received(3, { asking: true }), line]);
+    for (const seq of [3, 4]) {
+      expect(li(seq).textContent.includes("小助手 说要先问问你。")).toBe(true);
+      expect(li(seq).textContent.includes("已谈完")).toBe(false);
+      expect(within(li(seq)).getByRole("link").getAttribute("href")).toBe(`/chat/${S1}`);
+    }
+  });
+
+  it("the notice can open the question's thread even when the card has scrolled out of history", async () => {
+    await openOwn([...BASE, notice(A1, 3, "小助手 说要先问问你。", {
+      event: "errand_line", actorId: AG1, errandId: E1, code: "asks_you", n: 7, card: { code: "asks_you", conversationId: S1 },
+    })]);
+    expect(li(3).querySelector("a")?.getAttribute("href")).toBe(`/chat/${S1}`);
+  });
+
   it("once the opening is posted: who came on whose behalf, and 查看对话 opening S", async () => {
     await openOwn([...BASE, received(3)]);
     const card = within(li(3));

@@ -14,6 +14,7 @@ import {
   receivedText,
   receivedWho,
   receivedWhy,
+  waitsText,
 } from "../data/errandCopy.js";
 import { nameOf } from "../state/selectors.js";
 import { cardExternalFor, companyLine, externalOf } from "../data/viewmodel.js";
@@ -42,6 +43,7 @@ const DRAWN = new Set(["open", "done", "ended"]);
  * card says the other side ended it (`endedBy: "other"`, relative to B; `"you"` or null: the sentence that is true whoever ended it).
  */
 export function receivedState(card, names) {
+  if (card.asking && card.state !== "ended") return { text: waitsText(names), link: true };
   if (card.state === "done") return { text: RECEIVED_DONE, link: true };
   if (card.state === "ended") {
     const cause = typeof card.cause === "string" ? receivedCause(card.cause, names) : null;
