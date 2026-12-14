@@ -58,10 +58,11 @@ export interface ProviderModel {
   tools?: boolean;
   /**
    * The interface it is called through when chosen (providers/interfaces.ts `modelRoute`): with `interfaceBy: "owner"` the
-   * owner's choice; with `"migration"` migration 085's pin, which holds only while the provider has one interface. Absent: 自动.
+   * owner's choice; with `"migration"` migration 085's original pin; with "kept" the previous automatic route an edit
+   * would otherwise have displaced. The last two are still 自动 in the form.
    */
   interface?: Protocol;
-  interfaceBy?: "owner" | "migration";
+  interfaceBy?: "owner" | "migration" | "kept";
   /** Where the model was listed (design §5): set by the server from its listing snapshot only, never taken from a client. */
   sources?: ModelSource[];
   /**
@@ -95,7 +96,7 @@ const storedModel = z
     reasoningLevels: modelLevels.optional(),
     tools: z.boolean().optional(),
     interface: protocolEnum.optional(),
-    interfaceBy: z.enum(["owner", "migration"]).optional(),
+    interfaceBy: z.enum(["owner", "migration", "kept"]).optional(),
     // A source that is not whole is left out; the model stays.
     sources: z.array(z.unknown()).optional(),
     learned: z.partialRecord(protocolEnum, learnedOn).optional(),
@@ -477,8 +478,10 @@ export async function updateProvider(t: Tx, ownerId: string, id: string, patch: 
     }
     models = applyListing(models, listing.snapshot);
   }
+  const interfaces = providerInterfaces({ mainUrl: main.url, baseAsTyped: main.asTyped, endpoints });
+  models = keepRoutes(current, interfaces, models, patch);
   if (patch.confirm === false) {
-    await refuseRouteChanges(t, id, { interfaces: providerInterfaces(current), models: current.models }, { interfaces: { baseUrl: main.url, baseAsTyped: main.asTyped, endpoints: endpoints.map((e) => ({ protocol: e.protocol, baseUrl: e.override })) }, models });
+    await refuseRouteChanges(t, id, { interfaces: providerInterfaces(current), models: current.models }, { interfaces, models });
   }
 
   const name = patch.name ?? current.name;
@@ -525,7 +528,7 @@ export async function mergeListedModels(
     known.add(name);
     models.push({ name });
   }
-  if (opts.listing !== undefined) models = applyListing(models, opts.listing);
+  if (opts.listing !== undefined) models = keepRoutes(current, providerInterfaces(current), applyListing(models, opts.listing));
   if (opts.confirm === false) {
     const interfaces = providerInterfaces(current);
     await refuseRouteChanges(t, id, { interfaces, models: current.models }, { interfaces, models });
@@ -648,6 +651,40 @@ export function applyListing(models: readonly ProviderModel[], snapshot: Listing
       if (!sources.some((s) => s.kind === source.kind && addressKey(s.address) === addressKey(source.address))) sources.push(source);
     }
     return { ...m, sources };
+  });
+}
+
+/**
+ * Keep the route a model actually has before an edit, under the same lock as the edit. A family or a new declaration
+ * can tell us where to try a NEW model. Neither tells us that a relay serves an existing one there. Only write a pin
+ * when the rules would change their answer (or the original migration pin would expire): this also leaves the reason
+ * for an unchanged choice visible. A pin the old rules already ignored must never spring back to life.
+ *
+ * 高级 chooses an interface explicitly, or hands an owner choice back to 自动. Removing the interface retires its
+ * pin, and changing the address or replacing the key retires a kept route. Compare effective addresses: editing the
+ * main one need not have changed an overridden one at all.
+ */
+function keepRoutes(current: ProviderRow, interfaces: ProviderInterfaces, models: ProviderModel[], patch: ProviderPatch = {}): ProviderModel[] {
+  const before = providerInterfaces(current);
+  return models.map((model) => {
+    const saved = current.models.find((m) => m.name === model.name);
+    if (!saved) return model;
+    const { interface: pin, interfaceBy, ...automatic } = model;
+    const enabled = pin !== undefined && interfaces.endpoints.some((e) => e.protocol === pin);
+    if (interfaceBy === "owner" && enabled) return model;
+    if (saved.interfaceBy === "owner" && patch.models?.some((m) => m.name === model.name && m.interface === null)) return automatic;
+    const { via } = modelRoute(saved, before);
+    if (!via) return automatic;
+    const endpoint = interfaces.endpoints.find((e) => e.protocol === via);
+    if (!endpoint || patch.apiKey !== undefined ||
+        effectiveBaseUrl(interfaces.baseUrl, interfaces.baseAsTyped, via, endpoint.baseUrl) !== current.endpoints.find((e) => e.protocol === via)!.baseUrl) return automatic;
+    if (interfaceBy === "migration" && current.endpoints.length === 1 && interfaces.endpoints.length === 1) return model;
+    if (saved.interfaceBy === "kept" || (saved.interfaceBy === "migration" && current.endpoints.length === 1) || modelRoute(automatic, interfaces).via !== via) {
+      return { ...automatic, interface: via, interfaceBy: "kept" };
+    }
+    // An already expired migration pin is inert on a provider that still has several interfaces. Keep that stored
+    // history on an unrelated edit; the owner can still clear it with an explicit null.
+    return interfaceBy === "migration" && enabled && interfaces.endpoints.length > 1 ? model : automatic;
   });
 }
 

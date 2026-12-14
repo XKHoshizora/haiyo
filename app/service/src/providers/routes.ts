@@ -111,10 +111,10 @@ const modelView = z.object({
   ...abilitiesView,
   /** The interface stored for it, and whose choice that is (design §3): the owner's, or migration 085's pin. */
   interface: protocolEnum.optional(),
-  interfaceBy: z.enum(["owner", "migration"]).optional(),
+  interfaceBy: z.enum(["owner", "migration", "kept"]).optional(),
   /** How it is called now (`modelRoute`): `via` and why, or why it cannot be. */
   via: protocolEnum.optional(),
-  basis: z.enum(["owner", "declared", "family", "default"]).optional(),
+  basis: z.enum(["owner", "kept", "declared", "family", "default"]).optional(),
   unavailable: z.enum(["interface_off", "address_changed"]).optional(),
   /** Available: the declarations it is routed by (usable ones); unavailable: every interface it declares. */
   declared: z.array(protocolEnum).optional(),
@@ -676,7 +676,7 @@ export function registerProviderRoutes(
       const listed = snapshot.entries.slice(0, MAX_LISTED_MODELS).map((entry) => {
         const saved = target.models.find((m) => m.name === entry.name);
         // A saved model as the apply would leave it (its stored choice and kept sources); a new one with this listing's sources.
-        const model = saved === undefined ? { name: entry.name, sources: entry.sources } : applyListing([saved], snapshot)[0]!;
+        const model = saved && modelRoute(saved, interfaces).via !== undefined ? saved : saved ? applyListing([saved], snapshot)[0]! : entry;
         const route = modelRoute(model, interfaces);
         return {
           name: entry.name,
