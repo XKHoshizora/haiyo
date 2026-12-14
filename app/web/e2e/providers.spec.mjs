@@ -115,7 +115,7 @@ test("my own provider from one address: 检测接口 finds the stub's two interf
   // One address, 检测接口: a word for every interface; the two the stub serves are ticked, each asked once with a model of its own
   // (by its maker: the stub's Claude on Messages); Responses is asked too and refused; Gemini has no Google model to ask with.
   await add.getByRole("button", { name: "检测接口", exact: true }).click();
-  await expect(add.locator(".detect-line")).toHaveText("OpenAI Chat Completions 检测通过 · OpenAI Responses 未验证 · Anthropic Messages 检测通过 · Gemini API 未验证");
+  await expect(add.locator(".detect-line")).toHaveText("OpenAI Chat Completions 检测通过 · OpenAI Responses 检测失败 · Anthropic Messages 检测通过 · Gemini API 未验证");
   await expect(add.getByRole("button", { name: /^各接口地址/ })).toContainText("OpenAI Chat Completions、Anthropic Messages");
   expect((await modelStub.probes()).sort()).toEqual([
     ["/v1/chat/completions", "stub-chat"],
@@ -126,7 +126,7 @@ test("my own provider from one address: 检测接口 finds the stub's two interf
   await expect(rows.getByRole("checkbox", { name: "OpenAI Chat Completions", exact: true })).toBeChecked();
   await expect(rows.getByRole("checkbox", { name: "Anthropic Messages", exact: true })).toBeChecked();
   await expect(rows.getByRole("checkbox", { name: "OpenAI Responses", exact: true })).not.toBeChecked();
-  await expect(rows.getByRole("listitem").filter({ hasText: "OpenAI Responses" })).toContainText("未验证，可手动勾选");
+  await expect(rows.getByRole("listitem").filter({ hasText: "OpenAI Responses" })).toContainText("检测失败，可手动勾选");
   await holdsWidths(page);
   await capture(page, "settings-providers-detected");
   // Nothing was a model call of an Agent's: the probes take no scripted step and are not among the stub's calls.
