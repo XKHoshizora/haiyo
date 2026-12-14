@@ -17,8 +17,8 @@ const hasPosition = (value: unknown): boolean => {
   return false;
 };
 
-describe("no reader position in a social conversation", () => {
-  it("the owner reads and is connected: the visitor's socket gets no read frame, and nothing the visitor reads carries a position but their own", async () => {
+describe("no peer read position in a social conversation", () => {
+  it("the visitor and the owner see only their own position on the socket and in sync", async () => {
     const owner = await signUp(app, "nrowner");
     const v = await signUp(app, "nrvisitor");
     const agent = (await mustCreateAgent(app, owner, { handle: "nrbot" })) as { id: string };
@@ -31,12 +31,17 @@ describe("no reader position in a social conversation", () => {
     const read = await api(app, owner, "POST", `/api/conversations/${conv}/read`, { seq: 2 });
     expect(read).toMatchObject({ status: 200, json: { readSeq: 2 } });
     expect((await api(app, owner, "POST", `/api/conversations/${conv}/read`, { seq: 2 })).status).toBe(200);
-    // And the visitor reads and sends: still nothing announced to anyone's socket.
+    // Both sockets have seen the following message before we count. The owner's repeated read is silent and
+    // neither party gets the other's marker, even though both positions happen to be the same number.
     expect((await api(app, v, "POST", `/api/conversations/${conv}/read`, { seq: 2 })).status).toBe(200);
     expect((await api(app, v, "POST", `/api/conversations/${conv}/messages`, { text: "again", clientTxn: "nr2" })).status).toBe(201);
     await ownerSocket.next((e) => e.type === "message");
     await visitorSocket.next((e) => e.type === "message" && e.message.text === "again");
-    for (const s of [visitorSocket, ownerSocket]) expect(s.events.filter((e) => e.type === "read")).toEqual([]);
+    for (const [s, reader] of [[visitorSocket, v], [ownerSocket, owner]] as const) {
+      const reads = s.events.filter((e) => e.type === "read");
+      expect(reads.length).toBe(1);
+      expect(reads[0]?.principalId === reader.id && reads[0]?.conversationId === conv && reads[0]?.seq === 2).toBe(true);
+    }
     expect(visitorSocket.events.length).toBeGreaterThan(before);
     // Reads: the visitor's own position, no one else's.
     const sync = (await api(app, v, "GET", "/api/sync")).json;
