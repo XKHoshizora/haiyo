@@ -165,13 +165,14 @@ export async function recordSearchCost(db: Db, held: HeldSearch, actual: bigint 
  *    room kept for a last call included (metering/prices.ts `chargeableModelMicro`, as port-impl.ts `extend` counts it), that whole
  *    part when `spent` is not given; 0 for a provider's model —
  *    with what its searches are charged so far and this one's price, within `TOOLS.maxPoints` (`reply_cap`); no chain budget
- *    reached (runs.ts `budgetReachedWith`; `lane_budget`), and for a reply somebody other than the owner caused, the owner's one number not
+ *    reached (runs.ts `budgetReachedWith`; `lane_budget`), and for an ordinary reply to others, the owner's one number not
  *    reached by that spend less this search's price (the last spend may pass it) beside others' use today and what the owner's other replies for others hold
  *    (metering/others.ts `othersRoomFor`, admission's measure, under the account lock; `lane_budget`); and on the owner's pots beside every
  *    promise (pool.ts `tool`, class `AB` whatever the model's tier — the allowance first at settlement —, under the account lock) the
  *    price held whole when it fits, else the last of what they leave (owner's ruling 2026-12-12: while anything is left the next spend
  *    goes through; the rest of the price is the site's, charged to no one and recorded nowhere); refused only when nothing is left
- *    (`no_points`);
+ *    (`no_points`). In an Agent group a turn on the friend share must fit the whole promise, this search included,
+ *    in the same share and number that admitted it (metering/others.ts `friendAdmissible`; `lane_budget`);
  * 3. today's money fuse of the whole site (`takeFuse`, at the configured estimate) — past it, refused (`site_fuse`, and
  *    all of the above given back);
  * 4. `web_searches + 1`, and `web_micro`, `web_charge_micro` and `hold_micro` each + what was held (the price, or the last of the

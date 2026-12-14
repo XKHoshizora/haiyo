@@ -4713,7 +4713,8 @@ export class DbAgentPort implements AgentPort {
    *    owner caused (lanes `others`, `proactive`: every reply admission holds to the owner's number) — the owner's number for
    *    others' use reached by admission's own measure with so far and the next call's most in it (metering/others.ts
    *    `othersRoomFor`, under the owner's account lock), makes the answer at most "final" — the owner's own reply and one for
-   *    others take the same path, the number alone added for the latter (owner's ruling 2026-12-12);
+   *    others take the same path, the number alone added for the latter (owner's ruling 2026-12-12). A turn on the
+   *    friend share instead needs that share and the whole number to cover the hold with the next round in it;
    * 2. step 1 not reached, the raise fitting beside every promise on the owner's pots and the reply holding nothing over
    *    (admit.ts `raiseHold`, the pool): the model's part of the hold raised to so far and the next call's most — "ok";
    * 3. else that part raised to so far and the next call's most, past what is left if it must, also below zero — "final":
@@ -4721,7 +4722,7 @@ export class DbAgentPort implements AgentPort {
    * "stop" only for a run no longer running, or one this process did not begin. A hold is never lowered. A provider's model costs
    * nothing: nothing is held, and the answer is "ok", or "final" once a budget of its lane is reached with the web searches it held —
    * its chain budget, or, for a reply for others, the owner's number with what its searches were charged as its spend (read without
-   * the account's lock: it raises no hold, and a search is decided under the lock at its pre-hold) — its rounds and its context bound it
+   * the account's lock except on the friend share: it raises no hold, and a search is decided under the lock at its pre-hold) — its rounds and its context bound it
    * otherwise, in the worker.
    */
   async extend(run: RunTicket, spent: Usage | null, estimated: Estimated, nextInputTokens: number): Promise<"ok" | "final" | "stop"> {

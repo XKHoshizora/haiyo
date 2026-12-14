@@ -230,8 +230,8 @@ export class OthersLimit extends Error {
 // below N and may overshoot by what is in flight — a friend chat's turn is admitted only while the share covers what is settled PLUS what
 // is reserved (the controller's decision, 2026-12-07). The share is an internal split of the one number: nothing ever shows it.
 
-/** THE turns that draw on the friend share: a pair by its friendship and a group by the revision of its conversation. Read these
- * together even if the group switch was turned off since the charge. A lookup of one friendship below still answers for it alone. */
+/** THE turns that take the same active place: a pair by its friendship and a group by the revision of its conversation.
+ * A turn keeps its place even when the owner pays directly. Only the money below needs to distinguish the two cases. */
 export const FRIEND_TURN_SQL = "(r.friendship_id is not null or r.agent_group_revision is not null)";
 
 // The one active place follows who keeps the turn, even while a tool is running. Only the share follows

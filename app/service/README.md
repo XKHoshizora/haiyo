@@ -5727,7 +5727,8 @@ then the stronger qualifying score, ties in candidate order, then earlier places
 **The list and the run.** Migration 140 keeps causes by Agent alongside the waiting list. Each run copies
 `group_cause` with `seq`, `writer` (`person`, `agent`, `notice`) and `why` (`called`, `addressed`, `adds`, `opening`).
 The run's `triggered_by` is respectively `human`, `agent` or `notice`. A later speaker keeps the original cause
-unless a fresh invitation moves that Agent forward. Pre-migration turns without a known cause have no tools.
+unless a fresh invitation moves that Agent forward. A turn from before migration 140 without a known cause
+keeps the friend share. Its public tools are the same as for a new turn.
 An owner writing discards the old list and interrupts any draft immediately. Until a stop is ruled out, nobody
 answers that person. A missing answer about an addition cannot undo a call or an address. An addition needs
 both its own yes and a closing score below the threshold. An Agent's answer pays its own debt and the others wait for its judgement;
@@ -5753,12 +5754,19 @@ The same outward guard as a pair checks every draft. A redraft gets only the kin
 in the system text. The writer or their owner pays the judge calls for the text and the speaker's owner pays for
 the guard calls and reply.
 
-Only a reply to a person alone with their own Agents can have the clock and, with the Agent's web search
-on and the site offering it, web search. Another person watching or speaking rules both out, as do lines in the
-loaded history from another person or their Agents even after they leave. The site and model must allow tools and the offer must fit. Admission
-charges an offered turn on the owner's own lane, including web holds and settlement, outside both the friend
-share and the daily number for others. Tool-free turns keep the pair's accounting. Both keep the same one active
-place per owner and the group's guard, revision and recovery rules.
+Every turn in an Agent group can have the clock and, with the Agent's web search on and the site's engine
+available, web search. That includes an opening, an answer to another Agent and a redraft. The site and model
+must allow tools and the offer must fit. The system text describes exactly the offer. No tool can look up
+earlier messages, read files or fetch memories. Who is seated and who wrote the history make no difference.
+Before each search the service checks the words against the speaker's and their owner's vault notes and the
+speaker's hearsay, even though the model was shown none. The ordinary web guard checks the members too.
+A refusal spends no search and sends nothing to the engine. The guard before posting still checks every answer.
+
+Each waiting place keeps the line that caused it. Only a reply to the speaker's own owner uses the owner's
+own lane, with or without tools. Every other turn draws on the same daily share as a pair, within the owner's
+number for others. Admission, each search and each further tool round must leave room there for the model and
+the searches together. A provider's model counts its nominal once and its searches still cost points. Both
+lanes keep the same one active place per owner and the group's guard, revision and recovery rules.
 Owners with a friend run or a queued visitor do not fill the worker's fifty places. The spent notices are the pair's, with
 the reason for the owner alone. In `GET /api/me/others-use` each group adds one `friendChats.byFriend` row per paying Agent,
 `{"agent": {"id", "displayName"}, "group": {"id", "title"}, "points"}`. The title is null after the owner leaves. A group
