@@ -739,6 +739,8 @@ interface RunFlags {
   consulted?: true;
   /** B's instruction is private until Y writes its answer through the outward guard. Never keep its text here. */
   carriesAnswer?: true;
+  /** A delivered report in the system text is material on the plain call too, even if the tool replay was lowered. */
+  receivedMaterial?: true;
   /**
    * Pictures in chat (design 2026-12-07 §5): the picture the reply's `generate_image` call stored — its record and its unlinked
    * attachment — which its post carries and captures (`posting` → `postAsAgent`), whatever the reply says. Set by `tool` once the
@@ -2396,6 +2398,7 @@ export class DbAgentPort implements AgentPort {
       const received = ask && reportsBuilt(this.deps.built)
         ? await receivedReports(t, run, Math.min(...(state.call_seqs ?? []).map(Number)), siteDateTime(now, zone).date)
         : "";
+      if (received) flagsOf().receivedMaterial = true;
       let asking = false;
       // Milestone 2 (R2 fix round 1, finding 10): whether the toolbox offered `consult_owner` (Y's lifted answer) — its passage then.
       let consulting = false;
@@ -5206,7 +5209,7 @@ export class DbAgentPort implements AgentPort {
       // Errands (B3; fix round 1, ruling i): the key reflects the requests that were answered — a told passage always (it is in the
       // system text), replayed material only when it reached the model (`Reply.replayed`: not lowered, not the plain call).
       const { replayed, ...written } = said;
-      const material = flags?.toldMaterial === true || (flags?.material === true && replayed !== false);
+      const material = flags?.toldMaterial === true || flags?.receivedMaterial === true || (flags?.material === true && replayed !== false);
       // (Pictures in chat: what the owner alone is shown of a picture that was not made goes with the reply, never with its acknowledgement.
       // A picture call the worker left still running after its grace (H-A) has told nothing: the run's end closes its record, so the
       // reply is posted as one whose picture was not made — the failed card, with 重新生成.)

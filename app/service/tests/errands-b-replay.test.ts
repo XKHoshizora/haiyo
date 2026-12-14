@@ -239,6 +239,10 @@ describe("B11: ask_agent in the replay", () => {
       expect(await r.worker.runOnce()).toBe(true);
       const request = JSON.stringify(r.gateway.calls.at(-1)!);
       expect(request.includes("INITIATOR_ONLY") || request.includes("UNDISPATCHED") || request.includes("private.example")).toBe(false);
+      // Like X's replay, a received report is material. Otherwise the next opening could take this reply for
+      // ordinary words of the Agent's and carry another owner's business into an unrelated conversation.
+      const last = await db.query("select body ->> 'material' as material from messages where conversation_id = $1 and sender_id = $2 order by seq desc limit 1", [b.own, b.agent.id]);
+      expect(last.rows[0]?.material === "true").toBe(request.includes("QUESTION_DELIVERED"));
       return request.includes("QUESTION_DELIVERED");
     };
     await db.tx(async (t) => {
