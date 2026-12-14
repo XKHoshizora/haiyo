@@ -60,7 +60,15 @@ it("each candidate call is charged to the writer's owner, each Agent answers onc
   expect((await row(id)).fused).toBe(true);
   expect(await eventCount(id, "agent_group_fused")).toBe(1);
   expect(await app.friends.tick()).toBe(0);
-  expect((await db.query("select owner_id from agent_runs where conversation_id = $1 and lane = 'proactive' and caller_id is null and friendship_id is null and agent_group_revision is not null order by created_at", [id])).rows.map((r) => r.owner_id)).toEqual([b.id, a.id]);
+  // Both turns answer the same person, even after another Agent has spoken. Only the second speaker
+  // belongs to the writer. The first spends its own owner's share. Both still belong to the keeper.
+  const paid = await db.query(
+    `select owner_id, lane from agent_runs where conversation_id = $1 and caller_id is null
+        and friendship_id is null and agent_group_revision is not null order by created_at`, [id],
+  );
+  expect(paid.rows).toEqual([{ owner_id: b.id, lane: "proactive" }, { owner_id: a.id, lane: "own" }]);
+  expect(await friendUseToday(db, app.deps.config, a.id, new Date())).toBe(0n);
+  expect(await friendUseToday(db, app.deps.config, b.id, new Date())).toBeGreaterThan(0n);
   judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 1, addressed_0: 1, addressed_1: 1 }));
   await say(b, id);
   expect(await row(id)).toMatchObject({ fused: false, waiting: [] });
@@ -140,7 +148,7 @@ it("an Agent joining again gets only the new stay's history with the roster, no 
 it("a pair spending the last of a share excludes its owner from group candidates, and a spent head gives way to the next", async () => {
   const { a, b, x, y, chat, id, pair } = await group();
   judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1, addressed_1: 1 }));
-  await say(a, id);
+  await say(b, id);
   const paid = await paidReply(db, { agentId: x.id, ownerId: a.id, conversationId: chat, lane: "proactive", micro: 150_000_000n });
   await db.query("update agent_runs set friendship_id = $2, friendship_revision = 1 where id = $1", [paid, pair]);
   expect(await app.friends.tick()).toBe(0);
@@ -237,10 +245,10 @@ it("settled charges, own keys, reservations and the single active place are shar
 
 // Leave a real second debtor behind every way the first run can end. A check of the array alone misses a lost wake-up,
 // and a check of the wake-up alone misses a second run for the very Agent that just failed.
-async function bothAsked(paid = false) {
+async function bothAsked(paid = false, writer: "a" | "b" = "a") {
   const g = await group(paid);
   judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1, addressed_1: 1 }));
-  await say(g.a, g.id);
+  await say(g[writer], g.id);
   expect((await row(g.id)).waiting).toEqual([g.x.id, g.y.id]);
   expect(await app.friends.tick()).toBe(1);
   return g;
@@ -650,6 +658,18 @@ it("a pause racing deletion with a queued turn cannot leave either group waiting
   expect(await app.friends.tick()).toBe(1);
 });
 
+it("an owner can still get an answer among other owners after the daily share for talk between Agents is spent", async () => {
+  const { a, x, id, chat, pair } = await group();
+  const paid = await paidReply(db, { agentId: x.id, ownerId: a.id, conversationId: chat, lane: "proactive", micro: 150_000_000n });
+  await db.query("update agent_runs set friendship_id = $2, friendship_revision = 1 where id = $1", [paid, pair]);
+  judge.answer(() => ({ hush: 0, closing: 0, addressed_0: 1, addressed_1: 0, "adds_*": 0 }));
+  await say(a, id);
+  expect((await row(id)).waiting).toEqual([x.id]);
+  await answersAlone(id, x.id);
+  expect(await friendUseToday(db, app.deps.config, a.id, new Date())).toBe(150_000_000n);
+  expect(await eventCount(id, "friend_idle")).toBe(0);
+});
+
 it("a question to a spent Agent alone rests, even when another Agent is free", async () => {
   const { a, b, x, id, chat, pair } = await group();
   const paid = await paidReply(db, { agentId: x.id, ownerId: a.id, conversationId: chat, lane: "proactive", micro: 150_000_000n });
@@ -746,7 +766,7 @@ it.each(["paused", "disabled"])("a queued run refused at the first admission sti
 });
 
 it("a share spent between queueing and admission gives way to the next owner without a model call", async () => {
-  const { id, a, x, y, chat, pair } = await bothAsked();
+  const { id, a, x, y, chat, pair } = await bothAsked(false, "b");
   const calls = gateway.calls.length;
   const paid = await paidReply(db, { agentId: x.id, ownerId: a.id, conversationId: chat, lane: "proactive", micro: 150_000_000n });
   await db.query("update agent_runs set friendship_id = $2, friendship_revision = 1 where id = $1", [paid, pair]);

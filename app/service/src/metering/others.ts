@@ -235,7 +235,7 @@ export class OthersLimit extends Error {
 export const FRIEND_TURN_SQL = "(r.friendship_id is not null or r.agent_group_revision is not null)";
 
 // The one active place follows who keeps the turn, even while a tool is running. Only the share follows
-// who pays. Admission puts a group answer with tools in the owner's lane before taking the hold.
+// who pays. Admission puts an answer to the speaker's own owner in the owner's lane before taking the hold.
 const FRIEND_COST_SQL = "(r.friendship_id is not null or (r.agent_group_revision is not null and r.lane <> 'own'))";
 
 /** The friend share of the owner's N, in micro-points: `FRIENDS.share` of it as it is now (rounded down). */

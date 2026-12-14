@@ -999,6 +999,8 @@ interface FirstPlan {
   pageModel?: Resolved;
   /** Agent friends: a friend chat's turn (`friendPlan`): its friendship, read again at admission. */
   friend?: FriendTurn;
+  /** Only an Agent group answering this speaker's own owner. The keeper and the model level stay the group's. */
+  ownerGroup?: boolean;
 }
 
 /** A length refusal leaves the admission in place. Nothing rendered for it is a source of history. */
@@ -2911,10 +2913,10 @@ export class DbAgentPort implements AgentPort {
       // Agent friends (step A §5): a friend chat's turn is admitted only while the friend share of its owner's number covers what is
       // settled plus what is reserved — its own hold as admission is about to write it — under the owner's account lock
       // (metering/others.ts `friendAdmissible`); else it ends here, before any call, nothing held. No other run is asked.
-      // A group always queues under its keeper. Only now do we know the owner wrote the line, that all
-      // Agents are theirs, and that the offer fits. Change the accounting lane under the run lock before
-      // admitRun reads it: the ordinary owner hold, tool extensions, web pre-holds and settlement all see it.
-      const ownerGroup = first.friend?.kind === "group" && first.offer !== null;
+      // A group always queues under its keeper. The writer of the visible cause decides who pays,
+      // even for a model with no tools. Change the lane under the run lock before admitRun reads it:
+      // the first hold, later rounds, every search and settlement must all see the same payer.
+      const ownerGroup = first.ownerGroup;
       if (ownerGroup) await t.query("update agent_runs set lane = 'own' where id = $1", [run.id]);
       const friendHook =
         first.friend === undefined || ownerGroup
@@ -3253,6 +3255,7 @@ export class DbAgentPort implements AgentPort {
     const plain = {
       basis: basisOf(state, agent, level), resolved, key, ratio, covers,
       told: false, forOthers: true, social: null, mayAsk: false, friend: turn,
+      ownerGroup: turn.kind === "group" && cause?.writer === "person" && answer?.senderId === agent.ownerId,
     };
     // Check both directions under the conversation lock. A person may read the answer without having
     // spoken, or stay on after withdrawing their last Agent. Conversely, a person who left and their
