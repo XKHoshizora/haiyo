@@ -9,6 +9,7 @@ import { JudgeError, type Answer, type Judge } from "../../judge/client.ts";
 import type { StoredMessage } from "../../messages/model.ts";
 import { count } from "../../memory/stats.ts";
 import { friendSpent, othersAdmissible, othersReached } from "../../metering/others.ts";
+import { askFriendJudge, reserveFriendCalls } from "../friends/judge.ts";
 import { friendRoom } from "../friends/turns.ts";
 import { CANCELLED_OPENING, noneTriggered, overLaneLimit, queueRun, toldSince, type RunLimits, type Triggered } from "../runs.ts";
 import { lockAgent, type AgentRow } from "../store.ts";
@@ -100,11 +101,28 @@ export async function decideProactive(deps: DecideDeps, conversationId: string, 
   if (request === null) return noneTriggered();
   const { questions, flaggable } = request;
 
-  const ask = (r: JudgeRequest) => askJudgement(deps, r, conversationId, day);
+  // A group of Agents spends the inviter's day, as a group turn spends its sender's. These
+  // questions, like a turn, belong to CONTINUE. Reserve separately, only when each is needed:
+  // the last place may go to the pick, leaving selection order to settle the maker's Choice.
+  // The reservation already counted the call for the site. A refusal counts nowhere, even
+  // for the hourly caps and the rotation of options that have actually been put to the judge.
+  let sent = false;
+  const onAsk = () => {
+    sent = true;
+    deps.onAsk?.();
+  };
+  const ask = async (r: JudgeRequest) => {
+    if (!invitation?.social) return askJudgement({ ...deps, onAsk }, r, conversationId, day);
+    if (!config.friends) return null;
+    const friends = { db, judge, config: { ...config, friends: config.friends }, log };
+    if (await reserveFriendCalls(friends, invitation.senderId, 1, "continue")) return null;
+    onAsk();
+    return askFriendJudge(friends, r.state, r.questions);
+  };
   const answers = canAsk ? await ask(request) : null;
   // Nothing was said on an invitation. Don't move the transcript's new-message marker past
   // something a listener hasn't heard, or a request to keep quiet that wasn't put to the judge.
-  if (canAsk) await stampJudged(db, conversationId, judgedAgentIds(options, listeners), invitation || answers === null ? null : seq);
+  if (sent) await stampJudged(db, conversationId, judgedAgentIds(options, listeners), invitation || answers === null ? null : seq);
   if (invitation?.maker) {
     const pick = answers?.get(PICK);
     const best = topOption(options, pick, true);
