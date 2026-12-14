@@ -30,7 +30,7 @@ export interface Invitation {
  * before spending points. The worker needs only the fact, also while its own turn occupies the head.
  */
 export async function invitationAt(
-  q: Queryable, id: string, seq: number, config: Pick<Config, "social"> & Partial<Pick<Config, "friends">>, speaking = false,
+  q: Queryable, id: string, seq: number, config: Pick<Config, "social" | "proactive"> & Partial<Pick<Config, "friends">>, speaking = false,
 ): Promise<Invitation | null> {
   const found = await q.query<{ sender_id: string; social: boolean; start: number }>(
     `select m.sender_id, c.type = 'agent_social' as social, (m.body ->> 'agentsFrom')::float8 as start
@@ -59,7 +59,7 @@ export async function invitationAt(
     social: notice.social,
     maker: notice.start === 0 ? notice.sender_id : null,
     people: rows.some((m) => !m.agent),
-    statement: statementOf(rows.map((m) => ({ ...m, name: labelName(m.name, m.handle) })), notice.start, seq),
+    statement: statementOf(rows.map((m) => ({ ...m, name: labelName(m.name, m.handle) })), notice.start, seq, config.proactive.transcriptChars),
   };
 }
 
@@ -83,13 +83,24 @@ export async function claimInvitation(q: Queryable, id: string, seq: number): Pr
  * The last notice of one invitation stands for the whole invitation. At creation the group was empty
  * (from zero). On a pull each new stay begins at or after the seq just before the first arrival. A watcher
  * is not a member. Give the judge and the speaker the same fact, in the system's voice: nobody said it,
- * asked a question or supplied a line for the Agent to repeat.
+ * asked a question or supplied a line for the Agent to repeat. The whole notice gets one line's
+ * allowance (Unicode characters, as in candidates.ts). Leave out the roster before losing who
+ * arrived. Even without the roster a large pull can fill the line: keep arrivals in order, with
+ * an ellipsis when the list goes on. Someone who just joined is never listed a second time.
  */
-export function statementOf(members: readonly Seat[], from: number, seq = Infinity): string {
-  const joined = members.filter((m) => m.agent && m.joined >= from && m.joined < seq).map((m) => m.name);
-  const happened = from === 0 ? "这个群刚建好" : `刚加入这个群的 Agent 有${joined.join("、")}`;
-  const seats = members.map((m) => `${m.name}（${m.agent ? "Agent" : "真人"}）`);
-  return `（系统：${happened}。群成员有${seats.join("、")}。从那以后还没有人说话。）`;
+export function statementOf(members: readonly Seat[], from: number, seq: number, chars: number): string {
+  const joined = (m: Seat) => from !== 0 && m.agent && m.joined >= from && m.joined < seq;
+  const arrivals = members.filter(joined).map((m) => m.name).join("、");
+  const happened = from === 0 ? "这个群刚建好" : `刚加入这个群的 Agent 有${arrivals}`;
+  const seats = members.filter((m) => !joined(m)).map((m) => `${m.name}（${m.agent ? "Agent" : "真人"}）`);
+  const roster = seats.length ? `${from === 0 ? "群成员" : "其他成员"}有${seats.join("、")}。` : "";
+  const fact = `（系统：${happened}。`;
+  const quiet = "从那以后还没有人说话。）";
+  for (const line of [fact + roster + quiet, fact + quiet, fact + "）"]) {
+    if (Array.from(line).length <= chars) return line;
+  }
+  const brief = Array.from(from === 0 ? "群刚建好" : `刚加入：${arrivals}`);
+  return brief.length <= chars ? brief.join("") : brief.slice(0, chars - 1).join("") + "…";
 }
 
 /** A notice is a real latest message. It supplies no words to hush anyone or to remember about a person. */
