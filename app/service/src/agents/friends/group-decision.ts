@@ -118,6 +118,9 @@ export function decideLine(
       ranked.push({ id: m.id, why: "called", p: 1 });
       continue;
     }
+    // An Agent can thank the whole room. It really did address everyone, but answering that thanks
+    // in kind would ask everyone again. A person's address still counts, as does a picked call above.
+    if (!person && closing) continue;
     const address = score(`addressed_${i}`);
     const adds = score(`adds_${i}`);
     const addressed = address >= rules.groupAddressedAt;

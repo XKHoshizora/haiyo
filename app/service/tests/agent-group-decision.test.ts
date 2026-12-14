@@ -46,10 +46,11 @@ it("only a resolved call reaches a quiet Agent and neither a call nor a name bri
   const called = candidates(quiet, "0", "", ["1"]);
   expect(groupQuestions(called, true, "on")[0]!.questions.map((q) => q.key)).toEqual(["hush", "closing"]);
   expect(decideLine(called, votes({ hush: 0, closing: 1 }), true, settings).picks).toEqual([{ id: "1", why: "called" }]);
+  expect(decideLine(called, votes({ closing: 1 }), false, settings).picks).toEqual([{ id: "1", why: "called" }]);
   expect(decideLine(called, votes({ hush: 0.5, closing: 0 }), true, settings).picks).toEqual([]);
 });
 
-it("an address survives a closing and only a fresh addition below the closing threshold can start another turn", () => {
+it("only a person can close with an address that starts another turn and an addition always needs an open line", () => {
   const one = candidates(roster, "9", "", []).slice(0, 1);
   for (const [addressed, adds, closing, why] of [
     [0.5, 1, 0.5, "addressed"], [0.49, 0.85, 0.49, "adds"], [0, 0.849, 0, null], [0, 1, 0.5, null],
@@ -59,7 +60,7 @@ it("an address survives a closing and only a fresh addition below the closing th
       const config = { ...settings, groupTalk };
       expect(decideLine(one, ballot, true, config).picks).toEqual(why ? [{ id: "0", why }] : []);
       const agent = decideLine(one, ballot, false, config);
-      expect(agent.picks).toEqual(why && (why === "addressed" || groupTalk === "on") ? [{ id: "0", why }] : []);
+      expect(agent.picks).toEqual(closing < 0.5 && why && (why === "addressed" || groupTalk === "on") ? [{ id: "0", why }] : []);
       expect(agent.observed).toEqual(groupTalk === "observe" ? { candidates: 1, would_speak: Number(why === "adds"), closing: closing >= 0.5 } : undefined);
       expect(groupQuestions(one, false, groupTalk)[0]!.questions.map((q) => q.key)).toEqual(groupTalk === "off" ? ["addressed_0", "closing"] : ["addressed_0", "adds_0", "closing"]);
     }

@@ -209,6 +209,18 @@ it("a greeting is answered one at a time and an Agent ending the exchange leaves
   expect(await waiting(id)).toEqual([]);
 });
 
+// Each reply really is addressed to everyone, even the Agent who has just spoken. Keep the same judgement
+// for every reply so the script cannot end the exchange by changing its mind on the last one.
+it("when the Agents thank everyone in turn the first one is not asked to thank everyone again", async () => {
+  const { id, owner, ids } = await makeGroup(2);
+  judge.answer(() => ({ hush: 0, closing: 1, "addressed_*": 1, "adds_*": 0 }));
+  await say(owner, id, "谢谢大家");
+  expect(await waiting(id)).toEqual(ids);
+  for (const speaker of ids) await answer(id, speaker, "谢谢大家");
+  expect((await waiting(id)).length).toBe(0);
+  expect(await app.friends.tick()).toBe(0);
+});
+
 it("only a reply to the one owner has the clock and the web and its searches settle outside the friend share", async () => {
   const { id, owner, ids, members } = await makeGroup(2);
   await db.query("update agents set web_search = true where principal_id = $1", [ids[0]]);
