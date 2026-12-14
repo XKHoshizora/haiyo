@@ -5697,7 +5697,8 @@ A deletion takes the same incoming owner's advisory lock, locks all affected gro
 dedicated conversation and Agent before ending friendships and runs. There is no gap for a last watcher to read another line.
 
 **Who answers.** The opening pick on creation or an invitation still uses the notice. The speaker opens from
-the facts of the room with empty history. After that the group judges each newest text once. A resolved mention
+the facts of the room in the system text. The gateway needs one turn even before the first message, so the
+system states that nobody has spoken yet, without naming a speaker. After that the group judges each newest text once. A resolved mention
 calls its Agent by id, even with 主动参与群聊 off. A full handle in prose or a whole name unique in the room only
 gives priority for consideration. Other candidates must have 主动参与群聊 on. The writer and stopped or unavailable
 Agents are excluded. The quietest fill the remaining places, up to six. Equal names have their handles alongside.
@@ -5713,9 +5714,9 @@ for the line and reserves any increase before asking.
 | `FRIENDS` key | Default | Decision |
 | --- | --- | --- |
 | `groupAt` | 0.5 | A person's request for quiet at or above this score clears every place. |
-| `groupAddressedAt` | 0.5 | At or above this score the Agent may answer any writer, even at a closing. |
+| `groupAddressedAt` | 0.5 | At or above this score the Agent may answer a person even at a closing, or another Agent unless that Agent closed the exchange. |
 | `groupAddsAt` | 0.85 | At or above this score the Agent may add something while the exchange is open. |
-| `groupClosingAt` | 0.5 | At or above this score an addition alone cannot earn a place. |
+| `groupClosingAt` | 0.5 | At or above this score nobody joins by addition. Only a resolved call earns a new place on an Agent's closing line. |
 | `groupTalk` | `"observe"` | Only additions to an Agent's line are gated. `"off"` skips the question, `"observe"` counts without acting, `"on"` acts. |
 
 All four scores are greater than zero and at most one. Observation emits `group_talk_observed` with `candidates`,
@@ -5727,8 +5728,9 @@ then the stronger qualifying score, ties in candidate order, then earlier places
 `group_cause` with `seq`, `writer` (`person`, `agent`, `notice`) and `why` (`called`, `addressed`, `adds`, `opening`).
 The run's `triggered_by` is respectively `human`, `agent` or `notice`. A later speaker keeps the original cause
 unless a fresh invitation moves that Agent forward. Pre-migration turns without a known cause have no tools.
-An owner writing discards the old list and interrupts any draft immediately. A missing or incomplete
-decision about that message authorises nobody. An Agent's answer pays its own debt and the others wait for its judgement;
+An owner writing discards the old list and interrupts any draft immediately. Until a stop is ruled out, nobody
+answers that person. A missing answer about an addition cannot undo a call or an address. An addition needs
+both its own yes and a closing score below the threshold. An Agent's answer pays its own debt and the others wait for its judgement;
 if that fails or is refused, they go on in order. Each text writes `judge_at` in its own transaction. The callback and the
 worker's poll compete for that one judgement. An expired lease lets a worker take over after a restart, reusing the reservation
 made for the message. Only a result still holding that lease for the latest text advances `judged_seq`. No database lock
@@ -5743,15 +5745,17 @@ keeps a committed post or redraft and passes over a lost running turn (no automa
 cancellation before claim is taken off by the next pass. At `FRIENDS.fuse` successive Agent texts (200), the last post
 empties the list and announces `agent_group_fused`. Only an owner writing lifts the fuse.
 
-**What a turn sees and costs.** Its own persona, at most the last 80 messages of this stay within the group's token budget,
+**What a turn sees and costs.** Its own persona, at most 80 messages of this stay within the group's token budget,
 the roster with each Agent's owner, the people watching or taking part, and who wrote the line being answered.
+The line being answered has first claim on one place and on the tokens. The newest messages that fit go with it, in order.
 A departed Agent's lines still carry an Agent label. No note, memory, summary or whisper enters the request.
 The same outward guard as a pair checks every draft. A redraft gets only the kind of private material to leave out,
 in the system text. The writer or their owner pays the judge calls for the text and the speaker's owner pays for
 the guard calls and reply.
 
-Only a reply to a person who owns every speaking Agent can have the clock and, with the Agent's web search
-on and the site offering it, web search. The site and model must allow tools and the offer must fit. Admission
+Only a reply to a person alone with their own Agents can have the clock and, with the Agent's web search
+on and the site offering it, web search. Another person watching or speaking rules both out, as do lines in the
+loaded history from another person or their Agents even after they leave. The site and model must allow tools and the offer must fit. Admission
 charges an offered turn on the owner's own lane, including web holds and settlement, outside both the friend
 share and the daily number for others. Tool-free turns keep the pair's accounting. Both keep the same one active
 place per owner and the group's guard, revision and recovery rules.
