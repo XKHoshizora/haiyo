@@ -13,7 +13,9 @@ import {
   markToolsOff,
   markToolsOn,
   mergeListedModels,
+  providerInterfaces,
   readListing,
+  repliedOn,
   storeListing,
   toolsOf,
   updateProvider,
@@ -331,6 +333,64 @@ describe("what is learned is per interface", () => {
 });
 
 describe("keeping a route", () => {
+  /** Chat would win for a new model here. Only the order in which the owner enabled the interfaces keeps this one on Messages. */
+  async function keptMessages(owner: Actor) {
+    const baseUrl = "https://relay.example.com/v1";
+    const name = "deepseek-chat";
+    const { id } = await create(owner, { protocol: "anthropic", baseUrl, models: [model(name)] });
+    await update(owner, id, { interfaces: ["anthropic", "openai_chat", "openai_responses"] });
+    const { keyStamp, apiKey } = (await loadProviderForCall(db, owner.id, id, secret()))!;
+    const record = (protocol: Protocol, result: "reply" | "refused") =>
+      db.tx((t) => markRouteResult(t, owner.id, { providerId: id, name, protocol, baseUrl, keyStamp }, result));
+    return { id, name, apiKey, record };
+  }
+
+  it("replacing the key forgets what answered and keeps a live Agent on Messages without asking to move", async () => {
+    const owner = await signUp(app, "pe_keep_key");
+    const { id, name, apiKey, record } = await keptMessages(owner);
+    await mustCreateAgent(app, owner, { model: { source: "provider", providerId: id, model: name } });
+    expect(await record("anthropic", "reply")).toBe(true);
+    const next = await update(owner, id, { apiKey: apiKey + "2", confirm: false });
+    expect(modelRoute(next.models[0]!, providerInterfaces(next))).toEqual({ via: "anthropic", basis: "kept" });
+    expect(repliedOn(next.models[0]!)).toEqual([]);
+  });
+
+  it("changing the Messages path asks about that path and keeps Messages, while removing it asks about the ordinary first choice", async () => {
+    const owner = await signUp(app, "pe_keep_path");
+    const { id, name, record } = await keptMessages(owner);
+    await mustCreateAgent(app, owner, { model: { source: "provider", providerId: id, model: name } });
+    expect(await record("anthropic", "reply")).toBe(true);
+    const path = { overrides: [{ protocol: "anthropic", baseUrl: "https://relay.example.com/other/v1" }] } as const;
+    const moved = { protocol: "anthropic", url: "https://relay.example.com/other/v1/messages", state: "unverified" };
+    expect(await refusal(update(owner, id, { ...path, confirm: false }))).toMatchObject({
+      code: "route_change", details: { changes: [{ from: { protocol: "anthropic", state: "recent" }, to: moved }] },
+    });
+    const next = await update(owner, id, { ...path, confirm: true });
+    expect(modelRoute(next.models[0]!, providerInterfaces(next))).toEqual({ via: "anthropic", basis: "kept" });
+    expect(repliedOn(next.models[0]!)).toEqual([]);
+
+    const remove = { interfaces: ["openai_responses", "openai_chat"] } as const;
+    expect(await refusal(update(owner, id, { ...remove, confirm: false }))).toMatchObject({
+      code: "route_change", details: { changes: [{ from: moved, to: { protocol: "openai_chat", state: "unverified" } }] },
+    });
+    const removed = await update(owner, id, { ...remove, confirm: true });
+    expect(modelRoute(removed.models[0]!, providerInterfaces(removed))).toEqual(modelRoute(model(name), providerInterfaces(removed)));
+  });
+
+  it("a reply from years ago still supports a repair until the same interface refuses the model", async () => {
+    const owner = await signUp(app, "pe_old_reply");
+    const { id, record } = await keptMessages(owner);
+    expect(await record("openai_chat", "reply")).toBe(true);
+    await db.query(`update providers set models = jsonb_set(models, '{0,learned,openai_chat,reply,at}', '"2020-01-01T00:00:00.000Z"') where id = $1`, [id]);
+    expect(await record("anthropic", "refused")).toBe(true);
+    const repaired = await update(owner, id, { confirm: false });
+    expect(repliedOn(repaired.models[0]!)).toEqual(["openai_chat"]);
+    expect(modelRoute(repaired.models[0]!, providerInterfaces(repaired)).via).toBe("openai_chat");
+    expect(await record("openai_chat", "refused")).toBe(true);
+    const read = (await loadProviderForCall(db, owner.id, id, secret()))!;
+    expect(repliedOn(read.models[0]!)).toEqual([]);
+  });
+
   it("enabling Chat and Responses leaves both migrated and automatic DeepSeek models on Messages, including a live Agent", async () => {
     const owner = await signUp(app, "pe_keep");
     const baseUrl = "https://api.deepseek.com/anthropic/v1";
