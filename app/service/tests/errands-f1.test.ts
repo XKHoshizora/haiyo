@@ -385,6 +385,28 @@ describe("F1: an owner's answer to a report goes back (binding, both sides, afte
     expect(JSON.stringify(gateway.calls[1]).includes(WEB_QUERY_PRIVATE)).toBe(true);
   });
 
+  test("naming the visitor in a reply to Y's question resumes that thread just once", async () => {
+    const s = await question();
+    await yReachesX();
+    const answer = await turn(b, y, `告诉 @${x.handle} 周日可以`, { extra: { replyToSeq: s.delivered.seq } });
+    expect(answer.got.state).toBe("extended");
+    expect((await answer.ask()).state).toBe("extended");
+    expect(asked).toHaveLength(1);
+    expect((await errandsOf(y.id)).rows).toHaveLength(0);
+    expect(await count("errand_instructions where errand_id = $1 and revision is null and matched_id = $2", [s.errand.id, x.id])).toBe(1);
+    expect(await count("agent_runs where errand_id = $1 and agent_id = $2 and errand_step = 'answer' and status = 'queued'", [s.errand.id, y.id])).toBe(1);
+  });
+
+  test("naming the visitor for a different request still leaves the consultation unanswered", async () => {
+    const s = await question();
+    await yReachesX();
+    continues = "no";
+    const answer = await turn(b, y, `请 @${x.handle} 查一下车次`, { extra: { replyToSeq: s.delivered.seq } });
+    expect(answer.got.state).toBe("busy");
+    expect(asked).toHaveLength(1);
+    expect(await count("errands where id = $1 and target_consults = 1 and next_side is null", [s.errand.id])).toBe(1);
+  });
+
   test("two candidate threads → `ambiguous` with their other Agents; nothing judged, nothing made", async () => {
     const s = await thread("done");
     const c = await signUp(app, "chen");

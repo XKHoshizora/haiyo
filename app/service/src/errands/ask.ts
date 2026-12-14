@@ -51,7 +51,7 @@ import type { AfterCommit, AskTool } from "./seams.ts";
 import { BUILT, extensionsBuilt, lockContacts, lockForPost, queueClamp, toPersonBuilt, type Built } from "./basis.ts";
 import { bumpCard, storeAskNames } from "./deliver.ts";
 import { errandReach } from "./ground.ts";
-import { continuationOf, latestReportOf, newestOfPair, stageExtension } from "./extension.ts";
+import { continuationOf, latestReportOf, newestOfPair, stageExtension, type Bound } from "./extension.ts";
 import { addDelivery, lockErrand, owe, readErrand, takeOwed } from "./store.ts";
 import type { StoredOutcome, ToolState } from "./types.ts";
 
@@ -1166,6 +1166,83 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
     return (external.rowCount ?? 0) > 0 ? { state: "unavailable" } : (deps.askPerson ?? askPersonNotBuilt)(d0, ask);
   };
 
+  const binding = () => continuationOf(deps.db, { ownerId: run.ownerId, agentId: run.agentId, conversationId: run.conversationId, seqs, socialOn: config.social.enabled });
+  const answersReport = async (bound: Bound) => {
+    if (deps.continues === undefined || !(await reserveContinues(deps, run.ownerId))) return "unavailable" as const;
+    return deps.continues(run.ownerId, { said, report: bound.report }, { reserved: true });
+  };
+
+  // R10 on the receiving side. An unnamed answer was judged on the way here. A named ask may be an answer
+  // too, but judge it only for the visitor the owner selected and only while Y has a question out. Otherwise
+  // leave the named ask to its ordinary decision, including a different request to an already busy pair.
+  const answerVisitor = async (bound: Bound, named?: AskRecord): Promise<ToolAnswer | null> => {
+    const head = await readErrand(deps.db, bound.errandId);
+    if (!head || head.targetId !== run.agentId || head.targetOwnerId !== run.ownerId || head.targetConsults === 0) return null;
+    if (named) {
+      const v = await answersReport(bound);
+      if (v === "unavailable") return { state: "unavailable", reason: "judge" };
+      if (v !== "yes") return null;
+    }
+    // An extension at R + 1 belongs exclusively to X. Keep B's instruction at NO revision so it never enters
+    // X's released set. The instruction and the owed answer commit together, and a retry returns the winner.
+    const result = await deps.db.tx(async (t) => {
+      await lockInstruction(t, run.conversationId, maxSeq);
+      const stored = (await t.query<StoredRow>(STORED_ROW, [run.conversationId, maxSeq])).rows[0];
+      if (stored) return { stored };
+      await lockConversationKeys(t, [run.conversationId]);
+      const s = await lockForPost(t, head);
+      await lockContacts(t, head);
+      const e = await lockErrand(t, head.id);
+      if (!e || !s || e.conversationId !== s || e.state !== "open" || e.targetConsults === 0 ||
+          (e.ownerId !== e.targetOwnerId && !config.errands.crossOwner) || (await errandReach(t, e, config)) !== "ok") return null;
+      if (named) {
+        const now = await redecide(t);
+        if (now.outcome !== "selected" || now.selection.id !== e.initiatorId) return null;
+      }
+      const latest = await t.query<{ report_id: string }>(
+        `select d.report_id from errand_deliveries d join messages m on m.id = d.message_id
+          where d.errand_id = $1 and d.kind = 'report' and d.owner_id = $2 and d.agent_id = $3 and m.conversation_id = $4
+          order by m.seq desc limit 1`,
+        [e.id, run.ownerId, run.agentId, run.conversationId],
+      );
+      if (latest.rows[0]?.report_id !== bound.reportId) return null;
+      const inserted = await t.query<{ id: string }>(
+        `insert into errand_instructions (own_conversation_id, max_seq, call_seqs, ask_run_id, outcome, errand_id, matched_id)
+         values ($1, $2, $3::bigint[], $4, 'extended', $5, $6) returning id`,
+        [run.conversationId, maxSeq, instruction, run.runId, e.id, e.initiatorId],
+      );
+      const record: AskRecord = named ?? { v: 2, reason: "none", strong: null, saidSha256: saidSha256(said), turns, asked: [], mapped: [], keys: [] };
+      await storeRecord(t, inserted.rows[0]!.id, { ...record, answers: bound.messageId });
+      // Move the position a turn claims, without counting a post or raising X's disclosed revision (there
+      // may already be an extension staged at R + 1). Only a post that read the instruction can take its
+      // mark. A message of Y's in the same conversation is no evidence that Y read anything in this chat.
+      await t.query("insert into errand_marks (key) values ($1)", [`errand-answer:${inserted.rows[0]!.id}`]);
+      await t.query(
+        `update errands set thread_seq = thread_seq + 1, target_consults = 0, consulting = case when initiator_consults > 0 then 'initiator' end,
+                unsure_run = 0, idle_since = null, next_side = 'target' where id = $1`, [e.id],
+      );
+      // As for an owner speaking in S, a queued answer reads the new position at begin. A running one's
+      // end owes its successor free (even on its last try). Neither needs a second answer behind it.
+      const active = await lockActiveRuns(t, "r.errand_id = $1 and r.agent_id = $2 and r.errand_step = 'answer'", [e.id, run.agentId]);
+      await bumpCard(t, e.id, deps.built);
+      if (active.length > 0) {
+        const stopped = await t.query<{ id: string }>(
+          "update agent_runs set interrupted = coalesce(interrupted, 'owner_spoke') where id = any($1::uuid[]) and status = 'running' returning id",
+          [active],
+        );
+        return { queued: null, running: stopped.rows.map((r) => r.id) };
+      }
+      const clamp = queueClamp(config.errands.turnsPerSide, deps.built, config.errands.lifetimeHours);
+      await owe(t, e.id, "target", "answer", { keep: true, ...clamp });
+      return { queued: await takeOwed(t, { agentId: run.agentId, conversationId: s }, clamp) };
+    });
+    if (result === null) return { state: "unavailable" };
+    if (result.stored) return winner(result.stored);
+    const ended = result.running?.length ? { cancelled: [], running: result.running } : null;
+    deps.afterCommit?.(head.id, { queued: result.queued, ended });
+    return { state: "extended" };
+  };
+
   for (let attempt = 1; ; attempt++) switch (d.outcome) {
     case "veto": {
       // A veto made only by a named friend's `@handle` (a person with no Agent in the circle), with no Agent key read: a person.
@@ -1192,7 +1269,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
       let friends: FriendNamed[] | null = null;
       const friendsRead = async (): Promise<FriendNamed[]> => (friends ??= !toPerson && config.errands.crossOwner ? await friendsNamed(deps.db, run.ownerId, reading.folded) : []);
       if (extensionsBuilt(deps.built) && (await friendsRead()).length === 0) {
-        const bound = await continuationOf(deps.db, { ownerId: run.ownerId, agentId: run.agentId, conversationId: run.conversationId, seqs, socialOn: config.social.enabled });
+        const bound = await binding();
         if (bound !== null && "many" in bound) {
           const handles = await visibleHandles(deps, run.ownerId, bound.many);
           const named = toPerson ? { named: await choicesOf(deps, run.ownerId, bound.many) } : {};
@@ -1202,8 +1279,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
         }
         let answers = false;
         if (bound !== null) {
-          if (deps.continues === undefined || !(await reserveContinues(deps, run.ownerId))) return { state: "unavailable", reason: "judge" };
-          const v = await deps.continues(run.ownerId, { said, report: bound.report }, { reserved: true });
+          const v = await answersReport(bound);
           if (v === "unavailable") return { state: "unavailable", reason: "judge" };
           answers = v === "yes";
         }
@@ -1245,65 +1321,9 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
           if (out.state === "extended") return { state: "extended" };
           return keep({ state: out.state, reason: "none" }, { reason: "none", strong: null, asked: [], mapped: [], keys: [] });
         }
-        // R10 on the receiving side. The same delivered-report binding and the same judgement got us here. An
-        // extension at R + 1 belongs exclusively to X (including its notes pass and A's released instructions).
-        // Instead give Y the next answer, with B's instruction kept at NO revision so it never enters X's set.
-        // The instruction and the owed answer commit together. A retry returns the winner, even after Y spoke.
         if (bound !== null && answers && bound.open) {
-          const head = await readErrand(deps.db, bound.errandId);
-          if (head?.targetId === run.agentId && head.targetOwnerId === run.ownerId && head.targetConsults > 0) {
-            const result = await deps.db.tx(async (t) => {
-              await lockInstruction(t, run.conversationId, maxSeq);
-              const stored = (await t.query<StoredRow>(STORED_ROW, [run.conversationId, maxSeq])).rows[0];
-              if (stored) return { stored };
-              await lockConversationKeys(t, [run.conversationId]);
-              const s = await lockForPost(t, head);
-              await lockContacts(t, head);
-              const e = await lockErrand(t, head.id);
-              if (!e || !s || e.conversationId !== s || e.state !== "open" || e.targetConsults === 0 ||
-                  (e.ownerId !== e.targetOwnerId && !config.errands.crossOwner) || (await errandReach(t, e, config)) !== "ok") return null;
-              const latest = await t.query<{ report_id: string }>(
-                `select d.report_id from errand_deliveries d join messages m on m.id = d.message_id
-                  where d.errand_id = $1 and d.kind = 'report' and d.owner_id = $2 and d.agent_id = $3 and m.conversation_id = $4
-                  order by m.seq desc limit 1`,
-                [e.id, run.ownerId, run.agentId, run.conversationId],
-              );
-              if (latest.rows[0]?.report_id !== bound.reportId) return null;
-              const inserted = await t.query<{ id: string }>(
-                `insert into errand_instructions (own_conversation_id, max_seq, call_seqs, ask_run_id, outcome, errand_id, matched_id)
-                 values ($1, $2, $3::bigint[], $4, 'extended', $5, $6) returning id`,
-                [run.conversationId, maxSeq, instruction, run.runId, e.id, e.initiatorId],
-              );
-              await storeRecord(t, inserted.rows[0]!.id, { v: 2, reason: "none", strong: null, saidSha256: saidSha256(said), turns, asked: [], mapped: [], keys: [], answers: bound.messageId });
-              // Move the position a turn claims, without counting a post or raising X's disclosed revision (there
-              // may already be an extension staged at R + 1). Only a post that read the instruction can take its
-              // mark. A message of Y's in the same conversation is no evidence that Y read anything in this chat.
-              await t.query("insert into errand_marks (key) values ($1)", [`errand-answer:${inserted.rows[0]!.id}`]);
-              await t.query(
-                `update errands set thread_seq = thread_seq + 1, target_consults = 0, consulting = case when initiator_consults > 0 then 'initiator' end,
-                        unsure_run = 0, idle_since = null, next_side = 'target' where id = $1`, [e.id],
-              );
-              // As for an owner speaking in S, a queued answer reads the new position at begin. A running one's
-              // end owes its successor free (even on its last try). Neither needs a second answer behind it.
-              const active = await lockActiveRuns(t, "r.errand_id = $1 and r.agent_id = $2 and r.errand_step = 'answer'", [e.id, run.agentId]);
-              await bumpCard(t, e.id, deps.built);
-              if (active.length > 0) {
-                const stopped = await t.query<{ id: string }>(
-                  "update agent_runs set interrupted = coalesce(interrupted, 'owner_spoke') where id = any($1::uuid[]) and status = 'running' returning id",
-                  [active],
-                );
-                return { queued: null, running: stopped.rows.map((r) => r.id) };
-              }
-              const clamp = queueClamp(config.errands.turnsPerSide, deps.built, config.errands.lifetimeHours);
-              await owe(t, e.id, "target", "answer", { keep: true, ...clamp });
-              return { queued: await takeOwed(t, { agentId: run.agentId, conversationId: s }, clamp) };
-            });
-            if (result === null) return { state: "unavailable" };
-            if (result.stored) return winner(result.stored);
-            const ended = result.running?.length ? { cancelled: [], running: result.running } : null;
-            deps.afterCommit?.(head.id, { queued: result.queued, ended });
-            return { state: "extended" };
-          }
+          const resumed = await answerVisitor(bound);
+          if (resumed) return resumed;
           const [peer] = await visibleHandles(deps, run.ownerId, [bound.otherId]);
           return keep(peer === undefined ? { state: "in_thread" } : { state: "in_thread", peer }, { reason: "none", strong: null, asked: [], mapped: [], keys: [] }, bound.otherId);
         }
@@ -1370,6 +1390,13 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
     case "selected": {
       const y = d.selection.id;
       const record: AskRecord = { v: 2, reason: null, strong: d.strong, saidSha256: saidSha256(said), turns, asked: askedOf([y]), mapped: mappedBesides([y]), keys: keyRecord() };
+      if (extensionsBuilt(deps.built)) {
+        const bound = await binding();
+        if (bound !== null && !("many" in bound) && bound.open && bound.side === "target" && bound.otherId === y) {
+          const resumed = await answerVisitor(bound, record);
+          if (resumed) return resumed;
+        }
+      }
       const out = await askForAgent(deps, {
         ownerId: run.ownerId,
         agentId: run.agentId,
