@@ -2,9 +2,9 @@
 // first until we know how the turn ended. Whenever the first place goes, the next is due, or the group rests if nobody is left.
 //
 // A post pays just the speaker's debt. The others wait for that line's judgement. Those it asks go first, once each, followed
-// by the debts still outstanding in their old order. A missing, refused or incomplete judgement of an Agent's line adds nobody
-// and lets those debts go on. Only an owner can ask for quiet. An owner's message discards the whole old list at once and
-// starts a new one only on a complete judgement without a stop. The far fuse empties the list until an owner writes.
+// by the debts still outstanding in their old order. Missing answers about a new place cannot take an old one away.
+// Only an owner can ask for quiet. An owner's message discards the whole old list at once and starts a new one
+// only once a stop is ruled out. The far fuse empties the list until an owner writes.
 //
 // The first time the guard withholds a line, the same Agent keeps first place for one redraft and everyone else waits.
 // The second time, only that Agent loses its place and its owner alone is told. An unpaid turn loses just its own place.
@@ -184,11 +184,11 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     }
   }
   // No candidates, no transcript, no room in the bucket and a failed or partial call all reach the SAME final write.
-  // Nobody new may speak in those cases. A possible stop costs the owner the list; an Agent's answer never does.
+  // A possible stop costs the owner the list. An Agent's answer never does.
   const lines = options.length ? await continueLines(db, id, seq, config.proactive) : null;
   // One lease and one decision for the line. Reserve all the calls together before sending any.
   // Each state names a single X as on the bench. Ask concurrently within the one lease timeout.
-  // The keys are disjoint. A single missing answer leaves the whole decision incomplete.
+  // The keys are disjoint. Keep the ones we got even if another candidate's call failed altogether.
   const requests = groupQuestions(options, message.human, config.friends.groupTalk);
   const labels = new Map(ranked.map((m) => [m.id, m.label]));
   const room = roster.map((m) => ({ ...m, name: labels.get(m.id) ?? m.name }));

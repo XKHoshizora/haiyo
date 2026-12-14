@@ -1,6 +1,6 @@
 import type { FriendsConfig } from "../../config.ts";
 import type { Answer, Question } from "../../judge/client.ts";
-import { answeredAll, HUSH, hushQuestion, type TranscriptLine } from "./continue.ts";
+import { HUSH, hushQuestion, type TranscriptLine } from "./continue.ts";
 
 export interface Candidate {
   id: string;
@@ -104,13 +104,17 @@ export function groupQuestions(options: readonly Option[], person: boolean, talk
 export function decideLine(
   options: readonly Option[], answers: ReadonlyMap<string, Answer> | null, person: boolean, rules: Rules,
 ): { picks: Picked[]; observed?: { candidates: number; would_speak: number; closing: boolean } } {
-  if (!answers || !groupQuestions(options, person, rules.groupTalk).every((r) => answeredAll(answers, r.questions))) return { picks: [] };
   const score = (key: string) => {
-    const a = answers.get(key);
-    return a?.type === "noul" ? a.p : 0;
+    const a = answers?.get(key);
+    return a?.type === "noul" ? a.p : null;
   };
-  if (person && score(HUSH) >= rules.groupAt) return { picks: [] };
-  const closing = score("closing") >= rules.groupClosingAt;
+  // A person's possible stop still holds the whole room quiet until we know otherwise. After that
+  // a call needs no answer from the judge. An address needs no opinion about anyone's addition,
+  // and only an addition needs positive evidence that the exchange is still open.
+  const hush = score(HUSH);
+  if (person && (hush === null || hush >= rules.groupAt)) return { picks: [] };
+  const end = score("closing");
+  const closing = end !== null && end >= rules.groupClosingAt;
   const ranked: Array<Picked & { p: number }> = [];
   let extra = 0;
   for (const [i, m] of options.entries()) {
@@ -121,16 +125,16 @@ export function decideLine(
     // An Agent can thank the whole room. It really did address everyone, but answering that thanks
     // in kind would ask everyone again. A person's address still counts, as does a picked call above.
     if (!person && closing) continue;
-    const address = score(`addressed_${i}`);
-    const adds = score(`adds_${i}`);
+    const address = score(`addressed_${i}`) ?? 0;
+    const adds = score(`adds_${i}`) ?? 0;
     const addressed = address >= rules.groupAddressedAt;
-    const fresh = !closing && adds >= rules.groupAddsAt;
+    const fresh = end !== null && !closing && adds >= rules.groupAddsAt;
     if (fresh && !addressed) extra++;
     const addition = fresh && (person || rules.groupTalk === "on");
     if (addressed || addition) ranked.push({ id: m.id, why: addressed ? "addressed" : "adds", p: Math.max(addressed ? address : 0, addition ? adds : 0) });
   }
   const picks = ranked.sort((a, b) => b.p - a.p).map(({ id, why }) => ({ id, why }));
-  return !person && rules.groupTalk === "observe"
+  return !person && rules.groupTalk === "observe" && end !== null
     ? { picks, observed: { candidates: options.length, would_speak: extra, closing } }
     : { picks };
 }

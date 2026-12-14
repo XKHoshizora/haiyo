@@ -67,6 +67,27 @@ it("only a person can close with an address that starts another turn and an addi
   }
 });
 
+// The judge can omit a single key even on a successful call. Leave out the addition of the Agent
+// addressed, and then an answer about a different Agent. Neither can undo a call or an address.
+it("a missing answer costs only the place that depends on it in every mode", () => {
+  const options = candidates(roster, "", "", [roster[0]!.id]).slice(0, 3);
+  const called = { id: options[0]!.id, why: "called" };
+  const addressed = { id: options[1]!.id, why: "addressed" };
+  const adds = { id: options[2]!.id, why: "adds" };
+  for (const groupTalk of ["off", "observe", "on"] as const) {
+    const config = { ...settings, groupTalk };
+    for (const person of [true, false]) {
+      const pick = (ps: Record<string, number>) => decideLine(options, votes({ ...(person ? { hush: 0 } : {}), ...ps }), person, config).picks;
+      expect(pick({ closing: 0, addressed_1: 1, addressed_2: 0 })).toEqual([called, addressed]);
+      expect(pick({ closing: 0, addressed_1: 1, adds_1: 0 })).toEqual([called, addressed]);
+      expect(pick({ addressed_1: 1, adds_2: 1 })).toEqual([called, addressed]);
+      expect(pick({ closing: 0, adds_2: 1 })).toEqual(person || groupTalk === "on" ? [called, adds] : [called]);
+      expect(pick({ closing: 1, addressed_1: 1 })).toEqual(person ? [called, addressed] : [called]);
+    }
+    expect(decideLine(options, votes({ hush: 1, addressed_1: 1 }), true, config).picks).toEqual([]);
+  }
+});
+
 it("the stronger yes wins and observation alone cannot move anyone ahead of another speaker", () => {
   const three = candidates(roster, "9", "", []).slice(0, 3);
   const ballot = votes({ hush: 0, closing: 0, addressed_0: 0.6, addressed_1: 0.75, addressed_2: 0.75, adds_0: 0.9, adds_1: 0, adds_2: 0 });
