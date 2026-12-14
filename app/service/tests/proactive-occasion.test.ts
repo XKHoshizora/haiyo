@@ -11,10 +11,10 @@ const roster = [
 const options: Option[] = [...roster].sort((a, b) => a.id.localeCompare(b.id)).map((m, i) => ({
   key: `a${i + 1}`, agentId: m.id, joinedSeq: m.joined, name: m.name, description: `${m.name}：${i}`,
 }));
-const statement = () => statementOf(roster, 0);
+const statement = () => statementOf(roster, 0, 3, 300);
 
 it("a creation and a pull are different facts about the same roster and each gives the pick just one new line", () => {
-  const joined = statementOf(roster, 1);
+  const joined = statementOf(roster, 1, 3, 300);
   expect(joined !== statement()).toBe(true);
   for (const fact of [statement(), joined]) {
     const request = noticeRequest(fact, options);
@@ -26,7 +26,30 @@ it("a creation and a pull are different facts about the same roster and each giv
     const q = request.questions[0]!;
     expect(q.type === "choice" && Object.hasOwn(q.options, NOBODY)).toBe(true);
   }
-  expect(joined.split("b").length).toBeLessThan(joined.split("a").length);
+  expect(roster.every((m) => joined.split(m.name).length === 2)).toBe(true);
+});
+
+it("in a large group the fact of creation or who joined fits on one line even when the roster cannot", () => {
+  const members = Array.from({ length: 150 }, (_, joined) => ({ name: `🌠${joined}🌠`, agent: true, joined }));
+  for (const chars of [48, 300]) {
+    const made = statementOf(members, 0, 150, chars);
+    const pulled = statementOf(members, 148, 150, chars);
+    expect(Array.from(made).length).toBeLessThanOrEqual(chars);
+    expect(Array.from(pulled).length).toBeLessThanOrEqual(chars);
+    expect(made.includes("刚建好")).toBe(true);
+    expect(pulled.includes("刚加入")).toBe(true);
+    expect(members.slice(-2).every((m) => pulled.split(m.name).length === 2)).toBe(true);
+  }
+});
+
+it("when even the arrivals outgrow the line it still says who joined first and fits the configured limit", () => {
+  const members = Array.from({ length: 60 }, (_, joined) => ({ name: `🌠${joined}🌠`, agent: true, joined }));
+  const pulled = statementOf(members, 1, 60, 50);
+  expect(Array.from(pulled).length).toBeLessThanOrEqual(50);
+  expect(pulled.includes("刚加入")).toBe(true);
+  expect(pulled.split(members[1]!.name).length).toBe(2);
+  expect(pulled.includes(members[0]!.name)).toBe(false);
+  expect(Array.from(statementOf(members, 1, 60, 5)).length).toBeLessThanOrEqual(5);
 });
 
 it("the maker's Choice is one question with the usual descriptions and no nobody or probability floor", async () => {
