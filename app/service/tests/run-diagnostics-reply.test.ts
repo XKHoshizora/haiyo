@@ -129,7 +129,7 @@ describe("what the reply was shown", () => {
     expect(learned.mock.calls.length).toBe(again ? 0 : 1);
     expect(counts[1]!).toBeLessThan(counts[0]!);
     const record = await vi.waitFor(async () => runDiagnostics.parse(await read(id)));
-    expect(record).toMatchObject({ version: 4, gist_outcome: null, window_retry: true, window_tokens: 8000, output_cap: 5024, thinking_allowance: 2976 });
+    expect(record).toMatchObject({ version: 5, reasoning_basis: "saved", gist_outcome: null, window_retry: true, window_tokens: 8000, output_cap: 5024, thinking_allowance: 2976 });
     const settled = (await db.query("select status, (select count(*)::int from usage_records where run_id = $1) as charges from agent_runs where id = $1", [id])).rows[0];
     expect(settled.status).toBe(again ? "failed" : "done");
     expect(settled.charges).toBe(1);
@@ -154,7 +154,7 @@ describe("what the reply was shown", () => {
     expect(record).toMatchObject({
       window_basis: "default", window_tokens: 16_000, output_cap: 9024, thinking_allowance: 6976, reasoning_asked: "max",
       summary_backlog: 0, summary_carried: false, tools_removed_for_room: false,
-      reasoning_sent: null, shown_entries: null, tools_offered: null, drawing: null, tool_rounds: null, forced_final: null, plain_fallback: null,
+      reasoning_basis: null, reasoning_sent: null, shown_entries: null, tools_offered: null, drawing: null, tool_rounds: null, forced_final: null, plain_fallback: null,
     });
     expect(record.system_tokens).toBeGreaterThan(0);
     expect(record.history_budget).toBeGreaterThan(0);
@@ -166,7 +166,7 @@ describe("what the reply was shown", () => {
     expect(await worker(app.deps.db).runOnce()).toBe(true);
     const record = await vi.waitFor(async () => runDiagnostics.parse(await read(id)));
     expect(record).toMatchObject({
-      window_basis: catalogue ? "catalogue" : "default", window_tokens: catalogue ? 1_050_000 : 16_000, reasoning_asked: "max", reasoning_sent: "max",
+      window_basis: catalogue ? "catalogue" : "default", window_tokens: catalogue ? 1_050_000 : 16_000, reasoning_asked: "max", reasoning_basis: "saved", reasoning_sent: "max",
       output_cap: catalogue ? 50_048 : 9024, thinking_allowance: catalogue ? 48_000 : 6976, shown_entries: catalogue ? 11 : 1,
       summary_carried: false, tools_offered: 1, tools_removed_for_room: false, drawing: "unavailable", tool_rounds: 1, forced_final: catalogue ? null : "room", plain_fallback: false,
     });

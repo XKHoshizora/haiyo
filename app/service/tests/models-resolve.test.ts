@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { readOwnedAgent } from "../src/agents/store.ts";
 import { REASONING_LEVELS, type Protocol, type ReasoningLevel } from "../src/config.ts";
 import { REASONING_PARAMS, type ModelEvent } from "../src/models/gateway.ts";
-import { callLevel, KeyOriginError, modelsUsable, outputLimit, resolveModel, sendableLevels, sentLevel, unlistedLevels } from "../src/models/resolve.ts";
+import { callLevel, KeyOriginError, modelsUsable, outputLimit, resolveForRun, resolveModel, sendableLevels, sentLevel, unlistedLevels } from "../src/models/resolve.ts";
 import { catalogue, replaceCatalogue } from "../src/providers/catalogue.ts";
 import * as hints from "../src/providers/hints.ts";
 import { KeyUnreadableError } from "../src/providers/crypto.ts";
@@ -391,6 +391,23 @@ describe("resolveModel through a provider's interfaces", () => {
     expect(await read("gpt-5.1-custom")).toEqual([true, false, true, chat]);
     expect(await read("custom-vision-reason")).toEqual([true, false, true, chat]);
     expect(await read("unlisted-owner")).toEqual([true, true, true, chat]);
+  });
+
+  it("the basis follows the level list when thinking is on and the decision against thinking otherwise", async () => {
+    const owner = await signUp(app, "basis");
+    const made = await make(owner, ["openai_chat"], [
+      { name: "gpt-5.1", reasoning: true },
+      { name: "gpt-5.1-latest", reasoningLevels: ["high"] },
+      { name: "gpt-5.1-20261001", reasoning: false },
+      { name: "unlisted", reasoning: true },
+    ]);
+    const basis = async (model: string) => (await resolveForRun(db, config(), {
+      ownerId: owner.id, model: { source: "provider", providerId: made.id, model }, reasoning: "max",
+    }))?.reasoningBasis;
+    expect(await basis("gpt-5.1")).toBe("catalogue");
+    expect(await basis("gpt-5.1-latest")).toBe("saved");
+    expect(await basis("gpt-5.1-20261001")).toBe("saved");
+    expect(await basis("unlisted")).toBe("default");
   });
 
   it("via and basis: the owner's pin, a declaration on the address that listed it, else the family or the default; the call goes through via at its effective address", async () => {

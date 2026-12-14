@@ -207,7 +207,13 @@ export const unlistedLevels = (protocol: ModelCall["protocol"], model: string): 
 export function providerAbilities(model: ProviderModel, protocol: ModelCall["protocol"]) {
   const hints = modelHints(model.name);
   const reasoning = model.reasoning ?? hints.reasoning;
+  // A refusal to think decides the level on its own. Otherwise the list decides, even when the owner
+  // turned thinking on. Capture its basis before mapping to the protocol or the next catalogue refresh.
+  const reasoningBasis: ResolvedRun["reasoningBasis"] = reasoning
+    ? model.reasoningLevels ? "saved" : hints.reasoningLevels ? "catalogue" : "default"
+    : model.reasoning !== undefined ? "saved" : hints.known ? "catalogue" : "default";
   return {
+    reasoningBasis,
     vision: model.vision ?? hints.vision,
     pdf: model.pdf ?? hints.pdf,
     reasoning,
@@ -244,6 +250,7 @@ function outputAtLevel(replyLimit: number, contextTokens: number, level: Reasoni
 
 export interface ResolvedRun extends Resolved {
   windowBasis: "site" | "saved" | "catalogue" | "default";
+  reasoningBasis: "site" | "saved" | "catalogue" | "default";
   thinkingAllowance: number;
   /** A catalogue window borrowed from a longer name's prefix is a guess too. Kept off the wire. */
   prefixWindow?: true;
@@ -342,7 +349,7 @@ export async function resolveModel(
 ): Promise<Resolved | null> {
   const model = await resolveForRun(q, config, agent);
   if (model === null) return null;
-  const { windowBasis, thinkingAllowance, prefixWindow, ...resolved } = model;
+  const { windowBasis, reasoningBasis, thinkingAllowance, prefixWindow, ...resolved } = model;
   return resolved;
 }
 
@@ -367,6 +374,7 @@ export async function resolveForRun(
     return {
       source: "site",
       windowBasis: "site",
+      reasoningBasis: "site",
       thinkingAllowance: output.thinkingAllowance,
       name: site.id,
       call: {
@@ -423,6 +431,7 @@ export async function resolveForRun(
   const model: ResolvedRun = {
     source: "provider",
     windowBasis: window.windowBasis,
+    reasoningBasis: abilities.reasoningBasis,
     ...(window.windowBasis === "catalogue" && contextByPrefix(listed.name) ? { prefixWindow: true } : {}),
     thinkingAllowance: output.thinkingAllowance,
     name: listed.name,
