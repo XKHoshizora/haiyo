@@ -79,7 +79,7 @@ import { ledgerOn } from "../images/settings.ts";
 import { ALBUM_MIN, albumCoverageSchema, type AttachmentCoverage, type AttachmentRef, type StoredMessage } from "../messages/model.ts";
 import { IMAGE_AFTER_FILE, imageMessageFull, SEND_FILE, type SendScope } from "./tools/send-file.ts";
 import { coveredSince, loadEndReport, loadExtension, loadOpening, loadReport, loadStep, pageBefore, writtenSince, type EndReportLoad, type OpeningLoad, type ReportLoad, type ReportRange } from "../errands/loaders.ts";
-import { FINAL_LINE, RESULT_FRAMING_BYTES, UNUSABLE } from "./runtime/loop.ts";
+import { finalLineTokens, RESULT_FRAMING_BYTES, UNUSABLE } from "./runtime/loop.ts";
 import { citedFields, openingText, postAsAgent, postPictureAlone, routeBeforePost, standingAcknowledgement, turnPlaced, turnText, type AgentReply, type RoutedPost, type StepPost } from "./conversation.ts";
 import { mayPropose } from "./persona.ts";
 import { namePartCalls } from "./mentions.ts";
@@ -2029,7 +2029,7 @@ export class DbAgentPort implements AgentPort {
    *    is not), their definitions
    *    (at the plan's ratio) and what providers add around them (`TOOL_PREAMBLE_TOKENS`) reserved in the plan as the
    *    system text is — and, from what that plan gives the conversation, room for what the tools bring back
-   *    (`resultReserve`) and the last call's line (`FINAL_LINE`), reserved with them, so that the conversation is planned
+   *    (`resultReserve`) and the longest last call's line (`finalLineTokens`), reserved with them, so that the conversation is planned
    *    once more; when, with that reservation, the conversation would not get the room a call needs at least (the
    *    `context_too_small` rule), none are offered and the run is planned, and goes on, as one that offers none. The
    *    reservation is a plan only: nothing is held or charged for it (step 3 holds what is sent).
@@ -2603,7 +2603,7 @@ export class DbAgentPort implements AgentPort {
       if (refs !== null && holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) {
         // And room for what the tools bring back, from what that plan gives the conversation (`resultReserve`), with
         // the last call's line: reserved as the definitions are.
-        reserved = definitions + estimateTokens(`\n\n${FINAL_LINE}`, planned) + resultReserve(config.tools.resultMaxWeight, planned, loaded.budget);
+        reserved = definitions + finalLineTokens(planned) + resultReserve(config.tools.resultMaxWeight, planned, loaded.budget);
         ({ loaded, refs } = await planOf(true, reserved));
       }
       if (refs !== null && !holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) {
@@ -3765,7 +3765,7 @@ export class DbAgentPort implements AgentPort {
         const system = systemWith(OWN_WORDS_RULES, history);
         const definitions = estimateTokens(JSON.stringify(offer.tools), planned * TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
         const first = loadedWith(system, definitions);
-        const reserved = definitions + estimateTokens(`\n\n${FINAL_LINE}`, planned) + resultReserve(config.tools.resultMaxWeight, planned, first.budget);
+        const reserved = definitions + finalLineTokens(planned) + resultReserve(config.tools.resultMaxWeight, planned, first.budget);
         const loaded = loadedWith(system, reserved);
         if (whole(loaded)) {
           // Ruling 2: what it may search ends where its history does — at the instruction (never what the run covers: A's later words).
@@ -3906,7 +3906,7 @@ export class DbAgentPort implements AgentPort {
         const mark = newMark((m) => without.text.includes(m) || (withTool?.text.includes(m) ?? false), this.deps.drawMark ?? drawMark);
         if (p.offer !== null && withTool !== null) {
           const definitions = estimateTokens(JSON.stringify(p.offer.tools), planned * TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
-          const reserved = definitions + estimateTokens(`\n\n${FINAL_LINE}`, planned) + resultReserve(config.tools.resultMaxWeight, planned, loadedWith(withTool, definitions, mark).budget);
+          const reserved = definitions + finalLineTokens(planned) + resultReserve(config.tools.resultMaxWeight, planned, loadedWith(withTool, definitions, mark).budget);
           const loaded = loadedWith(withTool, reserved, mark);
           // R6 (D11): offered the web search, its query's guard keeps what this snapshot gave it — every listed note (`shown`) and the
           // four names, frozen and as now (`guard`); no owner's words exempt a query here (`ownerAsked` false).

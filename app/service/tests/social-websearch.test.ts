@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createAgentPort, type DbAgentPort } from "../src/agents/port-impl.ts";
-import { FINAL_LINE } from "../src/agents/runtime/loop.ts";
+import { FINAL_LINES } from "../src/agents/runtime/loop.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import { createToolbox, SEARCH_WEB } from "../src/agents/tools/index.ts";
 import type { WebEngine, WebResult } from "../src/agents/tools/web/engine.ts";
@@ -124,7 +124,7 @@ describe("a visitor's reply searches the web on the owner's numbers", () => {
     await w.say(w.visitor, "今天天气如何？");
     expect(await w.worker.runOnce()).toBe(true);
     expect(queued).toBe(true);
-    expect(gateway.calls.map((c) => c.toolChoice === "none" && c.system.endsWith(FINAL_LINE))).toEqual([false, true]);
+    expect(gateway.calls.map((c) => c.toolChoice === "none" && c.system.endsWith(FINAL_LINES.spend))).toEqual([false, true]);
     expect(await w.run()).toMatchObject({ status: "done", searches: 1, hold: "0" });
     expect((await w.posted()).includes("今天多云。")).toBe(true);
     expect(await w.worker.runOnce()).toBe(true);

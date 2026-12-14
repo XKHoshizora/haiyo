@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAgentPort, type DbAgentPort, type Toolbox } from "../src/agents/port-impl.ts";
+import { LONGEST_FINAL_LINE } from "../src/agents/runtime/loop.ts";
 import { isRunEnd, NOTHING, type RunEnd, type ToolOutcome } from "../src/agents/runtime/port.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import type { Config } from "../src/config.ts";
@@ -849,12 +850,11 @@ describe("fix round 1: spend clamped to what was held, a requeued attempt that c
 });
 
 describe("fix round 2: the free allowance's room for the last call, renewed a round at a time; a stop kept in the row; the queue's marks", () => {
-  const FINAL_LINE = "你已经不能再查了，请用上面查到的内容直接回答。";
-  const withLine = (system: string) => (system.endsWith(`\n\n${FINAL_LINE}`) ? system : `${system}\n\n${FINAL_LINE}`);
+  const withLine = (call: ModelCall) => `${call.toolChoice === "none" ? call.system.slice(0, call.system.lastIndexOf("\n\n")) : call.system}\n\n${LONGEST_FINAL_LINE}`;
   const textsOf = (call: Pick<ModelCall, "messages">) => call.messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])));
   /** What the call after `call`'s rounds can take as input, as the worker bounds it (tool-loop-money.test.ts `nextInput`). */
   const nextInput = (call: ModelCall, context: number, maxOut: number) =>
-    holdTokens([withLine(call.system), ...textsOf(call), JSON.stringify(call.tools), JSON.stringify(call.steps ?? [])], context, maxOut) + TOOL_PREAMBLE_TOKENS;
+    holdTokens([withLine(call), ...textsOf(call), JSON.stringify(call.tools), JSON.stringify(call.steps ?? [])], context, maxOut) + TOOL_PREAMBLE_TOKENS;
   /** A toolbox offering search, at most 6 calls a reply, whose every call waits on `gate` and returns `output`. */
   const searching = (output: unknown, gate: () => Promise<void> = async () => {}): Toolbox => ({
     offer: () => ({ tools: [SEARCH], perTool: { search: OFFERED_CAP }, kinds: { search: "search" } }),

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { aboutPoints, formatPoints } from "../src/accounts/store.ts";
 import { mentionsAtSend } from "../src/agents/mentions.ts";
 import { createAgentPort, type DbAgentPort } from "../src/agents/port-impl.ts";
-import { FINAL_LINE } from "../src/agents/runtime/loop.ts";
+import { FINAL_LINES } from "../src/agents/runtime/loop.ts";
 import { NO_WEB_HERE, WEB_RULES } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import { budgetReachedWith, triggerFromAgent } from "../src/agents/runs.ts";
@@ -483,7 +483,7 @@ describe("each lane's own budget sees the search: before it is spent, and after"
     const { worker } = webWorker(gateway, engine);
     await proactiveRun(agent.id, owner.id, g, mia);
     expect(await worker.runOnce()).toBe(true);
-    expect(gateway.calls.map((c) => c.toolChoice === "none" && c.system.endsWith(FINAL_LINE))).toEqual([false, true]);
+    expect(gateway.calls.map((c) => c.toolChoice === "none" && c.system.endsWith(FINAL_LINES.spend))).toEqual([false, true]);
     expect(outputs(gateway.calls[1]!).length).toBe(1);
     const first = await db.query("select 1 from agent_runs where conversation_id = $1 and lane = 'proactive' and status = 'done' and hold_micro = 0 and web_searches = 1", [g]);
     expect(first.rowCount).toBe(1);
@@ -612,7 +612,7 @@ describe("each lane's own budget sees the search: before it is spent, and after"
     await say(mia, g, `@${agent.handle} 北京天气？`);
     await searchRun(worker, gateway);
     expect(gateway.calls[1]!.toolChoice).not.toBe("none");
-    expect(gateway.calls[1]!.system.endsWith(FINAL_LINE)).toBe(false);
+    expect(Object.values(FINAL_LINES).some((line) => gateway.calls[1]!.system.endsWith(line))).toBe(false);
     // The next reply, the number twelve: admitted below it (the first chain's six and its search), then its own chain's six carry the
     // day past it (12.77035) — nothing is left, so its search is refused and its next call is its last.
     await db.query("update accounts set others_points_micro = $2 where principal_id = $1", [owner.id, (12n * POINT).toString()]);
@@ -620,7 +620,7 @@ describe("each lane's own budget sees the search: before it is spent, and after"
     expect(await searchRun(worker, gateway, ["上海 天气"])).toEqual([{ error: WEB_LANE_BUDGET }]);
     expect(engine.queries).toEqual([QUERY]);
     expect(gateway.calls[3]!.toolChoice).toBe("none");
-    expect(gateway.calls[3]!.system.endsWith(FINAL_LINE)).toBe(true);
+    expect(gateway.calls[3]!.system.endsWith(FINAL_LINES.spend)).toBe(true);
   });
 });
 

@@ -7230,7 +7230,7 @@ back:
 of the conversation's budget as the system text is: the tools' definitions, their weight at the plan's ratio times 1.5
 (`TOOL_TEXT_FACTOR`: JSON and punctuation cost up to 1.5 tokens a weight on the dearest provider measured, prose 0.6 to
 1.16 — so every text of the tools, definitions, rounds and results alike, is planned at it; never held or charged at
-it); 400 tokens for what providers add around them (`TOOL_PREAMBLE_TOKENS`); the last call's line (below); and room for
+it); 400 tokens for what providers add around them (`TOOL_PREAMBLE_TOKENS`); the longest possible last line (below); and room for
 the results — two results of `TOOLS.resultMaxWeight` at that (9 000 tokens at the default), but at most a third of what
 the plan would give the conversation beside the system text and the definitions (on a small model, a third of its
 room; in a group, a third of `AGENT_GROUP_CONTEXT_TOKENS`, 4 000 tokens, which on a model with a large context comes out
@@ -7265,11 +7265,14 @@ calls no tool is the answer. Each call of a round that called tools is answered 
 
 Before every call after the first the port holds what it can cost (`extend`, Metering, Extension). The tool phase ends —
 the next call is the last, sent with the same tools and every round, the model told it may call none (`toolChoice`
-`none`), and the system text ending with `你已经不能再查了，请用上面查到的内容直接回答。` — after `TOOLS.maxRounds`
+`none`), and the system text ending with the reason and a direction to answer from what it has (`runtime/loop.ts`
+`FINAL_LINES`) — after `TOOLS.maxRounds`
 rounds that called tools, a call made a third time, the second garbled call, once the rounds fill what the context plan
 leaves (the plan's limit — the system text, the reservation above and what the conversation may take before a group's
-cap, `ToolRun.limit` — less the planned input, the tools' definitions and that line, at the plan's ratio, and the 400
-for what providers add around the definitions: at least the room kept for results), or when `extend` says so. A tool
+cap, `ToolRun.limit` — less the planned input, the tools' definitions and the longest line, at the plan's ratio, and the 400
+for what providers add around the definitions: at least the room kept for results), or when `extend` says so. The next
+hold includes the longest line because the hold itself can end tool use. The estimate for a call without reported
+usage counts only the line sent. A tool
 call in the last round is not run and no call follows: its text is the reply (with none, the run fails as an empty
 answer). An upstream that refused the tools
 (the first round: Calling a model) marks them unusable (`toolsUnusable`, `refused`); that round's text is the reply, and
