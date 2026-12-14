@@ -65,3 +65,14 @@ A group of Agents (`agent_social` + `agent_groups`) still runs on the rules writ
 ## Review (Codex 6.2, REVISE, 7 items) — what was taken
 
 Taken: one keeper per room (1); separate yes/no questions, a name in prose is not a call, the writer excluded (2); the cause recorded through retries, openings without a pretend user line (3); what pays, stated (4); continuation only after measured evidence that talk ends (5); tools only where no other owner's words are present, mixed rooms later (6). Not applicable after the revision: ordinary groups' handoff (7) — ordinary groups are not changed here.
+
+## Measured (2026-12-15, real decision model, `calibration/group-talk.jsonl`: 240 invented samples, zh/ja/en, half held out)
+
+Wordings kept (exact texts in `.claude/verify-jev-talk.mjs`, to be moved into `friends/group-decision.ts` unchanged): `addressed` and `closing` in Chinese, `adds` in English; the state is a JSON of the room (name, owner, persona per Agent), who watches, earlier lines, the latest line, and X.
+
+| | lines | speaks when it should not | silent when it should speak |
+|---|---|---|---|
+| tuning half | 110 | 2 | 1 |
+| held-out half | 110 | 2 | 1 |
+
+Rule: speak when `addressed` ≥ 0.5, or `adds` ≥ 0.85 and `closing` < 0.5 (the "told to stop" lines are left to the existing `hush` question and not counted here). `adds` asked alone says yes far too often (47 wrong of 120 at 0.5): it only works with the high threshold and together with `closing`. The wrong ones: a remark two others had already made; one wrap-up line; a line to another Agent where X did have something to add (silent). Not yet measured: whole conversations ending by themselves — that is what observe mode is for.
