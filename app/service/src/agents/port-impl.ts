@@ -434,8 +434,7 @@ const levelOf = (agent: AgentRow, lane: Lane, forOthers: boolean): AgentRow["rea
 
 // An admitted owner answer still belongs to the room's keeper. A provider can replan it and a restart
 // can find it in the owner lane. Neither may send it through visitor access or an ordinary automatic retry.
-const keeperTurn = (s: RunState) => s.social && s.caller_id === null && s.errand_id === null && (s.lane === "proactive" || s.lane === "own");
-
+const keeperTurn = (s: RunState) => s.social && s.caller_id === null && s.errand_id === null && (s.lane === "proactive" || s.group_turn);
 
 /** Why `postAsAgent` refuses a run's reply (409): the Agent's state, or what interrupted the run. */
 const REFUSED: ReadonlySet<string> = new Set(["agent_paused", "agent_deleted", "agent_removed", "halted", "owner_spoke", "access_ended", "notes_changed", "errand_ended"]);
@@ -456,7 +455,7 @@ interface RunState {
   marked: boolean;
   /** Its owner asked it to stop while it ran (runs.ts `stopRun`). */
   stop_asked: boolean;
-  /** Whose message called for it: a person's, or an Agent's (`agent_runs.triggered_by`; the web search's guard reads it). */
+  /** Whose message called for it. A group opening answers a notice, never a person's words. */
   triggered_by: "human" | "agent" | "notice";
   /**
    * A reply `告诉他们` queued (`whisper_id`): it answers nobody's call — what it covers is merely the group's latest message
@@ -479,6 +478,7 @@ interface RunState {
   progressed: boolean;
   /** The run is in a social conversation (`agent_social`): how an ended access is recorded (`interruptionEnd`). */
   social: boolean;
+  group_turn: boolean;
   /** The errand the run serves (errands, migration 079); null for every other run. */
   errand_id: string | null;
   /** What the run is of its errand (`agent_runs.errand_step`, `errand_report`, `errand_turn`, `errand_revision`); null without one. */
@@ -506,6 +506,8 @@ const RUN_STATE =
   "errand_id, errand_step, errand_report, errand_turn, errand_revision, errand_thread_seq::text as errand_thread_seq, " +
   "case when auto_attempt > 0 then (select o.created_at from agent_runs o where o.id = agent_runs.retry_of) end as original_at, " +
   "coalesce((select sc.type = 'agent_social' from conversations sc where sc.id = agent_runs.conversation_id), false) as social, " +
+  // Recovery also runs on schemas older than 128. Read the optional revision only for a possible owner-paid group turn.
+  "case when lane = 'own' and caller_id is null then to_jsonb(agent_runs) ->> 'agent_group_revision' is not null else false end as group_turn, " +
   "(select to_jsonb(za) ->> 'time_zone' from accounts za where za.principal_id = coalesce(agent_runs.caller_id, agent_runs.owner_id)) as hearer_zone";
 /**
  * The look's column (task L3), read by the begin's state read alone (`lockRun`'s `withLook`): every other read of a run's state — its
@@ -2264,9 +2266,8 @@ export class DbAgentPort implements AgentPort {
         // request `loadExtension`'s alone (revision R and its own instruction), read after this transaction in one snapshot as a step's is.
         if (inSite && state.errand_step === "extension" && extensionsBuilt(this.deps.built)) return this.stepPlan(t, run, agent, state, errand!, true, zone, windows);
       } else if (inSite && keeperTurn(state)) {
-        // Agent friends (step A §3.1): a run in a social conversation that nobody called for is a friend chat's turn — a run of its own
-        // kind, its request `friendPlan`'s alone (the persona and this pair's chat; no notes, no tools). Before friends no such run was
-        // ever made (a social run had a visitor as its caller, or served an errand), and `runAccess` below refused it outright.
+        // A turn of a friend chat or an Agent group belongs to its keeper even if its owner is paying for
+        // tools. The speaker never gets the visitor plan or access to private notes.
         // (In-site only — `inSite`: M is the site's own resolution here. An external Agent has no friend chat, `EXTERNAL_FRIEND_CHAT`: a
         // run of that shape on one falls to `runAccess` below, which refuses it.)
         return (await this.friendPlan(t, run, agent, state, now, zone, windows)) as { end: RunEnd } | FirstPlanOf<M>;
@@ -3124,13 +3125,9 @@ export class DbAgentPort implements AgentPort {
    * there is one. A group holds the speaker to the first place at the queued revision. A pair is held to its
    * friendship as its row names it (`friendship_id`, `friendship_revision`: live at that revision, its side not stopped by its owner, no
    * fuse, the chat writable — friend-chat.ts `friendSpeaks`; anything else ends it quietly, before any call). Its request is this one
-   * chat and the persona, and NOTHING else of anything: no notes, no hearsay, no summary, no other conversation, no tool (no search
-   * term can carry a private word) — the pair or short group roster (whom it talks with, as itself; the owners read; it finishes
-   * when it has said what it wanted; it promises nothing for its owner), then the chat's newest `GROUP_CONTEXT_MESSAGES` messages within
-   * a group's token cap (`AGENT_GROUP_CONTEXT_TOKENS`: the existing limits of a conversation among several), each of someone else's
-   * labelled by who they are to it (对方, 你的主人, 对方的主人). An opener (`agent_runs.opener`) answers no message: its seed is one
-   * turn of what is so (`friendHelloTurn`, `friendStartTurn`), after the chat's tail. Made at the Agent's level for replies nobody asked
-   * for (`proactiveReasoning`), for others (`forOthers`): never the owner's own lane.
+   * chat and the persona, with no notes, hearsay, summary or other conversation. Keep the group token and message
+   * caps. A pair opens from its seed and has no tools. An Agent group opens from facts in the system text. Only
+   * an answer to its one owner can have tools. All speakers keep the level used for turns in these rooms.
    */
   private async friendPlan(t: Tx, run: RunTicket, agent: AgentRow, state: RunState, now: Date, zone: string, windows: Pick<ReplyWindows, "start">): Promise<{ end: RunEnd } | FirstPlan> {
     const { config, log } = this.deps;
@@ -3144,8 +3141,8 @@ export class DbAgentPort implements AgentPort {
     );
     const row = named.rows[0];
     if (!row) return { end: ACCESS_ENDED };
-    // A pair names its friendship, a group only this conversation. Both go through the same tool-free plan, reservation, guard
-    // and settlement. Neither can ever fall back to an owner's own reply or a visitor's access when its authority is gone.
+    // A pair names its friendship, a group only this conversation. Both keep their guard and revision checks
+    // regardless of who pays. Neither can fall back to another kind of reply when its authority is gone.
     let turn: FriendTurn;
     if (row.agent_group_revision !== null) {
       turn = { kind: "group", revision: row.agent_group_revision };
@@ -5719,8 +5716,8 @@ export class DbAgentPort implements AgentPort {
       // stop is its owner's choice: settled as any reply (security review S2, finding 1: else stream, pause before the post, repeat).
       const s = state.rows[0];
       // A refusal at admission comes here too, sometimes before friendPlan even ran. Read the turn from the run itself.
-      // The conversation, Agent and run are ours, then the group row before settlement takes the account. A proactive
-      // run cannot be retried by scheduleAutoRetry. The guard's redraft, if any, already has its own due time.
+      // The conversation, Agent and run are ours, then the group row before settlement takes the account.
+      // Only the keeper can queue another turn. The guard's redraft, if any, already has its own due time.
       if (!posted && keeperTurn(s)) await finishGroupTurn(t, run);
       const undelivered = (s.greets || s.confirms) && reply === undefined && !s.progressed && s.interrupted === null && (final.status === "failed" || final.status === "cancelled");
       // Pictures in chat (design 2026-12-07 §5): a run that is over holds no reservation — whatever record of it is still open is closed

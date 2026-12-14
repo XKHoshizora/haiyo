@@ -236,7 +236,7 @@ export const FRIEND_TURN_SQL = "(r.friendship_id is not null or r.agent_group_re
 
 // The one active place follows who keeps the turn, even while a tool is running. Only the share follows
 // who pays. Admission puts a group answer with tools in the owner's lane before taking the hold.
-const FRIEND_COST_SQL = `(${FRIEND_TURN_SQL} and r.lane <> 'own')`;
+const FRIEND_COST_SQL = "(r.friendship_id is not null or (r.agent_group_revision is not null and r.lane <> 'own'))";
 
 /** The friend share of the owner's N, in micro-points: `FRIENDS.share` of it as it is now (rounded down). */
 export async function friendShareOf(q: Queryable, config: Pick<Config, "others" | "friends">, ownerId: string): Promise<bigint> {
