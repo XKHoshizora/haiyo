@@ -2067,6 +2067,23 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
     expect(interfaceRow("Anthropic Messages").textContent).not.toContain("最近调用成功");
   });
 
+  it.each([
+    ["key_refused", "检测失败（密钥被拒绝）"],
+    ["blocked", "检测失败（地址被阻止）"],
+    ["failed", "检测失败"],
+    ["not_detected", "检测失败", "404"],
+  ])("a fresh %s answer takes precedence over an earlier reply in the interface row and the detection summary", async (result, words, status) => {
+    const provider = relayOf({ models: [m("deepseek-chat", { via: "anthropic", replied: ["anthropic"] })] });
+    const answer = detected("present", "not_detected", result, "not_detected");
+    if (status) answer.detected[2].upstreamStatus = status;
+    await openEdit(provider, { detectProviderInterfaces: vi.fn(async () => answer) });
+    await openInterfaces();
+    expect(interfaceRow("Anthropic Messages").textContent).toContain("最近调用成功");
+    await click(inMain().getByRole("button", { name: "检测接口" }));
+    expect(interfaceRow("Anthropic Messages").textContent).toContain(words);
+    expect(detectLine()).toContain(`Anthropic Messages ${words}`);
+  });
+
   it("after a permanent refusal the other interface can answer that model before a save offers repair", async () => {
     const provider = relayOf({
       endpoints: [ep("openai_chat"), ep("anthropic")],
