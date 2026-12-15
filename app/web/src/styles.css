@@ -1475,6 +1475,18 @@ form.page-body .member-rows { max-width: var(--field-w); }
 .connect-owner-chat input { width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--purple); flex: none; }
 .plain-list { margin: 10px 0; padding-left: 18px; list-style: disc; }
 .plain-list li { padding: 2px 0; }
+/* A contact's card (pages/Contacts.jsx): the one thing a person comes for under the name — 发消息, a request's answer, 添加好友 — then a quiet list,
+   and last, apart, 解除好友 and 拉黑 as plain words (each still asks first). */
+.contact-main { margin: 6px 0 18px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.contact-main.rel-rows { display: block; }
+.btn.contact-go { min-width: 220px; height: 46px; font-size: 16px; gap: 8px; }
+@media (max-width: 640px) { .contact-main > .btn.contact-go { align-self: stretch; width: 100%; } }
+.contact-quiet { margin-top: 28px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; align-items: flex-start; }
+.contact-quiet > p { margin: 4px 0 2px; }
+.quiet-action { min-height: 44px; padding: 0 2px; border: 0; background: none; font: inherit; font-size: 15px; color: var(--ink-2); text-align: left; }
+.quiet-action.quiet-danger { color: var(--danger); }
+.quiet-action:disabled { opacity: 0.5; }
+@media (hover: hover) { .quiet-action:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; } }
 .apply-box { margin-top: 14px; padding: 14px; border-radius: 12px; border: 1px dashed var(--line-strong); max-width: 620px; }
 
 .field { display: flex; flex-direction: column; gap: 5px; margin: 10px 0; max-width: var(--field-w); }

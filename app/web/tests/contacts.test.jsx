@@ -374,6 +374,29 @@ describe("a request past its deadline (held until the next fetch drops it)", () 
 });
 
 describe("friends: message and unfriend", () => {
+  it("a friend's card leads with 发消息, the one prominent action; 解除好友 and 拉黑 come last, apart, as plain words", async () => {
+    // (The owner's ruling, 2026-12-16, as WeChat's card: it led with 备注名 and 谁能看, 发消息 a small button beside 解除好友, a red 拉黑 button.)
+    await openApp({ sync: baseSync, social: socialWith() });
+    await goContacts();
+    await openRow("小安");
+    const body = document.querySelector(".main-col .page-body");
+    const go = inMain().getByRole("button", { name: "发消息" });
+    expect(go.classList.contains("btn-primary")).toBe(true);
+    expect(go.classList.contains("contact-go")).toBe(true);
+    // It comes first in the card's body, before the remark and the rest; it is the only primary button there.
+    expect(body.firstElementChild.contains(go)).toBe(true);
+    expect(body.querySelectorAll(".btn-primary")).toHaveLength(1);
+    expect(mainText()).not.toContain("关系已建立");
+    // Last, apart: the two plain words, in that order, after everything else.
+    const quiet = body.lastElementChild;
+    expect(quiet.className).toBe("contact-quiet");
+    expect([...quiet.querySelectorAll("button")].map((b) => [b.textContent, b.className])).toEqual([
+      ["解除好友", "quiet-action"],
+      ["拉黑", "quiet-action quiet-danger"],
+    ]);
+    expect(body.querySelector(".btn-danger")).toBeNull();
+  });
+
   it("发消息 opens the direct chat", async () => {
     await openApp({ sync: baseSync, social: socialWith() });
     await goContacts();
@@ -441,12 +464,12 @@ describe("blocks", () => {
     const { env } = await openApp({ sync: baseSync, social: socialWith(), api: { blockPrincipal, unblockPrincipal } });
     await goContacts();
     await openRow("小安");
-    await click(button("拉黑小安"));
+    await click(button("拉黑"));
     expect(dialog().textContent).toContain("你们之间的私聊不能再发送新消息");
     expect(dialog().textContent).toContain("你们各自的 Agent 也不会再回应对方：在群里 @ 不到，也不会主动接对方的话。");
     await click(dialogButton("取消"));
     expect(blockPrincipal).not.toHaveBeenCalled();
-    await click(button("拉黑小安"));
+    await click(button("拉黑"));
     await click(dialogButton("确认拉黑"));
     expect(blockPrincipal).toHaveBeenCalledWith(ANN);
     expect(dialog()).toBeNull();
@@ -459,7 +482,7 @@ describe("blocks", () => {
     await click(dialogButton("解除我的拉黑"));
     expect(unblockPrincipal).toHaveBeenCalledWith(ANN);
     expect(mainText()).not.toContain("你已拉黑小安");
-    expect(screen.getByRole("button", { name: "拉黑小安" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "拉黑" })).toBeTruthy();
   });
 
   it("someone who blocked me: the card says so, there is no unblock control, the chat is on hold", async () => {
