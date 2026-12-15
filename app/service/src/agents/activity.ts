@@ -32,6 +32,8 @@ const visible = {
  * sought its owner and whether the notice got there. Date the entry by the latest of those facts, so a consultation on
  * an old thread and a report delivered after a reply each come back into view. The initiator has no asks_you
  * delivery: use the time of the question itself (144), only on that side. Settlement dates the end for both.
+ * Who is waiting is read as each side's card reads it: the initiator by `consulting`; the target also while its question is open after
+ * the other side consulted later and took `consulting` (errands/deliver.ts `receivedCardM2`: B's card still asks).
  */
 const errands = `
   select greatest(e.opened_at, e.ended_at, asked.at, report.at, case when e.initiator_id = s.agent then e.initiator_asked_at end) as at,
@@ -42,6 +44,7 @@ const errands = `
            'otherKind', p.kind, 'threadId', e.conversation_id, 'errandId', e.id,
            'state', case when e.state in ('done', 'ended') then 'over'
                          when e.consulting = case when e.initiator_id = s.agent then 'initiator' else 'target' end then 'waiting'
+                         when e.target_id = s.agent and e.target_consults > 0 then 'waiting'
                          else 'open' end,
            'reported', report.at is not null, 'askOwner', asked.delivery,
            'askedAt', case when e.initiator_id = s.agent then e.initiator_asked_at else asked.created_at end)) as fact
