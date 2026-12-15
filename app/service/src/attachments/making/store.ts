@@ -1,0 +1,84 @@
+import type { Queryable, Tx } from "../../db.ts";
+import { COLUMN_TYPES, TOTAL_KINDS, type Preview, type Table } from "./table.ts";
+
+/**
+ * Where a made file's structure and preview are kept (migration 154: `attachments.made`, `attachments.preview`), beside the file's own
+ * row. Written once, in the transaction that stores the file; read back only through a check of its shape, so a row written by another
+ * version of the service is either understood or not shown — never half-read.
+ */
+
+/** Names the structure and the preview of the file stored as `attachmentId`, in the caller's transaction (the one that stored it). */
+export async function nameMade(t: Tx, attachmentId: string, made: Table, preview: Preview): Promise<void> {
+  await t.query("update attachments set made = $2::jsonb, preview = $3::jsonb where id = $1", [attachmentId, JSON.stringify(made), JSON.stringify(preview)]);
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const isCell = (v: unknown): boolean => v === null || typeof v === "string" || (typeof v === "number" && Number.isFinite(v));
+
+/** Whether `v` is a structure `nameMade` writes. */
+export function isTable(v: unknown): v is Table {
+  if (!isRecord(v) || v.kind !== "xlsx" || !Array.isArray(v.sheets) || v.sheets.length === 0) return false;
+  return v.sheets.every(
+    (s) =>
+      isRecord(s) &&
+      typeof s.name === "string" &&
+      Array.isArray(s.columns) &&
+      s.columns.length > 0 &&
+      s.columns.every(
+        (c) =>
+          isRecord(c) &&
+          typeof c.title === "string" &&
+          (COLUMN_TYPES as readonly unknown[]).includes(c.type) &&
+          (c.calc === undefined || typeof c.calc === "string") &&
+          (c.total === undefined || (TOTAL_KINDS as readonly unknown[]).includes(c.total)),
+      ) &&
+      Array.isArray(s.rows) &&
+      s.rows.every((r) => Array.isArray(r) && r.length === (s.columns as unknown[]).length && r.every(isCell)),
+  );
+}
+
+/** Only ids that can name a row: a body may hold anything in its place, and a malformed one must not fail the whole read. */
+const uuids = (ids: readonly string[]): string[] => ids.filter((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id));
+
+const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((s) => typeof s === "string");
+/** Whether `v` is a preview `nameMade` writes. */
+export function isPreview(v: unknown): v is Preview {
+  return (
+    isRecord(v) &&
+    strings(v.columns) &&
+    Array.isArray(v.rows) &&
+    v.rows.every(strings) &&
+    Number.isSafeInteger(v.rowCount) &&
+    Number.isSafeInteger(v.columnCount) &&
+    (v.rowCount as number) >= 0 &&
+    (v.columnCount as number) >= 0
+  );
+}
+
+/** The structure the file `attachmentId` was made from, or null for a file nobody made here (an upload, a text file, a picture). */
+export async function madeOf(q: Queryable, attachmentId: string): Promise<Table | null> {
+  if (uuids([attachmentId]).length === 0) return null;
+  const { rows } = await q.query<{ made: unknown }>("select made from attachments where id = $1 and made is not null", [attachmentId]);
+  const made = rows[0]?.made;
+  return isTable(made) ? made : null;
+}
+
+/** The structures of those of `ids` that were made here, by id (lower case). One statement. */
+export async function madeTables(q: Queryable, ids: readonly string[]): Promise<Map<string, Table>> {
+  const out = new Map<string, Table>();
+  const wanted = uuids(ids);
+  if (wanted.length === 0) return out;
+  const { rows } = await q.query<{ id: string; made: unknown }>("select id, made from attachments where id = any($1::uuid[]) and made is not null", [wanted]);
+  for (const r of rows) if (isTable(r.made)) out.set(r.id.toLowerCase(), r.made);
+  return out;
+}
+
+/** The previews of those of `ids` that have one, by id (lower case). One statement. */
+export async function previewsOf(q: Queryable, ids: readonly string[]): Promise<Map<string, Preview>> {
+  const out = new Map<string, Preview>();
+  const wanted = uuids(ids);
+  if (wanted.length === 0) return out;
+  const { rows } = await q.query<{ id: string; preview: unknown }>("select id, preview from attachments where id = any($1::uuid[]) and preview is not null", [wanted]);
+  for (const r of rows) if (isPreview(r.preview)) out.set(r.id.toLowerCase(), r.preview);
+  return out;
+}
