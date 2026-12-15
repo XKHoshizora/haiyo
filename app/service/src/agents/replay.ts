@@ -465,10 +465,11 @@ export function withReplay(entry: ContextEntry, toolCalls: unknown, facts: Repla
  * originally got them, in the tools' results. An assistant line saying what was attached taught the model to type the
  * line itself instead of making the call. Nothing here goes in the message body or changes what the person reads.
  *
- * Use a kept send_file round in place, in the order the files were posted. Otherwise reconstruct just the successful
- * calls from the attachments, with placeholders as for a kept file. Negative positions cannot collide with a kept call
- * and give the same old turn the same ids tomorrow. Where replay is unavailable (including a provider lowering the
- * request), a separate record on the input side carries the same facts. No random mark in an own conversation's prefix.
+ * Use a kept send_file round in place, in the order the files were posted. What kept no trace is NOT rebuilt as a call:
+ * a call needs an input, and an invented one (a stand-in sentence for the prompt that was never stored, a stand-in for a
+ * file's content) is read by the model as how the tool is called — one asked for a picture with the stand-in sentence
+ * as its prompt and got a picture of that sentence (2026-12-15, the day it shipped). Those go as a record on the input
+ * side, which states the facts and shows no call to copy. No random mark in an own conversation's prefix.
  */
 export function withDeliveries(
   entry: ContextEntry,
@@ -478,31 +479,23 @@ export function withDeliveries(
   files: readonly { name: string; size: number; ref: string | null }[],
 ): ContextEntry {
   const records: string[] = [];
-  const extra: ReplayRound = { calls: [], results: [] };
   const sent = (entry.replay ?? []).flatMap((r) => r.results.filter((p) => p.name === SEND_FILE && !("error" in (p.output as object))));
-  const delivery = (name: string, index: number, input: unknown, facts: Record<string, unknown>, kept?: ReplayResult): void => {
+  const delivery = (name: string, facts: Record<string, unknown>, kept?: ReplayResult): void => {
     const record = `（系统记录，以下是你当时回复所附的内容）${JSON.stringify(facts)}`;
-    if (!messageId || !scope?.tools.has(name)) {
-      records.push(record);
-    } else if (kept) {
+    if (kept && messageId && scope?.tools.has(name)) {
       kept.output = { ...kept.output as object, ...facts };
       kept.whenLowered = record;
     } else {
-      const id = replayId(messageId, -1 - index);
-      extra.calls.push({ type: "tool-call", id, name, input });
-      extra.results.push({ type: "tool-result", id, name, output: facts, whenLowered: record });
+      records.push(record);
     }
   };
   if (picture === "gone") records.push("（系统记录，你当时回复所附的图片已不可用。）");
   else if (picture) {
-    delivery(GENERATE_IMAGE, 0, { prompt: "（当时的画面描述没有保留）" }, {
-      picture: picture.ref, ...(picture.subject === "" ? {} : { subject: picture.subject }),
-    });
+    delivery(GENERATE_IMAGE, { picture: picture.ref, ...(picture.subject === "" ? {} : { subject: picture.subject }) });
   }
   files.forEach(({ name, size, ref }, i) => {
-    delivery(SEND_FILE, i + 1, { name, content: contentPlaceholder(size) }, { file: ref, name }, sent[i]);
+    delivery(SEND_FILE, { file: ref, name, size }, sent[i]);
   });
-  if (extra.calls.length > 0) entry.replay = [...(entry.replay ?? []), extra];
   if (records.length > 0) entry.receipt = records.join("\n");
   return entry;
 }

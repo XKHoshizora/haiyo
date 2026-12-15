@@ -95,9 +95,11 @@ describe("pictures and written files in the protocol's own turns", () => {
         expect(w.spoken.includes("第一回") && w.spoken.includes("第二回") && !w.spoken.includes("〔f")).toBe(true);
         for (const ref of ["〔f1〕", "〔f2〕", "〔f3〕"]) expect(w.all.includes(ref)).toBe(true);
         if (how === "native") {
-          expect(w.calls.join("").split(GENERATE_IMAGE)).toHaveLength(2);
+          // The drawing's prompt was never stored: no call is invented for it (a model copied an invented prompt and got a
+          // picture of that sentence). Its number is stated on the input side. The files' calls were kept and are shown.
+          expect(w.calls.join("").split(GENERATE_IMAGE)).toHaveLength(1);
           expect(w.calls.join("").split(SEND_FILE)).toHaveLength(3);
-          for (const ref of ["〔f1〕", "〔f2〕", "〔f3〕"]) expect(w.results.some((r) => r.includes(ref))).toBe(true);
+          for (const ref of ["〔f2〕", "〔f3〕"]) expect(w.results.some((r) => r.includes(ref))).toBe(true);
         } else {
           expect(w.calls.length + w.results.length).toBe(0);
         }
@@ -152,8 +154,11 @@ describe("the Agent's earlier picture in a later turn", () => {
       expect(parts.some((p) => p.type === "image")).toBe(false);
       const mine = parts.filter((p) => p.role === "assistant" && p.type === "text").map((p) => p.text ?? "");
       expect(mine.length === 1 && !mine[0]!.includes("[图片")).toBe(true);
-      const result = resultsOf(later, GENERATE_IMAGE);
-      expect(result.length === 1 && result[0]?.picture === "〔f1〕" && result[0]?.subject === "画一只淋雨的橘猫，要水彩的").toBe(true);
+      // No call is shown for it (its prompt was never stored, and an invented one gets copied): the number and the
+      // owner's words are stated on the input side.
+      expect(resultsOf(later, GENERATE_IMAGE)).toHaveLength(0);
+      const said = parts.filter((p) => p.role === "user" && p.type === "text").map((p) => p.text ?? "").join("\n");
+      expect(said.includes("〔f1〕") && said.includes("画一只淋雨的橘猫，要水彩的")).toBe(true);
       // Never the bare label, never the file's name, never the description that was sent to the vendor.
       const all = JSON.stringify(later.messages) + later.system;
       expect(all).not.toContain("[图片]");
@@ -192,7 +197,7 @@ describe("the Agent's earlier picture in a later turn", () => {
     expect(partsOf(call).some((p) => p.role === "assistant" && p.text?.includes("〔f1〕"))).toBe(false);
   });
 
-  it("a picture alone still has its call and result without an empty assistant turn", async () => {
+  it("a picture alone is stated on the input side, without an invented call or an empty assistant turn", async () => {
     const owner = await signUp(app, "ic_alone");
     const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" }, persona: "简短地回答。" });
     const conv = agent.conversationId as string;
@@ -204,7 +209,8 @@ describe("the Agent's earlier picture in a later turn", () => {
     gateway.reply("谢谢。");
     await app.agentWorker.runOnce();
     const later = gateway.calls.at(-1)!;
-    expect(resultsOf(later, GENERATE_IMAGE)[0]?.picture === "〔f1〕").toBe(true);
+    expect(resultsOf(later, GENERATE_IMAGE)).toHaveLength(0);
+    expect(partsOf(later).some((p) => p.role === "user" && p.type === "text" && (p.text ?? "").includes("〔f1〕"))).toBe(true);
     expect(later.messages.every((m) => m.parts.length > 0)).toBe(true);
     expect(partsOf(later).some((p) => p.role === "assistant" && p.type === "text")).toBe(false);
   });
