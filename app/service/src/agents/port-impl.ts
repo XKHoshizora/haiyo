@@ -25,6 +25,7 @@ import { correctedEstimate, estimateTokens, holdTokens, planRatio, ratioKey, rea
 import { freshRefs, loadNotes, type ShownNote } from "../memory/passage.ts";
 import { count } from "../memory/stats.ts";
 import { markRead, type ReadEvents } from "../messages/read.ts";
+import { refusedAudio } from "../models/audio.ts";
 import { withoutAudio } from "../models/gateway.ts";
 import type { ToolCall, ToolSpec } from "../models/gateway.ts";
 import { halfWindow, KeyOriginError, ReplyWindows, resolveForRun, routeOf, type Resolved, type ResolvedRun } from "../models/resolve.ts";
@@ -1030,12 +1031,14 @@ interface FirstPlan {
   ownerGroup?: boolean;
 }
 
-/** A length refusal leaves the admission in place. Nothing rendered for it is a source of history. */
-interface WindowRetry {
+/** A refused first request leaves the admission in place. Nothing rendered for it is a source
+ * of history. A smaller window stays on its route. A recording may return only to the Chat
+ * address and key generation it just left, with Chat's own window and offer. */
+interface PlanRetry {
   prepared: Prepared;
   basis: PlanBasis;
   covers: number;
-  smaller: ResolvedRun;
+  target: { smaller: ResolvedRun } | { keptChat: string; keyStamp: string };
   deadline: number;
   tidyMs: number;
 }
@@ -2125,22 +2128,29 @@ export class DbAgentPort implements AgentPort {
     return HELD_BACK;
   }
 
-  private async beginOnce(run: RunTicket, closing?: AbortSignal, retry?: WindowRetry): Promise<Prepared | RunEnd | typeof STALE_PLAN> {
+  private async beginOnce(run: RunTicket, closing?: AbortSignal, retry?: PlanRetry): Promise<Prepared | RunEnd | typeof STALE_PLAN> {
     const { db } = this.deps;
     const now = new Date();
     // This attempt's flags (`claimNext` started them): a later attempt of the same run has flags of its own.
     const mine = this.flagsOf(run.id);
-    const source = retry ? this.siteSource(this.windows.forRetry(retry.smaller)) : this.siteModel;
+    const source = retry && "smaller" in retry.target ? this.siteSource(this.windows.forRetry(retry.target.smaller)) : this.siteModel;
     const read = () => db.tx(async (t) => {
       // (The begin's read alone carries the look: `lookStateSql`.)
       const { agent, state, errand } = await this.lockRun(t, run, "running", undefined, true);
       const plan = await this.planIn(t, run, agent, state, errand, now, source);
-      // An admitted provider call buys only this assignment on this route. Check on BOTH reads:
-      // the Agent, the provider or the callers can change while a writer runs. Never forward the
-      // old admission to a different model, nor try a larger window if a concurrent refresh intervened.
-      if (retry && "resolved" in plan && (!sameBasis(retry.basis, plan.basis) || retry.covers !== plan.covers ||
-        plan.resolved.providerId !== retry.smaller.providerId || routeOf(plan.resolved.call) !== routeOf(retry.smaller.call) ||
-        plan.resolved.contextTokens > retry.smaller.contextTokens)) return { end: BUSY };
+      // Check on BOTH reads: the Agent, the provider or the callers can change while a writer
+      // runs. The assignment includes the provider and model. A new address or key cannot
+      // inherit the recording, nor can a concurrent refresh enlarge a length retry.
+      if (retry && "resolved" in plan) {
+        if (!sameBasis(retry.basis, plan.basis) || retry.covers !== plan.covers) return { end: BUSY };
+        const { target } = retry;
+        const { resolved } = plan;
+        if ("smaller" in target) {
+          if (resolved.providerId !== target.smaller.providerId || routeOf(resolved.call) !== routeOf(target.smaller.call) ||
+            resolved.contextTokens > target.smaller.contextTokens) return { end: BUSY };
+        } else if (resolved.call.protocol !== "openai_chat" || resolved.call.baseUrl !== target.keptChat ||
+          resolved.keyStamp !== target.keyStamp) return { end: BUSY };
+      }
       return plan;
     });
     // An optional summary read can leave a PostgreSQL transaction aborted. Leave it entirely, then take
@@ -2157,7 +2167,7 @@ export class DbAgentPort implements AgentPort {
     return this.afterPlan(run, opened, mine, closing, retry);
   }
 
-  private async tidy(run: RunTicket, mine: RunFlags, loaded: LoadedContext, closing?: AbortSignal, retry?: WindowRetry, rendered?: BuiltContext): Promise<boolean> {
+  private async tidy(run: RunTicket, mine: RunFlags, loaded: LoadedContext, closing?: AbortSignal, retry?: PlanRetry, rendered?: BuiltContext): Promise<boolean> {
     const { memory, log } = this.deps;
     // The writer takes the conversation and Agent locks too. The preview MUST have committed before asking it,
     // and none of the preview's files or estimates may be admitted afterwards. This second reading is part of
@@ -2747,7 +2757,7 @@ export class DbAgentPort implements AgentPort {
     opened: { end: RunEnd; recordedEnd?: Recorded | null; errandEnded?: ErrandNext | null } | FirstPlan | { pending: StepPending },
     mine: RunFlags,
     closing?: AbortSignal,
-    retry?: WindowRetry,
+    retry?: PlanRetry,
   ): Promise<Prepared | RunEnd | typeof STALE_PLAN> {
     const { db, config, blobs, log } = this.deps;
     const retryOf = retry?.prepared;
@@ -2786,7 +2796,7 @@ export class DbAgentPort implements AgentPort {
       tools_removed_for_room: removed !== undefined,
     });
     diagnostics.gist_outcome = mine.gist ?? null;
-    diagnostics.window_retry = retryOf !== undefined;
+    diagnostics.window_retry = retry !== undefined && "smaller" in retry.target;
     mine.diagnostics = diagnostics;
 
     const deadline = AbortSignal.timeout(config.agentRunTimeoutMs);
@@ -2915,14 +2925,17 @@ export class DbAgentPort implements AgentPort {
       if (retryOf) {
         // The first request was refused before it started. A provider holds zero site funds (admit.ts),
         // but its admission still counted and ran the lane's hooks. Never admit, mark read or notify again.
-        // Keep the route and assignment. Only the estimate and which files reached the call
-        // can change in storage. A run no longer ours, stopped or taken back in the meantime sends nothing.
+        // Compare against the original admission even when returning to Chat. Its route, ratio
+        // and coverage must all describe the same request for settlement and a later retry.
+        // A run no longer ours, stopped or taken back in the meantime sends nothing.
         if (resolved.source !== "provider" || this.flags.get(run.id) !== mine || !mine.money) return { end: BUSY };
         const coverage = storedCoverage(context.coverage);
         if (!sameBasis(first.basis, basisOf(state, agent, levelOf(agent, state.lane, first.forOthers)))) return { end: BUSY };
         const updated = await t.query(
-          "update agent_runs set input_estimate = $2, attachment_coverage = $3::jsonb where id = $1 and source = 'provider' and hold_micro = 0 and route = $4",
-          [run.id, context.fixedTokens === 0 && tools.length === 0 ? context.inputTokensEstimate : null, coverage === null ? null : JSON.stringify(coverage), routeOf(resolved.call)],
+          `update agent_runs set input_estimate = $2, attachment_coverage = $3::jsonb, route = $5, ratio_key = $6
+            where id = $1 and source = 'provider' and hold_micro = 0 and route = $4`,
+          [run.id, context.fixedTokens === 0 && tools.length === 0 ? context.inputTokensEstimate : null,
+            coverage === null ? null : JSON.stringify(coverage), routeOf(retryOf.call), routeOf(resolved.call), key],
         );
         if (updated.rowCount !== 1) return { end: BUSY };
         return {
@@ -3242,16 +3255,35 @@ export class DbAgentPort implements AgentPort {
     // A refusal buys a second preview on the same admission. Its size belongs to this
     // attempt alone until the provider actually finishes the first request at that size.
     // A failed preview, stop or second refusal must leave other replies' plans alone.
-    const retryWindow = smaller ? async (deadline: number) => {
-      const prepared = await this.beginOnce(run, closing, { prepared: result.prepared, basis: first.basis, covers, smaller, deadline, tidyMs: 0 });
+    const rebuild = async (deadline: number, target: PlanRetry["target"]) => {
+      const prepared = await this.beginOnce(run, closing, { prepared: result.prepared, basis: first.basis, covers, target, deadline, tidyMs: 0 });
       return prepared === STALE_PLAN ? BUSY : prepared;
+    };
+    const retryWindow = smaller ? (deadline: number) => rebuild(deadline, { smaller }) : undefined;
+    const { keptChat, keyStamp } = resolved;
+    const retryOnChat = !retry && keptChat && keyStamp ? async (deadline: number, modelRefused: boolean) => {
+      // Remember only this Responses address and model. The kept interface still has to
+      // qualify on its own, including its formats and any refusal of audio learned there.
+      // A model refusal retires its old proof independently of how the Chat reply ends.
+      refusedAudio(resolved.call);
+      if (modelRefused) {
+        const model = { providerId: resolved.providerId!, name: resolved.name, protocol: resolved.call.protocol, baseUrl: resolved.call.baseUrl, keyStamp };
+        try {
+          await db.tx((t) => markRouteResult(t, run.ownerId, model, "refused"));
+        } catch {
+          log.warn("provider reply outcome could not be recorded");
+        }
+      }
+      return rebuild(deadline, { keptChat, keyStamp });
     } : undefined;
     // A stamp is an entry before merging. Stamps themselves carry what people wrote and files they sent.
     return {
       ...result.prepared,
       get inputChars() { return inputChars; },
       ...(retryWindow ? { retryWindow } : {}),
-      ...(retry ? { tidyMs: retry.tidyMs, rememberWindow: () => this.windows.remember(resolved) } : {}),
+      ...(retryOnChat ? { retryOnChat } : {}),
+      ...(retry ? { tidyMs: retry.tidyMs } : {}),
+      ...(retry && "smaller" in retry.target ? { rememberWindow: () => this.windows.remember(resolved) } : {}),
       diagnostics: { record: diagnostics, audio, reasoningBasis: resolved.reasoningBasis, entries: context.stamps.length, drawing: removed === "drawing_removed_for_room" ? "removed_for_room" : offer?.draw ? "offered" : "unavailable" },
     };
   }

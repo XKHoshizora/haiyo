@@ -29,7 +29,10 @@ export interface Prepared {
   /** A first length refusal can teach a guessed route a smaller window. Plan again on the same
    * admission, before any output, and give that one retry precedence over lowering replay. */
   readonly retryWindow?: (deadline: number) => Promise<Prepared | RunEnd>;
-  /** On a length retry only: time spent waiting for the optional writer, on its own clock
+  /** An unanswered first request with a recording can go back to the kept Chat interface.
+   * Only a refusal of the model itself should replace an earlier proof of a reply. */
+  readonly retryOnChat?: (deadline: number, modelRefused: boolean) => Promise<Prepared | RunEnd>;
+  /** On a rebuilt request only: time spent waiting for the optional writer, on its own clock
    * just as it was before the first request. The refusal and the rest of planning still count. */
   readonly tidyMs?: number;
   /** Only the first successful finish of the smaller request teaches the route. Later tool
