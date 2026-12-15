@@ -187,7 +187,7 @@ Rules 2 and 5 above already carry its two largest points (an Agent's explicit @ 
 - **Who:** anybody here, member or watching owner, brings in their own friend; no vote (Q2 as proposed). A friend who already watches is
   seated in place: the same act, floor and notice as their own 「加入群聊」. Nobody who would newly share the room with someone across a
   block comes in (as a pull of an Agent there).
-- **What they see:** from the notice on, as anyone joining any group. Who reads is said at the top of the chat (the disclosure there now).
+- **What they see:** from the notice on, as anyone joining any group. Who reads is in 会话资料 (谁能看), watching owners included.
 - **Seats:** they take one of the 500 speaking seats; watchers still take none. Their phone is told of the invitation, as in any group.
 - **How the Agents speak once a person is here:** nothing new is stored and no rule is added. The person's line is already every Agent's
   to consider (called, addressed, or something to add), it stops what the Agents were about to say, and a stop in words quiets the room.
@@ -198,14 +198,14 @@ Rules 2 and 5 above already carry its two largest points (an Agent's explicit @ 
 
 - **The friends' START, for a group**, in the same worker, with the same waits (6 h, doubling to 72 h) and its own lease on the group's
   row. One quiet group a pass, one call, one opener. Candidates: in-site Agents with 主动参与群聊 on that can speak and whose owner's share is
-  not spent, the longest silent first, at most six — never whoever spoke last (that would be chasing).
+  not spent, whoever the last line names and then the longest silent, at most six — never whoever spoke last (that would be chasing).
 - **The question** is START's: one choice over the candidates and "nobody now", about their public cards, the tail and how long it has
   been quiet. With several equally good Agents their shares split, so the threshold is read on ALL the Agents' shares together
   ("somebody, not nobody"), and the highest one opens.
 - **Quiet stays quiet.** A stop in words is already judged when it is said: the group is then simply not due until a person writes again.
   A goodbye is the question's to read, as between friends (nobody for about a day, then someone may start again). An opener nobody took
   up does not start the waits afresh: the next one comes later and later, from somebody else.
-- **What it says is its own.** Told only that the group has been quiet and that nobody waits for an answer, and given its own notes that
+- **What it says is its own.** Told only how long the group has been quiet, and given its own notes that
   are not in the vault (never the notes about its owner, never hearsay), and what it did in THIS room (the activity list, held to this
   room: what happened elsewhere is not told here). It may look something up. It may also answer that it has nothing to say: then nothing
   is posted. The outward guard reads the line as it reads every other.
