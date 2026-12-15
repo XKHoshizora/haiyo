@@ -56,7 +56,7 @@ export interface ContextAttachment {
   name: string;
   image: boolean;
   audio?: true;
-  /** Only an earlier recording in the owner's chat. A missing record cannot tell us whether the Agent got the audio. */
+  /** Only an earlier recording, by the record of this Agent's posted answer. A missing record cannot tell us whether the Agent got the audio. */
   audioHistory?: "sent" | "omitted" | "unknown";
   ref?: string;
   /**

@@ -12,6 +12,8 @@ import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { MULTIPART, multipart } from "./helpers/multipart.ts";
 import { SOCIAL_ON, seedSocial } from "./helpers/social.ts";
+import { wave } from "./helpers/audio.ts";
+import { pick } from "./helpers/catalog.ts";
 import { closeAllSockets } from "./helpers/ws.ts";
 
 /**
@@ -21,7 +23,10 @@ import { closeAllSockets } from "./helpers/ws.ts";
  * vault note (ring 1b shows it the notes outside the vault, as a group is shown them).
  */
 const gateway = scriptedGateway();
-const { app, db } = useApp({ env: SITE_ENV, models: gateway, agentWorker: false, memory: true, config: SOCIAL_ON });
+const [fast] = JSON.parse(SITE_ENV.SITE_MODELS);
+const listens = { ...fast, id: "listens", protocol: "gemini", model: pick("a model that listens", (e) => e.audioIn === true).id };
+const ENV = { ...SITE_ENV, SITE_MODELS: JSON.stringify([...JSON.parse(SITE_ENV.SITE_MODELS), listens]) };
+const { app, db } = useApp({ env: ENV, models: gateway, agentWorker: false, memory: true, config: SOCIAL_ON });
 let first = 0;
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -37,7 +42,7 @@ const say = async (who: Actor, conv: string, text: string): Promise<number> => {
   if (sent.status !== 201) throw new Error(`say: ${sent.status} ${JSON.stringify(sent.json)}`);
   return sent.json.message.seq as number;
 };
-async function sendFile(who: Actor, conv: string, filename: string, data: string): Promise<number> {
+async function sendFile(who: Actor, conv: string, filename: string, data: string | Buffer): Promise<number> {
   const uploaded = await app.inject({
     method: "POST",
     url: `/api/conversations/${conv}/attachments`,
@@ -285,6 +290,18 @@ describe("access, scene, context", () => {
     await app.agentWorker.runOnce();
     const [call] = callsHere();
     expect(JSON.stringify(call!.messages)).toContain("体检报告.txt");
+  });
+
+  it("a visitor's recording reaches the model of the Agent it was sent to, as a picture would", async () => {
+    const [owner, v] = [await signUp(app, "stclipown"), await signUp(app, "stclipvis")];
+    const agent = (await mustCreateAgent(app, owner, { handle: "sbclip", name: "sbclip", model: { source: "site", id: "listens" }, persona: PERSONA })) as { id: string };
+    const seeded = await seedSocial(app, { owner, agentId: agent.id, visitor: v });
+    first = gateway.calls.length;
+    await sendFile(v, seeded.conversationId, "a.wav", wave(1));
+    gateway.reply("收到。");
+    await app.agentWorker.runOnce();
+    const [call] = callsHere();
+    expect(call!.messages.flatMap((m) => m.parts.filter((p) => p.type === "audio")).length).toBe(1);
   });
 
   it("m1: access that ends while the attachment is read is found again before the call: no call, cancelled/access_ended", async () => {

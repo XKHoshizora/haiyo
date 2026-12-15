@@ -104,6 +104,12 @@ export class SummaryReadFailed extends Error {}
 export interface ContextRun {
   /** Only the locked run knows that this is an ordinary call from the owner in their own chat. */
   ownerTurn?: true;
+  /**
+   * An in-site reply (port-impl.ts `begin`; never an errand's turn, nor what an external Agent is given): a recording may reach its model
+   * (`LoadedContext.audioSeqs`) and an earlier one is labelled by what went with this Agent's posted answers. In the owner's own
+   * conversation only the owner's own turn (`ownerTurn`) sends one; where other people are, any of the reply's current turn, as a picture.
+   */
+  hears?: true;
   /** Retry a preview whose optional read failed in a fresh transaction. No summary and no more counts. */
   skipSummary?: boolean;
   /** Omitted by readers other than the in-site reply planner. */
@@ -205,7 +211,8 @@ export interface LoadedContext {
   /** The last incoming message on this page, before adding a quote, speaker label or attachment.
    * A judgement of the reply needs the words alone, never a rendering or a second read of the chat. */
   personSaid?: string;
-  audioSeqs?: readonly number[];
+  /** The messages whose recordings may go with this reply, by seq, or `turn`: every message of its current turn. Absent: none. */
+  audioSeqs?: readonly number[] | "turn";
   /** The unadorned system and what the model can actually see. Kept apart for the no-tools call and for a smaller retry. */
   history?: HistoryPlan;
   /** The run's system text, with its notes passage known apart (what the budget and the estimate measure). */
@@ -905,7 +912,8 @@ async function loadPage(
     const record = attachmentCoverageSchema.safeParse(r.attachment_coverage);
     if (!record.success) continue;
     for (const entry of record.data) {
-      if (entry.senderId !== run.ownerId || !r.calls.includes(String(entry.seq))) continue;
+      // In a group anyone's call can carry one; in the owner's chat only the owner's.
+      if ((!group && entry.senderId !== run.ownerId) || !r.calls.includes(String(entry.seq))) continue;
       for (const item of entry.items) {
         if (item.state !== "truncated") earlierFiles.coverage.set(fileKey(entry.seq, item.id), item.state === "shown" ? "sent" : "omitted");
       }
@@ -973,7 +981,11 @@ async function loadPage(
         // Its files in the sender's order, numbered with `refs` in that order; with its seq and sender for the run's record.
         attachments: files.map((a) => {
           const file = toAttachment(a, seq, run.conversationId, refs, own, role === "user" && answered.has(seq) ? "answered" : undefined);
-          if (file.audio && earlierFiles && seq <= earlierFiles.through && !answered.has(seq)) file.audioHistory = earlierFiles.coverage.get(fileKey(seq, a.id)) ?? "unknown";
+          // A posted answer's record is a fact whatever this run answers: a follow-up answers the same calls after that answer.
+          // Without one, only a recording the Agent has answered past and is not answering now is said to be absent.
+          const went = file.audio && earlierFiles ? earlierFiles.coverage.get(fileKey(seq, a.id)) : undefined;
+          if (went !== undefined) file.audioHistory = went;
+          else if (file.audio && earlierFiles && seq <= earlierFiles.through && !answered.has(seq)) file.audioHistory = "unknown";
           return file;
         }),
         ...(files.length > 0 ? { source: { seq, senderId: r.sender_id } } : {}),
@@ -1266,8 +1278,13 @@ export async function loadContext(
   // Pages come newest first. A posted answer can be on the page before its recording, so
   // keep its facts across the read. The first fit and the numbered pass must weigh the same
   // words, including for a whole exchange restored from above the summary.
-  const audioSeqs = run.ownerTurn && run.group === null && !run.answersNoCall ? run.addressed ?? [run.coversSeq] : undefined;
-  const earlierFiles: EarlierFiles | undefined = audioSeqs ? { through: 0, coverage: new Map() } : undefined;
+  // In the owner's chat only the owner's own turn, and of it only what was addressed to the Agent. Where other people are, a
+  // recording goes as a picture does: whatever the reply's current turn holds that this Agent may see. Either way it goes once,
+  // with the first reply that has it in its turn; on later turns it is its name and what went with the answer then.
+  const audioSeqs: LoadedContext["audioSeqs"] = !run.hears ? undefined
+    : run.group !== null ? "turn"
+    : run.ownerTurn && !run.answersNoCall ? run.addressed ?? [run.coversSeq] : [];
+  const earlierFiles: EarlierFiles | undefined = run.hears ? { through: 0, coverage: new Map() } : undefined;
   // Read by seq, but shown in answered order: everything that belongs at or after the oldest seq read is known, and
   // only that is used while more is left unread (a reply may belong before messages not read yet).
   let oldest = Number.POSITIVE_INFINITY;
@@ -1741,8 +1758,9 @@ export async function buildContext(
       if (audioOmissions) return omit(audioOmissions.get(attachment.id) ?? "no_audio");
       // The newest stretch of user messages can include an unaddressed message. Conversely a file
       // can be visible on a later reading without belonging to this turn. Require both the plan's
-      // current turn and the owner's assignment, before even opening the blob.
-      if (older || seq === null || !loaded.audioSeqs?.includes(seq) || !resolved.audioIn || !resolved.call?.protocol) return omit("no_audio");
+      // current turn and, in the owner's chat, the owner's assignment, before even opening the blob.
+      const heard = loaded.audioSeqs === "turn" || (seq !== null && loaded.audioSeqs?.includes(seq) === true);
+      if (older || seq === null || !heard || !resolved.audioIn || !resolved.call?.protocol) return omit("no_audio");
       const rule = AUDIO[resolved.call.protocol];
       if (!rule) return omit("no_audio");
       const mime = found.mime === "audio/x-m4a" ? "audio/mp4" : found.mime === "audio/ogg; codecs=opus" ? "audio/ogg" : found.mime;

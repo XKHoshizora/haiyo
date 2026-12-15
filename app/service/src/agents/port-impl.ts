@@ -24,7 +24,7 @@ import { recentActivity, recentSql, type RecentActivity } from "./activity.ts";
 import { correctedEstimate, estimateTokens, holdTokens, planRatio, ratioKey, readRatio, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weight as textWeight } from "../metering/tokens.ts";
 import { freshRefs, loadNotes, type ShownNote } from "../memory/passage.ts";
 import { count } from "../memory/stats.ts";
-import { markRead, type ReadEvents } from "../messages/read.ts";
+import { markRead, postingRun, type ReadEvents } from "../messages/read.ts";
 import { refusedAudio } from "../models/audio.ts";
 import { withoutAudio } from "../models/gateway.ts";
 import type { ToolCall, ToolSpec } from "../models/gateway.ts";
@@ -443,7 +443,7 @@ const sameBasis = (a: PlanBasis, b: PlanBasis): boolean => a.calls === b.calls &
 const levelOf = (agent: AgentRow, lane: Lane, forOthers: boolean): AgentRow["reasoning"] => (forOthers ? othersWanted(agent, lane) : agent.reasoning);
 
 /** The lane alone includes the owner's calls in groups. The conversation alone includes errand
- * reports. Both the private activity tools and audio require the actual owner asking here. */
+ * reports. The private activity tools, and a recording in the owner's own chat, require the actual owner asking here. */
 export function ownerTurn(
   inSite: boolean, place: Place, ownerId: string,
   state: Pick<RunState, "lane" | "caller_id" | "triggered_by" | "call_seqs" | "greets" | "confirms" | "told" | "group_turn" | "errand_id">,
@@ -2433,15 +2433,26 @@ export class DbAgentPort implements AgentPort {
       // file, an earlier turn or an upload still waiting to be sent. The resolver asks only
       // where the two routes differ. The bytes and whether they fit wait for buildContext.
       const activity = ownerTurn(inSite, place, agent.ownerId, state);
+      // Where other people are a recording goes as a picture does (agents/context.ts `audioSeqs`): any of the reply's current turn,
+      // which starts after the latest message this Agent answered. This only picks the route: a yes the plan cannot use costs one
+      // more plan with the names, but a no would send a clip the plan does take on an interface that may not hear it.
+      const otherPeople = inSite && away && state.errand_id === null;
       const hasAudio = async () => (await t.query(
-        `select 1 from messages m ${VISIBLE_JOIN}
-           join attachments a on a.message_id = m.id and a.conversation_id = m.conversation_id
-          where m.conversation_id = $2 and m.seq = any($3::bigint[]) and m.sender_id = $4 and a.mime like 'audio/%' limit 1`,
-        [agent.id, run.conversationId, state.call_seqs, agent.ownerId],
+        activity
+          ? `select 1 from messages m ${VISIBLE_JOIN}
+               join attachments a on a.message_id = m.id and a.conversation_id = m.conversation_id
+              where m.conversation_id = $2 and m.seq = any($3::bigint[]) and m.sender_id = $4 and a.mime like 'audio/%' limit 1`
+          : `select 1 from messages m ${VISIBLE_JOIN}
+               join attachments a on a.message_id = m.id and a.conversation_id = m.conversation_id
+              where m.conversation_id = $2 and m.seq <= $3 and m.sender_id <> $1 and a.mime like 'audio/%'
+                and m.seq > coalesce((select max(coalesce(r.covers_seq, o.seq)) from messages o left join agent_runs r on ${postingRun("o", "r")}
+                                       where o.conversation_id = $2 and o.sender_id = $1), 0)
+              limit 1`,
+        activity ? [agent.id, run.conversationId, state.call_seqs, agent.ownerId] : [agent.id, run.conversationId, state.covers_seq ?? 0],
       )).rowCount === 1;
       let resolved;
       try {
-        resolved = await source.resolve(t, agent, levelOf(agent, state.lane, forOthers), activity && !flagsOf().audioOmissions ? hasAudio : undefined);
+        resolved = await source.resolve(t, agent, levelOf(agent, state.lane, forOthers), (activity || otherPeople) && !flagsOf().audioOmissions ? hasAudio : undefined);
       } catch (err) {
         if (err instanceof KeyOriginError) return { end: KEY_NOT_FOR_ORIGIN };
         if (!(err instanceof KeyUnreadableError)) throw err;
@@ -2661,6 +2672,7 @@ export class DbAgentPort implements AgentPort {
         coversSeq: covers,
         group: cap,
         ...(activity ? { ownerTurn: true as const } : {}),
+        ...(inSite && state.errand_id === null ? { hears: true as const } : {}),
         skipSummary,
         planRatio: planned,
         summary,

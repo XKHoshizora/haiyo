@@ -490,6 +490,70 @@ describe("audio in the owner's conversation", () => {
   });
 });
 
+describe("audio where other people are", () => {
+  const clips = (call: ModelCall) => call.messages.flatMap((m) => m.parts.filter((p) => p.type === "audio"));
+  const delivered = "（这段录音当时已发给你，本轮不再附上）";
+  const absent = "（本轮未附上这段录音）";
+  const nameOnly = "（本轮仅收到文件名，未收到音频内容）";
+  /** A group of an owner and two people, with the owner's Agents on `models`, each called by the mention returned for it. */
+  async function room(name: string, models: readonly string[]) {
+    const [owner, mia, ned] = [await signUp(app, `${name}own`), await signUp(app, `${name}mia`), await signUp(app, `${name}ned`)];
+    const g = await group(app, owner, "录音群", [mia, ned]);
+    const calls: string[] = [];
+    for (const [i, id] of models.entries()) {
+      const agent = await mustCreateAgent(app, owner, { handle: `${name}_bot${i}`, model: { source: "site", id }, persona: PERSONA, memory: false });
+      expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
+      calls.push(`@${name}_bot${i}`);
+    }
+    return { owner, mia, g, calls };
+  }
+
+  it("a member's recording reaches each Agent's model once, in that Agent's first reply after it, whether or not it was the call", async () => {
+    const { mia, g, calls: [a, b] } = await room("grpclip", ["listens", "listens"]);
+    await sendFile(mia, g, "a.wav", wave(2), `${a} 听听`);
+    await answer("ok");
+    expect(clips(lastCall()).map((p) => p.data.length)).toEqual([wave(2).length]);
+    // The other Agent was not called by the recording. Its first reply since still has it in its turn,
+    // as a picture would be: it hears it then, and never again.
+    await say(mia, g, `${b} 你怎么看`);
+    await answer("ok");
+    expect(clips(lastCall()).map((p) => p.data.length)).toEqual([wave(2).length]);
+    await say(mia, g, `${a} 再说说`);
+    await answer("ok");
+    expect(clips(lastCall()).length).toBe(0);
+    expect(textsOf(lastCall()).some((s) => s.includes("a.wav") && s.endsWith(delivered))).toBe(true);
+    // Its record names only the calls it answered, so this one cannot say what went with that reply.
+    await say(mia, g, `${b} 再说说`);
+    await answer("ok");
+    expect(clips(lastCall()).length).toBe(0);
+    expect(textsOf(lastCall()).some((s) => s.includes("a.wav") && s.endsWith(absent))).toBe(true);
+    expect(textsOf(lastCall()).some((s) => s.includes(nameOnly) || s.includes(delivered))).toBe(false);
+  });
+
+  it("an Agent whose model cannot listen gets the name and the sender is told why", async () => {
+    const { mia, g, calls: [a] } = await room("grpdeaf", ["eyes"]);
+    await sendFile(mia, g, "a.wav", wave(1), `${a} 听听`);
+    await answer("ok");
+    expect(clips(lastCall()).length).toBe(0);
+    expect(textsOf(lastCall()).some((s) => s.includes("a.wav") && s.endsWith(nameOnly))).toBe(true);
+    const run = (await db.query("select attachment_coverage from agent_runs where conversation_id = $1 and purpose = 'reply'", [g])).rows[0];
+    expect(run.attachment_coverage[0].items[0].reason).toBe("no_audio");
+  });
+
+  it("an Agent added after the recording was sent never gets it, not even its name", async () => {
+    const { owner, mia, g } = await room("grplate", []);
+    await sendFile(mia, g, "a.wav", wave(1));
+    const agent = await mustCreateAgent(app, owner, { handle: "grplate_bot", model: { source: "site", id: "listens" }, persona: PERSONA, memory: false });
+    expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
+    store.probe.gets = [];
+    await say(mia, g, "@grplate_bot 你听到了吗");
+    await answer("ok");
+    expect(clips(lastCall()).length).toBe(0);
+    expect(textsOf(lastCall()).some((s) => s.includes("a.wav"))).toBe(false);
+    expect(store.probe.gets.length).toBe(0);
+  });
+});
+
 describe("attachments", () => {
   it("a model that can see gets the image's bytes, counted as 1 500 tokens; one that cannot gets its name and the blob is not read", async () => {
     const { owner, conv } = await owned("vis");
