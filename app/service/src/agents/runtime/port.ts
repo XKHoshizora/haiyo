@@ -80,6 +80,10 @@ export interface ToolRun {
    * never answered (a retry; agents/conversation.ts `standingAcknowledgement`) — so it posts none (worker.ts). Absent: false.
    */
   readonly acknowledged?: boolean;
+  /** The posted announcement already spoke for this work. Giving the Agent this turn was
+   * also the one repair of that reply. An ordinary retry with an acknowledgement still
+   * has its own repair, so the presence of an acknowledgement alone cannot decide this. */
+  readonly following?: boolean;
   /**
    * Tools that answer a repeated call themselves (pictures in chat: `generate_image`, whose every later call is answered from its
    * message's record — design 2026-12-07 §4): a call the loop would answer as a repeat (`REPEATED`) is passed to the tool instead. Its

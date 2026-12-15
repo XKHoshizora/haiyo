@@ -2563,7 +2563,11 @@ export class DbAgentPort implements AgentPort {
       const systemPlain =
         (offered: boolean) =>
         (mark: string, speakers: readonly Speaker[]): SystemText => {
-          const plain: ToolsPrompt = !offered ? removed ?? false : asking ? { ...(web !== undefined ? { web } : {}), ask: true } : web !== undefined ? { web } : true;
+          const plain: ToolsPrompt = !offered ? removed ?? false : {
+            ...(web !== undefined ? { web } : {}),
+            ...(asking ? { ask: true } : {}),
+            ...(state.follow_up_of ? { following: true } : {}),
+          };
           // (Pictures in chat: its word on drawing, when it has one — the text is otherwise exactly what it was.)
           const said: ToolsPrompt = offered && drawing !== undefined ? { ...(typeof plain === "object" ? plain : {}), draw: drawing } : plain;
           // Y's answer in an errand's conversation is offered no `read_file` (B6b): its passage does not name it.
@@ -2924,6 +2928,7 @@ export class DbAgentPort implements AgentPort {
               // (Pictures in chat: `generate_image` answers its own repeats.)
               ...(offer.repeatsToTool ? { repeatsToTool: offer.repeatsToTool } : {}),
               acknowledged,
+              following: mine.following === true,
               contextTokens: resolved.contextTokens,
               get fixedTokens() { return roundFixed; },
               ratio,
@@ -3177,7 +3182,7 @@ export class DbAgentPort implements AgentPort {
       // (An errand's opening moves no read marker: nothing of it is shown to its owner, B4a; nor does a report, which leaves no trace in S, B9.)
       const marked = state.errand_step === "opening" || state.errand_step === "report" ? null : await markRead(t, agent.id, run.conversationId, covers);
       // An acknowledgement already stands for what it answers (an earlier attempt's: a retry): it posts none.
-      const standing = tools.length > 0 ? await standingAcknowledgement(t, run.conversationId, run.agentId, run.id) : null;
+      const standing = tools.length > 0 && !state.follow_up_of ? await standingAcknowledgement(t, run.conversationId, run.agentId, run.id) : null;
       const acknowledged = standing !== null;
       const room = first.friend?.kind === "group" ? first.friend.revision : undefined;
       if (tools.length && this.deps.judge && config.judge && config.reply.unkeptPromise !== "off" &&

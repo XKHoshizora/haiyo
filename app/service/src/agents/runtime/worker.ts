@@ -1078,7 +1078,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       // offers, deadlines, money and loop guard still apply. There is no new tool round until a call is made.
       // A forced last call, a provider without tools or too little room for the correction simply keeps the words
       // (conclude). Never resend the draft as an example and never start the whole run over on a length refusal.
-      if (!plain && forced === null && !finished.truncated && finished.toolCalls.length === 0 && correction === null) {
+      if (!bounds.following && !plain && forced === null && !finished.truncated && finished.toolCalls.length === 0 && correction === null) {
         const fact = missingDelivery(cleanModelText(said.text), (name) => offered.has(name) && !invoked.has(name));
         if (fact !== null && estimateTokens(`\n\n${fact}`, bounds.planRatio) <= room - stepsTokens + finalLineTokens(bounds.planRatio)) {
           const system = withFinalLine(prepared.call.system, fact);
@@ -1107,7 +1107,15 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       }
       // Work follows: what the reply said before it, when it shows anything, is posted at once as its acknowledgement —
       // one per reply — and the answer is what it says after it.
-      if (!acknowledged && hasVisibleText(withoutDeliveryLabels(cleanModelText(out.text)))) acknowledged = await acknowledge(run, out, replayed ? {} : { replayed });
+      // The announcement already did this for a follow-up. A model can still speak before
+      // calling the tool. Discard that preface on every such round, including from the live
+      // draft, or it would be joined to the answer and posted there a second time.
+      if (bounds.following) {
+        if (out.text || out.reasoning) {
+          out.restart();
+          port.emit(run, { reset: true });
+        }
+      } else if (!acknowledged && hasVisibleText(withoutDeliveryLabels(cleanModelText(out.text)))) acknowledged = await acknowledge(run, out, replayed ? {} : { replayed });
       if (acknowledged) progress = true;
 
       guard.roundDone();
