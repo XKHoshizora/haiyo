@@ -8865,7 +8865,7 @@ container `node dist/cli.js memory:stats --days 7` (`npm run memory:stats`, `mem
 | `manner_line`, `manner_stood`, `manner_unjudged` | 怎么跟你说话 (越用越懂你, slice 1, `MEMORY.learn.manner` not `off`): a line of the owner's that a review of their own conversation called a complaint about how a reply was said; of those, the ones the decision model was sure enough of (`mannerAt.complaint`); and the ones it gave no answer on (no judge, an error, half of the day's checks used) |
 | `manner_noticed`, `manner_not_form` | a wish written down for the first time; one refused, or dropped again, because it is not only about wording |
 | `manner_learned`, `manner_against_persona` | a wish took effect by itself, on its second day; one that had its two days and did not, because it turns the persona round (counted at each further complaint) |
-| `manner_again`, `manner_taken_back` | the same complaint after it took effect (it does not help); one in force taken back after two complaints of the opposite (it went too far). `manner_taken_back` over `manner_learned` is the share that was learned wrong |
+| `manner_again`, `manner_taken_back` | the same complaint after it took effect (with `observe`, where no reply is given it, the base rate that `on` has to beat); one in force taken back after two complaints of the opposite (it went too far). with `on`, a rise over `observe` is overcorrecting |
 | `manner_yes`, `manner_no`, `manner_undone` | the owner's 对，就这样, 不是 and 撤销 |
 | `judge_memory_call_manner` | one request about a complaint, its wording or the persona (charged to the owner and the site) |
 | `digest_written` | 每周小结 (越用越懂你 T0.4, `MEMORY.learn.digest`): one Agent's few words about what it learned this week were stored (`lesson_digests`); one memory call each |

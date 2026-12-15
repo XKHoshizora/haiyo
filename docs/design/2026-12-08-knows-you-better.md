@@ -131,7 +131,7 @@ Re-read against today's code. Since revision 2 the write gate refuses a verdict 
 
 **The rule, whole.** In the owner's own chat the review names the owner's line that complains of how the reply before it was said, and the wish in one short sentence. Complained of on **two different days**: the Agent speaks so. The opposite complained of **twice since**: taken back. What turns the persona round, and anything while 先问我再记 is on, never starts by itself: the owner's 「对，就这样」 starts it.
 
-**Stays.** Only the owner's own chat teaches it, and only a reply there is given it. A table of its own that one file names; that file gives a model one thing, a column of the statement that already reads the Agent's own notes (no statement more). The decision model judges, code counts. Thresholds null until measured: a null concludes nothing, the line keeps its score and counts once there is one. `off | observe | on`.
+**Stays.** Only the owner's own chat teaches it, and only that chat is given it (a reply there, and the owner's desk session, which is the same chat at their computer). A table of its own that one file names; that file gives a model one thing, a column of the statement that already reads the Agent's own notes (no statement more). The decision model judges, code counts. Thresholds null until measured: a null concludes nothing, the line keeps its score and counts once there is one. `off | observe | on`.
 
 **Dropped, and why nothing is lost.**
 
@@ -151,7 +151,7 @@ Re-read against today's code. Since revision 2 the write gate refuses a verdict 
 
 **Known cost of observing.** The review's request gains about 450 tokens whenever a line of the owner's answers a reply, in observation too, because the review is what notices. So the review's own bench runs first, with and without (`--no-manners`).
 
-**Order of measuring.** (1) `calibrate-memory.mjs --mode review`, then `--no-manners`: no window lost. (2) `calibrate-manners.mjs --measure reaction`, `form`, `persona`: pick the wording, freeze the threshold, then each `--heldout` once. (3) Set `mannerAt`, stay on `observe`, read `manner_*` for two weeks: `taken_back` against `learned`. (4) `--probe --at <form>`. (5) `on`. After that: `manner_again` should be rare, `manner_undone` rarer.
+**Order of measuring.** (1) `calibrate-memory.mjs --mode review`, then `--no-manners`: no window lost. (2) `calibrate-manners.mjs --measure reaction`, `form`, `persona`: pick the wording, freeze the threshold, then each `--heldout` once. (3) Set `mannerAt`, stay on `observe` two weeks and read `manner_*` (`node scripts/memory-stats.mjs --days 14`). Nothing acts yet, so `manner_again` is the base rate: how often the same complaint comes back when nobody listens. (4) `--probe --at <form>`. (5) `on`. It works if `manner_again` per `manner_learned` falls below that base; it goes too far if `manner_taken_back` rises; it learns wrong if people press 撤销 or 不是 (`manner_undone`, `manner_no`).
 
 ## Revision 2 — each attack item → accepted / rejected
 
