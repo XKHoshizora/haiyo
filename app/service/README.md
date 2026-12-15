@@ -5744,12 +5744,15 @@ An owner writing discards the old list and interrupts any draft immediately. Unt
 answers that person. A missing answer about an addition cannot undo a call or an address. An addition needs
 both its own yes and a closing score below the threshold.
 
-An Agent's answer pays its own debt. Before releasing the next turn, the keeper checks the remaining uncalled
-places together. A new pick on this answer needs no check. For each older place with a known question, the original
-person's or Agent's line is still `latest`. The most recent lines including the answer go in `earlier`, leaving out
-the question itself. Only `adds` is asked. Below `groupAddsAt` the place goes quietly, without a run. This applies in every
-`groupTalk` mode. An unanswered check keeps the place. These extra calls extend the post's reservation against its
-writer's owner after the new picks are judged. A refusal keeps the old places and leaves the new picks alone.
+An Agent's answer pays its own debt. Only the Agent now first can be asked what remains to add. A new pick or a
+resolved call goes ahead without a check. An older place also stands if the question is unknown or the judge did
+not say whether the latest answer addressed that Agent. Everyone behind waits to hear what the next speaker says.
+
+For the check, the original person's or Agent's line is still `latest`. The most recent lines including the answer
+go in `earlier`, leaving out the question itself. Only `adds` is asked. Below `groupAddsAt` the place goes quietly,
+without a run, and the keeper considers the next place straight away. This applies in every `groupTalk` mode.
+Each check extends the post's reservation against its writer's owner by one call. A refusal or an unanswered
+check keeps that place and those behind it. Places already given up stay off the list.
 
 Each text writes `judge_at` in its own transaction. The callback and the
 worker's poll compete for that one judgement. An expired lease lets a worker take over after a restart, reusing the reservation
