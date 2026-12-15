@@ -45,6 +45,9 @@ export default defineConfig({
         ws: true,
         changeOrigin: false,
       },
+      // An assistant connected by URL finds its way and signs in outside /api (the service's agents/external/cloud/).
+      "/oauth/": { target: "http://127.0.0.1:8787", changeOrigin: false },
+      "/.well-known/oauth-": { target: "http://127.0.0.1:8787", changeOrigin: false },
     },
   },
   test: {

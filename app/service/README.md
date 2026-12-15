@@ -215,7 +215,8 @@ that sees images, and with none the owner writes by hand), `perOwnerDay` and `si
 and the whole site, may make an accounting day, 1–100 000 and 1–10 000 000, default 10 and 300), `timeoutMs` (one call,
 1 000–120 000, default 30 000), `maxOutputTokens` (100–8 000, default 1 000; an answer cut at it is a failure)),
 `MEMORY` (an Agent's memory tunings, JSON, every field optional; Memory calls, Configuration),
-`EXTERNAL` (external Agents' switch, JSON `{"enabled"}`, default off: while off no new pairing, external Agent or connector
+`EXTERNAL` (external Agents' switch, JSON `{"enabled", "cloud"}`, default off; `cloud`, default `[]`: the assistants in a vendor's cloud that may connect by URL,
+`claude_app`, `chatgpt`, `grok`; while `enabled` is off no new pairing, external Agent or connector
 socket is accepted — where an external Agent already exists its runs still end by their stored outcomes; docs/design/2026-12-08-external-agents-wiring.md),
 `IMAGES` (pictures in chat, JSON, every field optional; Agents and runs, Pictures in chat: `enabled` (default false: no reply is
 offered `generate_image`, and no statement, prompt or wire differs from before the feature), `model` (the one site image model:
@@ -1383,6 +1384,9 @@ whose Accept asks for HTML: a mail's link, a download opened in a tab) gets the 
 | `POST /api/ws-ticket` | 30 | principal |
 | `POST /api/push/devices` + `DELETE /api/push/devices/current` | 30 together | principal |
 | `GET /api/push/avatar/:kind/:id/:exp/:sig` | 60 (a link that does not serve counts too) | client address |
+| `POST /oauth/register`; `GET /oauth/authorize` | 60 each | client address |
+| `POST /api/external/grants` + `…/approve` + `…/deny` | 30 together | principal |
+| `POST /api/mcp` | 60 | connection |
 | WebSockets | at most 5 open; a 6th closes the oldest (code 4002) | principal |
 
 Everything else is not rate limited.
@@ -2631,6 +2635,75 @@ allowance of files and characters is its ledger's. Nothing of a call's content i
 
 #### `GET /api/mcp/run`
 405 with `Allow: POST` (the endpoint is POST only; no server-sent stream).
+
+### External Agents: an assistant in a vendor's cloud, connected by URL
+
+Claude's apps, ChatGPT and Grok Bot run nothing on the person's computer; they take the address of a remote MCP server and sign in to it.
+`src/agents/external/cloud/` serves that: Haiyo is the MCP server and the OAuth 2.1 authorization server in one, for one resource
+(`APP_ORIGIN` + `/api/mcp`), one scope (`haiyo.agent`) and public clients only. Design, what was left out and the list of attacks with
+their tests: docs/design/2026-12-13-haiyo-mcp-connector.md, "First slice, 2026-12-16". **Closed as shipped:** these routes exist only on a
+wired site whose `EXTERNAL` names at least one open product (`{"enabled": true, "cloud": ["claude_app", "chatgpt", "grok"]}`); a product taken
+out of the list is refused at its next call, connected or not. `GET /api/models` then says `externalCloud: {"address", "products"}`.
+
+Such an Agent is hosted, on MCP and on its owner's own subscription (migration 150): it answers its owner in their private chat and nobody
+else (`owner_only`, held by a check on the row), is kept out of groups (409 `private_only`), takes no errand, has no computer to pair and no test
+turn (409 `by_url`), and starts with memory off, so the site calls no model for it. What others write to it is a 留言 its owner reads on
+Haiyo. What its owner writes waits 7 days for it to look, then ends `agent_no_answer`. 断开 is the route above: the connection revoked, its
+tokens void, what waited cancelled. Nothing below logs a token, a code, a handle, a client's id, a name or a word.
+
+#### `GET /.well-known/oauth-protected-resource/api/mcp`
+RFC 9728: `{"resource", "authorization_servers", "scopes_supported", "bearer_methods_supported"}`, from `APP_ORIGIN`, never from the request's Host.
+
+#### `GET /.well-known/oauth-protected-resource`
+The same document at the root, for a client that was given no address of it.
+
+#### `GET /.well-known/oauth-authorization-server`
+RFC 8414: the endpoints below, `code_challenge_methods_supported: ["S256"]`, `token_endpoint_auth_methods_supported: ["none"]`,
+`authorization_response_iss_parameter_supported: true`.
+
+#### `POST /oauth/register`
+RFC 7591, JSON. Of the body only `redirect_uris` is read, and of those only the one that is an open product's published address, character by
+character (`src/agents/external/cloud/products.ts`), is kept: 201 `{"client_id", "redirect_uris": [that one], "token_endpoint_auth_method": "none", …}`,
+no secret. None of them, or addresses of two products: 400 `invalid_redirect_uri`. What the client calls itself is neither kept nor shown.
+
+#### `GET /oauth/authorize`
+A sign-in begins: `response_type=code`, `client_id`, `redirect_uri`, `code_challenge` with `S256`, and `state`, `scope`, `resource` when given. 302
+to the web client's `/connect#<handle>` (10 minutes). An unknown client or another address than its own: 302 to `/connect` with no handle,
+never to the address given. Anything else wrong: 302 to the client's own address with `error`, `state` and `iss`. No cookie is read.
+
+#### `POST /oauth/token`
+A form (`application/x-www-form-urlencoded`; the one route that reads one). `grant_type=authorization_code` with `code`, `code_verifier`,
+`client_id`: the code is good for a minute, and any presentation spends it; shown again, it ends the connection it made.
+`grant_type=refresh_token` with `refresh_token`, `client_id`: a fresh pair, the old one void; a spent refresh token shown again ends the connection.
+200 `{"access_token", "token_type": "Bearer", "expires_in": 900, "refresh_token", "scope"}` (refresh: 30 days unused); every refusal of a code or a
+token alike 400 `invalid_grant`; also `invalid_client` (401), `invalid_scope`, `invalid_target`, `unsupported_grant_type`, `invalid_request`.
+
+#### `POST /api/external/grants`
+The signed-in owner's page (`/connect`): `{"request": handle}` → `{"product", "name", "host", "processor", "agents": [{"id", "name", "connected"}]}`
+(their Agents connected this way to this product before). The first session that asks owns the request. 404 `connect_gone` for one that is
+unknown, over, answered or another session's.
+
+#### `POST /api/external/grants/approve`
+连接 with exactly one Agent: `{"request", "agentId"}` or a new one `{"request", "name", "namePart"}` (made here, 未连接 until the code is exchanged;
+403 `agent_limit`, 409 `handle_taken`) → `{"redirect"}`, where the browser goes. 404 `not_found` for an Agent that is not theirs, of another product or
+not of this kind.
+
+#### `POST /api/external/grants/deny`
+取消: `{"request"}` → `{"redirect"}` with `error=access_denied`.
+
+#### `POST /api/mcp`
+Remote MCP, one JSON-RPC request a POST, JSON answers, no session: 2026-07-28 (`server/discover`, `_meta` and headers checked against each other) and
+2025-11-25, 2025-06-18, 2025-03-26 (`initialize`). `Authorization: Bearer hya_…` alone says who calls: a cookie is not read. Without a live token 401 with
+`WWW-Authenticate: Bearer resource_metadata="…", scope="haiyo.agent"`, before the body is read. 60 calls a minute per connection (429). Tools:
+`haiyo_waiting` (what the owner wrote there and has not been answered, and up to 10 of their earlier lines of this topic: only the text
+they typed, a quote or a file said to be there and not shown; changes nothing) and `haiyo_answer {item, text}` (one answer to it, posted in that chat).
+Everything else a tool says is a fixed sentence.
+
+#### `GET /api/mcp`
+405 with `Allow: POST`.
+
+#### `DELETE /api/mcp`
+405 with `Allow: POST` (no session to end).
 
 ### An Agent's memory
 

@@ -26,7 +26,7 @@ function Link({ to, children, primary = false }) {
   );
 }
 
-function AuthCard({ title, lead, children, footer }) {
+export function AuthCard({ title, lead, children, footer }) {
   const titleId = useId();
   // The tab's title is the screen's (brand.js `titled`, as the signed-in pages' in state/pageTitle.js).
   useEffect(() => {

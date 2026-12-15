@@ -1,0 +1,66 @@
+import { describe, expect, it } from "vitest";
+import { hubControl } from "../../src/agents/external/contracts.ts";
+import { loadConfig, type Config } from "../../src/config.ts";
+import { signUp } from "../helpers/actors.ts";
+import { SITE_ENV } from "../helpers/agents.ts";
+import { connect, VENDORS } from "../helpers/cloud.ts";
+import { WHEN_CLOUD } from "../helpers/external-routes.ts";
+import { useApp } from "../helpers/harness.ts";
+
+/**
+ * Assistants in a vendor's cloud: the GATE (`EXTERNAL.cloud`, config.ts `ExternalSwitch`). Closed as shipped, beside the external Agents'
+ * own switch, product by product; and closing it again shuts the door on what is connected already.
+ */
+const configOf = (external?: string): Config => loadConfig({ ...SITE_ENV, DATABASE_URL: "postgres://x/y", AUTH_SECRET: "x".repeat(40), PROVIDER_KEY_SECRET: "x".repeat(40), APP_ORIGIN: "http://localhost:5173", ...(external === undefined ? {} : { EXTERNAL: external }) });
+
+describe("the gate as shipped", () => {
+  it("names no product by default, with the external Agents' switch on or off, and takes only ones it knows", () => {
+    expect(configOf().externalSwitch).toEqual({ enabled: false, cloud: [] });
+    expect(configOf('{"enabled":true}').externalSwitch).toEqual({ enabled: true, cloud: [] });
+    expect(configOf('{"enabled":true,"cloud":["claude_app"]}').externalSwitch.cloud).toEqual(["claude_app"]);
+    expect(() => configOf('{"enabled":true,"cloud":["muse"]}')).toThrow();
+  });
+});
+
+describe("wired, with no assistant open", () => {
+  const { app } = useApp({ env: { ...SITE_ENV, EXTERNAL: JSON.stringify({ enabled: true }) }, agentWorker: false });
+
+  it("has none of their routes, and tells the connect card of none", async () => {
+    const served = app.routeList.map((r) => `${r.method} ${r.url}`);
+    expect(served).toContain("POST /api/external/pairings");
+    expect(WHEN_CLOUD.filter((r) => served.includes(r))).toEqual([]);
+    for (const [method, url] of [["POST", "/api/mcp"], ["POST", "/oauth/register"], ["POST", "/oauth/token"]] as const) {
+      expect([url, (await app.inject({ method, url, headers: { "content-type": "application/json" }, payload: "{}" })).statusCode]).toEqual([url, 404]);
+    }
+    const me = await signUp(app, "gateclosed");
+    const models = JSON.parse((await app.inject({ method: "GET", url: "/api/models", headers: { cookie: me.cookie } })).body);
+    expect([models.external, "externalCloud" in models]).toEqual([true, false]);
+  });
+});
+
+describe("one open, then closed", () => {
+  const { app } = useApp({ env: { ...SITE_ENV, EXTERNAL: JSON.stringify({ enabled: true, cloud: ["claude_app", "chatgpt"] }) }, agentWorker: false });
+
+  it("a product taken out of the list is shut out at its next call, and so is everything with the switch off; the others go on", async () => {
+    const owner = await signUp(app, "gateowner");
+    const claude = await connect(app, owner, VENDORS.claude_app);
+    const chatgpt = await connect(app, owner, VENDORS.chatgpt);
+    const gate = app.deps.config.externalSwitch as { enabled: boolean; cloud: string[] };
+    const before = [...gate.cloud];
+    try {
+      gate.cloud = ["chatgpt"];
+      expect((await claude.client.rpc("tools/list")).status).toBe(401);
+      expect((await claude.client.refreshNow()).json.error).toBe("invalid_grant");
+      expect((await claude.client.register()).json.error).toBe("invalid_redirect_uri");
+      expect((await chatgpt.client.rpc("tools/list")).status).toBe(200);
+      gate.enabled = false;
+      expect((await chatgpt.client.rpc("tools/list")).status).toBe(401);
+    } finally {
+      gate.cloud = before;
+      gate.enabled = true;
+    }
+    // (Open again: nothing was ended by the closing.)
+    expect((await claude.client.rpc("tools/list")).status).toBe(200);
+    expect(hubControl()).not.toBeNull();
+  });
+});

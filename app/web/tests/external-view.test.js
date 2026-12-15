@@ -170,7 +170,7 @@ describe("running-only `replying` (§2.5)", () => {
     expect(line({ external: LOCAL }, runOf("r1", "running"))).toBe("已交给 Claude Code，可能要几分钟");
     expect(line({ external: LOCAL }, runOf("r1", "failed"))).toBeNull();
     // A hosted assistant has no computer of the owner's: no offline line.
-    expect(line({ external: { ...LOCAL, product: "grok", family: "hosted", route: "mcp", online: false } }, runOf("r1", "queued"))).toBeNull();
+    expect(line({ external: { ...LOCAL, product: "grok", family: "hosted", route: "mcp", billing: "vendor", online: false } }, runOf("r1", "queued"))).toBeNull();
     expect(line({}, runOf("r1", "queued"))).toBeNull();
     expect(line({}, runOf("r1", "running"))).toBeNull();
   });

@@ -44,6 +44,8 @@ export const PRODUCT_NAMES: Readonly<Record<Product, string>> = {
   dots: "dots",
   grok: "Grok Bot",
   muse: "Muse",
+  claude_app: "Claude",
+  chatgpt: "ChatGPT",
 };
 
 /** §3.5: the mark 「外接 · {产品}」 — the one place it is spelt. */

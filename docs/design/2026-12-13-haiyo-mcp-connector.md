@@ -1,6 +1,66 @@
 # Connect one Haiyo Agent by URL
 
-Status **2026-12-13, for review. Nothing built. No live vendor trials.** Revises [the hosted plan, §§2, 5 and 9](2026-12-01-external-agents-design.md).
+## First slice, 2026-12-16 (built, closed as shipped, no live vendor trial)
+
+**This page says what exists. Where it and the rest of this file differ, this page wins; where this file and
+[the simple form](2026-12-12-haiyo-connector-simple.md) differ, the simple form wins.** The rest is kept for the slices after it.
+
+**Built** (`app/service/src/agents/external/cloud/`, migration 150, the web's `/connect` page and connect card). The owner pastes
+`APP_ORIGIN/api/mcp` into the assistant, signs in to Haiyo, picks one Agent or a new one. The assistant then has two tools. `haiyo_waiting` shows what the
+owner typed to it in their private chat and has not been answered, with a few of their earlier lines. `haiyo_answer` posts one answer there. 断开 on
+the Agent's page ends it. Two gates: `EXTERNAL.enabled`, and `EXTERNAL.cloud`, the list of open products, empty by default. Taking a product out shuts it out at its
+next call.
+
+| Dropped from the design below | Why |
+|---|---|
+| Answering other people, 留言 references, approval cards, drafts, `view` MACs, notes (§"One answer", 1 to 5) | This slice is the private chat alone. What others write stays a 留言, as for every external Agent. Direct sending with 撤回, as the simple form has it, is the next slice. |
+| Groups | Everyone there reads the answer, and the assistant can read the owner's mail. Such an Agent cannot be added to one. |
+| Three of five tools, the profile tool, cursors | One thing can wait at a time, so looking and reading are one call. OpenAI: accounts connect without a profile tool. |
+| Claude Code and Codex by loopback address | They run on the computer and connect through the connector. Any local process could claim a loopback address. |
+| Client secrets, the client's own revoke endpoint, metadata documents (CIMD) | Every client is public and proves itself by PKCE, so there is no secret to keep. Haiyo's page is the one place to end it. CIMD makes the site fetch an address a stranger names. |
+| Doorbells, Claude's routines, Events, directories | Nothing wakes an assistant yet. First see whether looking when asked is good enough. |
+| A product per app, a new form `mcp` | `owner_only` already says it. Two products were added (`claude_app`, `chatgpt`), a hosted Agent may be on its owner's subscription, and a check on the row holds it to its owner alone. |
+
+Decided here: the Agent is made when the owner presses 连接 (a name already taken is said on Haiyo, not in the vendor's app) and is 未连接 until the code is exchanged. A
+message waits 7 days, not 12 hours: an assistant may look once a day. Memory starts off, so the site calls no model for it.
+
+**Checked again with the vendors on 2026-12-16.**
+
+- MCP's current revision is [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization). It makes protected-resource metadata and S256 a must, wants `iss` on
+  every answer, has no session and no GET stream, and [deprecates dynamic registration](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration) in favour of CIMD, keeping it at least
+  twelve months. Both ages of the protocol are served.
+- [Claude](https://claude.com/docs/connectors/building/authentication.md) registers itself where CIMD is not offered, as a public client. One address for the web, the desktop app, the phone and Cowork:
+  `https://claude.ai/api/mcp/auth_callback`. `resource` must equal the pasted address. [Any plan](https://claude.com/docs/connectors/custom/add-unlisted.md) adds a connector by URL, Free one.
+- [ChatGPT](https://developers.openai.com/plugins/build/auth.md) does too, once per connection, and uses `https://chatgpt.com/connector_platform_oauth_redirect` with a server that sends `iss`. But a server by URL is for
+  [Business, Enterprise and Edu](https://help.openai.com/en/articles/12584461-developer-mode-and-mcp-connectors), added by an admin. No promise for Plus, Pro or dots.
+- [Grok Bot](https://docs.grok.com/grok-bot/mcp) supports dynamic registration and refresh; xAI publishes no address. [Cursor's staff](https://forum.cursor.com/t/grok-bot-custom-mcp-oauth-fails-before-sign-in-redirect-uri-not-allowed/171877) name three
+  registered together, one of them https. That one is kept and the others are left out, which RFC 7591 allows. Reported, not documented: do not open it before a trial.
+- Muse: still no address known. Closed, with no row.
+
+**Attacks considered.** Each is tried in `app/service/tests/external/cloud-attacks.test.ts` under the same letter and number; the whole way is walked by a scripted
+client in `cloud-walk.test.ts`, the gate is in `cloud-gate.test.ts`.
+
+| | Attack | What stops it |
+|---|---|---|
+| A1–A6 | A code stolen, replayed, raced, late, shown by another client, or used after the owner changed their mind | PKCE; any presentation spends it; shown again it ends what it gave; one minute; bound to client, address, session and the binding the owner saw |
+| B1–B6 | A refresh token stolen or used twice at once; an old access token; a token at another door; what a leaked table or log gives | Rotation, and reuse ends the connection; a refresh voids the pair before it; a token opens one Agent's two tools; hashes only, nothing logged |
+| C1–C7 | A client posing as another, look-alike addresses, open redirects, a forged Host, somebody else answering the page, a consent skipped | Exact addresses from our own table; the client's name is never read; an unknown address keeps the browser on Haiyo; the first session owns the request; always a press |
+| D1–D2 | A page in the owner's browser calling with their cookie; the link in an image | The endpoint reads no cookie; foreign `Origin` refused; no CORS; beginning a sign-in does nothing |
+| E1–E6 | Somebody else's Agent or item; a disabled owner, a deleted or paused Agent, terms due; 断开 while an answer is on its way | Everything read from the token's row at every call, and again under the locks that post |
+| F1–F3 | Other people's words reaching the assistant: messages, quotes, names, titles, file names, notices, reports, old answers, errors | One reader, of the owner's own `text` in one conversation; every other sentence is a constant; the row cannot be set to answer others |
+| G1–G3 | An argument claiming a recipient, an owner or a permission; an answer posing as consent; headers that disagree with the body | Strict schemas; an answer is only text in the private chat, its markup for a card refused; mismatch refused |
+| H1 | Parsing for strangers, long bodies, floods | The token is checked before the body; 64 KiB; per address and per connection limits |
+
+**Accepted.** A stolen access token works for up to a quarter of an hour. A refresh whose answer is lost costs a new sign-in. The owner can paste somebody else's words into
+the chat, and they then go out as the owner's. The vendor keeps what it read. Somebody who presses 连接 on a link another person sent them connects that person's
+assistant, unless the vendor ties the answer to the browser that asked: the page names the app and the host and says to press 取消, and the trial by hand must try it. The connection says 已连接 until its refresh token runs out, also when the owner removed
+it in the vendor's app.
+
+---
+
+## The design before that slice
+
+Status **2026-12-13, for review. Built of it: the first slice above, and only that. No live vendor trials.** Revises [the hosted plan, §§2, 5 and 9](2026-12-01-external-agents-design.md).
 Keep [the wiring](2026-12-08-external-agents-wiring.md) and the boundary between a [confined plugin](2026-12-11-dsh-desktop-plugin.md) and a
 [native session](2026-12-12-dsh-native-session.md). The owner's assistant can reach mail, files and the computer. **Only the owner's words go there.**
 Start with a pull by URL wherever the app permits it. No directory review on that path (11 December research, `ext-research-codex-claude-plugins.md` §§8–9).

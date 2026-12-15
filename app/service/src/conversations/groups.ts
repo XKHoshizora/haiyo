@@ -1,7 +1,9 @@
 import { departure, endRunsInGroup, endStays, type EndedRuns } from "../agents/group-leave.ts";
+import { connectedByUrl } from "../agents/external/kind.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { StoredMessage } from "../messages/model.ts";
+import { externalWire } from "../messages/principals.ts";
 import { ownerActive } from "../principals/active.ts";
 import { checkGroupAgents, checkGroupAudience, joiningAgents, leaveAgentGroups, seatGroupAgents } from "../social/agent-groups.ts";
 import { lockPair, lockPairs } from "../social/pair.ts";
@@ -31,6 +33,15 @@ const forbidden = () => new AppError(403, "forbidden");
  */
 async function mayAdd(t: Tx, actorId: string, targetId: string): Promise<boolean> {
   return (await areFriends(t, actorId, targetId)) && !(await blockBetween(t, actorId, targetId)) && (await ownerActive(t, targetId));
+}
+
+/**
+ * An assistant its owner connected by URL stays out of groups (409 `private_only`, its owner alone can be told: nobody else can bring an
+ * external Agent in). It can reach its owner's mail and files, and what it says in a group is read by everyone there. No statement on a
+ * site without external Agents.
+ */
+async function refusePrivateOnly(t: Tx, agentIds: readonly string[]): Promise<void> {
+  if (externalWire() !== null && (await connectedByUrl(t, agentIds))) throw new AppError(409, "private_only");
 }
 
 /**
@@ -96,6 +107,7 @@ export async function createGroup(
   await checkGroupAudience(t, audience);
   for (const m of memberIds) if (!(await mayAdd(t, creatorId, m))) throw forbidden();
   await checkGroupAgents(t, creatorId, agentIds, "create");
+  await refusePrivateOnly(t, agentIds);
 
   // Until the stored group types meet, only a group without people needs the judgement row. Neither a
   // friendship nor a pair conversation is created here. The new row is private until all stays and notices
@@ -212,6 +224,7 @@ async function addAgent(t: Tx, conversationId: string, actorId: string, agentId:
   if (ownerId !== actorId) throw forbidden();
   const { rows } = await t.query<{ deleted: boolean }>("select deleted_at is not null as deleted from agents where principal_id = $1 for update", [agentId]);
   if (rows[0]?.deleted !== false) throw forbidden();
+  await refusePrivateOnly(t, [agentId]);
   if (await currentMembership(t, conversationId, agentId)) throw new AppError(409, "already_member");
   return seat(t, conversation, actorId, agentId, true);
 }

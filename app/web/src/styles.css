@@ -1435,6 +1435,14 @@ form.page-body .member-rows { max-width: var(--field-w); }
 /* The plugin page's own chat, one ticked box: its line wraps beside the box, the box on the first line. */
 .connect-owner-chat { display: flex; align-items: flex-start; gap: 10px; margin: 12px 0; max-width: var(--field-w); cursor: pointer; overflow-wrap: anywhere; }
 .connect-owner-chat input { width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--purple); flex: none; }
+/* An assistant in a vendor's cloud asks to connect (auth/ConnectPage.jsx): which Agent, one line each. */
+.connect-which { margin: 12px 0; padding: 0; border: 0; min-width: 0; }
+.connect-which legend { padding: 0; font-weight: 600; }
+.connect-which label { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; cursor: pointer; overflow-wrap: anywhere; }
+.connect-which input { width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--purple); flex: none; }
+/* How to paste an address into it (ConnectAgent.jsx `CloudStep`). */
+.connect-cloud ol { margin: 14px 0; padding-left: 22px; list-style: decimal; }
+.connect-cloud li { padding: 3px 0; }
 .plain-list { margin: 10px 0; padding-left: 18px; list-style: disc; }
 .plain-list li { padding: 2px 0; }
 .apply-box { margin-top: 14px; padding: 14px; border-radius: 12px; border: 1px dashed var(--line-strong); max-width: 620px; }

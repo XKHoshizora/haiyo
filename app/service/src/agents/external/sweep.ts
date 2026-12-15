@@ -5,6 +5,7 @@ import type { RunEnd, RunTicket } from "../runtime/port.ts";
 import type { Announced } from "../runs.ts";
 import { asksOf, incomingErrands, leaveAsks, type Ask, type ExternalSeam, type WaitingNotice } from "./authority.ts";
 import type { CancelReason } from "./contracts.ts";
+import { vendorPays } from "./kind.ts";
 import { sweepWaiting } from "./waiting.ts";
 
 /**
@@ -40,6 +41,11 @@ export const DEADLINES = {
   hostedMinutes: 30,
   /** A hosted run, claimed, not posted: after the claim (M1 writes it with its claim). */
   hostedClaimedMinutes: 10,
+  /**
+   * The owner's own run of an assistant connected by URL (cloud/): it looks when its owner asks it to, or once a day on a timer of its
+   * vendor's, so half a day would lose what was written in the morning. As long as a 留言 waits.
+   */
+  pullHours: 7 * 24,
 } as const;
 
 /** Beyond the judge's worst case, what a post after its judge call is allowed (its own transaction, the database): seconds. */
@@ -88,7 +94,7 @@ export const CAPPED: Readonly<Record<"max_turns" | "budget_spent", RunEnd>> = { 
 
 /**
  * Stamps the deadline of every queued external run that has none (or only run `runId`'s): its class read from its Agent's family and its
- * rows (S3's asks) — hosted: 30 min, `agent_no_answer`; others' run asked under the KEY standing alone (lane `others`, a `key` row, no
+ * rows (S3's asks) — hosted: 30 min, `agent_no_answer` (one its owner connected by URL: 7 days); others' run asked under the KEY standing alone (lane `others`, a `key` row, no
  * owner's act): 10 min, `waiting`; anything else (the owner's own acts: a message, an errand, a release, a 重试…): 12 h, `agent_offline` —
  * each from `created_at`, so it is the same absolute time whenever it is stamped. One statement; nothing for an in-site run.
  */
@@ -100,13 +106,15 @@ export async function stampDeadlines(q: Queryable, runId: string | null = null):
     `update agent_runs r
         set deadline_at = r.created_at + case
               when x.hosted then make_interval(mins => $2)
+              when x.pull then make_interval(hours => $5)
               when x.turn then make_interval(mins => $3)
               when x.errand then make_interval(hours => $4)
               when x.others_key then make_interval(mins => $3)
               else make_interval(hours => $4) end,
-            outcome_at_deadline = case when x.hosted then 'agent_no_answer' when x.errand then 'agent_offline' when x.others_key then 'waiting' else 'agent_offline' end
+            outcome_at_deadline = case when x.hosted or x.pull then 'agent_no_answer' when x.errand then 'agent_offline' when x.others_key then 'waiting' else 'agent_offline' end
        from (select q.id,
-                    coalesce((select xa.family = 'hosted' from external_agents xa where xa.agent_id = q.agent_id), false) as hosted,
+                    coalesce((select ${vendorPays("xa")} from external_agents xa where xa.agent_id = q.agent_id), false) as hosted,
+                    exists (select 1 from external_agents xa where xa.agent_id = q.agent_id and xa.route = 'mcp' and xa.billing = 'subscription') as pull,
                     q.errand_step is not null as errand,
                     q.errand_step in ('step', 'answer', 'extension') as turn,
                     q.lane = 'others'
@@ -115,7 +123,7 @@ export async function stampDeadlines(q: Queryable, runId: string | null = null):
                from agent_runs q
               where q.producer = 'external' and q.status = 'queued' and q.deadline_at is null and ($1::uuid is null or q.id = $1)) x
       where r.id = x.id`,
-    [runId, DEADLINES.hostedMinutes, DEADLINES.othersKeyMinutes, DEADLINES.ownHours],
+    [runId, DEADLINES.hostedMinutes, DEADLINES.othersKeyMinutes, DEADLINES.ownHours, DEADLINES.pullHours],
   );
   return rowCount ?? 0;
 }

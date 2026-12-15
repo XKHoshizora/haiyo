@@ -1,6 +1,6 @@
 # Haiyo as a connector for an assistant in a vendor's cloud — the simple form
 
-Status: **proposal for the owner, not reviewed, not built, no live vendor trial.** It replaces the user-facing half of
+Status: **proposal for the owner. The private chat (1 to 3 below) is built and closed as shipped since 2026-12-16 ([the first slice](2026-12-13-haiyo-mcp-connector.md)); answering others (4) is not. No live vendor trial.** It replaces the user-facing half of
 [the first draft](2026-12-13-haiyo-mcp-connector.md) (GPT-6.3 Astra), kept as the technical reference (OAuth with dynamic registration
 and PKCE, one Agent per grant, strict tool schemas, what each vendor's app allows). That draft makes the owner write a note for every
 留言 and approve every outward reply — a confirmation on each step, which is the opposite of how the rest of Haiyo works.
