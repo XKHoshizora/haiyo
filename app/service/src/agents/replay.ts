@@ -31,13 +31,12 @@ import {
 /**
  * An Agent's earlier tool use returned in its own conversation's history (docs/design/2026-11-24-agent-harness-design.md
  * §3, step 1; README "Agents and runs", Earlier tool use in history). A reply that ended as an answer after tool rounds
- * keeps, beside its text and in its own conversation only, the calls of exactly the rounds that answer was written with
- * (`storedToolCalls`, body key `toolCalls`: what each was, and of a web search a short excerpt of its first pages). A later
- * reply of that conversation offered those tools is shown it in the provider's own form (`withReplay`): each call as the
- * call it was; its result, for the most recent replies that kept an excerpt (`REAL_REPLIES`), that excerpt under the
- * material sentence, and otherwise a placeholder of stored facts only — how many results came back then, that their text
- * is not kept here, the sites (hosts, never titles), the date — or, for a call that was refused, no query at all and the
- * tool's own sentence, scoped to that reply. Its acknowledgement goes after the results, heading the answer
+ * keeps the facts of the tools listed below, beside the answer in its own conversation only (`storedToolCalls`).
+ * Only a call the present request can still make exactly as kept goes back in the provider's own form (`replayOf`).
+ * For the most recent replies that kept web excerpts (`REAL_REPLIES`), the excerpts stay inside the matching
+ * results, under the material sentence. An input-side record can say how many results came back then, the sites
+ * (hosts, never titles) and the date, or that a call was refused. It never carries material from a result.
+ * The acknowledgement goes after the results, heading the answer
  * (`ContextEntry.ack`, runtime/context.ts). Chosen by the replay bench (fix round 2, design §3 "What was built"): a
  * placeholder alone was taken, with thinking on, for all the search had returned ("only site names: I made the details
  * up"), and an acknowledgement replayed before its call was copied as a template. One reader: the context of the same

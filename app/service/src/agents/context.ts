@@ -142,11 +142,9 @@ export interface ContextRun {
    */
   refs?: RunRefs;
   /**
-   * A reply in the Agent's own conversation offered tools (port-impl.ts `begin`): an earlier reply of the Agent's there
-   * that kept its calls (`toolCalls`, agents/replay.ts) returns with them (`ContextEntry.replay`) when every one is to a
-   * tool in `tools` — the names this request offers — its placeholders dated in `timeZone` (the site's). Absent (a group, a
-   * reply offered none, every other reader): every reply returns as its text alone. `maxCalls`: one that kept more calls
-   * than that (the step-1 tools' per-reply caps, replay.ts `maxCallsOf`) returns as its text too.
+   * Only a later tooled reply in this Agent's own conversation reads the trace. Keep the parameters
+   * the worker will actually offer: a name alone cannot distinguish an invitation to draw a portrait
+   * from an ordinary drawing. The step-1 tools share maxCalls and the run's time zone dates the facts.
    */
   replay?: ReplayScope & { timeZone: string };
   /**
@@ -747,9 +745,8 @@ export async function receivedReports(q: Queryable, run: { conversationId: strin
  * one at or before `from` as its text only (no attachment: it is not read). Every text is shown as it is stored:
  * none holds a citation (README "Agents and runs", Citations), and one that looks like one is what someone wrote (or an
  * Agent's reply that was nothing else, conversation.ts `postAsAgent`: read for its numbers as any, `RunRefs.plant`).
- * With `run.replay` (its own conversation, a reply offered tools), a reply of the Agent's that kept its calls returns
- * with them (agents/replay.ts `replayOf`: each call and a placeholder of stored facts, never what was found) when this
- * request offers every tool they call; anything else of a body — or a body read for anyone else — is never read here.
+ * With `run.replay` only this Agent's own replies here can supply history. Each call stands on its
+ * own (agents/replay.ts `replayOf`), so a tool missing from this offer cannot cost the reply its other rounds.
  * An errand's report (`notReport`) is never read here at all — neither as a message nor as the quote of one (an owner's reply to a
  * report shows its own text only, as a quote the Agent cannot see does): a report is inert, never the Agent's own words to a later
  * run (errands; it returns only inside a replayed `ask_agent` call, B11).
@@ -872,8 +869,8 @@ async function loadPage(
   // The messages the reply answers: in a group the calls of its assignment, in its own conversation the calls it accepted. A picture of
   // one of them is labelled as this request's (`ContextAttachment.of`), apart from every older picture in the conversation.
   const answered = new Set(run.answersNoCall === true ? [] : (run.group?.calls ?? run.addressed ?? [run.coversSeq]));
-  // Fix round 3, ruling 6: only a request offered `ask_agent` reads what its asks did. One not offered it (errands off, `onlyOwners`) shows
-  // an asking reply as its text alone (replay.ts `replayOf`: a call to a tool not offered) and pays nothing for it.
+  // Only an offer of ask_agent may read what the ask did. Other tools from that reply can still return
+  // when errands are off, without paying to read an errand's reports or revealing whom it went to.
   const asks = run.replay === undefined || !run.replay.tools.has(ASK_AGENT) ? new Map<string, AskRow>() : await askFacts(q, run, rows);
   const loaded = rows.flatMap((r): Loaded[] => {
     const role = r.sender_id === run.agentId ? "assistant" : group || r.sender_id === run.ownerId ? "user" : null;
@@ -1321,7 +1318,8 @@ export async function loadContext(
     // reading stopped. (The plan is made again with the labels as they are now: they are a little longer.)
     run.refs.plant(text.text);
     for (const l of kept) for (const said of [l.entry.text, l.entry.receipt ?? "", ...filesOf(l.entry).map((a) => a.name), ...(l.quotedNames ?? []), l.speaker?.name ?? "", l.speaker?.handle ?? ""]) run.refs.plant(said);
-    // An earlier reply's replayed calls and results too: their inputs and sentences are text it is shown (R2-m3).
+    // Plant the text of the first fit too. Calls with file arguments are still records here: only the
+    // numbered pass below can check them. Planting a past argument would reserve its own number (R2-m3).
     for (const l of kept) for (const round of l.entry.replay ?? []) for (const p of [...round.calls, ...round.results]) run.refs.plant(partText(p)!);
     for (const at of could.shownAt()) ordered[at]!.entry = ordered[at]!.build(run.refs, ordered[at]!);
     entries = ordered.map((l) => shown(l, mark));
