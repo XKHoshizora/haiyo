@@ -38,6 +38,17 @@ export function chargeOthersToday(ownerId, agentId, conversationId, micro) {
 }
 
 /**
+ * Brings every timer of Agent `agentId` that is on to now (an Agent does something at a set time, agents/timers): the timers' worker of
+ * the local suite looks every second, so it fires at its next look. Resolves with how many were moved.
+ */
+export function timersDueNow(agentId) {
+  return withDatabase(async (client) => {
+    const { rowCount } = await client.query("update agent_timers set next_at = now() where agent_id = $1 and state = 'on'", [agentId]);
+    return rowCount;
+  });
+}
+
+/**
  * Moves message `seq` of conversation `conversationId` `days` whole days into the past (as if it had been sent then);
  * resolves with its new time (an ISO string).
  */

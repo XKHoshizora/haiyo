@@ -1,0 +1,240 @@
+// An Agent does something at a set time (docs/design/2026-12-16-agents-that-do-work.md, step 2 as built). Two places show a timer:
+//
+// - The line under an answer (`TimerLines`): under the reply that set or changed it (`msg.timers`), and under each reply it made while it
+//   is still on or paused (`msg.timed`): 「每周一 8:00 · 这周的天气　［改］［停掉］」. 改 is the owner's — one time field in place (a once's
+//   day too), applied on Enter or when the field is left, Esc puts it back; no dialog. 停掉 is the owner's anywhere, and anyone's in a
+//   group. A timer that stopped because nobody read its answers offers its owner 继续.
+// - The Agent's page (`AgentTimers`), beside 「最近做了什么」: what is set, where, the next moment, why the last one did not run.
+//
+// The service is asked for a conversation's timers once per conversation and push (`state.timersNews`, the `timers` push): every line in
+// it reads the same answer.
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useStore } from "../data/store.jsx";
+import { dateTimeText } from "../data/errorTexts.js";
+import { Btn, LoadingRow } from "../ui/primitives.jsx";
+
+/** What each way a timer ended says, short. */
+const ENDED = { stopped: "已停掉", done: "已做完" };
+/** Why the last moment did not run, as the page says it. */
+const MISSED = { paused: "上次到点时暂停中，跳过了", no_model: "上次到点时没有可用的模型，没做", points: "上次到点时点数不够，没做" };
+/** The small mark by a reply's time that says it came by itself (pages/Messages.jsx). */
+export const TIMED_MARK = "定时";
+
+/**
+ * A conversation's timers as last read — `{news, timers, pending, listeners}`, shared by every line in it — per data layer (its `actions`:
+ * a new account is a new layer, so nothing read for one person is shown to another).
+ */
+const layers = new WeakMap();
+function roomOf(actions, conversationId) {
+  if (!layers.has(actions)) layers.set(actions, new Map());
+  const rooms = layers.get(actions);
+  if (!rooms.has(conversationId)) rooms.set(conversationId, { news: null, timers: null, pending: null, listeners: new Set() });
+  return rooms.get(conversationId);
+}
+/** Every line of the conversation draws again. */
+const tell = (room) => {
+  for (const fn of room.listeners) fn();
+};
+
+/** The timers of conversation `conversationId`, read again when its push count `news` moves; null until the first answer. */
+function useRoomTimers(conversationId, news) {
+  const { actions } = useStore();
+  const room = roomOf(actions, conversationId);
+  const [, redraw] = useState(0);
+  useEffect(() => {
+    const fn = () => redraw((n) => n + 1);
+    room.listeners.add(fn);
+    return () => room.listeners.delete(fn);
+  }, [room]);
+  useEffect(() => {
+    if (room.news === news && (room.timers !== null || room.pending !== null)) return;
+    room.news = news;
+    const pending = actions.loadRoomTimers(conversationId);
+    room.pending = pending;
+    pending.then((r) => {
+      if (room.pending !== pending) return;
+      room.pending = null;
+      // (A failed read is read again by the next line that mounts, or the next push.)
+      if (r.ok) room.timers = r.value;
+      else room.news = null;
+      tell(room);
+    });
+  }, [actions, room, conversationId, news]);
+  return room.timers;
+}
+
+/** A timer's view replaced in the conversation's held list (after the person's own 停掉 / 继续 / 改): every line shows it at once. */
+function keep(actions, timer) {
+  const room = roomOf(actions, timer.conversationId);
+  if (room.timers === null) return;
+  room.timers = room.timers.map((t) => (t.id === timer.id ? timer : t));
+  tell(room);
+}
+
+/** `"HH:MM"` from the field, or null. */
+const clock = (v) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : null);
+
+/** 改 in place: the time field (and a once's day), applied on Enter or when left; Esc gives it up. */
+function ChangeTime({ timer, onDone }) {
+  const { actions } = useStore();
+  const [time, setTime] = useState(timer.time);
+  const [date, setDate] = useState(timer.date ?? "");
+  const box = useRef(null);
+  const sent = useRef(false);
+  const apply = async () => {
+    if (sent.current) return;
+    sent.current = true;
+    const t = clock(time);
+    if (t === null || (t === timer.time && (timer.repeat !== "once" || date === timer.date))) return onDone(null);
+    const r = await actions.changeTimer(timer.id, timer.repeat === "once" ? { time: t, date } : { time: t });
+    onDone(r.ok ? r.value : null, r.ok ? null : r.text);
+  };
+  const keys = (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      apply();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      sent.current = true;
+      onDone(null);
+    }
+  };
+  // (Left: applied — unless the focus only moved to the other field of this same 改.)
+  const left = (e) => {
+    if (!box.current?.contains(e.relatedTarget)) apply();
+  };
+  return (
+    <span className="timer-change" ref={box}>
+      {timer.repeat === "once" && <input type="date" aria-label="哪天" value={date} onChange={(e) => setDate(e.target.value)} onKeyDown={keys} onBlur={left} />}
+      <input type="time" aria-label="几点" value={time} autoFocus onChange={(e) => setTime(e.target.value)} onKeyDown={keys} onBlur={left} />
+    </span>
+  );
+}
+
+/** One timer's line: when and what, and what the reader may do with it. `page`: on the Agent's page (where, next, why missed). */
+export function TimerLine({ timer, page = false, onChanged }) {
+  const { actions } = useStore();
+  const [changing, setChanging] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState(null);
+  const done = (next, error) => {
+    setChanging(false);
+    if (error) setSaid(error);
+    if (next && next.id) {
+      keep(actions, next);
+      onChanged?.(next);
+    }
+  };
+  const act = async (fn) => {
+    setBusy(true);
+    setSaid(null);
+    const r = await fn();
+    setBusy(false);
+    done(r.ok ? r.value : null, r.ok ? null : r.text);
+  };
+  const on = timer.state === "on";
+  const paused = timer.state === "paused";
+  const where = timer.where?.own ? "私聊" : `「${timer.where?.title ?? "群聊"}」`;
+  return (
+    <div className={`timer-line${on || paused ? "" : " timer-ended"}`} data-timer={timer.id}>
+      <span className="timer-what">
+        <b>{timer.words}</b>
+        {" · "}
+        {timer.what}
+        {page && <span className="muted">{` · ${where}`}</span>}
+      </span>
+      {page && on && timer.next && <span className="muted">{`下次 ${dateTimeText(timer.next)}`}</span>}
+      {paused && timer.why === "unread" && <span className="muted">前几次都没看，先停了</span>}
+      {!on && !paused && <span className="muted">{ENDED[timer.state] ?? ""}</span>}
+      {page && on && timer.missed && <span className="muted">{MISSED[timer.missed]}</span>}
+      {changing ? (
+        <ChangeTime timer={timer} onDone={done} />
+      ) : (
+        (on || paused) && (
+          <span className="timer-acts">
+            {paused && timer.mine && (
+              <Btn small disabled={busy} onClick={() => act(() => actions.resumeTimer(timer.id))}>
+                继续
+              </Btn>
+            )}
+            {on && timer.mine && (
+              <Btn small disabled={busy} onClick={() => setChanging(true)}>
+                改
+              </Btn>
+            )}
+            <Btn small disabled={busy} onClick={() => act(() => actions.stopTimer(timer.id))}>
+              停掉
+            </Btn>
+          </span>
+        )
+      )}
+      {said && (
+        <span className="field-msg" role="alert">
+          {said}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The lines of timers `ids` under a reply in `conv`. `running`: only while each is on or paused (under the replies a timer made; the
+ * reply that set it shows what became of it too).
+ */
+export function TimerLines({ ids, conv, running = false }) {
+  const { state } = useStore();
+  const timers = useRoomTimers(conv.id, state.timersNews?.[conv.id] ?? 0);
+  if (!timers) return null;
+  const shown = ids.map((id) => timers.find((t) => t.id === id)).filter((t) => t && (!running || t.state === "on" || t.state === "paused"));
+  if (shown.length === 0) return null;
+  return (
+    <div className="timer-lines">
+      {shown.map((t) => (
+        <TimerLine key={t.id} timer={t} />
+      ))}
+    </div>
+  );
+}
+
+/** The Agent's page: 「到点做的事」, what is set and what ended lately. */
+export function AgentTimers({ agent }) {
+  const { state, actions } = useStore();
+  const [timers, setTimers] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const latest = useRef(0);
+  const news = state.timersNews?.["*"] ?? 0;
+  const read = useCallback(async () => {
+    const mine = ++latest.current;
+    const r = await actions.loadAgentTimers(agent.id);
+    if (mine !== latest.current) return;
+    if (r.ok) setTimers(r.value);
+    setFailed(!r.ok);
+  }, [actions, agent.id]);
+  useEffect(() => {
+    read();
+    return () => {
+      latest.current++;
+    };
+  }, [read, news]);
+  const changed = (next) => setTimers((list) => (list ?? []).map((t) => (t.id === next.id ? next : t)));
+  return (
+    <>
+      <ul className="memory-rows" aria-label="到点做的事" aria-busy={timers === null}>
+        {(timers ?? []).map((t) => (
+          <li className="memory-row" key={t.id}>
+            <div className="memory-body">
+              <TimerLine timer={t} page onChanged={changed} />
+            </div>
+          </li>
+        ))}
+        {timers === null && !failed && <LoadingRow />}
+        {timers !== null && timers.length === 0 && <li className="rows-empty">{`还没有到点要做的事。在聊天里跟${agent.name}说一句就行，比如「每天早上八点告诉我天气」。`}</li>}
+      </ul>
+      {failed && (
+        <p role="alert" className="field-msg">
+          没能加载，请再试一次。 <Btn small onClick={read}>重试</Btn>
+        </p>
+      )}
+    </>
+  );
+}

@@ -940,6 +940,13 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   }
   // An Agent's acknowledgement: shown as any message, including in the chat list (rowMessage).
   if (m.ack === true) view.ack = true;
+  // A reply a timer made (`timed`: it came by itself at its time; `stop`: its answers went unread and it stopped there), and the timers a
+  // reply set or changed (`timers`): its small mark and the line under it (pages/Timers.jsx). No key on any other message.
+  if (m.kind === "text" && m.timed && typeof m.timed.id === "string") view.timed = { id: m.timed.id, at: m.timed.at, ...(m.timed.stop === true ? { stop: true } : {}) };
+  if (m.kind === "text" && Array.isArray(m.timers)) {
+    const ids = m.timers.filter((id) => typeof id === "string");
+    if (ids.length > 0) view.timers = ids;
+  }
   // Said at the desk (`desk`: mine or my Agent's, recorded from my DeepSeek Harness session with it): its small mark by the time
   // (pages/Messages.jsx). No key on any other message, so an old view is unchanged.
   if (m.kind === "text" && m.desk === true) {
@@ -1896,6 +1903,8 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     social: { enabled: model.socialOn === true, ...(model.agentGroups ? { groups: true } : {}) },
     /** My external Agent's id → how many `waiting` pushes came (model.js `waiting`): its 留言 tab's 新 and its open list follow it. */
     waitingNews: model.waiting ?? {},
+    /** Conversation id (and `*`, all) → how many `timers` pushes came (model.js `applyTimers`): the lines and the Agent's page read again. */
+    timersNews: model.timers ?? {},
   };
 }
 

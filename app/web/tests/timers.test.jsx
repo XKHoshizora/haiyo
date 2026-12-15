@@ -1,0 +1,157 @@
+// @vitest-environment jsdom
+// An Agent does something at a set time (docs/design/2026-12-16-agents-that-do-work.md, step 2; pages/Timers.jsx): the line under the
+// reply that set a timer and under the replies it made, the mark 「定时」, 停掉 / 改 / 继续 in place, the `timers` push, the Agent's page
+// 「到点做的事」 and the activity row — over the real data layer with the fake transport and fake routes.
+import "./markdown-ready.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { A1, AG1, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, syncOf, wire, at } from "./fixtures.js";
+import { click, flush, inMain, installBrowser, openApp, push } from "./harness.jsx";
+
+beforeEach(() => installBrowser());
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+const T1 = "00000000-0000-4000-8000-0000000000d1";
+const SITE_FREE = { source: "site", id: "free-1" };
+const timer = (over = {}) => ({
+  id: T1,
+  agentId: AG1,
+  conversationId: A1,
+  where: { own: true, title: null },
+  words: "每周一 8:00",
+  repeat: "weekly",
+  time: "08:00",
+  date: null,
+  what: "这周的天气",
+  state: "on",
+  why: null,
+  next: "2026-12-21T00:00:00.000Z",
+  last: null,
+  missed: null,
+  mine: true,
+  ...over,
+});
+
+/** My Agent's chat: my ask (1), the reply that set the timer (2), and a reply the timer made (3). */
+const MESSAGES = [
+  wire(A1, 1, ME_ID, "每周一早上八点告诉我这周的天气"),
+  wire(A1, 2, AG1, "好，下周一开始。", { timers: [T1] }),
+  wire(A1, 3, AG1, "早。周三有雨。", { timed: { id: T1, at: "2026-12-21T00:00:00.000Z" } }),
+];
+
+async function openChat({ timers = [timer()], api = {} } = {}) {
+  const record = agentOf(AG1, { model: SITE_FREE });
+  const conversation = agentConv(A1, AG1, { lastSeq: 3, readSeq: 3, agent: { paused: false, deleted: false }, canSend: { ok: true } });
+  const routes = {
+    getConversationTimers: vi.fn(async () => ({ timers: typeof timers === "function" ? timers() : timers })),
+    getAgentTimers: vi.fn(async () => ({ timers: typeof timers === "function" ? timers() : timers })),
+    stopTimer: vi.fn(async () => timer({ state: "stopped", why: "owner", next: null })),
+    resumeTimer: vi.fn(async () => timer()),
+    changeTimer: vi.fn(async (_id, body) => timer({ words: `每周一 ${body.time.replace(/^0/, "")}`, time: body.time })),
+    ...api,
+  };
+  const app = await openApp({
+    sync: () => syncOf([conversation], MESSAGES, [...PRINCIPALS, agentPrincipal()]),
+    api: routes,
+    handlers: { agents: () => ({ agents: [record] }), agent: () => record, run: () => ({ run: null }) },
+  });
+  await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
+  await flush();
+  return { ...app, routes };
+}
+
+const li = (seq) => document.querySelector(`ol.messages li[data-msg="m${seq}"]`);
+const lineIn = (seq) => li(seq)?.querySelector(".timer-line") ?? null;
+
+describe("the line under an answer", () => {
+  it("under the reply that set it and under the reply it made: when and what, with 改 and 停掉; the timer's reply carries 「定时」 by its time", async () => {
+    const { routes } = await openChat();
+    expect(routes.getConversationTimers).toHaveBeenCalledTimes(1);
+    for (const seq of [2, 3]) {
+      const line = lineIn(seq);
+      expect(line.textContent).toContain("每周一 8:00 · 这周的天气");
+      expect(within(line).getAllByRole("button").map((b) => b.textContent)).toEqual(["改", "停掉"]);
+    }
+    expect(lineIn(1)).toBeNull();
+    const mark = [...li(3).querySelectorAll(".msg-meta .tag")].find((t) => t.textContent === "定时");
+    expect(mark.classList.contains("tag-muted")).toBe(true);
+    expect([...li(2).querySelectorAll(".msg-meta .tag")].some((t) => t.textContent === "定时")).toBe(false);
+  });
+
+  it("停掉 stops it at once, with no question: the reply that set it says 已停掉, the reply it made shows no line any more", async () => {
+    const { routes } = await openChat();
+    await click(within(lineIn(3)).getByRole("button", { name: "停掉" }));
+    expect(routes.stopTimer).toHaveBeenCalledWith(T1);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(lineIn(3)).toBeNull();
+    expect(lineIn(2).textContent).toContain("已停掉");
+    expect(within(lineIn(2)).queryAllByRole("button")).toEqual([]);
+  });
+
+  it("改 is one time field in place: Enter applies it, Esc gives it up", async () => {
+    const { routes } = await openChat();
+    await click(within(lineIn(2)).getByRole("button", { name: "改" }));
+    const field = within(lineIn(2)).getByLabelText("几点");
+    fireEvent.keyDown(field, { key: "Escape" });
+    await flush();
+    expect(routes.changeTimer).not.toHaveBeenCalled();
+    await click(within(lineIn(2)).getByRole("button", { name: "改" }));
+    fireEvent.change(within(lineIn(2)).getByLabelText("几点"), { target: { value: "07:30" } });
+    fireEvent.keyDown(within(lineIn(2)).getByLabelText("几点"), { key: "Enter" });
+    await flush();
+    expect(routes.changeTimer).toHaveBeenCalledWith(T1, { time: "07:30" });
+    expect(lineIn(2).textContent).toContain("每周一 7:30");
+  });
+
+  it("someone else's timer (a member of the group sees it): 停掉 only", async () => {
+    await openChat({ timers: [timer({ mine: false })] });
+    expect(within(lineIn(2)).getAllByRole("button").map((b) => b.textContent)).toEqual(["停掉"]);
+  });
+
+  it("stopped because nobody read it: says so, and offers its owner 继续", async () => {
+    const { routes } = await openChat({ timers: [timer({ state: "paused", why: "unread", next: null })] });
+    expect(lineIn(3).textContent).toContain("前几次都没看，先停了");
+    await click(within(lineIn(3)).getByRole("button", { name: "继续" }));
+    expect(routes.resumeTimer).toHaveBeenCalledWith(T1);
+  });
+
+  it("the `timers` push reads them again", async () => {
+    let now = [timer()];
+    const { routes, transport } = await openChat({ timers: () => now });
+    now = [timer({ state: "stopped", why: "member", next: null })];
+    await push(transport, { type: "timers", conversationId: A1 });
+    await flush();
+    expect(routes.getConversationTimers).toHaveBeenCalledTimes(2);
+    expect(lineIn(3)).toBeNull();
+    expect(lineIn(2).textContent).toContain("已停掉");
+  });
+});
+
+describe("the Agent's page", () => {
+  it("到点做的事 lists what is set: where, the next time, why the last one did not run, and what ended", async () => {
+    const list = [timer({ missed: "points" }), timer({ id: "00000000-0000-4000-8000-0000000000d2", where: { own: false, title: "打卡群" }, words: "每天 21:00", what: "提醒大家打卡", state: "stopped", why: "member", next: null })];
+    const { routes } = await openChat({ timers: list });
+    await click(screen.getByRole("button", { name: /^Agent/ }));
+    await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
+    await click(inMain().getByRole("tab", { name: "到点做的事" }));
+    expect(routes.getAgentTimers).toHaveBeenCalledWith(AG1);
+    const rows = inMain().getAllByRole("listitem");
+    expect(rows[0].textContent).toContain("每周一 8:00 · 这周的天气 · 私聊");
+    expect(rows[0].textContent).toContain("下次 ");
+    expect(rows[0].textContent).toContain("上次到点时点数不够，没做");
+    expect(rows[1].textContent).toContain("「打卡群」");
+    expect(rows[1].textContent).toContain("已停掉");
+  });
+
+  it("最近做了什么 counts what a timer made", async () => {
+    const getAgentActivity = vi.fn(async () => ({ items: [{ at: at(1), kind: "timed", what: "吃药", room: "own", where: null, count: 3 }], next: null }));
+    await openChat({ api: { getAgentActivity } });
+    await click(screen.getByRole("button", { name: /^Agent/ }));
+    await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
+    await click(inMain().getByRole("tab", { name: "最近做了什么" }));
+    expect(inMain().getAllByRole("listitem")[0].textContent).toContain("在你们的私聊按时做了「吃药」3 次");
+  });
+});

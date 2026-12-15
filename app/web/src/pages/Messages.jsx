@@ -35,6 +35,7 @@ import { ErrandQuestion } from "./ErrandQuestion.jsx";
 import { isQuestionCard, threadTagOf } from "../state/question.js";
 import { ErrandLine, ErrandReportBody, drawnLine } from "./ErrandBits.jsx";
 import { ReplyLookups } from "./ReplyLookups.jsx";
+import { TIMED_MARK, TimerLines } from "./Timers.jsx";
 import { ShownNotes } from "./ShownNotes.jsx";
 import { UsedNotes } from "./UsedNotes.jsx";
 import { citingOf } from "./WebSources.jsx";
@@ -563,6 +564,8 @@ export function MessageItem({ msg, conv, onReply, onJump, remote = null, flash =
           {thread && <Tag tone="muted">{thread}</Tag>}
           {!mine && stamp}
           {!mine && desk}
+          {/* A reply a timer made: it came by itself at its time (pages/Timers.jsx). */}
+          {agent && msg.timed && <Tag tone="muted">{TIMED_MARK}</Tag>}
         </div>
         {thinking && <Thinking text={msg.reasoning} startOpen={thinkingOpen} />}
         {/* A reply that is only a persona proposal has no text: its card alone, no empty bubble. One that also carries a picture shows the
@@ -575,6 +578,9 @@ export function MessageItem({ msg, conv, onReply, onJump, remote = null, flash =
         {/* What the reply looked up with its tools: one quiet line, for whoever reads the reply (its own per conversation);
             the web pages it was handed open from it (folded until the reader opens them). */}
         {agent && !msg.relayed && <ReplyLookups key={`${conv.id}:${msg.id}`} remembered={msg.remembered === true} msg={msg} conv={conv} onJump={onJump} />}
+        {/* Timers (pages/Timers.jsx): the line under the reply that set or changed one, and under each reply one made while it still runs. */}
+        {agent && msg.timers && (conv.type === "agent" || conv.type === "group") && <TimerLines ids={msg.timers} conv={conv} />}
+        {agent && msg.timed && (conv.type === "agent" || conv.type === "group") && <TimerLines ids={[msg.timed.id]} conv={conv} running />}
         {/* What my own Agent's reply to someone else could refer to of my notes (ring 1b): mine alone, folded. */}
         {thinking && conv.type === "social" && <ShownNotes key={`notes:${conv.id}:${msg.id}`} msg={msg} conv={conv} />}
         {/* 用上了: the newly learned note this reply of my own Agent was the first to use (mine alone, in my own conversation with it). */}

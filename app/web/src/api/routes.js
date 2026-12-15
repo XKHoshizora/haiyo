@@ -231,6 +231,14 @@ export const addMemoryNote = (body) => request("POST", "/api/memory/notes", body
 /** patch: {text?, vault?} → Note */
 export const patchMemoryNote = (noteId, patch) => request("PATCH", `/api/memory/notes/${seg(noteId)}`, patch);
 export const deleteMemoryNote = (noteId) => request("DELETE", `/api/memory/notes/${seg(noteId)}`);
+// ───────── timers (an Agent does something at a set time): the line under an answer, an Agent's page, and 停掉 / 继续 / 改
+/** → {timers: [{id, agentId, conversationId, where: {own, title}, words, repeat, time, date, what, state, why, next, last, missed, mine}]} */
+export const getConversationTimers = (conversationId) => request("GET", `/api/conversations/${seg(conversationId)}/timers`);
+export const getAgentTimers = (agentId) => request("GET", `/api/agents/${seg(agentId)}/timers`);
+export const stopTimer = (timerId) => request("POST", `/api/timers/${seg(timerId)}/stop`, {});
+export const resumeTimer = (timerId) => request("POST", `/api/timers/${seg(timerId)}/resume`, {});
+/** body: {time: "HH:MM", date?: "YYYY-MM-DD"} (a once's day) → the timer */
+export const changeTimer = (timerId, body) => request("PATCH", `/api/timers/${seg(timerId)}`, body);
 /** → {items, next}. The cursor is opaque and belongs to this Agent's list. */
 export const getAgentActivity = (agentId, before) => request("GET", withQuery(`/api/agents/${seg(agentId)}/activity`, { before }));
 /** → {notes, used, limit, hearsay: [{id, text, speakerName, speakerHandle: string | null, group: {id, title} | null, saidAt}], hearsayUsed, hearsayLimit} */

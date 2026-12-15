@@ -42,7 +42,7 @@ import {
   applySocial,
   applySync,
   applyWhisper,
-  applyWaiting,
+  applyWaiting, applyTimers,
   clearStreams,
   markGroupRunsUnknown,
   markRunUnknown,
@@ -751,6 +751,10 @@ export function start(
       case "whisper":
         // A whisper of mine made, answered or expired (one of a conversation not held is left to the sync that brings it).
         setModel(applyWhisper(model, event.whisper));
+        return;
+      case "timers":
+        // The timers of a conversation changed (set, moved on, stopped): read again where they are shown (pages/Timers.jsx).
+        setModel(applyTimers(model, event.conversationId));
         return;
       case "waiting":
         // My external Agent's 留言 inbox changed (a 留言 left, expired or handled): counted, its list read again where it is open
