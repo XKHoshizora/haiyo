@@ -1402,6 +1402,14 @@ html[data-kbd="3"] .mention-picker { width: min(340px, var(--above-width, 100%))
 .eyebrow { font-size: 18px; font-weight: 700; color: var(--ink-2); }
 .head-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .page .pills { padding: 0 0 10px; border-bottom: 1px solid var(--line); }
+/* On a touch screen or a narrow page a pill (the list's filters, a page's tabs) keeps its drawn 34px and reaches 44px: a 5px ring above and
+   below it, inside the row's own padding — the row scrolls sideways, so a ring outside it would be cut and would make it scroll. The row
+   gains 5px of padding above and gives it back as a negative margin: nothing moves. */
+@media (pointer: coarse), (max-width: 480px) {
+  .pills, .page .pills { padding-top: 5px; margin-top: -5px; }
+  .pills button { position: relative; }
+  .pills button::after { content: ""; position: absolute; inset: -5px 0; }
+}
 .page-body { flex: 1; overflow-y: auto; padding: 6px 4px 0 0; padding-bottom: calc(28px + env(safe-area-inset-bottom)); }
 .page-body h3, .side-body h3 { font-size: 17px; font-weight: 700; margin: 18px 0 8px; }
 .lead { font-size: 16px; margin: 10px 0; }

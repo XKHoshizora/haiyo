@@ -78,6 +78,25 @@ describe("what a finger presses on a touch screen or a narrow page", () => {
     expect(merged(rules.filter((r) => r.conditions.includes(TOUCH) && r.selectors.includes(".composer-tools .menu-anchor > .icon-btn::after"))).inset).toBe("-7px");
   });
 
+  it("reaches the filter pills and a page's tabs at 44px: drawn 34px, a 5px ring above and below, inside the row's own padding (the row scrolls sideways: a ring outside it would be cut and make it scroll)", () => {
+    expect(parseFloat(at(".pills button", null).height)).toBe(34);
+    expect(at(".pills button::after", TOUCH)).toMatchObject({ content: '""', position: "absolute", inset: "-5px 0" });
+    expect(at(".pills button", TOUCH).position).toBe("relative");
+    const row = at(".page .pills", TOUCH);
+    expect(row).toMatchObject({ "padding-top": "5px", "margin-top": "-5px" });
+    expect(at(".pills", TOUCH)).toMatchObject({ "padding-top": "5px", "margin-top": "-5px" });
+    // Below, the row's own bottom padding (12px in a list, 10px on a page) holds the ring.
+    expect(parseFloat(at(".pills", null).padding.split(/\s+/)[2])).toBeGreaterThanOrEqual(5);
+    expect(parseFloat(at(".page .pills", null).padding.split(/\s+/)[2])).toBeGreaterThanOrEqual(5);
+  });
+
+  it("keeps the rings 思考过程 and the errand card's chips and links already have", () => {
+    expect(at(".thinking > summary::before", TOUCH).height).toBe("44px");
+    const social = parseCss(read("src/styles/social.css"));
+    const ring = (selector) => merged(social.filter((r) => r.conditions.includes(TOUCH) && r.selectors.includes(selector)));
+    for (const selector of [".errand-counter::before", ".errand-foot .text-link::after", ".errand-line .text-link::after"]) expect(ring(selector)["min-height"], selector).toBe("44px");
+  });
+
   it("makes a page's 返回, a dialog's, the details panel's and a notice's × and a row's buttons 44px", () => {
     expect(at(".back", TOUCH)["min-height"]).toBe("44px");
     expect(at(".modal-head .icon-btn", TOUCH)).toMatchObject({ width: "44px", height: "44px" });
