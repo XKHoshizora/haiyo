@@ -3,7 +3,8 @@
 // spoken to" (docs/design/2026-12-08-knows-you-better.md, slice 1), quiet-group.jsonl (may an Agent bring something
 // up in a group that has gone quiet), self-words.jsonl (weeks for an Agent writing a few sentences about itself,
 // docs/design/2026-12-16-agent-in-its-own-words.md), unkept-after-tool.jsonl (a reply that used a tool and then
-// announced more) and time-sentences.jsonl (an owner's line that may set something at a time).
+// announced more), time-sentences.jsonl (an owner's line that may set something at a time) and office-tables/ (one JSON
+// file per set of sources an Agent turns into a spreadsheet, design 2026-12-16-office-files.md).
 //
 //   node scripts/check-samples.mjs                  check every file, print the distribution, exit 1 on a problem
 //   node scripts/check-samples.mjs --quiet          print problems only
@@ -11,7 +12,7 @@
 // It reads the files named in SPECS from calibration/.
 // It prints ids, field names and counts, never the text of a sample, so its output can be pasted anywhere.
 // No dependency, no network, no side effect besides stdout.
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -264,6 +265,49 @@ const SPECS = [
     },
     strata: (row) => [`room ${row.room}`],
   },
+  {
+    file: 'office-tables/',
+    dir: 'office-tables',
+    prefix: 'ot',
+    idDigits: 2,
+    total: 30,
+    langCounts: { zh: 12, ja: 9, en: 9 },
+    fields: ['id', 'heldout', 'lang', 'kind', 'sources', 'ask', 'then', 'expected'],
+    texts: ['sources', 'ask', 'then'],
+    stringTexts: ['ask'],
+    primaryOf: (row) => (Array.isArray(row.sources) ? row.sources.map((s) => s?.text ?? '').join(' ') : ''),
+    label: null,
+    kinds: { quotes: [4, null], receipts: [4, null], trip_costs: [4, null], class_marks: [4, null], guest_list: [3, null], phones: [4, null], training_plan: [3, null], flats: [4, null] },
+    concept: null,
+    extra(row, err) {
+      const sources = Array.isArray(row.sources) ? row.sources : []
+      if (sources.length === 0) err(row.id, 'sources', 'needs at least one source')
+      sources.forEach((s, i) => {
+        if (!s || typeof s.name !== 'string' || !s.name || !['xlsx', 'docx', 'text', 'chat'].includes(s.kind) || typeof s.text !== 'string' || !s.text.trim() || Object.keys(s).join(',') !== 'name,kind,text') err(row.id, `sources[${i}]`, 'must be {name, kind xlsx|docx|text|chat, text}')
+        // What our reader shows of a workbook: a sheet heading, then numbered rows of tab-separated cells.
+        else if (s.kind === 'xlsx' && !/^## .+\n\d+\t/.test(s.text)) err(row.id, `sources[${i}]`, 'an xlsx must read as "## sheet" and numbered rows')
+      })
+      if (!Array.isArray(row.then) || row.then.length < 1 || row.then.length > 2 || row.then.some((t) => typeof t !== 'string' || !t.trim())) err(row.id, 'then', 'must hold 1 or 2 follow-up sentences')
+      const ex = row.expected
+      if (!ex || typeof ex !== 'object' || Object.keys(ex).join(',') !== 'columns,rows,computed,traps') { err(row.id, 'expected', 'must be {columns, rows, computed, traps}'); return }
+      const cols = Array.isArray(ex.columns) ? ex.columns : []
+      if (cols.length === 0 || cols.some((c) => typeof c !== 'string' || !c.trim()) || new Set(cols).size !== cols.length) err(row.id, 'expected.columns', 'must be distinct non-empty titles')
+      const rows = Array.isArray(ex.rows) ? ex.rows : []
+      if (rows.length === 0) err(row.id, 'expected.rows', 'the table needs rows')
+      const keys = new Set()
+      rows.forEach((r, i) => {
+        if (!r || typeof r.key !== 'string' || !r.key || !r.cells || typeof r.cells !== 'object' || Object.keys(r).join(',') !== 'key,cells') { err(row.id, `expected.rows[${i}]`, 'must be {key, cells}'); return }
+        if (keys.has(r.key)) err(row.id, `expected.rows[${i}]`, 'two rows share a key')
+        keys.add(r.key)
+        if (Object.keys(r.cells).join('\u0000') !== cols.join('\u0000')) err(row.id, `expected.rows[${i}]`, 'cells must name every column, in order')
+        // A value is a number, a word, or null where the sources do not say: nothing else.
+        for (const v of Object.values(r.cells)) if (!(v === null || typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v)))) err(row.id, `expected.rows[${i}]`, 'a cell is a number, text or null')
+      })
+      if (!rows.some((r) => r && r.cells && Object.values(r.cells).includes(null)) && !(ex.traps ?? []).length) err(row.id, 'expected', 'a set without an empty cell needs at least a trap')
+      if (!Array.isArray(ex.computed) || ex.computed.some((c) => !c || typeof c.what !== 'string' || !c.what || !(typeof c.value === 'number' || typeof c.value === 'string') || Object.keys(c).join(',') !== 'what,value')) err(row.id, 'expected.computed', 'must be a list of {what, value}')
+      if (!Array.isArray(ex.traps) || ex.traps.length === 0 || ex.traps.some((t) => !t || typeof t.what !== 'string' || !t.what || typeof t.why !== 'string' || !t.why || Object.keys(t).join(',') !== 'what,why')) err(row.id, 'expected.traps', 'needs at least one {what, why}')
+    },
+  },
 ]
 
 function sentences(text) {
@@ -312,8 +356,12 @@ function check(spec, quiet) {
   const err = (id, field, msg) => problems.push(`${spec.file} ${id ?? '?'} ${field}: ${msg}`)
   let rows
   try {
-    rows = readFileSync(resolve(DIR, spec.file), 'utf8').split('\n').filter((l) => l.trim()).map((l, i) => {
-      try { return JSON.parse(l) } catch { err(`line ${i + 1}`, 'json', 'does not parse'); return null }
+    // A folder holds one sample per JSON file, read in the order of their names.
+    const lines = spec.dir
+      ? readdirSync(resolve(DIR, spec.dir)).filter((f) => f.endsWith('.json')).sort().map((f) => readFileSync(resolve(DIR, spec.dir, f), 'utf8'))
+      : readFileSync(resolve(DIR, spec.file), 'utf8').split('\n').filter((l) => l.trim())
+    rows = lines.map((l, i) => {
+      try { return JSON.parse(l) } catch { err(`item ${i + 1}`, 'json', 'does not parse'); return null }
     }).filter(Boolean)
   } catch {
     err(null, 'file', 'cannot be read')
@@ -326,7 +374,8 @@ function check(spec, quiet) {
   for (const row of rows) {
     const keys = Object.keys(row)
     if (keys.join(',') !== spec.fields.join(',')) err(row.id, 'fields', `are ${keys.join(',')}, expected ${spec.fields.join(',')}`)
-    if (typeof row.id !== 'string' || !new RegExp(`^${spec.prefix}-\\d{3}$`).test(row.id)) err(row.id, 'id', `must look like ${spec.prefix}-001`)
+    const digits = spec.idDigits ?? 3
+    if (typeof row.id !== 'string' || !new RegExp(`^${spec.prefix}-\\d{${digits}}$`).test(row.id)) err(row.id, 'id', `must look like ${spec.prefix}-${'1'.padStart(digits, '0')}`)
     if (ids.has(row.id)) err(row.id, 'id', 'is used twice')
     ids.add(row.id)
     if (typeof row.heldout !== 'boolean') err(row.id, 'heldout', 'must be true or false')
@@ -350,7 +399,8 @@ function check(spec, quiet) {
   const total = rows.length
   for (const [lang, share] of Object.entries(LANGS)) {
     const n = rows.filter((r) => r.lang === lang).length
-    if (n !== Math.round(total * share)) err(null, `lang ${lang}`, `${n} rows, expected ${Math.round(total * share)}`)
+    const want = spec.langCounts?.[lang] ?? Math.round(total * share)
+    if (n !== want) err(null, `lang ${lang}`, `${n} rows, expected ${want}`)
   }
   for (const [kind, [want]] of Object.entries(spec.kinds)) {
     const mine = rows.filter((r) => r.kind === kind)
