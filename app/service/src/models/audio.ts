@@ -1,4 +1,4 @@
-import { modelHints } from "../providers/hints.ts";
+import { isOpenAIModel, modelHints } from "../providers/hints.ts";
 import type { ModelCall } from "./gateway.ts";
 
 type Route = Pick<ModelCall, "model" | "protocol" | "upstreamId" | "baseUrl">;
@@ -9,7 +9,7 @@ export type AudioOmission = "no_audio" | "audio_format" | "audio_size" | "audio_
  * that Responses heard it, nor what a paid site's tariff should charge. Open each here only after its
  * acceptance run. An owner's provider has no site tariff.
  */
-export const AUDIO_ACCEPTANCE = { responses: false, paidSite: false };
+export const AUDIO_ACCEPTANCE = { responses: true, paidSite: false };
 
 /** The lists and the reply must see the same refusal. Keep just the route, never a key or a call.
  * Six hours as for tools, but a model next to this one at the same address may still hear perfectly. */
@@ -27,7 +27,11 @@ export function refusedAudio(route: Route): void {
 /** The only answer a mark or a reply may use. In particular an operator's display id says nothing
  * about the modalities of the upstream, even when that id happens to be in the catalogue. */
 export function takesAudio(route: Route, paidSite = false): boolean {
-  if (route.protocol === "anthropic" || (route.protocol === "openai_responses" && !AUDIO_ACCEPTANCE.responses)) return false;
+  if (route.protocol === "anthropic") return false;
+  // A relay may offer Responses for many makers. The listening check covered only OpenAI's
+  // models there. Use the upstream catalogue entry for both kinds of provider and leave every
+  // other maker's recordings on that interface as file names, even on a free site model.
+  if (route.protocol === "openai_responses" && (!AUDIO_ACCEPTANCE.responses || !isOpenAIModel(route.model))) return false;
   if (paidSite && !AUDIO_ACCEPTANCE.paidSite) return false;
   return modelHints(route.model).audioIn === true && (refusals.get(key(route)) ?? 0) <= Date.now();
 }

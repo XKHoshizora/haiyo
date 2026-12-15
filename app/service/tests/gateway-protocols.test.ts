@@ -139,6 +139,36 @@ describe("audio on the wire", () => {
     expect(takesAudio({ ...request, model: catalogueEntry("also hears", (e) => e.audioIn === true && e.id !== model).id })).toBe(true);
   });
 
+  it.each([
+    { code: "unknown_parameter", param: "input[1].content[0].audio_url" },
+    { code: "unknown_parameter", message: "Unknown parameter: 'input[1].content[0].audio_url'." },
+    { type: "invalid_request_error", message: "Unrecognized field 'input_audio'." },
+  ])("Responses rejecting the submitted audio field leaves the tools and the file name on its retry (case %#)", async (error) => {
+    // A model kept on Responses has no Chat route to return to. The same diagnosis that sends
+    // a visiting request home must still buy this one a reply, even with no prose beside param.
+    const model = catalogueEntry("an OpenAI model that listens", (e) => e.lab === "openai" && e.audioIn === true).id;
+    const request = call("openai_responses", { upstreamId: "audio-field", model, messages, tools });
+    const reasons: string[] = [];
+    stub.answer((req, res) => {
+      if (stub.requests.length > 1) return answerCanned(req, res);
+      res.writeHead(400).end(JSON.stringify({ error }));
+    });
+    const events = await collect(gateway.stream({ ...request, onAudioOmitted: (reason) => reasons.push(reason) }));
+    expect(events.at(-1)?.type).toBe("finish");
+    expect(reasons).toEqual(["no_audio"]);
+    expect(stub.requests.map((r) => [r.raw.includes("input_audio"), r.body.tools?.length])).toEqual([[true, 1], [false, 1]]);
+    expect(takesAudio(request)).toBe(false);
+  });
+
+  it("an unrelated bad parameter alongside an echo of the audio field leaves a recording alone", async () => {
+    const request = call("openai_responses", { upstreamId: "another-field", model, messages });
+    stub.answer((_req, res) => {
+      res.writeHead(400).end(JSON.stringify({ error: { code: "unknown_parameter", param: "store", request: { audio_url: true } } }));
+    });
+    await expect(collect(gateway.stream(request))).rejects.toMatchObject({ code: "provider_unavailable" });
+    expect(stub.requests).toHaveLength(1);
+  });
+
   it("checks the entire encoded request before dispatch even when the audio alone fits", async () => {
     // Leave just four bytes for the rest of the request. Only the adapter knows the exact
     // size with the instructions, the tools and its own framing in place.

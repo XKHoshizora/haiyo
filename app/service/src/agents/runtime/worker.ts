@@ -4,7 +4,7 @@ import { DEFAULT_TOOLS, type ToolsConfig } from "../../config.ts";
 import { LookedUp, type LookupFields } from "../../messages/lookups.ts";
 import { isCount } from "../../metering/prices.ts";
 import { estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weightWithin } from "../../metering/tokens.ts";
-import { InputTooLong, mayThink, ModelError, type ModelCall, type ModelEvent, type ModelGateway, type ToolCall, type ToolResult } from "../../models/gateway.ts";
+import { InputTooLong, mayThink, ModelError, RecordingRefused, type ModelCall, type ModelEvent, type ModelGateway, type ToolCall, type ToolResult } from "../../models/gateway.ts";
 import { cleanModelText, hasVisibleText } from "../../schemas.ts";
 import { GENERATE_IMAGE } from "../tools/image-words.ts";
 import { creditAfterCut, cutResult, FINAL_LINES, finalLineTokens, fitsSchema, isRefusal, LONGEST_FINAL_LINE, LoopGuard, OVER_CAP, REPEATED, UNUSABLE, withFinalLine } from "./loop.ts";
@@ -169,6 +169,7 @@ interface Round {
   lowered?: boolean;
   /** A positive refusal before the gateway emitted anything, including reasoning or a tool call. */
   inputTooLong?: true;
+  recordingRefused?: true;
 }
 
 /**
@@ -356,7 +357,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     shutdown: AbortSignal,
     timeoutMs: number,
     first?: Prepared["diagnostics"],
-    resizeOnRefusal = false,
+    retry?: Pick<Prepared, "retryWindow" | "retryOnChat">,
   ): Promise<Round> {
     const controller = new AbortController();
     let why: Interruption | null = null;
@@ -387,12 +388,19 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     let lowered = false;
     let started = false;
     let inputTooLong = false;
+    let recordingRefused = false;
     try {
       if (why === null) {
         opened = true;
-        stream = models.stream({ ...request, signal: controller.signal, ...(resizeOnRefusal ? { resizeOnRefusal: true } : {}) }, first || request.tools ? (tools) => { sent = tools; } : undefined);
+        stream = models.stream({
+          ...request, signal: controller.signal,
+          ...(retry?.retryWindow ? { resizeOnRefusal: true } : {}),
+          ...(retry?.retryOnChat ? { returnToChat: true } : {}),
+        }, first || request.tools ? (tools) => { sent = tools; } : undefined);
         for await (const event of stream) {
-          started = true;
+          // Lowering replay is a local decision. No answer, reasoning or tool call has
+          // escaped if the next attempt is the one which refuses the recording.
+          if (event.type !== "replay_lowered") started = true;
           if (event.type === "finish") {
             const { usage, truncated, toolCalls, assistant } = event;
             finished = { usage, truncated, toolCalls, assistant, toolsRefused: event.toolsRefused === true };
@@ -421,7 +429,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       }
     } catch (err) {
       if (why === null) {
-        inputTooLong = !started && err instanceof InputTooLong;
+        inputTooLong = !started && !lowered && err instanceof InputTooLong;
+        recordingRefused = !started && err instanceof RecordingRefused;
         failure = err instanceof ModelError ? err.code : "provider_unavailable";
         // A failure the upstream reported usage for (`thinking_exhausted`: the model did finish) is charged that usage.
         if (err instanceof ModelError && err.usage) finished = { usage: err.usage, truncated: true, toolCalls: [], assistant: [], toolsRefused: false };
@@ -457,6 +466,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     return {
       finished, failure, ...(status === undefined ? {} : { status }), why: why as Interruption | null, opened, said: spoke,
       ...(lowered ? { lowered } : {}), ...(inputTooLong ? { inputTooLong: true as const } : {}), ...(sent === false ? { omitted: true as const } : {}),
+      ...(recordingRefused ? { recordingRefused: true as const } : {}),
     };
   }
 
@@ -755,27 +765,28 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
 
   /**
    * A refused first request has produced no events, no usage and no tool work. Discard its empty stream
-   * and start the reply on the smaller plan, which may offer a different set of tools. Keep the original
+   * and start the reply on the rebuilt plan, which may offer a different set of tools. Keep the original
    * clocks and admission. Returning through this same path a second time cannot ask for another plan.
    */
-  async function retryWindow(run: RunTicket, prepared: Prepared, shutdown: AbortSignal, start: number, deadline: number): Promise<boolean> {
-    if (!prepared.retryWindow || shutdown.aborted) return false;
+  async function retryPlan(run: RunTicket, prepared: Prepared, round: Round, shutdown: AbortSignal, start: number, deadline: number): Promise<boolean> {
+    const retry = round.recordingRefused ? prepared.retryOnChat : round.inputTooLong ? prepared.retryWindow : undefined;
+    if (!retry || shutdown.aborted) return false;
     // The refusal closed the stream and its stop poll. A stop seen in the gap before rebuilding
     // belongs to this reply: returning false would leave the caller to settle the upstream failure.
     if (port.shouldStop(run)) {
       await finish(run, { status: "stopped" }, null, NOTHING);
       return true;
     }
-    let smaller;
+    let next;
     try {
-      smaller = await prepared.retryWindow(deadline);
+      next = await retry(deadline, round.failure === "model_refused");
     } catch {
       if (shutdown.aborted) await release(run);
       else await finish(run, BUSY, null, NOTHING);
       return true;
     }
-    if (isRunEnd(smaller)) await finish(run, smaller, null, NOTHING);
-    else await answer(run, smaller, shutdown, start + (smaller.tidyMs ?? 0), true);
+    if (isRunEnd(next)) await finish(run, next, null, NOTHING);
+    else await answer(run, next, shutdown, start + (next.tidyMs ?? 0), true);
     return true;
   }
 
@@ -787,8 +798,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     // Its one call: within a reply's time, or, to a model that may think, only within the far ceiling.
     const limit = mayThink(prepared.call) ? ceilingMs : opts.runTimeoutMs;
     const remaining = retried ? Math.max(0, start + limit - Date.now()) : limit;
-    const round = await call(run, prepared.call, (kind, delta) => out.add(kind, delta), shutdown, remaining, prepared.diagnostics, !retried && prepared.retryWindow !== undefined);
-    if (!retried && round.inputTooLong && (await retryWindow(run, prepared, shutdown, start, start + limit))) return;
+    const round = await call(run, prepared.call, (kind, delta) => out.add(kind, delta), shutdown, remaining, prepared.diagnostics, retried ? undefined : prepared);
+    if (!retried && (round.inputTooLong || round.recordingRefused) && (await retryPlan(run, prepared, round, shutdown, start, start + limit))) return;
     if (round.finished && !round.failure && !round.why) prepared.rememberWindow?.();
     const usage = round.finished?.usage ?? null;
     // A call never made (a stop or pause landed between `begin` and it) costs nothing, not even its input.
@@ -1006,11 +1017,11 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         shutdown,
         Math.max(0, patient ? ceiling - Date.now() : Math.min(opts.runTimeoutMs, deadline - Date.now())),
         diagnostics?.shown_entries === null ? prepared.diagnostics : undefined,
-        !retried && correction === null && !plain && steps.length === 0 && prepared.retryWindow !== undefined,
+        !retried && correction === null && !plain && steps.length === 0 ? prepared : undefined,
       );
       if (!plain && correction === null && steps.length === 0) {
         if (round.finished && !round.failure && !round.why) prepared.rememberWindow?.();
-        if (!retried && round.inputTooLong && (await retryWindow(run, prepared, shutdown, start, patient ? Math.min(ceiling, deadline) : deadline))) return;
+        if (!retried && (round.inputTooLong || round.recordingRefused) && (await retryPlan(run, prepared, round, shutdown, start, patient ? Math.min(ceiling, deadline) : deadline))) return;
       }
       if (patient) deadline += Date.now() - calledAt;
       const { finished } = round;

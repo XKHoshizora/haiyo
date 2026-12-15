@@ -101,6 +101,11 @@ function findEntry(name: string): { entry: CatalogEntry; itself?: CatalogEntry }
   return prefix && (inferModelHints(name).chat || !prefix.chat) ? { entry: prefix } : undefined;
 }
 
+/** Chat is spoken by many makers, and the interface rules group most of them under "other".
+ * Only the model's own catalogue entry can put it under OpenAI's audio rule. As for audioIn,
+ * allow a relay prefix and a dated snapshot, never a guess from the start of a model name. */
+export const isOpenAIModel = (raw: string): boolean => findEntry(lastPart(raw))?.itself?.lab === "openai";
+
 /** A prefix can lend its window to a variant, but cannot promise the variant has that much room.
  * Ask while resolving the model: an hourly refresh could change the answer before the request comes back. */
 export function contextByPrefix(raw: string): boolean {

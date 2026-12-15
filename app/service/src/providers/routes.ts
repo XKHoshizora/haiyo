@@ -5,7 +5,7 @@ import { PROTOCOLS, type Config, type Protocol } from "../config.ts";
 import type { Queryable } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import { perPrincipalLimit, type PrincipalLimit } from "../limits.ts";
-import { callLevel, providerAbilities, providerAudio, providerContext, providerRoute, providerUpstream } from "../models/resolve.ts";
+import { callLevel, providerAbilities, providerAudio, providerContext, providerUpstream } from "../models/resolve.ts";
 import { ModelError } from "../models/gateway.ts";
 import { uuidParam, userText } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
@@ -253,7 +253,7 @@ const providerOf = (config: Config, p: ProviderRow): z.infer<typeof providerView
         reportedLevels: hints.reasoningLevels,
         tools: m.tools,
         ...reported,
-        ...(providerAudio(p.id, m.name, providerRoute(m, interfaces)) ? { audioIn: true as const } : {}),
+        ...(providerAudio(p.id, m, interfaces) ? { audioIn: true as const } : {}),
         interface: m.interface,
         interfaceBy: m.interfaceBy,
         ...route,
@@ -722,7 +722,7 @@ export function registerProviderRoutes(
         return {
           name: entry.name,
           ...hints,
-          ...(providerAudio(req.params.id, entry.name, providerRoute(model, interfaces)) ? { audioIn: true as const } : {}),
+          ...(providerAudio(req.params.id, model, interfaces) ? { audioIn: true as const } : {}),
           added: saved !== undefined,
           ...(route.via === undefined ? { unavailable: route.unavailable, declared: route.declared } : { via: route.via }),
         };

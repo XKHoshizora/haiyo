@@ -164,6 +164,9 @@ export interface ModelCall {
    * attempt it always did: leaving the replay out may itself make the conversation fit.
    */
   resizeOnRefusal?: true;
+  /** This first request took a recording away from Chat. The worker still has its admission
+   * and can build Chat's own request if Responses refuses before the reply starts. */
+  returnToChat?: true;
   /**
    * The tools the model may call in this round (none is run here: the caller runs them and sends their results in the
    * next call's `steps`). Absent or empty: the request is exactly a call's without tools. On a call without `steps`, an
@@ -285,6 +288,14 @@ export class ModelError extends AppError {
 export class InputTooLong extends ModelError {
   constructor(status: number) {
     super("provider_unavailable", status);
+  }
+}
+
+/** Only a refusal of the model itself retires its proof of a reply here. A rejected field or
+ * missing endpoint still tells the worker where not to send the next recording. */
+export class RecordingRefused extends ModelError {
+  constructor(status: number, model = false) {
+    super(model ? "model_refused" : "provider_unavailable", status);
   }
 }
 
@@ -1072,13 +1083,44 @@ function audioRejection(err: unknown, model: string): AudioOmission | null {
   const codes = [error?.code, parsed?.code, error?.type, parsed?.type].filter((v): v is string => typeof v === "string");
   // Only an audio-specific code describes the clip itself. A generic invalid_request_error
   // beside a mention of the format does not say that the format is invalid.
-  const words = [withoutModel((message ?? "").slice(0, REFUSAL_CHARS), model), ...codes.filter((c) => /audio/i.test(c))].join(" ").replace(/[_-]/g, " ");
-  if (!AUDIO_INPUT.test(words)) return null;
+  // A validator may say only "unknown parameter" and put the entire path in param. Look for
+  // the submitted part's own field names before normalising underscores. Read no echoed input
+  // or neighbouring fields: an error about something else can include a copy of the whole clip.
+  const assertion = withoutModel((message ?? "").slice(0, REFUSAL_CHARS), model);
+  const field = (e.statusCode === 400 || e.statusCode === 422) && [error?.param, parsed?.param, assertion].some(
+    (v) => typeof v === "string" && /\b(?:input_audio|audio_url)\b/i.test(v.slice(0, REFUSAL_CHARS)),
+  );
+  const words = [assertion, ...codes.filter((c) => /audio/i.test(c))].join(" ").replace(/[_-]/g, " ");
+  if (!field && !AUDIO_INPUT.test(words)) return null;
   if (e.statusCode === 413 || /too large|size limit|too big|过大/i.test(words)) return "audio_size";
   if (/too long|exceeds? (?:the )?(?:maximum )?(?:duration|length)|duration limit|length limit|过长/i.test(words)) return "audio_length";
   if (/malformed|corrupt|invalid (?:input )?audio|cannot decode|failed to decode/i.test(words)) return "audio_format";
   if (/format|codec|encoding|格式/i.test(words) && /invalid|unsupported|not supported|does not support|不支持/i.test(words)) return "audio_format";
-  return REFUSES_AUDIO.test(words) || codes.some((c) => REFUSAL_CODES.has(c) || /unsupported|not[_-]supported/i.test(c)) ? "no_audio" : null;
+  return field || REFUSES_AUDIO.test(words) || codes.some((c) => REFUSAL_CODES.has(c) || /unsupported|not[_-]supported/i.test(c)) ? "no_audio" : null;
+}
+
+/** The address itself can refuse the Responses path before any model sees the request. As
+ * with listing discovery, a missing path or method is enough. On a validation error demand
+ * an explicit refusal of the interface: tools, replay and thinking have their own remedies.
+ * A busy relay, a bad key and a server error say nothing about its ability to take audio. */
+function responsesRefusal(err: unknown): number | null {
+  const answer = apiFailure(err);
+  const status = answer?.statusCode;
+  if (status === 404 || status === 405 || status === 410) return status;
+  if (status !== 400 && status !== 422) return null;
+  const raw = answer?.responseBody ?? "";
+  let body: unknown;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    body = raw;
+  }
+  const parsed = record(body);
+  const error = record(parsed?.error);
+  const refused = [error?.code, parsed?.code, error?.type, parsed?.type, error?.message, parsed?.message, parsed?.error, body].some(
+    (v) => typeof v === "string" && /\b(?:(?:unsupported|unknown|missing) (?:endpoint|interface|route)|(?:endpoint|interface|route|\/responses|responses api)(?: is)? (?:not (?:found|supported|available|enabled)|unsupported))\b/i.test(v.slice(0, REFUSAL_CHARS).replace(/[_-]/g, " ")),
+  );
+  return refused ? status : null;
 }
 
 /** `attempt`'s events: its finish also says how many reasoning tokens the upstream reported (0: none). */
@@ -1191,8 +1233,13 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
         // A repeated audio error after the replacement cannot justify another retry or tell us
         // anything about the model. An independent error on that same request still can.
         const reason: AudioOmission | null = tooLarge ? "audio_size" : omitted !== null || hasAudio(call) ? audioRejection(err, call.model) : null;
+        // A recording visiting Responses has one more way to get through. Before any output
+        // let the worker rebuild the original Chat turn, still with the clip. Once a tool has
+        // run, or the clip itself was malformed or too large, the ordinary label retry stands.
+        const canReturn = call.returnToChat && call.protocol === "openai_responses" && !started && !call.signal.aborted && !omitted && hasAudio(call);
         if (reason !== null) {
           if (omitted !== null || started || call.signal.aborted) throw err;
+          if (canReturn && reason === "no_audio") throw new RecordingRefused(apiFailure(err)!.statusCode!);
           omitted = reason;
           call = { ...call, messages: withoutAudio(call.messages) };
           call.onAudioOmitted?.(reason);
@@ -1201,6 +1248,11 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
         // A permanent refusal of the model on this interface is thrown at once: no lowering, no field drop (§7). One rule,
         // `refusalOf`: words rejecting an optional field are that field's refusal, handled as always.
         const refusal = call.signal.aborted ? null : refusalOf(err, call.model);
+        if (canReturn) {
+          if (refusal) throw new RecordingRefused(refusal.status, true);
+          const status = responsesRefusal(err);
+          if (status !== null) throw new RecordingRefused(status);
+        }
         if (refusal !== null) throw new ModelError("model_refused", refusal.status);
         // Each attempt starts its own stream. After lowering replay or dropping a field, even an
         // empty stream is no longer the first request on which the worker can change the window.
