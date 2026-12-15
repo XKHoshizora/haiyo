@@ -43,6 +43,9 @@ const nonEmpty = (v: unknown): boolean => typeof v === "string" && v !== "";
  */
 export class ChatReasoningTap {
   private readonly queue: Seen[] = [];
+  /** The input some relays say came from a cache, in a field of their own beside the totals (`prompt_cache_hit_tokens`), as the last
+   * usage had it: the Chat adapter drops that field even from its raw usage. */
+  promptCacheHits: number | undefined;
   /** The unfinished line, as the pieces it came in (joined once, when it ends), and its length so far. */
   private line: string[] = [];
   private lineChars = 0;
@@ -199,7 +202,10 @@ export class ChatReasoningTap {
     } catch {
       return; // the SDK fails the stream on it
     }
-    const choices = (value as { choices?: unknown } | null)?.choices;
+    // The usage commonly comes on its own, with an empty choices array, after the last piece of text.
+    const chunk = value as { usage?: { prompt_cache_hit_tokens?: unknown } | null; choices?: unknown } | null;
+    if (chunk?.usage != null) this.promptCacheHits = typeof chunk.usage.prompt_cache_hit_tokens === "number" ? chunk.usage.prompt_cache_hit_tokens : undefined;
+    const choices = chunk?.choices;
     const delta = Array.isArray(choices) ? (choices[0] as { delta?: unknown } | undefined)?.delta : undefined;
     if (typeof delta !== "object" || delta === null) return;
     const d = delta as Record<string, unknown>;
