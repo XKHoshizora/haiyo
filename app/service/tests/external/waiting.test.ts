@@ -22,7 +22,10 @@ import {
   waitingForEnvelope,
 } from "../../src/agents/external/waiting.ts";
 import { actOnTriggered, maybeTrigger, offerRun, retryRun, type Caller, type RunLimits, type Triggered } from "../../src/agents/runs.ts";
+import { removeMember } from "../../src/conversations/groups.ts";
 import { lockConversation } from "../../src/conversations/store.ts";
+import { blockPrincipal } from "../../src/social/blocks.ts";
+import { stopPersonWork } from "../../src/social/agent-contacts.ts";
 import type { Config } from "../../src/config.ts";
 import type { Tx } from "../../src/db.ts";
 import { AppError } from "../../src/errors.ts";
@@ -35,6 +38,7 @@ import { useApp } from "../helpers/harness.ts";
 import { grant } from "../helpers/metering.ts";
 import { scriptedGateway } from "../helpers/models.ts";
 import { hermetic } from "../errands-b-config.ts";
+import { seedSocial } from "../helpers/social.ts";
 
 /**
  * External Agents, tasks S4 and S4R — the 留言 stored as CALLS (design 2026-12-01 revision 4, §2.6, §2.3, §8.3), through the real module
@@ -1525,5 +1529,83 @@ describe("THE LINEAGE'S CURRENT LIVE ROW IS THE ONLY TOKEN for answering a call 
         );
       });
     }
+  });
+});
+
+describe("a 留言 nobody can answer any more is ended where that happens: nothing is left behind (the audit of 2026-12-16)", () => {
+  // Open: what the owner's list, the Agent's envelope and the calls hold that still waits or is pending.
+  const open = async (t: Tx, w: World) => ({
+    list: await listWaiting(t, w.owner.id, w.x.id),
+    envelope: await waitingForEnvelope(t, w.x.id),
+    calls: (await callsOf(t, w.x.id)).filter((c) => c.state === "waiting" || (c.state === "released" && c.run === null)).map((c) => c.seq),
+  });
+  const nothing = { list: [], envelope: [], calls: [] };
+
+  it.each(["taken out", "its owner left with it"] as const)(
+    "the Agent out of the group (%s): its calls there are set aside — waiting, pending, or released into a run the leaving ended — and each sender reads what an ignored 留言 reads",
+    async (how) => {
+      const w = await world();
+      const { seam } = realSeam();
+      await withExt(async (t) => {
+        h.standings.set(w.x.id, SUBSCRIPTION);
+        const owners = await send(t, w.owner, w.g, `${w.at} 你看看`, configWith(seam));
+        const a = await miaCalls(t, w, "第一条");
+        const b = await miaCalls(t, w, "第二条", w.ned);
+        // b released behind the owner's own run (pending); then that run ends and b's run is made and claimed.
+        expect((await release(t, w, SUBSCRIPTION, [b.id])).calls[0]!.outcome).toBe("pending");
+        const c = await miaCalls(t, w, "第三条");
+        await finish(t, owners.triggered.runs[0]!.run.id);
+        await lockConversation(t, w.g);
+        const made = (await startPendingIn(t, w.x.id, w.g, seam))!.run.id;
+        await t.query("update agent_runs set status = 'running', started_at = now() where id = $1", [made]);
+        expect((await open(t, w)).calls.sort()).toEqual([a.seq, c.seq].sort());
+        if (how === "taken out") await removeMember(t, w.g, w.owner.id, w.x.id);
+        else await removeMember(t, w.g, w.owner.id, { keepAgents: false, agentGroups: false });
+        expect(await open(t, w)).toEqual(nothing);
+        // The interrupted run ends afterwards: nothing comes back.
+        await fail(t, made, "cancelled");
+        await settleWaitingRun(t, made);
+        await settleEndedRuns(t);
+        expect(await open(t, w)).toEqual(nothing);
+        const receipt = WAITING_COPY.receipt("外接助手", "主人甲");
+        expect(await receiptsFor(t, w.mia.id, w.g)).toEqual([a.seq, c.seq].map((seq) => ({ seq, agentId: w.x.id, state: "waiting", text: receipt })));
+        expect(await receiptsFor(t, w.ned.id, w.g)).toEqual([{ seq: b.seq, agentId: w.x.id, state: "waiting", text: receipt }]);
+      });
+    },
+  );
+
+  it("its owner leaving alone (the Agent stays, the owner watches) ends nothing", async () => {
+    const w = await world();
+    await withExt(async (t) => {
+      const a = await miaCalls(t, w);
+      await removeMember(t, w.g, w.owner.id, { keepAgents: true, agentGroups: false });
+      expect((await open(t, w)).calls).toEqual([a.seq]);
+    });
+  });
+
+  it.each(["the owner blocks the sender", "the sender blocks the Agent"] as const)("in the Agent's chat with a person, a block ends that person's 留言 there (%s)", async (how) => {
+    const w = await world();
+    const social = await seedSocial(app, { owner: w.owner, agentId: w.x.id, visitor: w.mia });
+    await withExt(async (t) => {
+      const seq = await say(t, social.conversationId, w.mia.id, "在吗");
+      await leaveWaiting(t, callOf(w, { seqs: [seq], caller: others(w.mia), conv: social.conversationId }), log);
+      const elsewhere = await miaCalls(t, w, "群里的这条", w.ned);
+      expect((await open(t, w)).calls.sort()).toEqual([seq, elsewhere.seq].sort());
+      if (how === "the owner blocks the sender") await blockPrincipal(t, w.owner.id, w.mia.id);
+      else await blockPrincipal(t, w.mia.id, w.x.id);
+      expect((await open(t, w)).calls).toEqual([elsewhere.seq]);
+      expect(await receiptsFor(t, w.mia.id, social.conversationId)).toEqual([{ seq, agentId: w.x.id, state: "waiting", text: WAITING_COPY.receipt("外接助手", "主人甲") }]);
+    });
+  });
+
+  it("the owner's account disabled: every 留言 of the owner's Agents is set aside (nothing replays when the account is restored)", async () => {
+    const w = await world();
+    await withExt(async (t) => {
+      await miaCalls(t, w);
+      await t.query("update principals set disabled_at = now() where id = $1", [w.owner.id]);
+      await stopPersonWork(t, w.owner.id);
+      await t.query("update principals set disabled_at = null where id = $1", [w.owner.id]);
+      expect(await open(t, w)).toEqual(nothing);
+    });
   });
 });

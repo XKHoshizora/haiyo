@@ -919,6 +919,46 @@ async function expireCalls(t: Tx, ids: readonly string[], why: "days" | "errand"
   return rows.flatMap((r) => (r.receipt_to === null ? [] : [{ conversationId: r.conversation_id, readerId: r.receipt_to, seq: Number(r.seq) }]));
 }
 
+/**
+ * 留言 NOBODY CAN ANSWER ANY MORE (the audit of 2026-12-16): the calls `where` names — SQL over `r`, an `external_waiting` alias, the alias
+ * the in-site waiting calls are dropped by (runs.ts `dropWaiting`), so one predicate serves both — ended in the caller's transaction, the
+ * one in which their Agent left the conversation, its access there ended, or its owner's account was disabled, and in which the runs they
+ * were released into were ended too (cancelled, or marked so that they cannot post). Nothing is left behind for the owner's list, the
+ * Agent's envelope (which carries the text and the group's name) or a later release: a waiting call is set aside as one its owner ignored
+ * (`dismissed`), and its sender reads what an ignored 留言 reads (`receiptsFor`: the neutral line until its seven days are over, then the
+ * expiry line — never who left or why); a released one is `answered` when its run's reply is there (`ANSWERED`), else retired with its
+ * successor set aside the same way (`succeed`: 101 lets a released call end no other way). Locks the calls after whatever the caller
+ * holds (conversation, Agents, runs: the lock order). How many calls were ended.
+ */
+export async function endWaitingWhere(t: Tx, where: string, params: readonly unknown[]): Promise<number> {
+  const { rows } = await t.query<{ id: string; state: "waiting" | "released"; answered: boolean }>(
+    `select r.id, r.state, (r.state = 'released' and x.id is not null and ${ANSWERED("r", "x")}) as answered
+       from external_waiting r left join agent_runs x on x.id = r.run_id
+      where r.state in ('waiting', 'released') and (${where})
+      order by r.id for update of r`,
+    [...params],
+  );
+  if (rows.length === 0) return 0;
+  const answered = rows.filter((r) => r.answered).map((r) => r.id);
+  if (answered.length > 0) await t.query("update external_waiting set state = 'answered' where id = any($1::uuid[]) and state = 'released'", [answered]);
+  const successors = await succeed(
+    t,
+    rows.filter((r) => r.state === "released" && !r.answered).map((r) => r.id),
+  );
+  const aside = [...rows.filter((r) => r.state === "waiting").map((r) => r.id), ...successors];
+  if (aside.length > 0) {
+    const set = await t.query<ErrandCallRow>(`update external_waiting set state = 'dismissed' where id = any($1::uuid[]) and state = 'waiting' returning ${ERRAND_CALL_COLUMNS}`, [aside]);
+    await errandCallsSettled(t, set.rows, "dismissed");
+  }
+  return rows.length;
+}
+
+/** `endWaitingWhere` for Agents `agentIds` leaving conversation `conversationId` (taken out, with their owner, or deleted). */
+export function endWaitingIn(t: Tx, conversationId: string, agentIds: readonly string[]): Promise<number> {
+  if (agentIds.length === 0) return Promise.resolve(0);
+  return endWaitingWhere(t, "r.conversation_id = $1 and r.agent_id = any($2::uuid[])", [conversationId, [...agentIds]]);
+}
+
 /** What became of an errand's call to an external Agent (R3): kept waiting (a fresh call or a successor), released, ignored, expired. */
 export type ErrandCallOutcome = "waiting" | "released" | "dismissed" | "expired";
 /** An errand's call as the seam is told of it: the call, its Agent and its OWN errand tuple (fixed when it was kept). */
