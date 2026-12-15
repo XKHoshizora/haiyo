@@ -168,18 +168,18 @@ describe("two complaints on two days", () => {
 describe("what the decision model is asked, and what each answer does", () => {
   it("the line with the reply it answers; a line counts only as the owner's own complaint, of that kind, about more than one piece of work or this once", async () => {
     const w = await owned("mn_ask");
-    for (const [i, no] of ([{ manner: 0.2 }, { own: 0.1 }, { task: 0.9 }, { once: 0.8 }, { "wants_*": 0.3 }] as ScriptedAnswers[]).entries()) {
+    for (const no of [{ manner: 0.2 }, { own: 0.1 }, { task: 0.9 }, { once: 0.8 }, { "wants_*": 0.3 }] as ScriptedAnswers[]) {
       answering(no);
-      await tooLong(w, (line) => (i === 0 ? complaint(line, "shorter", "短一点") : again(line, "h1")));
+      await tooLong(w, (line) => complaint(line, "shorter", "短一点"));
     }
     const asked = judge.calls.filter((c) => c.questions[0]!.key === "manner");
     expect(asked.length).toBe(5);
     expect(JSON.parse(asked[0]!.state)).toEqual({ previous_reply: "端午可以去的地方很多，先说说交通……", owner_line: "太长了" });
     expect(asked[0]!.questions.map((q) => q.key)).toEqual(["manner", "own", "task", "once", "wants_shorter"]);
-    expect((await manners(w)).map((m) => [m.active, m.lines])).toEqual([[false, 5]]);
-    // None of them stood, so nothing was asked about the wish itself.
+    // None of them stood: nothing was asked about the wish itself, and nothing is noticed.
     expect(judge.calls.some((c) => c.questions[0]!.key === "form")).toBe(false);
-    expect(await stats()).toEqual({ manner_line: 5, manner_noticed: 1 });
+    expect(await manners(w)).toEqual([]);
+    expect(await stats()).toEqual({ manner_line: 5 });
   });
 
   it("a wish that is not only about wording is not kept at all", async () => {
@@ -187,7 +187,7 @@ describe("what the decision model is asked, and what each answer does", () => {
     answering({ stance: 0.8 });
     await tooLong(w, (line) => complaint(line, "tone", "别反驳我，顺着我说"));
     expect(await manners(w)).toEqual([]);
-    expect(await stats()).toEqual({ manner_not_form: 1 });
+    expect(await stats()).toEqual({ manner_line: 1, manner_not_form: 1, manner_stood: 1 });
   });
 
   it("one that turns the persona round never starts by itself: it waits for the owner's own word, and the persona is not touched", async () => {
@@ -236,14 +236,13 @@ describe("what the decision model is asked, and what each answer does", () => {
     const w = await owned("mn_none");
     judge.answer(() => new Error("down"));
     await tooLong(w);
-    expect((await db.query<{ score: number | null }>("select l.score from agent_manner_lines l join agent_manners a on a.id = l.manner_id where a.agent_id = $1", [w.agent.id])).rows).toEqual([{ score: null }]);
-    expect(await stats()).toEqual({ manner_line: 1, manner_noticed: 1, manner_unjudged: 1 });
+    expect(await stats()).toEqual({ manner_line: 1, manner_unjudged: 1 });
     answering();
     await db.query("update memory_judge_usage set calls = $2 where owner_id = $1", [w.owner.id, app.deps.config.memory.judgePerOwnerDay / 2]);
     judge.calls.splice(0);
-    await tooLong(w, (line) => again(line, "h1"));
+    await tooLong(w);
     expect(judge.calls).toEqual([]);
-    expect((await manners(w)).map((m) => [m.active, m.lines])).toEqual([[false, 2]]);
+    expect(await manners(w)).toEqual([]);
   });
 });
 
@@ -348,12 +347,20 @@ describe("what the owner sees", () => {
     expect((await api(app, w.owner, "DELETE", `/api/agents/${w.agent.id}/manners/${id}`)).status).toBe(404);
   });
 
-  it("one whose line does not count is not shown as noticed", async () => {
+  it("one noticed before there was a threshold, on a line that falls short of it, is shown to nobody; a line that counts brings it back", async () => {
+    learn().mannerAt = { complaint: null, form: null, persona: null };
     const w = await owned("mn_weak");
     answering({ manner: 0.3 });
     await tooLong(w);
-    expect((await manners(w)).length).toBe(1);
+    expect((await page(w)).json.manners.watching).toHaveLength(1);
+    learn().mannerAt = { complaint: 0.7, form: 0.7, persona: 0.5 };
     expect((await page(w)).json.manners).toEqual({ active: [], watching: [] });
+    answering();
+    await exchange(w, "说重点");
+    const sent = await review(ops(complaint("o1", "shorter", "少说几句")));
+    expect(sent.user.manners).toEqual([]);
+    expect((await manners(w)).map((m) => [m.text, m.active, m.lines])).toEqual([["回答短一点，先说结论", false, 2]]);
+    expect((await page(w)).json.manners.watching[0].said).toEqual(["说重点"]);
   });
 
   it("对，就这样 to the opposite of one in force puts it in that one's place", async () => {

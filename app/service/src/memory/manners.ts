@@ -110,6 +110,12 @@ export interface Complaint {
   opposite: boolean | null;
 }
 
+/**
+ * Whether it is anything to go by: in force, or noticed on a line that counts (with no threshold yet, on any). What was noticed before
+ * there was a threshold and falls short of it is neither shown to its owner nor to a review; a line that does count brings it back.
+ */
+export const isNoticed = (m: Manner, at: number | null): boolean => m.activeSince !== null || at === null || m.lines.some((l) => reaches(l.score, at));
+
 /** The one among `all` that a complaint of this kind and these words is about, when there is one. */
 const sameAs = (all: readonly Manner[], direction: Direction, text: string): Manner | undefined =>
   all.find((m) => m.direction === direction && (ONE_MEANING.has(direction) || sameKey(m.text) === sameKey(text)));
@@ -196,6 +202,12 @@ export async function recordManners(
     const known = c.mannerId === null ? sameAs(before, c.direction, c.text) : before.find((m) => m.id === c.mannerId);
     // The owner said 不是, or took it back, while the review was out.
     if (c.mannerId !== null && known === undefined) continue;
+    tally.line++;
+    if (c.score === null) tally.unjudged++;
+    const stands = reaches(c.score, how.at);
+    if (stands) tally.stood++;
+    // Once there is a threshold only what reaches it is kept. Until then the line is kept with its score, and counts when there is one.
+    else if (how.at !== null) continue;
     if (c.form === false && (known?.activeSince ?? null) === null) {
       // Not a way of speaking at all: nothing of it is kept to be shown or counted.
       if (known) await drop(t, known.id);
@@ -219,11 +231,7 @@ export async function recordManners(
        on conflict do nothing`,
       [id, c.score, agent.conversationId, c.seq, agent.ownerId],
     );
-    if ((written.rowCount ?? 0) === 0) continue;
-    tally.line++;
-    if (c.score === null) tally.unjudged++;
-    if (!reaches(c.score, how.at)) continue;
-    tally.stood++;
+    if (!stands || (written.rowCount ?? 0) === 0) continue;
 
     const all = await readManners(t, agent.id);
     const mine = all.find((m) => m.id === id)!;
@@ -270,7 +278,7 @@ export async function mannersShown(q: Queryable, agentId: string, at: number | n
   const all = await readManners(q, agentId);
   return {
     active: all.filter((m) => m.activeSince !== null).map(view),
-    watching: all.filter((m) => m.activeSince === null && (at === null || m.lines.some((l) => reaches(l.score, at)))).map(view),
+    watching: all.filter((m) => m.activeSince === null && isNoticed(m, at)).map(view),
   };
 }
 

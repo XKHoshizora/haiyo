@@ -942,7 +942,6 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .memory-actions { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; max-width: 100%; }
 .memory-vault { margin-top: 18px; padding: 10px 12px 12px; border: 1px dashed var(--line-strong); border-radius: 12px; background: var(--purple-tint); }
 .memory-vault h4 { margin: 0 0 8px; font-size: 14px; color: var(--ink-2); }
-.learned-strip h4 { margin: 14px 0 8px; font-size: 14px; color: var(--ink-2); }
 .memory-vault .memory-row { background: rgba(var(--glass-rgb), 0.7); }
 .memory-vault .memory-rows:empty { display: none; }
 .thinking { font-size: 13px; color: var(--ink-2); }
