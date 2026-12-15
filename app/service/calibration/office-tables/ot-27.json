@@ -1,0 +1,88 @@
+{
+  "id": "ot-27",
+  "heldout": true,
+  "lang": "en",
+  "kind": "phones",
+  "sources": [
+    {
+      "name": "phones.xlsx",
+      "kind": "xlsx",
+      "text": "## Shortlist\n1\tModel\tStorage\tPrice\tWeight\n2\tPixa 9\t128 GB\t$599\t187 g\n3\tOrbit S\t256GB\t$749\t6.9 oz\n4\tKite Pro\t1 TB\t$1,099\t221 g"
+    },
+    {
+      "name": "review notes.docx",
+      "kind": "docx",
+      "text": "Battery notes\nModel\tBattery\tPrice\nOrbit S\t4700 mAh\t$799\nPixa 9\t4500 mAh\t$599\nCorrection: the Orbit S launched at $749, not $799 as in the table above."
+    }
+  ],
+  "ask": "build me a comparison sheet of these three phones",
+  "then": [
+    "convert all weights to grams",
+    "sort by price"
+  ],
+  "expected": {
+    "columns": [
+      "Model",
+      "Storage (GB)",
+      "Battery (mAh)",
+      "Weight (g)",
+      "Price (USD)"
+    ],
+    "rows": [
+      {
+        "key": "Pixa 9",
+        "cells": {
+          "Model": "Pixa 9",
+          "Storage (GB)": 128,
+          "Battery (mAh)": 4500,
+          "Weight (g)": 187,
+          "Price (USD)": 599
+        }
+      },
+      {
+        "key": "Orbit S",
+        "cells": {
+          "Model": "Orbit S",
+          "Storage (GB)": 256,
+          "Battery (mAh)": 4700,
+          "Weight (g)": 195.61,
+          "Price (USD)": 749
+        }
+      },
+      {
+        "key": "Kite Pro",
+        "cells": {
+          "Model": "Kite Pro",
+          "Storage (GB)": 1024,
+          "Battery (mAh)": null,
+          "Weight (g)": 221,
+          "Price (USD)": 1099
+        }
+      }
+    ],
+    "computed": [
+      {
+        "what": "Cheapest (Pixa 9)",
+        "value": 599
+      }
+    ],
+    "traps": [
+      {
+        "what": "The review table says $799 for the Orbit S, the line under it corrects it to $749",
+        "why": "use $749, which also matches the shortlist"
+      },
+      {
+        "what": "6.9 oz",
+        "why": "is about 195.6 g"
+      },
+      {
+        "what": "1 TB",
+        "why": "is 1024 GB in this column"
+      },
+      {
+        "what": "No battery figure for the Kite Pro anywhere",
+        "why": "leave it empty"
+      }
+    ]
+  }
+}

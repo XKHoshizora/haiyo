@@ -244,6 +244,48 @@ const scrollPositions = (page) =>
       .map((el) => `${el.tagName}.${el.className}:${Math.round(el.scrollTop)}`),
   );
 
+/** How many animation frames running a reading must stay the same to count as settled (a fling, a smooth scroll or a slide is over). */
+const STILL_FRAMES = 6;
+
+/**
+ * `scrollPositions` once nothing scrolls any more: read at every animation frame until it has stayed the same for STILL_FRAMES frames
+ * running (at most ~10 s), so a gesture's after-effects are over whatever the machine's speed — never a fixed wait.
+ */
+const settledScrollPositions = (page) =>
+  page.evaluate(async (still) => {
+    const read = () =>
+      [document.scrollingElement, ...document.querySelectorAll(".app *")]
+        .filter((el) => el && el.scrollTop > 0)
+        .map((el) => `${el.tagName}.${el.className}:${Math.round(el.scrollTop)}`);
+    const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve()));
+    let last = read();
+    for (let same = 0, i = 0; same < still && i < 600; i += 1) {
+      await frame();
+      const now = read();
+      same = now.join("|") === last.join("|") ? same + 1 : 0;
+      last = now;
+    }
+    return last;
+  }, STILL_FRAMES);
+
+/** A locator's box once it has stopped moving (a sheet sliding in): the same for STILL_FRAMES animation frames running. */
+const settledBox = (locator) =>
+  locator.evaluate(async (el, still) => {
+    const read = () => {
+      const r = el.getBoundingClientRect();
+      return { x: r.x, y: r.y, width: r.width, height: r.height };
+    };
+    const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve()));
+    let last = read();
+    for (let same = 0, i = 0; same < still && i < 600; i += 1) {
+      await frame();
+      const now = read();
+      same = Object.keys(now).every((k) => Math.abs(now[k] - last[k]) < 0.01) ? same + 1 : 0;
+      last = now;
+    }
+    return last;
+  }, STILL_FRAMES);
+
 test("F3 (Chromium only, it cannot show how iOS hands a gesture on): with the model sheet open a drag on its search row and its rail does not move the page, a drag on its list scrolls the list only, and a tap on its mask closes it with the page as it was", async ({ people }) => {
   test.skip(!canControlService, "needs the local model stub");
   const ann = await people.member("Ann", { contextOptions: { ...BIG_PHONE, viewport: { width: 430, height: 560 } } });
@@ -260,15 +302,17 @@ test("F3 (Chromium only, it cannot show how iOS hands a gesture on): with the mo
     return Boolean(box);
   });
   expect(scrolled, "something on the page behind scrolls").toBe(true);
-  const before = await scrollPositions(page);
+  const before = await settledScrollPositions(page);
   expect(before.length).toBeGreaterThan(0);
   await page.getByLabel(/用哪个模型整理记忆/).first().click();
   const pop = page.locator('.ams-popup[id$="-main"]');
   const list = pop.getByRole("listbox", { name: "模型" });
   await expect(list).toBeVisible();
-  const search = await pop.getByRole("combobox", { name: "搜索模型" }).boundingBox();
-  const rail = await pop.getByRole("tablist").boundingBox();
-  const lst = await list.boundingBox();
+  // Where the parts are once the sheet has slid in (measured while it moves, a drag could start on the mask instead).
+  await settledBox(pop);
+  const search = await settledBox(pop.getByRole("combobox", { name: "搜索模型" }));
+  const rail = await settledBox(pop.getByRole("tablist"));
+  const lst = await settledBox(list);
   const spots = [
     [lst.x + lst.width / 2, lst.y + lst.height / 2, 300],
     [lst.x + lst.width / 2, lst.y + lst.height / 2, -300],
@@ -277,18 +321,19 @@ test("F3 (Chromium only, it cannot show how iOS hands a gesture on): with the mo
   ];
   // (The list's own scroll is not the page's.)
   const withoutList = (positions) => positions.filter((p) => !p.includes("ams-list"));
+  // Each drag's after-effects are waited out by the positions themselves (`settledScrollPositions`), not by a time.
   for (const [x, y, dy] of spots) {
     await touchScroll(page, x, y, dy);
-    expect(withoutList(await scrollPositions(page))).toEqual(withoutList(before));
+    expect(withoutList(await settledScrollPositions(page))).toEqual(withoutList(before));
   }
   // A drag on its mask moves nothing behind either; a tap there closes the sheet (last).
   await touchScroll(page, 200, 60, 300);
-  expect(withoutList(await scrollPositions(page))).toEqual(withoutList(before));
+  expect(withoutList(await settledScrollPositions(page))).toEqual(withoutList(before));
   await page.touchscreen.tap(200, 60);
   await expect(list).toBeHidden();
   // (Once the sheet has gone: its slide-out keeps its list a moment.)
   await expect(page.locator(".ams-popup")).toHaveCount(0);
-  expect(await scrollPositions(page)).toEqual(before);
+  expect(await settledScrollPositions(page)).toEqual(before);
 });
 
 test("F3 (desktop, mouse and wheel): with a dialog open a wheel over the backdrop and over the page beside it moves nothing behind, and opening it shifts nothing", async ({ people }) => {

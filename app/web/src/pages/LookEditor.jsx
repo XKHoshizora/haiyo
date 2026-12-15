@@ -295,9 +295,10 @@ export function useLookDescription({ agent, run, asSent, onChangedElsewhere }) {
  * The 形象 field: the picture at card size when there is one (it opens large), 「上传形象」 or 「更换形象」 and 「移除形象」, the progress
  * while a picture goes out, under an empty look the other way to one (a drawing in chat, 设为形象), and the takedown's line. `disabled`: the form's own save is under way (it leaves the page). `onOwnChange(true)`
  * just before this field sends a new picture or takes it away, `onOwnChange(false)` when that was refused: the form tells its own change
- * from one made elsewhere (only the latter says the description typed was not saved).
+ * from one made elsewhere (only the latter says the description typed was not saved). `canDraw` false: the Agent's model takes no tools,
+ * so the line about a drawing in chat is not said (asked, the Agent could not draw).
  */
-export function LookField({ agent, disabled = false, onOwnChange }) {
+export function LookField({ agent, disabled = false, onOwnChange, canDraw = true }) {
   const { state, dispatch, actions } = useStore();
   const { busy, run } = useAction();
   /** null, or what goes on: {step: "shrinking"} | {step: "sending", progress 0..1}. */
@@ -382,7 +383,7 @@ export function LookField({ agent, disabled = false, onOwnChange }) {
       )}
       <p className={picker.error ? "field-msg" : "field-hint"}>{picker.error || LOOK_COPY.hint(agent.name)}</p>
       {/* Only where the site draws: the line names a thing the owner can do. */}
-      {!picture && state.picturesAvailable === true && !agent.external && <p className="field-hint">{LOOK_COPY.drawn(agent.name)}</p>}
+      {!picture && state.picturesAvailable === true && !agent.external && canDraw && <p className="field-hint">{LOOK_COPY.drawn(agent.name)}</p>}
       {look?.held && <Notice tone="warn">{LOOK_COPY.held}</Notice>}
     </div>
   );

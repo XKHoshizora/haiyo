@@ -549,6 +549,14 @@ come from the session, never from the request.
 - `person.restore {personId}` (`normal`, with `proof`: refused without a fresh password + code) lifts the person's disable alone: nothing that was ended resumes, and an Agent's
   own operator ban stays. Receipt `{personId, wasDisabled}`.
 
+**The owners' notice of a report** (`src/admin/report-notice.ts`). The terms promise that a person reads and handles a report within 24
+hours; until this, the only way to learn of one was to open the queue. A new report — of an Agent (`POST /api/reports`) or of a look
+(`POST /api/agents/:id/look/report`), never one met again while it is open — writes one `report_received` mail (`mail_outbox`, worth
+sending for 24 hours) to every active owner, in the report's own transaction: 「有人举报了一个 Agent。」 or 「…一张 Agent 形象。」, the
+queue's address (`ADMIN_ORIGIN` + `/reports`; on a site without one, the command line's lists) and nothing of the report — no note,
+name, handle or id. A burst of reports is held by the outbox's cap per address and kind an hour (`MAIL_PER_ADDRESS_HOUR`); the queue
+lists every report whatever was mailed. With no active owner nothing is written (`tests/admin-reports.test.ts`).
+
 **The report queue** (task B4, `src/admin/commands/reports.ts`; the list: `src/admin/reads/reports.ts`). Each row of the list is the
 report's ids, reason, time, decision and the Agent's state now. To an operator who also holds `people.read` (the owner's ruling of
 2026-12-12) it says who is involved too: `agent` `{name, handle}` (its full handle), `owner` `{id, name, handle}` (the Agent's owner,
@@ -2015,7 +2023,8 @@ blocked side's), no such Agent. One open report per reporter, Agent and revision
 waits for the operator adds no row and answers with that report's `id` (its note stays the first one); a new revision is a new
 report. A report made while a takedown, replacement or removal of that look is under way waits for it, and is then 404 when the
 revision is gone. Limit: five a minute. → 201 `{"id"}`; 404 `not_found`; 400 `invalid_request` for a malformed body. Counter `look_reported`
-(never the note). The row is in `look_reports`.
+(never the note). The row is in `look_reports`. A new report (not one met again) tells the site's owners by mail, in the same transaction
+(`report_received`: Back office, the owners' notice of a report).
 
 The operator works on the command line (it reads the database directly, as `reports:list` does):
 - `look:list [--open]`: one line per report, oldest first: the id's prefix, when, the Agent's full handle, the revision reported, the
@@ -2285,15 +2294,18 @@ Agent) that does not exist. `GET …/run` is not a group's: there it is the 404 
 
 #### `GET /api/conversations/:id/run`
 
-*Session: required.* → 200 `{"run": Run | null}`: the conversation's latest run — so a page loaded during a reply shows
-"replying", and one loaded after a failure shows it — or null when there is none, or when the latest failed and you
-dismissed it. Limit: 120 per minute, shared as for `GET /api/agents`.
+*Session: required.* → 200 `{"run": Run | null, "activity"?: "image"}`: the conversation's latest run — so a page loaded during a
+reply shows "replying", and one loaded after a failure shows it — or null when there is none, or when the latest failed and you
+dismissed it. `activity` `"image"` while that run is running and drawing (its picture record reserved or dispatched; pictures in chat):
+what its `run` push said when the drawing began, for a page loaded or connected again since — absent otherwise, and whenever the
+picture ledger is not read. Limit: 120 per minute, shared as for `GET /api/agents`.
 
 #### `GET /api/conversations/:id/runs`
 
 *Session: required.* A group's Agent replies as you may see them (In a group, above) → 200 `{"runs": [{"agentId",
-"state": "replying" | "unavailable", "run"?: Run}]}`: one entry per Agent that is a current member of the group and whose
-state is not null, in `agentId` order; `run` (that latest Run) only on the entries of your own Agents. A page loaded
+"state": "replying" | "unavailable", "run"?: Run, "activity"?: "image"}]}`: one entry per Agent that is a current member of the group
+and whose state is not null, in `agentId` order; `run` (that latest Run) only on the entries of your own Agents; `activity` `"image"`
+on a `replying` entry whose running reply is drawing, to every member told it is replying (as `GET …/run` says it). A page loaded
 during a reply shows it, and one loaded after a failure shows it to everyone (its reason to its owner only); fetch it
 when you open a group and after a reconnect. 404 `not_found`, byte for byte as for an id that does not exist, unless it
 is a group you are a current member of: a direct chat and an Agent's own conversation (yours too: it has
@@ -5264,8 +5276,9 @@ stands (the other person's, a block's): one answer.
 blocked, or one that is discoverable to them (the rule of its avatar); for any other id, a deleted or disabled Agent a stranger cannot
 find, or a person, the answer is the 404 of an Agent that is not there. The row (`agent_reports`, `target_kind` `agent`) keeps the
 reporter's note (trimmed; none when it is empty) and the social conversation they share with the Agent, if they have one. One open report per
-reporter and Agent: reporting it again while the first waits for the operator adds no row and answers with that report's `id`. Limit: five a
-minute. → 201 `{"id"}`; 404 `not_found`. 404 while `SOCIAL.enabled` is off. Counter `agent_reported` (the reason, never the note). The
+reporter and Agent: reporting it again while the first waits for the operator adds no row and answers with that report's `id`. A new report
+(not one met again) tells the site's owners by mail, in the same transaction (`report_received`: Back office, the owners' notice of a
+report). Limit: five a minute. → 201 `{"id"}`; 404 `not_found`. 404 while `SOCIAL.enabled` is off. Counter `agent_reported` (the reason, never the note). The
 operator reads the reports on the command line (`reports:list [--open]`, `reports:close <id prefix> --outcome disabled|dismissed`:
 ids' prefixes, the Agent's handle, the reason, whether there is a note; never the note) and turns an Agent off and on with
 `agent:disable <full handle>` / `agent:enable <full handle>`: a disabled Agent is gone to everyone but its owner. That is one fact, `gone`,

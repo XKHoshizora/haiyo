@@ -62,9 +62,11 @@ describe("the documents' versions", () => {
     expect(LEGAL_VERSIONS).toEqual({ terms: found[1], privacy: found[2] });
   });
 
-  it("the privacy policy's version was raised for the errands' check (plan W7, T35): everyone agrees again; the terms' stays", () => {
-    expect(LEGAL_VERSIONS.privacy).toBe("2026-12-07.1");
-    expect(LEGAL_VERSIONS.terms).toBe("2026-11-23.2");
+  it("both were raised on 2026-12-16: the texts now say where recordings, pictures, pushes and external Agents' content go, and what others' calls cost", () => {
+    // A new use of what people send (an earlier raise: the errands' check, plan W7) and a new cost are things people agree to again
+    // (src/legal/versions.js): everyone is asked at their next sign-in while the site requires the terms.
+    expect(LEGAL_VERSIONS.privacy).toBe("2026-12-16.1");
+    expect(LEGAL_VERSIONS.terms).toBe("2026-12-16.1");
   });
 });
 
@@ -157,6 +159,38 @@ describe("the texts", () => {
     expect([lang, uses.some((items) => items.length === 6 && items.some((item) => item.includes("托办")))]).toEqual([lang, true]);
     const siteModels = { zh: "站点提供的模型", en: "The site's models", ja: "本サービスのモデル" }[lang];
     expect([lang, uses.flat().some((item) => item.startsWith(siteModels) && item.includes("托办"))]).toEqual([lang, true]);
+  });
+
+  // What changed since the texts of 2026-12-07 (the facts of 2026-12-16): who else receives what people send — a model that can listen
+  // (a recording, in a person's own chat with their Agent), the judgement model's other questions, the picture service, Apple's push
+  // service (and the setting that says what a notification shows), an external Agent's product; that an Agent's owner who is not in a
+  // group still reads it from the Agent's joining; and what is now kept (the look's description, what a reply's tools left behind).
+  const NEW_FACTS = {
+    zh: ["录音", "判断模型：", "外接 Agent", "画图服务商", "苹果的推送服务", "通知里显示什么", "即使自己不在群里", "外貌描述", "联网搜索结果的摘录", "最近做过的事", "备注名", "账号被停用"],
+    en: ["recordings", "The judgement model:", "External Agents", "picture service", "Apple's push service", "通知里显示什么", "even when they are not in the group", "description of its looks", "excerpts of web search results", "what the Agent did recently", "remark names", "account is disabled"],
+    ja: ["録音", "判定モデル：", "外部接続の Agent", "画像生成サービス", "Apple のプッシュ通知サービス", "通知里显示什么", "グループに参加していなくても", "外見の説明", "ウェブ検索の結果の抜粋", "最近したこと", "備考名", "アカウントが停止"],
+  };
+  it.each(LANGS)("the privacy policy (%s) says the facts of 2026-12-16", (lang) => {
+    const text = privacyText(lang);
+    for (const term of NEW_FACTS[lang]) expect([lang, term, text.includes(term)]).toEqual([lang, term, true]);
+  });
+
+  // The app now has report buttons for someone else's Agent and for an Agent's look; a person, a group or a message is still reported by mail.
+  const NO_BUTTON = { zh: "还没有举报按钮", en: "There is no report button", ja: "通報ボタンはありません" };
+  const BUTTONS = { zh: "举报别人的 Agent", en: "report someone else's Agent", ja: "他の人の Agent" };
+  it.each(LANGS)("the terms and the contact page (%s) say what can be reported in the app, and what still by mail", (lang) => {
+    for (const doc of ["terms", "contact"]) {
+      const text = readFileSync(path.join(TEXTS, `${doc}.${lang}.md`), "utf8");
+      expect([doc, lang, text.includes(NO_BUTTON[lang])]).toEqual([doc, lang, false]);
+      expect([doc, lang, text.includes(BUTTONS[lang])]).toEqual([doc, lang, true]);
+    }
+  });
+
+  // What costs the owner points (terms §7): drawing, and the replies other people call for.
+  const COSTS = { zh: ["画图", "别人叫你的 Agent 回复"], en: ["drawing pictures", "when other people call on your Agent"], ja: ["画像の生成", "他の人が利用者の Agent"] };
+  it.each(LANGS)("the terms (%s) say what uses points, others' calls included", (lang) => {
+    const text = readFileSync(path.join(TEXTS, `terms.${lang}.md`), "utf8");
+    for (const term of COSTS[lang]) expect([lang, term, text.includes(term)]).toEqual([lang, term, true]);
   });
 
   it("the policy's page fits a 360px column: its text wraps", () => {

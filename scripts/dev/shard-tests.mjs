@@ -2,7 +2,7 @@
 // Run FROM the checkout's app/service folder:  node <this file> [-n 3] [vitest args / test files...]
 // Each shard i runs the local `vitest run --shard=i/n <args>` against database "<that checkout's test db>_s<i>" (created if absent).
 // --tag <letters> picks another set of databases ("<db>_<tag><i>", default tag "s") — use a new tag for a FRESH set
-// (nothing is ever dropped). At most 2 sharded runs happen at once on one machine; further runs wait for a slot.
+// (nothing is ever dropped). At most one sharded run per four cores (two at least) happens at once on one machine; further runs wait for a slot.
 // The slots are folders in <OS temp dir>/haiyo-test-slots (HAIYO_TEST_SLOTS names another folder), shared by every
 // checkout on the machine.
 // The address comes from TEST_DATABASE_URL, else from ./.env; neither is ever printed. Output of each shard goes to ./.shard-<i>.log; a summary is printed.
@@ -46,7 +46,9 @@ for (let i = 1; i <= n; i++) {
 await c.end();
 // One machine, many lanes: at most MAX_RUNS sharded runs at a time; the others wait their turn here.
 import { mkdirSync, rmdirSync, statSync } from "node:fs";
-const SLOTS = process.env.HAIYO_TEST_SLOTS?.trim() || path.join(os.tmpdir(), "haiyo-test-slots"), MAX_RUNS = 2;
+const SLOTS = process.env.HAIYO_TEST_SLOTS?.trim() || path.join(os.tmpdir(), "haiyo-test-slots");
+// (Four cores a run: two shards, the database and the rest of the machine. 2 on an eight-core machine, 4 on sixteen.)
+const MAX_RUNS = Math.max(2, Math.floor(os.cpus().length / 4));
 mkdirSync(SLOTS, { recursive: true });
 let slot = null; const waitFrom = Date.now();
 while (!slot) {

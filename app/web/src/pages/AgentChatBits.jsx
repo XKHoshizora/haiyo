@@ -364,8 +364,9 @@ export function StreamBubble({ conv, finishing = null, onReveal = null, onFinish
   if (thinking) summary = line;
   else if (thinks && clock.textAt) summary = thoughtFor(clock.textAt - clock.start);
   // A picture being drawn: its waiting box, the stage said under it — but for a picture drawn again (重新生成, `redraws`): its failed card
-  // above waits for it, and the picture comes in this reply's message.
-  const picture = usePictureWait(run.redraws ? null : run.id, run.since, finishing ? null : run.activity ?? null);
+  // above waits for it, and the picture comes in this reply's message. A reply known only from a read (a page loaded while it draws) has
+  // no place of its own: what is held now is before it.
+  const picture = usePictureWait(run.redraws ? null : run.id, run.since ?? conv.lastSeq, finishing ? null : run.activity ?? null);
   // What its tool looks at now, while one runs (a picture's box says it itself).
   const doing = finishing || picture.line ? null : activity === "gist" ? THINKING_BACK : activityStatus(run.activity);
   // While the site offers web search, what any reply writes shows its links as plain text until it is stored (a reply that
@@ -546,9 +547,10 @@ export const greetingLine = (name) => `已创建。${name} 正在向你打招呼
 
 /**
  * What a set-up greeting that could not be made adds to the failed-reply line (a greeting is never retried: `run.greets`): how to go on,
- * naming the Agent (never 「它」).
+ * naming the Agent (never 「它」). An Agent that answers only when called (`mentionOnly`: its `replyMode` is `mention`) starts the set-up
+ * only for a message that calls it.
  */
-export const greetingFailedNext = (name) => `给 ${name} 发一条消息，就会开始设定。`;
+export const greetingFailedNext = (name, mentionOnly = false) => (mentionOnly ? `在消息里 @${name}，就会开始设定。` : `给 ${name} 发一条消息，就会开始设定。`);
 
 /** How a reply in a group ended that trying again cannot change: a member halted it, or its Agent was taken out. */
 const NOT_RETRIED = new Set(["halted", "agent_removed"]);
@@ -622,7 +624,7 @@ export function RunStatusLine({ conv, run, agentId = null }) {
         )}
         {/* (My external Agent's failure in its own words; the site's model words would be false for it — W1 carried K5.) */}
         {externalFailureText(state.agents[agent], run, conv) ?? runFailureText(run, now, source)}
-        {run.greets && <span className="notice-sub">{greetingFailedNext(nameOf(state, agent))}</span>}
+        {run.greets && <span className="notice-sub">{greetingFailedNext(nameOf(state, agent), state.agents[agent]?.replyMode === "mention")}</span>}
         {note && <span className="notice-sub">{note}</span>}
       </Notice>
     </li>

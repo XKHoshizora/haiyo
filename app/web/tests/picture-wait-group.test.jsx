@@ -34,14 +34,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function openGroup(messages = BASE) {
+async function openGroup(messages = BASE, runs = []) {
   const lastSeq = messages.reduce((max, m) => Math.max(max, m.seq), 0);
   const team = group(G1, { members, lastSeq, readSeq: lastSeq });
   const record = agentOf(AG1, { model: { source: "site", id: "free-1" } });
   const app = await openApp({
     sync: () => syncOf([team], messages, [...PRINCIPALS, { ...agentPrincipal(), ownerId: ME_ID }, annBot]),
     api: { listProviders: vi.fn(async () => ({ providers: [] })) },
-    handlers: { agents: () => ({ agents: [record] }), agent: () => record, run: () => ({ run: null }), groupRuns: () => ({ runs: [] }), models: () => MODELS },
+    handlers: { agents: () => ({ agents: [record] }), agent: () => record, run: () => ({ run: null }), groupRuns: () => ({ runs }), models: () => MODELS },
   });
   await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
   return app;
@@ -155,6 +155,42 @@ describe("a picture drawn in a group", () => {
     expect(loaders).toHaveLength(1);
     expect(told(loaders[0])).toEqual(["start", "resolve"]);
     expect(figure.querySelector(".picture-loader").contains(loaders[0].root)).toBe(true);
+  });
+
+  it("someone else's Agent drawing while this page connects again: its box stays (the read says only replying), and the picture lands in it", async () => {
+    const { transport, layer } = await openGroup();
+    const state = (fields) => push(transport, { type: "run", conversationId: G1, agentId: OAG, state: "replying", ...fields });
+    await state({ activity: "image" });
+    await elapse(3000);
+    expect(boxIn(row("安的助手"))).not.toBeNull();
+    // The connection comes back: the read of the group's replies knows the Agent is replying, nothing of its drawing.
+    transport.handlers.groupRuns = vi.fn(() => ({ runs: [{ agentId: OAG, state: "replying" }] }));
+    await act(() => layer.pause());
+    await act(() => layer.resume());
+    await flush();
+    expect(transport.handlers.groupRuns).toHaveBeenCalled();
+    expect(boxIn(row("安的助手"))).not.toBeNull();
+    expect(boxIn(row("安的助手")).hasAttribute("data-failed")).toBe(false);
+    // Made, and then the reply: still the one box, and its picture lands in it.
+    await state({ activity: "picture" });
+    expect(boxIn(row("安的助手"))).not.toBeNull();
+    await push(transport, { type: "message", message: wire(G1, 3, OAG, "画好了。", { attachment: still(4) }) });
+    expect(row("安的助手")).toBeNull();
+    const figure = stored(3).querySelector("figure.attachment-image");
+    expect(figure.getAttribute("data-arrival")).not.toBeNull();
+    expect(loaders).toHaveLength(1);
+    expect(figure.querySelector(".picture-loader").contains(loaders[0].root)).toBe(true);
+  });
+
+  it("a page loaded while an Agent draws: the read says so (activity image) and the box shows after a second — someone else's Agent's and my own", async () => {
+    await openGroup(BASE, [
+      { agentId: AG1, state: "replying", run: runOf(R1, "running"), activity: "image" },
+      { agentId: OAG, state: "replying", activity: "image" },
+    ]);
+    await elapse(1000);
+    expect(boxIn(row("安的助手"))).not.toBeNull();
+    expect(boxIn(row("小助手"))).not.toBeNull();
+    expect(stageIn(row("安的助手"))).toBe("正在画图… 一般十几秒到半分钟");
   });
 
   it("a picture of history in a group is simply there; a drawing refused within the first second shows no box", async () => {

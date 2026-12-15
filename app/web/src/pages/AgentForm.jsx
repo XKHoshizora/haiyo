@@ -922,7 +922,7 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
               ) : (
                 <div className="field">
                   <span className="field-label">形象</span>
-                  <LookField agent={agent} disabled={busy !== null} onOwnChange={look.ownChange} />
+                  <LookField agent={agent} disabled={busy !== null} onOwnChange={look.ownChange} canDraw={choice?.canDraw !== false} />
                   {/* (The picture taken away elsewhere while its description was typed: the box went with it, so its line is said here.) */}
                   {look.gone && (
                     <p className="field-msg" role="status">
