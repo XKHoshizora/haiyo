@@ -6200,7 +6200,7 @@ Clients must ignore fields and events they do not know: later batches add more.
                                         // shows nothing (Replies, In a group)
                                         // any of the three, while a reply runs tools: also "activity": "search" | "file"
                                         // | "time" | "web" | "ask" | "image" — what the tool now running does — or null once
-                                        // the model writes again; "picture" once a picture is stored (below)
+                                        // the model writes again; "picture" or "picture_failed" for a drawing's result (below)
 { "type": "delta", "conversationId": "…", "runId": "…", "text"?: "…", "reasoning"?: "…" }
 { "type": "delta", "conversationId": "…", "runId": "…", "reset": true }
                                         // the next piece of the reply being generated: append it to the "replying"
@@ -6235,8 +6235,9 @@ text so far is not sent again; the posted message follows), and `GET /api/conver
 While a reply runs tools (Agents and runs, Tools in a reply) its `run` comes again whenever what it is doing changes, with
 `activity`: as a tool starts, the kind of its work — `"search"` (the chat history), `"file"`, `"time"`, `"web"` (the web search), `"ask"` (an errand),
 `"image"` (a picture being made) —, and `null` as soon as the model is called again (and once the reply ends, if a tool was the
-last thing shown) — but once a picture is stored, `"picture"` (made, the reply not posted yet) instead of that `null`, until the reply
-ends or another tool's kind replaces it: a reader keeps the picture's place. The Agent's owner gets
+last thing shown). A settled drawing says `"picture"` (stored) or `"picture_failed"` (ended without one) in place of
+that `null`. A reader keeps the picture's place until the reply arrives. A quiet, a missing activity or a reconnect
+cannot tell whether the drawing failed. An abandoned call may still finish storing a picture. The Agent's owner gets
 it with the Run (`running`), in its own conversation and in a group alike (where nothing else of the reply streams); in a
 group every other current member gets it with `agentId` and `"state": "replying"` — only while that is the Agent's state
 there. Only the kind: never which tool, its words, its input or what it gave. A frame without `activity` says nothing of
@@ -7998,8 +7999,8 @@ re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata
   (`refused`, `unavailable`, `not_made`): its failed card alone, a fact for every reader, why for the owner alone; after a
   description held back or points short it posts nothing (its members would read an empty message) — and its owner alone is told
   why by a whisper of kind `picture` in that group (Whispers; IMG-14g, the owner's decision of 2026-12-08). While a picture is made the run's `activity` is `image`; once the picture is stored it is `picture` (made,
-  the reply not posted yet) instead of `null`, until the reply ends or another tool's kind replaces it — the same number of frames as
-  before, so nothing more is read for it (each run frame reads its audience once, `announceRun`).
+  the reply not posted yet), or `picture_failed` for a drawing that ended without one, until the reply ends or another
+  tool's kind replaces it.
 - **Later turns.** Only in the Agent's own conversation, the finished reply's private `toolCalls` keeps the description
   that passed the vault guard and went to the engine, the ordered `images` when supplied and either explicit
   value of `as_look`. A repeat may succeed without its own description ever being checked. Deleting the reply

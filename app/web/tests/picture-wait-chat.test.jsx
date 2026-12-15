@@ -36,9 +36,9 @@ afterEach(() => {
 /** The models answer of a site that draws pictures of `width` × `height` (`pictureSize`, the site's). */
 const drawing = (width, height) => ({ ...MODELS, picturesAvailable: true, picturePoints: "6", pictureModel: "画图模型", pictureVendor: "OpenAI", pictureSize: { width, height } });
 
-async function openChat(messages = BASE, models = MODELS, { run = null, api = {} } = {}) {
+async function openChat(messages = BASE, models = MODELS, { run = null, api = {}, reasoning = "none" } = {}) {
   const lastSeq = messages.reduce((max, m) => Math.max(max, m.seq), 0);
-  const record = agentOf(AG1, { model: { source: "site", id: "free-1" } });
+  const record = agentOf(AG1, { model: { source: "site", id: "free-1" }, reasoning });
   const app = await openApp({
     sync: () => syncOf([agentConv(A1, AG1, { lastSeq, readSeq: lastSeq })], messages, [...PRINCIPALS, agentPrincipal()]),
     handlers: { agents: () => ({ agents: [record] }), agent: () => record, run: () => ({ run }), models: () => models },
@@ -60,6 +60,71 @@ const stored = (seq) => list().querySelector(`li[data-msg="m${seq}"]`);
 const runPush = (transport, fields = {}) => push(transport, { type: "run", conversationId: A1, run: runOf(R1, "running"), ...fields });
 
 describe("while a picture is drawn", () => {
+  it("a snapshot that already holds the acknowledgement leaves a buffered drawing in progress", () => {
+    const ack = wire(A1, 3, AG1, "a", { ack: true });
+    const held = M.applySync(M.initial(), syncOf([agentConv(A1, AG1, { lastSeq: 3 })], [...BASE, ack], [...PRINCIPALS, agentPrincipal()]));
+    const running = M.applyRun(held, A1, runOf(R1, "running"), { since: 2, activity: "image" });
+    expect(Boolean(running.runs[A1].posted)).toBe(false);
+  });
+
+  it.each(["live", "reconnected", "refreshed", "quiet"])("a reply that acknowledges, draws and thinks for a long time never shows a failed card while %s", async (way) => {
+    const models = { ...MODELS, siteModels: [{ ...MODELS.siteModels[0], reasoning: ["max"] }] };
+    const { transport, layer } = await openChat(BASE, models, { reasoning: "max" });
+    const delta = (fields) => push(transport, { type: "delta", conversationId: A1, runId: R1, ...fields });
+    // The order on the owner's socket (service tests/image-tool.test.ts). An acknowledgement replaces the draft,
+    // never the reply in progress. The same bubble survives the message and the entire second round of thinking.
+    await runPush(transport, { run: runOf(R1, "queued") });
+    await runPush(transport);
+    await delta({ text: "a" });
+    const before = bubble();
+    const ack = wire(A1, 3, AG1, "a", { ack: true });
+    await push(transport, { type: "message", message: ack });
+    expect(bubble() === before).toBe(true);
+    await runPush(transport, { activity: "image" });
+    await elapse(24_000);
+    await runPush(transport, { activity: "image", progress: 0.5 });
+    expect(stage() !== null).toBe(true);
+    // A retry of the draft only drops its deltas. A run read knows nothing of live activity. A reconnect
+    // deliberately forgets it, then reads the same running run again. None says the tool failed.
+    const read = vi.fn(() => ({ run: runOf(R1, "running") }));
+    transport.handlers.run = read;
+    if (way === "reconnected") {
+      transport.handlers.sync = () => syncOf([agentConv(A1, AG1, { lastSeq: 3, readSeq: 3 })], [...BASE, ack], [...PRINCIPALS, agentPrincipal()]);
+      await act(() => layer.pause());
+      await act(() => layer.resume());
+      await flush();
+      expect(transport.sockets.length).toBe(2);
+      expect(read.mock.calls.length).toBe(1);
+    } else if (way === "refreshed") {
+      const held = transport.handlers.agent();
+      transport.handlers.agent = () => ({ ...held, modelUsable: !held.modelUsable });
+      await push(transport, { type: "agent", id: AG1 });
+      await flush();
+      expect(read.mock.calls.length).toBe(1);
+      expect(stage() !== null).toBe(true);
+    } else if (way === "quiet") {
+      await delta({ reset: true });
+      expect(stage() !== null).toBe(true);
+      await runPush(transport);
+      await runPush(transport, { activity: null });
+    }
+    expect(box().hasAttribute("data-failed")).toBe(false);
+    await elapse(24_700);
+    await runPush(transport, { activity: "picture" });
+    await delta({ reasoning: "c" });
+    await elapse(34_300);
+    expect(box().hasAttribute("data-failed")).toBe(false);
+    expect(told(loaders[0]).includes("fail")).toBe(false);
+    await delta({ text: "b" });
+    await elapse(1000);
+    const message = wire(A1, 4, AG1, "b", { attachment: still(4) });
+    await push(transport, { type: "message", message });
+    await push(transport, { type: "message", message });
+    await runPush(transport, { run: runOf(R1, "done") });
+    expect(stored(4).querySelector("figure.attachment-image") !== null).toBe(true);
+    expect(loaders.some((loader) => told(loader).includes("fail"))).toBe(false);
+  });
+
   it("the box shows after a second of drawing with its stage line, says when it takes longer, stays failed when the drawing ends without `picture`, and a picture that lands anyway takes its place and develops in a loader of its own", async () => {
     const { transport } = await openChat();
     await runPush(transport);
@@ -104,9 +169,9 @@ describe("while a picture is drawn", () => {
     await elapse(35_000);
     expect(drawnFor()).toBe(" 1 分 05 秒");
     expect(list().querySelector(".picture-stage .ati-root").dataset.label).toBe("比平时久一点，还在画");
-    // The drawing is over and the run does not say `picture` (the run's push says no tool runs: the model writes again): no stage any
-    // more; the loader is told it failed (its dots fall back, 没画成) and the box stays — the failed card, read in place by its own name.
-    await runPush(transport, { activity: null });
+    // The tool said it ended without a picture. The loader is told it failed (its dots fall back, 没画成)
+    // and the box stays — the failed card, read in place by its own name.
+    await runPush(transport, { activity: "picture_failed" });
     expect(stage()).toBeNull();
     expect(told(drawing)).toEqual(["start", "fail"]);
     expect(bubble().querySelector(".bubble").textContent.trim()).toBe("正在回复…");
@@ -222,7 +287,7 @@ describe("while a picture is drawn", () => {
     await runPush(transport);
     await runPush(transport, { activity: "image" });
     await elapse(8000);
-    await runPush(transport, { activity: null });
+    await runPush(transport, { activity: "picture_failed" });
     const [drawing] = loaders;
     // The Agent writes its words under the failed card.
     await push(transport, { type: "delta", conversationId: A1, runId: R1, text: "这张没画成。" });
@@ -290,7 +355,7 @@ describe("while a picture is drawn", () => {
     await elapse(5000);
     expect(box()).not.toBeNull();
     await goContacts();
-    await runPush(transport, { activity: null });
+    await runPush(transport, { activity: "picture_failed" });
     // (Leaving the chat let go of the drawing's loader: nothing kept it.)
     expect(loaders[0].destroyed).toBe(true);
     await goChats();
@@ -500,7 +565,7 @@ describe("重新生成 on the failed card", () => {
     await runPush(transport);
     await runPush(transport, { activity: "image" });
     await elapse(2000);
-    await runPush(transport, { activity: null });
+    await runPush(transport, { activity: "picture_failed" });
     // My own Agent's card: made with it (so the stored reply carries the same card on), but shut while the reply is written.
     const live = box().querySelector(".picture-loader");
     expect(typeof loaders.at(-1).options.onRetry).toBe("function");

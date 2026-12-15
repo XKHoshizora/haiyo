@@ -109,6 +109,8 @@ describe("a picture drawn in a group", () => {
     expect(boxIn(row("小助手"))).not.toBeNull();
     expect(row("小助手").querySelector("button")?.textContent).toContain("停止生成");
     await mine({ activity: null });
+    expect(told(loaders[0])).toEqual(["start"]);
+    await mine({ activity: "picture_failed" });
     expect(told(loaders[0])).toEqual(["start", "fail"]);
     await elapse(30_000);
     expect(boxIn(row("小助手")).hasAttribute("data-failed")).toBe(true);

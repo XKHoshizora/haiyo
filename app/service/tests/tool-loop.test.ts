@@ -1695,12 +1695,12 @@ describe("a picture's status (pictures in chat): once a picture is stored the ru
     expect(fake.posted.map((p) => p.text)).toEqual(["画好了。"]);
   });
 
-  it("a call that made no picture (refused, failed, the owner's note only) goes quiet as any tool's end: `image`, then null", async () => {
+  it("a call that made no picture says so before the model answers, even when it carries only the owner's note", async () => {
     for (const outcome of [refused, { output: { error: "画图暂时用不了。" } }]) {
       const gateway = scriptedGateway().callTools([{ name: "generate_image", input: { prompt: "一只淋雨的橘猫" } }]).reply("这张没画成。");
       const fake = drawing(async () => outcome);
       await runOn(fake, gateway);
-      expect(fake.activities).toEqual(["image", null]);
+      expect(fake.activities).toEqual(["image", "picture_failed"]);
     }
   });
 
