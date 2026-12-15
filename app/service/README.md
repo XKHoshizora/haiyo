@@ -6167,6 +6167,7 @@ Clients must ignore fields and events they do not know: later batches add more.
                                         // | "time" | "web" | "ask" | "image" — what the tool now running does — or null once
                                         // the model writes again; "picture" once a picture is stored (below)
 { "type": "delta", "conversationId": "…", "runId": "…", "text"?: "…", "reasoning"?: "…" }
+{ "type": "delta", "conversationId": "…", "runId": "…", "reset": true }
                                         // the next piece of the reply being generated: append it to the "replying"
                                         // bubble; the posted `message` replaces the bubble
 { "type": "read", "conversationId": "…", "principalId": "…", "seq": 41 }   // direct chats (either side); in your
@@ -6176,6 +6177,7 @@ Clients must ignore fields and events they do not know: later batches add more.
 { "type": "pong" }                      // answer to your { "type": "ping" }
 ```
 
+A `delta` with `reset` clears the text and reasoning shown for that running reply. Its replacement starts on the same run.
 In an Agent's own conversation `run` and `delta` go to the Agent's owner only, in order with that conversation's other
 pushes (`running` after your message, every `delta` before the reply's `message`, the `message` before `done`). Once a
 pause or delete of the Agent has answered, no further `delta` of the reply it interrupted is sent (its `cancelled`

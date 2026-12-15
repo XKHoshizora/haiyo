@@ -1583,6 +1583,18 @@ describe("a picture's status (pictures in chat): once a picture is stored the ru
   /** The offer of a reply that may draw: its kinds as tools/index.ts names them, and the picture tool answering its own repeats. */
   const drawing = (tool: FakeOptions["tool"]) =>
     fakePort({ tools: [DRAW, SEARCH], toolRun: { kinds: { generate_image: "image", search: "search" }, repeatsToTool: ["generate_image"] }, tool });
+  const copied = "[图片：你画的一张图]";
+
+  it("clears the first draft on the owner's screen before sending any of the second", async () => {
+    const fake = drawing(async () => stored);
+    await runOn(fake, scriptedGateway().reply(`first${copied}`, { chunkSize: 1 }).reply("second"));
+    const reset = fake.deltas.findIndex((d) => d.reset);
+    expect(reset).toBeGreaterThan(0);
+    expect(fake.deltas.slice(0, reset).some((d) => d.text)).toBe(true);
+    expect(fake.deltas.slice(reset + 1).map((d) => d.text ?? "").join("") === "second").toBe(true);
+    expect(fake.acks.length).toBe(0);
+  });
+
   /** What the picture tool answers when it stored a picture (port-impl.ts `tool`: the outcome carries it), and when it did not. */
   const stored: ToolOutcome = { output: { picture: "〔f1〕", note: "图已画好。" }, carries: true };
 

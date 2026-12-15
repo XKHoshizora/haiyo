@@ -291,6 +291,8 @@ export class RunNotRunning extends Error {
 export interface Delta {
   text?: string;
   reasoning?: string;
+  /** Sent alone, in order, when a draft is replaced without posting an acknowledgement. The run goes on. */
+  reset?: true;
 }
 
 /**

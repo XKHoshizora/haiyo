@@ -45,7 +45,7 @@ const isHighSurrogate = (code: number): boolean => code >= 0xd800 && code <= 0xd
 export class ReplyStream {
   text = "";
   reasoning = "";
-  private pending: Required<Delta> = { text: "", reasoning: "" };
+  private pending = { text: "", reasoning: "" };
   private timer: NodeJS.Timeout | null = null;
   private lastSent = Number.NEGATIVE_INFINITY;
   /** The text as cleaned, piece by piece (what the pushes are cut from). */
@@ -173,7 +173,7 @@ export class ReplyStream {
     this.flush();
   }
 
-  /** What was said so far was posted on its own: the reply starts again, its text and reasoning empty, nothing held back. */
+  /** What was said so far was posted on its own or discarded: the reply starts again with nothing held back. */
   restart(): void {
     this.discard();
     this.text = "";

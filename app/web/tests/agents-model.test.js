@@ -118,6 +118,18 @@ describe("a reply's stream (Review Focus 1 and 2)", () => {
     expect(s.conversations[A1].position).toBe(2);
   });
 
+  it("drops both parts of a discarded draft and accepts the replacement on the same running reply", () => {
+    const start = STEPS.running(loaded());
+    const reset = { conversationId: A1, runId: R1, reset: true };
+    const piece = "a".repeat(M.STREAM_CHARS + 1);
+    const first = M.applyDelta(start, { conversationId: A1, runId: R1, text: piece, reasoning: piece });
+    expect(M.applyDelta(first, { ...reset, runId: STRAY }) === first).toBe(true);
+    const cleared = M.applyDelta(first, reset);
+    expect(cleared.streams[R1] === undefined).toBe(true);
+    expect(cleared.runs === first.runs).toBe(true);
+    expect(STEPS.d2(cleared).streams[R1]).toEqual(STEPS.d2(start).streams[R1]);
+  });
+
   it("keeps the first 20 000 characters of a reply being written, and of its thinking; what comes after is dropped", () => {
     expect(M.STREAM_CHARS).toBe(20000);
     let s = M.applyRun(loaded(), A1, runOf(R1, "running"));

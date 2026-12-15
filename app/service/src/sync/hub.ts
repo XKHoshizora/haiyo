@@ -1,7 +1,7 @@
 import type { WebSocket } from "@fastify/websocket";
 import type { FastifyBaseLogger } from "fastify";
 import { runAudience, toldSlotOf, type GroupRunState, type RunAudience, type WireRun } from "../agents/runs.ts";
-import type { Activity } from "../agents/runtime/port.ts";
+import type { Activity, Delta } from "../agents/runtime/port.ts";
 import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import { currentMemberIds, currentMembership, peekConversation } from "../conversations/store.ts";
@@ -81,7 +81,7 @@ export type PushEvent =
   // A group: to the Agent's owner, and what every other current member is told of it.
   | { type: "run"; conversationId: string; agentId: string; run: WireRun; activity?: Activity | null; progress?: number }
   | { type: "run"; conversationId: string; agentId: string; state: GroupRunState; activity?: Activity | null; progress?: number }
-  | { type: "delta"; conversationId: string; runId: string; text?: string; reasoning?: string }
+  | ({ type: "delta"; conversationId: string; runId: string } & Delta)
   | { type: "read"; conversationId: string; principalId: string; seq: number }
   // A whisper of yours, made or changed (answered, expired): to its owner only.
   | { type: "whisper"; whisper: WireWhisper }
@@ -445,7 +445,7 @@ export class Hub {
     ownerId: string,
     conversationId: string,
     runId: string,
-    delta: { text?: string; reasoning?: string },
+    delta: Delta,
     wanted?: () => boolean,
   ): void {
     const event: PushEvent = { type: "delta", conversationId, runId, ...delta };

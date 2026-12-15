@@ -1062,7 +1062,11 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
           const next = holdTokens([system, ...texts, toolsText, ...(steps.length ? [JSON.stringify(steps)] : [])], bounds.contextTokens, prepared.call.maxOutputTokens);
           if (await extend(next + TOOL_PREAMBLE_TOKENS, "redraft") === "ok") {
             correction = { step: steps.length, system };
+            // An acknowledgement's message takes the place of what the owner has already seen. Here no
+            // message is posted. Drop the unsent pieces and tell the same sockets, in order with the
+            // pieces already sent, to forget this draft before any of the next one reaches them.
             out.restart();
+            port.emit(run, { reset: true });
             continue;
           }
         }

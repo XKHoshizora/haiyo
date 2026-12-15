@@ -2159,9 +2159,12 @@ function streamedUpTo(kept, added, wasCut) {
  * `cut` / `reasoningCut` (only when true) say that more came and was dropped. A delta that changes nothing that is
  * kept returns the same state.
  */
-export function applyDelta(state, { conversationId, runId, text, reasoning } = {}) {
+export function applyDelta(state, { conversationId, runId, text, reasoning, reset } = {}) {
   const run = state.runs[conversationId];
   if (!run || run.id !== runId || run.status !== "running" || run.posted || run.joined || run.unknown) return state;
+  // A replacement draft, unlike an acknowledgement, has no message to clear the bubble. Both the words
+  // and thinking (including their length limits) start afresh. The run still accepts the very next piece.
+  if (reset === true) return state.streams[runId] ? { ...state, streams: without(state.streams, runId) } : state;
   const addText = typeof text === "string" ? text : "";
   const addReasoning = typeof reasoning === "string" ? reasoning : "";
   if (!addText && !addReasoning) return state;
