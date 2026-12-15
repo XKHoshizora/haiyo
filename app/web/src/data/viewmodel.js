@@ -179,7 +179,36 @@ const pictureOf = (m) => {
  * (`ALBUM_MAX`: no count of their own). Empty for every other message.
  */
 const replyFilesOf = (m) =>
-  m.kind === "text" && Array.isArray(m.files) ? m.files.filter((a) => isFile(a) && !a.inline).slice(0, ALBUM_MAX).map(attachmentView) : [];
+  m.kind === "text" && Array.isArray(m.files)
+    ? m.files
+        .filter((a) => isFile(a) && !a.inline)
+        .slice(0, ALBUM_MAX)
+        .map((a) => {
+          const preview = tablePreviewOf(a.preview);
+          return preview ? { ...attachmentView(a), preview } : attachmentView(a);
+        })
+    : [];
+
+/** The most rows and columns a preview shows (the service sends at most these: attachments/making/table.ts `previewOf`). */
+const PREVIEW_ROWS = 5;
+const PREVIEW_COLUMNS = 6;
+const strings = (v) => Array.isArray(v) && v.every((s) => typeof s === "string");
+/**
+ * A table an Agent's reply made (design 2026-12-16 §3: the wire's `files[].preview`): its first rows, already as they show, and how many
+ * rows and columns it has — `{columns, rows, rowCount, columnCount}`; null for none or anything else.
+ */
+function tablePreviewOf(p) {
+  if (!p || typeof p !== "object" || !strings(p.columns) || !Array.isArray(p.rows) || !p.rows.every(strings)) return null;
+  if (!Number.isSafeInteger(p.rowCount) || !Number.isSafeInteger(p.columnCount) || p.rowCount < 0 || p.columnCount < 0) return null;
+  if (p.columns.length === 0) return null;
+  const width = Math.min(p.columns.length, PREVIEW_COLUMNS);
+  return {
+    columns: p.columns.slice(0, width),
+    rows: p.rows.slice(0, PREVIEW_ROWS).map((row) => Array.from({ length: width }, (_, i) => row[i] ?? "")),
+    rowCount: p.rowCount,
+    columnCount: p.columnCount,
+  };
+}
 
 /**
  * The pictures a reply's picture was made from (the wire's `attachment.from`: those this reader can see, in the order the Agent used

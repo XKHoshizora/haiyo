@@ -79,3 +79,46 @@ describe("the views built from the wire", () => {
     expect(c.files.map((f) => f.name)).toEqual(["第1份.txt", "第2份.txt", "第3份.txt", "第4份.txt", "第5份.txt"]);
   });
 });
+
+// An Agent makes a real Excel file (design 2026-12-16 §3): the first rows of the table under its card, small, scrolling sideways inside
+// itself; and while it is made, the reply's status says 正在做表格….
+describe("a table an Agent's reply made", () => {
+  const preview = {
+    columns: ["供应商", "单价（元）", "运费（元）", "含运费（元）"],
+    rows: [["A公司", "12,000", "1,500", "13,500"], ["B公司", "12,300", "0", "12,300"]],
+    rowCount: 3,
+    columnCount: 4,
+  };
+  const xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+  it("shows its first rows under its card — titles, cells as the file shows them, numbers to the right — and how big it is", async () => {
+    await openChat([wire(A1, 1, ME_ID, "把三家报价做成表"), wire(A1, 2, AG1, "做好了。", { files: [{ ...file(1, "三家报价对比.xlsx", xlsx), preview }] })]);
+    const li = row(2);
+    const table = li.querySelector(".table-preview table");
+    expect([...table.querySelectorAll("th")].map((th) => th.textContent)).toEqual(preview.columns);
+    expect([...table.querySelectorAll("tbody tr")].map((tr) => [...tr.querySelectorAll("td")].map((td) => td.textContent))).toEqual(preview.rows);
+    expect([...table.querySelectorAll("tbody td")].map((td) => td.className)).toEqual(["", "cell-num", "cell-num", "cell-num", "", "cell-num", "cell-num", "cell-num"]);
+    expect([...table.querySelectorAll("th")].map((th) => th.className)).toEqual(["", "cell-num", "cell-num", "cell-num"]);
+    expect(li.querySelector(".table-preview figcaption").textContent).toBe("共 3 行 · 4 列");
+    // It scrolls by itself, named for a screen reader; the card above it is still the one link that downloads the file.
+    expect(li.querySelector(".table-preview-scroll").getAttribute("aria-label")).toBe("三家报价对比.xlsx 的前几行");
+    expect(li.querySelectorAll("a.file-card-link")).toHaveLength(1);
+    expect(li.querySelector("a.file-card-link").compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("a preview that is not one the service sends is not drawn; a file without one is the card alone", async () => {
+    const model = M.applyAgents(M.applySync(M.initial(), syncOf([agentConv(A1, AG1, { lastSeq: 2, readSeq: 2 })], [
+      wire(A1, 1, AG1, "a", { files: [{ ...file(1, "a.xlsx", xlsx), preview: { columns: "x", rows: [], rowCount: 1, columnCount: 1 } }, file(2, "b.md", "text/markdown")] }),
+      wire(A1, 2, AG1, "b", { files: [{ ...file(3, "c.xlsx", xlsx), preview: { ...preview, columns: [...preview.columns, "5", "6", "7"], rows: [...preview.rows, ...preview.rows, ...preview.rows] } }] }),
+    ], [...PRINCIPALS, agentPrincipal()])), [agentOf(AG1)]);
+    const [a, b] = toView(model, { now: Date.now() }).convs[A1].messages;
+    expect(a.files.map((f) => "preview" in f)).toEqual([false, false]);
+    // At most six columns of five rows, whatever comes.
+    expect([b.files[0].preview.columns.length, b.files[0].preview.rows.length, b.files[0].preview.rows[0].length]).toEqual([6, 5, 6]);
+  });
+
+  it("while it is made, the status line says 正在做表格…", async () => {
+    const { activityLine } = await import("../src/pages/AgentChatBits.jsx");
+    expect(activityLine("table")).toBe("正在做表格…");
+  });
+});

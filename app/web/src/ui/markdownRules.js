@@ -122,7 +122,7 @@ export const APP_CLASSES = new Set(
   rail-bottom rail-icon rail-item rail-me rail-nav readonly reason receipt rel-rows remark-real remark-rows reply-chip reply-points row row-actions row-body
   row-name row-preview row-sub row-top rows rows-empty rows-label rows-note rows-setting screen screen-bar screen-body screen-human search send
   settings-me share-items side side-body side-col side-head side-hero side-list slim social-checklist spacer sr-only stack-actions steps
-  sync-added sync-failed sync-name sync-others sync-rows sync-tags sync-tools
+  sync-added sync-failed sync-name sync-others sync-rows sync-tags sync-tools table-preview table-preview-scroll cell-num
   tag tag-muted tag-ok tag-pending tag-row tag-solid tag-warn task-controls task-list-item text-link theirs thinking
   thinking-text toast toast-region typed up upload-progress vis-banner
   memory-card memory-chip memory-detail memory-foot memory-hint memory-lines memory-merged msg-memory

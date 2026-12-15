@@ -11,6 +11,7 @@ import { failureText, retryHopeless } from "../data/uploadErrors.js";
 import { Avatar, Btn, ExternalMark, Tag, TextLink } from "../ui/primitives.jsx";
 import { MediaBody } from "../ui/MediaBody.jsx";
 import { FileCard } from "../ui/FileCard.jsx";
+import { TablePreview } from "../ui/TablePreview.jsx";
 import { DiagramFrom, SvgFile, TextWithDiagrams } from "../ui/DiagramBlock.jsx";
 import { isSvgName } from "../ui/diagramSource.js";
 import { useGrowDuring, useGrowOnSize } from "../ui/useGrowOnSize.js";
@@ -321,13 +322,14 @@ function Body({ msg, conv, agent, onJump, arrives = null, redrawing = false }) {
     );
   else if (agent && msg.pictureFailed) picture = <FailedPicture msg={msg} conv={conv} arrives={arrives} redrawing={redrawing} />;
   // The files it wrote and sent with the reply (`msg.files`; `send_file`): a card each under its words, each downloading under its own
-  // name, as an album's files are — and no empty bubble for files alone.
+  // name, as an album's files are — a table it made with its first rows under its card — and no empty bubble for files alone.
   const files =
     agent && msg.files ? (
       <ul className="album-files">
         {msg.files.map((item) => (
           <li key={item.id}>
             <FileCard name={item.name} size={item.size} mime={item.mime} url={item.url} />
+            {item.preview && <TablePreview preview={item.preview} name={item.name} />}
           </li>
         ))}
       </ul>
