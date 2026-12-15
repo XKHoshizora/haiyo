@@ -103,6 +103,26 @@ function watchToasts() {
 }
 
 describe("starting a group", () => {
+  it("opened before the first sync has answered, it says it is reading, never 请先添加好友或创建 Agent: the friends come in when it answers", async () => {
+    // (Opened at once on a slow start, it told a person with friends and Agents to add some first.)
+    const first = deferred();
+    await openApp({ sync: () => first.promise, social: social() });
+    await openMenuItem("发起群聊");
+    expect(dialog().textContent).toContain("正在读取…");
+    expect(dialog().textContent).not.toContain("请先添加好友或创建 Agent。");
+    first.resolve(baseSync());
+    await flush();
+    expect(dialog().textContent).not.toContain("正在读取…");
+    expect(within(dialog()).getByText("小安", { selector: "label span" })).toBeTruthy();
+  });
+
+  it("with nobody to pick once it has answered, it says to add a friend or make an Agent first", async () => {
+    await openApp({ sync: baseSync });
+    await openMenuItem("发起群聊");
+    expect(dialog().textContent).toContain("请先添加好友或创建 Agent。");
+    expect(dialog().textContent).not.toContain("正在读取…");
+  });
+
   it("offers my friends (never someone with a block in either direction), filtered by the search box", async () => {
     await openApp({ sync: baseSync, social: social() });
     await openMenuItem("发起群聊");

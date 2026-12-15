@@ -128,7 +128,8 @@ export function NewGroupModal({ initialAgent, onClose }) {
         {problem && <p className="field-msg" role="alert">{problem}</p>}
         <fieldset className="checks" disabled={busy !== null}>
           <legend>已选 {chosen.length} 位</legend>
-          {options.size === 0 && <p className="muted">请先添加好友或创建 Agent。</p>}
+          {/* (Before the first sync has answered my friends and Agents are not known yet: reading, not an empty address book.) */}
+          {options.size === 0 && (state.loaded ? <p className="muted">请先添加好友或创建 Agent。</p> : <p className="muted" role="status">正在读取…</p>)}
           {options.size > 0 && !shown.length && <p className="muted">换个名字或账号试试。</p>}
           {shown.map((p) => (
             <label key={p.id}>
