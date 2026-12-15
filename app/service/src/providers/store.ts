@@ -299,7 +299,10 @@ function mergeModel(given: ModelPatch, stored: ProviderModel | undefined): Provi
     pdf: given.pdf,
     reasoning: given.reasoning,
     contextTokens: given.contextTokens,
-    reasoningLevels: given.reasoningLevels,
+    // Older pickers could send only positive levels. An edit in one must not erase explicit
+    // evidence that off is supported. Clearing the override altogether still restores automatic.
+    reasoningLevels: given.reasoningLevels && stored?.reasoningLevels?.includes("none") && !given.reasoningLevels.includes("none")
+      ? ["none", ...given.reasoningLevels] : given.reasoningLevels,
     // A model given without `tools` keeps what its owner said before.
     tools: given.tools ?? stored?.tools,
     ...choice,
