@@ -192,6 +192,25 @@ describe("the opening's request", () => {
     expect([all.includes("CANARY_QUOTED"), all.includes("我们再看"), all.includes("QUOTED_IN_INSTRUCTION")]).toEqual([false, true, true]);
   });
 
+  it("a 备注名 of the owner's — in an earlier message of A's, in a reply of X's, in a listed note — reaches the opening as the real name", async () => {
+    const r = rig();
+    const a = await signUp(app, "Rm");
+    const b = await signUp(app, "Rmb");
+    const e = await drafting(a, b);
+    const third = await signUp(app, "Rmc");
+    await db.query("update principals set display_name = '王建国' where id = $1", [third.id]);
+    await db.query("update principals set display_name = '贝贝' where id = $1", [b.id]);
+    await db.query("insert into contact_remarks (owner_id, target_id, remark) values ($1, $2, '小胖'), ($1, $3, '老板娘')", [a.id, third.id, b.id]);
+    await markSince("2000-01-01T00:00:00Z");
+    await say(e.own, a.id, { text: "我跟小胖说过爬山的事了，老板娘也知道" });
+    await say(e.own, e.x, { text: "好的，小胖那边我记下了。" });
+    await note(e, "小胖喜欢早起", { how: "use" });
+    await instruct(e, "去跟对方说一声，我们周六见。");
+    const all = sent(await runOpening(r));
+    expect([all.includes("小胖"), all.includes("老板娘")]).toEqual([false, false]);
+    for (const present of ["我跟王建国说过爬山的事了，贝贝也知道", "好的，王建国那边我记下了。", "王建国喜欢早起"]) expect([present, all.includes(present)]).toEqual([present, true]);
+  });
+
   it("the history is cut at openingWeight (4 000), the newest kept", async () => {
     const r = rig();
     const e = await drafting(await signUp(app, "Wt"));
