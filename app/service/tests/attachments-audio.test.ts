@@ -12,13 +12,26 @@ describe("the duration that admits a clip", () => {
     expect(audioSeconds("audio/wav", b)).toBeNull();
   });
 
-  it("normalises the sniffed M4A brand and finds either movie clock after the media", async () => {
+  it("normalises the sniffed M4A brand and reads either version of the sound track clock after the media", async () => {
     for (const version of [0, 1]) {
-      const b = memo(900, version);
+      const b = memo(37, version, ["vide", "soun"]);
       expect((await sniff(b.subarray(0, 4096))).mime).toBe("audio/mp4");
-      expect(audioSeconds("audio/mp4", b)).toBe(900);
+      expect(audioSeconds("audio/mp4", b)).toBe(37);
       expect(audioSeconds("audio/mp4", b.subarray(0, -1))).toBeNull();
     }
+  });
+
+  it("neither a movie clock nor a clock from another track can time the recording", () => {
+    expect(audioSeconds("audio/mp4", memo(37, 0, []))).toBeNull();
+    expect(audioSeconds("audio/mp4", memo(37, 0, ["vide"]))).toBeNull();
+    for (const offset of [12, 16]) {
+      const b = memo(37, 0, ["vide", "soun"]);
+      b.writeUInt32BE(0, b.lastIndexOf("mdhd") + 4 + offset);
+      expect(audioSeconds("audio/mp4", b)).toBeNull();
+    }
+    const missing = memo(37, 0, ["soun", "vide"]);
+    missing.write("free", missing.indexOf("mdhd"));
+    expect(audioSeconds("audio/mp4", missing)).toBeNull();
   });
 
   it("uses the frame count of Xing and VBRI and checks a constant bitrate through the last frame", () => {

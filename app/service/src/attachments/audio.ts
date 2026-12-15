@@ -1,5 +1,5 @@
 /**
- * Uploads stream past the sniffer. The movie clock and the final granule can be at the other end of
+ * Uploads stream past the sniffer. The track clock and the final granule can be at the other end of
  * the file, so read them from the very bytes we would hand to the adapter, after the call's byte
  * check. No second download, no decoder and no search through a media payload for a likely header.
  * A bad length or a clock we don't recognise leaves the sender with the ordinary file label.
@@ -39,29 +39,35 @@ function wave(b: Buffer): number | null {
   return null;
 }
 
-/** Walk just the top level and moov. A large mdat costs one header even with the clock at the end. */
-function movie(b: Buffer): number | null {
-  function clock(p: number, end: number, inside: boolean): number | null {
-    for (let i = 0; p + 8 <= end && i < 256; i++) {
-      const kind = tag(b, p + 4);
-      const n = b.readUInt32BE(p);
-      const start = p + (n === 1 ? 16 : 8);
-      if (start > end) return null;
-      const next = n === 0 ? end : p + (n === 1 ? Number(b.readBigUInt64BE(p + 8)) : n);
-      if (next < start || next > end) return null;
-      if (!inside && kind === "moov") return clock(start, next, true);
-      if (inside && kind === "mvhd") {
-        const v = b[start];
-        if ((v !== 0 && v !== 1) || start + (v ? 32 : 20) > next) return null;
-        const scale = b.readUInt32BE(start + (v ? 20 : 12));
-        const ticks = v ? Number(b.readBigUInt64BE(start + 24)) : b.readUInt32BE(start + 16);
-        return scale && Number.isSafeInteger(ticks) && ticks !== 0xffffffff ? ticks / scale : null;
-      }
-      p = next;
-    }
-    return null;
+/** Only direct children, bounded by their parent. A large mdat costs one header even when
+ * the clock follows it, and bytes inside it can never stand in for a missing track. */
+function* boxes(b: Buffer, kind: string): Generator<Buffer> {
+  for (let p = 0, i = 0; p + 8 <= b.length && i < 256; i++) {
+    const n = b.readUInt32BE(p);
+    const start = p + (n === 1 ? 16 : 8);
+    if (start > b.length) return;
+    const next = n === 0 ? b.length : p + (n === 1 ? Number(b.readBigUInt64BE(p + 8)) : n);
+    if (next < start || next > b.length) return;
+    if (tag(b, p + 4) === kind) yield b.subarray(start, next);
+    p = next;
   }
-  return clock(0, b.length, false);
+}
+
+/** The M4A brand and the movie's own duration say nothing about whether there is sound.
+ * Use the first sound track with a clock of its own. The handler and clock can come in
+ * either order, but must describe the very same media, even in a movie with other tracks. */
+function movie(b: Buffer): number | null {
+  for (const moov of boxes(b, "moov")) for (const track of boxes(moov, "trak")) for (const media of boxes(track, "mdia")) {
+    const [handler] = boxes(media, "hdlr");
+    if (!handler || tag(handler, 8) !== "soun") continue;
+    const [clock] = boxes(media, "mdhd");
+    const v = clock?.[0];
+    if (!clock || (v !== 0 && v !== 1) || clock.length < (v ? 32 : 20)) continue;
+    const scale = clock.readUInt32BE(v ? 20 : 12);
+    const ticks = v ? Number(clock.readBigUInt64BE(24)) : clock.readUInt32BE(16);
+    if (scale && ticks > 0 && Number.isSafeInteger(ticks) && (v || ticks !== 0xffffffff)) return ticks / scale;
+  }
+  return null;
 }
 
 const MPEG1 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];

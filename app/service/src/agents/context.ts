@@ -1700,6 +1700,8 @@ export async function buildContext(
       const got = await read(found.blobKey, found.size);
       if (!got?.complete || got.data.length !== found.size) return omit("read_failed");
       const seconds = audioSeconds(mime, got.data);
+      // An M4A brand alone never established that this file contains a timed audio track.
+      if (mime === "audio/mp4" && seconds === null) return omit("audio_format");
       if (seconds === null || seconds > rule.seconds) return omit("audio_length");
       const windowTokens = Math.ceil(seconds * rule.window);
       const billableTokens = Math.ceil(seconds * rule.billable);

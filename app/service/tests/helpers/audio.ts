@@ -24,10 +24,22 @@ function box(type: string, data: Buffer): Buffer {
   return Buffer.concat([head, data]);
 }
 
-export function memo(seconds: number, version = 0): Buffer {
-  const b = Buffer.alloc(112);
-  b[0] = version;
-  b.writeUInt32BE(1000, version ? 20 : 12);
-  b.writeUInt32BE(seconds * 1000, version ? 28 : 16);
-  return Buffer.concat([box("ftyp", Buffer.from("M4A     M4A ")), box("mdat", Buffer.alloc(100_000)), box("moov", box("mvhd", b))]);
+/** The movie lasts fifteen minutes regardless of the recording. A reader taking its
+ * duration from the movie or from a neighbouring video track must get the wrong answer. */
+export function memo(seconds: number, version = 0, handlers = ["soun"]): Buffer {
+  function clock(duration: number, scale: number) {
+    const b = Buffer.alloc(112);
+    b[0] = version;
+    b.writeUInt32BE(scale, version ? 20 : 12);
+    b.writeUInt32BE(duration * scale, version ? 28 : 16);
+    return b;
+  }
+  const tracks = handlers.map((kind) => {
+    const handler = Buffer.alloc(24);
+    handler.write(kind, 8);
+    const media = box("mdhd", clock(kind === "soun" ? seconds : 900, 48000));
+    return box("trak", box("mdia", Buffer.concat([media, box("hdlr", handler)])));
+  });
+  const movie = box("moov", Buffer.concat([box("mvhd", clock(900, 1000)), ...tracks]));
+  return Buffer.concat([box("ftyp", Buffer.from("M4A     M4A ")), box("mdat", Buffer.alloc(100_000)), movie]);
 }

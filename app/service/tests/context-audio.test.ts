@@ -49,6 +49,12 @@ describe("who can send audio to the model", () => {
     expect((await plan(true, "gemini", "audio/mp4", b, b.length, 30000)).tokens).toEqual([28800, 28800]);
   });
 
+  it("an M4A without a timed audio track stays a file name and gives the sender the format reason", async () => {
+    for (const b of [memo(900, 0, []), memo(900, 0, ["vide"]), memo(0)]) {
+      expect(await plan(true, "gemini", "audio/mp4", b, b.length, 30000)).toMatchObject({ reason: "audio_format", label: true, tokens: [] });
+    }
+  });
+
   it("the shared byte ceiling is checked before reading and the Responses clip limit is inclusive", async () => {
     expect(await plan(true, "gemini", "audio/wav", wave(1), CALL_ATTACHMENT_MAX_BYTES + 1)).toMatchObject({ reads: 0, reason: "audio_size" });
     expect((await plan(true, "openai_responses", "audio/mp4", memo(1200))).tokens).toEqual([12000, 24000]);
