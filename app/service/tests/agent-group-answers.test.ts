@@ -129,7 +129,7 @@ it.each(["off", "on"] as const)("a waiting answer to another Agent can fall away
     judge.answer(() => ({ closing: 1, "addressed_*": 0, "adds_*": 0.94 }));
     await answer(id, ids[1]!);
     expect(await app.friends.tick()).toBe(0);
-    const checks = judge.calls.slice(before).filter((r) => r.questions.length === 1);
+    const checks = judge.calls.slice(before).filter((r) => r.questions.length === 1 && r.questions[0]!.key.startsWith("adds_"));
     expect(checks.length).toBe(1);
     const state = JSON.parse(checks[0]!.state);
     expect(state.latest.kind === "Agent" && state.latest.text === question).toBe(true);
@@ -207,7 +207,7 @@ it.each([3, 9])("a question to everybody gives each candidate one answer and nev
   expect(keys.filter((k) => k === "hush" || k === "closing")).toEqual(["hush", "closing"]);
   expect(keys).toHaveLength(Math.min(6, size) * 2 + 2);
   expect(await waiting(id)).toEqual(ids.slice(0, 6));
-  judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, adds_waiting: 1, "addressed_*": 0 }));
   for (const speaker of ids.slice(0, 6)) {
     await answer(id, speaker);
     const system = gateway.calls.at(-1)!.system;
@@ -222,11 +222,12 @@ it("an answer asking the third member puts that member next and a later question
   const { id, owner, ids, members } = await makeGroup(3);
   judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, "addressed_*": 1 }));
   await say(owner, id, "大家怎么看？");
-  judge.answer(() => ({ closing: 0, "adds_*": 0, addressed_0: 1, addressed_1: 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, adds_waiting: 1, addressed_0: 1, addressed_1: 0 }));
+  const before = judge.calls.length;
   await answer(id, ids[0]!, `@${members[2]!.handle} 你觉得呢？`);
-  expect(judge.calls.at(-2)!.questions[0]!.instructions.includes(members[2]!.name)).toBe(true);
+  expect(judge.calls[before]!.questions[0]!.instructions.includes(members[2]!.name)).toBe(true);
   expect(await waiting(id)).toEqual([ids[2], ids[1]]);
-  judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, adds_waiting: 1, "addressed_*": 0 }));
   await answer(id, ids[2]!);
   await answer(id, ids[1]!);
   const turns = await db.query("select triggered_by, group_cause ->> 'writer' as writer from agent_runs where conversation_id = $1 order by created_at", [id]);
@@ -355,7 +356,7 @@ it("the far fuse lets the 199th Agent line through and stops at exactly 200 unti
   await say(owner, id, "大家怎么看？");
   await earlier(id, ids[2]!, 198);
   expect((await api(app, owner, "PATCH", `/api/agent-groups/${id}`, { title: "闲聊" })).status).toBe(200);
-  judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, adds_waiting: 1, "addressed_*": 0 }));
   await answer(id, ids[0]!);
   const fused = async () => (await db.query("select 1 from messages where conversation_id = $1 and body ->> 'event' = 'agent_group_fused'", [id])).rowCount;
   expect(await fused()).toBe(0);
@@ -385,7 +386,7 @@ it("a greeting is answered one at a time and an Agent ending the exchange leaves
 // for every reply so the script cannot end the exchange by changing its mind on the last one.
 it("when the Agents thank everyone in turn the first one is not asked to thank everyone again", async () => {
   const { id, owner, ids } = await makeGroup(2);
-  judge.answer(() => ({ hush: 0, closing: 1, "addressed_*": 1, "adds_*": 0 }));
+  judge.answer(() => ({ hush: 0, closing: 1, "addressed_*": 1, "adds_*": 0, adds_waiting: 1 }));
   await say(owner, id, "谢谢大家");
   expect(await waiting(id)).toEqual(ids);
   for (const speaker of ids) await answer(id, speaker, "谢谢大家");
