@@ -204,6 +204,13 @@ export interface ProactiveConfig {
   /** Judgements asked for within an hour, at most, about one group and about the messages of one sender (scheduler.ts). */
   perGroupHour: number;
   perSenderHour: number;
+  /**
+   * The judgements that ask whether an Agent volunteers a reply: at most this share of the site's daily judge limit (`JUDGE.dailyLimit`),
+   * every group's together. A quarter: what errands' (0.3), friend chats' (0.2) and memory's (0.25) shares leave of it, so that however
+   * much is said in groups, the privacy guards of the first two still have theirs. Past it no Agent volunteers; whoever calls one is
+   * answered as ever.
+   */
+  judgeShare: number;
 }
 
 const probability = (fallback: number) => z.number().min(0).max(1).default(fallback);
@@ -228,6 +235,7 @@ const proactiveSchema = z.strictObject({
   fuse: defaulted({ perSeconds: positive(10, 3600), perHour: positive(30, 100_000) }),
   perGroupHour: positive(600, 100_000),
   perSenderHour: positive(300, 100_000),
+  judgeShare: probability(0.25),
 });
 
 /**
@@ -917,8 +925,7 @@ export interface FriendsConfig {
   startLeaseMs: number;
   /**
    * The friends' judge bucket (migration 114), a count of its own in `friend_judge_usage`, and — as an errand's call — in the site's one
-   * daily total `judge_usage` (review #7), so the site's `JUDGE.dailyLimit` holds over everyone's calls; memory's own share is read
-   * without the friends' part (memory/sort.ts). Per
+   * daily total `judge_usage` (review #7), so the site's `JUDGE.dailyLimit` holds over everyone's calls. Per
    * owner a site day: 1 500 calls (the default one number, 300 points, at about 0.85 points a free-tier turn is some 350 turns, each with
    * about four calls: a CONTINUE and the guard's). All owners together: `judgeShare` of `JUDGE.dailyLimit` (0.2: 8 000 a day of the
    * site's 40 000); START within that at most `startShare` of the site's limit (0.05: 2 000 a day), so idle Agents can never use the
@@ -1073,9 +1080,9 @@ export interface MemoryConfig {
    */
   judgePerOwnerDay: number;
   /**
-   * Memory's judgement requests are held to this share of the site's daily judge limit (`judge.dailyLimit`): once the site's judgements
-   * of the day have reached it, every memory check is skipped as "no answer" (each caller's own no-answer behaviour), so that memory never
-   * uses up what unasked replies need. Each owner's `judgePerOwnerDay` stays besides.
+   * Memory's judgement requests are held to this share of the site's daily judge limit (`judge.dailyLimit`), counted on memory's own
+   * requests, all owners' together: once they have reached it, every memory check is skipped as "no answer" (each caller's own no-answer
+   * behaviour). Each owner's `judgePerOwnerDay` stays besides.
    */
   judgeShare: number;
   /**

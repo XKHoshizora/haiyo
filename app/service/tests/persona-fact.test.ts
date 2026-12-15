@@ -104,7 +104,8 @@ async function clearBacklog() {
 const today = () => siteDay(new Date(), app.deps.config.siteTimezone);
 const setOwnerUsed = (ownerId: string, calls: number) =>
   db.query("insert into memory_judge_usage (owner_id, day, calls) values ($1, $2::date, $3) on conflict (owner_id, day) do update set calls = excluded.calls", [ownerId, today(), calls]);
-const setSiteUsed = (calls: number) => db.query("insert into judge_usage (day, calls) values ($1::date, $2) on conflict (day) do update set calls = excluded.calls", [today(), calls]);
+/** Somebody whose memory has judgements of its own today: with theirs the tests below reach memory's share of the site's day. */
+const elsewhere = async () => (await signUp(app, "pf_elsewhere")).id;
 const logged = () => lines.map((l) => JSON.parse(l) as Record<string, unknown>);
 
 describe("the persona aid's worker", () => {
@@ -370,7 +371,7 @@ describe("the persona aid's worker", () => {
     const half = (app.deps.config.memory.judgeShare * JUDGE.dailyLimit) / 2;
     expect(half).toBe(2500);
     const w = await world(`${FACT}${FACT2}`);
-    await setSiteUsed(half - 1);
+    await setOwnerUsed(await elsewhere(), half - 1);
     judge.answer(scoring({ [FACT]: 0.9 }));
     expect(await aid()).toBe(1);
     expect(asked()).toEqual([FACT]);
@@ -605,12 +606,13 @@ describe("why there is no answer, and what the aid does with it (round 1, A2)", 
 
     // The site's: what was answered before still makes its card.
     const c = await claimed(`${FACT}${ATTITUDE}${FACT2}`);
-    const site = answering(high(FACT), async (call) => void (call === 1 && (await setSiteUsed(app.deps.config.memory.judgeShare * JUDGE.dailyLimit))));
+    const others = await elsewhere();
+    const site = answering(high(FACT), async (call) => void (call === 1 && (await setOwnerUsed(others, app.deps.config.memory.judgeShare * JUDGE.dailyLimit))));
     expect(await run(site, c.agent)).toBe(1);
     expect([site.calls, await stamp(c.agent)]).toEqual([1, 1]);
     expect(await sentencesOf(c.conversationId)).toEqual([FACT]);
     expect(lastLine()).toMatchObject({ cards: 1, answered: true, cut: true });
-    await setSiteUsed(0);
+    await setOwnerUsed(others, 0);
 
     // A request sent that failed (fix 1, F3), whether its last channel failed or found no place after an earlier one was sent: the
     // read ends there, what was answered before keeps its card.

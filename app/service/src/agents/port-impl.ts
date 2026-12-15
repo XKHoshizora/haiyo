@@ -5952,7 +5952,7 @@ export class DbAgentPort implements AgentPort {
       if (!judge || signal.aborted || !await ending.affordable() || signal.aborted) return false;
       const current = await db.query("select 1 from agent_runs where id = $1 and status = 'done' and not stop_asked and xmin::text = $2", [run.id, revision]);
       if (!current.rowCount || signal.aborted) return false;
-      return unkeptPromise({ db, config, judge, log }, run.ownerId, {
+      return unkeptPromise({ db, config, judge, log }, {
         tools: ending.tools, owner: ending.owner, reply: posted.text, used,
       }, signal, () => signal.aborted, () => { record.promise.asked = true; });
     };

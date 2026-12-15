@@ -781,7 +781,9 @@ describe.each([false, true])("when the judgement model is not asked (memory %s)"
     expect((await db.query("select day::text as day, calls from judge_usage")).rows).toEqual([{ day, calls: 2 }]);
     expect(judge.calls).toHaveLength(2);
 
-    const capped = { judge: { ...JUDGE, dailyLimit: 2 } };
+    // (Their share the whole of it here: the day's limit is what stops them.)
+    const proactive = { ...app.deps.config.proactive, judgeShare: 1 };
+    const capped = { judge: { ...JUDGE, dailyLimit: 2 }, proactive };
     judge.answer(byName({ anna: 0.99 }));
     expect(await decide(w.g, await say(w.member, w.g, "三"), capped)).toEqual(noneTriggered());
     expect(await decide(w.g, await say(w.member, w.g, "四"), capped)).toEqual(noneTriggered());
@@ -790,8 +792,31 @@ describe.each([false, true])("when the judgement model is not asked (memory %s)"
     // The line is logged once per process and site day: only the first leg of this describe (memory off) sees it.
     if (!memory) expect(lines.filter((l) => l.metric === "judge_daily_limit")).toEqual([{ level: "info", metric: "judge_daily_limit" }]);
     // Above it again (the limit lowered): still once.
-    expect(await decide(w.g, await say(w.member, w.g, "五"), { judge: { ...JUDGE, dailyLimit: 1 } })).toEqual(noneTriggered());
+    expect(await decide(w.g, await say(w.member, w.g, "五"), { judge: { ...JUDGE, dailyLimit: 1 }, proactive })).toEqual(noneTriggered());
     if (!memory) expect(lines.filter((l) => l.metric === "judge_daily_limit")).toHaveLength(1);
+  });
+
+  it("unasked replies keep to their own share of the site's day (a quarter): past it no Agent volunteers, however much of the day is left; whatever the others used is none of it", async () => {
+    expect(app.deps.config.proactive.judgeShare).toBe(0.25);
+    const w = await world();
+    const anna = await agentOf(w.owner, "anna", w.g);
+    const day = siteDay(new Date(), app.deps.config.siteTimezone);
+    const twenty = { judge: { ...JUDGE, dailyLimit: 20 } };
+    const of = async () => (await db.query("select calls, unasked_calls from judge_usage")).rows;
+    // 4 of their 5, and 14 of everyone else's: the fifth is asked.
+    await db.query("insert into judge_usage (day, calls, unasked_calls) values ($1::date, 18, 4)", [day]);
+    judge.answer(byName({ nobody: 0.9 }));
+    await decide(w.g, await say(w.member, w.g, "一"), twenty);
+    expect([judge.calls.length, await of()]).toEqual([1, [{ calls: 19, unasked_calls: 5 }]]);
+    // Their share is used, the day is not: nobody volunteers, and it is said once.
+    judge.answer(byName({ anna: 0.99 }));
+    expect(await decide(w.g, await say(w.member, w.g, "二"), twenty)).toEqual(noneTriggered());
+    expect(await decide(w.g, await say(w.member, w.g, "三"), twenty)).toEqual(noneTriggered());
+    expect([judge.calls.length, await of()]).toEqual([1, [{ calls: 19, unasked_calls: 5 }]]);
+    if (!memory) expect(lines.filter((l) => l.metric === "judge_unasked_share")).toHaveLength(1);
+    // Whoever calls the Agent is answered as ever: a call asks no judge.
+    await say(w.member, w.g, `@${anna.handle} 在吗`);
+    expect((await db.query("select lane, status from agent_runs where agent_id = $1", [anna.id])).rows).toEqual([{ lane: "others", status: "queued" }]);
   });
 });
 

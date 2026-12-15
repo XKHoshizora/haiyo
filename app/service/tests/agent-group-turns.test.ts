@@ -252,8 +252,8 @@ it("the writer pays for asking and only the answering Agent's owner pays for che
     "select continue_calls, guard_calls, start_calls from friend_judge_usage where owner_id = $1", [owner.id],
   )).rows[0];
   expect(await usage(a)).toEqual({ continue_calls: 2, guard_calls: 0, start_calls: 0 });
-  // The speaker's check of the ending and the guard's check against the private fact.
-  expect(await usage(b)).toEqual({ continue_calls: 1, guard_calls: 2, start_calls: 0 });
+  // The guard's check against the private fact. (Whether the line kept its promise is counted on nobody: judge/day.ts.)
+  expect(await usage(b)).toEqual({ continue_calls: 1, guard_calls: 1, start_calls: 0 });
   expect((await row(id)).waiting).toEqual([]);
 });
 
@@ -504,9 +504,9 @@ it("when only the post's judgement fits the outstanding answer stays and the ext
     gateway.reply("我说完了。");
     expect(await app.agentWorker.runOnce()).toBe(true);
     await app.friends.idle();
-    expect(judge.calls.length - calls).toBe(1);
+    expect(judge.calls.slice(calls).map((c) => c.questions[0]!.key).filter((k) => k !== "unkept_b")).toHaveLength(1);
     expect((await db.query("select continue_calls from friend_judge_usage where owner_id = $1", [a.id])).rows).toEqual([{ continue_calls: 3 }]);
-    expect((await db.query("select calls from judge_usage")).rows).toEqual([{ calls: 3 }]);
+    expect((await db.query("select calls, optional_calls from judge_usage")).rows).toEqual([{ calls: 4, optional_calls: 1 }]);
     expect((await row(id)).waiting).toEqual([y.id]);
   } finally {
     friends.judgePerOwnerDay = limit;

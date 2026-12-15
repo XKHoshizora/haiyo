@@ -200,9 +200,10 @@ export async function freeUsedToday(q: Queryable, ownerId: string, now: Date, ti
  * The per-person daily counters, keyed by the accounting day's date: what `freshAccountingDay` starts afresh — in the order a settlement
  * writes them (metering/settle.ts: `memory_usage`, then `free_usage`), so the two never wait on each other the other way round. Left as
  * they are: the site's own fuses (`judge_usage`, `web_search_days`), and `errand_judge_usage`, whose sum is errands' share of the site's
- * judge budget (errands/judge.ts `reserve`) and what memory's share is told apart from (memory/sort.ts: the site's less errands') —
- * erasing it would hand errands a second share of the day and count their calls as memory's; and `friend_judge_usage` (Agent friends,
- * migration 114) for the same reason: its sum is friend chats' part of the site's total (agents/friends/judge.ts).
+ * judge budget (errands/judge.ts `reserve`) — erasing it would hand errands a second share of the day —, and `friend_judge_usage` (Agent
+ * friends, migration 114) for the same reason: its sum is friend chats' share (agents/friends/judge.ts). `memory_judge_usage` is each
+ * owner's own day first and goes with the rest: memory's share of the site's day, its sum (memory/sort.ts), starts again on that one day,
+ * under the site's total, which stays.
  */
 const PERSON_DAY_COUNTERS = ["memory_usage", "free_usage", "memory_judge_usage"] as const;
 

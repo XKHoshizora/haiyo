@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { reserveFriendCalls, reserveOptional } from "../src/agents/friends/judge.ts";
+import { siteDay } from "../src/accounts/store.ts";
+import { reserveFriendCalls } from "../src/agents/friends/judge.ts";
+import { reserveOptional } from "../src/judge/day.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -224,35 +226,34 @@ describe("reveals: the site judge on the friends' count, fail closed", () => {
 });
 
 describe("the friends' judge bucket: one atomic reservation a call", () => {
-  it.each(["owner", "share"] as const)("an optional question uses only the first half of the %s's day; the guard still has the rest", async (limit) => {
+  it("an optional question takes nothing of the friends' share or of an owner's day: it is counted on its own and in the site's total, and refused once everyone's calls have used half the site's day", async () => {
     const a = await signUp(app, `bucket${++n}`);
-    const site = app.deps.config.judge!.dailyLimit;
-    const all = Number((await db.query<{ n: string }>("select coalesce(sum(continue_calls + guard_calls + start_calls), 0) as n from friend_judge_usage where day = (now() at time zone $1)::date", [app.deps.config.siteTimezone])).rows[0]!.n);
-    // Four calls for this owner, or room for four on what everybody has used by now — of which two are the optional question's.
-    const config = { ...app.deps.config, friends: { ...app.deps.config.friends, judgePerOwnerDay: limit === "owner" ? 4 : 1000, judgeShare: limit === "share" ? (2 * all + 5) / site : 0.2 } };
+    const day = siteDay(new Date(), app.deps.config.siteTimezone);
+    const site = async () => (await db.query<{ calls: number; optional: number }>("select calls, optional_calls as optional from judge_usage where day = $1::date", [day])).rows[0] ?? { calls: 0, optional: 0 };
+    const friends = async () => Number((await db.query<{ n: string }>("select coalesce(sum(continue_calls + guard_calls + start_calls), 0) as n from friend_judge_usage where day = $1::date", [day])).rows[0]!.n);
     const lines: Record<string, unknown>[] = [];
-    const deps = { db, judge, config, log: { info: (o: unknown) => void lines.push(o as Record<string, unknown>) } as unknown as typeof app.log };
+    const deps = { db, judge, config: app.deps.config, log: { info: (o: unknown) => void lines.push(o as Record<string, unknown>) } as unknown as typeof app.log };
     const signal = new AbortController().signal;
-    expect(await reserveOptional(deps, a.id, signal)).toBeNull();
-    expect(await reserveOptional(deps, a.id, signal)).toBeNull();
-    expect(await reserveOptional(deps, a.id, signal)).toBe(limit);
-    expect(lines.filter((l) => l.which === "optional")).toEqual([{ metric: "friend_judge_refused", which: "optional", reason: limit }]);
-    expect(await reserveFriendCalls(deps, a.id, 1, "guard")).toBeNull();
-    expect(await reserveFriendCalls(deps, a.id, 1, "guard")).toBeNull();
-    expect(await usage(a.id)).toEqual({ continue_calls: 0, guard_calls: 4, start_calls: 0 });
-  });
-
-  it("an optional question uses only the first half of the site's day; what is needed still has the rest", async () => {
-    const a = await signUp(app, `bucket${++n}`);
-    const deps = { db, judge, config: app.deps.config, log: app.log };
-    const signal = new AbortController().signal;
+    const before = await site();
+    const theirs = await friends();
     const half = Math.floor(app.deps.config.judge!.dailyLimit / 2);
-    const before = Number((await db.query<{ n: string }>("select coalesce(sum(calls), 0) as n from judge_usage where day = (now() at time zone $1)::date", [app.deps.config.siteTimezone])).rows[0]!.n);
-    await db.query("insert into judge_usage (day, calls) values ((now() at time zone $1)::date, $2) on conflict (day) do update set calls = judge_usage.calls + $2", [app.deps.config.siteTimezone, half - before - 1]);
-    expect(await reserveOptional(deps, a.id, signal)).toBeNull();
-    expect(await reserveOptional(deps, a.id, signal)).toBe("site");
-    expect(await reserveFriendCalls(deps, a.id, 1, "guard")).toBeNull();
-    await db.query("update judge_usage set calls = $2 where day = (now() at time zone $1)::date", [app.deps.config.siteTimezone, before]);
+    await db.query("insert into judge_usage (day, calls) values ($1::date, $2) on conflict (day) do update set calls = $2", [day, half - 2]);
+    try {
+      expect(await reserveOptional(deps, signal)).toBeNull();
+      // Two racing for the last of the half: one of them.
+      expect((await Promise.all([reserveOptional(deps, signal), reserveOptional(deps, signal)])).sort()).toEqual([null, "site"].sort());
+      expect(await site()).toEqual({ calls: half, optional: before.optional + 2 });
+      expect(lines).toEqual([{ metric: "judge_optional_refused", reason: "site" }]);
+      // Whoever asked has left: nothing is counted. No judgement model: nothing to count.
+      expect(await reserveOptional(deps, AbortSignal.abort())).toBe("unread");
+      expect(await reserveOptional({ ...deps, judge: null }, signal)).toBe("no_judge");
+      expect([await site(), await friends(), await usage(a.id)]).toEqual([{ calls: half, optional: before.optional + 2 }, theirs, null]);
+      // What an Agent's chat needs still has the rest of the day.
+      expect(await reserveFriendCalls(deps, a.id, 1, "guard")).toBeNull();
+      expect(await usage(a.id)).toEqual({ continue_calls: 0, guard_calls: 1, start_calls: 0 });
+    } finally {
+      await db.query("update judge_usage set calls = $2, optional_calls = $3 where day = $1::date", [day, before.calls, before.optional]);
+    }
   });
 
   it("an owner's day, the friends' share of the site's limit, START's share within it; refused, nothing is counted", async () => {

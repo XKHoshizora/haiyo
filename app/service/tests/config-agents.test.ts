@@ -397,6 +397,7 @@ describe("the proactive replies' configuration", () => {
     fuse: { perSeconds: 10, perHour: 30 },
     perGroupHour: 600,
     perSenderHour: 300,
+    judgeShare: 0.25,
   };
 
   test("unset or empty: every default", () => {
@@ -414,6 +415,7 @@ describe("the proactive replies' configuration", () => {
   test("a probability outside [0, 1], a non-whole count, an unknown key (also nested) and bad JSON refuse", () => {
     for (const bad of [
       '{"cap":1.5}',
+      '{"judgeShare":1.1}',
       '{"surchargeStep":-0.1}',
       '{"base":{"less":2}}',
       '{"quietBig":{"at":1.1}}',

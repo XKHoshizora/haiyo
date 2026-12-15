@@ -1,11 +1,9 @@
 import type { FastifyBaseLogger } from "fastify";
 import { siteDay } from "../accounts/store.ts";
-import { countJudgement, judgementsOn } from "../agents/proactive/decide.ts";
 import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
-import { siteAndErrandJudgementsOn } from "../errands/judge.ts";
-import { friendJudgementsOn } from "../agents/friends/judge.ts";
 import { JudgeError, type Answer, type Judge, type Question } from "../judge/client.ts";
+import { countJudgement, judgementsOn, memoryJudgementsOn } from "../judge/day.ts";
 import { sameKey } from "./ops.ts";
 import { count } from "./stats.ts";
 
@@ -17,7 +15,7 @@ export interface SortDeps {
   /** The owner whose memory the call is made for: their allowance (`MEMORY.judgePerOwnerDay`) is checked, and charged for live calls. */
   ownerId: string;
   judge: Judge | null;
-  config: Pick<Config, "judge" | "memory" | "siteTimezone"> & Partial<Pick<Config, "errands">>;
+  config: Pick<Config, "judge" | "memory" | "siteTimezone">;
   log: Pick<FastifyBaseLogger, "info" | "debug">;
 }
 
@@ -117,9 +115,9 @@ export const judgeConfigured = (deps: Pick<SortDeps, "judge" | "config">): boole
 
 /**
  * Why a memory judgement has no answers (`askAllOutcome`). Refused before anything was sent: `no_judge` (no judgement model
- * configured), `owner_limit` (the owner's `judgePerOwnerDay` used up, or the caller's `ceiling` of it), `site_share` (the site's
- * judgements of the day at `MEMORY.judgeShare` of its daily limit, or the caller's `ceiling` of that), `limit_unread` (those numbers
- * could not be read), `closing` (the service is stopping; also when the stop ended a request under way), `busy` (the judgement client
+ * configured), `owner_limit` (the owner's `judgePerOwnerDay` used up, or the caller's `ceiling` of it), `site_share` (memory's own
+ * judgements of the day, every owner's, at `MEMORY.judgeShare` of the site's daily limit, or the caller's `ceiling` of that; or the site's
+ * day used up), `limit_unread` (those numbers could not be read), `closing` (the service is stopping; also when the stop ended a request under way), `busy` (the judgement client
  * had no place among its calls in flight and no channel's request went out: a moment later there may be one). Otherwise `failed` (no
  * answer in time, or any other failure of the request; also every key unset, which sends nothing either).
  */
@@ -164,20 +162,12 @@ export async function askAllOutcome(deps: SortDeps, state: string, questions: re
       log.debug({ metric: "judge_owner_limit" }, "an owner's memory checks of the day are used up: not judged");
       return { answers: null, why: "owner_limit", started: false };
     }
-    // Memory takes at most its share of the site's day, counted on memory's own calls (the site's total less errands', which errands hold
-    // to a share of their own: errands plan X5, PA2-N5); the rest is for unasked replies. Nor anything once the site's day is used up.
-    // Both read in ONE statement (one snapshot: an errand call counted between two reads would make memory's own count too low); with
-    // errands off, the site's total alone, as before errands — no errand query that could fail a note's sort (errands fix round 1, I-4).
-    // Agent friends' calls are in the site's total too (review #7) and are not memory's either: with errands off, their part is read
-    // BEFORE the total (a friends' call counted between the two reads makes memory's own count one too high, never too low).
-    const { total, errands, friends } =
-      config.errands?.enabled === true
-        ? await siteAndErrandJudgementsOn(db, day)
-        : await (async () => {
-            const friends = await friendJudgementsOn(db, day);
-            return { total: await judgementsOn(db, day), errands: 0, friends };
-          })();
-    if (total - errands - friends >= ceiling * config.memory.judgeShare * config.judge.dailyLimit || total >= config.judge.dailyLimit) {
+    // Memory takes at most its share of the site's day, by what memory itself asked (its own rows), never by what the others leave of
+    // the total: whoever else asks is not memory. Nor anything once the site's day is used up.
+    if (
+      (await memoryJudgementsOn(db, day)) >= ceiling * config.memory.judgeShare * config.judge.dailyLimit ||
+      (await judgementsOn(db, day)) >= config.judge.dailyLimit
+    ) {
       log.debug({ metric: "judge_memory_share" }, "memory's share of the site's judgements of the day is used up: not judged");
       return { answers: null, why: "site_share", started: false };
     }
@@ -217,8 +207,8 @@ export async function askAllOutcome(deps: SortDeps, state: string, questions: re
 }
 
 /**
- * `askAllOutcome` without the why: null when it cannot be asked (no judge, the owner's `judgePerOwnerDay` used up, the site's
- * judgements of the day at `MEMORY.judgeShare` of its daily limit) or gave no answer for any reason; else the answers it did give, by
+ * `askAllOutcome` without the why: null when it cannot be asked (no judge, the owner's `judgePerOwnerDay` used up, memory's
+ * judgements of the day at `MEMORY.judgeShare` of the site's daily limit) or gave no answer for any reason; else the answers it did give, by
  * key. `closing`, when given, ends a call under way as soon as it fires (no answer).
  */
 export async function askAll(deps: SortDeps, state: string, questions: readonly Question[], purpose: JudgePurpose, closing?: AbortSignal): Promise<Map<string, Answer> | null> {

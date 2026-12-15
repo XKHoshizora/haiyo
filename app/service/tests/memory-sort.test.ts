@@ -53,6 +53,9 @@ const ownerUsed = async (id = ownerId) =>
 const used = async () => (await db.query<{ calls: number }>("select coalesce(sum(calls), 0)::int as calls from judge_usage")).rows[0]!.calls;
 const optionKeys = (q: unknown): string[] => Object.keys((q as { options: object }).options);
 const today = () => siteDay(new Date(), app.deps.config.siteTimezone);
+/** Memory's own judgements of today, another owner's (`rival`): what its share of the site's day is held to. */
+const memoryUsed = async (calls: number) =>
+  db.query("insert into memory_judge_usage (owner_id, day, calls) values ($1, $2::date, $3) on conflict (owner_id, day) do update set calls = excluded.calls", [rival, today(), calls]);
 
 beforeEach(async () => {
   judge.calls.splice(0);
@@ -301,19 +304,30 @@ describe("the owner's allowance", () => {
     expect(app.deps.config.memory.judgeShare).toBe(0.25);
     judge.answer(() => ({ sort: 0.9, "faithful*": 0.9, d0: 0.9 }));
     const site = { judge: { ...JUDGE, dailyLimit: 20 } };
-    await db.query("insert into judge_usage (day, calls) values ($1::date, 4) on conflict (day) do update set calls = 4", [today()]);
+    await memoryUsed(4);
     expect(await sortNote(deps({}, site), "x", "owner", "auto")).toEqual({ vault: false, unsure: false });
-    // 5 of 20: a quarter of the site's day is used, memory asks no more.
+    // 5 of 20, all memory's own: a quarter of the site's day, memory asks no more.
     const before = judge.calls.length;
     expect(await sortNote(deps({}, site), "x", "owner", "auto")).toEqual({ vault: true, unsure: false });
     expect(await resortNote(deps({}, site), "x", "owner")).toBeNull();
     expect(await duplicateOf(deps({}, site), "新", [{ id: "a", text: "a" }])).toBeNull();
     expect(await addsNothing(deps({}, site), { kind: "rewrite", sources: ["a"], result: "b" }, 0.6)).toBe(false);
     expect(judge.calls).toHaveLength(before);
-    expect(await used()).toBe(5);
+    expect(await used()).toBe(1);
     // A larger share lets them on.
     expect(await sortNote(deps({}, { ...site, ...withMemory({ judgeShare: 0.8 }) }), "x", "owner", "auto")).toEqual({ vault: false, unsure: false });
-    expect(await used()).toBe(6);
+    expect(await used()).toBe(2);
+  });
+
+  it("what everyone else asked of the site's day is none of memory's: unasked replies, portraits, errands, friend chats — memory goes on at any of it, until the day itself is used up", async () => {
+    judge.answer(() => ({ sort: 0.9 }));
+    const site = { judge: { ...JUDGE, dailyLimit: 20 } };
+    await db.query("insert into judge_usage (day, calls, unasked_calls, optional_calls) values ($1::date, 18, 10, 5)", [today()]);
+    expect(await sortNote(deps({}, site), "x", "owner", "auto")).toEqual({ vault: false, unsure: false });
+    expect(await sortNote(deps({}, site), "x", "owner", "auto")).toEqual({ vault: false, unsure: false });
+    expect([await used(), await ownerUsed()]).toEqual([20, 2]);
+    expect(await sortNote(deps({}, site), "x", "owner", "auto")).toEqual({ vault: true, unsure: false });
+    expect([await used(), await ownerUsed()]).toEqual([20, 2]);
   });
 
   it("a failed or hung call is still counted for the owner", async () => {
@@ -547,7 +561,7 @@ describe("ownerAsked", () => {
     expect(await ownerAsked(deps({ judge: null }), ["x"])).toBe(false);
     const before = judge.calls.length;
     expect(await ownerAsked(deps({}, withMemory({ judgePerOwnerDay: 1 })), ["x"])).toBe(false);
-    await db.query("insert into judge_usage (day, calls) values ($1::date, 5) on conflict (day) do update set calls = 5", [today()]);
+    await memoryUsed(5);
     expect(await ownerAsked(deps({ ownerId: rival }, { judge: { ...JUDGE, dailyLimit: 10 } }), ["x"])).toBe(false);
     expect(judge.calls).toHaveLength(before);
   });
@@ -607,7 +621,7 @@ describe("askAllOutcome: the answers, or why there are none", () => {
     expect(await ask(deps({}, { judge: null }))).toEqual(none("no_judge"));
     await db.query("insert into memory_judge_usage (owner_id, day, calls) values ($1, $2::date, 2)", [ownerId, today()]);
     expect(await ask(deps({}, withMemory({ judgePerOwnerDay: 2 })))).toEqual(none("owner_limit"));
-    await db.query("insert into judge_usage (day, calls) values ($1::date, 5) on conflict (day) do update set calls = 5", [today()]);
+    await memoryUsed(3);
     expect(await ask(deps({}, { judge: { ...JUDGE, dailyLimit: 10 } }))).toEqual(none("site_share"));
     expect(await ask(deps({ db: failing(/^\s*select calls from memory_judge_usage/) }))).toEqual(none("limit_unread"));
     expect(await ask(deps({ db: failing(/^\s*select calls from judge_usage/) }))).toEqual(none("limit_unread"));
@@ -615,7 +629,7 @@ describe("askAllOutcome: the answers, or why there are none", () => {
     closed.abort();
     expect(await ask(deps(), closed.signal, { chargeUnsent: false })).toEqual(none("closing"));
     expect(judge.calls).toHaveLength(0);
-    expect(await used()).toBe(5);
+    expect(await used()).toBe(0);
     expect(await ownerUsed()).toBe(2);
   });
 
@@ -667,7 +681,7 @@ describe("askAllOutcome: the answers, or why there are none", () => {
     expect(await ask(deps({}, withMemory({ judgePerOwnerDay: 5 })), undefined, { ceiling: 0.5 })).toEqual({ answers: null, why: "owner_limit", started: false });
     // The site: memory's share (0.25 since I3's flip) of 20 is 5, half of it 2.5.
     await db.query("delete from memory_judge_usage");
-    await db.query("insert into judge_usage (day, calls) values ($1::date, 3) on conflict (day) do update set calls = 3", [today()]);
+    await memoryUsed(3);
     const site = { judge: { ...JUDGE, dailyLimit: 20 } };
     expect(await ask(deps({}, site), undefined, { ceiling: 0.5 })).toEqual({ answers: null, why: "site_share", started: false });
     expect((await ask(deps({}, site))).answers).not.toBeNull();
