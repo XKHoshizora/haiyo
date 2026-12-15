@@ -4,6 +4,7 @@ import { LONGEST_FINAL_LINE, LoopGuard } from "../src/agents/runtime/loop.ts";
 import type { Activity, AgentPort, Delta, Estimated, FileCredit, Prepared, Reply, RunEnd, RunTicket, ToolOutcome, ToolRun, Usage } from "../src/agents/runtime/port.ts";
 import { createAgentWorker, SHUTDOWN_GRACE_MS, type ToolLimits, type WorkerLog } from "../src/agents/runtime/worker.ts";
 import { partText } from "../src/agents/runtime/context.ts";
+import { ReplyStream } from "../src/agents/runtime/stream.ts";
 import { CONTEXT_HEADROOM, estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weight } from "../src/metering/tokens.ts";
 import type { ModelCall, ModelEvent, ModelGateway, ToolCall, ToolSpec } from "../src/models/gateway.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
@@ -1614,6 +1615,32 @@ describe("a picture's status (pictures in chat): once a picture is stored the ru
     await runOn(fake, scriptedGateway().reply(`first${copied}`).cut("partial"));
     expect(fake.posted.length === 1 && fake.posted[0]?.text === "first").toBe(true);
     expect(finishedAs(fake)).toEqual([{ status: "done" }]);
+  });
+
+  it("streams an upload as soon as the next character rules out a delivery, even before the closing bracket", () => {
+    let shown = "";
+    const out = new ReplyStream((d) => { shown += d.text ?? ""; }, 0);
+    for (const part of ["[", "图", "片", "："]) out.add("text", part);
+    expect(shown.length).toBe(0);
+    out.add("text", "照");
+    expect(shown === "[图片：照").toBe(true);
+    out.add("text", "片.png] next [图片 〔f1〕：按主");
+    expect(shown === "[图片：照片.png] next ").toBe(true);
+    out.add("text", "意] and " + copied);
+    expect(shown.endsWith("按主意] and ")).toBe(true);
+    out.end();
+    expect(shown.includes(copied)).toBe(false);
+  });
+
+  it("releases an impossible file label and still holds a split picture label with a bracket in its request", () => {
+    let shown = "";
+    const out = new ReplyStream((d) => { shown += d.text ?? ""; }, 0);
+    const prose = "[你发的文件名] ";
+    const label = "[图片 〔f12〕:按主人的话「a]b」画的]";
+    for (const part of prose + label) out.add("text", part);
+    expect(shown === prose).toBe(true);
+    out.end();
+    expect(shown === prose).toBe(true);
   });
 
   /** What the picture tool answers when it stored a picture (port-impl.ts `tool`: the outcome carries it), and when it did not. */
