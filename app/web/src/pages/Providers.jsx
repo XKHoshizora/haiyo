@@ -12,7 +12,7 @@ import { LabLogo, labOfModel } from "../ui/LabLogo.jsx";
 import { brandOfProvider } from "../ui/modelBrands.js";
 import { ModelMarks, abilityMarks, reportedOf } from "../ui/ModelMarks.jsx";
 import { DETECTION_WORDS, INTERFACE_NAMES, interfaceName, modelUnavailableText, noModelList, routeChangeText, unlistedText } from "../data/errorTexts.js";
-import OFFICIAL from "../data/official-endpoints.json";
+import OFFICIAL from "../../../shared/official-endpoints.json";
 
 /**
  * The four interfaces a provider can have (the service's `protocol`s), in the service's order (`ENDPOINT_ORDER`), named as
@@ -115,7 +115,7 @@ const CONTEXT_MAX = 2000000;
 const PRIVACY_TEXT = "你和选用这个供应商模型的 Agent 的对话内容，包括发给 Agent 的图片和文件，会发送给这个供应商。";
 /**
  * The vendor's own address for each interface, when the main address is on a host of a vendor in the reviewed list
- * (data/official-endpoints.json: each address is stated on that vendor's documentation page). Many vendors serve their
+ * (app/shared/official-endpoints.json: each address is stated on that vendor's documentation page). Many vendors serve their
  * Anthropic-style interface under another path than their OpenAI-style one, so "the main address plus /v1" is wrong
  * for one of them. A suggestion is never a destination by itself: it becomes one when the owner ticks the row (it is
  * filled in for them, and can be changed) or presses 用这个地址. Given in the form the service stores an own address in.

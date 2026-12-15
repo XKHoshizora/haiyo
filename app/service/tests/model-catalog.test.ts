@@ -108,6 +108,21 @@ describe("reduceCatalog (the update script)", () => {
     expect(ABILITIES).toEqual(["vision", "pdf", "reasoning", "tools", "audioIn", "videoIn", "imageOut", "videoOut", "audioOut"]);
   });
 
+  it("keeps the lab's official price as cost, dollars per million tokens: both halves, each a finite number of 0 or more, or none", () => {
+    const base = { reasoning: false, modalities: { input: ["text"], output: ["text"] } };
+    const got = reduceCatalog({
+      "acme/priced": { ...base, name: "Priced", cost: { input: 0.15, output: 0.6, cache_read: 0.01 } },
+      "acme/free": { ...base, name: "Free", cost: { input: 0, output: 0 } },
+      "acme/half": { ...base, name: "Half", cost: { input: 1 } },
+      "acme/odd": { ...base, name: "Odd", cost: { input: -1, output: "2" } },
+      "acme/none": { ...base, name: "None" },
+    });
+    const by = new Map(got.map((e) => [e.id, e]));
+    expect(by.get("priced")!.cost).toEqual({ input: 0.15, output: 0.6 });
+    expect(by.get("free")!.cost).toEqual({ input: 0, output: 0 });
+    for (const id of ["half", "odd", "none"]) expect([id, by.get(id)]).not.toHaveProperty([1, "cost"]);
+  });
+
   it("a lab or an id that is not one short line is left out: nothing of the catalogue's can add a line to a summary or a commit message", () => {
     const fine = { name: "Fine", reasoning: false, modalities: { input: ["text"], output: ["text"] } };
     const got = reduceCatalog({

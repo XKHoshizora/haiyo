@@ -19,6 +19,8 @@ export interface CatalogEntry {
   imageOut?: true;
   videoOut?: true;
   audioOut?: true;
+  /** The lab's official price, US dollars per million tokens in and out (models.dev's `cost`), when it gives both. */
+  cost?: { input: number; output: number };
 }
 export interface CatalogProvider {
   id: string;
@@ -63,7 +65,7 @@ export function levelsOf(entry: unknown): string[] | undefined {
 
 /**
  * The snapshot: for each canonical model `lab/model-id` of models.json, `{id, lab, name, vision, pdf, reasoning, chat,
- * contextTokens?, reasoningLevels?, tools?, audioIn?, videoIn?, imageOut?, videoOut?, audioOut?}`, sorted by id (then
+ * contextTokens?, reasoningLevels?, tools?, audioIn?, videoIn?, imageOut?, videoOut?, audioOut?, cost?}`, sorted by id (then
  * lab). `id` is the key's last segment in lower case; two labs may share it (both are kept). `reasoningLevels` comes
  * from the lab's own entry in api.json (`api[lab].models[id]`). The last six are there only as `true`: `tools` for the
  * catalogue's `tool_call: true`, `audioIn` / `videoIn` for audio / video among its input modalities, `imageOut` /
@@ -104,6 +106,13 @@ export function reduceCatalog(models: unknown, api: unknown = {}): CatalogEntry[
     if (output.includes("image")) reduced.imageOut = true;
     if (output.includes("video")) reduced.videoOut = true;
     if (output.includes("audio")) reduced.audioOut = true;
+    // The official price, kept for the site's own models (docs/design/2026-12-16-admin-models-and-services.md: points follow it); both
+    // halves or none, each a finite number of dollars per million tokens, 0 or more.
+    const cost = isObject(entry.cost) ? entry.cost : undefined;
+    const price = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined);
+    const costIn = price(cost?.input);
+    const costOut = price(cost?.output);
+    if (costIn !== undefined && costOut !== undefined) reduced.cost = { input: costIn, output: costOut };
     out.push(reduced);
   }
   return out.sort((a, b) => (a.id === b.id ? (a.lab < b.lab ? -1 : a.lab > b.lab ? 1 : 0) : a.id < b.id ? -1 : 1));
