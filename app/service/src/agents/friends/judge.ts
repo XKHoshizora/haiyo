@@ -42,6 +42,13 @@ export async function reserveFriendCalls(deps: FriendJudgeDeps, ownerId: string,
   return refusal;
 }
 
+/** The optional question pays for one call only if the next guard could still ask.
+ * Count that room at every limit under the very same day lock. Looking first, outside the
+ * reservation, would let two ordinary replies both take the last place. */
+export function reserveOptional(deps: FriendJudgeDeps, ownerId: string) {
+  return reserve(deps, ownerId, 1, "guard", undefined, undefined, 1);
+}
+
 /** A group worker can die after reserving and before recording the decision. The mark goes with both counters, never in
  * a second transaction. The group row comes before the day lock; nobody takes a conversation or an Agent after either. */
 export async function reserveGroupJudgement(deps: FriendJudgeDeps, ownerId: string, conversationId: string, lease: string, calls: number) {
@@ -54,6 +61,7 @@ export async function reserveGroupJudgement(deps: FriendJudgeDeps, ownerId: stri
 async function reserve(
   deps: FriendJudgeDeps, ownerId: string, calls: number, which: FriendWhich, alsoOwner?: string,
   group?: { conversationId: string; lease: string },
+  spare = 0,
 ): Promise<FriendJudgeRefusal | null> {
   const F = deps.config.friends;
   const judgeConfig = deps.config.judge;
@@ -84,11 +92,11 @@ async function reserve(
         [day, ownerId, alsoOwner ?? null],
       );
       const u = used.rows[0]!;
-      if (u.mine + n > F.judgePerOwnerDay || (alsoOwner !== undefined && u.theirs + n > F.judgePerOwnerDay)) return "owner";
-      if (u.all_calls + n > F.judgeShare * judgeConfig.dailyLimit) return "share";
+      if (u.mine + n + spare > F.judgePerOwnerDay || (alsoOwner !== undefined && u.theirs + n > F.judgePerOwnerDay)) return "owner";
+      if (u.all_calls + n + spare > F.judgeShare * judgeConfig.dailyLimit) return "share";
       if (which === "start" && u.starts + n > F.startShare * judgeConfig.dailyLimit) return "start_share";
       // The site's one daily total (`judge_usage`) holds the friends' calls too (review #7): every other consumer's limit reads it.
-      if ((await judgementsOn(t, day)) + n > judgeConfig.dailyLimit) return "site";
+      if ((await judgementsOn(t, day)) + n + spare > judgeConfig.dailyLimit) return "site";
       const column = COLUMN[which];
       await t.query(
         `insert into friend_judge_usage (owner_id, day, ${column}) values ($1, $2::date, $3)
