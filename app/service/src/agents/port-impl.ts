@@ -653,6 +653,8 @@ const isHello = (state: Pick<RunState, "greets">, agent: { persona: string }, pl
 interface RunFlags {
   /** Set even for an empty read. Replanning history or retrying the window must not move the cutoff mid-run. */
   recent?: string;
+  /** Private facts given to this reply, independently of replay. An offer alone or an empty tail gives it none. */
+  activityMaterial?: boolean;
   /** The last plan we made, even if admission ended the reply. A stale plan is discarded with its record. */
   diagnostics?: RunDiagnostics;
   /** The optional reads failed in an earlier transaction of this plan. */
@@ -2792,13 +2794,14 @@ export class DbAgentPort implements AgentPort {
       diagnostics.history_budget = loaded.budget;
       diagnostics.system_tokens = systemEstimate = systemTokens(context.system, planned);
     }
-    // Reserve the passage before planning history, then append it AFTER the last attachment or quote. Giving
-    // it a message of its own during planning would make it the newest question and could evict the real one.
-    // It is part of the input held and metered below. No reusable system text, history stamp or stored message
-    // acquires it, and the tool loop keeps the same messages through every round.
-    if (first.recent) {
-      context.messages.push({ role: "user", parts: [{ type: "text", text: first.recent }] });
-      context.inputTokensEstimate += estimateTokens(first.recent);
+    // Keep the owner's question and its attachments together. A second user turn can break role alternation
+    // at the gateway. This last part is held and metered with the rest of the request on every protocol and
+    // through every tool round, but no reusable system text, history stamp or stored message acquires it.
+    const last = context.messages.at(-1);
+    const recent = last?.role === "user" ? first.recent : undefined;
+    if (recent && last) {
+      last.parts.push({ type: "text", text: recent });
+      context.inputTokensEstimate += estimateTokens(recent);
     }
     const { covers, key, ratio, reserved } = first;
     // The tools the reply is offered (step 1): `read_file` and the search in their album wording when what the call renders holds an album
@@ -3137,6 +3140,7 @@ export class DbAgentPort implements AgentPort {
     // Errands (B3): what the request carried — a replayed web excerpt, reports, a told passage — marks the message it posts (the replayed
     // part only when it reaches the model: `posting`).
     flags.material = carriedMaterial(false, result.prepared.call.messages);
+    flags.activityMaterial = !!recent;
     flags.toldMaterial = first.told;
     if (first.step !== undefined) flags.step = first.step;
     if (first.friend !== undefined) flags.friend = first.friend;
@@ -4733,7 +4737,13 @@ export class DbAgentPort implements AgentPort {
     const scope: WebScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, timeZone: flags.tools.timeZone, mark: flags.mark, shownFrom: flags.tools.shownFrom, ...web, ...(rounds > 0 ? { roundsWithResults: rounds } : {}), ...(flags.filesRead ? { creditsFiles: true as const } : {}) };
     if (call.name === "my_activity") {
       if (flags.recent === undefined || flags.place !== "own" || flags.errand !== null || flags.friend !== undefined) return { output: { error: UNUSABLE } };
-      return box.run({ ...scope, activity: true }, call, signal);
+      // A stopped answer can be posted without its trace. Remember a successful private read on the run
+      // itself, so even that answer cannot become ordinary history for an unrelated opening. A refusal
+      // hands the model no facts. A later replay of the placeholder hands it none either.
+      return box.run({ ...scope, activity: true }, call, signal).then((out) => {
+        if (Array.isArray((out.output as { items?: unknown } | null)?.items)) flags.activityMaterial = true;
+        return out;
+      });
     }
     if (call.name !== CONSULT_OWNER) return box.run(scope, call, signal);
     // Milestone 2 (R4, carried K1; D4): `consult_owner` answered `noted` — the post's claim counts the consultation once (`RoutedPost`).
@@ -5345,7 +5355,7 @@ export class DbAgentPort implements AgentPort {
       // Errands (B3; fix round 1, ruling i): the key reflects the requests that were answered — a told passage always (it is in the
       // system text), replayed material only when it reached the model (`Reply.replayed`: not lowered, not the plain call).
       const { replayed, ...written } = said;
-      const material = flags?.toldMaterial === true || flags?.receivedMaterial === true || (flags?.material === true && replayed !== false);
+      const material = flags?.toldMaterial === true || flags?.receivedMaterial === true || flags?.activityMaterial === true || (flags?.material === true && replayed !== false);
       // (Pictures in chat: what the owner alone is shown of a picture that was not made goes with the reply, never with its acknowledgement.
       // A picture call the worker left still running after its grace (H-A) has told nothing: the run's end closes its record, so the
       // reply is posted as one whose picture was not made — the failed card, with 重新生成.)

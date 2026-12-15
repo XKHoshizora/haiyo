@@ -329,7 +329,8 @@ export function createToolbox(deps: ToolDeps): Toolbox {
       const withConsult = (tools: ToolSpec[]): ToolSpec[] => (consulting ? [...tools, consultSpec] : tools);
       const kinds = (): Record<string, Activity> => {
         const known: Record<string, Activity> = ask ? { ...KINDS, [ASK_AGENT]: "ask" } : { ...KINDS };
-        if (where.activity && where.place === "own" && !where.errand) known[MY_ACTIVITY] = "search";
+        // my_activity has no public count. "search" means chat history, including in the status shown
+        // while the tool runs. The private lookup still has its own name on the replay trace.
         if (where.errand === "answer") delete known[READ_FILE];
         return known;
       };

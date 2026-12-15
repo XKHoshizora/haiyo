@@ -39,6 +39,13 @@ async function say(owner: { cookie: string }, id: string) {
 
 type Row = Record<string, unknown>;
 
+async function lastReply(own: string, agent: string) {
+  return (await db.query<{ material: boolean; searches: number }>(
+    `select body @> '{"material":true}' as material, coalesce((body #>> '{lookups,search}')::int, 0) as searches
+       from messages where conversation_id = $1 and sender_id = $2 and kind = 'text' order by seq desc limit 1`, [own, agent],
+  )).rows[0]!;
+}
+
 async function room(creator: string) {
   const { rows } = await db.query<{ id: string }>("insert into conversations (type, creator_id, title) values ('group', $1, 'room') returning id", [creator]);
   return rows[0]!.id;
@@ -103,10 +110,41 @@ describe("what an Agent did", () => {
     expect(call.tools?.some((t) => t.name === "my_activity")).toBe(true);
     expect(gateway.calls.length - n).toBe(1);
     expect(call.steps?.length ?? 0).toBe(0);
+    expect(call.messages.at(-1)!.role).toBe("user");
+    expect(call.messages.at(-1)!.parts.length).toBeGreaterThan(1);
+    expect(call.messages.at(-2)?.role === "user").toBe(false);
     gateway.reply("好。");
     await say(b, own);
     await app.agentWorker.runOnce();
     expect(JSON.stringify(gateway.calls.at(-1)!.messages).includes("askOwner")).toBe(false);
+  });
+
+  it("marks the reply given a tail and the reply given only a lookup but leaves a later plain reply available to an opening", async () => {
+    const { b, y, agent } = await consult();
+    const own = agent.conversationId;
+    const marked = [];
+    for (const lookup of [false, true, false]) {
+      if (lookup) gateway.callTools([{ name: "my_activity", input: {} }]);
+      gateway.reply("好。");
+      await say(b, own);
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      marked.push((await lastReply(own, y)).material);
+      if (lookup) {
+        const call = gateway.calls.at(-1)!;
+        expect(JSON.stringify(call.messages).includes("askOwner")).toBe(false);
+        expect(JSON.stringify(call.steps).includes("askOwner")).toBe(true);
+      }
+    }
+    expect(marked).toEqual([true, true, false]);
+  });
+
+  it("does not count a lookup of activity as a search through chat history", async () => {
+    const { b, y, agent } = await consult();
+    gateway.callTools([{ name: "my_activity", input: {} }]).reply("好。");
+    await say(b, agent.conversationId);
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(JSON.stringify(gateway.calls.at(-1)!.steps).includes("askOwner")).toBe(true);
+    expect((await lastReply(agent.conversationId, y)).searches).toBe(0);
   });
 
   it("keeps the tail through a tool round and replays the lookup alongside the clock without feeding its rows back", async () => {
