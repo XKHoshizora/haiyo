@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { runTool, type RunScope, type ToolDeps } from "../src/agents/tools/index.ts";
+import { RunRefs } from "../src/agents/tools/refs.ts";
 import { api, signUp } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand } from "./helpers/errands.ts";
@@ -42,6 +44,36 @@ async function room(creator: string) {
 }
 
 describe("what an Agent did", () => {
+  it("checks the grant before SQL, filters by kind and time in a single read, and logs no rows or names", async () => {
+    const { a, b, y, agent } = await consult();
+    const { db: pool, config, blobs, searches } = app.deps;
+    const read = vi.spyOn(pool, "query");
+    let logs = 0;
+    const count = () => { logs++; };
+    const log = { warn: count, info: count, error: count } as ToolDeps["log"];
+    const own: RunScope = { id: y, ownerId: b.id, agentId: y, conversationId: agent.conversationId, refs: new RunRefs(), heardTo: 1, place: "own", mark: null };
+    const lookup = async (scope: RunScope, input: unknown) => {
+      const result = await runTool({ db: pool, config, blobs, searches, log }, scope, { id: "one", name: "my_activity", input }, new AbortController().signal);
+      return result.output as { error?: string; items: Row[] };
+    };
+    try {
+      const granted = { ...own, activity: true as const };
+      for (const place of ["social", "group"] as const) expect(!!(await lookup({ ...granted, place }, {})).error).toBe(true);
+      expect(!!(await lookup(own, {})).error).toBe(true);
+      expect(!!(await lookup(granted, { ownerId: a.id })).error).toBe(true);
+      expect(!!(await lookup(granted, { from: "yesterday" })).error).toBe(true);
+      expect(read.mock.calls.length).toBe(0);
+      expect((await lookup(granted, {})).items.length).toBe(1);
+      expect(read.mock.calls.length).toBe(1);
+      expect((await lookup(granted, { kind: "memory" })).items.length).toBe(0);
+      expect((await lookup(granted, { until: "2000-01-01T00:00:00Z" })).items.length).toBe(0);
+      expect(read.mock.calls.length).toBe(3);
+      expect(logs).toBe(0);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
   it("can answer whether it just sought its owner from the last part of the first request without a tool call", async () => {
     const { b, agent, y } = await consult();
     const own = agent.conversationId;
