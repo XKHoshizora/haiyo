@@ -65,7 +65,7 @@ In a group: 「朵朵，每晚九点提醒大家打卡，周日发统计」.
 
 **What people see.** Under the answer that set it, and under each timed answer while it runs: 「每周一 8:00 · 这周的天气　［改］［停掉］」. A timed answer carries the small mark 「定时」 by its time and rings as any message of that chat (its alert seats are an ordinary message's). 改 is one time field in place, applied at once; no dialog. The Agent's page has 「到点做的事」 beside 「最近做了什么」 (what, where, next, 改, 停掉 / 继续, why the last one did not run), and activity counts timed answers per timer.
 
-**Spending.** The owner's ordinary reply, charged and limited as one; nothing extra shown. The only cap is far and silent: 100 timers on at once per Agent (the worker reads each one; nobody needs more), answered `full` to her.
+**Spending.** The owner's ordinary reply, charged and limited as one; nothing extra shown. The only cap is far and silent: 100 timers on at once per Agent (the worker reads each one; nobody needs more), answered `full` to her. The tool's definition rides on every reply offered tools in an owner's chat or a group: about 380 input tokens by the service's estimate (0.03 points on the free model, 0.5 on a better one).
 
 **History.** Her timed reply ends with the fact, in the system's voice: the owner said 「…」 on that day, and now (the time) it has come; do it, without explaining it is timed or greeting each time. Later replies see the same short fact before each timed answer. Never as if the owner had just written.
 
