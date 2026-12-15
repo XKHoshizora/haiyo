@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
+import { z } from "zod";
 import { webCitesOf, webSourcesOf } from "../messages/lookups.ts";
 import { cutToWeight, weight } from "../metering/tokens.ts";
 import type { ReplayCall, ReplayResult, ToolSpec } from "../models/gateway.ts";
 import { cleanModelText } from "../schemas.ts";
 import type { ContextEntry, ReplayRound } from "./runtime/context.ts";
-import { fitsSchema, UNUSABLE } from "./runtime/loop.ts";
+import { UNUSABLE } from "./runtime/loop.ts";
 import type { ToolTrace } from "./runtime/port.ts";
 import { cleanText, TOOL_MATERIAL } from "./runtime/prompt.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
@@ -435,6 +436,22 @@ function resultOf(c: StoredToolCall, facts: ReplayFacts, real: boolean): unknown
 }
 
 /**
+ * The live loop's quick shape check leaves limits and choices to the tool. History cannot run the tool
+ * to ask it. Check the actual offer, including its enums and length bounds. Compile once per parameters
+ * object, even when the plan fits the same page several times. Only take a verdict from the validator:
+ * the object sent must be the stored one, never a parsed copy with defaults or unknown fields removed.
+ */
+const validators = new WeakMap<ToolSpec["parameters"], z.ZodType>();
+function expressible(input: StoredInput, schema: ToolSpec["parameters"]): boolean {
+  let validator = validators.get(schema);
+  if (!validator) {
+    validator = z.fromJSONSchema(schema);
+    validators.set(schema, validator);
+  }
+  return validator.safeParse(input).success;
+}
+
+/**
  * This is the one decision about showing a call. A real argument is the stored object itself, with proof
  * that it was kept whole, that every number still names the same file and that the offer on THIS request
  * takes it. An ordinary picture and the answer to an invitation can have the very same tool name. During
@@ -455,7 +472,7 @@ export function replayOf(toolCalls: unknown, facts: ReplayFacts, offered: Replay
     const input = c.outcome === "ok" ? c.input : undefined;
     const bindings = c.outcome === "ok" ? c.bindings : undefined;
     const same = input && bindings && [...references(input)].every((ref) => Object.hasOwn(bindings, ref) && facts.refs?.fileOf(ref) === bindings[ref]);
-    if (!input || !same || !schema || !fitsSchema(input, schema) || (c.name === GENERATE_IMAGE && !facts.drawing)) {
+    if (!input || !same || !schema || !expressible(input, schema) || (c.name === GENERATE_IMAGE && !facts.drawing)) {
       if (c.name !== GENERATE_IMAGE && c.name !== SEND_FILE && (c.name !== ASK_AGENT || facts.asked)) {
         const asked = facts.asked ? { to: facts.asked.to, status: facts.asked.status } : null;
         const result = resultOf(c, { ...facts, asked }, false);
