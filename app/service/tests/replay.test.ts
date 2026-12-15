@@ -36,6 +36,7 @@ import { TOOL_MATERIAL } from "../src/agents/runtime/prompt.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import { BAD_DATE, QUERY_TOO_LONG, QUERY_TOO_SHORT, SEARCH_BUSY, SEARCH_MESSAGES, SEARCH_TIMEOUT } from "../src/agents/tools/search-words.ts";
 import { CURRENT_TIME } from "../src/agents/tools/clock.ts";
+import { GENERATE_IMAGE } from "../src/agents/tools/image-words.ts";
 import { CONTENT_PLACEHOLDER, contentPlaceholder, FILE_SENT_NOTE, NOT_SENT, SEND_FILE } from "../src/agents/tools/send-file-words.ts";
 import { SEARCH_WEB } from "../src/agents/tools/web/tool.ts";
 import * as WEB_WORDS from "../src/agents/tools/web/words.ts";
@@ -232,6 +233,29 @@ describe("a reply that wrote a file (send_file) keeps its calls — never the fi
       [{ name: SEND_FILE, round: 1, outcome: "ok", input: { name: "a.md", content: contentPlaceholder(3), query: "x" } }],
     ]) {
       expect([bad, toolCallsOf(bad)]).toEqual([bad, null]);
+    }
+  });
+});
+
+describe("a drawing's checked input", () => {
+  it("keeps the whole description and the numbers in their original order beside the last allowed lookup", () => {
+    const input = { prompt: "画".repeat(999) + "🌙", images: ["〔f2〕", "f1", "f1"] };
+    const clock: ToolTrace = { name: CURRENT_TIME, round: 1, outcome: "ok", input: {} };
+    const drawn: ToolTrace = { name: GENERATE_IMAGE, round: 2, outcome: "ok", input };
+    const saved = storedToolCalls([clock, drawn], null, 1);
+    expect(JSON.stringify(toolCallsOf(saved)) === JSON.stringify([clock, drawn])).toBe(true);
+    expect(storedToolCalls([drawn, drawn], null)).toBeNull();
+    expect(toolCallsOf([drawn, drawn])).toBeNull();
+  });
+
+  it("never gives a refused call an input or repairs a malformed description or list of numbers", () => {
+    const name = GENERATE_IMAGE;
+    const refused = { name, round: 1, outcome: "refused" as const, error: UNUSABLE };
+    expect(storedToolCalls([refused], null)).toBeNull();
+    expect(toolCallsOf([refused])).toBeNull();
+    for (const input of [{}, { prompt: "" }, { prompt: " x " }, { prompt: "画".repeat(1001) }, { prompt: "x", images: "f1" }, { prompt: "x", images: ["f0"] }, { prompt: "x", images: [1] }, { prompt: "x", as_look: true }]) {
+      const call: ToolTrace = { name, round: 1, outcome: "ok", input };
+      expect(storedToolCalls([call], null) === null && toolCallsOf([call]) === null).toBe(true);
     }
   });
 });

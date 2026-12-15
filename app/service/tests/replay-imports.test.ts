@@ -21,7 +21,7 @@ describe("replay.ts's tables, whatever is loaded first", () => {
     // repeat) keeps `UNUSABLE`, 「这个请求无法执行。」, and replays as that with `REFUSAL_NOTE`: no sentence of its own is kept.
     // An Agent can hand over a file (design 2026-12-10): `send_file` joins them too, so a reply that wrote a file keeps the replay of
     // its other calls; its name comes from tools/send-file-words.ts, a leaf (it imports nothing).
-    expect(REPLAY_TOOLS).toEqual([SEARCH_WEB, SEARCH_MESSAGES, "current_time", ASK_AGENT, "send_file", "my_activity"]);
+    expect(REPLAY_TOOLS).toEqual([SEARCH_WEB, SEARCH_MESSAGES, "current_time", ASK_AGENT, "send_file", "my_activity", "generate_image"]);
     expect(ASK_AGENT).toBe("ask_agent");
     expect(REPLAY_TOOLS.every((name) => typeof name === "string")).toBe(true);
     expect([...REFUSAL_SENTENCES].every((s) => typeof s === "string" && s !== "")).toBe(true);
