@@ -2,8 +2,8 @@
 // Checks hand-written sample files before anyone measures a question on them: the four of "how the owner likes to be
 // spoken to" (docs/design/2026-12-08-knows-you-better.md, slice 1), quiet-group.jsonl (may an Agent bring something
 // up in a group that has gone quiet), self-words.jsonl (weeks for an Agent writing a few sentences about itself,
-// docs/design/2026-12-16-agent-in-its-own-words.md) and unkept-after-tool.jsonl (a reply that used a tool and then
-// announced more).
+// docs/design/2026-12-16-agent-in-its-own-words.md), unkept-after-tool.jsonl (a reply that used a tool and then
+// announced more) and time-sentences.jsonl (an owner's line that may set something at a time).
 //
 //   node scripts/check-samples.mjs                  check every file, print the distribution, exit 1 on a problem
 //   node scripts/check-samples.mjs --quiet          print problems only
@@ -210,6 +210,59 @@ const SPECS = [
       // It is a turn that called a tool, so every tool it used was one it had.
       else if (Array.isArray(row.tools) && row.tools_used.some((t) => !row.tools.includes(t))) err(row.id, 'tools_used', 'names a tool the Agent did not have')
     },
+  },
+  {
+    file: 'time-sentences.jsonl',
+    prefix: 'ts',
+    total: 180,
+    fields: ['id', 'heldout', 'lang', 'kind', 'room', 'now', 'owner_line', 'sets', 'what', 'repeat', 'days', 'time', 'acceptable', 'also'],
+    texts: ['owner_line'],
+    primary: 'owner_line',
+    label: 'sets',
+    // null: the kind holds both answers (Japanese "26時" is a real time among impossible ones).
+    kinds: { plain_repeat: [18, true], once_relative: [18, true], vague_time: [18, true], change_set: [18, true], stop_set: [18, false], not_a_request: [18, false], impossible_or_past: [18, null], weekday_trap: [18, true], month_noon_midnight: [18, true], several_in_one: [18, true] },
+    concept: null,
+    extra(row, err) {
+      if (!['own', 'group'].includes(row.room)) err(row.id, 'room', 'must be own or group')
+      const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}) (Sun|Mon|Tue|Wed|Thu|Fri|Sat)$/.exec(row.now ?? '')
+      if (!m) err(row.id, 'now', 'must look like 2026-12-16T09:30 Wed')
+      else if (['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).getUTCDay()] !== m[6]) err(row.id, 'now', 'names the wrong weekday')
+      const timeOk = (t) => t === null || (/^([01]\d|2[0-3]):[0-5]\d$/.test(t ?? ''))
+      // A one-off is a day of the month, read as the next such day after now; weekly days are ISO weekdays, 1 = Monday;
+      // a monthly day may be -1, the month's last day.
+      const shapeOk = (rep, days, t) => {
+        if (!timeOk(t)) return 'time must be HH:MM or null'
+        if (rep === null) return days === null ? null : 'days must be null when the repeat is not known'
+        if (!['once', 'daily', 'weekly', 'monthly'].includes(rep)) return 'repeat must be once, daily, weekly, monthly or null'
+        if (rep === 'daily') return days === null ? null : 'a daily one has no days'
+        if (!Array.isArray(days) || days.length === 0 || days.some((d) => !Number.isInteger(d))) return 'days must be a list of whole numbers'
+        if (rep === 'once' && (days.length !== 1 || days[0] < 1 || days[0] > 31)) return 'a one-off has one day of the month'
+        if (rep === 'weekly' && (days.some((d) => d < 1 || d > 7) || new Set(days).size !== days.length)) return 'weekly days are distinct weekdays 1 to 7'
+        if (rep === 'monthly' && days.some((d) => d !== -1 && (d < 1 || d > 31))) return 'monthly days are 1 to 31 or -1'
+        return null
+      }
+      if (row.sets === true) {
+        const p = shapeOk(row.repeat, row.days, row.time)
+        if (p) err(row.id, 'schedule', p)
+        if (row.what !== null && (typeof row.what !== 'string' || !row.what.trim())) err(row.id, 'what', 'must be the owner\'s words or null')
+        if (row.repeat === null && row.kind !== 'change_set') err(row.id, 'repeat', 'only a change may leave the repeat unknown')
+      } else if (row.sets === false) {
+        if (row.what !== null || row.repeat !== null || row.days !== null || row.time !== null) err(row.id, 'schedule', 'a line that sets nothing has what, repeat, days and time null')
+        if ((row.acceptable ?? []).length || (row.also ?? []).length) err(row.id, 'schedule', 'a line that sets nothing has no other readings and nothing more')
+      }
+      if (!Array.isArray(row.acceptable) || row.acceptable.some((a) => !a || typeof a !== 'object' || Object.keys(a).length === 0 || Object.keys(a).some((k) => !['days', 'time'].includes(k)))) err(row.id, 'acceptable', 'must be a list of {days?, time?}')
+      else for (const a of row.acceptable) {
+        if ('time' in a && !/^([01]\d|2[0-3]):[0-5]\d(-([01]\d|2[0-3]):[0-5]\d)?$/.test(a.time)) err(row.id, 'acceptable', 'a time is HH:MM or HH:MM-HH:MM')
+        if ('days' in a && (!Array.isArray(a.days) || a.days.length !== 1)) err(row.id, 'acceptable', 'other days are one day of the month')
+      }
+      if (!Array.isArray(row.also)) err(row.id, 'also', 'must be a list')
+      else for (const a of row.also) {
+        const p = a && typeof a === 'object' && Object.keys(a).join(',') === 'what,repeat,days,time' ? shapeOk(a.repeat, a.days, a.time) : 'must be {what, repeat, days, time}'
+        if (p) err(row.id, 'also', p)
+      }
+      if (row.kind === 'several_in_one' && row.also?.length === 0 && row.sets !== true) err(row.id, 'also', 'several in one sentence sets something')
+    },
+    strata: (row) => [`room ${row.room}`],
   },
 ]
 
