@@ -108,6 +108,12 @@ export function groupQuestions(options: readonly Option[], person: boolean, talk
   return requests;
 }
 
+/** Whether a person's line asks for quiet. Null when nobody could say: that keeps the room quiet for this line only. */
+export function toldToStop(answers: ReadonlyMap<string, Answer> | null, rules: Pick<FriendsConfig, "groupAt">): boolean | null {
+  const hush = answers?.get(HUSH);
+  return hush?.type === "noul" ? hush.p >= rules.groupAt : null;
+}
+
 /** Decide only NEW places. An unanswered judgement cannot take an older place away. Observation counts just the extra
  * speakers an addition would admit. It cannot change even the order of two Agents who were both addressed. A tie keeps
  * the candidates' order (picked mentions, names in prose, then time since speaking). */
@@ -121,8 +127,7 @@ export function decideLine(
   // A person's possible stop still holds the whole room quiet until we know otherwise. After that
   // a call needs no answer from the judge. An address needs no opinion about anyone's addition,
   // and only an addition needs positive evidence that the exchange is still open.
-  const hush = score(HUSH);
-  if (person && (hush === null || hush >= rules.groupAt)) return { picks: [] };
+  if (person && toldToStop(answers, rules) !== false) return { picks: [] };
   const end = score("closing");
   const closing = end !== null && end >= rules.groupClosingAt;
   const ranked: Array<Picked & { p: number }> = [];

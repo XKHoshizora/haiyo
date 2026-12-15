@@ -993,3 +993,49 @@ it("a share spent between queueing and admission gives way to the next owner wit
   expect(await eventCount(id, "friend_idle")).toBe(1);
   await answersAlone(id, y.id);
 });
+
+// A guest is somebody to talk to, and nobody's owner here. Follow the answer to the post: the list alone
+// would not show a keeper that rests because only one Agent is left, or what the model was told the guest is.
+it("one Agent left beside an invited person still owes and gives the answer and knows the guest is nobody's owner", async () => {
+  const { a, b, x, y, id } = await group();
+  const c = await signUp(app, `gmc${++n}`);
+  await befriend(app, a, c);
+  expect((await api(app, a, "POST", `/api/conversations/${id}/members`, { principalId: c.id })).status).toBe(201);
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 1, "adds_*": 0 }));
+  await say(c, id);
+  expect((await row(id)).waiting).toHaveLength(2);
+  expect((await api(app, b, "DELETE", `/api/agent-groups/${id}/members/${y.id}`)).status).toBe(200);
+  expect((await row(id)).waiting).toEqual([x.id]);
+  judge.answer(() => ({ closing: 0, "addressed_*": 0, "adds_*": 0, "reveals_*": 0 }));
+  await run("我觉得可以。");
+  const asked = JSON.stringify(gateway.calls.at(-1)!.messages);
+  expect(asked.includes("｜群成员〕")).toBe(true);
+  expect(asked.includes("｜对方的主人〕")).toBe(false);
+  // And the next line, with just the two of them there.
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 1, "adds_*": 0 }));
+  await say(c, id, "那几点去？");
+  expect((await row(id)).waiting).toEqual([x.id]);
+  judge.answer(() => ({ closing: 0, "addressed_*": 0, "adds_*": 0, "reveals_*": 0 }));
+  await run("三点。");
+  // With the guest gone as well there is nobody left to talk to: an owner who watches is not company.
+  expect((await api(app, a, "POST", `/api/conversations/${id}/members/${c.id}/remove`, { keepAgents: false })).status).toBe(200);
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 1, "adds_*": 0 }));
+  await say(a, id, "还在吗？");
+  expect((await row(id)).waiting).toEqual([]);
+});
+
+it("an answer being written is posted as it was planned when a person is brought in meanwhile", async () => {
+  const { a, x, id } = await group();
+  const c = await signUp(app, `gmc${++n}`);
+  await befriend(app, a, c);
+  judge.answer(() => ({ hush: 0, closing: 0, addressed_0: 1, "addressed_*": 0, "adds_*": 0 }));
+  await say(a, id);
+  expect(await app.friends.tick()).toBe(1);
+  const speaker = (await row(id)).waiting[0];
+  expect((await api(app, a, "POST", `/api/conversations/${id}/members`, { principalId: c.id })).status).toBe(201);
+  judge.answer(() => ({ closing: 0, "addressed_*": 0, "adds_*": 0, "reveals_*": 0 }));
+  gateway.reply("好。");
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  expect((await db.query("select 1 from messages where conversation_id = $1 and sender_id = $2 and kind = 'text'", [id, speaker])).rowCount).toBe(1);
+  expect(x.id).toBeTruthy();
+});
