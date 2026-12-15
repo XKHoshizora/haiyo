@@ -49,16 +49,23 @@ const run = async (text: string) => {
 };
 const eventCount = async (id: string, event: string) => (await db.query("select 1 from messages where conversation_id = $1 and body ->> 'event' = $2", [id, event])).rowCount;
 
-it("an Agent in the room can take the promised turn with the same clock and the same audience", async () => {
-  const { a, id } = await group();
-  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1, addressed_1: 0 }));
+it("lets the same Agent finish before judging the line and keeps the other waiting turn exactly once", async () => {
+  const { a, id, x, y } = await group();
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1, addressed_1: 0.9 }));
   const text = "现在几点？";
   await say(a, id, text);
   expect(await app.friends.tick()).toBe(1);
-  judge.answer(() => ({ unkept_b: 1, "reveals_*": 0, closing: 1, "adds_*": 0 }));
+  expect(isWaiting(await row(id), [x.id, y.id])).toBe(true);
+  judge.answer(() => ({ unkept_b: 1, "reveals_*": 0, closing: 0, "adds_*": 0, adds_waiting: 1, addressed_0: 0 }));
   const before = gateway.calls.length;
   const calls = judge.calls.length;
   gateway.reply("我这就看一下。").callTools([{ name: "current_time", input: {} }]).reply("看过了。");
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  await app.agentWorker.idle();
+  await app.friends.idle();
+  expect(gateway.calls.length - before).toBe(1);
+  expect(isWaiting(await row(id), [x.id, y.id])).toBe(true);
+  expect(await app.friends.tick()).toBe(0);
   expect(await app.agentWorker.runOnce()).toBe(true);
   await app.friends.idle();
   const checked = judge.calls.slice(calls).filter((c) => c.questions.some((q) => q.key === "unkept_b"));
@@ -68,8 +75,17 @@ it("an Agent in the room can take the promised turn with the same clock and the 
   expect(gateway.calls[before + 1]!.tools?.some((t) => t.name === "current_time")).toBe(true);
   await vi.waitFor(async () => {
     const runs = await db.query("select 1 from agent_runs where conversation_id = $1 and status = 'done' and diagnostics->'promise'->>'acted' = 'true'", [id]);
-    expect(runs.rowCount).toBe(1);
+    expect(runs.rowCount).toBe(2);
   });
+  expect(isWaiting(await row(id), [y.id])).toBe(true);
+  judge.answer(() => ({ unkept_b: 0, "reveals_*": 0, closing: 1, "adds_*": 0 }));
+  await run(text);
+  expect(await app.friends.tick()).toBe(0);
+  expect((await db.query("select 1 from agent_runs where conversation_id = $1 and agent_id = $2 and status = 'done'", [id, y.id])).rowCount).toBe(1);
+
+  function isWaiting(group: { waiting: string[] }, agents: string[]) {
+    return group.waiting.length === agents.length && agents.every((agent, i) => group.waiting[i] === agent);
+  }
 });
 
 it("each candidate call is charged to the writer's owner, each Agent answers once at its own owner's expense and the far fuse announces itself once", async () => {

@@ -47,8 +47,8 @@ it.each([1024, 390])("the reply line at %i pixels opens only the selected record
 });
 
 it("shows whether the reply was checked, continued and called a tool on that turn", async () => {
-  const dialog = await open({ ...record, version: 7, window_retry: false, floor_kept: true, gist_outcome: null,
-    promise: { asked: true, continued: true, acted: false } });
+  const dialog = await open({ ...record, version: 8, window_retry: false, floor_kept: true, gist_outcome: null,
+    promise: { asked: true, followed_up: true, acted: false } });
   expect(await dialog.findByText("承诺后未调用工具")).toBeTruthy();
   expect(dialog.getByText("已判断，继续后未调用工具")).toBeTruthy();
 });

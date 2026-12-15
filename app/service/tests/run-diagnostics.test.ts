@@ -5,8 +5,8 @@ import type { Queryable } from "../src/db.ts";
 
 const runId = "r";
 const example = {
-  version: 7,
-  promise: { asked: false, continued: false, acted: false },
+  version: 8,
+  promise: { asked: false, followed_up: false, acted: false },
   audio: null,
   reasoning_basis: "saved",
   gist_outcome: null,
@@ -52,6 +52,7 @@ describe("what may be kept of a reply", () => {
     const sixth = { ...fifth, version: 6, audio };
     expect(storedDiagnostics.parse(sixth)).toEqual(sixth);
     expect(storedDiagnostics.safeParse({ ...sixth, promise }).success).toBe(false);
+    expect(storedDiagnostics.safeParse({ ...sixth, version: 7, promise: { asked: false, continued: false, acted: false } }).success).toBe(true);
     expect(storedDiagnostics.parse(fifth)).toEqual(fifth);
     expect(storedDiagnostics.safeParse({ ...fifth, audio }).success).toBe(false);
     expect(storedDiagnostics.parse(fourth)).toEqual(fourth);
@@ -103,11 +104,11 @@ describe("what may be kept of a reply", () => {
     }
     expect(valid({ ...example, audio: ["sent", "no_audio", "audio_format", "audio_size", "audio_length", "budget", "read_failed"] })).toBe(true);
     expect(valid({ ...example, audio: ["other"] })).toBe(false);
-    expect(valid({ ...example, version: 8 })).toBe(false);
+    expect(valid({ ...example, version: 9 })).toBe(false);
     // The judgement itself can carry both speakers' words. Even one extra key, including one nested
     // beside the three observations, must make the entire record unreadable.
-    for (const promise of [{ ...example.promise, text: "" }, { ...example.promise, asked: 1 }, { asked: true, continued: false },
-      { ...example.promise, continued: true }, { ...example.promise, acted: true }]) {
+    for (const promise of [{ ...example.promise, text: "" }, { ...example.promise, asked: 1 }, { asked: true, followed_up: false },
+      { ...example.promise, followed_up: true }, { ...example.promise, acted: true }]) {
       expect(storedDiagnostics.safeParse({ ...example, promise }).success).toBe(false);
     }
     expect(valid({ ...example, extra: 1 })).toBe(false);

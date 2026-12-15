@@ -1,5 +1,4 @@
 import { isDeepStrictEqual } from "node:util";
-import pg from "pg";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GENERATE_IMAGE } from "../src/agents/tools/image.ts";
 import type { ImageEngine } from "../src/images/engine.ts";
@@ -35,7 +34,7 @@ afterEach(() => {
 });
 
 async function say(who: Actor, id: string, text: string) {
-  expect((await api(app, who, "POST", `/api/conversations/${id}/messages`, { text, clientTxn: "promise" })).status).toBe(201);
+  expect((await api(app, who, "POST", `/api/conversations/${id}/messages`, { text, clientTxn: crypto.randomUUID() })).status).toBe(201);
 }
 async function own(tag = "one") {
   const owner = await signUp(app, `pr_${tag}`);
@@ -55,55 +54,23 @@ async function posted(id: string, before: string, after: string) {
     [id, before, after],
   )).rows[0];
 }
-async function record(run: string, asked: boolean, continued = false, acted = false) {
+async function record(run: string, asked: boolean, followed_up = false, acted = false) {
   await vi.waitFor(async () => {
     const row = (await db.query("select diagnostics->'promise' as events from agent_runs where id = $1", [run])).rows[0];
-    expect(isDeepStrictEqual(row?.events, { asked, continued, acted })).toBe(true);
+    expect(isDeepStrictEqual(row?.events, { asked, followed_up, acted })).toBe(true);
   });
 }
 
-describe("a reply that said it would act and stopped", () => {
-  it.each([false, true])("a negative judgement adds only its reservation, even after a tool round (%s)", async (withTool) => {
-    // Count at the socket as errands-b-quiet does. Exclude exactly one transaction by its statements,
-    // so an extra lookup of either speaker's words anywhere in the reply would fail this comparison.
-    judge.answer(() => ({ unkept_b: 0 }));
-    async function measured(mode: "on" | "off") {
-      const { run } = await own(mode);
-      await app.realtime.idle();
-      const statements: string[] = [];
-      const query = pg.Client.prototype.query;
-      const previous = app.deps.config.reply.unkeptPromise;
-      app.deps.config.reply.unkeptPromise = mode;
-      pg.Client.prototype.query = function (this: pg.Client, ...args: unknown[]) {
-        const q = args[0] as string | { text: string };
-        statements.push(typeof q === "string" ? q : q.text);
-        return (query as (...a: unknown[]) => unknown).apply(this, args);
-      } as typeof query;
-      try {
-        if (withTool) gateway.callTools([clock]);
-        gateway.reply(last);
-        expect(await app.agentWorker.runOnce()).toBe(true);
-        await app.realtime.idle();
-        await new Promise((r) => setTimeout(r, 50));
-      } finally {
-        pg.Client.prototype.query = query;
-        app.deps.config.reply.unkeptPromise = previous;
-      }
-      await record(run, mode === "on");
-      return statements;
-    }
-    const before = await measured("off");
-    const after = await measured("on");
-    expect(promise().length).toBe(1);
-    const at = after.findIndex((s) => s.includes("from friend_judge_usage"));
-    expect(at).toBeGreaterThan(1);
-    const reservation = after.splice(at - 2, 7);
-    expect(reservation.map((s, i) => s.includes(["begin", "pg_advisory_xact_lock", "from friend_judge_usage", "from judge_usage",
-      "insert into friend_judge_usage", "insert into judge_usage", "commit"][i]!))).toEqual(Array(7).fill(true));
-    expect(after.length).toBe(before.length);
-    expect(isDeepStrictEqual(after.sort(), before.sort())).toBe(true);
-  });
+async function work() {
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  await app.agentWorker.idle();
+}
 
+async function marked(run: string) {
+  return (await db.query("select 1 from messages where client_txn = $1 and body ? 'unkept'", [run])).rowCount;
+}
+
+describe("a reply that says it will act and ends without doing so", () => {
   it("the site can observe, turn the question off or change the measured threshold", () => {
     const reply = (value: object) => hermetic({ REPLY: JSON.stringify(value) }).config.reply;
     expect(hermetic({}).config.reply).toEqual({ unkeptPromise: "on", unkeptPromiseAt: 0.7 });
@@ -113,49 +80,114 @@ describe("a reply that said it would act and stopped", () => {
     expect(() => reply({ unkeptPromiseAt: 1.01 })).toThrow();
   });
 
-  it("the words arrive before the drawing, the picture arrives with the answer and the three rounds settle once", async () => {
-    const { id, run, owner } = await own();
-    let acks = 0;
-    const tool = app.agentPort.tool.bind(app.agentPort);
-    vi.spyOn(app.agentPort, "tool").mockImplementation(async (...args) => {
-      acks = (await posted(id, first, last)).acks;
-      return tool(...args);
+  it("posts the whole answer and finishes its run before asking even when the judge is slow", async () => {
+    const { id, run } = await own();
+    const order: string[] = [];
+    const off = app.deps.conversations.onMessages((messages) => {
+      if (messages.some((m) => m.conversationId === id)) order.push("posted");
     });
+    const ask = judge.ask.bind(judge);
+    let release!: () => void;
+    const waiting = new Promise<void>((resolve) => { release = resolve; });
+    vi.spyOn(judge, "ask").mockImplementation(async (...args) => {
+      const done = await db.query("select 1 from agent_runs where id = $1 and status = 'done' and hold_micro = 0", [run]);
+      order.push(done.rowCount ? "asked after settlement" : "asked too soon");
+      await waiting;
+      return ask(...args);
+    });
+    judge.answer(() => ({ unkept_b: 0 }));
+    gateway.reply(first);
+    let returned = false;
+    const running = app.agentWorker.runOnce().then(() => { returned = true; });
+    try {
+      await vi.waitFor(() => expect(order.length).toBeGreaterThan(0));
+      await vi.waitFor(() => expect(order).toEqual(["posted", "asked after settlement"]));
+      expect(returned).toBe(true);
+    } finally {
+      release();
+      await running;
+      await app.agentWorker.idle();
+      off();
+    }
+    expect(await posted(id, first, last)).toEqual({ messages: 1, acks: 0, first: 1, last: 0, pictures: 0 });
+    await record(run, true);
+  });
+
+  it("gives the Agent a new input turn and settles the picture and the announcement separately", async () => {
+    const { id, run } = await own();
     gateway.reply(first, { usage }).callTools([{ name: GENERATE_IMAGE, input: { prompt: "一棵树" } }], { usage }).reply(last, { usage });
-    expect(await app.agentWorker.runOnce()).toBe(true);
+    await work();
+    expect(gateway.calls.length).toBe(1);
+    expect(await posted(id, first, last)).toEqual({ messages: 1, acks: 0, first: 1, last: 0, pictures: 0 });
+    const next = await latestRunId(db, id);
+    expect(next !== run).toBe(true);
+    await work();
     expect(promise().length).toBe(1);
     const question = promise()[0]!;
     expect(question.questions.length).toBe(1);
     const tools = gateway.calls[0]!.tools!;
-    const table: Record<string, string> = { generate_image: "画图", search_web: "联网搜索", search_messages: "查聊天记录", send_file: "写文件并发送", read_file: "读文件", current_time: "看时间" };
-    expect(isDeepStrictEqual(JSON.parse(question.state), {
-      agent_can: tools.map((t) => table[t.name] ?? t.name), person_said: asked, agent_reply: first, tools_used_in_this_reply: [],
-    })).toBe(true);
+    const state = JSON.parse(question.state);
+    expect(state.person_said === asked && state.agent_reply === first).toBe(true);
+    expect(state.agent_can.length === tools.length && state.agent_can.every((s: string) => !/^[a-z_]+$/.test(s))).toBe(true);
+    expect(state.tools_used_in_this_reply.length).toBe(0);
     expect(gateway.calls.length).toBe(3);
-    const [start, again, answer] = gateway.calls;
-    expect(isDeepStrictEqual(again!.tools, tools)).toBe(true);
-    expect(again!.system.startsWith(start!.system + "\n\n")).toBe(true);
-    expect(again!.system.slice(start!.system.length).trim().split("\n").length).toBe(1);
-    expect(JSON.stringify(again!.steps).includes(first)).toBe(true);
-    expect(answer!.system === start!.system).toBe(true);
-    expect(acks).toBe(1);
-    expect(await posted(id, first, last)).toEqual({ messages: 2, acks: 1, first: 1, last: 1, pictures: 1 });
-    expect((await db.query("select count(*)::int as n from agent_runs where conversation_id = $1 and status = 'done' and hold_micro = 0", [id])).rows).toEqual([{ n: 1 }]);
-    expect((await db.query("select input_tokens::int as input, output_tokens::int as output from usage_records where run_id = $1", [run])).rows).toEqual([{ input: 69, output: 21 }]);
-    expect((await db.query("select guard_calls from friend_judge_usage where owner_id = $1", [owner.id])).rows).toEqual([{ guard_calls: 1 }]);
-    expect((await db.query("select calls from judge_usage")).rows).toEqual([{ calls: 1 }]);
+    const again = gateway.calls[1]!;
+    expect(isDeepStrictEqual(again.tools, tools)).toBe(true);
+    expect(again.steps?.length ?? 0).toBe(0);
+    expect(again.messages.at(-1)?.role).toBe("user");
+    expect(JSON.stringify(again.messages.at(-1)).includes("上条回复")).toBe(true);
+    expect(again.messages.some((m) => m.role === "assistant" && JSON.stringify(m).includes(first))).toBe(true);
+    expect(await posted(id, first, last)).toEqual({ messages: 2, acks: 0, first: 1, last: 1, pictures: 1 });
+    expect((await db.query("select 1 from agent_runs where conversation_id = $1 and status = 'done' and hold_micro = 0", [id])).rowCount).toBe(2);
+    expect((await db.query("select input_tokens::int as input, output_tokens::int as output from usage_records where run_id in ($1, $2) order by input_tokens", [run, next])).rows)
+      .toEqual([{ input: 23, output: 7 }, { input: 46, output: 14 }]);
+    expect(await marked(run)).toBe(0);
     await record(run, true, true, true);
+    await record(next, true, true, true);
   });
 
-  it("a second promise is posted after the acknowledgement without a third turn", async () => {
-    const { id, run } = await own();
-    const again = "请稍等，我马上画。";
-    gateway.reply(first).reply(again);
-    await app.agentWorker.runOnce();
-    expect(gateway.calls.length).toBe(2);
-    expect(promise().length).toBe(1);
-    expect(await posted(id, first, again)).toEqual({ messages: 2, acks: 1, first: 1, last: 1, pictures: 0 });
-    await record(run, true, true);
+  it("keeps the fact beside the announcement in history only if the next run calls nothing", async () => {
+    const { id, run, owner } = await own();
+    let leaked = 0;
+    const off = app.deps.conversations.onMessages((messages) => {
+      leaked += messages.filter((m) => Object.hasOwn(m.body, "unkept")).length;
+    });
+    try {
+      gateway.reply(first).reply(last);
+      await work();
+      await work();
+      expect(promise().length).toBe(1);
+      expect(await marked(run)).toBe(1);
+      expect(await posted(id, first, last)).toEqual({ messages: 2, acks: 0, first: 1, last: 1, pictures: 0 });
+      // Publish the saved body too. The first publication necessarily predates the judgement.
+      const saved = (await db.query("select body from messages where client_txn = $1", [run])).rows[0];
+      app.deps.conversations.publish({ messages: [saved], conversations: [] }, app.log);
+      expect(leaked).toBe(0);
+      await record(run, true, true);
+      await record(await latestRunId(db, id), true, true);
+      judge.answer(() => ({ unkept_b: 0 }));
+      await say(owner, id, asked);
+      gateway.reply(last);
+      await work();
+      const messages = gateway.calls.at(-1)!.messages;
+      const at = messages.findIndex((m) => m.role === "assistant" && JSON.stringify(m).includes(first));
+      expect(at).toBeGreaterThanOrEqual(0);
+      expect(messages[at + 1]?.role).toBe("user");
+      expect(JSON.stringify(messages[at + 1]).includes("没有执行")).toBe(true);
+    } finally {
+      off();
+    }
+  });
+
+  it("keeps the fact if the queued turn cannot run", async () => {
+    const { owner, id, run } = await own();
+    gateway.reply(first);
+    await work();
+    const next = await latestRunId(db, id);
+    expect(next !== run).toBe(true);
+    expect((await api(app, owner, "POST", `/api/conversations/${id}/runs/${next}/stop`)).status).toBe(200);
+    expect(await marked(run)).toBe(1);
+    expect(await app.agentWorker.runOnce()).toBe(false);
   });
 
   it("with a judge available but no tools offered there is no question or reservation", async () => {
@@ -176,54 +208,104 @@ describe("a reply that said it would act and stopped", () => {
     await record(run, false);
   });
 
-  it("a stop after sending the question counts it and never starts another turn", async () => {
-    const { run } = await own();
-    judge.answer(() => {
-      app.agentPort.stopAsked(run);
-      return "hang";
+  it("honours Stop on the posted run while the judge is answering", async () => {
+    const { owner, id, run } = await own();
+    const ask = judge.ask.bind(judge);
+    let stopped = 0;
+    vi.spyOn(judge, "ask").mockImplementation(async (...args) => {
+      stopped = (await api(app, owner, "POST", `/api/conversations/${id}/runs/${run}/stop`)).status;
+      return ask(...args);
     });
     gateway.reply(first);
-    expect(await app.agentWorker.runOnce()).toBe(true);
-    expect(promise().length).toBe(1);
+    await work();
+    expect(stopped).toBe(200);
+    expect(await latestRunId(db, id) === run).toBe(true);
     expect(gateway.calls.length).toBe(1);
-    await record(run, true);
+    expect((await db.query("select 1 from agent_runs where id = $1 and status = 'done'", [run])).rowCount).toBe(1);
+    expect(await posted(id, first, last)).toEqual({ messages: 1, acks: 0, first: 1, last: 0, pictures: 0 });
   });
 
-  it("an earlier tool and its acknowledgement stand when the next ending makes a promise", async () => {
+  it("counts earlier calls and asks about the final post after an ordinary acknowledgement", async () => {
     const { run, id } = await own();
     const before = "我先看下时间。";
     const after = "这次先不画了。";
     gateway.callTools([clock], { text: before }).reply(first).reply(after);
-    await app.agentWorker.runOnce();
-    expect(gateway.calls.length).toBe(3);
+    await work();
     expect(promise().length).toBe(1);
-    expect(JSON.parse(promise()[0]!.state).agent_reply === first).toBe(true);
-    expect(gateway.calls[2]!.steps!.map((s) => s.results.length)).toEqual([1, 0]);
-    expect(await posted(id, before, `${first}\n\n${after}`)).toEqual({ messages: 2, acks: 1, first: 1, last: 1, pictures: 0 });
+    const state = JSON.parse(promise()[0]!.state);
+    expect(state.agent_reply === first).toBe(true);
+    expect(isDeepStrictEqual(state.tools_used_in_this_reply, ["看时间"])).toBe(true);
+    await work();
+    expect(gateway.calls.length).toBe(3);
+    expect(await posted(id, before, first)).toEqual({ messages: 3, acks: 1, first: 1, last: 1, pictures: 0 });
     await record(run, true, true);
   });
 
-  it.each(["no", "unanswered", "failed", "observe", "off", "threshold", "spent", "hold"])("the original answer stands when the judgement or hold does not continue it (%s)", async (why) => {
+  it.each(["no", "unanswered", "failed", "observe", "off", "threshold", "spent", "one left", "slow"])("leaves the post alone when the answer is %s", async (why) => {
     const { id, run, owner } = await own();
-    if (why === "spent") await db.query("insert into friend_judge_usage (owner_id, day, guard_calls) values ($1, (now() at time zone $2)::date, $3)", [owner.id, app.deps.config.siteTimezone, app.deps.config.friends.judgePerOwnerDay]);
-    if (why === "hold") vi.spyOn(app.agentPort, "extend").mockResolvedValue("final");
+    if (why === "spent" || why === "one left") await db.query("insert into friend_judge_usage (owner_id, day, guard_calls) values ($1, (now() at time zone $2)::date, $3)", [owner.id, app.deps.config.siteTimezone, app.deps.config.friends.judgePerOwnerDay - Number(why === "one left")]);
     const mode = app.deps.config.reply.unkeptPromise;
     if (why === "observe" || why === "off") app.deps.config.reply.unkeptPromise = why;
-    judge.answer((): ScriptedAnswers | Error => why === "failed" ? new Error() : why === "unanswered" ? {} : { unkept_b: why === "no" ? 0 : why === "threshold" ? 0.699 : 1 });
+    judge.answer((): ScriptedAnswers | Error | "hang" => why === "slow" ? "hang" : why === "failed" ? new Error() : why === "unanswered" ? {} : { unkept_b: why === "no" ? 0 : why === "threshold" ? 0.699 : 1 });
     gateway.reply(first);
     try {
-      await app.agentWorker.runOnce();
+      await work();
     } finally {
       app.deps.config.reply.unkeptPromise = mode;
     }
-    const sent = why !== "off" && why !== "spent";
+    const sent = !["off", "spent", "one left"].includes(why);
+    expect(await latestRunId(db, id) === run).toBe(true);
+    expect(await marked(run)).toBe(0);
     expect(gateway.calls.length).toBe(1);
     expect(promise().length).toBe(Number(sent));
     expect(await posted(id, first, last)).toEqual({ messages: 1, acks: 0, first: 1, last: 0, pictures: 0 });
     await record(run, sent);
   });
 
-  it("a group keeps the acknowledgement and the answer with no speaker label in the question", async () => {
+  it("does not spend a judgement when the first call uses up the points", async () => {
+    const { run } = await own();
+    const free = app.deps.config.freeDailyMicro;
+    app.deps.config.freeDailyMicro = 1n;
+    try {
+      gateway.reply(first, { usage });
+      await work();
+    } finally {
+      app.deps.config.freeDailyMicro = free;
+    }
+    expect(gateway.calls.length).toBe(1);
+    expect(promise().length).toBe(0);
+    await record(run, false);
+  });
+
+  it.each(["图片：你画的一张图", "你发的文件：a.txt"])("does not repair a copied label twice and remembers an unsupported claim", async (label) => {
+    const { run, owner, id } = await own();
+    const draft = `${first}[${label}]`;
+    gateway.reply(draft).reply(draft);
+    await work();
+    expect(gateway.calls.length).toBe(2);
+    expect(promise().length).toBe(0);
+    expect(await marked(run)).toBe(1);
+    judge.answer(() => ({ unkept_b: 0 }));
+    await say(owner, id, asked);
+    gateway.reply(last);
+    await work();
+    const messages = gateway.calls.at(-1)!.messages;
+    const at = messages.findIndex((m) => m.role === "assistant" && JSON.stringify(m).includes(first));
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(messages[at + 1]?.role).toBe("user");
+    expect(JSON.stringify(messages[at + 1]).includes(label.startsWith("图片") ? "没有发出图片" : "没有发出文件")).toBe(true);
+  });
+
+  it("does not judge a clean replacement for a copied label", async () => {
+    const { run } = await own();
+    gateway.reply("[图片：你画的一张图]").reply(first);
+    await work();
+    expect(gateway.calls.length).toBe(2);
+    expect(promise().length).toBe(0);
+    expect(await marked(run)).toBe(0);
+  });
+
+  it("answers a member in a group again on the same lane", async () => {
     const a = await signUp(app, "pr_a");
     const b = await signUp(app, "pr_b");
     const agent = await mustCreateAgent(app, a, { handle: "pr_agent", model: { source: "site", id: "fast" } });
@@ -232,10 +314,11 @@ describe("a reply that said it would act and stopped", () => {
     const text = "@pr_agent 现在几点？";
     await say(b, id, text);
     gateway.reply(first).callTools([clock]).reply(last);
-    expect(await app.agentWorker.runOnce()).toBe(true);
+    await work();
+    await work();
     expect(promise().length).toBe(1);
     expect(JSON.parse(promise()[0]!.state).person_said === text).toBe(true);
-    expect(await posted(id, first, last)).toEqual({ messages: 2, acks: 1, first: 1, last: 1, pictures: 0 });
+    expect(await posted(id, first, last)).toEqual({ messages: 2, acks: 0, first: 1, last: 1, pictures: 0 });
     await record(await latestRunId(db, id), true, true, true);
   });
 });

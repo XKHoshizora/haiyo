@@ -47,7 +47,7 @@ const nothing = async () => {};
 async function run(models: ScriptedGateway, options: {
   window?: number; rounds?: number; next?: "final" | "stop" | "busy" | "interrupt"; image?: boolean;
   stop?: boolean; ordinary?: boolean; resize?: boolean; shouldStop?: () => boolean;
-  check?: () => Promise<boolean>;
+  check?: () => void;
 } = {}) {
   const model = await resolve(options.window);
   const system = { rest: "界".repeat(1000), passage: "" };
@@ -67,7 +67,7 @@ async function run(models: ScriptedGateway, options: {
     tools: options.ordinary ? [] : [tool],
     inputChars: context.tokens + systemTokens(system),
     toolRun: options.ordinary ? null : {
-      ...(options.check ? { unkeptPromise: async (_text: string, _signal: AbortSignal, asked: () => void) => { asked(); return options.check!(); } } : {}),
+      ...(options.check ? { checkEnding: options.check } : {}),
       perTool: {}, kinds: { t: options.image ? "image" : "search" }, contextTokens: model.contextTokens, fixedTokens: 0, ratio: 1, planRatio: 1,
       planned: context.tokens + systemTokens(system), limit: systemTokens(system) + reserved + budget,
     },
@@ -120,19 +120,14 @@ describe("a reply at the highest level", () => {
     };
     const { diagnostics } = await run(models, { check, ordinary: why === "plain", next: "final", shouldStop: () => stopped });
     expect(check).not.toHaveBeenCalled();
-    expect(diagnostics.promise).toEqual({ asked: false, continued: false, acted: false });
+    expect(diagnostics.promise).toEqual({ asked: false, followed_up: false, acted: false });
   });
 
-  it("a stop while the judgement is out keeps the next call from being held or opened", async () => {
-    let stopped = false;
-    const models = scriptedGateway().reply("这就去画");
-    const { diagnostics, extended } = await run(models, { shouldStop: () => stopped, check: async () => {
-      stopped = true;
-      return true;
-    } });
+  it("reports a whole tool capable ending to the port without extending the run", async () => {
+    const check = vi.fn();
+    const { extended } = await run(scriptedGateway().reply("ok"), { check });
     expect(extended).toBe(0);
-    expect(models.calls.length).toBe(1);
-    expect(diagnostics.promise).toEqual({ asked: true, continued: false, acted: false });
+    expect(check).toHaveBeenCalledTimes(1);
   });
 
   it("a late success cannot enlarge a route's smaller window or give it another six hours", async () => {

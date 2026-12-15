@@ -34,3 +34,20 @@ Tried on a real model by the controller: a conversation seeded so the model tend
 ## Not in this page
 
 Repairing a conversation's history after a failure (so the model does not learn from its own failed turns) — worth its own look.
+
+## Revised 2026-12-15 (after research and review) — three layers, and the check moves AFTER the post
+
+The owner asked whether this was the best design. It was the safety net only, designed before looking at how others do it. Research (sources in `.work/reboot-save/agy-stop.out.json`): no mature harness ships a semantic "announced but did not call" detector by default; coding harnesses force a tool every turn (unfit for chat, where most turns need none), Claude Code lets a second model block a stop with a reason (the same shape as this net), SWE-agent drops corrected mistakes from history, Manus warns that models copy repeated patterns in their context, and Anthropic's own guidance names "intent-only stops" and advises checking claims against tool results. Evidence that a model commits to its own earlier mistaken turns in context is published (arXiv 2305.13534, 2505.06120). So, in order of expected benefit:
+
+**Layer 1 — the history is true.** A past reply of the Agent that said it would do something and did not (this net judged it so and no tool call followed), or that claimed a result its record contradicts, is never shown to the model as a clean precedent: the model-facing history carries the fact next to it, on the input side (that reply ended without the action it announced). Marked when it happens (a flag on the message, set by this net); nothing is rewritten in what people read.
+
+**Layer 2 — said once, as a fact, where the tools are described.** The tools passage of the system text states that words do not act: a picture, a search or a file exists only when the tool was called in that reply. A fact, not an order in capitals (over-strong wording makes models over-call).
+
+**Layer 3 — the net, moved after the post.** The review showed the first build made EVERY ordinary reply wait for the judge before it was posted (4–8 s at default timeouts), and that holding words back as an acknowledgement lost citations, stalled rooms of Agents and tangled with Stop. Changed:
+- The reply is posted exactly as today, at once. Nothing waits.
+- Then, for a reply that ended without a tool call where tools were offered, the judge is asked — on the POSTED text (so every guard has already run), never for errand steps, greetings or summaries, never when the owner stopped it, the points are gone, or the reply was already a repair (the copied-label regeneration and this share one repair per reply).
+- Yes → the Agent gets one follow-up turn in the same conversation, started by the system the way a retry or an opening is, with the fact stated on the input side (its last reply announced an action and ended without calling a tool: call it now, or say that it will not). Its result is an ordinary new message. If that turn also calls nothing, layer 1 marks the announcing reply and nothing more happens.
+- A follow-up turn is never itself checked. Required judgements (privacy guards) keep priority over this optional one when calls are short; affordability is checked before asking.
+- In a room of Agents the follow-up is the same Agent finishing its own turn: it is not a new line for the turn-keeper until it posts.
+
+What the person sees: the Agent says "这就去画", and a moment later its picture arrives as the next message — the way a person who said "wait, I'll send it" then sends it.
