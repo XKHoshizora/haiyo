@@ -257,7 +257,7 @@ export function useApp(
       errandsSweepTimer?: boolean;
     } = {},
 ): { app: FastifyInstance; db: Db; clock: TestClock } {
-  const { env, config: configured, logStream, sweepInitialDelayMs, answerFloor = NO_ANSWER_FLOOR, allowInsecureLocal, catalogFetch, catalogRandom, agentWorker, staleRunSweep = false, proactive = false, memory = false, tools = false, greeting = false, errandsSweepTimer = false, mail, errandsBuilt, apnsOrigins, ...overrides } =
+  const { env, config: configured, logStream, sweepInitialDelayMs, answerFloor = NO_ANSWER_FLOOR, allowInsecureLocal, catalogFetch, catalogRandom, agentWorker, staleRunSweep = false, proactive = false, memory = false, tools = false, greeting = false, errandsSweepTimer = false, mail, errandsBuilt, apnsOrigins, timersNow, ...overrides } =
     extra;
   const clock = testClock();
   const options: BuildOptions = {
@@ -288,8 +288,9 @@ export function useApp(
     noteJudgeTimer: false,
     // Nor Agent friends' worker (`app.friends.tick()` works by hand).
     friendsTimer: false,
-    // Nor the timers' worker (`app.timers.tick(now)` works by hand, at a given clock).
+    // Nor the timers' worker (`app.timers.tick(now)` works by hand, at a given clock); and the `timer` tool's clock, when a file gives one.
     timersTimer: false,
+    ...(timersNow ? { timersNow } : {}),
     // Nor the look's description writer (`app.lookWriter.runOnce()` writes by hand).
     lookWriter: false,
     // Nor the errands' sweep by itself, unless the file asks (`app.errandsSweep.run()` by hand).

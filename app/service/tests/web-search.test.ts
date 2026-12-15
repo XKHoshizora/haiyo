@@ -8,6 +8,7 @@ import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worke
 import { createToolbox, SEARCH_WEB, toolSpecs } from "../src/agents/tools/index.ts";
 import { sendFileSpec } from "../src/agents/tools/send-file.ts";
 import { activitySpec } from "../src/agents/tools/activity.ts";
+import { timerSpec } from "../src/agents/timers/words.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import type { WebEngine, WebResult, WebSearchError } from "../src/agents/tools/web/engine.ts";
 import { holdSearch, recordSearchCost, SearchRefused, SITE_SCOPE, takeFuse } from "../src/agents/tools/web/hold.ts";
@@ -182,7 +183,7 @@ describe("switch off: nothing changes", () => {
     gateway.callTools([{ name: SEARCH_WEB, input: { query: QUERY } }]).reply("见〔w1〕。");
     expect(await worker.runOnce()).toBe(true);
     const [first, second] = gateway.calls;
-    expect(first!.tools).toEqual([...toolSpecs({ place: "own" }), sendFileSpec, activitySpec]);
+    expect(first!.tools).toEqual([...toolSpecs({ place: "own" }), sendFileSpec, activitySpec, timerSpec]);
     expect(first!.system).toContain(TODAY_OWN);
     expect(first!.system).not.toContain("search_web");
     expect(first!.system).not.toContain(NO_WEB_HERE);
@@ -267,7 +268,7 @@ describe("who is offered it", () => {
     await say(owner, own, "你好");
     off.reply("你好。");
     await webWorker(off, null, app.deps.config).worker.runOnce();
-    expect(gateway.calls[0]!.tools).toEqual([...toolSpecs({ place: "own" }), sendFileSpec, activitySpec]);
+    expect(gateway.calls[0]!.tools).toEqual([...toolSpecs({ place: "own" }), sendFileSpec, activitySpec, timerSpec]);
     expect(gateway.calls[0]!.system).toBe(off.calls[0]!.system.replace(TODAY_OWN, `${TODAY_OWN}\n${NO_WEB_HERE}`));
     expect(engine.queries).toEqual([]);
   });

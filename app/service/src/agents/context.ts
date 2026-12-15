@@ -1020,8 +1020,9 @@ async function loadPage(
     const loadedOne: Loaded = { quote: visible && quoted ? replyTo : null, calls: r.answers === null ? [] : r.calls.map(Number), entry: build(null), build, excerpt, real: false, ask, asked: false, drawing, drawn: false, seq, answers: r.answers === null ? seq : Number(r.answers), reply: r.answers !== null, placed: r.placed, speaker, hidden, ...(quotedNames.length > 0 ? { quotedNames } : {}) };
     if (role === "user") loadedOne.personSaid = r.text ?? "";
     // An answer a timer made (agents/timers): the fact it was made from goes before it, in the system's voice, as a greeting's turn does
-    // below — the owner asked for this on that day and the time had come, never as if the owner had just written.
-    const timed = role === "assistant" ? timedOf(r.timed) : null;
+    // below — the owner asked for this on that day and the time had come, never as if the owner had just written. Once a run: with its
+    // final answer (an acknowledgement of the same run is a reply too, so the fact, which is not, still goes before both).
+    const timed = role === "assistant" && r.placed ? timedOf(r.timed) : null;
     if (timed !== null) {
       const fact: ContextEntry = { role: "user", text: timedHistory(timed, run.timeZone ?? run.replay?.timeZone ?? "UTC"), attachments: [], created: true };
       return [{ ...loadedOne, entry: fact, build: () => fact, excerpt: false, ask: false, drawing: false, reply: false, placed: false, hidden: null }, loadedOne];
