@@ -749,8 +749,8 @@ const resultPart = (toolCallId: string, toolName: string, output: unknown): Tool
  * whose turns hold no replay is converted exactly as it always was.
  */
 function toModelMessages(messages: ModelCall["messages"], native: Protocol | null = null): ModelMessage[] {
-  const userTurn = (parts: TurnPart[]): ModelMessage => ({
-    role: "user",
+  const userTurn = (parts: TurnPart[]) => ({
+    role: "user" as const,
     content: parts.flatMap((p): Array<TextPart | FilePart> =>
       p.type === "text"
         ? [{ type: "text" as const, text: p.text }]
@@ -765,6 +765,16 @@ function toModelMessages(messages: ModelCall["messages"], native: Protocol | nul
     return messages.map((m): ModelMessage => (m.role === "assistant" ? { role: "assistant", content: m.parts.flatMap((p) => (p.type === "tool-call" || p.type === "tool-result" ? [] : [assistantText(p)])) } : userTurn(m.parts)));
   }
   const out: ModelMessage[] = [];
+  // When a picture was the whole reply, lowering takes away the only assistant part between two user
+  // turns. A provider that insists on alternating roles would refuse even the retry without tools. Put
+  // the receipt and whatever follows it in the same turn, in order, keeping each text, image and file
+  // as its own part. Only the new SDK arrays are ours to extend: a retry can share the original history.
+  const addUser = (parts: TurnPart[]): void => {
+    const turn = userTurn(parts);
+    const last = out.at(-1);
+    if (native === null && last?.role === "user" && Array.isArray(last.content)) last.content.push(...turn.content);
+    else out.push(turn);
+  };
   /** Lowering: a `tool` turn was just left out, so the next assistant turn goes on the one before it. */
   let joined = false;
   for (const m of messages) {
@@ -772,18 +782,14 @@ function toModelMessages(messages: ModelCall["messages"], native: Protocol | nul
       if (native !== null) out.push({ role: "tool", content: m.parts.flatMap((p) => (p.type === "tool-result" ? [resultPart(replayWireId(native, p.id), p.name, p.output)] : [])) });
       else {
         const records = m.parts.flatMap((p): TextPart[] => p.type === "tool-result" && p.whenLowered ? [{ type: "text", text: p.whenLowered }] : []);
-        if (records.length > 0) {
-          const last = out.at(-1);
-          if (last?.role === "user" && Array.isArray(last.content)) last.content.push(...records);
-          else out.push({ role: "user", content: records });
-        }
+        if (records.length > 0) addUser(records);
         joined = true;
       }
       continue;
     }
     if (m.role === "user") {
       joined = false;
-      out.push(userTurn(m.parts));
+      addUser(m.parts);
       continue;
     }
     const content: AssistantContent = m.parts.flatMap((p): AssistantContent =>
