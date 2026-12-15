@@ -29,7 +29,7 @@ export function NewGroupModal({ initialAgent, onClose }) {
   const { state, dispatch, actions } = useStore();
   const { busy, run } = useAction();
   const groups = state.social?.groups === true;
-  const [held] = useFriends(null, groups);
+  const [held, , heldKnown] = useFriends(null, groups);
   const [title, setTitle] = useState(null);
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState(initialAgent ? [initialAgent] : []);
@@ -128,8 +128,8 @@ export function NewGroupModal({ initialAgent, onClose }) {
         {problem && <p className="field-msg" role="alert">{problem}</p>}
         <fieldset className="checks" disabled={busy !== null}>
           <legend>已选 {chosen.length} 位</legend>
-          {/* (Before the first sync has answered my friends and Agents are not known yet: reading, not an empty address book.) */}
-          {options.size === 0 && (state.loaded ? <p className="muted">请先添加好友或创建 Agent。</p> : <p className="muted" role="status">正在读取…</p>)}
+          {/* (Before the first sync has answered, and my Agents' friends' list too, not everybody is known yet: reading, not an empty address book.) */}
+          {options.size === 0 && (state.loaded && heldKnown ? <p className="muted">请先添加好友或创建 Agent。</p> : <p className="muted" role="status">正在读取…</p>)}
           {options.size > 0 && !shown.length && <p className="muted">换个名字或账号试试。</p>}
           {shown.map((p) => (
             <label key={p.id}>

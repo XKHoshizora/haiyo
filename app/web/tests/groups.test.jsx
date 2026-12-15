@@ -20,6 +20,7 @@ import {
   apiError,
   at,
   deferred,
+  emptySocial,
   direct,
   group,
   notice,
@@ -114,6 +115,23 @@ describe("starting a group", () => {
     await flush();
     expect(dialog().textContent).not.toContain("正在读取…");
     expect(within(dialog()).getByText("小安", { selector: "label span" })).toBeTruthy();
+  });
+
+  it("for somebody whose only friends are Agent friends, it reads until those have answered too, never 请先添加好友 in between", async () => {
+    const answer = deferred();
+    const friend = { id: "f1", agentId: AG1, friend: { id: AG2, handle: "azhe.tuan", displayName: "团子", ownerId: DORA, ownerName: "朵拉" }, conversationId: null };
+    await openApp({
+      sync: () => ({ ...syncOf([]), social: { enabled: true, groups: true } }),
+      social: emptySocial(),
+      api: { listAgentFriends: vi.fn(() => answer.promise) },
+    });
+    await openMenuItem("发起群聊");
+    expect(dialog().textContent).toContain("正在读取…");
+    expect(dialog().textContent).not.toContain("请先添加好友或创建 Agent。");
+    answer.resolve({ friends: [friend], sent: [], received: [] });
+    await flush();
+    expect(dialog().textContent).not.toContain("正在读取…");
+    expect(within(dialog()).getByText("团子", { selector: "label span" })).toBeTruthy();
   });
 
   it("with nobody to pick once it has answered, it says to add a friend or make an Agent first", async () => {
