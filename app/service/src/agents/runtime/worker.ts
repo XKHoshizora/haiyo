@@ -1207,6 +1207,10 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
             }
           }
         }
+        // Count the same usable result as the trace. An error, something the loop answered
+        // itself, or a call that threw never got one. This is independent of whether the model
+        // will finish another round or the conversation keeps traces at all.
+        if (traced && bounds.following) await bounds.following.result();
         const result: ToolResult = { id: toolCall.id, name: toolCall.name, output };
         results.push(result);
         // Refused (the tool's refusal, the loop's note, garbled, failed): the sentence it got, never its input.
@@ -1268,7 +1272,10 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         // (The calls behind it are still asked: one that has settled answers at once, `settleBy` being shared — H-D.)
         continue;
       }
-      if (outcome !== null) carry(outcome);
+      if (outcome !== null) {
+        carry(outcome);
+        if (bounds.following && !isRefusal(outcome.output)) await bounds.following.result();
+      }
     }
     quiet();
     log.info({ metric: "tool_rounds", runId: run.id, ...tally, final: forced !== null }, "agent run: its tool rounds");

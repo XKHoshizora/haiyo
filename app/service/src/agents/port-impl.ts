@@ -7,7 +7,7 @@ import type { BlobStore } from "../attachments/blob.ts";
 import type { Config, Protocol } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import { currentMembership, lockConversation } from "../conversations/store.ts";
-import type { Db, Tx } from "../db.ts";
+import type { Db, Queryable, Tx } from "../db.ts";
 import { AppError, isBusy } from "../errors.ts";
 import { AccountDisabled, admit, admitRun, classSql, HeldBack, olderMarkSql, raiseHold, type ChargeTo } from "../metering/admit.ts";
 import { runPartyDisabledSql } from "../principals/active.ts";
@@ -689,7 +689,9 @@ interface RunFlags {
     room?: number;
     keeper?: Promise<void>;
   };
-  following?: boolean;
+  /** Only the first usable answer retires the announcement's private mark. A failed write
+   * can be repeated at settlement without ever calling the tool twice. */
+  following?: { result(): Promise<void>; pending: boolean };
   /** Set even for an empty read. Replanning history or retrying the window must not move the cutoff mid-run. */
   recent?: string;
   /** Private facts given to this reply, independently of replay. An offer alone or an empty tail gives it none. */
@@ -2179,8 +2181,26 @@ export class DbAgentPort implements AgentPort {
           [state.follow_up_of, run.conversationId, run.agentId],
         );
         if (!current.rowCount) return { end: ENDED_QUIETLY };
+        const parent = state.follow_up_of;
+        let returned = false;
+        mine.following = {
+          pending: false,
+          async result() {
+            if (returned) return;
+            returned = true;
+            // A lost worker has no settlement of its own. Record the result while we have it,
+            // before asking the model for words, even if those words will never be posted.
+            this.pending = true;
+            try {
+              await keptAction(db, parent, run.conversationId, run.agentId);
+              this.pending = false;
+            } catch {
+              // The answer still belongs to the model. The ending retries just this write.
+            }
+          },
+        };
       }
-      mine.following = state.follow_up_of !== null;
+
       const plan = await this.planIn(t, run, agent, state, errand, now, source);
       // An admitted provider call buys only this assignment on this route. Check on BOTH reads:
       // the Agent, the provider or the callers can change while a writer runs. Never forward the
@@ -2928,7 +2948,7 @@ export class DbAgentPort implements AgentPort {
               // (Pictures in chat: `generate_image` answers its own repeats.)
               ...(offer.repeatsToTool ? { repeatsToTool: offer.repeatsToTool } : {}),
               acknowledged,
-              following: mine.following === true,
+              ...(mine.following ? { following: mine.following } : {}),
               contextTokens: resolved.contextTokens,
               get fixedTokens() { return roundFixed; },
               ratio,
@@ -6132,15 +6152,12 @@ export class DbAgentPort implements AgentPort {
       // the whole cost forgiven, its hold released. What streamed was seen live in the Agent's own conversation, and a pause, a delete or a
       // stop is its owner's choice: settled as any reply (security review S2, finding 1: else stream, pause before the post, repeat).
       const s = state.rows[0];
-      // A queued run can be stopped before a worker ever takes it. Start with the fact on
-      // the announcement, and retire it only on a real dispatch, even if the tool declined.
-      // This also covers admission failures, cancellation and an empty or tool-free answer.
-      if (s.follow_up_of && this.flags.get(run.id)?.diagnostics?.promise.acted) {
-        await t.query(`update messages set body = body - 'unkept'
-          where conversation_id = $1 and sender_id = $2 and client_txn = $3 and body ->> 'unkept' = 'action'`,
-          [run.conversationId, run.agentId, s.follow_up_of]);
-        await t.query(`update agent_runs set diagnostics = jsonb_set(diagnostics, '{promise,acted}', 'true')
-          where id = $1 and diagnostics ->> 'version' = '8' and diagnostics -> 'promise' ->> 'followed_up' = 'true'`, [s.follow_up_of]);
+      // Version 8 counts a dispatch even when the tool refused. It cannot decide the history
+      // mark. Only a result whose first write failed still needs that write here.
+      if (s.follow_up_of) {
+        const flags = this.flags.get(run.id);
+        if (flags?.following?.pending) await keptAction(t, s.follow_up_of, run.conversationId, run.agentId);
+        if (flags?.diagnostics?.promise.acted) await acted(t, s.follow_up_of);
       }
       // A refusal at admission comes here too, sometimes before friendPlan even ran. Read the turn from the run itself.
       // The conversation, Agent and run are ours, then the group row before settlement takes the account.
@@ -6352,6 +6369,20 @@ const REFUSED_METRIC: Readonly<Record<RefusedBy, string | null>> = {
 function storedCoverage(record: AttachmentCoverage): AttachmentCoverage | null {
   const kept = record.filter((e) => albumCoverageSchema.safeParse(e).success);
   return kept.length > 0 ? kept : null;
+}
+
+/** A tool returned a result on the extra turn. Match just the announcement. In particular an
+ * unsupported delivery claimed by the follow-up itself is a separate fact in history. */
+async function keptAction(q: Queryable, parent: string, conversationId: string, agentId: string): Promise<void> {
+  await q.query(`update messages set body = body - 'unkept'
+    where conversation_id = $1 and sender_id = $2 and client_txn = $3 and body ->> 'unkept' = 'action'`,
+    [conversationId, agentId, parent]);
+}
+
+/** Mirror the dispatch on the original record if it is still kept. */
+async function acted(t: Tx, parent: string): Promise<void> {
+  await t.query(`update agent_runs set diagnostics = jsonb_set(diagnostics, '{promise,acted}', 'true')
+    where id = $1 and diagnostics ->> 'version' = '8' and diagnostics -> 'promise' ->> 'followed_up' = 'true'`, [parent]);
 }
 
 const freshFlags = (): RunFlags => ({ stop: false, silenced: false, place: "own", mark: null, money: null, model: null, leftOut: null, tools: null, shownNotes: 0, roundsWithResults: 0, material: false, toldMaterial: false, errand: null, asked: false, coverage: null, filesRead: null });
@@ -6572,7 +6603,15 @@ async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<Fastif
       if (alone === "failed") lostPicture = true;
       else resumed = alone;
     }
-    if (resumed !== null) posted = { stopped: false, seq: String(resumed.seq) };
+    if (resumed !== null) {
+      posted = { stopped: false, seq: String(resumed.seq) };
+      // The store can commit before the tool returns to the worker. A picture that recovery
+      // actually posts is the same result. A stored picture it must discard proves no delivery.
+      if (state.follow_up_of) {
+        await keptAction(t, state.follow_up_of, reply.conversationId, reply.agent.id);
+        await acted(t, state.follow_up_of);
+      }
+    }
     retire = await closeOfRun(t, runId);
   }
   // An errand's report run whose report's row stands (its post wrote it, then the process died before its end) wrote what it was for:

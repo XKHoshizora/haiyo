@@ -176,7 +176,7 @@ describe("a reply that says it will act and ends without doing so", () => {
     await record(next, true, true, true);
   });
 
-  it("keeps the fact beside the announcement in history only if the next run calls nothing", async () => {
+  it("keeps the fact beside the announcement in history when the next run calls nothing", async () => {
     const { id, run, owner } = await own();
     let leaked = 0;
     const off = app.deps.conversations.onMessages((messages) => {
@@ -359,7 +359,11 @@ describe("a reply that says it will act and ends without doing so", () => {
 
   it("recognises the picture recovered before the tool could return to the worker", async () => {
     const { id, run } = await own();
-    gateway.reply(first).callTools([{ name: GENERATE_IMAGE, input: { prompt: asked } }]);
+    // That process's gateway will never see the answering round. Give it its own script
+    // so the next test does not inherit an unanswered tool call.
+    const lost = scriptedGateway();
+    vi.spyOn(gateway, "stream").mockImplementation(lost.stream);
+    lost.reply(first).callTools([{ name: GENERATE_IMAGE, input: { prompt: asked } }]);
     await work();
     // Simulate a lost process between the store and the tool's answer. Recovery has just
     // the committed rows, no worker's memory or diagnostics for this turn.
