@@ -2211,6 +2211,50 @@ describe("where an Agent replies (batch 2C)", () => {
     expect(mainText()).not.toContain("只在这个会话里回复你");
   });
 
+  it("最近做了什么 opens on demand, follows every page in order and links a visit to its thread", async () => {
+    const getAgentActivity = vi.fn(async (_, before) => {
+      if (!before) return { items: [
+        { at: at(5), kind: "errand", direction: "incoming", other: "对方", state: "waiting", askOwner: "queued", reported: false, threadId: G1 },
+        { at: at(4), kind: "talk", room: "friend", where: "好友", count: 6, unasked: 2 },
+      ], next: "second" };
+      if (before === "second") return { items: [
+        { at: at(3), kind: "group", action: "pulled", where: "群聊", by: "群主" },
+        { at: at(2), kind: "made", action: "file", file: "notes.md", room: "own" },
+      ], next: "third" };
+      return { items: [{ at: at(1), kind: "memory", operation: "add", note: "记下的事", room: "own" }], next: null };
+    });
+    await openAgents({ agents: [live()], extra: [group(G1)], api: { getAgentActivity } });
+    await openRow("小助手");
+    expect(getAgentActivity.mock.calls.length).toBe(0);
+    await click(inMain().getByRole("tab", { name: "最近做了什么" }));
+    const more = () => inMain().queryByRole("button", { name: "查看更多" });
+    await click(more());
+    await click(more());
+    expect(more()).toBeNull();
+    expect(getAgentActivity.mock.calls.map(([id, before]) => [id === AG1, before])).toEqual([[true, undefined], [true, "second"], [true, "third"]]);
+    const rows = inMain().getAllByRole("listitem");
+    expect(rows.length).toBe(5);
+    expect(rows.map((r) => r.querySelector("time")?.dateTime)).toEqual([5, 4, 3, 2, 1].map(at));
+    expect(rows[0].textContent.includes("还没送达")).toBe(true);
+    expect(rows[1].textContent.includes("主动说了 2 条")).toBe(true);
+    expect(rows[2].textContent.includes("群主")).toBe(true);
+    expect(rows[3].textContent.includes("notes.md")).toBe(true);
+    expect(rows[4].textContent.includes("记下的事")).toBe(true);
+    const link = within(rows[0]).getByRole("link");
+    expect(link.getAttribute("href") === `/chat/${G1}`).toBe(true);
+    await click(link);
+    expect(chatTitle() === "周末小组").toBe(true);
+  });
+
+  it("最近做了什么 can retry a failed read and says when there is nothing to list", async () => {
+    const getAgentActivity = vi.fn().mockRejectedValueOnce(apiError(500)).mockResolvedValue({ items: [], next: null });
+    await openAgents({ agents: [live()], api: { getAgentActivity } });
+    await openRow("小助手");
+    await click(inMain().getByRole("tab", { name: "最近做了什么" }));
+    await click(inMain().getByRole("button", { name: "重试" }));
+    expect(mainText().includes("小助手还没有活动记录")).toBe(true);
+  });
+
   it("参与的会话 lists its own conversation and the groups it is in now, each opening its chat", async () => {
     const members = [ME_ID, ANN, AG1].map((id, i) => ({ id, role: "speaker", isCreator: i === 0 }));
     const extra = [group(G1, { members }), group(G2, { title: "另一个群" })];
@@ -2293,7 +2337,7 @@ describe("the Agent's page", () => {
     expect(kv).not.toContain("群内回复方式");
     expect(document.querySelector(".main-col .kv .lab-logo").dataset.brand).toBe("generic");
     const tabs = within(inMain().getByRole("tablist", { name: "Agent 分区" })).getAllByRole("tab").map((t) => t.textContent);
-    expect(tabs).toEqual(["资料", "参与的会话", "记忆宫殿"]);
+    expect(tabs).toEqual(["资料", "参与的会话", "最近做了什么", "记忆宫殿"]);
     expect(document.querySelector(".main-col input, .main-col select")).toBeNull();
   });
 
