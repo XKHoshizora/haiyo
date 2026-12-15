@@ -49,7 +49,7 @@ client in `cloud-walk.test.ts`, the gate is in `cloud-gate.test.ts`.
 | E1–E6 | Somebody else's Agent or item; a disabled owner, a deleted or paused Agent, terms due; 断开 while an answer is on its way | Everything read from the token's row at every call, and again under the locks that post |
 | F1–F3 | Other people's words reaching the assistant: messages, quotes, names, titles, file names, notices, reports, old answers, errors | One reader, of the owner's own `text` in one conversation; every other sentence is a constant; the row cannot be set to answer others |
 | G1–G3 | An argument claiming a recipient, an owner or a permission; an answer posing as consent; headers that disagree with the body | Strict schemas; an answer is only text in the private chat, its markup for a card refused; mismatch refused |
-| H1 | Parsing for strangers, long bodies, floods | The token is checked before the body; 64 KiB; per address and per connection limits |
+| H1–H2 | Parsing for strangers, long bodies, floods (H2 is in `cloud-gate.test.ts`) | The token is checked before the body; 64 KiB; per address and per connection limits |
 
 **Accepted.** A stolen access token works for up to a quarter of an hour. A refresh whose answer is lost costs a new sign-in. The owner can paste somebody else's words into
 the chat, and they then go out as the owner's. The vendor keeps what it read. Somebody who presses 连接 on a link another person sent them connects that person's

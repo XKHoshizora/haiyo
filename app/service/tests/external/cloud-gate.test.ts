@@ -64,3 +64,18 @@ describe("one open, then closed", () => {
     expect(hubControl()).not.toBeNull();
   });
 });
+
+describe("H. floods (the attacks' list, cloud-attacks.test.ts)", () => {
+  // (A twentieth of every budget: 3 of 60 a minute.)
+  const { app } = useApp({ env: { ...SITE_ENV, RATE_LIMIT_SCALE: "0.05", EXTERNAL: JSON.stringify({ enabled: true, cloud: ["claude_app"] }) }, agentWorker: false });
+
+  it("H2. an assistant looping on a tool is stopped at its own connection's budget, and a client registering again and again at its address's", async () => {
+    const c = await connect(app, await signUp(app, "flooded"), VENDORS.claude_app);
+    for (let i = 0; i < 3; i += 1) expect((await c.client.rpc("ping")).status).toBe(200);
+    const over = await c.client.rpc("ping");
+    expect([over.status, over.json.error, over.headers["retry-after"]]).toEqual([429, "rate_limited", "60"]);
+    // (One registration was the connection's own.)
+    const more = [await c.client.register(), await c.client.register(), await c.client.register()].map((r) => r.status);
+    expect(more).toEqual([201, 201, 429]);
+  });
+});
