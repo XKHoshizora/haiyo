@@ -65,7 +65,7 @@ const PARENT: Record<string, string> = {
 };
 /** libuv adds what it requires of every child on Windows from the connector's own environment (as tests/claude-launch.test.ts says). */
 const LIBUV_ADDS = ["HOMEDRIVE", "HOMEPATH", "LOGONSERVER", "PATH", "SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "USERDOMAIN", "USERNAME", "USERPROFILE", "WINDIR"];
-const scrubbed = Object.fromEntries(Object.entries(PARENT).filter(([k]) => !/^(OPENAI_|CODEX_|ANTHROPIC_|CLAUDE|GIT_|NODE_OPTIONS|HTTPS_PROXY|HAIYO_)/.test(k)));
+const scrubbed = Object.fromEntries(Object.entries(PARENT).filter(([k]) => !/^(OPENAI_|CODEX_|ANTHROPIC_|CLAUDE|GIT_|NODE_OPTIONS|HAIYO_)/.test(k)));
 const libuv = win
   ? Object.fromEntries(
       LIBUV_ADDS.filter((v) => !Object.keys(scrubbed).some((k) => k.toUpperCase() === v)).flatMap((v) => {

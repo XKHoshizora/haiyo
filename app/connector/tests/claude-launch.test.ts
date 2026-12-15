@@ -49,7 +49,7 @@ const PARENT: Record<string, string> = {
  * them — OS basics, none a secret.
  */
 const LIBUV_ADDS = ["HOMEDRIVE", "HOMEPATH", "LOGONSERVER", "PATH", "SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "USERDOMAIN", "USERNAME", "USERPROFILE", "WINDIR"];
-const scrubbed = Object.fromEntries(Object.entries(PARENT).filter(([k]) => !/^(ANTHROPIC_|CLAUDE|GIT_|NODE_OPTIONS|HTTPS_PROXY|HAIYO_)/.test(k)));
+const scrubbed = Object.fromEntries(Object.entries(PARENT).filter(([k]) => !/^(ANTHROPIC_|CLAUDE|GIT_|NODE_OPTIONS|HAIYO_)/.test(k)));
 const libuv = win
   ? Object.fromEntries(
       LIBUV_ADDS.filter((v) => !Object.keys(scrubbed).some((k) => k.toUpperCase() === v)).flatMap((v) => {

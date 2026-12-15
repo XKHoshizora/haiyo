@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { killTree } from "../src/proc.ts";
+import { FIXED_ENV, launchEnv } from "../src/cli/claude.ts";
 import { ClaudeProduct } from "../src/products/claude.ts";
 import { alive, ENVELOPE_STDIN, envelope, fakeClaude, mcp, removeDir, SITE, tempDir, until, type FakeScenario } from "./helpers.ts";
 
@@ -124,5 +125,25 @@ describe("the tree kill", () => {
     assert.deepEqual(await h.done, { ok: true, text: "done", truncated: false, seen: "subscription" });
     h.kill("cancel");
     h.kill("cancel");
+  });
+});
+
+describe("the way out to the network is the owner's own", () => {
+  it("a proxy the owner's window names goes with every launch (theirs works there, so this one must too), by every usual spelling — and nothing else that would send the product elsewhere", () => {
+    const parent = {
+      HTTPS_PROXY: "http://127.0.0.1:7890",
+      HTTP_PROXY: "http://127.0.0.1:7890",
+      ALL_PROXY: "socks5://127.0.0.1:7890",
+      NO_PROXY: "localhost",
+      ANTHROPIC_BASE_URL: "https://elsewhere.example",
+      NODE_EXTRA_CA_CERTS: "/tmp/ca.pem",
+      NODE_TLS_REJECT_UNAUTHORIZED: "0",
+    };
+    const lower = Object.fromEntries(Object.entries(parent).map(([k, v]) => [k.toLowerCase(), v]));
+    const proxies = { HTTPS_PROXY: parent.HTTPS_PROXY, HTTP_PROXY: parent.HTTP_PROXY, ALL_PROXY: parent.ALL_PROXY, NO_PROXY: parent.NO_PROXY };
+    for (const platform of ["win32", "darwin", "linux"] as const) {
+      assert.deepEqual(launchEnv(parent, platform), { ...proxies, ...FIXED_ENV }, platform);
+      assert.deepEqual(launchEnv(lower, platform), { ...Object.fromEntries(Object.entries(proxies).map(([k, v]) => [k.toLowerCase(), v])), ...FIXED_ENV }, platform);
+    }
   });
 });

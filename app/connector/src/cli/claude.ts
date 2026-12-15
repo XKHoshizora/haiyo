@@ -76,7 +76,12 @@ export function launchArgs(o: { model: string; mcpConfig: string; systemPromptFi
 /**
  * The OS basics a launch keeps (E1's clean environment, the one its runs used: what a process needs to start, find its login and write its
  * temp files on Windows; the same on macOS / Linux). Everything else is dropped: `ANTHROPIC_*` (a key or a base URL beats the login and
- * moves the traffic), `CLAUDE*` (the caller's own session), `CLAUDE_CODE_OAUTH_TOKEN`, `GIT_*`, `NODE_OPTIONS`, proxies, anything of Haiyo.
+ * moves the traffic), `CLAUDE*` (the caller's own session), `CLAUDE_CODE_OAUTH_TOKEN`, `GIT_*`, `NODE_OPTIONS`, `NODE_EXTRA_CA_CERTS`,
+ * anything of Haiyo.
+ * A PROXY IS KEPT (2026-12-16; dropped before): somebody whose network reaches the vendor only through one has it in this very window, where
+ * the product works for them — without it every reply failed with nothing to say why. It carries the same encrypted traffic to the same
+ * vendor: no certificate of the proxy's own is taken with it (`NODE_EXTRA_CA_CERTS` stays out), so it can read none of it, and neither the
+ * run's words nor the site can name one.
  */
 const KEEP = [
   // Windows (E1)
@@ -109,6 +114,8 @@ const KEEP = [
   "LANG",
   "LC_ALL",
   "LC_CTYPE",
+  // The owner's own way out to the network, as programs read it: either case outside Windows (where a name has none)
+  ...["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY"].flatMap((k) => [k, k.toLowerCase()]),
 ];
 export const FIXED_ENV = { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", DISABLE_AUTOUPDATER: "1" } as const;
 
