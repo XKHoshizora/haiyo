@@ -11,6 +11,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { dateTimeText } from "../data/errorTexts.js";
+import { isEnter, isEscape } from "../ui/keys.js";
 import { Btn, LoadingRow } from "../ui/primitives.jsx";
 
 /** What each way a timer ended says, short. */
@@ -90,10 +91,10 @@ function ChangeTime({ timer, onDone }) {
     onDone(r.ok ? r.value : null, r.ok ? null : r.text);
   };
   const keys = (e) => {
-    if (e.key === "Enter") {
+    if (isEnter(e)) {
       e.preventDefault();
       apply();
-    } else if (e.key === "Escape") {
+    } else if (isEscape(e)) {
       e.preventDefault();
       sent.current = true;
       onDone(null);

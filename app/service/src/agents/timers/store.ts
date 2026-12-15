@@ -54,15 +54,15 @@ export async function createTimer(
   t: Tx,
   input: { agentId: string; ownerId: string; conversationId: string; rule: Rule; what: string; said: string; saidSeq: number | null; nextAt: Date },
 ): Promise<TimerRow | "full"> {
+  // One at a time per Agent (two calls of one reply, or two of its replies in two rooms, may set one at once): a lock of the transaction's
+  // own, on nothing anyone else locks — never a row a reply or the worker waits on.
+  await t.query("select pg_advisory_xact_lock(hashtextextended('agent_timers:' || $1::text, 0))", [input.agentId]);
   const same = await t.query<TimerRow>(
     `select ${TIMER_COLUMNS} from agent_timers t
       where t.agent_id = $1 and t.conversation_id = $2 and t.said_seq is not distinct from $3::bigint and t.rule = $4::jsonb and t.state = 'on'`,
     [input.agentId, input.conversationId, input.saidSeq, JSON.stringify(input.rule)],
   );
   if (same.rows[0]) return same.rows[0];
-  // One numbering at a time per Agent (two of its replies in two rooms may set one at once): a lock of the transaction's own, on nothing
-  // anyone else locks — never a row a reply or the worker waits on.
-  await t.query("select pg_advisory_xact_lock(hashtextextended('agent_timers:' || $1::text, 0))", [input.agentId]);
   const count = await t.query<{ n: number }>("select count(*)::int as n from agent_timers where agent_id = $1 and state in ('on', 'paused')", [input.agentId]);
   if (count.rows[0]!.n >= TIMERS_PER_AGENT) return "full";
   const { rows } = await t.query<TimerRow>(

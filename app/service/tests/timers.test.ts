@@ -4,6 +4,7 @@ import type { ModelCall } from "../src/models/gateway.ts";
 import { estimateTokens } from "../src/metering/tokens.ts";
 import { TIMER, timerSpec, TIMER_NOTES } from "../src/agents/timers/words.ts";
 import { TIMERS_PER_AGENT } from "../src/agents/timers/store.ts";
+import { dueTimers, fireTimer } from "../src/agents/timers/fire.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -240,8 +241,12 @@ describe("at the hour", () => {
     const w = await owned("tm_once_only");
     await sets(w, "每天晚上九点提醒我吃药", { do: "set", repeat: "daily", time: "21:00", what: "吃药" }, "好。");
     const late = new Date("2026-12-19T15:00:00Z");
-    const both = await Promise.all([app.timers.tick(late), app.timers.tick(late)]);
-    expect(both.reduce((a, b) => a + b, 0)).toBe(1);
+    // Two processes' workers at once (two transactions on the same due timer): one makes the reply, the other finds it gone.
+    const [due] = await dueTimers(db, late, 10);
+    const fired = await Promise.all([db.tx((t) => fireTimer(t, app.deps.config, due!, late)), db.tx((t) => fireTimer(t, app.deps.config, due!, late))]);
+    expect(fired.map((f) => Object.keys(f)[0]).sort()).toEqual(["gone", "queued"]);
+    // And one more pass at that moment does nothing more.
+    expect(await app.timers.tick(late)).toBe(0);
     expect(await runsOf(w.agent.id)).toHaveLength(1);
     expect((await timersOf(w.agent.id))[0]!.next_at!.toISOString()).toBe("2026-12-20T13:00:00.000Z");
     gateway.reply("该吃药了。");
