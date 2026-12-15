@@ -1957,6 +1957,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       const ticket = order.send();
       return call(() => api.agentCard(agentId), (card) => setModel(holdLooks(order, getModel(), [card], ticket)));
     },
+    /** Read friends, requests and my Agents' contacts again (a list whose read failed offers it). */
+    refreshSocial: () => request({ social: true }),
     // (What these change reaches the held `agentContacts` through the `social` fetch they ask for: nothing is kept here.)
     openAgentContact: (agentId) => call(() => api.openAgentContact(agentId), (answer) => {
       if (answer.state === "live") request({ social: true, sync: true });

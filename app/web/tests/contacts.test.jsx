@@ -373,7 +373,79 @@ describe("a request past its deadline (held until the next fetch drops it)", () 
   });
 });
 
+describe("an address book whose only contacts are other people's Agents", () => {
+  const XA = "00000000-0000-4000-8000-0000000000d7";
+  const people = [...PRINCIPALS, { ...agentPrincipal(XA, "dora.tuan", "团子"), ownerId: DORA }];
+  const live = { agentId: XA, state: "live", conversationId: null, since: new Date(NOW - 60_000).toISOString(), until: null, ended: null };
+  const openWith = (agentContacts, api = {}) =>
+    openApp({ sync: () => ({ ...syncOf([], [], people), social: { enabled: true } }), social: emptySocial(), api, handlers: { agentContacts } });
+
+  it("stays a still skeleton until those have answered, never 还没有联系人 meanwhile; then lists them", async () => {
+    const answer = deferred();
+    await openWith(() => answer.promise);
+    await goContacts();
+    const list = document.querySelector(".list-col .rows");
+    expect(list.querySelector(".row-skeleton")).not.toBeNull();
+    expect(list.textContent).not.toContain("还没有联系人");
+    expect(document.querySelector(".main-col .start-here")).toBeNull();
+    await act(async () => answer.resolve({ mine: [live], waiting: [] }));
+    await flush();
+    expect(list.querySelector(".row-skeleton")).toBeNull();
+    expect(list.textContent).toContain("团子");
+    expect(list.textContent).not.toContain("还没有联系人");
+  });
+
+  it("when that read fails, says so with 重试 instead of 还没有联系人, and 重试 reads them again", async () => {
+    let fail = true;
+    await openWith(() => {
+      if (fail) throw apiError(500, "internal");
+      return { mine: [live], waiting: [] };
+    });
+    await goContacts();
+    const list = document.querySelector(".list-col .rows");
+    expect(list.textContent).toContain("没能读取你添加的 Agent。");
+    expect(list.textContent).not.toContain("还没有联系人");
+    expect(document.querySelector(".main-col .start-here")).toBeNull();
+    fail = false;
+    await click(within(list).getByRole("button", { name: "重试" }));
+    await flush();
+    expect(list.textContent).not.toContain("没能读取");
+    expect(list.textContent).toContain("团子");
+  });
+
+  it("a search that matches none of them says 没有找到匹配的联系人, not a blank list", async () => {
+    await openWith(() => ({ mine: [live], waiting: [] }));
+    await goContacts();
+    fireEvent.change(screen.getByLabelText("搜索联系人的名字或账号"), { target: { value: "没有这个" } });
+    expect(document.querySelector(".list-col .rows").textContent).toContain("没有找到匹配的联系人");
+  });
+});
+
 describe("friends: message and unfriend", () => {
+  it("a friend I blocked: the card's main action is 解除拉黑, not a 发消息 that could send nothing", async () => {
+    await openApp({ sync: baseSync, social: socialWith({ blocked: [PEOPLE[ANN]] }) });
+    await goContacts();
+    await openRow("小安");
+    const main = document.querySelector(".main-col .contact-main");
+    expect(within(main).queryByRole("button", { name: /发消息/ })).toBeNull();
+    const lift = within(main).getByRole("button", { name: "解除拉黑" });
+    expect(lift.classList.contains("btn-primary")).toBe(true);
+    expect(main.textContent).toContain("你已拉黑小安");
+    // (Nothing below offers 拉黑 again; 解除好友 stays there, apart.)
+    const quiet = document.querySelector(".main-col .contact-quiet");
+    expect([...quiet.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["解除好友"]);
+    await click(lift);
+    expect(dialog().textContent).toContain("只解除你自己的拉黑");
+  });
+
+  it("the block button keeps the person's name for a screen reader (its face says only 拉黑)", async () => {
+    await openApp({ sync: baseSync, social: socialWith() });
+    await goContacts();
+    await openRow("小安");
+    const block = inMain().getByRole("button", { name: "拉黑小安" });
+    expect(block.textContent).toBe("拉黑");
+  });
+
   it("a friend's card leads with 发消息, the one prominent action; 解除好友 and 拉黑 come last, apart, as plain words", async () => {
     // (The owner's ruling, 2026-12-16, as WeChat's card: it led with 备注名 and 谁能看, 发消息 a small button beside 解除好友, a red 拉黑 button.)
     await openApp({ sync: baseSync, social: socialWith() });
@@ -464,12 +536,12 @@ describe("blocks", () => {
     const { env } = await openApp({ sync: baseSync, social: socialWith(), api: { blockPrincipal, unblockPrincipal } });
     await goContacts();
     await openRow("小安");
-    await click(button("拉黑"));
+    await click(button("拉黑小安"));
     expect(dialog().textContent).toContain("你们之间的私聊不能再发送新消息");
     expect(dialog().textContent).toContain("你们各自的 Agent 也不会再回应对方：在群里 @ 不到，也不会主动接对方的话。");
     await click(dialogButton("取消"));
     expect(blockPrincipal).not.toHaveBeenCalled();
-    await click(button("拉黑"));
+    await click(button("拉黑小安"));
     await click(dialogButton("确认拉黑"));
     expect(blockPrincipal).toHaveBeenCalledWith(ANN);
     expect(dialog()).toBeNull();
@@ -482,7 +554,7 @@ describe("blocks", () => {
     await click(dialogButton("解除我的拉黑"));
     expect(unblockPrincipal).toHaveBeenCalledWith(ANN);
     expect(mainText()).not.toContain("你已拉黑小安");
-    expect(screen.getByRole("button", { name: "拉黑" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "拉黑小安" })).toBeTruthy();
   });
 
   it("someone who blocked me: the card says so, there is no unblock control, the chat is on hold", async () => {

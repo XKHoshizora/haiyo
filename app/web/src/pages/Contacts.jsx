@@ -31,7 +31,7 @@ import { AddFriendModal } from "./AddFriendModal.jsx";
 import { useAction, useNow } from "./useAction.js";
 import { openAgentChat } from "./AgentForm.jsx";
 import { FriendshipRequests } from "./AgentFriends.jsx";
-import { AgentContactRows } from "./AgentContactRows.jsx";
+import { AgentContactRows, agentContactRowsFor } from "./AgentContactRows.jsx";
 import { DealingsSection } from "./AgentDealings.jsx";
 import { PersonAgents } from "./PersonProfile.jsx";
 import { ChevronLeft, MessageCircle, UserPlus } from "../icons.js";
@@ -47,9 +47,15 @@ const REL = {
  */
 const LAPSED = "已过期";
 
-/** Nobody in my address book at all, as far as is known (both lists have answered): no friend, request, Agent of mine or Agent contact. */
+/**
+ * Whether everything the address book is made of has answered: the sync (my Agents), /api/social (friends, requests) and, while Agent social
+ * is on, my Agents' contacts (other people's Agents) — or that read failed (said apart: `state.agentContactsFailed`, with 重试).
+ */
+const addressBookRead = (state) => state.loaded && state.socialLoaded && (!socialOn(state) || state.agentContacts !== null || state.agentContactsFailed);
+
+/** Nobody in my address book at all, as far as is really known: everything read, none of it failed, no friend, request, Agent of mine or Agent contact. */
 export function addressBookEmpty(state) {
-  if (!state.loaded || !state.socialLoaded) return false;
+  if (!addressBookRead(state) || state.agentContactsFailed) return false;
   const on = socialOn(state);
   const waiting = on ? agentContactsOf(state).waiting.length : 0;
   const socialRows = (on ? myOwnAgentRows(state) : []).filter((r) => r.state !== "ended").length + waiting + (on ? myAgentsAsks(state).length : 0);
@@ -80,9 +86,17 @@ export function ContactsList() {
   const social = on ? agentContactsOf(state) : { mine: [], waiting: [] };
   const socialRows = (on ? myOwnAgentRows(state) : []).filter((r) => r.state !== "ended").length + social.waiting.length + (on ? myAgentsAsks(state).length : 0);
   const nothing = allFriends.length === 0 && incoming.length === 0 && outgoing.length === 0 && allAgents.length === 0 && socialRows === 0;
-  // My Agents come with the sync and my friends after it (/api/social): drawn as each came, the friends pushed the Agents down. Until both
-  // are in, the list is a still skeleton of rows (nothing moves when they come); a search typed meanwhile shows what is there.
-  const settling = !(state.loaded && state.socialLoaded) && !query.trim();
+  // My Agents come with the sync, my friends after it (/api/social), my Agents' contacts after those: drawn as each came, the later pushed the
+  // earlier down, and somebody whose only contacts are other people's Agents read 还没有联系人 meanwhile. Until all are in (or the last
+  // failed), the list is a still skeleton of rows; a search typed meanwhile shows what is there.
+  const settling = !addressBookRead(state) && !query.trim();
+  // What the rows of Agent social show for the search (the whole list may show nothing: then it says so).
+  const socialShown = agentContactRowsFor(state, query).count;
+  const failedNote = state.agentContactsFailed && (
+    <li className="rows-note" role="status">
+      没能读取你添加的 Agent。 <Btn small onClick={() => actions.refreshSocial()}>重试</Btn>
+    </li>
+  );
 
   return (
     <>
@@ -159,9 +173,12 @@ export function ContactsList() {
           </li>
         ))}
         <AgentContactRows query={query} />
-        {/* (Nobody at all: the two next steps, StartHere. A search with nothing found: says so.) */}
-        {requests.length === 0 && friends.length === 0 && agents.length === 0 && socialRows === 0 &&
-          (nothing && !query.trim() ? <StartHere line="还没有联系人" inList /> : <li className="rows-empty">没有找到匹配的联系人</li>)}
+        {failedNote}
+        {/* (Nobody at all, and all of it read: the two next steps, StartHere. A search with nothing found, the Agents' rows included: says so.) */}
+        {requests.length === 0 && friends.length === 0 && agents.length === 0 &&
+          (query.trim()
+            ? socialShown === 0 && <li className="rows-empty">没有找到匹配的联系人</li>
+            : socialRows === 0 && nothing && !state.agentContactsFailed && <StartHere line="还没有联系人" inList />)}
         </>
         )}
       </ul>
@@ -225,11 +242,21 @@ export function ContactCard() {
       <div className="page-body">
         {/* The one thing a person comes here for (the owner's ruling, 2026-12-16, as WeChat's card): 发消息 with a friend; a request's answer
             while one is open; 添加好友 with anyone else. Everything else is a quiet list below; 解除好友 and 拉黑 come last, apart, as plain words. */}
+        {/* (A friend I blocked: no message can be sent, so the main action is lifting the block.) */}
         {rel === "friend" && (
           <div className="contact-main">
-            <Btn variant="primary" className="contact-go" onClick={openChat}>
-              <MessageCircle size={18} aria-hidden="true" /> 发消息
-            </Btn>
+            {blocked ? (
+              <>
+                <p className="muted">你已拉黑{who.name}：你们之间不能发送新消息，已有历史不受影响。</p>
+                <Btn variant="primary" className="contact-go" onClick={() => setDialog("block")}>
+                  解除拉黑
+                </Btn>
+              </>
+            ) : (
+              <Btn variant="primary" className="contact-go" onClick={openChat}>
+                <MessageCircle size={18} aria-hidden="true" /> 发消息
+              </Btn>
+            )}
           </div>
         )}
         {(rel === "incoming" || rel === "outgoing") && (
@@ -293,15 +320,25 @@ export function ContactCard() {
         <DealingsSection key={id} personId={id} name={who.name} />
 
         <div className="contact-quiet">
-          {blocked && <p className="muted">你已拉黑{who.name}：你们之间不能发送新消息，已有历史不受影响。</p>}
           {rel === "friend" && (
             <button type="button" className="quiet-action" disabled={busy !== null} onClick={() => setDialog("unfriend")}>
               解除好友
             </button>
           )}
-          <button type="button" className={`quiet-action${blocked ? "" : " quiet-danger"}`} onClick={() => setDialog("block")}>
-            {blocked ? "解除拉黑" : "拉黑"}
-          </button>
+          {/* (A blocked friend's 解除拉黑 is the main action above; anyone else's is here, with what it means.) */}
+          {blocked && rel !== "friend" && (
+            <>
+              <p className="muted">你已拉黑{who.name}：你们之间不能发送新消息，已有历史不受影响。</p>
+              <button type="button" className="quiet-action" aria-label={`解除拉黑${who.name}`} onClick={() => setDialog("block")}>
+                解除拉黑
+              </button>
+            </>
+          )}
+          {!blocked && (
+            <button type="button" className="quiet-action quiet-danger" aria-label={`拉黑${who.name}`} onClick={() => setDialog("block")}>
+              拉黑
+            </button>
+          )}
         </div>
       </div>
       {dialog === "block" && <BlockModal target={id} onClose={() => setDialog(null)} />}

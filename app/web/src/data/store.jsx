@@ -277,8 +277,11 @@ export function StoreProvider({ children, initialState, dataLayer }) {
     [initialState, snapshot.model, layer, come],
   );
   const state = useMemo(
-    () => (view ? { ...ui, ...view, agentContacts: snapshot.model.agentContacts ?? null, connection: snapshot.connection, connectionFailed: snapshot.failed } : ui),
-    [ui, view, snapshot.model.agentContacts, snapshot.connection, snapshot.failed],
+    () =>
+      view
+        ? { ...ui, ...view, agentContacts: snapshot.model.agentContacts ?? null, agentContactsFailed: snapshot.model.agentContactsFailed === true, connection: snapshot.connection, connectionFailed: snapshot.failed }
+        : ui,
+    [ui, view, snapshot.model.agentContacts, snapshot.model.agentContactsFailed, snapshot.connection, snapshot.failed],
   );
 
   useEffect(() => {
