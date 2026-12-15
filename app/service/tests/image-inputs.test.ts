@@ -49,6 +49,9 @@ const lines: string[] = [];
 const judge = scriptedJudge();
 const { app, db } = useApp({ judge, env: { ...ENV, ATTACHMENTS_PER_MESSAGE: "10" }, models: gateway, agentWorker: false, tools: true, imageEngine: engine, imageEditEngine: editEngine, logStream: { write: (line) => void lines.push(line) } });
 
+/** The judgements counted in the site's day so far. */
+const siteJudged = async () => Number((await db.query<{ n: string }>("select coalesce(sum(calls), 0) as n from judge_usage")).rows[0]!.n);
+
 afterEach(() => {
   expect(gateway.pending()).toBe(0);
   words.prompts.length = 0;
@@ -216,6 +219,7 @@ describe("the Agent passes the pictures it means, the engine gets them", () => {
     expect(edits.calls).toHaveLength(1);
     expect(await records(v.conv)).toEqual([]);
     // With the judgement model. The words tell which: drawn at the first call, nothing turned back.
+    const counted = [await siteJudged(), judge.calls.length];
     try {
       judge.answer(() => ({ tells: 0.9 }));
       const y = await owned("ii_which_yes");
@@ -236,6 +240,8 @@ describe("the Agent passes the pictures it means, the engine gets them", () => {
       expect(await records(n.conv)).toEqual([]);
       // Nothing of the owner's words is logged.
       expect(lines.join("\n")).not.toMatch(/改成黑白/);
+      // Each question is one of the site's judgements of the day.
+      expect([(await siteJudged()) - counted[0]!, judge.calls.length - counted[1]!]).toEqual([2, 2]);
     } finally {
       judge.answer(() => ({}));
     }
@@ -324,6 +330,7 @@ describe("the Agent passes the pictures it means, the engine gets them", () => {
     await say(w.member, w.conv, "给他加个猪鼻子");
     const mine = await sendFile(w.owner, w.conv, "me.png", await plainPng(50, 50, "#3377aa"));
     const before = edits.calls.length;
+    const counted = await siteJudged();
     try {
       judge.answer((state) => ({ foreign: state.includes("画图描述：修好看，加猪鼻子") ? 0.97 : 0.03 }));
       await say(w.owner, w.conv, "@iiteased 帮我把这张修好看点");
@@ -342,6 +349,7 @@ describe("the Agent passes the pictures it means, the engine gets them", () => {
       // Only the clean description left the service, once; the judgement saw the owner's words, the member's line and the description.
       expect(edits.calls.slice(before)).toEqual([{ prompt: "修好看：肤色自然，光线明亮", inputs: [{ sha: mine.sha, mime: "image/png" }] }]);
       expect(judge.calls.at(-1)!.state).toContain("其他人说的话：「给他加个猪鼻子」");
+      expect((await siteJudged()) - counted).toBe(2);
       expect(lines.join("\n")).not.toMatch(/猪鼻子/);
     } finally {
       socket.close();
