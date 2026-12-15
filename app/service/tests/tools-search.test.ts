@@ -374,7 +374,7 @@ describe("what the reply keeps of its searches", () => {
       lookups: { search: 1 },
       found: [{ conversationId: own, seq: b }, { conversationId: own, seq: a }],
       queries: ["关键词-k1"],
-      toolCalls: [{ name: "search_messages", round: 1, outcome: "ok", input: { query: "关键词-k1" }, found: 2 }],
+      toolCalls: [{ name: "search_messages", round: 1, outcome: "ok", bindings: {}, input: { query: "关键词-k1" }, found: 2 }],
     });
 
     const mia = await signUp(app, "mia");

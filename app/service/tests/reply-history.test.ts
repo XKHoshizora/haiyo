@@ -139,7 +139,7 @@ describe("what an earlier reply that looked something up returns as (the false c
     expect([shown.includes(SEARCH_WEB), shown.includes("news2.example.com"), shown.includes("新闻标题2"), shown.includes("摘要内容2"), shown.includes(RESULTS[1]!.url)]).toEqual([true, true, true, true, false]);
   });
 
-  it("a search that was refused: the reply that then said it could not search comes back with the trace that it tried, that once — its query redacted, the tool's own sentence", async () => {
+  it("shows a refused web lookup on the input side and keeps its query out of later turns", async () => {
     const shown = await settled(async () => {
       const gateway = scriptedGateway();
       const worker = webWorker(gateway, fakeEngine(() => ({ error: "unavailable" })));
@@ -156,8 +156,9 @@ describe("what an earlier reply that looked something up returns as (the false c
     if (shown === null) return;
     const calls = shown.messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "tool-call" ? [[p.name, p.input]] : [])));
     const results = shown.messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "tool-result" ? [(p.output as { error?: string }).error] : [])));
-    expect([calls, results]).toEqual([[[SEARCH_WEB, { query: "" }]], [WEB_UNAVAILABLE]]);
-    expect(JSON.stringify(shown.messages)).not.toContain(QUERY);
+    expect(calls.length + results.length).toBe(0);
+    expect(shown.messages.some((m) => m.role === "user" && m.parts.some((p) => p.type === "text" && p.text.includes(WEB_UNAVAILABLE)))).toBe(true);
+    expect(JSON.stringify(shown.messages).includes(QUERY)).toBe(false);
   });
 
   it.fails("in a group: the trace too — but never the search words (a group's reply keeps none)", async () => {

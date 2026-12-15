@@ -282,6 +282,20 @@ describe("what it returns as (replayOf)", () => {
     }
   });
 
+  it("checks the current limits and choices even when the names and types of the arguments stayed the same", () => {
+    // The live loop's quick check of an input's primitive types cannot tell these offers apart. A
+    // request can drop a choice or shorten a field without changing the tool name or requiring a new key.
+    const activity = { name: activitySpec.name, round: 1, outcome: "ok" as const, input: { kind: "memory" } };
+    const stored = storedToolCalls([web("longer", [1]), activity, { name: CURRENT_TIME, round: 1, outcome: "ok", input: {} }], null);
+    const narrower = new Map(ALL);
+    narrower.set(SEARCH_WEB, { ...webSpec.parameters, properties: { query: { type: "string", maxLength: 4 } } });
+    narrower.set(activity.name, { ...activitySpec.parameters, properties: { kind: { type: "string", enum: ["made"] } } });
+    const entry = withReplay({ role: "assistant", text: "" }, stored, facts(), { tools: narrower, maxCalls: CAP });
+    expect(entry.replay?.flatMap((r) => r.calls.map((c) => c.name))).toEqual([CURRENT_TIME]);
+    expect(entry.receipt?.includes("results_returned_then") && entry.receipt.includes(activity.name)).toBe(true);
+    expect(/longer|memory/.test(JSON.stringify(entry))).toBe(false);
+  });
+
   it("returns facts for an old shortened search, a missing argument and a changed reference without losing their neighbours", () => {
     const refs = new RunRefs();
     refs.file("one", { conversationId: "1", seq: 1 });

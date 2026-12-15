@@ -19,7 +19,6 @@ const ID = "0123456789abcdef012345";
 const ID2 = "fedcba9876543210fedcba";
 const QUERY = { query: "北京 天气" };
 const PLACEHOLDER = { note: "这次搜索的结果当时已经给你看过，系统没有保留原文。", sites: ["news1.example.com", "news2.example.com"], date: "2026-11-22" };
-const REFUSED = { error: "这次回复不能再联网搜索了；之后的回复可以照常再试。", date: "2026-11-22" };
 
 const WEB: ToolSpec = {
   name: "search_web",
@@ -42,11 +41,11 @@ const TODAY: ModelCall["messages"] = [
   { role: "assistant", parts: [{ type: "text", text: "我查一下。" }, { type: "text", text: "今天晴。" }] },
   { role: "user", parts: [{ type: "text", text: "那明天呢？" }] },
 ];
-/** Two rounds (a refused call, then one more), no acknowledgement: what a round's turn holds when nothing came before its calls. */
+/** Two complete rounds with no acknowledgement. A refusal has no arguments and never gets this far as a call. */
 const TWO_ROUNDS: ModelCall["messages"] = [
   { role: "user", parts: [{ type: "text", text: "北京今天天气？" }] },
-  { role: "assistant", parts: [{ type: "tool-call", id: ID, name: "search_web", input: { query: "" } }] },
-  { role: "tool", parts: [{ type: "tool-result", id: ID, name: "search_web", output: REFUSED }] },
+  { role: "assistant", parts: [{ type: "tool-call", id: ID, name: "search_web", input: QUERY }] },
+  { role: "tool", parts: [{ type: "tool-result", id: ID, name: "search_web", output: PLACEHOLDER }] },
   { role: "assistant", parts: [{ type: "tool-call", id: ID2, name: "current_time", input: {} }] },
   { role: "tool", parts: [{ type: "tool-result", id: ID2, name: "current_time", output: { note: "当时给过你那时的时间。", date: "2026-11-22" } }] },
   { role: "assistant", parts: [{ type: "text", text: "搜不了，今天是 22 日。" }] },
@@ -175,15 +174,12 @@ describe.each(PROTOCOLS)("%s", (protocol) => {
     expect(rest(body)).toEqual(rest(lowered));
   });
 
-  it("rounds of several calls with no acknowledgement: one turn per round, each followed by its results; a refused call as a redacted empty query", async () => {
+  it("keeps the two rounds in order and answers each call before starting the next round", async () => {
     const sent = turns(protocol, JSON.parse(await rawOf(call(protocol, { tools: [WEB, CLOCK], messages: TWO_ROUNDS }))));
     // user, round 1's call, its result, round 2's call, its result, the answer, user.
     expect(sent).toHaveLength(7);
     const flat = JSON.stringify(sent);
-    // The redacted argument, as an object or as the JSON text of one (Chat Completions, Responses).
-    expect([flat.includes('"query":""'), flat.includes('\\"query\\":\\"\\"')]).toContain(true);
-    expect(flat).toContain(REFUSED.error);
-    expect(flat.indexOf(REFUSED.error)).toBeLessThan(flat.indexOf("当时给过你那时的时间。"));
+    expect(flat.includes(PLACEHOLDER.note) && flat.indexOf(PLACEHOLDER.note) < flat.indexOf("当时给过你那时的时间。")).toBe(true);
     expect(flat.indexOf("当时给过你那时的时间。")).toBeLessThan(flat.indexOf("搜不了，今天是 22 日。"));
   });
 

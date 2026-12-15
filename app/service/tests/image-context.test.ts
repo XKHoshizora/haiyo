@@ -93,6 +93,39 @@ async function wire(later: ModelCall, protocol: Protocol, how: "native" | "refus
 }
 
 describe("pictures and written files in the protocol's own turns", () => {
+  it("keeps the paired calls in order when the same round also wrote a file and refused a lookup", async () => {
+    const owner = await signUp(app, "ic_mixed");
+    await grant(db, owner.id, 100_000_000n);
+    const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" } });
+    const conv = agent.conversationId as string;
+    await say(owner, conv, "画张图，附上说明");
+    const input = { prompt: "morning" };
+    gateway.callTools([
+      { name: GENERATE_IMAGE, input },
+      { name: SEND_FILE, input: { name: "brief.txt", content: "abcde" } },
+      { name: "search_messages", input: { query: "x" } },
+      { name: "current_time", input: {} },
+    ]).reply("好了。");
+    await app.agentWorker.runOnce();
+    await say(owner, conv, "刚才做了什么？");
+    gateway.reply("画了图，写了说明。");
+    await app.agentWorker.runOnce();
+    const later = gateway.calls.at(-1)!;
+    const records = recordsOf(later);
+    expect(records.includes("brief.txt") && records.includes("〔f2〕") && records.includes("search_messages")).toBe(true);
+    const at = later.messages.findIndex((m) => m.parts.some((p) => p.type === "tool-call"));
+    const calls = later.messages[at]!.parts.flatMap((p) => p.type === "tool-call" ? [p] : []);
+    const results = later.messages[at + 1]!.parts.flatMap((p) => p.type === "tool-result" ? [p] : []);
+    expect(calls.map((p) => p.name)).toEqual([GENERATE_IMAGE, "current_time"]);
+    expect(results.map((p) => p.id)).toEqual(calls.map((p) => p.id));
+    for (const protocol of PROTOCOLS) {
+      const sent = await wire(later, protocol, "native");
+      expect(JSON.stringify(sent.inputs) === JSON.stringify([JSON.stringify(input), "{}"])).toBe(true);
+      expect(sent.all.includes("brief.txt") && !sent.spoken.includes("brief.txt") && !/abcde|内容不在这里|query/.test(sent.all)).toBe(true);
+      expect(sent.results.join("").includes("〔f1〕")).toBe(true);
+    }
+  });
+
   for (const protocol of PROTOCOLS) {
     it(`${protocol} shows just the drawing as a call, keeps the facts when replay is refused and forgets the number of a removed drawing`, async () => {
       const owner = await signUp(app, "ic_wire");
