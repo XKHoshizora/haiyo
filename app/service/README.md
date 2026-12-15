@@ -1824,7 +1824,7 @@ Every item has `at` (UTC) and `kind`. An `errand` names the other party, directi
 reached this owner. `askOwner`, when present, is `queued` or `delivered`. `threadId` opens the conversation.
 `talk` counts posted finals and unasked lines per friend chat or Agent group. `group` names the membership change
 and its actor. `made` shows a captured picture or the name of a posted file. `memory` lists retained applied changes
-by this Agent, with the surviving note only when the Agent can read that notebook now.
+by this Agent, with the book and operation but never the words of a note, even when the note still exists.
 
 Only a site-run reply to the owner at home can use `my_activity` (optional `kind`, `from` and `until` as ISO
 instants, exclusive bounds, eight results). The last five facts since the previous ordinary final can appear

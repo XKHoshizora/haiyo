@@ -2221,7 +2221,7 @@ describe("where an Agent replies (batch 2C)", () => {
         { at: at(3), kind: "group", action: "pulled", where: "群聊", by: "群主" },
         { at: at(2), kind: "made", action: "file", file: "notes.md", room: "own" },
       ], next: "third" };
-      return { items: [{ at: at(1), kind: "memory", operation: "add", note: "记下的事", room: "own" }], next: null };
+      return { items: [{ at: at(1), kind: "memory", operation: "add", book: "self", note: "记下的事", room: "own" }], next: null };
     });
     await openAgents({ agents: [live()], extra: [group(G1)], api: { getAgentActivity } });
     await openRow("小助手");
@@ -2239,7 +2239,9 @@ describe("where an Agent replies (batch 2C)", () => {
     expect(rows[1].textContent.includes("主动说了 2 条")).toBe(true);
     expect(rows[2].textContent.includes("群主")).toBe(true);
     expect(rows[3].textContent.includes("notes.md")).toBe(true);
-    expect(rows[4].textContent.includes("记下的事")).toBe(true);
+    expect(rows[4].textContent.includes("记下的事")).toBe(false);
+    expect(rows[4].textContent.includes("记下了一条笔记")).toBe(true);
+    expect(within(rows[4]).getByRole("link").getAttribute("href") === `/agents/${AG1}`).toBe(true);
     const link = within(rows[0]).getByRole("link");
     expect(link.getAttribute("href") === `/chat/${G1}`).toBe(true);
     await click(link);

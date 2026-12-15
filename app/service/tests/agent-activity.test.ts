@@ -215,7 +215,7 @@ describe("what an Agent did", () => {
     expect(JSON.stringify(items).includes("PRIVATE_")).toBe(false);
   });
 
-  it("shows applied operations of this Agent, reading only surviving notes allowed now and never a manual entry or an old version", async () => {
+  it("shows where and when a note changed without giving its words to the page, the last turn or the tool", async () => {
     const { b, y, agent } = await visit(false);
     const own = agent.conversationId;
     const self = (await db.query<{ id: string }>("insert into agent_notes (agent_id, text) values ($1, 'CURRENT') returning id", [y])).rows[0]!.id;
@@ -231,16 +231,19 @@ describe("what an Agent did", () => {
     const items = await notes();
     expect(items.length).toBe(3);
     expect(items.every((r) => r.kind === "memory" && r.room === "own")).toBe(true);
-    expect(items.some((r) => r.operation === "replace" && r.note === "CURRENT")).toBe(true);
-    expect(items.some((r) => r.note === "SHARED")).toBe(true);
-    expect(JSON.stringify(items).includes("PRIVATE_")).toBe(false);
-    await db.query("update agents set shared_notes = false where principal_id = $1", [y]);
-    expect((await notes()).filter((r) => r.note).length).toBe(1);
-    await db.query("update agents set memory = false where principal_id = $1", [y]);
-    expect((await notes()).some((r) => r.note)).toBe(false);
-    await db.query("delete from agent_notes where agent_id = $1", [y]);
-    await db.query("update agents set memory = true where principal_id = $1", [y]);
-    expect((await notes()).some((r) => r.note)).toBe(false);
+    expect(items.map((r) => r.operation).sort()).toEqual(["add", "remove", "replace"]);
+    // Look only at the activity supplied on this turn. The regular notes passage has its own permissions and can
+    // quite properly contain the current words. In particular, turning off memory must not be needed for this test.
+    gateway.callTools([{ name: "my_activity", input: { kind: "memory" } }]).reply("好。");
+    await say(b, own);
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const call = gateway.calls.at(-1)!;
+    for (const part of [items, call.messages.at(-1)!.parts.at(-1), call.steps]) {
+      const text = JSON.stringify(part);
+      expect(text.includes("replace")).toBe(true);
+      expect(/PRIVATE_|CURRENT|SHARED/.test(text)).toBe(false);
+    }
+    expect(items.every((r) => r.at && !("note" in r))).toBe(true);
   });
 
   it("can find both directions and earlier stays by Agent without scanning all visits or memberships", async () => {

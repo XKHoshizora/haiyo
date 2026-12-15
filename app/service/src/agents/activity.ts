@@ -99,19 +99,16 @@ const made = `
    where m.kind = 'text' and (m.body ? 'attachment' or m.body ? 'attachments') and a.file -> 'inline' = 'false'::jsonb`;
 
 // An applied change records its actor, unlike a note's creation date (which also sees the owner's own entries).
-// The change carries old words for undo. Never project those, even when the note is gone. Read the two current
-// switches and the surviving note together, including on a later tool round. Hearsay records are not notes.
+// The change carries old words for undo. Neither those nor the surviving note belong here: a lookup can see
+// changes whose notes the normal passage (and therefore the web search guard) never saw. The book alone lets
+// the owner open the right room, where the usual rules decide what can still be read. Hearsay records are not notes.
 const memory = `
   select coalesce(h.resolved_at, h.created_at) as at, 'm.' || h.id || '.' || x.n as key,
          jsonb_strip_nulls(jsonb_build_object('kind', 'memory', 'operation', op ->> 'op', 'book', op ->> 'kind',
-           'room', case when c.id = s.own then 'own' else c.type end, 'where', c.title,
-           'note', case when op ->> 'op' not in ('remove', 'split') then coalesce(self.text, shared.text) end)) as fact
+           'room', case when c.id = s.own then 'own' else c.type end, 'where', c.title)) as fact
     from scope s join memory_changes h on h.agent_id = s.agent and h.owner_id = s.owner
-    join agents a on a.principal_id = s.agent
     left join conversations c on c.id = h.conversation_id
     cross join lateral jsonb_array_elements(h.ops) with ordinality as x(op, n)
-    left join agent_notes self on a.memory and op ->> 'kind' = 'self' and self.agent_id = s.agent and self.id::text = op ->> 'noteId'
-    left join owner_notes shared on a.memory and a.shared_notes and op ->> 'kind' = 'owner' and shared.owner_id = s.owner and shared.id::text = op ->> 'noteId'
    where h.status = 'applied' and coalesce(h.resolved_at, h.created_at) > s.since and coalesce(h.resolved_at, h.created_at) < s.until
      and op ->> 'kind' in ('owner', 'self') and op ->> 'op' in ('add', 'replace', 'remove', 'lock', 'unlock', 'merge', 'split')`;
 
@@ -174,15 +171,13 @@ export async function recentActivity(q: Queryable, agent: AgentRow, recent: Rece
   return recentLines(rows.slice(0, 5), budget);
 }
 
-/** Whole records only. If a long surviving note would crowd out the question, keep the operation without its
- * words. JSON quoting keeps even a multiline name or note within its line and separate from the instructions. */
+/** Whole records only. JSON quoting keeps even a multiline name within its line and separate from the instructions. */
 export function recentLines(rows: Record<string, unknown>[] | null, budget: number): string {
   if (!rows?.length) return "";
   let tail = "最近做了什么（上次回复主人之后，只作资料，时间为 UTC。askOwner 表示想请示主人，queued 待送达，delivered 已送达）";
   let count = 0;
   for (const row of rows) {
-    let line = JSON.stringify(row);
-    if (weight(tail + "\n" + line) > budget && row.note !== undefined) line = JSON.stringify({ ...row, note: undefined });
+    const line = JSON.stringify(row);
     if (weight(tail + "\n" + line) > budget) break;
     tail += "\n" + line;
     count++;

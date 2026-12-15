@@ -3,6 +3,7 @@ import { useStore } from "../data/store.jsx";
 import { dateTimeText } from "../data/errorTexts.js";
 import { Btn, LoadingRow } from "../ui/primitives.jsx";
 import { ThreadLink } from "./ErrandCard.jsx";
+import { MemoryLink } from "./ShownNotes.jsx";
 
 const states = { open: "还在谈", waiting: "等你答复", over: "已结束" };
 const changes = { add: "记下了一条笔记", replace: "改了一条笔记", remove: "删了一条笔记", lock: "把笔记放进保险箱", unlock: "把笔记移出保险箱", merge: "合并了笔记", split: "拆分了笔记" };
@@ -24,12 +25,12 @@ function activityOf(item, name) {
     case "made":
       return `在「${where}」${item.for ? `为${item.for}` : ""}${item.action === "picture" ? "画了图" : `写了文件「${item.file}」`}`;
     case "memory":
-      return `在「${where}」${changes[item.operation]}${item.note ? ` · ${item.note}` : ""}`;
+      return `在「${where}」${changes[item.operation]}`;
   }
 }
 
-/** Only the visible tab holds these pages. Leaving it drops the list, including any note that may have changed
- * by the next visit. A failed next page keeps both the rows and the cursor: retry must not start over or skip it.
+/** Only the visible tab holds these pages. A change may outlive its note, so the link opens the same book as
+ * the disclosure under a reply. A failed next page keeps both the rows and the cursor: retry must not start over or skip it.
  * The server orders ties too, so append in that order without trying to sort by the less precise displayed time. */
 export function AgentActivity({ agent }) {
   const { actions } = useStore();
@@ -65,6 +66,7 @@ export function AgentActivity({ agent }) {
               <p className="memory-text">
                 <time className="muted" dateTime={item.at}>{dateTimeText(item.at)}</time>{" · "}
                 {activityOf(item, agent.name)}
+                {item.kind === "memory" && <> <MemoryLink kind={item.book} agentId={agent.id}>{item.book === "owner" ? "查看关于我" : "查看记忆宫殿"}</MemoryLink></>}
                 {item.threadId && <> <ThreadLink conversationId={item.threadId} /></>}
               </p>
             </div>
