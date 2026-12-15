@@ -15,7 +15,7 @@ import { wave } from "./helpers/audio.ts";
 import { pick } from "./helpers/catalog.ts";
 import { useApp } from "./helpers/harness.ts";
 import { backendPid, waitersBehind } from "./helpers/locks.ts";
-import { answerCanned, cannedStream, protocolOfPath, protocolStub, type ProtocolStub, type StubRequest } from "./helpers/models.ts";
+import { answerCanned, CANNED_ENCRYPTED_REASONING, cannedStream, protocolOfPath, protocolStub, type ProtocolStub, type StubRequest } from "./helpers/models.ts";
 import { multipart, MULTIPART } from "./helpers/multipart.ts";
 import { closeAllSockets } from "./helpers/ws.ts";
 
@@ -79,7 +79,7 @@ const runsOf = async (conv: string) =>
   (await db.query<{ status: string; error: string | null; retry_of: string | null }>("select status, error, retry_of from agent_runs where conversation_id = $1 and purpose = 'reply' order by created_at, id", [conv])).rows;
 
 /** Answers each request by its protocol: `refuse` → the measured 400; else the canned stream `kinds` names for that request (in order; then text). */
-function answerBy(refuse: ReadonlySet<Protocol>, kinds: Array<"tool" | "text"> = []) {
+function answerBy(refuse: ReadonlySet<Protocol>, kinds: Array<"tool" | "reasoning_tool" | "text"> = []) {
   let n = 0;
   stub.answer((req: StubRequest, res: http.ServerResponse) => {
     const protocol = protocolOfPath(req.path);
@@ -89,7 +89,7 @@ function answerBy(refuse: ReadonlySet<Protocol>, kinds: Array<"tool" | "text"> =
       return;
     }
     const kind = kinds[n++] ?? "text";
-    if (protocol && kind === "tool") {
+    if (protocol && (kind === "tool" || kind === "reasoning_tool")) {
       // The generic gateway fixture supplies a limit, which the real message search refuses. Such
       // a call has no saved input. Exercise the provider switch with a search that actually ran.
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
@@ -107,8 +107,8 @@ describe("the interface for a recording in the owner's chat", () => {
     const id = provider.id;
     await db.tx((t) => updateProvider(t, owner.id, id, { interfaces: ["openai_chat", "openai_responses"] }, secret()));
     const prove = async () => {
-      // Only a streamed answer for this very model counts. Adding the endpoint above gave the
-      // provider both interfaces without giving the service any evidence of a working second one.
+      // Some providers have already answered on both interfaces. Such proof must neither move
+      // an owner's choice nor be needed to discover whether a first recording can be heard.
       const tested = await api(app, owner, "POST", `/api/providers/${id}/test`, { protocol: "openai_responses", model: upstream });
       expect(tested.json.ok).toBe(true);
       stub.reset();
@@ -129,12 +129,11 @@ describe("the interface for a recording in the owner's chat", () => {
     return { owner, conv, id, prove, recording, saved, routes };
   }
 
-  it("a recording and its tool rounds use the proven Responses interface and the next question returns to Chat", async () => {
+  it("the first recording and its tool rounds try Responses and the next question returns to Chat", async () => {
     const s = await relay("aif_audio");
-    await s.prove();
     // The search made through Chat must be a Responses call and result on the next turn.
     // After the second search, both pairs must be valid Chat history, with no recording left in it.
-    answerBy(new Set(), ["tool", "text", "tool", "text", "text"]);
+    answerBy(new Set(), ["tool", "text", "reasoning_tool", "text", "text"]);
     const worker = instance();
     await say(s.owner, s.conv, "1");
     expect(await worker.runOnce()).toBe(true);
@@ -158,7 +157,11 @@ describe("the interface for a recording in the owner's chat", () => {
       expect(results.length).toBe(calls.length);
       expect(results.every((r: { call_id: string }, i: number) => !!r.call_id && r.call_id === calls[i].call_id)).toBe(true);
     }
+    // Only the next round of this reply needs the encrypted reasoning. Replaying the tools
+    // on Chat in the following reply must leave that Responses-only material behind.
+    expect(stub.requests[3]!.raw.includes(CANNED_ENCRYPTED_REASONING)).toBe(true);
     const last = stub.requests.at(-1)!;
+    expect(last.raw.includes(CANNED_ENCRYPTED_REASONING)).toBe(false);
     expect(last.raw.includes("input_audio")).toBe(false);
     expect(last.body.tools.every((t: { function?: { name: string } }) => !!t.function?.name)).toBe(true);
     const calls = last.body.messages.flatMap((m: { tool_calls?: unknown[] }) => m.tool_calls ?? []);
@@ -169,8 +172,21 @@ describe("the interface for a recording in the owner's chat", () => {
     expect([saved.via, saved.basis, saved.replied]).toEqual(["openai_chat", "owner", ["openai_chat", "openai_responses"]]);
   });
 
-  it("an enabled Responses endpoint alone leaves the recording on Chat and earns proof only for Chat", async () => {
+  it("the first recording on a provider with Responses earns proof there without a test call", async () => {
+    const s = await relay("aif_first");
+    expect((await s.saved()).replied).toBeUndefined();
+    await s.recording();
+    expect(await instance().runOnce()).toBe(true);
+    expect(paths()).toEqual(["/v1/responses"]);
+    expect(stub.requests[0]!.raw.includes("audio_url")).toBe(true);
+    expect(await s.routes()).toEqual(["openai_responses"]);
+    const saved = await s.saved();
+    expect([saved.via, saved.basis, saved.replied]).toEqual(["openai_chat", "owner", ["openai_responses"]]);
+  });
+
+  it("an address without Responses gets the recording on Chat and earns proof only for Chat", async () => {
     const s = await relay("aif_unproved");
+    await db.tx((t) => updateProvider(t, s.owner.id, s.id, { interfaces: ["openai_chat"] }, secret()));
     await s.recording();
     expect(await instance().runOnce()).toBe(true);
     expect(paths()).toEqual(["/v1/chat/completions"]);
@@ -195,11 +211,12 @@ describe("the interface for a recording in the owner's chat", () => {
     const saved = await s.saved();
     expect([saved.via, saved.basis, saved.replied]).toEqual(["openai_chat", "kept", ["openai_responses"]]);
     await move("second");
+    expect((await s.saved()).replied).toBeUndefined();
     await s.recording();
     expect(await worker.runOnce()).toBe(true);
-    expect(paths()).toEqual(["/first/v1/responses", "/v1/chat/completions"]);
-    expect(await s.routes()).toEqual(["openai_responses", "openai_chat"]);
-    expect((await s.saved()).replied).toEqual(["openai_chat"]);
+    expect(paths()).toEqual(["/first/v1/responses", "/second/v1/responses"]);
+    expect(await s.routes()).toEqual(["openai_responses", "openai_responses"]);
+    expect((await s.saved()).replied).toEqual(["openai_responses"]);
   });
 
   it("a recording over the Responses limit stays a file name and the request stays on Chat", async () => {
@@ -215,23 +232,21 @@ describe("the interface for a recording in the owner's chat", () => {
     expect(record.rows[0].attachment_coverage[0].items[0].reason).toBe("audio_length");
   });
 
-  it("a refusal on Responses hides the mark even when Chat has never refused audio", async () => {
+  it("a refusal on Responses leaves the mark and recording on Chat when Chat can take audio", async () => {
     const s = await relay("aif_refused");
     await s.prove();
     refusedAudio({ protocol: "openai_responses", model, baseUrl: stub.baseUrl, upstreamId: providerUpstream(s.id, "openai_responses", stub.baseUrl) });
-    expect((await s.saved()).audioIn).toBeUndefined();
+    expect((await s.saved()).audioIn).toBe(true);
     await s.recording();
     expect(await instance().runOnce()).toBe(true);
     expect(paths()).toEqual(["/v1/chat/completions"]);
-    expect(stub.requests[0]!.raw.includes("input_audio")).toBe(false);
+    expect(stub.requests[0]!.raw.includes("input_audio")).toBe(true);
   });
 
   it("the mark and the reply both follow the audio refusal on the interface that would carry the recording", async () => {
     const s = await relay("aif_mark");
     const refuse = (protocol: Protocol) => refusedAudio({ protocol, model, baseUrl: stub.baseUrl, upstreamId: providerUpstream(s.id, protocol, stub.baseUrl) });
     refuse("openai_chat");
-    expect((await s.saved()).audioIn).toBeUndefined();
-    await s.prove();
     expect((await s.saved()).audioIn).toBe(true);
     refuse("openai_responses");
     expect((await s.saved()).audioIn).toBeUndefined();

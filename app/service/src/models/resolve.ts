@@ -3,9 +3,9 @@ import { REASONING_LEVELS, type Config, type ReasoningAllowance, type ReasoningL
 import type { Queryable } from "../db.ts";
 import { catalogue } from "../providers/catalogue.ts";
 import { KeyUnreadableError } from "../providers/crypto.ts";
-import { contextByPrefix, isOpenAIModel, modelHints } from "../providers/hints.ts";
+import { contextByPrefix, modelHints } from "../providers/hints.ts";
 import { effectiveBaseUrl, keyMaySend, modelRoute, type ProviderInterfaces, type RouteBasis } from "../providers/interfaces.ts";
-import { listProviders, loadProviderForCall, ProviderKeyUnreadable, providerInterfaces, repliedOn, toolsOf, type ProviderModel } from "../providers/store.ts";
+import { listProviders, loadProviderForCall, ProviderKeyUnreadable, providerInterfaces, toolsOf, type ProviderModel } from "../providers/store.ts";
 import { chatModelSlot, siteKey, type WithSiteKeys } from "../site-keys.ts";
 import { takesAudio } from "./audio.ts";
 import type { ModelCall } from "./gateway.ts";
@@ -72,21 +72,9 @@ const listedOn = <M extends { name: string }>(models: readonly M[], name: string
  * declared only on interfaces the provider does not have, or not on an address that listed it). The one statement of a
  * provider model's route, for `resolveModel`, `modelsUsable` and agents/store.ts `assertModelChoice`.
  */
-export function providerRoute(model: ProviderModel, interfaces: ProviderInterfaces, audio = false): { via: ModelCall["protocol"]; basis: RouteBasis | "audio"; baseUrl: string } | null {
+export function providerRoute(model: ProviderModel, interfaces: ProviderInterfaces): { via: ModelCall["protocol"]; basis: RouteBasis; baseUrl: string } | null {
   const route = modelRoute(model, interfaces);
   if (route.via === undefined) return null;
-  // A relay answered 200 on Chat having silently dropped both kinds of recording. Only for the
-  // request that carries one, use Responses where this very model has answered. As for keeping
-  // an interface on edit, repliedOn reads the store's evidence for the present address and key
-  // (validObservations). An enabled interface or a declaration alone says nothing of a reply.
-  if (audio && route.via === "openai_chat" && repliedOn(model).includes("openai_responses") && isOpenAIModel(model.name)) {
-    const via = "openai_responses";
-    const endpoint = interfaces.endpoints.find((e) => e.protocol === via);
-    if (endpoint) {
-      const baseUrl = effectiveBaseUrl(interfaces.baseUrl, interfaces.baseAsTyped, via, endpoint.baseUrl);
-      if (model.learned?.[via]?.reply?.baseUrl === baseUrl) return { via, basis: "audio", baseUrl };
-    }
-  }
   const endpoint = interfaces.endpoints.find((e) => e.protocol === route.via)!;
   return { via: route.via, basis: route.basis, baseUrl: effectiveBaseUrl(interfaces.baseUrl, interfaces.baseAsTyped, route.via, endpoint.baseUrl) };
 }
@@ -135,13 +123,25 @@ export const providerUpstream = (providerId: string, via: ModelCall["protocol"],
 
 export const siteAudio = (site: SiteModel) => takesAudio({ ...site, upstreamId: siteUpstream(site.id) }, site.tier === "paid");
 
-/** The mark asks the same question as a reply carrying a recording. A refusal on that route
- * takes the mark away too. It never sends the same clip on to a relay's silent Chat endpoint. */
+/** The mark asks the same question as a reply carrying a recording. A relay answered 200 on
+ * Chat having silently dropped the recording. Discovery's saved interfaces (provider_endpoints)
+ * tell us where to try Responses. Waiting for proof from this model would mean never trying it:
+ * each ordinary turn goes to Chat. Only an OpenAI entry can take audio on Responses (takesAudio).
+ * A refusal there still leaves Chat's own answer, including any refusal at its own address. */
 export function providerAudio(id: string, model: ProviderModel, interfaces: ProviderInterfaces) {
-  const route = providerRoute(model, interfaces, true);
+  const route = providerRoute(model, interfaces);
   if (!route) return null;
-  const { via, baseUrl } = route;
-  return takesAudio({ upstreamId: providerUpstream(id, via, baseUrl), protocol: via, model: model.name, baseUrl }) ? route : null;
+  const listens = (via: ModelCall["protocol"], baseUrl: string) =>
+    takesAudio({ upstreamId: providerUpstream(id, via, baseUrl), protocol: via, model: model.name, baseUrl });
+  if (route.via === "openai_chat") {
+    const via = "openai_responses";
+    const endpoint = interfaces.endpoints.find((e) => e.protocol === via);
+    if (endpoint) {
+      const baseUrl = effectiveBaseUrl(interfaces.baseUrl, interfaces.baseAsTyped, via, endpoint.baseUrl);
+      if (listens(via, baseUrl)) return { via, basis: "audio", baseUrl } as const;
+    }
+  }
+  return listens(route.via, route.baseUrl) ? route : null;
 }
 
 /**
