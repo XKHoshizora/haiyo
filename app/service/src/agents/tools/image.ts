@@ -9,7 +9,6 @@ import { refusalWords } from "../../images/engine.ts";
 import type { Judge } from "../../judge/client.ts";
 import { decodes } from "../../images/fit.ts";
 import { drawPicture, type DrawRequest, type Pictures } from "../../images/pipeline.ts";
-import { quoteWith } from "../../images/settings.ts";
 import { inputsOf, OPEN_STATES, recordFor, REDRAWABLE, type PictureRecord } from "../../images/records.ts";
 import type { AttachmentRef, PictureNote } from "../../messages/model.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
@@ -548,8 +547,8 @@ export async function generateImageTool(deps: { pictures: Pictures | null | unde
       return fromRecord(scope, draw, out.record);
     case "no_points": {
       const now = p.now();
-      // (The quote of THIS drawing: one picture's, plus each picture sent.)
-      const quotePoints = formatPoints(quoteWith(p.quote, p.inputQuote, pictures.inputs.length).pointsMicro);
+      // (The quote of THIS drawing it was refused at: one picture's at its reply's price, plus each picture sent.)
+      const quotePoints = formatPoints(out.quoteMicro);
       draw.note({
         status: "no_points",
         quote: quotePoints,

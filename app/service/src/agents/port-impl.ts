@@ -32,6 +32,7 @@ import { halfWindow, KeyOriginError, ReplyWindows, resolveForRun, routeOf, type 
 import { diagnosticsOf, writeDiagnostics, type RunDiagnostics } from "./diagnostics.ts";
 import { afterClaim } from "./runtime/deliveries.ts";
 import { hasVisibleText } from "../schemas.ts";
+import { siteNumber } from "../site-numbers.ts";
 import { canCheck, FOLLOW_UP, unkeptPromise } from "./promise.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { toldHits, toldPassage } from "./tools/elsewhere.ts";
@@ -1843,6 +1844,7 @@ export class DbAgentPort implements AgentPort {
     // allowance alone, so the balance stays the waiting paid reply's (metering/admit.ts); an old code's `free` mark holds
     // back free-tier replies only.
     const sharesWithQ = `(o.held_back_on = ${classOfQ} or (o.held_back_on = 'any' and ${classOfQ} is not null))`;
+    const today = siteDay(new Date(), config.siteTimezone);
     const { rows } = await this.deps.db.query<RunRow & { agent_id: string; owner_id: string; conversation_id: string; lane: string; wait_ms: number; again: boolean; auto_attempt: number; errand_id: string | null }>(
       `with next as (
          select q.id from agent_runs q
@@ -1867,8 +1869,9 @@ export class DbAgentPort implements AgentPort {
         config.agentMaxConcurrentOthersRuns,
         config.siteModels.map((m) => m.id),
         config.siteModels.filter((m) => m.tier === "free").map((m) => m.id),
-        config.freeDailyMicro.toString(),
-        siteDay(new Date(), config.siteTimezone),
+        // Today's free allowance (每日额度: the back office's, else the deployment's) for the day the same statement counts in.
+        siteNumber(config, "freeDaily", today).toString(),
+        today,
         this.now(),
         config.social.enabled,
         ...(clamp ?? []),
@@ -3673,7 +3676,7 @@ export class DbAgentPort implements AgentPort {
       const { refused, calls } = await refuseRunCalls(t, run.id, "others_limit");
       told.refused.push(...refused);
       // Its owner is told only of a refused call, of the number that refused it.
-      if (calls > 0) told.reached.push({ ownerId: agent.ownerId, agentId: agent.id, pointsMicro: await othersLimitOf(t, config, agent.ownerId) });
+      if (calls > 0) told.reached.push({ ownerId: agent.ownerId, agentId: agent.id, pointsMicro: await othersLimitOf(t, config, agent.ownerId, new Date()) });
     }
     log.info({ metric: "others_limit_refused", at: "admission" }, "agent run: its owner's number for others' use is reached; it ends quietly");
     return { end: ENDED_AT_ADMISSION, told, recordedEnd: await this.endHere(t, run, ENDED_QUIETLY, open) };

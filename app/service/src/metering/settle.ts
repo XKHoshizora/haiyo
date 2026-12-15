@@ -5,6 +5,7 @@ import type { ChargeTo } from "./admit.ts";
 import { excessRule, settle as settlePool, type Charge, type PayClass } from "./pool.ts";
 import { ADMITTED_PRICE_SQL, admittedPrice, assertCount, costMicro, isCount } from "./prices.ts";
 import { ledgerForMoney } from "../images/settings.ts";
+import { siteNumber } from "../site-numbers.ts";
 import { learnRatio } from "./tokens.ts";
 import { lockPots, partsOf, readParts, rowOf, type PoolColumns } from "./wallet.ts";
 
@@ -117,7 +118,7 @@ interface Taken {
  */
 export async function settle(
   t: Tx,
-  config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "siteModels" | "memory"> & Partial<Pick<Config, "images">>,
+  config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "siteModels" | "memory"> & Partial<Pick<Config, "images" | "siteNumbers">>,
   runId: string,
   usage: Usage | null,
   fallback: { inputChars: number; outputChars: number },
@@ -182,10 +183,10 @@ export async function settle(
 }
 
 /** A memory call (either rule): the memory allowance of the site day it is now, up to what is left of it; the rest forgiven. */
-async function takeMemory(t: Tx, config: Pick<Config, "siteTimezone" | "memory">, ownerId: string, charged: bigint, now: Date): Promise<bigint> {
+async function takeMemory(t: Tx, config: Pick<Config, "siteTimezone" | "memory"> & Partial<Pick<Config, "siteNumbers">>, ownerId: string, charged: bigint, now: Date): Promise<bigint> {
   await lockAccount(t, ownerId);
   const used = await memoryUsedToday(t, ownerId, now, config.siteTimezone);
-  const allowance = BigInt(config.memory.freeDailyPoints) * 1_000_000n;
+  const allowance = siteNumber(config, "memoryDaily", siteDay(now, config.siteTimezone));
   const memoryMicro = min(charged, allowance > used ? allowance - used : 0n);
   if (memoryMicro > 0n) {
     await t.query(
@@ -213,7 +214,7 @@ export async function useFree(t: Tx, config: Pick<Config, "siteTimezone">, owner
  * other running run's parts, under the account lock. A run holding nothing on the pots (not admitted, a provider run
  * without searches) charges nothing and takes no lock.
  */
-async function settlePooled(t: Tx, config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "memory"> & Partial<Pick<Config, "images">>, run: SettleRow, modelCost: bigint, now: Date, forgiveAll: boolean): Promise<Taken> {
+async function settlePooled(t: Tx, config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "memory"> & Partial<Pick<Config, "images" | "siteNumbers">>, run: SettleRow, modelCost: bigint, now: Date, forgiveAll: boolean): Promise<Taken> {
   const webCharge = BigInt(run.web_charge);
   const nothing: Taken = { freeMicro: 0n, balanceMicro: 0n, memoryMicro: 0n, debtMicro: 0n, webMicro: webCharge, after: null };
   if (run.charge_to === "memory") {
@@ -244,7 +245,7 @@ async function settlePooled(t: Tx, config: Pick<Config, "freeDailyMicro" | "site
  * rest forgiven, charged to nobody, not even the next day; `memory` the memory allowance (`takeMemory`); `balance` debits
  * the whole charge, which may take the balance below zero.
  */
-async function settleLegacy(t: Tx, config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "memory">, run: SettleRow, modelCost: bigint, now: Date, forgiveAll: boolean): Promise<Taken> {
+async function settleLegacy(t: Tx, config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "memory"> & Partial<Pick<Config, "siteNumbers">>, run: SettleRow, modelCost: bigint, now: Date, forgiveAll: boolean): Promise<Taken> {
   const web = BigInt(run.web_micro);
   const taken: Taken = { freeMicro: 0n, balanceMicro: 0n, memoryMicro: 0n, debtMicro: 0n, webMicro: web, after: null };
   if (run.charge_to === null) return taken;
@@ -255,7 +256,8 @@ async function settleLegacy(t: Tx, config: Pick<Config, "freeDailyMicro" | "site
   const used = await freeUsedToday(t, run.owner_id, now, config.siteTimezone);
   taken.after = { freeUsedMicro: used, balanceMicro: account.balanceMicro };
   if (run.charge_to === "free") {
-    taken.freeMicro = min(charged, config.freeDailyMicro > used ? config.freeDailyMicro - used : 0n);
+    const allowance = siteNumber(config, "freeDaily", siteDay(now, config.siteTimezone));
+    taken.freeMicro = min(charged, allowance > used ? allowance - used : 0n);
     await useFree(t, config, run.owner_id, taken.freeMicro, now);
   } else {
     taken.balanceMicro = charged;

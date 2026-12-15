@@ -7,13 +7,15 @@ import { ADMITTED_PRICE_SQL, admittedPrice, chargeableModelMicro, costSoFarMicro
 import { friendAdmissible, othersRoomFor } from "../../../metering/others.ts";
 import { fuseCost, inBand, searchCharge, tool } from "../../../metering/pool.ts";
 import { lockPots, readParts } from "../../../metering/wallet.ts";
+import { siteNumber } from "../../../site-numbers.ts";
 import { budgetReachedWith, type Lane } from "../../runs.ts";
 import type { AgentRow } from "../../store.ts";
 import { WEB_LANE_BUDGET, WEB_NO_MONEY, WEB_REPLY_CAP, WEB_SITE_DAY, WEB_UNAVAILABLE } from "./words.ts";
 
 /**
  * The web search's pre-hold (lane websearch; the product owner's rules, lane websearch2; README "Metering", A web search's
- * price): a search is held at `TOOLS.web.pointsMicroPerSearch` — or at the last of the owner's points, when less than that is left
+ * price): a search is held at its price — the one its reply was admitted at (`agent_runs.search_price_micro`; src/site-numbers.ts
+ * `searchPrice`: the back office's, else `TOOLS.web.pointsMicroPerSearch`) — or at the last of the owner's points, when less than that is left
  * (owner's ruling 2026-12-12) — before the engine is called, in one transaction in the
  * project's lock order — the run's conversation row, its Agent's row and its own (the caller's `lockRun`), then the
  * owner's account (wallet.ts `lockPots`), and only then the site's money fuse — the one row every pre-hold shares, held for the
@@ -183,7 +185,7 @@ export async function recordSearchCost(db: Db, held: HeldSearch, actual: bigint 
  */
 export async function holdSearch(
   t: Tx,
-  config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "tools" | "others" | "friends"> & Partial<Pick<Config, "images">>,
+  config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "tools" | "others" | "friends"> & Partial<Pick<Config, "images" | "siteNumbers">>,
   o: {
     run: { id: string; ownerId: string; conversationId: string };
     agent: Pick<AgentRow, "id" | "conversationId" | "chainBudgetMicro">;
@@ -199,8 +201,9 @@ export async function holdSearch(
   now: Date | (() => Date),
 ): Promise<HeldSearch> {
   const web = config.tools.web;
-  const { rows } = await t.query<{ source: string | null; charge_to: ChargeTo | null; money_rule: number; hold: string; web: string; web_charge: string; admitted_in: string | null; admitted_out: string | null }>(
-    `select source, charge_to, money_rule, hold_micro::text as hold, web_micro::text as web, web_charge_micro::text as web_charge, ${ADMITTED_PRICE_SQL}
+  const { rows } = await t.query<{ source: string | null; charge_to: ChargeTo | null; money_rule: number; hold: string; web: string; web_charge: string; search_price: string | null; admitted_in: string | null; admitted_out: string | null }>(
+    `select source, charge_to, money_rule, hold_micro::text as hold, web_micro::text as web, web_charge_micro::text as web_charge,
+            search_price_micro::text as search_price, ${ADMITTED_PRICE_SQL}
        from agent_runs where id = $1`,
     [o.run.id],
   );
@@ -208,7 +211,9 @@ export async function holdSearch(
   const site = row?.source === "site";
   const admitted = site ? row?.charge_to === "free" || row?.charge_to === "balance" : row?.source === "provider" && row.charge_to === null;
   if (!row || Number(row.money_rule) !== 1 || !admitted) throw new SearchRefused("unavailable");
-  const price = BigInt(web.pointsMicroPerSearch);
+  // The price the reply was admitted at (每日额度: a change in the back office reaches only replies that start after it); a run admitted
+  // before migration 151, the price in effect now.
+  const price = row.search_price !== null ? BigInt(row.search_price) : siteNumber(config, "searchPrice");
   const hold = BigInt(row.hold);
   const searched = BigInt(row.web);
   // What settlement can charge of the model so far: its cost, up to the model's part of the hold — the room kept for the last call on

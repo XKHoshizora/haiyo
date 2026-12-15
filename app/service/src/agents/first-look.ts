@@ -1,6 +1,6 @@
 import { aboutPoints } from "../accounts/store.ts";
 import type { Queryable, Tx } from "../db.ts";
-import type { Pictures } from "../images/pipeline.ts";
+import { pictureQuote, type Pictures } from "../images/pipeline.ts";
 import type { Judge } from "../judge/client.ts";
 import type { AgentRow } from "./store.ts";
 
@@ -24,8 +24,11 @@ export interface FirstLook {
 }
 export type Portrait = { kind: "create"; points: string } | { kind: "answer"; points: string; answerSeq: number };
 
-/** The price the owner was shown, exactly as the models route says it. Never substitute a new quote for the one chosen. */
-export const lookPrice = (pictures: Pictures | null | undefined) => pictures ? aboutPoints(pictures.quote.pointsMicro) : null;
+/**
+ * The price the owner was shown, exactly as the models route says it (one picture's price now: images/pipeline.ts `pictureQuote`, which
+ * knows the back office's). Never substitute a new quote for the one chosen.
+ */
+export const lookPrice = (pictures: Pictures | null | undefined) => pictures ? aboutPoints(pictureQuote(pictures).pointsMicro) : null;
 
 /**
  * In the creation transaction, before the greeting can be claimed. A refusal here belongs to the picture alone: even the

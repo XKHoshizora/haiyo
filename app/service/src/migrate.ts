@@ -154,6 +154,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "131's Down drops agent_runs.group_look_shown: whether an answer being written in a group was shown the look. A run in flight at that moment is prepared again by the next worker, which decides afresh; nothing said or charged changes. It must be undone before 130.",
   "132_group_seats":
     "132's Down drops memberships.seat_version and attention_after_seq. A change of seat and where counting began are forgotten. Roles, stays and read markers remain. It must be undone before 131.",
+  "151_run_tool_prices":
+    "151's Down drops agent_runs.search_price_micro and picture_price_micro: the prices of a search and a picture a reply was admitted at. A reply still running is charged for a later search or picture at the price in effect then (the back office's 每日额度 may have changed it). Nothing else changes. It must be undone before the migration under it.",
   "146_reply_follow_up":
     "146's Down drops the link from a follow-up to the reply that announced the action. Both runs and their messages remain. Finish queued and running follow-ups and stop the service first. It must be undone before 145.",
   "145_site_effort_refusals":

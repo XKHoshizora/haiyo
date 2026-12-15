@@ -1739,10 +1739,11 @@ async function refusedByOthersLimit(
   if (!(await looksReached(t, agent.ownerId, lane, config))) return false;
   // Decided under the owner's account lock (taken already where the caller's lock order needs it earlier: a no-op then).
   await lockAccount(t, agent.ownerId);
-  if (!(await othersReached(t, config, agent.ownerId, new Date()))) return false;
+  const now = new Date();
+  if (!(await othersReached(t, config, agent.ownerId, now))) return false;
   told.refused.push(...(await recordRefusal(t, conversationId, seqs, agent.id, "others_limit", behind)));
   // The owner is told only of a refused call, of the number that refused it.
-  if (seqs.length > 0) told.reached.push({ ownerId: agent.ownerId, agentId: agent.id, pointsMicro: await othersLimitOf(t, config, agent.ownerId) });
+  if (seqs.length > 0) told.reached.push({ ownerId: agent.ownerId, agentId: agent.id, pointsMicro: await othersLimitOf(t, config, agent.ownerId, now) });
   return true;
 }
 

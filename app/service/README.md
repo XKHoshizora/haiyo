@@ -429,6 +429,7 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below), as a read (below) |
 | `GET /api/admin/secrets` | `site.secrets`: one row per use the configuration makes of an outside key (Outside services, below) → `{secrets: [{slot, purpose, ordinal, source, last4, updatedAt, sharedWith}]}`; never a key, no field for a variable's name |
 | `GET /api/admin/site-models` | `site.models`: one row per deployment model (站点模型, below) → `{models: [{id, label, tier, inputMicroPerToken, outputMicroPerToken, shelf, deployed, entry}]}`; never a route |
+| `GET /api/admin/site-numbers` | `site.numbers`: the free points a day, others' daily part, memory's daily amount, the search and picture prices (每日额度, below) → `{today, resetsAt, numbers: [{name, kind, available, on, value, deployed, source, entry, next, min, max, whole}], history}` |
 | `GET /api/admin/people` `?email=` \| `?handle=` \| `?id=` | `people.read`: an exact lookup by exactly one of them (a person, never an Agent) → `{people: [{id, handle, disabled}]}`; audited with its count only |
 | `GET /api/admin/people/:id` | `people.read`: the person page's summary (below); opening it is audited with the person's id |
 | `GET /api/admin/people/:id/ledger` `?before&limit` | `people.read`: 点数流水, newest first, by pages (`limit` 50, at most 100) → `{rows, next}` |
@@ -673,6 +674,32 @@ an Agent already on it — its model sent back unchanged — and everything that
   `{id, ref, changes: [{field, before, after}], entry}` (clear: `hadEntry` in place of `entry`); audit target `ref`
   (`model:<id, other characters as ->:<8 hex of its SHA-256>`), field `{changed}`. After the commit the running list is
   rebuilt from what is committed (one replica).
+
+每日额度 (`docs/design/2026-12-16-free-allowance.md` §4; `src/site-numbers.ts`): five numbers the deployment sets — `freeDaily`
+(`FREE_DAILY_POINTS`), `othersDaily` (`OTHERS.pointsPerDay`, what others may use of an owner's Agents a day unless the owner set
+their own), `memoryDaily` (`MEMORY.freeDailyPoints`), `searchPrice` (`TOOLS.web.pointsMicroPerSearch`) and `picturePrice`
+(`IMAGES.model.pointsMicro`, only while the deployment prices pictures) — with the back office's change per name applied. One row
+of `site_settings` (`site_numbers`) holds the entries, in micro-points: `{value}` (in effect) or `{value, from, earlier}` (from the
+site day `from` on `value`, before it `earlier`; null is the deployment's). A name with none is the deployment's. EVERY reader in
+the service asks `siteNumber` (the wallet's pots, admission and settlement, the reminders, the queue's free-allowance check, the
+usage page, the person page, others' number and its friend share, memory's allowance, a search's and a picture's price, the
+models list's 每次约 n 点), which reads the entries published on the running configuration: no statement per reply. A daily
+amount changes at the next reset (nobody's today moves); a price at once, and a reply keeps the prices it was admitted at
+(`agent_runs.search_price_micro`, `picture_price_micro`, migration 151), as it keeps its model's.
+- `GET /api/admin/site-numbers` (`site.numbers`): `today`, `resetsAt` (the next reset) and one row per number — `value` (today's,
+  in points), `deployed`, `source` (`deployment` | `backOffice`), `entry` (null when none), `next` (a change waiting for the next
+  reset: `{value, from, at, source}`, else null), `min`, `max` (points), `whole` (whole points only), `available` (false: pictures
+  are not priced in the deployment), `on` (the site uses it now); and `history`, the last 20 changes from the commands' receipts:
+  `{at, name, kind, before, after, from, effectiveAt, operator}` (`effectiveAt`: the next reset a daily change waited for; null: at
+  once). The stored entries are read first and published.
+- `siteNumber.set` `{name, expected, value, again?}` and `siteNumber.clear` `{name, expected}` (`site.numbers`, `money`): `value`
+  in micro-points. Set: a daily amount from the next site day (typing today's own value drops a waiting change), a price at once;
+  outside its range 400 `site_number_out_of_range` (`min`, `max`, `whole`); more than threefold either way, or from or to 0, unless
+  `again` is the same value, 400 `site_number_again`. Clear: one step back — a change still waiting is withdrawn, else the
+  deployment's value returns (a daily amount from the next site day). `expected` as for 站点模型 (409 `site_number_changed`); a
+  picture's price while the deployment prices none, 400 `site_number_unknown`. `result`: `{name, kind (set | withdraw | restore),
+  before, after (points), from, at, entry}`; audit target `number:<name>`, fields `{before, after (micro), from (day)}`. After the
+  commit the running numbers are published from what is committed.
 
 **Reads** (task B2, `src/admin/reads/`): each read checks its one permission and runs as a function of declared columns in
 a read-only transaction under `SEARCH_STATEMENT_TIMEOUT_MS` (past it: 503 `busy`), holding one of the admin reads' two

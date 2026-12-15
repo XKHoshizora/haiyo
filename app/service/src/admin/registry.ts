@@ -41,6 +41,11 @@ export interface CommandServices {
    * committed (`publishSiteModels`). Absent — `dispatch` driven alone —, nothing in this process is told.
    */
   siteModels?: { publish(): Promise<unknown> };
+  /**
+   * 每日额度 (src/site-numbers.ts): after a committed `siteNumber.set` / `siteNumber.clear`, the running app's numbers published from what
+   * is committed (`publishSiteNumbers`). Absent — `dispatch` driven alone —, nothing in this process is told.
+   */
+  siteNumbers?: { publish(): Promise<unknown> };
 }
 
 /**

@@ -1,7 +1,8 @@
-import { freeUsedToday, lockAccount } from "../accounts/store.ts";
+import { freeUsedToday, lockAccount, siteDay } from "../accounts/store.ts";
 import type { Config } from "../config.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { openPictureParts } from "../images/records.ts";
+import { siteNumber } from "../site-numbers.ts";
 import type { Part, PayClass, Pots } from "./pool.ts";
 
 /**
@@ -103,12 +104,18 @@ export async function readParts(q: Queryable, ownerId: string, except: string | 
 
 /**
  * Locks the payer's account (lock order: after the run's row) and reads its pots: A, what is left of the allowance of the
- * site day `now` is in (never below 0), and B, the balance (it may be below 0); with what the day has used.
+ * site day `now` is in (that day's, `siteNumber` `freeDaily`; never below 0), and B, the balance (it may be below 0); with what the
+ * day has used.
  */
-export async function lockPots(t: Tx, config: Pick<Config, "freeDailyMicro" | "siteTimezone">, ownerId: string, now: Date): Promise<{ pots: Pots; freeUsedMicro: bigint }> {
+export async function lockPots(
+  t: Tx,
+  config: Pick<Config, "freeDailyMicro" | "siteTimezone"> & Partial<Pick<Config, "siteNumbers">>,
+  ownerId: string,
+  now: Date,
+): Promise<{ pots: Pots; freeUsedMicro: bigint }> {
   const account = await lockAccount(t, ownerId);
   const used = await freeUsedToday(t, ownerId, now, config.siteTimezone);
-  const left = config.freeDailyMicro - used;
+  const left = siteNumber(config, "freeDaily", siteDay(now, config.siteTimezone)) - used;
   return { pots: { A: left > 0n ? left : 0n, B: account.balanceMicro }, freeUsedMicro: used };
 }
 
