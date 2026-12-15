@@ -221,7 +221,7 @@ describe("a picture being drawn (AiImageLoader)", () => {
     expect(pending()).toBe(0);
   });
 
-  it("a drawing that ends without a picture: its dots fall back and its frame says 没画成; it is not the page's to wait on (no onDone)", async () => {
+  it("a drawing that ends without a picture: its dots fall back and its frame says 创作失败; it is not the page's to wait on (no onDone)", async () => {
     const done = vi.fn();
     const { container, rerender, unmount } = render(<Box drawKey="fails" onDone={done} />);
     rerender(<Box drawKey="fails" onDone={done} failed />);
@@ -229,7 +229,7 @@ describe("a picture being drawn (AiImageLoader)", () => {
     expect(card.dataset.state).toBe("failing");
     await frames(1000);
     expect(card.dataset.state).toBe("failed");
-    expect(card.querySelector(".ail-fail-text").textContent).toBe("没画成");
+    expect(card.querySelector(".ail-fail-text").textContent).toBe("创作失败");
     // Settled: no more frames.
     expect(pending()).toBe(0);
     expect(done).not.toHaveBeenCalled();
@@ -306,7 +306,7 @@ describe("a picture being drawn (AiImageLoader)", () => {
     expect(card.dataset.state).toBe("failing");
     await frames(900);
     expect(card.dataset.state).toBe("failed");
-    expect(card.querySelector(".ail-fail-text").textContent).toBe("没画成");
+    expect(card.querySelector(".ail-fail-text").textContent).toBe("创作失败");
     expect(pending()).toBe(0);
     // Scrolled away and back: it stays as it was.
     await act(() => observers.forEach((o) => o.see(false)));
@@ -324,7 +324,7 @@ describe("a picture being drawn (AiImageLoader)", () => {
     await frames(1000);
     expect([card.dataset.state, card.dataset.fail]).toEqual(["failed", "glyph"]);
     expect([card.getAttribute("role"), card.tabIndex]).toEqual(["button", 0]);
-    expect(card.getAttribute("aria-label")).toBe("图片。没画成。按下可重新生成");
+    expect(card.getAttribute("aria-label")).toBe("图片。创作失败。按下可重新生成");
     expect(card.querySelector(".ail-retry").textContent).toBe("重新生成");
     expect(container.querySelector(".picture-loader").hasAttribute("inert")).toBe(false);
     await act(() => card.click());
@@ -342,7 +342,7 @@ describe("a picture being drawn (AiImageLoader)", () => {
     const card = container.querySelector(".ail");
     await frames(1000);
     expect([card.getAttribute("role"), card.tabIndex]).toEqual(["group", -1]);
-    expect(card.getAttribute("aria-label")).toBe("图片。没画成");
+    expect(card.getAttribute("aria-label")).toBe("图片。创作失败");
   });
 
   it("a card nothing takes over is destroyed once the commit is done: no frame or timer left", async () => {

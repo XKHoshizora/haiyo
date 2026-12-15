@@ -62,6 +62,7 @@ describe("a look when I create an Agent", () => {
     const read = deferred();
     const { createAgent } = await open({ api: { getFirstLook: () => read.promise } });
     expect(mainText()).toContain("约 26.5 点");
+    expect(mainText()).toContain("创作失败不收画图的点数，聊天照常计费。");
     await generate();
     expect(createAgent).not.toHaveBeenCalled();
     expect(button("取消生成")).toBeTruthy();
@@ -140,7 +141,7 @@ describe("a look when I create an Agent", () => {
     expect(createAgent).toHaveBeenCalledTimes(1);
   });
 
-  for (const [status, line] of [["failed", "没画成"], ["no_points", "点数不够"], ["unavailable", "暂时画不了"], ["model_cannot_draw", "当前模型不能画图"], ["not_set", "设为形象"], ["superseded", "保留你的"]]) {
+  for (const [status, line] of [["failed", "这张图创作失败。"], ["no_points", "点数不够"], ["unavailable", "暂时画不了"], ["model_cannot_draw", "当前模型不能画图"], ["not_set", "设为形象"], ["superseded", "保留你的"]]) {
     it(`the Agent stays created with the next step when the answer is ${status}`, async () => {
       const { createAgent } = await open({ api: { getFirstLook: async () => ({ ...agentOf(AG1), firstLook: status }) } });
       await generate();

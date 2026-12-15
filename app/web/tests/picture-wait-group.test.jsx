@@ -114,17 +114,17 @@ describe("a picture drawn in a group", () => {
     expect(boxIn(row("小助手")).hasAttribute("data-failed")).toBe(true);
     // The row says what follows again; the card stays above it.
     expect(row("小助手").querySelector(".bubble").textContent.trim()).toBe("正在回复…");
-    await push(transport, { type: "message", message: wire(G1, 3, AG1, "这张没画成。", { pictureNote: { status: "not_made" }, pictureFailed: true, pictureFor: 1 }) });
+    await push(transport, { type: "message", message: wire(G1, 3, AG1, "这张图创作失败。", { pictureNote: { status: "not_made" }, pictureFailed: true, pictureFor: 1 }) });
     expect(row("小助手")).toBeNull();
     const card = stored(3).querySelector("figure.picture-wait[data-failed]");
     expect(card.querySelector(".picture-loader").contains(loaders[0].root)).toBe(true);
     expect(loaders).toHaveLength(1);
-    // (没画成 is said by the card, not again under the reply.)
+    // (创作失败 is said by the card, not again under the reply.)
     expect(stored(3).querySelector(".msg-picture-note")).toBeNull();
   });
 
   it("someone else's Agent's picture that did not come: every member sees its failed card — told only that, never why (the note is its owner's)", async () => {
-    await openGroup([...BASE, wire(G1, 3, OAG, "这张没画成。", { pictureFailed: true })]);
+    await openGroup([...BASE, wire(G1, 3, OAG, "这张图创作失败。", { pictureFailed: true })]);
     const card = stored(3).querySelector("figure.picture-wait[data-failed]");
     expect(card).not.toBeNull();
     expect(card.querySelector(".picture-loader").getAttribute("aria-hidden")).toBeNull();

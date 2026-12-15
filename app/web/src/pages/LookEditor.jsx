@@ -91,7 +91,7 @@ export function CreateLook({ name, choice, profile, value, onChange, disabled })
               ? `创建后，${who}会按档案画一张自己并设为形象，从你的点数里扣约 ${price} 点。`
               : `${!choice || !name ? "先填好名称、选好模型。" : ""}${!profile ? "写几句简介、擅长领域或人格，就能按档案生成。" : ""}让${who}画一张自己，创建后画好就设为形象，从你的点数里扣约 ${price} 点。`)}
           </p>}
-          {!file && !cannot && <p className="field-hint">画面描述会发给{state.pictureVendor || "画图服务"}。没画成不收画图的点数，聊天照常计费。</p>}
+          {!file && !cannot && <p className="field-hint">画面描述会发给{state.pictureVendor || "画图服务"}。创作失败不收画图的点数，聊天照常计费。</p>}
         </>
       )}
     </div>
@@ -105,7 +105,7 @@ const outcomeLine = (status, name) => ({
   uploading: "正在上传形象…",
   done: `已设为${name}的形象。可以在「编辑」里查看或修改描述。`,
   upload_failed: "形象上传失败，可以在「编辑」里重新上传。",
-  failed: `这张图没画成。可以在聊天里请${name}再画一张，或在「编辑」里上传。`,
+  failed: `这张图创作失败。可以在聊天里请${name}再画一张，或在「编辑」里上传。`,
   no_points: `点数不够。可以先上传图片，或等免费额度恢复后在聊天里请${name}画。`,
   model_cannot_draw: "当前模型不能画图。可以在「编辑」里换个模型，或上传图片。",
   unavailable: "暂时画不了图。可以在「编辑」里上传，或稍后再去聊天里画。",

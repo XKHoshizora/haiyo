@@ -5,7 +5,7 @@
 // reply lands with its picture, the picture takes the box's place and shape until it is decoded, then develops in the same loader
 // (`usePictureArrival`, pages/Messages.jsx) — only the picture whose waiting the reader watched; then the picture itself is there, as
 // any other. When the drawing ends without one, the box stays as the failed card (the loader's failed state: its dots fallen back,
-// 没画成), and so does the stored reply that takes its place — for every reader, after a reload too (`pictureFailed`).
+// 创作失败), and so does the stored reply that takes its place — for every reader, after a reload too (`pictureFailed`).
 import React, { useEffect, useState } from "react";
 import { PictureLoader } from "./AiImageLoader.jsx";
 import { TypingStatus } from "./AiTypingIndicator.jsx";
@@ -16,7 +16,7 @@ import { useGrowOnSize } from "./useGrowOnSize.js";
  * The box of a picture being drawn, where it will land (StreamBubble: above the reply's words, as the stored reply has its picture): the
  * site picture's shape at a picture's size (`shape`: the site's picture size; ui/pictureTiming.js `waitBoxSize`), the loader of drawing `drawKey` in it, and under it
  * `status` — the drawing's stage and the time it has drawn (`{ label, after }`: the words, then 12 秒). `failed`: the drawing ended without a picture — the
- * failed card, in the same box (also a stored reply's, pages/Messages.jsx): read in place by the loader's own name (图片。没画成), while a
+ * failed card, in the same box (also a stored reply's, pages/Messages.jsx): read in place by the loader's own name (图片。创作失败), while a
  * box that waits is hidden from assistive technology (its stage line says it). `progress`: how far the vendor says the picture is, when it
  * says (the loader's pill shows only then; never told, none shows). `canRetry`, `onRetry`: the owner's 重新生成 (ui/AiImageLoader.jsx).
  */

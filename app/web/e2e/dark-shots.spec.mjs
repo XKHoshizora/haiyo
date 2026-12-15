@@ -157,10 +157,10 @@ test("the screens, light and dark, at 390 and 1280", async ({ people }) => {
   await openChat(ann.page, "小记");
   await sendFile(ann.page, "小记", { name: "西湖.png", mimeType: "image/png", buffer: png(640, 420) }, "选择图片或视频");
   await expect(agentMessagesWith(chatPane(ann.page, "小记"), "好的，收到。")).toHaveCount(1);
-  await modelStub.reply("我试着画了，这次没画成。", SMALL);
+  await modelStub.reply("我试着画了，这次创作失败。", SMALL);
   await sendText(ann.page, "小记", "画一张西湖的雪景");
-  await expect(agentMessagesWith(chatPane(ann.page, "小记"), "这次没画成")).toHaveCount(1);
-  await pictureNotDrawn(x.conversationId, (await messageOf(ann, x.conversationId, x.id, "这次没画成")).seq);
+  await expect(agentMessagesWith(chatPane(ann.page, "小记"), "这次创作失败")).toHaveCount(1);
+  await pictureNotDrawn(x.conversationId, (await messageOf(ann, x.conversationId, x.id, "这次创作失败")).seq);
   await modelStub.reply(REPLY, SMALL);
   await sendText(ann.page, "小记", "帮我排三天杭州苏州的行程");
   await expect(agentMessagesWith(chatPane(ann.page, "小记"), "三日行程")).toHaveCount(1);

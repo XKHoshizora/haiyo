@@ -411,7 +411,7 @@ function ReplyVia({ via, agentId = null }) {
 }
 
 /** What a reply whose picture was drawn again (重新生成) says in place of its failed card. */
-export const PICTURE_REDRAWN = "没画成，已重新画";
+export const PICTURE_REDRAWN = "创作失败，已重新创作";
 
 /** The owner's quiet line under a reply whose picture was not made (data/viewmodel.js `pictureNoteLine`); a shortage of points links to 用量. */
 function PictureNote({ note }) {
