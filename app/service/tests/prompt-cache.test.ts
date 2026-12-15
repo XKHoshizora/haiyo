@@ -1,0 +1,71 @@
+import { describe, expect, it } from "vitest";
+import {
+  agentGroupSystemText, friendSystemText, groupSystemText, NO_NOTES, REPLY_LANGUAGE_FOR, socialSystemText, systemText, systemTokens, withHistory,
+  type SystemText,
+} from "../src/agents/runtime/prompt.ts";
+
+/**
+ * A system text arranged for a prompt cache (`REPLY.promptCache`): what the next reply sends again comes first, what is of this
+ * reply alone after it. Nothing is said twice, left out or changed on the way. (With the switch off no test here applies: the
+ * builders' ordinary texts are pinned by their own tests and by multiattach-step0-golden.test.ts.)
+ */
+const ZONE = "Asia/Shanghai";
+const agent = { name: "小助手", handle: "bot", persona: "说话简短。\n\n今天是假日。", ownerAppellation: "老师", memory: true };
+const owner = { displayName: "小安" };
+const friend = { name: "乙", handle: "yi", intro: "画画", field: "", ownerName: "阿力" };
+const people = [{ name: "阿力", handle: "ali", role: "群成员" as const, appellation: "力哥" }];
+const note = { ...NO_NOTES, owner: [{ text: "主人喜欢茶" }] } as unknown as typeof NO_NOTES;
+
+/** What changes from one reply to the next without anyone changing the Agent. */
+interface Moment { now: Date; mark: string; language: "zh" | "ja"; notes: typeof NO_NOTES; title: string; look: string }
+const one: Moment = { now: new Date("2026-11-01T04:00:00Z"), mark: "aaaaaa", language: "zh", notes: NO_NOTES, title: "周末", look: "" };
+const other: Moment = { now: new Date("2026-11-02T04:00:00Z"), mark: "bbbbbb", language: "ja", notes: note, title: "下周", look: "长相：短发。" };
+
+const places: Record<string, (m: Moment, forCache: boolean) => SystemText> = {
+  own: (m, c) => systemText(agent, owner, m.now, "normal", ZONE, m.notes, { web: "offered" }, m.language, true, m.look, c),
+  "own, no tools": (m, c) => systemText(agent, owner, m.now, "normal", ZONE, m.notes, false, undefined, true, m.look, c),
+  onboarding: (m, c) => systemText({ ...agent, persona: "" }, owner, m.now, "onboarding", ZONE, m.notes, true, m.language, true, m.look, c),
+  group: (m, c) => groupSystemText(agent, owner, { title: m.title, people, agents: [], more: false, morePeople: false }, m.now, ZONE, m.mark, false, m.notes, true, m.language, 1, m.look, c),
+  social: (m, c) => socialSystemText(agent, [owner], { name: "阿力", handle: "ali", kind: "human" }, m.now, ZONE, m.mark, m.notes, true, m.language, undefined, m.look, c),
+  "Agent group": (m, c) => agentGroupSystemText(agent, owner.displayName, [], m.now, ZONE, m.mark, { people: [], opening: m === one, tools: { web: "offered" }, answering: null, redraft: null }, c),
+  "friend chat": (m, c) => friendSystemText(agent, owner, friend, m.now, ZONE, m.mark, c),
+};
+const still = (t: SystemText) => t.text.slice(0, t.stays);
+const letters = (s: string) => [...s.replace(/\s/g, "")].sort().join("");
+const HEADING = "以上说明一直有效，到这里结束。下面由系统写明这次回复的情况和规则：";
+
+describe.each(Object.entries(places))("the text of a reply in %s", (place, build) => {
+  it("begins with a part that another day, language, mark, note, name of the room or reader of the look leaves as it was", () => {
+    const [a, b] = [build(one, true), build(other, true)];
+    expect(a.stays).toBeGreaterThan(0);
+    expect(still(a)).toBe(still(b));
+    expect(a.text).not.toBe(b.text);
+    if (place !== "onboarding") expect(still(a).endsWith(agent.persona)).toBe(true);
+    for (const passing of ["aaaaaa", "2026年", REPLY_LANGUAGE_FOR.zh, "周末"]) expect(still(a)).not.toContain(passing);
+  });
+
+  it("says where that part ends, so that what follows a persona is the system's and not the persona's", () => {
+    const { text, stays } = build(one, true);
+    expect(text.slice(stays).startsWith(`\n\n${HEADING}\n今天是2026年11月1日`)).toBe(true);
+  });
+
+  it("says everything the ordinary text says, once, and nothing more but that line", () => {
+    for (const m of [one, other]) {
+      const [was, now] = [build(m, false), build(m, true)];
+      expect(was.stays).toBeUndefined();
+      expect(was.text).not.toContain(HEADING);
+      expect(letters(now.text.replace(HEADING, ""))).toBe(letters(was.text));
+      expect(now.passage).toBe(was.passage);
+      expect(letters(now.rest.replace(HEADING, ""))).toBe(letters(was.rest));
+      expect(systemTokens(now, 1) - systemTokens(was, 1)).toBeLessThan(45);
+    }
+  });
+});
+
+it("what is added after the text, a summary or a gap, leaves the place where it ends", () => {
+  const text = places.own!(one, true);
+  const longer = withHistory(text, { people: {}, sections: [] } as never, true, true);
+  expect(longer.text.length).toBeGreaterThan(text.text.length);
+  expect(longer.stays).toBe(text.stays);
+  expect(still(longer)).toBe(still(text));
+});
