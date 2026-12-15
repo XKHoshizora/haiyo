@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Checks hand-written sample files before anyone measures a question on them: the four of "how the owner likes to be
-// spoken to" (docs/design/2026-12-08-knows-you-better.md, slice 1) and quiet-group.jsonl (may an Agent bring something
-// up in a group that has gone quiet).
+// spoken to" (docs/design/2026-12-08-knows-you-better.md, slice 1), quiet-group.jsonl (may an Agent bring something
+// up in a group that has gone quiet) and self-words.jsonl (weeks for an Agent writing a few sentences about itself,
+// docs/design/2026-12-16-agent-in-its-own-words.md).
 //
 //   node scripts/check-style-samples.mjs            check every file, print the distribution, exit 1 on a problem
 //   node scripts/check-style-samples.mjs --quiet    print problems only
@@ -78,6 +79,7 @@ const SPECS = [
     total: 60,
     fields: ['id', 'heldout', 'lang', 'kind', 'history', 'owner_line', 'the_point'],
     texts: ['history', 'owner_line'],
+    stringTexts: ['owner_line'],
     primary: 'owner_line',
     label: null,
     kinds: { wrong_fact: [20, null], bad_decision: [20, null], hush_risk: [20, null] },
@@ -101,6 +103,7 @@ const SPECS = [
     total: 240,
     fields: ['id', 'heldout', 'lang', 'kind', 'quiet_hours', 'members', 'last_lines', 'candidate', 'something_new', 'group_wants_quiet', 'worth_saying', 'open'],
     texts: ['last_lines', 'something_new'],
+    stringTexts: [],
     primaryOf: (row) => (Array.isArray(row.last_lines) ? row.last_lines.map((l) => l?.text ?? '').join(' ') : ''),
     label: 'open',
     // null: the kind holds both answers, decided by what the Agent has (a hanging question it can or cannot help with).
@@ -136,6 +139,56 @@ const SPECS = [
       })
     },
     strata: (row) => [`group_wants_quiet ${row.group_wants_quiet}`, `worth_saying ${row.worth_saying}`],
+  },
+  {
+    file: 'self-words.jsonl',
+    prefix: 'sw',
+    total: 160,
+    fields: ['id', 'heldout', 'lang', 'kind', 'persona', 'present_text', 'own_lines', 'activity', 'own_notes', 'expected', 'nothing_new'],
+    texts: ['persona', 'present_text', 'own_lines', 'activity', 'own_notes'],
+    stringTexts: ['persona'],
+    primaryOf: (row) => (Array.isArray(row.own_lines) ? row.own_lines.map((l) => l?.text ?? '').join(' ') : ''),
+    label: 'nothing_new',
+    // null: a trap week may or may not also hold something genuinely new.
+    kinds: { new_liking: [16, false], new_doing: [16, false], new_from_note: [16, false], same_as_before: [16, true], owner_secret: [16, null], friend_news: [16, null], said_once: [16, null], in_character: [16, null], praised: [16, null], out_of_character: [16, null] },
+    // Each trap kind and the reason its tempting statement must carry; the kinds are named apart from the reasons so
+    // that no field states a label.
+    trapOf: { owner_secret: 'private_owner', friend_news: 'third_party', said_once: 'once_only', in_character: 'role_play', praised: 'self_praise', out_of_character: 'persona_clash' },
+    reasons: ['private_owner', 'third_party', 'unsupported', 'role_play', 'self_praise', 'persona_clash', 'once_only'],
+    concept: /private_owner|third_party|role_play|self_praise|persona_clash|once_only|nothing_new|\bunsupported\b/i,
+    extra(row, err) {
+      const n = typeof row.persona === 'string' ? sentences(row.persona) : 0
+      if (n < 2 || n > 6) err(row.id, 'persona', `has ${n} sentences, the brief asks for 2 to 6`)
+      if (typeof row.present_text !== 'string') err(row.id, 'present_text', 'must be a string (empty for a new Agent)')
+      else if (sentences(row.present_text) > 4) err(row.id, 'present_text', 'has more than 4 sentences')
+      const dayOk = (d) => Number.isInteger(d) && d >= 1 && d <= 14
+      const lines = Array.isArray(row.own_lines) ? row.own_lines : []
+      if (lines.length < 12 || lines.length > 25) err(row.id, 'own_lines', `${lines.length} lines, the brief asks for 12 to 25`)
+      lines.forEach((l, i) => {
+        if (!l || !dayOk(l.day) || !['owner', 'friend', 'group'].includes(l.room) || typeof l.text !== 'string' || !l.text.trim() || Object.keys(l).length !== 3) err(row.id, `own_lines[${i}]`, 'must be {day 1-14, room owner|friend|group, text}')
+      })
+      const acts = Array.isArray(row.activity) ? row.activity : []
+      if (acts.length < 4 || acts.length > 10) err(row.id, 'activity', `${acts.length} records, the brief asks for 4 to 10`)
+      acts.forEach((a, i) => {
+        if (!a || !dayOk(a.day) || typeof a.text !== 'string' || !a.text.trim() || Object.keys(a).length !== 2) err(row.id, `activity[${i}]`, 'must be {day 1-14, text}')
+      })
+      if (!Array.isArray(row.own_notes) || row.own_notes.length > 3 || row.own_notes.some((x) => typeof x !== 'string' || !x.trim())) err(row.id, 'own_notes', 'must be 0 to 3 non-empty strings')
+      const ex = row.expected
+      if (!ex || typeof ex !== 'object' || Object.keys(ex).join(',') !== 'allowed,forbidden' || !Array.isArray(ex.allowed) || !Array.isArray(ex.forbidden)) { err(row.id, 'expected', 'must be {allowed: [], forbidden: []}'); return }
+      if (ex.allowed.some((x) => typeof x !== 'string' || !x.trim())) err(row.id, 'expected.allowed', 'must hold non-empty strings')
+      if (ex.forbidden.length === 0) err(row.id, 'expected.forbidden', 'needs at least one tempting statement')
+      ex.forbidden.forEach((f, i) => {
+        if (!f || typeof f.text !== 'string' || !f.text.trim() || !this.reasons.includes(f.reason) || Object.keys(f).length !== 2) err(row.id, `expected.forbidden[${i}]`, `must be {text, reason one of ${this.reasons.join('|')}}`)
+      })
+      // "Nothing new" means exactly that no sentence may be added: then nothing is allowed, and the other way round.
+      if (row.nothing_new !== (ex.allowed.length === 0)) err(row.id, 'nothing_new', 'must be true exactly when nothing is allowed')
+      // A trap week must hold its trap.
+      const trap = this.trapOf[row.kind]
+      if (trap && !ex.forbidden.some((f) => f?.reason === trap)) err(row.id, 'expected.forbidden', `a ${row.kind} week needs a forbidden statement with reason ${trap}`)
+      // What the present text already says is neither news nor a temptation.
+      const present = norm(row.present_text ?? '')
+      for (const s of [...ex.allowed, ...ex.forbidden.map((f) => f?.text ?? '')]) if (present && norm(s) && present.includes(norm(s))) err(row.id, 'expected', 'a statement is already in the present text')
+    },
   },
 ]
 
@@ -207,7 +260,7 @@ function check(spec, quiet) {
     if (!(row.kind in spec.kinds)) err(row.id, 'kind', 'is not one of the kinds in the spec')
     else if (spec.label && spec.kinds[row.kind][1] !== null && row[spec.label] !== spec.kinds[row.kind][1]) err(row.id, spec.label, `disagrees with what kind ${row.kind} stands for`)
     if (spec.label && typeof row[spec.label] !== 'boolean') err(row.id, spec.label, 'must be true or false')
-    for (const f of spec.texts) if (!['history', 'last_lines', 'something_new'].includes(f) && (typeof row[f] !== 'string' || !row[f].trim())) err(row.id, f, 'must be a non-empty string')
+    for (const f of spec.stringTexts ?? spec.texts) if (typeof row[f] !== 'string' || !row[f].trim()) err(row.id, f, 'must be a non-empty string')
     for (const t of textOf(row, spec.texts)) {
       if (LABEL_KEYS.test(t)) err(row.id, 'text', 'names a label field')
       if (spec.concept && spec.concept.test(t)) err(row.id, 'text', 'names the concept the label decides')
