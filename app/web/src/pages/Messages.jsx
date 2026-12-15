@@ -559,7 +559,8 @@ export function MessageItem({ msg, conv, onReply, onJump, remote = null, flash =
           {supervisor && <Tag tone="muted">{supervisor}</Tag>}
           {agent && <Tag>Agent</Tag>}
           {agent && <ExternalMark id={msg.from} />}
-          {agent && <span className="owner">主人：{nameOf(state, ownerOf(state, msg.from))}</span>}
+          {/* (Not in my own conversation with my own Agent: there it is true of every message.) */}
+          {agent && !ownChat && <span className="owner">主人：{nameOf(state, ownerOf(state, msg.from))}</span>}
           {thread && <Tag tone="muted">{thread}</Tag>}
           {!mine && stamp}
           {!mine && desk}

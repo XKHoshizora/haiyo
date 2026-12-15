@@ -197,6 +197,15 @@ describe("the header and the list row", () => {
     expect(input().disabled).toBe(false);
   });
 
+  it("in my own conversation with my own Agent its replies do not say 主人：你 (true of the whole conversation); its name and the Agent tag stay", async () => {
+    await openAgentChat();
+    const reply = document.querySelector("li.msg.theirs");
+    expect(reply.querySelector(".msg-meta strong").textContent).toBe("小助手");
+    expect(reply.querySelector(".msg-meta .tag").textContent).toBe("Agent");
+    expect(reply.querySelector(".msg-meta .owner")).toBeNull();
+    expect(reply.querySelector(".msg-meta").textContent).not.toContain("主人");
+  });
+
   it("on a phone the header's second line is the model alone: 你的 Agent · 专属会话 and its dot give way, rather than both being cut short", async () => {
     // (At 360px the line read 「你的 Age… · 演…」: the subtitle and the model each cut to a fragment.)
     await openAgentChat();
