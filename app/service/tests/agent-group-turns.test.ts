@@ -49,6 +49,29 @@ const run = async (text: string) => {
 };
 const eventCount = async (id: string, event: string) => (await db.query("select 1 from messages where conversation_id = $1 and body ->> 'event' = $2", [id, event])).rowCount;
 
+it("an Agent in the room can take the promised turn with the same clock and the same audience", async () => {
+  const { a, id } = await group();
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1, addressed_1: 0 }));
+  const text = "现在几点？";
+  await say(a, id, text);
+  expect(await app.friends.tick()).toBe(1);
+  judge.answer(() => ({ unkept_b: 1, "reveals_*": 0, closing: 1, "adds_*": 0 }));
+  const before = gateway.calls.length;
+  const calls = judge.calls.length;
+  gateway.reply("我这就看一下。").callTools([{ name: "current_time", input: {} }]).reply("看过了。");
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  await app.friends.idle();
+  const checked = judge.calls.slice(calls).filter((c) => c.questions.some((q) => q.key === "unkept_b"));
+  expect(checked.length).toBe(1);
+  expect(JSON.parse(checked[0]!.state).person_said === text).toBe(true);
+  expect(gateway.calls.length - before).toBe(3);
+  expect(gateway.calls[before + 1]!.tools?.some((t) => t.name === "current_time")).toBe(true);
+  await vi.waitFor(async () => {
+    const runs = await db.query("select 1 from agent_runs where conversation_id = $1 and status = 'done' and diagnostics->'promise'->>'acted' = 'true'", [id]);
+    expect(runs.rowCount).toBe(1);
+  });
+});
+
 it("each candidate call is charged to the writer's owner, each Agent answers once at its own owner's expense and the far fuse announces itself once", async () => {
   const { a, b, x, y, id } = await group();
   const calls = judge.calls.length;
@@ -58,11 +81,12 @@ it("each candidate call is charged to the writer's owner, each Agent answers onc
   judge.answer(() => ({ closing: 0, "adds_*": 0, adds_waiting: 1, addressed_0: 0 }));
   await run("赞成。");
   expect((await row(id)).waiting).toEqual([x.id]);
-  // The person's two picks, then one question about the post and one about the outstanding
-  // answer. Both of the latter belong to the post's lease, even though the person is still owed.
-  expect(judge.calls.length - calls).toBe(4);
+  // The person's two picks, the answering Agent's check before posting, then one question about
+  // the post and one about the outstanding answer. Only the latter two belong to the post's lease.
+  expect(judge.calls.length - calls).toBe(5);
+  expect(judge.calls[calls + 2]!.questions.map((q) => q.key)).toEqual(["unkept_b"]);
   expect((await db.query("select 1 from friend_judge_usage where owner_id = any($1::uuid[]) and continue_calls = 2", [[a.id, b.id]])).rowCount).toBe(2);
-  expect((await db.query("select calls from judge_usage")).rows).toEqual([{ calls: 4 }]);
+  expect((await db.query("select calls from judge_usage")).rows).toEqual([{ calls: 5 }]);
   await run("好。");
   expect((await row(id)).fused).toBe(true);
   expect(await eventCount(id, "agent_group_fused")).toBe(1);
@@ -212,7 +236,8 @@ it("the writer pays for asking and only the answering Agent's owner pays for che
     "select continue_calls, guard_calls, start_calls from friend_judge_usage where owner_id = $1", [owner.id],
   )).rows[0];
   expect(await usage(a)).toEqual({ continue_calls: 2, guard_calls: 0, start_calls: 0 });
-  expect(await usage(b)).toEqual({ continue_calls: 1, guard_calls: 1, start_calls: 0 });
+  // The speaker's check of the ending and the guard's check against the private fact.
+  expect(await usage(b)).toEqual({ continue_calls: 1, guard_calls: 2, start_calls: 0 });
   expect((await row(id)).waiting).toEqual([]);
 });
 
@@ -438,7 +463,7 @@ it.each(["said", "posted"] as const)("a restart between commit and the worker's 
   judge.answer(() => ({ closing: 0, "adds_*": 0, adds_waiting: 1, hush: 0, addressed_0: 0, addressed_1: 1 }));
   await app.friends.tick();
   await app.friends.idle();
-  expect(judge.calls.length - calls).toBe(which === "said" ? 2 : 4);
+  expect(judge.calls.length - calls).toBe(which === "said" ? 2 : 5);
   expect((await row(id)).waiting).toEqual([y.id]);
   await app.friends.tick();
   gateway.reply("好。");
@@ -455,14 +480,15 @@ it("when only the post's judgement fits the outstanding answer stays and the ext
   const limit = friends.judgePerOwnerDay;
   const calls = judge.calls.length;
   try {
-    friends.judgePerOwnerDay = 3;
+    // Two picks and the speaker's check of the ending precede the one remaining place.
+    friends.judgePerOwnerDay = 4;
     judge.answer(() => ({ closing: 1, "addressed_*": 0, "adds_*": 0 }));
     gateway.reply("我说完了。");
     expect(await app.agentWorker.runOnce()).toBe(true);
     await app.friends.idle();
-    expect(judge.calls.length - calls).toBe(1);
+    expect(judge.calls.length - calls).toBe(2);
     expect((await db.query("select continue_calls from friend_judge_usage where owner_id = $1", [a.id])).rows).toEqual([{ continue_calls: 3 }]);
-    expect((await db.query("select calls from judge_usage")).rows).toEqual([{ calls: 3 }]);
+    expect((await db.query("select calls from judge_usage")).rows).toEqual([{ calls: 4 }]);
     expect((await row(id)).waiting).toEqual([y.id]);
   } finally {
     friends.judgePerOwnerDay = limit;
@@ -477,7 +503,7 @@ it("a restart during the extra question keeps its reservation and ignores the la
   let checks = 0;
   const ask = judge.ask;
   const during = vi.spyOn(judge, "ask").mockImplementation(async (state, questions, signal) => {
-    if (questions.length !== 1 || ++checks > 1) return ask(state, questions, signal);
+    if (questions.length !== 1 || questions[0]!.key === "unkept_b" || ++checks > 1) return ask(state, questions, signal);
     await delayed;
     return new Map([[questions[0]!.key, { type: "noul", p: 0 }]]);
   });
@@ -495,7 +521,7 @@ it("a restart during the extra question keeps its reservation and ignores the la
     await app.friends.idle();
     expect(await row(id)).toMatchObject({ judge_reserved: 0, waiting: [y.id] });
     expect((await db.query("select continue_calls from friend_judge_usage where owner_id = $1", [a.id])).rows).toEqual([{ continue_calls: 4 }]);
-    expect((await db.query("select calls from judge_usage")).rows).toEqual([{ calls: 4 }]);
+    expect((await db.query("select calls from judge_usage")).rows).toEqual([{ calls: 5 }]);
     await answersAlone(id, y.id);
   } finally {
     release();
@@ -756,7 +782,9 @@ it.each(["stop", "leave", "pull", "disable"])("a change while an Agent's line is
   let started!: () => void, release!: () => void;
   const begun = new Promise<void>((resolve) => { started = resolve; });
   const delayed = new Promise<void>((resolve) => { release = resolve; });
-  const during = vi.spyOn(judge, "ask").mockImplementationOnce(async (_state, questions) => {
+  // The change is during the first judgement of the post. Let the reply's own check finish first.
+  const ask = judge.ask;
+  const during = vi.spyOn(judge, "ask").mockImplementationOnce(ask).mockImplementationOnce(async (_state, questions) => {
     started();
     await delayed;
     return new Map(questions.map((q) => [q.key, { type: "noul" as const, p: 1 }]));
@@ -776,7 +804,7 @@ it.each(["stop", "leave", "pull", "disable"])("a change while an Agent's line is
     await working;
     expect((await row(id)).turn_at).toBeNull();
     expect(await app.friends.tick()).toBe(0);
-    expect(during).toHaveBeenCalledTimes(2);
+    expect(during).toHaveBeenCalledTimes(3);
     release();
     await app.friends.idle();
     // Availability is checked at queueing. Even a head that can no longer speak must not release the next one early.
