@@ -11,6 +11,7 @@ import { postingRun } from "../messages/read.ts";
 import type { ModelCall } from "../models/gateway.ts";
 import type { Resolved } from "../models/resolve.ts";
 import { handleOf } from "../principals/store.ts";
+import { withoutDeliveryLabels } from "./runtime/deliveries.ts";
 import { renderProposalBlock } from "./persona.ts";
 import {
   GREETING_TURN,
@@ -918,7 +919,10 @@ async function loadPage(
           : quotedFile.length > 1
             ? quotedAlbumLabel(quotedFile)
             : attachmentLabel(quotedLabels[0] ?? toAttachment(quotedFile[0]!, replyTo, run.conversationId, null)));
-      const said = entryText(r.text ?? "", quote, numbered ? quotedLabels.map(attachmentLabel) : []);
+      // Old replies may already contain copies. Leave the person's transcript and the words of every other
+      // speaker untouched, but do not put the very same examples back in the assistant's voice on the next turn.
+      const words = role === "assistant" ? withoutDeliveryLabels(r.text ?? "") : r.text ?? "";
+      const said = entryText(words, quote, numbered ? quotedLabels.map(attachmentLabel) : []);
       const plain: ContextEntry = {
         role,
         text: block === null ? said : said === "" ? block : `${said}\n\n${block}`,

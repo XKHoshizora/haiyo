@@ -7953,10 +7953,17 @@ re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata
   why by a whisper of kind `picture` in that group (Whispers; IMG-14g, the owner's decision of 2026-12-08). While a picture is made the run's `activity` is `image`; once the picture is stored it is `picture` (made,
   the reply not posted yet) instead of `null`, until the reply ends or another tool's kind replaces it — the same number of frames as
   before, so nothing more is read for it (each run frame reads its audience once, `announceRun`).
-- **Later turns.** The Agent's own earlier picture is TEXT in its history, never image content:
-  `[图片 〔f3〕：按主人的话「…」画的]` — the run's file number and the first 30 characters of the owner's message (the record's
-  `subject`) — only for a reader who may see that message: in a group, a run whose asker joined after it reads
-  `[图片 〔f3〕：你画的一张图]`, the number alone. No model prompt is stored and nothing is captioned.
+- **Later turns.** The Agent's own drawings and written files return as tool calls and results in its own conversation
+  when the reply offers those tools (`agents/replay.ts`, `withDeliveries`). A stored file call keeps its place. Otherwise
+  the post supplies the evidence, with stable ids, a placeholder for the drawing prompt or file contents, and the
+  current file number in the result. The drawing's subject is the start of the owner's message and is shown only
+  where the reader can see that message. A missing captured record leaves an unavailable picture with no number.
+  Groups, calls without the tool and providers refusing replay get those facts on the input side of the exchange.
+  Neither path puts a label in the Agent's speech. Summaries still read the stored message and its attachment names.
+- **Copied labels.** A draft that types the old drawing or written-file label gets one more call with the missing
+  fact in the system text if the corresponding tool is still offered and has not run. It uses the same tool rounds,
+  time and money. A copied label stays out of the stream, acknowledgements and final answer even when there is no
+  room for another call. The Agent chooses the words. Ordinary descriptions alone never trigger a call.
 - **Logs** (`image_request`, `image_generation`, `image_refused`, `image_reconciled`, `images_off`, `image_breaker_open`,
   `image_fuse_80`, `image_store_late`, `picture_alone_failed`, `tool_left_unsettled`): counts, outcome classes, status codes, times,
   the vendor's token counts and the model's id. Never the prompt,

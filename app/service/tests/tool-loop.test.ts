@@ -1597,6 +1597,13 @@ describe("a picture's status (pictures in chat): once a picture is stored the ru
     expect(fake.tools.length === 0 && fake.posted[0]?.text === "留下的话").toBe(true);
   });
 
+  it("an ordinary upload label still streams in full even when split at every character", async () => {
+    const words = "说明\n[图片：照片.png]\n下一行";
+    const fake = drawing(async () => stored);
+    await runOn(fake, scriptedGateway().reply(words, { chunkSize: 1 }));
+    expect(fake.deltas.map((d) => d.text ?? "").join("") === words).toBe(true);
+  });
+
   it("a marker in an acknowledgement or after a refused drawing never goes out and does not cause a second attempt", async () => {
     const marker = "[图片：你画的一张图]";
     const gateway = scriptedGateway().callTools([{ name: "generate_image", input: { prompt: "雨天" } }], { text: `${marker}\n开头` }).reply(`${marker}\n结尾`);

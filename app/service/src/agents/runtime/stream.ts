@@ -1,6 +1,7 @@
 import { estimateTokens } from "../../metering/tokens.ts";
 import { stripUnsafeText } from "../../schemas.ts";
 import { TokenHold } from "../tools/refs.ts";
+import { withoutDeliveryLabels } from "./deliveries.ts";
 import type { Delta } from "./port.ts";
 
 /** At most one delta push per this many milliseconds. */
@@ -53,6 +54,7 @@ export class ReplyStream {
   private released = 0;
   /** A block has begun: no more text is pushed. */
   private held = false;
+  private checkingLabel = false;
   /** A high surrogate a piece ended with: kept for the next piece, so a pair split across pieces is not cleaned away. */
   private carry = { text: "", reasoning: "" };
   /** What of the text, and of the reasoning, may still become a token: held back (none without `holdTokens`). */
@@ -106,24 +108,33 @@ export class ReplyStream {
     // Searched from just before what was released: a start that straddles two pieces is found too.
     const from = Math.max(0, this.shown.length - (LONGEST_START - 1));
     this.shown += text;
+    if (this.checkingLabel) return;
     let at = -1;
     for (const start of HELD_STARTS) {
       const found = this.shown.indexOf(start, from);
       if (found >= 0 && (at < 0 || found < at)) at = found;
     }
-    if (at >= 0) this.held = true;
+    if (at >= 0) {
+      if (this.shown.startsWith("<af-", at)) this.held = true;
+      else this.checkingLabel = true;
+    }
     this.release(at >= 0 ? at : this.shown.length - pendingStart(this.shown));
   }
 
   /** Nothing more comes for now: of what was held, what may have begun a token goes, the rest is shown (the text's as any text is). */
   private settle(): void {
-    if (!this.holds) return;
-    this.pending.reasoning += this.holds.reasoning.end();
-    const rest = this.holds.text.end();
-    if (!this.held && rest !== "") this.show(rest);
+    if (this.holds) {
+      this.pending.reasoning += this.holds.reasoning.end();
+      const rest = this.holds.text.end();
+      if (!this.held && rest !== "") this.show(rest);
+    }
+    if (this.checkingLabel) {
+      const tail = this.shown.slice(this.released);
+      this.held = tail.includes("<af-") || withoutDeliveryLabels(tail) !== tail;
+      this.checkingLabel = false;
+    }
   }
 
-  /** Hands `shown` up to `upTo` to the next push. */
   private release(upTo: number): void {
     if (upTo <= this.released) return;
     this.pending.text += this.shown.slice(this.released, upTo);
@@ -170,6 +181,7 @@ export class ReplyStream {
     this.shown = "";
     this.released = 0;
     this.held = false;
+    this.checkingLabel = false;
     this.carry = { text: "", reasoning: "" };
     this.holds = this.freshHolds();
   }

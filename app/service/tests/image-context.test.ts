@@ -114,6 +114,24 @@ describe("pictures and written files in the protocol's own turns", () => {
 });
 
 describe("the Agent's earlier picture in a later turn", () => {
+  it("does not teach the next reply a label an older model already copied and leaves the stored words alone", async () => {
+    const owner = await signUp(app, "ic_past");
+    const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" } });
+    const conv = agent.conversationId as string;
+    await say(owner, conv, "再来一张");
+    gateway.reply("先前的话");
+    await app.agentWorker.runOnce();
+    const copied = "[图片：按主人的话「再来一张」画的]\n[你发的文件：旧.txt]\n先前的话";
+    await db.query("update messages set body = jsonb_set(body, '{text}', to_jsonb($3::text)) where conversation_id = $1 and sender_id = $2", [conv, agent.id, copied]);
+    await say(owner, conv, "再说说");
+    gateway.reply("好");
+    await app.agentWorker.runOnce();
+    const mine = partsOf(gateway.calls.at(-1)!).filter((p) => p.role === "assistant");
+    expect(mine.length === 1 && mine[0]?.text === "先前的话").toBe(true);
+    const read = await api(app, owner, "GET", `/api/conversations/${conv}/messages`);
+    expect(read.json.messages.some((m: { text?: string }) => m.text === copied)).toBe(true);
+  });
+
   for (const model of ["fast", "thinker"] as const) {
     it(`returns through the tool with a number and the owner's words, never an image — on a model ${model === "thinker" ? "that sees pictures" : "without vision"}`, async () => {
       const owner = await signUp(app, `ic_${model}`);
