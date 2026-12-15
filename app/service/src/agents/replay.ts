@@ -46,7 +46,7 @@ import {
  * their own): no import cycle can leave a value here unset.
  */
 
-/** Of the replies that return with their calls and kept a web excerpt, how many of the most recent show it (`mostRecent`). */
+/** How many of the most recent replies show their excerpts, reports or drawings, counted separately (`mostRecent`). */
 export const REAL_REPLIES = 2;
 /** The most pages a web call keeps an excerpt of, and how much of each (as JSON text, escapes counted). */
 export const EXCERPTS_MAX = 3;
@@ -368,6 +368,8 @@ export interface ReplayFacts {
   webCites: unknown;
   /** Errands (B11): what is known of the reply's `ask_agent` call (agents/context.ts reads it); absent or null: nothing. */
   asked?: AskedFacts | null;
+  /** The posted picture is still here and among the newest drawings with a kept call (agents/context.ts). */
+  drawing?: boolean;
 }
 
 /**
@@ -432,6 +434,7 @@ function resultOf(c: StoredToolCall, facts: ReplayFacts, real: boolean): unknown
   if (c.name === SEARCH_MESSAGES) return { messages_found_then: c.found ?? 0, text_kept_here: false, note: MESSAGES_NOTE, date: facts.day };
   if (c.name === MY_ACTIVITY) return { text_kept_here: false, note: "当时查过自己做过的事，详情需要重新查。", date: facts.day };
   if (c.name === ASK_AGENT) return askResultOf(facts.asked, facts.day);
+  if (c.name === GENERATE_IMAGE) return { date: facts.day }; // The number and the owner's words come from the post (withDeliveries).
   if (c.name === SEND_FILE) return { text_kept_here: false, note: FILE_SENT_NOTE, date: facts.day };
   return { note: TIME_NOTE, date: facts.day };
 }
@@ -449,8 +452,10 @@ export function replayOf(toolCalls: unknown, facts: ReplayFacts, offered: Readon
   const rounds: ReplayRound[] = [];
   let round = 0;
   for (const [index, c] of calls.entries()) {
-    // The call alone cannot establish that the posted drawing is still available.
-    if (c.name === GENERATE_IMAGE) continue;
+    // A call alone cannot establish that the posted picture is still here. Outside its window the description must
+    // go too: a placeholder input teaches the model to draw that placeholder. Leave other calls in their own rounds,
+    // with their original ids, even when this was the only call in its round.
+    if (c.name === GENERATE_IMAGE && !facts.drawing) continue;
     if (c.round !== round || rounds.length === 0) {
       rounds.push({ calls: [], results: [] });
       round = c.round;
@@ -483,12 +488,12 @@ export function withReplay(entry: ContextEntry, toolCalls: unknown, facts: Repla
 }
 
 /**
- * A reply can have delivered something even when it kept no trace: a drawing (whose prompt is NEVER stored), a reply
+ * A reply can have delivered something even when it kept no trace: a drawing from before descriptions were kept, a reply
  * of files alone, a reply recovered after a stop. The post is the evidence here. Put the file numbers where the model
  * originally got them, in the tools' results. An assistant line saying what was attached taught the model to type the
  * line itself instead of making the call. Nothing here goes in the message body or changes what the person reads.
  *
- * Use a kept send_file round in place, in the order the files were posted. What kept no trace is NOT rebuilt as a call:
+ * Use the kept drawing and send_file rounds in place, in the order the files were posted. What kept no trace is NOT rebuilt as a call:
  * a call needs an input, and an invented one (a stand-in sentence for the prompt that was never stored, a stand-in for a
  * file's content) is read by the model as how the tool is called — one asked for a picture with the stand-in sentence
  * as its prompt and got a picture of that sentence (2026-12-15, the day it shipped). Those go as a record on the input
@@ -514,7 +519,8 @@ export function withDeliveries(
   };
   if (picture === "gone") records.push("（系统记录，你当时回复所附的图片已不可用。）");
   else if (picture) {
-    delivery(GENERATE_IMAGE, { picture: picture.ref, ...(picture.subject === "" ? {} : { subject: picture.subject }) });
+    const drawn = entry.replay?.flatMap((r) => r.results).find((p) => p.name === GENERATE_IMAGE);
+    delivery(GENERATE_IMAGE, { picture: picture.ref, ...(picture.subject === "" ? {} : { subject: picture.subject }) }, drawn);
   }
   files.forEach(({ name, size, ref }, i) => {
     delivery(SEND_FILE, { file: ref, name, size }, sent[i]);

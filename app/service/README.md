@@ -7676,8 +7676,8 @@ language (measured, fix round 2). So, in the Agent's own conversation only:
 - *What is kept.* A reply that ends as an answer after tool rounds — its last round finished, complete or cut at its
   output limit, and posted `done` — keeps beside its text, in body key `toolCalls`, the calls of exactly the rounds the
   request that wrote it carried (the plain call after a refused later round carries none; a stop, the reply's time,
-  `extend`'s stop or busy keep none: only a finished round is stored), and only when every call was to `search_web`,
-  `search_messages` or `current_time` and there were at most the per-reply caps of those three summed
+  `extend`'s stop or busy keep none: only a finished round is stored). The tools are listed in `replay.ts`
+  (`REPLAY_TOOLS`). Of `search_web`, `search_messages` and `current_time` there must be at most the per-reply caps of those three summed
   (`TOOLS.web.perReply` + `searchPerReply` + `timePerReply`, 10 at the defaults: a model looping past its caps keeps
   none, all or nothing). Each is `{name, round, outcome: "ok", input, found?, pages?, excerpts?}` — the input cleaned as
   the tool cleans it, its token-shaped strings out, at most 60 weight as JSON text; a messages search's count of what it
@@ -7687,9 +7687,10 @@ language (measured, fix round 2). So, in the Agent's own conversation only:
   (web/words.ts, tools/search-words.ts); a call the loop answered itself — a repeat, one over its tool's cap, a garbled
   or failed one — and any other sentence is kept as `这个请求无法执行。`. The excerpts add at most 3 × 3 × (20 + 40) = 540
   weight of strings to a reply's body (≤ 1 620 bytes; with their keys under 2 000). Nothing is kept in a group, on an
-  acknowledgement, or for any other tool.
+  acknowledgement, or for an unrecognised tool. Deliveries count against the common limit only. For a drawing only
+  the call that made the picture is kept, under the drawing tool's own input limit (Pictures in chat, Later turns).
 - *How it returns.* A later reply there that is offered tools (its plan: `ContextRun.replay`) is shown such a reply —
-  when it has visible text and every kept call is to a tool this request offers; else as its text alone, as is every
+  when it has visible text or a drawing with a kept call and every kept call is to a tool this request offers; else as its text and any delivery record, as is every
   reply stored before step 1 — as its rounds, then its text: each round one assistant turn holding its calls, then one
   `tool` turn of their results, then the answer in a turn of its own, headed by its acknowledgement (`ContextEntry.ack`,
   marked by `loadPage` on an Agent's message that is not `placed` and held back by `ContextPlan.build`): no replayed
@@ -7716,8 +7717,8 @@ language (measured, fix round 2). So, in the Agent's own conversation only:
 - *Weighed once.* A reply and its replay are one unit of the plan, kept or left out together; every part is weighed as
   the text `partText` gives (a text part's text; a call `{"id","name","input"}`, a result `{"id","name","output"}` as
   JSON) — in the plan at the tool ratio (`TOOL_TEXT_FACTOR`), at admission and in every later hold at its bytes, never
-  among the images' and PDFs' constants. One reply's replay is at most about 1 600 weight with placeholders and 2 300 as
-  one of the 2 most recent, at the default caps.
+  among the images' and PDFs' constants. The searches and clock alone weigh at most about 1 600 with placeholders and 2 300 as
+  one of the 2 most recent, at the default caps. A drawing's full input counts with its reply too.
 - *On the wire* (Calling a model). Sent in the protocol's own form only when the call sends the tools and they offer
   every tool the replay calls; otherwise lowered — the calls and `tool` turns left out and the turns they split joined —
   which is exactly the request the conversation made before: a request without tools, or any call that sends none (an
@@ -7988,13 +7989,17 @@ re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata
   why by a whisper of kind `picture` in that group (Whispers; IMG-14g, the owner's decision of 2026-12-08). While a picture is made the run's `activity` is `image`; once the picture is stored it is `picture` (made,
   the reply not posted yet) instead of `null`, until the reply ends or another tool's kind replaces it — the same number of frames as
   before, so nothing more is read for it (each run frame reads its audience once, `announceRun`).
-- **Later turns.** The Agent's own drawings and written files return as tool calls and results in its own conversation
-  when the reply offers those tools (`agents/replay.ts`, `withDeliveries`). A stored file call keeps its place. Otherwise
-  the post supplies the evidence, with stable ids, a placeholder for the drawing prompt or file contents, and the
-  current file number in the result. The drawing's subject is the start of the owner's message and is shown only
-  where the reader can see that message. A missing captured record leaves an unavailable picture with no number.
-  Groups, calls without the tool and providers refusing replay get those facts on the input side of the exchange.
-  Neither path puts a label in the Agent's speech. Summaries still read the stored message and its attachment names.
+- **Later turns.** Only in the Agent's own conversation, the finished reply's private `toolCalls` keeps the description
+  that passed the vault guard and went to the engine, whole, and `images` as listed, in order, when supplied. Only the
+  call that made the picture can keep them. A repeat can get the same answer without its own description ever being
+  checked. Deleting the reply deletes the trace. Topic boundaries and summaries apply as to every other tool round.
+  Neither the message sent to a reader, diagnostics, logs nor the summary writer receive the trace.
+  The newest two available drawings with a kept call return in their original rounds, counted separately from web
+  excerpts and errands (`agents/replay.ts`, `mostRecent`, `withDeliveries`). A kept file call also keeps its place.
+  Results give the current file number. A drawing's subject is the start of the owner's message, shown only where
+  the reader can see it. Older drawings, deliveries without a trace, other rooms, requests without the tool and
+  providers refusing replay get those delivery facts as a record on the input side. A removed drawing leaves only
+  an unavailable notice, without a number or a call. No description is invented, and no label goes in the Agent's speech.
 - **Copied labels.** A draft that types the old drawing or written-file label gets one more call with the missing
   fact in the system text if the corresponding tool is still offered and has not run. It uses the same tool rounds,
   time and money. A copied label stays out of the stream, acknowledgements and final answer even when there is no

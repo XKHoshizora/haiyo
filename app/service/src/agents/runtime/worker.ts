@@ -600,7 +600,10 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       const cut = !stopped && (failure !== null || finished === null || finished.truncated);
       // (A note alone is no reply by itself: a failing reply keeps failing.)
       if (carrying === "note" && !stopped && (failure !== null || finished === null)) return false;
-      const posted = await post(run, { text: withoutDeliveryLabels(cleanModelText(out.text)), reasoning: cleanModelText(out.reasoning), stopped, truncated: cut, ...looked, ...answered });
+      // A finished answer may leave the picture to speak for itself. It saw the drawing's round just as an answer
+      // with words did. A stop, a failure and a picture recovered without an answering round still keep no trace.
+      const toolCalls = finished !== null && !stopped && failure === null && trace.some((c) => c.name === GENERATE_IMAGE && c.input !== undefined) ? { toolCalls: trace } : {};
+      const posted = await post(run, { text: withoutDeliveryLabels(cleanModelText(out.text)), reasoning: cleanModelText(out.reasoning), stopped, truncated: cut, ...looked, ...toolCalls, ...answered });
       if (posted === "empty") return false;
       await afterPost(posted, { status: stopped ? "stopped" : "done" }, stopped ? fallback : failedFallback);
       return true;
