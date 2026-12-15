@@ -30,10 +30,12 @@ const visible = {
  *
  * An asks_you survives its answer. The live consulting side says who is waiting now; the outbox says whether this Agent
  * sought its owner and whether the notice got there. Date the entry by the latest of those facts, so a consultation on
- * an old thread and a report delivered after a reply each come back into view.
+ * an old thread and a report delivered after a reply each come back into view. The initiator has no asks_you
+ * delivery: use the time of the question itself (144), only on that side. Settlement dates the end for both.
  */
 const errands = `
-  select greatest(e.opened_at, e.ended_at, asked.at, report.at) as at, 'e.' || e.id as key,
+  select greatest(e.opened_at, e.ended_at, asked.at, report.at, case when e.initiator_id = s.agent then e.initiator_asked_at end) as at,
+         'e.' || e.id as key,
          jsonb_strip_nulls(jsonb_build_object(
            'kind', 'errand', 'direction', case when e.initiator_id = s.agent then 'outgoing' else 'incoming' end,
            'other', ${visible.name("case when e.initiator_id = s.agent then e.target_name else e.initiator_name end")},
@@ -41,7 +43,8 @@ const errands = `
            'state', case when e.state in ('done', 'ended') then 'over'
                          when e.consulting = case when e.initiator_id = s.agent then 'initiator' else 'target' end then 'waiting'
                          else 'open' end,
-           'reported', report.at is not null, 'askOwner', asked.delivery, 'askedAt', asked.created_at)) as fact
+           'reported', report.at is not null, 'askOwner', asked.delivery,
+           'askedAt', case when e.initiator_id = s.agent then e.initiator_asked_at else asked.created_at end)) as fact
     from scope s join errands e on (e.initiator_id = s.agent and e.owner_id = s.owner)
                                 or (e.target_id = s.agent and e.target_owner_id = s.owner)
     join principals p on p.id = case when e.initiator_id = s.agent then e.target_id else e.initiator_id end

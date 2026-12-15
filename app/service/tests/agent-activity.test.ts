@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { LEFT_GROUP_TITLE } from "../src/memory/passage.ts";
 import { runTool, type RunScope, type ToolDeps } from "../src/agents/tools/index.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
+import { countRoute, settleErrand } from "../src/errands/store.ts";
 import { api, signUp } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand } from "./helpers/errands.ts";
@@ -428,6 +429,50 @@ describe("what an Agent did", () => {
     expect(last.state).toBe("over");
     expect((await outgoing()).reported).toBe(false);
     expect(JSON.stringify(last).includes("PRIVATE_")).toBe(false);
+  });
+
+  it("brings an old visit back at settlement before either final report has arrived", async () => {
+    const { b, y, agent, errand } = await visit();
+    const latest = async () => (await api(app, b, "GET", page(y))).json.items[0];
+    const before = await latest();
+    const ask = async () => {
+      gateway.reply("好。");
+      await say(b, agent.conversationId);
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      return JSON.stringify(gateway.calls.at(-1)!.messages.at(-1)!.parts.at(-1));
+    };
+    expect((await ask()).includes("incoming")).toBe(true);
+    expect(await db.tx((t) => settleErrand(t, errand.id, 24))).toBe(true);
+    const after = await latest();
+    expect(after.state).toBe("over");
+    expect(after.reported).toBe(false);
+    expect(after.at > before.at).toBe(true);
+    expect((await ask()).includes("over")).toBe(true);
+    expect((await ask()).includes("incoming")).toBe(false);
+  });
+
+  it("dates a question to the initiator's owner without inventing a delivery or moving the other side's visit", async () => {
+    const { a, b, y, agent } = await visit(false);
+    const { errand, x: initiator, y: target } = await seedErrand(app, { a: b, b: a, x: y, state: "open" });
+    const outgoing = async () => (await api(app, b, "GET", page(initiator))).json.items[0];
+    const incoming = async () => (await api(app, a, "GET", page(target))).json.items[0];
+    const opened = (await outgoing()).at;
+    gateway.reply("好。");
+    await say(b, agent.conversationId);
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    await db.tx((t) => countRoute(t, errand.id, { consulting: "initiator", consults: { initiator: "add" } }));
+    const asked = await outgoing();
+    expect(asked.state).toBe("waiting");
+    expect(asked.at > opened).toBe(true);
+    expect(!!asked.askedAt).toBe(true);
+    expect(asked.askOwner).toBeUndefined();
+    expect((await incoming()).at === opened).toBe(true);
+    gateway.reply("好。");
+    await say(b, agent.conversationId);
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(JSON.stringify(gateway.calls.at(-1)!.messages.at(-1)!.parts.at(-1)).includes("waiting")).toBe(true);
+    await db.tx((t) => countRoute(t, errand.id, { consulting: null, consults: { initiator: "reset" } }));
+    expect((await outgoing()).at === asked.at).toBe(true);
   });
 
   it("pages through equal times without skipping or repeating an errand", async () => {

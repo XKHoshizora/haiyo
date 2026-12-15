@@ -877,7 +877,7 @@ export async function settleErrand(
     // (One life: a person errand is never settled — the statement changes nothing of one and says so, `person`.)
     `with prior as (select ${PERSON_SQL} as person from errands where id = $1),
      settled as (
-       update errands set state = 'done', next_side = null, idle_since = null,
+       update errands set state = 'done', ended_at = now(), next_side = null, idle_since = null,
               listening_until = opened_at + make_interval(hours => $2),
               end_seq = coalesce(end_seq, ${S_END}), provisional = $3, fuse = $4, consulting = null
         where id = $1 and state = 'open' and not ${PERSON_SQL}
