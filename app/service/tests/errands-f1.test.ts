@@ -29,6 +29,7 @@ import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 import { INTENT_QUESTION } from "../src/errands/judge.ts";
+import { siteDay } from "../src/accounts/store.ts";
 
 /**
  * ERRANDS, task F1 (owner's test, 2026-12-05): an owner's words that answer a report go back to the other side — whether the thread is open
@@ -269,14 +270,14 @@ describe("F1: an owner's answer to a report goes back (binding, both sides, afte
     return { ...s, delivered };
   }
 
-  function answering(webEngine?: WebEngine) {
+  function answering(webEngine?: WebEngine, judged = false) {
     const gateway = scriptedGateway();
     const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, afterCommit: () => {}, askerAdmissible: async () => "ok", routeChecks: async () => ({ outcome: "done", consults: false }) };
     const { db: pool, blobs, conversations, reads, searches } = app.deps;
     const c = config();
     if (webEngine) c.tools = { ...c.tools, web: { ...c.tools.web, enabled: true } };
     const toolbox = webEngine ? createToolbox({ db: pool, blobs, searches, config: c, log, webEngine }) : undefined;
-    const port = createAgentPort({ db: pool, config: c, blobs, realtime: app.realtime, conversations, reads, log, errands, built: LIFTED, toolbox });
+    const port = createAgentPort({ db: pool, config: c, blobs, realtime: app.realtime, conversations, reads, log, errands, built: LIFTED, toolbox, ...(judged ? { judge } : {}) });
     const worker = createAgentWorker({ port, models: gateway, runTimeoutMs: c.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: c.tools });
     return { gateway, worker };
   }
@@ -327,6 +328,26 @@ describe("F1: an owner's answer to a report goes back (binding, both sides, afte
     expect(await count("messages where conversation_id = $1 and sender_id = $2 and kind = 'text'", [s.s, y.id])).toBe(2);
     expect(await count("errand_marks where key like 'errand-answer:%'")).toBe(0);
     expect(await count("errands where id = $1 and state = 'done'", [s.errand.id])).toBe(1);
+  });
+
+  test("B's answer is held to the guard on the errands' daily allowance: with B's friend chats' day used up it still goes to the visitor (er review #8)", async () => {
+    const s = await question();
+    // A vault note of B's: the guard asks the judge about it (nothing in the answer is a verbatim hit).
+    await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [b.id, "保险箱：家门密码 0000"]);
+    const limit = app.deps.config.friends.judgePerOwnerDay;
+    await db.query("insert into friend_judge_usage (owner_id, day, guard_calls) values ($1, $2::date, $3)", [b.id, siteDay(new Date(), app.deps.config.siteTimezone), limit]);
+    judge.answer(() => ({ intent: intentIs(0.9), "reveals_*": 0 }));
+    const answer = await turn(b, y, "可以，午饭后到。");
+    expect(answer.got.state).toBe("extended");
+    await db.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [answer.runId]);
+    const errandCalls = async () => (await db.query<{ n: number }>("select coalesce(sum(calls), 0)::int as n from errand_judge_usage where owner_id = $1", [b.id])).rows[0]!.n;
+    const before = await errandCalls();
+    const { gateway, worker } = answering(undefined, true);
+    gateway.reply("主人说午饭后能到。");
+    expect(await worker.runOnce()).toBe(true);
+    expect(await count("messages where conversation_id = $1 and sender_id = $2 and kind = 'text'", [s.s, y.id])).toBe(2);
+    expect(await errandCalls()).toBe(before + 1);
+    expect((await db.query("select guard_calls from friend_judge_usage where owner_id = $1", [b.id])).rows).toEqual([{ guard_calls: limit }]);
   });
 
   test("a queued turn reads B's answer once even if Y has spoken there outside that turn", async () => {

@@ -161,6 +161,7 @@ import { recoverExtension } from "../errands/extension.ts";
 import { closingLine, closingOf, endCancelled, fuseMet, pastLifetime, takeFinals, settleAtPost, type NextAdmissible, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun, type ThreadTurns } from "../errands/engine.ts";
 import { exactTs } from "../memory/write.ts";
 import { guardHit, guardState, reveals, shownHit, type GuardItem } from "../errands/guard.ts";
+import { errandGuardCount } from "../errands/judge.ts";
 import { crossSwitchOff, stepCovered } from "../errands/limits.ts";
 import { closePerson, personOpen } from "../errands/person-close.ts";
 import { personReplyNewer } from "../errands/person-thread.ts";
@@ -5615,11 +5616,13 @@ export class DbAgentPort implements AgentPort {
       const routable = as === "reply" && reportsBuilt(this.deps.built) && (flags?.errand === "step" || flags?.errand === "answer");
       // B's words were given privately to Y. Unlike X's extensions, no notes are released by answering. Use the
       // no-release guard (including reveals) before even asking the router, then verify its snapshot at the write.
+      // Its calls are the errand's: counted on the errands' allowance, never on B's friend chats' (er review #8).
       let replyBasis: string | undefined;
       if (flags?.answerMarks) {
         const text = turnText(reply, mark);
         if (text === null) return "empty";
-        const checked = await friendGuard({ db: this.deps.db, judge: this.deps.judge ?? null, config: this.deps.config, log: this.deps.log }, run, text);
+        const judging = { db: this.deps.db, judge: this.deps.judge ?? null, config: this.deps.config, log: this.deps.log };
+        const checked = await friendGuard(judging, run, text, undefined, errandGuardCount(judging));
         if (checked.verdict !== "clean") return "refused";
         replyBasis = checked.basis;
       }
