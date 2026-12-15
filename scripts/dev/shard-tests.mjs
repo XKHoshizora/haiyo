@@ -24,9 +24,11 @@ if (!(n >= 2 && n <= 4)) { console.error("usage: shard-tests.mjs [-n 2..4] [vite
 const cwd = process.cwd();
 const require = createRequire(path.join(cwd, "package.json"));
 const vitest = path.join(path.dirname(require.resolve("vitest/package.json")), "vitest.mjs");
-const line = readFileSync(path.join(cwd, ".env"), "utf8").split(/\r?\n/).find((l) => l.startsWith("TEST_DATABASE_URL="));
-if (!line) { console.error("TEST_DATABASE_URL not found in ./.env (run from app/service)"); process.exit(2); }
-const base = new URL(line.slice("TEST_DATABASE_URL=".length).trim().replace(/^["']|["']$/g, ""));
+// The environment first, else ./.env (as the browser suite: app/web/e2e/support/env.mjs).
+const named = process.env.TEST_DATABASE_URL
+  || readFileSync(path.join(cwd, ".env"), "utf8").split(/\r?\n/).find((l) => l.startsWith("TEST_DATABASE_URL="))?.slice("TEST_DATABASE_URL=".length);
+if (!named) { console.error("TEST_DATABASE_URL is neither set nor in ./.env (run from app/service)"); process.exit(2); }
+const base = new URL(named.trim().replace(/^["']|["']$/g, ""));
 const baseName = decodeURIComponent(base.pathname.replace(/^\/+/, ""));
 const { Client } = require("pg");
 const admin = new URL(base); admin.pathname = "/postgres";
