@@ -230,36 +230,33 @@ export function ModelSelect({
       const initial = tabInitial(tab.title);
       if (initial && tab.textContent !== initial) tab.textContent = initial;
     }
-    // The source shown (the tab marked), and its models: the rows are its models in its order (the selector's rows carry no model's id).
-    const tab = menu.querySelector('.ams-rail > [role="tab"][aria-selected="true"]');
-    const sources = tab ? cat.providers.filter((p) => p.name === tab.title).map((p) => p.id) : [];
-    const pool = cat.models.filter((m) => sources.includes(m.provider));
-    const taken = new Set();
+    // Use the same id as onValueChange, including when a search leaves just one of two
+    // identically named models or the tab itself shares its name with another provider.
     const rows = [...menu.querySelectorAll('.ams-list > [role="option"]')];
     const kinds = new Set();
     for (const row of rows) {
-      const name = row.querySelector(".ams-name")?.textContent;
-      const model = pool.find((m) => m.name === name && !taken.has(m.id));
-      if (!model) continue;
-      taken.add(model.id);
-      const entry = cat.rowOf.get(model.id);
+      const id = row.dataset.modelId;
+      const entry = cat.rowOf.get(id);
+      if (!entry) continue;
       if (!entry.disabled) for (const kind of markKinds(entry.marks)) kinds.add(kind);
-      if (row.dataset.decorated === model.id) continue;
-      row.dataset.decorated = model.id;
+      if (row.dataset.decorated === id) continue;
+      row.dataset.decorated = id;
       // Upstream gap (no slot in a row for more than its logo): the marks go after the name and its level pill, before the radio mark.
-      const marks = template(`marks-${cat.models.indexOf(model)}`);
+      const marks = template(`marks-${cat.models.findIndex((m) => m.id === id)}`);
       if (marks && !row.querySelector(":scope > .model-marks")) row.insertBefore(marks.firstElementChild.cloneNode(true), row.querySelector(":scope > .ams-dot"));
       // The selector knows only the name. A compact row must still disclose every ability to
       // keyboard and screen-reader users, including the two behind the count.
       if (!entry.disabled && entry.marks?.length) {
         const words = markWords(entry.marks);
-        row.title = [name, ...words].join(" · ");
+        row.title = [entry.name, ...words].join(" · ");
         if (words.length > 4) row.setAttribute("aria-label", row.title);
       }
       const reason = row.querySelector(".ams-text > .ams-small");
       if (reason && entry.reason) reason.title = entry.reason;
     }
     // Upstream gap (one `emptyProvider` for every source): a source without models says its own words (尚未开放, 还没有添加供应商…).
+    const tab = menu.querySelector('.ams-rail > [role="tab"][aria-selected="true"]');
+    const sources = tab ? cat.providers.filter((p) => p.name === tab.title).map((p) => p.id) : [];
     const search = menu.querySelector('input[role="combobox"]');
     const empty = menu.querySelector('.ams-list > .ams-empty[role="status"]');
     const own = sources.length === 1 ? cat.groupOf.get(sources[0])?.empty : null;

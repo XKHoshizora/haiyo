@@ -472,6 +472,39 @@ describe("where the list opens (the selector's own placement)", () => {
 });
 
 describe("searching", () => {
+  it("keeps the second model's marks when a search by id hides the first model with the same label", async () => {
+    const siteModels = [
+      { ...SITE_MODELS[0], label: "同名模型", audioIn: true },
+      { ...SITE_MODELS[1], label: "同名模型", audioIn: false },
+    ];
+    await openForm({ models: { ...MODELS, siteModels } });
+    await openPicker();
+    const first = ["免费", "工具", "听语音"];
+    const second = ["需余额", "看图", "思考", "工具"];
+    expect(pickerRows().map(rowMarks)).toEqual([first, second]);
+    await typeSearch("paid-1");
+    expect(pickerRows().map(rowMarks)).toEqual([second]);
+    expect(activeRow().title.includes("听语音")).toBe(false);
+    expect(pickerPanel().querySelector('.model-legend [data-kind="audioIn"]')).toBeNull();
+    await typeSearch("");
+    expect(pickerRows().map(rowMarks)).toEqual([first, second]);
+  });
+
+  it("keeps each provider's marks when both tabs and both rows have the same names", async () => {
+    const model = { name: "shared", vision: false, pdf: false, reasoning: false, contextTokens: 64000, tools: false };
+    const providers = [
+      providerOf(P1, { name: OWN, models: [{ ...model, audioIn: true }] }),
+      providerOf("00000000-0000-4000-8000-0000000000e2", { name: OWN, models: [{ ...model, vision: true }] }),
+    ];
+    await openForm({ providers });
+    await openPicker();
+    const tabs = pickerTabs().filter((t) => t.getAttribute("aria-label") === OWN);
+    await click(tabs[1]);
+    expect(pickerRows().map(rowMarks)).toEqual([["看图"]]);
+    await click(tabs[0]);
+    expect(pickerRows().map(rowMarks)).toEqual([["听语音"]]);
+  });
+
   it("finds the letters typed in order in a model's name, its id or its provider's name, in any case; the menu looks as when browsing, filtered: the rail keeps the sources with a match, the list the matches of the one shown", async () => {
     await openForm();
     await openPicker();
