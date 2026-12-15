@@ -20,7 +20,7 @@ import { ADMITTED_PRICE_SQL, admittedPrice, assertCount, chargeableModelMicro, c
 import { deliverReminder, remindInSettlement } from "../metering/reminders.ts";
 import { settle } from "../metering/settle.ts";
 import { classOf } from "../metering/wallet.ts";
-import { recentLines, recentSql } from "./activity.ts";
+import { recentActivity, recentSql, type RecentActivity } from "./activity.ts";
 import { correctedEstimate, estimateTokens, holdTokens, planRatio, ratioKey, readRatio, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weight as textWeight } from "../metering/tokens.ts";
 import { freshRefs, loadNotes, type ShownNote } from "../memory/passage.ts";
 import { count } from "../memory/stats.ts";
@@ -2372,12 +2372,15 @@ export class DbAgentPort implements AgentPort {
       const owner = await t.query<{
         display_name: string;
         remarked?: Array<{ remark: string; name: string; handle: string }>;
-        recent?: Record<string, unknown>[] | null;
+        recent?: RecentActivity;
       }>(
         `select display_name${remarks ? `, ${remarksSaidSql()} as remarked` : ""}${column} from principals where id = $1`,
         [agent.ownerId, ...(remarks ? [run.conversationId, covers] : []), ...(readRecent ? (remarks ? [agent.id] : [agent.id, run.conversationId]) : [])],
       );
-      if (readRecent) flagsOf().recent = recentLines(owner.rows[0]?.recent ?? null, Math.min(900, Math.floor(resolved.contextTokens / (12 * planned))));
+      if (readRecent) {
+        const budget = Math.min(900, Math.floor(resolved.contextTokens / (12 * planned)));
+        flagsOf().recent = await recentActivity(t, agent, owner.rows[0]!.recent!, config.errands.enabled, budget);
+      }
       const recent = activity ? flagsOf().recent ?? "" : "";
       const displayName = owner.rows[0]!.display_name;
       // What its Agent may be shown of its memory here (`notesFor`'s rules), read once with the rest, under the same locks.

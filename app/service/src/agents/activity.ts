@@ -136,8 +136,8 @@ export const activityPage = z.object({ items: z.array(z.record(z.string(), z.unk
 const events = (kind?: ActivityKind) => (kind ? queries[kind] : Object.values(queries).join("\n union all\n"));
 
 /**
- * The owner's existing read carries the latest facts as one more column. There is no poll, extra lock, write or
- * statement, even without tools or errands. The ordinary final is identified by its posting run: an ack shares
+ * The owner's existing read carries the latest facts as one more column. It never reads the errand tables:
+ * the home row says when a visit might need a look (143). An ack shares
  * that run but not its transaction key, and an interim report can even be the latest text from this sender.
  * Use the same projections as the owner's page, narrowing the time window BEFORE counting posted turns.
  */
@@ -149,10 +149,30 @@ export const recentSql = (agent: string, own: string) => `, (
                         and r.errand_id is null and not r.greets and not r.confirms and r.lane = 'own' and r.triggered_by = 'human'
                         and (m.body -> 'report') is distinct from 'true'::jsonb
                       order by m.seq desc limit 1), '-infinity') as since
-  ), events as (${events()})
-  select jsonb_agg(fact || jsonb_build_object('at', ${time}) order by at desc, key desc)
-    from (select at, key, fact from events, scope where at > since order by at desc, key desc limit 5) recent
+  ), events as (${[talks, groups, made, memory].join("\n union all\n")})
+  select jsonb_build_object(
+    'visitsSince', case when ac.last_visit_at > s.since then s.since end,
+    'rows', (select jsonb_agg(fact || jsonb_build_object('at', ${time}) order by at desc, key desc)
+               from (select at, key, fact from events where at > s.since order by at desc, key desc limit 5) recent))
+    from scope s join agent_conversations ac on ac.conversation_id = s.own and ac.agent_id = s.agent and ac.owner_id = s.owner
 ) as recent`;
+
+export interface RecentActivity {
+  visitsSince: string | null;
+  rows: Array<{ at: string }> | null;
+}
+
+/** Only a marked home with errands enabled needs the visit projection. A queued consultation has no notice
+ * yet. The marker must therefore cover the outbox insert too, not just the later arrival of a message. */
+export async function recentActivity(q: Queryable, agent: AgentRow, recent: RecentActivity, enabled: boolean, budget: number): Promise<string> {
+  const rows = recent.rows ?? [];
+  if (enabled && recent.visitsSince) {
+    const visits = await readActivity(q, agent, { kind: "errand", from: recent.visitsSince, limit: 5 });
+    rows.push(...visits.items);
+    rows.sort((a, b) => b.at.localeCompare(a.at));
+  }
+  return recentLines(rows.slice(0, 5), budget);
+}
 
 /** Whole records only. If a long surviving note would crowd out the question, keep the operation without its
  * words. JSON quoting keeps even a multiline name or note within its line and separate from the instructions. */

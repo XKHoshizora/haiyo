@@ -1826,6 +1826,11 @@ reached this owner. `askOwner`, when present, is `queued` or `delivered`. `threa
 and its actor. `made` shows a captured picture or the name of a posted file. `memory` lists retained applied changes
 by this Agent, with the surviving note only when the Agent can read that notebook now.
 
+Only a site-run reply to the owner at home can use `my_activity` (optional `kind`, `from` and `until` as ISO
+instants, exclusive bounds, eight results). The last five facts since the previous ordinary final can appear
+at the end of its input. Migration 143 keeps just the time of the latest visit or delivery on the home row so
+the planner can skip the errand read while quiet or switched off. No words or activity list are stored there.
+
 #### `PUT /api/agents/:id/appellations/:principalId`
 
 *Session: required.* Body (no other key): `appellation` (a string: 1–20 characters once trimmed, on one line — no line
