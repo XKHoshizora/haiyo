@@ -805,6 +805,8 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 @media (hover: hover) { .bubble-menu button:hover:not(:disabled) { background: var(--purple-tint); } }
 @media (prefers-reduced-motion: reduce) { .bubble-menu { animation: none; } }
 .msg-system { align-self: center; text-align: center; max-width: 78%; }
+/* A notice in the timeline (a failed reply's line) reads like every other notice: its text from its icon's side, not centred under it. */
+.msg-system .notice { text-align: start; }
 .msg-system > span {
   display: inline-block; padding: 4px 12px; border-radius: 10px; background: rgba(var(--glass-rgb), 0.5); color: var(--ink-2); font-size: 13px;
 }
@@ -1111,7 +1113,13 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .md-copy { position: absolute; top: 6px; right: 6px; height: 26px; background: rgba(var(--glass-rgb), 0.9); opacity: 0; }
 .md-code:focus-within .md-copy { opacity: 1; }
 @media (hover: hover) { .md-code:hover .md-copy { opacity: 1; } }
-@media (hover: none) { .md-copy { opacity: 1; } }
+/* Without a hover 复制 is always there, so it gets a strip of its own above the code instead of standing over the end of its first line; and a 44px
+   reach for the finger (an invisible ring: the strip keeps its size). */
+@media (hover: none) {
+  .md-copy { opacity: 1; }
+  .md-code:has(> .md-copy) > pre { padding-top: 38px; }
+  .md-copy::after { content: ""; position: absolute; inset: -9px -6px; }
+}
 .md-table { max-width: 100%; overflow-x: auto; }
 .md table { border-collapse: collapse; font-size: 14px; line-height: 1.45; }
 .md :is(th, td) { min-width: 5em; padding: 5px 10px; border: 1px solid var(--line-strong); text-align: left; vertical-align: top; }
@@ -1699,6 +1707,8 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
   .profile-head { gap: 12px; }
   .profile-head h2 { font-size: 20px; overflow-wrap: break-word; }
   .member-rows .member-body, .rel-rows .member-body { min-width: 0; flex-basis: 120px; }
+  /* (The same where the face and the name are one button: a long name wraps inside it, and 移除 stays beside it instead of dropping under it.) */
+  .member-rows .member-open { flex-basis: 120px; }
   .member-actions { max-width: 100%; }
   .stack-actions .btn { max-width: 100%; height: auto; min-height: 38px; white-space: normal; padding-top: 8px; padding-bottom: 8px; }
   .card-head { flex-wrap: wrap; }
@@ -1763,6 +1773,8 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .auth-card .notice { margin: 6px 0; }
 .auth-submit { width: 100%; height: 44px; margin-top: 12px; font-size: 16px; }
 .auth-foot { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+/* A line of the card's own under the form (注册's 「已经注册过？…」): the same 12px from the button as the links below it, not touching it. */
+.auth-card > p.muted { margin-top: 12px; }
 
 /* An Agent's account name in the create form: my handle and the dot, fixed, then the name part's box (family names). */
 .handle-input { display: flex; align-items: center; gap: 2px; min-width: 0; }

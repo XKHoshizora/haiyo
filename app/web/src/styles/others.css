@@ -35,9 +35,10 @@
 /* When my day for others is used up: said once, above the list (the number is one for all my Agents). */
 .others-reached { color: var(--warn); font-weight: 600; }
 /* An Agent's name in my list is never squeezed to two characters by the tags beside it: it keeps room for six (and still ends in … when
-   longer); the tags give way first. */
-.agent-rows .row-top .row-name { flex: 0 1 auto; min-width: 6em; }
-.agent-rows .row-top .tag { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+   longer). Down to those six it is the name that gives way (a status cut to 「可回」 beside a long name read as broken); only a name already at
+   six leaves a tag to give way, and then with an ellipsis (a box of text, not a flex box: only a box of text draws one). */
+.agent-rows .row-top .row-name { flex: 0 1000 auto; min-width: 6em; }
+.agent-rows .row-top .tag { display: inline-block; line-height: 19px; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The one-time notice on a narrow screen: its button under the text, not a column squeezed beside it. */
 @media (max-width: 480px) {
   .others-notice .notice { flex-wrap: wrap; }
