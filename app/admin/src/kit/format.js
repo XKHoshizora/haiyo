@@ -44,3 +44,13 @@ export const outcomeLabel = (code) => OUTCOME_LABELS[code] ?? `被拒绝（${cod
 /** A ledger entry's kind (app/service/src/admin/reads/people.ts LedgerRow.reason). */
 const LEDGER_LABELS = { grant: "发放", adjust: "收回", usage: "用量", reverse: "撤销" };
 export const ledgerLabel = (reason) => LEDGER_LABELS[reason] ?? reason;
+
+// The original question could continue the very same reply. Its records must still
+// describe that call, even now that a yes starts a separate turn with its own record.
+export function promiseLabel(record) {
+  if (record.version < 7) return null;
+  const p = record.promise;
+  if (!p.asked) return "未判断";
+  if (record.version === 7) return !p.continued ? "已判断，未继续" : p.acted ? "已判断，继续后调用了工具" : "已判断，继续后未调用工具";
+  return !p.followed_up ? "已判断，未跟进" : p.acted ? "已判断，跟进时调用了工具" : "已判断，跟进时未调用工具";
+}

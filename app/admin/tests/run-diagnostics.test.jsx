@@ -50,7 +50,7 @@ it("shows whether the reply was checked, continued and called a tool on that tur
   const dialog = await open({ ...record, version: 8, window_retry: false, floor_kept: true, gist_outcome: null,
     promise: { asked: true, followed_up: true, acted: false } });
   expect(await dialog.findByText("承诺后未调用工具")).toBeTruthy();
-  expect(dialog.getByText("已判断，继续后未调用工具")).toBeTruthy();
+  expect(dialog.getByText("已判断，跟进时未调用工具")).toBeTruthy();
 });
 
 it("shows a smaller second plan only when the record says whether the reply tried again", async () => {

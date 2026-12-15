@@ -4,7 +4,7 @@ import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useApi } from "../kit/api.js";
 import { reasonLabel } from "../kit/copy.js";
 import { DataTable } from "../kit/DataTable.jsx";
-import { commandLabel, formatDay, formatTime, ledgerLabel, outcomeLabel } from "../kit/format.js";
+import { commandLabel, formatDay, formatTime, ledgerLabel, outcomeLabel, promiseLabel } from "../kit/format.js";
 import { navigate } from "../kit/router.js";
 import { signed } from "../kit/points.js";
 import { useCan } from "../kit/session.js";
@@ -216,6 +216,7 @@ function RecordTable({ record: r }) {
   // A null reason alone is quite ordinary on a reply that ran. The entry count tells us whether the
   // first call opened at all, even when there was no history to show and that count is zero.
   const opened = r.shown_entries !== null;
+  const promise = promiseLabel(r);
   const rows = [
     ["上下文总容量", number(r.window_tokens)],
     ["容量依据", WINDOW[r.window_basis]],
@@ -236,7 +237,7 @@ function RecordTable({ record: r }) {
     ["因空间不足移除了全部工具", yes(r.tools_removed_for_room)],
     ["画图", !opened ? "未发出" : DRAWING[r.drawing]],
     ["调用工具的轮数", !opened ? "未发出" : number(r.tool_rounds)],
-    ...(r.version >= 7 ? [["承诺后未调用工具", !r.promise.asked ? "未判断" : !(r.version === 7 ? r.promise.continued : r.promise.followed_up) ? "已判断，未继续" : r.promise.acted ? "已判断，继续后调用了工具" : "已判断，继续后未调用工具"]] : []),
+    ...(promise === null ? [] : [["承诺后未调用工具", promise]]),
     ["强制结束工具调用的原因", !opened ? "未发出" : r.forced_final === null ? "没有强制结束" : FINAL[r.forced_final]],
     ["被拒绝后改为不用工具重试", !opened ? "未发出" : yes(r.plain_fallback)],
   ];
