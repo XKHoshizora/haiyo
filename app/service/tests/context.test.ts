@@ -330,6 +330,8 @@ describe("a new topic", () => {
 describe("audio in the owner's conversation", () => {
   const record = async (conv: string) => (await db.query("select attachment_coverage, diagnostics from agent_runs where id = $1", [await latestRunId(db, conv)])).rows[0];
   const clips = (call: ModelCall) => call.messages.flatMap((m) => m.parts.filter((p) => p.type === "audio"));
+  const delivered = "（这段录音当时已发给你，本轮不再附上）";
+  const nameOnly = "（本轮仅收到文件名，未收到音频内容）";
 
   it("holds billable seconds and sends the bytes only in the turn that brought the clip", async () => {
     const { owner, conv } = await owned("hear", "hears");
@@ -348,26 +350,56 @@ describe("audio in the owner's conversation", () => {
     expect((await record(conv)).attachment_coverage[0].items[0].state).toBe("shown");
     await say(owner, conv, "more");
     store.probe.gets = [];
-    await answer("ok");
+    const next = gateway.hang();
+    const answering = app.agentWorker.runOnce();
+    const follow = await next.reached;
+    const held = Number((await db.query("select hold_micro from agent_runs where status = 'running'")).rows[0].hold_micro);
+    next.release("ok");
+    await answering;
     expect(clips(lastCall()).length).toBe(0);
-    expect(textsOf(lastCall()).some((s) => s.includes("a.wav") && s.includes("仅收到文件名"))).toBe(true);
+    expect(textsOf(follow).some((s) => s.includes("a.wav") && s.endsWith(delivered))).toBe(true);
+    expect(textsOf(follow).some((s) => s.includes("仅收到文件名"))).toBe(false);
+    expect(held).toBe(Buffer.byteLength(follow.system) + textsOf(follow).reduce((n, s) => n + Buffer.byteLength(s), 0));
     expect(textsOf(lastCall()).includes("ok")).toBe(true);
     expect(store.probe.gets.length).toBe(0);
   });
 
-  it("an earlier album says only that its recordings were left out of this turn while the new clip goes through", async () => {
+  it("an earlier album says which recording went through while the new clip goes through as usual", async () => {
     const { owner, conv } = await owned("history", "hears");
-    const ids = [await upload(owner, conv, "a.wav", wave(1)), await upload(owner, conv, "b.wav", wave(2))];
+    const ids = [await upload(owner, conv, "a.wav", wave(1)), await upload(owner, conv, "b.m4a", memo(2))];
     const sent = await api(app, owner, "POST", `/api/conversations/${conv}/albums`, { attachmentIds: ids, clientTxn: `c${++txn}` });
     expect(sent.status).toBe(201);
     await answer("ok");
-    expect(clips(lastCall()).length).toBe(2);
+    expect(clips(lastCall()).map((p) => p.data.length)).toEqual([wave(1).length]);
+    expect(textsOf(lastCall()).some((s) => s.includes("b.m4a") && s.includes(nameOnly) && s.includes("不支持这种音频格式"))).toBe(true);
     await sendFile(owner, conv, "c.wav", wave(3));
     await answer("ok");
     expect(clips(lastCall()).map((p) => p.data.length)).toEqual([wave(3).length]);
     const texts = textsOf(lastCall());
     expect(texts.some((s) => s.includes("这次对话不能听语音"))).toBe(false);
-    for (const file of ["a.wav", "b.wav"]) expect(texts.some((s) => s.includes(file) && s.includes("本轮仅收到文件名"))).toBe(true);
+    expect(texts.some((s) => s.includes("a.wav") && s.endsWith(delivered))).toBe(true);
+    expect(texts.some((s) => s.includes("b.m4a") && s.includes(nameOnly))).toBe(true);
+    expect(clips(lastCall())[0]!.label.endsWith(nameOnly)).toBe(true);
+  });
+
+  it.each([
+    ["no coverage", "update agent_runs set attachment_coverage = null where id = $1"],
+    ["coverage of another file", "update agent_runs set attachment_coverage = jsonb_set(attachment_coverage, '{0,items,0,id}', to_jsonb(gen_random_uuid())) where id = $1"],
+    ["only an acknowledgement", "update messages set client_txn = 'ack:' || client_txn where client_txn = $1::text"],
+  ])("with %s the next turn says only that the recording is absent now", async (_what, change) => {
+    const { owner, conv } = await owned("unknown", "hears");
+    await sendFile(owner, conv, "a.wav", wave(1));
+    await answer("ok");
+    expect(clips(lastCall()).length).toBe(1);
+    // A plan alone can say shown, even for an attempt that got no further than its
+    // acknowledgement. Leave the diagnostic in place too: it identifies no recording.
+    expect((await db.query(change, [await latestRunId(db, conv)])).rowCount).toBe(1);
+    await say(owner, conv, "2");
+    await answer("ok");
+    expect(clips(lastCall()).length).toBe(0);
+    const texts = textsOf(lastCall());
+    expect(texts.some((s) => s.includes("a.wav") && s.endsWith("（本轮未附上这段录音）"))).toBe(true);
+    expect(texts.some((s) => s.includes(nameOnly) || s.includes(delivered))).toBe(false);
   });
 
   it("Gemini gets the memo with its sniffed MIME", async () => {
@@ -390,6 +422,10 @@ describe("audio in the owner's conversation", () => {
     expect(clips(lastCall()).length).toBe(0);
     expect(textsOf(lastCall()).some((s) => s.includes("a.bin") && s.includes("仅收到文件名"))).toBe(true);
     expect((await record(conv)).attachment_coverage[0].items[0].reason).toBe(reason);
+    await say(owner, conv, "2");
+    await answer("ok");
+    expect(textsOf(lastCall()).some((s) => s.includes("a.bin") && s.endsWith(nameOnly))).toBe(true);
+    expect(clips(lastCall()).length).toBe(0);
   });
 
   it("an unreported label retry is settled on the text that went through", async () => {
