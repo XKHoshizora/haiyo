@@ -1214,6 +1214,10 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .file-card .file-icon-code { color: var(--ink-2); }
 .file-card .file-icon-other { color: var(--ink-3); }
 .file-card > div, .file-card-text { min-width: 0; flex: 1; }
+/* The whole name's width, as a row of no height: a bubble shrink-wraps the card, and sized from the cut name it showed, each cut narrowed the card and the
+   next cut was shorter still, down to the size line's width. The card takes its width from the whole name (up to its max-width) and the cut is made in
+   that. Generated content, never seen: no second copy of the name in the page, nothing for a screen reader. */
+.file-card-text::after { content: attr(data-name); display: block; height: 0; overflow: hidden; visibility: hidden; white-space: pre; font-weight: 700; }
 /* The name's middle goes with "…" and its end (the extension) stays. */
 .file-name { display: flex; min-width: 0; max-width: 100%; }
 .file-name-head { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
