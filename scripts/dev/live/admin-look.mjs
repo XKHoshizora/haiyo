@@ -4,6 +4,7 @@
 //
 //   node scripts/dev/live/admin-look.mjs            (from the repository root; Node >= 24, nothing to install)
 //   node scripts/dev/live/admin-look.mjs --keep     the same, and the throwaway database is left behind afterwards
+//   node scripts/dev/live/admin-look.mjs --phone 375   the narrow screenshots at 375 px instead of 390
 //
 // What it does, on this machine only:
 // 1. Its own database: "<the test database's name>_adminlook", on the server of TEST_DATABASE_URL (the environment, else
@@ -23,7 +24,8 @@
 // 5. Every screen of app/admin/src/screens: 设置密码, 登录, 绑定验证器, 邀请码 (an invite made; two people sign up with it through the
 //    people's own routes), 找人, the person page (the personal-account link mailed and confirmed: 关联 → /link-account), 发放点数 with
 //    the second factor (and the 撤销这笔 / 收回点数 dialogs), 外部服务 (the 手机推送 row and its dialog, empty), 站点模型 (a price
-//    changed in 编辑, SAVED with the second factor, the row afterwards with 后台改过 and 恢复), 停用账号 → 已停用 on the page and in
+//    changed in 编辑, SAVED with the second factor, the row afterwards with 后台改过 and 恢复), 每日额度 (the free points a day raised
+//    from the next reset and a search's price changed, each SAVED with the second factor; 撤回 and 恢复 opened), 停用账号 → 已停用 on the page and in
 //    找人 → 恢复账号 (each SENT with the second factor), 举报 (four reports of the first person's Agents made by the second person
 //    through the people's own routes, SOCIAL on: 驳回举报, the three queues, 查看举报材料, 停用这个 Agent, 恢复 Agent — each SENT with
 //    the second factor), and signing in again with a code.
@@ -55,12 +57,20 @@ const OUT = path.join(ROOT, ".work", "admin-look");
 const RUN = path.join(OUT, "run");
 const LOCK = process.env.HAIYO_E2E_LOCK?.trim() || path.join(os.tmpdir(), "haiyo-e2e-lock");
 const KEEP = process.argv.includes("--keep");
-const SHOT_NAME = /^\d\d\d?-[a-z0-9-]+-(1280|390)\.png$/;
+/** The phone's width (`--phone <px>`, 320 to 767; default 390): the narrow screenshots and the sideways check are made at it. */
+const PHONE = (() => {
+  const i = process.argv.indexOf("--phone");
+  if (i === -1) return 390;
+  const px = Number(process.argv[i + 1]);
+  if (!Number.isInteger(px) || px < 320 || px > 767) throw new Error("--phone needs a width in pixels from 320 to 767 (a phone's: below the admin app's md breakpoint)");
+  return px;
+})();
+const SHOT_NAME = /^\d\d\d?-[a-z0-9-]+-(1280|\d{3})\.png$/;
 /** What marks a database as this script's own (a comment on it): only such a database is ever dropped. */
 const MARK = "admin-look throwaway (scripts/dev/live/admin-look.mjs)";
 const SIZES = [
   { tag: "1280", width: 1280, height: 800 },
-  { tag: "390", width: 390, height: 844 },
+  { tag: String(PHONE), width: PHONE, height: 844 },
 ];
 
 const serviceRequire = createRequire(path.join(SERVICE, "package.json"));
@@ -253,6 +263,8 @@ function serviceEnvironment({ databaseUrl, port }) {
     MAIL_MODE: "outbox",
     SWEEP_INTERVAL_MINUTES: "0",
     SITE_MODELS: JSON.stringify(models),
+    // Pictures priced (a made-up gateway on an *.invalid address; nothing is ever drawn): 每日额度 shows the price of a picture.
+    IMAGES: JSON.stringify({ enabled: true, model: { baseUrl: "https://pictures.adminlook.invalid/v1", apiKeyEnv: "ADMINLOOK_KEY_A", pointsMicro: 25_000_000, costMicroUsd: 25_000 }, siteUsdPerDay: 5 }),
     // One of the two key variables the models name has a (made-up) value: the page shows 部署变量 for it, 未设置 for the other.
     ADMINLOOK_KEY_A: secret(`adminlook-not-a-key-${randomBytes(8).toString("hex")}`),
     // The iOS app's ids, well-formed and made up; no APNs key: the 手机推送 row has nothing yet.
@@ -538,7 +550,7 @@ async function shoot(page, what, { mask = [], only = null, bottom = false } = {}
       await scrollAll(page, "top");
     }
     if (title === "") title = await visibleTitle(page);
-    if (size.tag === "390") {
+    if (size.width < 768) {
       const sideways = await sidewaysScrollers(page);
       if (sideways.length > 0) throw new Error(`${what} at ${size.width} px scrolls sideways: ${sideways.join(", ")}`);
     }
@@ -681,11 +693,11 @@ async function walk(page, { setupLink, op, app, databaseUrl }) {
   say(`@${people[1].handle} reported ${reportIds.length} Agents of @${people[0].handle}`);
 
   // The menu as a drawer, on a phone's width only.
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: PHONE, height: 844 });
   await quiet(page);
   await page.getByRole("button", { name: label("菜单") }).click();
   await page.locator(".ant-drawer-open .ant-menu").waitFor();
-  await shoot(page, "menu-drawer", { only: "390" });
+  await shoot(page, "menu-drawer", { only: String(PHONE) });
   await page.keyboard.press("Escape");
   await page.locator(".ant-drawer-open").waitFor({ state: "detached" }).catch(() => {});
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -890,6 +902,50 @@ async function walk(page, { setupLink, op, app, databaseUrl }) {
   await row.getByRole("button", { name: label("恢复") }).click();
   await dialog.waitFor();
   await shoot(page, "site-model-restore-dialog");
+  await dialog.getByRole("button", { name: label("取消") }).click();
+  await dialog.waitFor({ state: "detached" });
+
+  // 每日额度: the list (today's values, where they come from, what happens next) and the last changes; 修改 on 每人每天 to 300 (today's
+  // → new and from the next reset), SAVED with the second factor; the row afterwards (the change waiting, 撤回) and the list of changes;
+  // 撤回's dialog (opened, not sent); 修改 on a search to 7, SAVED — the row then 后台改过 with 恢复 — and 恢复's dialog (not sent).
+  await menu(page, "每日额度");
+  const free = page.locator("[data-row-key=freeDaily]");
+  await free.first().waitFor();
+  await shoot(page, "site-numbers", { bottom: true });
+  await free.getByRole("button", { name: label("修改") }).first().click();
+  await dialog.waitFor();
+  await dialog.getByLabel("新的数量（点）").fill("300");
+  await dialog.locator("[data-testid=change]").waitFor();
+  await shoot(page, "site-number-edit");
+  await prove(dialog, op);
+  await dialog.getByRole("button", { name: label("保存") }).click();
+  await receipt(dialog);
+  await shoot(page, "site-number-saved");
+  await dialog.getByRole("button", { name: label("完成") }).click();
+  await dialog.waitFor({ state: "detached" });
+  await page.locator("[data-next=freeDaily]").first().waitFor();
+  await shoot(page, "site-numbers-waiting", { bottom: true });
+  await free.getByRole("button", { name: label("撤回") }).first().click();
+  await dialog.waitFor();
+  await shoot(page, "site-number-withdraw-dialog");
+  await dialog.getByRole("button", { name: label("取消") }).click();
+  await dialog.waitFor({ state: "detached" });
+  const search = page.locator("[data-row-key=searchPrice]");
+  await search.getByRole("button", { name: label("修改") }).first().click();
+  await dialog.waitFor();
+  await dialog.getByLabel("新的数量（点）").fill("7");
+  await dialog.locator("[data-testid=change]").waitFor();
+  await shoot(page, "site-number-price-edit");
+  await prove(dialog, op);
+  await dialog.getByRole("button", { name: label("保存") }).click();
+  await receipt(dialog);
+  await dialog.getByRole("button", { name: label("完成") }).click();
+  await dialog.waitFor({ state: "detached" });
+  await search.getByRole("button", { name: label("恢复") }).first().waitFor();
+  await shoot(page, "site-numbers-after", { bottom: true });
+  await search.getByRole("button", { name: label("恢复") }).first().click();
+  await dialog.waitFor();
+  await shoot(page, "site-number-restore-dialog");
   await dialog.getByRole("button", { name: label("取消") }).click();
   await dialog.waitFor({ state: "detached" });
 
