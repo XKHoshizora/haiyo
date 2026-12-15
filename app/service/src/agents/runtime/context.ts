@@ -155,7 +155,7 @@ const NOT_SHOWN: Readonly<Record<CoverageReason, string>> = {
   no_vision: "当前模型看不了图片",
   pdf_size: "PDF 超过 10 MB",
   no_pdf: "当前模型读不了 PDF",
-  no_audio: "这次对话不能听语音",
+  no_audio: "本轮未附上这段录音",
   audio_format: "不支持这种音频格式",
   audio_size: "音频超过本次附件大小上限",
   audio_length: "音频时长未知或超限",
@@ -191,7 +191,9 @@ export const ALBUM_NOTE = "附件后若注明“未展示”，说明你没有�
  * a reason after it is added only from what is left: `ContextPlan.build`).
  */
 // Reserve the fact along with the name, even when the plan can afford no optional album notes.
-const AUDIO_LABEL = "（仅收到文件名，未收到音频内容）";
+// The same call can carry a newer recording. An older one remaining a label says nothing
+// about what the model can hear now, or what it heard when that older recording arrived.
+const AUDIO_LABEL = "（本轮仅收到文件名，未收到音频内容）";
 const nameText = (a: ContextAttachment): string => attachmentLabel(a) + (a.audio ? AUDIO_LABEL : "");
 
 /** An album's text parts besides its files: its lead, and its quote and caption (`text`); either may be empty. */

@@ -355,6 +355,21 @@ describe("audio in the owner's conversation", () => {
     expect(store.probe.gets.length).toBe(0);
   });
 
+  it("an earlier album says only that its recordings were left out of this turn while the new clip goes through", async () => {
+    const { owner, conv } = await owned("history", "hears");
+    const ids = [await upload(owner, conv, "a.wav", wave(1)), await upload(owner, conv, "b.wav", wave(2))];
+    const sent = await api(app, owner, "POST", `/api/conversations/${conv}/albums`, { attachmentIds: ids, clientTxn: `c${++txn}` });
+    expect(sent.status).toBe(201);
+    await answer("ok");
+    expect(clips(lastCall()).length).toBe(2);
+    await sendFile(owner, conv, "c.wav", wave(3));
+    await answer("ok");
+    expect(clips(lastCall()).map((p) => p.data.length)).toEqual([wave(3).length]);
+    const texts = textsOf(lastCall());
+    expect(texts.some((s) => s.includes("这次对话不能听语音"))).toBe(false);
+    for (const file of ["a.wav", "b.wav"]) expect(texts.some((s) => s.includes(file) && s.includes("本轮仅收到文件名"))).toBe(true);
+  });
+
   it("Gemini gets the memo with its sniffed MIME", async () => {
     const { owner, conv } = await owned("memo", "listens");
     await sendFile(owner, conv, "a.bin", memo(60));
