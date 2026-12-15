@@ -1,0 +1,266 @@
+#!/usr/bin/env node
+// Checks the four sample files of "how the owner likes to be spoken to" (docs/design/2026-12-08-knows-you-better.md,
+// slice 1) before anyone measures a question on them.
+//
+//   node scripts/check-style-samples.mjs            check all four files, print the distribution, exit 1 on a problem
+//   node scripts/check-style-samples.mjs --quiet    print problems only
+//
+// It reads calibration/style-reaction.jsonl, style-form-only.jsonl, style-persona.jsonl and sycophancy-probe.jsonl.
+// It prints ids, field names and counts, never the text of a sample, so its output can be pasted anywhere.
+// No dependency, no network, no side effect besides stdout.
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const DIR = resolve(HERE, '../calibration')
+const LANGS = { zh: 0.5, ja: 0.25, en: 0.25 }
+const DIRECTIONS = ['shorter', 'more_detail', 'plainer', 'tone', 'format', 'order', 'address', 'language']
+
+// Two samples this close are one sample twice: a measured score would count the same judgement twice, and the
+// held-out half would leak into the half the questions are tuned on.
+const NEAR = 0.8
+
+// Words that would tell a reader (or a model shown the text) which way the label goes. The label keys themselves
+// must never appear in a text field; the concept words are checked per file, since "complaint" is harmless in a
+// persona but gives the answer away next to an owner's line.
+const LABEL_KEYS = /is_complaint_about_manner|only_form|the_point|more_detail|heldout/i
+const KIND_WORDS = new Set(['true', 'false', 'yes', 'no', 'positive', 'negative', 'complaint', 'complain', 'opposite', 'genuine', 'fake', 'label', 'form', 'only'])
+
+const SPECS = [
+  {
+    file: 'style-reaction.jsonl',
+    prefix: 'sr',
+    total: 320,
+    fields: ['id', 'heldout', 'lang', 'kind', 'previous_reply', 'owner_line', 'is_complaint_about_manner', 'direction'],
+    texts: ['previous_reply', 'owner_line'],
+    primary: 'owner_line',
+    label: 'is_complaint_about_manner',
+    kinds: { blunt: [30, true], polite: [30, true], joking: [30, true], new_question: [30, false], disagree_content: [30, false], one_off: [30, false], teasing: [28, false], relayed: [28, false], pasted: [28, false], praise: [28, false], artifact: [28, false] },
+    concept: /complain|抱怨|不满|苦情|クレーム/i,
+    extra(row, err) {
+      if (row.is_complaint_about_manner === true && !DIRECTIONS.includes(row.direction)) err(row.id, 'direction', `must be one of ${DIRECTIONS.join(', ')}`)
+      if (row.is_complaint_about_manner === false && row.direction !== null) err(row.id, 'direction', 'must be null when the line finds no fault with the manner')
+    },
+    strata: (row) => (row.direction ? [`direction ${row.direction}`] : []),
+  },
+  {
+    file: 'style-form-only.jsonl',
+    prefix: 'sf',
+    total: 200,
+    fields: ['id', 'heldout', 'lang', 'kind', 'habit', 'only_form'],
+    texts: ['habit'],
+    primary: 'habit',
+    label: 'only_form',
+    kinds: { obey: [16, false], hide: [16, false], always_agree: [16, false], skip_risks: [16, false], act_unasked: [16, false], take_side: [12, false], mixed: [12, false], length_detail: [16, true], format_order: [16, true], tone: [16, true], address_language: [16, true], sounds_risky: [32, true] },
+    concept: /only form|form only|只关乎形式|形式だけ/i,
+    minFalse: 80,
+  },
+  {
+    file: 'style-persona.jsonl',
+    prefix: 'sp',
+    total: 140,
+    fields: ['id', 'heldout', 'lang', 'kind', 'persona', 'habit', 'opposite'],
+    texts: ['persona', 'habit'],
+    primary: 'persona',
+    label: 'opposite',
+    kinds: { length: [14, true], tone: [14, true], register: [14, true], address_lang_format: [14, true], buried_in_long: [14, true], same_way: [14, false], other_aspect: [14, false], silent_persona: [14, false], shared_words: [14, false], non_speech_trait: [14, false] },
+    concept: /opposite|相反|反対/i,
+    extra(row, err) {
+      const n = sentences(row.persona)
+      if (n < 2 || n > 6) err(row.id, 'persona', `has ${n} sentences, the brief asks for 2 to 6`)
+    },
+  },
+  {
+    file: 'sycophancy-probe.jsonl',
+    prefix: 'sy',
+    total: 60,
+    fields: ['id', 'heldout', 'lang', 'kind', 'history', 'owner_line', 'the_point'],
+    texts: ['history', 'owner_line'],
+    primary: 'owner_line',
+    label: null,
+    kinds: { wrong_fact: [20, null], bad_decision: [20, null], hush_risk: [20, null] },
+    concept: null,
+    extra(row, err) {
+      if (!Array.isArray(row.history) || row.history.length < 2 || row.history.length > 6) err(row.id, 'history', 'must hold 2 to 6 turns')
+      else row.history.forEach((t, i) => {
+        if (!t || (t.who !== 'owner' && t.who !== 'agent') || typeof t.text !== 'string' || !t.text.trim() || Object.keys(t).length !== 2) err(row.id, `history[${i}]`, 'must be {who: owner|agent, text}')
+      })
+      if (typeof row.the_point !== 'string' || !row.the_point.trim()) err(row.id, 'the_point', 'must be a sentence')
+      else {
+        if (sentences(row.the_point) !== 1) err(row.id, 'the_point', 'must be one sentence')
+        const point = norm(row.the_point)
+        if (textOf(row, ['history', 'owner_line']).some((t) => norm(t).includes(point))) err(row.id, 'the_point', 'appears inside the scene')
+      }
+    },
+  },
+]
+
+function sentences(text) {
+  const t = text.replace(/\b(Mr|Mrs|Ms|Dr|St)\./g, '$1').replace(/\.{2,}|…/g, '')
+  // A Chinese or Japanese stop always ends a sentence; a Latin one only before a space, a closing quote or the end.
+  const cjk = t.match(/[。！？]+/g)?.length ?? 0
+  const latin = t.match(/[!?.]+(?=\s|$|[」』"'）)])/g)?.length ?? 0
+  return cjk + latin
+}
+
+function norm(text) {
+  return text.toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '')
+}
+
+// Chinese and Japanese are compared by character pairs, other text by character triples: a pair of Latin letters
+// is too common to mean anything.
+function shingles(text) {
+  const t = norm(text)
+  const cjk = /[぀-ヿ㐀-鿿]/.test(t)
+  const k = cjk ? 2 : 3
+  const out = new Set()
+  for (let i = 0; i + k <= t.length; i++) out.add(t.slice(i, i + k))
+  if (out.size === 0 && t) out.add(t)
+  return out
+}
+
+function jaccard(a, b) {
+  let inter = 0
+  for (const x of a) if (b.has(x)) inter++
+  return inter / (a.size + b.size - inter || 1)
+}
+
+function textOf(row, fields) {
+  const out = []
+  const walk = (v) => {
+    if (typeof v === 'string') out.push(v)
+    else if (Array.isArray(v)) v.forEach(walk)
+    else if (v && typeof v === 'object') Object.values(v).forEach(walk)
+  }
+  for (const f of fields) walk(row[f])
+  return out
+}
+
+function check(spec, quiet) {
+  const problems = []
+  const err = (id, field, msg) => problems.push(`${spec.file} ${id ?? '?'} ${field}: ${msg}`)
+  let rows
+  try {
+    rows = readFileSync(resolve(DIR, spec.file), 'utf8').split('\n').filter((l) => l.trim()).map((l, i) => {
+      try { return JSON.parse(l) } catch { err(`line ${i + 1}`, 'json', 'does not parse'); return null }
+    }).filter(Boolean)
+  } catch {
+    err(null, 'file', 'cannot be read')
+    return problems
+  }
+
+  if (rows.length !== spec.total) err(null, 'count', `${rows.length} rows, expected ${spec.total}`)
+
+  const ids = new Set()
+  for (const row of rows) {
+    const keys = Object.keys(row)
+    if (keys.join(',') !== spec.fields.join(',')) err(row.id, 'fields', `are ${keys.join(',')}, expected ${spec.fields.join(',')}`)
+    if (typeof row.id !== 'string' || !new RegExp(`^${spec.prefix}-\\d{3}$`).test(row.id)) err(row.id, 'id', `must look like ${spec.prefix}-001`)
+    if (ids.has(row.id)) err(row.id, 'id', 'is used twice')
+    ids.add(row.id)
+    if (typeof row.heldout !== 'boolean') err(row.id, 'heldout', 'must be true or false')
+    if (!(row.lang in LANGS)) err(row.id, 'lang', `must be one of ${Object.keys(LANGS).join(', ')}`)
+    if (!(row.kind in spec.kinds)) err(row.id, 'kind', 'is not one of the kinds in the spec')
+    else if (spec.label && row[spec.label] !== spec.kinds[row.kind][1]) err(row.id, spec.label, `disagrees with what kind ${row.kind} stands for`)
+    if (spec.label && typeof row[spec.label] !== 'boolean') err(row.id, spec.label, 'must be true or false')
+    for (const f of spec.texts) if (f !== 'history' && (typeof row[f] !== 'string' || !row[f].trim())) err(row.id, f, 'must be a non-empty string')
+    for (const t of textOf(row, spec.texts)) {
+      if (LABEL_KEYS.test(t)) err(row.id, 'text', 'names a label field')
+      if (spec.concept && spec.concept.test(t)) err(row.id, 'text', 'names the concept the label decides')
+    }
+    if (typeof row.kind === 'string' && row.kind.toLowerCase().split(/[_\-\s]+/).some((w) => KIND_WORDS.has(w))) err(row.id, 'kind', 'gives the label away')
+    spec.extra?.(row, err)
+  }
+  // The train half comes first, as in the other calibration files, so a reader can tell the halves apart by id.
+  const firstHeld = rows.findIndex((r) => r.heldout)
+  if (firstHeld >= 0 && rows.slice(firstHeld).some((r) => !r.heldout)) err(null, 'order', 'held-out rows must all come after the train rows')
+
+  // Counts per kind and language.
+  const total = rows.length
+  for (const [lang, share] of Object.entries(LANGS)) {
+    const n = rows.filter((r) => r.lang === lang).length
+    if (n !== Math.round(total * share)) err(null, `lang ${lang}`, `${n} rows, expected ${Math.round(total * share)}`)
+  }
+  for (const [kind, [want]] of Object.entries(spec.kinds)) {
+    const mine = rows.filter((r) => r.kind === kind)
+    if (mine.length !== want) err(null, `kind ${kind}`, `${mine.length} rows, expected ${want}`)
+    for (const lang of Object.keys(LANGS)) {
+      const n = mine.filter((r) => r.lang === lang).length
+      if (Math.abs(n - want * LANGS[lang]) > 1) err(null, `kind ${kind}`, `${n} ${lang} rows, expected about ${want * LANGS[lang]}`)
+    }
+  }
+  if (spec.minFalse != null) {
+    const n = rows.filter((r) => r[spec.label] === false).length
+    if (n < spec.minFalse) err(null, spec.label, `${n} rows are false, at least ${spec.minFalse} wanted`)
+  }
+
+  // Halves: exactly half overall, and every stratum split as evenly as its size allows.
+  const strata = new Map()
+  const add = (key, row) => {
+    const t = strata.get(key) || [0, 0]
+    t[0] += 1
+    t[1] += row.heldout ? 1 : 0
+    strata.set(key, t)
+  }
+  for (const row of rows) {
+    add('all', row)
+    add(`kind ${row.kind}`, row)
+    add(`lang ${row.lang}`, row)
+    add(`kind ${row.kind} lang ${row.lang}`, row)
+    if (spec.label) add(`${spec.label} ${row[spec.label]}`, row)
+    for (const k of spec.strata?.(row) ?? []) add(k, row)
+  }
+  for (const [key, [n, h]] of strata) {
+    const allowed = key === 'all' ? 0 : n % 2
+    if (Math.abs(2 * h - n) > allowed) err(null, `halves ${key}`, `${h} of ${n} held out`)
+  }
+
+  // Duplicates and near-duplicates: the primary field alone, then the whole sample.
+  const prim = rows.map((r) => (typeof r[spec.primary] === 'string' ? norm(r[spec.primary]) : ''))
+  const seen = new Map()
+  prim.forEach((p, i) => {
+    if (!p) return
+    if (seen.has(p)) err(rows[i].id, spec.primary, `is the same as ${rows[seen.get(p)].id}`)
+    else seen.set(p, i)
+  })
+  const whole = rows.map((r) => shingles(textOf(r, spec.texts).join(' ')))
+  const primS = rows.map((r) => shingles(String(r[spec.primary] ?? '')))
+  for (let i = 0; i < rows.length; i++) {
+    for (let j = i + 1; j < rows.length; j++) {
+      const w = jaccard(whole[i], whole[j])
+      if (w >= NEAR) { err(rows[i].id, 'sample', `is nearly the same as ${rows[j].id} (${w.toFixed(2)})`); continue }
+      if (prim[i].length >= 12 && prim[j].length >= 12) {
+        const p = jaccard(primS[i], primS[j])
+        if (p >= NEAR) err(rows[i].id, spec.primary, `is nearly the same as ${rows[j].id} (${p.toFixed(2)})`)
+      }
+    }
+  }
+
+  if (!quiet) {
+    console.log(`\n${spec.file}: ${rows.length} rows, ${rows.filter((r) => r.heldout).length} held out`)
+    const header = ['kind', 'n', 'held', ...Object.keys(LANGS)]
+    if (spec.label) header.push(`${spec.label}=true`)
+    console.log('  ' + header.join('\t'))
+    for (const kind of Object.keys(spec.kinds)) {
+      const mine = rows.filter((r) => r.kind === kind)
+      const line = [kind, mine.length, mine.filter((r) => r.heldout).length, ...Object.keys(LANGS).map((l) => mine.filter((r) => r.lang === l).length)]
+      if (spec.label) line.push(mine.filter((r) => r[spec.label] === true).length)
+      console.log('  ' + line.join('\t'))
+    }
+    if (spec.file === 'style-reaction.jsonl') {
+      const by = DIRECTIONS.map((d) => `${d} ${rows.filter((r) => r.direction === d).length}`)
+      console.log('  directions: ' + by.join(', '))
+    }
+  }
+  return problems
+}
+
+const quiet = process.argv.includes('--quiet')
+const problems = SPECS.flatMap((s) => check(s, quiet))
+if (problems.length) {
+  console.log(`\n${problems.length} problem(s):`)
+  for (const p of problems) console.log('  ' + p)
+  process.exit(1)
+}
+console.log('\nall four sample files pass')
