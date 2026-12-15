@@ -2,12 +2,14 @@ import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { describe, expect, it } from "vitest";
 import { GENERATE_IMAGE, PROMPT_MAX } from "../src/agents/tools/image.ts";
+import { onMessages } from "../src/conversations/events.ts";
 import { api, signUp } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { plainPng } from "./helpers/images.ts";
 import { grant } from "./helpers/metering.ts";
 import { scriptedGateway } from "./helpers/models.ts";
+import { connect } from "./helpers/ws.ts";
 
 /**
  * Drawing descriptions are private even from the person who asked for the picture. Follow one through a real post and a
@@ -33,7 +35,7 @@ const { app, db } = useApp({
 });
 
 describe("what lives only as long as the drawing's reply", () => {
-  it("keeps only the description sent, through a vault refusal and a repeat, and loses it with the message", async () => {
+  it("keeps the checked description through a topic reset and attachment deletion and loses it with the reply", async () => {
     const owner = await signUp(app, "md_picture");
     await grant(db, owner.id, 100_000_000n);
     const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" } });
@@ -42,6 +44,19 @@ describe("what lives only as long as the drawing's reply", () => {
       expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text, clientTxn })).status).toBe(201);
     };
     const mark = "trace-private-";
+    const privatePart = (value: unknown) => {
+      const json = JSON.stringify(value);
+      return json.includes(mark) || json.includes('"toolCalls"');
+    };
+    // Subscribe twice as the hub and the notifier do. A clean rendering on the phone would say nothing about
+    // what either listener had already received. Wait for the actual reply on both of the owner's sockets too.
+    const sockets = [await connect(app, owner), await connect(app, owner)];
+    const counts = [0, 0];
+    let leaks = 0;
+    const off = counts.map((_, i) => onMessages(app, (messages) => {
+      if (privatePart(messages)) leaks++;
+      if (messages.some((m) => m.conversationId === conv && m.senderId === agent.id && m.body.attachment)) counts[i]!++;
+    }));
     const prompt = mark.padEnd(PROMPT_MAX, "雨");
     const locked = "春天樱花盛开的时候去散步";
     await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [owner.id, locked]);
@@ -52,21 +67,31 @@ describe("what lives only as long as the drawing's reply", () => {
     gateway.callTools([draw(locked)]).callTools([draw(`  ${prompt}\n`), draw(locked)]).reply("好了。");
     await app.agentWorker.runOnce();
     expect(sent.length === 1 && sent[0] === prompt).toBe(true);
-    const saved = await db.query<{ id: string; calls: unknown }>(
-      "select id::text, body -> 'toolCalls' as calls from messages where conversation_id = $1 and sender_id = $2 and body ? 'attachment'",
+    const saved = await db.query<{ id: string; seq: string; calls: unknown }>(
+      "select id::text, seq, body -> 'toolCalls' as calls from messages where conversation_id = $1 and sender_id = $2 and body ? 'attachment'",
       [conv, agent.id],
     );
     expect(saved.rowCount).toBe(1);
     const { id, calls } = saved.rows[0]!;
+    for (const unsubscribe of off) unsubscribe();
+    expect(counts).toEqual([1, 1]);
+    for (const socket of sockets) {
+      const seen = await socket.waitFor((e) => e.type === "message" && e.message.conversationId === conv && e.message.seq === Number(saved.rows[0]!.seq)).catch(() => -1);
+      socket.close();
+      expect(seen).toBeGreaterThanOrEqual(0);
+      expect(privatePart(socket.events)).toBe(false);
+    }
+    expect.soft(leaks).toBe(0);
     expect(isDeepStrictEqual(calls, [{ name: GENERATE_IMAGE, input: { prompt }, round: 2, outcome: "ok" }])).toBe(true);
     await say("再看看", "md2");
     gateway.reply("好。");
     await app.agentWorker.runOnce();
     expect(gateway.pending()).toBe(0);
-    for (const path of [`/api/conversations/${conv}/messages`, `/api/conversations/${conv}/run`, "/api/agents", `/api/agents/${agent.id}`]) {
+    expect(privatePart(gateway.calls.at(-1)!.messages)).toBe(true);
+    for (const path of [`/api/conversations/${conv}/messages`, `/api/conversations/${conv}/run`, "/api/sync", "/api/agents", `/api/agents/${agent.id}`]) {
       const read = await api(app, owner, "GET", path);
       expect(read.status).toBe(200);
-      expect(JSON.stringify(read.json).includes(mark)).toBe(false);
+      expect(privatePart(read.json)).toBe(false);
     }
     expect(lines.some((line) => line.includes(mark) || line.includes(locked))).toBe(false);
     const copies = async () => (await db.query(
@@ -76,8 +101,20 @@ describe("what lives only as long as the drawing's reply", () => {
       [conv, `%${mark}%`],
     )).rowCount;
     expect(await copies()).toBe(1);
+    // Start again while the picture is still readable. If the file had gone first, a missing call in
+    // the new topic would prove nothing about the cutoff. Neither action should edit the old reply.
+    expect((await api(app, owner, "POST", `/api/conversations/${conv}/topic`)).status).toBe(201);
+    await say("继续", "md3");
+    gateway.reply("好。");
+    const before = gateway.calls.length;
+    await app.agentWorker.runOnce();
+    expect(gateway.calls.length).toBe(before + 1);
+    expect(privatePart(gateway.calls.at(-1)!.messages)).toBe(false);
+    const intact = async () => isDeepStrictEqual((await db.query("select body -> 'toolCalls' as calls from messages where id = $1", [id])).rows[0]?.calls, calls);
+    expect(await intact()).toBe(true);
     // attachments.message_id restricts deletion. Removing the picture alone leaves the trace on the reply until it too goes.
     expect((await db.query("delete from attachments where message_id = $1", [id])).rowCount).toBe(1);
+    expect(await intact()).toBe(true);
     expect(await copies()).toBe(1);
     expect((await db.query("delete from messages where id = $1", [id])).rowCount).toBe(1);
     expect(await copies()).toBe(0);
