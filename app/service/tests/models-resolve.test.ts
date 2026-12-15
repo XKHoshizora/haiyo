@@ -40,7 +40,7 @@ async function agentWith(owner: Actor, over: Record<string, unknown>) {
 describe("resolveModel", () => {
   it("the saved list and the reply agree on whether the selected interface can take audio", async () => {
     const owner = await signUp(app, "hearing");
-    const model = pick("takes audio", (e) => e.audioIn === true).id;
+    const model = pick("an OpenAI model that listens", (e) => e.lab === "openai" && e.audioIn === true).id;
     for (const protocol of ["anthropic", "openai_chat", "gemini", "openai_responses"] as const) {
       const p = (await api(app, owner, "POST", "/api/providers", providerBody({ name: protocol, protocol, models: [{ name: model }] }))).json;
       const agent = await agentWith(owner, { model: { source: "provider", providerId: p.id, model } });
@@ -52,7 +52,7 @@ describe("resolveModel", () => {
 
   it("a verified Responses route and its mark lose audio together when that model refuses", async () => {
     const owner = await signUp(app, "responses");
-    const model = pick("takes audio", (e) => e.audioIn === true).id;
+    const model = pick("an OpenAI model that listens", (e) => e.lab === "openai" && e.audioIn === true).id;
     const body = providerBody({ protocol: "openai_responses", models: [{ name: model }] });
     const p = (await api(app, owner, "POST", "/api/providers", body)).json;
     const agent = await agentWith(owner, { model: { source: "provider", providerId: p.id, model } });
@@ -64,12 +64,20 @@ describe("resolveModel", () => {
   });
 
   it("a free site model on Responses can listen while a paid one still waits for the tariff check", async () => {
-    const model = pick("takes audio", (e) => e.audioIn === true).id;
+    const model = pick("an OpenAI model that listens", (e) => e.lab === "openai" && e.audioIn === true).id;
     const siteModels = config().siteModels.map((m) => ({ ...m, protocol: "openai_responses" as const, model }));
     for (const { id, tier } of siteModels) {
       const resolved = await resolveModel(db, { ...config(), siteModels }, { ownerId: "", model: { source: "site", id } });
       expect(resolved?.audioIn === true).toBe(tier === "free");
     }
+  });
+
+  it("another maker's site model on Responses still receives only the file name even on the free tier", async () => {
+    const model = pick("another maker", (e) => e.lab !== "openai" && e.chat && e.audioIn === true).id;
+    const siteModels = config().siteModels.map((m) => ({ ...m, protocol: "openai_responses" as const, model }));
+    const site = siteModels.find((m) => m.tier === "free")!;
+    const resolved = await resolveModel(db, { ...config(), siteModels }, { ownerId: "", model: { source: "site", id: site.id } });
+    expect(resolved?.audioIn).toBeUndefined();
   });
 
   it("is null for an Agent without a model", async () => {

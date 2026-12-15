@@ -241,6 +241,20 @@ describe("the interface for a recording in the owner's chat", () => {
     expect(stub.requests[0]!.raw.includes("input_audio")).toBe(false);
   });
 
+  it("a different maker's model kept on Responses receives only the file name and has no listening mark", async () => {
+    const other = pick("another maker", (e) => e.lab !== "openai" && e.chat && e.audioIn === true).id;
+    const s = await relay("aif_other", other);
+    await db.tx((t) => updateProvider(t, s.owner.id, s.id, { models: [entry(other, { interface: "openai_responses" })] }, secret()));
+    await s.recording();
+    expect(await instance().runOnce()).toBe(true);
+    expect(paths()).toEqual(["/v1/responses"]);
+    expect(stub.requests[0]!.raw.includes("input_audio")).toBe(false);
+    expect(stub.requests[0]!.raw.includes("clip.wav")).toBe(true);
+    expect((await s.saved()).audioIn).toBeUndefined();
+    const record = await db.query("select attachment_coverage from agent_runs where conversation_id = $1 and purpose = 'reply'", [s.conv]);
+    expect(record.rows[0].attachment_coverage[0].items[0].reason).toBe("no_audio");
+  });
+
   it("a different maker's listening model on Chat keeps its interface even with a reply on Responses", async () => {
     const s = await relay("aif_maker", pick("another maker", (e) => e.lab !== "openai" && e.chat && e.audioIn === true).id);
     await s.prove();

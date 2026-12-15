@@ -1,4 +1,4 @@
-import { modelHints } from "../providers/hints.ts";
+import { isOpenAIModel, modelHints } from "../providers/hints.ts";
 import type { ModelCall } from "./gateway.ts";
 
 type Route = Pick<ModelCall, "model" | "protocol" | "upstreamId" | "baseUrl">;
@@ -27,7 +27,11 @@ export function refusedAudio(route: Route): void {
 /** The only answer a mark or a reply may use. In particular an operator's display id says nothing
  * about the modalities of the upstream, even when that id happens to be in the catalogue. */
 export function takesAudio(route: Route, paidSite = false): boolean {
-  if (route.protocol === "anthropic" || (route.protocol === "openai_responses" && !AUDIO_ACCEPTANCE.responses)) return false;
+  if (route.protocol === "anthropic") return false;
+  // A relay may offer Responses for many makers. The listening check covered only OpenAI's
+  // models there. Use the upstream catalogue entry for both kinds of provider and leave every
+  // other maker's recordings on that interface as file names, even on a free site model.
+  if (route.protocol === "openai_responses" && (!AUDIO_ACCEPTANCE.responses || !isOpenAIModel(route.model))) return false;
   if (paidSite && !AUDIO_ACCEPTANCE.paidSite) return false;
   return modelHints(route.model).audioIn === true && (refusals.get(key(route)) ?? 0) <= Date.now();
 }
