@@ -33,12 +33,16 @@ export const FINAL_LINES = {
   room: "上下文已放不下更多查询结果，请用已有信息回答。",
 } as const satisfies Record<NonNullable<RunDiagnostics["forced_final"]>, string>;
 
+/** A fact for just the next turn. The Agent has its own words already and still has all its tools. */
+export const PROMISE_LINE = "上轮没调用工具。打算照做就立即调用，否则说明。";
+
 /**
- * Neither the plan nor the next hold knows the reason yet (the hold itself can end tool use). The longest
+ * Neither the plan nor the next hold knows the reason yet (the hold itself can end tool use). A
+ * continuation and a forced ending never share a call, so reserve just one line. The longest
  * in bytes covers both: a hold counts bytes and the plan weighs those same bytes in threes, then applies
  * its ratio. Keep the paragraph break in the reservation too.
  */
-export const LONGEST_FINAL_LINE = Object.values(FINAL_LINES).reduce((a, b) => Buffer.byteLength(a) >= Buffer.byteLength(b) ? a : b);
+export const LONGEST_FINAL_LINE = [...Object.values(FINAL_LINES), PROMISE_LINE].reduce((a, b) => Buffer.byteLength(a) >= Buffer.byteLength(b) ? a : b);
 export const finalLineTokens = (ratio: number): number => estimateTokens(`\n\n${LONGEST_FINAL_LINE}`, ratio);
 
 /** The system text of a reply's last call: its reason after it. */

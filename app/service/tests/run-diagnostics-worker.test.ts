@@ -47,6 +47,7 @@ const nothing = async () => {};
 async function run(models: ScriptedGateway, options: {
   window?: number; rounds?: number; next?: "final" | "stop" | "busy" | "interrupt"; image?: boolean;
   stop?: boolean; ordinary?: boolean; resize?: boolean; shouldStop?: () => boolean;
+  check?: () => Promise<boolean>;
 } = {}) {
   const model = await resolve(options.window);
   const system = { rest: "界".repeat(1000), passage: "" };
@@ -66,6 +67,7 @@ async function run(models: ScriptedGateway, options: {
     tools: options.ordinary ? [] : [tool],
     inputChars: context.tokens + systemTokens(system),
     toolRun: options.ordinary ? null : {
+      ...(options.check ? { unkeptPromise: async (_text: string, _signal: AbortSignal, asked: () => void) => { asked(); return options.check!(); } } : {}),
       perTool: {}, kinds: { t: options.image ? "image" : "search" }, contextTokens: model.contextTokens, fixedTokens: 0, ratio: 1, planRatio: 1,
       planned: context.tokens + systemTokens(system), limit: systemTokens(system) + reserved + budget,
     },
@@ -101,6 +103,38 @@ async function run(models: ScriptedGateway, options: {
 }
 
 describe("a reply at the highest level", () => {
+  it.each(["stop", "final", "refusal", "plain", "omitted", "cut", "thinking"])("a reply with no eligible ending never asks about a promise (%s)", async (why) => {
+    const check = vi.fn(async () => true);
+    const models = scriptedGateway();
+    if (why === "final") models.callTools([call]);
+    if (why === "refusal") models.refuseTools("这就去画");
+    else models.reply(why === "thinking" ? "" : "这就去画", { truncated: why === "cut", reasoning: "嗯" });
+    let stopped = false;
+    const stream = models.stream;
+    models.stream = async function* (request, opened) {
+      if (why === "omitted") opened?.(false);
+      for await (const event of stream(request)) {
+        if (why === "stop" && event.type === "finish") stopped = true;
+        yield event;
+      }
+    };
+    const { diagnostics } = await run(models, { check, ordinary: why === "plain", next: "final", shouldStop: () => stopped });
+    expect(check).not.toHaveBeenCalled();
+    expect(diagnostics.promise).toEqual({ asked: false, continued: false, acted: false });
+  });
+
+  it("a stop while the judgement is out keeps the next call from being held or opened", async () => {
+    let stopped = false;
+    const models = scriptedGateway().reply("这就去画");
+    const { diagnostics, extended } = await run(models, { shouldStop: () => stopped, check: async () => {
+      stopped = true;
+      return true;
+    } });
+    expect(extended).toBe(0);
+    expect(models.calls.length).toBe(1);
+    expect(diagnostics.promise).toEqual({ asked: true, continued: false, acted: false });
+  });
+
   it("a late success cannot enlarge a route's smaller window or give it another six hours", async () => {
     const limits = { providerDefaultMaxOutputTokens: 2048, reasoningAllowanceTokens: DEFAULT_REASONING_ALLOWANCE };
     const first = await resolve();

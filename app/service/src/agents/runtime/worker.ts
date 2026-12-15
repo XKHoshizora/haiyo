@@ -7,7 +7,7 @@ import { estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, wei
 import { InputTooLong, mayThink, ModelError, type ModelCall, type ModelEvent, type ModelGateway, type ToolCall, type ToolResult } from "../../models/gateway.ts";
 import { cleanModelText, hasVisibleText } from "../../schemas.ts";
 import { GENERATE_IMAGE } from "../tools/image-words.ts";
-import { creditAfterCut, cutResult, FINAL_LINES, finalLineTokens, fitsSchema, isRefusal, LONGEST_FINAL_LINE, LoopGuard, OVER_CAP, REPEATED, UNUSABLE, withFinalLine } from "./loop.ts";
+import { creditAfterCut, cutResult, FINAL_LINES, finalLineTokens, fitsSchema, isRefusal, LONGEST_FINAL_LINE, LoopGuard, OVER_CAP, PROMISE_LINE, REPEATED, UNUSABLE, withFinalLine } from "./loop.ts";
 import {
   BUSY,
   failedEnd,
@@ -163,6 +163,8 @@ interface Round {
   opened: boolean;
   /** Whether any text or thinking came in this round (what decides whether a failure without a status is passing). */
   said: boolean;
+  /** The gateway knew before opening this request that it would leave its tools out. */
+  omitted?: true;
   /** The gateway made this round's request again without an earlier reply's replayed tool use (`replay_lowered`). */
   lowered?: boolean;
   /** A positive refusal before the gateway emitted anything, including reasoning or a tool call. */
@@ -388,7 +390,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     try {
       if (why === null) {
         opened = true;
-        stream = models.stream({ ...request, signal: controller.signal, ...(resizeOnRefusal ? { resizeOnRefusal: true } : {}) }, first ? (tools) => { sent = tools; } : undefined);
+        stream = models.stream({ ...request, signal: controller.signal, ...(resizeOnRefusal ? { resizeOnRefusal: true } : {}) }, first || request.tools ? (tools) => { sent = tools; } : undefined);
         for await (const event of stream) {
           started = true;
           if (event.type === "finish") {
@@ -454,7 +456,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     }
     return {
       finished, failure, ...(status === undefined ? {} : { status }), why: why as Interruption | null, opened, said: spoke,
-      ...(lowered ? { lowered } : {}), ...(inputTooLong ? { inputTooLong: true as const } : {}),
+      ...(lowered ? { lowered } : {}), ...(inputTooLong ? { inputTooLong: true as const } : {}), ...(sent === false ? { omitted: true as const } : {}),
     };
   }
 
@@ -808,8 +810,9 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
 
   /**
    * A reply that offers tools (README "Agents and runs", Tools in a reply). Round by round, the model is called with the
-   * tools and, after the first round, every round so far (`steps`); a round that calls none is the answer. Each call of
-   * a round that called tools is answered, in order, by its place in the round (never by its id), with its own id and
+   * tools and, after the first round, every round so far (`steps`); a round that calls none normally ends the reply.
+   * Once, a reply that promised action can keep the turn (`continuePromise`), with its words posted as before a tool.
+   * Each call of a round that called tools is answered, in order, by its place in the round (never by its id), with its own id and
    * name as it came:
    * - garbled — a tool not offered, an input null or one the tool's schema refuses (`fitsSchema`), or any call of a round
    *   cut at its limit (its input may be cut) — is not run: `UNUSABLE`; the reply's second marks the tools unusable;
@@ -892,6 +895,9 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     // The correction belongs to just the next request, and only once in the run. The result of a tool that
     // really ran (even a refusal) stands: a copied label must never order the same work a second time.
     let correction: { step: number; system: string; first: Round; text: string; reasoning: string } | null = null;
+    // A step with the Agent's words and no tool result. Only the very next call gets the fact.
+    // Keep the step number after a tool ran too: the whole reply has had its one continuation.
+    let continuedAt: number | null = null;
     const invoked = new Set<string>();
     const tally = { rounds: 0, calls: 0, ran: 0, repeats: 0, over: 0, garbled: 0, failed: 0, plain: false };
     const diagnostics = prepared.diagnostics?.record;
@@ -946,6 +952,43 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         return "busy";
       }
     };
+    /**
+     * The question has the judge's own clock inside this reply's. Keep listening for a stop while
+     * it is out. A missing answer leaves a whole reply to post, even if the check itself failed.
+     * Hold the next round BEFORE posting anything separately: a final-only hold must leave these
+     * words as the answer. Like a correction this adds no tool result, so a first ask_agent is
+     * still possible and the reply still has all its tool rounds.
+     */
+    const continuePromise = async (text: string, assistant: unknown): Promise<boolean> => {
+      if (!bounds.unkeptPromise || !hasVisibleText(text) || interrupted() !== null) return false;
+      const stop = new AbortController();
+      const poll = setInterval(() => { if (interrupted() !== null) stop.abort(); }, STOP_CHECK_MS);
+      const signal = AbortSignal.any([shutdown, stop.signal]);
+      try {
+        const asked = () => { if (diagnostics) diagnostics.promise.asked = true; };
+        if (!await untilAborted(bounds.unkeptPromise(text, signal, asked), signal) || interrupted() !== null) return false;
+      } catch {
+        return false;
+      } finally {
+        clearInterval(poll);
+      }
+
+      // Keep the actual assistant turn after all earlier results. An empty result list sends no
+      // tool message (gateway.ts stepMessages). The parallel lists stay indexed by step, while
+      // the loop guard and the trace's round numbers count only rounds that called tools.
+      const step = { assistant, results: [] };
+      const tokens = estimateTokens(JSON.stringify(step), toolRatio);
+      if (stepsTokens + tokens >= room) return false;
+      const system = withFinalLine(prepared.call.system, PROMISE_LINE);
+      const next = holdTokens([system, ...texts, toolsText, JSON.stringify([...steps, step])], bounds.contextTokens, prepared.call.maxOutputTokens);
+      if (await extend(next + TOOL_PREAMBLE_TOKENS, "redraft") !== "ok" || interrupted() !== null) return false;
+      steps.push(step);
+      traces.push([]);
+      pages.push([]);
+      stepsTokens += tokens;
+      continuedAt = steps.length;
+      return true;
+    };
     /** `ceiling`: time ended it, and it was the far ceiling (not its tools' time): `conclude` fails it whatever it wrote. */
     let ending: { last: Pick<Round, "finished" | "failure" | "why" | "status"> & { ceiling?: boolean }; noAnswer?: RunEnd };
     const atCeiling = (): boolean => patient && Date.now() >= ceiling;
@@ -964,11 +1007,13 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       // The model is called again: no tool is running.
       quiet();
       const redraft = !plain && correction?.step === steps.length ? correction : null;
+      const continuing = !plain && continuedAt === steps.length;
       const request: Omit<ModelCall, "signal"> = plain
         ? ordinary
         : {
             ...prepared.call,
             ...(redraft ? { system: redraft.system } : {}),
+            ...(continuing ? { system: withFinalLine(prepared.call.system, PROMISE_LINE) } : {}),
             ...(forced !== null ? { system: withFinalLine(prepared.call.system, FINAL_LINES[forced]), toolChoice: "none" as const } : {}),
             tools,
             ...(steps.length > 0 ? { steps: [...steps] } : {}),
@@ -1001,6 +1046,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       // A stop can still win after the hold, even inside call(). Count only what actually opened, once per worker
       // call: the gateway can make attempts of its own. A plain retry of a refused final carries no tool choice.
       if (diagnostics && round.opened) {
+        if (continuing) diagnostics.promise.continued = true;
         if (plain) diagnostics.plain_fallback = true;
         else if (forced !== null) diagnostics.forced_final = forced;
       }
@@ -1076,7 +1122,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       // offers, deadlines, money and loop guard still apply. There is no new tool round until a call is made.
       // A forced last call, a provider without tools or too little room for the correction simply keeps the words
       // (conclude). Never resend the draft as an example and never start the whole run over on a length refusal.
-      if (!plain && forced === null && !finished.truncated && finished.toolCalls.length === 0 && correction === null) {
+      if (!plain && !continuing && forced === null && !finished.truncated && finished.toolCalls.length === 0 && correction === null) {
         const fact = missingDelivery(cleanModelText(said.text), (name) => offered.has(name) && !invoked.has(name));
         if (fact !== null && estimateTokens(`\n\n${fact}`, bounds.planRatio) <= room - stepsTokens + finalLineTokens(bounds.planRatio)) {
           const system = withFinalLine(prepared.call.system, fact);
@@ -1092,7 +1138,14 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
           }
         }
       }
-      if (forced !== null || plain || finished.toolCalls.length === 0) {
+      // Ask about the ending, even when an earlier round did call a tool. A copied delivery label
+      // gets its own correction first. A stop, a refusal or a cut is never an invitation to do more.
+      // The port knows the actual last message, including in a group where what the model saw was
+      // labelled. Never read the conversation again or try to identify a promise by its wording.
+      const promised = finished.toolCalls.length === 0 && continuedAt === null && !plain && forced === null &&
+        !finished.truncated && !round.omitted && round.why === null && bounds.unkeptPromise !== undefined &&
+        await continuePromise(withoutDeliveryLabels(cleanModelText(said.text)), finished.assistant);
+      if (forced !== null || plain || (finished.toolCalls.length === 0 && !promised)) {
         ending = { last: round };
         trace = traces.slice(0, carried).flat();
         break;
@@ -1101,6 +1154,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       // one per reply — and the answer is what it says after it.
       if (!acknowledged && hasVisibleText(withoutDeliveryLabels(cleanModelText(out.text)))) acknowledged = await acknowledge(run, out, replayed ? {} : { replayed });
       if (acknowledged) progress = true;
+      if (promised) continue;
 
       guard.roundDone();
       tally.rounds++;
@@ -1142,6 +1196,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
             }
             if (diagnostics && kind === "image") diagnostics.drawing = "invoked";
             invoked.add(toolCall.name);
+            if (continuing && diagnostics) diagnostics.promise.acted = true;
             const ran = await runTool(run, toolCall, shutdown, patient ? Math.min(deadline, ceiling) : deadline, kind === "image", { usage: meter.usage(), estimated: meter.estimated() });
             if (ran.abandoned) abandoned.push({ tool: toolCall.name, settled: ran.abandoned });
             if (ran.interrupted !== null) {
