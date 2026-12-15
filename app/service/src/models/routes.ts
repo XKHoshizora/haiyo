@@ -12,7 +12,7 @@ import { OWN_KEY_NOMINAL_MICRO, othersReplyCeilingMicro } from "../metering/othe
 import { abilitiesOf, abilitiesView, modelHints, type Abilities } from "../providers/hints.ts";
 import { requirePrincipal } from "../session.ts";
 import { onShelf } from "../site-models.ts";
-import { providerDefaultContext, sendableLevels } from "./resolve.ts";
+import { providerDefaultContext, sendableLevels, siteAudio } from "./resolve.ts";
 
 const { reportedTools: _reportedTools, ...siteMediaView } = abilitiesView;
 
@@ -81,15 +81,15 @@ const modelsResponse = z.object({
 });
 
 /**
- * What the catalogue says a site model takes and answers with besides what its configuration states (audio and video
+ * What the catalogue says a site model takes and answers with besides what its configuration states (video
  * in; images, video and audio out): of the name it is called by when the catalogue knows that name, else of its id —
  * in both cases only when that is a catalogue model itself, never a name that merely starts with one (`modelHints`) —
  * else nothing. Never `reportedTools`, `vision`, `pdf` or its thinking levels: those are the operator's (`tools`).
  */
-function siteMedia(site: { id: string; model: string }): Omit<Abilities, "reportedTools"> {
+function siteMedia(site: SiteModel): Omit<Abilities, "reportedTools"> {
   const called = modelHints(site.model);
-  const { reportedTools: _tools, ...media } = abilitiesOf(called.known ? called : modelHints(site.id));
-  return media;
+  const { reportedTools: _tools, audioIn: _audio, ...media } = abilitiesOf(called.known ? called : modelHints(site.id));
+  return siteAudio(site) ? { ...media, audioIn: true } : media;
 }
 
 /**

@@ -11,6 +11,7 @@ import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { createAgent, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { CANNED_TEXT, protocolStub, STUB_MODEL, type ProtocolStub } from "./helpers/models.ts";
+import { pick } from "./helpers/catalog.ts";
 import { providerBody } from "./helpers/providers.ts";
 
 /** resolveModel: an Agent's model choice as a callable model, or null when there is none to call. */
@@ -34,6 +35,18 @@ async function agentWith(owner: Actor, over: Record<string, unknown>) {
 }
 
 describe("resolveModel", () => {
+  it("the saved list and the reply agree on whether the selected interface can take audio", async () => {
+    const owner = await signUp(app, "hearing");
+    const model = pick("takes audio", (e) => e.audioIn === true).id;
+    for (const protocol of ["anthropic", "openai_chat", "gemini", "openai_responses"] as const) {
+      const p = (await api(app, owner, "POST", "/api/providers", providerBody({ name: protocol, protocol, models: [{ name: model }] }))).json;
+      const agent = await agentWith(owner, { model: { source: "provider", providerId: p.id, model } });
+      const resolved = await resolveModel(db, config(), agent);
+      const yes = protocol === "gemini" || protocol === "openai_chat";
+      expect([p.models[0].audioIn === true, resolved?.audioIn === true]).toEqual([yes, yes]);
+    }
+  });
+
   it("is null for an Agent without a model", async () => {
     const owner = await signUp(app, "nadia");
     expect(await resolveModel(db, config(), await agentWith(owner, {}))).toBeNull();

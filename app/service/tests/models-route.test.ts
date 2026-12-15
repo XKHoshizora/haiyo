@@ -67,6 +67,9 @@ describe("GET /api/models", () => {
     const paints = pick("answers with images", (e) => e.imageOut === true);
     const siteModels = [
       { ...fast!, id: "omni", model: hears.id },
+      { ...fast!, id: hears.id, model: "unknown-upstream" },
+      { ...fast!, id: "silent", model: hears.id, protocol: "anthropic" as const },
+      { ...fast!, id: "unverified", model: hears.id, tier: "paid" as const },
       { ...thinker!, id: films.id, model: "omni-upstream-name" },
       { ...fast!, id: "painter", model: `somehost/${paints.id}` },
       { ...fast!, id: "audio-video-wording", model: "house-video-audio-1", tools: false },
@@ -79,8 +82,12 @@ describe("GET /api/models", () => {
       const res = await api(able, owner, "GET", "/api/models");
       const base = { label: "Fast", tier: "free", vision: false, pdf: false, reasoning: [], contextTokens: 100000 };
       // (What one reply for others can cost there is the route's other test's: left out here.)
+      const { audioIn: _audio, ...silent } = mediaIn(hears);
       expect(res.json.siteModels.map(({ othersCeiling: _ceiling, ...m }: Record<string, unknown>) => m)).toEqual([
         { ...base, id: "omni", tools: true, ...mediaIn(hears) },
+        { ...base, id: hears.id, tools: true, ...silent },
+        { ...base, id: "silent", tools: true, ...silent },
+        { ...base, id: "unverified", tier: "paid", tools: true, ...silent },
         { id: films.id, label: "Thinker", tier: "paid", vision: true, pdf: true, reasoning: ["low", "medium"], contextTokens: 200000, tools: true, ...mediaIn(films) },
         { ...base, id: "painter", tools: true, ...mediaIn(paints) },
         // What its configuration says stays the operator's: vision, pdf, reasoning and tools are never the catalogue's.

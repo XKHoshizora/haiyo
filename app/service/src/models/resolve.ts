@@ -7,6 +7,7 @@ import { contextByPrefix, modelHints } from "../providers/hints.ts";
 import { effectiveBaseUrl, keyMaySend, modelRoute, type ProviderInterfaces, type RouteBasis, type RoutableModel } from "../providers/interfaces.ts";
 import { listProviders, loadProviderForCall, ProviderKeyUnreadable, providerInterfaces, toolsOf, type ProviderModel } from "../providers/store.ts";
 import { chatModelSlot, siteKey, type WithSiteKeys } from "../site-keys.ts";
+import { takesAudio } from "./audio.ts";
 import type { ModelCall } from "./gateway.ts";
 
 /** An Agent's model, ready to call: where and how, what it can take, and (site models) what it costs. */
@@ -22,6 +23,7 @@ export interface Resolved {
   contextTokens: number;
   vision: boolean;
   pdf: boolean;
+  audioIn?: true;
   /** The levels the model lists, `none` always among them (a provider model's saved list, else its current catalogue or protocol levels). */
   reasoningAllowed: readonly ReasoningLevel[];
   /** The Agent's effective level (`callLevel`): what the call is sent at and its output limit is sized for. */
@@ -118,6 +120,11 @@ export async function modelUsable(q: Queryable, config: RouteConfig, agent: Pick
 const siteUpstream = (id: string): string => `site:${id}`;
 /** The upstream a provider model is called at: its provider, its interface and that interface's address (design §8). */
 const providerUpstream = (providerId: string, via: ModelCall["protocol"], baseUrl: string): string => `provider:${providerId}:${via}@${baseUrl}`;
+
+export const siteAudio = (site: SiteModel) => takesAudio({ ...site, upstreamId: siteUpstream(site.id) }, site.tier === "paid");
+
+export const providerAudio = (id: string, model: string, route: ReturnType<typeof providerRoute>) =>
+  route !== null && takesAudio({ upstreamId: providerUpstream(id, route.via, route.baseUrl), protocol: route.via, model, baseUrl: route.baseUrl });
 
 /**
  * A call's route: the upstream it goes to (`upstreamId`: the site model, or the provider, the interface and its address), the
@@ -393,6 +400,7 @@ export async function resolveForRun(
       contextTokens: site.contextTokens,
       vision: site.vision,
       pdf: site.pdf,
+      ...(siteAudio(site) ? { audioIn: true as const } : {}),
       reasoningAllowed,
       reasoning,
       price: { inputMicroPerToken: site.inputMicroPerToken, outputMicroPerToken: site.outputMicroPerToken },
@@ -453,6 +461,7 @@ export async function resolveForRun(
     contextTokens: window.contextTokens,
     vision: abilities.vision,
     pdf: abilities.pdf,
+    ...(providerAudio(choice.providerId, listed.name, route) ? { audioIn: true as const } : {}),
     reasoningAllowed,
     reasoning,
     providerId: choice.providerId,
