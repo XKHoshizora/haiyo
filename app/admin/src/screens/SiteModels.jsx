@@ -17,6 +17,7 @@ import {
   operationShort,
   replyCostLine,
   shelfLabel,
+  siteSpendLine,
   tierLabel,
 } from "../kit/copy.js";
 import { formatPoints } from "../kit/points.js";
@@ -25,7 +26,7 @@ import { formatPoints } from "../kit/points.js";
  * 站点模型 (docs/design/2026-12-10-admin-site-models-and-prices.md, revision 2): one row per model of the deployment — its name (and id),
  * 免费/付费, the price in and out per million tokens, 上架/下架, and where its values come from (部署配置, or 后台改过 with which ones and
  * 恢复). `GET /api/admin/site-models` answers each model's values in effect, the deployment's own and the back office's entry (null: none).
- * Never a model's route: that stays in the deployment.
+ * Never a model's route: that stays in the deployment. Above them, what the site spent on them today and in the last 7 days (`spent`).
  *
  * 编辑 (`siteModel.set`) sends only the fields that change, with the entry as the page opened it (`expected`): if someone changed it since,
  * the service refuses with 「别人刚改过，请重新打开」 and the list is read again when the dialog closes. The dialog shows each changed field
@@ -201,6 +202,7 @@ export function SiteModelsScreen() {
         <Typography.Title level={4} style={{ margin: 0 }}>站点模型</Typography.Title>
       </Space>
       <Typography.Paragraph type="secondary">{SITE_MODELS_LINE}</Typography.Paragraph>
+      <Typography.Paragraph>{siteSpendLine(list.data.spent)}</Typography.Paragraph>
       <DataTable rowKey="id" columns={columns} dataSource={list.data.models} pagination={false} locale={{ emptyText: "本站的部署配置里还没有模型" }} />
 
       {dialog?.kind === "edit" ? <EditDialog row={dialog.row} onReceipt={reread} onClose={close} /> : null}

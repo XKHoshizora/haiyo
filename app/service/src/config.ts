@@ -1337,6 +1337,17 @@ const envSchema = z.object({
   PROVIDER_KEY_SECRET: z.string().min(32, "PROVIDER_KEY_SECRET must be at least 32 characters"),
   /** JSON array of the models the site offers (see SiteModel); default none. */
   SITE_MODELS: jsonVariable(z.array(siteModelSchema), []),
+  /**
+   * US dollars a site day: operators are warned when what the site spent on its models reaches 80 % and 100 % of it (metering/site-spend.ts).
+   * A warning only, nobody is refused. Unset: none.
+   */
+  SITE_MODELS_WARN_USD_PER_DAY: optionalString.transform((v, ctx) => {
+    if (v === undefined) return null;
+    const usd = /^[0-9]{1,7}(?:\.[0-9]{1,6})?$/.test(v) ? Number(v) : 0;
+    if (usd > 0) return usd;
+    ctx.addIssue({ code: "custom", message: "must be an amount of US dollars above 0, such as 20 or 2.5" });
+    return z.NEVER;
+  }),
   /** In-memory updates of the public catalogue in this process (providers/catalog-refresh.ts). */
   CATALOG_REFRESH: jsonVariable(catalogRefreshSchema, catalogRefreshSchema.parse({})),
   /** The free daily allowance of site-model use, in whole points. */
@@ -1666,6 +1677,8 @@ export interface Config {
   providerKeySecret: string;
   /** The models the site offers. Their upstream keys are read from the variables named by `apiKeyEnv`. */
   siteModels: SiteModel[];
+  /** `SITE_MODELS_WARN_USD_PER_DAY`: what operators are warned by (metering/site-spend.ts); null: no warning. */
+  siteModelsWarnUsdPerDay: number | null;
   /** Free daily allowance of site-model use, in micro-points. */
   freeDailyMicro: bigint;
   /**
@@ -2005,6 +2018,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     admin: adminSettings(e),
     providerKeySecret: e.PROVIDER_KEY_SECRET,
     siteModels: e.SITE_MODELS,
+    siteModelsWarnUsdPerDay: e.SITE_MODELS_WARN_USD_PER_DAY,
     freeDailyMicro: e.FREE_DAILY_POINTS,
     siteTimezone: e.SITE_TIMEZONE,
     agentTiers: e.AGENT_TIERS,

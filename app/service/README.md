@@ -163,6 +163,8 @@ model; default false) and `tools` (whether its replies may be offered tools, Age
 true: every model is given them until it is known not to cope — set `false` for one measured unable; the service never
 changes it, a site model whose upstream refuses tools is only logged, Metrics in the log)), `FREE_DAILY_POINTS` (free
 daily allowance of site-model use, whole points, default 200),
+`SITE_MODELS_WARN_USD_PER_DAY` (US dollars a site day, above 0, such as `20` or `2.5`; default none: operators are warned when what the
+site spent on those models reaches 80 % and 100 % of it, and nobody is refused; Metering, What the site spends on its models),
 `SITE_TIMEZONE` (IANA name whose midnight starts a new accounting day — the day allowances, limits and fuses count by — and
 nothing else; default `UTC`. What a person reads or an Agent is told as "now" is that person's own zone, The account's time
 zone), `AGENT_TIERS` (JSON, Agents allowed per account tier, must
@@ -428,7 +430,7 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `POST /api/admin/commands/:name` | The dispatcher (below): `{operationId, input, reasonCategory, caseRef?}` → `{receipt, replayed, once?}` or `{error, message?, …}` |
 | `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below), as a read (below) |
 | `GET /api/admin/secrets` | `site.secrets`: one row per use the configuration makes of an outside key (Outside services, below) → `{secrets: [{slot, purpose, ordinal, source, last4, updatedAt, sharedWith}]}`; never a key, no field for a variable's name |
-| `GET /api/admin/site-models` | `site.models`: one row per deployment model (站点模型, below) → `{models: [{id, label, tier, inputMicroPerToken, outputMicroPerToken, shelf, deployed, entry}]}`; never a route |
+| `GET /api/admin/site-models` | `site.models`: one row per deployment model (站点模型, below) → `{models: [{id, label, tier, inputMicroPerToken, outputMicroPerToken, shelf, deployed, entry}], spent: {today, days: [{day, usd}], warnUsdPerDay}}`; never a route |
 | `GET /api/admin/people` `?email=` \| `?handle=` \| `?id=` | `people.read`: an exact lookup by exactly one of them (a person, never an Agent) → `{people: [{id, handle, disabled}]}`; audited with its count only |
 | `GET /api/admin/people/:id` | `people.read`: the person page's summary (below); opening it is audited with the person's id |
 | `GET /api/admin/people/:id/ledger` `?before&limit` | `people.read`: 点数流水, newest first, by pages (`limit` 50, at most 100) → `{rows, next}` |
@@ -665,7 +667,9 @@ model out of `GET /api/models` and refuses it as a NEW choice (an Agent created 
 an Agent already on it — its model sent back unchanged — and everything that calls a model go on as before.
 - `GET /api/admin/site-models` (`site.models`): one row per deployment model, in its order — `id`, the values in effect, the
   deployment's own (`deployed`) and the entry (`entry`, null when none). Never a route. The stored entries are read first and
-  the running list rebuilt from them.
+  the running list rebuilt from them. With them `spent` (What the site spends on its models, Metering): `today` and, newest first,
+  each of the last 7 site days that spent anything, in US dollars as decimal strings; `warnUsdPerDay`, the deployment's
+  `SITE_MODELS_WARN_USD_PER_DAY` (null: none).
 - `siteModel.set` `{id, expected, fields}` and `siteModel.clear` `{id, expected}` (`site.models`, `money`: a proof for exactly
   it): `expected` is the model's entry as the page opened it (null: none) — another one committed since refuses 409
   `site_model_changed` (「别人刚改过，请重新打开」) and changes nothing; a model the deployment has not, 400
@@ -1414,6 +1418,8 @@ for an operator to tune the numbers above (and the site's models) from (nothing 
 - `{ "metric": "elsewhere_skipped", "runId" }`, once for each "not here, but elsewhere" lookup skipped because as many as
   may run at once (2) already did (Whispers, `found_elsewhere`): how often an owner gets no whisper for that reason alone
   (nothing of what was asked is logged).
+- `{ "metric": "site_models_spend", "share": 80 | 100, "usdPerDay" }` (WARN), each once a site day: what the site spent on its models
+  has reached that share of `SITE_MODELS_WARN_USD_PER_DAY` (Metering, What the site spends on its models). Nobody is refused.
 - The web search's (Agents and runs, Web search; Metering, A web search's price), only while the site offers it, never
   with a query, an address or a result: `{ "metric": "web_search", "engine", "status", "ms", "results" }` once for each
   engine call; `{ "metric": "web_engine_refused", "engine", "http" }` once for each call the engine refused for the site's
@@ -8202,6 +8208,7 @@ calibrated on the real judgement model (`docs/acceptance/batch2d/calibration.md`
 | `fuse` | `{"perSeconds": 10, "perHour": 30}` (1–3 600, 1–100 000) | At most one proactive reply of an Agent in a group within this many seconds, and this many within an hour |
 | `perGroupHour` | 600 (1–100 000) | Judgements asked for within any hour about one group, at most; beyond, its messages are not judged until the hour slides on |
 | `perSenderHour` | 300 (1–100 000) | The same about the messages of one sender, in all groups together, so no account can use up the site's `dailyLimit` |
+| `judgeShare` | 0.25 (0–1) | The judgements that ask whether an Agent volunteers a reply are held, all groups' together, to this share of `JUDGE.dailyLimit` (10 000 of 40 000): what errands' (0.3), friend chats' (0.2) and memory's (0.25) shares leave of it, so that however much is said in groups the privacy guards still have theirs. Past it no Agent volunteers until the next site day; whoever calls one is answered as ever, and Agents that only listen are still asked |
 
 `MEMORY`, JSON, every field optional (unset, empty or `{}`: every default; an unknown key or a value out of range stops the
 start, naming it): the numbers an Agent's memory is tuned by (`config.memory`). Sizes are in weight (How memory is measured), times in
@@ -8210,7 +8217,6 @@ milliseconds.
 | Field | Default (range) | What it does |
 |---|---|---|
 | `model` | none (a site model's `id`) | The site model memory calls use; none: the cheapest free-tier site model (Memory calls) |
-| `judgeShare` | 0.25 (0–1) | The judgements that ask whether an Agent volunteers a reply are held, all groups' together, to this share of `JUDGE.dailyLimit` (10 000 of 40 000): what errands' (0.3), friend chats' (0.2) and memory's (0.25) shares leave of it, so that however much is said in groups the privacy guards still have theirs. Past it no Agent volunteers until the next site day; whoever calls one is answered as ever, and Agents that only listen are still asked |
 | `roomOwner`, `roomSelf`, `roomHearsay` | 2000, 3000, 2000 (1–3000: the database guards a note at 9000 characters) | What the notes about the owner, an Agent's own notes and what it heard may hold, at most, in weight |
 | `modelEntryMax` | 200 (1–200) | The longest an entry a model wrote is, in weight (every model-written note, in a review, a dream, hearsay and a conversion, and every item of a rolling summary, is held to it; the database guard of 600 characters on hearsay covers 200 weight) |
 | `quietMs`, `maxReplies` | 600 000 (1–86 400 000), 8 (1–1 000) | A review of an Agent's own conversation runs after this much quiet, or this many replies since the last |
@@ -8331,6 +8337,7 @@ are checked in the order of the table.
 | The message called an Agent, its stored mentions name one, or it asked one it could not name (`asks_agent`); a message (anyone's, an Agent's included) came after it, a halt, or the group was closed before it was decided; it already led to a proactive reply; no Agent of the group is an option (`proactive` off, paused, deleted, without a model, joined at or after the message, or a block between its owner and the sender); no line of the transcript to show | nothing |
 | Agents were halted at or after the message (`POST …/agents/halt`): no message from before a halt is judged; a person's next message is, as usual | nothing |
 | The site's judgements of the site day have reached `dailyLimit` | `judge_daily_limit`, once per process and site day |
+| Those about unasked replies have reached `judgeShare` of `dailyLimit` | `judge_unasked_share`, once per process and site day |
 | The judgement failed: every channel erred, timed out, answered a status other than 200, or a body that is not `{"answers": {…}}` | `judge_failed`, with why |
 | `pick` unanswered, without a probability (a number from 0 to 1) for one of its options, or its probabilities over the options asked adding up to less than 0.9 or more than 1.1 | `judge_partial` (quiet answers still apply) |
 | The winner's probability is under the lowest threshold there is | `under_threshold` (debug), and no transaction |
@@ -8339,7 +8346,6 @@ are checked in the order of the table.
 | The winner's probability is under its threshold now | `under_threshold` (debug) |
 | A reply of the winner is queued or running in the group, in any lane, or calls wait there for one (nothing passes the head): a proactive reply is never folded into one | `active_run` |
 
-| Those about unasked replies have reached `judgeShare` of `dailyLimit` | `judge_unasked_share`, once per process and site day |
 | The fuse: a proactive reply of the winner in the group within `fuse.perSeconds`, or `fuse.perHour` of them within the hour | `fuse` |
 | Others' use of its owner's Agents today has reached the owner's number (Agents and runs, The owner's number for others' use): the measure admission asks (`othersReached` before the judgement, `othersAdmissible` under the owner's account lock after it) | `budget` |
 | Its owner has started `AGENT_OTHERS_RUNS_PER_MINUTE` replies in the last minute outside their own lane (proactive replies count with others' calls, Rate limits; checked under the owner's `accounts` row, the lock order's last) | `owner_minute` |
@@ -8474,6 +8480,8 @@ at `info`, so the two `debug` lines show only when the level is lowered.
   or one account: someone writing a great deal (or a script).
 - `{ "metric": "judge_daily_limit" }` (info), once per process and site day: `dailyLimit` is reached, and until the next
   site day nobody replies unasked.
+- `{ "metric": "judge_unasked_share" }` (info), once per process and site day: the judgements about unasked replies have reached
+  `judgeShare` of `dailyLimit`, and until the next site day nobody replies unasked.
 - A decision that fails for the service's own reasons (the database) is logged at `error` with the group's id, and
   nobody replies to that message. The replies themselves are in `run_wait_ms` (Rate limits, Metrics in the log) with
   lane `proactive`.
@@ -8482,8 +8490,6 @@ at `info`, so the two `debug` lines show only when the level is lowered.
 
 Spec 6.3 and 6.4. A model call is a reply of an Agent, a persona draft (`POST /api/agents/draft-persona`) or a memory
 call (below): all are runs, admitted, held and settled alike (`admit.ts`, `settle.ts`; prices in `prices.ts`, estimates and the hold's bound in `tokens.ts`). A call on a
-- `{ "metric": "judge_unasked_share" }` (info), once per process and site day: the judgements about unasked replies have reached
-  `judgeShare` of `dailyLimit`, and until the next site day nobody replies unasked.
 provider model costs nothing and needs no points (it is still recorded). A call on a site model is admitted before it
 starts and settled when it ends, each in one transaction under the owner's `accounts` row lock (after the run's row), and
 never with a transaction open across the call.
@@ -8780,6 +8786,17 @@ sums what was charged, counts a search once it is settled,
 on site and provider models alike; `GET /api/usage` shows them as their own line (`recentWeb`). Only a settlement on our own failure (`busy`, the
 reply could not be stored) forgives the searches that answered too, as it forgives everything; their count stands. A reply that made none
 is settled exactly as before.
+
+**What the site spends on its models** (`src/metering/site-spend.ts`; `tests/site-spend.test.ts`). A day's free allowances, the memory
+allowances and what is forgiven are the site's money, and their sum grows with the number of accounts. `siteModelSpend` sums what was
+really spent: each site day's `usage_records` of source `site` — replies, memory calls and rolling summaries, persona drafts — at their
+true cost (`cost_micro` less their searches' `web_micro`), whoever paid, at one point to $0.001 of the upstream's list price. Nothing of it is
+an estimate: a call under way is counted once it has settled. Searches, pictures and the judgement model are not in it (each has its own
+figure: `web_search_days`, `image_days`, `judge_usage`), nor are calls on people's own keys. Operators read it on 站点模型 (`spent`), and
+with `SITE_MODELS_WARN_USD_PER_DAY` set they are warned as the two fuses warn: `{ "metric": "site_models_spend", "share": 80 | 100,
+"usdPerDay" }` (WARN), each once a site day (and again after a restart), read once a minute with the stale-run sweep — one indexed read of
+the day's records, none without the number. It is no fuse: nobody is ever refused because of it, since that would stop people who still
+have some of their own free amount (the product owner, 2026-12-16).
 
 **The memory allowance** (`MEMORY.freeDailyPoints`, default 20 whole points per owner and site day, 0: none; migration
 `038_memory_allowance.sql`). What an owner's Agents' memory does in the background (reviews, hearsay, dreams, language

@@ -120,6 +120,16 @@ export const JUDGE_TEST_COST = "测试判断模型用的密钥时，会真的问
  * changed over the deployment's own values. Prices are points per million tokens (the service's micro-points per token).
  */
 export const SITE_MODELS_LINE = "保存后从下一条回复起生效；已经开始的回复仍按开始时的价格结算。价格是每百万 token 多少点。";
+/**
+ * What the site itself spent on these models, worked out at the prices on the page (one point is $0.001 of the vendor's list price).
+ * `spent`: the service's (app/service/src/admin/reads/routes.ts), US dollars as decimal strings.
+ */
+export function siteSpendLine(spent) {
+  const usd = (n) => (n > 0 && n < 0.01 ? "不到 $0.01" : `$${n.toFixed(2)}`);
+  const week = spent.days.reduce((sum, d) => sum + Number(d.usd), 0);
+  const warn = spent.warnUsdPerDay === null ? "" : `一天花到 $${spent.warnUsdPerDay} 的 80% 和 100% 时，服务日志里各提醒一次，不影响任何人使用。`;
+  return `本站今天在这些模型上花了 ${usd(Number(spent.today))}，最近 7 天 ${usd(week)}（按下面的价格折算，1 点是 $0.001；不含联网搜索和画图）。${warn}`;
+}
 /** What 下架 does, under its switch. */
 export const OFF_SHELF_HINT = "下架后，新建 Agent 或更换模型时看不到它；已经在用它的 Agent 照常回复。";
 /** 恢复, said as it is (the design's words). */
