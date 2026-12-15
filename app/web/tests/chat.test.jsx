@@ -157,8 +157,8 @@ describe("conversation list", () => {
     expect(document.querySelector(".composer").textContent).not.toMatch(/Agent|主人/);
     expect(screen.getByRole("button", { name: "@ 会话成员" })).toBeTruthy();
     const side = document.querySelector(".side-col");
-    expect(within(side).getByText("发言成员")).toBeTruthy();
-    expect(within(side).getByText("谁能看")).toBeTruthy();
+    expect(within(side).getByText("群成员")).toBeTruthy();
+    expect(within(side).getByText("谁能看到这里的消息")).toBeTruthy();
     expect(within(side).getByRole("button", { name: "打开群资料" })).toBeTruthy();
   });
 });

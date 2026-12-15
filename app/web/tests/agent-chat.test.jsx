@@ -1568,7 +1568,11 @@ describe("a new topic", () => {
     await openDetails();
     const side = document.querySelector(".side-col");
     expect(side.textContent).not.toMatch(/任务|设备|好友|拉黑/);
-    expect(side.textContent).toContain("不随关系获得对方的其他会话");
+    // (In words a person who never read the design understands: what the Agent cannot see, by its name.)
+    expect(side.textContent).toContain("小助手看不到小助手不在的会话");
+    expect(side.textContent).not.toMatch(/不随关系获得|发言成员/);
+    expect(within(side).getByRole("heading", { name: "成员" })).toBeTruthy();
+    expect(side.textContent).toContain("谁能看到这里的消息");
     expect(side.textContent).not.toMatch(/文件夹|电脑/);
     await click(within(side).getByRole("button", { name: "管理这个 Agent" }));
     expect(document.querySelector(".main-col .eyebrow").textContent).toBe("我的 Agent");

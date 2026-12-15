@@ -371,13 +371,13 @@ for (const [size, viewport, options] of [["402x874", { width: 402, height: 874 }
     expect(wide.h).toBeLessThanOrEqual(24);
     expect(wide.head).toBe(true);
     await shot(page, `f6-group-header-888-${size}`);
-    // Both member views: the side panel (会话资料 > 发言成员, where there is one) and the full page (群资料 > 群成员): nobody is labelled a person;
+    // Both member views: the side panel (会话资料 > 群成员, where there is one) and the full page (群资料 > 群成员): nobody is labelled a person;
     // the Agent keeps its tag and its owner, the creator her tag.
     const pane = chatPane(page, title);
     const panelButton = pane.getByRole("button", { name: "会话资料" });
     if (await panelButton.count()) {
       await panelButton.first().click();
-      await expect(page.getByRole("heading", { name: "发言成员" })).toBeVisible();
+      await expect(page.locator(".side").getByRole("heading", { name: "群成员" })).toBeVisible();
       await expect(page.locator("body")).not.toContainText("真人");
       await expect(page.getByText("主人：").first()).toBeVisible();
       await shot(page, `f6-details-panel-${size}`);

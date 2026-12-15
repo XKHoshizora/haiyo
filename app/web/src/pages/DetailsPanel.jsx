@@ -16,8 +16,11 @@ import { RealNameLine, RemarkRow } from "./RemarkRow.jsx";
 import { ME } from "../data/identities.js";
 import { X } from "../icons.js";
 
-/** What my Agent does not get from its conversation with me. */
-const AGENT_NOT_GRANTED = "对方的其他会话";
+/**
+ * What my Agent does not get from its conversation with me, in words for someone who never read the design (the owner's ruling,
+ * 2026-12-16; it read 「不随关系获得 · 对方的其他会话」): the Agent sees the conversations it is in, no others.
+ */
+const agentNotGranted = (name) => [`${name}看不到`, `${name}不在的会话`];
 
 /** One switch for every kind of conversation. A saved change comes back through the same private
  * refresh as one made on another device. Keep the old choice if the request did not reach the service. */
@@ -95,7 +98,8 @@ export function DetailsPanel({ conv }) {
         {named && <RemarkRow id={named} />}
         <MuteSwitch key={conv.id} conv={conv} />
 
-        <h3>{conv.social?.kind === "group" ? "群成员" : "发言成员"}</h3>
+        {/* (A group's members, or the two of a conversation: 「发言成员」 named the design's speakers, a word nobody else uses.) */}
+        <h3>{group || conv.social?.kind === "group" ? "群成员" : "成员"}</h3>
         <ul className="side-list">
           {conv.members.map((id) => {
             const mark = markOf(id);
@@ -133,10 +137,10 @@ export function DetailsPanel({ conv }) {
         <KV
           rows={[
             [
-              "谁能看",
+              "谁能看到这里的消息",
               conv.memberRoles.map(({ id }) => (isAgent(state, id) ? `${nameOf(state, id)}（Agent${markOf(id) ? ` · ${markOf(id)}` : ""}）` : nameOf(state, id))).join("、"),
             ],
-            ...(agentChat ? [["不随关系获得", AGENT_NOT_GRANTED]] : []),
+            ...(agentChat ? [agentNotGranted(nameOf(state, conv.agentId))] : []),
             ...modelRow,
           ]}
         />
