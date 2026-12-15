@@ -1595,6 +1595,27 @@ describe("a picture's status (pictures in chat): once a picture is stored the ru
     expect(fake.acks.length).toBe(0);
   });
 
+  it("posts the first draft's words alone when the correction fails after starting to speak", async () => {
+    const fake = drawing(async () => stored);
+    const gateway = scriptedGateway()
+      .reply(`first${copied}`, { reasoning: "before", usage: U(120, 10) })
+      .fail("provider_unavailable", { status: 503, afterText: "partial", afterReasoning: "after", usage: U(150, 5) });
+    await runOn(fake, gateway);
+    expect(fake.posted.length).toBe(1);
+    const answer = fake.posted[0]!;
+    expect(answer.text === "first" && answer.reasoning === "before" && !answer.truncated).toBe(true);
+    expect(fake.finished[0]?.usage).toEqual(U(270, 15));
+    expect(finishedAs(fake)).toEqual([{ status: "done" }]);
+    expect(gateway.calls.length).toBe(2);
+  });
+
+  it("keeps the first answer if the corrective stream ends without a finish", async () => {
+    const fake = drawing(async () => stored);
+    await runOn(fake, scriptedGateway().reply(`first${copied}`).cut("partial"));
+    expect(fake.posted.length === 1 && fake.posted[0]?.text === "first").toBe(true);
+    expect(finishedAs(fake)).toEqual([{ status: "done" }]);
+  });
+
   /** What the picture tool answers when it stored a picture (port-impl.ts `tool`: the outcome carries it), and when it did not. */
   const stored: ToolOutcome = { output: { picture: "〔f1〕", note: "图已画好。" }, carries: true };
 

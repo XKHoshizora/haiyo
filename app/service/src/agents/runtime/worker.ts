@@ -883,7 +883,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     let stepsTokens = 0;
     // The correction belongs to just the next request, and only once in the run. The result of a tool that
     // really ran (even a refusal) stands: a copied label must never order the same work a second time.
-    let correction: { step: number; system: string } | null = null;
+    let correction: { step: number; system: string; first: Round; text: string; reasoning: string } | null = null;
     const invoked = new Set<string>();
     const tally = { rounds: 0, calls: 0, ran: 0, repeats: 0, over: 0, garbled: 0, failed: 0, plain: false };
     const diagnostics = prepared.diagnostics?.record;
@@ -955,11 +955,12 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       }
       // The model is called again: no tool is running.
       quiet();
+      const redraft = !plain && correction?.step === steps.length ? correction : null;
       const request: Omit<ModelCall, "signal"> = plain
         ? ordinary
         : {
             ...prepared.call,
-            ...(correction?.step === steps.length ? { system: correction.system } : {}),
+            ...(redraft ? { system: redraft.system } : {}),
             ...(forced !== null ? { system: withFinalLine(prepared.call.system, FINAL_LINES[forced]), toolChoice: "none" as const } : {}),
             tools,
             ...(steps.length > 0 ? { steps: [...steps] } : {}),
@@ -1012,9 +1013,21 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       const input = plain
         ? prepared.inputChars
         : prepared.inputChars + estimateTokens(toolsText + (steps.length > 0 ? JSON.stringify(steps) : "") + request.system.slice(prepared.call.system.length), bounds.ratio);
+      // A failed round counts only what its upstream reported, even if we still have an answer to post.
+      if (round.failure !== null && finished?.usage) meter.add(finished.usage, input, 0);
+      // A correction can improve an answer, but a refusal or a broken stream must not cost the owner the
+      // answer already written. Only that very call can fall back: after a tool ran, the first draft would
+      // precede its result. Keep the original finish and the steps it saw, discard any half of the new draft,
+      // and let the ordinary post replace what was streamed. A stop, a time limit and shutdown stand as usual.
+      if (redraft && round.why === null && (round.failure !== null || finished === null) && hasVisibleText(redraft.text)) {
+        out.restart();
+        out.text = redraft.text;
+        out.reasoning = redraft.reasoning;
+        ending = { last: redraft.first };
+        trace = traces.slice(0, carried).flat();
+        break;
+      }
       if (round.failure !== null) {
-        // A failed round counts only what its upstream reported.
-        if (finished?.usage) meter.add(finished.usage, input, 0);
         // A later round the upstream refused (400, 422: something in the rounds it will not take, which nothing of ours can
         // mend): once, the reply is asked for as one that offers no tools, from the conversation alone, its cost held first.
         // Not a refusal of the model on its interface (`model_refused`, design §7): no request of it would be served.
@@ -1061,7 +1074,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
           const system = withFinalLine(prepared.call.system, fact);
           const next = holdTokens([system, ...texts, toolsText, ...(steps.length ? [JSON.stringify(steps)] : [])], bounds.contextTokens, prepared.call.maxOutputTokens);
           if (await extend(next + TOOL_PREAMBLE_TOKENS, "redraft") === "ok") {
-            correction = { step: steps.length, system };
+            correction = { step: steps.length, system, first: round, text: withoutDeliveryLabels(cleanModelText(out.text)), reasoning: cleanModelText(out.reasoning) };
             // An acknowledgement's message takes the place of what the owner has already seen. Here no
             // message is posted. Drop the unsent pieces and tell the same sockets, in order with the
             // pieces already sent, to forget this draft before any of the next one reaches them.
