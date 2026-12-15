@@ -949,6 +949,26 @@ function withChatFields(
   return changed ? { ...init, body: JSON.stringify(body) } : init;
 }
 
+/**
+ * The SDK has separate tool and user messages. Gemini uses a user turn for both. Only here, after conversion,
+ * can the function responses share their parts array with the owner's next words and files. A picture can be
+ * the entire answer: no model words come between the responses and that next question. Keep every response
+ * first, in the order of its calls, and leave an already alternating history byte for byte as it was.
+ */
+function geminiReplayFetch(fetch: typeof globalThis.fetch): typeof globalThis.fetch {
+  return ((input: string | URL | Request, init?: RequestInit) => {
+    if (typeof init?.body !== "string") return fetch(input, init);
+    const body = JSON.parse(init.body) as { contents: Array<{ role: string; parts: unknown[] }> };
+    const turns: typeof body.contents = [];
+    for (const turn of body.contents) {
+      const last = turns.at(-1);
+      if (turn.role === "user" && last?.role === "user") last.parts.push(...turn.parts);
+      else turns.push(turn);
+    }
+    return fetch(input, turns.length === body.contents.length ? init : { ...init, body: JSON.stringify({ ...body, contents: turns }) });
+  }) as typeof globalThis.fetch;
+}
+
 /** `attempt`'s events: its finish also says how many reasoning tokens the upstream reported (0: none). */
 type AttemptEvent =
   | Exclude<ModelEvent, { type: "finish" } | { type: "replay_lowered" }>
@@ -1090,8 +1110,9 @@ async function* attempt(call: ModelCall, fetch: typeof globalThis.fetch, left: R
   try {
     // An earlier reply's calls, as the wire names them: none of this answer's rounds (`withChatFields`).
     const replayed = new Set(native ? call.messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "tool-call" ? [replayWireId(call.protocol, p.id)] : []))) : []);
+    const send = tap ? chatFetch(fetch, tap, thinking, chatRounds(call.steps), replayed) : native && call.protocol === "gemini" ? geminiReplayFetch(fetch) : fetch;
     const result = streamText({
-      model: languageModel(call, tap ? chatFetch(fetch, tap, thinking, chatRounds(call.steps), replayed) : fetch),
+      model: languageModel(call, send),
       ...(system === "" ? {} : { instructions: system }),
       messages: [...toModelMessages(call.messages, native && tools !== undefined ? call.protocol : null), ...stepMessages(call.steps ?? [])],
       // A choice only with tools, and `none` only: `auto` is what the SDK sends when none is given.

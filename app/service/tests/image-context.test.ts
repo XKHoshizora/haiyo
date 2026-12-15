@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { REAL_REPLIES } from "../src/agents/replay.ts";
 import { GENERATE_IMAGE } from "../src/agents/tools/image.ts";
 import type { ImageEngine } from "../src/images/engine.ts";
 import { SEND_FILE } from "../src/agents/tools/send-file-words.ts";
@@ -36,6 +37,27 @@ const say = async (who: Actor, conv: string, text: string) => {
 const partsOf = (call: ModelCall) => call.messages.flatMap((m) => m.parts.map((p) => ({ role: m.role, ...(p as { type: string; text?: string }) })));
 const resultsOf = (call: ModelCall, name: string) =>
   call.messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "tool-result" && p.name === name ? [p.output as Record<string, unknown>] : [])));
+const drawingsOf = (call: ModelCall) =>
+  call.messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "tool-call" && p.name === GENERATE_IMAGE ? [p.input] : [])));
+const recordsOf = (call: ModelCall) =>
+  partsOf(call).filter((p) => p.role === "user" && p.text?.includes("系统记录")).map((p) => p.text!).join("\n");
+
+/**
+ * Compare the arguments as bytes, including escapes and order. A successful protocol round trip would also work with
+ * an invented input. That was enough to teach a real model to ask for a picture of the stand-in sentence itself.
+ */
+function argumentsOf(protocol: Protocol, body: any): string[] {
+  switch (protocol) {
+    case "openai_chat":
+      return body.messages.flatMap((m: any) => (m.tool_calls ?? []).map((c: any) => c.function.arguments));
+    case "openai_responses":
+      return body.input.filter((c: any) => c.type === "function_call").map((c: any) => c.arguments);
+    case "anthropic":
+      return body.messages.flatMap((m: any) => Array.isArray(m.content) ? m.content.filter((p: any) => p.type === "tool_use").map((p: any) => JSON.stringify(p.input)) : []);
+    case "gemini":
+      return body.contents.flatMap((m: any) => m.parts.flatMap((p: any) => p.functionCall ? [JSON.stringify(p.functionCall.args)] : []));
+  }
+}
 
 let stub: ProtocolStub;
 beforeAll(async () => {
@@ -62,6 +84,7 @@ async function wire(later: ModelCall, protocol: Protocol, how: "native" | "refus
   const turns = body.messages ?? body.input ?? body.contents!;
   const items = turns.map((t) => JSON.stringify(t));
   return {
+    inputs: argumentsOf(protocol, body),
     spoken: turns.filter((t) => t.role === "assistant" || t.role === "model").map((t) => JSON.stringify(t)).join(""),
     results: items.filter((t) => /"role":"tool"|"function_call_output"|"tool_result"|"functionResponse"/.test(t)),
     calls: items.filter((t) => /"tool_calls"|"function_call"|"tool_use"|"functionCall"/.test(t)),
@@ -70,14 +93,60 @@ async function wire(later: ModelCall, protocol: Protocol, how: "native" | "refus
 }
 
 describe("pictures and written files in the protocol's own turns", () => {
+  it("keeps the paired calls in order when the same round also wrote a file and refused a lookup", async () => {
+    const owner = await signUp(app, "ic_mixed");
+    await grant(db, owner.id, 100_000_000n);
+    const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" } });
+    const conv = agent.conversationId as string;
+    await say(owner, conv, "画张图，附上说明");
+    const input = { prompt: "morning" };
+    gateway.callTools([
+      { name: GENERATE_IMAGE, input },
+      { name: SEND_FILE, input: { name: "brief.txt", content: "abcde" } },
+      { name: "search_messages", input: { query: "x" } },
+      { name: "current_time", input: {} },
+    ]).reply("好了。");
+    await app.agentWorker.runOnce();
+    await say(owner, conv, "刚才做了什么？");
+    gateway.reply("画了图，写了说明。");
+    await app.agentWorker.runOnce();
+    const later = gateway.calls.at(-1)!;
+    const records = recordsOf(later);
+    expect(records.includes("brief.txt") && records.includes("〔f2〕") && records.includes("search_messages")).toBe(true);
+    const at = later.messages.findIndex((m) => m.parts.some((p) => p.type === "tool-call"));
+    const calls = later.messages[at]!.parts.flatMap((p) => p.type === "tool-call" ? [p] : []);
+    const results = later.messages[at + 1]!.parts.flatMap((p) => p.type === "tool-result" ? [p] : []);
+    expect(calls.map((p) => p.name)).toEqual([GENERATE_IMAGE, "current_time"]);
+    expect(results.map((p) => p.id)).toEqual(calls.map((p) => p.id));
+    for (const protocol of PROTOCOLS) {
+      const sent = await wire(later, protocol, "native");
+      expect(JSON.stringify(sent.inputs) === JSON.stringify([JSON.stringify(input), "{}"])).toBe(true);
+      expect(sent.all.includes("brief.txt") && !sent.spoken.includes("brief.txt") && !/abcde|内容不在这里|query/.test(sent.all)).toBe(true);
+      expect(sent.results.join("").includes("〔f1〕")).toBe(true);
+    }
+    // The post still names the written file after its attachment goes. A number then would be
+    // an invitation to read a file this request cannot read. The drawing is still available.
+    expect((await db.query(
+      "delete from attachments where not inline and message_id in (select id from messages where conversation_id = $1)",
+      [conv],
+    )).rowCount).toBe(1);
+    await say(owner, conv, "再看看");
+    gateway.reply("好。");
+    await app.agentWorker.runOnce();
+    const after = gateway.calls.at(-1)!;
+    expect(resultsOf(after, GENERATE_IMAGE)[0]?.picture === "〔f1〕").toBe(true);
+    expect(recordsOf(after).includes("brief.txt") && !recordsOf(after).includes("〔f2〕")).toBe(true);
+  });
+
   for (const protocol of PROTOCOLS) {
-    it(`${protocol} shows the tools once, keeps the facts when replay is refused and forgets the number of a removed drawing`, async () => {
+    it(`${protocol} shows just the drawing as a call, keeps the facts when replay is refused and forgets the number of a removed drawing`, async () => {
       const owner = await signUp(app, "ic_wire");
       await grant(db, owner.id, 100_000_000n);
       const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" } });
       const conv = agent.conversationId as string;
       await say(owner, conv, "画一张");
-      gateway.callTools([{ name: GENERATE_IMAGE, input: { prompt: "unrecorded-prompt" } }]).reply("第一回");
+      const prompt = "draw-private-水彩\n" + "山间的雨".repeat(40);
+      gateway.callTools([{ name: GENERATE_IMAGE, input: { prompt } }]).reply("第一回");
       await app.agentWorker.runOnce();
       await say(owner, conv, "写两份");
       gateway.callTools(["a.txt", "b.txt"].map((name) => ({ name: SEND_FILE, input: { name, content: "unrecorded-content" } }))).reply("第二回");
@@ -89,19 +158,28 @@ describe("pictures and written files in the protocol's own turns", () => {
         return gateway.calls.at(-1)!;
       };
       const first = await later();
+      const { rows } = await db.query<{ calls: Array<{ input: unknown }> }>(
+        "select body -> 'toolCalls' as calls from messages where conversation_id = $1 and body ? 'toolCalls' order by seq",
+        [conv],
+      );
+      const stored = rows.flatMap((row) => row.calls.flatMap((c) => c.input === undefined ? [] : [JSON.stringify(c.input)]));
+      expect(stored.length === 1 && stored[0] === JSON.stringify({ prompt })).toBe(true);
+      const records = recordsOf(first);
+      expect(["a.txt", "b.txt", "〔f2〕", "〔f3〕"].every((word) => records.includes(word))).toBe(true);
       for (const how of ["native", "refused", "plain"] as const) {
         const w = await wire(first, protocol, how);
         expect(/\[图片|\[你发的文件|unrecorded-/.test(w.all)).toBe(false);
         expect(w.spoken.includes("第一回") && w.spoken.includes("第二回") && !w.spoken.includes("〔f")).toBe(true);
         for (const ref of ["〔f1〕", "〔f2〕", "〔f3〕"]) expect(w.all.includes(ref)).toBe(true);
         if (how === "native") {
-          // The drawing's prompt was never stored: no call is invented for it (a model copied an invented prompt and got a
-          // picture of that sentence). Its number is stated on the input side. The files' calls were kept and are shown.
-          expect(w.calls.join("").split(GENERATE_IMAGE)).toHaveLength(1);
-          expect(w.calls.join("").split(SEND_FILE)).toHaveLength(3);
-          for (const ref of ["〔f2〕", "〔f3〕"]) expect(w.results.some((r) => r.includes(ref))).toBe(true);
+          expect(w.inputs.length === stored.length && w.inputs.every((input, i) => Buffer.from(input).equals(Buffer.from(stored[i]!)))).toBe(true);
+          expect(w.calls.join("").split(GENERATE_IMAGE).length).toBe(2);
+          expect(w.calls.join("").includes(SEND_FILE) || w.all.includes("内容不在这里")).toBe(false);
+          expect(w.results.some((r) => r.includes("〔f1〕") && r.includes("画一张"))).toBe(true);
+          for (const ref of ["〔f2〕", "〔f3〕"]) expect(w.results.some((r) => r.includes(ref))).toBe(false);
         } else {
           expect(w.calls.length + w.results.length).toBe(0);
+          expect(w.all.includes("系统记录") && w.all.includes("画一张") && !w.all.includes("draw-private-")).toBe(true);
         }
       }
       const again = await later();
@@ -110,6 +188,7 @@ describe("pictures and written files in the protocol's own turns", () => {
       expect((await db.query("delete from attachments where id in (select attachment_id from image_generations where conversation_id = $1)", [conv])).rowCount).toBe(1);
       const gone = await wire(await later(), protocol, "native");
       expect(gone.calls.some((t) => t.includes(GENERATE_IMAGE))).toBe(false);
+      expect(gone.all.includes("图片已不可用") && !gone.all.includes("draw-private-")).toBe(true);
       expect(gone.all.includes("第一回") && !gone.all.includes("[图片") && !gone.all.includes("〔f3〕")).toBe(true);
     });
   }
@@ -154,16 +233,13 @@ describe("the Agent's earlier picture in a later turn", () => {
       expect(parts.some((p) => p.type === "image")).toBe(false);
       const mine = parts.filter((p) => p.role === "assistant" && p.type === "text").map((p) => p.text ?? "");
       expect(mine.length === 1 && !mine[0]!.includes("[图片")).toBe(true);
-      // No call is shown for it (its prompt was never stored, and an invented one gets copied): the number and the
-      // owner's words are stated on the input side.
-      expect(resultsOf(later, GENERATE_IMAGE)).toHaveLength(0);
-      const said = parts.filter((p) => p.role === "user" && p.type === "text").map((p) => p.text ?? "").join("\n");
-      expect(said.includes("〔f1〕") && said.includes("画一只淋雨的橘猫，要水彩的")).toBe(true);
-      // Never the bare label, never the file's name, never the description that was sent to the vendor.
+      const results = resultsOf(later, GENERATE_IMAGE);
+      expect(results.length === 1 && results[0]!.picture === "〔f1〕" && results[0]!.subject === "画一只淋雨的橘猫，要水彩的").toBe(true);
+      expect(recordsOf(later) === "").toBe(true);
+      // The description appears once, in the call alone.
       const all = JSON.stringify(later.messages) + later.system;
-      expect(all).not.toContain("[图片]");
-      expect(all).not.toContain("图片.webp");
-      expect(all).not.toContain("SECRET-PROMPT");
+      expect(all.includes("[图片]") || all.includes("图片.webp")).toBe(false);
+      expect(all.split("SECRET-PROMPT").length === 2 && JSON.stringify(drawingsOf(later)).includes("SECRET-PROMPT")).toBe(true);
     });
   }
 
@@ -192,12 +268,14 @@ describe("the Agent's earlier picture in a later turn", () => {
     await app.agentWorker.runOnce();
     const call = gateway.calls.at(-1)!;
     const all = JSON.stringify(call.messages);
-    expect(all).not.toContain("小橘子");
+    expect((await db.query("select 1 from messages where conversation_id = $1 and (body ? 'toolCalls' or body::text like '%an orange cat%')", [g])).rowCount).toBe(0);
+    expect(drawingsOf(call).length === 0 && recordsOf(call).includes("〔f1〕")).toBe(true);
+    expect(all.includes("小橘子") || all.includes("an orange cat")).toBe(false);
     expect(all.includes("〔f1〕") && !all.includes("[图片")).toBe(true);
     expect(partsOf(call).some((p) => p.role === "assistant" && p.text?.includes("〔f1〕"))).toBe(false);
   });
 
-  it("a picture alone is stated on the input side, without an invented call or an empty assistant turn", async () => {
+  it("a finished reply with only a picture returns its call without an empty assistant turn, and losing the trace leaves only the record", async () => {
     const owner = await signUp(app, "ic_alone");
     const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" }, persona: "简短地回答。" });
     const conv = agent.conversationId as string;
@@ -209,9 +287,38 @@ describe("the Agent's earlier picture in a later turn", () => {
     gateway.reply("谢谢。");
     await app.agentWorker.runOnce();
     const later = gateway.calls.at(-1)!;
-    expect(resultsOf(later, GENERATE_IMAGE)).toHaveLength(0);
-    expect(partsOf(later).some((p) => p.role === "user" && p.type === "text" && (p.text ?? "").includes("〔f1〕"))).toBe(true);
+    expect(drawingsOf(later).length).toBe(1);
+    expect(resultsOf(later, GENERATE_IMAGE)[0]?.picture === "〔f1〕").toBe(true);
     expect(later.messages.every((m) => m.parts.length > 0)).toBe(true);
     expect(partsOf(later).some((p) => p.role === "assistant" && p.type === "text")).toBe(false);
+    // The same post before descriptions were kept. Nothing can infer its prompt from the owner's words.
+    expect((await db.query("update messages set body = body - 'toolCalls' where conversation_id = $1 and body ? 'toolCalls'", [conv])).rowCount).toBe(1);
+    await say(owner, conv, "再说说");
+    gateway.reply("好。");
+    await app.agentWorker.runOnce();
+    const old = gateway.calls.at(-1)!;
+    expect(drawingsOf(old).length + resultsOf(old, GENERATE_IMAGE).length).toBe(0);
+    expect(recordsOf(old).includes("〔f1〕") && recordsOf(old).includes("画一只猫") && !JSON.stringify(old.messages).includes("a cat")).toBe(true);
+  });
+
+  it("shows the newest drawings with their exact calls and keeps the older one's number on the input side", async () => {
+    const owner = await signUp(app, "ic_recent");
+    await grant(db, owner.id, 100_000_000n);
+    const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" } });
+    const conv = agent.conversationId as string;
+    const inputs = Array.from({ length: REAL_REPLIES + 1 }, (_, i) => ({ prompt: `draw-number-${i}` }));
+    for (const input of inputs) {
+      await say(owner, conv, "再画一张");
+      gateway.callTools([{ name: GENERATE_IMAGE, input }]).reply("好了。");
+      await app.agentWorker.runOnce();
+    }
+    await say(owner, conv, "接着说");
+    gateway.reply("好。");
+    await app.agentWorker.runOnce();
+    const later = gateway.calls.at(-1)!;
+    expect(JSON.stringify(drawingsOf(later)) === JSON.stringify(inputs.slice(1))).toBe(true);
+    expect(JSON.stringify(later.messages).includes(inputs[0]!.prompt)).toBe(false);
+    expect(recordsOf(later).includes("〔f1〕") && !recordsOf(later).includes("〔f2〕")).toBe(true);
+    expect(resultsOf(later, GENERATE_IMAGE).map((r) => r.picture)).toEqual(["〔f2〕", "〔f3〕"]);
   });
 });

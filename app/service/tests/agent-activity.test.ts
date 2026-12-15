@@ -163,13 +163,15 @@ describe("what an Agent did", () => {
       "select body -> 'toolCalls' as trace from messages where conversation_id = $1 and sender_id = $2 order by seq desc limit 1", [own, y],
     )).rows[0]!.trace;
     expect(JSON.stringify(saved).includes("askOwner")).toBe(false);
-    expect(JSON.stringify(saved).includes("2020-01-01")).toBe(false);
+    expect(JSON.stringify(saved).includes("2020-01-01")).toBe(true);
     gateway.reply("好。");
     await say(b, own);
     await app.agentWorker.runOnce();
     const replay = gateway.calls.at(-1)!.messages;
     const tools = replay.flatMap((m) => m.parts.flatMap((p) => p.type === "tool-result" ? [p.name] : []));
     expect(tools).toEqual(["my_activity", "current_time"]);
+    const calls = replay.flatMap((m) => m.parts.flatMap((p) => p.type === "tool-call" ? [p.input] : []));
+    expect(JSON.stringify(calls) === JSON.stringify([{ from: "2020-01-01T00:00:00Z", kind: "errand" }, {}])).toBe(true);
     expect(JSON.stringify(replay).includes("askOwner")).toBe(false);
   });
 

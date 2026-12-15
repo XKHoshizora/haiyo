@@ -1,17 +1,19 @@
 import { createHash } from "node:crypto";
+import { z } from "zod";
 import { webCitesOf, webSourcesOf } from "../messages/lookups.ts";
 import { cutToWeight, weight } from "../metering/tokens.ts";
-import type { ReplayCall, ReplayResult } from "../models/gateway.ts";
+import type { ReplayCall, ReplayResult, ToolSpec } from "../models/gateway.ts";
+import { cleanModelText } from "../schemas.ts";
 import type { ContextEntry, ReplayRound } from "./runtime/context.ts";
 import { UNUSABLE } from "./runtime/loop.ts";
 import type { ToolTrace } from "./runtime/port.ts";
 import { cleanText, TOOL_MATERIAL } from "./runtime/prompt.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { CURRENT_TIME } from "./tools/clock.ts";
-import { GENERATE_IMAGE } from "./tools/image-words.ts";
-import { takeCites, type RunRefs } from "./tools/refs.ts";
+import { GENERATE_IMAGE, PROMPT_MAX, type DrawingInput } from "./tools/image-words.ts";
+import { fileNumber, takeCites, tokensIn, type RunRefs } from "./tools/refs.ts";
 import { BAD_DATE, QUERY_TOO_LONG, QUERY_TOO_SHORT, SEARCH_BUSY, SEARCH_MESSAGES, SEARCH_TIMEOUT } from "./tools/search-words.ts";
-import { CONTENT_PLACEHOLDER, contentPlaceholder, FILE_SENT_NOTE, NOT_SENT, SEND_FILE } from "./tools/send-file-words.ts";
+import { CONTENT_PLACEHOLDER, SEND_FILE } from "./tools/send-file-words.ts";
 import {
   SEARCH_WEB,
   WEB_BUSY,
@@ -30,13 +32,12 @@ import {
 /**
  * An Agent's earlier tool use returned in its own conversation's history (docs/design/2026-11-24-agent-harness-design.md
  * §3, step 1; README "Agents and runs", Earlier tool use in history). A reply that ended as an answer after tool rounds
- * keeps, beside its text and in its own conversation only, the calls of exactly the rounds that answer was written with
- * (`storedToolCalls`, body key `toolCalls`: what each was, and of a web search a short excerpt of its first pages). A later
- * reply of that conversation offered those tools is shown it in the provider's own form (`withReplay`): each call as the
- * call it was; its result, for the most recent replies that kept an excerpt (`REAL_REPLIES`), that excerpt under the
- * material sentence, and otherwise a placeholder of stored facts only — how many results came back then, that their text
- * is not kept here, the sites (hosts, never titles), the date — or, for a call that was refused, no query at all and the
- * tool's own sentence, scoped to that reply. Its acknowledgement goes after the results, heading the answer
+ * keeps the facts of the tools listed below, beside the answer in its own conversation only (`storedToolCalls`).
+ * Only a call the present request can still make exactly as kept goes back in the provider's own form (`replayOf`).
+ * For the most recent replies that kept web excerpts (`REAL_REPLIES`), the excerpts stay inside the matching
+ * results, under the material sentence. An input-side record can say how many results came back then, the sites
+ * (hosts, never titles) and the date, or that a call was refused. It never carries material from a result.
+ * The acknowledgement goes after the results, heading the answer
  * (`ContextEntry.ack`, runtime/context.ts). Chosen by the replay bench (fix round 2, design §3 "What was built"): a
  * placeholder alone was taken, with thinking on, for all the search had returned ("only site names: I made the details
  * up"), and an acknowledgement replayed before its call was copied as a template. One reader: the context of the same
@@ -45,7 +46,7 @@ import {
  * their own): no import cycle can leave a value here unset.
  */
 
-/** Of the replies that return with their calls and kept a web excerpt, how many of the most recent show it (`mostRecent`). */
+/** How many of the most recent replies show their excerpts, reports or drawings, counted separately (`mostRecent`). */
 export const REAL_REPLIES = 2;
 /** The most pages a web call keeps an excerpt of, and how much of each (as JSON text, escapes counted). */
 export const EXCERPTS_MAX = 3;
@@ -53,16 +54,12 @@ export const EXCERPT_TITLE_MAX_WEIGHT = 20;
 export const EXCERPT_SNIPPET_MAX_WEIGHT = 40;
 
 /**
- * The tools whose calls return (step 1; errands B11: `ask_agent`, v2 §3.5): a reply that called any other returns as its text alone. An
- * `ask_agent` call is kept with no input (it takes none) and counted apart from the step-1 caps: at most one a reply (its own cap).
- * A `send_file` call (an Agent can hand over a file, design 2026-12-10) returns too, so that a reply that wrote a file keeps the replay
- * of its OTHER calls: kept with its file's name and, in place of its `content`, how long that was (`contentPlaceholder`) — never a
- * character of the content — and counted apart from the step-1 caps as well (what one message carries bounds the files; `CALLS_MAX`
- * the calls kept).
+ * The tools a reply can keep facts about. A file read or a name the model made up takes no place here. The
+ * message itself says which files went with the reply, even for a reply made before any calls were kept.
  */
 // Kept here as a literal like the wire name: replay must not load the activity reader (it imports message reads).
 const MY_ACTIVITY = "my_activity";
-export const REPLAY_TOOLS: readonly string[] = [SEARCH_WEB, SEARCH_MESSAGES, CURRENT_TIME, ASK_AGENT, SEND_FILE, MY_ACTIVITY];
+export const REPLAY_TOOLS: readonly string[] = [SEARCH_WEB, SEARCH_MESSAGES, CURRENT_TIME, ASK_AGENT, SEND_FILE, MY_ACTIVITY, GENERATE_IMAGE];
 
 /**
  * Errands (B11; v2 §3.5): what a replayed `ask_agent` result holds. Of the thread's latest call in the 2 newest replies that hold one
@@ -76,10 +73,9 @@ export const ASK_TO_MAX_WEIGHT = 40;
 /** A status this module says for a call nothing is known of (no instruction row: the call was refused before the service, `not_now`, …). */
 export const ASK_NOT_STARTED = "not_started";
 
-/** A stored call's input, as JSON text, weighs at most this (metering/tokens.ts `weight`, escaping counted). */
-export const INPUT_MAX_WEIGHT = 60;
-/** Of a messages search's input, its `from` weighs at most this before the query is cut to what is left. */
-const FROM_MAX_WEIGHT = 20;
+/** Room for a whole web query (120 characters), or the chat query and its filters, JSON escapes included.
+ * An unusually long filter costs the call its input, never just the end of a word. A drawing has its own bound. */
+export const INPUT_MAX_WEIGHT = 256;
 /**
  * A placeholder result, as JSON text, weighs at most this, and a real one (an excerpt) at most `REAL_RESULT_MAX_WEIGHT`,
  * by construction (checked by tests/replay.test.ts).
@@ -117,9 +113,14 @@ export const EXCERPT_NOTE = "这里只留了摘录，那次回答是根据完整
 export const TIME_NOTE = "当时给过你那时的时间。";
 export const REFUSAL_NOTE = "只限那次回复";
 
-/** What a reply keeps of one call (`toolCalls`): a call that ran, with its input and what it handed out; or one refused, with no input. */
+/**
+ * `bindings` is written only with a whole, checked input. Even the empty map matters: older rows can have
+ * exactly the shape of a complete call after losing the end of a query, a filter or the portrait flag. There
+ * is no way to tell by inspecting that string. Attachment ids are for comparison only, never part of a turn.
+ */
+type StoredInput = Record<string, string> | DrawingInput;
 export type StoredToolCall =
-  | { name: string; round: number; outcome: "ok"; input: Record<string, string>; found?: number; pages?: number[]; excerpts?: Excerpt[] }
+  | { name: string; round: number; outcome: "ok"; input?: StoredInput; bindings?: Record<string, string>; found?: number; pages?: number[]; excerpts?: Excerpt[] }
   | { name: string; round: number; outcome: "refused"; error: string };
 /** A page's title and snippet as the model was handed them, cut (web text: untrusted, shown only inside a tool result). */
 export interface Excerpt {
@@ -166,88 +167,99 @@ export const REFUSAL_SENTENCES: ReadonlySet<string> = new Set([
   UNUSABLE,
 ]);
 
-/** The input keys each tool's stored input keeps, in order (string values only). */
+/** Only these fields can be kept for lookups. A written file has no stored input. */
 const INPUT_KEYS: Readonly<Record<string, readonly string[]>> = {
   [SEARCH_WEB]: ["query"],
   [SEARCH_MESSAGES]: ["query", "from", "before", "after"],
   [CURRENT_TIME]: [],
-  [MY_ACTIVITY]: [],
+  [MY_ACTIVITY]: ["kind", "from", "until"],
   [ASK_AGENT]: [],
-  [SEND_FILE]: ["name", "content"],
 };
-/** The tools whose calls take no input (a refused one replays as `{}`, not as a redacted query). */
-const NO_INPUT: ReadonlySet<string> = new Set([CURRENT_TIME, ASK_AGENT, MY_ACTIVITY]);
 /** Of a list of calls, how many are `ask_agent`'s and how many count against the step-1 caps. */
 const asksIn = (calls: ReadonlyArray<{ name: string }>): number => calls.filter((c) => c.name === ASK_AGENT).length;
 /** The history lookup, like a sent file, consumes the common cap only. A clock or search beside it
  * still gets its own trace even if all the configured search and clock calls were made. */
 const lookupsIn = (calls: ReadonlyArray<{ name: string }>): number => calls.filter((c) => c.name === MY_ACTIVITY).length;
 
-const sendsIn = (calls: ReadonlyArray<{ name: string }>): number => calls.filter((c) => c.name === SEND_FILE).length;
-
-/**
- * A `send_file` call's input as it is kept: its `name` cleaned and without token-shaped strings, as any kept input, and — in place of
- * its `content` — only how long that was, in bytes of UTF-8 (`contentPlaceholder`). The name is cut until the two, as JSON text, weigh
- * at most `INPUT_MAX_WEIGHT`. Nothing of the content is read but its length.
- */
-function keptFile(input: unknown, refs: RunRefs | null): Record<string, string> {
-  const raw = isRecord(input) ? input : {};
-  const content = contentPlaceholder(typeof raw.content === "string" ? Buffer.byteLength(raw.content, "utf8") : 0);
-  const clean = cleanText(typeof raw.name === "string" ? raw.name : "");
-  const name = refs ? takeCites(clean, refs, { cite: false }).text : clean;
-  let fit = name;
-  while (fit !== "" && weight(JSON.stringify({ name: fit, content })) > INPUT_MAX_WEIGHT) fit = cutToWeight(fit, Math.max(0, weight(fit) - 1));
-  return { name: fit.trimEnd(), content };
-}
-const inputKeys = (name: string): readonly string[] => (Object.hasOwn(INPUT_KEYS, name) ? INPUT_KEYS[name]! : []);
+const drawingsIn = (calls: ReadonlyArray<{ name: string }>): number => calls.filter((c) => c.name === GENERATE_IMAGE).length;
+/** Deliveries and activity take no search or clock slot. The common limit still applies, and a reply can carry only one drawing. */
+const cappedIn = (calls: ReadonlyArray<{ name: string }>): number =>
+  calls.length - asksIn(calls) - calls.filter((c) => c.name === SEND_FILE || c.name === GENERATE_IMAGE).length - lookupsIn(calls);
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isCount = (n: unknown, max: number): n is number => Number.isSafeInteger(n) && (n as number) >= 0 && (n as number) <= max;
 
 /**
- * A call's input as it is kept: each string the tool takes cleaned as the tool cleans it (`cleanText`) and, for a reply
- * offered tools (`refs`), without its token-shaped strings (as stored search words are, refs.ts `takeCites`); then held to
- * `INPUT_MAX_WEIGHT` as JSON text — a messages search's `from` first to `FROM_MAX_WEIGHT`, then the query to what is left.
+ * A drawing is either the whole call the tool sent or no call at all. A cut description, a cleaned-up number or even
+ * a list in a different order would show the model an example that never made this picture. Check on both sides of
+ * storage without changing a byte. The numbers are historical arguments, never authority to read a file in another run.
  */
-function keptInput(name: string, input: unknown, refs: RunRefs | null): Record<string, string> {
-  if (name === SEND_FILE) return keptFile(input, refs);
-  const out: Record<string, string> = {};
-  for (const key of inputKeys(name)) {
-    const value = isRecord(input) ? input[key] : undefined;
-    if (typeof value !== "string") continue;
-    const clean = cleanText(value);
-    out[key] = refs ? takeCites(clean, refs, { cite: false }).text : clean;
-  }
-  if (weight(JSON.stringify(out)) <= INPUT_MAX_WEIGHT) return out;
-  if (typeof out.from === "string") out.from = cutToWeight(out.from, FROM_MAX_WEIGHT).trimEnd();
-  if (typeof out.query === "string") {
-    const query = out.query;
-    let fit = query;
-    // Whole characters off the end until the JSON text (its escapes counted) fits.
-    while (fit !== "" && weight(JSON.stringify({ ...out, query: fit })) > INPUT_MAX_WEIGHT) fit = cutToWeight(fit, Math.max(0, weight(fit) - 1));
-    out.query = fit.trimEnd();
-  }
-  return out;
+function isDrawingInput(input: unknown): input is DrawingInput {
+  if (!isRecord(input) || Object.keys(input).some((key) => key !== "prompt" && key !== "images" && key !== "as_look")) return false;
+  if (Object.hasOwn(input, "as_look") && typeof input.as_look !== "boolean") return false;
+  const { prompt, images } = input;
+  if (typeof prompt !== "string" || prompt === "" || cleanModelText(prompt) !== prompt || Array.from(prompt).length > PROMPT_MAX) return false;
+  return !Object.hasOwn(input, "images") || (Array.isArray(images) && images.every((ref) => typeof ref === "string" && /^f[1-9]\d{0,5}$/.test(fileNumber(ref))));
+}
+
+/** Check the entire object before keeping any part. The ask tool ignores extra arguments, but making
+ * that an empty call in history would still be inventing an input. Do not retain the ignored words either. */
+function storable(name: string, input: unknown): input is StoredInput {
+  if (name === GENERATE_IMAGE) return isDrawingInput(input);
+  if (!isRecord(input) || !Object.hasOwn(INPUT_KEYS, name)) return false;
+  if ((name === SEARCH_WEB || name === SEARCH_MESSAGES) && typeof input.query !== "string") return false;
+  return Object.entries(input).every(([key, value]) => INPUT_KEYS[name]!.includes(key) && typeof value === "string" && cleanText(value) === value)
+    && weight(JSON.stringify(input)) <= INPUT_MAX_WEIGHT;
 }
 
 /**
- * What a reply keeps of the calls of its answering rounds (`toolCalls`; agents/conversation.ts `postAsAgent`, own
- * conversation only): null — nothing kept, the reply returns as its text — when there were none, any was to a tool that
- * does not return (`REPLAY_TOOLS`: a file read, a name the model made up), or there were more than `maxCalls`, the
- * step-1 tools' per-reply caps summed (`maxCallsOf`). That last keeps one reply's replay within the design's bound
- * (≤ 1 600 weight at the default caps) by construction: the calls the loop refuses past the caps count against no cap, so a
- * model that loops past them would be replayed at about three times that. All or nothing, never the first ones: the trace
- * is exact (design §9), and a prefix would show only some of the rounds the answer was written with. A call that ran keeps
- * its input (`keptInput`) and what it handed out (a messages search how many messages, a web search its pages' numbers
- * and an excerpt of its first `EXCERPTS_MAX` pages, `keptExcerpts`); one refused keeps the tool's own refusal when it is
- * one (`REFUSAL_SENTENCES`), else `UNUSABLE` — and never an input. At the default caps that is at most 10 calls, 3 of them
- * web searches: the excerpts add at most 3 × 3 × (20 + 40) = 540 weight (≤ 1 620 bytes of JSON text) to the body.
+ * A number can occur more than once and in more than one spelling. Read the same bracketed numbers as
+ * the citation scanner, including look-alikes, and bare file numbers as the file reader takes them. Only
+ * the comparison uses their normal form. Nothing rewrites the array or the string that will go on the wire.
+ */
+function references(input: StoredInput): Set<string> {
+  const numbers = new Set<string>();
+  for (const value of Object.values(input)) {
+    if (Array.isArray(value)) for (const ref of value) numbers.add(fileNumber(ref));
+    if (typeof value !== "string") continue;
+    const text = value.normalize("NFKC");
+    for (const ref of tokensIn(text, true)) numbers.add(ref);
+    for (const match of text.matchAll(/(?<![a-z0-9_])f\d{1,6}(?![a-z0-9_])/gi)) numbers.add(fileNumber(match[0]));
+  }
+  return numbers;
+}
+
+/**
+ * Capture identity while the run that assigned the numbers still owns them. An unresolvable mark, including
+ * an old page or message token, cannot be carried into another request. Keep the outcome alone in that case.
+ * Never look up an attachment by a past number or allocate a new number on the strength of an old argument.
+ */
+function keptInput(name: string, input: unknown, refs: RunRefs | null): { input?: StoredInput; bindings?: Record<string, string> } {
+  if (!storable(name, input)) return {};
+  const bindings: Record<string, string> = {};
+  for (const ref of references(input)) {
+    const id = refs?.fileOf(ref);
+    if (!id) return {};
+    bindings[ref] = id;
+  }
+  return { input, bindings };
+}
+
+/**
+ * Keep the rounds the answer used, subject to the original limits on the number of calls. A reply that
+ * looped past its caps would otherwise displace much of the conversation. A refusal keeps its sentence
+ * alone. Only the web tool also keeps excerpts, as material for a real tool result, never a record.
  */
 export function storedToolCalls(trace: readonly ToolTrace[], refs: RunRefs | null, maxCalls: number): StoredToolCall[] | null {
+  // Only the call that actually made the picture has an input (worker.ts). A refusal, a question or a repeat answered
+  // from the record has none: never substitute an empty prompt for it, and never let it hide the call that did draw.
+  // A file read may have supplied the brief for a drawing in a later round. Leave that read out before
+  // counting slots, without closing up the rounds or losing the checked input of the drawing it led to.
+  trace = trace.filter((c) => REPLAY_TOOLS.includes(c.name) && (c.name !== GENERATE_IMAGE || (c.outcome === "ok" && c.input !== undefined)));
+  if (drawingsIn(trace) > 1 || trace.some((c) => c.name === GENERATE_IMAGE && !isDrawingInput(c.input))) return null;
   const asks = asksIn(trace);
-  // (`send_file` calls count against no step-1 cap; with them the calls kept are still at most `CALLS_MAX`.)
-  const capped = trace.length - asks - sendsIn(trace) - lookupsIn(trace);
-  if (trace.length === 0 || asks > 1 || capped > Math.min(maxCalls, CALLS_MAX) || trace.length - asks > CALLS_MAX || !trace.every((c) => REPLAY_TOOLS.includes(c.name))) return null;
+  const capped = cappedIn(trace);
+  if (trace.length === 0 || asks > 1 || capped > Math.min(maxCalls, CALLS_MAX) || trace.length - asks > CALLS_MAX) return null;
   if (!trace.every((c, i) => Number.isSafeInteger(c.round) && c.round >= 1 && c.round <= ROUNDS_MAX && (i === 0 || c.round >= trace[i - 1]!.round))) return null;
   return trace.map((c): StoredToolCall => {
     if (c.outcome !== "ok") return { name: c.name, round: c.round, outcome: "refused", error: c.said !== undefined && REFUSAL_SENTENCES.has(c.said) ? c.said : UNUSABLE };
@@ -255,7 +267,7 @@ export function storedToolCalls(trace: readonly ToolTrace[], refs: RunRefs | nul
     const pages = c.name === SEARCH_WEB ? { pages: (c.pages ?? []).filter((n) => Number.isSafeInteger(n) && n >= 1).slice(0, PAGES_MAX) } : {};
     // Of what a web search found, only its excerpt.
     const excerpts = c.name === SEARCH_WEB && Array.isArray(c.excerpts) && c.excerpts.length > 0 ? { excerpts: keptExcerpts(c.excerpts, refs) } : {};
-    return { name: c.name, round: c.round, outcome: "ok", input: keptInput(c.name, c.input, refs), ...found, ...pages, ...excerpts };
+    return { name: c.name, round: c.round, outcome: "ok", ...keptInput(c.name, c.input, refs), ...found, ...pages, ...excerpts };
   });
 }
 
@@ -264,31 +276,34 @@ function storedCall(v: unknown): StoredToolCall | null {
   if (!isRecord(v) || typeof v.name !== "string" || !REPLAY_TOOLS.includes(v.name) || !Number.isSafeInteger(v.round) || (v.round as number) < 1 || (v.round as number) > ROUNDS_MAX) return null;
   const { name, round } = v as { name: string; round: number };
   if (v.outcome === "refused") {
-    if (Object.hasOwn(v, "input") || typeof v.error !== "string" || !REFUSAL_SENTENCES.has(v.error)) return null;
+    if (name === GENERATE_IMAGE || Object.hasOwn(v, "input") || typeof v.error !== "string" || !REFUSAL_SENTENCES.has(v.error)) return null;
     return { name, round, outcome: "refused", error: v.error };
   }
-  if (v.outcome !== "ok" || !isRecord(v.input)) return null;
-  const keys = inputKeys(name);
-  const input: Record<string, string> = {};
-  for (const [key, value] of Object.entries(v.input)) {
-    if (!keys.includes(key) || typeof value !== "string") return null;
-    input[key] = value;
+  if (v.outcome !== "ok") return null;
+  const call: Extract<StoredToolCall, { outcome: "ok" }> = { name, round, outcome: "ok" };
+  if (name === SEND_FILE) {
+    // A legacy byte count belongs to neither the record nor a call. The post, including any cleaned
+    // filename and the number this request gives it, is the sole evidence of what was delivered.
+    if (v.input === undefined) return call;
+    return isRecord(v.input) && Object.keys(v.input).length === 2 && typeof v.input.name === "string"
+      && typeof v.input.content === "string" && CONTENT_PLACEHOLDER.test(v.input.content) ? call : null;
   }
-  if (weight(JSON.stringify(input)) > INPUT_MAX_WEIGHT) return null;
-  // A file sent: its name and, for its content, the placeholder alone — a body that holds anything else there is not one written here.
-  if (name === SEND_FILE) return typeof input.name === "string" && typeof input.content === "string" && CONTENT_PLACEHOLDER.test(input.content) ? { name, round, outcome: "ok", input } : null;
-  if (!NO_INPUT.has(name) && typeof input.query !== "string") return null;
-  if (name === SEARCH_MESSAGES) return isCount(v.found, FOUND_MAX) ? { name, round, outcome: "ok", input, found: v.found } : null;
+  if (v.input !== undefined) {
+    if (!storable(name, v.input)) return null;
+    call.input = v.input;
+    if (isRecord(v.bindings) && Object.values(v.bindings).every((id) => typeof id === "string" && id !== "")) call.bindings = v.bindings as Record<string, string>;
+  }
+  if (name === SEARCH_MESSAGES) return isCount(v.found, FOUND_MAX) ? { ...call, found: v.found } : null;
   if (name === SEARCH_WEB) {
     const pages = v.pages ?? [];
     if (!Array.isArray(pages) || pages.length > PAGES_MAX || !pages.every((n) => Number.isSafeInteger(n) && n >= 1)) return null;
-    if (v.excerpts === undefined) return { name, round, outcome: "ok", input, pages: pages as number[] };
+    if (v.excerpts === undefined) return { ...call, pages: pages as number[] };
     const excerpts = v.excerpts;
     const fits = (x: unknown, max: number) => typeof x === "string" && weight(JSON.stringify(x)) <= max;
     if (!Array.isArray(excerpts) || excerpts.length > EXCERPTS_MAX || !excerpts.every((e) => isRecord(e) && Object.keys(e).length === 2 && fits(e.title, EXCERPT_TITLE_MAX_WEIGHT) && fits(e.snippet, EXCERPT_SNIPPET_MAX_WEIGHT))) return null;
-    return { name, round, outcome: "ok", input, pages: pages as number[], excerpts: excerpts.map((e) => ({ title: e.title as string, snippet: e.snippet as string })) };
+    return { ...call, pages: pages as number[], excerpts: excerpts.map((e) => ({ title: e.title as string, snippet: e.snippet as string })) };
   }
-  return { name, round, outcome: "ok", input };
+  return call;
 }
 
 /** The most calls a reply keeps (`storedToolCalls`): the step-1 tools' per-reply caps, as configured, summed. */
@@ -299,12 +314,13 @@ export function toolCallsOf(value: unknown): StoredToolCall[] | null {
   if (!Array.isArray(value) || value.length === 0 || value.length > CALLS_MAX + 1) return null;
   const calls: StoredToolCall[] = [];
   for (const v of value) {
+    if (isRecord(v) && typeof v.name === "string" && !REPLAY_TOOLS.includes(v.name)) continue;
     const c = storedCall(v);
     if (c === null || (calls.length > 0 && c.round < calls[calls.length - 1]!.round)) return null;
     calls.push(c);
   }
   const asks = asksIn(calls);
-  return asks > 1 || calls.length - asks > CALLS_MAX ? null : calls;
+  return calls.length === 0 || asks > 1 || drawingsIn(calls) > 1 || calls.length - asks > CALLS_MAX ? null : calls;
 }
 
 /**
@@ -338,6 +354,8 @@ export const replayId = (messageId: string, index: number): string => createHash
 
 /** What a reply's message holds beside its calls that its replay is built from: its id, its site day, its pages and citations as stored. */
 export interface ReplayFacts {
+  /** The numbers already assigned by this request, absent during the first, unnumbered fit. */
+  refs?: RunRefs | null;
   /** `messages.id`: what the calls' ids are made from (`replayId`). */
   messageId: string;
   /** The day it was posted, `YYYY-MM-DD` in the site's time zone. */
@@ -347,6 +365,8 @@ export interface ReplayFacts {
   webCites: unknown;
   /** Errands (B11): what is known of the reply's `ask_agent` call (agents/context.ts reads it); absent or null: nothing. */
   asked?: AskedFacts | null;
+  /** The posted picture is still here and among the newest drawings with a kept call (agents/context.ts). */
+  drawing?: boolean;
 }
 
 /**
@@ -411,41 +431,71 @@ function resultOf(c: StoredToolCall, facts: ReplayFacts, real: boolean): unknown
   if (c.name === SEARCH_MESSAGES) return { messages_found_then: c.found ?? 0, text_kept_here: false, note: MESSAGES_NOTE, date: facts.day };
   if (c.name === MY_ACTIVITY) return { text_kept_here: false, note: "当时查过自己做过的事，详情需要重新查。", date: facts.day };
   if (c.name === ASK_AGENT) return askResultOf(facts.asked, facts.day);
-  if (c.name === SEND_FILE) return { text_kept_here: false, note: FILE_SENT_NOTE, date: facts.day };
+  if (c.name === GENERATE_IMAGE) return { date: facts.day }; // The number and the owner's words come from the post (withDeliveries).
   return { note: TIME_NOTE, date: facts.day };
 }
 
 /**
- * A reply's stored calls (`toolCalls`, as stored) as they return in a later reply's history, round by round: each call as
- * it was made — a refused one with a redacted argument, `{"query":""}` (the clock's `{}`), which its tool's schema takes
- * and its length rule would refuse — and its result (`resultOf`; `real`: the stored excerpt). Null, the reply returning as
- * its text alone, when nothing well formed is stored, more than `maxCalls` are (as `storedToolCalls` would keep none), or a
- * call is to a tool `offered` (this request's tools) does not hold.
+ * The live loop's quick shape check leaves limits and choices to the tool. History cannot run the tool
+ * to ask it. Check the actual offer, including its enums and length bounds. Compile once per parameters
+ * object, even when the plan fits the same page several times. Only take a verdict from the validator:
+ * the object sent must be the stored one, never a parsed copy with defaults or unknown fields removed.
  */
-export function replayOf(toolCalls: unknown, facts: ReplayFacts, offered: ReadonlySet<string>, maxCalls: number, real = false): ReplayRound[] | null {
+const validators = new WeakMap<ToolSpec["parameters"], z.ZodType>();
+function expressible(input: StoredInput, schema: ToolSpec["parameters"]): boolean {
+  let validator = validators.get(schema);
+  if (!validator) {
+    validator = z.fromJSONSchema(schema);
+    validators.set(schema, validator);
+  }
+  return validator.safeParse(input).success;
+}
+
+/**
+ * This is the one decision about showing a call. A real argument is the stored object itself, with proof
+ * that it was kept whole, that every number still names the same file and that the offer on THIS request
+ * takes it. An ordinary picture and the answer to an invitation can have the very same tool name. During
+ * the first fit there are no file numbers yet: a reference then gives a record, so planting text cannot
+ * reserve its own number. The numbered fit makes the decision again with the run's actual mapping.
+ *
+ * Leave an empty round out altogether. A survivor keeps its place and its id and gets exactly one result.
+ * Only bounded facts can move to the input side: never excerpts, reports, arguments or a guess at them.
+ * Deliveries get their facts from the post itself (withDeliveries), whether or not it kept a trace.
+ */
+export function replayOf(toolCalls: unknown, facts: ReplayFacts, offered: ReplayScope["tools"], maxCalls: number, real = false, records: string[] = []): ReplayRound[] | null {
   const calls = toolCallsOf(toolCalls);
-  if (calls === null || calls.length - asksIn(calls) - sendsIn(calls) - lookupsIn(calls) > maxCalls || !calls.every((c) => offered.has(c.name))) return null;
+  if (calls === null || cappedIn(calls) > maxCalls) return null;
   const rounds: ReplayRound[] = [];
   let round = 0;
   for (const [index, c] of calls.entries()) {
+    const schema = offered.get(c.name);
+    const input = c.outcome === "ok" ? c.input : undefined;
+    const bindings = c.outcome === "ok" ? c.bindings : undefined;
+    const same = input && bindings && [...references(input)].every((ref) => Object.hasOwn(bindings, ref) && facts.refs?.fileOf(ref) === bindings[ref]);
+    if (!input || !same || !schema || !expressible(input, schema) || (c.name === GENERATE_IMAGE && !facts.drawing)) {
+      if (c.name !== GENERATE_IMAGE && c.name !== SEND_FILE && (c.name !== ASK_AGENT || facts.asked)) {
+        const asked = facts.asked ? { to: facts.asked.to, status: facts.asked.status } : null;
+        const result = resultOf(c, { ...facts, asked }, false);
+        records.push(`（系统记录，那次回复使用工具的情况）${JSON.stringify({ tool: c.name, result })}`);
+      }
+      continue;
+    }
     if (c.round !== round || rounds.length === 0) {
       rounds.push({ calls: [], results: [] });
       round = c.round;
     }
     const id = replayId(facts.messageId, index);
-    // (A refused `send_file`: neither its name nor a word of what it wrote.)
-    const input = c.outcome === "ok" ? c.input : NO_INPUT.has(c.name) ? {} : c.name === SEND_FILE ? { name: NOT_SENT, content: NOT_SENT } : { query: "" };
     const call: ReplayCall = { type: "tool-call", id, name: c.name, input };
     const result: ReplayResult = { type: "tool-result", id, name: c.name, output: resultOf(c, facts, real) };
     rounds[rounds.length - 1]!.calls.push(call);
     rounds[rounds.length - 1]!.results.push(result);
   }
-  return rounds;
+  return rounds.length > 0 ? rounds : null;
 }
 
 /** Where a plan replays: the tools this request offers and the most calls a reply keeps (agents/context.ts `ContextRun.replay`). */
 export interface ReplayScope {
-  tools: ReadonlySet<string>;
+  tools: ReadonlyMap<string, ToolSpec["parameters"]>;
   maxCalls: number;
 }
 
@@ -455,47 +505,39 @@ export interface ReplayScope {
  * with one; as it was otherwise.
  */
 export function withReplay(entry: ContextEntry, toolCalls: unknown, facts: ReplayFacts, scope: ReplayScope, real = false): ContextEntry {
-  const replay = replayOf(toolCalls, facts, scope.tools, scope.maxCalls, real);
-  return replay === null ? entry : { ...entry, replay };
+  const records: string[] = [];
+  const replay = replayOf(toolCalls, facts, scope.tools, scope.maxCalls, real, records);
+  if (replay === null && records.length === 0) return entry;
+  return { ...entry, ...(replay ? { replay } : {}), ...(records.length ? { receipt: records.join("\n") } : {}) };
 }
 
 /**
- * A reply can have delivered something even when it kept no trace: a drawing (whose prompt is NEVER stored), a reply
+ * A reply can have delivered something even when it kept no trace: a drawing from before descriptions were kept, a reply
  * of files alone, a reply recovered after a stop. The post is the evidence here. Put the file numbers where the model
  * originally got them, in the tools' results. An assistant line saying what was attached taught the model to type the
  * line itself instead of making the call. Nothing here goes in the message body or changes what the person reads.
  *
- * Use a kept send_file round in place, in the order the files were posted. What kept no trace is NOT rebuilt as a call:
- * a call needs an input, and an invented one (a stand-in sentence for the prompt that was never stored, a stand-in for a
- * file's content) is read by the model as how the tool is called — one asked for a picture with the stand-in sentence
- * as its prompt and got a picture of that sentence (2026-12-15, the day it shipped). Those go as a record on the input
- * side, which states the facts and shows no call to copy. No random mark in an own conversation's prefix.
+ * A file's content was never kept. A drawing whose input the request cannot use needs the same treatment.
+ * Keep these facts even when another tool in the same round already left a record. A gateway retry that
+ * omits the calls must still be able to tell the model which picture it can adjust.
  */
 export function withDeliveries(
   entry: ContextEntry,
-  messageId: string | null,
-  scope: ReplayScope | undefined,
   picture: { subject: string; ref: string | null } | "gone" | null,
   files: readonly { name: string; size: number; ref: string | null }[],
 ): ContextEntry {
-  const records: string[] = [];
-  const sent = (entry.replay ?? []).flatMap((r) => r.results.filter((p) => p.name === SEND_FILE && !("error" in (p.output as object))));
-  const delivery = (name: string, facts: Record<string, unknown>, kept?: ReplayResult): void => {
-    const record = `（系统记录，以下是你当时回复所附的内容）${JSON.stringify(facts)}`;
-    if (kept && messageId && scope?.tools.has(name)) {
-      kept.output = { ...kept.output as object, ...facts };
-      kept.whenLowered = record;
-    } else {
-      records.push(record);
-    }
-  };
+  const records: string[] = entry.receipt ? [entry.receipt] : [];
   if (picture === "gone") records.push("（系统记录，你当时回复所附的图片已不可用。）");
   else if (picture) {
-    delivery(GENERATE_IMAGE, { picture: picture.ref, ...(picture.subject === "" ? {} : { subject: picture.subject }) });
+    const drawn = entry.replay?.flatMap((r) => r.results).find((p) => p.name === GENERATE_IMAGE);
+    const facts = { picture: picture.ref, ...(picture.subject === "" ? {} : { subject: picture.subject }) };
+    const record = `（系统记录，以下是你当时回复所附的内容）${JSON.stringify(facts)}`;
+    if (drawn) {
+      drawn.output = { ...drawn.output as object, ...facts };
+      drawn.whenLowered = record;
+    } else records.push(record);
   }
-  files.forEach(({ name, size, ref }, i) => {
-    delivery(SEND_FILE, { file: ref, name, size }, sent[i]);
-  });
+  for (const { name, size, ref } of files) records.push(`（系统记录，你当时写了文件，随回复一起发出）${JSON.stringify({ file: ref, name, size })}`);
   if (records.length > 0) entry.receipt = records.join("\n");
   return entry;
 }

@@ -37,6 +37,7 @@ import type { RunRefs } from "./tools/refs.ts";
 import { baseOf, countPlaced, readSummary, shownSummary, stayOf, type PlacedReader, type Summary } from "./summary/store.ts";
 import { askResultOf, hasExcerpt, mostRecent, toolCallsOf, withDeliveries, withReplay, type AskedFacts, type ReplayFacts, type ReplayScope } from "./replay.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
+import { GENERATE_IMAGE } from "./tools/image-words.ts";
 import { withoutLinksAndCalls } from "../errands/text.ts";
 import { siteDateTime } from "./tools/clock.ts";
 import { hasVisibleText } from "../schemas.ts";
@@ -141,11 +142,9 @@ export interface ContextRun {
    */
   refs?: RunRefs;
   /**
-   * A reply in the Agent's own conversation offered tools (port-impl.ts `begin`): an earlier reply of the Agent's there
-   * that kept its calls (`toolCalls`, agents/replay.ts) returns with them (`ContextEntry.replay`) when every one is to a
-   * tool in `tools` — the names this request offers — its placeholders dated in `timeZone` (the site's). Absent (a group, a
-   * reply offered none, every other reader): every reply returns as its text alone. `maxCalls`: one that kept more calls
-   * than that (the step-1 tools' per-reply caps, replay.ts `maxCallsOf`) returns as its text too.
+   * Only a later tooled reply in this Agent's own conversation reads the trace. Keep the parameters
+   * the worker will actually offer: a name alone cannot distinguish an invitation to draw a portrait
+   * from an ordinary drawing. The step-1 tools share maxCalls and the run's time zone dates the facts.
    */
   replay?: ReplayScope & { timeZone: string };
   /**
@@ -478,9 +477,9 @@ interface Loaded {
   entry: ContextEntry;
   /**
    * Its entry with the attachment labels numbered by `refs` (its quote's file, then its own), or without numbers (null);
-   * `real`: with its web results' stored excerpt (replay.ts `REAL_REPLIES`).
+   * `show`: which of the recent replies' results it should show (replay.ts `REAL_REPLIES`).
    */
-  build: (refs: RunRefs | null, real?: boolean, asked?: boolean) => ContextEntry;
+  build: (refs: RunRefs | null, show?: Pick<Loaded, "real" | "asked" | "drawn">) => ContextEntry;
   /**
    * It returns with its calls (`ContextRun.replay`) and stored a web excerpt (replay.ts `hasExcerpt`);
    * `real`: it is among the most recent such (`mostRecent`, `loadContext`), and is built showing that excerpt.
@@ -493,6 +492,9 @@ interface Loaded {
    */
   ask: boolean;
   asked: boolean;
+  /** It has a picture still available and its actual call. Only the newest such replies show the call (`drawn`). */
+  drawing: boolean;
+  drawn: boolean;
   seq: number;
   /** The owner's message: its seq. The Agent's reply: the seq its run had covered when it began. */
   answers: number;
@@ -743,9 +745,8 @@ export async function receivedReports(q: Queryable, run: { conversationId: strin
  * one at or before `from` as its text only (no attachment: it is not read). Every text is shown as it is stored:
  * none holds a citation (README "Agents and runs", Citations), and one that looks like one is what someone wrote (or an
  * Agent's reply that was nothing else, conversation.ts `postAsAgent`: read for its numbers as any, `RunRefs.plant`).
- * With `run.replay` (its own conversation, a reply offered tools), a reply of the Agent's that kept its calls returns
- * with them (agents/replay.ts `replayOf`: each call and a placeholder of stored facts, never what was found) when this
- * request offers every tool they call; anything else of a body — or a body read for anyone else — is never read here.
+ * With `run.replay` only this Agent's own replies here can supply history. Each call stands on its
+ * own (agents/replay.ts `replayOf`), so a tool missing from this offer cannot cost the reply its other rounds.
  * An errand's report (`notReport`) is never read here at all — neither as a message nor as the quote of one (an owner's reply to a
  * report shows its own text only, as a quote the Agent cannot see does): a report is inert, never the Agent's own words to a later
  * run (errands; it returns only inside a replayed `ask_agent` call, B11).
@@ -792,7 +793,9 @@ async function loadPage(
             $8::boolean and exists (select 1 from memberships sm
                                      where sm.conversation_id = m.conversation_id and sm.principal_id = m.sender_id and ${inGroupNow("sm")}) as sender_present,
             m.body ->> 'text' as text, ${attachmentsSql("m")} as attachments,
-            case when $14::boolean and m.seq > $3 and m.kind = 'file' then ${ownFilesSql("m")} end as own_files,
+            case when $14::boolean and m.seq > $3 and (m.kind = 'file' or
+              (m.sender_id = $1 and (m.body ? 'attachment' or m.body ? 'attachments')))
+              then ${ownFilesSql("m")} end as own_files,
             m.body -> 'replyToSeq' as reply_to, coalesce(r.call_seqs, array[r.covers_seq])::text[] as calls, r.covers_seq::text as answers, ${notAcknowledgement("m")} as placed, r.greets is true as greeting,
             pp.persona as proposal_persona, pp.intro as proposal_intro, pp.field as proposal_field, pp.appellation as proposal_appellation, pp.about as proposal_about,
             case when $11::boolean and m.sender_id = $1 then m.id::text end as message_id,
@@ -868,8 +871,8 @@ async function loadPage(
   // The messages the reply answers: in a group the calls of its assignment, in its own conversation the calls it accepted. A picture of
   // one of them is labelled as this request's (`ContextAttachment.of`), apart from every older picture in the conversation.
   const answered = new Set(run.answersNoCall === true ? [] : (run.group?.calls ?? run.addressed ?? [run.coversSeq]));
-  // Fix round 3, ruling 6: only a request offered `ask_agent` reads what its asks did. One not offered it (errands off, `onlyOwners`) shows
-  // an asking reply as its text alone (replay.ts `replayOf`: a call to a tool not offered) and pays nothing for it.
+  // Only an offer of ask_agent may read what the ask did. Other tools from that reply can still return
+  // when errands are off, without paying to read an errand's reports or revealing whom it went to.
   const asks = run.replay === undefined || !run.replay.tools.has(ASK_AGENT) ? new Map<string, AskRow>() : await askFacts(q, run, rows);
   const loaded = rows.flatMap((r): Loaded[] => {
     const role = r.sender_id === run.agentId ? "assistant" : group || r.sender_id === run.ownerId ? "user" : null;
@@ -879,11 +882,14 @@ async function loadPage(
     const quotedFile = replyTo === null ? undefined : quotedFiles.get(replyTo);
     const seq = Number(r.seq);
     const block = role === "assistant" && r.proposal_persona !== null ? renderProposalBlock({ persona: r.proposal_persona, intro: r.proposal_intro, field: r.proposal_field, appellation: r.proposal_appellation, about: r.proposal_about }) : null;
-    // An earlier reply that looked something up, with visible text, in a run that replays: its calls (harness design §3),
+    // An earlier reply with visible text or a picture it drew, in a run that replays: its calls (harness design §3),
     // and an acknowledgement marked as one, so that it heads its answer's turn after the results (runtime/context.ts).
     const scope = run.replay;
+    const mine = role === "assistant" ? (r.attachments ?? []) : [];
+    const picture = mine.find((a) => a.inline === true);
+    const drawing = picture !== undefined && drawnFor.has(picture.id) && scope?.tools.has(GENERATE_IMAGE) === true && toolCallsOf(r.tool_calls)?.some((c) => c.name === GENERATE_IMAGE) === true;
     const facts: ReplayFacts | null =
-      scope !== undefined && role === "assistant" && r.message_id !== null && r.created_at !== null && hasVisibleText(r.text ?? "")
+      scope !== undefined && role === "assistant" && r.message_id !== null && r.created_at !== null && (hasVisibleText(r.text ?? "") || mine.length > 0)
         ? { messageId: r.message_id, day: siteDateTime(r.created_at, scope.timeZone).date, webSources: r.web_sources, webCites: r.web_cites }
         : null;
     const ack = scope !== undefined && role === "assistant" && !r.placed;
@@ -893,8 +899,6 @@ async function loadPage(
     // is why; else the budget's (T4 part 4, item C).
     const visible = seq > from;
     // A delivery is never offered to the planner as an upload: the number belongs to the tool result (withDeliveries).
-    const mine = role === "assistant" ? (r.attachments ?? []) : [];
-    const picture = mine.find((a) => a.inline === true);
     const wrote = mine.filter((a) => a.inline !== true);
     const files = visible && mine.length === 0 ? (r.attachments ?? []) : [];
     const hidden =
@@ -902,7 +906,7 @@ async function loadPage(
         ? { senderId: r.sender_id, files: r.attachments!, reason: seq <= (run.group?.after ?? 0) ? ("not_visible" as const) : ("budget" as const) }
         : null;
     const own = r.own_files === null ? null : new Set(r.own_files);
-    const build = (refs: RunRefs | null, real = false, asked = false): ContextEntry => {
+    const build: Loaded["build"] = (refs, show) => {
       // A quoted file (one) is labelled, numbered with `refs`, before the message's own; a quoted album is named by its first file.
       // With numbers (a reply offered tools), every file of the quoted message that gets one is labelled with it, a picture as the
       // quoted message's (`of`) — also after the quoted message's words, and each file of an album: a picture someone quotes is one the
@@ -931,12 +935,19 @@ async function loadPage(
         ...(files.length > 0 ? { source: { seq, senderId: r.sender_id } } : {}),
         ...(ack ? { ack: true as const } : {}),
       };
-      const withAsk = facts === null || askRow === undefined ? facts : { ...facts, asked: askedOf(askRow, asked) };
-      const entry = scope === undefined || withAsk === null ? plain : withReplay(plain, r.tool_calls, withAsk, scope, real);
+      const entry = scope === undefined || facts === null ? plain : withReplay(plain, r.tool_calls, {
+        ...facts,
+        refs,
+        ...(askRow === undefined ? {} : { asked: askedOf(askRow, show?.asked === true) }),
+        drawing: drawing && show?.drawn === true,
+      }, scope, show?.real);
       if (mine.length > 0) {
-        const number = (id: string) => isUuid(id) ? refs?.file(id, { conversationId: run.conversationId, seq }) ?? null : null;
+        // Deletion leaves the descriptor on the old message. Keep its name as a fact, but only
+        // number a file the post still owns, just as for an upload. Otherwise a copied number
+        // would pass the run's own lookup even though the file reader cannot find the file.
+        const number = (id: string) => isUuid(id) && own?.has(id.toLowerCase()) ? refs?.file(id, { conversationId: run.conversationId, seq }) ?? null : null;
         const drawn = picture === undefined ? null : drawnFor.has(picture.id) ? { subject: subjectOf(picture.id), ref: number(picture.id) } : "gone";
-        return withDeliveries(entry, r.message_id, scope, drawn, wrote.map((a) => ({ name: a.name, size: a.size, ref: number(a.id) })));
+        return withDeliveries(entry, drawn, wrote.map((a) => ({ name: a.name, size: a.size, ref: number(a.id) })));
       }
       return calls?.has(seq) ? { ...entry, pinned: true as const } : entry;
     };
@@ -956,14 +967,14 @@ async function loadPage(
           }
         : null;
     const quotedNames = quotedFile === undefined ? [] : quotedFile.map((a) => a.name);
-    const loadedOne: Loaded = { quote: visible && quoted ? replyTo : null, calls: r.answers === null ? [] : r.calls.map(Number), entry: build(null), build, excerpt, real: false, ask, asked: false, seq, answers: r.answers === null ? seq : Number(r.answers), reply: r.answers !== null, placed: r.placed, speaker, hidden, ...(quotedNames.length > 0 ? { quotedNames } : {}) };
+    const loadedOne: Loaded = { quote: visible && quoted ? replyTo : null, calls: r.answers === null ? [] : r.calls.map(Number), entry: build(null), build, excerpt, real: false, ask, asked: false, drawing, drawn: false, seq, answers: r.answers === null ? seq : Number(r.answers), reply: r.answers !== null, placed: r.placed, speaker, hidden, ...(quotedNames.length > 0 ? { quotedNames } : {}) };
     if (!r.greeting || role !== "assistant") return [loadedOne];
     // A new Agent's greeting (fix round, review #6): what it said is shown to every later call of the first topic, paired with the turn
     // its own call was shown (`GREETING_TURN`, what is so, in the system's voice: a call never starts with the Agent's turn) — both
     // placed before anything its owner wrote (it answers the creation, covers 0), also when the owner wrote while it was being written.
     // The creation's turn is no message of the owner's (`ContextEntry.created`): it answers nothing and is never "something to answer".
     const created: ContextEntry = { role: "user", text: GREETING_TURN, attachments: [], created: true };
-    return [{ ...loadedOne, entry: created, build: () => created, excerpt: false, ask: false, reply: false, placed: false, hidden: null }, loadedOne];
+    return [{ ...loadedOne, entry: created, build: () => created, excerpt: false, ask: false, drawing: false, reply: false, placed: false, hidden: null }, loadedOne];
   });
   const older = rows[rows.length - 1]?.unread ?? null;
   return { loaded, oldest: rows.length > 0 ? Number(rows[rows.length - 1]!.seq) : null, more: rows.length === limit && (!group || rows.at(-1)?.earlier === true), unread: older === null ? null : unreadCoverage(run, older) };
@@ -1281,16 +1292,14 @@ export async function loadContext(
   const ordered = inAnsweredOrder(kept);
   // The most recent replies that stored a web excerpt show it (replay.ts `REAL_REPLIES`); the older, and any posted before
   // excerpts were kept, show the placeholder.
-  for (const l of mostRecent(ordered, (l) => l.excerpt)) {
-    l.real = true;
-    l.entry = l.build(null, true);
-  }
+  for (const l of mostRecent(ordered, (l) => l.excerpt)) l.real = true;
   // Errands (B11): of the replies that return with an `ask_agent` call, the 2 newest show their thread's reports (when theirs is its
   // latest call); the older show whom it went to, its status and the day only.
-  for (const l of mostRecent(ordered, (l) => l.ask)) {
-    l.asked = true;
-    l.entry = l.build(null, l.real, true);
-  }
+  for (const l of mostRecent(ordered, (l) => l.ask)) l.asked = true;
+  // A search or an errand does not displace the drawing the owner may be about to adjust. Count only pictures
+  // still here with a description to show. Weigh that whole call before fitting history and again with its number.
+  for (const l of mostRecent(ordered, (l) => l.drawing)) l.drawn = true;
+  for (const l of ordered) if (l.real || l.asked || l.drawn) l.entry = l.build(null, l);
   let entries = ordered.map((l) => shown(l, mark));
   // The summary's passage goes first when, with it, the newest message would not fit whole (the mark, drawn with it there,
   // is in no part of what is left).
@@ -1314,9 +1323,10 @@ export async function loadContext(
     // reading stopped. (The plan is made again with the labels as they are now: they are a little longer.)
     run.refs.plant(text.text);
     for (const l of kept) for (const said of [l.entry.text, l.entry.receipt ?? "", ...filesOf(l.entry).map((a) => a.name), ...(l.quotedNames ?? []), l.speaker?.name ?? "", l.speaker?.handle ?? ""]) run.refs.plant(said);
-    // An earlier reply's replayed calls and results too: their inputs and sentences are text it is shown (R2-m3).
+    // Plant the text of the first fit too. Calls with file arguments are still records here: only the
+    // numbered pass below can check them. Planting a past argument would reserve its own number (R2-m3).
     for (const l of kept) for (const round of l.entry.replay ?? []) for (const p of [...round.calls, ...round.results]) run.refs.plant(partText(p)!);
-    for (const at of could.shownAt()) ordered[at]!.entry = ordered[at]!.build(run.refs, ordered[at]!.real, ordered[at]!.asked);
+    for (const at of could.shownAt()) ordered[at]!.entry = ordered[at]!.build(run.refs, ordered[at]!);
     entries = ordered.map((l) => shown(l, mark));
     could = new ContextPlan(entries, budget, ratio, floor);
     could.keepOlder();

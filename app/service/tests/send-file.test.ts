@@ -53,10 +53,11 @@ async function grouped(name: string, handle: string) {
 const textsOf = (call: ModelCall): string[] => call.messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])));
 /** The number the reply's context gave the file called `name` (`f2`). */
 const numberOf = (call: ModelCall, name: string): string => {
-  for (const p of call.messages.flatMap((m) => m.parts)) {
-    if (p.type !== "tool-result" || p.name !== SEND_FILE) continue;
-    const result = p.output as { name?: string; file?: string };
-    if (result.name === name) return /〔(f\d+)〕/.exec(result.file ?? "")?.[1] ?? "";
+  for (const m of call.messages) for (const p of m.parts) {
+    if (m.role !== "user" || p.type !== "text") continue;
+    for (const record of p.text.split("\n")) {
+      if (record.includes(JSON.stringify(name))) return /"file":"〔(f\d+)〕"/.exec(record)?.[1] ?? "";
+    }
   }
   return "";
 };
@@ -170,7 +171,7 @@ describe("a reply that writes a file carries it", () => {
     expect(stored.body.attachment).toMatchObject({ id: file!.id, name: "周报.md", inline: false, mime: "text/markdown" });
     expect(JSON.stringify(stored.body)).not.toContain("本周完成了三件事");
     // Its call is kept for its later replies here, the content's length standing where the content was.
-    expect(stored.body.toolCalls).toEqual([{ name: SEND_FILE, round: 1, outcome: "ok", input: { name: "周报.md", content: contentPlaceholder(Buffer.byteLength(REPORT)) } }]);
+    expect(stored.body.toolCalls).toEqual([{ name: SEND_FILE, round: 1, outcome: "ok" }]);
 
     // The wire: `files`, beside the words; `attachment` stays a reply's picture.
     const wire = await lastWire(w.owner, w.conv);
@@ -347,7 +348,7 @@ describe("a later reply reads what it sent", () => {
 });
 
 describe("a reply that wrote a file keeps the replay of its other calls", () => {
-  it("its search and its look at the time are kept exactly as a reply without a file keeps them; the file's call beside them, its content replaced; a later reply is shown all three again, and never the content", async () => {
+  it("returns the search and clock as calls and the written file as a numbered record without its content", async () => {
     // The same two lookups, without a file: what such a reply has always kept.
     const plain = await owned("sf_replay_plain");
     await say(plain.owner, plain.conv, "上周的周报里写了什么？");
@@ -364,19 +365,19 @@ describe("a reply that wrote a file keeps the replay of its other calls", () => 
       .reply("整理好了，见附件。");
     expect(await app.agentWorker.runOnce()).toBe(true);
     const body = (await lastBody(w.conv)).body;
-    expect(body.toolCalls).toEqual([...kept, { name: SEND_FILE, round: 2, outcome: "ok", input: { name: "周报.md", content: contentPlaceholder(Buffer.byteLength(REPORT)) } }]);
+    expect(body.toolCalls).toEqual([...kept, { name: SEND_FILE, round: 2, outcome: "ok" }]);
     expect(JSON.stringify(body)).not.toContain("本周完成了三件事");
     // `toolCalls` is the context's alone: never on the wire.
     expect(await lastWire(w.owner, w.conv)).not.toHaveProperty("toolCalls");
 
-    // The next reply there: its history holds that reply's three calls again — the search with its query, the clock, the file's call
-    // with the placeholder — and nothing of what the file said.
+    // A name on the post tells the next reply which file to read. A stand-in for its body would teach it to write that instead.
     await say(w.owner, w.conv, "谢谢");
     gateway.reply("不客气。");
     expect(await app.agentWorker.runOnce()).toBe(true);
     const shown = JSON.stringify(gateway.calls.at(-1)!.messages);
-    for (const part of ["上周周报", SEARCH_MESSAGES, CURRENT_TIME, SEND_FILE, contentPlaceholder(Buffer.byteLength(REPORT))]) expect([part, shown.includes(part)]).toEqual([part, true]);
-    expect(shown).not.toContain("本周完成了三件事");
+    expect(shown.includes(SEARCH_MESSAGES) && shown.includes(CURRENT_TIME)).toBe(true);
+    expect(numberOf(gateway.calls.at(-1)!, "周报.md")).toBe("f1");
+    expect(shown.includes(SEND_FILE) || shown.includes(contentPlaceholder(Buffer.byteLength(REPORT))) || shown.includes(REPORT)).toBe(false);
     // Nor is the placeholder or the name in any log line.
     expect(lines.join("\n")).not.toMatch(/周报|内容不在这里/);
   });
@@ -388,7 +389,7 @@ describe("a reply that wrote a file keeps the replay of its other calls", () => 
     expect(await app.agentWorker.runOnce()).toBe(true);
     const body = (await lastBody(w.conv)).body;
     expect(body.toolCalls).toEqual([
-      { name: CURRENT_TIME, round: 1, outcome: "ok", input: {} },
+      { name: CURRENT_TIME, round: 1, outcome: "ok", input: {}, bindings: {} },
       { name: SEND_FILE, round: 1, outcome: "refused", error: "这个请求无法执行。" },
     ]);
     expect(JSON.stringify(body)).not.toMatch(/绝密计划|不该留下的字/);

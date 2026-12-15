@@ -280,6 +280,14 @@ const DISABLE_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: s
   ["then null when e.end_cause = ? then ? when e.end_reason = ? then case", "then null when e.end_reason = ? then case", "B3: a person card's close reads the operator's end (errands/store.ts `personCloseSql`)"],
 ];
 const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
+  // Agent deliveries are text messages even when they carry files. The same own_files column now
+  // checks those messages too, so a deleted delivery cannot get a fresh number. Undo only that
+  // predicate before MULTIATTACH_KNOWN compares the original column. No new statement or lock.
+  [
+    shapeOf("case when $14::boolean and m.seq > $3 and (m.kind = 'file' or (m.sender_id = $1 and (m.body ? 'attachment' or m.body ? 'attachments'))) then"),
+    shapeOf("case when $14::boolean and m.seq > $3 and m.kind = 'file' then"),
+    "agents/context.ts checks ownership for an Agent's attached files on the same page read",
+  ],
   // The owner read projects the last few doings too. Like the remarks in that same read below, no extra
   // statement or lock. Keep the measured fingerprints and counts for all eight scenarios unchanged.
   [shapeOf(recentSql("$4", "$2")), "", "what the Agent did: one column on the owner's existing read"],

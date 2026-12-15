@@ -1,5 +1,5 @@
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
-import type { StoredMessage } from "../messages/model.ts";
+import { CONTEXT_ONLY_KEYS, type StoredMessage } from "../messages/model.ts";
 
 export type MessagesListener = (messages: StoredMessage[]) => void | Promise<void>;
 export type MembershipListener = (conversationId: string, principalIds: string[], seatChanged: string[]) => void | Promise<void>;
@@ -52,7 +52,18 @@ export function createConversationEvents(): ConversationEvents {
     onMembershipChanged: membership.on,
     publish(change, log) {
       // Each listener gets its own arrays, so one cannot disturb what the next one sees.
-      if (change.messages.length > 0) messages.emit(log, () => [[...change.messages]]);
+      if (change.messages.length > 0) {
+        // The notifier and the hub see this event before either chooses the fields to send. Even the owner's
+        // other devices have no use for the private history of a tool call. Leave the writer's body alone: a
+        // later reply in this conversation reads the original from the database, never from a listener.
+        const published = change.messages.map((message) => {
+          if (!CONTEXT_ONLY_KEYS.some((key) => Object.hasOwn(message.body, key))) return message;
+          const body = { ...message.body };
+          for (const key of CONTEXT_ONLY_KEYS) delete body[key];
+          return { ...message, body };
+        });
+        messages.emit(log, () => [[...published]]);
+      }
       for (const c of change.conversations) membership.emit(log, () => [c.conversationId, [...c.principalIds], [...(c.seatChanged ?? [])]]);
     },
   };

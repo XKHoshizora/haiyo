@@ -11,7 +11,7 @@ import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { backendPid, waitersBehind } from "./helpers/locks.ts";
-import { answerCanned, protocolOfPath, protocolStub, type ProtocolStub, type StubRequest } from "./helpers/models.ts";
+import { answerCanned, cannedStream, protocolOfPath, protocolStub, type ProtocolStub, type StubRequest } from "./helpers/models.ts";
 import { closeAllSockets } from "./helpers/ws.ts";
 
 /**
@@ -83,7 +83,13 @@ function answerBy(refuse: ReadonlySet<Protocol>, kinds: Array<"tool" | "text"> =
       res.end(measuredAnthropic(GPT));
       return;
     }
-    answerCanned(req, res, kinds[n++] ?? "text");
+    const kind = kinds[n++] ?? "text";
+    if (protocol && kind === "tool") {
+      // The generic gateway fixture supplies a limit, which the real message search refuses. Such
+      // a call has no saved input. Exercise the provider switch with a search that actually ran.
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+      res.end(cannedStream(protocol, kind, { toolArgs: [JSON.stringify({ query: "天气" })] }));
+    } else answerCanned(req, res, kind);
   });
 }
 const paths = () => stub.requests.map((r) => r.path);
@@ -165,7 +171,7 @@ describe("a reply goes through its model's interface, and a refusal there is fin
     expect(await instance().runOnce()).toBe(true);
     expect(paths()).toEqual(["/v1/messages"]);
     // The request carried the earlier reply's tool use in Anthropic's own form.
-    expect(stub.requests[0]!.raw).toContain('"tool_use"');
+    expect(stub.requests[0]!.raw.includes('"tool_use"')).toBe(true);
     expect((await runsOf(s.conv)).map((r) => [r.status, r.error])).toEqual([
       ["done", null],
       ["failed", "model_refused"],

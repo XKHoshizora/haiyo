@@ -1,4 +1,5 @@
 import type { RunDiagnostics } from "../diagnostics.ts";
+import type { DrawingInput } from "../tools/image-words.ts";
 import type { LookupFields } from "../../messages/lookups.ts";
 import type { ModelCall, ToolCall, ToolSpec } from "../../models/gateway.ts";
 
@@ -115,6 +116,8 @@ export type Activity = "search" | "file" | "time" | "web" | "ask" | "image" | "p
  */
 export interface ToolOutcome {
   output: unknown;
+  /** Only a picture made here in the Agent's own conversation. Never part of `output`, even for a repeat of that call. */
+  drawing?: DrawingInput;
   /** Its kind of work. Not read: the kind comes with the offer (`ToolRun.kinds`), known before the call runs. */
   activity?: Activity;
   found?: ReadonlyArray<{ conversationId: string; seq: number }>;
@@ -309,7 +312,7 @@ export interface ToolTrace {
   round: number;
   /** "ok": the tool ran and answered with something usable; "refused": anything else (the tool's refusal, the loop's note). */
   outcome: "ok" | "refused";
-  /** "ok" only: its input as the model wrote it. A refused call's is never handed over. */
+  /** "ok" only: its input as the model wrote it. For a drawing, only what the tool says it sent. A refusal keeps none. */
   input?: unknown;
   /** "refused" only: the fixed sentence the model was answered with (`{error}` or the loop's `{note}`). */
   said?: string;

@@ -143,7 +143,7 @@ const TODAY: ModelCall["messages"] = [
 describe("in the Agent's own conversation, a reply that searched returns in the provider's own form (step 1)", () => {
   it("[call] > [the excerpt it kept, under the material sentence: each page's site, title and snippet, the day] > [acknowledgement, answer]; the reply keeps the call and the excerpt, never on the wire", async () => {
     const { owner, agent, own, answer, later } = await searchedThenAsked("rpa");
-    expect(answer.body.toolCalls).toEqual([{ name: SEARCH_WEB, round: 1, outcome: "ok", input: { query: QUERY }, pages: [1, 2, 3], excerpts: EXCERPTS }]);
+    expect(answer.body.toolCalls).toEqual([{ name: SEARCH_WEB, round: 1, outcome: "ok", input: { query: QUERY }, bindings: {}, pages: [1, 2, 3], excerpts: EXCERPTS }]);
     const id = replayId(answer.id, 0);
     expect(shape(later)).toEqual([
       ["user", ["北京今天天气怎么样？"]],
@@ -243,7 +243,7 @@ describe("in the Agent's own conversation, a reply that searched returns in the 
     ]);
   });
 
-  it("a search the guard refused returns as a call with an empty query and the tool's own sentence: the query is kept nowhere, and the note it held is in no later request once deleted", async () => {
+  it("returns a guard refusal as a fact without the query or any call to copy", async () => {
     const NOTE = "主人住在北京市海淀区中关村南大街五号";
     const PRIVATE = "海淀区中关村南大街 美食";
     const gateway = scriptedGateway();
@@ -257,18 +257,16 @@ describe("in the Agent's own conversation, a reply that searched returns in the 
     const answer = (await replies(own, agent.id)).find((r) => r.body.text === "这个不能拿去搜。")!;
     expect(answer.body.toolCalls).toEqual([{ name: SEARCH_WEB, round: 1, outcome: "refused", error: WEB_QUERY_PRIVATE }]);
     expect(JSON.stringify(answer.body)).not.toContain("中关村");
-    const id = replayId(answer.id, 0);
-    const expected = [
-      ["user", ["附近有什么好吃的？"]],
-      ["assistant", [{ call: SEARCH_WEB, id, input: { query: "" } }]],
-      ["tool", [{ result: SEARCH_WEB, id, output: { error: WEB_QUERY_PRIVATE, note: REFUSAL_NOTE, date: dayOf(answer.created_at) } }]],
-      ["assistant", ["我查一下。", "这个不能拿去搜。"]],
-    ];
+    const check = (call: ModelCall) => {
+      expect(toolParts(call).length).toBe(0);
+      const input = JSON.stringify(call.messages.filter((m) => m.role === "user"));
+      expect(input.includes(WEB_QUERY_PRIVATE) && input.includes(REFUSAL_NOTE) && input.includes(dayOf(answer.created_at))).toBe(true);
+    };
     // A vaulted note is shown in its own conversation's notes, as always — and nowhere in the turns.
     await say(owner, own, "那算了");
     gateway.reply("好。");
     expect(await worker.runOnce()).toBe(true);
-    expect(shape(gateway.calls.at(-1)!).slice(0, 4)).toEqual(expected);
+    check(gateway.calls.at(-1)!);
     expect(JSON.stringify(gateway.calls.at(-1)!.messages)).not.toContain("中关村");
     // Deleted: in no part of any later request.
     await db.query("delete from agent_notes where agent_id = $1", [agent.id]);
@@ -276,7 +274,7 @@ describe("in the Agent's own conversation, a reply that searched returns in the 
     gateway.reply("没有了。");
     expect(await worker.runOnce()).toBe(true);
     const last = gateway.calls.at(-1)!;
-    expect(shape(last).slice(0, 4)).toEqual(expected);
+    check(last);
     expect(JSON.stringify({ system: last.system, without: last.systemWithoutTools, messages: last.messages })).not.toContain("中关村");
   });
 
@@ -296,12 +294,13 @@ describe("in the Agent's own conversation, a reply that searched returns in the 
 });
 
 describe("everything else is as it was", () => {
-  it("a tool not offered now — the web search off — returns the reply as its text; a reply that read a file keeps nothing", async () => {
+  it("shows the count when web search is off and keeps nothing of a file read", async () => {
     const offline = scriptedGateway();
     const { answer, later } = await searchedThenAsked("rpf", offline, null, webWorker(offline, null));
     expect(answer.body.toolCalls).toHaveLength(1);
     expect(later.tools!.map((t) => t.name)).not.toContain(SEARCH_WEB);
-    expect(shape(later)).toEqual(shape({ messages: TODAY }));
+    expect(toolParts(later).length).toBe(0);
+    expect(JSON.stringify(later.messages.filter((m) => m.role === "user")).includes("results_returned_then")).toBe(true);
 
     const gateway = scriptedGateway();
     const { worker } = webWorker(gateway, fakeEngine());
