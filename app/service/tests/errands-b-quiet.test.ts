@@ -280,6 +280,11 @@ const DISABLE_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: s
   ["then null when e.end_cause = ? then ? when e.end_reason = ? then case", "then null when e.end_reason = ? then case", "B3: a person card's close reads the operator's end (errands/store.ts `personCloseSql`)"],
 ];
 const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
+  // Timers (agents/timers, design 2026-12-16 step 2): a person's message never folds into a timer's queued reply (runs.ts `pairsOf`), and
+  // the page read returns the fact a timer's answer was made from, for the history (agents/context.ts `loadPage`) — a predicate and a
+  // column more on statements already made, no statement more, no lock more. (First: the errands entry below expects the foldable's end.)
+  [" and r.timed is null) as foldable", ") as foldable", "timers: a call never folds into a timer's reply"],
+  ["r.greets is true as greeting, r.timed, ", "r.greets is true as greeting, ", "timers: the page read returns a timer's answer's fact (`agent_runs.timed`)"],
   // These changes precede the post or share an existing read. In particular even the
   // tool reply still posts and settles with the same statements and locks as before.
   ["r.greets, r.follow_up_of, r.redraw_seq::text as redraw_seq", "r.greets, r.redraw_seq::text as redraw_seq", "the same run read also rules out offering a follow-up for retry"],

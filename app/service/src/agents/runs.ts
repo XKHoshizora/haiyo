@@ -579,7 +579,10 @@ export async function calledLastMinute(t: Tx, callerId: string, external: Extern
  */
 export type Interruption = "agent_paused" | "agent_deleted" | "agent_removed" | "halted" | "owner_spoke" | "access_ended" | "notes_changed" | "errand_ended";
 
-/** Whose message called for a run (`agent_runs.triggered_by`): a person's, or an Agent's in a group. */
+/**
+ * Whose message called for a run (`agent_runs.triggered_by`): a person's, or an Agent's in a group. (Two causes no call ever has: a group's
+ * notice, agents/proactive/decide.ts, and the clock, a timer's reply — agents/timers/fire.ts writes it, with its `timed`.)
+ */
 export type TriggeredBy = "human" | "agent";
 
 /**
@@ -1247,15 +1250,15 @@ const notTestTurn = (): string => (externalWire() === null ? "" : " and not exis
  * The Agents' active runs in the conversation (queued or running; at most one each), locked (`for update`, after the conversation's
  * row, which the caller holds, and in ascending run id: `lockActiveRuns`' order), each with whether a call of its own identity may be
  * folded into it: a reply queued and never claimed (`held_back_by` none), that is no retry (an automatic one keeps its assignment;
- * the owner's 重试 is of one), no tell, no greeting, not a reply nobody asked for and serves no errand (each answers no call: zero-call
- * runs, which a call never joins; an errand's opening waits for nothing of its owner's, who is answered after it, errands B4a). And how many calls wait for each Agent there (`deferred_calls`). The worker's claim skips a locked row, so what
+ * the owner's 重试 is of one), no tell, no greeting, not a reply nobody asked for, no timer's reply (agents/timers) and serves no errand
+ * (each answers no call: zero-call runs, which a call never joins; an errand's opening waits for nothing of its owner's, who is answered after it, errands B4a). And how many calls wait for each Agent there (`deferred_calls`). The worker's claim skips a locked row, so what
  * this reads stays so until commit.
  */
 async function pairsOf(t: Tx, agentIds: readonly string[], conversationId: string): Promise<Map<string, Pair>> {
   const { rows } = await t.query<{ id: string; agent_id: string; foldable: boolean; lane: Lane; caller_id: string | null }>(
     `select r.id, r.agent_id, r.lane, r.caller_id,
             (r.status = 'queued' and r.held_back_by is null and r.retry_of is null and r.follow_up_of is null and not r.owner_retry and r.whisper_id is null and not r.greets
-             and not r.confirms and r.lane <> 'proactive' and r.errand_id is null${notTestTurn()}) as foldable
+             and not r.confirms and r.lane <> 'proactive' and r.errand_id is null and r.timed is null${notTestTurn()}) as foldable
        from agent_runs r where r.agent_id = any($1::uuid[]) and r.conversation_id = $2 and r.status in ('queued', 'running')
       order by r.id for update of r`,
     [[...agentIds], conversationId],
@@ -3076,6 +3079,8 @@ interface FailedRun {
   origin_seq: string | null;
   /** The route its call was admitted on (`RunRow.route`). */
   route: string | null;
+  /** A timer's reply (agents/timers): the fact it was made from; null for any other. */
+  timed: unknown;
   /**
    * A later run of the pair took it on since — answered one of its calls, (a told reply) told its whisper, or (`origin_only`) answered
    * its origin with no call: retried already.
@@ -3180,7 +3185,8 @@ export async function retryRun(
   if (failed.taken) throw new AppError(409, "nothing_to_retry");
   // What it answered that still stands (`standingSeqs`); with nothing left there is nothing to answer again. A told reply and a
   // reply nobody asked for (or a 重试 of one) answer no call: it is made again from its origin, answering none (T2 fix 1, F10).
-  const zeroCall = failed.whisper_id !== null || failed.origin_seq !== null;
+  // (So does a timer's reply, agents/timers: it is made again from the fact it was made from, `timed`, below.)
+  const zeroCall = failed.whisper_id !== null || failed.origin_seq !== null || failed.timed !== null;
   const calls = zeroCall ? [] : ((await standingSeqs(t, failed.id)) ?? [covers]);
   if (!zeroCall && calls.length === 0) throw new AppError(409, "nothing_to_retry");
   const route = await modelRouteOf(t, config, agent);
@@ -3199,7 +3205,7 @@ export async function retryRun(
     agent,
     conversationId,
     zeroCall ? covers : calls.at(-1)!,
-    failed.triggered_by,
+    failed.timed !== null ? "human" : failed.triggered_by,
     callerOf(ownerId, ownerId),
     failed.asker_ids,
     calls,
@@ -3212,7 +3218,9 @@ export async function retryRun(
   // The owner now pays for the reply as their own, but this is still the failed reply for the writer.
   // Keep the parent even across another manual retry: its original row carries the single attempt.
   const again = await t.query<{ redraw_seq: string | null }>(
-    "update agent_runs set owner_retry = true, retry_of = $3, whisper_id = $2, redraw_seq = (select f.redraw_seq from agent_runs f where f.id = $3) where id = $1 returning redraw_seq::text as redraw_seq",
+    `update agent_runs r set owner_retry = true, retry_of = $3, whisper_id = $2, redraw_seq = f.redraw_seq,
+            timed = f.timed, triggered_by = case when f.timed is not null then 'timed' else r.triggered_by end
+       from agent_runs f where r.id = $1 and f.id = $3 returning r.redraw_seq::text as redraw_seq`,
     [queued.run.id, failed.whisper_id, failed.id],
   );
   const redraws = again.rows[0]?.redraw_seq;
@@ -3409,7 +3417,7 @@ async function retryExternal(
 /** Run `runId` as a 重试 reads it (`retryRun`), locked; null when there is none. */
 async function failedRunOf(t: Tx, runId: string): Promise<FailedRun | null> {
   const { rows } = await t.query<FailedRun>(
-    `select r.id, r.status, r.covers_seq::text as covers, r.triggered_by, r.asker_ids, r.whisper_id, r.error, r.origin_seq::text as origin_seq, r.route,
+    `select r.id, r.status, r.covers_seq::text as covers, r.triggered_by, r.asker_ids, r.whisper_id, r.error, r.origin_seq::text as origin_seq, r.route, r.timed,
             exists (select 1 from agent_runs x
                      where x.agent_id = r.agent_id and x.conversation_id = r.conversation_id and x.purpose = 'reply' and x.id <> r.id
                        and (x.created_at, x.id) > (r.created_at, r.id)

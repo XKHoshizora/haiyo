@@ -513,6 +513,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
         "read_file",
         "send_file",
         "my_activity",
+        "timer",
       ],
     },
     "tool": {

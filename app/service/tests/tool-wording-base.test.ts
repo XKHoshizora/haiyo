@@ -4,6 +4,7 @@ import { SEARCH_MESSAGES } from "../src/agents/tools/search.ts";
 import { toolSpecs, withAlbumWording } from "../src/agents/tools/index.ts";
 import { activitySpec } from "../src/agents/tools/activity.ts";
 import { sendFileSpec } from "../src/agents/tools/send-file.ts";
+import { timerSpec } from "../src/agents/timers/words.ts";
 import type { ToolSpec } from "../src/models/gateway.ts";
 import { estimateTokens } from "../src/metering/tokens.ts";
 import { api, group, signUp } from "./helpers/actors.ts";
@@ -78,7 +79,8 @@ const BASE_FILE_POINTER = "，可以用 read_file 读";
 /** de3c6525's `toolSpecs({place})`, as JSON: [search, clock, file]. */
 const baseTools = (place: keyof typeof BASE_SEARCH) => [{ name: "search_messages", description: BASE_SEARCH[place], parameters: BASE_SEARCH_PARAMETERS }, BASE_CLOCK, BASE_FILE];
 /** What a reply's request is sent (no web search, no pictures on this site): de3c6525's three, then `send_file` (index.ts `createToolbox`). */
-const sentTools = (place: keyof typeof BASE_SEARCH) => [...baseTools(place), sendFileSpec, ...(place === "own" ? [activitySpec] : [])];
+// (Then `timer`, in the Agent's own conversation and in a group: an Agent does something at a set time, agents/timers — its own bytes.)
+const sentTools = (place: keyof typeof BASE_SEARCH) => [...baseTools(place), sendFileSpec, ...(place === "own" ? [activitySpec] : []), ...(place === "social" ? [] : [timerSpec])];
 const bytes = (s: string) => Buffer.byteLength(s, "utf8");
 
 describe("the tools as de3c6525 offered them (no album shown)", () => {

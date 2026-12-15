@@ -241,7 +241,7 @@ describe("who is offered it", () => {
     const { owner, own } = await owned("alla");
     const out = await searchOnce(worker, gateway, owner, own, "北京今天天气怎么样？");
     const first = gateway.calls[0]!;
-    expect(names(first)).toEqual(["search_messages", "current_time", "read_file", "search_web", "send_file", "my_activity"]);
+    expect(names(first)).toEqual(["search_messages", "current_time", "read_file", "search_web", "send_file", "my_activity", "timer"]);
     expect(first.system).toContain(toolsPassage("own", "offered"));
     for (const rule of WEB_RULES) expect(first.system).toContain(rule);
     expect(engine.queries).toEqual([QUERY]);

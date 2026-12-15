@@ -24,6 +24,7 @@ import { ownWordsSpec, SEARCH_OWN_WORDS, searchOwnWords } from "./own-words.ts";
 import { GENERATE_IMAGE, generateImageTool, IMAGE_PER_REPLY, imageEditSpec, imageSpec, type DrawScope } from "./image.ts";
 import type { Pictures } from "../../images/pipeline.ts";
 import { SEND_FILE, sendFileSpec, sendFileTool, type SendScope } from "./send-file.ts";
+import { timerSpec } from "../timers/words.ts";
 
 export { ASK_AGENT } from "./ask.ts";
 export { CURRENT_TIME } from "./clock.ts";
@@ -346,7 +347,12 @@ export function createToolbox(deps: ToolDeps): Toolbox {
       // call past it writes nothing) and no activity kind (nothing is looked up, nothing shown while it runs).
       const sending = where.errand === undefined;
       const activity = where.activity && where.place === "own" && sending;
-      const withSend = <T extends { tools: ToolSpec[] }>(offer: T): T => (sending ? { ...offer, tools: [...offer.tools, sendFileSpec, ...(activity ? [activitySpec] : [])] } : offer);
+      // Timers (agents/timers, design 2026-12-16 step 2): `timer`, after those, in the Agent's own conversation and in a group — never in a
+      // social conversation, an errand's turn or a timer's own reply (`where.timed`). Its count is the reply's round cap alone, and nothing
+      // is shown while it runs. It acts only for its owner's own words: the tool decides that (timers/tool.ts), not its offer.
+      const timer = sending && (where.place === "own" || where.place === "group") && where.timed !== true;
+      const withSend = <T extends { tools: ToolSpec[] }>(offer: T): T =>
+        sending ? { ...offer, tools: [...offer.tools, sendFileSpec, ...(activity ? [activitySpec] : []), ...(timer ? [timerSpec] : [])] } : offer;
       const withDraw = <T extends { tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity> }>(plain: T) => {
         const offer = withSend(plain);
         return drawing

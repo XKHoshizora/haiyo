@@ -204,7 +204,8 @@ about this × 20 MiB × 5 copies: about 1.6 GiB at the default; lower it on a sm
 Agent's message calls no other Agent until a person writes, and the group is told once — Agents in a group; 2–500,
 default 30), `AGENT_GROUP_CONTEXT_TOKENS` (the most a reply in a group is shown of the group: this many tokens of its
 latest 80 messages, files included, by the service's estimate, plus the system text — Agents in a group, A reply there;
-2 000–200 000, default 12 000),
+2 000–200 000, default 12 000), `AGENT_TIMERS_POLL_MS` (how often the timers' worker looks for a moment that has come — An
+Agent's timers; 200–600 000, default 15 000: a timer fires within about that much of its moment),
 `JUDGE` (the judgement model that decides whether an Agent replies in a group without being called, JSON
 `{"model", "channels": [{"url", "apiKeyEnv"}], "timeoutMs", "dailyLimit"}`, one or two channels each naming in `apiKeyEnv`
 another variable that holds its key; unset or empty, the default: there are no proactive replies at all — Proactive
@@ -1828,6 +1829,7 @@ reached this owner. Settlement advances the time even before a report arrives. `
 this owner (for the initiator, recorded since migration 144). Only the target has an `askOwner` notice,
 `queued` or `delivered`. `threadId` opens the conversation.
 `talk` counts posted finals and unasked lines per friend chat or Agent group, and volunteers in ordinary groups.
+`timed` counts the answers each timer made (`what`, the Agent's note of it; `room`, `where`, `count`; An Agent's timers).
 `group` names the membership change
 and its actor. `made` shows a captured picture or the name of a posted file. `memory` lists retained applied changes
 by this Agent, with the book and operation but never the words of a note, even when the note still exists.
@@ -2631,6 +2633,64 @@ allowance of files and characters is its ledger's. Nothing of a call's content i
 
 #### `GET /api/mcp/run`
 405 with `Allow: POST` (the endpoint is POST only; no server-sent stream).
+
+### An Agent's timers
+
+An Agent does something at a set time (docs/design/2026-12-16-agents-that-do-work.md, step 2 as built; `src/agents/timers/`,
+migration `152_agent_timers.sql`; `tests/timers.test.ts`, `tests/timers-when.test.ts`). Said in chat — 「每周一早上八点告诉我这周的天气」 —
+the Agent sets it with its tool `timer` (`set`, `list`, `change`, `stop`; a closed shape: `once` with a date and a clock time or
+`in_minutes`, `daily`, `weekly` with days 1–7, `monthly` with a day 1–31, one clock time each), offered in its owner's own conversation
+and in a group, never in a social conversation, an errand or a timer's own reply. It acts only for words its owner typed (runs.ts
+`ownerCallOf`); anyone else's request is answered `owner_only` and nothing changes. The next moment is counted by the service in the
+OWNER's zone (`accounts.time_zone`): a clock time a spring-forward night skips moves on by the gap, one that happens twice is the first,
+day 31 is the last day of a shorter month; a `once` already past is not set (`past`). The tool's answer gives the moment in words
+(`12月21日 周一 8:00`), so the Agent says what is true. What is kept is the owner's own sentence (up to 500 characters) and the Agent's
+note of it (`what`, up to 40); at most 100 timers of an Agent are on or paused at once (`full`: far from any use).
+
+**At the hour** (`src/agents/timers/worker.ts`, every `AGENT_TIMERS_POLL_MS`; one transaction per due timer under the conversation's row,
+the Agent's, then the timer's, looked at again there, so a timer fires exactly once across processes): an ordinary queued reply of the
+owner's own lane (caller the owner, `triggered_by` `timed`, no call), in the same room with that room's tools, covering its latest message
+and carrying the fact it was made from (`agent_runs.timed`: the timer, the owner's sentence, when it was set, the moment). Its last turn
+is that fact in the system's voice; later replies see it, short, before the answer — never as if the owner had just written. The answer
+is an ordinary message (it rings as any message there does) marked `timed`. The timer then moves to its next moment, counted from now:
+a service that was down fires once, late. With a reply of the Agent queued or running there, or the owner's replies of the minute used,
+it stays due and goes after. The Agent paused or without a model: that moment is skipped quietly (`missed`); deleted, out of the group,
+or the room closed or gone: the timer stops. Its reply refused for the owner's points ends `cancelled` with nothing shown in the room
+(`missed` `points`). A person's message never folds into a timer's queued reply; it waits and is answered after. A failed timer reply is
+made again, from the same fact, by its owner's 重试. In the owner's own conversation, when a timer's last three answers all lie past the
+owner's read marker, the next one is told to stop and say so in its own words (`timed.stop`), and the timer pauses (`why` `unread`).
+
+**Timer**: `{"id", "agentId", "conversationId", "where": {"own", "title"}, "words", "repeat", "time", "date", "what", "state": "on" |
+"paused" | "stopped" | "done", "why": "unread" | "owner" | "member" | "deleted" | "left" | "gone" | null, "next", "last", "missed": "paused"
+| "no_model" | "points" | null, "mine"}` — `words` the rule on its owner's clock (`每周一 8:00`), `time` (`HH:MM`) and `date` (a once's,
+`YYYY-MM-DD`) what 改 starts from, `next` and `last` instants, `title` a group's as its owner may read it now, `mine` whether you own its
+Agent. Never the owner's sentence. Pushes: `timers` `{conversationId}` to everyone who sees that conversation's timers when one changes.
+
+#### `GET /api/conversations/:id/timers`
+
+*Session: required.* The timers set in this conversation (any state, newest first, at most 200) → 200 `{"timers": [Timer]}`. 404
+`not_found` unless you are a current member.
+
+#### `GET /api/agents/:id/timers`
+
+*Session: required.* Your Agent's timers: on and paused first, then the latest that ended (at most 60) → 200 `{"timers": [Timer]}`.
+404 for anyone else's Agent or a deleted one.
+
+#### `POST /api/timers/:id/stop`
+
+*Session: required.* 停掉: its Agent's owner, anywhere; any current member of the group it is in. Stopped for good; one that ended
+already is answered as it is → 200 Timer. 404 for anyone else (and for an Agent's own conversation, its owner's alone).
+
+#### `POST /api/timers/:id/resume`
+
+*Session: required.* 继续: its owner, for a paused timer — on again at its next moment from now (on already: as it is) → 200 Timer. 409
+`timer_ended` for one stopped or done, `timer_past` for a once whose moment has passed. 404 for anyone else.
+
+#### `PATCH /api/timers/:id`
+
+*Session: required.* 改: its owner. Body `{"time": "HH:MM", "date"?: "YYYY-MM-DD"}` (`date` only for a once: its day; none keeps it). The
+same rule at the new clock time, on again at its next moment → 200 Timer. 400 `invalid_request` for a time or day that is none, or a
+day for a repeating rule; 409 `timer_past` for a moment already past, `timer_ended` for one stopped or done. 404 for anyone else.
 
 ### An Agent's memory
 
@@ -6003,6 +6063,11 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
                                        // a message of its own; the answer comes later as another (Agents and runs).
                                        // Not unread, never a list's preview line; it calls nobody
   "truncated": true,                   // an Agent's reply that was cut (model's output limit, time limit, 8 000 characters)
+  "timed": { "id": "…", "at": "…", "stop": true },
+                                       // an Agent's reply a timer made: it came by itself at its time (the timer, the
+                                       // moment that came; `stop` when its answers had gone unread and it stopped there).
+                                       // To every reader (An Agent's timers)
+  "timers": ["…"],                     // an Agent's reply that set or changed timers: their ids, for the line under it
   "proposal": { "id": "…", "status": "open" | "confirmed" | "discarded" | "superseded" | "stale",
                 "persona": "…", "intro": "…", "field": "…", "appellation": "…", "about": ["…"] },
                                        // an Agent's reply that proposed a persona, for the Agent's owner only; intro,

@@ -1393,6 +1393,8 @@ const envSchema = z.object({
   AGENT_CHAIN_LIMIT: wholeNumber(30, 2, 500),
   /** Tokens of a group's history one reply there may show its model at most (the system text comes on top). */
   AGENT_GROUP_CONTEXT_TOKENS: wholeNumber(12_000, 2_000, 200_000),
+  /** How often the timers' worker looks for a moment that has come, in ms (src/agents/timers/worker.ts). */
+  AGENT_TIMERS_POLL_MS: wholeNumber(15_000, 200, 600_000),
   /** JSON object configuring the judgement model (see JudgeConfig); unset or empty: none, and no Agent replies unprompted. */
   JUDGE: jsonVariable(judgeSchema.nullable(), null),
   /** JSON object configuring the look's description writer (see LookConfig); every field optional, unset or empty: all defaults. */
@@ -1709,6 +1711,8 @@ export interface Config {
    * the model's context would hold more (src/agents/context.ts `loadContext`); the system text is not counted in it.
    */
   agentGroupContextTokens: number;
+  /** How often the timers' worker looks for a moment that has come, in ms (src/agents/timers/worker.ts). */
+  agentTimersPollMs: number;
   /** The judgement model that decides whether an Agent replies unprompted; null: not configured, nobody does. */
   judge: JudgeConfig | null;
   /** The look's description writer. */
@@ -2016,6 +2020,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     agentMaxRunsInFlight: e.AGENT_MAX_RUNS_IN_FLIGHT,
     agentChainLimit: e.AGENT_CHAIN_LIMIT,
     agentGroupContextTokens: e.AGENT_GROUP_CONTEXT_TOKENS,
+    agentTimersPollMs: e.AGENT_TIMERS_POLL_MS,
     judge: e.JUDGE,
     look: e.LOOK,
     proactive: e.PROACTIVE,

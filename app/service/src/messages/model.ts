@@ -665,6 +665,13 @@ const wireShape = {
   /** A sent owner line whose status can be read. Native transcript rows have no job and need no polling. */
   deskJob: z.literal(true).optional(),
   /**
+   * An Agent's reply a timer made (agents/timers, design 2026-12-16 step 2): it came by itself at its time — the timer (`id`), the moment
+   * that came (`at`), and `stop` when its answers had gone unread, so the timer stopped there. To every reader. Absent on every other.
+   */
+  timed: z.object({ id: z.string(), at: z.string(), stop: z.literal(true).optional() }).optional(),
+  /** An Agent's reply that set or changed timers (`timer`): their ids, for the line under it (`GET /api/conversations/:id/timers`). */
+  timers: z.array(z.string()).optional(),
+  /**
    * A person's message, to its sender only (absent for everyone else, and when nothing was refused): the Agents a LIMIT kept a call of
    * it from, and why (`call_refusals`, agents/runs.ts `recordRefusal`) — the owner's daily number for others' use reached
    * (`others_limit`), or too often (`too_often`). In the order they were recorded.
