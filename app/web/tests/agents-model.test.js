@@ -749,6 +749,13 @@ describe("an Agent's reply in a group (batch 2C)", () => {
     expect(rows(s).map((r) => r.agentId)).toEqual([AG1]);
   });
 
+  it("a buffered drawing still has its row when the group snapshot holds only the acknowledgement", () => {
+    const push = { ...ownerPush(runOf(R1, "running")), activity: "image" };
+    const buffered = (ack) => M.applyGroupRun(inGroup({ messages: [...BASE, wire(G1, 3, AG1, undefined, { ack })] }), G1, AG1, push, { since: 2 });
+    expect(rows(buffered(true)).map((r) => r.activity)).toEqual(["image"]);
+    expect(rows(buffered(false))).toEqual([]);
+  });
+
   it("a buffered push whose reply the snapshot already holds shows no row (its since is the lastSeq before)", () => {
     const s = M.applyGroupRun(inGroup({ messages: [...BASE, wire(G1, 3, OAG, "在的")] }), G1, OAG, memberPush("replying"), { since: 2 });
     expect(rows(s)).toEqual([]);

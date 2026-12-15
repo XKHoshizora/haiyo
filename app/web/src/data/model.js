@@ -2274,7 +2274,9 @@ const emptySlot = (slot) => Boolean(slot.joined) && !slot.dismissed && ("run" in
 /** Whether a message of `agentId` after `since` is held in the group (or shown in a detached window). */
 function heldMessageOf(state, conversationId, agentId, since) {
   const shown = [...(state.messages[conversationId] ?? []), ...(state.windows[conversationId]?.messages ?? [])];
-  return shown.some((m) => m.seq > since && m.senderId === agentId && m.kind !== "system");
+  // The snapshot can be ahead of a buffered run push by just the acknowledgement. As in the
+  // Agent's own conversation, the reply that delivers the picture is still to come.
+  return shown.some((m) => m.seq > since && m.senderId === agentId && m.kind !== "system" && m.ack !== true);
 }
 
 /** My Agent's slot after `run` (or none): `applyRun`'s rules, for one Agent of the group (`activity` likewise). */
