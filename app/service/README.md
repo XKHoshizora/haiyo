@@ -3931,7 +3931,7 @@ reasoning level the SDK then also asks for `include: ["reasoning.encrypted_conte
 
 | Level | `openai_chat` | `openai_responses` | `anthropic` | `gemini` |
 |---|---|---|---|---|
-| `none` | nothing | nothing | `thinking: {type: "disabled"}` | nothing |
+| `none` | disabled switch when configured | `reasoning: {effort: "none"}` on a reasoning model | `thinking: {type: "disabled"}` | nothing |
 | `low` … `xhigh` | `reasoning_effort: <level>` | `reasoning: {effort: <level>, summary: "auto"}` | `thinking: {type: "adaptive", display: "summarized"}`, `output_config: {effort: <level>}` | `generationConfig.thinkingConfig: {thinkingLevel: <level>, includeThoughts: true}` |
 | `max` | `reasoning_effort: "max"` | `effort: "max"` | `effort: "max"` | as `xhigh` |
 
@@ -3940,9 +3940,8 @@ a Gemini model that lists `max` offers 很高 (`xhigh`) as its top, and that is 
 Chat Completions' `reasoning_effort` takes `max` (since 2026-12-13): a Chat Completions model that lists `max` is offered 最高
 and runs at it. A model that reasons and lists no levels of its own gets every level, except on Chat Completions, where it
 gets every level but `max` (many vendors speak that interface, and one that does not know the value refuses the whole
-call): its top there is 很高, and a 最高 saved before runs at 很高. `none` turns thinking off where the protocol can, and is
-left out otherwise: Gemini's thinking levels cannot turn it off, and OpenAI refuses `reasoning_effort` from models that
-do not reason (which are the ones sent `none`). With any other level an OpenAI model is treated as one that reasons:
+call): its top there is 很高, and a 最高 saved before runs at 很高. Gemini has no off level. A Responses call asks a reasoning model for off explicitly.
+Models that do not reason can refuse even the presence of an effort. With a positive level an OpenAI model is treated as one that reasons.
 the system text goes as a `developer` message, and Chat Completions sends the limit as `max_completion_tokens`. For
 models it recognises by name the SDK adapts further (an Anthropic model that cannot turn thinking off has `thinking`
 dropped).
@@ -3958,7 +3957,16 @@ the second request too, and nothing is remembered.
 
 A 400 or 422 refusing the reasoning effort before output also gets one retry. Leave out only the refused effort,
 including the disabled switch when the relay describes that as effort `none`. Keep any separate summary or
-enabled switch. A successful omission is remembered for that upstream and level alone.
+enabled switch. The successful omission is remembered for that address, interface, model and value.
+A provider keeps these with the model's other learned facts under `learned[protocol].efforts`. Site models
+have no provider row, so migration 145 keeps their refusals by route. Both survive a restart.
+
+Older catalogue snapshots and provider editors discarded explicit off. A list of positive levels alone
+cannot say that off is unavailable. Offer off until this model refuses it. The provider view then says
+`offRefused: true` on that interface. Where there are positive levels, the lowest replaces off in the
+picker, new Agent defaults and the effective level of older Agents. Their settings stay as saved. A
+draft and a provider test use the same rule. A model without a known positive level keeps its plain
+output limit and the refused field stays out.
 
 **Tools.** A call may offer tools (`tools`: a name, a description and an input JSON Schema each); none is run by the
 gateway, and each call is one round. They go in the protocol's own shape, the model left to choose (`openai_chat`:
@@ -4111,7 +4119,7 @@ gets. → 200 `{"siteModels": [{"id", "label", "tier": "free" | "paid", "vision"
 
 - `siteModels`: `SITE_MODELS` in configuration order (`[]` when none is configured), as 站点模型 changed them, without the
   ones taken off the shelf there. `id` is what an Agent's
-  `{"source": "site", "id"}` names; `reasoning` the levels the model takes including `none` only when listed (an
+  `{"source": "site", "id"}` names; `reasoning` the levels the model takes including `none` until the model refuses it (an
   empty list: `none` only); `tools` whether its replies may be offered tools (its configuration's `tools`, true unless
   the operator said false). `audioIn` is present only as `true` for a route that can hear, always by the upstream
   model, never the site's display id. `videoIn`, `imageOut`, `videoOut`, `audioOut`: what the model catalogue (Model
