@@ -37,6 +37,7 @@ const PERSONA_KEY = "persona_fact";
  * by a distinctive phrase of its instructions and answered by its own fixed rule; null for any other question. Answers are
  * a `noul` probability.
  * - sort (a note about the owner, or an Agent's own): 0.05 when the note holds `VAULT_MARK`, else 0.95;
+ * - the write gate's reasons to keep a note (memory/sort.ts `GATE_QUESTIONS`): 0.95 — these tests' notes are things the owner said of themselves;
  * - duplicate of an existing note: 0.05; the faithful check of a dream's change or of a review's merge: 0.95;
  * - listener "someone else said something about the owner": 0.95 when a new (【新】) line holds `LISTEN_MARK`, else 0.05;
  * - listener "the owner said something about themselves": 0.05;
@@ -53,6 +54,7 @@ function memoryAnswer(state, question) {
   if (has("这是一个 AI 助手的人格设定里的一句话")) return String(state ?? "").includes(PERSONA_FACT_MARK) ? SURE : 0.05;
   if (has("他是在叫助手删掉、忘掉或不要记下某件关于他的事")) return SURE;
   if (has("这是一个人的 AI 助手记下的一条关于主人的笔记") || has("这是一个 AI 助手给自己记的一条笔记")) return String(state ?? "").includes(VAULT_MARK) ? 0.05 : SURE;
+  if (has("note 是有人想替助手记下的一条关于这个人的笔记")) return SURE;
   if (has("这是一个 AI 助手关于主人的笔记。state 是一个 JSON：new 是一条新的笔记")) return 0.05;
   if (has("新的这些说的全都是原来的笔记里已经有的事")) return SURE;
   if (has("有人（不是") && has("本人的、以后还用得上的事")) {

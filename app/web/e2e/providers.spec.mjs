@@ -323,9 +323,10 @@ test("the Agent form offers the levels left ticked by hand or the current catalo
   // Saved: an explicit yes on a model the catalogue does not know offers the fallback list of this interface.
   await providerRow(section, name).getByRole("button", { name: "编辑" }).click();
   await rowOf("house-think").getByRole("button", { name: "高级设置：house-think" }).click();
-  await expect(levels).toContainText("自动选择，当前为低、中、高、很高。");
-  await expect(levels.getByRole("checkbox")).toHaveCount(5);
-  for (const label of ["低", "中", "高", "很高"]) await expect(levels.getByRole("checkbox", { name: label, exact: true })).toBeChecked();
+  // Off is offered until this model refuses it (learned from a real reply, never guessed from a list).
+  await expect(levels).toContainText("自动选择，当前为不思考、低、中、高、很高。");
+  await expect(levels.getByRole("checkbox")).toHaveCount(6);
+  for (const label of ["不思考", "低", "中", "高", "很高"]) await expect(levels.getByRole("checkbox", { name: label, exact: true })).toBeChecked();
   await expect(levels.getByRole("checkbox", { name: "最高", exact: true })).not.toBeChecked();
   // Each box's label is a 44 px target, at 360 too.
   await page.setViewportSize({ width: 360, height: 800 });
@@ -336,7 +337,7 @@ test("the Agent form offers the levels left ticked by hand or the current catalo
   await page.setViewportSize({ width: 1280, height: 720 });
   await shoot("house-think", "unknown-all");
   await levels.getByRole("checkbox", { name: "很高", exact: true }).uncheck();
-  await expect(rowOf("house-think")).toContainText("思考档位：低、中、高");
+  await expect(rowOf("house-think")).toContainText("思考档位：不思考、低、中、高");
   await shoot("house-think", "unknown-three");
   await form.getByRole("button", { name: "保存", exact: true }).click();
   await expect(toast(page, "供应商已保存")).toBeVisible();
@@ -350,7 +351,7 @@ test("the Agent form offers the levels left ticked by hand or the current catalo
   await rowOf("gpt-5.1").getByRole("button", { name: "高级设置：gpt-5.1" }).click();
   const known = rowOf("gpt-5.1").getByRole("group", { name: "思考档位：gpt-5.1" });
   await expect(thinks("gpt-5.1").locator("option:checked")).toHaveText("自动（支持）");
-  await expect(known).toContainText("自动选择，当前为低、中、高。");
+  await expect(known).toContainText("自动选择，当前为不思考、低、中、高。");
   const higher = known.getByRole("checkbox", { name: "很高", exact: true });
   await higher.check();
   await known.getByRole("button", { name: "恢复自动" }).click();
