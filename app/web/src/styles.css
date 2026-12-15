@@ -1441,7 +1441,9 @@ form.page-body .member-rows { max-width: var(--field-w); }
 .connect-which label { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; cursor: pointer; overflow-wrap: anywhere; }
 .connect-which input { width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--purple); flex: none; }
 /* How to paste an address into it (ConnectAgent.jsx `CloudStep`). */
-.connect-cloud ol { margin: 14px 0; padding-left: 22px; list-style: decimal; }
+.connect-cloud { display: flex; flex-direction: column; gap: 10px; }
+.connect-cloud .row-actions { margin-top: 0; }
+.connect-cloud ol { margin: 4px 0; padding-left: 22px; list-style: decimal; }
 .connect-cloud li { padding: 3px 0; }
 .plain-list { margin: 10px 0; padding-left: 18px; list-style: disc; }
 .plain-list li { padding: 2px 0; }

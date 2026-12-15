@@ -355,10 +355,11 @@ export function CloudStep({ product, address = null }) {
   return (
     <section className="connect-cloud" aria-label={`连接 ${label}`}>
       <p>{CLOUD_COPY.what(label)}</p>
+      {how?.note && <p className="muted">{how.note}</p>}
       <pre className="connect-command">
         <code>{url}</code>
       </pre>
-      <div className="stack-actions">
+      <div className="stack-actions row-actions">
         <Btn variant="primary" onClick={copy}>
           {CLOUD_COPY.copy}
         </Btn>
@@ -381,7 +382,6 @@ export function CloudStep({ product, address = null }) {
           <li>{CLOUD_COPY.then}</li>
         </ol>
       )}
-      {how?.note && <p className="muted">{how.note}</p>}
     </section>
   );
 }
