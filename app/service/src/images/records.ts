@@ -42,6 +42,19 @@ export { storeGenerated } from "../attachments/store.ts";
 
 export const OPEN_STATES = ["reserved", "dispatched", "stored"] as const;
 export type PictureState = (typeof OPEN_STATES)[number] | "captured" | "refused" | "failed" | "unknown" | "discarded" | "void";
+
+/**
+ * Which of `runIds` are drawing now: a record of theirs `reserved` or `dispatched` — its one request to the vendor about to leave, or
+ * not answered yet. What the reply's `activity` push said when its drawing began (`image`), for a page that loaded or connected again
+ * since and so never heard it (`GET …/run`, `GET …/runs`: agents/run-routes.ts). One statement, by the run's index; asked only while
+ * the ledger is read.
+ */
+export async function drawingRuns(q: Queryable, runIds: readonly string[]): Promise<Set<string>> {
+  if (runIds.length === 0) return new Set();
+  const { rows } = await q.query<{ run_id: string }>("select distinct run_id from image_generations where run_id = any($1::uuid[]) and state in ('reserved', 'dispatched')", [[...runIds]]);
+  return new Set(rows.map((r) => r.run_id));
+}
+
 /** The endings without a picture, and the open state each may be reached from. */
 const CLOSES = { void: ["reserved"], refused: ["dispatched"], failed: ["dispatched"], unknown: ["dispatched"], discarded: ["stored"] } as const satisfies Record<string, readonly PictureState[]>;
 export type ClosedState = keyof typeof CLOSES;

@@ -341,7 +341,7 @@ describe("adding a provider", () => {
     expect(inMain().queryByLabelText("接口类型")).toBeNull();
     await openInterfaces();
     expect([...interfaceList().querySelectorAll("li strong")].map((s) => s.textContent)).toEqual(["OpenAI Chat Completions", "OpenAI Responses", "Anthropic Messages", "Gemini API"]);
-    expect(mainText()).toContain("你和选用这个供应商模型的 Agent 的对话内容，包括发给 Agent 的图片和文件，会发送给这个供应商");
+    expect(mainText()).toContain("你和选用这个供应商模型的 Agent 的对话内容，包括发给 Agent 的图片、录音和文件，会发送给这个供应商");
     expect(mainText()).toContain("https://");
   });
 

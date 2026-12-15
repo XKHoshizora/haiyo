@@ -97,6 +97,8 @@ const submit = (name) => fireEvent.click(screen.getByRole("button", { name }));
 // The acceptance (src/legal/; the service records it, app/service/src/legal.ts): the two boxes and what is sent.
 const ADULT_LABEL = "我已年满 18 岁";
 const AGREE_LABEL = "我已阅读并同意《服务条款》和《隐私政策》";
+/** Beside the agreement: that what people say to Agents goes to AI model providers (src/auth/screens.jsx `AI_DISCLOSURE`). */
+const AI_LINE = "你发给 Agent 的内容，以及你在有 Agent 的群里说的话，会交给 AI 模型服务商来生成回复；交给谁、保存多久，见隐私政策。";
 const ADULT_MISSING = "请确认你已年满 18 岁";
 const AGREE_MISSING = "请先阅读并同意服务条款和隐私政策";
 const ACCEPTANCE = { termsVersion: LEGAL_VERSIONS.terms, privacyVersion: LEGAL_VERSIONS.privacy, adult: true };
@@ -384,6 +386,14 @@ describe("register", () => {
     }
   });
 
+  it("names the third-party AI beside the agreement, before the box is ticked (App Review 5.1.2(i): disclosed, then explicit permission)", async () => {
+    await open();
+    const agree = screen.getByRole("checkbox", { name: AGREE_LABEL });
+    expect(screen.getByText(AI_LINE)).toBeTruthy();
+    // Said as the box's own description, so a screen reader reads it with the box.
+    expect(agree.getAttribute("aria-describedby")?.split(" ").map((id) => document.getElementById(id)?.textContent)).toContain(AI_LINE);
+  });
+
   it("terms_outdated (the page is older than the documents) asks for a reload", async () => {
     await open(outApi({ register: vi.fn(async () => Promise.reject(new ApiError(409, "terms_outdated"))) }));
     fill();
@@ -526,6 +536,11 @@ describe("an account asked to accept again (GET /api/me termsAccepted false)", (
     expectLegalLinks();
     // The page asked for stays the address, to open once accepted.
     expect(place()).toBe("/chat/00000000-0000-4000-8000-0000000000c1");
+  });
+
+  it("names the third-party AI beside the agreement there too", async () => {
+    await gate();
+    expect(screen.getByText(AI_LINE)).toBeTruthy();
   });
 
   it("sends nothing until both are ticked; then records them and opens the app", async () => {

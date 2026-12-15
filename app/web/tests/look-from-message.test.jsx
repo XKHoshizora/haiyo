@@ -149,8 +149,9 @@ describe("设为形象 in the chat", () => {
 describe("the Agent form under an empty look", () => {
   const LINE = "没有现成的图？在聊天里让小助手画一张自己，再点图上的“设为形象”。";
   const LOOK = { revision: 1, state: "shown", description: "", source: null, job: "idle", held: false, writer: true };
-  async function openEdit(record, draws = true) {
-    const models = { ...MODELS, picturesAvailable: draws };
+  async function openEdit(record, draws = true, tools = true) {
+    // (`tools` false: the site's model takes no tools, so its Agent cannot draw.)
+    const models = { ...MODELS, picturesAvailable: draws, ...(tools ? {} : { siteModels: MODELS.siteModels.map((m) => ({ ...m, tools: false })) }) };
     await openApp({
       sync: () => syncOf([agentConv(A1, AG1)], [], [...PRINCIPALS, { ...agentPrincipal(AG1), ...(record.look ? { lookRevision: record.look.revision } : {}) }]),
       social: emptySocial(),
@@ -178,6 +179,11 @@ describe("the Agent form under an empty look", () => {
     await openEdit(agentOf(AG1, { model: { source: "site", id: "free-1" }, look: null }));
     expect(field().textContent).toContain(LINE);
     expect(field().textContent).not.toContain("它");
+  });
+
+  it("says nothing of drawing for an Agent whose model takes no tools: asked, it could not draw", async () => {
+    await openEdit(agentOf(AG1, { model: { source: "site", id: "free-1" }, look: null }), true, false);
+    expect(field().textContent).not.toContain("没有现成的图");
   });
 
   it("is not said once there is a picture", async () => {

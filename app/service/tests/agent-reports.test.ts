@@ -348,7 +348,8 @@ describe("reports:list and reports:close", () => {
       }) as typeof db.query,
     };
     const answered = await reportAgent(stepped as never, on, visitor.id, agent.id, "harassment", null);
-    expect(answered).toBe(other);
+    // The report it met, and that it made none (nobody is told of a new one: tests/admin-reports.test.ts, the owners' mail).
+    expect(answered).toEqual({ id: other, fresh: false });
     expect(n).toBe(1);
     expect((await db.query("select 1 from agent_reports where reporter_id = $1 and agent_id = $2", [visitor.id, agent.id])).rowCount).toBe(1);
   });
@@ -361,11 +362,11 @@ describe("reports:list and reports:close", () => {
     const texts: string[] = [];
     const counted = { query: ((text: string, params?: unknown[]) => (texts.push(text), db.query(text, params as never))) as typeof db.query };
     const made = await reportAgent(counted as never, on, visitor.id, agent.id, "spam", "第一次");
-    expect(made).not.toBeNull();
+    expect(made).toEqual({ id: expect.any(String), fresh: true });
     expect(texts).toHaveLength(1);
-    expect(await reportAgent(counted as never, on, visitor.id, agent.id, "harassment", "第二次")).toBe(made);
+    expect(await reportAgent(counted as never, on, visitor.id, agent.id, "harassment", "第二次")).toEqual({ id: made!.id, fresh: false });
     expect(texts).toHaveLength(2);
     // The open report keeps its first reason and note.
-    expect((await db.query("select reason, note from agent_reports where id = $1", [made])).rows).toEqual([{ reason: "spam", note: "第一次" }]);
+    expect((await db.query("select reason, note from agent_reports where id = $1", [made!.id])).rows).toEqual([{ reason: "spam", note: "第一次" }]);
   });
 });

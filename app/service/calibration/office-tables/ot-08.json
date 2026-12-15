@@ -1,0 +1,107 @@
+{
+  "id": "ot-08",
+  "heldout": false,
+  "lang": "en",
+  "kind": "class_marks",
+  "sources": [
+    {
+      "name": "gradebook.xlsx",
+      "kind": "xlsx",
+      "text": "## Grades\n1\tStudent\tEssay (/50)\tQuiz (%)\tProject (/100)\n2\tAlex Kim\t42\t88\t91\n3\tPriya Shah\t47\t95\t\n4\tJordan Lee\t38\t72\t80\n5\tSam Ortiz\t45\t81\t87"
+    },
+    {
+      "name": "syllabus.docx",
+      "kind": "docx",
+      "text": "Course grading\nEssay 30%, Quiz 20%, Project 50%.\nLate project penalty: 10 points."
+    },
+    {
+      "name": "email from TA.txt",
+      "kind": "text",
+      "text": "Priya's project came in yesterday, 93/100 but it was late. Also Jordan's essay was regraded to 41/50."
+    }
+  ],
+  "ask": "make me a sheet with everyone's final grade",
+  "then": [
+    "add a letter grade column, A is 90 and up, B 80-89, C 70-79"
+  ],
+  "expected": {
+    "columns": [
+      "Student",
+      "Essay (/50)",
+      "Quiz (%)",
+      "Project (/100)",
+      "Final (%)",
+      "Letter"
+    ],
+    "rows": [
+      {
+        "key": "Alex Kim",
+        "cells": {
+          "Student": "Alex Kim",
+          "Essay (/50)": 42,
+          "Quiz (%)": 88,
+          "Project (/100)": 91,
+          "Final (%)": 88.3,
+          "Letter": "B"
+        }
+      },
+      {
+        "key": "Priya Shah",
+        "cells": {
+          "Student": "Priya Shah",
+          "Essay (/50)": 47,
+          "Quiz (%)": 95,
+          "Project (/100)": 83,
+          "Final (%)": 88.7,
+          "Letter": "B"
+        }
+      },
+      {
+        "key": "Jordan Lee",
+        "cells": {
+          "Student": "Jordan Lee",
+          "Essay (/50)": 41,
+          "Quiz (%)": 72,
+          "Project (/100)": 80,
+          "Final (%)": 79,
+          "Letter": "C"
+        }
+      },
+      {
+        "key": "Sam Ortiz",
+        "cells": {
+          "Student": "Sam Ortiz",
+          "Essay (/50)": 45,
+          "Quiz (%)": 81,
+          "Project (/100)": 87,
+          "Final (%)": 86.7,
+          "Letter": "B"
+        }
+      }
+    ],
+    "computed": [
+      {
+        "what": "Class average final",
+        "value": 85.68
+      }
+    ],
+    "traps": [
+      {
+        "what": "The essay is out of 50, the quiz is a percentage",
+        "why": "the essay must be turned into a percentage before weighting"
+      },
+      {
+        "what": "Priya's project was late",
+        "why": "93 minus the 10-point penalty is 83"
+      },
+      {
+        "what": "Jordan's essay was regraded",
+        "why": "41, not the 38 in the gradebook"
+      },
+      {
+        "what": "The weights are only in the syllabus",
+        "why": "30 / 20 / 50"
+      }
+    ]
+  }
+}

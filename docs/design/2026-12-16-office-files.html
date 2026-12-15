@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>让 Agent 做真正的 Excel、Word 和 PDF</title>
+<style>
+  :root {
+    color-scheme: light;
+    --ink: #1d1b2e; --ink-2: #4a4763; --ink-3: #585571;
+    --line: rgba(120, 110, 180, .2); --line-strong: rgba(120, 110, 180, .38);
+    --purple: #5b4fd6; --purple-dark: #4a3fc0; --purple-soft: #ddd6ff; --on-accent: #fff;
+    --card: #ffffff; --row: #faf9ff; --page: #f1effd; --screen: #f6f4fe;
+    --bubble-mine: #cdc3fb; --bubble-agent: #ffffff;
+    --xlsx: #1d7a46; --docx: #2b5fc4; --pdf: #c0392b;
+    --shadow: 0 6px 20px rgba(50, 40, 110, .08);
+    --font: "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --ink: #ecebf8; --ink-2: #c4c1dc; --ink-3: #aba8c8;
+      --line: rgba(180, 170, 255, .16); --line-strong: rgba(180, 170, 255, .32);
+      --purple: #6e62eb; --purple-dark: #b3aaff; --purple-soft: #2c265c; --on-accent: #fff;
+      --card: #211d38; --row: #29254a; --page: #121020; --screen: #18152b;
+      --bubble-mine: #3a3275; --bubble-agent: #262143;
+      --xlsx: #4cc384; --docx: #7aa5f5; --pdf: #f07b6c;
+      --shadow: 0 6px 20px rgba(0, 0, 0, .3);
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.7 var(--font); }
+  main { max-width: 1120px; margin: 0 auto; padding: 36px 18px 72px; }
+  h1 { font-size: 32px; line-height: 1.3; margin: 0 0 10px; text-wrap: balance; }
+  h2 { font-size: 22px; line-height: 1.4; margin: 56px 0 6px; }
+  h3 { font-size: 17px; line-height: 1.5; margin: 0 0 6px; }
+  p { margin: 8px 0; }
+  .lead { font-size: 18px; max-width: 40em; color: var(--ink-2); }
+  .sub { color: var(--ink-2); max-width: 42em; margin-bottom: 16px; }
+  .muted { color: var(--ink-3); font-size: 14px; }
+  .tag { display: inline-block; font-size: 12px; line-height: 1.5; padding: 1px 8px; border-radius: 999px; font-weight: 600; white-space: nowrap; vertical-align: 2px; background: var(--purple); color: var(--on-accent); }
+
+  /* three phones */
+  .phones { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin-top: 16px; align-items: start; }
+  .cap { text-align: center; margin: 0 0 4px; }
+  .cap small { display: block; color: var(--ink-3); font-size: 13.5px; font-weight: 400; }
+  .phone { width: 100%; max-width: 375px; margin: 8px auto 0; background: var(--screen); border: 1px solid var(--line-strong); border-radius: 26px; padding: 16px 12px 20px; box-shadow: var(--shadow); }
+  .top { text-align: center; font-size: 14px; font-weight: 600; color: var(--ink-2); padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid var(--line); }
+  .chat { display: flex; flex-direction: column; gap: 10px; }
+  .msg { display: flex; flex-direction: column; max-width: 92%; }
+  .msg.me { align-self: flex-end; align-items: flex-end; }
+  .who { font-size: 12.5px; color: var(--ink-3); margin: 0 4px 2px; }
+  .b { padding: 8px 12px; border-radius: 14px; font-size: 15px; line-height: 1.6; background: var(--bubble-agent); border: 1px solid var(--line); }
+  .me .b { background: var(--bubble-mine); border-color: transparent; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; margin-bottom: 4px; }
+  .chip { font-size: 12.5px; padding: 1px 8px; border-radius: 6px; background: var(--card); border: 1px solid var(--line-strong); white-space: nowrap; }
+
+  /* the file card and its preview */
+  .file { margin-top: 6px; background: var(--card); border: 1px solid var(--line-strong); border-radius: 12px; overflow: hidden; }
+  .fhead { display: flex; align-items: center; gap: 10px; padding: 9px 11px; }
+  .ico { flex: none; width: 30px; height: 36px; border-radius: 5px; color: #fff; font-size: 10px; font-weight: 700; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 4px; letter-spacing: .3px; }
+  .ico.x { background: var(--xlsx); } .ico.w { background: var(--docx); } .ico.p { background: var(--pdf); }
+  @media (prefers-color-scheme: dark) { .ico { color: #121020; } }
+  .fname { min-width: 0; }
+  .fname strong { display: block; font-size: 14.5px; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fname span { font-size: 12.5px; color: var(--ink-3); }
+  .pv { border-top: 1px solid var(--line); overflow-x: auto; }
+  .pv table { border-collapse: collapse; font-size: 12.5px; line-height: 1.45; min-width: 100%; }
+  .pv th, .pv td { padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; text-align: left; }
+  .pv thead th { background: var(--row); font-weight: 600; }
+  .pv td.n { text-align: right; font-variant-numeric: tabular-nums; }
+  .pv td.src { color: var(--ink-3); }
+  .pv td.gone { color: var(--ink-3); }
+  .pv tr:last-child td { border-bottom: 0; }
+  .pv .new { background: var(--purple-soft); }
+  .pv-doc { border-top: 1px solid var(--line); padding: 9px 12px; font-size: 13px; line-height: 1.6; color: var(--ink-2); }
+  .pv-doc b { display: block; color: var(--ink); font-size: 14px; margin-bottom: 2px; }
+  .ja { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  .pv-foot { font-size: 12px; color: var(--ink-3); padding: 5px 11px 7px; border-top: 1px solid var(--line); }
+  .status { align-self: flex-start; font-size: 13px; color: var(--ink-3); padding: 0 4px; }
+  .under { font-size: 14px; color: var(--ink-2); max-width: 375px; margin: 10px auto 0; }
+
+  /* plain list */
+  ul.plain { margin: 12px 0 0; padding-left: 1.2em; max-width: 46em; color: var(--ink-2); }
+  ul.plain li { margin: 6px 0; }
+  ul.plain b { color: var(--ink); }
+
+  /* the packages */
+  .scroll { overflow-x: auto; margin-top: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+  .pk { border-collapse: collapse; width: 100%; font-size: 15px; line-height: 1.6; }
+  .pk th, .pk td { text-align: left; vertical-align: top; padding: 11px 14px; border-bottom: 1px solid var(--line); }
+  .pk thead th { font-size: 13.5px; color: var(--ink-3); font-weight: 600; background: var(--row); white-space: nowrap; }
+  .pk tbody th { font-weight: 600; white-space: nowrap; }
+  .pk td.n { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .pk small { display: block; color: var(--ink-3); font-size: 13px; }
+  .pk tfoot td, .pk tfoot th { font-weight: 700; border-bottom: 0; background: var(--row); }
+
+  /* the question */
+  .ask { margin-top: 18px; background: var(--card); border: 2px solid var(--purple); border-radius: 14px; padding: 18px 20px; max-width: 46em; }
+  .ask p.q { font-size: 20px; font-weight: 700; margin: 0 0 8px; }
+  .opts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin-top: 12px; }
+  .opt { border: 1px solid var(--line-strong); border-radius: 12px; padding: 12px 14px; }
+  .opt.rec { border: 2px solid var(--purple); padding: 11px 13px; }
+  .opt p { margin: 4px 0 0; font-size: 15px; color: var(--ink-2); }
+
+  @media (max-width: 900px) {
+    .phones { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 760px) {
+    main { padding: 24px 14px 56px; }
+    h1 { font-size: 26px; }
+    h2 { margin-top: 44px; }
+    .opts { grid-template-columns: minmax(0, 1fr); }
+    .pk thead { display: none; }
+    .pk, .pk tbody, .pk tfoot, .pk tr, .pk th, .pk td { display: block; width: 100%; }
+    .pk tr { padding: 10px 0; border-bottom: 1px solid var(--line); }
+    .pk tbody tr:last-child { border-bottom: 0; }
+    .pk th, .pk td { border: 0; padding: 3px 14px; white-space: normal; }
+    .pk tbody th { font-size: 17px; }
+    .pk td[data-label]::before { content: attr(data-label) "："; color: var(--ink-3); font-size: 13.5px; margin-right: 4px; }
+    .pk td.n small, .pk td small { display: inline; margin-left: 6px; }
+    .pk tfoot tr { border-bottom: 0; }
+    .pk tfoot td:empty { display: none; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>让 Agent 做真正的 Excel、Word 和 PDF</h1>
+  <p class="lead">现在 Agent 只能发文本文件。下一步，她能做出打得开的表格和文档，还能按你的话再改。Excel 先做，不用装任何东西；Word 和 PDF 各要装一个包，再加两套中日文字体。装之前请你看一眼。</p>
+
+  <h2>三段对话</h2>
+  <p class="sub">文件卡片下面直接显示前几行，手机上不用打开就能看个大概。</p>
+
+  <div class="phones">
+    <section aria-label="做表，再改表">
+      <p class="cap"><strong>做表，再改表</strong><small>Excel · 小周和朵朵</small></p>
+      <div class="phone">
+        <div class="top">朵朵</div>
+        <div class="chat">
+          <div class="msg me">
+            <div class="chips"><span class="chip">报价A.xlsx</span><span class="chip">报价B.xlsx</span><span class="chip">报价C.docx</span></div>
+            <div class="b">朵朵，把这三份报价做成表发我</div>
+          </div>
+          <div class="msg">
+            <span class="who">朵朵</span>
+            <div class="b">做好了。A 单价最低，但不含运费；算上运费是 B 最便宜，比 A 少 1,200 元。每行最后写了数字出自哪一份。</div>
+            <div class="file">
+              <div class="fhead"><span class="ico x">XLSX</span><div class="fname"><strong>三家报价对比.xlsx</strong><span>9 KB</span></div></div>
+              <div class="pv"><table>
+                <thead><tr><th>供应商</th><th>单价</th><th>运费</th><th>含运费</th><th>出处</th></tr></thead>
+                <tbody>
+                  <tr><td>A公司</td><td class="n">12,000</td><td class="n">1,500</td><td class="n">13,500</td><td class="src">报价A 第4行</td></tr>
+                  <tr><td>B公司</td><td class="n">12,300</td><td class="n">0</td><td class="n">12,300</td><td class="src">报价B 第2页</td></tr>
+                  <tr><td>C公司</td><td class="n">12,600</td><td class="n">1,200</td><td class="n">13,800</td><td class="src">报价C 第1段</td></tr>
+                </tbody>
+              </table></div>
+              <div class="pv-foot">共 3 行 · 5 列</div>
+            </div>
+          </div>
+          <div class="msg me"><div class="b">加一列保修</div></div>
+          <div class="msg">
+            <span class="who">朵朵</span>
+            <div class="b">加了。C 的报价里没写保修，我空着，没有猜。</div>
+            <div class="file">
+              <div class="fhead"><span class="ico x">XLSX</span><div class="fname"><strong>三家报价对比 2.xlsx</strong><span>9 KB</span></div></div>
+              <div class="pv"><table>
+                <thead><tr><th>供应商</th><th>单价</th><th>运费</th><th>含运费</th><th class="new">保修</th><th>出处</th></tr></thead>
+                <tbody>
+                  <tr><td>A公司</td><td class="n">12,000</td><td class="n">1,500</td><td class="n">13,500</td><td class="new">1 年</td><td class="src">报价A 第4行</td></tr>
+                  <tr><td>B公司</td><td class="n">12,300</td><td class="n">0</td><td class="n">12,300</td><td class="new">2 年</td><td class="src">报价B 第2页</td></tr>
+                  <tr><td>C公司</td><td class="n">12,600</td><td class="n">1,200</td><td class="n">13,800</td><td class="new gone">（空）</td><td class="src">报价C 第1段</td></tr>
+                </tbody>
+              </table></div>
+              <div class="pv-foot">共 3 行 · 6 列 · 上一版还在</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="under">做的时候，她名字下面显示「正在做表格…」。「含运费」是表里的公式，结果由我们算好一起写进去，不是模型自己算的。</p>
+    </section>
+
+    <section aria-label="群里整理成文档">
+      <p class="cap"><strong>群里整理成文档</strong><small>Word · 周末爬山群</small></p>
+      <div class="phone">
+        <div class="top">周末爬山（5）</div>
+        <div class="chat">
+          <div class="msg"><span class="who">小林</span><div class="b">那就周六八点，西山站 B 口见</div></div>
+          <div class="msg"><span class="who">小周</span><div class="b">我带相机</div></div>
+          <div class="msg me"><div class="b">团子，把刚才定的整理成文档发群里</div></div>
+          <div class="msg">
+            <span class="who">团子</span>
+            <div class="b">整理好了：时间、集合地点、每人带什么都在里面。午饭还没定，我放在最后。</div>
+            <div class="file">
+              <div class="fhead"><span class="ico w">DOCX</span><div class="fname"><strong>周六爬山安排.docx</strong><span>14 KB</span></div></div>
+              <div class="pv-doc">
+                <b>周六爬山安排</b>
+                时间：12 月 20 日（周六）早上 8:00<br>
+                集合：地铁 2 号线西山站 B 口<br>
+                带什么：小林 水和零食，阿哲 急救包，小周 相机
+              </div>
+              <div class="pv-foot">约 400 字 · 1 张表</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="under">群里的文件只用群里看得到的消息和图片来写。别人的私密笔记照样不会出现在文件里。</p>
+    </section>
+
+    <section aria-label="做成 PDF 发给朋友">
+      <p class="cap"><strong>做成 PDF 发给朋友</strong><small>PDF · 日文 · 小周和朵朵</small></p>
+      <div class="phone">
+        <div class="top">朵朵</div>
+        <div class="chat">
+          <div class="msg me"><div class="b">朵朵，把京都的行程做成日文 PDF，我发给美纪</div></div>
+          <div class="msg">
+            <span class="who">朵朵</span>
+            <div class="b">做好了，日文的，两页。第二页是预算表，用的是你上周说的那家旅馆的价格。</div>
+            <div class="file">
+              <div class="fhead"><span class="ico p">PDF</span><div class="fname"><strong class="ja" lang="ja">京都旅行プラン.pdf</strong><span>2 页</span></div></div>
+              <div class="pv-doc ja" lang="ja">
+                <b>京都旅行プラン</b>
+                1日目　嵐山・竹林の小径、渡月橋<br>
+                2日目　伏見稲荷大社、錦市場<br>
+                宿泊　四条烏丸の旅館（2泊）
+              </div>
+              <div class="pv-foot">2 页 · 文字可以复制</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="under">PDF 里带着字体，美纪的手机没有中文或日文字体也能正常显示。日文用日文字形，中文用中文字形。</p>
+    </section>
+  </div>
+
+  <h2>怎么防止出错</h2>
+  <p class="sub">最怕的是一个看起来很正式、其实错了的数字。所以：</p>
+  <ul class="plain">
+    <li><b>算术我们来做。</b>加总、相加、取最低这些，模型只说“这一列是单价加运费”，结果由我们算。文件里是真的公式，改一个价格合计会跟着变；结果也一起写进去，手机上不重新计算也显示对的数。</li>
+    <li><b>数字要有出处。</b>每行写明出自哪个文件哪一处。数字在它说的原文件里找不到，就退回让她改；是她自己估的，出处那里就写明是估的。</li>
+    <li><b>原文件不动。</b>每改一次都是一份新文件，上一版还在。</li>
+    <li><b>文字永远不会变成公式。</b>有人在文件里藏一个以「=」开头的命令，到了表里也只是普通文字。</li>
+    <li><b>不对就不发。</b>空表、对不上的合计、找不到的图，都在发出之前退回给她。她改好再发；改不了，她用自己的话说明。你不会看到错误框。</li>
+  </ul>
+  <p class="muted">上线前，先用 30 组编出来的文件测一遍：能不能打开、数字对不对、出处对不对、有没有偷偷改了没让改的地方。免费模型不达标，就先不让它做表；用你自己模型的人不受限制。</p>
+  <p class="muted">费用：做一张表，免费模型大约 2.5 点，更好的模型大约 50 点，按聊天正常扣，做文件本身不另收钱。</p>
+
+  <h2>要装的东西</h2>
+  <p class="sub">每一种格式我比较了几个常用的做法，下面是选中的。都能免费商用，查过的这一天（12 月 16 日）都没有已知的安全问题。</p>
+  <div class="scroll">
+    <table class="pk">
+      <thead><tr><th>用来做</th><th>用什么</th><th>许可</th><th>装上多大</th><th>为什么选它</th></tr></thead>
+      <tbody>
+        <tr>
+          <th>Excel 表格</th>
+          <td data-label="用什么">不装，自己写<small>约 300 行，用已有的压缩代码</small></td>
+          <td data-label="许可">—</td>
+          <td data-label="装上多大" class="n">0</td>
+          <td data-label="为什么选它">文件里要带上我们算好的结果。现成的包要么做不到，要么一下带进 193 个包，还有两个严重的安全提示，三年没更新。</td>
+        </tr>
+        <tr>
+          <th>Word 文档</th>
+          <td data-label="用什么">docx<small>9.16.2，11 月 28 日发布</small></td>
+          <td data-label="许可">MIT</td>
+          <td data-label="装上多大" class="n">约 23 MB<small>4 个包</small></td>
+          <td data-label="为什么选它">最活跃，12 月 15 日还在更新；包最少；能按中文、日文分别设字体和语言。</td>
+        </tr>
+        <tr>
+          <th>PDF</th>
+          <td data-label="用什么">pdfkit + 两套字体<small>pdfkit 0.21.0；Noto 黑体简体中文和日文，各常规、粗体</small></td>
+          <td data-label="许可">MIT；字体 SIL OFL，允许放进文件</td>
+          <td data-label="装上多大" class="n">约 10 MB<small>+ 字体 25 MB</small></td>
+          <td data-label="为什么选它">包少；按中日文的规矩换行；只把用到的字放进 PDF，预计每个 PDF 只大一两百 KB。</td>
+        </tr>
+      </tbody>
+      <tfoot><tr><th>合计</th><td colspan="2">2 个包（连同它们用到的共 15 个）+ 4 个字体文件</td><td class="n">约 58 MB</td><td></td></tr></tfoot>
+    </table>
+  </div>
+  <p class="muted">没选的：exceljs、SheetJS、write-excel-file、xlsx-populate（Excel）；docxtemplater、html-to-docx（Word）；pdfmake、pdf-lib、react-pdf、无头浏览器、Typst（PDF）。每一个的版本、日期、大小和链接在设计文档第 6 节。</p>
+
+  <h2>先做什么</h2>
+  <ul class="plain">
+    <li><b>第一步只做 Excel</b>：做表、改表、卡片下的预览、做的时候的提示。不用装任何东西。</li>
+    <li>然后 Word，再然后 PDF，这两步才用到下面问你的东西。</li>
+    <li>先不做：改你发来的原文件并保留原来的格式、表里的图表和颜色、PPT、竖排文字、PDF 里的彩色表情。</li>
+  </ul>
+
+  <div class="ask">
+    <p class="q">可以装这两个包和四个字体文件吗？</p>
+    <p class="muted">docx、pdfkit，以及 Noto 黑体简体中文、日文（常规、粗体）。一共约 58 MB，都在服务器上，不会让网页变慢。</p>
+    <div class="opts">
+      <div class="opt rec"><strong>可以</strong> <span class="tag">推荐</span><p>Excel 做完接着做 Word 和 PDF，不用再问。</p></div>
+      <div class="opt"><strong>先只做 Excel</strong><p>Word 和 PDF 以后再说，到时候重新查一遍再问你。</p></div>
+    </div>
+  </div>
+</main>
+</body>
+</html>
