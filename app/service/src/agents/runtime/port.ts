@@ -79,6 +79,12 @@ export interface ToolRun {
    */
   readonly kinds: Readonly<Record<string, Activity>>;
   /**
+   * What the status says while a tool whose work depends on what it is asked is being written and run (`send_file`: a table being
+   * made), from the tool's name and its input so far as text (a prefix while the model writes it). Never what it is counted under:
+   * only `kinds` decides that. Absent, or undefined for a call: `kinds` alone.
+   */
+  readonly statusOf?: StatusOf;
+  /**
    * An acknowledgement already stands for what the reply answers — an earlier attempt at the same question posted one and
    * never answered (a retry; agents/conversation.ts `standingAcknowledgement`) — so it posts none (worker.ts). Absent: false.
    */
@@ -117,10 +123,12 @@ export interface ToolRun {
 
 /**
  * The status a tool's work shows while a reply runs tools (`web`: the web search, only for a run offered it; `image`: a picture being
- * made). The two results are no tool's kind: `picture` once a picture is stored, `picture_failed` when the call
- * ended without one. They replace the ordinary quiet, which a reader can also see just by reconnecting.
+ * made; `table`: a table being made, `ToolRun.statusOf`). The two results are no tool's kind: `picture` once a picture is stored,
+ * `picture_failed` when the call ended without one. They replace the ordinary quiet, which a reader can also see just by reconnecting.
  */
-export type Activity = "search" | "file" | "time" | "web" | "ask" | "image" | "picture" | "picture_failed";
+export type Activity = "search" | "file" | "time" | "web" | "ask" | "image" | "picture" | "picture_failed" | "table";
+/** A tool's status by what it is asked (`ToolRun.statusOf`): its name and its input as text, or a prefix of it. */
+export type StatusOf = (tool: string, input: string) => Activity | undefined;
 
 /**
  * What a tool call gave: its output (JSON-serialisable), for the model; and, for what the reply keeps of it

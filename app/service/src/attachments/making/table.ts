@@ -318,7 +318,9 @@ export function checkTable(input: unknown, clean: (s: string) => string = (s) =>
       continue;
     }
     const sheetName = typeof raw.name === "string" ? cellText(clean(raw.name)).trim() : "";
-    const label = sheetName === "" ? (input.length > 1 ? `第 ${s + 1} 张表的` : "") : `「${sheetName}」表的`;
+    // (A sheet is named in a problem only where there are several.)
+    const label = input.length === 1 ? "" : sheetName === "" ? `第 ${s + 1} 张表的` : `「${sheetName}」表的`;
+    const before = problems.length;
     const columns: Column[] = [];
     for (const [c, col] of raw.columns.entries()) {
       if (!isRecord(col)) {
@@ -344,7 +346,7 @@ export function checkTable(input: unknown, clean: (s: string) => string = (s) =>
       columns.push(column);
     }
     if (columns.length === 0) {
-      problem("shape", `${label}columns 是空的。`);
+      if (problems.length === before) problem("shape", `${label}columns 是空的。`);
       continue;
     }
     const keys = columns.map((c) => key(c.title));
@@ -427,8 +429,9 @@ export function checkTable(input: unknown, clean: (s: string) => string = (s) =>
       }
     }
 
-    if (rows.length === 0 || rows.every((row) => row.every((v, c) => v === null || columns[c]!.calc !== undefined))) {
-      problem("empty", sheetName === "" ? "表是空的，没有发：rows 里没有内容。" : `「${sheetName}」表是空的：rows 里没有内容。`);
+    // Empty: nothing in it at all — said only when nothing else was (a row refused for its shape is not an empty table).
+    if (problems.length === before && (rows.length === 0 || rows.every((row) => row.every((v, c) => v === null || columns[c]!.calc !== undefined)))) {
+      problem("empty", label === "" ? "表是空的，没有发：rows 里没有内容。" : `${label.slice(0, -1)}是空的：rows 里没有内容。`);
     }
     sheets.push({ name: sheetName, columns, rows });
     exprs.push(sheetExprs);

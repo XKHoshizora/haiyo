@@ -2,7 +2,7 @@ import http from "node:http";
 import type net from "node:net";
 import { isDeepStrictEqual } from "node:util";
 import type { Protocol } from "../../src/config.ts";
-import { ModelError, type ModelCall, type ModelErrorCode, type ModelEvent, type ModelGateway, type ToolCall, type ToolResult } from "../../src/models/gateway.ts";
+import { ModelError, TOOL_INPUT_HEAD, type ModelCall, type ModelErrorCode, type ModelEvent, type ModelGateway, type ToolCall, type ToolResult } from "../../src/models/gateway.ts";
 
 // --- a scripted gateway: what rule tests inject as `Deps.models` -----------------------------------------------------
 
@@ -269,6 +269,9 @@ export function scriptedGateway(): ScriptedGateway {
         // `id`: a call given an id of its own (a provider's long one; the others' reply's bound on ids) has it.
         const toolCall = { id: id ?? `scripted-call-${++toolCallsMade}`, name, input: offered.has(name) ? input : null };
         made.push(toolCall);
+        // As the real gateway: the call being written (its start, then its input as far as `TOOL_INPUT_HEAD`), then the call.
+        yield { type: "tool_input", name, input: "" };
+        if (input !== null && input !== undefined) yield { type: "tool_input", name, input: JSON.stringify(input).slice(0, TOOL_INPUT_HEAD) };
         yield { type: "tool_call", call: toolCall };
       }
       signal.throwIfAborted();

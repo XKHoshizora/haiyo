@@ -189,10 +189,19 @@ export interface ModelCall {
   signal: AbortSignal;
 }
 
+/** How much of a call's input `tool_input` carries at most, in UTF-16 units: enough for its name and its first key. */
+export const TOOL_INPUT_HEAD = 512;
+
 export type ModelEvent =
   | { type: "text"; delta: string }
   | { type: "reasoning"; delta: string }
   | { type: "tool_call"; call: ToolCall }
+  /**
+   * A tool call being written: its tool, and the first `TOOL_INPUT_HEAD` characters of its input so far (empty at its start), each
+   * time they grow. Only for what the reply's status says meanwhile (runtime/worker.ts, `ToolRun.statusOf`): the call itself is the
+   * `tool_call` that follows, never this. A provider's own tool is none of ours.
+   */
+  | { type: "tool_input"; name: string; input: string }
   /**
    * The upstream refused (400 or 422, before anything came back) a request that sent an earlier reply's tool use in its
    * own form: it is asked once more with that replay lowered (`ModelCall.messages`), and that request gets every handling
@@ -1323,6 +1332,8 @@ async function* attempt(call: ModelCall, fetch: typeof globalThis.fetch, left: R
     return deltas;
   };
   const toolCalls: ToolCall[] = [];
+  /** The calls being written in this round, by the stream's id: their tool and the start of their input (`tool_input`). */
+  const writing = new Map<string, { name: string; input: string }>();
   /** The SDK's response messages for the round, once it has them. */
   let responded: ModelMessage[] | undefined;
   let parts: AsyncIterator<StreamPart> | undefined;
@@ -1376,6 +1387,18 @@ async function* attempt(call: ModelCall, fetch: typeof globalThis.fetch, left: R
         case "reasoning-delta":
           if (part.text !== "") yield { type: "reasoning", delta: part.text };
           break;
+        case "tool-input-start":
+          if (part.providerExecuted === true) break;
+          writing.set(part.id, { name: part.toolName, input: "" });
+          yield { type: "tool_input", name: part.toolName, input: "" };
+          break;
+        case "tool-input-delta": {
+          const call = writing.get(part.id);
+          if (call === undefined || call.input.length >= TOOL_INPUT_HEAD || part.delta === "") break;
+          call.input = (call.input + part.delta).slice(0, TOOL_INPUT_HEAD);
+          yield { type: "tool_input", name: call.name, input: call.input };
+          break;
+        }
         case "tool-call": {
           // A call the provider ran itself (a server tool of its own, `web_search` say) is none of ours: never handed to
           // the loop, where it would be run again or counted as garbled (lane websearch, attack I7).

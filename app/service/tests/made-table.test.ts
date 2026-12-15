@@ -152,7 +152,8 @@ describe("checking and calculating a table", () => {
 
   it("an empty table, a table of nothing but empty cells, or no sheets at all is not made", () => {
     expect(problems([])).toEqual(["sheets 是空的：至少要有一张表，每张表写 columns 和 rows。"]);
-    expect(problems(sheet([{ title: "a", type: "text" }], []))).toEqual(["「表」表是空的：rows 里没有内容。"]);
+    expect(problems(sheet([{ title: "a", type: "text" }], []))).toEqual(["表是空的，没有发：rows 里没有内容。"]);
+    expect(problems([...sheet([{ title: "a", type: "text" }], [["x"]]), ...sheet([{ title: "a", type: "text" }], [], "明细")])).toEqual(["「明细」表是空的：rows 里没有内容。"]);
     expect(problems([{ columns: [{ title: "a", type: "text" }], rows: [[null], [""]] }])).toEqual(["表是空的，没有发：rows 里没有内容。"]);
   });
 
@@ -247,7 +248,7 @@ describe("a .csv or .tsv the Agent writes", () => {
   it("a cell a spreadsheet would read as a formula starts with ' — full-width, quoted, at a line's start, after a tab — and a plain number or a lone dash does not", () => {
     expect(protectDelimited("a,=1+1,b\n＝SUM(A1),\"=cmd\",-5\n+81 3,@x,-,\"-1,200\"\r\n", ",")).toEqual({
       text: "a,'=1+1,b\n'＝SUM(A1),\"'=cmd\",-5\n'+81 3,'@x,-,\"-1,200\"\r\n",
-      protectedCells: 4,
+      protectedCells: 5,
     });
     expect(protectDelimited("名\t值\n小红\t=1+2\n\"\t=x\"\t-3.5%", "\t")).toEqual({ text: "名\t值\n小红\t'=1+2\n\"'\t=x\"\t-3.5%", protectedCells: 2 });
     expect(protectDelimited("姓名,分数\n小红,90\n", ",")).toEqual({ text: "姓名,分数\n小红,90\n", protectedCells: 0 });

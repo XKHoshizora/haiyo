@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { webCitesOf, webSourcesOf } from "../messages/lookups.ts";
+import { modelView, type Table } from "../attachments/making/table.ts";
 import { cutToWeight, weight } from "../metering/tokens.ts";
 import type { ReplayCall, ReplayResult, ToolSpec } from "../models/gateway.ts";
 import { cleanModelText } from "../schemas.ts";
@@ -524,7 +525,7 @@ export function withReplay(entry: ContextEntry, toolCalls: unknown, facts: Repla
 export function withDeliveries(
   entry: ContextEntry,
   picture: { subject: string; ref: string | null } | "gone" | null,
-  files: readonly { name: string; size: number; ref: string | null }[],
+  files: readonly { name: string; size: number; ref: string | null; table?: Table }[],
 ): ContextEntry {
   const records: string[] = entry.receipt ? [entry.receipt] : [];
   if (picture === "gone") records.push("（系统记录，你当时回复所附的图片已不可用。）");
@@ -537,9 +538,23 @@ export function withDeliveries(
       drawn.whenLowered = record;
     } else records.push(record);
   }
-  for (const { name, size, ref } of files) records.push(`（系统记录，你当时写了文件，随回复一起发出）${JSON.stringify({ file: ref, name, size })}`);
+  for (const { name, size, ref, table } of files) records.push(`（系统记录，你当时写了文件，随回复一起发出）${JSON.stringify({ file: ref, name, size, ...(table === undefined ? {} : tableFact(table)) })}`);
   if (records.length > 0) entry.receipt = records.join("\n");
   return entry;
+}
+
+/**
+ * The most a made table's structure weighs in its reply's record (as JSON text) when it is given whole: a typical table — a few rows of
+ * a few columns — is, so that 「加一列保修」 right after it needs no round to read it again. A larger one is given as its outline, and
+ * read with `read_file` when it is changed.
+ */
+export const TABLE_FACT_MAX_WEIGHT = 800;
+/** A made table as its reply's record states it (design 2026-12-16 §1): the structure, calc cells and totals filled in; or its outline. */
+export function tableFact(table: Table): { sheets: unknown } | { outline: unknown; note: string } {
+  const view = modelView(table);
+  if (weight(JSON.stringify(view.sheets)) <= TABLE_FACT_MAX_WEIGHT) return { sheets: view.sheets };
+  const outline = table.sheets.map((s) => ({ name: keptText(s.name, null, 40), columns: s.columns.slice(0, 20).map((c) => keptText(c.title, null, 20)), rows: s.rows.length }));
+  return { outline, note: "表的内容在文件里，要改先用 read_file 读它" };
 }
 
 /** The `n` most recent of `items` (oldest first) that `has` holds for, newest first. */

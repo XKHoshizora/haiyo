@@ -322,6 +322,9 @@ may store in all, default 20 GiB),
 `ATTACHMENTS_PER_MESSAGE` (the switch of several attachments in one message: `1`, the default — one file a message, the album
 route answers 409 `albums_unavailable` — or `10`, albums of 2 to 10 files; any other value stops the start; advertised by
 `GET /api/site`; set `10` only by the switch-on checklist under Deployment),
+`SITE_MODEL_TABLES` (whether the site's own models may make Excel tables with `send_file`: `off`, the default, until the bench
+`scripts/calibrate-office.mjs` has shown the free model makes them well, or `on`; a person's own models always may; any other value
+stops the start; see Agents and runs, An Agent makes a table),
 `SWEEP_INTERVAL_MINUTES` (how often the server runs the attachment sweep, whole minutes, default 15, `0` turns it off, at most 1440),
 `UPLOAD_IDLE_TIMEOUT_MS` / `UPLOAD_TOTAL_TIMEOUT_MS` (an upload is cut off after this long without body bytes, default
 45 s, or in all, default 60 minutes; see Attachments), `HTTP_BODY_TIMEOUT_MS` (the body deadline, default 30 s: a request with a body must have arrived
@@ -950,6 +953,12 @@ service once with this code (its start-up reconciliation closes every open recor
 tables: every picture's record is lost (what it cost, the usage page's recent pictures, the 画图 line under a reply, the label a
 later reply reads); the pictures stay as attachments of their messages and the charges stay in `free_usage` and
 `balance_ledger`. It must be undone before the migration right under it in `migrations/`.
+
+**Migration 154 (a made file's structure and preview: `154_made_files.sql`).** It adds `attachments.made` and
+`attachments.preview` (jsonb, nullable, so no rewrite): the checked structure a workbook an Agent made was built from, and the first
+rows its card shows (Agents and runs, An Agent makes a table). It needs no stop: the code before it never reads them. Its Down drops
+both: every made workbook stays a download, read later as any workbook people send, and its card shows no preview. It must be undone
+before the migration right under it in `migrations/`.
 
 **Migration 094 (a picture's original: `094_image_originals.sql`).** It adds `attachments.original_key`, `original_size` and
 `original_mime` (all three or none; nullable, so no rewrite) and an index on the key (Agents and runs, Pictures in chat: the original,
@@ -6062,7 +6071,10 @@ before this (a web build below 2) shows such a reply's words only. A picture who
 EVERY reader the reply is shown to (exactly who may fetch it), `"original": {"size": 3145728, "type": "image/png"}` inside its
 `attachment` — the vendor's file's bytes and type; download it with `GET /api/pictures/:id/original` (`:id` = `attachment.id`). It
 is read with the picture's charge in the same query, never stored in the body; absent on a picture made before 094, one whose original
-could not be written, and on every other file. A client that does not know it ignores it.
+could not be written, and on every other file. A client that does not know it ignores it. A workbook an Agent's reply made (migration
+154) carries, to every reader of the reply, `"preview": {"columns": ["供应商", …], "rows": [["A公司", "12,000", …], …], "rowCount": 3,
+"columnCount": 5}` inside its entry of `files`: the first five rows of six columns of its first sheet as the file shows them, and its
+size — read from the file's row in one more query, never stored in the body; absent on every other file.
 
 **Albums** (several attachments in one message, design `docs/design/2026-12-01-multi-attachment-messages-design.md`; step 0 reads
 them, nothing writes one yet): a `file` message holding 2 to 10 files is stored with `attachments` (in the sender's order) and no
@@ -7926,6 +7938,35 @@ rows are retired at the run's end, or by the attachment sweep. A sent file leave
 in the trace. Later turns get an input-side record from the post with the name, size and current file number.
 The file content is never in a message body. No
 log line holds a name or a character of the content (`file_sent` with a byte count, `file_refused` with a class).
+A `.csv` or `.tsv` opens in a spreadsheet: a cell that starts with what a spreadsheet reads a formula from (`=`, `+`, `-`, `@`, a tab or a
+line break, and the full-width `＝＋－＠`) gets a `'` in front, a plain number and a lone dash excepted (`attachments/making/delimited.ts`),
+and the tool's answer says how many (`cells`).
+
+**An Agent makes a table** (`tools/send-file.ts`; `attachments/making/`: `table.ts`, `xlsx.ts`, `run.ts`, `worker.ts`, `store.ts`;
+migration 154; `tests/made-table.test.ts`, `tests/made-xlsx.test.ts`, `tests/send-table.test.ts`; design
+`docs/design/2026-12-16-office-files.md`). A reply whose model may make tables — a person's own model always, a site model where
+`SITE_MODEL_TABLES` is `on` (`tablesAllowed`) — is offered `send_file` with two more keys (`sendFileTablesSpec`): a `.xlsx` is written
+as `sheets` (typed columns — `text`, `number`, `money`, `percent`, `date`, `link`, `source` — and rows; `calc` with `[column titles]`,
+numbers and `+ - * / ( )`; `total` `sum`, `average`, `min`, `max` or `count`), never as content, and `from` names the earlier table it
+replaces. Everything is checked before anything is stored (`checkTable`): the shape, each cell of its type (numbers as people write
+them: `12,300`, `¥12,300`, full-width digits; at most 15 significant digits; dates; http(s) links; at most 32 767 characters a cell),
+formulas that point nowhere (an unknown title, a text column, a loop, division by zero), a total row the model typed itself (equal to
+the rows: quietly a real total; else both numbers said), an empty table. Each problem is one plain fact the model can fix in the same
+reply (at most ten, then how many more); nothing is stored and nothing charged beyond the reply's tokens. The numbers are ours: a calc
+or total cell is a real formula WITH the value we calculated beside it, so a phone's preview shows the right number; text is a shared
+string in a column formatted as Text, so no text ever becomes a formula. A source cell's file numbers become the files' names; a number
+in a row citing a file read in this reply that is not in what it read is counted (`source_misses`), never refused, until the bench has
+measured that judgement. The workbook is written by our own code (no package: ECMA-376's parts in their schema's order, the 1900 date
+system, number formats by type, widths counting East Asian characters twice, the language's Office font, Excel's sheet-name rules) in a
+worker thread of its own (`run.ts`: a 256 MiB heap, killed at 15 s or when the reply stops, one at a time per process and four
+waiting, a fifth answered busy), which reads the file back with our own reader and refuses one that reads differently. Beside the file
+the structure and the first five rows of six columns are kept (`attachments.made`, `preview`): the wire's `files[].preview` (one more
+query, only when a reply carries a file it wrote), `read_file` on the file (the structure, calc cells and totals filled in, with
+`MADE_NOTE`), and a later reply's record of the reply that made it (`replay.ts` `tableFact`: the structure when it weighs at most 800,
+else its outline). A change is a new structure with `from`: a new file beside the earlier one (the same name gets the next number), and
+the answer says what changed, counted by us (`changesSince`), so that a row dropped without being asked is the model's to see. While the
+model writes the call the status says 正在做表格… (`activity` `table`, from the gateway's `tool_input`: `ToolRun.statusOf`). Counted,
+never a word of it: `table_checked` with `outcome` `made` or `refused`, the checks that failed and the model's kind (site or provider).
 
 **Pictures in chat** (`src/images/`: `settings.ts`, `records.ts`, `engine.ts`, `breaker.ts`, `pipeline.ts`; `tools/image.ts`;
 `vault/verbatim.ts`; migration `093_image_generations.sql`; design `docs/design/2026-12-07-image-generation-in-chat.md`, revision 2).

@@ -60,6 +60,7 @@ export async function makeFile(job: MakeJob, signal: AbortSignal, deadlineMs = M
   const release = await turn(signal);
   if (release === null) return { ok: false, why: "busy" };
   try {
+    signal.throwIfAborted();
     return await new Promise<MakeOutcome>((resolve, reject) => {
       const worker = new Worker(workerScript(), { workerData: job, resourceLimits: { maxOldGenerationSizeMb: MAKE_HEAP_MB }, stdout: true, stderr: true });
       let settled = false;

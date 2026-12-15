@@ -9,6 +9,7 @@ import type { Built } from "../errands/basis.ts";
 import { toPersonBuilt } from "../errands/built.ts";
 import type { ErrandWire } from "../errands/deliver.ts";
 import type { StoredOp } from "../memory/apply.ts";
+import { previewsOf } from "../attachments/making/store.ts";
 import { inputsSeenBy, picturesByAttachment } from "../images/records.ts";
 import { dreamLines, linesOf } from "../memory/lines.ts";
 import { digestCardsOf } from "../memory/digest-read.ts";
@@ -650,6 +651,10 @@ export async function toWireForReaders(
   // An Agent's reply that carries a picture (pictures in chat, design 2026-12-07 §6): what the picture cost, said in `via` to the owner
   // of the Agent that drew it alone — read from the picture's record by its attachment, in one more query, only when a message here
   // carries a picture at all (no message does until the switch has been on: the queries are otherwise the ones they were).
+  // The workbooks an Agent's reply made (design 2026-12-16 §3): the first rows each one's card shows, to every reader of the reply — read
+  // from the file's own row in one more query, only when a reply here carries a file it wrote at all.
+  const writtenIds = msgs.flatMap((m) => (m.kind === "text" && shownToAnyone.has(m.id) ? replyFilesOf(m.body).map((f) => f.id) : []));
+  const previews = await previewsOf(q, writtenIds);
   const pictured = msgs.flatMap((m) => {
     const picture = m.kind === "text" && shownToAnyone.has(m.id) ? replyPictureOf(m.body) : null;
     return picture === null ? [] : [{ id: m.id, attachmentId: picture.id }];
@@ -836,6 +841,8 @@ export async function toWireForReaders(
       const quotedReport = quoted !== null && isReport(quoted) ? errands.get(quoted.id) : undefined;
       const quote = quoted !== null && isReport(quoted) && quotedReport?.ownerId !== reader ? null : quoted;
       const wire = toWire(m, quote, proposalFor(reader, m), reasoningFor.has(key), viaFor.get(key) ?? null, lookedFor(reader, m, key));
+      // A workbook it made: its preview, under its card.
+      if (wire.files && previews.size > 0) wire.files = wire.files.map((f) => (previews.has(f.id.toLowerCase()) ? { ...f, preview: previews.get(f.id.toLowerCase())! } : f));
       // A reply's picture that has its original kept: its size and type, to whoever is shown the reply.
       const kept = originalOf.get(m.id);
       if (kept && wire.attachment) wire.attachment = { ...wire.attachment, original: kept };

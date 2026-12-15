@@ -154,7 +154,8 @@ describe("scriptedGateway with tools", () => {
   it("callTools takes reasoning first and can end truncated", async () => {
     const g = scriptedGateway().callTools([{ name: "search_messages", input: { query: "a" } }], { reasoning: "hmm", truncated: true });
     const { events } = await run(g.stream(call({ tools: [SEARCH] })));
-    expect(events.map((e) => e.type)).toEqual(["reasoning", "tool_call", "finish"]);
+    // (As the real gateway: the call being written, its start and its input, before the call.)
+    expect(events.map((e) => e.type)).toEqual(["reasoning", "tool_input", "tool_input", "tool_call", "finish"]);
     expect(finishOf(events)).toMatchObject({ truncated: true });
   });
 

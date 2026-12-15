@@ -9,7 +9,7 @@ import type { ToolCall, ToolSpec } from "../../models/gateway.ts";
 import { createSlots, type Slots } from "../../slots.ts";
 import type { Toolbox } from "../port-impl.ts";
 import { UNUSABLE } from "../runtime/loop.ts";
-import type { Activity, RunTicket, ToolOutcome } from "../runtime/port.ts";
+import type { Activity, RunTicket, StatusOf, ToolOutcome } from "../runtime/port.ts";
 import { activitySpec, MY_ACTIVITY, myActivity } from "./activity.ts";
 import { clockSpec, CURRENT_TIME, currentTime, zoneOf } from "./clock.ts";
 import { albumFileSpec, fileSpec, READ_FILE, readFile } from "./file.ts";
@@ -23,7 +23,7 @@ import { ASK_AGENT, askAgentTool, askSpec } from "./ask.ts";
 import { ownWordsSpec, SEARCH_OWN_WORDS, searchOwnWords } from "./own-words.ts";
 import { GENERATE_IMAGE, generateImageTool, IMAGE_PER_REPLY, imageEditSpec, imageSpec, type DrawScope } from "./image.ts";
 import type { Pictures } from "../../images/pipeline.ts";
-import { SEND_FILE, sendFileSpec, sendFileTool, type SendScope } from "./send-file.ts";
+import { SEND_FILE, sendFileSpec, sendFileTablesSpec, sendFileTool, type SendScope } from "./send-file.ts";
 
 export { ASK_AGENT } from "./ask.ts";
 export { CURRENT_TIME } from "./clock.ts";
@@ -211,6 +211,12 @@ async function consultOwnerTool(errands: ErrandsDeps | undefined, scope: RunScop
   return { output: { state, note: CONSULT_NOTES[state] } };
 }
 
+/**
+ * `send_file` making a table (design 2026-12-16 §3): its input names a `.xlsx` or holds `sheets` — read from the first characters the
+ * model writes, so that the status shows from the start of a call that can take half a minute to write.
+ */
+export const tableStatus: StatusOf = (tool, input) => (tool === SEND_FILE && /"sheets"\s*:|\.xlsx\s*"/i.test(input) ? "table" : undefined);
+
 /** What each tool's work is (its status while it runs, what it is counted under). */
 const KINDS: Readonly<Record<string, Activity>> = { [SEARCH_MESSAGES]: "search", [READ_FILE]: "file", [CURRENT_TIME]: "time" };
 /** `ask_agent`: at most one call a reply (a second is the loop's answer, loop.ts `LoopGuard`). */
@@ -253,7 +259,7 @@ export async function runTool(deps: ToolDeps, scope: RunScope, call: ToolCall, s
     case CONSULT_OWNER:
       return consultOwnerTool(deps.errands, scope, input);
     case SEND_FILE:
-      return sendFileTool({ db: deps.db, blobs: deps.blobs, log: deps.log }, scope, input as { name?: unknown; content?: unknown }, signal);
+      return sendFileTool({ db: deps.db, blobs: deps.blobs, log: deps.log }, scope, input, signal);
     case GENERATE_IMAGE:
       return generateImageTool({ pictures: deps.pictures, db: deps.db, judge: deps.judge }, scope, input as { prompt?: unknown; images?: unknown }, signal);
     case SEARCH_WEB:
@@ -346,7 +352,12 @@ export function createToolbox(deps: ToolDeps): Toolbox {
       // call past it writes nothing) and no activity kind (nothing is looked up, nothing shown while it runs).
       const sending = where.errand === undefined;
       const activity = where.activity && where.place === "own" && sending;
-      const withSend = <T extends { tools: ToolSpec[] }>(offer: T): T => (sending ? { ...offer, tools: [...offer.tools, sendFileSpec, ...(activity ? [activitySpec] : [])] } : offer);
+      // A reply whose model may make Excel tables (`where.tables`, send-file.ts `tablesAllowed`) is offered the tool with `sheets`, and
+      // its status says 正在做表格… from the moment the model starts writing one (`tableStatus`); every other reply exactly as before.
+      const withSend = <T extends { tools: ToolSpec[] }>(offer: T): T & { statusOf?: StatusOf } =>
+        sending
+          ? { ...offer, tools: [...offer.tools, where.tables === true ? sendFileTablesSpec : sendFileSpec, ...(activity ? [activitySpec] : [])], ...(where.tables === true ? { statusOf: tableStatus } : {}) }
+          : offer;
       const withDraw = <T extends { tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity> }>(plain: T) => {
         const offer = withSend(plain);
         return drawing

@@ -568,7 +568,8 @@ describe.each(PROTOCOLS)("%s", (protocol) => {
       })();
       expect(error).toBe(controller.signal.reason);
       expect(seen.length).toBeGreaterThan(0);
-      expect(seen.every((e) => e.type === "reasoning")).toBe(true);
+      // (What the status may show meanwhile — the call being written, `tool_input` — is no call.)
+      expect(seen.every((e) => e.type === "reasoning" || e.type === "tool_input")).toBe(true);
       for (let i = 0; i < 100 && !upstream.closed; i++) await new Promise((r) => setTimeout(r, 10));
       expect(upstream.closed).toBe(true);
       await new Promise((r) => setTimeout(r, 50));
@@ -862,8 +863,13 @@ describe("Chat Completions", () => {
   it("reasoning_content and tool_calls in one stream yield both: the reasoning, then the tool call", async () => {
     stub.answer(answering("reasoning_tool"));
     const events = await collect(gateway.stream(call("openai_chat", { tools: TOOLS, reasoning: "high" })));
-    expect(events.filter((e) => e.type !== "finish").map((e) => e.type)).toEqual([...CANNED_REASONING_DELTAS.map(() => "reasoning"), "tool_call"]);
+    expect(events.filter((e) => e.type !== "finish" && e.type !== "tool_input").map((e) => e.type)).toEqual([...CANNED_REASONING_DELTAS.map(() => "reasoning"), "tool_call"]);
     expect(deltas(events, "reasoning")).toBe(CANNED_REASONING);
+    // The call being written comes before it: its tool, its input growing from nothing to the whole of it.
+    const writing = events.filter((e) => e.type === "tool_input");
+    expect(writing.map((e) => e.name)).toEqual(writing.map(() => CANNED_TOOL.name));
+    expect([writing[0]!.input, JSON.parse(writing.at(-1)!.input)]).toEqual(["", CANNED_TOOL.input]);
+    expect(events.findLastIndex((e) => e.type === "tool_input")).toBeLessThan(events.findIndex((e) => e.type === "tool_call"));
     expect(toolCallsIn(events)).toEqual([{ id: CANNED_TOOL_CALL_ID, name: CANNED_TOOL.name, input: CANNED_TOOL.input }]);
     expect(finishOf(events)).toMatchObject({ usage: CANNED_REASONING_USAGE, truncated: false, toolCalls: toolCallsIn(events) });
   });

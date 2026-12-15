@@ -34,6 +34,8 @@ export class RunRefs {
   private readonly planted = new Set<string>();
   /** The last number minted of each kind: the next is the first after it nobody typed. */
   private readonly last: { m: number; f: number; w: number };
+  /** What this reply was shown of each file it read (`read_file`'s pages, by attachment): what a table it makes may be checked against. */
+  private readonly read = new Map<string, string[]>();
 
   /**
    * `start`: the last number already given of each kind (none: 0), so a test can number near the ceiling. `webOffered`:
@@ -118,6 +120,21 @@ export class RunRefs {
       this.targets.set(ref, { kind: "f", ref: { conversationId: at.conversationId, seq: at.seq, attachmentId } });
     }
     return this.token(ref);
+  }
+
+  /** Keeps a page of file `attachmentId` the run's model was shown (tools/file.ts), for the run's own later checks only. */
+  noteRead(attachmentId: string, text: string): void {
+    if (text === "") return;
+    const pages = this.read.get(attachmentId);
+    if (pages) pages.push(text);
+    else this.read.set(attachmentId, [text]);
+  }
+
+  /** What the run's model was shown of the file `ref` names (its pages, joined), or null when it read none of it in this reply. */
+  readText(ref: string): string | null {
+    const id = this.fileOf(ref);
+    const pages = id === null ? undefined : this.read.get(id);
+    return pages === undefined ? null : pages.join("\n");
   }
 
   /** The attachment `ref` names, as the file tool may be passed it (`fileNumber`: `f1`, `〔f1〕`, `f01`, `〔ｆ１〕`), or null: one this run never gave. */

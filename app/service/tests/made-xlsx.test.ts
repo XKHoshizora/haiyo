@@ -126,7 +126,8 @@ describe("a workbook Excel opens without a repair", () => {
     const book = workbookOf(checked([{ name: "s", columns: [{ title: "t", type: "text" }], rows: [["a\u0001b\uFFFEc\uD83D"], ["😀𠮷"], ["_x0041_ and _X0041_"], ["  两头有空格  "], ["多行\n第二行"]] }]));
     const { strings } = checkWorkbook(writeXlsx(book));
     expect(strings).toEqual(["t", "abc", "😀𠮷", escapeUnderscores("_x0041_ and _X0041_"), "  两头有空格  ", "多行\n第二行"]);
-    expect(strings[3]).toBe("_x005F_x0041_ and _x005F_X0041_");
+    // (Excel reads only the lower-case form as an escape.)
+    expect(strings[3]).toBe("_x005F_x0041_ and _X0041_");
     expect(await readBack(writeXlsx(book))).toBe(expectedText(book));
   });
 
@@ -159,7 +160,7 @@ describe("a workbook Excel opens without a repair", () => {
     );
     const { sheets, parts } = checkWorkbook(writeXlsx(book));
     expect(sheets.map((s) => s.name)).toEqual(["数据", "数据 (2)", "O'Brien's"]);
-    expect(parts.get("xl/workbook.xml")!.toString()).toContain("&apos;O''Brien's'!$A$1:$A$2".replace("&apos;", "'"));
+    expect(parts.get("xl/workbook.xml")!.toString()).toContain("'O''Brien''s'!$A$1:$A$2");
   });
 
   it("whole money without decimals, a percent with as many decimals as it needs, a count's total plain", () => {

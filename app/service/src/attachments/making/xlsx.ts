@@ -112,8 +112,11 @@ export function sheetName(wanted: string, index: number, taken: Set<string>): st
   return candidate;
 }
 
-/** The format a column's numbers show in: by its type and whether every value of it is whole (or how many decimals a percent needs). */
-function formatOf(type: ColumnType, values: number[], calc: boolean): Format {
+/**
+ * The format a column's numbers show in: by its type and whether every value of it is whole (or how many decimals a percent needs).
+ * `values` as the file holds them (a percent as a fraction of one).
+ */
+function formatOf(type: ColumnType, values: number[]): Format {
   switch (type) {
     case "text":
     case "source":
@@ -124,8 +127,7 @@ function formatOf(type: ColumnType, values: number[], calc: boolean): Format {
     case "money":
       return values.every((v) => Number.isInteger(tidy(v))) ? "int" : "dec2";
     case "percent": {
-      // As a fraction of one: a typed 15 is 0.15; a calc's is its value.
-      const decimals = Math.max(0, ...values.map((v) => decimalsOf(tidy((calc ? v : v / 100) * 100))));
+      const decimals = Math.max(0, ...values.map((v) => decimalsOf(tidy(v * 100))));
       return decimals === 0 ? "pct0" : decimals === 1 ? "pct1" : "pct2";
     }
     default:
@@ -150,12 +152,14 @@ export function workbookOf(checked: Checked): Workbook {
   const sheets = table.sheets.map((sheet, s): WSheet => {
     const values = calculated[s]!;
     const formats = sheet.columns.map((col, c) => {
+      // As the file holds them: a typed percent (15) as its fraction (0.15); a calc's value and a total are already.
+      const held = col.type === "percent" && col.calc === undefined ? (v: number) => v / 100 : (v: number) => v;
       const ns = sheet.rows.flatMap((row, r): number[] => {
         const v = col.calc !== undefined ? values[r]![c] : row[c];
-        return typeof v === "number" ? [v] : [];
+        return typeof v === "number" ? [held(v)] : [];
       });
       const t = totals[s]![c];
-      return formatOf(col.type, col.total === "count" || t === undefined ? ns : [...ns, t], col.calc !== undefined);
+      return formatOf(col.type, col.total === "count" || t === undefined ? ns : [...ns, t]);
     });
     const fontOf = (type: ColumnType): Font => (type === "source" ? "grey" : type === "link" ? "link" : "plain");
     const rows = sheet.rows.map((row, r) =>
@@ -186,7 +190,8 @@ export function workbookOf(checked: Checked): Workbook {
         }
       }),
     );
-    // The totals row: under the rows; its first cell names the kind when the first column has no total of its own and is not a number.
+    // The totals row: under the rows; the first text column left of every total names their kind (one word for one kind, Excel's own
+    // word for several), when there is such a column.
     const kinds = [...new Set(sheet.columns.flatMap((c) => (c.total === undefined ? [] : [c.total])))];
     let totalRow: WSheet["totals"] = null;
     if (kinds.length > 0) {
@@ -199,10 +204,9 @@ export function workbookOf(checked: Checked): Workbook {
         const format: Format = col.total === "count" ? "general" : formats[c] === "text" ? "general" : formats[c]!;
         return { n: t, f: `${fn}(${range})`, format, font: "bold" };
       });
-      const first = sheet.columns[0]!;
-      if (first.total === undefined && (first.type === "text" || first.type === "source" || first.type === "link")) {
-        totalRow[0] = { s: TOTAL_WORDS[language][kinds.length === 1 ? kinds[0]! : "mixed"], format: "text", font: "bold" };
-      }
+      const firstTotal = sheet.columns.findIndex((c) => c.total !== undefined);
+      const labelAt = sheet.columns.findIndex((c, i) => i < firstTotal && c.type === "text" && c.calc === undefined);
+      if (labelAt >= 0) totalRow[labelAt] = { s: TOTAL_WORDS[language][kinds.length === 1 ? kinds[0]! : "mixed"], format: "text", font: "bold" };
     }
     const widthOf = (c: number): number => {
       const col = sheet.columns[c]!;

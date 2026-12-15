@@ -358,6 +358,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     timeoutMs: number,
     first?: Prepared["diagnostics"],
     retry?: Pick<Prepared, "retryWindow" | "retryOnChat">,
+    /** A tool call being written (the gateway's `tool_input`): its tool and its input so far, for the status alone. */
+    writing?: (tool: string, input: string) => void,
   ): Promise<Round> {
     const controller = new AbortController();
     let why: Interruption | null = null;
@@ -408,6 +410,10 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
           }
           // Acted on at the finish, which alone says whether the round was cut (a call offering no tools gets none).
           if (event.type === "tool_call") continue;
+          if (event.type === "tool_input") {
+            writing?.(event.name, event.input);
+            continue;
+          }
           // The upstream refused the request carrying an earlier reply's tool use; it was made again with that lowered
           // (gateway.ts `replay_lowered`). Counted only, by protocol and, for a site model, its id (an owner's provider is
           // never named): a broken builder, or an upstream that takes the form badly, shows as a rising count.
@@ -962,6 +968,12 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       shown = null;
       port.activity(run, null);
     };
+    /** The status says `status` from now on, once per change (a drawing's stays until it ends); undefined changes nothing. */
+    const show = (status: Activity | undefined): void => {
+      if (status === undefined || status === shown || shown === "image") return;
+      shown = status;
+      port.activity(run, status);
+    };
     /** What ends the reply now, between two rounds or two tool calls. */
     const interrupted = (): Interruption | null =>
       shutdown.aborted ? "shutdown" : port.shouldStop(run) ? "stop" : timeUp() ? "timeout" : null;
@@ -1018,6 +1030,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         Math.max(0, patient ? ceiling - Date.now() : Math.min(opts.runTimeoutMs, deadline - Date.now())),
         diagnostics?.shown_entries === null ? prepared.diagnostics : undefined,
         !retried && correction === null && !plain && steps.length === 0 ? prepared : undefined,
+        plain ? undefined : (tool, input) => show(bounds.statusOf?.(tool, input)),
       );
       if (!plain && correction === null && steps.length === 0) {
         if (round.finished && !round.failure && !round.why) prepared.rememberWindow?.();
@@ -1173,14 +1186,12 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
             tally.over++;
             output = { note: OVER_CAP };
           } else {
-            // The status says what this tool does while it runs (its kind from the offer), once per change; a tool with
-            // no kind shows nothing.
+            // The status says what this tool does while it runs (its kind from the offer — or, for a tool whose work depends on what
+            // it is asked, `statusOf`), once per change; a tool with neither shows nothing.
             const kind = Object.hasOwn(bounds.kinds, toolCall.name) ? bounds.kinds[toolCall.name] : undefined;
-            if (kind === undefined) quiet();
-            else if (kind !== shown && shown !== "image") {
-              shown = kind;
-              port.activity(run, kind);
-            }
+            const status = kind ?? bounds.statusOf?.(toolCall.name, JSON.stringify(toolCall.input));
+            if (status === undefined) quiet();
+            else show(status);
             if (kind === "image") {
               if (diagnostics) diagnostics.drawing = "invoked";
               drawing++;

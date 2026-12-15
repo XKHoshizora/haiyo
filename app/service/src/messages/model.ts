@@ -143,6 +143,11 @@ export interface AttachmentRef {
    * from words, and when the reader can see none of them.
    */
   from?: Array<{ id: string; name: string }>;
+  /**
+   * ON THE WIRE ONLY, never stored in a body: a workbook an Agent's reply made (design 2026-12-16 §3; migration 154) — its first sheet's
+   * first rows, as its card shows them under it. Absent on every other file.
+   */
+  preview?: { columns: string[]; rows: string[][]; rowCount: number; columnCount: number };
 }
 
 /**
@@ -585,6 +590,8 @@ const wireAttachmentSchema = z.object({
   original: z.object({ size: z.number(), type: z.string() }).optional(),
   /** An Agent's reply picture made from pictures: those of them this reader can see, in order (small on the picture's card). */
   from: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
+  /** A workbook an Agent's reply made: the first rows of its first sheet, already as they show (small under its card). */
+  preview: z.object({ columns: z.array(z.string()), rows: z.array(z.array(z.string())), rowCount: z.number(), columnCount: z.number() }).optional(),
 });
 
 /** Two files are the same file: equal field by field (BY VALUE — the order their keys were written in does not matter). */
