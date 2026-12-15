@@ -211,6 +211,14 @@ describe.each(PROTOCOLS)("%s", (protocol) => {
     stub.answer(refusingFirst(2));
     await collect(gateway.stream(call(protocol, { messages, tools: [picture] })));
     expect(stub.requests.length).toBe(3);
+    if (protocol === "gemini") {
+      // Inspect the first request as it actually went out. The SDK writes both a tool response and an
+      // ordinary follow-up as user entries. A picture-only answer has no model text to come between them.
+      const { contents } = JSON.parse(stub.requests[0]!.raw);
+      expect(contents.map((c: { role: string }) => c.role)).toEqual(["user", "model", "user"]);
+      const parts = contents[2].parts;
+      expect(parts.length === 2 && parts[0].functionResponse?.id === `call_${ID}` && parts[1].text === follow).toBe(true);
+    }
     for (const raw of [direct, ...stub.requests.slice(1).map((r) => r.raw)]) {
       const sent = turns(protocol, JSON.parse(raw));
       expect(sent.map((m) => m.role)).toEqual(["user"]);
