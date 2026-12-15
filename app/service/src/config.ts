@@ -207,8 +207,8 @@ export interface ProactiveConfig {
   /**
    * The judgements that ask whether an Agent volunteers a reply: at most this share of the site's daily judge limit (`JUDGE.dailyLimit`),
    * every group's together. A quarter: what errands' (0.3), friend chats' (0.2) and memory's (0.25) shares leave of it, so that however
-   * much is said in groups, the privacy guards of the first two still have theirs. Past it no Agent volunteers; whoever calls one is
-   * answered as ever.
+   * much is said in groups, this alone never takes what the privacy guards of the first two need. Past it no Agent volunteers; whoever
+   * calls one is answered as ever.
    */
   judgeShare: number;
 }
