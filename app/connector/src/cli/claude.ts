@@ -1,6 +1,7 @@
 import { existsSync, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import type { Binary } from "../products/product.ts";
+import { npmProgram } from "./npm.ts";
 
 /**
  * THE LAUNCH BLOCK of Claude Code (wiring 2026-12-08 §3; E1 "Recommended launch", q5b), THE SAME ON EVERY RUN — there is no resume — and
@@ -148,8 +149,8 @@ export function readLoggedIn(stdout: string): boolean | null {
 export type { Binary };
 
 /**
- * Finds Claude Code on PATH: `claude.exe` on Windows (the native install; an npm `.cmd` shim would need a shell, which a launch never
- * uses), `claude` elsewhere. Null: not installed (the connector says so).
+ * Finds Claude Code on PATH: on Windows, folder by folder, `claude.exe` (the native install), else the program an npm `claude.cmd` names
+ * (npm.ts: the shim itself would need a shell, which a launch never uses); `claude` elsewhere. Null: not installed (the connector says so).
  */
 export function findClaude(env: Readonly<Record<string, string | undefined>> = process.env, platform: NodeJS.Platform = process.platform): Binary | null {
   const path = Object.entries(env).find(([k]) => (platform === "win32" ? k.toUpperCase() === "PATH" : k === "PATH"))?.[1] ?? "";
@@ -162,6 +163,8 @@ export function findClaude(env: Readonly<Record<string, string | undefined>> = p
     } catch {
       // unreadable PATH entry: next
     }
+    const npm = platform === "win32" ? npmProgram(dir, "claude") : null;
+    if (npm !== null) return npm;
   }
   return null;
 }

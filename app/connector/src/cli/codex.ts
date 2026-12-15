@@ -1,6 +1,7 @@
 import { accessSync, constants, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { FIXED_ENV, launchEnv, SHIM_SERVER, type Binary, type Launch } from "./claude.ts";
+import { npmProgram } from "./npm.ts";
 
 /**
  * THE LAUNCH BLOCK of OpenAI's Codex CLI, built from what E2 MEASURED on codex-cli 0.172.0 (.superpowers/sdd/2026-11-22-polish/
@@ -367,10 +368,10 @@ export function codexEnv(parent: Readonly<Record<string, string | undefined>>, h
 }
 
 /**
- * Finds Codex: `codex.exe` on PATH on Windows (the native binary; an npm `.cmd` shim would need a shell, which no launch uses), `codex`
- * elsewhere — a file this account may execute (review BLOCK 8: one it may not is not Codex installed, and the search goes on past it); on
- * Windows then where E2 found the desktop app's own (`%LOCALAPPDATA%\Programs\OpenAI\Codex\bin`), which need not be on PATH.
- * Null: not installed.
+ * Finds Codex: on Windows, folder by folder of PATH, `codex.exe` (the native binary), else the program an npm `codex.cmd` names (npm.ts:
+ * the shim itself would need a shell, which no launch uses), then where E2 found the desktop app's own
+ * (`%LOCALAPPDATA%\Programs\OpenAI\Codex\bin`), which need not be on PATH; `codex` elsewhere, a file this account may execute (review
+ * BLOCK 8: one it may not is not Codex installed, and the search goes on past it). Null: not installed.
  */
 export function findCodex(env: Readonly<Record<string, string | undefined>> = process.env, platform: NodeJS.Platform = process.platform): Binary | null {
   const get = (name: string): string | undefined => Object.entries(env).find(([k]) => (platform === "win32" ? k.toUpperCase() === name : k === name))?.[1];
@@ -388,6 +389,8 @@ export function findCodex(env: Readonly<Record<string, string | undefined>> = pr
     } catch {
       // not there, unreadable, or not executable by this account: next
     }
+    const npm = platform === "win32" ? npmProgram(dir, "codex") : null;
+    if (npm !== null) return npm;
   }
   return null;
 }
