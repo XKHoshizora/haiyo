@@ -71,7 +71,7 @@ describe("withoutLinksAndCalls", () => {
 describe("notReport and CONTEXT_ONLY_KEYS", () => {
   test("as stated", () => {
     expect(notReport("m")).toBe("((m.body -> 'report') is distinct from 'true'::jsonb)");
-    expect(CONTEXT_ONLY_KEYS).toEqual(["toolCalls", "material"]);
+    expect(CONTEXT_ONLY_KEYS).toEqual(["toolCalls", "material", "unkept"]);
   });
 
   test("Activity accepts ask", () => {
