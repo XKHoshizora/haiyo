@@ -38,12 +38,14 @@ const OTHERS_NEVER_BELOW_ZERO = false;
  * What a settlement charged: the run's class (`cls`, its `charge_to`: never who paid; null: a run never admitted, or a
  * provider model), how much of it the balance, and of that what was a paid reply's own debt (`debtMicro`: its over);
  * and, for one that could charge the free allowance or the balance, what the day's free allowance has used and the
- * balance is once it is charged (read under the account lock it took). The reminders (reminders.ts) go by it.
+ * balance is once it is charged (read under the account lock it took). `drawnMicro`: what the picture the run's reply carried took from
+ * the balance, charged already as it was posted (images/records.ts `capture`). The reminders (reminders.ts) go by it.
  */
 export interface Settled {
   cls: ChargeTo | null;
   balanceMicro: bigint;
   debtMicro: bigint;
+  drawnMicro: bigint;
   after: { freeUsedMicro: bigint; balanceMicro: bigint } | null;
 }
 
@@ -64,7 +66,12 @@ interface SettleRow extends PoolColumns {
   /** The unit prices it was admitted at (prices.ts `ADMITTED_PRICE_SQL`); null for a provider's run and one admitted before them. */
   admitted_in: string | null;
   admitted_out: string | null;
+  /** What its captured picture took from the balance; null: none, absent: no picture ledger to read. */
+  drawn?: string | null;
 }
+
+/** With the settlement's own read of the run, its captured picture's charge to the balance (`SettleRow.drawn`). */
+const DRAWN_SQL = ", (select sum(g.balance_micro)::text from image_generations g where g.run_id = agent_runs.id and g.state = 'captured') as drawn";
 
 /** What the money step of a settlement took (by either rule): to each pot, and what the searches were charged. */
 interface Taken {
@@ -130,7 +137,7 @@ export async function settle(
   const { rows } = await t.query<SettleRow>(
     `select owner_id, agent_id, purpose, source, model, lane, charge_to, hold_micro::text, input_estimate, ratio_key, web_searches, web_micro::text,
             web_charge_micro::text as web_charge, id, money_rule, hold_micro::text as hold, web_micro::text as web, hold_over_micro::text as over,
-            ${ADMITTED_PRICE_SQL}
+            ${ADMITTED_PRICE_SQL}${ledgerForMoney(config) ? DRAWN_SQL : ""}
        from agent_runs where id = $1 for update`,
     [runId],
   );
@@ -156,6 +163,7 @@ export async function settle(
     }
   }
 
+  const drawn = run.drawn ?? null;
   const taken =
     Number(run.money_rule) === 1 ? await settlePooled(t, config, run, modelCost, now, forgiveAll) : await settleLegacy(t, config, run, modelCost, now, forgiveAll);
   const cost = modelCost + taken.webMicro;
@@ -177,8 +185,14 @@ export async function settle(
   if (reported && run.purpose === "reply" && run.input_estimate !== null && run.ratio_key !== null) {
     await learnRatio(t, run.ratio_key, run.input_estimate, usage.inputTokens, log);
   }
+  // A run whose model costs its owner nothing (their own key) held nothing here, so nothing of the pots was read: its picture was paid
+  // from them all the same, and its owner hears of a day that runs low as after any reply.
+  if (taken.after === null && drawn !== null) {
+    const { pots, freeUsedMicro } = await lockPots(t, config, run.owner_id, now);
+    taken.after = { freeUsedMicro, balanceMicro: pots.B };
+  }
   const after = taken.after && { freeUsedMicro: taken.after.freeUsedMicro + taken.freeMicro, balanceMicro: taken.after.balanceMicro - taken.balanceMicro };
-  return { cls: run.charge_to, balanceMicro: taken.balanceMicro, debtMicro: taken.debtMicro, after };
+  return { cls: run.charge_to, balanceMicro: taken.balanceMicro, debtMicro: taken.debtMicro, drawnMicro: BigInt(drawn ?? "0"), after };
 }
 
 /** A memory call (either rule): the memory allowance of the site day it is now, up to what is left of it; the rest forgiven. */

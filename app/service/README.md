@@ -8919,14 +8919,15 @@ hand: deploy/README.md) makes what was left. It is said: when the day's free all
 on a free-tier model starts before the site's midnight —, `额度用完了，11月22日 00:00 恢复。` (the date and time it comes back,
 the end of the accounting day in the owner's own zone (The account's time zone), written as the web writes a date — never "明天": the whisper stays for days; nothing about topping up:
 points are only granted by the operator; the instant itself goes with it as `detail.resetsAt`, ISO, and the web says it in the clock of
-wherever its viewer is when she reads it — the words are what a client that does not read it shows); and when the call took the balance from above zero to zero or below,
+wherever its viewer is when she reads it — the words are what a client that does not read it shows); and when the reply — its calls, its searches, and the picture it carried, charged as it was posted — took the balance from above zero to zero or below,
 `余额用完了。` — again each time a grant has brought it above zero and a call takes it down again. The first two are said at
 most once each per owner and site day, whatever paid it (`allowance_reminders (owner_id, day, threshold)`, migration 054,
 recorded under the account lock settlement holds, `delivered_at` once made; an owner's earlier days are deleted as a new
 one is recorded); once the
 allowance is used up, its 80 % is not said after; on the settlement that says it is used up, nothing is said of the
 balance beside it. They follow the state, not the one call: what someone else's spending used is told at the next
-settlement. An owner with no Agent left at the settlement has nothing recorded (the next settlement tries again). Counted
+settlement. A reply on the owner's own provider key counts as any other once it carried a picture or searched: those are paid from
+their points. An owner with no Agent left at the settlement has nothing recorded (the next settlement tries again). Counted
 in the log (Metrics in the log), never with an owner, an Agent or an amount.
 
 **Records.** Every call appends one usage record (who, which Agent, which source and model, tokens, whether
