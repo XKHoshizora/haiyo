@@ -29,6 +29,7 @@ import { withoutAudio } from "../models/gateway.ts";
 import type { ToolCall, ToolSpec } from "../models/gateway.ts";
 import { halfWindow, KeyOriginError, ReplyWindows, resolveForRun, routeOf, type Resolved, type ResolvedRun } from "../models/resolve.ts";
 import { diagnosticsOf, writeDiagnostics, type RunDiagnostics } from "./diagnostics.ts";
+import { unkeptPromise } from "./promise.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { toldHits, toldPassage } from "./tools/elsewhere.ts";
 import { RunRefs } from "./tools/refs.ts";
@@ -221,7 +222,8 @@ export interface AgentPortDeps {
   externalMayAsk?: boolean;
   /**
    * Errands milestone 2, R2 (D6): the site judge X's step's text is held to (`reveals`, outside any transaction, on A's count). None (the
-   * default; WRITTEN NEED: app.ts passes `deps.judge`): `reveals` fails closed — every eligible item is a hit. Read only by a lifted step.
+   * default; WRITTEN NEED: app.ts passes `deps.judge`): `reveals` fails closed — every eligible item is a hit.
+   * A reply's optional check for a promise instead keeps what the Agent said when no judgement is available.
    */
   judge?: Judge | null;
   /**
@@ -2842,6 +2844,18 @@ export class DbAgentPort implements AgentPort {
     const audioWindow = sounds.reduce((n, p) => n + p.windowTokens, 0);
     const extra = sounds.reduce((n, p) => n + p.billableTokens, 0) - audioWindow;
     const billableFixed = context.fixedTokens + extra;
+    // Take the words the post can show, with the run's labels, marks and private blocks out. The
+    // ability list belongs to this plan too: a smaller retry can take away an earlier offer.
+    const judge = this.deps.judge;
+    const check = !judge || !config.judge || tools.length === 0 ? {} : {
+      unkeptPromise: async (text: string, signal: AbortSignal, asked: () => void) => {
+        const reply = turnText({ text, refs: first.tools?.refs ?? null, stopped: false, truncated: false }, loaded.mark);
+        if (reply === null) return false;
+        return unkeptPromise({ db, config, judge, log }, run.ownerId, {
+          tools: tools.map((t) => t.name), owner: loaded.personSaid ?? "", reply,
+        }, signal, () => this.shouldStop(run), asked);
+      },
+    };
     let roundFixed = billableFixed;
     let inputChars = correctedEstimate(context.inputTokensEstimate, context.fixedTokens, ratio) + extra;
     const preparedFor = (proposes: boolean, acknowledged: boolean): Prepared => ({
@@ -2863,6 +2877,7 @@ export class DbAgentPort implements AgentPort {
           : {
               perTool: offer.perTool,
               kinds: offer.kinds,
+              ...check,
               // (Pictures in chat: `generate_image` answers its own repeats.)
               ...(offer.repeatsToTool ? { repeatsToTool: offer.repeatsToTool } : {}),
               acknowledged,
@@ -3380,6 +3395,7 @@ export class DbAgentPort implements AgentPort {
         budget,
         planRatio: planned,
         ...history(budget),
+        personSaid: answer?.text ?? lines.findLast((l) => l.senderId !== agent.id)?.text ?? "",
         attachments: new Map(),
         topicStart: 0,
         leftOut: null,

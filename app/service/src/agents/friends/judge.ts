@@ -116,11 +116,12 @@ export async function friendJudgementsOn(q: Queryable, day: string): Promise<num
  * its `timeoutMs`). The answers by key (a key left out is no answer), or null when there is no judgement model or the call failed —
  * no new speaker is authorised. An Agent group may already have unanswered requests from before that line.
  */
-export async function askFriendJudge(deps: FriendJudgeDeps, state: string | object, questions: readonly Question[]): Promise<Map<string, Answer> | null> {
+export async function askFriendJudge(deps: FriendJudgeDeps, state: string | object, questions: readonly Question[], stop?: AbortSignal): Promise<Map<string, Answer> | null> {
   const judgeConfig = deps.config.judge;
   if (deps.judge === null || judgeConfig === null) return null;
   try {
-    const signal = AbortSignal.timeout(judgeConfig.timeoutMs * Math.max(1, judgeConfig.channels.length));
+    const deadline = AbortSignal.timeout(judgeConfig.timeoutMs * Math.max(1, judgeConfig.channels.length));
+    const signal = stop ? AbortSignal.any([stop, deadline]) : deadline;
     return await (typeof state === "string" ? deps.judge.ask(state, questions, signal) : deps.judge.ask(JSON.stringify(state), questions, signal, "json"));
   } catch {
     return null;

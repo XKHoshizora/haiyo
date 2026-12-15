@@ -202,6 +202,9 @@ export async function readPairSummary(
 
 /** What `loadContext` read: everything `buildContext` needs but the attachments' bytes. */
 export interface LoadedContext {
+  /** The last incoming message on this page, before adding a quote, speaker label or attachment.
+   * A judgement of the reply needs the words alone, never a rendering or a second read of the chat. */
+  personSaid?: string;
   audioSeqs?: readonly number[];
   /** The unadorned system and what the model can actually see. Kept apart for the no-tools call and for a smaller retry. */
   history?: HistoryPlan;
@@ -475,6 +478,7 @@ export type Speaker = Omit<Member, "appellation">;
 
 /** A message as loaded: its entry, its seq, and where it belongs (`answers`). */
 interface Loaded {
+  personSaid?: string;
   quote: number | null;
   calls: number[];
   /** Its entry: as loaded, without numbers; with a reply's numbers once what is shown is known (`build`, `loadContext`). */
@@ -972,6 +976,7 @@ async function loadPage(
         : null;
     const quotedNames = quotedFile === undefined ? [] : quotedFile.map((a) => a.name);
     const loadedOne: Loaded = { quote: visible && quoted ? replyTo : null, calls: r.answers === null ? [] : r.calls.map(Number), entry: build(null), build, excerpt, real: false, ask, asked: false, drawing, drawn: false, seq, answers: r.answers === null ? seq : Number(r.answers), reply: r.answers !== null, placed: r.placed, speaker, hidden, ...(quotedNames.length > 0 ? { quotedNames } : {}) };
+    if (role === "user") loadedOne.personSaid = r.text ?? "";
     if (!r.greeting || role !== "assistant") return [loadedOne];
     // A new Agent's greeting (fix round, review #6): what it said is shown to every later call of the first topic, paired with the turn
     // its own call was shown (`GREETING_TURN`, what is so, in the system's voice: a call never starts with the Agent's turn) — both
@@ -1426,6 +1431,7 @@ export async function loadContext(
   }
   return {
     system: text,
+    ...(run.refs ? { personSaid: ordered.findLast((l) => l.personSaid !== undefined)?.personSaid ?? "" } : {}),
     ...(history ? { history } : {}),
     ...(withoutNote !== undefined ? { systemWithoutAlbumNote: withoutNote } : {}),
     speakers,

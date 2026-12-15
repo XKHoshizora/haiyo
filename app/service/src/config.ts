@@ -772,6 +772,13 @@ const whole = (fallback: number, min: number, max: number) => z.number().int().m
 /** A threshold: null (closed) or from 0 to 1; `measured` (else null) when absent. */
 const threshold = (measured: number | null = null) => z.number().min(0).max(1).nullable().default(measured);
 
+// A reply that ends in a promise (docs/design/2026-12-15-said-it-would.md). The measured question
+// belongs to the reply in every room. A null threshold closes it as it closes the other judgements.
+const replySchema = z.strictObject({
+  unkeptPromise: z.enum(["off", "observe", "on"]).default("on"),
+  unkeptPromiseAt: threshold(0.7),
+});
+
 // Integration part 3, item 4 (the owner's ruling of 2026-11-29: 「应该默认打开」, 「对全站开放」): on by default for every owner — both switches on,
 // `onlyOwners` empty (= every owner), the four measured thresholds set. The switches stay the operator's way to turn
 // it off: `crossOwner`, when absent, follows `enabled` (so `{"enabled": false}` alone turns the whole feature off and starts).
@@ -1393,6 +1400,8 @@ const envSchema = z.object({
   MEMORY: jsonVariable(memorySchema, memorySchema.parse({})),
   /** JSON object of what bounds a reply's tools (see ToolsConfig); every field optional, unset or empty: all defaults. */
   TOOLS: jsonVariable(toolsSchema, toolsSchema.parse({})),
+  /** JSON object of reply judgements. Observe asks and counts the question but never adds a turn. */
+  REPLY: jsonVariable(replySchema, replySchema.parse({})),
   /** JSON object of pictures in chat (see ImagesConfig); every field optional, unset or empty: all defaults (off, nothing priced). */
   IMAGES: jsonVariable(imagesSchema, imagesSchema.parse({})),
   /** JSON object of the external Agents' switch (see ExternalSwitch); unset or empty: off. */
@@ -1707,6 +1716,7 @@ export interface Config {
   memory: MemoryConfig;
   /** What bounds a reply's tools. */
   tools: ToolsConfig;
+  reply: z.infer<typeof replySchema>;
   /** Pictures in chat: the site switch, the one image model and its price, the fuse and the breaker. */
   images: ImagesConfig;
   /** External Agents: whether new pairings, Agents and sockets are accepted (`EXTERNAL`). Not the seam (`WithExternal.external`). */
@@ -2008,6 +2018,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     proactive: e.PROACTIVE,
     memory: e.MEMORY,
     tools: e.TOOLS,
+    reply: e.REPLY,
     images: e.IMAGES,
     externalSwitch: e.EXTERNAL,
     holds: e.HOLDS,
