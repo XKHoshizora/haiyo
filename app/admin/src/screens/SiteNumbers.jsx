@@ -214,7 +214,7 @@ function EditDialog({ row, resetsAt, onReceipt, onClose }) {
                   name="again"
                   extra={TYPE_AGAIN}
                   dependencies={["value"]}
-                  rules={[{ required: true, message: TYPE_AGAIN }, { validator: (_, v) => (numberOf(v, row) === after ? Promise.resolve() : Promise.reject(new Error("两次输入的数字不一样"))) }]}
+                  rules={[{ required: true, message: TYPE_AGAIN }, { validator: (_, v) => (String(v ?? "").trim() === "" || numberOf(v, row) === after ? Promise.resolve() : Promise.reject(new Error("两次输入的数字不一样"))) }]}
                 >
                   <Input inputMode={row.whole ? "numeric" : "decimal"} autoComplete="off" style={{ width: 180 }} />
                 </Form.Item>

@@ -70,7 +70,8 @@ describe("每日额度: the list", () => {
   it("one row per number: what it is, today's value and its source, what happens next; 撤回 for a change still waiting, 恢复 for one in effect; the last changes", async () => {
     const server = numbersServer();
     renderApp(server, "/site-numbers");
-    expect(await screen.findByRole("heading", { name: "每日额度" })).toBeTruthy();
+    // (The first screen of the file loads the app: given more than the default second on a busy machine.)
+    expect(await screen.findByRole("heading", { name: "每日额度" }, { timeout: 5000 })).toBeTruthy();
     expect(screen.getByRole("menuitem", { name: "每日额度" })).toBeTruthy();
     expect([...document.querySelectorAll("thead th")].map((th) => th.textContent)).toEqual(["项目", "现在", "什么时候生效", ""]);
     const free = await rowOf("freeDaily");
@@ -152,7 +153,10 @@ describe("修改", () => {
     expect(within(dialog).getByText("改动超过三倍，请把新的数字再输一遍。")).toBeTruthy();
     prove();
     fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(dialog.querySelector(".ant-form-item-explain-error")?.textContent).toBe("改动超过三倍，请把新的数字再输一遍。"));
+    type("再输一遍新的数量", "10");
     expect(await within(dialog).findByText("两次输入的数字不一样")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
     expect(server.to("POST", "/api/admin/commands/siteNumber.set")).toHaveLength(0);
     type("再输一遍新的数量", "100");
     fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
