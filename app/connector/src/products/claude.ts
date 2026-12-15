@@ -36,8 +36,10 @@ import { ANSWER_MAX_CHARS, onceMoreIfEmpty, REPLY_MS, withReminder, type FailCod
  * init must also name the payer: the key launch `apiKeySource: "ANTHROPIC_API_KEY"`; the login's anything but that (a Console login keeps
  * working for its owner). A REFUSED KEY (`key_refused`) is told by the product's own error kind, never its words: a key launch whose
  * stream carries an error notice (an assistant event with `error`, Agent SDK `SDKAssistantMessage.error`) of `authentication_failed` or
- * `billing_error` and no model turn; a MISSING LOGIN likewise by `authentication_failed` on a login launch. Any other failure (a rate or
- * usage limit, an invalid request, a server error) is `product_error` and changes neither the window's login nor the key's standing.
+ * `billing_error` and no model turn; a MISSING LOGIN likewise by `authentication_failed` on a login launch — with no key to fall to, the run
+ * ends `not_logged_in`; the owner's plan used up by `rate_limit` there (`limit_reached`): both said as what they are, since what the owner does
+ * next differs. Any other failure (an invalid request, a server error, a key's own rate limit) is `product_error`. None but a missing login
+ * changes the window's login, none but a refused key the key's standing.
  * An empty answer's one more launch is of the same payer; on the key it is given what is left of the offer's budget after the first
  * launch's reported cost (`total_cost_usd`) — not made when that cost was not said or nothing is left — and its cost is added to the first's.
  */
@@ -117,6 +119,8 @@ const cut = (text: string): { text: string; truncated: boolean } => {
  */
 const KEY_REFUSALS: ReadonlySet<string> = new Set(["authentication_failed", "billing_error"]);
 const LOGIN_ABSENT: ReadonlySet<string> = new Set(["authentication_failed"]);
+/** On the owner's login: the plan's own limit (a session's, a week's), or too many at once — either passes by itself. */
+const LOGIN_LIMIT = "rate_limit";
 
 /** What one launch came to: a run's end, or — `credential` — a failure whose only assistant events were error notices of that kind. */
 type Driven = RunEnd | { ok: false; code: "product_error"; costUsd?: number; credential: string };
@@ -267,9 +271,10 @@ export class ClaudeProduct implements Product {
         // (D6, F2) The key refused — wrong, or no credit: said so; the site turns strangers' words into a 留言 and closes the standing.
         if (launch === "key") return KEY_REFUSALS.has(credential) ? { ok: false, code: "key_refused", costUsd: 0 } : failed;
         // (D3, F2) The login was not there after all (and only that): from now on this window has none; an owner's run goes to the key ONCE.
+        if (credential === LOGIN_LIMIT) return { ...failed, code: "limit_reached" };
         if (!LOGIN_ABSENT.has(credential)) return failed;
         this.loggedIn = false;
-        if (billing !== "owner" || apiKey === null) return failed;
+        if (billing !== "owner" || apiKey === null) return { ok: false, code: "not_logged_in", costUsd: 0 };
         launch = "key";
       }
     } catch {

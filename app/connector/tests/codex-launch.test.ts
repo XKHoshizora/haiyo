@@ -896,10 +896,10 @@ describe("the key launch and who pays (Codex)", () => {
     assert.deepEqual(await noLogin.product.start(run(1, { billing: "owner" })).done, { ok: true, text: "OWN", truncated: false, seen: "key" });
     assert.deepEqual(kinds(noLogin.fake.records()), ["login status", "debug models", "debug prompt-input", "exec"]);
     const neither = setup({ text: "x" }, { apiKey: null, loggedIn: false });
-    assert.deepEqual(await neither.product.start(run(1, { billing: "owner" })).done, { ok: false, code: "product_error", costUsd: 0 });
+    assert.deepEqual(await neither.product.start(run(1, { billing: "owner" })).done, { ok: false, code: "not_logged_in", costUsd: 0 });
     assert.deepEqual(kinds(neither.fake.records()), ["login status"]);
     const subscription = setup({ text: "x" }, { apiKey: KEY, loggedIn: false });
-    assert.deepEqual(await subscription.product.start(run(1, { billing: "subscription" })).done, { ok: false, code: "product_error", costUsd: 0 });
+    assert.deepEqual(await subscription.product.start(run(1, { billing: "subscription" })).done, { ok: false, code: "not_logged_in", costUsd: 0 });
     assert.deepEqual(kinds(subscription.fake.records()), ["login status"], "a subscription run never falls to the key");
   });
 });

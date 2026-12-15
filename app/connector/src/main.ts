@@ -357,6 +357,8 @@ export async function main(argv: string[], io: MainIo): Promise<number> {
 export const ON_LINE = {
   ready: "已连接。这个窗口开着时，你的 Agent 在线；关掉窗口，Agent 就不在线了。",
   lost: "和 Haiyo 的连接断了，正在重新连接…",
+  /** The window started and the site did not answer (no network, or the site away): said once, tried again until it does. */
+  unreached: "还没有连上 Haiyo，会一直再试。请检查这台电脑的网络；连上以后这里会说。",
   back: "已重新连接。",
   replaced: "另一个 haiyo-connect 窗口接管了这台电脑的连接，这个窗口停止。",
   revoked: "这台电脑和 Haiyo 的连接已经失效（可能在网页上断开了，或连接到了别处）。要再连接，请在 Haiyo 上重新点「连接 Agent」。",
@@ -383,6 +385,13 @@ export const ON_LINE = {
   keyRefusedKept: (v: Vendor) =>
     `${v.name} 没有接受这个窗口里的 API key（可能填错了，或额度用完了），别人找你的 Agent 会先变成给你的留言。这台电脑上保存的这个 key 没能删除（系统钥匙串可能锁着）。要换 key：在这个窗口里按 Ctrl+C 停下，把那一行里的 --key 换成 --forget-key 运行一次，再运行带 --key 的那一行，粘贴新的 key。`,
   stopped: "已停止，你的 Agent 现在不在线。",
+  /** A run found the product not logged in (or its login expired): `line` — this connector's own login line — for one with a login of its own. */
+  notLoggedIn: (product: string, process: string, line: string | null) =>
+    line === null
+      ? `${product} 还没有登录，或者登录过期了，所以这次没有回复。请另开一个终端窗口，运行 ${process}，登录一次；登录好以后这个窗口不用重开。`
+      : `${product} 在 haiyo-connect 给它准备的文件夹里还没有登录，或者登录过期了，所以这次没有回复。请另开一个终端窗口，运行下面这一行，登录一次；登录好以后这个窗口不用重开：\n${line}`,
+  /** The owner's own plan is used up for now: nothing to fix here. */
+  limitReached: (product: string) => `你的 ${product} 到了用量上限，所以这次没有回复。额度恢复以后会照常回复，这个窗口不用重开。`,
   /**
    * (Review BLOCK 4) A product that runs one run at a time keeps that slot after this: its Agents reply again only once the window is
    * started again — so the next step says so, for every product alike.
@@ -539,6 +548,14 @@ export function connectForReal(
       };
       let everReady = false;
       let rootSaid = false;
+      let unreachedSaid = false;
+      /** What was said of each product since its last answer (`notLoggedIn`, `limitReached`): once, not at every message it could not answer. */
+      const said = new Set<string>();
+      const sayOnce = (product: string, code: string, line: string): void => {
+        if (said.has(`${product} ${code}`)) return;
+        said.add(`${product} ${code}`);
+        print(line);
+      };
       let live = keys.length;
       const clients = keys.flatMap((key) => {
         const own = instances.get(key.product ?? PRODUCT_BEFORE_PRODUCTS);
@@ -573,6 +590,15 @@ export function connectForReal(
                 if (e.code !== CLOSE.replaced && e.code !== CLOSE.unauthenticated && e.code !== CLOSE.upgradeRequired) print(ON_LINE.lost);
               } else if (e.type === "run_failed" && e.code === "self_check_failed") {
                 print(ON_LINE.selfCheck(own.record.name));
+              } else if (e.type === "answered") {
+                for (const s of [...said]) if (s.startsWith(`${own.record.id} `)) said.delete(s);
+              } else if (e.type === "run_failed" && e.code === "not_logged_in") {
+                sayOnce(own.record.id, "login", ON_LINE.notLoggedIn(own.record.name, own.record.process, own.record.login === undefined ? null : connectorLine(["--login", own.record.id])));
+              } else if (e.type === "run_failed" && e.code === "limit_reached") {
+                sayOnce(own.record.id, "limit", ON_LINE.limitReached(own.record.name));
+              } else if (e.type === "connect_failed" && !everReady && !unreachedSaid) {
+                unreachedSaid = true;
+                print(ON_LINE.unreached);
               } else if (e.type === "run_failed" && e.code === "run_root" && !rootSaid) {
                 rootSaid = true;
                 print(ON_LINE.rootLost(root));

@@ -41,6 +41,8 @@ class FakeProduct implements BuiltProduct {
   starts: RunInput[] = [];
   readonly id: string;
   readonly opts: BuildOptions;
+  /** How its runs end (absent: an answer). */
+  end: RunEnd | null = null;
   constructor(id: string, opts: BuildOptions) {
     this.id = id;
     this.opts = opts;
@@ -50,7 +52,7 @@ class FakeProduct implements BuiltProduct {
   }
   start(run: RunInput) {
     this.starts.push(run);
-    const end: RunEnd = { ok: true, text: `answer of ${this.id}`, truncated: false, seen: run.billing === "key" ? "key" : "subscription" };
+    const end: RunEnd = this.end ?? { ok: true, text: `answer of ${this.id}`, truncated: false, seen: run.billing === "key" ? "key" : "subscription" };
     return { done: Promise.resolve(end), kill: () => {} };
   }
 }
@@ -1106,5 +1108,71 @@ describe("Codex, the second product: registered, bound at pairing, served by the
     none.value.root = root;
     assert.equal(await main(["--login", "codex"], none.value), 1);
     assert.equal(none.printed.at(-1), "这台电脑上没有找到 Codex。请先安装 Codex 并登录，再运行这一行。");
+  });
+});
+
+// ───────── the window says why nobody answered, and what to do
+
+describe("what the window says when a reply could not be made", () => {
+  const planOf = (record: ProductRecord): WindowPlan => ({ site: SITE, keys: [stored(1, record.id)], served: [{ record, binary: record.find(), model: null }], held: {} });
+  const readyOn = async (l: Link, product: string) => {
+    l.deliver({ type: "ready", socketSeq: 1, product, agents: [] });
+    await settle();
+  };
+
+  it("not logged in: said once, with the program to open — and again only after an answer came in between", async () => {
+    const { record, built } = fakeRecord("fake_one", null);
+    const w = await window(planOf(record));
+    await readyOn(w.of(conn(1)), "fake_one");
+    const before = w.printed.length;
+    built[0]!.end = { ok: false, code: "not_logged_in", costUsd: 0 };
+    await run(w.of(conn(1)), offerFrame());
+    await run(w.of(conn(1)), offerFrame());
+    assert.equal(w.printed.length, before + 1);
+    assert.match(w.printed.at(-1)!, /假产品-fake_one 还没有登录/);
+    assert.match(w.printed.at(-1)!, /运行 fake_one/);
+    assert.match(w.printed.at(-1)!, /这个窗口不用重开/);
+    built[0]!.end = null;
+    await run(w.of(conn(1)), offerFrame());
+    built[0]!.end = { ok: false, code: "not_logged_in", costUsd: 0 };
+    await run(w.of(conn(1)), offerFrame());
+    assert.equal(w.printed.length, before + 2);
+    await w.close();
+  });
+
+  it("a product with a login of its own: the connector's own line that makes it, never the product's everyday one", async () => {
+    const { record, built } = fakeRecord("fake_two", null);
+    const own: ProductRecord = { ...record, login: async () => ({ end: "logged_in", folder: "x" }) };
+    const w = await window(planOf(own));
+    await readyOn(w.of(conn(1)), "fake_two");
+    built[0]!.end = { ok: false, code: "not_logged_in", costUsd: 0 };
+    await run(w.of(conn(1)), offerFrame());
+    assert.match(w.printed.at(-1)!, /--login fake_two/);
+    await w.close();
+  });
+
+  it("the plan's limit reached: said as that, with nothing to fix", async () => {
+    const { record, built } = fakeRecord("fake_one", null);
+    const w = await window(planOf(record));
+    await readyOn(w.of(conn(1)), "fake_one");
+    built[0]!.end = { ok: false, code: "limit_reached", costUsd: 0 };
+    await run(w.of(conn(1)), offerFrame());
+    assert.match(w.printed.at(-1)!, /假产品-fake_one 到了用量上限/);
+    await w.close();
+  });
+
+  it("the site not reached when the window starts: said once, and it goes on trying", async () => {
+    const { record } = fakeRecord("fake_one", null);
+    const printed: string[] = [];
+    let tries = 0;
+    const open: OpenSocket = async () => {
+      tries += 1;
+      throw new Error("no network");
+    };
+    void connectForReal((l) => printed.push(l), undefined, runRoot(), new VendorKeys(), open)(planOf(record));
+    await settle();
+    assert.equal(tries, 1);
+    assert.deepEqual(printed.filter((l) => /还没有连上 Haiyo/.test(l)).length, 1);
+    process.emit("SIGINT");
   });
 });

@@ -17,7 +17,8 @@ export interface RunInput {
  * How a run ended on this computer. `ok`: the answer (cut at `ANSWER_MAX_CHARS`, `truncated` saying so). Otherwise a fixed code, never the
  * product's words: `cancelled` (killed on the site's word or by the local cancel — nothing is reported), `timeout`, `self_check_failed`
  * (the init assertion), `key_refused` (Anthropic did not accept the window's key: key billing D6), `key_missing` (a run only a key may pay
- * for, and this window holds none — never launched), `max_turns` / `budget_spent` (the key launch stopped at its `--max-turns` or its
+ * for, and this window holds none — never launched), `not_logged_in` (the product has no login here, or it expired: nothing was asked of a
+ * model), `limit_reached` (the owner's plan is used up for now), `max_turns` / `budget_spent` (the key launch stopped at its `--max-turns` or its
  * `--max-budget-usd`: key billing D5 — the cost it reported still counts), `offer_incomplete` (no envelope or tools to run with, or tools off the paired site),
  * `run_root` (no safe directory to run in), `product_missing`, `product_error`, `kill_failed` (the run's processes could not be seen gone —
  * review #13: said, whatever else the run's end was), `empty_answer` (the answer had no text, or white space alone, and so had the one more
@@ -36,6 +37,8 @@ export type FailCode =
   | "self_check_failed"
   | "key_refused"
   | "key_missing"
+  | "not_logged_in"
+  | "limit_reached"
   | "max_turns"
   | "budget_spent"
   | "offer_incomplete"

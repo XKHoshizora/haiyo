@@ -339,7 +339,7 @@ export class CodexProduct implements Product {
         // An answer: the run's — unless it is empty, then the one more launch (awaited here: the slot, folder and relay are still the run's).
         if (end !== "no_login") return await onceMoreIfEmpty(end, () => this.again(launch, r, apiKey, ctl));
         // (Key billing D3) No login in the product's home — found before anything was sent: an owner's run goes to the key, once.
-        if (billing !== "owner" || apiKey === null) return unsent("product_error");
+        if (billing !== "owner" || apiKey === null) return unsent("not_logged_in");
         launch = "key";
       }
     } catch {
@@ -368,7 +368,7 @@ export class CodexProduct implements Product {
     if (launch === "key" || !ctl.gone) return null;
     if (ctl.stopped !== null) return Promise.resolve(stoppedEnd(ctl));
     // (No login now, where the first launch found one: nothing of this launch was sent.)
-    return this.launchOnce(launch, { ...r, message: withReminder(r.message) }, apiKey, ctl).then((end) => (end === "no_login" ? unsent("product_error") : end));
+    return this.launchOnce(launch, { ...r, message: withReminder(r.message) }, apiKey, ctl).then((end) => (end === "no_login" ? unsent("not_logged_in") : end));
   }
 
   /** One launch of `launch`'s kind: the home looked at, the read-back, the catalog, the self-check, then exec. */

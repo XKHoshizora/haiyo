@@ -305,10 +305,13 @@ describe("the key launch and who pays (key billing)", () => {
     }
   });
 
-  it("only authentication_failed on the login launch means the login is missing (F2): a rate or usage limit fails the run and changes nothing — the next owner's run is on the login again", async () => {
-    for (const kind of ["rate_limit", "billing_error"]) {
+  it("only authentication_failed on the login launch means the login is missing (F2): a rate or usage limit fails the run — said as what it is — and changes nothing — the next owner's run is on the login again", async () => {
+    for (const [kind, code] of [
+      ["rate_limit", "limit_reached"],
+      ["billing_error", "product_error"],
+    ] as const) {
       const limited = keySetup({ init: GOOD_INIT, refused: true, errorKind: kind, bare: { init: KEY_INIT, text: "ON-KEY" } });
-      assert.deepEqual(await limited.product.start(keyRun(1, "owner")).done, { ok: false, code: "product_error", costUsd: 0 });
+      assert.deepEqual(await limited.product.start(keyRun(1, "owner")).done, { ok: false, code, costUsd: 0 });
       assert.equal(limited.fake.records().length, 1, "not tried on the key");
       limited.fake.scenario({ init: GOOD_INIT, text: "ON-LOGIN", bare: { init: KEY_INIT, text: "ON-KEY" } });
       assert.deepEqual(await limited.product.start(keyRun(2, "owner")).done, { ok: true, text: "ON-LOGIN", truncated: false, seen: "subscription" });
@@ -342,10 +345,14 @@ describe("the key launch and who pays (key billing)", () => {
     const both = keySetup({ init: GOOD_INIT, refused: true, bare: { init: KEY_INIT, refused: true } });
     assert.deepEqual(await both.product.start(keyRun(1, "owner")).done, { ok: false, code: "key_refused", costUsd: 0 });
     assert.equal(both.fake.records().length, 2);
-    // No key in the window: the login's refusal is a product error, nothing launched on a key.
+    // No key in the window: nobody is logged in here, and it is said so (the owner's next step is to log in); nothing launched on a key.
     const none = keySetup({ init: GOOD_INIT, refused: true }, { apiKey: null });
-    assert.deepEqual(await none.product.start(keyRun(1, "owner")).done, { ok: false, code: "product_error", costUsd: 0 });
-    assert.equal(none.fake.records().length, 1);
+    assert.deepEqual(await none.product.start(keyRun(1, "owner")).done, { ok: false, code: "not_logged_in", costUsd: 0 });
+    assert.deepEqual(await none.product.start(keyRun(2, "subscription")).done, { ok: false, code: "not_logged_in", costUsd: 0 });
+    assert.equal(none.fake.records().length, 2);
+    // Logged in since: the same window answers, nothing to start again.
+    none.fake.scenario({ init: GOOD_INIT, text: "BACK" });
+    assert.deepEqual(await none.product.start(keyRun(3, "subscription")).done, { ok: true, text: "BACK", truncated: false, seen: "subscription" });
   });
 
   it("an empty answer on the key: once more on the key, given what is left of the offer's budget, its cost added; never when the first's cost was not said or nothing is left; an owner's run (no budget) once more with none", async () => {
