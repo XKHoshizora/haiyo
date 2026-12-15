@@ -236,7 +236,7 @@ function RecordTable({ record: r }) {
     ["因空间不足移除了全部工具", yes(r.tools_removed_for_room)],
     ["画图", !opened ? "未发出" : DRAWING[r.drawing]],
     ["调用工具的轮数", !opened ? "未发出" : number(r.tool_rounds)],
-    ...(r.version >= 7 ? [["承诺后未调用工具", !r.promise.asked ? "未判断" : !r.promise.continued ? "已判断，未继续" : r.promise.acted ? "已判断，继续后调用了工具" : "已判断，继续后未调用工具"]] : []),
+    ...(r.version >= 7 ? [["承诺后未调用工具", !r.promise.asked ? "未判断" : !(r.version === 7 ? r.promise.continued : r.promise.followed_up) ? "已判断，未继续" : r.promise.acted ? "已判断，继续后调用了工具" : "已判断，继续后未调用工具"]] : []),
     ["强制结束工具调用的原因", !opened ? "未发出" : r.forced_final === null ? "没有强制结束" : FINAL[r.forced_final]],
     ["被拒绝后改为不用工具重试", !opened ? "未发出" : yes(r.plain_fallback)],
   ];

@@ -59,12 +59,19 @@ const heard = (r: Omit<z.infer<typeof sixth>, "version">) => observed(r) && (r.a
 
 // Three events of this run, each possible once. Even an unanswered question counts as asked. Nothing
 // from the judgement (the two speakers' words, the abilities or the probability) belongs to the record.
-export const runDiagnostics = sixth.extend({
+const seventh = sixth.extend({
   version: z.literal(7),
   promise: z.strictObject({ asked: z.boolean(), continued: z.boolean(), acted: z.boolean() }),
 }).refine((r) => heard(r) && (!r.promise.asked || (r.tools_offered ?? 0) > 0)
   && (!r.promise.continued || r.promise.asked) && (!r.promise.acted || (r.promise.continued && (r.tool_rounds ?? 0) > 0)));
-export const storedDiagnostics = z.union([runDiagnostics, sixth.refine(heard), fifth.refine(observed), fourth.refine(consistent), third.refine(consistent), second.refine(consistent), fields.refine(consistent)]);
+// Both records describe the same one question, turn and action. The announcing run need never
+// have had a tool round of its own. Keep reading the former single-run record by its old rules.
+export const runDiagnostics = sixth.extend({
+  version: z.literal(8),
+  promise: z.strictObject({ asked: z.boolean(), followed_up: z.boolean(), acted: z.boolean() }),
+}).refine((r) => heard(r) && (!r.promise.asked || (r.tools_offered ?? 0) > 0)
+  && (!r.promise.followed_up || r.promise.asked) && (!r.promise.acted || r.promise.followed_up));
+export const storedDiagnostics = z.union([runDiagnostics, seventh, sixth.refine(heard), fifth.refine(observed), fourth.refine(consistent), third.refine(consistent), second.refine(consistent), fields.refine(consistent)]);
 export type StoredDiagnostics = z.infer<typeof storedDiagnostics>;
 export type RunDiagnostics = z.infer<typeof runDiagnostics>;
 
@@ -74,8 +81,8 @@ export type RunDiagnostics = z.infer<typeof runDiagnostics>;
  */
 export function diagnosticsOf(plan: Omit<RunDiagnostics, "version" | "promise" | "audio" | "gist_outcome" | "window_retry" | "reasoning_sent" | "reasoning_basis" | "shown_entries" | "tools_offered" | "drawing" | "tool_rounds" | "forced_final" | "plain_fallback">): RunDiagnostics {
   return {
-    version: 7,
-    promise: { asked: false, continued: false, acted: false },
+    version: 8,
+    promise: { asked: false, followed_up: false, acted: false },
     audio: null,
     gist_outcome: null,
     floor_kept: plan.floor_kept,

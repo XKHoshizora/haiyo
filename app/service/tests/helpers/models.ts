@@ -191,11 +191,8 @@ export function scriptedGateway(): ScriptedGateway {
   const calls: ModelCall[] = [];
   /** Tool calls made so far: each gets the next id. */
   let toolCallsMade = 0;
-  /** Rounds of the current run, in order: the gateway's own copies of each turn and its calls. */
+  /** The `callTools` rounds of the current run, in order: the gateway's own copies of each turn and its calls. */
   let rounds: Array<{ assistant: unknown; calls: ToolCall[] }> = [];
-  /** A text ending can be continued with just that turn and no results. It is optional: another
-   * request can also start a new reply, or replace a draft with the same preceding steps. */
-  let ending: unknown = null;
   /** The last of `rounds` has not been answered yet. */
   let awaiting = false;
 
@@ -205,15 +202,12 @@ export function scriptedGateway(): ScriptedGateway {
    */
   function stepsProblem(call: ModelCall): string | null {
     const steps = call.steps ?? [];
-    const last = ending;
-    ending = null;
     if (steps.length === 0) {
       if (awaiting && (call.tools?.length ?? 0) > 0) return "offers tools but does not answer the tool calls of the round before it";
       rounds = [];
       awaiting = false;
       return null;
     }
-    if (last !== null && steps.length === rounds.length + 1) rounds.push({ assistant: last, calls: [] });
     if (steps.length !== rounds.length) return `passes back ${steps.length} round(s); this answer has had ${rounds.length}, all to be passed back in order`;
     for (const [i, step] of steps.entries()) {
       if (!isDeepStrictEqual(throughJson(step.assistant), rounds[i]!.assistant)) return `step ${i + 1} is not round ${i + 1} as this gateway gave it`;
@@ -289,7 +283,6 @@ export function scriptedGateway(): ScriptedGateway {
     yield* emit("text", step.text);
     signal.throwIfAborted();
     const finish = finished(step.options.usage ?? null, step.options.truncated ?? false, step.text);
-    if (offered.size > 0 && !step.toolsRefused && !finish.truncated && step.text) ending = throughJson(finish.assistant);
     yield step.toolsRefused && offered.size > 0 ? { ...finish, toolsRefused: true } : finish;
   }
 
