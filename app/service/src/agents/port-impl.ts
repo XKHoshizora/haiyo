@@ -161,7 +161,7 @@ import { recoverExtension } from "../errands/extension.ts";
 import { closingLine, closingOf, endCancelled, fuseMet, pastLifetime, takeFinals, settleAtPost, type NextAdmissible, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun, type ThreadTurns } from "../errands/engine.ts";
 import { exactTs } from "../memory/write.ts";
 import { guardHit, guardState, reveals, type GuardItem } from "../errands/guard.ts";
-import { crossSwitchOff, stepCovered } from "../errands/limits.ts";
+import { crossSwitchOff } from "../errands/limits.ts";
 import { closePerson, personOpen } from "../errands/person-close.ts";
 import { personReplyNewer } from "../errands/person-thread.ts";
 import { addDelivery, addReport, endErrand, endOrHalt, isPerson, lockErrand, owe, owedSql, personSql, readErrand, reportWritten, requeueOnce, takeOwed } from "../errands/store.ts";
@@ -1013,13 +1013,6 @@ const profileSource = (profile: ExternalProfile): PlanSource<ExternalProfile> =>
  */
 const asPlanned = (m: Plannable): Pick<Resolved, "contextTokens" | "vision" | "call"> => m as unknown as Pick<Resolved, "contextTokens" | "vision" | "call">;
 
-/** X's step or extension refused at admission: A's pots do not cover it and one final page (errands/limits.ts `stepCovered`; §5). */
-class StepNotCovered extends Error {
-  constructor() {
-    super("errand step refused at admission: points_self");
-  }
-}
-
 /** What `begin`'s first step plans (`beginOnce`; an errand's opening: `openingPlan`), for its third to admit. */
 interface FirstPlan {
   recent?: string;
@@ -1053,8 +1046,6 @@ interface FirstPlan {
   step?: StepBasis;
   /** Only a group prompt that carried the look needs to check its readers again when the answer arrives. */
   groupLook?: true;
-  /** X's model as resolved, before the limit on the step's own output. Only the final page is priced from it. */
-  pageModel?: Resolved;
   /** Agent friends: a friend chat's turn (`friendPlan`): its friendship, read again at admission. */
   friend?: FriendTurn;
   /** Only an Agent group answering this speaker's own owner. The keeper and the model level stay the group's. */
@@ -1080,7 +1071,6 @@ interface PlanRetry {
 interface StepPending {
   basis: PlanBasis;
   resolved: ResolvedRun;
-  pageModel: ResolvedRun;
   key: string;
   ratio: number;
   covers: number;
@@ -3104,30 +3094,12 @@ export class DbAgentPort implements AgentPort {
               ? this.askerHook(t, errand, "report")
               : undefined
           : undefined;
-      // Milestone 2 (I3 step 6; design I3-8, §5 "A's spending"): X's step or extension is admitted only while A's pots cover it AND one
-      // final page (`stepCovered`, under A's account lock) — else the thread stops here, A told why (`points_self`), before any call.
+      // Milestone 2 (I3 step 6; design I3-8, §5 "A's spending"): X's step or extension, whose refusal for A's points stops the thread below.
       const xStep =
         reportsBuilt(this.deps.built) && errand !== null && (state.errand_step === "step" || state.errand_step === "extension") && run.agentId === errand.initiatorId;
-      const stepHook = xStep
-        ? async (at: Date): Promise<void> => {
-            const covered = await stepCovered(t, config, {
-              ownerId: run.ownerId,
-              runId: run.id,
-              // The report has its own ceiling, which can be higher than the step's. Keep the same model and price
-              // snapshot for both. Only the step's actual hold below (and the step call itself) takes the step limit.
-              resolved: first.pageModel ?? resolved,
-              // (As admission holds it, metering/admit.ts: the last call's room is reserved on a free-tier model only.)
-              stepHoldMicro: maxCostMicro(resolved, held) + (resolved.tier === "free" ? lastCall : 0n),
-              stepHeldTokens: held,
-              now: at,
-              ...(this.deps.built ? { built: this.deps.built } : {}),
-            });
-            if (covered !== "ok") throw new StepNotCovered();
-          }
-        : undefined;
-      // Agent friends (step A §5): a friend chat's turn is admitted only while the friend share of its owner's number covers what is
-      // settled plus what is reserved — its own hold as admission is about to write it — under the owner's account lock
-      // (metering/others.ts `friendAdmissible`); else it ends here, before any call, nothing held. No other run is asked.
+      // Agent friends (step A §5): a friend chat's turn is admitted while something is left of the friend share of its owner's number,
+      // under the owner's account lock (metering/others.ts `friendAdmissible`); else it ends here, before any call, nothing held. No
+      // other run is asked.
       // A group always queues under its keeper. The writer of the visible cause decides who pays,
       // even for a model with no tools. Change the lane under the run lock before admitRun reads it:
       // the first hold, later rounds, every search and settlement must all see the same payer.
@@ -3144,14 +3116,17 @@ export class DbAgentPort implements AgentPort {
       // points takes what X owes — every errand lock those need was taken by `lockRun`, before the run's row and the account.)
       try {
         // (The day its owner's number is read for is the day it is under the account lock, not the day `begin` started on.)
-        admission = await admitRun(t, config, run.id, run.ownerId, resolved, held, () => new Date(), lastCall, asker ?? stepHook ?? friendHook);
+        admission = await admitRun(t, config, run.id, run.ownerId, resolved, held, () => new Date(), lastCall, asker ?? friendHook);
       } catch (err) {
-        // I3 step 6: X's step not covered — the thread stops `unavailable (money)` in THIS transaction (as an answer refused for its asker's
-        // number below): A reads `points_self`, B `peer_stopped`, both finals owed and queued; no call, nothing held.
-        if (err instanceof StepNotCovered && errand !== null) {
+        // I3 step 6: nothing is left of what A's points may pay X's step with — the thread stops `unavailable (money)` in THIS transaction
+        // (as an answer refused for its asker's number below): A reads `points_self`, B `peer_stopped`, both finals owed and queued; no call,
+        // nothing held. Admission's own rule decides it, as for any reply (owner's ruling 2026-12-12): what counts is what is spent, and
+        // whatever is left admits one more step, which may overshoot it once. It is never refused for what it might cost, nor for what A's
+        // other calls hold meanwhile: then it waits for them (`HeldBack`, below).
+        if (xStep && errand !== null && err instanceof AppError && err.code === "no_quota") {
           // (The base ending directly, not `stopByLimit`: that one takes S and both Agents first, and admission already holds the account.)
           const ended = await endErrand(t, errand.id, "unavailable", { cause: "money", line: "points_self", ...closingOf(this.deps.built) });
-          log.info({ metric: "errand_step_not_covered" }, "errand step: its owner's points do not cover it and a final page; the errand ended");
+          log.info({ metric: "errand_step_not_covered" }, "errand step: nothing is left of its owner's points; the errand ended");
           const queued = await takeFinals(t, errand.id, queueClamp(config.errands.turnsPerSide, this.deps.built, config.errands.lifetimeHours));
           return { end: ENDED_AT_ADMISSION, recordedEnd: await this.endHere(t, run, { status: "cancelled", error: "errand_ended" }), errandEnded: { errandId: errand.id, ended, queued } };
         }
@@ -4176,7 +4151,6 @@ export class DbAgentPort implements AgentPort {
         names: n === null ? [] : [n.a, n.b, n.x, n.y].filter((s): s is string => typeof s === "string"),
         basis: basisOf(state, agent, levelOf(agent, state.lane, false)),
         resolved,
-        pageModel: found,
         key,
         ratio,
         covers: Number(state.covers_seq ?? 0),
@@ -4249,7 +4223,7 @@ export class DbAgentPort implements AgentPort {
         refs: null,
       });
       const fits = (loaded: LoadedContext): boolean => holdsNewest(loaded.entries, loaded.budget, loaded.planRatio);
-      const plain = { basis: p.basis, resolved, pageModel: p.pageModel, key: p.key, ratio: p.ratio, covers: p.covers, told: false, forOthers: false, social: null, mayAsk: false, step };
+      const plain = { basis: p.basis, resolved, key: p.key, ratio: p.ratio, covers: p.covers, told: false, forOthers: false, social: null, mayAsk: false, step };
       for (let weight = Number.POSITIVE_INFINITY; ; ) {
         // (P4, N7: a person errand reads its tagged thread alone, and is told of a person on the other side.)
         const person = p.person === true ? { person: true as const } : {};
