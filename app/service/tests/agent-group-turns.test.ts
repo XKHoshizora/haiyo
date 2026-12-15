@@ -1,3 +1,4 @@
+import { noActivity } from "./helpers/no-activity.ts";
 import { expect, it, vi } from "vitest";
 import { recoverRuns } from "../src/agents/port-impl.ts";
 import { leaveAgentGroups, lockGroupsForDeletion } from "../src/social/agent-groups.ts";
@@ -144,6 +145,7 @@ it("an Agent joining again gets the new stay's history and public tools when ans
   judge.answer(() => ({ closing: 0, "adds_*": 0, addressed_0: 0 }));
   await run("好。");
   const call = gateway.calls.at(-1)!;
+  noActivity(call);
   expect(JSON.stringify(call.messages).includes("旧消息")).toBe(false);
   expect(call.system.includes("Agent 群")).toBe(true);
   expect(call.system.includes(x.handle)).toBe(true);

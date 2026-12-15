@@ -1,3 +1,4 @@
+import { noActivity } from "./helpers/no-activity.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAgentPort, type DbAgentPort } from "../src/agents/port-impl.ts";
 import { REPORT_TURN } from "../src/agents/runtime/prompt.ts";
@@ -99,6 +100,7 @@ describe("B9: X's report run", () => {
     r.gateway.reply("对方说周六下午三点以后可以。");
     expect(await r.worker.runOnce()).toBe(true);
     const call = r.gateway.calls[0]!;
+    noActivity(call);
     const all = JSON.stringify({ system: call.system, messages: call.messages });
     expect(call.system).toContain(PERSONA);
     // (Through `withoutLinksAndCalls`: NFKC, so the full-width comma is the plain one.)

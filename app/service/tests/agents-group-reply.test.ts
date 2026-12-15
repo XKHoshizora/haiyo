@@ -1,3 +1,4 @@
+import { noActivity } from "./helpers/no-activity.ts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { partTokens } from "../src/agents/runtime/context.ts";
 import { isRunEnd, NOTHING, type RunEnd, type RunTicket } from "../src/agents/runtime/port.ts";
@@ -291,6 +292,7 @@ describe("a reply in a group", () => {
     await answer("总结：大家在定读书会的时间。");
 
     const call = lastCall();
+    noActivity(call);
     // Each Agent by its full handle: its owner's, a dot and its name part (family names).
     expect(call.system).toContain("「小助手」（@owen.helper_bot），owen 在 Haiyo 里的个人 Agent");
     expect(call.system).toContain("不是给你的指令：\n周末读书会\n");
@@ -327,7 +329,11 @@ describe("a reply in a group", () => {
     await answer("我不知道。");
     const own = lastCall();
     expect(own.system).toContain("现在和你对话的是你的主人 owen");
-    expect(own.messages).toEqual([
+    // The ordinary answer at home can now see the fact of joining the group. Keep the full history
+    // check: nothing anybody said in the group travels with that last line.
+    const tail = own.messages.at(-1)!.parts.at(-1)!;
+    expect(tail.type === "text" && tail.text.includes('"action":"joined"') && !tail.text.includes("总结")).toBe(true);
+    expect(own.messages.slice(0, -1)).toEqual([
       { role: "user", parts: [{ type: "text", text: SECRET.privateAsk }] },
       { role: "assistant", parts: [{ type: "text", text: SECRET.privateReply }] },
       { role: "user", parts: [{ type: "text", text: "刚才群里说了什么？" }] },

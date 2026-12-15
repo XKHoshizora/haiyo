@@ -1,3 +1,4 @@
+import { noActivity } from "../helpers/no-activity.ts";
 import pg from "pg";
 import { describe, expect, it } from "vitest";
 import { writeAsks, type Ask } from "../../src/agents/external/authority.ts";
@@ -131,6 +132,7 @@ describe("C3: bound means the owner's own live connection", () => {
     const first = await queued(x.id, owner.id, x.conversationId, owner.id, [seq], "own");
     const prepared = await app.agentPort.prepareExternalRun(first, profileOf("claude_code"));
     if (!prepared.prepared) throw new Error("prepared while bound");
+    noActivity(prepared.plan);
     await db.query("update external_connections set revoked_at = now() where id = $1", [x.connectionId]);
     expect(await app.agentPort.admitExternalRun(first, prepared.plan.admit)).toEqual({ admitted: false, withheld: { status: "failed", error: "model_gone" } });
     expect(await runRow(first.id)).toEqual([{ status: "queued", error: null, source: "external", admitted: true }]);
