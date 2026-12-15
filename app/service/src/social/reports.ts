@@ -1,4 +1,5 @@
 import type { EndedRuns } from "../agents/group-leave.ts";
+import { signalLookAccess } from "../agents/look-signal.ts";
 import type { Config } from "../config.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
 import { agentSeenSql } from "../principals/store.ts";
@@ -76,23 +77,27 @@ export async function disableAgent(t: Tx, handle: string): Promise<{ agentId: st
 
 /**
  * The one path of a disable (`agent:disable`, `reports:close --outcome disabled`, the back office's `agent.disable`): `disabled_at`, and
- * the replies others asked of it stop. `wasDisabled`: it was disabled already (nothing more is set).
+ * the replies others asked of it stop. `wasDisabled`: it was disabled already (nothing more is set). Its look is no one's to see but its
+ * owner's from then on: whoever has it open is told so once this commits (`signalLookAccess`, review LOOK-9; from another process too).
  */
 export async function disableAgentIn(t: Tx, agentId: string): Promise<EndedRuns & { wasDisabled: boolean }> {
   // (The Agent's row first, `for update`: the lock `interruptOthersRuns` then takes again.)
   const before = await t.query<{ was: boolean }>("select disabled_at is not null as was from agents where principal_id = $1 for update", [agentId]);
+  const wasDisabled = before.rows[0]?.was === true;
   await t.query("update agents set disabled_at = coalesce(disabled_at, now()) where principal_id = $1", [agentId]);
-  return { ...(await interruptOthersRuns(t, agentId)), wasDisabled: before.rows[0]?.was === true };
+  if (!wasDisabled) await signalLookAccess(t, agentId);
+  return { ...(await interruptOthersRuns(t, agentId)), wasDisabled };
 }
 
 /**
- * The operator lifts the disable, in the caller's transaction: `disabled_at` is null again, nothing else changes. Null: no live Agent has
- * that handle.
+ * The operator lifts the disable, in the caller's transaction: `disabled_at` is null again, nothing else changes — but whoever was served
+ * its look is told what they may see again once this commits (`signalLookAccess`). Null: no live Agent has that handle.
  */
 export async function enableAgent(t: Tx, handle: string): Promise<{ agentId: string } | null> {
   const id = await liveAgentByHandle(t, handle);
   if (id === null) return null;
   await t.query("update agents set disabled_at = null where principal_id = $1", [id]);
+  await signalLookAccess(t, id);
   return { agentId: id };
 }
 
