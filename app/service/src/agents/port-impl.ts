@@ -47,6 +47,7 @@ import {
   askedByOf,
   receivedReports,
   askerLine,
+  causeLine,
   BlobStoreDown,
   buildContext,
   callsSeen,
@@ -3476,7 +3477,13 @@ export class DbAgentPort implements AgentPort {
     const start = unprompted && !state.follow_up_of;
     const opening = turn.kind === "group" && !unprompted && (cause?.writer === "notice" || state.origin_seq !== null);
     if (opening && (!agent.proactive || !await invitationAt(t, run.conversationId, cause?.seq ?? Number(state.origin_seq), config, true))) return { end: ENDED_QUIETLY };
-    const lines = opening ? [] : await chatLines(t, run.conversationId, agent.id, GROUP_CONTEXT_MESSAGES, unprompted ? undefined : cause?.seq);
+    // A person's line caused it (their call, the line it was judged to answer, or one it adds to): it reads what THAT person can see in the
+    // group (the owner's ruling 4 of 2026-12-13, context.ts `causeLine`), as an ordinary group's reply keeps to its asker's line — so a
+    // newcomer's question is never answered from what was said before they came. A turn an Agent's line caused keeps to the Agent's own
+    // stay, as before. The same for its redraft and its follow-up: each is planned here again from the cause it carries. Bringing
+    // something up answers no line: it reads the room as its own stay allows.
+    const after = cause?.writer === "person" && !opening && !unprompted ? await causeLine(t, run.conversationId, cause.seq) : 0;
+    const lines = opening ? [] : await chatLines(t, run.conversationId, agent.id, GROUP_CONTEXT_MESSAGES, unprompted ? undefined : cause?.seq, after);
     const roster = friend ? [] : await groupRoster(t, run.conversationId);
     const people = friend ? [] : await groupPeople(t, run.conversationId);
     // Take the writer from the very line we will show. A recorded cause confers no right to see

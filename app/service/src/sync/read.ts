@@ -296,7 +296,7 @@ async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whis
   // A social conversation: who is in it, and the write rule's answer for all of them in one statement (`socialCanSendMany`).
   const socialIds = conversations.rows.filter((c) => c.type === "agent_social").map((c) => c.id);
   const socialOf = await socialShapes(t, socialIds);
-  const socialVerdicts = await socialCanSendMany(t, socialIds, config);
+  const socialVerdicts = await socialCanSendMany(t, socialIds, config, me);
   const errandsOf = config.errands.enabled ? await errandFields(t, me, conversations.rows.map((c) => c.id), m2Wire(built), config.errands.lifetimeHours) : { thread: new Map(), own: new Map() };
   return conversations.rows.map((c) => {
     const thread = errandsOf.thread.get(c.id);

@@ -10,6 +10,7 @@ import { INVITE_PREFIX, MAX_INVITE_USES, listInvites } from "./auth/invites.ts";
 import { MAX_INVITE_TTL_HOURS } from "./admin/commands/invites.ts";
 import { loadConfig } from "./config.ts";
 import { createDb, type Db } from "./db.ts";
+import { errorLine } from "./log-errors.ts";
 import { describeSiteModels, loadSiteModels } from "./site-models.ts";
 import { configureStats, formatStats, readStats } from "./memory/stats.ts";
 import { CHANGE_KEEP_DAYS, sweepMemoryChanges } from "./memory/sweep.ts";
@@ -195,7 +196,7 @@ if (command === "migrate") {
   try {
     const log = {
       error: ({ err, ...what }: Record<string, unknown>, msg: string) =>
-        console.error(`${msg} (${Object.entries(what).map(([k, v]) => `${k} ${String(v)}`).join(", ")}): ${String(err)}`),
+        console.error(`${msg} (${Object.entries(what).map(([k, v]) => `${k} ${String(v)}`).join(", ")}): ${errorLine(err)}`),
     };
     // (Pictures in chat: while the picture ledger is read — the switch, or a record an earlier run left open, as the server's start reads
     // it: IMG-8 — a picture a `stored` record still holds is not swept.)

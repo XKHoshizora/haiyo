@@ -440,6 +440,29 @@ export async function askerLine(q: Queryable, runId: string): Promise<number> {
 }
 
 /**
+ * The asker's line of a turn in an Agent group that a person's line caused (`agent_runs.group_cause`, writer `person`: such a turn records
+ * its cause, never its askers), by `askerLine`'s rule with that person as the one asker — the owner's ruling 4 of 2026-12-13
+ * (docs/design/2026-12-12-one-kind-of-group.md): for a person's request an Agent reads what THAT person can see in the group. The
+ * person's present joining (`joined_seq`, a watching owner's seat kept as it changes); not in the group now (left since), the latest
+ * joining among its people now (the safe side). 0 when nothing bounds it. Written apart from `askerLine`, whose statement is pinned as it
+ * is (tests/errands-b-quiet.test.ts); the two read the same memberships the same way.
+ */
+export async function causeLine(q: Queryable, conversationId: string, seq: number): Promise<number> {
+  const { rows } = await q.query<{ line: string }>(
+    `select greatest(coalesce(ms.joined_seq, 0),
+              case when ms.joined_seq is null
+                   then (select coalesce(max(hs.joined_seq), 0) from memberships hs join principals hp on hp.id = hs.principal_id
+                          where hs.conversation_id = m.conversation_id and hs.left_seq is null and hp.kind = 'human')
+                   else 0 end)::text as line
+       from messages m
+       left join memberships ms on ms.conversation_id = m.conversation_id and ms.principal_id = m.sender_id and ms.left_seq is null
+      where m.conversation_id = $1 and m.seq = $2`,
+    [conversationId, seq],
+  );
+  return Number(rows[0]?.line ?? 0);
+}
+
+/**
  * The calls reply run `runId` of Agent `agentId` answers that the Agent can see and show, by seq, oldest first: of the
  * messages that called for it (`agent_runs.call_seqs`: its assignment, which holds the latest it covers too — none for a told
  * reply or a greeting, which answer no call; its

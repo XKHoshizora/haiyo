@@ -1681,3 +1681,23 @@ describe("hitOf: the ranges follow the cut", () => {
     intact(hit);
   });
 });
+
+describe("告诉他们 and a 备注名", () => {
+  it("a hit said in the owner's own conversation is told with each 备注名 of the owner's as the real name; the owner is shown it as written", async () => {
+    const w = await world();
+    await db.query("update principals set display_name = '米娅' where id = $1", [w.mia.id]);
+    await db.query("insert into contact_remarks (owner_id, target_id, remark) values ($1, $2, '老米')", [w.owner.id, w.mia.id]);
+    await say(w.owner, w.agent.conversationId, "老米说蓝鲸计划在顶楼");
+    await db.query("update agent_runs set status = 'cancelled', finished_at = now() where agent_id = $1 and status = 'queued'", [w.agent.id]);
+    await askInGroup(w, createElsewhere(elsewhereDeps()));
+    const [made] = await whispersOf(w.owner.id, w.g);
+    const hits = (await wireOf(w.owner, w.g, made!.id))!.detail!.hits as Array<{ text: string }>;
+    expect(hits.some((h) => h.text.includes("老米说蓝鲸计划在顶楼"))).toBe(true);
+    expect((await api(app, w.owner, "POST", `/api/whispers/${made!.id}/accept`)).status).toBe(200);
+    gateway.reply("蓝鲸计划在顶楼。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const call = gateway.calls.at(-1)!;
+    expect(call.system).toContain("米娅说蓝鲸计划在顶楼");
+    expect(JSON.stringify(call).includes("老米")).toBe(false);
+  });
+});

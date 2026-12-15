@@ -4,6 +4,7 @@ import type { Db, Queryable, Tx } from "../../db.ts";
 import { inSearchBudget, searchRows, type MatchedSearchRow } from "../../messages/search.ts";
 import type { Hub } from "../../sync/hub.ts";
 import { createWhisper, foundElsewhereAbout, mayTell, readableHits, roomForFoundElsewhere, whisperOfRun, type HitRow, type Whisper } from "../../whispers/store.ts";
+import { outwardTexts } from "../../principals/remarks.ts";
 import { ownOrGroupPlaceSql } from "../../social/memory-places.ts";
 import { groupPlaceSql } from "../../social/place.ts";
 import { QUOTE_MAX_CHARS } from "../runtime/context.ts";
@@ -303,5 +304,13 @@ export async function toldHits(q: Queryable, runId: string, { timeZone, elsewher
   if (whisper === undefined) return null;
   if (whisper === null) return [];
   if (!(await mayTell(q, whisper, { ttlHours: elsewhereTtlHours, ownRunId: runId })).may) return [];
-  return (await readableHits(q, [whisper.id])).map((row) => hitOf(row, timeZone));
+  const rows = await readableHits(q, [whisper.id]);
+  // A hit said in the owner's own conversation with the Agent — the owner's words, or the Agent's replies that may repeat them — can hold
+  // a 备注名 of the owner's, which only the owner sees: the told reply talks to the group, so it is given each as the real name
+  // (principals/remarks.ts `outwardTexts`), where the words are moving with it (its mentions are not the told reply's). The owner was shown
+  // the hit as written. A hit said anywhere else is other people's words, given as they wrote them.
+  const own = rows.filter((r) => r.conversationType === "agent" && typeof r.text === "string" && typeof r.matchedName !== "string");
+  const outward = await outwardTexts(q, whisper.ownerId, null, own.flatMap((r) => [hitLine(r.text), hitLine(r.text).slice(0, r.at)]));
+  const told = new Map(own.map((r, i) => [r, { ...r, text: outward[2 * i]!, at: outward[2 * i + 1]!.length, mentions: null }]));
+  return rows.map((row) => hitOf(told.get(row) ?? row, timeZone));
 }

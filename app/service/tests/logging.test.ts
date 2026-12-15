@@ -165,6 +165,43 @@ describe("request logging", () => {
     expect(app.routeList.filter((r) => r.url.includes(":name")).map((r) => r.url)).toEqual(["/api/attachments/:id/:name", "/api/attachments/:id/:name"]);
   });
 
+  it("a database error is logged by its type, message, stack and code: never the row it refused nor a value its message quotes", async () => {
+    const ROW = "ROW-SECRET-一条消息的原文";
+    const INPUT = "INPUT-SECRET-not-an-id";
+    const refused = async (sql: string[], params: unknown[][]) => {
+      try {
+        await db.tx(async (t) => {
+          for (const [i, s] of sql.entries()) await t.query(s, params[i]);
+        });
+      } catch (err) {
+        return err;
+      }
+      throw new Error("the statement was expected to fail");
+    };
+    const duplicate = await refused(
+      ["create temp table log_probe (k text primary key, v text not null)", "insert into log_probe values ($1, 'a')", "insert into log_probe values ($1, 'b')"],
+      [[], [ROW], [ROW]],
+    );
+    const malformed = await refused(["select $1::uuid"], [[INPUT]]);
+    const wrapped = new Error("the write failed", { cause: duplicate });
+    lines.length = 0;
+    app.log.error({ err: duplicate }, "probe: a duplicate");
+    app.log.error({ err: malformed }, "probe: a malformed id");
+    app.log.error({ err: wrapped }, "probe: a wrapped one");
+    const log = lines.join("");
+    expect(log.includes(ROW)).toBe(false);
+    expect(log.includes(INPUT)).toBe(false);
+    const errs = lines.map((l) => (JSON.parse(l) as { err: Record<string, unknown> }).err);
+    for (const err of errs) expect(Object.keys(err).sort()).toEqual(["code", "message", "stack", "type"].filter((k) => k in err).sort());
+    expect(errs[0]).toMatchObject({ type: "DatabaseError", code: "23505" });
+    expect(String(errs[0]!.message)).toContain("log_probe_pkey");
+    expect(errs[1]).toMatchObject({ type: "DatabaseError", code: "22P02", message: 'invalid input syntax for type uuid: "[value]"' });
+    expect(String(errs[1]!.stack)).toContain('"[value]"');
+    expect(errs[2]).toMatchObject({ type: "Error" });
+    expect(String(errs[2]!.message)).toContain("log_probe_pkey");
+    expect(String(errs[2]!.stack)).toContain("caused by:");
+  });
+
   it("redactQuery keeps the path and drops everything after the first ?", () => {
     expect(redactQuery("/api/ws?ticket=abc")).toBe("/api/ws?[redacted]");
     expect(redactQuery("/api/search?q=a?b&limit=2")).toBe("/api/search?[redacted]");

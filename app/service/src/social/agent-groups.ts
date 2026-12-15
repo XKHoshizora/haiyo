@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { endWaitingIn } from "../agents/external/waiting.ts";
 import { announceEnded, type EndedRuns } from "../agents/group-leave.ts";
 import { stopRunsIn } from "../agents/runs.ts";
 import type { Change } from "../conversations/events.ts";
@@ -250,6 +251,8 @@ async function removeGroupMember(t: Tx, actor: string, id: string, agentId: stri
       where conversation_id = $1 and principal_id = any($2::uuid[]) and left_seq is null`,
     [id, personLeft ? [agentId, personLeft] : [agentId], notice.seq],
   );
+  // (After the runs `changeAudience` stopped: an external Agent's 留言 here are set aside with its stay, external/waiting.ts `endWaitingIn`.)
+  await endWaitingIn(t, id, [agentId]);
   if (next) await t.query("update conversations set creator_id = $2 where id = $1", [id, next]);
   if (!rest.length && !people.length) await t.query("update conversations set closed_at = now() where id = $1", [id]);
   result.messages.push(notice);
