@@ -2492,7 +2492,7 @@ export function providerAbilities(model) {
 }
 
 /** The thinking levels a provider model may list as the ones it supports, in the service's order. */
-export const MODEL_LEVELS = ["low", "medium", "high", "xhigh", "max"];
+export const MODEL_LEVELS = ["none", "low", "medium", "high", "xhigh", "max"];
 /** A model's `reasoningLevels` as the service gives them: the known levels, in order; null when there is no list. */
 export function modelLevels(value) {
   if (!Array.isArray(value)) return null;

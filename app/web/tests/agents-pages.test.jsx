@@ -1648,7 +1648,7 @@ describe("思考程度", () => {
     expect(inMain().queryByLabelText("思考程度")).toBeNull();
   });
 
-  it("a provider model that lists its reasoningLevels offers 不思考 and those only", async () => {
+  it("a provider model that lists its reasoningLevels offers those levels alone", async () => {
     const listing = providerOf(undefined, {
       protocol: "anthropic",
       models: [
@@ -1659,7 +1659,7 @@ describe("思考程度", () => {
     await openAgents({ providers: [listing] });
     await openCreate();
     await chooseModel("some-levels");
-    expect(levels()).toEqual(["不思考", "低", "高", "最高"]);
+    expect(levels()).toEqual(["低", "高", "最高"]);
     pickOption(inMain().getByLabelText("思考程度"), "max");
     await chooseModel("all-levels");
     expect(levels()).toEqual(["不思考", "低", "中", "高", "很高", "最高"]);
@@ -1699,7 +1699,7 @@ describe("思考程度", () => {
       const { patchAgent } = await open(onProvider("xhigh"), [narrowed(["low", "medium"])]);
       expect(pageLevel()).toBe("中");
       await edit();
-      expect(levels()).toEqual(["不思考", "低", "中"]);
+      expect(levels()).toEqual(["低", "中"]);
       expect(inMain().getByLabelText("思考程度").value).toBe("medium");
       // Nothing I did not touch is sent: the saved level is not rewritten by looking at it, nor by saving something else.
       type("简介", "新简介");
@@ -1735,11 +1735,11 @@ describe("思考程度", () => {
       expect(patchAgent.mock.calls[0][1]).toEqual({ reasoning: "low" });
     });
 
-    it("no listed level below the saved one: 不思考 on both; every level listed again (全部档位): the saved level on both", async () => {
+    it("no listed level below the saved one: the lowest on both; every level listed again (全部档位): the saved level on both", async () => {
       await open(onProvider("low"), [narrowed(["high", "max"])]);
-      expect(pageLevel()).toBe("不思考");
+      expect(pageLevel()).toBe("高");
       await edit();
-      expect(inMain().getByLabelText("思考程度").value).toBe("none");
+      expect(inMain().getByLabelText("思考程度").value).toBe("high");
       cleanup();
       await open(onProvider("xhigh"), [narrowed(null)]);
       expect(pageLevel()).toBe("很高");

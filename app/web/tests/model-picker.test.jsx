@@ -307,7 +307,7 @@ describe("the model picker", () => {
     expect(noneChecked()).toBe(true);
     await key(search(), "Escape");
     // Its own levels: 思考程度 offers what it lists, the saved one shown.
-    expect(optionsOf(inMain().getByLabelText("思考程度")).map(([, text]) => text)).toEqual(["不思考", "低", "高"]);
+    expect(optionsOf(inMain().getByLabelText("思考程度")).map(([, text]) => text)).toEqual(["低", "高"]);
     // 帮我起草 on it, naming the Agent whose form asks.
     const draft = inMain().getByRole("button", { name: "帮我起草" });
     expect(draft.disabled).toBe(false);
@@ -714,9 +714,9 @@ describe("one provider, several interfaces", () => {
     ]);
     const { providers } = modelChoices({ siteModels: [], providerDefaults: MODELS.providerDefaults, providers: { [P1]: publicProvider(provider) } });
     expect(providers[0].models.map(({ marks, levels }) => [marks, levels])).toEqual([
-      [["vision", "reasoning", "tools"], ["none", "low", "high"]],
+      [["vision", "reasoning", "tools"], ["low", "high"]],
       [[], ["none"]],
-      [["reasoning", "tools"], ["none", "xhigh"]],
+      [["reasoning", "tools"], ["xhigh"]],
     ]);
   });
 
@@ -729,24 +729,24 @@ describe("one provider, several interfaces", () => {
       reasoning("claude-unlisted", { via: "anthropic", basis: "family", reasoningLevels: undefined }),
       { name: "plain", vision: false, pdf: false, reasoning: false, contextTokens: 16000, via: "openai_chat", basis: "default" },
     ]);
-    expect(levelsOf(provider, "gpt-x")).toEqual(["none", "low", "high", "max"]);
-    expect(levelsOf(provider, "claude-sonnet-5-5")).toEqual(["none", "low", "high", "max"]);
-    expect(levelsOf(provider, "gemini-x")).toEqual(["none", "low", "high", "xhigh"]);
+    expect(levelsOf(provider, "gpt-x")).toEqual(["low", "high", "max"]);
+    expect(levelsOf(provider, "claude-sonnet-5-5")).toEqual(["low", "high", "max"]);
+    expect(levelsOf(provider, "gemini-x")).toEqual(["low", "high", "xhigh"]);
     expect(levelsOf(provider, "gpt-unlisted")).toEqual(["none", "low", "medium", "high", "xhigh"]);
     expect(levelsOf(provider, "claude-unlisted")).toEqual(["none", "low", "medium", "high", "xhigh", "max"]);
     expect(levelsOf(provider, "plain")).toEqual(["none"]);
     await openForm({ providers: [provider] });
     await chooseModel("claude-sonnet-5-5");
-    expect(levelOptions()).toEqual(["不思考", "低", "高", "最高"]);
+    expect(levelOptions()).toEqual(["低", "高", "最高"]);
     await chooseModel("gemini-x");
-    expect(levelOptions()).toEqual(["不思考", "低", "高", "很高"]);
+    expect(levelOptions()).toEqual(["低", "高", "很高"]);
     await chooseModel("gpt-x");
-    expect(levelOptions()).toEqual(["不思考", "低", "高", "最高"]);
+    expect(levelOptions()).toEqual(["低", "高", "最高"]);
   });
 
   it("a provider with one interface and no via on its models offers what that interface sends of its listed levels (最高 as 很高 on Gemini only)", () => {
     for (const [protocol, top] of [["openai_chat", "max"], ["gemini", "xhigh"], ["anthropic", "max"], ["openai_responses", "max"]]) {
-      expect(levelsOf(providerOf(P1, { protocol, models: [reasoning("gpt-x")] }), "gpt-x"), protocol).toEqual(["none", "low", "high", top]);
+      expect(levelsOf(providerOf(P1, { protocol, models: [reasoning("gpt-x")] }), "gpt-x"), protocol).toEqual(["low", "high", top]);
     }
   });
 

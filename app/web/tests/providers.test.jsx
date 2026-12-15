@@ -1143,7 +1143,7 @@ describe("the models of a provider", () => {
 
     await click(inRow(provider.name).getByRole("button", { name: "编辑" }));
     await click(row().getByRole("button", { name: /高级/ }));
-    expect(within(levels()).getAllByRole("checkbox").map((box) => box.checked)).toEqual([true, true, true, false, false]);
+    expect(within(levels()).getAllByRole("checkbox").map((box) => box.checked)).toEqual([false, true, true, true, false, false]);
     await click(within(levels()).getByRole("checkbox", { name: "中" }));
     await click(inMain().getByRole("button", { name: "保存" }));
     expect(app.api.patchProvider.mock.calls[1][1].models).toStrictEqual([{ ...saved, reasoningLevels: ["low", "high"] }]);
@@ -1163,7 +1163,7 @@ describe("the models of a provider", () => {
     }
     const group = row.getByRole("group", { name: "思考档位：auto" });
     expect(group.textContent).toContain("自动选择，当前为低、高。");
-    expect(within(group).getAllByRole("checkbox").map((box) => box.checked)).toEqual([true, false, true, false, false]);
+    expect(within(group).getAllByRole("checkbox").map((box) => box.checked)).toEqual([false, true, false, true, false, false]);
     fireEvent.change(row.getByLabelText("能看图片"), { target: { value: "false" } });
     fireEvent.change(row.getByLabelText("能直接读 PDF"), { target: { value: "false" } });
     await click(within(group).getByRole("checkbox", { name: "中" }));
@@ -1252,19 +1252,19 @@ describe("the models of a provider", () => {
       const app = await openForm(unknown());
       expect(within(modelRow("house-think")).queryByRole("radiogroup")).toBeNull();
       // (The line claims nothing about the catalogue: the form cannot know what it holds for a model not saved as thinking.)
-      expect(group().textContent).toContain("自动选择，当前为低、中、高、很高。");
+      expect(group().textContent).toContain("自动选择，当前为不思考、低、中、高、很高。");
       expect(group().textContent).not.toContain("资料");
-      expect(boxes().map((b) => b.closest("label").textContent)).toEqual(["低", "中", "高", "很高", "最高"]);
-      expect(ticked()).toEqual(["低", "中", "高", "很高"]);
-      expect(modelRow("house-think").textContent).toContain("思考档位：低、中、高、很高（自动）");
+      expect(boxes().map((b) => b.closest("label").textContent)).toEqual(["不思考", "低", "中", "高", "很高", "最高"]);
+      expect(ticked()).toEqual(["不思考", "低", "中", "高", "很高"]);
+      expect(modelRow("house-think").textContent).toContain("思考档位：不思考、低、中、高、很高（自动）");
       await click(box("很高"));
-      expect(ticked()).toEqual(["低", "中", "高"]);
-      expect(modelRow("house-think").textContent).toContain("思考档位：低、中、高");
+      expect(ticked()).toEqual(["不思考", "低", "中", "高"]);
+      expect(modelRow("house-think").textContent).toContain("思考档位：不思考、低、中、高");
       await click(inMain().getByRole("button", { name: "保存" }));
-      expect(sent(app)).toEqual({ name: "house-think", vision: false, pdf: false, reasoning: true, contextTokens: 64000, reasoningLevels: ["low", "medium", "high"] });
+      expect(sent(app)).toEqual({ name: "house-think", vision: false, pdf: false, reasoning: true, contextTokens: 64000, reasoningLevels: ["none", "low", "medium", "high"] });
     });
 
-    it("ticking all five levels saves a list of five even on a model with no reported levels", async () => {
+    it("ticking all five thinking levels saves a list of five even on a model with no reported levels", async () => {
       const app = await openForm(unknown({ reasoningLevels: ["low", "max"] }));
       expect(ticked()).toEqual(["低", "最高"]);
       // (A saved subset is not called the catalogue's: no 资料显示支持, no radios.)
@@ -1282,7 +1282,7 @@ describe("the models of a provider", () => {
     it("the last ticked level stays ticked, and a line says why", async () => {
       const app = await openForm(unknown({ reasoningLevels: ["low", "high"] }));
       expect(group().textContent).not.toContain("至少保留一个档位");
-      expect(boxes().map((b) => b.getAttribute("aria-disabled"))).toEqual([null, null, null, null, null]);
+      expect(boxes().map((b) => b.getAttribute("aria-disabled"))).toEqual([null, null, null, null, null, null]);
       await click(box("低"));
       expect(ticked()).toEqual(["高"]);
       expect(group().textContent).toContain("至少保留一个档位。不需要思考时，在「支持思考」中选「不支持」。");
@@ -1311,7 +1311,7 @@ describe("the models of a provider", () => {
       fireEvent.change(within(modelRow("plain")).getByLabelText("支持思考"), { target: { value: "true" } });
       await flush();
       const plain = within(modelRow("plain")).getByRole("group", { name: "思考档位：plain" });
-      expect(within(plain).getAllByRole("checkbox").map((b) => b.checked)).toEqual([true, true, true, true, false]);
+      expect(within(plain).getAllByRole("checkbox").map((b) => b.checked)).toEqual([true, true, true, true, true, false]);
       await click(inMain().getByRole("button", { name: "保存" }));
       expect(app.api.patchProvider.mock.calls.at(-1)[1].models).toEqual([
         { name: "house-think", vision: false, pdf: false, reasoning: false, contextTokens: 64000, reasoningLevels: ["low"] },
@@ -1464,13 +1464,13 @@ describe("同步模型", () => {
     const app = await openSync({ api: { listProviderModels: listOf(listing) } });
     for (const name of ["o1-mini", "o3-mini"]) await click(within(rowOf(name)).getByRole("button", { name: `添加：${name}` }));
     await click(inSync().getByRole("button", { name: "关闭" }));
-    expect(modelRow("o1-mini").textContent).toContain("思考档位：低、中、高、很高（自动）");
+    expect(modelRow("o1-mini").textContent).toContain("思考档位：不思考、低、中、高、很高（自动）");
     await click(within(modelRow("o1-mini")).getByRole("button", { name: /高级/ }));
     expect(within(modelRow("o1-mini")).queryByRole("radiogroup")).toBeNull();
     const group = within(modelRow("o1-mini")).getByRole("group", { name: "思考档位：o1-mini" });
-    expect(group.textContent).toContain("自动选择，当前为低、中、高、很高。");
+    expect(group.textContent).toContain("自动选择，当前为不思考、低、中、高、很高。");
     expect(group.textContent).not.toContain("资料");
-    expect(within(group).getAllByRole("checkbox").map((b) => [b.closest("label").textContent, b.checked])).toEqual([["低", true], ["中", true], ["高", true], ["很高", true], ["最高", false]]);
+    expect(within(group).getAllByRole("checkbox").map((b) => [b.closest("label").textContent, b.checked])).toEqual([["不思考", true], ["低", true], ["中", true], ["高", true], ["很高", true], ["最高", false]]);
     // Nothing is reported of its tools either: the mixed box with the plain helper.
     expect(modelRow("o1-mini").textContent).toContain("还不确定，会先让它试着用。");
     await click(inMain().getByRole("button", { name: "保存" }));

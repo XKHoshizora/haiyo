@@ -82,8 +82,11 @@ function catalogueOf(groups, status, levelsOf, levelOf) {
       rowOf.set(mid, row);
       idOf.set(row.key, mid);
       columnsOf.set(mid, columns);
-      const levels = levelsOf(row);
-      const description = rowDescription(row);
+      // A single required level is still useful information. Show it where the row gives its detail,
+      // without opening a slider with nowhere to move or making a choice take another press.
+      const offered = levelsOf(row);
+      const levels = offered?.length > 1 ? offered : null;
+      const description = offered?.length === 1 && offered[0].id !== "none" ? `思考：${offered[0].label}` : rowDescription(row);
       models.push({
         id: mid,
         provider: id,
@@ -161,10 +164,7 @@ export function ModelSelect({
   const selector = useRef(null);
   const templates = useRef(null);
 
-  const levelsOf = (row) => {
-    const offered = effort && row && !row.disabled ? effort.levelsOf(row) : null;
-    return offered && offered.length > 1 ? offered : null;
-  };
+  const levelsOf = (row) => effort && row && !row.disabled ? effort.levelsOf(row) : null;
   const levelOf = (row) => effort.levelOf(row);
   const catalogue = catalogueOf(groups, status, levelsOf, levelOf);
   const rowByKey = (key) => catalogue.rowOf.get(catalogue.idOf.get(key)) ?? null;
@@ -175,7 +175,7 @@ export function ModelSelect({
     providers: catalogue.providers,
     models: catalogue.models,
     value: catalogue.idOf.get(value),
-    effort: levelsOf(currentRow) ? levelOf(currentRow) : undefined,
+    effort: levelsOf(currentRow)?.length > 1 ? levelOf(currentRow) : undefined,
     disabled,
     variant: "plain",
     labels: { ...SELECTOR_LABELS, ...(status ? { emptyCatalog: status } : {}), placeholder: text },
