@@ -258,6 +258,28 @@ describe("B11: ask_agent in the replay", () => {
     expect(await sees()).toBe(false);
   });
 
+  it("after B's 新话题 Y is given no report delivered before it, and again one delivered after it", async () => {
+    const a = await owned("replaytx");
+    const b = await owned("replayty");
+    const e = await seedErrand(app, { a: a.owner, b: b.owner, x: a.agent.id, y: b.agent.id, state: "open" });
+    const r = rig();
+    const sent = async () => {
+      await say(b.owner, b.own, "我们聊点别的。");
+      r.gateway.reply("好的。");
+      expect(await r.worker.runOnce()).toBe(true);
+      return JSON.stringify(r.gateway.calls.at(-1)!);
+    };
+    await db.tx((t) => addReport(t, { errandId: e.errand.id, side: "target", kind: "interim", text: "BEFORE_TOPIC" }));
+    await deliver({ db, config: configWith(), log: app.log }, e.errand.id);
+    expect((await sent()).includes("BEFORE_TOPIC")).toBe(true);
+    expect((await api(app, b.owner, "POST", `/api/conversations/${b.own}/topic`)).status).toBe(201);
+    expect((await sent()).includes("BEFORE_TOPIC")).toBe(false);
+    await db.tx((t) => addReport(t, { errandId: e.errand.id, side: "target", kind: "interim", text: "AFTER_TOPIC" }));
+    await deliver({ db, config: configWith(), log: app.log }, e.errand.id);
+    const after = await sent();
+    expect([after.includes("AFTER_TOPIC"), after.includes("BEFORE_TOPIC")]).toEqual([true, false]);
+  });
+
   it("errands off with an ask in the page, or on with none: the reply sends no statement about errands", async () => {
     const { owner, own } = await owned("rpq");
     planned = [{ kind: "new", b: await signUp(app, "Rpq2") }];
