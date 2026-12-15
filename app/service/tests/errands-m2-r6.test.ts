@@ -174,6 +174,23 @@ const search = (query: string) => [{ name: SEARCH_WEB, input: { query } }];
 const dropQueued = (id: string) => db.query("update agent_runs set status = 'cancelled', finished_at = now() where errand_id = $1 and status = 'queued'", [id]);
 
 describe("R6 (D11): Y's search inside the hold is counted on its side", () => {
+  test("a lifted answer for another owner's Agent can search in two rounds and both searches belong to the same target turn", async () => {
+    // Lift the step count as well as the milestone clamp. With the usual one search a turn a refusal by the errand itself would
+    // be indistinguishable at the engine from the old one-round rule for others. Check the second result made it all the way back.
+    const e = await answerDue("rounds");
+    const r = rig(LIFTED, { limits: { stepSearches: 2, threadSearchesPerSide: 3 } });
+    r.gateway.callTools(search("明天北京天气预报")).callTools(search("周六上海天气预报")).reply("周六可以。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(r.gateway.calls.map((c) => c.steps?.length ?? 0)).toEqual([0, 1, 2]);
+    expect(r.gateway.calls[1]!.toolChoice).not.toBe("none");
+    expect(r.queries.length).toBe(2);
+    expect(await counts(e.errand.id)).toEqual({ i: 0, t: 2 });
+    expect(await runSearches(e.errand.id, "answer")).toEqual({ n: 2, micro: "1540700" });
+    const runs = await db.query("select lane, status, hold_micro::text as hold from agent_runs where errand_id = $1 and errand_step = 'answer'", [e.errand.id]);
+    expect(runs.rows).toEqual([{ lane: "others", status: "done", hold: "0" }]);
+    await dropQueued(e.errand.id);
+  });
+
   test("a held search: target_searches + 1 (never initiator_searches), the run's web_searches 1, the engine asked once", async () => {
     const e = await answerDue("held");
     const r = rig(LIFTED);

@@ -2285,15 +2285,18 @@ Agent) that does not exist. `GET …/run` is not a group's: there it is the 404 
 
 #### `GET /api/conversations/:id/run`
 
-*Session: required.* → 200 `{"run": Run | null}`: the conversation's latest run — so a page loaded during a reply shows
-"replying", and one loaded after a failure shows it — or null when there is none, or when the latest failed and you
-dismissed it. Limit: 120 per minute, shared as for `GET /api/agents`.
+*Session: required.* → 200 `{"run": Run | null, "activity"?: "image"}`: the conversation's latest run — so a page loaded during a
+reply shows "replying", and one loaded after a failure shows it — or null when there is none, or when the latest failed and you
+dismissed it. `activity` `"image"` while that run is running and drawing (its picture record reserved or dispatched; pictures in chat):
+what its `run` push said when the drawing began, for a page loaded or connected again since — absent otherwise, and whenever the
+picture ledger is not read. Limit: 120 per minute, shared as for `GET /api/agents`.
 
 #### `GET /api/conversations/:id/runs`
 
 *Session: required.* A group's Agent replies as you may see them (In a group, above) → 200 `{"runs": [{"agentId",
-"state": "replying" | "unavailable", "run"?: Run}]}`: one entry per Agent that is a current member of the group and whose
-state is not null, in `agentId` order; `run` (that latest Run) only on the entries of your own Agents. A page loaded
+"state": "replying" | "unavailable", "run"?: Run, "activity"?: "image"}]}`: one entry per Agent that is a current member of the group
+and whose state is not null, in `agentId` order; `run` (that latest Run) only on the entries of your own Agents; `activity` `"image"`
+on a `replying` entry whose running reply is drawing, to every member told it is replying (as `GET …/run` says it). A page loaded
 during a reply shows it, and one loaded after a failure shows it to everyone (its reason to its owner only); fetch it
 when you open a group and after a reconnect. 404 `not_found`, byte for byte as for an id that does not exist, unless it
 is a group you are a current member of: a direct chat and an Agent's own conversation (yours too: it has
