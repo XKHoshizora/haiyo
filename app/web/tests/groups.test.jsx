@@ -305,6 +305,21 @@ describe("the group page", () => {
     expect(mainText()).toContain("群创建者");
   });
 
+  it("lists me first, then the creator, then the people by the name shown (pinyin), each Agent right after its owner", async () => {
+    // (It listed them in the service's order: the creator 7th of 13 in the walk of 2026-12-16.)
+    const members = [MEMBER(DORA), MEMBER(AG1), MEMBER(BO), MEMBER(ANN, true), MEMBER(ME_ID)];
+    const sync = () => syncOf([group(G1, { creatorId: ANN, members, lastSeq: 1, readSeq: 1 })], [wire(G1, 1, ANN, "大家好")], [...PRINCIPALS, { ...agentPrincipal(AG1), ownerId: ME_ID }]);
+    await openApp({ sync, social: social() });
+    await openProfile();
+    expect([...document.querySelectorAll(".main-col .member-rows > li strong")].map((x) => x.textContent)).toEqual(["你", "小助手", "小安", "阿波", "朵拉"]);
+    // The group's details panel lists its members in the same order.
+    fireEvent.click(screen.getByRole("button", { name: "返回群聊" }));
+    await flush();
+    fireEvent.click(button("会话资料"));
+    await flush();
+    expect([...document.querySelectorAll(".side-list > li strong")].map((x) => x.textContent)).toEqual(["你", "小助手", "小安", "阿波", "朵拉"]);
+  });
+
   it("a block never freezes a human group: the page shows nothing about it", async () => {
     await openApp({ sync: baseSync, social: { ...social(), blocked: [PEOPLE[ANN]] } });
     await openProfile();
