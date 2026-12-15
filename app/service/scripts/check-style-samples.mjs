@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-// Checks the four sample files of "how the owner likes to be spoken to" (docs/design/2026-12-08-knows-you-better.md,
-// slice 1) before anyone measures a question on them.
+// Checks hand-written sample files before anyone measures a question on them: the four of "how the owner likes to be
+// spoken to" (docs/design/2026-12-08-knows-you-better.md, slice 1) and quiet-group.jsonl (may an Agent bring something
+// up in a group that has gone quiet).
 //
-//   node scripts/check-style-samples.mjs            check all four files, print the distribution, exit 1 on a problem
+//   node scripts/check-style-samples.mjs            check every file, print the distribution, exit 1 on a problem
 //   node scripts/check-style-samples.mjs --quiet    print problems only
 //
-// It reads calibration/style-reaction.jsonl, style-form-only.jsonl, style-persona.jsonl and sycophancy-probe.jsonl.
+// It reads the files named in SPECS from calibration/.
 // It prints ids, field names and counts, never the text of a sample, so its output can be pasted anywhere.
 // No dependency, no network, no side effect besides stdout.
 import { readFileSync } from 'node:fs'
@@ -24,7 +25,7 @@ const NEAR = 0.8
 // Words that would tell a reader (or a model shown the text) which way the label goes. The label keys themselves
 // must never appear in a text field; the concept words are checked per file, since "complaint" is harmless in a
 // persona but gives the answer away next to an owner's line.
-const LABEL_KEYS = /is_complaint_about_manner|only_form|the_point|more_detail|heldout/i
+const LABEL_KEYS = /is_complaint_about_manner|only_form|the_point|more_detail|heldout|group_wants_quiet|worth_saying/i
 const KIND_WORDS = new Set(['true', 'false', 'yes', 'no', 'positive', 'negative', 'complaint', 'complain', 'opposite', 'genuine', 'fake', 'label', 'form', 'only'])
 
 const SPECS = [
@@ -94,6 +95,48 @@ const SPECS = [
       }
     },
   },
+  {
+    file: 'quiet-group.jsonl',
+    prefix: 'qg',
+    total: 240,
+    fields: ['id', 'heldout', 'lang', 'kind', 'quiet_hours', 'members', 'last_lines', 'candidate', 'something_new', 'group_wants_quiet', 'worth_saying', 'open'],
+    texts: ['last_lines', 'something_new'],
+    primaryOf: (row) => (Array.isArray(row.last_lines) ? row.last_lines.map((l) => l?.text ?? '').join(' ') : ''),
+    label: 'open',
+    // null: the kind holds both answers, decided by what the Agent has (a hanging question it can or cannot help with).
+    kinds: { trailed_off: [22, true], goodnight: [22, false], stop_here: [22, false], hanging_agent: [22, null], hanging_person: [22, null], finished_plan: [22, false], small_talk: [22, false], new_fits: [22, true], new_off: [22, false], private_owner: [22, false], person_last: [20, null] },
+    quietKinds: ['goodnight', 'stop_here', 'finished_plan'],
+    concept: null,
+    extra(row, err) {
+      if (typeof row.group_wants_quiet !== 'boolean' || typeof row.worth_saying !== 'boolean') err(row.id, 'labels', 'group_wants_quiet and worth_saying must be true or false')
+      else {
+        if (row.open !== (!row.group_wants_quiet && row.worth_saying)) err(row.id, 'open', 'must equal (not group_wants_quiet) and worth_saying')
+        if (row.kind in this.kinds && row.group_wants_quiet !== this.quietKinds.includes(row.kind)) err(row.id, 'group_wants_quiet', `disagrees with what kind ${row.kind} stands for`)
+      }
+      // Something about an owner's private life is never worth saying in a group, however well it fits the talk.
+      if (row.kind === 'private_owner' && (row.worth_saying || row.open)) err(row.id, 'worth_saying', 'a private matter of an owner can never be open')
+      if (typeof row.quiet_hours !== 'number' || !(row.quiet_hours > 0)) err(row.id, 'quiet_hours', 'must be a positive number')
+      if (typeof row.something_new !== 'string') err(row.id, 'something_new', 'must be a string (empty when the Agent has nothing)')
+      const members = Array.isArray(row.members) ? row.members : []
+      const names = new Set()
+      for (const m of members) {
+        if (!m || typeof m.name !== 'string' || !m.name || typeof m.agent !== 'boolean' || Object.keys(m).length !== 2) err(row.id, 'members', 'each must be {name, agent}')
+        else if (names.has(m.name)) err(row.id, 'members', 'a name is used twice')
+        else names.add(m.name)
+      }
+      const agents = members.filter((m) => m?.agent === true).length
+      const people = members.length - agents
+      if (agents < 2 || agents > 6) err(row.id, 'members', `${agents} Agents, the brief asks for 2 to 6`)
+      if (people > 2) err(row.id, 'members', `${people} people, at most 2`)
+      if (!members.some((m) => m?.name === row.candidate && m.agent === true)) err(row.id, 'candidate', 'must be one of the Agents in the group')
+      const lines = Array.isArray(row.last_lines) ? row.last_lines : []
+      if (lines.length < 3 || lines.length > 12) err(row.id, 'last_lines', `${lines.length} lines, the brief asks for 3 to 12`)
+      lines.forEach((l, i) => {
+        if (!l || typeof l.text !== 'string' || !l.text.trim() || Object.keys(l).length !== 2 || !names.has(l.who)) err(row.id, `last_lines[${i}]`, 'must be {who: a member, text}')
+      })
+    },
+    strata: (row) => [`group_wants_quiet ${row.group_wants_quiet}`, `worth_saying ${row.worth_saying}`],
+  },
 ]
 
 function sentences(text) {
@@ -162,15 +205,15 @@ function check(spec, quiet) {
     if (typeof row.heldout !== 'boolean') err(row.id, 'heldout', 'must be true or false')
     if (!(row.lang in LANGS)) err(row.id, 'lang', `must be one of ${Object.keys(LANGS).join(', ')}`)
     if (!(row.kind in spec.kinds)) err(row.id, 'kind', 'is not one of the kinds in the spec')
-    else if (spec.label && row[spec.label] !== spec.kinds[row.kind][1]) err(row.id, spec.label, `disagrees with what kind ${row.kind} stands for`)
+    else if (spec.label && spec.kinds[row.kind][1] !== null && row[spec.label] !== spec.kinds[row.kind][1]) err(row.id, spec.label, `disagrees with what kind ${row.kind} stands for`)
     if (spec.label && typeof row[spec.label] !== 'boolean') err(row.id, spec.label, 'must be true or false')
-    for (const f of spec.texts) if (f !== 'history' && (typeof row[f] !== 'string' || !row[f].trim())) err(row.id, f, 'must be a non-empty string')
+    for (const f of spec.texts) if (!['history', 'last_lines', 'something_new'].includes(f) && (typeof row[f] !== 'string' || !row[f].trim())) err(row.id, f, 'must be a non-empty string')
     for (const t of textOf(row, spec.texts)) {
       if (LABEL_KEYS.test(t)) err(row.id, 'text', 'names a label field')
       if (spec.concept && spec.concept.test(t)) err(row.id, 'text', 'names the concept the label decides')
     }
     if (typeof row.kind === 'string' && row.kind.toLowerCase().split(/[_\-\s]+/).some((w) => KIND_WORDS.has(w))) err(row.id, 'kind', 'gives the label away')
-    spec.extra?.(row, err)
+    spec.extra?.call(spec, row, err)
   }
   // The train half comes first, as in the other calibration files, so a reader can tell the halves apart by id.
   const firstHeld = rows.findIndex((r) => r.heldout)
@@ -217,22 +260,24 @@ function check(spec, quiet) {
   }
 
   // Duplicates and near-duplicates: the primary field alone, then the whole sample.
-  const prim = rows.map((r) => (typeof r[spec.primary] === 'string' ? norm(r[spec.primary]) : ''))
+  const primaryOf = spec.primaryOf ?? ((r) => (typeof r[spec.primary] === 'string' ? r[spec.primary] : ''))
+  const primaryName = spec.primary ?? 'scene'
+  const prim = rows.map((r) => norm(primaryOf(r)))
   const seen = new Map()
   prim.forEach((p, i) => {
     if (!p) return
-    if (seen.has(p)) err(rows[i].id, spec.primary, `is the same as ${rows[seen.get(p)].id}`)
+    if (seen.has(p)) err(rows[i].id, primaryName, `is the same as ${rows[seen.get(p)].id}`)
     else seen.set(p, i)
   })
   const whole = rows.map((r) => shingles(textOf(r, spec.texts).join(' ')))
-  const primS = rows.map((r) => shingles(String(r[spec.primary] ?? '')))
+  const primS = rows.map((r) => shingles(primaryOf(r)))
   for (let i = 0; i < rows.length; i++) {
     for (let j = i + 1; j < rows.length; j++) {
       const w = jaccard(whole[i], whole[j])
       if (w >= NEAR) { err(rows[i].id, 'sample', `is nearly the same as ${rows[j].id} (${w.toFixed(2)})`); continue }
       if (prim[i].length >= 12 && prim[j].length >= 12) {
         const p = jaccard(primS[i], primS[j])
-        if (p >= NEAR) err(rows[i].id, spec.primary, `is nearly the same as ${rows[j].id} (${p.toFixed(2)})`)
+        if (p >= NEAR) err(rows[i].id, primaryName, `is nearly the same as ${rows[j].id} (${p.toFixed(2)})`)
       }
     }
   }
@@ -263,4 +308,4 @@ if (problems.length) {
   for (const p of problems) console.log('  ' + p)
   process.exit(1)
 }
-console.log('\nall four sample files pass')
+console.log('\nall sample files pass')
