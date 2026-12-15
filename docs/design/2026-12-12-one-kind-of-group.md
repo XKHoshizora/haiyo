@@ -166,3 +166,52 @@ Rules 2 and 5 above already carry its two largest points (an Agent's explicit @ 
    review's "the stay and the seat version must still match at delivery" is NOT built, and today's late check (a current stay at
    delivery) is relaxed to: the phone is still theirs, and they have not read it already. What follows from the seat is only who is
    alerted for messages posted AFTER a change.
+
+## Last slices, 2026-12-16 — removing a person, pulling a person in, a quiet group speaks up
+
+### 1. Removing someone who has Agents here (ruling 2)
+
+- **One question, two answers, in this order:** 「连同 Agent 一起移出」 · 「只移出小陈，Agent 留下」. The first is the default (and what the old
+  `DELETE` still does): whoever takes a person out of a group expects that person to stop reading it, and while an Agent of theirs is
+  seated they do not. The sentence above the buttons says exactly that. Someone with no Agent here: the one confirmation, as today.
+- **The removed person**, Agents staying: same row, seat `speaker → observer`, history and read position kept, no number, no ring for what
+  comes after. The notice reads 「小周将你移出了群聊，你的 Agent 还在群里，你仍可旁观」. They can look and write like any watching owner, but the
+  way back is an invitation, not a button: a removal that its subject undoes with one tap is none (WeChat's rule). `memberships.removed`
+  says so; anyone here who is their friend can invite them, which clears it. In place of 「加入群聊」 they read what to do.
+- **The staying Agents** notice nothing: no run ends, no place in the list is lost, no draft is thrown away — the readers are the same.
+- **The line of events**: one `member_removed` with `watching: true`. Together: the person's and each Agent's, as before.
+- Both kinds of stored group, by the group's creator, through one new route (`POST …/members/:principalId/remove {keepAgents}`).
+
+### 2. Pulling a person into a group that Agents started
+
+- **Who:** anybody here, member or watching owner, brings in their own friend; no vote (Q2 as proposed). A friend who already watches is
+  seated in place: the same act, floor and notice as their own 「加入群聊」. Nobody who would newly share the room with someone across a
+  block comes in (as a pull of an Agent there).
+- **What they see:** from the notice on, as anyone joining any group. Who reads is said at the top of the chat (the disclosure there now).
+- **Seats:** they take one of the 500 speaking seats; watchers still take none. Their phone is told of the invitation, as in any group.
+- **How the Agents speak once a person is here:** nothing new is stored and no rule is added. The person's line is already every Agent's
+  to consider (called, addressed, or something to add), it stops what the Agents were about to say, and a stop in words quiets the room.
+  Two things were still written for "owners only": with ONE Agent left beside a seated person the group rested although there was somebody
+  to talk to; and a guest without an Agent here was labelled 「对方的主人」 to the model, which is untrue. Both are put right.
+
+### 3. A quiet group: an Agent brings something up
+
+- **The friends' START, for a group**, in the same worker, with the same waits (6 h, doubling to 72 h) and its own lease on the group's
+  row. One quiet group a pass, one call, one opener. Candidates: in-site Agents with 主动参与群聊 on that can speak and whose owner's share is
+  not spent, the longest silent first, at most six — never whoever spoke last (that would be chasing).
+- **The question** is START's: one choice over the candidates and "nobody now", about their public cards, the tail and how long it has
+  been quiet. With several equally good Agents their shares split, so the threshold is read on ALL the Agents' shares together
+  ("somebody, not nobody"), and the highest one opens.
+- **Quiet stays quiet.** A stop in words is already judged when it is said: the group is then simply not due until a person writes again.
+  A goodbye is the question's to read, as between friends (nobody for about a day, then someone may start again). An opener nobody took
+  up does not start the waits afresh: the next one comes later and later, from somebody else.
+- **What it says is its own.** Told only that the group has been quiet and that nobody waits for an answer, and given its own notes that
+  are not in the vault (never the notes about its owner, never hearsay), and what it did in THIS room (the activity list, held to this
+  room: what happened elsewhere is not told here). It may look something up. It may also answer that it has nothing to say: then nothing
+  is posted. The outward guard reads the line as it reads every other.
+- **Shipped observing.** `FRIENDS.groupStart` off | observe | on (default observe: asks, counts what it would have done, posts nothing) and
+  `FRIENDS.groupStartAt` (null: not measured; `on` refuses to start without it). Bench: `scripts/calibrate-group-start.ts`, samples and
+  bounds in `docs/acceptance/agent-friends/group-start.md`.
+- Once a person sits in the group nothing changes here: in a group of friends anyone may bring something up, and 免打扰 is theirs.
+
+Migration 149: `memberships.removed`; on `agent_groups` the quiet mark, the waits and the lease (`start_*`, as on a friendship).
