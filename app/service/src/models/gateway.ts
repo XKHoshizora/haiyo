@@ -366,7 +366,7 @@ const PROTOCOL_OPTIONS: Readonly<Record<Protocol, ProviderOptions>> = {
  * request's length (leaving the tools out may only have made it fit); a remembered refusal of them is forgotten after
  * `TOOLS_REFUSAL_TTL_MS`.
  */
-export type OptionalField = "thinking" | "summary" | "tools";
+export type OptionalField = "effort" | "thinking" | "summary" | "tools";
 /**
  * How a refusal names each field: what a 400's or 422's body is looked through for (its first `REFUSAL_CHARS`). Tools
  * are named as such ("tools", "tool_choice", "tool_use", "tool_calls") by most, "function calling" by some (Gemini),
@@ -374,6 +374,7 @@ export type OptionalField = "thinking" | "summary" | "tools";
  * relays ("工具", "函数调用", "函數調用").
  */
 const NAMES: Readonly<Record<OptionalField, RegExp>> = {
+  effort: /\breasoning[ ._-]?effort\b|\boutput_config\.effort\b|\bthinking[ ._-]?level\b/i,
   thinking: /thinking/i,
   summary: /summary/i,
   tools: /\btools?\b|tool_(?:use|choice|calls?)|function.?call|tool_?config|function_?declarations|工具|函数调用|函數調用/i,
@@ -433,7 +434,12 @@ export const TOOLS_REFUSAL_TTL_MS = 6 * 60 * 60 * 1000;
 /** The optional fields the call sends, given what its upstream refused (`left`: left out). */
 function optionalFields(call: ModelCall, left: ReadonlySet<OptionalField>): OptionalField[] {
   const fields: OptionalField[] = [];
-  if (call.protocol === "openai_chat" && call.thinkingSwitch === true && !left.has("thinking")) fields.push("thinking");
+  // A relay can call the disabled switch "reasoning effort none" even though that is not the spelling
+  // on our wire. At none only those two switches can have sent it. At a positive level Chat may send
+  // both fields: dropping the effort leaves the switch alone, and conversely.
+  const chatSwitch = call.protocol === "openai_chat" && call.thinkingSwitch === true && !left.has("thinking");
+  if (!left.has("effort") && (call.reasoning !== "none" || chatSwitch || call.protocol === "anthropic")) fields.push("effort");
+  if (chatSwitch && (call.reasoning !== "none" || !left.has("effort"))) fields.push("thinking");
   if (call.protocol === "openai_responses" && call.reasoning !== "none" && !left.has("summary")) fields.push("summary");
   if (offersTools(call) && (laterRound(call) || !left.has("tools"))) fields.push("tools");
   return fields;
@@ -489,7 +495,7 @@ function refuses(err: unknown, field: OptionalField): boolean {
   const e = apiFailure(err);
   if (!e) return false;
   const body = (e.responseBody ?? "").slice(0, REFUSAL_CHARS);
-  return (e.statusCode === 400 || e.statusCode === 422) && NAMES[field].test(body) && (field !== "tools" || !TOO_LONG.test(body));
+  return (e.statusCode === 400 || e.statusCode === 422) && NAMES[field].test(body) && ((field !== "tools" && field !== "effort") || !TOO_LONG.test(body));
 }
 
 /** The codes that say the model is not served here (design 2026-12-04-provider-endpoints §7). */
@@ -612,6 +618,16 @@ function providerOptionsFor(call: ModelCall, left: ReadonlySet<OptionalField>): 
   const reasoning = REASONING_PARAMS[call.protocol][call.reasoning];
   const merged: ProviderOptions = {};
   for (const name of new Set([...Object.keys(base), ...Object.keys(reasoning)])) merged[name] = { ...base[name], ...reasoning[name] };
+  // These are fresh option objects. Keep the other requests (summaries, adaptive thinking, streaming
+  // the thoughts) and the protocol's own defaults, including store: false on Responses.
+  if (left.has("effort")) {
+    if (merged.openai) delete merged.openai.reasoningEffort;
+    if (merged.anthropic) {
+      delete merged.anthropic.effort;
+      if (call.reasoning === "none") delete merged.anthropic.thinking;
+    }
+    if (merged.google) merged.google.thinkingConfig = { includeThoughts: true };
+  }
   if (call.protocol === "openai_responses" && call.reasoning !== "none" && left.has("summary")) {
     merged.openai = { ...merged.openai, reasoningSummary: null } satisfies OpenAILanguageModelResponsesOptions;
   }
@@ -1100,6 +1116,10 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
   try {
     call.signal.throwIfAborted();
     const left = refusals.of(call.upstreamId);
+    // Refusing one value says nothing about another. Remember a successful omission under that level
+    // alone, with the same bound and eviction as the other fields. No upstream id: remember nothing.
+    const effortId = call.upstreamId === undefined ? undefined : `${call.upstreamId}\0effort:${call.reasoning}`;
+    if (refusals.of(effortId).has("effort")) left.add("effort");
     /** The fields that may be left out on a refusal: all but the tools of a later round. */
     const droppable = (field: OptionalField) => field !== "tools" || !laterRound(call);
     /** The field the first attempt was refused, left out of the retry. */
@@ -1132,7 +1152,7 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
       try {
         for await (const event of attempt(call, send, left, native)) {
           if (!started && omitted === "no_audio") refusedAudio(call);
-          if (!started && refused !== undefined) refusals.add(call.upstreamId, refused);
+          if (!started && refused !== undefined) refusals.add(refused === "effort" ? effortId : call.upstreamId, refused);
           started = true;
           if (event.type === "finish") {
             const { usage, truncated, reasoningTokens, toolCalls, assistant } = event;
@@ -1169,7 +1189,9 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
           const status = inputRefusal(err);
           if (status !== null) throw new InputTooLong(status);
         }
-        if (native && !started && !call.signal.aborted && rejected(err)) {
+        // An explicit refusal of the effort needs the same request without that field. Lowering a
+        // replay first would spend a request on unrelated history and leave the refused value in it.
+        if (native && !started && !call.signal.aborted && rejected(err) && !refuses(err, "effort")) {
           lowered = true;
           yield { type: "replay_lowered" };
           continue;
