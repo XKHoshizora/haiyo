@@ -4,7 +4,7 @@ import type { Db, Tx } from "../../db.ts";
 import { agreesToLook, bindPortrait, firstLookAnswer, lookPrice, type Portrait } from "../first-look.ts";
 import type { BlobStore } from "../../attachments/blob.ts";
 import { findDownloadable } from "../../attachments/store.ts";
-import { GENERATE_IMAGE } from "./image-words.ts";
+import { GENERATE_IMAGE, PROMPT_MAX } from "./image-words.ts";
 import { refusalWords } from "../../images/engine.ts";
 import type { Judge } from "../../judge/client.ts";
 import { decodes } from "../../images/fit.ts";
@@ -48,7 +48,7 @@ import { fileNumber, type RunRefs } from "./refs.ts";
  * Nothing here logs the prompt, the owner's message, a note, a picture or the vendor's answer.
  */
 
-export { GENERATE_IMAGE };
+export { GENERATE_IMAGE, PROMPT_MAX };
 
 /**
  * Only for the turn immediately answering the offer. A different drawing the owner asks for there is still an ordinary
@@ -67,8 +67,6 @@ export function answeringLook(spec: ToolSpec): ToolSpec {
     },
   };
 }
-/** The longest description sent to the vendor, in characters (design §7). */
-export const PROMPT_MAX = 1000;
 /**
  * How many calls of the tool one reply may make before the loop answers for it (design §4: "a count of 3, kept far from normal use"):
  * only the first can make a picture — the others are answered from the message's record — so the count only keeps a model that
@@ -150,7 +148,7 @@ export const IMAGE_AGAIN_NO_EDIT = "上次这张是照着图片画的，现在�
 export const IMAGE_AGAIN_WORDS = "上次这张是只按文字画的，重新生成也只按文字画：images 不写，再试一次。这次没有画，也没有扣点数。";
 /**
  * A redraw of a drawing made from pictures whose call lists none: the pictures that attempt was made from, by their numbers in its order
- * — for the model to list them and write its prompt in that order (the prompt is never stored, so the two are written together again).
+ * — for the model to list them and write its prompt in that order (a failed attempt keeps no description).
  */
 export const imageAgainList = (numbers: readonly string[]): string =>
   `上次这张是照着这几张图画的，按顺序是：${numbers.join("、")}。重新生成要把它们按这个顺序写进 images，并在 prompt 里按这个顺序说清每张怎么用，再试一次。这次没有画，也没有扣点数。`;
@@ -480,7 +478,7 @@ export async function generateImageTool(deps: { pictures: Pictures | null | unde
   // A redraw follows its record (read whatever the site's engines are now): an attempt from words alone is redrawn from words alone —
   // never gaining pictures or their price; one made from pictures is redrawn with pictures, never from words alone. Its call's own
   // `images` and `prompt` go together; a call that lists none is told the recorded pictures' numbers in their order, so that the model
-  // writes both again (no prompt is stored: the recorded pictures are never sent beside a prompt written without them). Each of these
+  // writes both again (a failed attempt keeps no prompt: the recorded pictures are never sent beside a prompt written without them). Each of these
   // answers draws nothing and charges nothing. (A failure before any record: `again` is false — a first attempt.)
   if (again) {
     const before = await inputsOf(deps.db, known.id);
@@ -533,7 +531,13 @@ export async function generateImageTool(deps: { pictures: Pictures | null | unde
   switch (out.kind) {
     case "made":
       draw.stored({ recordId: out.recordId, attachment: out.attachment });
-      return made(scope, out.attachment.id);
+      // Only this path sent these words and these pictures together. A repeat answered by `fromRecord` can get the very same
+      // success before its own words were even checked against the vault. Keep the checked input apart from the tool result:
+      // only the worker needs it, and only to return this call in the Agent's own conversation.
+      return {
+        ...made(scope, out.attachment.id),
+        ...(scope.place === "own" ? { drawing: { prompt, ...(Array.isArray(input.images) ? { images: [...list] } : {}) } } : {}),
+      };
     case "exists":
       return fromRecord(scope, draw, out.record);
     case "no_points": {

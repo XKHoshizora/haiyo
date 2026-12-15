@@ -6,6 +6,7 @@ import { isCount } from "../../metering/prices.ts";
 import { estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weightWithin } from "../../metering/tokens.ts";
 import { InputTooLong, mayThink, ModelError, type ModelCall, type ModelEvent, type ModelGateway, type ToolCall, type ToolResult } from "../../models/gateway.ts";
 import { cleanModelText, hasVisibleText } from "../../schemas.ts";
+import { GENERATE_IMAGE } from "../tools/image-words.ts";
 import { creditAfterCut, cutResult, FINAL_LINES, finalLineTokens, fitsSchema, isRefusal, LONGEST_FINAL_LINE, LoopGuard, OVER_CAP, REPEATED, UNUSABLE, withFinalLine } from "./loop.ts";
 import {
   BUSY,
@@ -1168,7 +1169,9 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
                     name: toolCall.name,
                     round: tally.rounds,
                     outcome: "ok",
-                    input: toolCall.input,
+                    // A note asking which picture was meant and a success from an earlier call both count as usable.
+                    // Neither sent this description. Only the drawing tool knows which input actually passed its checks.
+                    input: toolCall.name === GENERATE_IMAGE ? ran.outcome.drawing : toolCall.input,
                     ...(kind === "search" ? { found: ran.outcome.found?.length ?? 0 } : {}),
                     ...(kind === "web" ? { pages: pagesOf(ran.outcome.output), excerpts: excerptsOf(ran.outcome.output) } : {}),
                   };

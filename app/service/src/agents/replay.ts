@@ -2,14 +2,15 @@ import { createHash } from "node:crypto";
 import { webCitesOf, webSourcesOf } from "../messages/lookups.ts";
 import { cutToWeight, weight } from "../metering/tokens.ts";
 import type { ReplayCall, ReplayResult } from "../models/gateway.ts";
+import { cleanModelText } from "../schemas.ts";
 import type { ContextEntry, ReplayRound } from "./runtime/context.ts";
 import { UNUSABLE } from "./runtime/loop.ts";
 import type { ToolTrace } from "./runtime/port.ts";
 import { cleanText, TOOL_MATERIAL } from "./runtime/prompt.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { CURRENT_TIME } from "./tools/clock.ts";
-import { GENERATE_IMAGE } from "./tools/image-words.ts";
-import { takeCites, type RunRefs } from "./tools/refs.ts";
+import { GENERATE_IMAGE, PROMPT_MAX, type DrawingInput } from "./tools/image-words.ts";
+import { fileNumber, takeCites, type RunRefs } from "./tools/refs.ts";
 import { BAD_DATE, QUERY_TOO_LONG, QUERY_TOO_SHORT, SEARCH_BUSY, SEARCH_MESSAGES, SEARCH_TIMEOUT } from "./tools/search-words.ts";
 import { CONTENT_PLACEHOLDER, contentPlaceholder, FILE_SENT_NOTE, NOT_SENT, SEND_FILE } from "./tools/send-file-words.ts";
 import {
@@ -62,7 +63,7 @@ export const EXCERPT_SNIPPET_MAX_WEIGHT = 40;
  */
 // Kept here as a literal like the wire name: replay must not load the activity reader (it imports message reads).
 const MY_ACTIVITY = "my_activity";
-export const REPLAY_TOOLS: readonly string[] = [SEARCH_WEB, SEARCH_MESSAGES, CURRENT_TIME, ASK_AGENT, SEND_FILE, MY_ACTIVITY];
+export const REPLAY_TOOLS: readonly string[] = [SEARCH_WEB, SEARCH_MESSAGES, CURRENT_TIME, ASK_AGENT, SEND_FILE, MY_ACTIVITY, GENERATE_IMAGE];
 
 /**
  * Errands (B11; v2 §3.5): what a replayed `ask_agent` result holds. Of the thread's latest call in the 2 newest replies that hold one
@@ -76,7 +77,7 @@ export const ASK_TO_MAX_WEIGHT = 40;
 /** A status this module says for a call nothing is known of (no instruction row: the call was refused before the service, `not_now`, …). */
 export const ASK_NOT_STARTED = "not_started";
 
-/** A stored call's input, as JSON text, weighs at most this (metering/tokens.ts `weight`, escaping counted). */
+/** A stored lookup's or file call's input, as JSON text, weighs at most this. A drawing has its own bound (`PROMPT_MAX`). */
 export const INPUT_MAX_WEIGHT = 60;
 /** Of a messages search's input, its `from` weighs at most this before the query is cut to what is left. */
 const FROM_MAX_WEIGHT = 20;
@@ -119,7 +120,7 @@ export const REFUSAL_NOTE = "只限那次回复";
 
 /** What a reply keeps of one call (`toolCalls`): a call that ran, with its input and what it handed out; or one refused, with no input. */
 export type StoredToolCall =
-  | { name: string; round: number; outcome: "ok"; input: Record<string, string>; found?: number; pages?: number[]; excerpts?: Excerpt[] }
+  | { name: string; round: number; outcome: "ok"; input: Record<string, string> | DrawingInput; found?: number; pages?: number[]; excerpts?: Excerpt[] }
   | { name: string; round: number; outcome: "refused"; error: string };
 /** A page's title and snippet as the model was handed them, cut (web text: untrusted, shown only inside a tool result). */
 export interface Excerpt {
@@ -183,7 +184,10 @@ const asksIn = (calls: ReadonlyArray<{ name: string }>): number => calls.filter(
  * still gets its own trace even if all the configured search and clock calls were made. */
 const lookupsIn = (calls: ReadonlyArray<{ name: string }>): number => calls.filter((c) => c.name === MY_ACTIVITY).length;
 
-const sendsIn = (calls: ReadonlyArray<{ name: string }>): number => calls.filter((c) => c.name === SEND_FILE).length;
+const drawingsIn = (calls: ReadonlyArray<{ name: string }>): number => calls.filter((c) => c.name === GENERATE_IMAGE).length;
+/** Deliveries and activity take no search or clock slot. The common limit still applies, and a reply can carry only one drawing. */
+const cappedIn = (calls: ReadonlyArray<{ name: string }>): number =>
+  calls.length - asksIn(calls) - calls.filter((c) => c.name === SEND_FILE || c.name === GENERATE_IMAGE).length - lookupsIn(calls);
 
 /**
  * A `send_file` call's input as it is kept: its `name` cleaned and without token-shaped strings, as any kept input, and — in place of
@@ -203,6 +207,18 @@ const inputKeys = (name: string): readonly string[] => (Object.hasOwn(INPUT_KEYS
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isCount = (n: unknown, max: number): n is number => Number.isSafeInteger(n) && (n as number) >= 0 && (n as number) <= max;
+
+/**
+ * A drawing is either the whole call the tool sent or no call at all. A cut description, a cleaned-up number or even
+ * a list in a different order would show the model an example that never made this picture. Check on both sides of
+ * storage without changing a byte. The numbers are historical arguments, never authority to read a file in another run.
+ */
+function isDrawingInput(input: unknown): input is DrawingInput {
+  if (!isRecord(input) || Object.keys(input).some((key) => key !== "prompt" && key !== "images")) return false;
+  const { prompt, images } = input;
+  if (typeof prompt !== "string" || prompt === "" || cleanModelText(prompt) !== prompt || Array.from(prompt).length > PROMPT_MAX) return false;
+  return !Object.hasOwn(input, "images") || (Array.isArray(images) && images.every((ref) => typeof ref === "string" && /^f[1-9]\d{0,5}$/.test(fileNumber(ref))));
+}
 
 /**
  * A call's input as it is kept: each string the tool takes cleaned as the tool cleans it (`cleanText`) and, for a reply
@@ -244,13 +260,17 @@ function keptInput(name: string, input: unknown, refs: RunRefs | null): Record<s
  * web searches: the excerpts add at most 3 × 3 × (20 + 40) = 540 weight (≤ 1 620 bytes of JSON text) to the body.
  */
 export function storedToolCalls(trace: readonly ToolTrace[], refs: RunRefs | null, maxCalls: number): StoredToolCall[] | null {
+  // Only the call that actually made the picture has an input (worker.ts). A refusal, a question or a repeat answered
+  // from the record has none: never substitute an empty prompt for it, and never let it hide the call that did draw.
+  trace = trace.filter((c) => c.name !== GENERATE_IMAGE || (c.outcome === "ok" && c.input !== undefined));
+  if (drawingsIn(trace) > 1 || trace.some((c) => c.name === GENERATE_IMAGE && !isDrawingInput(c.input))) return null;
   const asks = asksIn(trace);
-  // (`send_file` calls count against no step-1 cap; with them the calls kept are still at most `CALLS_MAX`.)
-  const capped = trace.length - asks - sendsIn(trace) - lookupsIn(trace);
+  const capped = cappedIn(trace);
   if (trace.length === 0 || asks > 1 || capped > Math.min(maxCalls, CALLS_MAX) || trace.length - asks > CALLS_MAX || !trace.every((c) => REPLAY_TOOLS.includes(c.name))) return null;
   if (!trace.every((c, i) => Number.isSafeInteger(c.round) && c.round >= 1 && c.round <= ROUNDS_MAX && (i === 0 || c.round >= trace[i - 1]!.round))) return null;
   return trace.map((c): StoredToolCall => {
     if (c.outcome !== "ok") return { name: c.name, round: c.round, outcome: "refused", error: c.said !== undefined && REFUSAL_SENTENCES.has(c.said) ? c.said : UNUSABLE };
+    if (c.name === GENERATE_IMAGE) return { name: c.name, round: c.round, outcome: "ok", input: c.input as DrawingInput };
     const found = c.name === SEARCH_MESSAGES ? { found: isCount(c.found, FOUND_MAX) ? c.found : 0 } : {};
     const pages = c.name === SEARCH_WEB ? { pages: (c.pages ?? []).filter((n) => Number.isSafeInteger(n) && n >= 1).slice(0, PAGES_MAX) } : {};
     // Of what a web search found, only its excerpt.
@@ -263,6 +283,7 @@ export function storedToolCalls(trace: readonly ToolTrace[], refs: RunRefs | nul
 function storedCall(v: unknown): StoredToolCall | null {
   if (!isRecord(v) || typeof v.name !== "string" || !REPLAY_TOOLS.includes(v.name) || !Number.isSafeInteger(v.round) || (v.round as number) < 1 || (v.round as number) > ROUNDS_MAX) return null;
   const { name, round } = v as { name: string; round: number };
+  if (name === GENERATE_IMAGE) return v.outcome === "ok" && isDrawingInput(v.input) ? { name, round, outcome: "ok", input: v.input } : null;
   if (v.outcome === "refused") {
     if (Object.hasOwn(v, "input") || typeof v.error !== "string" || !REFUSAL_SENTENCES.has(v.error)) return null;
     return { name, round, outcome: "refused", error: v.error };
@@ -304,7 +325,7 @@ export function toolCallsOf(value: unknown): StoredToolCall[] | null {
     calls.push(c);
   }
   const asks = asksIn(calls);
-  return asks > 1 || calls.length - asks > CALLS_MAX ? null : calls;
+  return asks > 1 || drawingsIn(calls) > 1 || calls.length - asks > CALLS_MAX ? null : calls;
 }
 
 /**
@@ -424,10 +445,12 @@ function resultOf(c: StoredToolCall, facts: ReplayFacts, real: boolean): unknown
  */
 export function replayOf(toolCalls: unknown, facts: ReplayFacts, offered: ReadonlySet<string>, maxCalls: number, real = false): ReplayRound[] | null {
   const calls = toolCallsOf(toolCalls);
-  if (calls === null || calls.length - asksIn(calls) - sendsIn(calls) - lookupsIn(calls) > maxCalls || !calls.every((c) => offered.has(c.name))) return null;
+  if (calls === null || cappedIn(calls) > maxCalls || !calls.every((c) => offered.has(c.name))) return null;
   const rounds: ReplayRound[] = [];
   let round = 0;
   for (const [index, c] of calls.entries()) {
+    // The call alone cannot establish that the posted drawing is still available.
+    if (c.name === GENERATE_IMAGE) continue;
     if (c.round !== round || rounds.length === 0) {
       rounds.push({ calls: [], results: [] });
       round = c.round;
@@ -440,7 +463,7 @@ export function replayOf(toolCalls: unknown, facts: ReplayFacts, offered: Readon
     rounds[rounds.length - 1]!.calls.push(call);
     rounds[rounds.length - 1]!.results.push(result);
   }
-  return rounds;
+  return rounds.length > 0 ? rounds : null;
 }
 
 /** Where a plan replays: the tools this request offers and the most calls a reply keeps (agents/context.ts `ContextRun.replay`). */
