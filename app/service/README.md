@@ -3351,7 +3351,7 @@ A provider is a person's own account at a model service, which their Agents can 
 Agent cannot be pointed at their provider (400).
 
 **Provider** (owner only): `{"id", "name", "baseUrl", "keyLast4", "endpoints": [{"protocol", "baseUrl", "override"}],
-"models": [{"name", "vision"?, "pdf"?, "reasoning"?, "automaticAbilities", "contextTokens"?, "effectiveContextTokens", "reasoningLevels"?, "reportedLevels"?, "tools"?, "reportedTools"?, "audioIn"?, "videoIn"?, "imageOut"?, "videoOut"?, "audioOut"?, "interface"?, "interfaceBy"?, "via"?, "basis"?, "unavailable"?, "declared"?, "learnedTools"?, "replied"?, "refused"?}]}`.
+"models": [{"name", "vision"?, "pdf"?, "reasoning"?, "automaticAbilities", "contextTokens"?, "effectiveContextTokens", "automaticContextTokens"?, "reasoningLevels"?, "reportedLevels"?, "tools"?, "reportedTools"?, "audioIn"?, "videoIn"?, "imageOut"?, "videoOut"?, "audioOut"?, "interface"?, "interfaceBy"?, "via"?, "basis"?, "unavailable"?, "declared"?, "learnedTools"?, "replied"?, "refused"?}]}`.
 A provider has no `protocol` of its own any more: it has one to four **interfaces** (Interfaces, below). `baseUrl` is its
 main address as the form shows it; `endpoints` are its interfaces in the order `openai_chat`, `openai_responses`,
 `anthropic`, `gemini` (`ENDPOINT_ORDER`, `src/providers/interfaces.ts`), each with the address it is called at and
@@ -3396,7 +3396,8 @@ whether that address is its own (`override`).
   under the same matching rule as 136. Blanks, differing answers and unknowns stay as they were. Down cannot
   recover a coincidentally equal choice. Omit `contextTokens` (1 000–2 000 000) for automatic sizing. Only a number the owner gave
   is stored and returned there. The read-only `effectiveContextTokens` gives that number, else the catalogue hint, else
-  the operator's override or the current quartile. Migration 135 clears every old 16 000 once (its Down restores nothing).
+  the operator's override or the current quartile; beside a number given, the read-only `automaticContextTokens` gives what
+  omitting it would (the form's hint when the owner clears the field). Migration 135 clears every old 16 000 once (its Down restores nothing).
   The listing shows its size until the first edit, leaving the model automatic. Migration 136 clears a number equal
   to that model's own vendored catalogue entry, including the catalogue's usual aliases but never a prefix guess.
   A coincidental choice becomes automatic too: the same size today, following the catalogue from now on. Down cannot

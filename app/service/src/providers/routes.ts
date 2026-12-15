@@ -105,6 +105,8 @@ const modelView = z.object({
   automaticAbilities: z.object({ vision: z.boolean(), pdf: z.boolean(), reasoning: z.boolean() }),
   contextTokens: z.number().optional(),
   effectiveContextTokens: z.number(),
+  /** With `contextTokens`: the size it would have without it (the catalogue's, else the default), for the form's hint. */
+  automaticContextTokens: z.number().optional(),
   reasoningLevels: levelsView.optional(),
   /** Only the model's own levels, never a prefix's. Also shown when the owner has turned reasoning off. */
   reportedLevels: levelsView.optional(),
@@ -249,6 +251,7 @@ const providerOf = (config: Config, p: ProviderRow): z.infer<typeof providerView
         automaticAbilities: { vision, pdf, reasoning },
         contextTokens: m.contextTokens,
         effectiveContextTokens: providerContext(config, m),
+        ...(m.contextTokens === undefined ? {} : { automaticContextTokens: providerContext(config, { name: m.name }) }),
         reasoningLevels: m.reasoningLevels,
         reportedLevels: hints.reasoningLevels,
         tools: m.tools,

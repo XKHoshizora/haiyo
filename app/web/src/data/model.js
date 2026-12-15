@@ -2456,6 +2456,8 @@ export function publicProvider(answer) {
         ...(m.automaticAbilities ? { automaticAbilities: providerAbilities(m.automaticAbilities) } : {}),
         ...(Number.isInteger(m.contextTokens) ? { contextTokens: m.contextTokens } : {}),
         ...(Number.isInteger(m.effectiveContextTokens) ? { effectiveContextTokens: m.effectiveContextTokens } : {}),
+        // With a saved size: what clearing it would give (the service, read only).
+        ...(Number.isInteger(m.automaticContextTokens) ? { automaticContextTokens: m.automaticContextTokens } : {}),
         ...(levels ? { reasoningLevels: levels } : {}),
         // What the catalogue lists for it (the service, read only): what returning to automatic would use.
         ...(reported ? { reportedLevels: reported } : {}),

@@ -873,6 +873,21 @@ describe("the models of a provider", () => {
     expect(app.api.patchProvider).toHaveBeenCalledWith(P1, { models: [{ ...model, contextTokens: 16000 }] });
   });
 
+  it("clearing a saved window previews the size saving will take (the model's own), not the general default", async () => {
+    const model = { name: "plain", vision: false, pdf: false, reasoning: false };
+    const app = await openProviders({ providers: [providerOf(P1, { models: [{ ...model, contextTokens: 16000, effectiveContextTokens: 16000, automaticContextTokens: 200000 }] })] });
+    await click(inRow("我的 OpenAI").getByRole("button", { name: "编辑" }));
+    const row = within(modelRow("plain"));
+    await click(row.getByRole("button", { name: /高级/ }));
+    const field = row.getByLabelText("上下文容量");
+    expect(field.value).toBe("16000");
+    fireEvent.change(field, { target: { value: "" } });
+    expect(modelRow("plain").textContent).toContain("上下文 200,000（自动）");
+    expect(modelRow("plain").textContent).toContain("当前为 200,000");
+    await click(inMain().getByRole("button", { name: "保存" }));
+    expect(app.api.patchProvider).toHaveBeenCalledWith(P1, { models: [model] });
+  });
+
   it("a model's 高级 button says whether its panel is open: 高级 closed, 收起 open, with aria-expanded and its panel", async () => {
     await openProviders();
     await click(inRow("我的 OpenAI").getByRole("button", { name: "编辑" }));

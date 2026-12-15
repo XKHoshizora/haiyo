@@ -285,7 +285,8 @@ const formModel = (m) => ({
   reasoning: m.reasoning,
   automaticAbilities: m.automaticAbilities,
   context: Number.isFinite(m.contextTokens) ? String(m.contextTokens) : "",
-  automatic: m.contextTokens == null ? m.effectiveContextTokens : undefined,
+  // What a blank size gives: the size it has now when none is saved, else what the service says clearing it would give.
+  automatic: m.contextTokens == null ? m.effectiveContextTokens : m.automaticContextTokens,
   levels: modelLevels(m.reasoningLevels),
   reported: modelLevels(m.reportedLevels),
   offRefused: m.offRefused === true,
