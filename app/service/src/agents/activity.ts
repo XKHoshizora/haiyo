@@ -1,9 +1,24 @@
 import { z } from "zod";
 import type { Queryable } from "../db.ts";
+import { LEFT_GROUP_TITLE } from "../memory/passage.ts";
 import { weight } from "../metering/tokens.ts";
 import { attachmentsSql } from "../messages/model.ts";
 import { postingRun } from "../messages/read.ts";
+import { NO_GROUP_TITLE } from "./runtime/prompt.ts";
 import type { AgentRow } from "./store.ts";
+
+// One rule for every projection, including a file in a former room and the actor of a notice. A stay proves the
+// event, never permission to see a later title: as in memory/passage.ts, look for the OWNER's current membership.
+// A principal outlives the Agent. Mask that name even when it was saved at the time of asking (the errand card's
+// fallback in errands/deliver.ts); an older card without saved names can still use a live principal's name.
+const visible = {
+  room: `case when c.id is null or c.id = s.own then null
+              when exists (select 1 from memberships v where v.conversation_id = c.id and v.principal_id = s.owner and v.left_seq is null)
+              then coalesce(nullif(c.title, ''), '${NO_GROUP_TITLE}') else '${LEFT_GROUP_TITLE}' end`,
+  name: (saved = "null") =>
+    `case when p.kind = 'agent' and not exists (select 1 from agents v where v.principal_id = p.id and v.deleted_at is null)
+          then '某人' else coalesce(${saved}, p.display_name) end`,
+};
 
 /**
  * One projection of each kind, for the page, a search and the end of an answer alike. Enumerate the fields here, on the
@@ -20,7 +35,8 @@ const errands = `
   select greatest(e.opened_at, e.ended_at, asked.at, report.at) as at, 'e.' || e.id as key,
          jsonb_strip_nulls(jsonb_build_object(
            'kind', 'errand', 'direction', case when e.initiator_id = s.agent then 'outgoing' else 'incoming' end,
-           'other', p.display_name, 'otherKind', p.kind, 'threadId', e.conversation_id, 'errandId', e.id,
+           'other', ${visible.name("case when e.initiator_id = s.agent then e.target_name else e.initiator_name end")},
+           'otherKind', p.kind, 'threadId', e.conversation_id, 'errandId', e.id,
            'state', case when e.state in ('done', 'ended') then 'over'
                          when e.consulting = case when e.initiator_id = s.agent then 'initiator' else 'target' end then 'waiting'
                          else 'open' end,
@@ -51,7 +67,7 @@ const errands = `
 const talks = `
   select max(m.created_at) as at, 't.' || c.id as key,
          jsonb_build_object('kind', 'talk', 'room', case when f.id is null then 'group' else 'friend' end,
-           'where', coalesce(p.display_name, c.title), 'count', count(*),
+           'where', case when f.id is null then ${visible.room} else ${visible.name()} end, 'count', count(*),
            'unasked', count(*) filter (where case when f.id is not null then r.opener in ('hello', 'start')
                                                   else r.group_cause ->> 'why' in ('adds', 'opening') end)) as fact
     from scope s join messages m on m.sender_id = s.agent and m.created_at > s.since and m.created_at < s.until
@@ -60,14 +76,14 @@ const talks = `
     left join agent_friendships f on f.id = r.friendship_id and s.agent in (f.lo_id, f.hi_id)
     left join principals p on p.id = case when f.lo_id = s.agent then f.hi_id else f.lo_id end
    where m.kind = 'text' and r.errand_id is null and (f.id is not null or r.agent_group_revision is not null)
-   group by c.id, f.id, p.display_name`;
+   group by c.id, f.id, p.id, s.owner, s.own`;
 
 // The joining line is the FIRST visible message of the stay; the leaving line is its last. The actor of the
 // notice, not the creator of the room or the owner of the Agent, tells us who did it. A departed Agent still
 // knows that it left. No reading of the rest of the room (including anything said since) is needed.
 const groups = `
   select m.created_at as at, 'g.' || m.id as key,
-         jsonb_build_object('kind', 'group', 'where', c.title, 'by', p.display_name,
+         jsonb_build_object('kind', 'group', 'where', ${visible.room}, 'by', ${visible.name()},
            'action', case m.body ->> 'event' when 'member_joined' then 'joined' when 'agent_pulled' then 'pulled'
                          when 'member_left' then 'left' when 'member_removed' then 'removed' end) as fact
     from scope s join memberships ms on ms.principal_id = s.agent and ms.role = 'speaker'
@@ -83,14 +99,14 @@ const groups = `
 const made = `
   select i.closed_at as at, 'p.' || i.id as key,
          jsonb_build_object('kind', 'made', 'action', 'picture', 'room', case when c.id = s.own then 'own' else c.type end,
-                            'where', c.title, 'for', p.display_name) as fact
+                            'where', ${visible.room}, 'for', ${visible.name()}) as fact
     from scope s join image_generations i on i.agent_id = s.agent and i.owner_id = s.owner
     join conversations c on c.id = i.conversation_id join principals p on p.id = i.requester_id
    where i.state = 'captured' and i.closed_at > s.since and i.closed_at < s.until
   union all
   select m.created_at as at, 'f.' || m.id || '.' || a.n as key,
          jsonb_build_object('kind', 'made', 'action', 'file', 'room', case when c.id = s.own then 'own' else c.type end,
-                            'where', c.title, 'for', p.display_name, 'file', a.file ->> 'name') as fact
+                            'where', ${visible.room}, 'for', ${visible.name()}, 'file', a.file ->> 'name') as fact
     from scope s join messages m on m.sender_id = s.agent and m.created_at > s.since and m.created_at < s.until
     join agent_runs r on ${postingRun("m", "r")} and m.client_txn = r.id::text
     join conversations c on c.id = m.conversation_id
@@ -105,7 +121,7 @@ const made = `
 const memory = `
   select coalesce(h.resolved_at, h.created_at) as at, 'm.' || h.id || '.' || x.n as key,
          jsonb_strip_nulls(jsonb_build_object('kind', 'memory', 'operation', op ->> 'op', 'book', op ->> 'kind',
-           'room', case when c.id = s.own then 'own' else c.type end, 'where', c.title)) as fact
+           'room', case when c.id = s.own then 'own' else c.type end, 'where', ${visible.room})) as fact
     from scope s join memory_changes h on h.agent_id = s.agent and h.owner_id = s.owner
     left join conversations c on c.id = h.conversation_id
     cross join lateral jsonb_array_elements(h.ops) with ordinality as x(op, n)

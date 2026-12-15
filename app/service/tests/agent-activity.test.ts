@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { LEFT_GROUP_TITLE } from "../src/memory/passage.ts";
 import { runTool, type RunScope, type ToolDeps } from "../src/agents/tools/index.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import { api, signUp } from "./helpers/actors.ts";
@@ -166,6 +167,9 @@ describe("what an Agent did", () => {
     expect(talks[1].count).toBe(2);
     expect(talks[1].unasked).toBe(1);
     expect(JSON.stringify(talks).includes("PRIVATE_")).toBe(false);
+    await db.query("update agents set deleted_at = now() where principal_id = $1", [x]);
+    const masked = (await api(app, b, "GET", page(y))).json.items.filter((r: Row) => r.room === "friend" || r.kind === "errand");
+    expect(masked.filter((r: Row) => (r.other ?? r.where) === "某人").length).toBe(2);
   });
 
   it.each(["group", "agent_social"])("matches each stay in %s to its own join, pull, leave and removal notices and their actors", async (type) => {
@@ -190,6 +194,55 @@ describe("what an Agent did", () => {
     expect(items.map((r: Row) => r.action)).toEqual(["removed", "pulled", "left", "joined"]);
     expect(items[0].by !== items[2].by && items[1].by === items[0].by).toBe(true);
     expect(JSON.stringify(items).includes("PRIVATE_")).toBe(false);
+  });
+
+  it("uses the owner's current stay for every room title and masks the same departed Agent in every role", async () => {
+    const { a, b, x, y } = await visit(false);
+    const id = await room(a.id);
+    await db.query(
+      `insert into memberships (conversation_id, principal_id, role, joined_seq, left_seq)
+       values ($1, $2, 'speaker', 0, 5), ($1, $3, 'speaker', 0, 5)`, [id, y, b.id],
+    );
+    await db.query(
+      `insert into messages (conversation_id, seq, sender_id, kind, body)
+       values ($1, 1, $2, 'system', jsonb_build_object('event', 'agent_pulled', 'agentId', $3::text))`, [id, x, y],
+    );
+    await db.query(
+      `with r as (insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, caller_id, agent_group_revision)
+                  values ('reply', $1, $2, $3, 'done', $4, 1) returning id)
+       insert into messages (conversation_id, seq, sender_id, kind, body, client_txn)
+       select $1, 2, $2, 'text', '{"attachment":{"inline":false,"id":"a","size":1,"name":"doc.txt"}}', id::text from r`, [id, y, b.id, x],
+    );
+    await db.query(
+      `insert into image_generations (owner_id, agent_id, conversation_id, trigger_seq, requester_id, state, model, price_version, reserved_micro, subject, closed_at)
+       values ($1, $2, $3, 1, $4, 'captured', 'm', '1', 0, '', now())`, [b.id, y, id, x],
+    );
+    await db.query(
+      `insert into memory_changes (owner_id, agent_id, conversation_id, status, ops)
+       values ($1, $2, $3, 'applied', '[{"op":"add","kind":"self"}]')`, [b.id, y, id],
+    );
+    await db.query("update agents set deleted_at = now() where principal_id = $1", [x]);
+    await db.query("update conversations set title = 'PRIVATE_ROOM' where id = $1", [id]);
+    const items = async (): Promise<Row[]> => (await api(app, b, "GET", page(y))).json.items;
+    const hidden = await items();
+    expect(hidden.map((r) => r.kind).sort()).toEqual(["group", "made", "made", "memory", "talk"]);
+    expect(hidden.every((r) => r.where === LEFT_GROUP_TITLE)).toBe(true);
+    expect(hidden.filter((r) => (r.by ?? r.for) === "某人").length).toBe(3);
+    // The Agent has not rejoined. The title nevertheless belongs on its owner's page once the owner is back.
+    await db.query("insert into memberships (conversation_id, principal_id, role, joined_seq) values ($1, $2, 'observer', 6)", [id, b.id]);
+    expect((await items()).every((r) => r.where === "PRIVATE_ROOM")).toBe(true);
+  });
+
+  it("uses the names on the two errand cards and hides a deleted Agent even when a name was saved", async () => {
+    const { a, b, x, y, errand } = await visit();
+    await db.query(
+      `update errands set owner_name = 'a', target_owner_name = 'b', initiator_name = 'x', target_name = 'y' where id = $1`,
+      [errand.id],
+    );
+    const other = async (owner: typeof a, id: string) => (await api(app, owner, "GET", page(id))).json.items[0].other;
+    expect(await other(a, x) === "y" && await other(b, y) === "x").toBe(true);
+    await db.query("update agents set deleted_at = now() where principal_id = $1", [y]);
+    expect(await other(a, x) === "某人").toBe(true);
   });
 
   it("only shows captured pictures and files posted with a final by visible name, never the picture subject or file contents", async () => {
