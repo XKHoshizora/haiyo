@@ -37,8 +37,8 @@ export interface CommandServices {
   siteKeys?: SiteKeys;
   testSiteKey?: SiteKeyTester;
   /**
-   * 站点模型 (src/site-models.ts): after a committed `siteModel.set` / `siteModel.clear`, the running app's list rebuilt from what is
-   * committed (`publishSiteModels`). Absent — `dispatch` driven alone —, nothing in this process is told.
+   * 模型与功能 and 供应商 (src/site-config.ts): after a committed change of the site's models or connections, the running app's list
+   * rebuilt from what is committed (`publishSite`). Absent — `dispatch` driven alone —, nothing in this process is told.
    */
   siteModels?: { publish(): Promise<unknown> };
 }

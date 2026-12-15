@@ -25,6 +25,19 @@ export const isSiteKeySlot = (s: string): boolean => s.length <= SITE_KEY_SLOT_M
 /** The slot of the chat-model key read from the variable `apiKeyEnv`. */
 export const chatModelSlot = (apiKeyEnv: string): string => `chat_models:${apiKeyEnv}`;
 
+/**
+ * The slot of a vendor connected on 供应商 (docs/design/2026-12-16-admin-models-and-services.md, src/site-config.ts): `connection:<its id>`.
+ * Its key has no deployment variable to fall back to, and it is no use of 外部服务: `isSiteKeySlot` does not take it, so `secret.set`
+ * never writes one.
+ */
+export const connectionSlot = (connectionId: string): string => `connection:${connectionId}`;
+const CONNECTION_SHAPE = /^connection:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** Whether `s` is the slot of a connection (`connectionSlot`). */
+export const isConnectionSlot = (s: string): boolean => CONNECTION_SHAPE.test(s);
+
+/** The slot a site model's key is kept under: its connection's (`keySlot`), else its deployment variable's (`chatModelSlot`). */
+export const siteModelSlot = (m: { keySlot?: string; apiKeyEnv?: string }): string => m.keySlot ?? chatModelSlot(m.apiKeyEnv ?? "");
+
 /** The slot of each judgement channel, in the channels' order (see the head). An address that is none gives an id that is no slot. */
 export function judgeSlots(channels: ReadonlyArray<{ url: string }>): string[] {
   const seen = new Map<string, number>();

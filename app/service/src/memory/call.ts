@@ -25,11 +25,13 @@ import { getMemoryModel, type MemoryModelChoice } from "./store.ts";
  */
 
 /**
- * The site model memory calls use: `MEMORY.model` when it names a site model, else the free-tier site model that costs
- * least per token (input plus output price; the lowest id among equals), else null.
+ * The site model memory calls use: the one the back office pinned for this job (`siteJobs.memory`, src/site-config.ts: pinned at its
+ * first publication to what was used then, and changed only there), else `MEMORY.model` — the deployment's starting value — when it
+ * names a site model, else the free-tier site model that costs least per token (input plus output price; the lowest id among equals),
+ * else null.
  */
-export function memoryModel(config: Pick<Config, "siteModels" | "memory">): SiteModel | null {
-  const named = config.memory.model;
+export function memoryModel(config: Pick<Config, "siteModels" | "memory" | "siteJobs">): SiteModel | null {
+  const named = config.siteJobs?.memory ?? config.memory.model;
   if (named !== null) {
     const site = config.siteModels.find((m) => m.id === named);
     if (site) return site;

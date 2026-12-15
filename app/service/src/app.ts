@@ -33,7 +33,7 @@ import { announceEnded, leaveGroupsOfDeleted } from "./agents/group-leave.ts";
 import { endMemoryCalls } from "./memory/call.ts";
 import { startNoteJudge, type NoteJudge } from "./memory/judge.ts";
 import { runSummary } from "./agents/summary/job.ts";
-import { createLookWriter, type LookWriter } from "./agents/look-writer.ts";
+import { createLookWriter, lookWriterModel, type LookWriter } from "./agents/look-writer.ts";
 import { listenLookChanges } from "./agents/look-signal.ts";
 import pg from "pg";
 import { runDigestJob } from "./memory/digest.ts";
@@ -97,7 +97,8 @@ import { appOriginCheck } from "./origin.ts";
 import { applyConnectTuning } from "./net-tuning.ts";
 import { createSiteKeyTester, type SiteKeyTester } from "./site-key-test.ts";
 import { createSiteKeys, keyNow, MAIL_KEY_VARIABLE, siteKey, useVariableKey, type SiteKeys, type WithSiteKeys } from "./site-keys.ts";
-import { markSiteEffortRefused, publishSiteModels } from "./site-models.ts";
+import { publishSite } from "./site-config.ts";
+import { markSiteEffortRefused } from "./site-models.ts";
 import { createSlots, type Slots } from "./slots.ts";
 import type { Hub } from "./sync/hub.ts";
 import { registerSync } from "./sync/routes.ts";
@@ -632,11 +633,11 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     siteKeys,
     pictureLedger: () => agentPort.ledger,
   };
-  // 站点模型 (src/site-models.ts): the back office's changes per model over the deployment's SITE_MODELS, read once here — a schema
-  // without the table yet reads as none —; from then on each committed change rebuilds this list. What could not be read is said once
-  // the app's log is there (below).
+  // 模型与功能 and 供应商 (src/site-config.ts): what the back office says of the deployment's SITE_MODELS, the models it added and the
+  // jobs it pinned, read once here — a schema without the tables yet reads as none —; from then on each committed change rebuilds this
+  // list. What could not be read is said once the app's log is there (below); it never stops the start.
   const unreadModels: Array<[Record<string, unknown>, string]> = [];
-  await publishSiteModels(db, config, { warn: (details, msg) => void unreadModels.push([details, msg]) }).catch(async (err: unknown) => {
+  await publishSite(db, config, { warn: (details, msg) => void unreadModels.push([details, msg]) }).catch(async (err: unknown) => {
     if (ownsDb) await db.close().catch(() => {});
     throw err;
   });
@@ -738,6 +739,11 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   app.setSerializerCompiler(serializerCompiler);
   registerErrorHandling(app);
   for (const [details, msg] of unreadModels) app.log.warn(details, msg);
+  // A look writer the deployment names that is no site model with vision (docs/design/2026-12-16-admin-models-and-services.md, After
+  // review 6): only its starting value — said once, and no description is written until 模型与功能 names one. It no longer stops the start.
+  if (config.siteJobs?.look === undefined && config.look.model !== null && lookWriterModel(config) === null) {
+    app.log.warn({ metric: "look_model_missing" }, "LOOK.model names no site model with vision; no description is written until the back office names one");
+  }
   // A site model's, the judgement model's, the mail's or push's key that is nowhere — not in the back office, not in its variable — no
   // longer stops the start (config.ts `checkKeyVariable`, `mailSettings`): said once here, by its name; such a model is not there to
   // call, mail waits in the outbox, and nothing is pushed, until a key is set.

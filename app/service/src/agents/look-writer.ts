@@ -9,7 +9,7 @@ import { ModelError, type ModelCall, type ModelGateway } from "../models/gateway
 import { resolveModel } from "../models/resolve.ts";
 import { disabledSql } from "../principals/active.ts";
 import { hasVisibleText } from "../schemas.ts";
-import { chatModelSlot, siteKey, type WithSiteKeys } from "../site-keys.ts";
+import { siteKey, siteModelSlot, type WithSiteKeys } from "../site-keys.ts";
 import { LOOK_MIME, readLookFile } from "./look-store.ts";
 import { draftText } from "./persona.ts";
 
@@ -37,11 +37,14 @@ const LOST_MARGIN_MS = 60_000;
 const POLL_MS = 60_000;
 
 /**
- * The site model that writes descriptions: `LOOK.model` (start-up refuses one that is no site model with `vision: true`), else the
- * free-tier site model that sees images and costs least per token (input plus output price; the lowest id among equals), else null.
+ * The site model that writes descriptions: the one the back office pinned for this job (`siteJobs.look`, src/site-config.ts: pinned at its
+ * first publication to what was used then, and changed only there), else `LOOK.model` — the deployment's starting value; one that is no
+ * site model with `vision: true` writes nothing (app.ts says so once at start; it no longer stops the start) —, else the free-tier site
+ * model that sees images and costs least per token (input plus output price; the lowest id among equals), else null.
  */
-export function lookWriterModel(config: Pick<Config, "siteModels" | "look">): SiteModel | null {
-  if (config.look.model !== null) return config.siteModels.find((m) => m.id === config.look.model && m.vision) ?? null;
+export function lookWriterModel(config: Pick<Config, "siteModels" | "look" | "siteJobs">): SiteModel | null {
+  const named = config.siteJobs?.look ?? config.look.model;
+  if (named !== null) return config.siteModels.find((m) => m.id === named && m.vision) ?? null;
   let cheapest: SiteModel | null = null;
   for (const m of config.siteModels) {
     if (m.tier !== "free" || !m.vision) continue;
@@ -53,9 +56,9 @@ export function lookWriterModel(config: Pick<Config, "siteModels" | "look">): Si
 }
 
 /** Whether a description can be written now: a writer model that has a key (src/site-keys.ts `siteKey`, read now, as a call reads it). */
-export function lookWriterReady(config: Pick<Config, "siteModels" | "look"> & WithSiteKeys): boolean {
+export function lookWriterReady(config: Pick<Config, "siteModels" | "look" | "siteJobs"> & WithSiteKeys): boolean {
   const m = lookWriterModel(config);
-  return m !== null && siteKey(config, chatModelSlot(m.apiKeyEnv)) !== null;
+  return m !== null && siteKey(config, siteModelSlot(m)) !== null;
 }
 
 /**

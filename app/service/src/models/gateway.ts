@@ -111,8 +111,8 @@ export interface ModelCall {
   /**
    * A provider model's call: the origins its saved key was entered for (design 2026-12-04 §2, §12). Every request of the call is
    * held to them on its final url as it is dispatched (providers/interfaces.ts `keyMaySend`): one on another origin is refused
-   * `address_not_allowed` and nothing is sent. (No redirect is ever followed: providers/guard.ts.) Absent (a site model: the
-   * operator's key): not held to any.
+   * `address_not_allowed` and nothing is sent. (No redirect is ever followed: providers/guard.ts.) A site model's call carries its
+   * address's origin (models/resolve.ts `siteKeyOrigins`). Absent (a call made without one: a key test, a script): not held to any.
    */
   keyOrigins?: readonly string[];
   model: string;

@@ -428,7 +428,6 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `POST /api/admin/commands/:name` | The dispatcher (below): `{operationId, input, reasonCategory, caseRef?}` → `{receipt, replayed, once?}` or `{error, message?, …}` |
 | `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below), as a read (below) |
 | `GET /api/admin/secrets` | `site.secrets`: one row per use the configuration makes of an outside key (Outside services, below) → `{secrets: [{slot, purpose, ordinal, source, last4, updatedAt, sharedWith}]}`; never a key, no field for a variable's name |
-| `GET /api/admin/site-models` | `site.models`: one row per deployment model (站点模型, below) → `{models: [{id, label, tier, inputMicroPerToken, outputMicroPerToken, shelf, deployed, entry}]}`; never a route |
 | `GET /api/admin/people` `?email=` \| `?handle=` \| `?id=` | `people.read`: an exact lookup by exactly one of them (a person, never an Agent) → `{people: [{id, handle, disabled}]}`; audited with its count only |
 | `GET /api/admin/people/:id` | `people.read`: the person page's summary (below); opening it is audited with the person's id |
 | `GET /api/admin/people/:id/ledger` `?before&limit` | `people.read`: 点数流水, newest first, by pages (`limit` 50, at most 100) → `{rows, next}` |
@@ -657,22 +656,21 @@ at each send and holds one numbered credential at a time (Push notifications).
   pair and one request to each of Apple's hosts for a device token that cannot exist (a silent push, kept by nobody) — a
   403 on either is `refused`, no answer `unreachable`, anything else `not_refused`. It stores nothing but its audit row. The command holds its transaction for the call, at most 20 seconds.
 
-站点模型 (`docs/design/2026-12-10-admin-site-models-and-prices.md`, revision 2; `src/site-models.ts`): the list of models the site
-uses is `SITE_MODELS` — the models and their routes, which only the deployment changes — with the back office's entry per model
-id applied: `label`, `tier`, `inputMicroPerToken`, `outputMicroPerToken`, `shelf` `on` | `off`. One row of `site_settings`
-(`site_model_overrides`, migration 124) holds the entries; a model with none is the deployment's. 下架 (`shelf: "off"`) leaves a
-model out of `GET /api/models` and refuses it as a NEW choice (an Agent created or switched to it, a memory model chosen anew);
-an Agent already on it — its model sent back unchanged — and everything that calls a model go on as before.
-- `GET /api/admin/site-models` (`site.models`): one row per deployment model, in its order — `id`, the values in effect, the
-  deployment's own (`deployed`) and the entry (`entry`, null when none). Never a route. The stored entries are read first and
-  the running list rebuilt from them.
-- `siteModel.set` `{id, expected, fields}` and `siteModel.clear` `{id, expected}` (`site.models`, `money`: a proof for exactly
-  it): `expected` is the model's entry as the page opened it (null: none) — another one committed since refuses 409
-  `site_model_changed` (「别人刚改过，请重新打开」) and changes nothing; a model the deployment has not, 400
-  `site_model_unknown`. Writers take one advisory lock on the setting's name (also while it has no row). `result`:
-  `{id, ref, changes: [{field, before, after}], entry}` (clear: `hadEntry` in place of `entry`); audit target `ref`
-  (`model:<id, other characters as ->:<8 hex of its SHA-256>`), field `{changed}`. After the commit the running list is
-  rebuilt from what is committed (one replica).
+模型与功能 and 供应商 (`docs/design/2026-12-16-admin-models-and-services.md`, slice 1, with its "After review"; `src/site-config.ts`):
+the list of models the site uses is the deployment's `SITE_MODELS`, then what the back office says of them and the models it
+added from vendors it connected — read from the LAST row of `site_versions` (append-only, migration 153: `{models: [{id, …entry}],
+jobs: {memory?, look?}}`) and `site_connections`. An entry of a deployment's model may change its `label`, `tier`, its two prices
+(only as 站点模型 left them: version 1, copied from `site_settings` `site_model_overrides` by 153) and whom it is offered to
+(`audience`: everybody, `me` — the operator's own account alone —, or `no_new`); an entry with a `route` is a model of a
+connection (its connection and upstream name, with the window, output limit, abilities and prices copied when it was saved).
+Each entry is checked alone (one that cannot be read, or whose connection is gone, gives way to the deployment's model); the
+jobs name the models memory and look descriptions use — pinned at the first publication to what they used, else `MEMORY.model`
+/ `LOOK.model`, which are only the deployment's starting value (a `LOOK.model` that is no site model with vision is one log
+line, never a refusal to start). With both tables empty the list is exactly the deployment's (tests/site-config-golden.test.ts).
+A model offered to no new people, or only to someone else, is left out of that person's `GET /api/models` (listed in
+`offShelfModels`) and refused as a NEW choice; an Agent already on it goes on. A connection's key is a row of `site_secrets` under
+`connection:<id>` (no variable answers for it); a moved-in route keeps its slot `chat_models:<variable>`. Every site model's call
+carries its address's origin as `keyOrigins`.
 
 **Reads** (task B2, `src/admin/reads/`): each read checks its one permission and runs as a function of declared columns in
 a read-only transaction under `SEARCH_STATEMENT_TIMEOUT_MS` (past it: 503 `busy`), holding one of the admin reads' two

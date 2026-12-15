@@ -5,6 +5,7 @@ import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import { handleOf } from "../principals/store.ts";
 import { providerAbilities, providerContext, providerRoute, siteLevels } from "../models/resolve.ts";
+import { offeredTo } from "../site-models.ts";
 import { lockProviderModels } from "../providers/store.ts";
 import { dropLook } from "./look-store.ts";
 import { forgetSummaries } from "./summary/store.ts";
@@ -314,7 +315,8 @@ export async function countLiveAgents(q: Queryable, ownerId: string): Promise<nu
  * a level sent back UNCHANGED for an Agent whose model is unchanged (`saved`) is accepted as it stands — the Agent's own when the
  * model's own list has it (`max` there: it runs as `xhigh`), a level for others always (they were not held to the model before).
  *
- * A site model taken off the shelf in the back office (下架, src/site-models.ts) is no NEW choice; `kept` — the caller's word that
+ * A site model the back office offers to no new people, or only to someone else (src/site-config.ts: 不给新的人选, 先只给我自己试), is no
+ * NEW choice for the owner; `kept` — the caller's word that
  * `model` is the one already saved there (an Agent's model sent back unchanged, the memory model as it is, a persona draft for the form
  * of the caller's Agent that uses it: persona.ts `usedBy`) — accepts it as it stands: what uses it goes on.
  */
@@ -331,7 +333,7 @@ export async function assertModelChoice(
   let offered: ReasoningLevel[];
   if (model.source === "site") {
     const site = config.siteModels.find((m) => m.id === model.id);
-    if (!site || (site.offShelf === true && !kept)) throw new AppError(400, "invalid_request");
+    if (!site || (!offeredTo(site, ownerId) && !kept)) throw new AppError(400, "invalid_request");
     listed = site.reasoning;
     offered = siteLevels(site);
   } else {

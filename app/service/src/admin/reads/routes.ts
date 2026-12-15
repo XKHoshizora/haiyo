@@ -8,7 +8,6 @@ import { PUSH_SLOT } from "../../push/credential.ts";
 import type { PushEnv } from "../../push/devices.ts";
 import { positiveIntString } from "../../schemas.ts";
 import { SITE_KEY_PURPOSES } from "../../site-keys.ts";
-import { deployedOf, entryOf, fieldsOf, holdShapeOf, publishSiteModels, withOverrides } from "../../site-models.ts";
 import { createSlots, withSlot } from "../../slots.ts";
 import { reconcile, witness, writeAudit, type FieldValue } from "../audit.ts";
 import type { OperatorAuth } from "../auth.ts";
@@ -197,56 +196,6 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
     },
   );
 
-  // 站点模型 (docs/design/2026-12-10-admin-site-models-and-prices.md, revision 2): one row per model of the deployment, in its order —
-  // the values in effect (name, 免费/付费, the two prices in micro-points per token = points per million tokens, 上架/下架), the
-  // deployment's own, and the back office's entry for it (null: none; what a change sends back as `expected`). Never a route (address,
-  // upstream name, key). `site.models` (the owner's); the stored entries are read first and the app's list rebuilt from them, so the page
-  // shows what is committed now; no audit row (settings, nothing of a person).
-  const fieldsView = z.object({
-    label: z.string(),
-    tier: z.enum(["free", "paid"]),
-    inputMicroPerToken: z.number().int(),
-    outputMicroPerToken: z.number().int(),
-    shelf: z.enum(["on", "off"]),
-  });
-  typed.get(
-    "/api/admin/site-models",
-    {
-      config: surface,
-      schema: {
-        params: z.object({}),
-        querystring: z.strictObject({}),
-        response: {
-          200: z.object({
-            models: z.array(
-              fieldsView.extend({
-                id: z.string(),
-                deployed: fieldsView,
-                entry: fieldsView.partial().nullable(),
-                // What its largest hold is made of (`holdShapeOf`): the dialog checks a price as the command does (`pricesFit`).
-                hold: z.object({ inputTokens: z.number().int(), outputTokens: z.number().int(), calls: z.number().int() }),
-              }),
-            ),
-          }),
-        },
-      },
-    },
-    async (req, reply) => {
-      const s = await allowed(req, "site.models");
-      const overrides = await withSlot(slots, s.operatorId, () => publishSiteModels(db, config, app.log));
-      void reply.header("cache-control", "no-store");
-      const deployed = deployedOf(config.siteModels);
-      return {
-        models: withOverrides(deployed, overrides).map((m, i) => ({
-          id: m.id,
-          ...fieldsOf(m),
-          deployed: fieldsOf(deployed[i]!),
-          entry: entryOf(overrides, m.id),
-          hold: holdShapeOf(deployed[i]!),
-        })),
-      };
-    },
-  );
   /** The environments the site has phones in (push's row: see above). */
   function pushPhones(s: OperatorSession): Promise<PushEnv[]> {
     return read(s, async (t) =>

@@ -11,7 +11,7 @@ import { perPrincipalLimit } from "../limits.ts";
 import { OWN_KEY_NOMINAL_MICRO, othersReplyCeilingMicro } from "../metering/others.ts";
 import { abilitiesOf, abilitiesView, modelHints, type Abilities } from "../providers/hints.ts";
 import { requirePrincipal } from "../session.ts";
-import { onShelf } from "../site-models.ts";
+import { offeredTo } from "../site-models.ts";
 import { providerDefaultContext, siteAudio, siteLevels } from "./resolve.ts";
 
 const { reportedTools: _reportedTools, ...siteMediaView } = abilitiesView;
@@ -137,9 +137,10 @@ export function registerModelRoutes(app: FastifyInstance): void {
         ...siteMedia(m),
       });
       return {
-        // (A model taken off the shelf in the back office is no new choice: listed apart. Agents that use it go on: src/site-models.ts.)
-        siteModels: config.siteModels.filter(onShelf).map(view),
-        offShelfModels: config.siteModels.filter((m) => !onShelf(m)).map(view),
+        // (A model the back office offers to no new people, or only to someone else, is no new choice for this person: listed apart.
+        // Agents that use it go on: src/site-config.ts.)
+        siteModels: config.siteModels.filter((m) => offeredTo(m, me.id)).map(view),
+        offShelfModels: config.siteModels.filter((m) => !offeredTo(m, me.id)).map(view),
         othersOwnKeyPoints: formatPoints(OWN_KEY_NOMINAL_MICRO),
         providerDefaults: { contextTokens: providerDefaultContext(config), maxOutputTokens: config.providerDefaultMaxOutputTokens },
         proactiveAvailable: config.judge !== null,

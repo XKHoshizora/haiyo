@@ -154,6 +154,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "131's Down drops agent_runs.group_look_shown: whether an answer being written in a group was shown the look. A run in flight at that moment is prepared again by the next worker, which decides afresh; nothing said or charged changes. It must be undone before 130.",
   "132_group_seats":
     "132's Down drops memberships.seat_version and attention_after_seq. A change of seat and where counting began are forgotten. Roles, stays and read markers remain. It must be undone before 131.",
+  "153_site_connections":
+    "153's Down drops site_connections and site_versions: every vendor connected on 供应商 and every change made on 模型与功能 since 153 is lost, and the keys kept under those connections' own slots are deleted. The site goes back to the deployment's SITE_MODELS with the 站点模型 changes of 124. Agents on a model that came from the back office have no model until their owner picks one. Stop the service first. It must be undone before 146.",
   "146_reply_follow_up":
     "146's Down drops the link from a follow-up to the reply that announced the action. Both runs and their messages remain. Finish queued and running follow-ups and stop the service first. It must be undone before 145.",
   "145_site_effort_refusals":
