@@ -53,6 +53,22 @@ In a group: 「朵朵，每晚九点提醒大家打卡，周日发统计」.
 - **Cost:** a weather report is about 15 (13 of it the Exa search), or about 2 with the cheaper engine already built. Without points it is skipped and the list says so.
 - **Worst case:** it goes on for months in a room nobody reads. **Protection:** when several in a row go unread, she stops and says so. Products handle this by expiry date (Kimi: a daily task ends after 7 days by default) or a cap on active tasks (ChatGPT free: 3); neither is needed here.
 
+#### Step 2 as built (2026-12-16)
+
+**Understanding the time.** One tool, `timer` (`agents/timers/`): `set`, `list`, `change`, `stop`. A shape is closed and plain: `once` (a date and a clock time, or `in_minutes` for 「20 分钟后」), `daily`, `weekly` (days 1–7), `monthly` (a day 1–31), each with one clock time. The server turns it into the next moment in the **owner's** zone (`accounts/zone.ts`): a clock time that does not exist on a spring-forward night moves on by the gap, one that happens twice is the first, day 31 is the month's last day where there is none. The tool answers with the real next moment in words (「12月21日 周一 8:00」) and the present one, so what she says is true. A `once` already past is not set: she is told `past` and says so herself. A vague 「早上」: the description tells her to pick a sensible clock time and say it; the line shows it with 改. **The shortest step is a day per timer** (several a day are several timers). Each firing is a whole reply with the room's tools: about 0.3 points on the free model, about 6 on a better one, 13 more with a search. Every ten minutes would be 144 replies a day, the whole free allowance before any search. Nobody meets this as a rule: the shape cannot say it, and she offers fixed times in her own words.
+
+**Who.** Offered in her owner's chat and in groups (never in a social chat, a friend chat, an errand, or a timed reply itself). It acts only for words her owner typed (`ownerCallOf`); anyone else's request is answered `owner_only`, and she says so in her own words. In a group anyone may tap 停掉 on the line; 改 and 继续 are the owner's. From her owner's chat she sees all her timers; in a group only that group's.
+
+**At the hour** (a worker shaped like the friends' one, every 15 s; one transaction per timer under the conversation's row, the Agent's, then the timer's): an ordinary queued reply, `triggered_by = 'timed'`, lane `own`, caller the owner, no call, carrying the fact (`agent_runs.timed`). Paused: skipped quietly, the list says so. Deleted, removed from the group, group gone: the timer stops. No model: skipped, the list says so. No points: admission refuses, the run ends quietly (cancelled), the list says 「点数不够，没做」. Down for an hour: it fires once, late; the next moment is counted from now. Two processes: the row lock and a second look at `next_at` in the transaction that queues the run. A reply under way there: it stays due and goes after, as anything else waits. Memory off: nothing differs; the timer keeps the owner's sentence itself.
+
+**Unread.** In the owner's own chat, when this timer's last three answers are all past the owner's read marker, the next firing is told to stop and say so once; the timer pauses, and the line under that answer offers 继续. Groups have no such rule: anyone there can stop it.
+
+**What people see.** Under the answer that set it, and under each timed answer while it runs: 「每周一 8:00 · 这周的天气　［改］［停掉］」. A timed answer carries the small mark 「定时」 by its time and rings as any message of that chat (its alert seats are an ordinary message's). 改 is one time field in place, applied at once; no dialog. The Agent's page has 「到点做的事」 beside 「最近做了什么」 (what, where, next, 改, 停掉 / 继续, why the last one did not run), and activity counts timed answers per timer.
+
+**Spending.** The owner's ordinary reply, charged and limited as one; nothing extra shown. The only cap is far and silent: 100 timers on at once per Agent (the worker reads each one; nobody needs more), answered `full` to her.
+
+**History.** Her timed reply ends with the fact, in the system's voice: the owner said 「…」 on that day, and now (the time) it has come; do it, without explaining it is timed or greeting each time. Later replies see the same short fact before each timed answer. Never as if the owner had just written.
+
 ### Step 3 · Ask around, bring back one answer — M ★
 
 > **小周** 朵朵，问问小林、阿哲、美纪周末哪天能去爬山，定下来告诉我
