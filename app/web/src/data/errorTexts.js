@@ -653,6 +653,7 @@ export const noModelList = (error) =>
 export const MODEL_GONE = Object.freeze({ tag: "模型不可用", action: "换一个模型", sentence: "这个模型不可用，换一个模型。" });
 
 const RUN_FAILED = {
+  picture_not_made: "这次没有画出图片。",
   provider_rejected: "供应商拒绝了密钥，这次没有回复。请到设置里检查密钥。",
   provider_unavailable: "暂时连不上模型服务，这次没有回复。可以重试。",
   address_not_allowed: "模型的接口地址不被允许，这次没有回复。请到设置里检查地址。",

@@ -1,7 +1,7 @@
 import { estimateTokens } from "../../metering/tokens.ts";
 import { stripUnsafeText } from "../../schemas.ts";
 import { TokenHold } from "../tools/refs.ts";
-import { withoutDeliveryLabels } from "./deliveries.ts";
+import { deliveryStart, withoutDeliveryLabels } from "./deliveries.ts";
 import type { Delta } from "./port.ts";
 
 /** At most one delta push per this many milliseconds. */
@@ -12,9 +12,8 @@ export const DELTA_INTERVAL_MS = 50;
  * reply's text, nothing more of that text is pushed: tags never reach a `delta`, and the rest arrives with the stored
  * message, which has the block taken out.
  */
-// A typed delivery label can be split even between the bracket and the first character. Once a possible label
-// starts, leave the rest for the post, as for a proposal: this whole draft may yet be replaced. The post has the
-// complete text and can distinguish an ordinary upload's label from one claiming the Agent attached something.
+// A typed delivery label can be split even between the bracket and the first character. Its opening
+// words alone only ask us to wait for the next piece (`deliveryStart`); a real label can cost the draft.
 const HELD_STARTS = ["<af-", "[图片", "[你发的文件"];
 const LONGEST_START = Math.max(...HELD_STARTS.map((s) => s.length));
 
@@ -45,7 +44,7 @@ const isHighSurrogate = (code: number): boolean => code >= 0xd800 && code <= 0xd
 export class ReplyStream {
   text = "";
   reasoning = "";
-  private pending: Required<Delta> = { text: "", reasoning: "" };
+  private pending = { text: "", reasoning: "" };
   private timer: NodeJS.Timeout | null = null;
   private lastSent = Number.NEGATIVE_INFINITY;
   /** The text as cleaned, piece by piece (what the pushes are cut from). */
@@ -54,7 +53,6 @@ export class ReplyStream {
   private released = 0;
   /** A block has begun: no more text is pushed. */
   private held = false;
-  private checkingLabel = false;
   /** A high surrogate a piece ended with: kept for the next piece, so a pair split across pieces is not cleaned away. */
   private carry = { text: "", reasoning: "" };
   /** What of the text, and of the reasoning, may still become a token: held back (none without `holdTokens`). */
@@ -105,20 +103,24 @@ export class ReplyStream {
 
   /** `text` (cleaned, without tokens) joins what is shown, which is released up to a block's start (or what may begin one). */
   private show(text: string): void {
-    // Searched from just before what was released: a start that straddles two pieces is found too.
-    const from = Math.max(0, this.shown.length - (LONGEST_START - 1));
     this.shown += text;
-    if (this.checkingLabel) return;
-    let at = -1;
-    for (const start of HELD_STARTS) {
-      const found = this.shown.indexOf(start, from);
-      if (found >= 0 && (at < 0 || found < at)) at = found;
+    // Begin with whatever the last piece left undecided. An upload that has just proved ordinary can
+    // be followed in the very same piece by a real label or proposal. Keep looking before releasing it.
+    let from = this.released;
+    for (;;) {
+      let at = -1;
+      for (const start of HELD_STARTS) {
+        const found = this.shown.indexOf(start, from);
+        if (found >= 0 && (at < 0 || found < at)) at = found;
+      }
+      if (at < 0) return this.release(this.shown.length - pendingStart(this.shown));
+      const kind = this.shown.startsWith("<af-", at) ? "label" : deliveryStart(this.shown.slice(at));
+      if (kind !== "ordinary") {
+        this.held = kind === "label";
+        return this.release(at);
+      }
+      from = at + 1;
     }
-    if (at >= 0) {
-      if (this.shown.startsWith("<af-", at)) this.held = true;
-      else this.checkingLabel = true;
-    }
-    this.release(at >= 0 ? at : this.shown.length - pendingStart(this.shown));
   }
 
   /** Nothing more comes for now: of what was held, what may have begun a token goes, the rest is shown (the text's as any text is). */
@@ -128,10 +130,10 @@ export class ReplyStream {
       const rest = this.holds.text.end();
       if (!this.held && rest !== "") this.show(rest);
     }
-    if (this.checkingLabel) {
+    // An unfinished quote may itself contain a complete label or the start of a proposal.
+    if (!this.held && this.released < this.shown.length) {
       const tail = this.shown.slice(this.released);
       this.held = tail.includes("<af-") || withoutDeliveryLabels(tail) !== tail;
-      this.checkingLabel = false;
     }
   }
 
@@ -173,7 +175,7 @@ export class ReplyStream {
     this.flush();
   }
 
-  /** What was said so far was posted on its own: the reply starts again, its text and reasoning empty, nothing held back. */
+  /** What was said so far was posted on its own or discarded: the reply starts again with nothing held back. */
   restart(): void {
     this.discard();
     this.text = "";
@@ -181,7 +183,6 @@ export class ReplyStream {
     this.shown = "";
     this.released = 0;
     this.held = false;
-    this.checkingLabel = false;
     this.carry = { text: "", reasoning: "" };
     this.holds = this.freshHolds();
   }

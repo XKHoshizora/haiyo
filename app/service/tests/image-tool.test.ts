@@ -134,6 +134,18 @@ describe("a draft that typed the old attachment label", () => {
     expect((await runOf(conv)).status).toBe("done");
   });
 
+  it("reports that no picture was made after two labels alone and accepts the owner's ordinary retry", async () => {
+    const { owner, agent, conv } = await owned("it_label_only");
+    await say(owner, conv, PROMPT);
+    gateway.reply(imitation).reply(imitation);
+    await app.agentWorker.runOnce();
+    expect(gateway.calls.length).toBe(2);
+    expect((await fromAgent(owner, conv, agent.id)).length).toBe(0);
+    expect((await records(conv)).length).toBe(0);
+    expect(await runOf(conv)).toEqual({ status: "failed", error: "picture_not_made" });
+    expect((await api(app, owner, "POST", `/api/conversations/${conv}/runs/retry`, { runId: await latestRunId(db, conv) })).status).toBe(201);
+  });
+
   it("keeps the second draft's words alone when it insists, even across kinds of attachment", async () => {
     const { owner, agent, conv } = await owned("it_insists");
     await say(owner, conv, "再来一张");

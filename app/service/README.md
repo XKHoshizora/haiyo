@@ -2197,6 +2197,7 @@ an owner's own key: that owner learns why after the retries (about 2.3 minutes).
 "retryableUntil"?, "resetsAt"?, "greets"?}`. `greets` (only ever `true`): a new Agent's first reply (Agents, `POST /api/agents`):
 the client says the Agent is greeting you while it is written; such a run is never `retryable`. `error`: for `failed` why (`provider_rejected`, `provider_unavailable`, `address_not_allowed`, `no_quota`,
 `context_too_small` — the model's context cannot hold your newest message, or 200 tokens of it, after the persona —,
+`picture_not_made` — the reply finished with a drawing label alone and no picture, retryable by its owner —,
 `thinking_exhausted` — the model used its whole output limit thinking and gave no answer; charged what the upstream
 reported; retry, or choose a lower reasoning level —, `took_too_long` — the reply's own time ran out before it had anything to post
 (`AGENT_RUN_TIMEOUT_MS`, with tools `TOOLS.runTimeoutMs` in all, for a model that cannot be thinking; the far ceiling
@@ -6176,6 +6177,7 @@ Clients must ignore fields and events they do not know: later batches add more.
                                         // | "time" | "web" | "ask" | "image" — what the tool now running does — or null once
                                         // the model writes again; "picture" once a picture is stored (below)
 { "type": "delta", "conversationId": "…", "runId": "…", "text"?: "…", "reasoning"?: "…" }
+{ "type": "delta", "conversationId": "…", "runId": "…", "reset": true }
                                         // the next piece of the reply being generated: append it to the "replying"
                                         // bubble; the posted `message` replaces the bubble
 { "type": "read", "conversationId": "…", "principalId": "…", "seq": 41 }   // direct chats (either side); in your
@@ -6185,6 +6187,7 @@ Clients must ignore fields and events they do not know: later batches add more.
 { "type": "pong" }                      // answer to your { "type": "ping" }
 ```
 
+A `delta` with `reset` clears the text and reasoning shown for that running reply. Its replacement starts on the same run.
 In an Agent's own conversation `run` and `delta` go to the Agent's owner only, in order with that conversation's other
 pushes (`running` after your message, every `delta` before the reply's `message`, the `message` before `done`). Once a
 pause or delete of the Agent has answered, no further `delta` of the reply it interrupted is sent (its `cancelled`
@@ -7973,6 +7976,8 @@ re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata
   fact in the system text if the corresponding tool is still offered and has not run. It uses the same tool rounds,
   time and money. A copied label stays out of the stream, acknowledgements and final answer even when there is no
   room for another call. The Agent chooses the words. Ordinary descriptions alone never trigger a call.
+  A replacement clears the running draft. If the corrective call fails or its stream breaks, the first answer's
+  words still stand. A drawing label alone with no picture to post leaves the ordinary failed reply and its retry.
 - **Logs** (`image_request`, `image_generation`, `image_refused`, `image_reconciled`, `images_off`, `image_breaker_open`,
   `image_fuse_80`, `image_store_late`, `picture_alone_failed`, `tool_left_unsettled`): counts, outcome classes, status codes, times,
   the vendor's token counts and the model's id. Never the prompt,

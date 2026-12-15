@@ -29,7 +29,7 @@ import {
   type ToolTrace,
   type Usage,
 } from "./port.ts";
-import { missingDelivery, withoutDeliveryLabels } from "./deliveries.ts";
+import { hasPictureLabel, missingDelivery, withoutDeliveryLabels } from "./deliveries.ts";
 import { partText } from "./context.ts";
 import { OWN_WORDS_TURN } from "./prompt.ts";
 import { parseProposalBlock } from "../persona.ts";
@@ -617,7 +617,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     // what it had said is discarded and nothing is posted; its owner has 重试 (never tried again by itself).
     if (finished === null && why === "timeout" && last.ceiling === true) return (await carried(false)) ? undefined : failed(failedEnd("took_too_long", { kind: "timeout", progress: last.progress === true }));
 
-    const text = withoutDeliveryLabels(cleanModelText(out.text));
+    const draft = cleanModelText(out.text);
+    const text = withoutDeliveryLabels(draft);
     const reasoning = cleanModelText(out.reasoning);
     const said = hasVisibleText(text) || hasVisibleText(reasoning);
     // In a group `post` takes the run's mark out of what is kept of the reply (the port keeps the mark from `begin`), and
@@ -635,12 +636,14 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     // A complete answer, or one cut off by the time limit (posted as truncated). Nothing said: failed — an answer that
     // finished with nothing in it is the provider's answer (`provider_unavailable`); the reply's time running out is said
     // as that (`took_too_long`: its model was reached, and still working), which is never passing (`passingEnding`).
-    const nothing = (): RunEnd =>
-      noAnswer !== UNAVAILABLE
-        ? noAnswer
-        : finished === null
-          ? failedEnd("took_too_long", { kind: "timeout", progress: last.progress === true })
-          : failedEnd("provider_unavailable", { kind: "nothing" });
+    const nothing = (): RunEnd => {
+      if (noAnswer !== UNAVAILABLE) return noAnswer;
+      if (finished === null) return failedEnd("took_too_long", { kind: "timeout", progress: last.progress === true });
+      // A picture or a note the reply really carries gets first claim below. With neither, a drawing
+      // label alone means the model answered but no picture was made. Say so on the failed run, where
+      // the owner can retry it. There are no words of the Agent's to post and no passing failure to retry.
+      return failedEnd(hasPictureLabel(draft) ? "picture_not_made" : "provider_unavailable", { kind: "nothing" });
+    };
     if (!said) return (await carried(false)) ? undefined : failed(nothing());
     const toolCalls = finished !== null && trace.length > 0 ? { toolCalls: trace } : {};
     const posted = await post(run, { text, reasoning, stopped: false, truncated: finished === null || finished.truncated, ...looked, ...toolCalls, ...answered });
@@ -883,7 +886,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     let stepsTokens = 0;
     // The correction belongs to just the next request, and only once in the run. The result of a tool that
     // really ran (even a refusal) stands: a copied label must never order the same work a second time.
-    let correction: { step: number; system: string } | null = null;
+    let correction: { step: number; system: string; first: Round; text: string; reasoning: string } | null = null;
     const invoked = new Set<string>();
     const tally = { rounds: 0, calls: 0, ran: 0, repeats: 0, over: 0, garbled: 0, failed: 0, plain: false };
     const diagnostics = prepared.diagnostics?.record;
@@ -955,11 +958,12 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       }
       // The model is called again: no tool is running.
       quiet();
+      const redraft = !plain && correction?.step === steps.length ? correction : null;
       const request: Omit<ModelCall, "signal"> = plain
         ? ordinary
         : {
             ...prepared.call,
-            ...(correction?.step === steps.length ? { system: correction.system } : {}),
+            ...(redraft ? { system: redraft.system } : {}),
             ...(forced !== null ? { system: withFinalLine(prepared.call.system, FINAL_LINES[forced]), toolChoice: "none" as const } : {}),
             tools,
             ...(steps.length > 0 ? { steps: [...steps] } : {}),
@@ -1012,9 +1016,21 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       const input = plain
         ? prepared.inputChars
         : prepared.inputChars + estimateTokens(toolsText + (steps.length > 0 ? JSON.stringify(steps) : "") + request.system.slice(prepared.call.system.length), bounds.ratio);
+      // A failed round counts only what its upstream reported, even if we still have an answer to post.
+      if (round.failure !== null && finished?.usage) meter.add(finished.usage, input, 0);
+      // A correction can improve an answer, but a refusal or a broken stream must not cost the owner the
+      // answer already written. Only that very call can fall back: after a tool ran, the first draft would
+      // precede its result. Keep the original finish and the steps it saw, discard any half of the new draft,
+      // and let the ordinary post replace what was streamed. A stop, a time limit and shutdown stand as usual.
+      if (redraft && round.why === null && (round.failure !== null || finished === null) && hasVisibleText(redraft.text)) {
+        out.restart();
+        out.text = redraft.text;
+        out.reasoning = redraft.reasoning;
+        ending = { last: redraft.first };
+        trace = traces.slice(0, carried).flat();
+        break;
+      }
       if (round.failure !== null) {
-        // A failed round counts only what its upstream reported.
-        if (finished?.usage) meter.add(finished.usage, input, 0);
         // A later round the upstream refused (400, 422: something in the rounds it will not take, which nothing of ours can
         // mend): once, the reply is asked for as one that offers no tools, from the conversation alone, its cost held first.
         // Not a refusal of the model on its interface (`model_refused`, design §7): no request of it would be served.
@@ -1061,8 +1077,12 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
           const system = withFinalLine(prepared.call.system, fact);
           const next = holdTokens([system, ...texts, toolsText, ...(steps.length ? [JSON.stringify(steps)] : [])], bounds.contextTokens, prepared.call.maxOutputTokens);
           if (await extend(next + TOOL_PREAMBLE_TOKENS, "redraft") === "ok") {
-            correction = { step: steps.length, system };
+            correction = { step: steps.length, system, first: round, text: withoutDeliveryLabels(cleanModelText(out.text)), reasoning: cleanModelText(out.reasoning) };
+            // An acknowledgement's message takes the place of what the owner has already seen. Here no
+            // message is posted. Drop the unsent pieces and tell the same sockets, in order with the
+            // pieces already sent, to forget this draft before any of the next one reaches them.
             out.restart();
+            port.emit(run, { reset: true });
             continue;
           }
         }

@@ -4,6 +4,7 @@ import { LONGEST_FINAL_LINE, LoopGuard } from "../src/agents/runtime/loop.ts";
 import type { Activity, AgentPort, Delta, Estimated, FileCredit, Prepared, Reply, RunEnd, RunTicket, ToolOutcome, ToolRun, Usage } from "../src/agents/runtime/port.ts";
 import { createAgentWorker, SHUTDOWN_GRACE_MS, type ToolLimits, type WorkerLog } from "../src/agents/runtime/worker.ts";
 import { partText } from "../src/agents/runtime/context.ts";
+import { ReplyStream } from "../src/agents/runtime/stream.ts";
 import { CONTEXT_HEADROOM, estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weight } from "../src/metering/tokens.ts";
 import type { ModelCall, ModelEvent, ModelGateway, ToolCall, ToolSpec } from "../src/models/gateway.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
@@ -1583,6 +1584,65 @@ describe("a picture's status (pictures in chat): once a picture is stored the ru
   /** The offer of a reply that may draw: its kinds as tools/index.ts names them, and the picture tool answering its own repeats. */
   const drawing = (tool: FakeOptions["tool"]) =>
     fakePort({ tools: [DRAW, SEARCH], toolRun: { kinds: { generate_image: "image", search: "search" }, repeatsToTool: ["generate_image"] }, tool });
+  const copied = "[图片：你画的一张图]";
+
+  it("clears the first draft on the owner's screen before sending any of the second", async () => {
+    const fake = drawing(async () => stored);
+    await runOn(fake, scriptedGateway().reply(`first${copied}`, { chunkSize: 1 }).reply("second"));
+    const reset = fake.deltas.findIndex((d) => d.reset);
+    expect(reset).toBeGreaterThan(0);
+    expect(fake.deltas.slice(0, reset).some((d) => d.text)).toBe(true);
+    expect(fake.deltas.slice(reset + 1).map((d) => d.text ?? "").join("") === "second").toBe(true);
+    expect(fake.acks.length).toBe(0);
+  });
+
+  it("posts the first draft's words alone when the correction fails after starting to speak", async () => {
+    const fake = drawing(async () => stored);
+    const gateway = scriptedGateway()
+      .reply(`first${copied}`, { reasoning: "before", usage: U(120, 10) })
+      .fail("provider_unavailable", { status: 503, afterText: "partial", afterReasoning: "after", usage: U(150, 5) });
+    await runOn(fake, gateway);
+    expect(fake.posted.length).toBe(1);
+    const answer = fake.posted[0]!;
+    expect(answer.text === "first" && answer.reasoning === "before" && !answer.truncated).toBe(true);
+    expect(fake.finished[0]?.usage).toEqual(U(270, 15));
+    expect(finishedAs(fake)).toEqual([{ status: "done" }]);
+    expect(gateway.calls.length).toBe(2);
+  });
+
+  it("keeps the first answer if the corrective stream ends without a finish", async () => {
+    const fake = drawing(async () => stored);
+    await runOn(fake, scriptedGateway().reply(`first${copied}`).cut("partial"));
+    expect(fake.posted.length === 1 && fake.posted[0]?.text === "first").toBe(true);
+    expect(finishedAs(fake)).toEqual([{ status: "done" }]);
+  });
+
+  it("streams an upload as soon as the next character rules out a delivery, even before the closing bracket", () => {
+    let shown = "";
+    const out = new ReplyStream((d) => { shown += d.text ?? ""; }, 0);
+    for (const part of ["[", "图", "片", "："]) out.add("text", part);
+    expect(shown.length).toBe(0);
+    out.add("text", "照");
+    expect(shown === "[图片：照").toBe(true);
+    out.add("text", "片.png] next [图片 〔f1〕：按主");
+    expect(shown === "[图片：照片.png] next ").toBe(true);
+    out.add("text", "意] and " + copied);
+    expect(shown.endsWith("按主意] and ")).toBe(true);
+    out.end();
+    expect(shown.includes(copied)).toBe(false);
+  });
+
+  it("releases an impossible file label and still holds a split picture label with a bracket in its request", () => {
+    let shown = "";
+    const out = new ReplyStream((d) => { shown += d.text ?? ""; }, 0);
+    const prose = "[你发的文件名] ";
+    const label = "[图片 〔f12〕:按主人的话「a]b」画的]";
+    for (const part of prose + label) out.add("text", part);
+    expect(shown === prose).toBe(true);
+    out.end();
+    expect(shown === prose).toBe(true);
+  });
+
   /** What the picture tool answers when it stored a picture (port-impl.ts `tool`: the outcome carries it), and when it did not. */
   const stored: ToolOutcome = { output: { picture: "〔f1〕", note: "图已画好。" }, carries: true };
 

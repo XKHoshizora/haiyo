@@ -10,6 +10,27 @@ import { SEND_FILE } from "../tools/send-file-words.ts";
 const DRAWN = /\[图片(?:[ \t]*〔f\d+〕)?[ \t]*[：:](?:按主人的话「[^\r\n]*?」画的|你画的一张图)\]/;
 const SENT = /\[你发的文件(?:[ \t]*〔f\d+〕)?[ \t]*[：:][^\r\n\]]+\]/;
 const LABELS = new RegExp(`${DRAWN.source}|${SENT.source}`, "g");
+const AT_START = new RegExp(`^(?:${LABELS.source})`);
+
+/**
+ * The stream has seen the opening words of a possible label. A complete one belongs to the post; until
+ * then keep only a prefix the next piece could still finish. In particular the colon does not decide it:
+ * an upload has the same beginning as a drawing. The optional file number may arrive one digit at a
+ * time, and even a closing bracket in a quoted drawing request need not be the end of the label.
+ */
+export function deliveryStart(tail: string): "label" | "pending" | "ordinary" {
+  if (AT_START.test(tail)) return "label";
+  const head = /^\[(图片|你发的文件)(?:[ \t]*〔f\d+〕)?[ \t]*[：:]/.exec(tail);
+  if (!head) return /^\[(?:图片|你发的文件)[ \t]*(?:〔|〔f\d*|〔f\d+〕[ \t]*)?$/.test(tail) ? "pending" : "ordinary";
+  const rest = tail.slice(head[0].length);
+  if (/[\r\n]/.test(rest)) return "ordinary";
+  if (head[1] === "你发的文件") return rest.includes("]") ? "ordinary" : "pending";
+  const quoted = "按主人的话「";
+  return "你画的一张图]".startsWith(rest) || quoted.startsWith(rest) || rest.startsWith(quoted) ? "pending" : "ordinary";
+}
+
+/** A finished reply may have had nothing but this label. Its failure then belongs to the picture. */
+export const hasPictureLabel = (text: string): boolean => DRAWN.test(text);
 
 export function withoutDeliveryLabels(text: string): string {
   if (!DRAWN.test(text) && !SENT.test(text)) return text;

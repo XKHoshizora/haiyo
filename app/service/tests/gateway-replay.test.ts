@@ -194,6 +194,31 @@ describe.each(PROTOCOLS)("%s", (protocol) => {
     }
   });
 
+  it("keeps the picture receipt before the follow-up in one user turn whenever the replay is lowered", async () => {
+    const picture = { ...CLOCK, name: "generate_image" };
+    const receipt = "receipt-1";
+    const follow = "follow-2";
+    const messages: ModelCall["messages"] = [
+      REPLAYED[0]!,
+      { role: "assistant", parts: [{ type: "tool-call", id: ID, name: picture.name, input: {} }] },
+      { role: "tool", parts: [{ type: "tool-result", id: ID, name: picture.name, output: {}, whenLowered: receipt }] },
+      { role: "user", parts: [{ type: "text", text: follow }] },
+    ];
+    // A picture by itself has no assistant words to separate these turns. A provider can refuse the history
+    // and then the tools themselves. Both retries, and a request without tools from the start, have to alternate.
+    const direct = await rawOf(call(protocol, { messages }));
+    stub.reset();
+    stub.answer(refusingFirst(2));
+    await collect(gateway.stream(call(protocol, { messages, tools: [picture] })));
+    expect(stub.requests.length).toBe(3);
+    for (const raw of [direct, ...stub.requests.slice(1).map((r) => r.raw)]) {
+      const sent = turns(protocol, JSON.parse(raw));
+      expect(sent.map((m) => m.role)).toEqual(["user"]);
+      const flat = JSON.stringify(sent);
+      expect(flat.includes(receipt) && flat.indexOf(receipt) < flat.indexOf(follow)).toBe(true);
+    }
+  });
+
   it("offering tools an upstream refused before: sent without them and lowered, under the text for going without them — today's request", async () => {
     const upstreamId = `site:replay-refused-${protocol}`;
     stub.answer((req, res) => {
