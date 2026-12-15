@@ -262,11 +262,13 @@ function keptInput(name: string, input: unknown, refs: RunRefs | null): Record<s
 export function storedToolCalls(trace: readonly ToolTrace[], refs: RunRefs | null, maxCalls: number): StoredToolCall[] | null {
   // Only the call that actually made the picture has an input (worker.ts). A refusal, a question or a repeat answered
   // from the record has none: never substitute an empty prompt for it, and never let it hide the call that did draw.
-  trace = trace.filter((c) => c.name !== GENERATE_IMAGE || (c.outcome === "ok" && c.input !== undefined));
+  // A file read may have supplied the brief for a drawing in a later round. Leave that read out before
+  // counting slots, without closing up the rounds or losing the checked input of the drawing it led to.
+  trace = trace.filter((c) => REPLAY_TOOLS.includes(c.name) && (c.name !== GENERATE_IMAGE || (c.outcome === "ok" && c.input !== undefined)));
   if (drawingsIn(trace) > 1 || trace.some((c) => c.name === GENERATE_IMAGE && !isDrawingInput(c.input))) return null;
   const asks = asksIn(trace);
   const capped = cappedIn(trace);
-  if (trace.length === 0 || asks > 1 || capped > Math.min(maxCalls, CALLS_MAX) || trace.length - asks > CALLS_MAX || !trace.every((c) => REPLAY_TOOLS.includes(c.name))) return null;
+  if (trace.length === 0 || asks > 1 || capped > Math.min(maxCalls, CALLS_MAX) || trace.length - asks > CALLS_MAX) return null;
   if (!trace.every((c, i) => Number.isSafeInteger(c.round) && c.round >= 1 && c.round <= ROUNDS_MAX && (i === 0 || c.round >= trace[i - 1]!.round))) return null;
   return trace.map((c): StoredToolCall => {
     if (c.outcome !== "ok") return { name: c.name, round: c.round, outcome: "refused", error: c.said !== undefined && REFUSAL_SENTENCES.has(c.said) ? c.said : UNUSABLE };
@@ -320,12 +322,13 @@ export function toolCallsOf(value: unknown): StoredToolCall[] | null {
   if (!Array.isArray(value) || value.length === 0 || value.length > CALLS_MAX + 1) return null;
   const calls: StoredToolCall[] = [];
   for (const v of value) {
+    if (isRecord(v) && typeof v.name === "string" && !REPLAY_TOOLS.includes(v.name)) continue;
     const c = storedCall(v);
     if (c === null || (calls.length > 0 && c.round < calls[calls.length - 1]!.round)) return null;
     calls.push(c);
   }
   const asks = asksIn(calls);
-  return asks > 1 || drawingsIn(calls) > 1 || calls.length - asks > CALLS_MAX ? null : calls;
+  return calls.length === 0 || asks > 1 || drawingsIn(calls) > 1 || calls.length - asks > CALLS_MAX ? null : calls;
 }
 
 /**

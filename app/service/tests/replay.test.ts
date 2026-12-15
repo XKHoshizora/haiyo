@@ -141,10 +141,19 @@ describe("what a reply keeps of its calls (storedToolCalls)", () => {
     expect(storedToolCalls([web("q", [], 1, []), { name: SEARCH_MESSAGES, round: 1, outcome: "ok", input: { query: "川菜" }, found: 1 }], null)!.every((c) => !Object.hasOwn(c, "excerpts"))).toBe(true);
   });
 
-  it("nothing is kept for no calls, or for a trace with a call of any other tool (a file read, a name made up)", () => {
+  it("leaves an unlisted tool out without moving a later drawing or losing a lookup in the same round", () => {
+    const read: ToolTrace = { name: "read_file", round: 1, outcome: "ok", input: { file: "f1" } };
+    const drawn: ToolTrace = { name: GENERATE_IMAGE, round: 2, outcome: "ok", input: { prompt: "rain" } };
+    const clock: ToolTrace = { name: CURRENT_TIME, round: 1, outcome: "ok", input: {} };
     expect(storedToolCalls([], null)).toBeNull();
-    expect(storedToolCalls([web("天气", [1]), { name: "read_file", round: 1, outcome: "ok", input: { file: "f1" } }], null)).toBeNull();
-    expect(storedToolCalls([refused(UNUSABLE, "x".repeat(5000))], null)).toBeNull();
+    expect(storedToolCalls([read, refused(UNUSABLE, "x".repeat(5000))], null)).toBeNull();
+    // Neither the read nor an unknown name consumes the last slot for the clock. Check reading an old
+    // mixed trace separately: dropping just the first unknown call must not renumber the following round.
+    const kept = storedToolCalls([read, clock, refused(UNUSABLE, "unknown"), drawn], null, 1);
+    const shape = (calls: ReturnType<typeof toolCallsOf>) => calls?.map((c) => [c.name, c.round]);
+    expect(shape(kept)).toEqual([[CURRENT_TIME, 1], [GENERATE_IMAGE, 2]]);
+    expect(shape(toolCallsOf([read, ...(kept ?? [])]))).toEqual(shape(kept));
+    expect(shape(storedToolCalls([read, drawn], null, 0))).toEqual([[GENERATE_IMAGE, 2]]);
   });
 
   it("read back only when well formed (toolCallsOf): anything else is no replay", () => {
