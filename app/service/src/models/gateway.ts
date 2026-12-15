@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { refusedAudio, type AudioOmission } from "./audio.ts";
 import { createAnthropic, type AnthropicLanguageModelOptions } from "@ai-sdk/anthropic";
 import { createGoogle, type GoogleLanguageModelOptions } from "@ai-sdk/google";
 import { createOpenAI, type OpenAILanguageModelChatOptions, type OpenAILanguageModelResponsesOptions } from "@ai-sdk/openai";
@@ -36,6 +38,7 @@ import { ChatReasoningTap, ThinkTags } from "./chat-reasoning.ts";
 export type { ReasoningLevel } from "../config.ts";
 
 export type Part =
+  | { type: "audio"; mime: string; data: Uint8Array; label: string; windowTokens: number; billableTokens: number }
   | { type: "text"; text: string }
   | { type: "image"; mime: string; data: Uint8Array }
   | { type: "file"; mime: "application/pdf"; name: string; data: Uint8Array };
@@ -127,6 +130,8 @@ export interface ModelCall {
    * is lowered — its calls and results left out and the assistant turns they split joined again — which is exactly the
    * request the same conversation made without a replay. A call with no replay is sent as it always was.
    */
+  /** A retry without audio must carry through to this reply's later rounds and its coverage. */
+  onAudioOmitted?: (reason: AudioOmission) => void;
   messages: Array<{ role: "user" | "assistant" | "tool"; parts: TurnPart[] }>;
   reasoning: ReasoningLevel;
   /** Sent as it is: the reply's limit and, at a level, its thinking allowance (src/models/resolve.ts `outputLimit`). */
@@ -748,14 +753,16 @@ const resultPart = (toolCallId: string, toolName: string, output: unknown): Tool
  * assistant turn after a `tool` turn joined to the one before it — the turns as they were before any replay. A call
  * whose turns hold no replay is converted exactly as it always was.
  */
-function toModelMessages(messages: ModelCall["messages"], native: Protocol | null = null): ModelMessage[] {
+function toModelMessages(messages: ModelCall["messages"], native: Protocol | null = null, audio?: Map<string, string>): ModelMessage[] {
   const userTurn = (parts: TurnPart[]) => ({
     role: "user" as const,
     content: parts.flatMap((p): Array<TextPart | FilePart> =>
       p.type === "text"
         ? [{ type: "text" as const, text: p.text }]
-        : p.type === "image"
-          ? [{ type: "file" as const, mediaType: p.mime, data: p.data }]
+        : p.type === "audio" && audio
+          ? [audioPosition(audio, p)]
+          : p.type === "image" || p.type === "audio"
+            ? [{ type: "file" as const, mediaType: p.mime, data: p.data }]
           : p.type === "file"
             ? [{ type: "file" as const, mediaType: p.mime, data: p.data, filename: p.name }]
             : [],
@@ -969,6 +976,72 @@ function geminiReplayFetch(fetch: typeof globalThis.fetch): typeof globalThis.fe
   }) as typeof globalThis.fetch;
 }
 
+/**
+ * The Responses adapter refuses inline audio and its file escape hatch would send input_file.
+ * Let the adapter place a fresh opaque text part for each clip, including across a replay it
+ * lowered. Replace only those exact user parts at the fetch boundary, never text inside another
+ * part (in particular never a tool result). If the SDK changes shape, send nothing.
+ */
+function audioPosition(audio: Map<string, string>, p: Extract<Part, { type: "audio" }>): TextPart {
+  const text = randomUUID();
+  audio.set(text, `data:${p.mime};base64,${Buffer.from(p.data).toString("base64")}`);
+  return { type: "text", text };
+}
+
+function responsesFetch(fetch: typeof globalThis.fetch, audio: Map<string, string>): typeof globalThis.fetch {
+  return ((input, init) => {
+    if (typeof init?.body !== "string") throw new ModelError("provider_unavailable");
+    const body = JSON.parse(init.body);
+    let count = 0;
+    for (const item of body.input) {
+      if (item.role !== "user" || !Array.isArray(item.content)) continue;
+      for (const [i, part] of item.content.entries()) {
+        const url = part.type === "input_text" ? audio.get(part.text) : undefined;
+        if (url === undefined) continue;
+        item.content[i] = { type: "input_audio", audio_url: url };
+        count++;
+      }
+    }
+    if (count !== audio.size) throw new ModelError("provider_unavailable");
+    return fetch(input, { ...init, body: JSON.stringify(body) });
+  }) as typeof globalThis.fetch;
+}
+
+const hasAudio = (call: ModelCall) => call.messages.some((m) => m.parts.some((p) => p.type === "audio"));
+
+export function withoutAudio(messages: ModelCall["messages"]): ModelCall["messages"] {
+  return messages.map((m) => ({ ...m, parts: m.parts.map((p) => p.type === "audio" ? { type: "text" as const, text: p.label } : p) }));
+}
+
+/**
+ * Look at the assertion, not a copy of the request a relay may include beside it. A structured
+ * model error can be about one input modality. A rejection of this particular encoding, size or
+ * recording lets us answer with a label too, but can never take the mark off another recording.
+ */
+function audioRejection(err: unknown, model: string): AudioOmission | null {
+  const e = apiFailure(err);
+  if (!e || ![400, 413, 415, 422].includes(e.statusCode ?? 0)) return null;
+  const raw = e.responseBody ?? "";
+  let body: unknown;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    body = raw;
+  }
+  const parsed = record(body);
+  const error = record(parsed?.error);
+  const message = [error?.message, parsed?.message, parsed?.error, body].find((v): v is string => typeof v === "string");
+  const words = withoutModel((message ?? "").slice(0, REFUSAL_CHARS), model);
+  const code = error?.code ?? parsed?.code;
+  if (typeof code === "string" && /^(?:audio_input_not_supported|unsupported_audio_input|unsupported_audio)$/.test(code)) return "no_audio";
+  if (!/\b(?:input_audio|audio(?:_url)?)\b|音频/i.test(words)) return null;
+  if (e.statusCode === 413 || /too large|size limit|too big|过大/i.test(words)) return "audio_size";
+  if (/too long|duration|length limit|过长/i.test(words)) return "audio_length";
+  if (/format|codec|encoding|malformed|corrupt|invalid (?:input_)?audio|decode|格式/i.test(words)) return "audio_format";
+  return /(?:does(?:n't| not) support|unsupported|cannot accept|不支持)\s*['"]?(?:input_audio|audio|音频)|(?:input_audio|audio(?: input| inputs| modality)?|音频)['"]?\s*(?:(?:is|are) )?(?:not supported|unsupported|not allowed|not enabled|不支持)/i.test(words)
+    ? "no_audio" : null;
+}
+
 /** `attempt`'s events: its finish also says how many reasoning tokens the upstream reported (0: none). */
 type AttemptEvent =
   | Exclude<ModelEvent, { type: "finish" } | { type: "replay_lowered" }>
@@ -1020,9 +1093,10 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
     /** The replay was lowered after the upstream refused the request carrying it. */
     let lowered = false;
     let retry = false;
+    let omitted: AudioOmission | null = null;
     for (;;) {
       const sent = optionalFields(call, left);
-      if (!retry && !lowered) opening?.(sent.includes("tools"));
+      if (!retry && !lowered && !omitted) opening?.(sent.includes("tools"));
       const toolsRefused = offersTools(call) && !sent.includes("tools");
       const native = sendsReplay(call, sent, lowered);
       let started = false;
@@ -1030,6 +1104,7 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
       let thought = false;
       try {
         for await (const event of attempt(call, fetch, left, native)) {
+          if (!started && omitted === "no_audio") refusedAudio(call);
           if (!started && refused !== undefined) refusals.add(call.upstreamId, refused);
           started = true;
           if (event.type === "finish") {
@@ -1045,6 +1120,17 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
         }
         return;
       } catch (err) {
+        // An audio refusal can carry model_not_supported and echo the entire tools array. Decide it
+        // before either classifier and keep the replay and every offered tool on the one label retry.
+        if (omitted !== null) throw err;
+        const reason = hasAudio(call) ? audioRejection(err, call.model) : null;
+        if (reason !== null) {
+          if (started || call.signal.aborted) throw err;
+          omitted = reason;
+          call = { ...call, messages: withoutAudio(call.messages) };
+          call.onAudioOmitted?.(reason);
+          continue;
+        }
         // A permanent refusal of the model on this interface is thrown at once: no lowering, no field drop (§7). One rule,
         // `refusalOf`: words rejecting an optional field are that field's refusal, handled as always.
         const refusal = call.signal.aborted ? null : refusalOf(err, call.model);
@@ -1110,11 +1196,12 @@ async function* attempt(call: ModelCall, fetch: typeof globalThis.fetch, left: R
   try {
     // An earlier reply's calls, as the wire names them: none of this answer's rounds (`withChatFields`).
     const replayed = new Set(native ? call.messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "tool-call" ? [replayWireId(call.protocol, p.id)] : []))) : []);
-    const send = tap ? chatFetch(fetch, tap, thinking, chatRounds(call.steps), replayed) : native && call.protocol === "gemini" ? geminiReplayFetch(fetch) : fetch;
+    const audio = call.protocol === "openai_responses" && hasAudio(call) ? new Map<string, string>() : undefined;
+    const send = audio ? responsesFetch(fetch, audio) : tap ? chatFetch(fetch, tap, thinking, chatRounds(call.steps), replayed) : native && call.protocol === "gemini" ? geminiReplayFetch(fetch) : fetch;
     const result = streamText({
       model: languageModel(call, send),
       ...(system === "" ? {} : { instructions: system }),
-      messages: [...toModelMessages(call.messages, native && tools !== undefined ? call.protocol : null), ...stepMessages(call.steps ?? [])],
+      messages: [...toModelMessages(call.messages, native && tools !== undefined ? call.protocol : null, audio), ...stepMessages(call.steps ?? [])],
       // A choice only with tools, and `none` only: `auto` is what the SDK sends when none is given.
       ...(tools === undefined ? {} : { tools, ...(call.toolChoice === "none" ? { toolChoice: "none" as const } : {}) }),
       maxOutputTokens: call.maxOutputTokens,
