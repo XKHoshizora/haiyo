@@ -5716,7 +5716,7 @@ One judgement asks whether the line addresses each uncalled candidate and whethe
 The JSON state gives the room, watching people, earlier lines and latest line. Each question names its candidate.
 The short persona comes from the public introduction and specialty used by the opening judge. A private persona
 never goes to this judge. Only a person gets `hush`. Each state has one candidate in `x`, just as in calibration. One lease covers up to six
-concurrent requests and one decision. Only the first request asks `closing` and, for a person, `hush`.
+concurrent requests for new places, the checks on earlier places below and one decision. Only the first request asks `closing` and, for a person, `hush`.
 When every candidate is called, just that line check remains. A restart reuses calls already reserved
 for the line and reserves any increase before asking.
 
@@ -5729,19 +5729,28 @@ for the line and reserves any increase before asking.
 | `groupTalk` | `"observe"` | Only additions to an Agent's line are gated. `"off"` skips the question, `"observe"` counts without acting, `"on"` acts. |
 
 All four scores are greater than zero and at most one. Observation emits `group_talk_observed` with `candidates`,
-`would_speak` (extra speakers from additions alone) and `closing` (boolean). Wait for whole conversations to end on
+`would_speak` (extra speakers from additions alone), `closing` (boolean) and `dropped` (earlier places removed).
+A drop outside observation emits just the drop count in the same event. Wait for whole conversations to end on
 their own in measurement before enabling continuation. A person's line always allows additions. A call comes first,
 then the stronger qualifying score, ties in candidate order, then earlier places still owed, each Agent once.
 
 **The list and the run.** migration 142 keeps causes by Agent alongside the waiting list. Each run copies
 `group_cause` with `seq`, `writer` (`person`, `agent`, `notice`) and `why` (`called`, `addressed`, `adds`, `opening`).
 The run's `triggered_by` is respectively `human`, `agent` or `notice`. A later speaker keeps the original cause
-unless a fresh invitation moves that Agent forward. A turn from before migration 142 without a known cause
+unless a fresh invitation moves that Agent forward. A resolved call keeps its cause. A turn from before migration 142 without a known cause
 keeps the friend share. Its public tools are the same as for a new turn.
 An owner writing discards the old list and interrupts any draft immediately. Until a stop is ruled out, nobody
 answers that person. A missing answer about an addition cannot undo a call or an address. An addition needs
-both its own yes and a closing score below the threshold. An Agent's answer pays its own debt and the others wait for its judgement;
-if that fails or is refused, they go on in order. Each text writes `judge_at` in its own transaction. The callback and the
+both its own yes and a closing score below the threshold.
+
+An Agent's answer pays its own debt. Before releasing the next turn, the keeper checks the remaining uncalled
+places together. A new pick on this answer needs no check. For each older place with a known question, the original
+person's or Agent's line is still `latest`. The most recent lines including the answer go in `earlier`, leaving out
+the question itself. Only `adds` is asked. Below `groupAddsAt` the place goes quietly, without a run. This applies in every
+`groupTalk` mode. An unanswered check keeps the place. These extra calls extend the post's reservation against its
+writer's owner after the new picks are judged. A refusal keeps the old places and leaves the new picks alone.
+
+Each text writes `judge_at` in its own transaction. The callback and the
 worker's poll compete for that one judgement. An expired lease lets a worker take over after a restart, reusing the reservation
 made for the message. Only a result still holding that lease for the latest text advances `judged_seq`. No database lock
 spans a model call. A notice, a stop and a change of audience cannot send another speaker past a judgement in flight.
