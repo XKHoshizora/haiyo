@@ -894,13 +894,12 @@ function SyncDialog({ provider, models, onAdd, onRemove, onDone, onClose, onList
 }
 
 /**
- * One interface under 各接口地址 (design §11): its box (the last one ticked cannot be unticked), where it goes — 跟随主地址 and the
- * request's address, or its own address in a field (填写 opens it, 清除 takes it off) —, what detection said of it, and, for an
- * interface that is saved, 测试 on the saved values (`test`: `{providerId, model, run, busy, disabled}`, null for one not saved;
- * a change of `stamp` drops its result).
+ * One interface under 各接口地址 (design §11): its box (the last one ticked cannot be unticked), where it goes (填写 opens a field
+ * for an address of its own, 清除 takes it off), what detection said of it, and, for an interface that is saved, 测试 on the
+ * saved values (`test`: `{providerId, model, run, busy, disabled}`, null for one not saved; a change of `stamp` drops its result).
  */
-function InterfaceRow({ protocol, ticked, last, own, ownError, address, suggestion, detected, test, stamp, onTick, onOpenOwn, onOwn, onClearOwn }) {
-  const official = own === undefined && suggestion && suggestion !== address ? suggestion : null;
+function InterfaceRow({ protocol, ticked, last, own, ownError, address, suggestions, detected, test, stamp, onTick, onOpenOwn, onOwn, onClearOwn }) {
+  const official = own === undefined ? suggestions?.[protocol] : undefined;
   const name = protocolLabel(protocol);
   const lastId = useId();
   const busyKey = `test:${protocol}`;
@@ -908,7 +907,15 @@ function InterfaceRow({ protocol, ticked, last, own, ownError, address, suggesti
   const { clear } = tested;
   useEffect(() => clear(), [stamp, clear]);
   const path = REQUEST_PATH[protocol] ?? "";
-  const where = own === undefined ? `跟随主地址${address ? ` · ${address}${path}` : ""}` : address ? `${address}${path}` : "";
+  // Before a tick, show the one destination the tick would choose. Keep the whole table: an interface absent from
+  // a known vendor's list is different from a relay we know nothing about. A tick by hand cannot supply a missing
+  // address, but a saved or detected interface already in use may know more than the list does.
+  const inUse = ticked && (test !== null || detected === "present" || detected === "recent");
+  let where;
+  if (own !== undefined) where = address ? `${address}${path}` : "";
+  else if (official && !ticked) where = `官方地址 · ${official}${path}`;
+  else if (suggestions && !official && !inUse) where = "这家没有这个接口";
+  else where = `跟随主地址${address ? ` · ${address}${path}` : ""}`;
   const word = detected ? `${DETECTION_WORDS[detected]}${!ticked && detected !== "present" && detected !== "recent" ? "，可手动勾选" : ""}` : null;
   return (
     <li>
@@ -923,9 +930,9 @@ function InterfaceRow({ protocol, ticked, last, own, ownError, address, suggesti
           </Field>
         )}
         {where && <p className="muted interface-address" style={{ overflowWrap: "anywhere" }}>{where}</p>}
-        {official && (
+        {official && official !== address && (
           <p className="muted" style={{ overflowWrap: "anywhere" }}>
-            官方地址 · {official}{" "}
+            {ticked && `官方地址 · ${official} `}
             <Btn small aria-label={`用官方地址：${name}`} onClick={() => onOwn(official)}>用这个地址</Btn>
           </p>
         )}
@@ -1699,6 +1706,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   };
 
   const ticked = inOrder(f.ticks);
+  const suggestions = suggestedAddresses(address);
   const detectionLine = detection?.found?.map((d) => `${protocolLabel(d.protocol)} ${DETECTION_WORDS[detectedFor(d.protocol)]}`).join(" · ");
 
   return (
@@ -1766,7 +1774,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
                   own={f.own[p]}
                   ownError={touched ? (ownErrors[p] ?? "") : ""}
                   address={rowAddress(p)}
-                  suggestion={suggestedAddresses(address)?.[p]}
+                  suggestions={suggestions}
                   detected={detectedFor(p)}
                   test={editing && savedTicks.includes(p) ? { providerId: provider.id, model: testModelFor(p), run, busy, disabled: unsaved } : null}
                   stamp={testStamp}

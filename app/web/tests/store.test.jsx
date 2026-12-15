@@ -106,7 +106,7 @@ describe("StoreProvider", () => {
       layer.start();
       await settle();
     });
-    expect(screen.getByText("早上好", { selector: "blockquote" })).toBeTruthy();
+    expect(screen.getByText("早上好", { selector: "blockquote > button > span" })).toBeTruthy();
     expect(screen.getAllByText(/小安拉黑了你，只能由对方解除/).length).toBeGreaterThan(0);
     expect(screen.getByText("你创建了群聊「周末小组」，并邀请小安、阿波加入")).toBeTruthy();
     expect(screen.getAllByLabelText("3 人").length).toBeGreaterThan(0);

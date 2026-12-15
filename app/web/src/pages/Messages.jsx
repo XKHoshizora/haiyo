@@ -42,11 +42,13 @@ import { CitesContext } from "../ui/cites.jsx";
 import { Reply, RotateCw, FileText, Check, CircleAlert } from "../icons.js";
 import { OTHERS_NOTICE_LINK } from "../data/othersCopy.js";
 
-/** The quoted message as the reader may see it: the service says whether it is visible to them. */
-function Quote({ quote }) {
+/**
+ * The service says whether the reader may see the original. Only then is the whole preview a way back to it: even when
+ * the bubble has room for just the first few lines, the chat's jump can bring an older message back into the list.
+ */
+function Quote({ quote, onJump }) {
   const { state } = useStore();
-  if (!quote) return null;
-  if (!quote.visible) return <blockquote>引用的消息不在你的可见范围内</blockquote>;
+  if (!quote.visible) return <blockquote><span>引用的消息不在你的可见范围内</span></blockquote>;
   // The quoted words as the bubble draws them (a mention is @name): the wire sends the quoted message's mentions with its preview.
   // A file: its name; several files (`attachmentCount`): the caption, or how many files when there is none.
   const drawn = () => drawnTextOf(state, { text: quote.text, mentions: quote.mentions ?? [], from: quote.from });
@@ -54,8 +56,10 @@ function Quote({ quote }) {
   const words = quote.kind !== "file" ? (quote.picture ? withPictureLabel(drawn()) : drawn()) : quote.attachmentCount ? (quote.text ? drawn() : `${quote.attachmentCount} 个附件`) : quote.attachmentName;
   return (
     <blockquote>
-      <strong>{quote.from ? senderName(state, quote.from) : ""}{quote.report ? ` · ${REPORT_QUOTE}` : ""}</strong>
-      {words}
+      <button type="button" onClick={onJump}>
+        <strong>{quote.from ? senderName(state, quote.from) : ""}{quote.report ? ` · ${REPORT_QUOTE}` : ""}</strong>
+        <span>{words}</span>
+      </button>
     </blockquote>
   );
 }
@@ -64,11 +68,11 @@ function Quote({ quote }) {
  * What a file message says besides the file: the caption (its mentions as tags, its diagram fences drawn), and the quote when it
  * replies to something.
  */
-function Caption({ msg }) {
-  if (!msg.caption && !msg.quote) return null;
+function Caption({ msg, quote }) {
+  if (!msg.caption && !quote) return null;
   return (
     <div className="bubble">
-      <Quote quote={msg.quote} />
+      {quote}
       <TextWithDiagrams text={msg.caption} mentions={msg.mentions} />
     </div>
   );
@@ -275,11 +279,12 @@ function PictureSources({ sources }) {
 function Body({ msg, conv, agent, onJump, arrives = null, redrawing = false }) {
   // An errand's report (托办, W3): the 转述 label, then the Agent's text drawn inert — never as the Agent's own words with live links.
   if (msg.report) return <ErrandReportBody msg={msg} conv={conv} />;
+  const quote = msg.quote && <Quote quote={msg.quote} onJump={() => onJump(conv.id, msg.quote.seq)} />;
   // What is said in an errand's thread S (viewmodel's `relayed`): plain text, as a report — nothing in it opens, fetches or names anyone.
   if (msg.relayed)
     return (
       <div className="bubble">
-        <Quote quote={msg.quote} />
+        {quote}
         <p className="errand-report-text">{msg.text}</p>
       </div>
     );
@@ -293,14 +298,14 @@ function Body({ msg, conv, agent, onJump, arrives = null, redrawing = false }) {
         ) : (
           <MediaBody msg={msg} />
         )}
-        <Caption msg={msg} />
+        <Caption msg={msg} quote={quote} />
       </>
     );
   if (msg.kind === "album")
     return (
       <>
         <AlbumBody msg={msg} />
-        <Caption msg={msg} />
+        <Caption msg={msg} quote={quote} />
       </>
     );
   // An Agent's reply that carries a picture (`msg.picture`; pictures in chat): the picture inside the reply, its words under it — and no
@@ -340,7 +345,7 @@ function Body({ msg, conv, agent, onJump, arrives = null, redrawing = false }) {
     <>
       {picture}
       <div className="bubble">
-        <Quote quote={msg.quote} />
+        {quote}
         {agent ? <CitingAgentText msg={msg} onJump={onJump} /> : <TextWithDiagrams text={msg.text} mentions={msg.mentions} />}
       </div>
       {files}

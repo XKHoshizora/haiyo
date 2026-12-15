@@ -59,14 +59,14 @@ describe("chat view smoke", () => {
   it("renders a direct chat with a reply quote", () => {
     mount("d1");
     expect(screen.getByText("今天见面吗")).toBeTruthy();
-    expect(screen.getByText("早上好", { selector: "blockquote" })).toBeTruthy();
+    expect(screen.getByText("早上好", { selector: "blockquote > button > span" })).toBeTruthy();
     expect(screen.queryByText("群资料")).toBeNull();
   });
 
   it("renders a group chat with its group profile button", () => {
     mount("g1");
     expect(screen.getByRole("heading", { name: "周末小组" })).toBeTruthy();
-    expect(screen.getByText("周六可以吗", { selector: "blockquote" })).toBeTruthy();
+    expect(screen.getByText("周六可以吗", { selector: "blockquote > button > span" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "群资料" })).toBeTruthy();
   });
 
