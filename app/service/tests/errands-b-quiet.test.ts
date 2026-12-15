@@ -284,6 +284,7 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   // tool reply still posts and settles with the same statements and locks as before.
   ["r.greets, r.follow_up_of, r.redraw_seq::text as redraw_seq", "r.greets, r.redraw_seq::text as redraw_seq", "the same run read also rules out offering a follow-up for retry"],
   ["retry_of, follow_up_of, auto_attempt", "retry_of, auto_attempt", "the run also says whether this turn follows an announcement"],
+  ["case when m.client_txn = r.id::text and r.follow_up_of is null then r.attachment_coverage end as attachment_coverage, ", "", "the owner's history reads each posted answer's file record on the same page"],
   [" and r.follow_up_of is null", "", "a person's next message cannot fold into a follow-up"],
   ["case when m.sender_id = $1 then m.body ->> ? end as unkept, ", "", "read the correction with the Agent's words"],
   // Agent deliveries are text messages even when they carry files. The same own_files column now

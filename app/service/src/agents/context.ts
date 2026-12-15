@@ -7,7 +7,7 @@ import { currentMembership, VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Queryable } from "../db.ts";
 import { audioSeconds } from "../attachments/audio.ts";
 import { AUDIO, IMAGE_TOKENS, pdfTokens } from "../metering/prices.ts";
-import { attachmentsSql, notAcknowledgement, notReport, type AttachmentCoverage, type AttachmentRef, type CoverageReason } from "../messages/model.ts";
+import { attachmentCoverageSchema, attachmentsSql, notAcknowledgement, notReport, type AttachmentCoverage, type AttachmentRef, type CoverageReason } from "../messages/model.ts";
 import { postingRun } from "../messages/read.ts";
 import type { ModelCall } from "../models/gateway.ts";
 import type { Resolved } from "../models/resolve.ts";
@@ -557,6 +557,8 @@ interface MessageRow {
    * those of its files get a number (`toAttachment`). Null otherwise.
    */
   own_files: string[] | null;
+  /** In the owner's chat, the file record of a posted answer, when there is one. */
+  attachment_coverage?: unknown;
   reply_to: unknown;
   calls: string[];
   answers: string | null;
@@ -783,6 +785,7 @@ async function loadPage(
   limit: number,
   only: readonly number[] | null = null,
   unread = false,
+  earlierFiles?: Map<string, "sent" | "omitted">,
 ): Promise<{ loaded: Loaded[]; oldest: number | null; more: boolean; unread: AttachmentCoverage | null }> {
   const group = run.group !== null;
   // Two calls or more of its assignment: each is labelled as calling it (`speakerLabel` `called`), and kept whatever else is
@@ -810,6 +813,7 @@ async function loadPage(
             case when $11::boolean and m.sender_id = $1 then m.id::text end as message_id,
             case when $11::boolean and m.sender_id = $1 then r.id::text end as run_id,
             case when $11::boolean and m.sender_id = $1 then m.created_at end as created_at,
+            ${earlierFiles ? "case when m.client_txn = r.id::text and r.follow_up_of is null then r.attachment_coverage end as attachment_coverage," : ""}
             case when m.sender_id = $1 then m.body ->> 'unkept' end as unkept,
             case when $11::boolean and m.sender_id = $1 then m.body -> 'toolCalls' end as tool_calls,
             case when $11::boolean and m.sender_id = $1 then m.body -> 'webSources' end as web_sources,
@@ -881,6 +885,21 @@ async function loadPage(
   // The messages the reply answers: in a group the calls of its assignment, in its own conversation the calls it accepted. A picture of
   // one of them is labelled as this request's (`ContextAttachment.of`), apart from every older picture in the conversation.
   const answered = new Set(run.answersNoCall === true ? [] : (run.group?.calls ?? run.addressed ?? [run.coversSeq]));
+  // The diagnostic gives outcomes without ids. Coverage names each file, and the post corrects
+  // it if the request that answered had to leave the recordings out. The join above also finds
+  // acknowledgements, when coverage is still only a plan. Take just the final post's record and
+  // leave a later follow-up on the same calls out of what the first answer was given.
+  if (earlierFiles) for (const r of rows) {
+    if (r.attachment_coverage == null) continue;
+    const record = attachmentCoverageSchema.safeParse(r.attachment_coverage);
+    if (!record.success) continue;
+    for (const entry of record.data) {
+      if (entry.senderId !== run.ownerId || !r.calls.includes(String(entry.seq))) continue;
+      for (const item of entry.items) {
+        if (item.state !== "truncated") earlierFiles.set(fileKey(entry.seq, item.id), item.state === "shown" ? "sent" : "omitted");
+      }
+    }
+  }
   // Only an offer of ask_agent may read what the ask did. Other tools from that reply can still return
   // when errands are off, without paying to read an errand's reports or revealing whom it went to.
   const asks = run.replay === undefined || !run.replay.tools.has(ASK_AGENT) ? new Map<string, AskRow>() : await askFacts(q, run, rows);
@@ -941,7 +960,11 @@ async function loadPage(
         role,
         text: block === null ? said : said === "" ? block : `${said}\n\n${block}`,
         // Its files in the sender's order, numbered with `refs` in that order; with its seq and sender for the run's record.
-        attachments: files.map((a) => toAttachment(a, seq, run.conversationId, refs, own, role === "user" && answered.has(seq) ? "answered" : undefined)),
+        attachments: files.map((a) => {
+          const file = toAttachment(a, seq, run.conversationId, refs, own, role === "user" && answered.has(seq) ? "answered" : undefined);
+          if (file.audio && earlierFiles && !answered.has(seq)) file.audioHistory = earlierFiles.get(fileKey(seq, a.id)) ?? "unknown";
+          return file;
+        }),
         ...(files.length > 0 ? { source: { seq, senderId: r.sender_id } } : {}),
         ...(ack ? { ack: true as const } : {}),
         ...afterClaim(r.unkept),
@@ -1229,6 +1252,11 @@ export async function loadContext(
   // with a summary shown, after what it covers.
   const from = Math.max(start, line, summary?.uptoSeq ?? 0);
   const loaded: Loaded[] = [];
+  // Pages come newest first. A posted answer can be on the page before its recording, so
+  // keep its facts across the read. The first fit and the numbered pass must weigh the same
+  // words, including for a whole exchange restored from above the summary.
+  const audioSeqs = run.ownerTurn && run.group === null && !run.answersNoCall ? run.addressed ?? [run.coversSeq] : undefined;
+  const earlierFiles = audioSeqs ? new Map<string, "sent" | "omitted">() : undefined;
   // Read by seq, but shown in answered order: everything that belongs at or after the oldest seq read is known, and
   // only that is used while more is left unread (a reply may belong before messages not read yet).
   let oldest = Number.POSITIVE_INFINITY;
@@ -1244,7 +1272,7 @@ export async function loadContext(
     // same for every attempt), whatever of the Agent's is read with it — a reply, a notice, or a failed attempt's acknowledgement a
     // retry reads (T4 part 4, item B): the seqs bound it, never an Agent message.
     const asks = run.group === null && run.answersNoCall !== true;
-    const page = await loadPage(q, run, from, before, run.group === null ? PAGE : run.group.maxMessages, null, asks);
+    const page = await loadPage(q, run, from, before, run.group === null ? PAGE : run.group.maxMessages, null, asks, earlierFiles);
     loaded.push(...page.loaded);
     unreadTurn = page.unread;
     more = page.more;
@@ -1265,7 +1293,7 @@ export async function loadContext(
   if (reserve && !run.group && summary && !more && exchanges(inAnsweredOrder(kept), run).length < 3) {
     // A previous reply may have had less room than this one. Restore just the missing whole exchanges, including a
     // reply posted above the summary's place in seq order. They have already been folded: never count them again.
-    const previous = await loadPage(q, { ...run, upTo: summary.uptoSeq }, lower, null, PAGE);
+    const previous = await loadPage(q, { ...run, upTo: summary.uptoSeq }, lower, null, PAGE, null, false, earlierFiles);
     const all = inAnsweredOrder([...kept, ...previous.loaded.filter((l) => !kept.some((k) => k.seq === l.seq))]);
     for (const unit of exchanges(all, run).slice(1)) for (const at of unit) if (!ordinary.has(all[at]!)) kept.push(all[at]!);
   }
@@ -1444,7 +1472,7 @@ export async function loadContext(
     entries,
     places,
     attachments,
-    ...(run.ownerTurn && run.group === null && !run.answersNoCall ? { audioSeqs: run.addressed ?? [run.coversSeq] } : {}),
+    ...(audioSeqs ? { audioSeqs } : {}),
     topicStart: start,
     leftOut,
     ...(history && could.attachments(false).length ? { afterFiles: backlog } : {}),
