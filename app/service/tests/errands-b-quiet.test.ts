@@ -11,6 +11,7 @@ import { attachmentsSql, notReport } from "../src/messages/model.ts";
 import { postingRun } from "../src/messages/read.ts";
 import { remarksSaidSql } from "../src/principals/remarks.ts";
 import { lookSeenSql, ownerDisabledSql } from "../src/social/reach.ts";
+import { blockedByReader } from "../src/social/relations.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -488,6 +489,11 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     ", (not x.with_person and (select pw.owner_id from principals pw where pw.id = x.who) is distinct from (select pk.owner_id from principals pk where pk.id = x.asked) and not exists (select ? from agent_contacts g where g.state = ? and ((g.agent_id = x.asked and g.subject_id = x.who) or (g.agent_id = x.who and g.subject_id = x.asked)))) as ungranted",
     "",
     "friends-default review #3: the social write rule also returns whether two owners' Agents have no live grant between them",
+  ],
+  [
+    ` ${shapeOf(blockedByReader("$2::uuid", ["x.who", "x.asked"]))} as mine,`,
+    "",
+    "the audit of 2026-12-16: the social write rule also returns whether a block of the reader's is among its causes (`blocked` is told to that side alone) — a column more, no statement more, no lock more",
   ],
   [
     ` ${shapeOf(`and ($3::bigint = 0 or (select bool_and(m.seq > $3) from messages m

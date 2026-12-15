@@ -14,6 +14,15 @@ export const blockedEitherWay = (one: string, others: string): string =>
   `exists (select 1 from blocks blk
             where (blk.blocker_id = ${one} and blk.blocked_id in (${others})) or (blk.blocked_id = ${one} and blk.blocker_id in (${others})))`;
 
+/**
+ * SQL boolean: `reader` (a SQL expression, null for nobody) set a block on one of `parties` (SQL expressions of principal ids) or on an
+ * owner of one of them — whether a social conversation's `blocked` is theirs to be told (`socialCanSendMany`, `friendChatsCanSend`).
+ */
+export const blockedByReader = (reader: string, parties: readonly string[]): string =>
+  `(${reader} is not null and exists (select 1 from blocks rdb where rdb.blocker_id = ${reader} and rdb.blocked_id in (${parties
+    .flatMap((p) => [p, `(select rdo.owner_id from principals rdo where rdo.id = ${p})`])
+    .join(", ")})))`;
+
 /** Any block between the two, either direction. If both block, `a`'s own block is reported. */
 export async function blockBetween(t: Queryable, a: string, b: string): Promise<null | { blocker: string }> {
   const { rows } = await t.query<{ blocker_id: string }>(
