@@ -6444,10 +6444,11 @@ async function keptAction(q: Queryable, parent: string, conversationId: string, 
     [conversationId, agentId, parent]);
 }
 
-/** Mirror the dispatch on the original record if it is still kept. */
+/** Mirror the dispatch on the original record if it is still kept. Only a record of a follow-up has this key, in every version
+ * since it exists: naming a version here would miss the next one, and a parent written before a deploy. */
 async function acted(t: Tx, parent: string): Promise<void> {
   await t.query(`update agent_runs set diagnostics = jsonb_set(diagnostics, '{promise,acted}', 'true')
-    where id = $1 and diagnostics ->> 'version' = '8' and diagnostics -> 'promise' ->> 'followed_up' = 'true'`, [parent]);
+    where id = $1 and diagnostics -> 'promise' ->> 'followed_up' = 'true'`, [parent]);
 }
 
 const freshFlags = (): RunFlags => ({ stop: false, silenced: false, place: "own", mark: null, money: null, model: null, leftOut: null, tools: null, shownNotes: 0, roundsWithResults: 0, material: false, toldMaterial: false, errand: null, asked: false, coverage: null, filesRead: null });

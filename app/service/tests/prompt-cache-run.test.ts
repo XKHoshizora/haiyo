@@ -145,8 +145,8 @@ it("a proposal that came without words is shown back once, outside the finished 
 
 it("in a group the lasting part ends before the run's mark and no old turn is offered again", async () => {
   const { owner, agent } = await owned();
-  const mia = await signUp(app, "pcmia");
-  const g = await group(app, owner, "组", [mia]);
+  const [mia, ned] = [await signUp(app, "pcmia"), await signUp(app, "pcned")];
+  const g = await group(app, owner, "周末", [mia, ned]);
   expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBeLessThan(300);
   const models = scriptedGateway().reply("一").reply("二");
   const handle = (await db.query<{ handle: string }>("select handle from principals where id = $1", [agent.id])).rows[0]!.handle;
