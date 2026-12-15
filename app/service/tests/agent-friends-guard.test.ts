@@ -224,7 +224,7 @@ describe("reveals: the site judge on the friends' count, fail closed", () => {
 });
 
 describe("the friends' judge bucket: one atomic reservation a call", () => {
-  it.each(["owner", "share", "site"] as const)("leaves every batch of a guard on the %s count before asking an optional question", async (limit) => {
+  it.each(["owner", "share"] as const)("leaves every batch of a guard on the %s count before asking an optional question", async (limit) => {
     const a = await signUp(app, `bucket${++n}`);
     // 21 items take two calls (20 + 1), even with room for five batches. Equally, when capped
     // at two batches, 100 items take only two. At three places left the optional call fits
@@ -234,7 +234,6 @@ describe("the friends' judge bucket: one atomic reservation a call", () => {
       errands: { ...app.deps.config.errands, revealsMax: limit === "share" ? 100 : 21, revealsCalls: limit === "share" ? 2 : 5 },
       friends: { ...app.deps.config.friends, judgePerOwnerDay: limit === "owner" ? 3 : 10, judgeShare: limit === "share" ? 0.003 : 0.2 },
     };
-    if (limit === "site") await db.query("insert into judge_usage (day, calls) values ((now() at time zone $1)::date, 997)", [config.siteTimezone]);
     const deps = { db, judge, config, log: app.log };
     const signal = new AbortController().signal;
     expect(await reserveOptional(deps, a.id, signal)).toBeNull();
@@ -243,6 +242,19 @@ describe("the friends' judge bucket: one atomic reservation a call", () => {
     expect(await reserveFriendCalls(deps, a.id, 1, "guard")).toBeNull();
     expect(await usage(a.id)).toEqual({ continue_calls: 0, guard_calls: 3, start_calls: 0 });
     expect(await reserveFriendCalls(deps, a.id, 1, "guard")).toBe(limit);
+  });
+
+  it("an optional question uses only the first half of the site's day; what is needed still has the rest", async () => {
+    const a = await signUp(app, `bucket${++n}`);
+    const deps = { db, judge, config: app.deps.config, log: app.log };
+    const signal = new AbortController().signal;
+    const half = Math.floor(app.deps.config.judge!.dailyLimit / 2);
+    const before = Number((await db.query<{ n: string }>("select coalesce(sum(calls), 0) as n from judge_usage where day = (now() at time zone $1)::date", [app.deps.config.siteTimezone])).rows[0]!.n);
+    await db.query("insert into judge_usage (day, calls) values ((now() at time zone $1)::date, $2) on conflict (day) do update set calls = judge_usage.calls + $2", [app.deps.config.siteTimezone, half - before - 1]);
+    expect(await reserveOptional(deps, a.id, signal)).toBeNull();
+    expect(await reserveOptional(deps, a.id, signal)).toBe("site");
+    expect(await reserveFriendCalls(deps, a.id, 1, "guard")).toBeNull();
+    await db.query("update judge_usage set calls = $2 where day = (now() at time zone $1)::date", [app.deps.config.siteTimezone, before]);
   });
 
   it("an owner's day, the friends' share of the site's limit, START's share within it; refused, nothing is counted", async () => {

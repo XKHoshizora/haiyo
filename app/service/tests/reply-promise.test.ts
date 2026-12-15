@@ -438,20 +438,16 @@ describe("a reply that says it will act and ends without doing so", () => {
     expect(await posted(id, first, last)).toEqual({ messages: 1, acks: 0, first: 1, last: 0, pictures: 0 });
   });
 
-  it("counts earlier calls and asks about the final post after an ordinary acknowledgement", async () => {
+  it("asks nothing about a reply that called a tool: the question was measured on replies that called none", async () => {
     const { run, id } = await own();
     const before = "我先看下时间。";
-    const after = "这次先不画了。";
-    gateway.callTools([clock], { text: before }).reply(first).reply(after);
+    gateway.callTools([clock], { text: before }).reply(first);
     await work();
-    expect(promise().length).toBe(1);
-    const state = JSON.parse(promise()[0]!.state);
-    expect(state.agent_reply === first).toBe(true);
-    expect(isDeepStrictEqual(state.tools_used_in_this_reply, ["看时间"])).toBe(true);
-    await work();
-    expect(gateway.calls.length).toBe(3);
-    expect(await posted(id, before, first)).toEqual({ messages: 3, acks: 1, first: 1, last: 1, pictures: 0 });
-    await record(run, true, true);
+    expect(promise().length).toBe(0);
+    expect(gateway.calls.length).toBe(2);
+    expect(await marked(run)).toBe(0);
+    expect(await posted(id, before, first)).toEqual({ messages: 2, acks: 1, first: 1, last: 1, pictures: 0 });
+    await record(run, false);
   });
 
   it.each(["no", "unanswered", "failed", "observe", "off", "threshold", "spent", "one left", "slow"])("leaves the post alone when the answer is %s", async (why) => {

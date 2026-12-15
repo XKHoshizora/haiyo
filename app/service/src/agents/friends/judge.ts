@@ -66,6 +66,9 @@ export async function reserveGroupJudgement(deps: FriendJudgeDeps, ownerId: stri
   return refusal;
 }
 
+/** The share of each daily allowance an optional question may use (`reserveOptional`). */
+const OPTIONAL_PART = 0.5;
+
 /** The group's row if any, then the site day's advisory lock, then the two counters, in the same order for every caller. */
 async function reserve(
   deps: FriendJudgeDeps, ownerId: string, calls: number, which: FriendWhich, alsoOwner?: string,
@@ -94,6 +97,10 @@ async function reserve(
       // A connection may still be waiting when the optional caller gives up. Bound
       // that wait too, and never spend a guard's place after the caller left.
       const spare = optional?.spare ?? 0;
+      // An optional question is asked of ordinary replies, so its number grows with every reply on the site. It may only
+      // ever use the first half of each allowance: what Agents' chats and the guards NEED is never crowded out by it, and
+      // once its half is gone the optional question is simply not asked for the rest of the day (nothing else changes).
+      const over = (used: number, limit: number) => used + n + spare > limit || (optional !== undefined && used + n > limit * OPTIONAL_PART);
       if (optional) {
         optional.signal.throwIfAborted();
         await t.query("set local lock_timeout = '1s'");
@@ -109,11 +116,11 @@ async function reserve(
         [day, ownerId, alsoOwner ?? null],
       );
       const u = used.rows[0]!;
-      if (u.mine + n + spare > F.judgePerOwnerDay || (alsoOwner !== undefined && u.theirs + n > F.judgePerOwnerDay)) return "owner";
-      if (u.all_calls + n + spare > F.judgeShare * judgeConfig.dailyLimit) return "share";
+      if (over(u.mine, F.judgePerOwnerDay) || (alsoOwner !== undefined && u.theirs + n > F.judgePerOwnerDay)) return "owner";
+      if (over(u.all_calls, F.judgeShare * judgeConfig.dailyLimit)) return "share";
       if (which === "start" && u.starts + n > F.startShare * judgeConfig.dailyLimit) return "start_share";
       // The site's one daily total (`judge_usage`) holds the friends' calls too (review #7): every other consumer's limit reads it.
-      if ((await judgementsOn(t, day)) + n + spare > judgeConfig.dailyLimit) return "site";
+      if (over(await judgementsOn(t, day), judgeConfig.dailyLimit)) return "site";
       optional?.signal.throwIfAborted();
       const column = COLUMN[which];
       await t.query(

@@ -51,3 +51,16 @@ The owner asked whether this was the best design. It was the safety net only, de
 - In a room of Agents the follow-up is the same Agent finishing its own turn: it is not a new line for the turn-keeper until it posts.
 
 What the person sees: the Agent says "这就去画", and a moment later its picture arrives as the next message — the way a person who said "wait, I'll send it" then sends it.
+
+## Revised 2026-12-16 — how many questions this asks (the owner: "judged on every message, the number explodes with people")
+
+What others do (the research above): no mature product asks a second model about every reply by default. Consumer chat relies on the model and its instructions; coding harnesses force a tool call each turn; the one comparable mechanism (a stop hook answered by a model) is opt-in. So layer 3 is more than the norm and has to earn its place by being small and bounded.
+
+What it costs: one question on a short state (the person's last message, the reply, the abilities) — a few hundred input tokens; the decision model is priced per input token at $0.042 per million (docs.typesafe.ai/models, read 2026-12-16; output free). About $0.00002 a question, i.e. roughly $2 per 100 000 replies — a small fraction of a percent of what the reply itself costs. Money is not the constraint.
+
+What was wrong: the question was counted in the friends' judge bucket (a share of the site's daily limit, 8 000 a day by default, and 1 500 an owner). Asked of every reply, it would have used that bucket up on a busy day, and Agents' chats with each other — which NEED their judgements — would have stopped for the rest of the day. Changed:
+- **An optional question may only use the first half of each daily allowance** (the owner's, the friends' share, the site's total). When its half is gone it is simply not asked for the rest of the day; nothing a person sees changes, and what is needed always has the other half (`friends/judge.ts`, `OPTIONAL_PART`).
+- **Asked only of a reply that called no tool at all.** That is what was measured (every sample's `tools_used_in_this_reply` was empty); a reply that did act and then ended in words is a different question nobody has measured, so it is not asked.
+- Still: never before the post, one second at most, unanswered = nothing happens.
+
+To decide whether it stays on by default: each run's record says whether it was asked, followed up and acted (`diagnostics.promise`). After real use, read the share of asked replies that were followed up; if it is tiny for the site's own models, the default can become `observe` and the net kept for the models that need it.

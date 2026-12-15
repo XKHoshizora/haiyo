@@ -120,6 +120,7 @@ describe("audio on the wire", () => {
     [404, "unsupported_model", "The input modality AUDIO is not available for this model."],
     [422, "invalid_argument", "Unsupported input modality: AUDIO"],
     [400, "model_not_supported", "Input modality: audio"],
+    [400, "invalid_value", "Invalid 'messages[0]'. Content blocks are expected to be either text or image_url type."],
   ] as const)("retries a refusal of the audio modality with the same model and tools and learns just this route (case %#)", async (status, code, message) => {
     const request = call("openai_chat", { upstreamId: "media", model, messages, tools });
     const reasons: string[] = [];

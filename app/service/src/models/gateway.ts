@@ -1090,6 +1090,11 @@ function audioRejection(err: unknown, model: string): AudioOmission | null {
   const field = (e.statusCode === 400 || e.statusCode === 422) && [error?.param, parsed?.param, assertion].some(
     (v) => typeof v === "string" && /\b(?:input_audio|audio_url)\b/i.test(v.slice(0, REFUSAL_CHARS)),
   );
+  // The vendor's own Chat interface refuses a recording without naming it (seen on the real one, 2026-12-16): the
+  // content parts of this model "are expected to be either text or image_url". Said of a request that carried a
+  // recording (the only caller), that is the recording's refusal.
+  const partTypes = (e.statusCode === 400 || e.statusCode === 422) && /content (?:blocks?|parts?)[^.]{0,80}\b(?:either|only)\b[^.]{0,60}\btext\b[^.]{0,30}\bimage(?:_url)?\b/i.test(assertion);
+  if (partTypes) return "no_audio";
   const words = [assertion, ...codes.filter((c) => /audio/i.test(c))].join(" ").replace(/[_-]/g, " ");
   if (!field && !AUDIO_INPUT.test(words)) return null;
   if (e.statusCode === 413 || /too large|size limit|too big|过大/i.test(words)) return "audio_size";

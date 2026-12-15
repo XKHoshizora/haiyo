@@ -114,9 +114,7 @@ describe("who pays", () => {
     const site = Number((await db.query<{ n: string }>("select coalesce(sum(calls), 0) as n from judge_usage")).rows[0]!.n) - before;
     const errands = Number((await db.query<{ n: string }>("select coalesce(sum(calls), 0) as n from errand_judge_usage where owner_id = $1", [a.id])).rows[0]!.n);
     expect(errands).toBeGreaterThan(0);
-    // (One more in the site's count alone: the asking reply, an ordinary reply that ended in words, was asked once whether it
-    // announced something it did not do — docs/design/2026-12-15-said-it-would.md.)
-    expect(site).toBe(errands + 1);
+    expect(site).toBe(errands);
   });
 
   it("a thread ended while Y's answer runs: Y's call is still settled once, on B's side", async () => {

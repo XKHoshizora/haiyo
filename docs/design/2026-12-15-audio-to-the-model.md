@@ -69,3 +69,15 @@ Remember an explicit refusal for six hours in the existing per-provider, address
 One admission, one settlement. Chat gets its own tools, level, window, ratio, coverage and recorded route on fallback. The refused request produced no usage. Count the answering rounds as usual. An owner's provider costs no site points for model tokens. Only the provider can say what appears on its own invoice.
 
 Checked on a real model before it ships, per route: a recording that states a fact found nowhere else (a neutral file name), so an answer can only come from listening; a 1-minute and a long clip for usage, hold and charge; the refusal path; the follow-up turn.
+
+## Acceptance on real interfaces, 2026-12-16 (same clip, same question, model gpt-6.3-astra)
+
+| Request | The vendor's own address | A reseller's relay |
+|---|---|---|
+| Chat Completions with `input_audio {data, format}` | 400, `messages[0]`: "Content blocks are expected to be either text or image_url type." | **200, the recording silently dropped** — the model says nothing was attached |
+| Responses with `{type:"input_audio", audio_url:"data:…"}` | 200, repeats the spoken words | 200, repeats the spoken words |
+| Responses with `input_audio {data, format}` | 400, missing `audio_url` | 400, same param and code, message replaced by a generic one |
+| Level `none` on Chat | 400, names `reasoning_effort` and the supported values | 400, names the value |
+| Level `none` on Responses | 400, names `reasoning.effort` and the supported values | **400 with a generic message only, no param, no code** |
+
+So for this family the recording belongs on Responses (the vendor's Chat does not take it either — it just says so). The relay's two deviations (bold) are the relay's to fix; ours not to depend on: a recording is tried on Responses wherever the address offers it, the vendor's own Chat wording is recognised as the recording's refusal (`audioRejection`), and a level a model refused on one OpenAI interface is known on the other (`refusedEffortsOf`).

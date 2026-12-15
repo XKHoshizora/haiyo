@@ -5923,7 +5923,9 @@ export class DbAgentPort implements AgentPort {
     }
     if (!known?.diagnostics || !result.revision) return;
     const ending = known.ending;
-    if (ending?.posted && ending.used && end.status === "done" && result.ended.run.status === "done" &&
+    // Asked only of a reply that called no tool at all: that is the case the question was measured on (every sample's
+    // `tools_used_in_this_reply` was empty), and a reply that did act is a different question nobody has measured.
+    if (ending?.posted && ending.used?.length === 0 && end.status === "done" && result.ended.run.status === "done" &&
       !known.stop && !result.interrupted && result.reply === ending.posted.seq) {
       // Neither the post nor a worker place waits on the optional question. Track it only
       // for an orderly shutdown and for readers waiting for all background work to finish.
