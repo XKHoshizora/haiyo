@@ -8,7 +8,7 @@ import { appendSystem } from "../conversations/system.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import { FAILED_PICTURE, notAcknowledgement, type MessageBody, type StoredMessage, type SystemEvent } from "../messages/model.ts";
-import { recordFor, REDRAWABLE } from "../images/records.ts";
+import { drawingRuns, recordFor, REDRAWABLE } from "../images/records.ts";
 import { postingRun } from "../messages/read.ts";
 import { othersLimitOf, othersReached } from "../metering/others.ts";
 import { reach } from "../social/reach.ts";
@@ -291,6 +291,11 @@ export interface GroupRunEntry {
   state: Exclude<GroupRunState, null>;
   /** Only for the Agent's owner. */
   run?: WireRun;
+  /**
+   * `image` while that reply is drawing (images/records.ts `drawingRuns`), to whoever is told it is replying: what its `activity` push
+   * said when the drawing began, for a page that loaded or connected again since. Absent otherwise.
+   */
+  activity?: "image";
 }
 
 /**
@@ -300,9 +305,16 @@ export interface GroupRunEntry {
  * itself on the reader's own Agents' entries only, `retryable` by the Agent's model as it is now (`retryable`). With the external seam
  * (`config.external`), each Agent's standing is spliced into the same statement (`standingSql`): an external Agent's queued run is shown
  * to nobody as replying (`groupRunState`), and an external Agent of the reader's is offered 重试 exactly when `retryRun` would take it —
- * bound (`canReply`) and THE evaluator's verdict on the copy (`externalRetry`, the same function `retryRun` calls).
+ * bound (`canReply`) and THE evaluator's verdict on the copy (`externalRetry`, the same function `retryRun` calls). `o.pictures`: the
+ * picture ledger is read (the port's `ledger`), so an entry whose running reply is drawing says so (`GroupRunEntry.activity`).
  */
-export async function groupRuns(q: Queryable, readerId: string, conversationId: string, config: Pick<Config, "siteModels" | "whispers"> & WithExternal): Promise<GroupRunEntry[]> {
+export async function groupRuns(
+  q: Queryable,
+  readerId: string,
+  conversationId: string,
+  config: Pick<Config, "siteModels" | "whispers"> & WithExternal,
+  o: { pictures?: boolean } = {},
+): Promise<GroupRunEntry[]> {
   if ((await runSitePlace(q, conversationId)) === "own" || !(await currentMembership(q, conversationId, readerId))) throw notFound();
   const seam = config.external;
   const { rows } = await q.query<RunRow & Parameters<typeof agentModelOf>[0] & { agent_id: string; owner_id: string; lane: Lane; external?: unknown }>(
@@ -338,11 +350,14 @@ export async function groupRuns(q: Queryable, readerId: string, conversationId: 
   }
   // The reader's own failed told replies: offered 重试 only while their whispers may be told again (THE rule).
   await withTellable(q, mine.filter((row) => row.status === "failed"), config.whispers.elsewhereTtlHours);
+  const drawing = o.pictures ? await drawingRuns(q, rows.filter((row) => row.status === "running").map((row) => row.id)) : new Set<string>();
   const entries: GroupRunEntry[] = [];
   for (const row of rows) {
     const owns = row.owner_id === readerId;
     const state = groupRunState({ ...row, external: standings.get(row.agent_id) != null }, owns ? "owner" : "member");
-    if (state !== null) entries.push({ agentId: row.agent_id, state, ...(owns ? { run: toWireRun(row, now[usable.get(row.agent_id)!]) } : {}) });
+    if (state === null) continue;
+    const draws = state === "replying" && drawing.has(row.id) ? { activity: "image" as const } : {};
+    entries.push({ agentId: row.agent_id, state, ...(owns ? { run: toWireRun(row, now[usable.get(row.agent_id)!]) } : {}), ...draws });
   }
   return entries;
 }
