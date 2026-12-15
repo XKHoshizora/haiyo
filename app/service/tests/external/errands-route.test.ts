@@ -173,6 +173,43 @@ describe("an external Y's errand answer is routed at its post (D2)", () => {
   });
 });
 
+describe("Y has to ask its own owner: the question it writes for B (er review, BLOCK 3)", () => {
+  /** Y's post consulted B; its question to B — the interim report the engine owes it — offered and accepted. */
+  async function questionDue() {
+    const th = await answerDue();
+    const w = world(reply("reply", true));
+    const { s, offerId } = await accepted(w, th);
+    await w.hub.result(s, { offerId }, "我先问问我主人，周六还是周日？", false, { seen: "key", costUsd: 0.001 });
+    const due = await db.query<{ id: string }>("select id from agent_runs where errand_id = $1 and agent_id = $2 and errand_report = 'interim' and status = 'queued'", [th.errandId, th.y]);
+    expect(due.rows).toHaveLength(1);
+    const run = due.rows[0]!.id;
+    await w.hub.offerQueued(th.connection);
+    const offer = s.frames.find((f) => f.type === "run.offer" && f.runId === run);
+    expect(offer, "Y's question offered").toBeDefined();
+    await w.hub.accept(s, { offerId: offer!.offerId });
+    return { th, w, s, run, offerId: offer!.offerId as string };
+  }
+  const written = async (errandId: string) =>
+    (await db.query<{ kind: string; text: string }>("select kind, text from errand_reports where errand_id = $1 and side = 'target'", [errandId])).rows;
+
+  it("is held to A's guard outside any transaction, as an in-site Agent's is, and reaches B", async () => {
+    const { th, w, s, run, offerId } = await questionDue();
+    await w.hub.result(s, { offerId }, "对方想约周末吃饭，你哪天方便？", false, { seen: "key", costUsd: 0.001 });
+    expect(s.frames.at(-1)).toMatchObject({ type: "run.done", outcome: "posted" });
+    expect(await runOf(run)).toMatchObject({ status: "done" });
+    expect(await written(th.errandId)).toEqual([{ kind: "interim", text: "对方想约周末吃饭，你哪天方便？" }]);
+  });
+
+  it("is refused when it carries a private note of A's: nothing written, the run ended", async () => {
+    const { th, w, s, run, offerId } = await questionDue();
+    await db.query("insert into owner_notes (owner_id, text, vault) values ($1, '号码 607132', true)", [th.a.id]);
+    await w.hub.result(s, { offerId }, "607132 可以吗？", false, { seen: "key", costUsd: 0.001 });
+    expect(s.frames.at(-1)).toMatchObject({ type: "run.done", outcome: "refused" });
+    expect(await runOf(run)).toMatchObject({ status: "cancelled" });
+    expect(await written(th.errandId)).toEqual([]);
+  });
+});
+
 describe("after commit, as the in-site post (R3)", () => {
   it("a post that reaches the far fuse: its thread's counts are logged and the ending handed on to the errands", async () => {
     const th = await answerDue({ turns: 2 });

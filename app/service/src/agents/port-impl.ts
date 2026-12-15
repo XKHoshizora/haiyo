@@ -4767,23 +4767,30 @@ export class DbAgentPort implements AgentPort {
     return { errandId: e.id, late: added !== null && r.errand_report === "late" };
   }
 
+  /**
+   * Y's question to B (an interim report of the target's, across owners), held to A's guard BEFORE its post: the judge is asked outside any
+   * transaction, as for X's post, and what it was asked against is returned for `postReportIn` to compare under the post's locks
+   * (`checked`). "refused": the question reveals what A keeps private. Nothing to hold (any other report): no `checked` — and a question
+   * that comes to `postReportIn` without one is refused there. The one check for both posts: an in-site run's (`postReport`) and an
+   * external one's (`postExternal`).
+   */
+  private async checkedQuestion(run: RunTicket, errandId: string | null | undefined, text: string): Promise<{ checked?: string } | "refused"> {
+    if (!errandId || !reportsBuilt(this.deps.built)) return {};
+    const e = await readErrand(this.deps.db, errandId);
+    if (e?.targetId !== run.agentId || e.ownerId === e.targetOwnerId || e.state !== "open" || e.targetConsults === 0) return {};
+    const guard = await guardState(this.deps.db, errandId);
+    if (guardHit(text, guard.items)) return "refused";
+    const judged = await reveals({ db: this.deps.db, config: this.deps.config, judge: this.deps.judge ?? null, log: this.deps.log }, e, text, guard.revision, { items: guard.items });
+    return judged.verdict === "clean" ? { checked: basisHash(guard) } : "refused";
+  }
+
   private async postReport(run: RunTicket, said: Reply): Promise<"posted" | "refused" | "empty"> {
     const text = openingText(said, null);
     if (text === null) return "empty";
     // As for X's post, run the judge outside the transaction. Nothing of a refused question reaches the report
     // table, its delivery or the next own-chat request. An absent check also fails closed at postReportIn.
-    let checked: string | undefined;
-    const id = this.flags.get(run.id)?.errandId;
-    if (id && reportsBuilt(this.deps.built)) {
-      const e = await readErrand(this.deps.db, id);
-      if (e?.targetId === run.agentId && e.ownerId !== e.targetOwnerId && e.state === "open" && e.targetConsults > 0) {
-        const guard = await guardState(this.deps.db, id);
-        if (guardHit(text, guard.items)) return "refused";
-        const judged = await reveals({ db: this.deps.db, config: this.deps.config, judge: this.deps.judge ?? null, log: this.deps.log }, e, text, guard.revision, { items: guard.items });
-        if (judged.verdict !== "clean") return "refused";
-        checked = basisHash(guard);
-      }
-    }
+    const held = await this.checkedQuestion(run, this.flags.get(run.id)?.errandId, text);
+    if (held === "refused") return "refused";
     const written = await this.deps.db.tx(async (t): Promise<{ errandId: string; late: boolean } | { refused: ErrandNext } | { page: true } | null> => {
       if (!(await lockConversation(t, run.conversationId))) return null;
       await lockAgentsOf(t, run.conversationId);
@@ -4794,7 +4801,7 @@ export class DbAgentPort implements AgentPort {
       const r = row.rows[0];
       if (!r || r.status !== "running" || r.interrupted !== null || r.errand_id === null || r.errand_report === null) return null;
       const e = await lockErrand(t, r.errand_id);
-      return this.postReportIn(t, run, r, e, text, checked);
+      return this.postReportIn(t, run, r, e, text, held.checked);
     });
     if (written === null) return "refused";
     if ("page" in written) return "posted";
@@ -5365,6 +5372,9 @@ export class DbAgentPort implements AgentPort {
 
     if (head.errand_step === "report") {
       const text = openingText(said, null);
+      // (Er review, BLOCK 3) An external Y's question to its owner is held to the same guard as an in-site Y's, here, outside the
+      // transaction below; refused, the run ends there as any refused report does — its fence and its end are still that transaction's.
+      const held = text === null ? {} : await this.checkedQuestion(run, head.errand_id, text);
       type ReportTx =
         | { outcome: "stale" }
         | {
@@ -5395,7 +5405,7 @@ export class DbAgentPort implements AgentPort {
           return { outcome: "stale" };
         }
         if (!(await fence(t))) return { outcome: "stale" };
-        const written = text === null ? null : await this.postReportIn(t, run, row, e, text);
+        const written = text === null || held === "refused" ? null : await this.postReportIn(t, run, row, e, text, held.checked);
         const outcome: "posted" | "refused" | "empty" = text === null ? "empty" : written === null || "refused" in written ? "refused" : "posted";
         let recorded: Recorded | null = null;
         if (endAs) {
