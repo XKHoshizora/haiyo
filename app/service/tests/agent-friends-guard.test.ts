@@ -224,24 +224,22 @@ describe("reveals: the site judge on the friends' count, fail closed", () => {
 });
 
 describe("the friends' judge bucket: one atomic reservation a call", () => {
-  it.each(["owner", "share"] as const)("leaves every batch of a guard on the %s count before asking an optional question", async (limit) => {
+  it.each(["owner", "share"] as const)("an optional question uses only the first half of the %s's day; the guard still has the rest", async (limit) => {
     const a = await signUp(app, `bucket${++n}`);
-    // 21 items take two calls (20 + 1), even with room for five batches. Equally, when capped
-    // at two batches, 100 items take only two. At three places left the optional call fits
-    // exactly. At two, both places belong to the guard, which asks one batch at a time.
-    const config = {
-      ...app.deps.config,
-      errands: { ...app.deps.config.errands, revealsMax: limit === "share" ? 100 : 21, revealsCalls: limit === "share" ? 2 : 5 },
-      friends: { ...app.deps.config.friends, judgePerOwnerDay: limit === "owner" ? 3 : 10, judgeShare: limit === "share" ? 0.003 : 0.2 },
-    };
-    const deps = { db, judge, config, log: app.log };
+    const site = app.deps.config.judge!.dailyLimit;
+    const all = Number((await db.query<{ n: string }>("select coalesce(sum(continue_calls + guard_calls + start_calls), 0) as n from friend_judge_usage where day = (now() at time zone $1)::date", [app.deps.config.siteTimezone])).rows[0]!.n);
+    // Four calls for this owner, or room for four on what everybody has used by now — of which two are the optional question's.
+    const config = { ...app.deps.config, friends: { ...app.deps.config.friends, judgePerOwnerDay: limit === "owner" ? 4 : 1000, judgeShare: limit === "share" ? (2 * all + 5) / site : 0.2 } };
+    const lines: Record<string, unknown>[] = [];
+    const deps = { db, judge, config, log: { info: (o: unknown) => void lines.push(o as Record<string, unknown>) } as unknown as typeof app.log };
     const signal = new AbortController().signal;
     expect(await reserveOptional(deps, a.id, signal)).toBeNull();
+    expect(await reserveOptional(deps, a.id, signal)).toBeNull();
     expect(await reserveOptional(deps, a.id, signal)).toBe(limit);
+    expect(lines.filter((l) => l.which === "optional")).toEqual([{ metric: "friend_judge_refused", which: "optional", reason: limit }]);
     expect(await reserveFriendCalls(deps, a.id, 1, "guard")).toBeNull();
     expect(await reserveFriendCalls(deps, a.id, 1, "guard")).toBeNull();
-    expect(await usage(a.id)).toEqual({ continue_calls: 0, guard_calls: 3, start_calls: 0 });
-    expect(await reserveFriendCalls(deps, a.id, 1, "guard")).toBe(limit);
+    expect(await usage(a.id)).toEqual({ continue_calls: 0, guard_calls: 4, start_calls: 0 });
   });
 
   it("an optional question uses only the first half of the site's day; what is needed still has the rest", async () => {
