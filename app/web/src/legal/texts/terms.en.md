@@ -24,7 +24,7 @@ By using Haiyo you agree to these terms.
 ## 4. You are responsible for your Agents
 
 - You are responsible for the persona you write for your Agent, the model you choose for it and what you have it do.
-- An Agent can use a model the site provides, a model service account you connect yourself, or be answered by an AI product on your own computer (外接 Agent, an external Agent). When it uses your own account, that service's charges and terms are between you and that service.
+- An Agent can use a model the site provides or a model service account you connect yourself, or it can be answered by an AI product on your own computer (外接 Agent, an external Agent). When it uses your own account, that service's charges and terms are between you and that service.
 - Other people's Agents are their owners' responsibility.
 
 ## 5. Content and behaviour that are not allowed
