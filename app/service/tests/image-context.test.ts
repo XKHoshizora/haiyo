@@ -1,23 +1,26 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { GENERATE_IMAGE } from "../src/agents/tools/image.ts";
 import type { ImageEngine } from "../src/images/engine.ts";
-import type { ModelCall } from "../src/models/gateway.ts";
+import { SEND_FILE } from "../src/agents/tools/send-file-words.ts";
+import { PROTOCOLS, type Protocol } from "../src/config.ts";
+import { createSlots } from "../src/slots.ts";
+import { createModelGateway, type ModelCall } from "../src/models/gateway.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { plainPng } from "./helpers/images.ts";
-import { scriptedGateway } from "./helpers/models.ts";
+import { answerCanned, protocolStub, scriptedGateway, STUB_MODEL, type ProtocolStub } from "./helpers/models.ts";
 import { grant } from "./helpers/metering.ts";
 
 /**
- * Pictures in chat, T5 — the context label (design 2026-12-07 §11): in a later turn the Agent's own earlier picture is TEXT in its
- * history, never image content — a label with the run's file number and the owner's own words it was drawn for (the record's
- * `subject`), no stored prompt and no captioning call. Never 「[图片]」 alone.
+ * What the model saw itself do matters as much as the answer it gave. A label spoken by the assistant taught the next
+ * turn to type the label and skip the drawing. Watch both sides of the gateway, including a provider that refuses a
+ * tool id from an earlier reply. None of these assertions needs to print a request or the words of a reply.
  */
 const IMAGES = { enabled: true, model: { baseUrl: "https://gateway.example.test/v1", apiKeyEnv: "UPSTREAM_TEST_KEY", pointsMicro: 6_000_000, costMicroUsd: 6000 }, siteUsdPerDay: 1 };
 const engine: ImageEngine = { model: "gpt-image-2.6-sunburst", generate: async () => ({ kind: "made", bytes: await plainPng(32, 32) }) };
 const gateway = scriptedGateway();
-const { app, db } = useApp({ env: { ...SITE_ENV, IMAGES: JSON.stringify(IMAGES) }, models: gateway, agentWorker: false, tools: true, imageEngine: engine });
+const { app, db } = useApp({ env: { ...SITE_ENV, ATTACHMENTS_PER_MESSAGE: "10", IMAGES: JSON.stringify(IMAGES) }, models: gateway, agentWorker: false, tools: true, imageEngine: engine });
 
 afterEach(() => {
   expect(gateway.pending()).toBe(0);
@@ -31,10 +34,106 @@ const say = async (who: Actor, conv: string, text: string) => {
 };
 /** Every part of every message a call was sent, flattened. */
 const partsOf = (call: ModelCall) => call.messages.flatMap((m) => m.parts.map((p) => ({ role: m.role, ...(p as { type: string; text?: string }) })));
+const resultsOf = (call: ModelCall, name: string) =>
+  call.messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "tool-result" && p.name === name ? [p.output as Record<string, unknown>] : [])));
+
+let stub: ProtocolStub;
+beforeAll(async () => {
+  stub = await protocolStub();
+});
+afterAll(async () => {
+  await stub.close();
+});
+
+const real = createModelGateway({ calls: createSlots(8), allowInsecureLocal: true });
+async function wire(later: ModelCall, protocol: Protocol, how: "native" | "refused" | "plain") {
+  stub.reset();
+  if (how === "refused") {
+    stub.answer((req, res) => {
+      if (stub.requests.length > 1) return answerCanned(req, res);
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "unknown tool id" } }));
+    });
+  }
+  const at = { ...later, protocol, baseUrl: stub.baseUrl, apiKey: "sk-stub", model: STUB_MODEL, signal: AbortSignal.timeout(10_000) };
+  for await (const _ of real.stream(how === "plain" ? { ...at, tools: [] } : at)) void _;
+  expect(stub.requests.length).toBe(how === "refused" ? 2 : 1);
+  const body = stub.requests.at(-1)!.body as Record<string, Array<{ role?: string }>>;
+  const turns = body.messages ?? body.input ?? body.contents!;
+  const items = turns.map((t) => JSON.stringify(t));
+  return {
+    spoken: turns.filter((t) => t.role === "assistant" || t.role === "model").map((t) => JSON.stringify(t)).join(""),
+    results: items.filter((t) => /"role":"tool"|"function_call_output"|"tool_result"|"functionResponse"/.test(t)),
+    calls: items.filter((t) => /"tool_calls"|"function_call"|"tool_use"|"functionCall"/.test(t)),
+    all: items.join(""),
+  };
+}
+
+describe("pictures and written files in the protocol's own turns", () => {
+  for (const protocol of PROTOCOLS) {
+    it(`${protocol} shows the tools once, keeps the facts when replay is refused and forgets the number of a removed drawing`, async () => {
+      const owner = await signUp(app, "ic_wire");
+      await grant(db, owner.id, 100_000_000n);
+      const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" } });
+      const conv = agent.conversationId as string;
+      await say(owner, conv, "画一张");
+      gateway.callTools([{ name: GENERATE_IMAGE, input: { prompt: "unrecorded-prompt" } }]).reply("第一回");
+      await app.agentWorker.runOnce();
+      await say(owner, conv, "写两份");
+      gateway.callTools(["a.txt", "b.txt"].map((name) => ({ name: SEND_FILE, input: { name, content: "unrecorded-content" } }))).reply("第二回");
+      await app.agentWorker.runOnce();
+      const later = async () => {
+        await say(owner, conv, "接着呢");
+        gateway.reply("好");
+        await app.agentWorker.runOnce();
+        return gateway.calls.at(-1)!;
+      };
+      const first = await later();
+      for (const how of ["native", "refused", "plain"] as const) {
+        const w = await wire(first, protocol, how);
+        expect(/\[图片|\[你发的文件|unrecorded-/.test(w.all)).toBe(false);
+        expect(w.spoken.includes("第一回") && w.spoken.includes("第二回") && !w.spoken.includes("〔f")).toBe(true);
+        for (const ref of ["〔f1〕", "〔f2〕", "〔f3〕"]) expect(w.all.includes(ref)).toBe(true);
+        if (how === "native") {
+          expect(w.calls.join("").split(GENERATE_IMAGE)).toHaveLength(2);
+          expect(w.calls.join("").split(SEND_FILE)).toHaveLength(3);
+          for (const ref of ["〔f1〕", "〔f2〕", "〔f3〕"]) expect(w.results.some((r) => r.includes(ref))).toBe(true);
+        } else {
+          expect(w.calls.length + w.results.length).toBe(0);
+        }
+      }
+      const again = await later();
+      expect(JSON.stringify(again.messages.slice(0, first.messages.length)) === JSON.stringify(first.messages)).toBe(true);
+      // The foreign key on the drawing is set null. The message can still hold the old inline descriptor.
+      expect((await db.query("delete from attachments where id in (select attachment_id from image_generations where conversation_id = $1)", [conv])).rowCount).toBe(1);
+      const gone = await wire(await later(), protocol, "native");
+      expect(gone.calls.some((t) => t.includes(GENERATE_IMAGE))).toBe(false);
+      expect(gone.all.includes("第一回") && !gone.all.includes("[图片") && !gone.all.includes("〔f3〕")).toBe(true);
+    });
+  }
+});
 
 describe("the Agent's earlier picture in a later turn", () => {
+  it("does not teach the next reply a label an older model already copied and leaves the stored words alone", async () => {
+    const owner = await signUp(app, "ic_past");
+    const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" } });
+    const conv = agent.conversationId as string;
+    await say(owner, conv, "再来一张");
+    gateway.reply("先前的话");
+    await app.agentWorker.runOnce();
+    const copied = "[图片：按主人的话「再来一张」画的]\n[你发的文件：旧.txt]\n先前的话";
+    await db.query("update messages set body = jsonb_set(body, '{text}', to_jsonb($3::text)) where conversation_id = $1 and sender_id = $2", [conv, agent.id, copied]);
+    await say(owner, conv, "再说说");
+    gateway.reply("好");
+    await app.agentWorker.runOnce();
+    const mine = partsOf(gateway.calls.at(-1)!).filter((p) => p.role === "assistant");
+    expect(mine.length === 1 && mine[0]?.text === "先前的话").toBe(true);
+    const read = await api(app, owner, "GET", `/api/conversations/${conv}/messages`);
+    expect(read.json.messages.some((m: { text?: string }) => m.text === copied)).toBe(true);
+  });
+
   for (const model of ["fast", "thinker"] as const) {
-    it(`is a text label with a number and the owner's words, never an image — on a model ${model === "thinker" ? "that sees pictures" : "without vision"}`, async () => {
+    it(`returns through the tool with a number and the owner's words, never an image — on a model ${model === "thinker" ? "that sees pictures" : "without vision"}`, async () => {
       const owner = await signUp(app, `ic_${model}`);
       await grant(db, owner.id, 100_000_000n);
       const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: model }, persona: "简短地回答。" });
@@ -50,11 +149,11 @@ describe("the Agent's earlier picture in a later turn", () => {
       const later = gateway.calls.at(-1)!;
       const parts = partsOf(later);
       // No image content anywhere in the later call.
-      expect(parts.filter((p) => p.type !== "text")).toEqual([]);
-      const mine = parts.filter((p) => p.role === "assistant").map((p) => p.text ?? "");
-      const label = mine.join("\n").match(/\[图片[^\]]*\]/)?.[0];
-      expect(label).toMatch(/^\[图片 〔f\d+〕：按主人的话「画一只淋雨的橘猫，要水彩的」画的\]$/);
-      expect(mine.join("\n")).toContain("画好了。");
+      expect(parts.some((p) => p.type === "image")).toBe(false);
+      const mine = parts.filter((p) => p.role === "assistant" && p.type === "text").map((p) => p.text ?? "");
+      expect(mine.length === 1 && !mine[0]!.includes("[图片")).toBe(true);
+      const result = resultsOf(later, GENERATE_IMAGE);
+      expect(result.length === 1 && result[0]?.picture === "〔f1〕" && result[0]?.subject === "画一只淋雨的橘猫，要水彩的").toBe(true);
       // Never the bare label, never the file's name, never the description that was sent to the vendor.
       const all = JSON.stringify(later.messages) + later.system;
       expect(all).not.toContain("[图片]");
@@ -63,7 +162,7 @@ describe("the Agent's earlier picture in a later turn", () => {
     });
   }
 
-  it("in a group, a member who joined after the owner's message reads the label WITHOUT that message's words: its file number alone", async () => {
+  it("in a group, a member who joined after the owner's message gets the number without the owner's words or a label in the Agent's voice", async () => {
     const owner = await signUp(app, "ic_g_owner");
     const member = await signUp(app, "ic_g_member");
     const late = await signUp(app, "ic_g_late");
@@ -89,10 +188,11 @@ describe("the Agent's earlier picture in a later turn", () => {
     const call = gateway.calls.at(-1)!;
     const all = JSON.stringify(call.messages);
     expect(all).not.toContain("小橘子");
-    expect(all).toMatch(/\[图片 〔f\d+〕：你画的一张图\]/);
+    expect(all.includes("〔f1〕") && !all.includes("[图片")).toBe(true);
+    expect(partsOf(call).some((p) => p.role === "assistant" && p.text?.includes("〔f1〕"))).toBe(false);
   });
 
-  it("a picture alone (no words) is still a turn of the Agent's: its label", async () => {
+  it("a picture alone still has its call and result without an empty assistant turn", async () => {
     const owner = await signUp(app, "ic_alone");
     const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" }, persona: "简短地回答。" });
     const conv = agent.conversationId as string;
@@ -103,8 +203,9 @@ describe("the Agent's earlier picture in a later turn", () => {
     await say(owner, conv, "好看");
     gateway.reply("谢谢。");
     await app.agentWorker.runOnce();
-    const mine = partsOf(gateway.calls.at(-1)!).filter((p) => p.role === "assistant").map((p) => p.text ?? "");
-    expect(mine).toHaveLength(1);
-    expect(mine[0]).toMatch(/^\[图片 〔f\d+〕：按主人的话「画一只猫」画的\]$/);
+    const later = gateway.calls.at(-1)!;
+    expect(resultsOf(later, GENERATE_IMAGE)[0]?.picture === "〔f1〕").toBe(true);
+    expect(later.messages.every((m) => m.parts.length > 0)).toBe(true);
+    expect(partsOf(later).some((p) => p.role === "assistant" && p.type === "text")).toBe(false);
   });
 });

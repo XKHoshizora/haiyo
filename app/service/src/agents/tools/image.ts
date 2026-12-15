@@ -4,6 +4,7 @@ import type { Db, Tx } from "../../db.ts";
 import { agreesToLook, bindPortrait, firstLookAnswer, lookPrice, type Portrait } from "../first-look.ts";
 import type { BlobStore } from "../../attachments/blob.ts";
 import { findDownloadable } from "../../attachments/store.ts";
+import { GENERATE_IMAGE } from "./image-words.ts";
 import { refusalWords } from "../../images/engine.ts";
 import type { Judge } from "../../judge/client.ts";
 import { decodes } from "../../images/fit.ts";
@@ -47,7 +48,7 @@ import { fileNumber, type RunRefs } from "./refs.ts";
  * Nothing here logs the prompt, the owner's message, a note, a picture or the vendor's answer.
  */
 
-export const GENERATE_IMAGE = "generate_image";
+export { GENERATE_IMAGE };
 
 /**
  * Only for the turn immediately answering the offer. A different drawing the owner asks for there is still an ordinary

@@ -8,6 +8,7 @@ import type { ToolTrace } from "./runtime/port.ts";
 import { cleanText, TOOL_MATERIAL } from "./runtime/prompt.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { CURRENT_TIME } from "./tools/clock.ts";
+import { GENERATE_IMAGE } from "./tools/image-words.ts";
 import { takeCites, type RunRefs } from "./tools/refs.ts";
 import { BAD_DATE, QUERY_TOO_LONG, QUERY_TOO_SHORT, SEARCH_BUSY, SEARCH_MESSAGES, SEARCH_TIMEOUT } from "./tools/search-words.ts";
 import { CONTENT_PLACEHOLDER, contentPlaceholder, FILE_SENT_NOTE, NOT_SENT, SEND_FILE } from "./tools/send-file-words.ts";
@@ -449,6 +450,54 @@ export interface ReplayScope {
 export function withReplay(entry: ContextEntry, toolCalls: unknown, facts: ReplayFacts, scope: ReplayScope, real = false): ContextEntry {
   const replay = replayOf(toolCalls, facts, scope.tools, scope.maxCalls, real);
   return replay === null ? entry : { ...entry, replay };
+}
+
+/**
+ * A reply can have delivered something even when it kept no trace: a drawing (whose prompt is NEVER stored), a reply
+ * of files alone, a reply recovered after a stop. The post is the evidence here. Put the file numbers where the model
+ * originally got them, in the tools' results. An assistant line saying what was attached taught the model to type the
+ * line itself instead of making the call. Nothing here goes in the message body or changes what the person reads.
+ *
+ * Use a kept send_file round in place, in the order the files were posted. Otherwise reconstruct just the successful
+ * calls from the attachments, with placeholders as for a kept file. Negative positions cannot collide with a kept call
+ * and give the same old turn the same ids tomorrow. Where replay is unavailable (including a provider lowering the
+ * request), a separate record on the input side carries the same facts. No random mark in an own conversation's prefix.
+ */
+export function withDeliveries(
+  entry: ContextEntry,
+  messageId: string | null,
+  scope: ReplayScope | undefined,
+  picture: { subject: string; ref: string | null } | "gone" | null,
+  files: readonly { name: string; size: number; ref: string | null }[],
+): ContextEntry {
+  const records: string[] = [];
+  const extra: ReplayRound = { calls: [], results: [] };
+  const sent = (entry.replay ?? []).flatMap((r) => r.results.filter((p) => p.name === SEND_FILE && !("error" in (p.output as object))));
+  const delivery = (name: string, index: number, input: unknown, facts: Record<string, unknown>, kept?: ReplayResult): void => {
+    const record = `（系统记录，以下是你当时回复所附的内容）${JSON.stringify(facts)}`;
+    if (!messageId || !scope?.tools.has(name)) {
+      records.push(record);
+    } else if (kept) {
+      kept.output = { ...kept.output as object, ...facts };
+      kept.whenLowered = record;
+    } else {
+      const id = replayId(messageId, -1 - index);
+      extra.calls.push({ type: "tool-call", id, name, input });
+      extra.results.push({ type: "tool-result", id, name, output: facts, whenLowered: record });
+    }
+  };
+  if (picture === "gone") records.push("（系统记录，你当时回复所附的图片已不可用。）");
+  else if (picture) {
+    delivery(GENERATE_IMAGE, 0, { prompt: "（当时的画面描述没有保留）" }, {
+      picture: picture.ref, ...(picture.subject === "" ? {} : { subject: picture.subject }),
+    });
+  }
+  files.forEach(({ name, size, ref }, i) => {
+    delivery(SEND_FILE, i + 1, { name, content: contentPlaceholder(size) }, { file: ref, name }, sent[i]);
+  });
+  if (extra.calls.length > 0) entry.replay = [...(entry.replay ?? []), extra];
+  if (records.length > 0) entry.receipt = records.join("\n");
+  return entry;
 }
 
 /** The `n` most recent of `items` (oldest first) that `has` holds for, newest first. */

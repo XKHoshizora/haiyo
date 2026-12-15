@@ -28,6 +28,7 @@ import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { latestRunId, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { plainPng } from "./helpers/images.ts";
+import { grant } from "./helpers/metering.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { closeAllSockets, connect } from "./helpers/ws.ts";
 
@@ -103,6 +104,48 @@ const pointsGone = (ownerId: string) =>
     "insert into free_usage (owner_id, day, used_micro) values ($1, (now() at time zone 'Asia/Shanghai')::date, 19999999) on conflict (owner_id, day) do update set used_micro = excluded.used_micro",
     [ownerId],
   );
+
+describe("a draft that typed the old attachment label", () => {
+  const imitation = "[图片：按主人的话「再来一张」画的]";
+
+  it("gets one chance to draw with the same history and tools and posts only the drawing and the new answer", async () => {
+    const owner = await signUp(app, "it_redraft");
+    const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "thinker" } });
+    const conv = agent.conversationId as string;
+    await grant(db, owner.id, 100_000_000n);
+    await say(owner, conv, "画一张");
+    draw(PROMPT, "").reply("第一张");
+    await app.agentWorker.runOnce();
+    await say(owner, conv, "再来一张");
+    gateway.reply(`${imitation}\n草稿`, { chunkSize: 1 });
+    draw(PROMPT, "").reply("第二张");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const calls = gateway.calls.slice(2);
+    expect(calls.length).toBe(3);
+    const [first, again, last] = calls;
+    expect(toolNames(again!).includes(GENERATE_IMAGE) && JSON.stringify(again!.tools) === JSON.stringify(first!.tools)).toBe(true);
+    expect(again!.messages === first!.messages && !again!.steps && !again!.toolChoice).toBe(true);
+    expect(again!.system.startsWith(first!.system) && again!.system.slice(first!.system.length).includes(GENERATE_IMAGE)).toBe(true);
+    expect(JSON.stringify(again).includes(imitation)).toBe(false);
+    expect(last!.system === first!.system && last!.steps?.length === 1).toBe(true);
+    const posted = await fromAgent(owner, conv, agent.id);
+    expect(posted.length === 2 && posted[1].text === "第二张" && posted[1].attachment?.inline === true).toBe(true);
+    expect((await records(conv)).filter((r) => r.state === "captured").length).toBe(2);
+    expect((await runOf(conv)).status).toBe("done");
+  });
+
+  it("keeps the second draft's words alone when it insists, even across kinds of attachment", async () => {
+    const { owner, agent, conv } = await owned("it_insists");
+    await say(owner, conv, "再来一张");
+    gateway.reply(imitation).reply("开头\n[图片 〔f12〕：你画的一张图]\n[你发的文件：表.csv]\n结尾");
+    await app.agentWorker.runOnce();
+    expect(gateway.calls.length).toBe(2);
+    const posted = await fromAgent(owner, conv, agent.id);
+    expect(posted.length === 1 && posted[0].text === "开头\n结尾" && !posted[0].attachment && !posted[0].attachments).toBe(true);
+    expect((await records(conv)).length).toBe(0);
+    expect((await runOf(conv)).status).toBe("done");
+  });
+});
 
 describe("the owner asks for a picture", () => {
   it("in their own conversation: the tool is offered, its first words go out at once, the picture lands on the reply and is charged once; the model is told it cannot see it", async () => {

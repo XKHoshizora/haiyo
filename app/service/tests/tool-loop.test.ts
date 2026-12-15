@@ -1585,6 +1585,46 @@ describe("a picture's status (pictures in chat): once a picture is stored the ru
     fakePort({ tools: [DRAW, SEARCH], toolRun: { kinds: { generate_image: "image", search: "search" }, repeatsToTool: ["generate_image"] }, tool });
   /** What the picture tool answers when it stored a picture (port-impl.ts `tool`: the outcome carries it), and when it did not. */
   const stored: ToolOutcome = { output: { picture: "〔f1〕", note: "图已画好。" }, carries: true };
+
+  it("never streams the copied label even a character at a time and settles both calls without spending a tool round", async () => {
+    const marker = "[图片 〔f12〕：按主人的话「雨天」画的]";
+    const gateway = scriptedGateway().reply(marker, { chunkSize: 1, usage: U(120, 10) }).reply(`${marker}\n留下的话`, { chunkSize: 1, usage: U(150, 20) });
+    const fake = drawing(async () => stored);
+    await runOn(fake, gateway, { tools: { maxRounds: 1 } });
+    expect(fake.deltas.some((d) => d.text?.includes("["))).toBe(false);
+    expect(fake.finished[0]?.usage).toEqual(U(270, 30));
+    expect(fake.extends.length === 1 && fake.extends[0]?.spent?.inputTokens === 120).toBe(true);
+    expect(fake.tools.length === 0 && fake.posted[0]?.text === "留下的话").toBe(true);
+  });
+
+  it("an ordinary upload label still streams in full even when split at every character", async () => {
+    const words = "说明\n[图片：照片.png]\n下一行";
+    const fake = drawing(async () => stored);
+    await runOn(fake, scriptedGateway().reply(words, { chunkSize: 1 }));
+    expect(fake.deltas.map((d) => d.text ?? "").join("") === words).toBe(true);
+  });
+
+  it("a marker in an acknowledgement or after a refused drawing never goes out and does not cause a second attempt", async () => {
+    const marker = "[图片：你画的一张图]";
+    const gateway = scriptedGateway().callTools([{ name: "generate_image", input: { prompt: "雨天" } }], { text: `${marker}\n开头` }).reply(`${marker}\n结尾`);
+    const fake = drawing(async () => refused);
+    await runOn(fake, gateway);
+    expect(fake.acks[0]?.text === "开头" && fake.posted[0]?.text === "结尾").toBe(true);
+    expect(gateway.calls.length === 2 && fake.tools.length === 1).toBe(true);
+    expect(fake.deltas.some((d) => d.text?.includes("["))).toBe(false);
+  });
+
+  it("without tools the words survive alone and ordinary prose and uploaded file labels are left as written", async () => {
+    const words = "画好了。\n[文件：报告.txt]\n[图片：照片.png]";
+    const fake = fakePort({ tools: [] });
+    const gateway = scriptedGateway().reply(`[你发的文件：报告.txt]\n${words}`);
+    await runOn(fake, gateway);
+    expect(fake.posted[0]?.text === words && gateway.calls.length === 1).toBe(true);
+    const plain = drawing(async () => stored);
+    const direct = scriptedGateway().reply(words);
+    await runOn(plain, direct);
+    expect(plain.posted[0]?.text === words && direct.calls.length === 1).toBe(true);
+  });
   const refused: ToolOutcome = { output: { error: "画图服务没有画这张：它认为内容不合规。" }, carries: "note" };
 
   it("a call that stored a picture: `image` while it runs, then `picture` — the model writing its words after it does not quiet it, nor does the reply's end", async () => {

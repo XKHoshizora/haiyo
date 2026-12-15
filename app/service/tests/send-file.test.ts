@@ -53,10 +53,12 @@ async function grouped(name: string, handle: string) {
 const textsOf = (call: ModelCall): string[] => call.messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])));
 /** The number the reply's context gave the file called `name` (`f2`). */
 const numberOf = (call: ModelCall, name: string): string => {
-  const label = textsOf(call).find((t) => t.includes(`：${name}]`));
-  const n = label === undefined ? null : /〔(f\d+)〕：/.exec(label.slice(0, label.indexOf(`：${name}]`) + 1));
-  if (!n) throw new Error(`no number for ${name}`);
-  return n[1]!;
+  for (const p of call.messages.flatMap((m) => m.parts)) {
+    if (p.type !== "tool-result" || p.name !== SEND_FILE) continue;
+    const result = p.output as { name?: string; file?: string };
+    if (result.name === name) return /〔(f\d+)〕/.exec(result.file ?? "")?.[1] ?? "";
+  }
+  return "";
 };
 /** What the tool answered each call of the round before `call`, in the calls' order. */
 const resultsOf = (call: ModelCall) => (call.steps ?? []).at(-1)!.results.map((r) => r.output as Record<string, string>);
@@ -136,6 +138,18 @@ describe("the tool as it is offered", () => {
 });
 
 describe("a reply that writes a file carries it", () => {
+  it("a typed file label gets one redraft with the file tool still offered and the actual file is posted", async () => {
+    const w = await owned("sf_redraft");
+    await say(w.owner, w.conv, "写一份周报");
+    gateway.reply("[你发的文件 〔f1〕：周报.md]").callTools([send("周报.md", REPORT)]).reply("写好了。");
+    await app.agentWorker.runOnce();
+    expect(gateway.calls.length).toBe(3);
+    const again = gateway.calls[1]!;
+    expect(again.tools?.some((t) => t.name === SEND_FILE) && again.system.slice(gateway.calls[0]!.system.length).includes(SEND_FILE)).toBe(true);
+    const posted = await lastWire(w.owner, w.conv);
+    expect(posted.text === "写好了。" && posted.files?.length === 1 && posted.files[0].inline === false).toBe(true);
+  });
+
   it("one message: its words, and the file — name, type, a download, bytes equal to the content; the tool said it is attached, with its number; nothing of it in a log line", async () => {
     const w = await owned("sf_one");
     await say(w.owner, w.conv, "给我一份周报");

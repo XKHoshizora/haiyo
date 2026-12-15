@@ -29,6 +29,7 @@ import {
   type ToolTrace,
   type Usage,
 } from "./port.ts";
+import { missingDelivery, withoutDeliveryLabels } from "./deliveries.ts";
 import { partText } from "./context.ts";
 import { OWN_WORDS_TURN } from "./prompt.ts";
 import { parseProposalBlock } from "../persona.ts";
@@ -517,7 +518,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
   async function acknowledge(run: RunTicket, out: ReplyStream, answered: Answered = {}): Promise<boolean> {
     out.flushNow();
     try {
-      const said: Parameters<AgentPort["acknowledge"]>[1] = { text: cleanModelText(out.text), reasoning: cleanModelText(out.reasoning), ...answered };
+      const said: Parameters<AgentPort["acknowledge"]>[1] = { text: withoutDeliveryLabels(cleanModelText(out.text)), reasoning: cleanModelText(out.reasoning), ...answered };
       const posted = await port.acknowledge(run, said);
       if (posted !== "refused") out.restart();
       return posted === "posted";
@@ -598,7 +599,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       const cut = !stopped && (failure !== null || finished === null || finished.truncated);
       // (A note alone is no reply by itself: a failing reply keeps failing.)
       if (carrying === "note" && !stopped && (failure !== null || finished === null)) return false;
-      const posted = await post(run, { text: cleanModelText(out.text), reasoning: cleanModelText(out.reasoning), stopped, truncated: cut, ...looked, ...answered });
+      const posted = await post(run, { text: withoutDeliveryLabels(cleanModelText(out.text)), reasoning: cleanModelText(out.reasoning), stopped, truncated: cut, ...looked, ...answered });
       if (posted === "empty") return false;
       await afterPost(posted, { status: stopped ? "stopped" : "done" }, stopped ? fallback : failedFallback);
       return true;
@@ -616,7 +617,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     // what it had said is discarded and nothing is posted; its owner has 重试 (never tried again by itself).
     if (finished === null && why === "timeout" && last.ceiling === true) return (await carried(false)) ? undefined : failed(failedEnd("took_too_long", { kind: "timeout", progress: last.progress === true }));
 
-    const text = cleanModelText(out.text);
+    const text = withoutDeliveryLabels(cleanModelText(out.text));
     const reasoning = cleanModelText(out.reasoning);
     const said = hasVisibleText(text) || hasVisibleText(reasoning);
     // In a group `post` takes the run's mark out of what is kept of the reply (the port keeps the mark from `begin`), and
@@ -670,7 +671,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
   ): Promise<boolean> {
     const room = prepared.ownWords;
     if (room === undefined || last.failure !== null || last.why !== null || last.finished === null || last.finished.truncated) return false;
-    const text = cleanModelText(out.text);
+    const text = withoutDeliveryLabels(cleanModelText(out.text));
     const bare = parseProposalBlock(text);
     if (bare === null || hasVisibleText(bare.visible)) return false;
     const texts = request.messages.flatMap((m) => m.parts.flatMap((p) => partText(p) ?? []));
@@ -880,6 +881,10 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     /** The calls of the steps the request that wrote the answer carried: set only when that round finished. */
     let trace: readonly ToolTrace[] = [];
     let stepsTokens = 0;
+    // The correction belongs to just the next request, and only once in the run. The result of a tool that
+    // really ran (even a refusal) stands: a copied label must never order the same work a second time.
+    let correction: { step: number; system: string } | null = null;
+    const invoked = new Set<string>();
     const tally = { rounds: 0, calls: 0, ran: 0, repeats: 0, over: 0, garbled: 0, failed: 0, plain: false };
     const diagnostics = prepared.diagnostics?.record;
     let forced: RunDiagnostics["forced_final"] = null;
@@ -925,9 +930,9 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     const interrupted = (): Interruption | null =>
       shutdown.aborted ? "shutdown" : port.shouldStop(run) ? "stop" : timeUp() ? "timeout" : null;
     /** The port's word on the next call, whose input is held at `nextInput`; failing to get it is our trouble (`BUSY`). */
-    const extend = async (nextInput: number): Promise<"ok" | "final" | "stop" | "busy"> => {
+    const extend = async (nextInput: number, draft?: "redraft"): Promise<"ok" | "final" | "stop" | "busy"> => {
       try {
-        return await port.extend(run, meter.usage(), meter.estimated(), nextInput + bounds.fixedTokens);
+        return await port.extend(run, meter.usage(), meter.estimated(), nextInput + bounds.fixedTokens, draft);
       } catch (err) {
         log.error({ err, runId: run.id }, "agent run: could not hold what its next call can cost; it ends with what it wrote");
         return "busy";
@@ -954,6 +959,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         ? ordinary
         : {
             ...prepared.call,
+            ...(correction?.step === steps.length ? { system: correction.system } : {}),
             ...(forced !== null ? { system: withFinalLine(prepared.call.system, FINAL_LINES[forced]), toolChoice: "none" as const } : {}),
             tools,
             ...(steps.length > 0 ? { steps: [...steps] } : {}),
@@ -975,9 +981,9 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         shutdown,
         Math.max(0, patient ? ceiling - Date.now() : Math.min(opts.runTimeoutMs, deadline - Date.now())),
         diagnostics?.shown_entries === null ? prepared.diagnostics : undefined,
-        !retried && !plain && steps.length === 0 && prepared.retryWindow !== undefined,
+        !retried && correction === null && !plain && steps.length === 0 && prepared.retryWindow !== undefined,
       );
-      if (!plain && steps.length === 0) {
+      if (!plain && correction === null && steps.length === 0) {
         if (round.finished && !round.failure && !round.why) prepared.rememberWindow?.();
         if (!retried && round.inputTooLong && (await retryWindow(run, prepared, shutdown, start, patient ? Math.min(ceiling, deadline) : deadline))) return;
       }
@@ -1044,6 +1050,23 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       }
       // An answer; or the last round, whose tool calls are not run. Its request carried `carried` steps: their calls are
       // what the answer was written with (harness design §3).
+      // Correct the evidence of a missing delivery, never guess from the person's request or from the Agent's
+      // prose. Do it here, after metering the discarded draft and before ending the tool phase: the same steps,
+      // offers, deadlines, money and loop guard still apply. There is no new tool round until a call is made.
+      // A forced last call, a provider without tools or too little room for the correction simply keeps the words
+      // (conclude). Never resend the draft as an example and never start the whole run over on a length refusal.
+      if (!plain && forced === null && !finished.truncated && finished.toolCalls.length === 0 && correction === null) {
+        const fact = missingDelivery(cleanModelText(said.text), (name) => offered.has(name) && !invoked.has(name));
+        if (fact !== null && estimateTokens(`\n\n${fact}`, bounds.planRatio) <= room - stepsTokens + finalLineTokens(bounds.planRatio)) {
+          const system = withFinalLine(prepared.call.system, fact);
+          const next = holdTokens([system, ...texts, toolsText, ...(steps.length ? [JSON.stringify(steps)] : [])], bounds.contextTokens, prepared.call.maxOutputTokens);
+          if (await extend(next + TOOL_PREAMBLE_TOKENS, "redraft") === "ok") {
+            correction = { step: steps.length, system };
+            out.restart();
+            continue;
+          }
+        }
+      }
       if (forced !== null || plain || finished.toolCalls.length === 0) {
         ending = { last: round };
         trace = traces.slice(0, carried).flat();
@@ -1051,7 +1074,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       }
       // Work follows: what the reply said before it, when it shows anything, is posted at once as its acknowledgement —
       // one per reply — and the answer is what it says after it.
-      if (!acknowledged && hasVisibleText(cleanModelText(out.text))) acknowledged = await acknowledge(run, out, replayed ? {} : { replayed });
+      if (!acknowledged && hasVisibleText(withoutDeliveryLabels(cleanModelText(out.text)))) acknowledged = await acknowledge(run, out, replayed ? {} : { replayed });
       if (acknowledged) progress = true;
 
       guard.roundDone();
@@ -1093,6 +1116,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
               port.activity(run, kind);
             }
             if (diagnostics && kind === "image") diagnostics.drawing = "invoked";
+            invoked.add(toolCall.name);
             const ran = await runTool(run, toolCall, shutdown, patient ? Math.min(deadline, ceiling) : deadline, kind === "image", { usage: meter.usage(), estimated: meter.estimated() });
             if (ran.abandoned) abandoned.push({ tool: toolCall.name, settled: ran.abandoned });
             if (ran.interrupted !== null) {

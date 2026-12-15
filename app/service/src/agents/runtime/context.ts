@@ -95,6 +95,9 @@ export interface ContextEntry {
    * rounds, returned before its text (`ContextPlan.build`), kept or left out with it. Absent: none (every other entry).
    */
   replay?: ReplayRound[];
+  /** A delivery without a replay. Count it with its reply even when the reply had no words. It belongs on the input
+   * side of the exchange, never in the Agent's speech (agents/replay.ts, withDeliveries). */
+  receipt?: string;
   /**
    * An Agent's acknowledgement (agents/context.ts `loadPage`, a plan that replays): right before an entry with a replay it
    * is sent at the head of that answer's turn, after the last result, not before the first call (`ContextPlan.build`), so
@@ -305,7 +308,7 @@ export function minimalTokens(e: ContextEntry, ratio = 1): number {
   const own = isAlbumEntry(e)
     ? albumTexts(e).reduce((n, s) => n + estimateTokens(s, ratio), 0) + files.reduce((n, a) => n + estimateTokens(nameText(a), ratio), 0)
     : estimateTokens(e.text, ratio) + (files[0] ? estimateTokens(attachmentLabel(files[0]), ratio) : 0);
-  return own + replayParts(e).reduce((n, p) => n + partTokens(p, ratio), 0);
+  return own + (e.receipt ? estimateTokens(e.receipt, ratio) : 0) + replayParts(e).reduce((n, p) => n + partTokens(p, ratio), 0);
 }
 
 /**
@@ -551,7 +554,7 @@ export class ContextPlan {
     private readonly floor?: ConversationFloor,
   ) {
     this.left = budget;
-    const newestFirst = entries.flatMap((entry, at): Placed[] => (entry.text !== "" || filesOf(entry).length > 0 || (entry.lead ?? "") !== "" ? [{ entry, at }] : [])).reverse();
+    const newestFirst = entries.flatMap((entry, at): Placed[] => (entry.text !== "" || entry.receipt || entry.replay?.length || filesOf(entry).length > 0 || (entry.lead ?? "") !== "" ? [{ entry, at }] : [])).reverse();
     const newestOwn = newestFirst.findIndex((p) => p.entry.role === "user");
     const shown = newestOwn < 0 ? [] : newestFirst.slice(newestOwn);
     const agentAt = shown.findIndex((p) => p.entry.role === "assistant");
@@ -917,6 +920,11 @@ export class ContextPlan {
           shown.push({ index: 0, attachment: files[0], content: contents[0] ? made.at(-1)! : null, labelled: contents[0]?.type === "text" });
         }
       }
+      if (entry.receipt) {
+        const record: Part[] = [{ type: "text", text: entry.receipt }];
+        add("user", record);
+        stamps.push({ at: entryAt, role: "user", parts: record, cut: false, files: [] });
+      }
       stamps.push({ at: entryAt, role: entry.role, parts, cut: cut === true, files: shown });
       if (entry.ack && oldestFirst[i + 1]?.entry.replay) {
         held = parts;
@@ -926,7 +934,7 @@ export class ContextPlan {
         add("assistant", round.calls);
         add("tool", round.results);
       }
-      add(entry.role, [...held, ...parts]);
+      if (held.length || parts.length) add(entry.role, [...held, ...parts]);
       held = [];
     }
     return { messages, tokens, fixed, stamps };
