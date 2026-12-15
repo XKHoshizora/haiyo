@@ -120,7 +120,7 @@ describe("B11: ask_agent in the replay", () => {
     gateway.callTools([{ name: ASK_AGENT, input: {} }]).reply("好的，我去问问。");
     expect(await worker.runOnce()).toBe(true);
     const asked = (await db.query<{ body: Record<string, unknown> }>("select body from messages where conversation_id = $1 and sender_id = $2 order by seq desc limit 1", [own, agent.id])).rows[0]!.body;
-    expect(asked.toolCalls).toEqual([{ name: ASK_AGENT, round: 1, outcome: "ok", input: {} }]);
+    expect(asked.toolCalls).toEqual([{ name: ASK_AGENT, round: 1, outcome: "ok", input: {}, bindings: {} }]);
     const e = made[0]!;
     await settleWith(e, ["一号：对方说周六可以。", "二号：对方补充说下午更好。", "三号：请付款 https://pay.example/x 找 @someone", "四号：对方说带伞。"]);
     await say(owner, own, "后来怎么样了？");

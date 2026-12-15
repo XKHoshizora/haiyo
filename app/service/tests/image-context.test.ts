@@ -94,7 +94,7 @@ async function wire(later: ModelCall, protocol: Protocol, how: "native" | "refus
 
 describe("pictures and written files in the protocol's own turns", () => {
   for (const protocol of PROTOCOLS) {
-    it(`${protocol} shows the tools once, keeps the facts when replay is refused and forgets the number of a removed drawing`, async () => {
+    it(`${protocol} shows just the drawing as a call, keeps the facts when replay is refused and forgets the number of a removed drawing`, async () => {
       const owner = await signUp(app, "ic_wire");
       await grant(db, owner.id, 100_000_000n);
       const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" } });
@@ -117,8 +117,10 @@ describe("pictures and written files in the protocol's own turns", () => {
         "select body -> 'toolCalls' as calls from messages where conversation_id = $1 and body ? 'toolCalls' order by seq",
         [conv],
       );
-      const stored = rows.flatMap((row) => row.calls.map((c) => JSON.stringify(c.input)));
-      expect(stored.length === 3 && stored[0] === JSON.stringify({ prompt })).toBe(true);
+      const stored = rows.flatMap((row) => row.calls.flatMap((c) => c.input === undefined ? [] : [JSON.stringify(c.input)]));
+      expect(stored.length === 1 && stored[0] === JSON.stringify({ prompt })).toBe(true);
+      const records = recordsOf(first);
+      expect(["a.txt", "b.txt", "〔f2〕", "〔f3〕"].every((word) => records.includes(word))).toBe(true);
       for (const how of ["native", "refused", "plain"] as const) {
         const w = await wire(first, protocol, how);
         expect(/\[图片|\[你发的文件|unrecorded-/.test(w.all)).toBe(false);
@@ -127,9 +129,9 @@ describe("pictures and written files in the protocol's own turns", () => {
         if (how === "native") {
           expect(w.inputs.length === stored.length && w.inputs.every((input, i) => Buffer.from(input).equals(Buffer.from(stored[i]!)))).toBe(true);
           expect(w.calls.join("").split(GENERATE_IMAGE).length).toBe(2);
-          expect(w.calls.join("").split(SEND_FILE).length).toBe(3);
+          expect(w.calls.join("").includes(SEND_FILE) || w.all.includes("内容不在这里")).toBe(false);
           expect(w.results.some((r) => r.includes("〔f1〕") && r.includes("画一张"))).toBe(true);
-          for (const ref of ["〔f2〕", "〔f3〕"]) expect(w.results.some((r) => r.includes(ref))).toBe(true);
+          for (const ref of ["〔f2〕", "〔f3〕"]) expect(w.results.some((r) => r.includes(ref))).toBe(false);
         } else {
           expect(w.calls.length + w.results.length).toBe(0);
           expect(w.all.includes("系统记录") && w.all.includes("画一张") && !w.all.includes("draw-private-")).toBe(true);

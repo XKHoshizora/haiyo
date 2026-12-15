@@ -82,7 +82,7 @@ describe("what lives only as long as the drawing's reply", () => {
       expect(privatePart(socket.events)).toBe(false);
     }
     expect.soft(leaks).toBe(0);
-    expect(isDeepStrictEqual(calls, [{ name: GENERATE_IMAGE, input: { prompt }, round: 2, outcome: "ok" }])).toBe(true);
+    expect(isDeepStrictEqual(calls, [{ name: GENERATE_IMAGE, input: { prompt }, bindings: {}, round: 2, outcome: "ok" }])).toBe(true);
     await say("再看看", "md2");
     gateway.reply("好。");
     await app.agentWorker.runOnce();

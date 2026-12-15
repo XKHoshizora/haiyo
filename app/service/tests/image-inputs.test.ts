@@ -294,6 +294,20 @@ describe("the Agent passes the pictures it means, the engine gets them", () => {
     );
     expect(rows.length === 2 && rows[1]!.input.prompt === prompt && JSON.stringify(rows[1]!.input.images) === JSON.stringify([number])).toBe(true);
     expect(inputs.length === rows.length && inputs.every((input, i) => JSON.stringify(input) === JSON.stringify(rows[i]!.input))).toBe(true);
+    // The displayed argument must still select the very first picture. Checking just the bytes above
+    // misses the case where planting the old number makes that same picture acquire the next one.
+    const results = () => gateway.calls.at(-1)!.messages.flatMap((m) => m.parts.flatMap((p) =>
+      p.type === "tool-result" && p.name === GENERATE_IMAGE ? [(p.output as { picture: string }).picture] : []));
+    expect(results()[0] === number).toBe(true);
+    // Now a real message reserves that number. The source and the result both move, so the edit itself
+    // must disappear, even though both files and their checked descriptions still exist in the database.
+    await say(w.owner, w.conv, `编号 ${number}`);
+    gateway.reply("好。");
+    await app.agentWorker.runOnce();
+    expect(results()).toEqual(["〔f3〕"]);
+    const later = gateway.calls.at(-1)!.messages;
+    expect(later.some((m) => m.role === "user" && m.parts.some((p) => p.type === "text" && p.text.includes('"picture":"〔f4〕"')))).toBe(true);
+    expect(JSON.stringify(later).includes(prompt)).toBe(false);
   });
 
   it("in a group, a picture another member posted can be picked by the owner's Agent", async () => {

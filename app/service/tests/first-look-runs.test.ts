@@ -335,6 +335,13 @@ describe("a look at creation", () => {
     expect((await read(a)).look?.revision).toBe(1);
     expect(await charged()).toBe(1);
     expect(draws).toBe(1);
+    const saved = await db.query("select body #> '{toolCalls,0,input,as_look}' as flag from messages where conversation_id = $1 and body ? 'attachment'", [a.conv]);
+    expect(saved.rows.length === 1 && saved.rows[0]?.flag === true).toBe(true);
+    await answer(a, "接着聊");
+    gateway.reply("好。");
+    const later = await run();
+    expect(later.messages.some((m) => m.parts.some((p) => p.type === "tool-call" && p.name === GENERATE_IMAGE))).toBe(false);
+    expect(later.messages.some((m) => m.role === "user" && m.parts.some((p) => p.type === "text" && p.text.includes('"picture":"〔f')))).toBe(true);
     // The judge read the question as posted and the owner's own words, nothing else.
     const portrait = judge.calls.find((c) => c.questions[0]!.key === "portrait")!;
     expect(JSON.parse(portrait.state)).toEqual({ Agent: "现在可以出发了。想看看我的自画像吗？", 主人: "好呀！" });
@@ -371,6 +378,8 @@ describe("a look at creation", () => {
     expect((await reply(a.owner, a.conv)).lookOffer).toBeUndefined();
     expect((await read(a)).look).toBeNull();
     expect(draws).toBe(1);
+    const saved = await db.query("select body #> '{toolCalls,0,input,as_look}' as flag from messages where conversation_id = $1 and body ? 'attachment'", [a.conv]);
+    expect(saved.rows.length === 1 && saved.rows[0]?.flag === false).toBe(true);
   });
 
   it("a decline cannot be turned into a portrait even by a mistaken tool call; every later reply is told it is over, and a later picture is ordinary", async () => {
