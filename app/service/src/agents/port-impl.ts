@@ -4982,8 +4982,8 @@ export class DbAgentPort implements AgentPort {
   /**
    * The web search's pre-hold (lane websearch; tools/web/hold.ts `holdSearch`), in one transaction under `lockRun` (the
    * run's conversation row, its Agent's, its own), then the account and the site's money fuse: what the fuse held when the
-   * search is counted, its price held and recorded on the run — before the engine is called, so it stands whatever happens
-   * after — else why not, in plain words (the transaction rolled back, nothing counted). 80 % of the site's fuse crossed
+   * search's price is held on the run, before the engine is called (it is charged once the engine has answered: hold.ts
+   * `recordSearch`) — else why not, in plain words (the transaction rolled back, nothing held). 80 % of the site's fuse crossed
    * by it is said once it has committed (`fuseLine`). A run this process did not admit, or one no longer running, is refused.
    * Errands milestone 2 (R6, D11; attack C6): once steps are built, a run that serves an errand is re-read under that same lock first —
    * not `interrupted` (an End leaves it `running`, marked), and its errand admitting it as it is now (`errandAccess`, the admission's own
@@ -5092,8 +5092,8 @@ export class DbAgentPort implements AgentPort {
         // Its owner's account was disabled (design §3, boundary Worker: checked before each round): no next call. The disable marked the run
         // (`stopPersonWork`), so its end is recorded as an ended access; this stops a round the mark has not reached in this process.
         if (row.owner_disabled) return "stop";
-        // What its searches are charged so far (tools/web/hold.ts: each what was held for it — its price, or the last of the owner's
-        // points —, lowered to its actual once the engine said it).
+        // What its searches are charged so far (tools/web/hold.ts: each that answered, the lesser of its actual and what was held for it —
+        // its price, or the last of the owner's points).
         const searchedCharge = BigInt(row.web_charge);
         // The prices the reply was admitted at (as settlement prices it, metering/prices.ts `admittedPrice`): a price changed in the back
         // office since reaches only replies that start after it.

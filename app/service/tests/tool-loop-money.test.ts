@@ -3,6 +3,7 @@ import { mentionsAtSend } from "../src/agents/mentions.ts";
 import { createAgentPort, staleAfterMs, type DbAgentPort, type Toolbox } from "../src/agents/port-impl.ts";
 import { triggerFromAgent } from "../src/agents/runs.ts";
 import { lockAgent } from "../src/agents/store.ts";
+import { recordSearch } from "../src/agents/tools/web/hold.ts";
 import { SEARCH_WEB, WEB_LANE_BUDGET, WEB_REPLY_CAP } from "../src/agents/tools/web/words.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { contextBudget } from "../src/agents/runtime/context.ts";
@@ -104,7 +105,10 @@ function webBox(): Toolbox {
     offer: () => ({ tools: [WEB_SEARCH], perTool: { [SEARCH_WEB]: 3 }, kinds: { [SEARCH_WEB]: "web" }, web: "offered" }),
     run: async (scope) => {
       const pre = await scope.holdSearch!();
-      return { output: typeof pre === "string" ? { refused: pre } : { held: true } };
+      if (typeof pre === "string") return { output: { refused: pre } };
+      // (The engine answered, saying nothing of its cost.)
+      await recordSearch(db, pre, { answered: true }, 1_000_000_000n);
+      return { output: { held: true } };
     },
   };
 }

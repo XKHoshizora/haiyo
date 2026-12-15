@@ -7669,8 +7669,8 @@ one space). A call, in this order, each refusal an `{"error"}` in plain words (n
    (2 characters or more of that form: `李 雷`, `李，雷` and `guardb mia` are `李雷` and `guardb_mia`) of a current member or
    of the owner;
 3. one of the service's `TOOLS.web.maxAtOnce` engine places, or refused at once;
-4. **the pre-hold** (`hold.ts`, port-impl.ts `holdSearch`; Metering, A web search's price): counted and held in one
-   transaction before anything leaves the service;
+4. **the pre-hold** (`hold.ts`, port-impl.ts `holdSearch`; Metering, A web search's price): its price held in one
+   transaction before anything leaves the service; it is charged and counted only when the engine answers;
 5. the engine (`engine.ts`, injected: `Deps.webEngine`), its result checked again by the tool whatever the adapter did:
    the first `maxResults` with an https address without credentials, each address once, titles (one line, no bidi control,
    at most 200 characters, an ellipsis after a cut counted among them — the same rule on read, which cuts and never drops)
@@ -8714,8 +8714,8 @@ before its cost lands.
 `tests/web-search-rules.test.ts`, `tests/money-wallet.test.ts`). A search is part of the reply's cost, paid from the
 owner's points; there is no count per owner — the points are the bound. A search is held at
 `TOOLS.web.pointsMicroPerSearch` (one value, retuned when the engine changes) — or at the last of the owner's points, when less
-than that is left — **before** the engine is called, and charged its actual once the engine says what the call cost (below), at
-most what was held, in one transaction in the lock order — the run's
+than that is left — **before** the engine is called, and charged only when the engine has answered: its actual when the engine
+says what the call cost (below), at most what was held. The hold is taken in one transaction in the lock order — the run's
 conversation row, its Agent's and its own (`lockRun`), then the owner's account, and last the site's money fuse (the one
 row every pre-hold shares, never held while an account is waited for):
 1. the run must be admitted by this code (`money_rule` 1): on a site model, or on a provider's model — whose model costs
@@ -8740,22 +8740,25 @@ row every pre-hold shares, never held while an account is waited for):
    past `siteUsdPerDay` is refused (one statement; two connections racing for its last search are put in order by the
    row's lock); the metric `web_site_fuse` (`share: 80`) says it once a site day when 80 % of it is first reached
    (`warned_80`). This is the operator's cost insurance, not a rule for users: a user's bound is their points;
-4. `agent_runs.web_searches + 1`, and `web_micro`, `web_charge_micro` and `hold_micro` each + what was held (the price, or
-   the last of the pots) — what the search is charged until the engine says less, so a run's `web_charge_micro` never passes
-   its `web_micro` (migration 066's check) — in one statement. The rest of a price held short is recorded nowhere on the run
-   (the site's fuse counts the search's real cost).
-*The actual* (`hold.ts` `recordSearchCost`; design-wallet-v3.md §5): when the engine says what the call cost (Exa's
+4. `agent_runs.web_micro` and `hold_micro` each + what was held (the price, or the last of the pots), in one statement. Held is not
+   charged: `web_searches` and `web_charge_micro` stay as they were until the engine answers. The rest of a price held short is
+   recorded nowhere on the run (the site's fuse counts the search's real cost).
+*What came of it* (`hold.ts` `recordSearch`): a person pays for a search that answered, "nothing found" included, and for no other.
+- The engine answered: `web_searches + 1`, and `web_charge_micro` + the lesser of what was held for it and its price, scaled by the
+  actual when there is one (so a run's `web_charge_micro` never passes its `web_micro`: migration 066's check).
+- It did not — refused, busy, failed, not reached, timed out, or cut off as the reply was stopped: 0 points, and the search is not
+  one the reply counts (`via.webSearches`, `recentWeb`). What was held is given back at once, so the last of the owner's points can
+  pay for the next try. The site's fuse keeps its estimate: the vendor may bill the call.
+- The run was settled first (a stop, the service closing, a lost process): it stays as settled, with nothing charged for that search.
+*The actual* (design-wallet-v3.md §5): when the engine says what the call cost (Exa's
 `costDollars`, rounded up to a micro-USD) and that is inside the trusted band — from a tenth of the estimate (rounded up)
-to ten times it —, the owner's charge for the search is lowered to the lesser of what was held for it and the price scaled
-by it, rounded up and never above the price (`web_charge_micro`, lowered by what was held less that, only while the run's
-hold stands): each search owes the lesser of its own charge and its own hold, so one search's saving never pays another's
-shortfall. The fuse takes the actual in place of the estimate. Outside the band, or with no figure, what was held and the
+to ten times it —, the price is scaled by it, rounded up and never above the price: each search owes the lesser of its own
+charge and its own hold, so one search's saving never pays another's shortfall. The fuse takes the actual in place of the estimate. Outside the band, or with no figure, what was held and the
 estimate stand (a bogus low figure neither undercharges the owner nor weakens the fuse; the metric `web_cost_ignored` says
 so). The run's row is taken first, the fuse's last.
 The change sweep deletes counter days more than a week old.
 Refused at any step, the transaction rolls back (a counter taken is given back), the engine is not called and the reply
-goes on. Past the pre-hold the count and the charge stand whatever happens — the engine failing, timing out, finding
-nothing, the reply stopped, the service closing, the worker dropping the call's outcome: the vendor was called. Extension
+goes on. Extension
 counts the searches at their charge with what the reply has spent, outside the model's clip (a provider model's reply:
 with its lane's budgets, so one whose searches reached a budget makes its next call its last); settlement charges the
 model's cost up to its part of the hold and the searches at `web_charge_micro` (never above what was held for them,
@@ -8764,7 +8767,7 @@ the allowance first; a provider model's searches alone), records `cost_micro` as
 charge, and the usage record keeps `web_searches` and `web_micro` — the searches' charge — so every lane budget, which
 sums what was charged, counts a search once it is settled,
 on site and provider models alike; `GET /api/usage` shows them as their own line (`recentWeb`). Only a settlement on our own failure (`busy`, the
-reply could not be stored) forgives the searches too, as it forgives everything; the count stands. A reply that made none
+reply could not be stored) forgives the searches that answered too, as it forgives everything; their count stands. A reply that made none
 is settled exactly as before.
 
 **The memory allowance** (`MEMORY.freeDailyPoints`, default 20 whole points per owner and site day, 0: none; migration
