@@ -280,8 +280,9 @@ const DISABLE_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: s
   ["then null when e.end_cause = ? then ? when e.end_reason = ? then case", "then null when e.end_reason = ? then case", "B3: a person card's close reads the operator's end (errands/store.ts `personCloseSql`)"],
 ];
 const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
-  // All three changes precede the post or share an existing read. In particular even the
+  // These changes precede the post or share an existing read. In particular even the
   // tool reply still posts and settles with the same statements and locks as before.
+  ["r.greets, r.follow_up_of, r.redraw_seq::text as redraw_seq", "r.greets, r.redraw_seq::text as redraw_seq", "the same run read also rules out offering a follow-up for retry"],
   ["retry_of, follow_up_of, auto_attempt", "retry_of, auto_attempt", "the run also says whether this turn follows an announcement"],
   [" and r.follow_up_of is null", "", "a person's next message cannot fold into a follow-up"],
   ["case when m.sender_id = $1 then m.body ->> ? end as unkept, ", "", "read the correction with the Agent's words"],

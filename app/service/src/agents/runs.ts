@@ -192,12 +192,14 @@ export interface RunRow {
   route?: string | null;
   /** A new Agent's first reply (`agent_runs.greets`); absent: not read (as false). */
   greets?: boolean;
+  /** Private link only. A failed follow-up has already spent the reply's one repair. */
+  follow_up_of?: string | null;
   /** The owner message a redraw draws for again (`agent_runs.redraw_seq`, as text); null or absent: not one. */
   redraw_seq?: string | null;
 }
 
 /** Columns of `agent_runs r` in the shape of `RunRow`. */
-export const RUN_COLUMNS = "r.id, r.status, r.error, r.resets_at, r.dismissed_at, r.greets, r.redraw_seq::text as redraw_seq";
+export const RUN_COLUMNS = "r.id, r.status, r.error, r.resets_at, r.dismissed_at, r.greets, r.follow_up_of, r.redraw_seq::text as redraw_seq";
 
 /**
  * Each failed one of `rows` refused `model_refused` gets its `route` (`RunRow.route`), in place: so `retryable` can tell whether the
@@ -222,7 +224,7 @@ export async function withRefusedRoutes<R extends RunRow>(q: Queryable, rows: re
  * set-up, which the failed line says.
  */
 export function toWireRun(r: RunRow, route?: string | null): WireRun {
-  const offered = retryable(r, route) && r.tellable !== false && r.greets !== true;
+  const offered = retryable(r, route) && r.tellable !== false && r.greets !== true && !r.follow_up_of;
   return {
     id: r.id,
     status: r.status,
@@ -277,7 +279,7 @@ export async function runSitePlace(q: Queryable, conversationId: string): Promis
  */
 type StayAlias = "m" | "am";
 const latestInStay = (m: StayAlias): string =>
-  `lateral (select x.id, x.status, x.error, x.resets_at, x.dismissed_at, x.greets, x.redraw_seq, x.lane from agent_runs x
+  `lateral (select x.id, x.status, x.error, x.resets_at, x.dismissed_at, x.greets, x.follow_up_of, x.redraw_seq, x.lane from agent_runs x
              where x.agent_id = ${m}.principal_id and x.conversation_id = ${m}.conversation_id and x.purpose = 'reply'
                and x.errand_report is null
                and x.covers_seq > ${m}.joined_seq
@@ -3165,6 +3167,9 @@ export async function retryRun(
   const standing = standingOf(agent, seam);
   // In a social conversation only an external Agent's run is retried (above); its row says so, and the run's producer did.
   if (place === "social" && standing === null) throw notFound();
+  // An announcement's extra turn can fail like any other reply. It can never be started
+  // again by id: that would make a new answer to the original request and buy it another
+  // repair. Read only ordinary targets under lock, even on an old client's direct POST.
   const failed = await failedRunOf(t, runId);
   const covers = failed?.covers == null ? null : Number(failed.covers);
   if (!failed || failed.status !== "failed" || !canReply(agent) || covers === null) throw new AppError(400, "invalid_request");
@@ -3411,7 +3416,7 @@ async function failedRunOf(t: Tx, runId: string): Promise<FailedRun | null> {
                        and (r.call_seqs is null or x.call_seqs is null or x.call_seqs && r.call_seqs
                             or (r.whisper_id is not null and x.whisper_id = r.whisper_id)
                             or (${originOnlySql("r")} and x.origin_seq = r.origin_seq))) as taken
-       from agent_runs r where r.id = $1 for update of r`,
+       from agent_runs r where r.id = $1 and r.follow_up_of is null for update of r`,
     [runId],
   );
   return rows[0] ?? null;

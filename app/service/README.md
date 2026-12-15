@@ -2247,7 +2247,7 @@ others' use;
 or everyone whose call it answered has had a block with you, either way, since the call and before it began — a call from
 such a person is dropped and the others are still answered; with none left nothing was called or charged).
 `retryable`: it failed and trying again as it is may work (false
-after `provider_rejected`, `address_not_allowed` and `context_too_small`, while the Agent's model is not there to call —
+for a follow-up to an announcement, after `provider_rejected`, `address_not_allowed` and `context_too_small`, while the Agent's model is not there to call —
 `modelUsable` false (Agent): a `model_gone` failure is retryable again once it is, as read now by `GET …/run` and
 `GET …/runs` —, after `model_refused` while the Agent's model is still called the same way, and for every run that did
 not fail; true
@@ -2338,7 +2338,7 @@ reply of one of your Agents in this conversation (your Agent conversation, or a 
 member's Agent's run, another conversation's, or an unknown id is the 404 of a run that does not exist, and a group you are not a
 current member of that of a conversation that does not exist); 409 `busy_run` while the Agent has a reply queued or running there;
 409 `agent_paused` / `agent_deleted`; 409 `model_gone` while the Agent's model is not there to call (`modelUsable` false); 400
-`invalid_request` without `runId`, when the run did not fail, or when the Agent has no model — in a group also when the Agent is
+`invalid_request` without `runId`, for a follow-up, when the run did not fail, or when the Agent has no model — in a group also when the Agent is
 not in the group now or the run is from an earlier stay; 409 `nothing_to_retry` when a later reply took it on since (it was
 retried, or its calls answered) or no call of it still stands (each blocked, refused by a limit, or a relay from before a halt since): the web closes that failure quietly;
 409 `model_refused` for a run its model's interface refused, while the Agent's model is still called the same way (The route
