@@ -29,6 +29,7 @@ import { AgentsList, AgentMain } from "./pages/Agents.jsx";
 import { SettingsList, SettingsMain } from "./pages/Settings.jsx";
 import { SharedAgent } from "./pages/AgentCard.jsx";
 import { StartHere } from "./pages/StartHere.jsx";
+import { AddFriendModal } from "./pages/AddFriendModal.jsx";
 import { useNow } from "./pages/useAction.js";
 import { useJumpTo } from "./pages/useJumpTo.js";
 
@@ -385,6 +386,17 @@ export default function Shell() {
       <SharedAgent />
       <RefetchLapsed />
       <IconNumber />
+      <AddFriendHost />
     </div>
   );
+}
+
+/**
+ * 找朋友 asked for outside 通讯录 (`nav.addFriend`: a new account's StartHere on the chats page). Here, in the shell that stays, so that a request
+ * or a conversation arriving meanwhile, which takes the asking block away, does not close it; 通讯录 opens its own (its list's 添加好友).
+ */
+function AddFriendHost() {
+  const { state, dispatch } = useStore();
+  if (!state.nav.addFriend || state.nav.section === "contacts") return null;
+  return <AddFriendModal onClose={() => dispatch({ type: "nav", patch: { addFriend: false } })} />;
 }
