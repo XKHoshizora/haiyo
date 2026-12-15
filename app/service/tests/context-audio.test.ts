@@ -62,4 +62,28 @@ describe("who can send audio to the model", () => {
     expect((await plan(true, "openai_chat", "audio/ogg", wave(1))).reason).toBe("audio_format");
     expect((await plan(true, "gemini", "audio/webm", wave(1))).reason).toBe("audio_format");
   });
+
+  it("a recording whose base64 alone is too large is named without opening the blob", async () => {
+    const size = 16 * 1024 * 1024;
+    expect(await plan(true, "gemini", "audio/wav", wave(1), size)).toMatchObject({ reads: 0, reason: "audio_size", label: true, tokens: [] });
+  });
+
+  it("each file spends its own padded base64 length before the next recording is read", async () => {
+    // The raw sizes together are just below three quarters of the ceiling. Each part is
+    // padded separately, so a check on the sum of the raw lengths would let the second in.
+    const first = wave(1, 8 * 1024 * 1024 - 45);
+    const second = 3 * CALL_ATTACHMENT_MAX_BYTES / 4 - first.length - 1;
+    const loaded = {
+      system: { text: "", rest: "", passage: "" }, budget: 20000, planRatio: 1, places: [1], recorded: [1], audioSeqs: [1],
+      entries: [{ role: "user", text: "", source: { seq: 1, senderId: "owner" },
+        attachments: ["a", "b"].map((id) => ({ id, name: id, image: false, audio: true })) }],
+      attachments: new Map(["a", "b"].map((id, i) =>
+        [fileKey(1, id), { mime: "audio/wav", inline: false, size: i === 0 ? first.length : second, blobKey: id }])),
+    } as unknown as LoadedContext;
+    let reads = 0;
+    const built = await buildContext({ get: async () => { reads++; return Readable.from([first]); } } as never,
+      loaded, { vision: false, pdf: false, audioIn: true, call: { protocol: "gemini" } }, {} as never);
+    expect(reads).toBe(1);
+    expect(built.coverage[0]!.items.map((item) => item.state === "omitted" ? item.reason : item.state)).toEqual(["shown", "audio_size"]);
+  });
 });

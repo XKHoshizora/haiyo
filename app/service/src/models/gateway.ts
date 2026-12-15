@@ -21,6 +21,7 @@ import {
   type ToolSet,
 } from "ai";
 import type { Protocol, ReasoningLevel } from "../config.ts";
+import { CALL_ATTACHMENT_MAX_BYTES } from "../attachments/limits.ts";
 import { AppError } from "../errors.ts";
 import { hasVisibleText } from "../schemas.ts";
 import { addressNotAllowed, guardedFetch } from "../providers/guard.ts";
@@ -1115,8 +1116,21 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
       let started = false;
       let answered = false;
       let thought = false;
+      // The planner knows the base64 lengths, but only here do we have the actual JSON,
+      // including the system text, tools and this round's replay. Check after every adapter
+      // rewrite and before the guarded fetch. Remember a local refusal across the SDK's error
+      // wrapping so the sender gets the size reason and no route learns a refusal.
+      let tooLarge = false;
+      const send: typeof fetch = hasAudio(call) ? (input, init) => {
+        if (typeof init?.body !== "string") throw new ModelError("provider_unavailable");
+        if (Buffer.byteLength(init.body) > CALL_ATTACHMENT_MAX_BYTES) {
+          tooLarge = true;
+          throw new ModelError("provider_unavailable");
+        }
+        return fetch(input, init);
+      } : fetch;
       try {
-        for await (const event of attempt(call, fetch, left, native)) {
+        for await (const event of attempt(call, send, left, native)) {
           if (!started && omitted === "no_audio") refusedAudio(call);
           if (!started && refused !== undefined) refusals.add(call.upstreamId, refused);
           started = true;
@@ -1137,7 +1151,7 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
         // before either classifier and keep the replay and every offered tool on the one label retry.
         // A repeated audio error after the replacement cannot justify another retry or tell us
         // anything about the model. An independent error on that same request still can.
-        const reason = omitted !== null || hasAudio(call) ? audioRejection(err, call.model) : null;
+        const reason: AudioOmission | null = tooLarge ? "audio_size" : omitted !== null || hasAudio(call) ? audioRejection(err, call.model) : null;
         if (reason !== null) {
           if (omitted !== null || started || call.signal.aborted) throw err;
           omitted = reason;

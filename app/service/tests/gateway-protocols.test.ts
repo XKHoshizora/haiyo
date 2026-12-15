@@ -4,6 +4,7 @@ import { createModelGateway, MAX_REMEMBERED_UPSTREAMS, ModelError, REASONING_PAR
 import { createSlots } from "../src/slots.ts";
 import { pick as catalogueEntry } from "./helpers/catalog.ts";
 import { takesAudio } from "../src/models/audio.ts";
+import { CALL_ATTACHMENT_MAX_BYTES } from "../src/agents/runtime/context.ts";
 import { PNG } from "./helpers/agents.ts";
 import {
   answerCanned,
@@ -136,6 +137,24 @@ describe("audio on the wire", () => {
     expect(takesAudio({ ...request, upstreamId: "elsewhere" })).toBe(true);
     expect(takesAudio({ ...request, protocol: "gemini" })).toBe(true);
     expect(takesAudio({ ...request, model: catalogueEntry("also hears", (e) => e.audioIn === true && e.id !== model).id })).toBe(true);
+  });
+
+  it("checks the entire encoded request before dispatch even when the audio alone fits", async () => {
+    // Leave just four bytes for the rest of the request. Only the adapter knows the exact
+    // size with the instructions, the tools and its own framing in place.
+    const sound = { ...clip("audio/mpeg"), data: Buffer.alloc((CALL_ATTACHMENT_MAX_BYTES - 4) * 3 / 4) };
+    const request = call("gemini", { upstreamId: "media-size", model, tools, messages: [{ role: "user", parts: [sound] }] });
+    const reasons: string[] = [];
+    const events = await collect(gateway.stream({ ...request, onAudioOmitted: (reason) => {
+      expect(stub.requests.length).toBe(0);
+      reasons.push(reason);
+    } }));
+    expect(events.at(-1)?.type).toBe("finish");
+    expect(reasons).toEqual(["audio_size"]);
+    expect(stub.requests.length).toBe(1);
+    expect(onlyRequest().raw.includes("inlineData")).toBe(false);
+    expect(onlyRequest().raw.includes("仅收到文件名")).toBe(true);
+    expect(takesAudio(request)).toBe(true);
   });
 
   it("drops a refused thinking switch on the label retry and keeps the label and tools", async () => {

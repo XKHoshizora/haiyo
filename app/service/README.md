@@ -7039,7 +7039,10 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
 - Audio goes only with the owner's addressed turn in their own conversation, including that reply's tool rounds.
   The label alone stays in history. A group, friend, visitor, errand or external Agent gets the label alone too.
   Duration comes from the permitted bytes at reply time (`src/attachments/audio.ts`). WAV, MP3, M4A and Ogg
-  share the call's 20 MiB. The coverage line can give `no_audio`, `audio_format`, `audio_size`, `audio_length`
+  share the call's 20 MiB. Before a recording is read, each binary part counts at its padded base64 size.
+  Before a call carrying audio leaves, its whole encoded JSON must fit the same ceiling, including tools
+  and earlier rounds. Otherwise the recording stays a label and the sender gets `audio_size`.
+  The coverage line can give `no_audio`, `audio_format`, `audio_size`, `audio_length`
   (unknown or too long), `budget` or the ordinary read failure. Diagnostics version 6 records only the outcomes
   in `audio` (one `sent` or omission reason per clip, null without an observation).
 - The wire check for a new route uses a neutral file name and a fact spoken only in the recording.

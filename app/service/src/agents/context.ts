@@ -1696,7 +1696,7 @@ export async function buildContext(
       if (!rule) return omit("no_audio");
       const mime = found.mime === "audio/x-m4a" ? "audio/mp4" : found.mime === "audio/ogg; codecs=opus" ? "audio/ogg" : found.mime;
       if (!rule.formats.includes(mime)) return omit("audio_format");
-      if (found.size > plan.bytesLeft) return omit("audio_size");
+      if (!plan.canShowAudio(found.size)) return omit("audio_size");
       const got = await read(found.blobKey, found.size);
       if (!got?.complete || got.data.length !== found.size) return omit("read_failed");
       const seconds = audioSeconds(mime, got.data);

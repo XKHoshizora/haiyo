@@ -1,3 +1,4 @@
+import { CALL_ATTACHMENT_MAX_BYTES } from "../../attachments/limits.ts";
 import { IMAGE_TOKENS, pdfTokens } from "../../metering/prices.ts";
 import { CONTEXT_HEADROOM, estimateTokens, lastToWeight, TOOL_TEXT_FACTOR, weight, weightWithin } from "../../metering/tokens.ts";
 import type { AttachmentCoverage, CoverageItem, CoverageReason } from "../../messages/model.ts";
@@ -36,7 +37,9 @@ export const CALL_FILE_MAX_CHARS = 200_000;
  * sends at its peak (the bytes, their base64 text, the request body holding it, its encoded bytes), this bounds the
  * memory replies take for attachments: 8 × 20 MiB × 5, about 800 MiB, at the default.
  */
-export const CALL_ATTACHMENT_MAX_BYTES = 20 * 1024 * 1024;
+export { CALL_ATTACHMENT_MAX_BYTES };
+/** Each binary part is padded separately. No need to allocate its base64 to measure it. */
+const base64Bytes = (bytes: number): number => 4 * Math.ceil(bytes / 3);
 /** UTF-8 takes at most this many bytes per character: reading 4 × n bytes yields at least n characters of a text. */
 export const UTF8_MAX_BYTES_PER_CHAR = 4;
 /** Ends a file's text that was cut. */
@@ -559,6 +562,9 @@ export class ContextPlan {
   fileCharsLeft = CALL_FILE_MAX_CHARS;
   /** Bytes attachments may still take in this call. */
   bytesLeft = CALL_ATTACHMENT_MAX_BYTES;
+  /** What remains after encoding the files already chosen, including pictures and PDFs.
+   * Keep the ordinary memory allowance for calls that never send a recording. */
+  private inlineLeft = CALL_ATTACHMENT_MAX_BYTES;
 
   constructor(
     private readonly entries: readonly ContextEntry[],
@@ -766,6 +772,11 @@ export class ContextPlan {
     return this.imagesLeft > 0;
   }
 
+  /** Even an otherwise empty request needs room for the JSON around the recording. */
+  canShowAudio(bytes: number): boolean {
+    return base64Bytes(bytes) < this.inlineLeft;
+  }
+
   /**
    * Shows `content` instead of file `index`'s name (of the message at `slot`) when it fits (and is within the per-call limits);
    * true if so. Refused, why is kept (`coverage`, an album's label): the budget, the call's bytes, its images, its text.
@@ -777,19 +788,22 @@ export class ContextPlan {
     const refused: CoverageReason | null =
       cost > this.room(slot, index)
         ? "budget"
-        : bytes > this.bytesLeft
-          ? "call_bytes"
-          : content.type === "image" && this.imagesLeft === 0
-            ? "images_max"
-            : content.type === "text" && content.chars > this.fileCharsLeft
-              ? "text_budget"
-              : null;
+        : content.type === "audio" && !this.canShowAudio(bytes)
+          ? "audio_size"
+          : bytes > this.bytesLeft
+            ? "call_bytes"
+            : content.type === "image" && this.imagesLeft === 0
+              ? "images_max"
+              : content.type === "text" && content.chars > this.fileCharsLeft
+                ? "text_budget"
+                : null;
     if (refused !== null) {
       this.omit(slot, index, refused);
       return false;
     }
     this.left = this.room(slot, index) - cost;
     this.bytesLeft -= bytes;
+    this.inlineLeft -= content.type === "text" ? bytes : base64Bytes(bytes);
     k.contents[index] = content;
     k.reasons[index] = null;
     if (content.type === "image") this.imagesLeft--;
