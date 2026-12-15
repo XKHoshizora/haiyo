@@ -1033,8 +1033,9 @@ describe("the tools' definitions, and room for what they bring back, in the cont
     const results = Math.min(Math.ceil(2 * app.deps.config.tools.resultMaxWeight * TOOL_TEXT_FACTOR), Math.floor(conversation / 3));
     const full = contextBudget(8192, complete.maxOutputTokens, { rest: complete.system, passage: "" }, 1, definitions);
     expect(complete.maxOutputTokens).toBe(a.maxOutputTokens);
-    expect(Math.floor(full / 3)).toBe(1161);
-    expect(results).toBe(1158);
+    // The extra tools sentence belongs to the system, before taking the third for results.
+    expect(Math.floor(full / 3)).toBe(1150);
+    expect(results).toBe(1146);
     const reserved = definitions + estimateTokens(`\n\n${LONGEST_FINAL_LINE}`) + results;
     const shown = (budget: number) => 1 + Math.min(older.length, Math.floor((budget - estimateTokens("附近有什么好吃的？")) / 310));
     const plans = [contextBudget(8192, b.maxOutputTokens, { rest: b.system, passage: "" }), contextBudget(8192, a.maxOutputTokens, { rest: a.system, passage: "" }, 1, reserved)];
@@ -1050,8 +1051,10 @@ describe("the tools' definitions, and room for what they bring back, in the cont
     // A system text of about 5 000 tokens, the search tool's definition, a context of 100 000; older messages of 3 000
     // weight fill what the definitions alone left the conversation to within about 200 tokens (the review's case: the
     // conversation filling its plan).
-    // (The persona is as much shorter as the language line a reply offered tools has: lane prompt2.)
-    const { owner, conv } = await owned("fullplan", PAID, { persona: "简".repeat(4480 - SETUP_GROWTH - estimateTokens(`\n${REPLY_LANGUAGE_FOR.zh}`)) });
+    // Keep this on the same narrow boundary: shorten the fixture by both the language
+    // line and the added sentence in the tools passage, including its line break.
+    const action = estimateTokens(toolsPassage("own").split("\n")[0]! + "\n");
+    const { owner, conv } = await owned("fullplan", PAID, { persona: "简".repeat(4480 - SETUP_GROWTH - action - estimateTokens(`\n${REPLY_LANGUAGE_FOR.zh}`)) });
     await grant(db, owner.id, 100n * POINT);
     // 32 older messages of 3 000 weight each, then the question: more than either plan holds.
     const older = Array.from({ length: 32 }, (_, i) => `${String(i).padStart(2, "0")}${"字".repeat(2999)}`);
