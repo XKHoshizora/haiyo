@@ -2,7 +2,8 @@
 // first until we know how the turn ended. Whenever the first place goes, the next is due, or the group rests if nobody is left.
 //
 // A post pays just the speaker's debt. The others wait for that line's judgement. Those it asks go first, once each, followed
-// by the debts still outstanding in their old order. Missing answers about a new place cannot take an old one away.
+// by the debts still outstanding in their old order. Only a clear no about adding to the ORIGINAL line, now that the
+// reply is in the room, can take an uncalled place away. A missing answer leaves that place alone.
 // Only an owner can ask for quiet. An owner's message discards the whole old list at once and starts a new one
 // only once a stop is ruled out. The far fuse empties the list until an owner writes.
 //
@@ -32,8 +33,8 @@ import { friendSpeaks, type FriendRefusal } from "../../social/friend-chat.ts";
 import { RUN_COLUMNS, toWireRun, type RunRow } from "../runs.ts";
 import { labelName, labelSafe, oneLine } from "../runtime/prompt.ts";
 import { lockAgent } from "../store.ts";
-import { continueLines } from "./continue.ts";
-import { candidates, GROUP_OPTIONS, groupQuestions, groupState, decideLine, type Candidate } from "./group-decision.ts";
+import { chatTranscript, continueLines, type TranscriptLine } from "./continue.ts";
+import { candidates, GROUP_OPTIONS, groupQuestions, groupState, decideLine, nothingToAdd, waitingQuestion, type Candidate } from "./group-decision.ts";
 import { askFriendJudge, reserveGroupJudgement } from "./judge.ts";
 import { tellFriendSpent } from "./spent.ts";
 import { friendRoom, type Queued } from "./turns.ts";
@@ -132,6 +133,21 @@ export async function judgementsDue(q: Queryable, limit: number): Promise<Array<
   return rows;
 }
 
+/** The reply just posted belongs in earlier. Keep the original question apart as latest, even when it
+ * has fallen out of the window or is longer than an earlier line may be. Read one extra line in case
+ * the question itself is still in the window. Several waiting Agents can owe the very same question. */
+async function waitingLines(q: Queryable, id: string, seq: number, origins: Set<number>, limits: Config["proactive"]) {
+  const recent = await chatTranscript(q, id, seq, { ...limits, transcriptMessages: limits.transcriptMessages + 1 });
+  const lines = new Map<number, { earlier: TranscriptLine[]; latest: TranscriptLine }>();
+  for (const origin of origins) {
+    const question = await continueLines(q, id, origin, { ...limits, transcriptMessages: 0 });
+    if (question) lines.set(origin, {
+      latest: question.latest, earlier: recent.filter((l) => l.seq !== origin).slice(-limits.transcriptMessages),
+    });
+  }
+  return lines;
+}
+
 /**
  * Two short transactions, each taking the conversation then the group. Never hold either over a model call. The post has
  * already taken its speaker off the list, or the owner has emptied it. Leave the rest there, with no turn due, until this
@@ -151,15 +167,17 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     if (!(await lockConversation(t, id))) return null;
     const found = await t.query<{
       lease: string; sender: string; owner: string; human: boolean; mentions: Mention[] | null; text: string;
+      waiting: string[]; causes: Record<string, GroupCause>;
     }>(
-      `update agent_groups g set judge_at = clock_timestamp() + make_interval(secs => $3::double precision / 1000)
+      `update agent_groups g set judge_at = clock_timestamp() + make_interval(secs =>
+           ($3::double precision * case when cardinality(g.waiting) > 0 then 2 else 1 end + $4::double precision) / 1000)
          from messages m join principals p on p.id = m.sender_id
         where g.conversation_id = $1 and m.conversation_id = $1 and m.seq = $2 and m.kind = 'text'
           and not g.fused and g.judge_at <= now() and g.judged_seq < $2 and not exists (
             select 1 from messages n where n.conversation_id = $1 and n.seq > $2 and n.kind = 'text')
         returning g.judge_at::text as lease, p.id as sender, coalesce(p.owner_id, p.id) as owner,
-                  p.kind = 'human' as human, m.mentions, m.body ->> 'text' as text`,
-      [id, seq, timeout + config.friends.pollMs],
+                  p.kind = 'human' as human, m.mentions, m.body ->> 'text' as text, g.waiting, g.causes`,
+      [id, seq, timeout, config.friends.pollMs],
     );
     const message = found.rows[0];
     if (!message) return null;
@@ -188,8 +206,8 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   // No candidates, no transcript, no room in the bucket and a failed or partial call all reach the SAME final write.
   // A possible stop costs the owner the list. An Agent's answer never does.
   const lines = options.length ? await continueLines(db, id, seq, config.proactive) : null;
-  // One lease and one decision for the line. Reserve all the calls together before sending any.
-  // Each state names a single X as on the bench. Ask concurrently within the one lease timeout.
+  // One lease and one decision for the line. Give the post its ordinary reservation first. The lease
+  // allows a second round only when someone was waiting. Calls within each round run concurrently.
   // The keys are disjoint. Keep the ones we got even if another candidate's call failed altogether.
   const requests = groupQuestions(options, message.human, config.friends.groupTalk);
   const labels = new Map(ranked.map((m) => [m.id, m.label]));
@@ -199,19 +217,46 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     ? await Promise.all(requests.map(({ x, questions }) => askFriendJudge(deps, groupState(room, watchers, lines, x), questions)))
     : null;
   const answers = replies ? new Map(replies.flatMap((reply) => reply ? [...reply] : [])) : null;
-  return db.tx(async (t) => {
+  const { picks, observed } = decideLine(options, answers, message.human, config.friends);
+
+  // New invitations go first and need no second opinion. An older call stays a call even if
+  // this post also addressed its Agent. Check the other surviving places together: any one
+  // of them can become due without another post (a stop, a departure or an empty answer).
+  // A person's line already cleared the list. Neither a first answer nor a redraft comes here.
+  const fresh = new Set(picks.map((m) => m.id));
+  const checks = message.human ? [] : message.waiting.flatMap((agent) => {
+    const cause = message.causes[agent], x = labels.get(agent);
+    if (!x || !cause || cause.seq >= seq || cause.why === "called" || cause.writer === "notice" || fresh.has(agent)) return [];
+    return [{ agent, x, origin: cause.seq }];
+  });
+  const redundant = new Set<string>();
+  if (checks.length && (replies || !requests.length)) {
+    const byLine = await waitingLines(db, id, seq, new Set(checks.map((m) => m.origin)), config.proactive);
+    const pending = checks.filter((m) => byLine.has(m.origin));
+    // Reserve the new total against the same post and writer. Only the increase is counted, even
+    // on recovery. If it does not fit, keep every old place without undoing the post's judgement.
+    if (pending.length && await reserveGroupJudgement(deps, message.owner, id, message.lease, requests.length + pending.length) === null) {
+      await Promise.all(pending.map(async ({ agent, x, origin }) => {
+        const answer = await askFriendJudge(deps, groupState(room, watchers, byLine.get(origin)!, x), [waitingQuestion(x)]);
+        if (nothingToAdd(answer, config.friends)) redundant.add(agent);
+      }));
+    }
+  }
+  const decision = await db.tx(async (t) => {
     if (!(await lockConversation(t, id))) return null;
     const current = await t.query<{ waiting: string[] }>(
       `select waiting from agent_groups where conversation_id = $1 and judge_at = $2 and not fused and not exists (
          select 1 from messages where conversation_id = $1 and kind = 'text' and seq > $3) for update`, [id, message.lease, seq],
     );
     if (!current.rows[0]) return null;
-    const { picks, observed } = decideLine(options, answers, message.human, config.friends);
-    if (observed) deps.log.info({ metric: "group_talk_observed", ...observed }, "possible replies to an Agent");
-    const waiting = [...new Set([...picks.map((m) => m.id), ...(message.human ? [] : current.rows[0].waiting)])];
+    const owed = message.human ? [] : current.rows[0].waiting;
+    const kept = owed.filter((agent) => !redundant.has(agent));
+    const dropped = owed.length - kept.length;
+    const waiting = [...new Set([...fresh, ...kept])];
     // The speaker answering second can still be answering the person, even though the last line is now
     // another Agent's. Keep each surviving cause unless a fresh invitation moved that Agent to the front.
-    const causes = Object.fromEntries(picks.map(({ id, why }) => [id, { seq, writer: message.human ? "person" : "agent", why }]));
+    const causes = Object.fromEntries(picks.filter((m) => message.causes[m.id]?.why !== "called")
+      .map(({ id, why }) => [id, { seq, writer: message.human ? "person" : "agent", why }]));
     const written = await t.query<{ turn_at: Date | null }>(
       `with eligible as (
          select array(
@@ -231,8 +276,13 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
               turn_at = case when cardinality(eligible.ids) > 0 then now() + make_interval(secs => $4::double precision / 1000) end
          from eligible where conversation_id = $1 returning turn_at`, [id, seq, waiting, config.friends.turnDelayMs, JSON.stringify(causes)],
     );
-    return written.rows[0]?.turn_at ?? null;
+    return { due: written.rows[0]?.turn_at ?? null, dropped };
   });
+  // An interjection can win the conversation lock during either round. Count only places the
+  // committed decision actually removed, once, even when the database retried that transaction.
+  if (!decision) return null;
+  if (observed || decision.dropped) deps.log.info({ metric: "group_talk_observed", ...observed, dropped: decision.dropped }, "possible replies to an Agent");
+  return decision.due;
 }
 
 /**

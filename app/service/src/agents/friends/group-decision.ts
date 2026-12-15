@@ -77,6 +77,16 @@ const measured = (s: { x: string }) => ({
     criteria: { true: "结束：好的、谢谢、再见、同意、一个表情、不需要回应的一句", false: "还在继续：提问、请求、打招呼、抛出一个可以接的话题" } },
 } as const);
 
+/** Once another Agent has answered, the address is already known. The only question left is the
+ * measured addition, this time about the original line with that answer in the room. A missing
+ * answer cannot take away a place. This check admits nobody, even with continuation switched on. */
+export const waitingQuestion = (x: string): Question => ({ key: "adds_waiting", ...measured({ x }).adds_b });
+
+export function nothingToAdd(answers: ReadonlyMap<string, Answer> | null, rules: Pick<FriendsConfig, "groupAddsAt">): boolean {
+  const answer = answers?.get("adds_waiting");
+  return answer?.type === "noul" && answer.p < rules.groupAddsAt;
+}
+
 /** All 240 measured states have exactly one x, a member of room. Keep that invariant even with several
  * candidates. The first request carries the questions about the line. When every candidate was called
  * only the line needs judging, so the first name supplies x but no question about that Agent is asked. */
