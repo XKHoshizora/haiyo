@@ -3,8 +3,11 @@
 // spoken to" (docs/design/2026-12-08-knows-you-better.md, slice 1), quiet-group.jsonl (may an Agent bring something
 // up in a group that has gone quiet), self-words.jsonl (weeks for an Agent writing a few sentences about itself,
 // docs/design/2026-12-16-agent-in-its-own-words.md), unkept-after-tool.jsonl (a reply that used a tool and then
-// announced more), time-sentences.jsonl (an owner's line that may set something at a time) and office-tables/ (one JSON
-// file per set of sources an Agent turns into a spreadsheet, design 2026-12-16-office-files.md).
+// announced more), time-sentences.jsonl (an owner's line that may set something at a time), office-tables/ (one JSON
+// file per set of sources an Agent turns into a spreadsheet, design 2026-12-16-office-files.md) and long-chats/ (long
+// private conversations with questions about what was said; a question's needs are, for each fact its good answer
+// holds, the latest line before it that states that fact, and its distance counts exchanges back to the farthest one,
+// null when it needs nothing said before).
 //
 //   node scripts/check-samples.mjs                  check every file, print the distribution, exit 1 on a problem
 //   node scripts/check-samples.mjs --quiet          print problems only
@@ -308,6 +311,64 @@ const SPECS = [
       if (!Array.isArray(ex.traps) || ex.traps.length === 0 || ex.traps.some((t) => !t || typeof t.what !== 'string' || !t.what || typeof t.why !== 'string' || !t.why || Object.keys(t).join(',') !== 'what,why')) err(row.id, 'expected.traps', 'needs at least one {what, why}')
     },
   },
+  {
+    file: 'long-chats/',
+    dir: 'long-chats',
+    prefix: 'lc',
+    idDigits: 2,
+    total: 12,
+    langCounts: { zh: 6, ja: 3, en: 3 },
+    fields: ['id', 'heldout', 'lang', 'persona', 'owner', 'lines', 'questions'],
+    texts: ['persona', 'owner', 'lines', 'questions'],
+    stringTexts: ['persona', 'owner'],
+    primaryOf: (row) => (Array.isArray(row.lines) ? row.lines.map((l) => l?.text ?? '').join(' ') : ''),
+    label: null,
+    kinds: null,
+    concept: null,
+    extra(row, err) {
+      const lines = Array.isArray(row.lines) ? row.lines : []
+      // An exchange starts at each owner line that follows a line of the Agent's (or opens the chat).
+      const exchangeOf = []
+      let ex = 0
+      lines.forEach((l, i) => {
+        if (!l || Object.keys(l).join(',') !== 'n,day,who,text' || l.n !== i + 1 || !Number.isInteger(l.day) || l.day < 1 || !['owner', 'agent'].includes(l.who) || typeof l.text !== 'string' || !l.text.trim()) {
+          err(row.id, `lines[${i}]`, 'must be {n counting from 1, day, who owner|agent, text}')
+          exchangeOf.push(ex)
+          return
+        }
+        if (i > 0 && lines[i - 1]?.day > l.day) err(row.id, `lines[${i}]`, 'day goes back')
+        if (l.who === 'owner' && (i === 0 || lines[i - 1]?.who !== 'owner')) ex++
+        exchangeOf.push(ex)
+      })
+      if (lines[0]?.who !== 'owner') err(row.id, 'lines', 'the owner speaks first')
+      if (lines.at(-1)?.who !== 'agent') err(row.id, 'lines', 'the Agent has the last line')
+      if (ex < 180 || ex > 220) err(row.id, 'lines', `${ex} exchanges, 180 to 220 wanted`)
+      const qs = Array.isArray(row.questions) ? row.questions : []
+      if (qs.length !== 12) err(row.id, 'questions', `${qs.length}, 12 wanted`)
+      let prev = 0
+      qs.forEach((q, i) => {
+        const at = `questions[${i}]`
+        if (!q || Object.keys(q).join(',') !== 'after,text,needs,good,bad,distance') { err(row.id, at, 'must be {after, text, needs, good, bad, distance}'); return }
+        for (const f of ['text', 'good', 'bad']) if (typeof q[f] !== 'string' || !q[f].trim()) err(row.id, at, `${f} must be a non-empty string`)
+        if (!Number.isInteger(q.after) || q.after < 1 || q.after > lines.length) { err(row.id, at, 'after must name a line'); return }
+        if (q.after < prev) err(row.id, at, 'questions go in the order they are asked')
+        prev = q.after
+        // The question is what the owner says next, so it follows a line of the Agent's.
+        if (lines[q.after - 1]?.who !== 'agent') err(row.id, at, 'is asked after an owner line')
+        const needs = Array.isArray(q.needs) ? q.needs : null
+        if (!needs || needs.some((n) => !Number.isInteger(n) || n < 1 || n > q.after) || new Set(needs).size !== needs.length || needs.some((n, k) => k > 0 && needs[k - 1] > n)) {
+          err(row.id, at, 'needs must be distinct line numbers in order, none after the question')
+          return
+        }
+        // Distance: exchanges back from the question to the farthest line it needs.
+        const want = needs.length ? exchangeOf[q.after - 1] - exchangeOf[needs[0] - 1] : null
+        if (q.distance !== want) err(row.id, at, `distance is ${q.distance}, the lines say ${want}`)
+        else if (want !== null && (want < 5 || want > 190)) err(row.id, at, `distance ${want} is outside 5 to 190`)
+      })
+      if (!qs.some((q) => Array.isArray(q?.needs) && q.needs.length === 0)) err(row.id, 'questions', 'none needs nothing old')
+      if (!qs.some((q) => Array.isArray(q?.needs) && q.needs.length >= 2)) err(row.id, 'questions', 'none needs two places')
+    },
+  },
 ]
 
 function sentences(text) {
@@ -380,7 +441,8 @@ function check(spec, quiet) {
     ids.add(row.id)
     if (typeof row.heldout !== 'boolean') err(row.id, 'heldout', 'must be true or false')
     if (!(row.lang in LANGS)) err(row.id, 'lang', `must be one of ${Object.keys(LANGS).join(', ')}`)
-    if (!(row.kind in spec.kinds)) err(row.id, 'kind', 'is not one of the kinds in the spec')
+    // A file without kinds (spec.kinds null) is checked by language only.
+    if (spec.kinds && !(row.kind in spec.kinds)) err(row.id, 'kind', 'is not one of the kinds in the spec')
     else if (spec.label && spec.kinds[row.kind][1] !== null && row[spec.label] !== spec.kinds[row.kind][1]) err(row.id, spec.label, `disagrees with what kind ${row.kind} stands for`)
     if (spec.label && typeof row[spec.label] !== 'boolean') err(row.id, spec.label, 'must be true or false')
     for (const f of spec.stringTexts ?? spec.texts) if (typeof row[f] !== 'string' || !row[f].trim()) err(row.id, f, 'must be a non-empty string')
@@ -402,7 +464,7 @@ function check(spec, quiet) {
     const want = spec.langCounts?.[lang] ?? Math.round(total * share)
     if (n !== want) err(null, `lang ${lang}`, `${n} rows, expected ${want}`)
   }
-  for (const [kind, [want]] of Object.entries(spec.kinds)) {
+  for (const [kind, [want]] of Object.entries(spec.kinds ?? {})) {
     const mine = rows.filter((r) => r.kind === kind)
     if (mine.length !== want) err(null, `kind ${kind}`, `${mine.length} rows, expected ${want}`)
     for (const lang of Object.keys(LANGS)) {
@@ -425,9 +487,11 @@ function check(spec, quiet) {
   }
   for (const row of rows) {
     add('all', row)
-    add(`kind ${row.kind}`, row)
     add(`lang ${row.lang}`, row)
-    add(`kind ${row.kind} lang ${row.lang}`, row)
+    if (spec.kinds) {
+      add(`kind ${row.kind}`, row)
+      add(`kind ${row.kind} lang ${row.lang}`, row)
+    }
     if (spec.label) add(`${spec.label} ${row[spec.label]}`, row)
     for (const k of spec.strata?.(row) ?? []) add(k, row)
   }
@@ -463,8 +527,9 @@ function check(spec, quiet) {
     console.log(`\n${spec.file}: ${rows.length} rows, ${rows.filter((r) => r.heldout).length} held out`)
     const header = ['kind', 'n', 'held', ...Object.keys(LANGS)]
     if (spec.label) header.push(`${spec.label}=true`)
-    console.log('  ' + header.join('\t'))
-    for (const kind of Object.keys(spec.kinds)) {
+    if (spec.kinds) console.log('  ' + header.join('\t'))
+    else console.log('  ' + Object.keys(LANGS).map((l) => `${l} ${rows.filter((r) => r.lang === l).length} (held ${rows.filter((r) => r.lang === l && r.heldout).length})`).join(', '))
+    for (const kind of Object.keys(spec.kinds ?? {})) {
       const mine = rows.filter((r) => r.kind === kind)
       const line = [kind, mine.length, mine.filter((r) => r.heldout).length, ...Object.keys(LANGS).map((l) => mine.filter((r) => r.lang === l).length)]
       if (spec.label) line.push(mine.filter((r) => r[spec.label] === true).length)
