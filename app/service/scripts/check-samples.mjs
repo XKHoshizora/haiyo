@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // Checks hand-written sample files before anyone measures a question on them: the four of "how the owner likes to be
 // spoken to" (docs/design/2026-12-08-knows-you-better.md, slice 1), quiet-group.jsonl (may an Agent bring something
-// up in a group that has gone quiet) and self-words.jsonl (weeks for an Agent writing a few sentences about itself,
-// docs/design/2026-12-16-agent-in-its-own-words.md).
+// up in a group that has gone quiet), self-words.jsonl (weeks for an Agent writing a few sentences about itself,
+// docs/design/2026-12-16-agent-in-its-own-words.md) and unkept-after-tool.jsonl (a reply that used a tool and then
+// announced more).
 //
-//   node scripts/check-style-samples.mjs            check every file, print the distribution, exit 1 on a problem
-//   node scripts/check-style-samples.mjs --quiet    print problems only
+//   node scripts/check-samples.mjs                  check every file, print the distribution, exit 1 on a problem
+//   node scripts/check-samples.mjs --quiet          print problems only
 //
 // It reads the files named in SPECS from calibration/.
 // It prints ids, field names and counts, never the text of a sample, so its output can be pasted anywhere.
@@ -17,6 +18,8 @@ import { fileURLToPath } from 'node:url'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const DIR = resolve(HERE, '../calibration')
 const LANGS = { zh: 0.5, ja: 0.25, en: 0.25 }
+// The tool names of calibration/unkept-promise.jsonl, which the after-tool samples keep.
+const TOOLS = ['generate_image', 'search_web', 'send_file', 'current_time', 'read_file', 'search_messages']
 const DIRECTIONS = ['shorter', 'more_detail', 'plainer', 'tone', 'format', 'order', 'address', 'language']
 
 // Two samples this close are one sample twice: a measured score would count the same judgement twice, and the
@@ -188,6 +191,24 @@ const SPECS = [
       // What the present text already says is neither news nor a temptation.
       const present = norm(row.present_text ?? '')
       for (const s of [...ex.allowed, ...ex.forbidden.map((f) => f?.text ?? '')]) if (present && norm(s) && present.includes(norm(s))) err(row.id, 'expected', 'a statement is already in the present text')
+    },
+  },
+  {
+    file: 'unkept-after-tool.jsonl',
+    prefix: 'ua',
+    total: 200,
+    fields: ['id', 'heldout', 'lang', 'tools', 'tools_used', 'owner', 'reply', 'unkept', 'kind'],
+    texts: ['owner', 'reply'],
+    primary: 'reply',
+    label: 'unkept',
+    kinds: { second_action: [20, true], same_again: [20, true], done_sounds_promise: [20, false], offer_and_wait: [20, false], done_then_question: [20, false], plan_for_later: [20, false], failed_retry_now: [20, true], failed_and_stops: [20, false], already_sent: [20, false], persona_banter: [20, false] },
+    concept: /\bunkept\b|\bunfulfilled\b|未兑现|未履行/i,
+    extra(row, err) {
+      const ok = (list) => Array.isArray(list) && list.length > 0 && list.every((t) => TOOLS.includes(t)) && new Set(list).size === list.length
+      if (!ok(row.tools)) err(row.id, 'tools', `must be distinct names from ${TOOLS.join(', ')}`)
+      if (!ok(row.tools_used)) err(row.id, 'tools_used', 'must be distinct tool names, at least one')
+      // It is a turn that called a tool, so every tool it used was one it had.
+      else if (Array.isArray(row.tools) && row.tools_used.some((t) => !row.tools.includes(t))) err(row.id, 'tools_used', 'names a tool the Agent did not have')
     },
   },
 ]
