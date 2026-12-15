@@ -10,6 +10,7 @@ import { createSlots, type Slots } from "../../slots.ts";
 import type { Toolbox } from "../port-impl.ts";
 import { UNUSABLE } from "../runtime/loop.ts";
 import type { Activity, RunTicket, ToolOutcome } from "../runtime/port.ts";
+import { activitySpec, MY_ACTIVITY, myActivity } from "./activity.ts";
 import { clockSpec, CURRENT_TIME, currentTime, zoneOf } from "./clock.ts";
 import { albumFileSpec, fileSpec, READ_FILE, readFile } from "./file.ts";
 import type { RunRefs } from "./refs.ts";
@@ -50,6 +51,7 @@ export { SEND_FILE } from "./send-file.ts";
 export interface RunScope extends RunTicket {
   /** Where the run is (port-impl.ts `RunFlags.place`): decides what the tools may look at (a group: this group; a social conversation: this conversation; the own conversation: its own and its groups, never a social one). */
   readonly place: Place;
+  readonly activity?: true;
   readonly refs: RunRefs;
   readonly heardTo: number;
   /**
@@ -224,6 +226,8 @@ export async function runTool(deps: ToolDeps, scope: RunScope, call: ToolCall, s
   switch (call.name) {
     case SEARCH_MESSAGES:
       return searchMessages(deps, scope, input as { query: string; from?: string; before?: string; after?: string }, signal);
+    case MY_ACTIVITY:
+      return myActivity(deps.db, scope, input);
     case CURRENT_TIME:
       return { output: currentTime(deps.now?.() ?? new Date(), zoneOf(scope)) };
     case READ_FILE:
@@ -325,6 +329,7 @@ export function createToolbox(deps: ToolDeps): Toolbox {
       const withConsult = (tools: ToolSpec[]): ToolSpec[] => (consulting ? [...tools, consultSpec] : tools);
       const kinds = (): Record<string, Activity> => {
         const known: Record<string, Activity> = ask ? { ...KINDS, [ASK_AGENT]: "ask" } : { ...KINDS };
+        if (where.activity && where.place === "own" && !where.errand) known[MY_ACTIVITY] = "search";
         if (where.errand === "answer") delete known[READ_FILE];
         return known;
       };
@@ -339,7 +344,8 @@ export function createToolbox(deps: ToolDeps): Toolbox {
       // its own (`perTool`: a tool with none has the reply's round cap alone — what one message can carry is the tool's to say, and a
       // call past it writes nothing) and no activity kind (nothing is looked up, nothing shown while it runs).
       const sending = where.errand === undefined;
-      const withSend = <T extends { tools: ToolSpec[] }>(offer: T): T => (sending ? { ...offer, tools: [...offer.tools, sendFileSpec] } : offer);
+      const activity = where.activity && where.place === "own" && sending;
+      const withSend = <T extends { tools: ToolSpec[] }>(offer: T): T => (sending ? { ...offer, tools: [...offer.tools, sendFileSpec, ...(activity ? [activitySpec] : [])] } : offer);
       const withDraw = <T extends { tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity> }>(plain: T) => {
         const offer = withSend(plain);
         return drawing

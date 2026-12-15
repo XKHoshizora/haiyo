@@ -28,6 +28,12 @@ async function consult() {
   return v;
 }
 
+let txn = 0;
+async function say(owner: { cookie: string }, id: string) {
+  const result = await api(app, owner, "POST", `/api/conversations/${id}/messages`, { text: "你刚才找过我吗？", clientTxn: `did${++txn}` });
+  expect(result.status).toBe(201);
+}
+
 type Row = Record<string, unknown>;
 
 async function room(creator: string) {
@@ -36,6 +42,65 @@ async function room(creator: string) {
 }
 
 describe("what an Agent did", () => {
+  it("can answer whether it just sought its owner from the last part of the first request without a tool call", async () => {
+    const { b, agent, y } = await consult();
+    const own = agent.conversationId;
+    // Neither a receipt nor an interim report after the question is the ordinary answer that starts a new interval.
+    await db.query(
+      `with r as (insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, caller_id, covers_seq)
+                  values ('reply', $1, $2, $3, 'done', $3, 1) returning id)
+       insert into messages (conversation_id, seq, sender_id, kind, body, client_txn)
+       select $1, 10, $2, 'text', '{"text":"ok"}'::jsonb, 'ack:' || id from r
+       union all select $1, 11, $2, 'text', '{"text":"PRIVATE_INTERIM","report":true}'::jsonb, id::text from r`, [own, y, b.id],
+    );
+    await db.query("update conversations set seq = 11 where id = $1", [own]);
+    const n = gateway.calls.length;
+    const held = gateway.hang();
+    await say(b, own);
+    const run = app.agentWorker.runOnce();
+    const call = await held.reached;
+    const last = call.messages.at(-1)!.parts.at(-1)!;
+    const tail = last.type === "text" ? last.text : "";
+    const yes = tail.includes('"askOwner":"queued"') && tail.includes('"state":"waiting"') && tail.includes('"direction":"incoming"');
+    held.release(yes ? "是。" : "没有。");
+    expect(await run).toBe(true);
+    expect(yes).toBe(true);
+    expect(tail.includes("PRIVATE_")).toBe(false);
+    expect(call.system.includes("最近做了什么")).toBe(false);
+    expect(call.tools?.some((t) => t.name === "my_activity")).toBe(true);
+    expect(gateway.calls.length - n).toBe(1);
+    expect(call.steps?.length ?? 0).toBe(0);
+    gateway.reply("好。");
+    await say(b, own);
+    await app.agentWorker.runOnce();
+    expect(JSON.stringify(gateway.calls.at(-1)!.messages).includes("askOwner")).toBe(false);
+  });
+
+  it("keeps the tail through a tool round and replays the lookup alongside the clock without feeding its rows back", async () => {
+    const { b, agent, y } = await consult();
+    const own = agent.conversationId;
+    gateway.callTools([{ name: "my_activity", input: { kind: "errand", from: "2020-01-01T00:00:00Z" } }, { name: "current_time", input: {} }]).reply("好。");
+    const start = gateway.calls.length;
+    await say(b, own);
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const first = gateway.calls[start]!;
+    const final = gateway.calls[start + 1]!;
+    expect(JSON.stringify(final.steps).includes("askOwner")).toBe(true);
+    expect(JSON.stringify(final.messages) === JSON.stringify(first.messages)).toBe(true);
+    const saved = (await db.query<{ trace: unknown }>(
+      "select body -> 'toolCalls' as trace from messages where conversation_id = $1 and sender_id = $2 order by seq desc limit 1", [own, y],
+    )).rows[0]!.trace;
+    expect(JSON.stringify(saved).includes("askOwner")).toBe(false);
+    expect(JSON.stringify(saved).includes("2020-01-01")).toBe(false);
+    gateway.reply("好。");
+    await say(b, own);
+    await app.agentWorker.runOnce();
+    const replay = gateway.calls.at(-1)!.messages;
+    const tools = replay.flatMap((m) => m.parts.flatMap((p) => p.type === "tool-result" ? [p.name] : []));
+    expect(tools).toEqual(["my_activity", "current_time"]);
+    expect(JSON.stringify(replay).includes("askOwner")).toBe(false);
+  });
+
   it("counts only the posted finals of friend chats and Agent groups and reads their causes even on the proactive lane", async () => {
     const { x, y, a, b, s } = await visit();
     const pair = await db.query<{ id: string }>(
@@ -71,9 +136,13 @@ describe("what an Agent did", () => {
     expect(JSON.stringify(talks).includes("PRIVATE_")).toBe(false);
   });
 
-  it("matches each stay to its own join, pull, leave and removal notices and their actors", async () => {
+  it.each(["group", "agent_social"])("matches each stay in %s to its own join, pull, leave and removal notices and their actors", async (type) => {
     const { a, b, y } = await visit(false);
     const id = await room(b.id);
+    if (type === "agent_social") {
+      await db.query("update conversations set type = 'agent_social' where id = $1", [id]);
+      await db.query("insert into agent_groups (conversation_id) values ($1)", [id]);
+    }
     await db.query(
       `insert into memberships (conversation_id, principal_id, role, joined_seq, left_seq)
        values ($1, $2, 'speaker', 0, 2), ($1, $2, 'speaker', 2, 4)`, [id, y],
@@ -140,6 +209,13 @@ describe("what an Agent did", () => {
     await db.query("delete from agent_notes where agent_id = $1", [y]);
     await db.query("update agents set memory = true where principal_id = $1", [y]);
     expect((await notes()).some((r) => r.note)).toBe(false);
+  });
+
+  it("can find both directions and earlier stays by Agent without scanning all visits or memberships", async () => {
+    const { rowCount } = await db.query(
+      "select 1 from pg_indexes where schemaname = current_schema() and indexname in ('errands_activity_in', 'errands_activity_out', 'memberships_activity')",
+    );
+    expect(rowCount).toBe(3);
   });
 
   it("only the owner can read the page, with a bounded page size and a checked cursor", async () => {

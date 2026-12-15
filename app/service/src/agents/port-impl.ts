@@ -20,6 +20,7 @@ import { ADMITTED_PRICE_SQL, admittedPrice, assertCount, chargeableModelMicro, c
 import { deliverReminder, remindInSettlement } from "../metering/reminders.ts";
 import { settle } from "../metering/settle.ts";
 import { classOf } from "../metering/wallet.ts";
+import { recentLines, recentSql } from "./activity.ts";
 import { correctedEstimate, estimateTokens, holdTokens, planRatio, ratioKey, readRatio, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weight as textWeight } from "../metering/tokens.ts";
 import { freshRefs, loadNotes, type ShownNote } from "../memory/passage.ts";
 import { count } from "../memory/stats.ts";
@@ -258,7 +259,7 @@ export interface Toolbox {
      * Milestone 2, R2: `errand` "step" — X's step (its tools: `consult_owner` alone, or none); `consult` — the run may be offered
      * `consult_owner` (a lifted step or answer, D4).
      */
-    where: { place: Place; web?: boolean; ask?: boolean; errand?: "opening" | "answer" | "step"; consult?: boolean; /** Pictures in chat: the reply answers a message its owner wrote, so it may be offered `generate_image`. */ draw?: boolean },
+    where: { place: Place; activity?: true; web?: boolean; ask?: boolean; errand?: "opening" | "answer" | "step"; consult?: boolean; /** Pictures in chat: the reply answers a message its owner wrote, so it may be offered `generate_image`. */ draw?: boolean },
   ):{ tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity>; web?: WebPrompt; ask?: true; /** `generate_image` is offered. */ draw?: true; repeatsToTool?: readonly string[] };
   run(scope: RunScope, call: ToolCall, signal: AbortSignal): Promise<ToolOutcome>;
 }
@@ -650,6 +651,8 @@ const isHello = (state: Pick<RunState, "greets">, agent: { persona: string }, pl
  * forgotten the run.
  */
 interface RunFlags {
+  /** Set even for an empty read. Replanning history or retrying the window must not move the cutoff mid-run. */
+  recent?: string;
   /** The last plan we made, even if admission ended the reply. A stale plan is discarded with its record. */
   diagnostics?: RunDiagnostics;
   /** The optional reads failed in an earlier transaction of this plan. */
@@ -971,6 +974,7 @@ class StepNotCovered extends Error {
 
 /** What `begin`'s first step plans (`beginOnce`; an errand's opening: `openingPlan`), for its third to admit. */
 interface FirstPlan {
+  recent?: string;
   lookOffer?: string;
   portrait?: Portrait;
   /** What the plan was made for (its calls left, the Agent's settings): step 3 admits it only for the same. */
@@ -2356,13 +2360,25 @@ export class DbAgentPort implements AgentPort {
       // 备注名, slice 2: in the Agent's own conversation the same statement also reads whom the names its owner gave people mean, for
       // the ones its owner's latest messages hold (`remarksSaidSql`) — a column, never a statement more; elsewhere, and on a schema
       // without the table (`remarksOn`), the statement is what it was.
-      const owner =
-        this.remarksOn && place === "own"
-          ? await t.query<{ display_name: string; remarked: Array<{ remark: string; name: string; handle: string }> }>(
-              `select display_name, ${remarksSaidSql()} as remarked from principals where id = $1`,
-              [agent.ownerId, run.conversationId, covers],
-            )
-          : await t.query<{ display_name: string; remarked?: undefined }>("select display_name from principals where id = $1", [agent.ownerId]);
+      // "own" is also the lane for an owner's call in a group and the place of an errand report. Authorise
+      // BOTH the passage and the tool here on the locked run, before reading anything. The external planner
+      // shares this function and supplies no site window. A greeting, a confirmation and a draft have no asker.
+      const activity = inSite && place === "own" && state.lane === "own" && state.caller_id === agent.ownerId &&
+        state.triggered_by === "human" && (state.call_seqs?.length ?? 0) > 0 && !state.greets && !state.confirms &&
+        !state.told && !state.group_turn && state.errand_id === null;
+      const remarks = this.remarksOn && place === "own";
+      const readRecent = activity && flagsOf().recent === undefined;
+      const column = readRecent ? (remarks ? recentSql("$4", "$2") : recentSql("$2", "$3")) : "";
+      const owner = await t.query<{
+        display_name: string;
+        remarked?: Array<{ remark: string; name: string; handle: string }>;
+        recent?: Record<string, unknown>[] | null;
+      }>(
+        `select display_name${remarks ? `, ${remarksSaidSql()} as remarked` : ""}${column} from principals where id = $1`,
+        [agent.ownerId, ...(remarks ? [run.conversationId, covers] : []), ...(readRecent ? (remarks ? [agent.id] : [agent.id, run.conversationId]) : [])],
+      );
+      if (readRecent) flagsOf().recent = recentLines(owner.rows[0]?.recent ?? null, Math.min(900, Math.floor(resolved.contextTokens / (12 * planned))));
+      const recent = activity ? flagsOf().recent ?? "" : "";
       const displayName = owner.rows[0]!.display_name;
       // What its Agent may be shown of its memory here (`notesFor`'s rules), read once with the rest, under the same locks.
       // An onboarding run (its own conversation, no persona yet) is shown none (`systemPrompt`), so none is read.
@@ -2590,6 +2606,7 @@ export class DbAgentPort implements AgentPort {
         mayOffer
           ? this.deps.toolbox!.offer(run, {
               place,
+              ...(activity ? { activity: true as const } : {}),
               ...(drawFor !== null ? { draw: true } : {}),
               ...(mayWeb ? { web: true } : {}),
               ...(ask ? { ask: true } : {}),
@@ -2634,7 +2651,7 @@ export class DbAgentPort implements AgentPort {
       const planOf = async (numbered: boolean, reserved: number): Promise<{ loaded: LoadedContext; refs: RunRefs | null }> => {
         const refs = numbered ? new RunRefs({}, web === "offered") : null;
         const replay = refs !== null && place === "own" && offer !== null ? { replay: { tools: new Set(offer.tools.map((tool) => tool.name)), timeZone: zone, maxCalls: maxCallsOf(config.tools) } } : {};
-        const loaded = await loadContext(t, { ...plan, reserved, ...(inSite ? { search: numbered && offer?.tools.some((tool) => tool.name === SEARCH_MESSAGES) === true } : {}), ...(refs ? { refs } : {}), ...replay }, asPlanned(resolved), system(refs !== null), this.deps.drawMark);
+        const loaded = await loadContext(t, { ...plan, reserved: reserved + estimateTokens(recent, planned), ...(inSite ? { search: numbered && offer?.tools.some((tool) => tool.name === SEARCH_MESSAGES) === true } : {}), ...(refs ? { refs } : {}), ...replay }, asPlanned(resolved), system(refs !== null), this.deps.drawMark);
         if (invitation) loaded.entries.push({ role: "user", text: invitation.statement, attachments: [], created: true });
         // The empty conversation's greeting turn has to be there BEFORE holdsNewest decides if the picture tool fits.
         if (portrait?.kind === "create" && !hasOwnerTurn(loaded)) loaded.entries.push({ role: "user", text: GREETING_TURN, attachments: [] });
@@ -2694,7 +2711,7 @@ export class DbAgentPort implements AgentPort {
       const draw = offer?.draw === true && drawFor !== null ? { draw: { triggerSeq: drawFor.seq, ownerText: drawFor.text, ...(drawFor.redraw ? { redraw: true } : {}), ...(portrait ? { portrait } : {}) } } : {};
       const tools = heardTo === null || refs === null ? null : { refs, heardTo, timeZone: zone, ...shown, ...draw };
       const groupLook = place === "group" && look !== "" ? { groupLook: true as const } : {};
-      return { basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, removed, reserved, withoutTools, tools, told: told !== null, forOthers, social: socialNotes, mayAsk: ask, lookOffer: lookOffer?.points, portrait, ...groupLook };
+      return { basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, removed, reserved, withoutTools, tools, recent, told: told !== null, forOthers, social: socialNotes, mayAsk: ask, lookOffer: lookOffer?.points, portrait, ...groupLook };
     }
   }
 
@@ -2771,6 +2788,14 @@ export class DbAgentPort implements AgentPort {
       diagnostics.floor_kept = context.floorKept;
       diagnostics.history_budget = loaded.budget;
       diagnostics.system_tokens = systemEstimate = systemTokens(context.system, planned);
+    }
+    // Reserve the passage before planning history, then append it AFTER the last attachment or quote. Giving
+    // it a message of its own during planning would make it the newest question and could evict the real one.
+    // It is part of the input held and metered below. No reusable system text, history stamp or stored message
+    // acquires it, and the tool loop keeps the same messages through every round.
+    if (first.recent) {
+      context.messages.push({ role: "user", parts: [{ type: "text", text: first.recent }] });
+      context.inputTokensEstimate += estimateTokens(first.recent);
     }
     const { covers, key, ratio, reserved } = first;
     // The tools the reply is offered (step 1): `read_file` and the search in their album wording when what the call renders holds an album
@@ -4703,6 +4728,10 @@ export class DbAgentPort implements AgentPort {
       }
     }
     const scope: WebScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, timeZone: flags.tools.timeZone, mark: flags.mark, shownFrom: flags.tools.shownFrom, ...web, ...(rounds > 0 ? { roundsWithResults: rounds } : {}), ...(flags.filesRead ? { creditsFiles: true as const } : {}) };
+    if (call.name === "my_activity") {
+      if (flags.recent === undefined || flags.place !== "own" || flags.errand !== null || flags.friend !== undefined) return { output: { error: UNUSABLE } };
+      return box.run({ ...scope, activity: true }, call, signal);
+    }
     if (call.name !== CONSULT_OWNER) return box.run(scope, call, signal);
     // Milestone 2 (R4, carried K1; D4): `consult_owner` answered `noted` — the post's claim counts the consultation once (`RoutedPost`).
     return box.run(scope, call, signal).then((out) => {

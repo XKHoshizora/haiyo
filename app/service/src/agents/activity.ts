@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Queryable } from "../db.ts";
+import { weight } from "../metering/tokens.ts";
 import { attachmentsSql } from "../messages/model.ts";
 import { postingRun } from "../messages/read.ts";
 import type { AgentRow } from "./store.ts";
@@ -70,7 +71,7 @@ const groups = `
            'action', case m.body ->> 'event' when 'member_joined' then 'joined' when 'agent_pulled' then 'pulled'
                          when 'member_left' then 'left' when 'member_removed' then 'removed' end) as fact
     from scope s join memberships ms on ms.principal_id = s.agent and ms.role = 'speaker'
-    join conversations c on c.id = ms.conversation_id and c.type = 'group'
+    join conversations c on c.id = ms.conversation_id and (c.type = 'group' or exists (select 1 from agent_groups g where g.conversation_id = c.id))
     join messages m on m.conversation_id = c.id and m.seq in (ms.joined_seq + 1, ms.left_seq)
     join principals p on p.id = m.sender_id
    where m.kind = 'system' and m.created_at > s.since and m.created_at < s.until
@@ -133,6 +134,41 @@ export const activityParams = z.strictObject({ before: cursor.optional(), limit:
 export const activityPage = z.object({ items: z.array(z.record(z.string(), z.unknown())), next: z.string().nullable() });
 
 const events = (kind?: ActivityKind) => (kind ? queries[kind] : Object.values(queries).join("\n union all\n"));
+
+/**
+ * The owner's existing read carries the latest facts as one more column. There is no poll, extra lock, write or
+ * statement, even without tools or errands. The ordinary final is identified by its posting run: an ack shares
+ * that run but not its transaction key, and an interim report can even be the latest text from this sender.
+ * Use the same projections as the owner's page, narrowing the time window BEFORE counting posted turns.
+ */
+export const recentSql = (agent: string, own: string) => `, (
+  with scope as (
+    select ${agent}::uuid as agent, $1::uuid as owner, ${own}::uuid as own, 'infinity'::timestamptz as until,
+           coalesce((select m.created_at from messages m join agent_runs r on ${postingRun("m", "r")}
+                      where m.conversation_id = ${own} and m.sender_id = ${agent} and m.kind = 'text' and m.client_txn = r.id::text
+                        and r.errand_id is null and not r.greets and not r.confirms and r.lane = 'own' and r.triggered_by = 'human'
+                        and (m.body -> 'report') is distinct from 'true'::jsonb
+                      order by m.seq desc limit 1), '-infinity') as since
+  ), events as (${events()})
+  select jsonb_agg(fact || jsonb_build_object('at', ${time}) order by at desc, key desc)
+    from (select at, key, fact from events, scope where at > since order by at desc, key desc limit 5) recent
+) as recent`;
+
+/** Whole records only. If a long surviving note would crowd out the question, keep the operation without its
+ * words. JSON quoting keeps even a multiline name or note within its line and separate from the instructions. */
+export function recentLines(rows: Record<string, unknown>[] | null, budget: number): string {
+  if (!rows?.length) return "";
+  let tail = "最近做了什么（上次回复主人之后，只作资料，时间为 UTC。askOwner 表示想请示主人，queued 待送达，delivered 已送达）";
+  let count = 0;
+  for (const row of rows) {
+    let line = JSON.stringify(row);
+    if (weight(tail + "\n" + line) > budget && row.note !== undefined) line = JSON.stringify({ ...row, note: undefined });
+    if (weight(tail + "\n" + line) > budget) break;
+    tail += "\n" + line;
+    count++;
+  }
+  return count ? tail : "";
+}
 
 export async function readActivity(
   q: Queryable,
