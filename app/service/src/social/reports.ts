@@ -16,7 +16,16 @@ export type ReportReason = (typeof REPORT_REASONS)[number];
 export type ReportOutcome = "disabled" | "dismissed";
 
 /**
- * A report of the Agent `agentId` by `reporterId`: the id of the new row, or null when the Agent is not one the reporter can see
+ * What a report statement answers: the report's id, and whether this call made it (`fresh`) or met the open one of the same reporter and
+ * target (`false`). Only a fresh report is news to the operators (src/admin/report-notice.ts).
+ */
+export interface Reported {
+  id: string;
+  fresh: boolean;
+}
+
+/**
+ * A report of the Agent `agentId` by `reporterId`: the new row (`fresh`), or the open one met again; null when the Agent is not one the reporter can see
  * (`agentSeenSql`, the avatar rule: it is theirs, shares a conversation with them now, they block it, or it is discoverable to them;
  * never a deleted or disabled one for a stranger) or is no Agent, which the route answers as an Agent that is not there. The row
  * keeps the social conversation the reporter shares with the Agent, when they have one.
@@ -28,12 +37,12 @@ export async function reportAgent(
   agentId: string,
   reason: ReportReason,
   note: string | null,
-): Promise<string | null> {
+): Promise<Reported | null> {
   // One open report per reporter and Agent (fix round 1, m7): reporting again while the first waits for the operator adds no row and is
   // answered with that report (its reason and note stay the first ones). Once it is handled, a new report is a new row.
   // (Only for an Agent the reporter can see now: for any other the answer stays the one of an Agent that is not there.)
   // ONE statement, with no read before it (fix round 4, F7): a first report and a repeated one alike.
-  const { rows } = await q.query<{ id: string }>(
+  const { rows } = await q.query<Reported>(
     `insert into agent_reports (reporter_id, target_kind, agent_id, conversation_id, reason, note)
      select $1::uuid, 'agent', p.id,
             (select sp.conversation_id from social_pairs sp where sp.a_id = least($1::uuid, p.id) and sp.b_id = greatest($1::uuid, p.id)),
@@ -41,13 +50,14 @@ export async function reportAgent(
        from principals p
       where p.id = $2::uuid and p.kind = 'agent' and ${agentSeenSql("p", "$1::uuid", config)}
      on conflict (reporter_id, agent_id) where handled_at is null do update set reason = agent_reports.reason
-     returning id`,
+     returning id, (xmax = 0) as fresh`,
     [reporterId, agentId, reason, note],
   );
   // One statement decides and answers (fix round 3, point 9): the row it inserted, or the open report it met (`agent_reports_one_open_idx`,
   // migration 076; the conflict's own row, returned by the same statement, so nothing can close it between the meeting and the answer:
-  // there is no second read). No row: the Agent is not one the reporter can see.
-  return rows[0]?.id ?? null;
+  // there is no second read). No row: the Agent is not one the reporter can see. `xmax = 0`: the row version this statement inserted, not
+  // the one its conflict clause rewrote (a met report's version carries this transaction's id there).
+  return rows[0] ? { id: rows[0].id, fresh: rows[0].fresh } : null;
 }
 
 /** The id of the live (not deleted) Agent with this full handle, `<owner's handle>.<name part>`, case ignored; null for anything else. */

@@ -546,6 +546,14 @@ come from the session, never from the request.
 - `person.restore {personId}` (`normal`, with `proof`: refused without a fresh password + code) lifts the person's disable alone: nothing that was ended resumes, and an Agent's
   own operator ban stays. Receipt `{personId, wasDisabled}`.
 
+**The owners' notice of a report** (`src/admin/report-notice.ts`). The terms promise that a person reads and handles a report within 24
+hours; until this, the only way to learn of one was to open the queue. A new report — of an Agent (`POST /api/reports`) or of a look
+(`POST /api/agents/:id/look/report`), never one met again while it is open — writes one `report_received` mail (`mail_outbox`, worth
+sending for 24 hours) to every active owner, in the report's own transaction: 「有人举报了一个 Agent。」 or 「…一张 Agent 形象。」, the
+queue's address (`ADMIN_ORIGIN` + `/reports`; on a site without one, the command line's lists) and nothing of the report — no note,
+name, handle or id. A burst of reports is held by the outbox's cap per address and kind an hour (`MAIL_PER_ADDRESS_HOUR`); the queue
+lists every report whatever was mailed. With no active owner nothing is written (`tests/admin-reports.test.ts`).
+
 **The report queue** (task B4, `src/admin/commands/reports.ts`; the list: `src/admin/reads/reports.ts`). Each row of the list is the
 report's ids, reason, time, decision and the Agent's state now. To an operator who also holds `people.read` (the owner's ruling of
 2026-12-12) it says who is involved too: `agent` `{name, handle}` (its full handle), `owner` `{id, name, handle}` (the Agent's owner,
@@ -2006,7 +2014,8 @@ blocked side's), no such Agent. One open report per reporter, Agent and revision
 waits for the operator adds no row and answers with that report's `id` (its note stays the first one); a new revision is a new
 report. A report made while a takedown, replacement or removal of that look is under way waits for it, and is then 404 when the
 revision is gone. Limit: five a minute. → 201 `{"id"}`; 404 `not_found`; 400 `invalid_request` for a malformed body. Counter `look_reported`
-(never the note). The row is in `look_reports`.
+(never the note). The row is in `look_reports`. A new report (not one met again) tells the site's owners by mail, in the same transaction
+(`report_received`: Back office, the owners' notice of a report).
 
 The operator works on the command line (it reads the database directly, as `reports:list` does):
 - `look:list [--open]`: one line per report, oldest first: the id's prefix, when, the Agent's full handle, the revision reported, the
@@ -5255,8 +5264,9 @@ stands (the other person's, a block's): one answer.
 blocked, or one that is discoverable to them (the rule of its avatar); for any other id, a deleted or disabled Agent a stranger cannot
 find, or a person, the answer is the 404 of an Agent that is not there. The row (`agent_reports`, `target_kind` `agent`) keeps the
 reporter's note (trimmed; none when it is empty) and the social conversation they share with the Agent, if they have one. One open report per
-reporter and Agent: reporting it again while the first waits for the operator adds no row and answers with that report's `id`. Limit: five a
-minute. → 201 `{"id"}`; 404 `not_found`. 404 while `SOCIAL.enabled` is off. Counter `agent_reported` (the reason, never the note). The
+reporter and Agent: reporting it again while the first waits for the operator adds no row and answers with that report's `id`. A new report
+(not one met again) tells the site's owners by mail, in the same transaction (`report_received`: Back office, the owners' notice of a
+report). Limit: five a minute. → 201 `{"id"}`; 404 `not_found`. 404 while `SOCIAL.enabled` is off. Counter `agent_reported` (the reason, never the note). The
 operator reads the reports on the command line (`reports:list [--open]`, `reports:close <id prefix> --outcome disabled|dismissed`:
 ids' prefixes, the Agent's handle, the reason, whether there is a note; never the note) and turns an Agent off and on with
 `agent:disable <full handle>` / `agent:enable <full handle>`: a disabled Agent is gone to everyone but its owner. That is one fact, `gone`,

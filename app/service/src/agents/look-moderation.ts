@@ -4,7 +4,7 @@ import type { Config } from "../config.ts";
 import type { Db, Queryable } from "../db.ts";
 import { AppError } from "../errors.ts";
 import { lookSeenSql, socialOnSql } from "../social/reach.ts";
-import { liveAgentByHandle, REPORT_PREFIX_MIN } from "../social/reports.ts";
+import { liveAgentByHandle, REPORT_PREFIX_MIN, type Reported } from "../social/reports.ts";
 import { signalLookChanged } from "./look-signal.ts";
 import { discardLookFiles, releaseHeldLook, takeDownLook, type LookState } from "./look-store.ts";
 import { lockAgent } from "./store.ts";
@@ -17,8 +17,8 @@ import { lockAgent } from "./store.ts";
  */
 
 /**
- * A report of revision `revision` of Agent `agentId`'s look by `reporterId` (`note`: already checked, possibly empty): the id of the
- * report, or null — the same for everything else alike — when that is not the current revision of a look the reporter may see now
+ * A report of revision `revision` of Agent `agentId`'s look by `reporterId` (`note`: already checked, possibly empty): the report, made
+ * now (`fresh`) or the open one met again (social/reports.ts `Reported`), or null — the same for everything else alike — when that is not the current revision of a look the reporter may see now
  * (`lookSeenSql`: its owner, or a co-member or discoverer with no block either way), or there is no such look or Agent. ONE statement:
  * a repeat while the first report of that revision is open adds nothing and is answered with the first (its note kept), as an
  * Agent's report is (`reportAgent`); once handled, a report is a new row. Not gated by the social switch (it only widens who may see).
@@ -29,18 +29,18 @@ export async function reportLook(
   q: Queryable,
   config: Pick<Config, "social">,
   o: { reporterId: string; agentId: string; revision: number; note: string },
-): Promise<string | null> {
-  const { rows } = await q.query<{ id: string }>(
+): Promise<Reported | null> {
+  const { rows } = await q.query<Reported>(
     `insert into look_reports (reporter_id, agent_id, revision, note)
      select $1::uuid, lk.agent_id, lk.revision, $4::text
        from agent_looks lk
       where lk.agent_id = $2::uuid and lk.revision = $3::int and ${lookSeenSql({ look: "lk", viewer: "$1::uuid", socialOn: socialOnSql(config) })}
       for share of lk
      on conflict (reporter_id, agent_id, revision) where handled_at is null do update set note = look_reports.note
-     returning id`,
+     returning id, (xmax = 0) as fresh`,
     [o.reporterId, o.agentId, o.revision, o.note],
   );
-  return rows[0]?.id ?? null;
+  return rows[0] ? { id: rows[0].id, fresh: rows[0].fresh } : null;
 }
 
 export type LookReportOutcome = "hidden" | "dismissed" | "superseded";
