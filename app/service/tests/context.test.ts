@@ -330,7 +330,7 @@ describe("a new topic", () => {
 describe("audio in the owner's conversation", () => {
   const record = async (conv: string) => (await db.query("select attachment_coverage, diagnostics from agent_runs where id = $1", [await latestRunId(db, conv)])).rows[0];
   const clips = (call: ModelCall) => call.messages.flatMap((m) => m.parts.filter((p) => p.type === "audio"));
-  const delivered = "（这段录音当时已发给你，本轮不再附上）";
+  const delivered = "（你在收到它的那一轮听过这段录音；音频只随那一轮发送，这里只留文件名）";
   const nameOnly = "（本轮仅收到文件名，未收到音频内容）";
 
   it("holds billable seconds and sends the bytes only in the turn that brought the clip", async () => {
