@@ -28,7 +28,120 @@ async function consult() {
   return v;
 }
 
+type Row = Record<string, unknown>;
+
+async function room(creator: string) {
+  const { rows } = await db.query<{ id: string }>("insert into conversations (type, creator_id, title) values ('group', $1, 'room') returning id", [creator]);
+  return rows[0]!.id;
+}
+
 describe("what an Agent did", () => {
+  it("counts only the posted finals of friend chats and Agent groups and reads their causes even on the proactive lane", async () => {
+    const { x, y, a, b, s } = await visit();
+    const pair = await db.query<{ id: string }>(
+      `insert into agent_friendships (lo_id, hi_id, state, asked_by, asked_by_person, accepted_how, conversation_id)
+       values (least($1::uuid,$2::uuid), greatest($1::uuid,$2::uuid), 'live', $1, $3, 'approved', $4) returning id`, [x, y, a.id, s],
+    );
+    const group = await room(b.id);
+    await db.query("insert into agent_groups (conversation_id) values ($1)", [group]);
+    for (const [i, why] of ["hello", "turn", "called", "addressed", "adds", "opening", null, "queued"].entries()) {
+      const chat = i < 2 ? s : group;
+      const run = await db.query<{ id: string }>(
+        `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, lane, triggered_by, friendship_id, opener, agent_group_revision, group_cause)
+         values ('reply', $1, $2, $3, $4, 'proactive', 'agent', $5, $6, $7, $8) returning id`,
+        [chat, y, b.id, why === "queued" ? "queued" : "done", i < 2 ? pair.rows[0]!.id : null, i === 0 ? "hello" : null, i < 2 ? null : 1, i < 2 || !why ? null : { why }],
+      );
+      if (why === "queued") continue;
+      for (const prefix of ["ack:", ""]) {
+        await db.query(
+          `insert into messages (conversation_id, seq, sender_id, kind, body, client_txn)
+           values ($1, $2, $3, 'text', '{"text":"PRIVATE_TALK"}', $4)`,
+          [chat, 10 + 2 * i + Number(!prefix), y, prefix + run.rows[0]!.id],
+        );
+      }
+    }
+    const talks = (await api(app, b, "GET", page(y))).json.items.filter((r: Row) => r.kind === "talk");
+    expect(talks.length).toBe(2);
+    expect(talks[0].room).toBe("group");
+    expect(talks[0].count).toBe(5);
+    expect(talks[0].unasked).toBe(2);
+    expect(talks[1].room).toBe("friend");
+    expect(talks[1].count).toBe(2);
+    expect(talks[1].unasked).toBe(1);
+    expect(JSON.stringify(talks).includes("PRIVATE_")).toBe(false);
+  });
+
+  it("matches each stay to its own join, pull, leave and removal notices and their actors", async () => {
+    const { a, b, y } = await visit(false);
+    const id = await room(b.id);
+    await db.query(
+      `insert into memberships (conversation_id, principal_id, role, joined_seq, left_seq)
+       values ($1, $2, 'speaker', 0, 2), ($1, $2, 'speaker', 2, 4)`, [id, y],
+    );
+    for (const [i, event] of ["member_joined", "member_left", "agent_pulled", "member_removed"].entries()) {
+      const actor = i < 2 ? b.id : a.id;
+      await db.query(
+        `insert into messages (conversation_id, seq, sender_id, kind, body) values ($1, $2, $3, 'system', $4)`,
+        [id, i + 1, actor, { event, actorId: actor, [i === 2 ? "agentId" : "principalId"]: y, text: "PRIVATE_NOTICE" }],
+      );
+    }
+    const items = (await api(app, b, "GET", page(y))).json.items;
+    expect(items.map((r: Row) => r.action)).toEqual(["removed", "pulled", "left", "joined"]);
+    expect(items[0].by !== items[2].by && items[1].by === items[0].by).toBe(true);
+    expect(JSON.stringify(items).includes("PRIVATE_")).toBe(false);
+  });
+
+  it("only shows captured pictures and files posted with a final by visible name, never the picture subject or file contents", async () => {
+    const { b, y, agent } = await visit(false);
+    const own = agent.conversationId;
+    await db.query(
+      `insert into image_generations (owner_id, agent_id, conversation_id, trigger_seq, requester_id, state, model, price_version, reserved_micro, subject, closed_at)
+       values ($1, $2, $3, 1, $1, 'captured', 'm', '1', 0, 'PRIVATE_SUBJECT', now()),
+              ($1, $2, $3, 2, $1, 'failed', 'm', '1', 0, 'PRIVATE_FAILED', now())`, [b.id, y, own],
+    );
+    const body = { text: "PRIVATE_BODY", attachments: [{ id: y, size: 1, inline: true, name: "PRIVATE_PICTURE" }, { id: b.id, size: 1, inline: false, name: "doc.txt" }] };
+    await db.query(
+      `with r as (insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status)
+                  values ('reply', $1, $2, $3, 'done') returning id)
+       insert into messages (conversation_id, seq, sender_id, kind, body, client_txn)
+       select $1, 15, $2, 'text', $4, id::text from r`, [own, y, b.id, body],
+    );
+    const items = (await api(app, b, "GET", page(y))).json.items;
+    expect(items.length).toBe(2);
+    expect(items[0].file === "doc.txt").toBe(true);
+    expect(items[1].action).toBe("picture");
+    expect(items.every((r: Row) => r.room === "own")).toBe(true);
+    expect(JSON.stringify(items).includes("PRIVATE_")).toBe(false);
+  });
+
+  it("shows applied operations of this Agent, reading only surviving notes allowed now and never a manual entry or an old version", async () => {
+    const { b, y, agent } = await visit(false);
+    const own = agent.conversationId;
+    const self = (await db.query<{ id: string }>("insert into agent_notes (agent_id, text) values ($1, 'CURRENT') returning id", [y])).rows[0]!.id;
+    const shared = (await db.query<{ id: string }>("insert into owner_notes (owner_id, text) values ($1, 'SHARED') returning id", [b.id])).rows[0]!.id;
+    await db.query("insert into agent_notes (agent_id, text, origin) values ($1, 'PRIVATE_MANUAL', 'owner')", [y]);
+    const ops = [{ op: "replace", kind: "self", noteId: self, before: "PRIVATE_BEFORE", after: "PRIVATE_AFTER" },
+      { op: "add", kind: "owner", noteId: shared, after: "PRIVATE_SHARE" }, { op: "remove", kind: "self", noteId: y, before: "PRIVATE_GONE" }];
+    for (const status of ["pending", "applied", "undone", "discarded"]) {
+      await db.query("insert into memory_changes (owner_id, agent_id, conversation_id, status, ops) values ($1, $2, $3, $4, $5)",
+        [b.id, y, own, status, JSON.stringify(ops)]);
+    }
+    const notes = async (): Promise<Row[]> => (await api(app, b, "GET", page(y))).json.items;
+    const items = await notes();
+    expect(items.length).toBe(3);
+    expect(items.every((r) => r.kind === "memory" && r.room === "own")).toBe(true);
+    expect(items.some((r) => r.operation === "replace" && r.note === "CURRENT")).toBe(true);
+    expect(items.some((r) => r.note === "SHARED")).toBe(true);
+    expect(JSON.stringify(items).includes("PRIVATE_")).toBe(false);
+    await db.query("update agents set shared_notes = false where principal_id = $1", [y]);
+    expect((await notes()).filter((r) => r.note).length).toBe(1);
+    await db.query("update agents set memory = false where principal_id = $1", [y]);
+    expect((await notes()).some((r) => r.note)).toBe(false);
+    await db.query("delete from agent_notes where agent_id = $1", [y]);
+    await db.query("update agents set memory = true where principal_id = $1", [y]);
+    expect((await notes()).some((r) => r.note)).toBe(false);
+  });
+
   it("only the owner can read the page, with a bounded page size and a checked cursor", async () => {
     const { a, b, y } = await visit(false);
     expect((await api(app, a, "GET", page(y))).status).toBe(404);

@@ -1,5 +1,7 @@
 import { z } from "zod";
 import type { Queryable } from "../db.ts";
+import { attachmentsSql } from "../messages/model.ts";
+import { postingRun } from "../messages/read.ts";
 import type { AgentRow } from "./store.ts";
 
 /**
@@ -41,7 +43,78 @@ const errands = `
     ) report on true
    where e.opened_at is not null and e.conversation_id is not null`;
 
-const queries = { errand: errands };
+// A friend chat shares its storage type with visits. A group can also hold people. Identify both by the run
+// that actually posted, and count inside the requested interval. The lane alone cannot say who spoke unasked:
+// even an answer to a direct mention in an Agent group travels in the proactive lane. An old unknown cause
+// is evidence of a post but never evidence that nobody asked.
+const talks = `
+  select max(m.created_at) as at, 't.' || c.id as key,
+         jsonb_build_object('kind', 'talk', 'room', case when f.id is null then 'group' else 'friend' end,
+           'where', coalesce(p.display_name, c.title), 'count', count(*),
+           'unasked', count(*) filter (where case when f.id is not null then r.opener in ('hello', 'start')
+                                                  else r.group_cause ->> 'why' in ('adds', 'opening') end)) as fact
+    from scope s join messages m on m.sender_id = s.agent and m.created_at > s.since and m.created_at < s.until
+    join agent_runs r on ${postingRun("m", "r")} and m.client_txn = r.id::text
+    join conversations c on c.id = m.conversation_id
+    left join agent_friendships f on f.id = r.friendship_id and s.agent in (f.lo_id, f.hi_id)
+    left join principals p on p.id = case when f.lo_id = s.agent then f.hi_id else f.lo_id end
+   where m.kind = 'text' and r.errand_id is null and (f.id is not null or r.agent_group_revision is not null)
+   group by c.id, f.id, p.display_name`;
+
+// The joining line is the FIRST visible message of the stay; the leaving line is its last. The actor of the
+// notice, not the creator of the room or the owner of the Agent, tells us who did it. A departed Agent still
+// knows that it left. No reading of the rest of the room (including anything said since) is needed.
+const groups = `
+  select m.created_at as at, 'g.' || m.id as key,
+         jsonb_build_object('kind', 'group', 'where', c.title, 'by', p.display_name,
+           'action', case m.body ->> 'event' when 'member_joined' then 'joined' when 'agent_pulled' then 'pulled'
+                         when 'member_left' then 'left' when 'member_removed' then 'removed' end) as fact
+    from scope s join memberships ms on ms.principal_id = s.agent and ms.role = 'speaker'
+    join conversations c on c.id = ms.conversation_id and c.type = 'group'
+    join messages m on m.conversation_id = c.id and m.seq in (ms.joined_seq + 1, ms.left_seq)
+    join principals p on p.id = m.sender_id
+   where m.kind = 'system' and m.created_at > s.since and m.created_at < s.until
+     and m.body ->> 'event' in ('member_joined', 'agent_pulled', 'member_left', 'member_removed')
+     and coalesce(m.body ->> 'principalId', m.body ->> 'agentId') = s.agent::text`;
+
+// Only names a person can see on a posted file. An inline picture is accounted for by the capture, never
+// a second time as a file: neither its subject (part of the request) nor a tool's proposed filename is safe.
+const made = `
+  select i.closed_at as at, 'p.' || i.id as key,
+         jsonb_build_object('kind', 'made', 'action', 'picture', 'room', case when c.id = s.own then 'own' else c.type end,
+                            'where', c.title, 'for', p.display_name) as fact
+    from scope s join image_generations i on i.agent_id = s.agent and i.owner_id = s.owner
+    join conversations c on c.id = i.conversation_id join principals p on p.id = i.requester_id
+   where i.state = 'captured' and i.closed_at > s.since and i.closed_at < s.until
+  union all
+  select m.created_at as at, 'f.' || m.id || '.' || a.n as key,
+         jsonb_build_object('kind', 'made', 'action', 'file', 'room', case when c.id = s.own then 'own' else c.type end,
+                            'where', c.title, 'for', p.display_name, 'file', a.file ->> 'name') as fact
+    from scope s join messages m on m.sender_id = s.agent and m.created_at > s.since and m.created_at < s.until
+    join agent_runs r on ${postingRun("m", "r")} and m.client_txn = r.id::text
+    join conversations c on c.id = m.conversation_id
+    left join principals p on p.id = coalesce(r.caller_id, case when c.id = s.own then s.owner end)
+    cross join lateral jsonb_array_elements(${attachmentsSql("m")}) with ordinality as a(file, n)
+   where m.kind = 'text' and (m.body ? 'attachment' or m.body ? 'attachments') and a.file -> 'inline' = 'false'::jsonb`;
+
+// An applied change records its actor, unlike a note's creation date (which also sees the owner's own entries).
+// The change carries old words for undo. Never project those, even when the note is gone. Read the two current
+// switches and the surviving note together, including on a later tool round. Hearsay records are not notes.
+const memory = `
+  select coalesce(h.resolved_at, h.created_at) as at, 'm.' || h.id || '.' || x.n as key,
+         jsonb_strip_nulls(jsonb_build_object('kind', 'memory', 'operation', op ->> 'op', 'book', op ->> 'kind',
+           'room', case when c.id = s.own then 'own' else c.type end, 'where', c.title,
+           'note', case when op ->> 'op' not in ('remove', 'split') then coalesce(self.text, shared.text) end)) as fact
+    from scope s join memory_changes h on h.agent_id = s.agent and h.owner_id = s.owner
+    join agents a on a.principal_id = s.agent
+    left join conversations c on c.id = h.conversation_id
+    cross join lateral jsonb_array_elements(h.ops) with ordinality as x(op, n)
+    left join agent_notes self on a.memory and op ->> 'kind' = 'self' and self.agent_id = s.agent and self.id::text = op ->> 'noteId'
+    left join owner_notes shared on a.memory and a.shared_notes and op ->> 'kind' = 'owner' and shared.owner_id = s.owner and shared.id::text = op ->> 'noteId'
+   where h.status = 'applied' and coalesce(h.resolved_at, h.created_at) > s.since and coalesce(h.resolved_at, h.created_at) < s.until
+     and op ->> 'kind' in ('owner', 'self') and op ->> 'op' in ('add', 'replace', 'remove', 'lock', 'unlock', 'merge', 'split')`;
+
+const queries = { errand: errands, talk: talks, group: groups, made, memory };
 export type ActivityKind = keyof typeof queries;
 export interface ActivityRow {
   at: string;
@@ -68,8 +141,8 @@ export async function readActivity(
 ) {
   const [at, key] = range.before?.split("~") ?? [];
   const { rows } = await q.query<ActivityRow>(
-    `with scope as (select $1::uuid as agent, $2::uuid as owner, coalesce($3::timestamptz, '-infinity') as since,
-                          coalesce($4::timestamptz, 'infinity') as until),
+    `with scope as (select $1::uuid as agent, $2::uuid as owner, ac.conversation_id as own, coalesce($3::timestamptz, '-infinity') as since,
+                          coalesce($4::timestamptz, 'infinity') as until from agent_conversations ac where ac.agent_id = $1),
           events as (${events(range.kind)})
      select ${time} as at, key, fact from events, scope
       where at > since and at < until and ($5::timestamptz is null or (at, key) < ($5, $6))
