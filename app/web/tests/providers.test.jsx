@@ -423,13 +423,41 @@ describe("adding a provider", () => {
     expect(app.api.createProvider).not.toHaveBeenCalled();
   });
 
-  it("under each interface, live: where a reply will go from the one address (the version added as the service will); the address's hint says how to keep it as typed", async () => {
+  it("ticking uses the one address shown for the interface and a missing interface still takes an address by hand", async () => {
+    await openProviders({ providers: [] });
+    await click(inMain().getByRole("button", { name: /添加供应商/ }));
+    type("地址", "https://api.deepseek.com/anthropic");
+    await openInterfaces();
+    const chat = interfaceRow(NAMES.openai_chat);
+    expect(chat.textContent).not.toContain("跟随主地址");
+    expect(chat.textContent).not.toContain("/anthropic/");
+    expect(occurrences(chat.textContent, "https://api.deepseek.com/v1")).toBe(1);
+    await tickInterface(NAMES.openai_chat);
+    expect(inMain().getByLabelText("OpenAI Chat Completions 的地址").value).toBe("https://api.deepseek.com/v1");
+    expect(chat.querySelector(".interface-address").textContent).toBe("https://api.deepseek.com/v1/chat/completions");
+
+    const gemini = interfaceRow(NAMES.gemini);
+    expect(gemini.textContent).toContain("这家没有这个接口");
+    expect(gemini.textContent).not.toContain("https://");
+    await tickInterface(NAMES.gemini);
+    expect(interfaceBox(NAMES.gemini).checked).toBe(true);
+    // A tick alone cannot supply an address the vendor does not list. Keep the explanation until the owner fills one in.
+    expect(gemini.textContent).toContain("这家没有这个接口");
+    expect(gemini.textContent).not.toContain("https://");
+    await click(within(gemini).getByRole("button", { name: "填写：Gemini API" }));
+    type("Gemini API 的地址", "https://relay.example/google#");
+    await flush();
+    expect(gemini.textContent).not.toContain("这家没有这个接口");
+    expect(gemini.querySelector(".interface-address").textContent).toBe("https://relay.example/google/models/<模型>:streamGenerateContent");
+  });
+
+  it("each unticked interface shows the vendor's own destination, and follows the main address only on an unknown host", async () => {
     const app = await openProviders({ providers: [] });
     await click(inMain().getByRole("button", { name: /添加供应商/ }));
     const help = () => document.getElementById(inMain().getByLabelText("地址").getAttribute("aria-describedby")).textContent;
     expect(help()).toBe("https:// 开头；末尾加 # 表示原样使用");
     await openInterfaces();
-    /** What a row says of where it goes: 跟随主地址 and the request's address, or 跟随主地址 alone while the address is not one. */
+    /** The one destination under the box, including the path the service adds for a reply. */
     const where = (protocol) => interfaceRow(NAMES[protocol]).querySelector(".interface-address").textContent;
     expect(where("openai_chat")).toBe("跟随主地址");
     const as = async (address, expected) => {
@@ -439,18 +467,18 @@ describe("adding a provider", () => {
       expect([address, seen]).toEqual([address, expected]);
     };
     await as("https://api.deepseek.com/", {
-      openai_chat: "跟随主地址 · https://api.deepseek.com/v1/chat/completions",
-      openai_responses: "跟随主地址 · https://api.deepseek.com/v1/responses",
-      anthropic: "跟随主地址 · https://api.deepseek.com/v1/messages",
-      gemini: "跟随主地址 · https://api.deepseek.com/v1beta/models/<模型>:streamGenerateContent",
+      openai_chat: "官方地址 · https://api.deepseek.com/v1/chat/completions",
+      openai_responses: "官方地址 · https://api.deepseek.com/v1/responses",
+      anthropic: "官方地址 · https://api.deepseek.com/anthropic/v1/messages",
+      gemini: "这家没有这个接口",
     });
     await as("https://generativelanguage.googleapis.com/v1beta", {
-      openai_chat: "跟随主地址 · https://generativelanguage.googleapis.com/v1/chat/completions",
-      gemini: "跟随主地址 · https://generativelanguage.googleapis.com/v1beta/models/<模型>:streamGenerateContent",
+      openai_chat: "官方地址 · https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+      gemini: "官方地址 · https://generativelanguage.googleapis.com/v1beta/models/<模型>:streamGenerateContent",
     });
     await as("https://open.bigmodel.cn/api/paas/v4", {
-      openai_chat: "跟随主地址 · https://open.bigmodel.cn/api/paas/v4/chat/completions",
-      anthropic: "跟随主地址 · https://open.bigmodel.cn/api/paas/v4/messages",
+      openai_chat: "官方地址 · https://open.bigmodel.cn/api/paas/v4/chat/completions",
+      anthropic: "官方地址 · https://open.bigmodel.cn/api/anthropic/v1/messages",
     });
     await as("https://api.longcat.chat/openai#", {
       openai_chat: "跟随主地址 · https://api.longcat.chat/openai/chat/completions",
