@@ -248,21 +248,52 @@ describe("the Agent passes the pictures it means, the engine gets them", () => {
     expect(edits.calls[0]!.inputs.map((i) => i.sha)).toEqual([b.sha, a.sha]);
   });
 
-  it("the Agent's own last picture can be picked in a later reply", async () => {
+  it("the model can adjust its last picture by the number on the replayed result, and the next reply sees both real inputs", async () => {
     const w = await owned("ii_own");
     await say(w.owner, w.conv, "画一只猫");
-    gateway.callTools([{ name: GENERATE_IMAGE, input: { prompt: "一只猫" } }]).reply("画好了。");
+    const original = { prompt: "一只猫" };
+    gateway.callTools([{ name: GENERATE_IMAGE, input: original }]).reply("画好了。");
     await app.agentWorker.runOnce();
-    expect(words.prompts).toEqual(["一只猫"]);
+    expect(words.prompts.length === 1 && words.prompts[0] === original.prompt).toBe(true);
     const drawn = (await api(app, w.owner, "GET", `/api/conversations/${w.conv}/messages`)).json.messages.at(-1).attachment.id as string;
-    await reply(w, "把刚才那张的背景换成海边", {}, { prompt: "把这张的背景换成海边", images: ["f1"] });
-    // (f1: the one file its context shows — the picture it drew, labelled by what its owner asked for.)
-    expect(gateway.calls.at(-2)!.messages.some((m) => m.parts.some((p) => p.type === "tool-result" && p.name === GENERATE_IMAGE && (p.output as { picture?: string }).picture === "〔f1〕"))).toBe(true);
-    expect(edits.calls).toHaveLength(1);
-    expect(edits.calls[0]!.inputs).toMatchObject([{ mime: "image/webp" }]);
+    // Plant a number so the picture gets a different one this time. Script the edit from that call's result, as the model
+    // must: neither the number at creation nor a guess at the current one can identify the picture.
+    await say(w.owner, w.conv, "把刚才那张改成夜景，别写上〔f1〕");
+    const prompt = "把这张的背景换成夜景";
+    const stream = gateway.stream;
+    let number: string | undefined;
+    gateway.stream = (call) => {
+      gateway.stream = stream;
+      const parts = call.messages.flatMap((m) => m.parts);
+      const prior = parts.find((p) => p.type === "tool-call" && p.name === GENERATE_IMAGE);
+      if (prior?.type === "tool-call" && JSON.stringify(prior.input) === JSON.stringify(original)) {
+        const result = parts.find((p) => p.type === "tool-result" && p.id === prior.id);
+        if (result?.type === "tool-result") number = (result.output as { picture: string }).picture;
+      }
+      if (number) gateway.callTools([{ name: GENERATE_IMAGE, input: { prompt, images: [number] } }]);
+      gateway.reply("好了。");
+      return stream(call);
+    };
+    try {
+      await app.agentWorker.runOnce();
+    } finally {
+      gateway.stream = stream;
+    }
+    expect(number === "〔f2〕").toBe(true);
+    expect(edits.calls.length === 1 && edits.calls[0]!.prompt === prompt && edits.calls[0]!.inputs.length === 1 && edits.calls[0]!.inputs[0]!.mime === "image/webp").toBe(true);
     expect((await records(w.conv)).map((r) => r.state)).toEqual(["captured", "captured"]);
     // psm H3: the new picture's card shows that last result as the one picture it was made from.
     expect((await api(app, w.owner, "GET", `/api/conversations/${w.conv}/messages`)).json.messages.at(-1).attachment.from).toMatchObject([{ id: drawn }]);
+    await say(w.owner, w.conv, "再说说");
+    gateway.reply("好。");
+    await app.agentWorker.runOnce();
+    const inputs = gateway.calls.at(-1)!.messages.flatMap((m) => m.parts.flatMap((p) => p.type === "tool-call" && p.name === GENERATE_IMAGE ? [p.input] : []));
+    const { rows } = await db.query<{ input: { prompt: string; images?: string[] } }>(
+      "select body #> '{toolCalls,0,input}' as input from messages where conversation_id = $1 and body ? 'toolCalls' order by seq",
+      [w.conv],
+    );
+    expect(rows.length === 2 && rows[1]!.input.prompt === prompt && JSON.stringify(rows[1]!.input.images) === JSON.stringify([number])).toBe(true);
+    expect(inputs.length === rows.length && inputs.every((input, i) => JSON.stringify(input) === JSON.stringify(rows[i]!.input))).toBe(true);
   });
 
   it("in a group, a picture another member posted can be picked by the owner's Agent", async () => {
