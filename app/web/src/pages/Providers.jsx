@@ -552,7 +552,10 @@ function ModelRow({ model, open, error, defaults, interfaces, onToggle, onChange
   // What it can do is the marks' (the picker's own); what they cannot say stays here: the thinking levels it is used with, its context.
   const abilities = providerAbilities(model);
   const marks = abilityMarks({ ...withLearnedTools(model), ...abilities });
-  const via = model.iface ?? model.route?.via ?? model.listedVia ?? interfaces[0];
+  // Where its replies go: a choice of interface counts only while that interface is ticked (one no longer ticked keeps its
+  // choice for later, and the model is called through another meanwhile), so the levels shown are the ones that will be sent.
+  const ticked = (p) => (p && interfaces.includes(p) ? p : null);
+  const via = ticked(model.iface) ?? ticked(model.route?.via) ?? model.listedVia ?? interfaces[0];
   // A saved or synced model has an answer: null means the catalogue lists no levels, so the protocol
   // supplies them. A typed name has no answer yet (reported is absent). Wait for the first save even
   // when the owner says it can think: a single click would save every other tick from a guessed list.

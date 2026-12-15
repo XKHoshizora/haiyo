@@ -1279,6 +1279,12 @@ describe("the models of a provider", () => {
       expect(sent(app)).toEqual({ name: "house-think", vision: false, pdf: false, reasoning: true, contextTokens: 64000, reasoningLevels: ["none", "low", "medium", "high"] });
     });
 
+    it("a choice of an interface that is no longer ticked does not decide the levels shown: they are those of the interface it goes through", async () => {
+      await openForm(unknown({ interface: "openai_responses", interfaceBy: "owner", via: "openai_chat", basis: "family" }));
+      expect(group().textContent).toContain("自动选择，当前为不思考、低、中、高、很高。");
+      expect(modelRow("house-think").textContent).toContain("思考档位：不思考、低、中、高、很高（自动）");
+    });
+
     it("ticking all five thinking levels saves a list of five even on a model with no reported levels", async () => {
       const app = await openForm(unknown({ reasoningLevels: ["low", "max"] }));
       expect(ticked()).toEqual(["低", "最高"]);
