@@ -130,6 +130,21 @@ describe("the opening's world ends at the instruction (ruling 2)", () => {
   });
 });
 
+describe("the opening's history reads the owner's 备注名 as real names, as its instruction does (remarks H10)", () => {
+  it("an earlier word of the owner's, and the Agent's answer to it, that call someone by the owner's private name reach the opening by that person's real name", async () => {
+    const e = await drafting("Rmk");
+    await markSince("2000-01-01T00:00:00Z");
+    const wang = await signUp(app, "Rmkwang");
+    await db.query("update principals set display_name = '王建国' where id = $1", [wang.id]);
+    await db.query("insert into contact_remarks (owner_id, target_id, remark) values ($1, $2, '老李头')", [e.errand.ownerId, wang.id]);
+    await say(e.own, e.errand.ownerId, { text: "老李头说周六有空" });
+    await say(e.own, e.x, { text: "好的，老李头周六有空。" });
+    await instruction(e, "去跟对方说一声，我们周六见。");
+    const got = await loadOpening(db, { errandId: e.errand.id, revision: 0, attempt: 1, ownConversationId: e.own, ownerId: e.errand.ownerId, agentId: e.x, maxWeight: 4000 });
+    expect(got.history.map((m) => m.text)).toEqual(["王建国说周六有空", "好的，王建国周六有空。"]);
+  });
+});
+
 describe("an errand never carries what was said at the desk (docs/design/2026-12-12-dsh-native-session.md, ruling 2)", () => {
   it("the opening skips both desk speakers before spending its history budget and a search for the same word finds only the owner's web line", async () => {
     const r = rig();
