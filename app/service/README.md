@@ -7370,10 +7370,16 @@ A failed or missing judgement leaves the reply alone.
 On a yes the Agent gets one ordinary new run (`follow_up_of`, migration 146), with the fact as an input turn.
 The same calls, lane, access and accounting rules apply again. The run has its own hold and settlement. In a
 room the same speaker finishes under the keeper's original reason, without taking another member's place.
-A newer line or Stop can supersede the offer. The announcing message keeps a private `unkept` mark until the
-follow-up calls a tool, including if it never runs. An answer that copied a delivery label without the actual
-picture or file also carries the corresponding fact. In later history these facts follow the answer on the
-input side. Neither the published event nor a reader's copy carries the mark.
+The first locked read checks the announcement itself. If its owner pressed Stop on that run or a person
+wrote in the conversation after the post, the follow-up ends quietly, free, and the next waiting call is
+taken as usual. Once under way the follow-up takes Stop like any reply. The announcement already serves as
+its acknowledgement. A follow-up gets no copied-label regeneration and no retry, automatic or manual.
+
+The announcing message keeps a private `unkept` mark until a tool of the follow-up returns a usable result.
+Any such result counts, even if the final model call fails. A failed or refused call leaves the mark. Recovery
+posting a stored picture also counts, even if the worker never got the result. An answer that copied a delivery
+label without the actual picture or file carries its own fact. In later history these facts follow the answer
+on the input side. Neither the published event nor a reader's copy carries the mark.
 
 Diagnostics version 8 records three booleans under `promise` on both runs. `asked` counts a question sent,
 `followed_up` a turn queued, and `acted` a tool invoked in that turn, independent of its result. Version 7
