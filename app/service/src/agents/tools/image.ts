@@ -536,7 +536,13 @@ export async function generateImageTool(deps: { pictures: Pictures | null | unde
       // only the worker needs it, and only to return this call in the Agent's own conversation.
       return {
         ...made(scope, out.attachment.id),
-        ...(scope.place === "own" ? { drawing: { prompt, ...(Array.isArray(input.images) ? { images: [...list] } : {}) } } : {}),
+        // Both answers are significant. The ordinary offer cannot take even an explicit false and the
+        // invitation requires one of the two values. Neither can be inferred from a picture later.
+        ...(scope.place === "own" ? { drawing: {
+          prompt,
+          ...(Array.isArray(input.images) ? { images: [...list] } : {}),
+          ...(typeof input.as_look === "boolean" ? { as_look: input.as_look } : {}),
+        } } : {}),
       };
     case "exists":
       return fromRecord(scope, draw, out.record);

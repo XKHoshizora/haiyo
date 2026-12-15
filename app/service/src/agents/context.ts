@@ -890,7 +890,7 @@ async function loadPage(
     const picture = mine.find((a) => a.inline === true);
     const drawing = picture !== undefined && drawnFor.has(picture.id) && scope?.tools.has(GENERATE_IMAGE) === true && toolCallsOf(r.tool_calls)?.some((c) => c.name === GENERATE_IMAGE) === true;
     const facts: ReplayFacts | null =
-      scope !== undefined && role === "assistant" && r.message_id !== null && r.created_at !== null && (hasVisibleText(r.text ?? "") || drawing)
+      scope !== undefined && role === "assistant" && r.message_id !== null && r.created_at !== null && (hasVisibleText(r.text ?? "") || mine.length > 0)
         ? { messageId: r.message_id, day: siteDateTime(r.created_at, scope.timeZone).date, webSources: r.web_sources, webCites: r.web_cites }
         : null;
     const ack = scope !== undefined && role === "assistant" && !r.placed;
@@ -938,13 +938,14 @@ async function loadPage(
       };
       const entry = scope === undefined || facts === null ? plain : withReplay(plain, r.tool_calls, {
         ...facts,
+        refs,
         ...(askRow === undefined ? {} : { asked: askedOf(askRow, show?.asked === true) }),
         drawing: drawing && show?.drawn === true,
       }, scope, show?.real);
       if (mine.length > 0) {
         const number = (id: string) => isUuid(id) ? refs?.file(id, { conversationId: run.conversationId, seq }) ?? null : null;
         const drawn = picture === undefined ? null : drawnFor.has(picture.id) ? { subject: subjectOf(picture.id), ref: number(picture.id) } : "gone";
-        return withDeliveries(entry, r.message_id, scope, drawn, wrote.map((a) => ({ name: a.name, size: a.size, ref: number(a.id) })));
+        return withDeliveries(entry, drawn, wrote.map((a) => ({ name: a.name, size: a.size, ref: number(a.id) })));
       }
       return calls?.has(seq) ? { ...entry, pinned: true as const } : entry;
     };

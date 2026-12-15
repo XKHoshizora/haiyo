@@ -245,7 +245,7 @@ export function withoutMarkFrom(p: Placed, mark: string, cut = false, tokens = f
 }
 
 /** Every token-shaped string's number in `text` (`m1`, as `TokenScanner` reads it, however they nest), in one pass. */
-function tokensIn(text: string, web = false): string[] {
+export function tokensIn(text: string, web = false): string[] {
   if (!text.includes(OPEN)) return [];
   const scanner = new TokenScanner(web);
   for (let i = 0; i < text.length; i++) scanner.push(text[i]!);

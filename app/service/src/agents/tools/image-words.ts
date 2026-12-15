@@ -6,4 +6,5 @@ export const PROMPT_MAX = 1000;
 export interface DrawingInput {
   prompt: string;
   images?: string[];
+  as_look?: boolean;
 }
