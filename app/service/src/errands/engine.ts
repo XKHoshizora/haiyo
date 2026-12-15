@@ -12,14 +12,8 @@ import {
   type WithExternal,
 } from "../agents/external/authority.ts";
 import { lockActiveRuns, RUN_COLUMNS, toWireRun, type Announced, type Lane, type RunRow, type TriggeredBy } from "../agents/runs.ts";
-import { nextSiteMidnight } from "../accounts/store.ts";
-import { lockAgent, lockAgentsOf } from "../agents/store.ts";
-import type { Config } from "../config.ts";
-import { lockConversation } from "../conversations/store.ts";
+import { lockAgentsOf } from "../agents/store.ts";
 import { AppError } from "../errors.ts";
-import { classOfCall } from "../metering/admit.ts";
-import { lockPots } from "../metering/wallet.ts";
-import { resolveModel } from "../models/resolve.ts";
 import type { RunEnd } from "../agents/runtime/port.ts";
 import type { Tx } from "../db.ts";
 import { BUILT, extensionsBuilt, type Built, type QueueClamp } from "./basis.ts";
@@ -28,7 +22,7 @@ import { endLostExtension, recoverExtension } from "./extension.ts";
 import { unreadInThread, unreportedSpeech } from "./loaders.ts";
 import type { Route, RunEnded } from "./seams.ts";
 import { closePerson, type How } from "./person-close.ts";
-import { addDelivery, cardVersion, countMessage, countRoute, endErrand, endOrHalt, isHalted, isPerson, lineFor, lockErrand, owe, oweFinal, owedKey, personNews, personReplied, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
+import { addDelivery, countMessage, countRoute, endErrand, endOrHalt, isHalted, isPerson, lineFor, lockErrand, owe, oweFinal, owedKey, personNews, personReplied, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
 import type { CounterChange, EndCause, ErrandRow, ErrandStep, Fuse, LineCode, Owed, QueuedTurn, ReportKind, RouteOutcome, RunErrand, Side } from "./types.ts";
 
 /**
@@ -1354,48 +1348,6 @@ export async function requeueReport(t: Tx, e: ErrandRow, runId: string, report: 
     (await takeOwed(t, { agentId, conversationId: e.conversationId }, clamp)) ??
     (side === "target" ? await takeTargetReport(t, { agentId, conversationId: e.conversationId }, clamp) : null)
   );
-}
-
-/**
- * R1S (S4), R5 (D12: "A press queues that final as the owner's own run: lane `own`, caller that owner, on the owner's own points — B's
- * press is B's points, not the share"): A's press of 「让 {X} 总结一下」 or B's press of 「让 {Y} 总结一下」 — that owner's side's refused
- * final queued as that owner's own run (store.ts `queueSummary`) and, in the same transaction, held to what admission will ask of it: on a
- * site model, that owner's pots (`classOfCall`) must have something left, else 402 `no_quota` inline (rolling back; the button stays). On
- * the owner's own provider key nothing is checked. Null for anything else (stranger, stale version, no refused final on that owner's side,
- * Agent busy in S): the route's `not_found`. Same-owner matches initiator (one final in all: X's).
- * Locks: S's row, both Agents', the errand's (`queueSummary`), the run it writes, then the account.
- */
-export async function pressSummary(
-  t: Tx,
-  config: Pick<Config, "siteModels" | "providerKeySecret" | "providerDefaultMaxOutputTokens" | "reasoningAllowanceTokens" | "freeDailyMicro" | "siteTimezone">,
-  o: { errandId: string; by: string; version: number; now: Date },
-): Promise<QueuedTurn | null> {
-  const head = await t.query<{ conversation_id: string | null }>("select conversation_id from errands where id = $1", [o.errandId]);
-  const s = head.rows[0]?.conversation_id ?? null;
-  if (s === null) return null;
-  if (!(await lockConversation(t, s))) return null;
-  await lockAgentsOf(t, s);
-  const e = await lockErrand(t, o.errandId);
-  if (!e) return null;
-  const side: Side | null = e.ownerId === o.by ? "initiator" : e.targetOwnerId === o.by ? "target" : null;
-  if (side === null || (await cardVersion(t, e.id)) !== o.version) return null;
-  const queued = await queueSummary(t, e.id, side);
-  if (queued === null) return null;
-  const agentId = side === "initiator" ? e.initiatorId : e.targetId;
-  const ownerId = side === "initiator" ? e.ownerId : e.targetOwnerId;
-  let resolved: Awaited<ReturnType<typeof resolveModel>> = null;
-  try {
-    resolved = await resolveModel(t, config, { ...(await lockAgent(t, agentId, s)), reasoning: "none" });
-  } catch {
-    return queued; // (A key that cannot be read: the run's own begin says so.)
-  }
-  if (resolved === null || resolved.source === "provider") return queued;
-  const tier = resolved.tier === "free" ? "free" : "paid";
-  const { pots } = await lockPots(t, config, ownerId, o.now);
-  if ((await classOfCall(t, { freeTier: tier === "free", freeLeft: pots.A, balance: pots.B })) === null) {
-    throw new AppError(402, "no_quota", tier === "free" ? { reason: "free_and_balance", resetsAt: nextSiteMidnight(o.now, config.siteTimezone).toISOString() } : { reason: "balance" });
-  }
-  return queued;
 }
 
 /**
