@@ -260,7 +260,7 @@ describe("下架 hides, it does not remove", () => {
 
     expect(await catalogue(person)).toEqual({ [DEEP]: "Deep" });
     // Listed apart, for the editor of an Agent that uses it: its name and levels, never as a new choice.
-    expect((await api(people, person, "GET", "/api/models")).json.offShelfModels).toMatchObject([{ id: FAST, label: "Fast", tier: "free", reasoning: ["low"], tools: true }]);
+    expect((await api(people, person, "GET", "/api/models")).json.offShelfModels).toMatchObject([{ id: FAST, label: "Fast", tier: "free", reasoning: ["none", "low"], tools: true }]);
     expect((await api(people, person, "POST", "/api/agents", { namePart: "sm_new", name: "新", model: { source: "site", id: FAST } })).status).toBe(400);
     expect((await api(people, person, "PATCH", `/api/agents/${other.id}`, { model: { source: "site", id: FAST } })).status).toBe(400);
     // The Agent that uses it: still usable, still edited (its model sent back as it is, a level changed), still answering.

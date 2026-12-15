@@ -117,7 +117,7 @@ async function takeBudget(t: Tx, config: Pick<Config, "look" | "siteTimezone">, 
   return false;
 }
 
-type WriterCall = Omit<ModelCall, "system" | "messages" | "signal" | "reasoning">;
+type WriterCall = Omit<ModelCall, "system" | "messages" | "signal">;
 
 /** What one call gave: the paragraph, or a failure with its outcome code (for the log). */
 type Described = { ok: true; text: string } | { ok: false; code: string };
@@ -128,7 +128,7 @@ async function writerCall(q: Queryable, config: Config, ownerId: string): Promis
   if (!site) return null;
   const resolved = await resolveModel(q, config, { model: { source: "site", id: site.id }, ownerId });
   if (!resolved) return null;
-  return { ...resolved.call, maxOutputTokens: Math.min(config.look.maxOutputTokens, resolved.call.maxOutputTokens) };
+  return { ...resolved.call, reasoning: resolved.reasoning, maxOutputTokens: Math.min(config.look.maxOutputTokens, resolved.call.maxOutputTokens) };
 }
 
 /** One call: the card's pixels and the instruction; the cleaned paragraph, or why there is none. Never throws for the call's failures. */
@@ -142,7 +142,6 @@ async function describe(deps: LookWriterDeps, call: WriterCall, card: Buffer, la
       ...call,
       system: lookInstruction(language),
       messages: [{ role: "user", parts: [{ type: "image", mime: LOOK_MIME, data: card }] }],
-      reasoning: "none",
       signal,
     })) {
       if (ev.type === "text") text += ev.delta;

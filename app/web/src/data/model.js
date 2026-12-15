@@ -2025,9 +2025,9 @@ const isActive = (status) => status === "queued" || status === "running";
 
 /**
  * The kinds of a tool's work a running reply's status may say (a `run` push's `activity`; `ask`: an errand, 托办; `image`: a picture being
- * made; `picture`: no tool's — a picture is made and stored, the reply not posted yet); anything else is none.
+ * made; `picture` and `picture_failed`: the call stored a picture or ended without one); anything else is none.
  */
-const ACTIVITIES = new Set(["search", "file", "time", "web", "ask", "image", "picture"]);
+const ACTIVITIES = new Set(["search", "file", "time", "web", "ask", "image", "picture", "picture_failed"]);
 const isActivity = (value) => typeof value === "string" && ACTIVITIES.has(value);
 /**
  * How far a picture being drawn is, as its vendor says (a `run` push's `progress` with `activity` image, only when the vendor says): a
@@ -2040,7 +2040,9 @@ const isProgress = (value) => typeof value === "number" && Number.isFinite(value
 function heldReplyAfter(state, conversationId, since) {
   const conv = state.conversations[conversationId];
   const shown = [...(state.messages[conversationId] ?? []), ...(state.windows[conversationId]?.messages ?? [])];
-  return shown.some((m) => m.seq > since && fromAgent(conv, m));
+  // A buffered push can follow a snapshot containing just the acknowledgement. As in noteRunPosted,
+  // only the answer itself can take the place of the bubble that is still drawing.
+  return shown.some((m) => m.seq > since && m.ack !== true && fromAgent(conv, m));
 }
 
 /**
@@ -2084,6 +2086,12 @@ export function applyRun(state, conversationId, run, { ordered = true, since, ac
     if (!next.posted && heldReplyAfter(state, conversationId, from)) next.posted = true;
   }
   if (next && ordered && !next.joined && next.status === "running" && isActivity(activity)) next.activity = activity;
+  // A GET of this same running reply has no live fields. It may have left before the drawing even started.
+  // Keep what this connection actually saw. A reconnect has already dropped it (clearStreams).
+  if (!ordered && next?.status === "running" && !next.joined && prev?.id === next.id && DRAWING.has(prev.activity)) {
+    next.activity = prev.activity;
+    if (prev.progress !== undefined) next.progress = prev.progress;
+  }
   if (next?.activity === "image" && isProgress(progress)) next.progress = progress;
   // A provisional place lives only on the ordered run. The last committed one stays on the conversation,
   // so a failed attempt, a disconnect or an ordinary tool push cannot erase it. Keep gist out of ACTIVITIES:
@@ -2266,7 +2274,9 @@ const emptySlot = (slot) => Boolean(slot.joined) && !slot.dismissed && ("run" in
 /** Whether a message of `agentId` after `since` is held in the group (or shown in a detached window). */
 function heldMessageOf(state, conversationId, agentId, since) {
   const shown = [...(state.messages[conversationId] ?? []), ...(state.windows[conversationId]?.messages ?? [])];
-  return shown.some((m) => m.seq > since && m.senderId === agentId && m.kind !== "system");
+  // The snapshot can be ahead of a buffered run push by just the acknowledgement. As in the
+  // Agent's own conversation, the reply that delivers the picture is still to come.
+  return shown.some((m) => m.seq > since && m.senderId === agentId && m.kind !== "system" && m.ack !== true);
 }
 
 /** My Agent's slot after `run` (or none): `applyRun`'s rules, for one Agent of the group (`activity` likewise). */
@@ -2298,14 +2308,18 @@ function ownerSlot(prev, run, ordered, from, heldReply, activity, progress) {
     if (!slot.posted && heldReply(from)) slot.posted = true;
   }
   if (ordered && !slot.joined && next?.status === "running" && activity) slot.activity = activity;
+  if (!ordered && next?.status === "running" && !slot.joined && prevRun?.id === next.id && DRAWING.has(prev.activity)) {
+    slot.activity = prev.activity;
+    if (prev.progress !== undefined) slot.progress = prev.progress;
+  }
   if (slot.activity === "image" && progress !== undefined) slot.progress = progress;
   // A reply that draws (`drew`, kept for its run): the page keeps its picture's waiting box by the run (viewmodel `groupRunRow`).
   if (next && ((prev?.drew && prevRun?.id === next.id) || DRAWING.has(slot.activity))) slot.drew = true;
   return slot;
 }
 
-/** The kinds that say a reply draws: a picture being made, or made and not posted yet. */
-const DRAWING = new Set(["image", "picture"]);
+/** A drawing in progress or its outcome, while the reply that delivers it is still being written. */
+const DRAWING = new Set(["image", "picture", "picture_failed"]);
 
 /**
  * Someone else's Agent's slot after `value` (there is no run id to tell runs apart: a push is the latest word), and what
@@ -2445,6 +2459,7 @@ export function publicProvider(answer) {
         ...(levels ? { reasoningLevels: levels } : {}),
         // What the catalogue lists for it (the service, read only): what returning to automatic would use.
         ...(reported ? { reportedLevels: reported } : {}),
+        ...(m.offRefused === true ? { offRefused: true } : {}),
         // Whether its replies may be offered tools, only when its entry says it (absent: not known yet, so they are).
         ...(typeof m.tools === "boolean" ? { tools: m.tools } : {}),
         // What the catalogue reports of it (read only, each only as true; never sent back): for the marks (ui/ModelMarks.jsx).
@@ -2480,7 +2495,7 @@ export function providerAbilities(model) {
 }
 
 /** The thinking levels a provider model may list as the ones it supports, in the service's order. */
-export const MODEL_LEVELS = ["low", "medium", "high", "xhigh", "max"];
+export const MODEL_LEVELS = ["none", "low", "medium", "high", "xhigh", "max"];
 /** A model's `reasoningLevels` as the service gives them: the known levels, in order; null when there is no list. */
 export function modelLevels(value) {
   if (!Array.isArray(value)) return null;

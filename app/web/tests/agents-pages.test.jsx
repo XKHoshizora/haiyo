@@ -1648,7 +1648,16 @@ describe("思考程度", () => {
     expect(inMain().queryByLabelText("思考程度")).toBeNull();
   });
 
-  it("a provider model that lists its reasoningLevels offers 不思考 and those only", async () => {
+  it("after a refusal a new Agent shows the first level in effect even when the saved list still contains off", async () => {
+    const listing = providerOf(undefined, { models: [{ name: "some-levels", reasoning: true, reasoningLevels: ["none", "medium", "max"], offRefused: true }] });
+    await openAgents({ providers: [listing] });
+    await openCreate();
+    await chooseModel("some-levels");
+    expect(levels()).toEqual(["中", "最高"]);
+    expect(inMain().getByLabelText("思考程度").value).toBe("medium");
+  });
+
+  it("a provider model that lists its positive levels still offers off until a refusal", async () => {
     const listing = providerOf(undefined, {
       protocol: "anthropic",
       models: [
@@ -1735,11 +1744,14 @@ describe("思考程度", () => {
       expect(patchAgent.mock.calls[0][1]).toEqual({ reasoning: "low" });
     });
 
-    it("no listed level below the saved one: 不思考 on both; every level listed again (全部档位): the saved level on both", async () => {
-      await open(onProvider("low"), [narrowed(["high", "max"])]);
-      expect(pageLevel()).toBe("不思考");
+    it("an existing Agent at off shows the learned minimum on its page and form while a model with no refusal still offers off", async () => {
+      const provider = narrowed(["high", "max"]);
+      provider.models[0].offRefused = true;
+      await open(onProvider("none"), [provider]);
+      expect(pageLevel()).toBe("高");
       await edit();
-      expect(inMain().getByLabelText("思考程度").value).toBe("none");
+      expect(inMain().getByLabelText("思考程度").value).toBe("high");
+      expect(levels()).toEqual(["高", "最高"]);
       cleanup();
       await open(onProvider("xhigh"), [narrowed(null)]);
       expect(pageLevel()).toBe("很高");

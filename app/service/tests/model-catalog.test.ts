@@ -61,7 +61,7 @@ describe("reduceCatalog (the update script)", () => {
       reasoning: true,
       chat: true,
       contextTokens: 400000,
-      reasoningLevels: ["low", "medium", "high", "xhigh", "max"],
+      reasoningLevels: ["none", "low", "medium", "high", "xhigh", "max"],
     });
     // A context that is no positive whole number is left out; so is a display name that is not one line.
     expect(byKey.get("minimax/minimax-x")).not.toHaveProperty("contextTokens");
@@ -76,10 +76,11 @@ describe("reduceCatalog (the update script)", () => {
   });
 
   it("thinking levels: the lab's own effort values among ours, in our order; none for toggle, budget_tokens, no entry or nothing left", () => {
-    expect(byKey.get("openai/gpt-next")!.reasoningLevels).toEqual(["low", "medium", "high", "xhigh", "max"]); // none and minimal dropped
+    expect(byKey.get("openai/gpt-next")!.reasoningLevels).toEqual(["none", "low", "medium", "high", "xhigh", "max"]); // only minimal dropped
     expect(byKey.get("openai/o-mini")!.reasoningLevels).toEqual(["low", "medium", "high"]); // put in order
     expect(byKey.get("anthropic/claude-x")!.reasoningLevels).toEqual(["low", "medium", "high", "xhigh", "max"]);
-    for (const key of ["google/gemini-x", "minimax/minimax-x", "acme/shy", "acme/thinker", "acme/plain"]) expect([key, byKey.get(key)]).not.toHaveProperty([1, "reasoningLevels"]);
+    expect(byKey.get("acme/shy")!.reasoningLevels).toEqual(["none"]);
+    for (const key of ["google/gemini-x", "minimax/minimax-x", "acme/thinker", "acme/plain"]) expect([key, byKey.get(key)]).not.toHaveProperty([1, "reasoningLevels"]);
     // (acme/plain: levels given, but the model does not reason.)
   });
 

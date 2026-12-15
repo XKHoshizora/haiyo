@@ -534,6 +534,77 @@ describe("an optional field the upstream refuses (the thinking switch, the reaso
   };
   const answered = (events: ModelEvent[]) => deltas(events, "text").join("") === CANNED_TEXT && events.at(-1)?.type === "finish";
 
+  it.each(["openai_chat", "anthropic"] as const)("a relay on %s that calls the disabled switch an unsupported reasoning effort gets one request without it", async (protocol) => {
+    const upstreamId = "disabled-" + protocol;
+    stub.answer(refusing((b) => b.thinking?.type === "disabled", 'gpt-6.3-astra does not support reasoning effort "none"; use low, medium, high, xhigh or max'));
+    const send = (reasoning: "none" | "low") => collect(gateway.stream(call(protocol, { upstreamId, reasoning, thinkingSwitch: true })));
+    expect(answered(await send("none"))).toBe(true);
+    expect(stub.requests.map((r) => r.body.thinking?.type)).toEqual(["disabled", undefined]);
+    expect(answered(await send("low"))).toBe(true);
+    expect(stub.requests.at(-1)!.body.thinking?.type).toBe(protocol === "anthropic" ? "adaptive" : "enabled");
+  });
+
+  it.each([
+    ["openai_chat", "Unsupported value: 'reasoning_effort'", (b: any) => b.reasoning_effort],
+    ["openai_responses", "This model does not support reasoning.effort", (b: any) => b.reasoning?.effort],
+    ["anthropic", "Unsupported value: 'output_config.effort'", (b: any) => b.output_config?.effort],
+    ["gemini", "This model does not support thinkingLevel", (b: any) => b.generationConfig?.thinkingConfig?.thinkingLevel],
+  ] as const)("a refused effort on %s is left off once without losing the other options or another level", async (protocol, message, effort) => {
+    stub.answer(refusing((b) => effort(b) === "high", message));
+    const send = (reasoning: "high" | "low") => collect(gateway.stream(call(protocol, { upstreamId: "effort-" + protocol, reasoning, thinkingSwitch: true })));
+    expect(answered(await send("high"))).toBe(true);
+    expect(stub.requests.map((r) => effort(r.body))).toEqual(["high", undefined]);
+    const second = stub.requests[1]!.body;
+    if (protocol === "openai_chat") expect(second.thinking?.type).toBe("enabled");
+    if (protocol === "openai_responses") expect(second.reasoning?.summary).toBe("auto");
+    if (protocol === "anthropic") expect(second.thinking?.type).toBe("adaptive");
+    if (protocol === "gemini") expect(second.generationConfig?.thinkingConfig?.includeThoughts).toBe(true);
+    expect(answered(await send("low"))).toBe(true);
+    expect(effort(stub.requests.at(-1)!.body)).toBe("low");
+  });
+
+  it("one model refusing low leaves the next model and another interface at the same address alone", async () => {
+    const upstreamId = "shared-effort";
+    const send = (model: string, protocol: Protocol = "openai_chat") => collect(gateway.stream(call(protocol, { upstreamId, model, reasoning: "low" })));
+    stub.answer(refusing((b) => b.model === STUB_MODEL && b.reasoning_effort === "low", "Unsupported reasoning_effort"));
+    for (const model of [STUB_MODEL, STUB_MODEL, STUB_MODEL + "-other"]) expect(answered(await send(model))).toBe(true);
+    expect(stub.requests.map((r) => r.body.reasoning_effort)).toEqual(["low", undefined, undefined, "low"]);
+    expect(answered(await send(STUB_MODEL, "openai_responses"))).toBe(true);
+    expect(stub.requests.at(-1)!.body.reasoning?.effort).toBe("low");
+  });
+
+  it("Responses explicitly switches thinking off on a reasoning model and drops only that effort on refusal", async () => {
+    const send = (upstreamId: string) => collect(gateway.stream(call("openai_responses", { upstreamId, thinks: true })));
+    for (let i = 0; i < 2; i++) expect(answered(await send("accepts-none"))).toBe(true);
+    expect(stub.requests.map((r) => r.body.reasoning)).toEqual([{ effort: "none" }, { effort: "none" }]);
+    stub.reset();
+    stub.answer(refusing((b) => b.reasoning?.effort === "none", "Unsupported reasoning.effort"));
+    expect(answered(await send("refuses-none"))).toBe(true);
+    expect(stub.requests.map((r) => r.body.reasoning?.effort)).toEqual(["none", undefined]);
+    expect(stub.requests.every((r) => r.body.store === false)).toBe(true);
+  });
+
+  it("refusing the disabled value of a switch leaves the enabled switch available", async () => {
+    const send = (reasoning: "none" | "low") => collect(gateway.stream(call("openai_chat", { upstreamId: "switch-value", thinkingSwitch: true, reasoning })));
+    stub.answer(refusing((b) => b.thinking?.type === "disabled", "Unsupported value for thinking.type: disabled"));
+    expect(answered(await send("none"))).toBe(true);
+    expect(answered(await send("low"))).toBe(true);
+    expect(stub.requests.map((r) => r.body.thinking?.type)).toEqual(["disabled", undefined, "enabled"]);
+  });
+
+  it("an effort refusal cannot retry a field never sent, a limit error, or a second refusal", async () => {
+    for (const [reasoning, message, count] of [
+      ["none", "This model does not support reasoning effort", 1],
+      ["high", "Context length exceeded for reasoning_effort", 1],
+      ["high", "Unsupported value: 'reasoning_effort'", 2],
+    ] as const) {
+      stub.requests.length = 0;
+      stub.answer(refusing(() => true, message));
+      await expect(collect(gateway.stream(call("openai_chat", { reasoning })))).rejects.toMatchObject({ code: "provider_unavailable" });
+      expect(stub.requests.length).toBe(count);
+    }
+  });
+
   it("Chat Completions: a 400 naming `thinking` is asked once more without it, and that upstream's later calls leave it out", async () => {
     stub.answer(refusing((b) => "thinking" in b, "Unrecognized request argument supplied: thinking"));
     const upstreamId = "provider:refuses-thinking";

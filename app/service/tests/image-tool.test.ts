@@ -39,7 +39,9 @@ import { closeAllSockets, connect } from "./helpers/ws.ts";
  * charged once however the reply ends.
  */
 const IMAGES = { enabled: true, model: { baseUrl: "https://gateway.example.test/v1", apiKeyEnv: "UPSTREAM_TEST_KEY", pointsMicro: 6_000_000, costMicroUsd: 6000 }, siteUsdPerDay: 1 };
-const ENV = { ...SITE_ENV, FREE_DAILY_POINTS: "20", SITE_TIMEZONE: "Asia/Shanghai", IMAGES: JSON.stringify(IMAGES) };
+const sites = JSON.parse(SITE_ENV.SITE_MODELS);
+const SITE_MODELS = JSON.stringify([...sites, { ...sites[1], id: "drawing", model: "deepseek-v4-pro", reasoning: ["max"] }]);
+const ENV = { ...SITE_ENV, SITE_MODELS, FREE_DAILY_POINTS: "20", SITE_TIMEZONE: "Asia/Shanghai", IMAGES: JSON.stringify(IMAGES) };
 
 /** The fake engine: what it answers next (default: a picture), every prompt it was sent, and the progress it reports (default none, as today's). */
 const vendor = { answer: null as ImageOutcome | null, prompts: [] as string[], progress: [] as number[], during: null as (() => Promise<void>) | null };
@@ -241,6 +243,35 @@ describe("the owner asks for a picture", () => {
 });
 
 describe("how far a drawing is, when its engine says", () => {
+  it("an acknowledgement, a drawing and more thinking arrive in that order and the socket learns how the drawing ended before the thinking", async () => {
+    const owner = await signUp(app, "it_order");
+    const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "drawing" }, reasoning: "max" });
+    const conv = agent.conversationId as string;
+    await grant(db, owner.id, 100_000_000n);
+    const socket = await connect(app, owner);
+    // Read the conversation's actual pushes, down to the owner socket. A call of the port alone would miss a second
+    // run announcement, a quiet or a reset between the live progress and the next round. Compare just the events.
+    for (const made of [true, false]) {
+      const from = socket.events.length;
+      vendor.progress = [0.5];
+      vendor.answer = made ? null : { kind: "failed", reason: "no_image" };
+      await say(owner, conv, PROMPT);
+      draw(PROMPT, "a").reply("b", { reasoning: "c", delayMsPerChunk: 150 });
+      await app.agentWorker.runOnce();
+      const end = await socket.waitFor((e) => e.type === "run" && e.conversationId === conv && e.run?.status === "done", { from });
+      const events = socket.events.slice(from, end + 1).flatMap((e) => {
+        if (e.type === "message" && e.message.senderId === agent.id) return [e.message.ack ? "ack" : "reply"];
+        if (e.conversationId !== conv) return [];
+        if (e.type === "run") return [e.progress !== undefined ? "progress" : "activity" in e ? e.activity : e.run.status];
+        if (e.type === "delta") return [e.reset ? "reset" : e.reasoning ? "reasoning" : "text"];
+        return [];
+      });
+      // The charged copy of the reply follows the original. Neither is another run announcement.
+      expect(events).toEqual(["queued", "running", "text", "ack", "image", "progress", made ? "picture" : "picture_failed", "reasoning", "text", "reply", "reply", "done"]);
+    }
+    expect(vendor.prompts.length).toBe(2);
+  });
+
   it("an engine that reports 0.25 / 0.5 / 0.75: each rides the drawing's live signal to the owner (`activity` image, `progress`); today's reports nothing", async () => {
     const { owner, agent, conv } = await owned("it_progress");
     const socket = await connect(app, owner);

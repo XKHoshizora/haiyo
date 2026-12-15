@@ -25,7 +25,7 @@ const THINK = { source: "site", id: "oth_think" } as const;
 const BIG = { source: "site", id: "oth_big" } as const;
 const SITE_MODELS = [
   ...(JSON.parse(OTHERS_ENV.SITE_MODELS) as Array<Record<string, unknown>>),
-  { ...(JSON.parse(OTHERS_ENV.SITE_MODELS) as Array<Record<string, unknown>>)[1], id: "oth_think", label: "oth_think", model: "upstream-oth_think", reasoning: ["low", "high"] },
+  { ...(JSON.parse(OTHERS_ENV.SITE_MODELS) as Array<Record<string, unknown>>)[1], id: "oth_think", label: "oth_think", model: "upstream-oth_think", reasoning: ["none", "low", "high"] },
   // On Chat Completions, listing `max`: a level this protocol sends as it is (its `reasoning_effort` takes `max`).
   { ...(JSON.parse(OTHERS_ENV.SITE_MODELS) as Array<Record<string, unknown>>)[1], id: "oth_top", label: "oth_top", model: "upstream-oth_top", reasoning: ["high", "max"] },
   // On Gemini, listing `max`: a level this protocol cannot send, sent as `xhigh`.
@@ -58,7 +58,7 @@ function watching(conv: () => string) {
 }
 
 describe("the settings", () => {
-  it("default none for both; a level its model offers is saved; only the owner is sent them", async () => {
+  it("default none for both on a model offering it, a level its model offers is saved; only the owner is sent them", async () => {
     const k = await othersKitchen(app, db, { agent: { model: THINK } });
     const read = async () => (await api(app, k.owner, "GET", "/api/agents")).json.agents.find((a: { id: string }) => a.id === k.agent.id);
     expect(await read()).toMatchObject({ othersReasoning: "none", proactiveReasoning: "none" });
@@ -171,14 +171,14 @@ describe("fix round 3, ruling 5: no list offers a level no reply runs at", () =>
 
   it("a Chat Completions model that lists max is listed with max as its top (GET /api/models), and a reply set to max is sent, held and recorded at max", async () => {
     const { listed, call, via } = await atMax("oth_top");
-    expect(listed).toEqual(["high", "max"]);
+    expect(listed).toEqual(["none", "high", "max"]);
     expect(call).toMatchObject({ reasoning: "max", maxOutputTokens: 800 + allowance().max });
     expect(via).toMatchObject({ reasoning: "max" });
   });
 
   it("a Gemini model that lists max (a level Gemini cannot send) is listed with xhigh as its top (GET /api/models), and a reply set to max is sent, held and recorded at xhigh", async () => {
     const { listed, call, via } = await atMax("oth_gem");
-    expect(listed).toEqual(["high", "xhigh"]);
+    expect(listed).toEqual(["none", "high", "xhigh"]);
     expect(call).toMatchObject({ reasoning: "xhigh", maxOutputTokens: 800 + allowance().xhigh });
     expect(via).toMatchObject({ reasoning: "xhigh" });
   });

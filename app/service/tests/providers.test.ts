@@ -129,10 +129,10 @@ describe("creating and reading providers", () => {
       { models: [{ name: "m", vision: "yes" }] },
       { models: [{ name: "m", extra: 1 }] },
       { models: "m1,m2" },
-      // reasoningLevels: distinct levels above none, in order. Each choice is independent.
+      // reasoningLevels: distinct levels, in order. Each choice is independent.
       { models: [{ name: "m", reasoning: true, reasoningLevels: ["high", "low"] }] },
       { models: [{ name: "m", reasoning: true, reasoningLevels: ["low", "low"] }] },
-      { models: [{ name: "m", reasoning: true, reasoningLevels: ["none", "low"] }] },
+      { models: [{ name: "m", reasoning: true, reasoningLevels: ["low", "none"] }] },
       { models: [{ name: "m", reasoning: true, reasoningLevels: ["minimal"] }] },
       { models: [{ name: "m", reasoning: true, reasoningLevels: ["turbo"] }] },
       { models: [{ name: "m", reasoning: true, reasoningLevels: [] }] },
@@ -240,6 +240,14 @@ describe("editing", () => {
     expect((await loadProviderForCall(db, owner.id, p.id, secret()))!.apiKey).toBe("sk-other-key-0000CCCC");
     // Back on that origin, a path change alone is fine.
     expect((await api(app, owner, "PATCH", `/api/providers/${p.id}`, { baseUrl: "https://OTHER.example:443/v2" })).json.baseUrl).toBe("https://other.example/v2");
+  });
+
+  it("a picker that knows only the positive levels can edit a model without losing an explicit off", async () => {
+    const owner = await signUp(app, "p_levels_older");
+    const p = await mustCreate(owner, { models: [{ name: "m", reasoning: true, reasoningLevels: ["none", "low"] }] });
+    const edit = (reasoningLevels?: string[]) => api(app, owner, "PATCH", `/api/providers/${p.id}`, { models: [{ name: "m", reasoning: true, vision: true, reasoningLevels }] });
+    expect((await edit(["low"])).json.models[0].reasoningLevels).toEqual(["none", "low"]);
+    expect((await edit()).json.models[0].reasoningLevels).toBeUndefined();
   });
 
   it("a model's reasoningLevels are kept and shown, on creation and edit; refresh keeps them; without them, every level", async () => {

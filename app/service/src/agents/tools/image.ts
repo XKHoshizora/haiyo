@@ -469,7 +469,7 @@ export async function generateImageTool(deps: { pictures: Pictures | null | unde
     if (!said || !(await agreesToLook(deps.judge, said.answer, signal, said.question))) return error("没有确认主人同意画并设为形象。没有画，也没有扣点数。不要再提形象。");
   }
   // (Said, never cut: a description is sent whole or not at all.)
-  if (Array.from(prompt).length > PROMPT_MAX) return error(IMAGE_PROMPT_LONG);
+  if (Array.from(prompt).length > PROMPT_MAX) return { ...error(IMAGE_PROMPT_LONG), retryDrawing: true };
   if (vaultHit(prompt, draw.ownerText, await vaultItems(deps.db, scope.ownerId, scope.agentId))) {
     p.log.info({ metric: "image_refused", by: "vault" }, "pictures: a description was refused before it left the service");
     draw.note({ status: "vault" });
@@ -482,11 +482,11 @@ export async function generateImageTool(deps: { pictures: Pictures | null | unde
   // answers draws nothing and charges nothing. (A failure before any record: `again` is false — a first attempt.)
   if (again) {
     const before = await inputsOf(deps.db, known.id);
-    if (before.length === 0 && list.length > 0) return error(IMAGE_AGAIN_WORDS);
+    if (before.length === 0 && list.length > 0) return { ...error(IMAGE_AGAIN_WORDS), retryDrawing: true };
     if (before.length > 0 && p.edit === null) return error(IMAGE_AGAIN_NO_EDIT);
     if (before.length > 0 && list.length === 0) {
       const numbers = await numbersAgain({ db: deps.db, blobs: p.blobs }, scope, before, signal);
-      return error(numbers === null ? IMAGE_AGAIN_GONE : imageAgainList(numbers));
+      return numbers === null ? error(IMAGE_AGAIN_GONE) : { ...error(imageAgainList(numbers)), retryDrawing: true };
     }
   }
   // Several pictures came with the owner's message and the call draws from pictures: do the owner's words tell which? One yes/no to
@@ -499,7 +499,7 @@ export async function generateImageTool(deps: { pictures: Pictures | null | unde
       const tells = await tellsWhich(deps.judge, sent, draw.ownerText, signal);
       p.log.info({ metric: "image_which", tells: tells === null ? "unjudged" : tells }, "pictures: a message with several pictures was checked for which is meant");
       if (tells === false) return { output: { note: IMAGE_ASK_WHICH } };
-      if (tells === null) return { output: { note: IMAGE_LOOK_AGAIN } };
+      if (tells === null) return { output: { note: IMAGE_LOOK_AGAIN }, retryDrawing: true };
     }
   }
   // In a group, what others said just before must not reach the picture unless the owner asked for it: one yes/no to the judgement
@@ -509,7 +509,7 @@ export async function generateImageTool(deps: { pictures: Pictures | null | unde
     const others = await othersSaid(deps.db, scope, draw.triggerSeq);
     if (others.length > 0 && (await carriesOthers(deps.judge, draw.ownerText, others, prompt, signal))) {
       p.log.info({ metric: "image_others_words" }, "pictures: a description carrying what others in the group asked for was not sent");
-      return { output: { note: IMAGE_OTHERS_WORDS } };
+      return { output: { note: IMAGE_OTHERS_WORDS }, retryDrawing: true };
     }
   }
   // The pictures the call is about, checked and read before anything is reserved: one that cannot be used ends the call here.

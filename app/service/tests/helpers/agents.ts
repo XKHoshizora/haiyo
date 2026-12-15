@@ -44,7 +44,7 @@ export const SITE_ENV = {
       contextTokens: 200000,
       vision: true,
       pdf: true,
-      reasoning: ["low", "medium"],
+      reasoning: ["none", "low", "medium"],
     },
   ]),
 } as const;

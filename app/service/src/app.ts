@@ -70,6 +70,7 @@ import { registerPrincipalRoutes } from "./principals/routes.ts";
 import { createJudge, type Judge } from "./judge/client.ts";
 import { createMailSender, RESEND_API_URL, type MailSender } from "./auth/mail-sender.ts";
 import { createModelGateway, type ModelGateway } from "./models/gateway.ts";
+import { markEffortRefused } from "./providers/store.ts";
 import { registerModelRoutes } from "./models/routes.ts";
 import { registerCatalogRefresh } from "./providers/catalog-refresh.ts";
 import { guardedFetch } from "./providers/guard.ts";
@@ -96,7 +97,7 @@ import { appOriginCheck } from "./origin.ts";
 import { applyConnectTuning } from "./net-tuning.ts";
 import { createSiteKeyTester, type SiteKeyTester } from "./site-key-test.ts";
 import { createSiteKeys, keyNow, MAIL_KEY_VARIABLE, siteKey, useVariableKey, type SiteKeys, type WithSiteKeys } from "./site-keys.ts";
-import { publishSiteModels } from "./site-models.ts";
+import { markSiteEffortRefused, publishSiteModels } from "./site-models.ts";
 import { createSlots, type Slots } from "./slots.ts";
 import type { Hub } from "./sync/hub.ts";
 import { registerSync } from "./sync/routes.ts";
@@ -656,7 +657,16 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     uploads: overrides.uploads ?? createUploadSlots(),
     searches: overrides.searches ?? createSlots(MAX_CONCURRENT_SEARCHES, MAX_SEARCHES_IN_FLIGHT),
     providerProbe,
-    models: overrides.models ?? createModelGateway({ ...insecureLocal, calls: providerCalls, ceilingMs: gatewayCeilingMs(config) }),
+    models: overrides.models ?? createModelGateway({
+      ...insecureLocal,
+      calls: providerCalls,
+      ceilingMs: gatewayCeilingMs(config),
+      async rememberEffort(call) {
+        const provider = call.provider;
+        if (provider) await db.tx((t) => markEffortRefused(t, provider.ownerId, provider.providerId, call));
+        else await markSiteEffortRefused(db, config, call);
+      },
+    }),
     siteKeys,
     testSiteKey:
       overrides.testSiteKey ??

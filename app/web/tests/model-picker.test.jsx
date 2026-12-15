@@ -307,7 +307,7 @@ describe("the model picker", () => {
     expect(noneChecked()).toBe(true);
     await key(search(), "Escape");
     // Its own levels: 思考程度 offers what it lists, the saved one shown.
-    expect(optionsOf(inMain().getByLabelText("思考程度")).map(([, text]) => text)).toEqual(["不思考", "低", "高"]);
+    expect(optionsOf(inMain().getByLabelText("思考程度")).map(([, text]) => text)).toEqual(["低", "高"]);
     // 帮我起草 on it, naming the Agent whose form asks.
     const draft = inMain().getByRole("button", { name: "帮我起草" });
     expect(draft.disabled).toBe(false);
@@ -690,6 +690,13 @@ describe("one provider, several interfaces", () => {
     return providers[0].models.find((m) => m.name === name).levels;
   };
   const levelOptions = () => optionsOf(inMain().getByLabelText("思考程度")).map(([, text]) => text);
+
+  it("the same catalogue list offers off until that model refuses it on the chosen interface", () => {
+    const model = (name, fields) => reasoning(name, { via: "openai_responses", reasoningLevels: undefined, reportedLevels: ["low", "high"], ...fields });
+    const provider = relay([model("a", { offRefused: true }), model("b")]);
+    expect(levelsOf(provider, "a")).toEqual(["low", "high"]);
+    expect(levelsOf(provider, "b")).toEqual(["none", "low", "high"]);
+  });
   const OFF = "供应商说明这个模型要通过 OpenAI Responses 使用，但这个供应商没有启用它。请在“各接口地址”里勾选它，或在这个模型的“高级”里选一个接口。";
   const CHANGED = "接口地址改过以后还没有重新同步，不知道这个模型该走哪个接口。请点“同步模型”，或在这个模型的“高级”里选一个接口。";
   const RELAY = "我的中转站";

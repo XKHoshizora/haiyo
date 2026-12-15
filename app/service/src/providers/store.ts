@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { lockAccount } from "../accounts/store.ts";
-import { PROTOCOLS, type Protocol } from "../config.ts";
+import { PROTOCOLS, REASONING_LEVELS, type Protocol } from "../config.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound, type ErrorDetails } from "../errors.ts";
 import { forgetProviderRatios } from "../metering/tokens.ts";
@@ -36,6 +36,9 @@ export { MODEL_LEVELS, modelLevels, type ModelLevel } from "./levels.ts";
 /** What was learned of a model on one interface (design 2026-12-04 §8): whether its replies there could use tools. */
 export interface LearnedOn {
   tools?: boolean;
+  /** Values actually refused here. A compatible endpoint at another path can serve the same
+   * model quite differently, so even the same interface at a new address starts afresh. */
+  efforts?: { baseUrl: string; values: ModelLevel[] };
   /** The last conclusive answer for this model here. A temporary failure can neither grant nor revoke one. */
   reply?: RouteObservation;
   refused?: RouteObservation;
@@ -90,7 +93,12 @@ const storedSource = z.strictObject({
 });
 const observation = z.strictObject({ baseUrl: z.string(), keyStamp: z.string(), at: z.iso.datetime() });
 type RouteObservation = z.infer<typeof observation>;
-const learnedOn = z.strictObject({ tools: z.boolean().optional(), reply: observation.optional(), refused: observation.optional() });
+const learnedOn = z.strictObject({
+  tools: z.boolean().optional(),
+  efforts: z.strictObject({ baseUrl: z.string(), values: modelLevels }).optional(),
+  reply: observation.optional(),
+  refused: observation.optional(),
+});
 const storedModel = z
   .strictObject({
     name: modelName,
@@ -134,7 +142,7 @@ function learnedOf(raw: Partial<Record<Protocol, LearnedOn | undefined>>): Provi
   const out: Partial<Record<Protocol, LearnedOn>> = {};
   for (const protocol of ENDPOINT_ORDER) {
     const on = raw[protocol];
-    if (on && (on.tools !== undefined || on.reply || on.refused)) out[protocol] = withoutUndefined({ ...on });
+    if (on && (on.tools !== undefined || on.efforts || on.reply || on.refused)) out[protocol] = withoutUndefined({ ...on });
   }
   return Object.keys(out).length === 0 ? undefined : out;
 }
@@ -299,7 +307,10 @@ function mergeModel(given: ModelPatch, stored: ProviderModel | undefined): Provi
     pdf: given.pdf,
     reasoning: given.reasoning,
     contextTokens: given.contextTokens,
-    reasoningLevels: given.reasoningLevels,
+    // Older pickers could send only positive levels. An edit in one must not erase explicit
+    // evidence that off is supported. Clearing the override altogether still restores automatic.
+    reasoningLevels: given.reasoningLevels && stored?.reasoningLevels?.includes("none") && !given.reasoningLevels.includes("none")
+      ? ["none", ...given.reasoningLevels] : given.reasoningLevels,
     // A model given without `tools` keeps what its owner said before.
     tools: given.tools ?? stored?.tools,
     ...choice,
@@ -818,6 +829,7 @@ function validObservations(model: ProviderModel, endpoints: readonly EndpointRow
     const baseUrl = endpoints.find((e) => e.protocol === protocol)?.baseUrl;
     const valid = (value?: RouteObservation) => value && value.baseUrl === baseUrl && (stamp === undefined || value.keyStamp === stamp);
     const kept: LearnedOn = on.tools === undefined ? {} : { tools: on.tools };
+    if (on.efforts && on.efforts.baseUrl === baseUrl) kept.efforts = on.efforts;
     if (valid(on.refused)) kept.refused = on.refused!;
     else if (valid(on.reply)) kept.reply = on.reply!;
     if (Object.keys(kept).length > 0) learned[protocol] = kept;
@@ -863,11 +875,39 @@ export async function markRouteResult(
   // kept is when this was first found, and only a change of what is known is written.
   const same = on?.[result];
   if (same && same.baseUrl === baseUrl && same.keyStamp === keyStamp) return false;
-  const next = { tools: on?.tools, [result]: { baseUrl, keyStamp, at } };
+  const next = { tools: on?.tools, efforts: on?.efforts, [result]: { baseUrl, keyStamp, at } };
   const entry = stored[i];
   stored[i] = { ...entry, learned: { ...entry.learned, [protocol]: next } };
   await t.query("update providers set models = $2::jsonb where id = $1", [providerId, JSON.stringify(stored)]);
   return true;
+}
+
+/**
+ * The same row lock as markRouteResult. A provider edit can finish while the retry is in flight,
+ * or two calls can learn different things together. Check the address after waiting and add just
+ * this value to what is there now. The rest of the list, and the owner's choices, stay as stored.
+ */
+export async function markEffortRefused(
+  t: Tx,
+  ownerId: string,
+  providerId: string,
+  call: { model: string; protocol: Protocol; baseUrl: string; reasoning: ModelLevel },
+): Promise<void> {
+  const { model, protocol, baseUrl, reasoning } = call;
+  const { rows } = await t.query<{ models: unknown }>("select models from providers where id = $1 and owner_id = $2 for no key update", [providerId, ownerId]);
+  const stored = rows[0]?.models;
+  if (!Array.isArray(stored)) return;
+  const current = await readOwned(t, ownerId, providerId);
+  if (current?.endpoints.find((e) => e.protocol === protocol)?.baseUrl !== baseUrl) return;
+  const i = stored.findIndex((entry) => storedModel.safeParse(entry).data?.name === model);
+  if (i < 0) return;
+  const on = current.models.find((m) => m.name === model)?.learned?.[protocol];
+  const before = on?.efforts?.values ?? [];
+  if (before.includes(reasoning)) return;
+  const efforts = { baseUrl, values: REASONING_LEVELS.filter((level) => level === reasoning || before.includes(level)) };
+  const entry = stored[i];
+  stored[i] = { ...entry, learned: { ...entry.learned, [protocol]: { ...on, efforts } } };
+  await t.query("update providers set models = $2::jsonb where id = $1", [providerId, JSON.stringify(stored)]);
 }
 
 /**

@@ -144,7 +144,7 @@ describe("providers: the other actions", () => {
           entry("text-embedding-3", { chat: false }),
           entry("loose"),
           // Only a whole positive context, and the known levels in order, are kept.
-          entry("odd-levels", { known: true, label: "Odd", reasoning: true, reasoningLevels: ["low", "max"] }),
+          entry("odd-levels", { known: true, label: "Odd", reasoning: true, reasoningLevels: ["none", "low", "max"] }),
         ],
       },
     });

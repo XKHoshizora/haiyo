@@ -192,8 +192,8 @@ function useRunClock(runId, text) {
  * when the box first showed, once it had been drawing PICTURE_BOX_AFTER_MS (a quick refusal never shows one), with the reply's `since`
  * (where it began) to know its reply by; `madeAt` — when the run first said `picture` (the picture is stored, the reply not posted
  * yet): from then on the box keeps its place, whatever the run says next, until the bubble gives way to the stored reply, whose picture
- * lands in it (ChatView, `arrivingPicture`); `leftAt` — when the drawing ended without it (the run's push says no tool runs: no picture
- * was stored): the box stays, its loader failed (`failed`: its dots fall back, 没画成 — the owner's decision of 2026-12-08), until the
+ * lands in it (ChatView, `arrivingPicture`); `leftAt` — when the drawing explicitly ended without it (`picture_failed`):
+ * the box stays, its loader failed (`failed`: its dots fall back, 创作失败 — the owner's wording of 2026-12-15), until the
  * bubble gives way to the stored reply, which carries the failed card in its place (`pictureFailed`; ChatView hands the loader over). A
  * bubble made again later shows the box failed from the start. `activity`: the run's (null while the bubble finishes). `line`: the
  * drawing's stage (`pictureStageLine`), only while it draws — none once it is made or failed (the bubble's own 正在回复… says what
@@ -210,8 +210,11 @@ export function usePictureWait(key, since, activity) {
     clock.boxAt = now;
     clock.since = typeof since === "number" ? since : null;
   }
-  if (key !== null && activity === "picture" && clock.madeAt === null && clock.leftAt === null) clock.madeAt = now;
-  if (key !== null && !drawing && clock.madeAt === null && clock.boxAt !== null && clock.leftAt === null) clock.leftAt = now;
+  // A reconnect drops activity, and a render may miss a push altogether. Neither tells how the call ended.
+  // Wait for its result or the stored reply's own card. Another attempt in this reply can still succeed.
+  if (key !== null && (drawing || activity === "picture")) clock.leftAt = null;
+  if (key !== null && activity === "picture" && clock.madeAt === null) clock.madeAt = now;
+  if (activity === "picture_failed" && clock.madeAt === null && clock.boxAt !== null && clock.leftAt === null) clock.leftAt = now;
   const failed = clock.leftAt !== null;
   const shown = clock.boxAt !== null;
   const elapsed = drawing ? now - clock.drawFrom : 0;

@@ -12,7 +12,7 @@ import { OWN_KEY_NOMINAL_MICRO, othersReplyCeilingMicro } from "../metering/othe
 import { abilitiesOf, abilitiesView, modelHints, type Abilities } from "../providers/hints.ts";
 import { requirePrincipal } from "../session.ts";
 import { onShelf } from "../site-models.ts";
-import { providerDefaultContext, sendableLevels, siteAudio } from "./resolve.ts";
+import { providerDefaultContext, siteAudio, siteLevels } from "./resolve.ts";
 
 const { reportedTools: _reportedTools, ...siteMediaView } = abilitiesView;
 
@@ -26,7 +26,7 @@ const siteModelView = z.object({
   contextTokens: z.number(),
   tools: z.boolean(),
   /**
-   * For each level it runs at (`none` and `reasoning`), about the most one reply to somebody other than the Agent's owner can cost
+   * For each level it runs at, about the most one reply to somebody other than the Agent's owner can cost
    * there, in points (`aboutPoints` of metering/others.ts `othersReplyCeilingMicro`): the hint under the two levels for others.
    */
   othersCeiling: z.record(z.string(), z.string()),
@@ -130,10 +130,10 @@ export function registerModelRoutes(app: FastifyInstance): void {
         vision: m.vision,
         pdf: m.pdf,
         // (The levels it can run at: a level its protocol sends as another is listed as that one. models/resolve.ts `sendableLevels`.)
-        reasoning: sendableLevels(m.protocol, m.reasoning).filter((level) => level !== "none"),
+        reasoning: m.reasoning.length === 0 ? [] : siteLevels(m),
         contextTokens: m.contextTokens,
         tools: m.tools,
-        othersCeiling: Object.fromEntries(sendableLevels(m.protocol, m.reasoning).map((level) => [level, aboutPoints(othersReplyCeilingMicro(config, m, level))])),
+        othersCeiling: Object.fromEntries(siteLevels(m).map((level) => [level, aboutPoints(othersReplyCeilingMicro(config, m, level))])),
         ...siteMedia(m),
       });
       return {

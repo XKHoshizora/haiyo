@@ -925,12 +925,26 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     /** What the tools that ran looked up, for the reply's message. */
     const looked = new LookedUp();
     /**
-     * What the reply's status says now: the kind of the tool that is running, or nothing — or `picture` once a picture is stored, which
-     * nothing quiets: it stays until the reply ends or another tool's kind replaces it (the reader keeps the picture's place).
+     * What the reply's status says now: the kind of the tool that is running, or nothing — or the result of a
+     * drawing. That stays until the reply ends or another tool's kind replaces it (the reader keeps its place).
      */
     let shown: Activity | null = null;
+    // A drawing can span several model calls. A check can ask for new words, and a call already
+    // abandoned can still store its picture while the model goes on. Count the calls still able to
+    // do that, including one running now: the last failure decides, but any picture wins at once.
+    let drawing = 0;
+    let rewriting = false;
+    let watching = true;
+    const drawn = (outcome: ToolOutcome | null): void => {
+      drawing--;
+      if (!watching || shown === "picture") return;
+      rewriting = outcome?.carries !== true && (rewriting || outcome?.retryDrawing === true);
+      if (outcome?.carries !== true && (drawing > 0 || rewriting)) return;
+      shown = outcome?.carries === true ? "picture" : "picture_failed";
+      port.activity(run, shown);
+    };
     const quiet = (): void => {
-      if (shown === null || shown === "picture") return;
+      if (shown === null || shown === "image" || shown === "picture" || shown === "picture_failed") return;
       shown = null;
       port.activity(run, null);
     };
@@ -1136,14 +1150,26 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
             // no kind shows nothing.
             const kind = Object.hasOwn(bounds.kinds, toolCall.name) ? bounds.kinds[toolCall.name] : undefined;
             if (kind === undefined) quiet();
-            else if (kind !== shown) {
+            else if (kind !== shown && shown !== "image") {
               shown = kind;
               port.activity(run, kind);
             }
-            if (diagnostics && kind === "image") diagnostics.drawing = "invoked";
+            if (kind === "image") {
+              if (diagnostics) diagnostics.drawing = "invoked";
+              drawing++;
+              rewriting = false;
+            }
             invoked.add(toolCall.name);
             const ran = await runTool(run, toolCall, shutdown, patient ? Math.min(deadline, ceiling) : deadline, kind === "image", { usage: meter.usage(), estimated: meter.estimated() });
-            if (ran.abandoned) abandoned.push({ tool: toolCall.name, settled: ran.abandoned });
+            if (ran.abandoned) {
+              // Observe settlement now. Waiting for the final join below could leave a failed
+              // drawing spinning for all the time the next model call takes to answer.
+              const settled = ran.abandoned.then((outcome) => {
+                drawn(outcome);
+                return outcome;
+              });
+              abandoned.push({ tool: toolCall.name, settled });
+            } else if (kind === "image") drawn(ran.outcome);
             if (ran.interrupted !== null) {
               cut = ran.interrupted;
               break;
@@ -1153,12 +1179,6 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
               output = { error: UNUSABLE };
             } else {
               carry(ran.outcome);
-              // The picture's call ended with a picture stored: the status says so (`picture`) in place of the quiet the next call
-              // would bring — the frame it replaces, so a reply that draws is told as many frames as before.
-              if (ran.outcome.carries === true && kind === "image" && shown !== "picture") {
-                shown = "picture";
-                port.activity(run, "picture");
-              }
               const framing = estimateTokens(JSON.stringify({ id: toolCall.id, name: toolCall.name, output: "" }), toolRatio);
               try {
                 output = cutResult(ran.outcome.output, Math.min(limits.resultMaxWeight, weightWithin(Math.max(0, left - framing), toolRatio)));
@@ -1253,6 +1273,10 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       }
       if (outcome !== null) carry(outcome);
     }
+    // Nothing settling after the grace may publish into a run that has ended. If the model
+    // stopped at a request to rewrite, only now do we know there will be no further attempt.
+    watching = false;
+    if (rewriting && drawing === 0) port.activity(run, "picture_failed");
     quiet();
     log.info({ metric: "tool_rounds", runId: run.id, ...tally, final: forced !== null }, "agent run: its tool rounds");
     // A card that came bare is asked once more for its words, with no tools (`withOwnWords`).

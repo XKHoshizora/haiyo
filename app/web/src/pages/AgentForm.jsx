@@ -492,7 +492,7 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
   // longer offered otherwise has none listed here, and its entry in the picker carries the Agent's own saved level only so that it can be
   // kept, which says nothing of what the model lists.
   const known = Boolean(choice) && (!choice.stale || choice.kept === true);
-  const thinks = !external && known && levels.length > 1;
+  const thinks = !external && known && levels.some((level) => level !== "none");
 
   // 主动参与群聊 is offered (and sent) only while the site has a judgement model; its level and amount only while it is on.
   // Without one, an Agent that has it on still shows the switch alone, saying why, so that it can be turned off: never on.
@@ -977,7 +977,7 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
           </div>
           <div className="form-col">
             <SettingsCard title={CARD_TITLES.reply} summary={summaries.reply} collapsible={phone} startOpen={cardsOpen}>
-              {!external && choice && levels.length > 1 && (
+              {!external && choice && levels.some((level) => level !== "none") && (
                 <Field label="思考程度" hint="思考越多，回复越慢，用量也越多。">
                   <Select
                     value={reasoning}

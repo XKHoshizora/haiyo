@@ -24,25 +24,28 @@ export const levelLabel = (level) => LEVELS.find(([id]) => id === level)?.[1] ??
 
 /**
  * An Agent's effective level on a model that lists `levels`: `wanted` (its saved level) when listed, else the nearest listed
- * level below it, 不思考 when none is. The service's rule (app/service/src/models/resolve.ts `callLevel`: what a reply runs at),
+ * level below it, or the lowest when all of them are higher. The service's rule (app/service/src/models/resolve.ts `callLevel`: what a reply runs at),
  * said once here for everything that shows or carries a level: the Agent's page, its form, and a model switched in a chat.
  */
 export function effectiveLevel(levels, wanted) {
-  for (let i = ALL_LEVELS.indexOf(wanted); i > 0; i -= 1) if (levels.includes(ALL_LEVELS[i])) return ALL_LEVELS[i];
-  return "none";
+  for (let i = ALL_LEVELS.indexOf(wanted); i >= 0; i -= 1) if (levels.includes(ALL_LEVELS[i])) return ALL_LEVELS[i];
+  return ALL_LEVELS.find((level) => levels.includes(level)) ?? "none";
 }
 
 /**
- * The levels a provider model on `protocol` that lists `listed` can RUN at, 不思考 first: each listed level as its protocol sends it,
+ * The levels a provider model on `protocol` that lists `listed` can RUN at: each listed level as its protocol sends it,
  * once. Gemini has no 最高 (it is sent as 很高), so there the top offered and shown is 很高; Chat Completions takes 最高 (OpenAI's
  * `reasoning_effort: max`) from a model that lists it. The service's rule (app/service/src/models/resolve.ts `sentLevel`,
  * `sendableLevels`; a site model's list arrives already so from `GET /api/models`): nothing here offers or shows a level no reply is
  * made at. For a provider model `protocol` is the interface it is called through (`via`), which is not always the provider's first one.
  */
 const NO_MAX = ["gemini"];
-export function sendableLevels(protocol, listed) {
+export function sendableLevels(protocol, listed, offRefused = false) {
   const sent = listed.map((level) => (level === "max" && NO_MAX.includes(protocol) ? "xhigh" : level));
-  return ALL_LEVELS.filter((l) => l === "none" || sent.includes(l));
+  // Older catalogues and provider editors dropped off from every list. Only a refusal on
+  // this model's current interface tells us the Agent has to think, even at its lowest level.
+  const positive = ALL_LEVELS.filter((l) => l !== "none" && sent.includes(l));
+  return offRefused && positive.length ? positive : ["none", ...positive];
 }
 
 /**
@@ -96,7 +99,7 @@ export function agentLevel(state, agent, wanted = agent.reasoning) {
   return levels ? effectiveLevel(levels, wanted) : wanted;
 }
 
-/** The levels an Agent's model lists, as far as this client holds them (`none` first); null while that is not known — its model is not held, or no enabled interface serves it, so that no interface's limits decide the level it shows. */
+/** The levels an Agent's model lists, as far as this client holds them; null while that is not known — its model is not held, or no enabled interface serves it, so that no interface's limits decide the level it shows. */
 export function agentLevels(state, agent) {
   const { site, offShelf, providers } = modelChoices(state);
   const key = modelKey(agent.model);
@@ -111,7 +114,7 @@ export function agentLevels(state, agent) {
  */
 export function agentThinks(state, agent) {
   const levels = agentLevels(state, agent);
-  if (levels) return levels.length > 1;
+  if (levels) return levels.some((level) => level !== "none");
   const model = agent.model?.source === "provider" ? state.providers[agent.model.providerId]?.models.find((m) => m.name === agent.model.model) : null;
   return Boolean(model && providerAbilities(model).reasoning && modelUnavailableText(model.unavailable, model.declared));
 }
@@ -123,7 +126,7 @@ const lower = (text) => String(text ?? "").toLowerCase();
 
 /**
  * What can be chosen now: the site's models and each of my providers with its models. Each choice is
- * `{key, model, label, paid, levels, usable}`: `levels` the reasoning levels it allows (`none` first; null for a model that is
+ * `{key, model, label, paid, levels, usable}`: `levels` the reasoning levels it allows (null for a model that is
  * called through no interface, whose levels are not known); a provider model whose
  * context is not larger than the output limit its calls get cannot be used (the service refuses it), nor can one that no
  * interface the provider has enabled serves (design 2026-12-04 §3: `unavailable`). For the picker's
@@ -150,7 +153,7 @@ export function modelChoices(state) {
       marks,
       terms: [lower(name), lower(m.id)],
       paid,
-      levels: ALL_LEVELS.filter((l) => l === "none" || m.reasoning.includes(l)),
+      levels: m.reasoning.length ? m.reasoning : ["none"],
       // The most one reply to someone else can cost at each level it runs (the service's, for the hint under the levels for others).
       othersCeiling: m.othersCeiling ?? null,
       usable: true,
@@ -175,7 +178,7 @@ export function modelChoices(state) {
       // has no level to speak of, so its Agent still shows the level it was saved with.
       const abilities = providerAbilities(m);
       const listed = m.reasoningLevels ?? m.reportedLevels ?? unlistedLevels(via);
-      const levels = why ? null : !abilities.reasoning ? ["none"] : sendableLevels(via, listed);
+      const levels = why ? null : !abilities.reasoning ? ["none"] : sendableLevels(via, listed, m.offRefused);
       // 工具 by the table's one rule (src/ui/ModelMarks.jsx): the owner's own setting, else what was learned on the interface
       // it is called through (what a migrated model's `tools` became: §1), else what the catalogue reports.
       const marks = abilityMarks({ ...reportedOf(m), ...abilities, tools: m.tools ?? m.learnedTools });

@@ -27,7 +27,7 @@ describe("GET /api/models", () => {
           tier: "paid",
           vision: true,
           pdf: true,
-          reasoning: ["low", "medium"],
+          reasoning: ["none", "low", "medium"],
           contextTokens: 200000,
           tools: true,
           // About the most one reply to somebody else can cost at each level it can run at (shown under the two levels for others).
@@ -88,7 +88,7 @@ describe("GET /api/models", () => {
         { ...base, id: hears.id, tools: true, ...silent },
         { ...base, id: "silent", tools: true, ...silent },
         { ...base, id: "unverified", tier: "paid", tools: true, ...silent },
-        { id: films.id, label: "Thinker", tier: "paid", vision: true, pdf: true, reasoning: ["low", "medium"], contextTokens: 200000, tools: true, ...mediaIn(films) },
+        { id: films.id, label: "Thinker", tier: "paid", vision: true, pdf: true, reasoning: ["none", "low", "medium"], contextTokens: 200000, tools: true, ...mediaIn(films) },
         { ...base, id: "painter", tools: true, ...mediaIn(paints) },
         // What its configuration says stays the operator's: vision, pdf, reasoning and tools are never the catalogue's.
         { ...base, id: "audio-video-wording", tools: false },

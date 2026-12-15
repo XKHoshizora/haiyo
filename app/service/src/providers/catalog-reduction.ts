@@ -28,8 +28,8 @@ export interface CatalogProvider {
 
 export const MODELS_URL = "https://models.dev/models.json";
 export const API_URL = "https://models.dev/api.json";
-/** Our own thinking levels above `none`, in order (src/config.ts `REASONING_LEVELS`). */
-export const LEVELS = ["low", "medium", "high", "xhigh", "max"];
+/** Keep an explicit off switch. Dropping it would make a model that accepts none indistinguishable from one that refuses it. */
+export const LEVELS = ["none", "low", "medium", "high", "xhigh", "max"];
 /**
  * The catalogue's `type` of models that do not chat. Their modalities alone would not say so: an embedding model or a
  * reranker takes text and answers "text" (numbers), and a realtime model talks over its own socket API.
