@@ -426,7 +426,7 @@ export interface AgentPort {
    * the worker posts what the reply wrote. A provider's model holds nothing: "ok", or "final" once a budget of its lane
    * is reached.
    */
-  extend(run: RunTicket, spent: Usage | null, estimated: Estimated, nextInputTokens: number): Promise<"ok" | "final" | "stop">;
+  extend(run: RunTicket, spent: Usage | null, estimated: Estimated, nextInputTokens: number, draft?: "redraft"): Promise<"ok" | "final" | "stop">;
   /**
    * What the reply's tools are doing, for its status line: as a tool starts, its kind (`ToolRun.kinds`; told again only
    * when it changes); null as soon as the model is called again, a tool with no kind starts, or the reply ends while one

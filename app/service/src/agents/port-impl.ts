@@ -4790,7 +4790,7 @@ export class DbAgentPort implements AgentPort {
    * the account's lock except on the friend share: it raises no hold, and a search is decided under the lock at its pre-hold) — its rounds and its context bound it
    * otherwise, in the worker.
    */
-  async extend(run: RunTicket, spent: Usage | null, estimated: Estimated, nextInputTokens: number): Promise<"ok" | "final" | "stop"> {
+  async extend(run: RunTicket, spent: Usage | null, estimated: Estimated, nextInputTokens: number, draft?: "redraft"): Promise<"ok" | "final" | "stop"> {
     assertCount("extend: estimated.inputChars", estimated.inputChars);
     assertCount("extend: estimated.outputChars", estimated.outputChars);
     assertCount("extend: nextInputTokens", nextInputTokens);
@@ -4798,7 +4798,9 @@ export class DbAgentPort implements AgentPort {
     // handed a result of it — of a tool run here, or one the worker made itself (a malformed call's error, a repeat's or a cap's note) —
     // so it counts for `ask_agent`'s "after a tool result of an earlier round" (fix round 1, ruling h), whatever went through `tool`.
     const flags = this.flags.get(run.id);
-    if (flags) flags.roundsWithResults += 1;
+    // Discarding a draft costs a call but gives the model no new tool results. Counting it as a round would make
+    // a first ask_agent call too late and change what the reply can do with a web result.
+    if (flags && draft !== "redraft") flags.roundsWithResults += 1;
     const money = flags?.money;
     // A run this process did not begin: nothing more is called for it.
     if (!money) return "stop";
