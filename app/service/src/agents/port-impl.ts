@@ -25,6 +25,7 @@ import { correctedEstimate, estimateTokens, holdTokens, planRatio, ratioKey, rea
 import { freshRefs, loadNotes, type ShownNote } from "../memory/passage.ts";
 import { count } from "../memory/stats.ts";
 import { markRead, type ReadEvents } from "../messages/read.ts";
+import { withoutAudio } from "../models/gateway.ts";
 import type { ToolCall, ToolSpec } from "../models/gateway.ts";
 import { halfWindow, KeyOriginError, ReplyWindows, resolveForRun, routeOf, type Resolved, type ResolvedRun } from "../models/resolve.ts";
 import { diagnosticsOf, writeDiagnostics, type RunDiagnostics } from "./diagnostics.ts";
@@ -72,7 +73,7 @@ import { settleWaitingRun } from "./external/waiting.ts";
 // An errand's answer refused at admission by its asker's numbers (`askerAdmissible`; plan B6a): ONE class, thrown by `askerHook` (in-site)
 // and by `admitExternal` (external) alike.
 import { AskerRefused } from "../errands/limits.ts";
-import { addRead, contextBudget, holdsNewest, minimalTokens, partText, partTokens, withReads, type ContextEntry, type FileReads } from "./runtime/context.ts";
+import { addRead, filesOf, contextBudget, holdsNewest, minimalTokens, partText, partTokens, withReads, type ContextEntry, type FileReads } from "./runtime/context.ts";
 import type { Pictures } from "../images/pipeline.ts";
 import { closeOfRun, retirePictures, storedOfRun } from "../images/records.ts";
 import { GENERATE_IMAGE, answeringLook, imageSpec, pictureWithheldText, type DrawScope, type PictureNote } from "./tools/image.ts";
@@ -437,6 +438,17 @@ const levelOf = (agent: AgentRow, lane: Lane, forOthers: boolean): AgentRow["rea
 
 // An admitted owner answer still belongs to the room's keeper. A provider can replan it and a restart
 // can find it in the owner lane. Neither may send it through visitor access or an ordinary automatic retry.
+/** The lane alone includes the owner's calls in groups. The conversation alone includes errand
+ * reports. Both the private activity tools and audio require the actual owner asking here. */
+export function ownerTurn(
+  inSite: boolean, place: Place, ownerId: string,
+  state: Pick<RunState, "lane" | "caller_id" | "triggered_by" | "call_seqs" | "greets" | "confirms" | "told" | "group_turn" | "errand_id">,
+): boolean {
+  return inSite && place === "own" && state.lane === "own" && state.caller_id === ownerId &&
+    state.triggered_by === "human" && (state.call_seqs?.length ?? 0) > 0 && !state.greets && !state.confirms &&
+    !state.told && !state.group_turn && state.errand_id === null;
+}
+
 const keeperTurn = (s: RunState) => s.social && s.caller_id === null && s.errand_id === null && (s.lane === "proactive" || s.group_turn);
 
 /** Why `postAsAgent` refuses a run's reply (409): the Agent's state, or what interrupted the run. */
@@ -739,6 +751,7 @@ interface RunFlags {
    * keep nothing).
    */
   filesRead: Map<string, FileReads> | null;
+  audioOmitted?: true;
   /** The first characters the context showed of each file whose text it cut (`BuiltContext.shownChars`), counted with `filesRead`. */
   shownChars?: ReadonlyMap<string, number>;
   /**
@@ -2365,9 +2378,7 @@ export class DbAgentPort implements AgentPort {
       // "own" is also the lane for an owner's call in a group and the place of an errand report. Authorise
       // BOTH the passage and the tool here on the locked run, before reading anything. The external planner
       // shares this function and supplies no site window. A greeting, a confirmation and a draft have no asker.
-      const activity = inSite && place === "own" && state.lane === "own" && state.caller_id === agent.ownerId &&
-        state.triggered_by === "human" && (state.call_seqs?.length ?? 0) > 0 && !state.greets && !state.confirms &&
-        !state.told && !state.group_turn && state.errand_id === null;
+      const activity = ownerTurn(inSite, place, agent.ownerId, state);
       const remarks = this.remarksOn && place === "own";
       const readRecent = activity && flagsOf().recent === undefined;
       const column = readRecent ? (remarks ? recentSql("$4", "$2") : recentSql("$2", "$3")) : "";
@@ -2556,6 +2567,7 @@ export class DbAgentPort implements AgentPort {
         conversationId: run.conversationId,
         coversSeq: covers,
         group: cap,
+        ...(activity ? { ownerTurn: true as const } : {}),
         skipSummary,
         planRatio: planned,
         summary,
@@ -2823,6 +2835,11 @@ export class DbAgentPort implements AgentPort {
     const withoutTools = first.withoutTools === null ? null : loaded.history
       ? historySystem(loaded.history, withAlbumNote(first.withoutTools, context.albums), false).text
       : albumNoted(first.withoutTools.text, context.albums);
+    // The plan and every check of spare room use window tokens. Admission, the no-usage estimate
+    // and every extension (including the last call with tools) reserve the same clips at their
+    // billable rate. Apply the difference after correcting text so the learned ratio never scales it.
+    const extra = context.messages.reduce((n, m) => m.parts.reduce((sum, p) => sum + (p.type === "audio" ? p.billableTokens - p.windowTokens : 0), n), 0);
+    const billableFixed = context.fixedTokens + extra;
     const preparedFor = (proposes: boolean, acknowledged: boolean): Prepared => ({
       call: {
         ...resolved.call,
@@ -2831,11 +2848,11 @@ export class DbAgentPort implements AgentPort {
         messages: context.messages,
         reasoning: resolved.reasoning,
       },
-      inputChars: correctedEstimate(context.inputTokensEstimate, context.fixedTokens, ratio),
+      inputChars: correctedEstimate(context.inputTokensEstimate, context.fixedTokens, ratio) + extra,
       tools,
       // A reply that may carry a proposal's card (persona.ts `mayPropose`, the one check; fix round, review #3): its card never comes
       // bare (worker.ts `withOwnWords`). Never a greeting's, a confirmation's or an errand run's.
-      ...(proposes ? { ownWords: { contextTokens: resolved.contextTokens, fixedTokens: context.fixedTokens } } : {}),
+      ...(proposes ? { ownWords: { contextTokens: resolved.contextTokens, fixedTokens: billableFixed } } : {}),
       toolRun:
         offer === null || tools.length === 0
           ? null
@@ -2846,7 +2863,7 @@ export class DbAgentPort implements AgentPort {
               ...(offer.repeatsToTool ? { repeatsToTool: offer.repeatsToTool } : {}),
               acknowledged,
               contextTokens: resolved.contextTokens,
-              fixedTokens: context.fixedTokens,
+              fixedTokens: billableFixed,
               ratio,
               planRatio: planned,
               planned: correctedEstimate(context.inputTokensEstimate, context.fixedTokens, planned),
@@ -2929,13 +2946,13 @@ export class DbAgentPort implements AgentPort {
       const texts = [context.system.text, ...messageTexts];
       const held =
         tools.length === 0
-          ? holdTokens(texts, resolved.contextTokens, resolved.call.maxOutputTokens) + context.fixedTokens
-          : holdTokens([...texts, JSON.stringify(tools)], resolved.contextTokens, resolved.call.maxOutputTokens) + TOOL_PREAMBLE_TOKENS + context.fixedTokens;
+          ? holdTokens(texts, resolved.contextTokens, resolved.call.maxOutputTokens) + billableFixed
+          : holdTokens([...texts, JSON.stringify(tools)], resolved.contextTokens, resolved.call.maxOutputTokens) + TOOL_PREAMBLE_TOKENS + billableFixed;
       // On the free allowance a reply offered tools holds room for its last call too (admit.ts): what a last call after one
       // more round can cost — this call's input bound and what one round can add (`roomGrowth`), never more than one call
       // of its model can carry (its context beside its output limit, what providers add around tool definitions, its images
       // and PDFs) — and its whole output. Renewed a round at a time (`extend`).
-      const roomCapTokens = Math.max(0, resolved.contextTokens - resolved.call.maxOutputTokens) + TOOL_PREAMBLE_TOKENS + context.fixedTokens;
+      const roomCapTokens = Math.max(0, resolved.contextTokens - resolved.call.maxOutputTokens) + TOOL_PREAMBLE_TOKENS + billableFixed;
       // (A tool offered with no cap of its own has only the round cap: what one round brings back is not bounded below the
       // whole of a call, so the room is that.) One calculation for every lane: a reply for others keeps what the owner's own would,
       // for the same model, level and offered tools (fix round 1, F4).
@@ -3145,6 +3162,33 @@ export class DbAgentPort implements AgentPort {
     flags.shownNotes = first.social?.shown.length ?? 0;
     // Its record, and — when a file of it was not shown — what its `read_file` calls reach, to finalise it at the post.
     flags.coverage = result.coverage;
+    delete flags.audioOmitted;
+    const clips = new Set(loaded.entries.flatMap((e) => filesOf(e).filter((a) => a.audio).map((a) => a.id)));
+    const audio = (): RunDiagnostics["audio"] => {
+      if (!clips.size || !flags.coverage) return null;
+      const outcomes: NonNullable<RunDiagnostics["audio"]> = [];
+      for (const entry of flags.coverage) for (const item of entry.items) {
+        if (!clips.has(item.id)) continue;
+        if (item.state === "shown") outcomes.push("sent");
+        else if (item.state === "omitted") {
+          const why = item.reason;
+          if (why === "no_audio" || why === "audio_size" || why === "audio_format" || why === "audio_length" || why === "budget" || why === "read_failed") outcomes.push(why);
+        }
+      }
+      return outcomes.length ? outcomes : null;
+    };
+    if (clips.size && flags.coverage) result.prepared.call.onAudioOmitted = (reason) => {
+      // The ordinary fallback and each tool round share these messages. Replace the parts once,
+      // leaving the other files and all tool state in place. Finalise the record with the post.
+      const messages = result.prepared.call.messages;
+      messages.splice(0, messages.length, ...withoutAudio(messages));
+      flags.coverage = flags.coverage!.map((entry) => ({
+        ...entry,
+        items: entry.items.map((item) => item.state === "shown" && clips.has(item.id) ? { ...item, state: "omitted", reason } : item),
+      }));
+      flags.audioOmitted = true;
+      if (diagnostics.shown_entries !== null) diagnostics.audio = audio();
+    };
     flags.filesRead = result.coverage?.some((e) => e.items.some((it) => it.state !== "shown")) ? new Map() : null;
     if (flags.filesRead !== null && result.shownChars !== undefined) flags.shownChars = result.shownChars;
     else delete flags.shownChars;
@@ -3174,7 +3218,7 @@ export class DbAgentPort implements AgentPort {
       ...result.prepared,
       ...(retryWindow ? { retryWindow } : {}),
       ...(retry ? { tidyMs: retry.tidyMs, rememberWindow: () => this.windows.remember(resolved) } : {}),
-      diagnostics: { record: diagnostics, reasoningBasis: resolved.reasoningBasis, entries: context.stamps.length, drawing: removed === "drawing_removed_for_room" ? "removed_for_room" : offer?.draw ? "offered" : "unavailable" },
+      diagnostics: { record: diagnostics, audio, reasoningBasis: resolved.reasoningBasis, entries: context.stamps.length, drawing: removed === "drawing_removed_for_room" ? "removed_for_room" : offer?.draw ? "offered" : "unavailable" },
     };
   }
 
@@ -5444,8 +5488,8 @@ export class DbAgentPort implements AgentPort {
         }
         // The final reply (never the acknowledgement) finalises the run's record in its own transaction (design 2026-12-01 §6.4): what
         // `read_file` reached in this run folded in (`withReads`). Only a run that read a file of it pays the statement.
-        if (as === "reply" && done !== null && !("refused" in done) && flags?.coverage && flags.filesRead && flags.filesRead.size > 0) {
-          await t.query("update agent_runs set attachment_coverage = $2::jsonb where id = $1", [run.id, JSON.stringify(withReads(flags.coverage, flags.filesRead, flags.shownChars))]);
+        if (as === "reply" && done !== null && !("refused" in done) && flags?.coverage && (flags.audioOmitted || flags.filesRead?.size)) {
+          await t.query("update agent_runs set attachment_coverage = $2::jsonb where id = $1", [run.id, JSON.stringify(flags.filesRead ? withReads(flags.coverage, flags.filesRead, flags.shownChars) : flags.coverage)]);
         }
         return done;
       });

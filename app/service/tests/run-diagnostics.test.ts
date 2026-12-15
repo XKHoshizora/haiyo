@@ -5,7 +5,8 @@ import type { Queryable } from "../src/db.ts";
 
 const runId = "r";
 const example = {
-  version: 5,
+  version: 6,
+  audio: null,
   reasoning_basis: "saved",
   gist_outcome: null,
   floor_kept: true,
@@ -43,9 +44,12 @@ describe("what may be kept of a reply", () => {
   });
 
   it("reads older versions without inventing a floor or a retry", () => {
-    const { floor_kept, window_retry, gist_outcome, reasoning_basis, ...rest } = example;
+    const { floor_kept, window_retry, gist_outcome, reasoning_basis, audio, ...rest } = example;
     const before = { ...rest, version: 1 };
     const fourth = { ...rest, version: 4, floor_kept, window_retry, gist_outcome };
+    const fifth = { ...fourth, version: 5, reasoning_basis };
+    expect(storedDiagnostics.parse(fifth)).toEqual(fifth);
+    expect(storedDiagnostics.safeParse({ ...fifth, audio }).success).toBe(false);
     expect(storedDiagnostics.parse(fourth)).toEqual(fourth);
     expect(storedDiagnostics.safeParse({ ...fourth, reasoning_basis }).success).toBe(false);
     expect(storedDiagnostics.parse({ ...rest, version: 3, floor_kept, window_retry }).version).toBe(3);
@@ -91,9 +95,11 @@ describe("what may be kept of a reply", () => {
       for (const other of ["outside", [], {}, undefined, ...(typeof value === "number" ? [true, -1, 1.5, Infinity, NaN] : [1])]) {
         expect(valid({ ...example, [key]: other })).toBe(false);
       }
-      if (key !== "forced_final" && key !== "gist_outcome") expect(valid({ ...example, [key]: null })).toBe(false);
+      if (key !== "audio" && key !== "forced_final" && key !== "gist_outcome") expect(valid({ ...example, [key]: null })).toBe(false);
     }
-    expect(valid({ ...example, version: 6 })).toBe(false);
+    expect(valid({ ...example, audio: ["sent", "no_audio", "audio_format", "audio_size", "audio_length", "budget", "read_failed"] })).toBe(true);
+    expect(valid({ ...example, audio: ["other"] })).toBe(false);
+    expect(valid({ ...example, version: 7 })).toBe(false);
     expect(valid({ ...example, extra: 1 })).toBe(false);
     expect(valid({ ...example, ["__proto__"]: 0 })).toBe(false);
     const levels = ["none", "low", "medium", "high", "xhigh", "max"];

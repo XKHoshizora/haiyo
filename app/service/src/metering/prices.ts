@@ -1,3 +1,4 @@
+import type { Protocol } from "../config.ts";
 import type { Resolved } from "../models/resolve.ts";
 
 /**
@@ -9,6 +10,19 @@ import type { Resolved } from "../models/resolve.ts";
 
 /** Tokens counted for one image shown to a model. */
 export const IMAGE_TOKENS = 1500;
+/**
+ * Per second. The room a recording takes and the input a vendor charges are different units.
+ * Keep the format and per-clip limits beside the rates so changing the interface changes all
+ * four together. Both OpenAI routes use the design's 600/1200 per minute pending calibration.
+ */
+const clips = ["audio/wav", "audio/mpeg", "audio/mp4", "audio/ogg"];
+export const AUDIO: Record<Protocol, { window: number; billable: number; formats: readonly string[]; seconds: number } | null> = {
+  anthropic: null,
+  openai_chat: { window: 10, billable: 20, formats: ["audio/wav", "audio/mpeg"], seconds: Infinity },
+  openai_responses: { window: 10, billable: 20, formats: clips, seconds: 20 * 60 },
+  gemini: { window: 32, billable: 32, formats: clips, seconds: Infinity },
+};
+
 /** Tokens counted per kilobyte (1 000 bytes) of a PDF shown to a model. */
 export const PDF_TOKENS_PER_KB = 300;
 

@@ -1,5 +1,7 @@
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { memo, wave } from "./helpers/audio.ts";
+import { pick } from "./helpers/catalog.ts";
 import { readPrefix } from "../src/agents/context.ts";
 import { CALL_ATTACHMENT_MAX_BYTES, ContextPlan, CUT_MARK, fileText, type ContextEntry } from "../src/agents/runtime/context.ts";
 import type { BlobStore } from "../src/attachments/blob.ts";
@@ -42,9 +44,13 @@ const model = (id: string, over: Record<string, unknown>) => ({
 });
 
 const ENV = {
+  ATTACHMENTS_PER_MESSAGE: "10",
   CONTEXT_TEST_KEY: "not-a-real-key",
   SITE_MODELS: JSON.stringify([
     model("eyes", {}),
+    model("hears", { protocol: "openai_chat", model: pick("hears", (e) => e.audioIn === true).id }),
+    model("listens", { protocol: "gemini", model: pick("hears", (e) => e.audioIn === true).id }),
+    model("short", { protocol: "gemini", model: pick("hears", (e) => e.audioIn === true).id, contextTokens: 8000, maxOutputTokens: 500 }),
     model("blind", { vision: false, pdf: false, reasoning: [] }),
     model("tiny", { contextTokens: 2000, maxOutputTokens: 200 }),
     model("mid", { contextTokens: 8000, maxOutputTokens: 500 }),
@@ -318,6 +324,73 @@ describe("a new topic", () => {
     expect(gateway.calls.length).toBe(calls);
     const run = await latestRun(owner, conv);
     expect(run).toEqual({ id: run.id, status: "failed", error: "busy", retryable: true });
+  });
+});
+
+describe("audio in the owner's conversation", () => {
+  const record = async (conv: string) => (await db.query("select attachment_coverage, diagnostics from agent_runs where id = $1", [await latestRunId(db, conv)])).rows[0];
+  const clips = (call: ModelCall) => call.messages.flatMap((m) => m.parts.filter((p) => p.type === "audio"));
+
+  it("holds billable seconds and sends the bytes only in the turn that brought the clip", async () => {
+    const { owner, conv } = await owned("hear", "hears");
+    const b = wave(60);
+    const hold = gateway.hang();
+    await sendFile(owner, conv, "a.wav", b);
+    const running = app.agentWorker.runOnce();
+    const call = await hold.reached;
+    const amount = Number((await db.query("select hold_micro from agent_runs where status = 'running'")).rows[0].hold_micro);
+    hold.release("ok");
+    await running;
+    expect(clips(call).length).toBe(1);
+    expect(b.equals(clips(call)[0]!.data)).toBe(true);
+    expect(amount).toBe(Buffer.byteLength(call.system) + 1200);
+    expect(await usageInput(await latestRunId(db, conv))).toEqual({ input: estimateTokens(call.system) + 1200, estimated: true });
+    expect((await record(conv)).attachment_coverage[0].items[0].state).toBe("shown");
+    await say(owner, conv, "more");
+    store.probe.gets = [];
+    await answer("ok");
+    expect(clips(lastCall()).length).toBe(0);
+    expect(textsOf(lastCall()).some((s) => s.includes("a.wav") && s.includes("仅收到文件名"))).toBe(true);
+    expect(textsOf(lastCall()).includes("ok")).toBe(true);
+    expect(store.probe.gets.length).toBe(0);
+  });
+
+  it("Gemini gets the memo with its sniffed MIME", async () => {
+    const { owner, conv } = await owned("memo", "listens");
+    await sendFile(owner, conv, "a.bin", memo(60));
+    await answer("ok");
+    const clip = clips(lastCall())[0];
+    expect([clip?.mime, clip?.windowTokens, clip?.billableTokens]).toEqual(["audio/mp4", 1920, 1920]);
+  });
+
+  it.each([
+    ["eyes", wave(1), "no_audio"],
+    ["hears", memo(1), "audio_format"],
+    ["listens", wave(1).subarray(0, 100), "audio_length"],
+    ["short", memo(900), "budget"],
+  ] as const)("an omitted audio file on %s leaves a factual label and the stored reason", async (id, data, reason) => {
+    const { owner, conv } = await owned("skip", id);
+    await sendFile(owner, conv, "a.bin", data);
+    await answer("ok");
+    expect(clips(lastCall()).length).toBe(0);
+    expect(textsOf(lastCall()).some((s) => s.includes("a.bin") && s.includes("仅收到文件名"))).toBe(true);
+    expect((await record(conv)).attachment_coverage[0].items[0].reason).toBe(reason);
+  });
+
+  it("a retry with the name corrects the stored coverage and the diagnostic without touching the other file", async () => {
+    const { owner, conv } = await owned("retryclip", "hears");
+    const ids = [await upload(owner, conv, "a.wav", wave(1)), await upload(owner, conv, "b.png", PNG)];
+    const sent = await api(app, owner, "POST", `/api/conversations/${conv}/albums`, { attachmentIds: ids, clientTxn: `c${++txn}` });
+    expect(sent.status).toBe(201);
+    const hold = gateway.hang();
+    const running = app.agentWorker.runOnce();
+    const call = await hold.reached;
+    call.onAudioOmitted?.("no_audio");
+    hold.release("ok");
+    await running;
+    const row = await record(conv);
+    expect(row.attachment_coverage[0].items.map((i: { state: string; reason?: string }) => i.reason ?? i.state)).toEqual(["no_audio", "shown"]);
+    await expect.poll(async () => (await record(conv)).diagnostics?.audio).toEqual(["no_audio"]);
   });
 });
 

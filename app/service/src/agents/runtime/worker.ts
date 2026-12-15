@@ -440,6 +440,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     if (first && stream) {
       const { record, entries, drawing } = first;
       record.shown_entries = entries;
+      record.audio = first.audio?.() ?? null;
       record.reasoning_sent = request.reasoning;
       record.reasoning_basis = first.reasoningBasis;
       record.tools_offered = sent === false ? 0 : request.tools?.length ?? 0;
