@@ -402,6 +402,37 @@ describe("audio in the owner's conversation", () => {
     expect(texts.some((s) => s.includes(nameOnly) || s.includes(delivered))).toBe(false);
   });
 
+  it("a recording before a separate mention still belongs to the current turn until the Agent answers", async () => {
+    const { owner, conv } = await owned("beforecall", "hears", { replyMode: "mention", handle: "beforecall_bot" });
+    await sendFile(owner, conv, "a.wav", wave(1));
+    await say(owner, conv, "@beforecall_bot 1");
+    await answer("ok");
+    expect(clips(lastCall()).length).toBe(0);
+    expect(textsOf(lastCall()).some((s) => s.includes("a.wav") && s.endsWith(nameOnly))).toBe(true);
+    expect((await record(conv)).attachment_coverage).toBeNull();
+    await say(owner, conv, "@beforecall_bot 2");
+    await answer("ok");
+    expect(textsOf(lastCall()).some((s) => s.includes("a.wav") && s.endsWith("（本轮未附上这段录音）"))).toBe(true);
+  });
+
+  it("a recording and its answer can be read on different pages", async () => {
+    const { owner, conv } = await owned("pages", "hears");
+    await sendFile(owner, conv, "a.wav", wave(1));
+    await answer("ok");
+    // The answer is the oldest of the 200 rows on the first page. Its recording just
+    // misses that page, but there is plenty of room to show the whole exchange.
+    await db.query(
+      `with c as (update conversations set seq = seq + 198 where id = $1 returning seq)
+       insert into messages (conversation_id, seq, sender_id, kind, body)
+       select $1, c.seq - 198 + k, $2, 'text', jsonb_build_object('text', k::text) from c, generate_series(1, 198) k`,
+      [conv, owner.id],
+    );
+    await say(owner, conv, "2");
+    await answer("ok");
+    expect(clips(lastCall()).length).toBe(0);
+    expect(textsOf(lastCall()).some((s) => s.includes("a.wav") && s.endsWith(delivered))).toBe(true);
+  });
+
   it("Gemini gets the memo with its sniffed MIME", async () => {
     const { owner, conv } = await owned("memo", "listens");
     await sendFile(owner, conv, "a.bin", memo(60));

@@ -591,6 +591,12 @@ interface MessageRow {
   unread: Array<{ seq: number; attachments: AttachmentRef[] }> | null;
 }
 
+/** Where the Agent last spoke in answered order, and what its posted answers were given of the owner's files. */
+interface EarlierFiles {
+  through: number;
+  coverage: Map<string, "sent" | "omitted">;
+}
+
 /** A label's number, when there is one (none past the largest a token holds: refs.ts `MAX_NUMBER`). */
 const withRef = (ref: string | null): { ref?: string } => (ref === null ? {} : { ref });
 
@@ -785,7 +791,7 @@ async function loadPage(
   limit: number,
   only: readonly number[] | null = null,
   unread = false,
-  earlierFiles?: Map<string, "sent" | "omitted">,
+  earlierFiles?: EarlierFiles,
 ): Promise<{ loaded: Loaded[]; oldest: number | null; more: boolean; unread: AttachmentCoverage | null }> {
   const group = run.group !== null;
   // Two calls or more of its assignment: each is labelled as calling it (`speakerLabel` `called`), and kept whatever else is
@@ -890,13 +896,18 @@ async function loadPage(
   // acknowledgements, when coverage is still only a plan. Take just the final post's record and
   // leave a later follow-up on the same calls out of what the first answer was given.
   if (earlierFiles) for (const r of rows) {
+    if (r.sender_id !== run.agentId) continue;
+    // A recording sent just before a separate mention is in the current turn too, though
+    // only the mention called the Agent. As in inAnsweredOrder, a late answer belongs
+    // beside what it answered, before any messages sent while the Agent was writing.
+    earlierFiles.through = Math.max(earlierFiles.through, Number(r.answers ?? r.seq));
     if (r.attachment_coverage == null) continue;
     const record = attachmentCoverageSchema.safeParse(r.attachment_coverage);
     if (!record.success) continue;
     for (const entry of record.data) {
       if (entry.senderId !== run.ownerId || !r.calls.includes(String(entry.seq))) continue;
       for (const item of entry.items) {
-        if (item.state !== "truncated") earlierFiles.set(fileKey(entry.seq, item.id), item.state === "shown" ? "sent" : "omitted");
+        if (item.state !== "truncated") earlierFiles.coverage.set(fileKey(entry.seq, item.id), item.state === "shown" ? "sent" : "omitted");
       }
     }
   }
@@ -962,7 +973,7 @@ async function loadPage(
         // Its files in the sender's order, numbered with `refs` in that order; with its seq and sender for the run's record.
         attachments: files.map((a) => {
           const file = toAttachment(a, seq, run.conversationId, refs, own, role === "user" && answered.has(seq) ? "answered" : undefined);
-          if (file.audio && earlierFiles && !answered.has(seq)) file.audioHistory = earlierFiles.get(fileKey(seq, a.id)) ?? "unknown";
+          if (file.audio && earlierFiles && seq <= earlierFiles.through && !answered.has(seq)) file.audioHistory = earlierFiles.coverage.get(fileKey(seq, a.id)) ?? "unknown";
           return file;
         }),
         ...(files.length > 0 ? { source: { seq, senderId: r.sender_id } } : {}),
@@ -1256,7 +1267,7 @@ export async function loadContext(
   // keep its facts across the read. The first fit and the numbered pass must weigh the same
   // words, including for a whole exchange restored from above the summary.
   const audioSeqs = run.ownerTurn && run.group === null && !run.answersNoCall ? run.addressed ?? [run.coversSeq] : undefined;
-  const earlierFiles = audioSeqs ? new Map<string, "sent" | "omitted">() : undefined;
+  const earlierFiles: EarlierFiles | undefined = audioSeqs ? { through: 0, coverage: new Map() } : undefined;
   // Read by seq, but shown in answered order: everything that belongs at or after the oldest seq read is known, and
   // only that is used while more is left unread (a reply may belong before messages not read yet).
   let oldest = Number.POSITIVE_INFINITY;
