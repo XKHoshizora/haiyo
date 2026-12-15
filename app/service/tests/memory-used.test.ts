@@ -95,6 +95,7 @@ describe("what the review is asked", () => {
       { ref: "n2", room: "owner", text: "不吃香菜", new: true },
     ]);
     expect(sent.system).toContain('{"op":"used","ref":"n3","reply":"a2"}');
+    expect(sent.system.startsWith('你是一个 AI 助手的“记忆整理员”。大多数对话都没有新的内容要记，没有适用的操作才输出 {"ops":[]}（主人又提到已记下的事实仍用 seen，助手用上新笔记仍用 used）。')).toBe(true);
     expect(sent.system).toContain("绝不是依据");
   });
 

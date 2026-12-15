@@ -690,7 +690,7 @@ describe("the memory configuration", () => {
     explicitAt: 0.7,
     personaFactAt: 0.38,
     mergeAuto: "on",
-    writeGate: "observe",
+    writeGate: "on",
     roomNotes: 150,
     passageShare: 0.25,
     freeDailyPoints: 20,
@@ -739,7 +739,9 @@ describe("the memory configuration", () => {
     expect(loadConfig({ ...base, MEMORY: "{}" }).memory).not.toHaveProperty("reviewMergeAt");
   });
 
-  test("the write gate observes by default and accepts only off, observe and on", () => {
+  test("the write gate is on by default and accepts only off, observe and on", () => {
+    expect(loadConfig(base).memory.writeGate).toBe("on");
+    expect(loadConfig({ ...base, MEMORY: "{}" }).memory.writeGate).toBe("on");
     for (const writeGate of ["off", "observe", "on"]) expect(loadConfig({ ...base, MEMORY: JSON.stringify({ writeGate }) }).memory.writeGate).toBe(writeGate);
     for (const writeGate of ["yes", "", true, null]) expect(() => loadConfig({ ...base, MEMORY: JSON.stringify({ writeGate }) })).toThrow(/MEMORY.*writeGate/);
   });

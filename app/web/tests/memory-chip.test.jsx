@@ -64,6 +64,15 @@ const li = (seq) => timeline().querySelector(`li[data-msg="m${seq}"]`);
 const inLi = (seq) => within(li(seq));
 
 describe("the 记忆已更新 chip", () => {
+  it("the closed chip counts the two additions the review kept and opens to just those two lines", async () => {
+    // The review's mixed answer in memory-review.test.ts leaves two records on the wire. Pick the id that says
+    // 记住了 N 件事, so this checks the words in the chat as well as the count the service sends.
+    await openChat([...BASE, changed(3, { changeId: "c3", phase: "rest", count: 2, lines: ["记住了：B", "记住了：C"], vaultLines: [false, false] })]);
+    const chip = inLi(3).getByRole("button", { name: /记住了 2 件事$/ });
+    await click(chip);
+    expect(li(3).querySelectorAll(".memory-lines li")).toHaveLength(2);
+  });
+
   it("an applied change is a small chip, closed: it says a sentence with the Agent's name and the count", async () => {
     await openChat([...BASE, changed(3)]);
     expect(li(3).textContent).toBe(sentence());
