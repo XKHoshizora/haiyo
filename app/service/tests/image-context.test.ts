@@ -124,6 +124,18 @@ describe("pictures and written files in the protocol's own turns", () => {
       expect(sent.all.includes("brief.txt") && !sent.spoken.includes("brief.txt") && !/abcde|内容不在这里|query/.test(sent.all)).toBe(true);
       expect(sent.results.join("").includes("〔f1〕")).toBe(true);
     }
+    // The post still names the written file after its attachment goes. A number then would be
+    // an invitation to read a file this request cannot read. The drawing is still available.
+    expect((await db.query(
+      "delete from attachments where not inline and message_id in (select id from messages where conversation_id = $1)",
+      [conv],
+    )).rowCount).toBe(1);
+    await say(owner, conv, "再看看");
+    gateway.reply("好。");
+    await app.agentWorker.runOnce();
+    const after = gateway.calls.at(-1)!;
+    expect(resultsOf(after, GENERATE_IMAGE)[0]?.picture === "〔f1〕").toBe(true);
+    expect(recordsOf(after).includes("brief.txt") && !recordsOf(after).includes("〔f2〕")).toBe(true);
   });
 
   for (const protocol of PROTOCOLS) {

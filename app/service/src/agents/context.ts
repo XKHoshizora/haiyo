@@ -793,7 +793,9 @@ async function loadPage(
             $8::boolean and exists (select 1 from memberships sm
                                      where sm.conversation_id = m.conversation_id and sm.principal_id = m.sender_id and ${inGroupNow("sm")}) as sender_present,
             m.body ->> 'text' as text, ${attachmentsSql("m")} as attachments,
-            case when $14::boolean and m.seq > $3 and m.kind = 'file' then ${ownFilesSql("m")} end as own_files,
+            case when $14::boolean and m.seq > $3 and (m.kind = 'file' or
+              (m.sender_id = $1 and (m.body ? 'attachment' or m.body ? 'attachments')))
+              then ${ownFilesSql("m")} end as own_files,
             m.body -> 'replyToSeq' as reply_to, coalesce(r.call_seqs, array[r.covers_seq])::text[] as calls, r.covers_seq::text as answers, ${notAcknowledgement("m")} as placed, r.greets is true as greeting,
             pp.persona as proposal_persona, pp.intro as proposal_intro, pp.field as proposal_field, pp.appellation as proposal_appellation, pp.about as proposal_about,
             case when $11::boolean and m.sender_id = $1 then m.id::text end as message_id,
@@ -940,7 +942,10 @@ async function loadPage(
         drawing: drawing && show?.drawn === true,
       }, scope, show?.real);
       if (mine.length > 0) {
-        const number = (id: string) => isUuid(id) ? refs?.file(id, { conversationId: run.conversationId, seq }) ?? null : null;
+        // Deletion leaves the descriptor on the old message. Keep its name as a fact, but only
+        // number a file the post still owns, just as for an upload. Otherwise a copied number
+        // would pass the run's own lookup even though the file reader cannot find the file.
+        const number = (id: string) => isUuid(id) && own?.has(id.toLowerCase()) ? refs?.file(id, { conversationId: run.conversationId, seq }) ?? null : null;
         const drawn = picture === undefined ? null : drawnFor.has(picture.id) ? { subject: subjectOf(picture.id), ref: number(picture.id) } : "gone";
         return withDeliveries(entry, drawn, wrote.map((a) => ({ name: a.name, size: a.size, ref: number(a.id) })));
       }
