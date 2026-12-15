@@ -1153,7 +1153,7 @@ describe("the models of a provider", () => {
     const model = { name: "auto", automaticAbilities: { vision: true, pdf: false, reasoning: true }, reportedLevels: ["low", "high"], via: "openai_chat" };
     const app = await openEdit({ providers: [providerOf(P1, { models: [model] })] });
     const row = within(modelRow("auto"));
-    expect(modelRow("auto").textContent).toContain("思考档位：低、高（自动）");
+    expect(modelRow("auto").textContent).toContain("思考档位：不思考、低、高（自动）");
     expect([...modelRow("auto").querySelectorAll(".model-mark")].map((mark) => mark.textContent)).toEqual(["看图", "思考"]);
     await click(row.getByRole("button", { name: /高级/ }));
     for (const [label, answer] of [["能看图片", "支持"], ["能直接读 PDF", "不支持"], ["支持思考", "支持"]]) {
@@ -1162,7 +1162,7 @@ describe("the models of a provider", () => {
       expect(field.selectedOptions[0].textContent).toBe(`自动（${answer}）`);
     }
     const group = row.getByRole("group", { name: "思考档位：auto" });
-    expect(group.textContent).toContain("自动选择，当前为低、高。");
+    expect(group.textContent).toContain("自动选择，当前为不思考、低、高。");
     expect(within(group).getAllByRole("checkbox").map((box) => box.checked)).toEqual([false, true, false, true, false, false]);
     fireEvent.change(row.getByLabelText("能看图片"), { target: { value: "false" } });
     fireEvent.change(row.getByLabelText("能直接读 PDF"), { target: { value: "false" } });
@@ -1182,9 +1182,9 @@ describe("the models of a provider", () => {
     const row = within(modelRow("chosen"));
     await click(row.getByRole("button", { name: /高级/ }));
     for (const label of ["能看图片", "能直接读 PDF", "支持思考"]) fireEvent.change(row.getByLabelText(label), { target: { value: "" } });
-    expect(modelRow("chosen").textContent).toContain("思考档位：最高");
+    expect(modelRow("chosen").textContent).toContain("思考档位：不思考、最高");
     await click(row.getByRole("button", { name: "恢复自动" }));
-    expect(modelRow("chosen").textContent).toContain("思考档位：低、中、高（自动）");
+    expect(modelRow("chosen").textContent).toContain("思考档位：不思考、低、中、高（自动）");
     expect([...modelRow("chosen").querySelectorAll(".model-mark")].map((mark) => mark.textContent)).toEqual(["看图", "思考"]);
     await click(inMain().getByRole("button", { name: "保存" }));
     expect(app.api.patchProvider.mock.calls[0][1].models).toStrictEqual([{ name: "chosen" }]);
@@ -1274,7 +1274,7 @@ describe("the models of a provider", () => {
       expect(ticked()).toEqual(["低", "中", "最高"]);
       await click(box("高"));
       await click(box("很高"));
-      expect(modelRow("house-think").textContent).toContain("思考档位：低、中、高、很高、最高");
+      expect(modelRow("house-think").textContent).toContain("思考档位：不思考、低、中、高、很高、最高");
       await click(inMain().getByRole("button", { name: "保存" }));
       expect(sent(app)).toEqual({ name: "house-think", vision: false, pdf: false, reasoning: true, contextTokens: 64000, reasoningLevels: ["low", "medium", "high", "xhigh", "max"] });
     });
@@ -1421,7 +1421,7 @@ describe("同步模型", () => {
     await click(within(rowOf("house-blend")).getByRole("button", { name: "添加：house-blend" }));
     // The form's own list, behind the dialog, already has them; nothing was sent yet.
     expect(modelNames()).toEqual(["gpt-x", "plain", "tiny", "gpt-6-sol", "claude-long", "house-blend"]);
-    expect(modelRow("claude-long").textContent).toContain("思考档位：低、高（自动）");
+    expect(modelRow("claude-long").textContent).toContain("思考档位：不思考、低、高（自动）");
     expect(app.api.patchProvider).not.toHaveBeenCalled();
     await done();
     expect(app.api.patchProvider).toHaveBeenCalledTimes(1);

@@ -2588,10 +2588,10 @@ describe("switching the model where I am (my Agent's own conversation)", () => {
   const sideModel = () => [...side().querySelectorAll(".kv-row")].find((r) => r.querySelector("dt").textContent === "模型") ?? null;
   const openDetails = () => click(screen.getByRole("button", { name: "会话资料" }));
   const keep = (record) => vi.fn(async (_id, patch) => ({ ...record, ...patch }));
-  it.each([[["medium"]], [["medium", "high"]]])("the model menu shows the actual lowest level of %j for an Agent saved at none", async (reportedLevels) => {
+  it.each([[["medium"]], [["medium", "high"]]])("the model menu shows the lowest level of %j after off was refused for an Agent saved at none", async (reportedLevels) => {
     const provider = providerOf();
     const first = provider.models[0];
-    provider.models = [{ ...first, reportedLevels }];
+    provider.models = [{ ...first, reportedLevels, offRefused: true }];
     await openAgentChat({ agent: { model: { source: "provider", providerId: provider.id, model: first.name }, reasoning: "none" }, providers: [provider] });
     await click(headModel());
     const row = rowOf(first.name);

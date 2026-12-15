@@ -288,6 +288,7 @@ const formModel = (m) => ({
   automatic: m.contextTokens == null ? m.effectiveContextTokens : undefined,
   levels: modelLevels(m.reasoningLevels),
   reported: modelLevels(m.reportedLevels),
+  offRefused: m.offRefused === true,
   ...(typeof m.tools === "boolean" ? { tools: m.tools, loadedTools: m.tools } : {}),
   ...reportedOf(m),
   // What replies through its interface learned of tools (design §8, read-only, never sent): beside the owner's `tools`, which wins.
@@ -557,7 +558,7 @@ function ModelRow({ model, open, error, defaults, interfaces, onToggle, onChange
   const automaticLevels = model.reported === undefined ? null : model.reported ?? unlistedLevels(via);
   const levels = model.levels ?? automaticLevels;
   // The boxes edit the model's own list. The summary says what the interface sends, as the picker does.
-  const shownLevels = (list) => sendableLevels(via, list).map(levelLabel).join("、");
+  const shownLevels = (list) => sendableLevels(via, list, model.offRefused && via === model.route?.via).map(levelLabel).join("、");
   const thinking = abilities.reasoning && levels ? `思考档位：${shownLevels(levels)}${model.levels === null ? "（自动）" : ""}` : null;
   const toggleLevel = (level) => {
     const next = MODEL_LEVELS.filter((l) => (l === level ? !levels.includes(l) : levels.includes(l)));

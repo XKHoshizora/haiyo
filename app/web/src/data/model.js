@@ -2459,6 +2459,7 @@ export function publicProvider(answer) {
         ...(levels ? { reasoningLevels: levels } : {}),
         // What the catalogue lists for it (the service, read only): what returning to automatic would use.
         ...(reported ? { reportedLevels: reported } : {}),
+        ...(m.offRefused === true ? { offRefused: true } : {}),
         // Whether its replies may be offered tools, only when its entry says it (absent: not known yet, so they are).
         ...(typeof m.tools === "boolean" ? { tools: m.tools } : {}),
         // What the catalogue reports of it (read only, each only as true; never sent back): for the marks (ui/ModelMarks.jsx).

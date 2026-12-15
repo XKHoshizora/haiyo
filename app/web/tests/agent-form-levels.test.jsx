@@ -267,22 +267,22 @@ describe("fix round 3, ruling 5: no level is offered or shown that no reply runs
     }
   });
 
-  it("a Chat Completions model that lists only the five thinking levels offers those five and runs at 最高, on its page too; one listing 高 and 最高 is offered those", async () => {
+  it("a Chat Completions model that lists only the five positive levels still offers off and runs at 最高, on its page too; one listing 高 and 最高 still offers off too", async () => {
     const page = await edit(providerOf(P1, { models: [{ name: "gpt-x", vision: false, pdf: false, reasoning: true, contextTokens: 64000, reasoningLevels: ["low", "medium", "high", "xhigh", "max"] }] }));
     expect(page).toContain("回应别人时思考：最高");
     for (const label of ["思考程度", OTHERS, PROACTIVE]) {
-      expect([label, levels(label)]).toEqual([label, [...UP_TO_XHIGH.slice(1), "最高"]]);
+      expect([label, levels(label)]).toEqual([label, [...UP_TO_XHIGH, "最高"]]);
       expect([label, box(label).value]).toEqual([label, "max"]);
     }
     cleanup();
     installBrowser();
     await edit(providerOf(P1, { models: [{ name: "gpt-x", vision: false, pdf: false, reasoning: true, contextTokens: 64000, reasoningLevels: ["high", "max"] }] }));
-    for (const label of ["思考程度", OTHERS, PROACTIVE]) expect([label, levels(label)]).toEqual([label, ["高", "最高"]]);
+    for (const label of ["思考程度", OTHERS, PROACTIVE]) expect([label, levels(label)]).toEqual([label, ["不思考", "高", "最高"]]);
   });
 
-  it("a Gemini model that lists 高 and 最高 is offered 高 and 很高 (最高 is sent as 很高 there)", async () => {
+  it("a Gemini model that lists 高 and 最高 is offered 不思考, 高 and 很高 (最高 is sent as 很高 there)", async () => {
     await edit(providerOf(P1, { protocol: "gemini", models: [{ name: "gpt-x", vision: false, pdf: false, reasoning: true, contextTokens: 64000, reasoningLevels: ["high", "max"] }] }));
-    for (const label of ["思考程度", OTHERS, PROACTIVE]) expect([label, levels(label)]).toEqual([label, ["高", "很高"]]);
+    for (const label of ["思考程度", OTHERS, PROACTIVE]) expect([label, levels(label)]).toEqual([label, ["不思考", "高", "很高"]]);
   });
 
   it.each([["anthropic"], ["openai_responses"]])("a model of a %s provider keeps 最高: it is sent as it is", async (protocol) => {

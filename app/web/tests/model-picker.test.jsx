@@ -690,6 +690,13 @@ describe("one provider, several interfaces", () => {
     return providers[0].models.find((m) => m.name === name).levels;
   };
   const levelOptions = () => optionsOf(inMain().getByLabelText("思考程度")).map(([, text]) => text);
+
+  it("the same catalogue list offers off until that model refuses it on the chosen interface", () => {
+    const model = (name, fields) => reasoning(name, { via: "openai_responses", reasoningLevels: undefined, reportedLevels: ["low", "high"], ...fields });
+    const provider = relay([model("a", { offRefused: true }), model("b")]);
+    expect(levelsOf(provider, "a")).toEqual(["low", "high"]);
+    expect(levelsOf(provider, "b")).toEqual(["none", "low", "high"]);
+  });
   const OFF = "供应商说明这个模型要通过 OpenAI Responses 使用，但这个供应商没有启用它。请在“各接口地址”里勾选它，或在这个模型的“高级”里选一个接口。";
   const CHANGED = "接口地址改过以后还没有重新同步，不知道这个模型该走哪个接口。请点“同步模型”，或在这个模型的“高级”里选一个接口。";
   const RELAY = "我的中转站";
@@ -714,9 +721,9 @@ describe("one provider, several interfaces", () => {
     ]);
     const { providers } = modelChoices({ siteModels: [], providerDefaults: MODELS.providerDefaults, providers: { [P1]: publicProvider(provider) } });
     expect(providers[0].models.map(({ marks, levels }) => [marks, levels])).toEqual([
-      [["vision", "reasoning", "tools"], ["low", "high"]],
+      [["vision", "reasoning", "tools"], ["none", "low", "high"]],
       [[], ["none"]],
-      [["reasoning", "tools"], ["xhigh"]],
+      [["reasoning", "tools"], ["none", "xhigh"]],
     ]);
   });
 
@@ -729,24 +736,24 @@ describe("one provider, several interfaces", () => {
       reasoning("claude-unlisted", { via: "anthropic", basis: "family", reasoningLevels: undefined }),
       { name: "plain", vision: false, pdf: false, reasoning: false, contextTokens: 16000, via: "openai_chat", basis: "default" },
     ]);
-    expect(levelsOf(provider, "gpt-x")).toEqual(["low", "high", "max"]);
-    expect(levelsOf(provider, "claude-sonnet-5-5")).toEqual(["low", "high", "max"]);
-    expect(levelsOf(provider, "gemini-x")).toEqual(["low", "high", "xhigh"]);
+    expect(levelsOf(provider, "gpt-x")).toEqual(["none", "low", "high", "max"]);
+    expect(levelsOf(provider, "claude-sonnet-5-5")).toEqual(["none", "low", "high", "max"]);
+    expect(levelsOf(provider, "gemini-x")).toEqual(["none", "low", "high", "xhigh"]);
     expect(levelsOf(provider, "gpt-unlisted")).toEqual(["none", "low", "medium", "high", "xhigh"]);
     expect(levelsOf(provider, "claude-unlisted")).toEqual(["none", "low", "medium", "high", "xhigh", "max"]);
     expect(levelsOf(provider, "plain")).toEqual(["none"]);
     await openForm({ providers: [provider] });
     await chooseModel("claude-sonnet-5-5");
-    expect(levelOptions()).toEqual(["低", "高", "最高"]);
+    expect(levelOptions()).toEqual(["不思考", "低", "高", "最高"]);
     await chooseModel("gemini-x");
-    expect(levelOptions()).toEqual(["低", "高", "很高"]);
+    expect(levelOptions()).toEqual(["不思考", "低", "高", "很高"]);
     await chooseModel("gpt-x");
-    expect(levelOptions()).toEqual(["低", "高", "最高"]);
+    expect(levelOptions()).toEqual(["不思考", "低", "高", "最高"]);
   });
 
   it("a provider with one interface and no via on its models offers what that interface sends of its listed levels (最高 as 很高 on Gemini only)", () => {
     for (const [protocol, top] of [["openai_chat", "max"], ["gemini", "xhigh"], ["anthropic", "max"], ["openai_responses", "max"]]) {
-      expect(levelsOf(providerOf(P1, { protocol, models: [reasoning("gpt-x")] }), "gpt-x"), protocol).toEqual(["low", "high", top]);
+      expect(levelsOf(providerOf(P1, { protocol, models: [reasoning("gpt-x")] }), "gpt-x"), protocol).toEqual(["none", "low", "high", top]);
     }
   });
 

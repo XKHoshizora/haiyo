@@ -40,11 +40,12 @@ export function effectiveLevel(levels, wanted) {
  * made at. For a provider model `protocol` is the interface it is called through (`via`), which is not always the provider's first one.
  */
 const NO_MAX = ["gemini"];
-export function sendableLevels(protocol, listed) {
+export function sendableLevels(protocol, listed, offRefused = false) {
   const sent = listed.map((level) => (level === "max" && NO_MAX.includes(protocol) ? "xhigh" : level));
-  // Only a model with no thinking at all gets an empty list. The protocol defaults for a model
-  // whose levels are unknown already include none. Never add it to a list that excludes it.
-  return sent.length === 0 ? ["none"] : ALL_LEVELS.filter((l) => sent.includes(l));
+  // Older catalogues and provider editors dropped off from every list. Only a refusal on
+  // this model's current interface tells us the Agent has to think, even at its lowest level.
+  const positive = ALL_LEVELS.filter((l) => l !== "none" && sent.includes(l));
+  return offRefused && positive.length ? positive : ["none", ...positive];
 }
 
 /**
@@ -152,7 +153,7 @@ export function modelChoices(state) {
       marks,
       terms: [lower(name), lower(m.id)],
       paid,
-      levels: sendableLevels(null, m.reasoning),
+      levels: m.reasoning.length ? m.reasoning : ["none"],
       // The most one reply to someone else can cost at each level it runs (the service's, for the hint under the levels for others).
       othersCeiling: m.othersCeiling ?? null,
       usable: true,
@@ -177,7 +178,7 @@ export function modelChoices(state) {
       // has no level to speak of, so its Agent still shows the level it was saved with.
       const abilities = providerAbilities(m);
       const listed = m.reasoningLevels ?? m.reportedLevels ?? unlistedLevels(via);
-      const levels = why ? null : !abilities.reasoning ? ["none"] : sendableLevels(via, listed);
+      const levels = why ? null : !abilities.reasoning ? ["none"] : sendableLevels(via, listed, m.offRefused);
       // 工具 by the table's one rule (src/ui/ModelMarks.jsx): the owner's own setting, else what was learned on the interface
       // it is called through (what a migrated model's `tools` became: §1), else what the catalogue reports.
       const marks = abilityMarks({ ...reportedOf(m), ...abilities, tools: m.tools ?? m.learnedTools });
