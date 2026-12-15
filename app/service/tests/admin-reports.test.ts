@@ -12,6 +12,7 @@ import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { plainPng } from "./helpers/images.ts";
 import { bootstrapOwner } from "../src/admin/operators.ts";
+import { mailNewReport } from "../src/admin/report-notice.ts";
 import { ADMIN_ENV, OWNER_EMAIL, clearOperators, enrolledOwner, type Owner } from "./helpers/operators.ts";
 import { SOCIAL_ON, seedSocial } from "./helpers/social.ts";
 
@@ -420,6 +421,16 @@ describe("a new report is mailed to the site's owners", () => {
     await seedSocial(people, { owner: w.owner, agentId: w.agent.id, visitor: other });
     expect(await report(other, w.agent.id)).toEqual(expect.any(String));
     expect(await notices()).toHaveLength(1);
+  }, 120_000);
+
+  it("when the hour's cap is reached, the last mail says that more may come without a mail", async () => {
+    await bootstrapOwner(app.operatorAuth!, { email: OWNER_EMAIL, name: "所有者" });
+    const policy = { deliver: true, perAddressHour: 2 };
+    expect(await db.tx((t) => mailNewReport(t, "agent", app.deps.config, policy))).toBe(1);
+    expect(await db.tx((t) => mailNewReport(t, "look", app.deps.config, policy))).toBe(1);
+    expect(await db.tx((t) => mailNewReport(t, "agent", app.deps.config, policy))).toBe(0);
+    const bodies = (await notices()).map((m) => m.body.includes("之后可能还有新的举报"));
+    expect(bodies).toEqual([false, true]);
   }, 120_000);
 
   it("with no owner yet, a report is made as ever and nothing is mailed", async () => {

@@ -16,8 +16,15 @@ export async function mailNewReport(q: Queryable, what: "agent" | "look", config
   const { rows: owners } = await q.query<{ email: string }>(
     `select u.email from operators o join operator_auth."user" u on u.id = o.login_id where o.role = 'owner' and o.disabled_at is null order by o.id`,
   );
-  const mail = reportReceivedMail(what, config.admin?.origin ?? null);
   let written = 0;
-  for (const o of owners) if (await sendMail(q, "report_received", o.email, mail.subject, mail.body, policy)) written++;
+  for (const o of owners) {
+    // The hour's last mail the cap lets through to this address says that more may come without a mail (a delivering outbox only: one
+    // that keeps mail is not capped). Counted as the outbox counts it (auth/mailer.ts `sendMail`).
+    const recent = policy.deliver
+      ? (await q.query<{ n: number }>("select count(*)::int as n from mail_outbox where lower(recipient) = lower($1) and kind = 'report_received' and created_at > now() - interval '1 hour'", [o.email])).rows[0]!.n
+      : 0;
+    const mail = reportReceivedMail(what, config.admin?.origin ?? null, policy.deliver && recent === policy.perAddressHour - 1);
+    if (await sendMail(q, "report_received", o.email, mail.subject, mail.body, policy)) written++;
+  }
   return written;
 }
