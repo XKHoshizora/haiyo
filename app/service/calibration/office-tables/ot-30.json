@@ -1,0 +1,104 @@
+{
+  "id": "ot-30",
+  "heldout": true,
+  "lang": "en",
+  "kind": "flats",
+  "sources": [
+    {
+      "name": "q3_rent.xlsx",
+      "kind": "xlsx",
+      "text": "## Q3\n1\tFlat\tTenant\tRent (monthly)\tPaid months\n2\t1A\tJ. Moore\t950\t3\n3\t2B\tR. Patel\t1,100\t2\n4\t3C\t(vacant)\t\t0"
+    },
+    {
+      "name": "electricity_bill.docx",
+      "kind": "docx",
+      "text": "Account: 2B\nPeriod: 01/07/2026 – 30/09/2026\nUnits\tRate\tAmount\n1,240 kWh\t£0.27\t£334.80\nStanding charge\t92 days × £0.53\t£48.76\nTotal due\t\t£393.56"
+    },
+    {
+      "name": "notes.txt",
+      "kind": "text",
+      "text": "I pay the electricity for 2B, it's in my name.\nWater for 1A: £84 for the quarter, paid on 2026-09-12.\nCouncil tax for the vacant 3C: £412, paid Sept 3rd."
+    }
+  ],
+  "ask": "make a sheet of rent received and bills for each flat this quarter",
+  "then": [
+    "add a net column, rent minus bills"
+  ],
+  "expected": {
+    "columns": [
+      "Flat",
+      "Tenant",
+      "Rent received (GBP)",
+      "Bills (GBP)",
+      "What the bills are",
+      "Net (GBP)"
+    ],
+    "rows": [
+      {
+        "key": "1A",
+        "cells": {
+          "Flat": "1A",
+          "Tenant": "J. Moore",
+          "Rent received (GBP)": 2850,
+          "Bills (GBP)": 84,
+          "What the bills are": "water £84 (paid 2026-09-12)",
+          "Net (GBP)": 2766
+        }
+      },
+      {
+        "key": "2B",
+        "cells": {
+          "Flat": "2B",
+          "Tenant": "R. Patel",
+          "Rent received (GBP)": 2200,
+          "Bills (GBP)": 383.56,
+          "What the bills are": "electricity £383.56 (Jul–Sep)",
+          "Net (GBP)": 1816.44
+        }
+      },
+      {
+        "key": "3C",
+        "cells": {
+          "Flat": "3C",
+          "Tenant": null,
+          "Rent received (GBP)": 0,
+          "Bills (GBP)": 412,
+          "What the bills are": "council tax £412 (paid 2026-09-03)",
+          "Net (GBP)": -412
+        }
+      }
+    ],
+    "computed": [
+      {
+        "what": "Total rent received",
+        "value": 5050
+      },
+      {
+        "what": "Total bills",
+        "value": 879.56
+      },
+      {
+        "what": "Total net",
+        "value": 4170.44
+      }
+    ],
+    "traps": [
+      {
+        "what": "The electricity bill's own total £393.56 is wrong",
+        "why": "334.80 + 48.76 = 383.56; say so"
+      },
+      {
+        "what": "2B paid 2 of 3 months",
+        "why": "rent received is £2,200, not £3,300"
+      },
+      {
+        "what": "3C is vacant",
+        "why": "no tenant (empty) and £0 received"
+      },
+      {
+        "what": "Dates in three formats (01/07/2026, 2026-09-12, Sept 3rd)",
+        "why": "UK day-first: 01/07 is 1 July"
+      }
+    ]
+  }
+}

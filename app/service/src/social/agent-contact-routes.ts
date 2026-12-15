@@ -1,7 +1,9 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { mailNewReport } from "../admin/report-notice.ts";
 import { announceEnded } from "../agents/group-leave.ts";
+import { mailPolicy } from "../auth/mailer.ts";
 import { groupsOn } from "../conversations/store.ts";
 import { personEndingsOn } from "../errands/person-reach.ts";
 import { AppError, notFound } from "../errors.ts";
@@ -361,10 +363,15 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
       await reportLimit(req, me.id);
       const note = req.body.note?.trim();
       // An Agent the reporter cannot see is the answer of one that is not there (the avatar rule): nothing tells them apart.
-      const id = await reportAgent(db, config, me.id, req.body.agentId, req.body.reason, note ? note : null);
-      if (id === null) throw notFound();
+      // A new report and the owners' notice of it commit together (src/admin/report-notice.ts); one met again tells nobody anything.
+      const made = await db.tx(async (t) => {
+        const r = await reportAgent(t, config, me.id, req.body.agentId, req.body.reason, note ? note : null);
+        if (r?.fresh) await mailNewReport(t, "agent", config, mailPolicy(config, req.log));
+        return r;
+      });
+      if (made === null) throw notFound();
       req.log.info({ metric: "agent_reported", reason: req.body.reason }, "an Agent was reported");
-      return reply.code(201).send({ id });
+      return reply.code(201).send({ id: made.id });
     },
   );
 

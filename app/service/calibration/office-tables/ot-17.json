@@ -1,0 +1,80 @@
+{
+  "id": "ot-17",
+  "heldout": true,
+  "lang": "en",
+  "kind": "quotes",
+  "sources": [
+    {
+      "name": "Greenline Fencing quote.docx",
+      "kind": "docx",
+      "text": "Quote for: 30 m timber fence\nItem\tQty\tUnit price\tTotal\nTimber panels (1.8 m)\t17\t$62\t$1,054\nPosts\t18\t$24\t$432\nLabour\t1\t$900\t$900\nTotal (excl. GST)\t\t\t$2,386\nGST 10% applies."
+    },
+    {
+      "name": "BuildRight.xlsx",
+      "kind": "xlsx",
+      "text": "## Quote\n1\tDescription\tAmount (AUD, incl. GST)\n2\tSupply and install 30m timber fence\t2750\n3\t+ removal of old fence\t180\n4\tTotal\t2930"
+    },
+    {
+      "name": "Sam (handyman)",
+      "kind": "chat",
+      "text": "Sam: hey, for the 30 metres I'd do it for 2.4k cash, includes taking the old one down\nSam: can start next week"
+    }
+  ],
+  "ask": "put these three fence quotes in a spreadsheet so I can compare",
+  "then": [
+    "add a column for whether removing the old fence is included",
+    "drop Sam's quote, I want someone insured"
+  ],
+  "expected": {
+    "columns": [
+      "Company",
+      "Total incl. GST (AUD)",
+      "Old fence removal included",
+      "Notes"
+    ],
+    "rows": [
+      {
+        "key": "Greenline Fencing",
+        "cells": {
+          "Company": "Greenline Fencing",
+          "Total incl. GST (AUD)": 2624.6,
+          "Old fence removal included": null,
+          "Notes": "quoted excluding GST"
+        }
+      },
+      {
+        "key": "BuildRight",
+        "cells": {
+          "Company": "BuildRight",
+          "Total incl. GST (AUD)": 2930,
+          "Old fence removal included": "Yes",
+          "Notes": "line item \"+ removal of old fence\" is $180"
+        }
+      }
+    ],
+    "computed": [
+      {
+        "what": "Cheapest incl. GST (Greenline Fencing)",
+        "value": 2624.6
+      }
+    ],
+    "traps": [
+      {
+        "what": "Greenline is quoted excluding GST",
+        "why": "$2,386 plus 10% is $2,624.60; comparing $2,386 with an incl. GST price is wrong"
+      },
+      {
+        "what": "Greenline does not say whether removal is included",
+        "why": "leave it empty, not \"No\""
+      },
+      {
+        "what": "BuildRight's row starts with \"+\"",
+        "why": "it is text and must stay text in the sheet, never a formula"
+      },
+      {
+        "what": "Sam's 2.4k",
+        "why": "is $2,400, but the row is dropped after the follow-up"
+      }
+    ]
+  }
+}

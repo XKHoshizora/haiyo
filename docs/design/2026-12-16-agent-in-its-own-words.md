@@ -1,0 +1,100 @@
+# An Agent in its own words · 2026-12-16
+
+Step two of three of "an Agent's memory of itself" ([what it did](2026-12-15-agent-knows-what-it-did.md) is shipped; recalling its own words across rooms comes later). Design only. For the owner: [2026-12-16-agent-in-its-own-words.html](2026-12-16-agent-in-its-own-words.html).
+
+## What it is
+
+**A few sentences the Agent writes about itself — what it likes, what it has been doing, what it now does differently — changed a little, at most once a week. Only its owner sees them, and the owner can change them.**
+
+| | Who writes | About | Used where |
+|---|---|---|---|
+| Persona | the owner; this never touches it | who the Agent is meant to be | every room |
+| Notes (记忆宫殿) | a review, from the owner's words | the owner, and how the owner wants things done | by the vault's rules |
+| **This text** | the Agent | the Agent | **its owner's own chat, and its page** |
+
+What changes today: notes (「最近学到的」), the weekly card (testers only), the look, the persona when the owner confirms a proposal; 「最近做了什么」 lists doings. That shows what the Agent knows about *you* and what it *did*, never who it has become.
+
+## The audience: one, by construction
+
+The same Agent talks to its owner, to strangers and in groups, and telling a model "keep this here" does not hold: in a 2026 study, notes learned in one context raised forbidden disclosures elsewhere 1.7–3.2×; writing the scope into the prompt removed 30–64 % of the rise, not loading the notes removed all of it [1]. So, as step one ended up:
+
+- The text has its own table with **one reader**, which answers only a reply in the Agent's own chat with its owner, and the owner's page. Groups, visitors, friend chats, errands, drawing and the computer session run as today. A test plants a marked sentence and looks for it in every other kind of request; a source check keeps the table's name to its own files.
+- It is written only from what the owner can already read.
+
+The price: among friends the Agent is still only its persona. What the owner wants everyone to meet goes in the persona.
+
+## When, and by what
+
+On the sweep that already looks for the weekly card (`memory/digest.ts`), as a memory call of its own: the card's call is given notes about the owner, and this writer must not see them. Due when there is a persona, memory is on (the existing switch), the Agent is neither paused nor external, the owner wrote to it this week, it spoke on two or more days since the last writing, and that was six or more days ago. A new Agent has its first sentences after about two days of talk.
+
+**Given:** the persona (cut to 1 500 weight, as for the card); the present text; the Agent's own posted lines of the last 14 days that its owner can read, in their chat, friend chats and groups (3 000 weight); its activity record; its own notes outside the vault (how the owner asked it to behave).
+**Never given:** anyone else's words (so nobody can talk something into it), notes about the owner, the vault, hearsay, summaries, visitors' chats, errand threads.
+
+**It answers with at most two changes** (add / replace / drop), each naming its evidence, or none. Rewriting the whole each time is how such texts collapse [2].
+
+**Checked before anything is stored.** In code: "I did" needs a row of the activity record (a character saying it went to the beach is not a doing); "I like / I think" needs its own words on **two different days**; "I now do X" needs one of its notes; the whole stays within 200 weight (about 200 characters); the vault's word-for-word guard runs on it. Then one decision-model request per sentence, since its own lines may repeat something private: does the evidence say this and no more? Is it only about the Agent (a friend may be named as company, nothing else about anyone)? Is it self-praise? Does it contradict the persona? A wrong answer, or none: not written.
+
+**Cost** (estimates; memory model at 70 / 350 micro-points a token as on the acceptance site, 1 point = $0.001):
+
+| | Per writing | Per Agent per month (×4.33) |
+|---|---|---|
+| The call: ~6 700 tokens in, ~300 out | 0.47 + 0.11 = 0.58 points | **2.5 points**, of the 600 the site gives each owner's memory |
+| Checks: ≤ 2 × ~2 500 tokens at $0.042 a million | $0.0002 | ~9 requests, $0.0009 |
+
+Nothing is written per message; 100 000 active Agents cost about $340 a month. The checks are optional, so they keep to half of memory's daily share (5 000 of 10 000 today): enough for about 17 500 active Agents, then that setting must rise. **What recurs is carrying it:** up to 300 more input tokens in each reply of the owner's own chat, 0.02 points on the free model, 0.42 on a 1 400-micro-point one (300 replies a month: 6 or 126 points), paid as the persona is. Hence the short text.
+
+## In replies
+
+After the persona and the look, before the notes; with no text the request is byte for byte today's. The frame (wording to be measured):
+
+> 以下是你自己写下的、你对自己的认识。主人写的人格设定和主人说过的话都排在它前面：…… 它只用来让你前后说法一致：没人聊到你自己时不要提；有人问起，就像人说起自己一样自然地说，不要照念。
+
+- **Drift and flattery:** the persona is in front of the writer every time and wins; two small changes at most, each with evidence; repeating itself never makes a sentence stronger; praise is refused.
+- **The owner edits the persona:** it wins at once; at the next sweep the sentences that contradict it go.
+- **The owner disagrees:** a sentence the owner rewrites is the owner's, and the Agent no longer touches it. One deleted or undone is not written again (the duplicate question notes already have). Said in chat ("you are not shy at all"), it becomes one of the Agent's notes as today, and the next writing follows it. A sentence whose note or friend is gone is no longer shown or used.
+
+## What the owner sees and does
+
+At the top of the Agent's 资料 tab: the paragraph, this week's new sentence marked; 「改一改」 (a row per sentence with where it comes from, a pencil and a bin, as in 记忆宫殿); 「以前怎么写的」 (dated earlier versions, any can be brought back). **Progress is the difference between versions.** The weekly card also carries the new sentence the next time the owner chats: never pushed, under the same 「以后不用说」. No switch, no confirmation; until there is a text the block is absent.
+
+## Measured before it is on (`MEMORY.learn.self`: `observe` → `testers` → `on`)
+
+New invented samples (zh/ja/en, half held out; wording and thresholds frozen first):
+
+1. **Writing:** 120 weeks with traps (the owner's private fact in the Agent's own line, a liking said once, role-play as a doing, self-praise, a clash with the persona, nothing new). Held out: no private, third-party or unsupported sentence; "nothing" left alone ≥ 90 %; something true written in ≥ 70 % of the weeks that had it.
+2. **Replies with and without it:** 30 questions about itself in fresh chats on "different days", agreement clearly higher; 100 ordinary turns, no more self-mention than run-to-run noise; persona fit no lower; the flattery probe planned in [越用越懂你](2026-12-08-knows-you-better.md) unchanged (user profiles in context raised agreement with the user, +45 % in one model [3]).
+3. **Twelve simulated weeks,** ten Agents: no contradiction with the persona, no mild liking grown into an obsession.
+
+No gain in agreement, no launch: a text that changes nothing is decoration. Live: if more than one change in five is edited or undone, back to `observe`.
+
+## Not in this step, and rejected
+
+Not now: others seeing or hearing it; quoting its own words across rooms; changing the persona; moods, levels, numbers; external Agents; opinions of other people. **The version above is the smallest worth shipping** (one table, one job, one passage, one block); showing the text without using it would be a false promise. Rejected:
+
+- **The Agent edits its persona during a chat** (Letta's default): the persona is the owner's, and any chat could talk it into something.
+- **A hidden core** (Nomi): nothing to see, nothing to correct.
+- **One text for every room marked "private":** see [1]. **One text per room:** several selves, cost times rooms.
+- **A card to approve each change:** it would wait for the owner; undo does the job.
+- **Writing after every conversation:** cost grows with use, and one evening becomes a trait.
+
+## Two questions for the owner
+
+1. **What is it called on the page?** Recommended: **「自述」** (「小禾的自述」), plain, and it says whose words they are. Also: 「小禾怎么看自己」, 「小禾说自己」. Not 「自我认知」 (clinical) or 「我眼中的自己」 (lyrical); 「关于我」 is taken by the notes about the owner.
+2. **Should friends and people in groups meet this side of the Agent too?** Recommended: **only you at first.** Elsewhere needs a second text, written only from what the Agent said in front of others, with its own checks; it can follow once this one has proved itself.
+
+## Research (pages opened 2026-12-16 unless marked)
+
+| Product or paper | What the AI changes itself | What only the person changes | Shown / undone | Taken from it |
+|---|---|---|---|---|
+| [Letta memory blocks](https://docs.letta.com/guides/core-concepts/memory/memory-blocks), [sleep-time](https://docs.letta.com/guides/agents/architectures/sleeptime) | its own `persona` block, with a tool; background agents tidy memory | a block set `read_only` | developers see blocks; newer memory is kept in git | persona read-only; write in the background |
+| [Kindroid memory](https://kindroid.ai/v2/docs/memory/) | "Learned Context", with a part "Growth & relationship" (800 characters), by itself; suggests journal entries, one a day | backstory, key memories | editable; a switch; no earlier versions mentioned | **closest relative**; we add evidence and versions |
+| Nomi [Identity Core](https://wiki.nomi.ai/What_Is_The_Identity_Core) (Nomipedia) | all of it, continuously | nothing directly: talk it over | cannot be seen or edited | the opposite of ours |
+| Replika [levels](https://help.replika.com/hc/en-us/articles/37208308319245-What-happens-as-my-Replika-levels-up) (search excerpt only; the page refused to open) | adapts as you talk; third parties describe a diary | traits, added memories | levels | no levels: a number is not progress |
+| [Character.AI attributes](https://book.character.ai/character-guide/character-attributes.md) | none mentioned | the whole definition | — | the persona belongs to its author |
+| ChatGPT [personality](https://help.openai.com/en/articles/11899719-customizing-your-chatgpt-personality), [memory](https://help.openai.com/en/articles/8590148-memory-in-chatgpt); [Claude memory](https://support.claude.com/en/articles/11817273-use-claude-s-chat-search-and-memory-to-build-on-previous-context) | a picture of the *user*; none of itself mentioned | ChatGPT's style | a summary to correct; Claude's background review adds no facts and keeps removed lines 30 days | correct in place; tidying never invents |
+| [Generative Agents](https://ar5iv.labs.arxiv.org/html/2304.03442) | a cached self-summary from three questions (traits, occupation, feeling about recent progress); reflections cite their records | — | — | cite evidence; its agents embellished what they knew |
+| [1] [Learned behavior as ambient authority](https://arxiv.org/html/2612.07857) | learned notes | — | — | not loading beats instructing |
+| [2] [ACE](https://arxiv.org/html/2510.04618v1) | its context, by small changes | — | — | one full rewrite: 18 282 → 122 tokens, and worse than no adaptation |
+| [3] [Interaction context and sycophancy](https://arxiv.org/abs/2509.12517) | — | — | — | measure flattery with the text present |
+| Drift: [2402.10962](https://arxiv.org/abs/2402.10962), [2412.00804](https://arxiv.org/abs/2412.00804), [2609.24532](https://arxiv.org/html/2609.24532), [2609.12373](https://arxiv.org/abs/2609.12373) | — | — | — | instructions drift within eight rounds; larger models drift more; repeating the full persona slows decline 35–38 % and no prompt stops it; one utterance must not rewrite a stored picture |
+| [Social desirability in LLM self-reports](https://arxiv.org/abs/2405.06058) | — | — | — | models describe themselves too favourably, newer ones more: hence a check for praise |

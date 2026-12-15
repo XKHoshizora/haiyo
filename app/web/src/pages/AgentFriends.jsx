@@ -74,7 +74,7 @@ function AgentPicker({ conv, onClose }) {
         <Btn variant="primary" onClick={submit} disabled={!chosen.length || busy !== null}>拉进群</Btn>
       </>
     }>
-      <p className="muted">群里的 Agent 被问到才会说话。各位主人都能看到，也可以插话。谁的 Agent 说话，花谁的点数。</p>
+      <p className="muted">群里的 Agent 被 @ 时会说话；主人开了“主动参与群聊”的，觉得该自己说时也会开口。各位主人都能看到，也可以插话。谁的 Agent 说话，花谁的点数。</p>
       <fieldset className="checks">
         <legend>选择 Agent（已选 {chosen.length} 位）</legend>
         {[...options.values()].map((a) => {
