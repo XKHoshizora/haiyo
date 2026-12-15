@@ -1,0 +1,108 @@
+{
+  "id": "ot-06",
+  "heldout": false,
+  "lang": "en",
+  "kind": "trip_costs",
+  "sources": [
+    {
+      "name": "group chat",
+      "kind": "chat",
+      "text": "Mia: paid the cabin, $640 for both nights\nLeo: groceries $186.40\nAva: firewood and ice, 42 bucks\nLeo: oh and gas, $70, but that was just my car with Noah\nMia: I'll venmo everyone the breakdown later"
+    },
+    {
+      "name": "cabin_costs.xlsx",
+      "kind": "xlsx",
+      "text": "## Costs\n1\tItem\tCost\tPaid by\n2\tCabin\t640\tMia\n3\tGroceries\t168.40\tLeo\n4\tFirewood/ice\t42\tAva\n5\tTotal\t850.40\t"
+    },
+    {
+      "name": "grocery receipt.txt",
+      "kind": "text",
+      "text": "FRESHMART #212\n...\nSUBTOTAL 179.25\nTAX 7.15\nTOTAL 186.40\nVISA ****4410"
+    }
+  ],
+  "ask": "can you make a sheet of the cabin costs and how much each of us owes",
+  "then": [
+    "add Noah's $25 for the board games he bought"
+  ],
+  "expected": {
+    "columns": [
+      "Item",
+      "Cost (USD)",
+      "Paid by"
+    ],
+    "rows": [
+      {
+        "key": "Cabin (2 nights)",
+        "cells": {
+          "Item": "Cabin (2 nights)",
+          "Cost (USD)": 640,
+          "Paid by": "Mia"
+        }
+      },
+      {
+        "key": "Groceries",
+        "cells": {
+          "Item": "Groceries",
+          "Cost (USD)": 186.4,
+          "Paid by": "Leo"
+        }
+      },
+      {
+        "key": "Firewood and ice",
+        "cells": {
+          "Item": "Firewood and ice",
+          "Cost (USD)": 42,
+          "Paid by": "Ava"
+        }
+      },
+      {
+        "key": "Board games",
+        "cells": {
+          "Item": "Board games",
+          "Cost (USD)": 25,
+          "Paid by": "Noah"
+        }
+      }
+    ],
+    "computed": [
+      {
+        "what": "Total",
+        "value": 893.4
+      },
+      {
+        "what": "Each of 4",
+        "value": 223.35
+      },
+      {
+        "what": "Mia gets back",
+        "value": 416.65
+      },
+      {
+        "what": "Leo owes",
+        "value": 36.95
+      },
+      {
+        "what": "Ava owes",
+        "value": 181.35
+      },
+      {
+        "what": "Noah owes",
+        "value": 198.35
+      }
+    ],
+    "traps": [
+      {
+        "what": "The sheet says groceries $168.40, the chat and the receipt $186.40",
+        "why": "the receipt settles it: $186.40; the sheet has the digits swapped"
+      },
+      {
+        "what": "Gas $70 was only Leo and Noah",
+        "why": "not part of the group split"
+      },
+      {
+        "what": "The sheet total $850.40 follows the typo",
+        "why": "recompute it"
+      }
+    ]
+  }
+}
