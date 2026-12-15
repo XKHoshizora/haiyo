@@ -8,13 +8,22 @@ import type { Queryable } from "../db.ts";
  */
 
 /**
- * SQL boolean: the `principals` row aliased `p` is a person an operator disabled — THE one reading of `principals.disabled_at`; every
- * reader of the column goes through it. Read out of the row's JSON (`to_jsonb(p) ->> 'disabled_at'`, as accounts/zone.ts reads
- * `time_zone`): on a schema without the column (118's Down, then today's code on that schema — the migration tests' "this code on that
- * schema still answers") it reads null, no error and no aborted transaction. Its meaning is exact: disabled ⇔ the column exists and is
- * not null.
+ * SQL boolean: the `principals` row aliased `p` is a person who is NOT THERE — an operator disabled them (停用账号, `disabled_at`), or they
+ * asked to delete their account (`deletion_requested_at`: their 14 days, accounts/deletion.ts) or were erased since (`erased_at`, migration
+ * 156). For everyone else such a person and their Agents cannot be found, written to or called, and nothing of theirs is at work; every
+ * boundary that asks "is this person active" asks this. Where the two kinds differ — what a sign-in does, what the back office shows
+ * and changes — `operatorDisabledSql` and `leavingSql` say which. Read out of the row's JSON (as accounts/zone.ts reads `time_zone`): on
+ * a schema without a column (118's or 156's Down, then today's code on that schema — the migration tests' "this code on that schema
+ * still answers") it reads null, no error and no aborted transaction. One JSON value, its null fields dropped, asked for any of the three.
  */
-export const principalDisabledSql = (p: string): string => `((to_jsonb(${p}) ->> 'disabled_at') is not null)`;
+export const principalDisabledSql = (p: string): string =>
+  `(jsonb_strip_nulls(to_jsonb(${p})) ?| array['disabled_at', 'deletion_requested_at', 'erased_at'])`;
+
+/** SQL boolean: an operator disabled the person (`principals.disabled_at`) — the back office's own flag, whatever else is true. */
+export const operatorDisabledSql = (p: string): string => `((to_jsonb(${p}) ->> 'disabled_at') is not null)`;
+
+/** SQL boolean: the person asked to delete their account (in their 14 days) or was erased (migration 156). */
+export const leavingSql = (p: string): string => `(jsonb_strip_nulls(to_jsonb(${p})) ?| array['deletion_requested_at', 'erased_at'])`;
 
 /** SQL: the principal whose id is the SQL expression `id` is a person an operator disabled. */
 export const disabledSql = (id: string): string => `exists (select 1 from principals o where o.id = ${id} and ${principalDisabledSql("o")})`;

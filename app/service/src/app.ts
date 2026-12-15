@@ -19,6 +19,8 @@ import { createAuth, createSessionEvents, registerAuthRoutes, type Auth, type Se
 import { registerRegistrationRoutes } from "./auth/register.ts";
 import { AppError, frameworkErrors, registerErrorHandling } from "./errors.ts";
 import { registerSessionRoutes, relaySessionCookies } from "./session.ts";
+import { registerDeletionRoutes } from "./accounts/deletion.ts";
+import { eraseDue } from "./accounts/erase.ts";
 import { createBlobStore, type BlobStore } from "./attachments/blob.ts";
 import { registerBodyDeadline } from "./body-deadline.ts";
 import { runSweep, startSweeper } from "./attachments/sweeper.ts";
@@ -378,7 +380,12 @@ export interface BuildOptions {
  * off never keeps them.)
  * `hub` null: nobody to tell yet.
  */
-export async function changeSweep(deps: Pick<Deps, "db">, config: Config, log: FastifyBaseLogger, hub: Pick<Hub, "pushWhisper"> | null): Promise<{ unsent: number; abandoned: number }> {
+export async function changeSweep(
+  deps: Pick<Deps, "db"> & Partial<Pick<Deps, "conversations" | "built">>,
+  config: Config,
+  log: FastifyBaseLogger,
+  hub: Pick<Hub, "pushWhisper"> | null,
+): Promise<{ unsent: number; abandoned: number }> {
   await sweepMemoryChanges(deps.db).catch((err: unknown) => log.warn({ code: (err as { code?: string }).code }, "memory change sweep failed; trying again next interval"));
   await sweepDiagnostics(deps.db).catch(() => log.warn({ code: "run_diagnostics_sweep_failed" }));
   const expired = await expireWhispers(deps.db, new Date(), { elsewhereTtlHours: config.whispers.elsewhereTtlHours }).catch((err: unknown) => {
@@ -402,6 +409,13 @@ export async function changeSweep(deps: Pick<Deps, "db">, config: Config, log: F
     return { mails: 0, links: 0 };
   });
   if (mail.mails + mail.links > 0) log.info({ metric: "mail_rows_removed", mails: mail.mails, links: mail.links }, "mail rows past their 30 days and expired reset links were removed");
+  // Accounts whose 14 days after their person asked to delete them are over (and ids on the erasure list a restore brought back) are
+  // erased for good (accounts/erase.ts; it logs its own failures, one person at a time).
+  if (deps.conversations) {
+    await eraseDue({ db: deps.db, conversations: deps.conversations, log, config, ...(deps.built ? { built: deps.built } : {}) }).catch((err: unknown) =>
+      log.warn({ code: (err as { code?: string }).code }, "account erasure sweep failed; trying again next interval"),
+    );
+  }
   // The back office's (only with ADMIN_ORIGIN): the security log's 30 days, and each closed UTC day's audit checkpoint mailed to the
   // owners with the day's reconciliation (src/admin/audit.ts `adminSweep`; it logs its own failures).
   if (config.admin) await adminSweep(deps.db, mailPolicy(config), log);
@@ -1256,6 +1270,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   registerRegistrationRoutes(app, perMinute, answerFloor);
   registerAuthRoutes(app, config.rateLimitScale, answerFloor);
   registerSessionRoutes(app);
+  registerDeletionRoutes(app);
   registerPrincipalRoutes(app);
   registerSocialRoutes(app);
   registerAgentContactRoutes(app);

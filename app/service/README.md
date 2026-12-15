@@ -1096,6 +1096,11 @@ on; otherwise it drops all five:
 `node dist/cli.js migrate:down --name 118_admin_disable --i-understand-this-deletes-data --in-production`. It must be undone
 before 117.
 
+**Migration 156 (deleting an account: `156_account_deletion.sql`).** It adds `principals.deletion_requested_at` (a person's own request
+to delete their account; cleared by a sign-in within 14 days) and `principals.erased_at` (when the erasure ran), and lets a person's row
+have no login once it is erased (`principals_person_login` replaces `principals_check1`). The code before it never reads them. Its Down
+**refuses** while anyone has asked or been erased; otherwise it drops both and puts the older rule back (`tests/account-deletion.test.ts`).
+
 **Migration 097 (a person card has one life: `097_person_card_one_life.sql`; docs/design/2026-12-08-person-card-one-life.md
 §8).** It comes after 093–096 of the lanes that merge before it. **Deploy it with the instance and its workers stopped**: it
 rewrites rows the old code counts, settles and reopens. Errands to a person only (no Agent errand is read or changed): it
@@ -1309,7 +1314,7 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 402 | `no_quota` | A site-model call cannot start: nothing is left to pay for it (see Metering). `reason` `free_and_balance` (a free-tier model: today's free allowance and the balance are both used up; `resetsAt`, the next midnight in `SITE_TIMEZONE`, ISO instant) or `balance` (a paid-tier model: no balance) |
 | 403 | `forbidden` | Cross-site request, or not allowed by the route's rule (e.g. only the creator renames) |
 | 403 | `terms_required` | While the site requires the terms (`LEGAL.required`; at registration, 400 `terms_required` for an acceptance missing): every route that needs a session, while the account has not accepted the terms and the privacy policy in force (Accounts and sessions, Terms); not `GET /api/me` and `POST /api/me/terms`, which the question needs. Nothing was done |
-| 403 | `cannot_send` | With `reason`: `blocked` or `not_friends` (a direct chat whose pair cannot write to each other), or `agent_deleted` (an Agent's conversation after the Agent was deleted: sending, uploading, starting a new topic) |
+| 403 | `cannot_send` | With `reason`: `blocked` or `not_friends` (a direct chat whose pair cannot write to each other), `account_closed` (a direct chat whose other person deleted their account: Accounts and sessions, Deleting an account), or `agent_deleted` (an Agent's conversation after the Agent was deleted: sending, uploading, starting a new topic) |
 | 403 | `agent_limit` | Creating an Agent with as many undeleted Agents as the account's tier allows |
 | 404 | `not_found` | Does not exist, or is not yours to see (identical answers) |
 | 409 | `agent_deleted` | Editing, pausing, resuming or changing the avatar of a deleted Agent, retrying its reply, or confirming or discarding its persona proposals |
@@ -4407,6 +4412,39 @@ signed-in person accepts the documents in force (Terms, above); accepting them a
 `{"termsAccepted": true}`. Errors: 409 `terms_outdated` (a version that is not the one in force), 400 `invalid_request`
 (`adult` not `true`, a field missing). Limit: 10 per minute per person.
 
+#### `POST /api/me/delete`
+
+*Session: required (also before the terms are accepted).* Body `{"password": string}` (1–128). 删除账号 (`src/accounts/deletion.ts`): the
+person's password, checked against their login (403 `wrong_password`, nothing changed). Then, in one transaction: the request's time
+(`principals.deletion_requested_at`; asked again, it stays), everything of theirs at work stopped as an operator's disable stops it — their
+live errands end as an Agent's deletion ends them (`unavailable`, cause `deleted`: the other owner reads that the other side cannot go on) —,
+every session deleted (their push devices with them; after commit the sockets close) and one mail (`account_deletion`) saying until when a
+sign-in brings it back. → 200 `{"ok": true, "finalAt": ISO}` (14 days on). Limit: 5 a minute per person.
+
+**Deleting an account** (the owner's rulings of 2026-12-16, after WeChat's 注销; docs/design/2026-12-16-public-trial-readiness.md). From the
+request on, the person is not there to anyone: `principals/active.ts` `principalDisabledSql` — the one "is this person active" every boundary
+asks — reads the request (and an erasure) as it reads an operator's disable. Nobody can find them (lookup, search), send them a friend
+request, add them to a group, name them in a mention, reach them by an errand, call or talk to their Agents (reach: their owner is gone); a
+direct chat with them answers `canSend` `{ok: false, reason: "account_closed"}`. What they said where others are stays. **A sign-in within
+14 days brings everything back**: the session hook withdraws the request before the session is made (`src/accounts/withdraw.ts`); what the
+request ended (replies, errands) stays ended. An operator's disable is separate and wins: a disabled person who asked cannot sign in, and the
+back office's person page shows the request with both dates (`deletion`, `deleting`) and has no command for it.
+
+**The erasure** (`src/accounts/erase.ts`, on the change sweep, at most 50 a pass). 14 days after the request — or for an id on the erasure
+list (`erasures`, migration 118) whose row a restored backup brought back — in this order, each idempotent: each live Agent is retired as
+`DELETE /api/agents/:id` retires one (its Agent groups and friendships ended, its groups left with the usual notices); the person leaves
+every group they speak in (a group they made passes to the earliest person left; one with nobody left closes); then ONE transaction does
+what `ERASURE_PLAN` says for every column that names a principal — each foreign key to `principals`, to the login and to `agents`, and each
+principal id kept without one (`tests/account-deletion.test.ts` reads the schema and fails on a column the plan does not decide): their
+settings, balance, notes and vault, Agents' memory, looks, personas and models, providers and keys, push devices, friendships, requests,
+blocks, remark names (theirs and others' of them), external connections, contacts, counters and their mails go; the content of their own
+chats with their Agents is replaced by `{"erased": true}` and its files deleted; the records others keep (messages where others are,
+errands and pair chats with another owner, reports against them, usage and ledger rows, the audit) stay, naming a TOMBSTONE: the principal
+rows stay with the name 已注销用户, no avatar, a random handle (theirs is free again) and `erased_at`; the login row goes (the address can make
+a new account); the id is added to `erasures`; every file of theirs is held for the blob sweep (`pending_blobs`), which deletes it. A
+principal of an erased account carries `erased: true` in every principal list (`syncPrincipalSchema`): the web shows the name, no face and
+nothing to open.
+
 ### Profiles and principals
 
 #### `PATCH /api/me`
@@ -5948,7 +5986,7 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
   "peerId": "…",                                   // direct chats only: the other person of the pair
   "agentId": "…",                                  // Agent conversations only: the Agent (no peerId)
   "agent": { "paused": false, "deleted": false },  // Agent conversations only
-  "canSend": { "ok": true } | { "ok": false, "reason": "blocked" | "not_friends" | "closed" | "agent_deleted" | "no_access" | "agent_unavailable" },
+  "canSend": { "ok": true } | { "ok": false, "reason": "blocked" | "not_friends" | "account_closed" | "closed" | "agent_deleted" | "no_access" | "agent_unavailable" },
   "social": { "participants": ["<lower id>", "<higher id>"], "agents": [{ "id": "…", "ownerId": "…" }] },   // social conversations (type "agent_social") only; nothing owner-only; myRole there: speaker for a participant, observer for a supervising owner
   "members": [{ "id": "…", "role": "speaker", "isCreator": true }],   // current members, join order; isCreator only in groups
   "lastSeq": 42,       // the conversation's newest seq (counts messages from before you joined too)
