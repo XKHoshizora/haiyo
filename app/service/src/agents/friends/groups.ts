@@ -152,7 +152,9 @@ async function waitingLines(q: Queryable, id: string, seq: number, origins: Set<
  * Two short transactions, each taking the conversation then the group. Never hold either over a model call. The post has
  * already taken its speaker off the list, or the owner has emptied it. Leave the rest there, with no turn due, until this
  * line is decided. A crash leaves both the debts and a time at which another worker can take over. Keep the exact database
- * time as text: a JavaScript Date would drop the microseconds that distinguish two leases.
+ * time as text: a JavaScript Date would drop the microseconds that distinguish two leases. Allow one timeout for the
+ * concurrent calls about this line, then one per possible head. Only candidates judged on this line can lose a place,
+ * so even a long list cannot keep another worker waiting past the candidate limit after a crash.
  *
  * Only a newer TEXT supersedes the question. A changed audience invalidates a draft but does not unask the question.
  * Re-read the surviving debts, stays and stops at the end, including a stop already followed by a resume. A new stay cannot
@@ -170,14 +172,14 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
       waiting: string[]; causes: Record<string, GroupCause>;
     }>(
       `update agent_groups g set judge_at = clock_timestamp() + make_interval(secs =>
-           ($3::double precision * case when cardinality(g.waiting) > 0 then 2 else 1 end + $4::double precision) / 1000)
+           ($3::double precision * (1 + least(cardinality(g.waiting), $5)) + $4::double precision) / 1000)
          from messages m join principals p on p.id = m.sender_id
         where g.conversation_id = $1 and m.conversation_id = $1 and m.seq = $2 and m.kind = 'text'
           and not g.fused and g.judge_at <= now() and g.judged_seq < $2 and not exists (
             select 1 from messages n where n.conversation_id = $1 and n.seq > $2 and n.kind = 'text')
         returning g.judge_at::text as lease, p.id as sender, coalesce(p.owner_id, p.id) as owner,
                   p.kind = 'human' as human, m.mentions, m.body ->> 'text' as text, g.waiting, g.causes`,
-      [id, seq, timeout, config.friends.pollMs],
+      [id, seq, timeout, config.friends.pollMs, GROUP_OPTIONS],
     );
     const message = found.rows[0];
     if (!message) return null;
@@ -206,9 +208,8 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   // No candidates, no transcript, no room in the bucket and a failed or partial call all reach the SAME final write.
   // A possible stop costs the owner the list. An Agent's answer never does.
   const lines = options.length ? await continueLines(db, id, seq, config.proactive) : null;
-  // One lease and one decision for the line. Give the post its ordinary reservation first. The lease
-  // allows a second round only when someone was waiting. Calls within each round run concurrently.
-  // The keys are disjoint. Keep the ones we got even if another candidate's call failed altogether.
+  // Give the post its ordinary reservation first. The keys are disjoint. Keep the ones we got
+  // even if another candidate's call failed altogether.
   const requests = groupQuestions(options, message.human, config.friends.groupTalk);
   const labels = new Map(ranked.map((m) => [m.id, m.label]));
   const room = roster.map((m) => ({ ...m, name: labels.get(m.id) ?? m.name }));
@@ -219,27 +220,35 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   const answers = replies ? new Map(replies.flatMap((reply) => reply ? [...reply] : [])) : null;
   const { picks, observed } = decideLine(options, answers, message.human, config.friends);
 
-  // New invitations go first and need no second opinion. An older call stays a call even if
-  // this post also addressed its Agent. Check the other surviving places together: any one
-  // of them can become due without another post (a stop, a departure or an empty answer).
-  // A person's line already cleared the list. Neither a first answer nor a redraft comes here.
+  // A fresh invitation goes first. Until that Agent has spoken we cannot know what the next
+  // one could add. The same holds for a call or any other place we have to keep. In particular
+  // a failed call about this Agent can leave a perfectly good answer about another one. Look
+  // for the address on THIS line before a no about the older question can cost anyone a turn.
   const fresh = new Set(picks.map((m) => m.id));
-  const checks = message.human ? [] : message.waiting.flatMap((agent) => {
-    const cause = message.causes[agent], x = labels.get(agent);
-    if (!x || !cause || cause.seq >= seq || cause.why === "called" || cause.writer === "notice" || fresh.has(agent)) return [];
-    return [{ agent, x, origin: cause.seq }];
-  });
+  const checks = [];
+  if (!message.human && !fresh.size) {
+    for (const agent of message.waiting) {
+      const cause = message.causes[agent];
+      if (!cause || cause.seq >= seq || cause.why === "called" || cause.writer === "notice") break;
+      const i = options.findIndex((m) => m.id === agent);
+      if (i < 0 || answers?.get(`addressed_${i}`)?.type !== "noul") break;
+      checks.push({ agent, x: options[i]!.label, origin: cause.seq });
+    }
+  }
   const redundant = new Set<string>();
-  if (checks.length && (replies || !requests.length)) {
+  if (checks.length) {
     const byLine = await waitingLines(db, id, seq, new Set(checks.map((m) => m.origin)), config.proactive);
-    const pending = checks.filter((m) => byLine.has(m.origin));
-    // Reserve the new total against the same post and writer. Only the increase is counted, even
-    // on recovery. If it does not fit, keep every old place without undoing the post's judgement.
-    if (pending.length && await reserveGroupJudgement(deps, message.owner, id, message.lease, requests.length + pending.length) === null) {
-      await Promise.all(pending.map(async ({ agent, x, origin }) => {
-        const answer = await askFriendJudge(deps, groupState(room, watchers, byLine.get(origin)!, x), [waitingQuestion(x)]);
-        if (nothingToAdd(answer, config.friends)) redundant.add(agent);
-      }));
+    // Only a definite no brings the next Agent to the front without an intervening reply.
+    // Extend the same reservation one call at a time so a restart pays only the increase and
+    // a refusal keeps this place and everyone behind it without undoing an earlier no.
+    for (const { agent, x, origin } of checks) {
+      const question = byLine.get(origin);
+      if (!question) break;
+      const total = requests.length + redundant.size + 1;
+      if (await reserveGroupJudgement(deps, message.owner, id, message.lease, total) !== null) break;
+      const answer = await askFriendJudge(deps, groupState(room, watchers, question, x), [waitingQuestion(x)]);
+      if (!nothingToAdd(answer, config.friends)) break;
+      redundant.add(agent);
     }
   }
   const decision = await db.tx(async (t) => {
@@ -278,7 +287,7 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     );
     return { due: written.rows[0]?.turn_at ?? null, dropped };
   });
-  // An interjection can win the conversation lock during either round. Count only places the
+  // An interjection can win the conversation lock during any call. Count only places the
   // committed decision actually removed, once, even when the database retried that transaction.
   if (!decision) return null;
   if (observed || decision.dropped) deps.log.info({ metric: "group_talk_observed", ...observed, dropped: decision.dropped }, "possible replies to an Agent");
