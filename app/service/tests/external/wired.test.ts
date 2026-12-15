@@ -114,7 +114,7 @@ function computer(scenario: Parameters<typeof fakeClaude>[0]) {
           void client.start();
         }),
     });
-  return { fake, printed, events, run, key: () => kept };
+  return { fake, printed, events, run, key: () => kept, close: () => client?.stop() };
 }
 
 /** The owner's three steps on the site and the computer: a code, the connector's claim, 确认 by the six digits, the Agent. */
@@ -200,6 +200,18 @@ describe("the app with EXTERNAL on, the real connector, a fake claude", () => {
     expect((await db.query("select 1 from external_connections where revoked_at is null")).rowCount).toBe(0);
     await until("posted exactly once", async () => (await agentMessages(conversationId, agentId)).length === 1);
   }, 120_000);
+
+  it("the window closed on the computer reaches the owner's open page by itself: told that the Agent changed, and read again it is offline", async () => {
+    const { owner, pc, agentId } = await connected({ init: GOOD_INIT, text: "FAKE-ANSWER-1" });
+    expect((await call(owner, "GET", `/api/agents/${agentId}`)).json.external).toMatchObject({ bound: true, online: true });
+    const opened = await tryConnect(app, { ticket: await issueTicket(app, owner), origin: SITE });
+    if (!("socket" in opened)) throw new Error(`the owner's page was refused: ${opened.status}`);
+    const page = opened.socket;
+    const from = page.events.length;
+    pc.close();
+    await page.waitFor((e) => e.type === "agent" && e.id === agentId, { from });
+    expect((await call(owner, "GET", `/api/agents/${agentId}`)).json.external).toMatchObject({ bound: true, online: false });
+  }, 60_000);
 
   it("made full on a subscription: a member's @ in a group and a person's own message are 留言 (no run, the sender told); the owner's 让它处理 has each answered where it was asked, by the owner's release", async () => {
     const { owner, pc, agentId } = await connected({ init: GOOD_INIT, text: "FAKE-ANSWER-GROUP" });

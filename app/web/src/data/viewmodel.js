@@ -1323,6 +1323,10 @@ export const EXTERNAL_COPY = Object.freeze({
     agent_lost: (agent, product) => `和 ${product} 的连接断了，不知道 ${agent} 回完没有，这次没有回复。`,
     agent_error: (_agent, product) => `${product} 出错了，这次没有回复。`,
     agent_config: (_agent, product) => `${product} 的设置有问题，这次没有回复。请检查电脑上的 ${product}。`,
+    // The two commonest reasons a product that works has no answer (the connector names them): each says its own next step. The window on
+    // the computer shows the line that logs in — for some products it is not the everyday one — so the owner is sent there.
+    agent_signed_out: (agent, product) => `电脑上的 ${product} 还没有登录，或者登录过期了，${agent} 这次没有回复。照电脑上那个窗口里写的登录一次，再重试。`,
+    agent_used_up: (agent, product) => `你的 ${product} 到了用量上限，${agent} 这次没有回复。额度恢复以后就能照常回复。`,
     // What the site could not hand over at all (the hub's refusals of an envelope, wiring §2 "Hub adapters"): said with what to do next.
     too_large: (agent, product) => `这次要交给 ${product} 的内容太大了，${agent} 没有回复。少发几个文件，或者分几次发。`,
     asked_unseen: (agent) => `${agent} 没能读到你刚才那条消息，这次没有回复。`,
@@ -1336,6 +1340,8 @@ export const EXTERNAL_COPY = Object.freeze({
   retry: "可以重试。",
   /** The failures after which `retry` is said (a setting to fix is said instead for `agent_config`). */
   retrySaid: Object.freeze(new Set(["agent_offline", "agent_no_answer", "agent_lost", "agent_error", "asked_unseen"])),
+  /** The failures whose words already say the next step: the connect card's test adds nothing of its own after them. */
+  ownNext: Object.freeze(new Set(["agent_config", "agent_signed_out", "agent_used_up"])),
 });
 
 const EXTERNAL_FAMILIES = new Set(["local", "hosted"]);

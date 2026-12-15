@@ -1084,6 +1084,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
       port: agentPort,
       log: app.log,
       push: { waitingLeft: (notice) => push.waitingLeft(notice), receipt: (r) => app.realtime.pushRefused(r.conversationId, r.readerId, r.seq) },
+      changed: (ownerId, agentId) => app.realtime.pushAgentChanged(ownerId, agentId),
     }) ?? null;
   agentPort.onQueued(() => {
     agentWorker.wake();

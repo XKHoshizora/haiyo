@@ -14,7 +14,7 @@ import { CHECK_FAILURES, CLOSE_REVOKED, CLOSE_TRY_LATER, type CancelReason, type
 import { profileOf, type ExternalProfile } from "./profile.ts";
 import { canReply, PRODUCT_BEFORE_PRODUCTS, type Product } from "./kind.ts";
 import { expireDesk } from "./desk.ts";
-import { AGENT_ERROR, CAPPED, DEADLINES, KEY_REFUSED, leaveAsWaiting, postSecondsOf, stampDeadlines, sweepExternal, SWEEP_EVERY_MS, type CancelRun } from "./sweep.ts";
+import { AGENT_ERROR, DEADLINES, endOfFailure, KEY_REFUSED, leaveAsWaiting, postSecondsOf, stampDeadlines, sweepExternal, SWEEP_EVERY_MS, type CancelRun } from "./sweep.ts";
 import { issueRunToken } from "./tokens.ts";
 import { runPartyDisabledSql } from "../../principals/active.ts";
 import { project, renderEnvelope, waitingPassage, type Rendered } from "./view.ts";
@@ -77,10 +77,10 @@ const FENCED = `r.offer_id = $1 and r.status = 'running' and r.producer = 'exter
 /**
  * The connector's failure codes that mean the product never got the run's message (fix wave W1): the offer could not be launched
  * (`offer_incomplete`), the window holds no key for a key run (`key_missing`), its run folder could not be made safe (`run_root`), the
- * product is not installed (`product_missing`). Such a launch cost nothing: its cost is recorded 0, so the end never counts a key run's
+ * product is not installed (`product_missing`), or has no login there (`not_logged_in`: no model was asked). Such a launch cost nothing: its cost is recorded 0, so the end never counts a key run's
  * budget for it. (`self_check_failed` is one only when the message was not written yet — the connector, which knows, says `costUsd: 0`.)
  */
-const NEVER_LAUNCHED: ReadonlySet<string> = new Set(["offer_incomplete", "key_missing", "run_root", "product_missing"]);
+const NEVER_LAUNCHED: ReadonlySet<string> = new Set(["offer_incomplete", "key_missing", "run_root", "product_missing", "not_logged_in"]);
 const fenceParams = (s: Session, ref: RunRef): unknown[] => [ref.offerId, s.connectionId, s.generation, s.socketSeq, ref.runId ?? null, ref.attempt ?? null];
 
 /** `slots` 1–4, default 2 (§4.4): read from the client's capabilities. */
@@ -98,6 +98,12 @@ export interface HubDeps {
   render?: RenderRun;
   /** The run's token and ledger, issued after rendering; absent: `runTokenIssuer(config.appOrigin)`, the real one. */
   runToken?: IssueToken;
+  /**
+   * What the owner reads of an Agent changed here (wire.ts: the push every other change of an Agent makes): its computer came or went, or its
+   * product's check began or stopped failing. Absent: nobody is told. The page shows 在线 / 不在线 and says under a waiting message that the
+   * computer is off — without this it stayed as it was when the page was loaded.
+   */
+  changed?: (ownerId: string, agentId: string) => void;
 }
 
 // ───────── the adapters (wiring 2026-12-08 §2 "Hub adapters"; contracts.ts `RenderRun`, `IssueToken`)
@@ -208,7 +214,11 @@ export class ExternalHub implements HubControl {
   }
 
   private readonly sessions = new Map<string, Session>();
-  /** Each socket's Agents as its `ready` listed them, less those detached since (`revoke` with an Agent): what `online(agentId)` reads. */
+  /**
+   * Each socket's Agents — its connection's as `ready` read them, paused ones included, and those made since (`adopt`) — less those detached
+   * (`revoke` with an Agent): what `online(agentId)` reads. Whether a paused Agent may be called is asked wherever an Agent is called, never
+   * here: one paused as its computer connected is served again the moment its owner resumes it, not only after the computer connects again.
+   */
   private readonly agents = new Map<Session, Set<string>>();
   /** The Agents detached from a socket still serving others: none of their runs is offered on it. */
   private readonly detached = new Map<Session, Set<string>>();
@@ -261,8 +271,21 @@ export class ExternalHub implements HubControl {
 
   /** A socket closed: no longer the connection's (a newer one stays). */
   detach(s: Session): void {
+    const was = this.sessions.get(s.connectionId) === s ? [...(this.agents.get(s) ?? [])] : [];
     if (this.sessions.get(s.connectionId) === s) this.sessions.delete(s.connectionId);
     this.forget(s);
+    this.tell(s, was);
+  }
+
+  /** The owner of `s`'s connection told that `agentIds` changed (`HubDeps.changed`). Never throws: it is called from socket events. */
+  private tell(s: Session, agentIds: Iterable<string>): void {
+    for (const id of agentIds) {
+      try {
+        this.deps.changed?.(s.ownerId, id);
+      } catch {
+        this.deps.log.error({ code: "external_changed" }, "external hub: an owner could not be told of a change; the page shows it at its next read");
+      }
+    }
   }
 
   private forget(s: Session): void {
@@ -274,15 +297,15 @@ export class ExternalHub implements HubControl {
    * `ready` (§4.2): the socket is told its fence, the product its connection is bound to (connector-several-products §2: the connector
    * checks it against the one it stored at pairing before it accepts anything) and its Agents — only live, unpaused ones (wiring "断开"):
    * not deleted, not paused, not detached from this socket —; their queued runs may be offered again (§2.4: at most 3 offers while online,
-   * then only the next `ready`), and are.
+   * then only the next `ready`), and are. Its owner's pages are told: these Agents are online now.
    */
   async ready(s: Session): Promise<void> {
     // (Key billing D4, F5: what pays a key-declared Agent's launches on this window was written with the socket's fence — socket.ts
     // `raiseSocket`, before this socket was attached — so every offer below is decided on this window's own word.)
     const bound = await this.deps.db.query<{ product: string }>("select product from external_connections where id = $1", [s.connectionId]);
-    const { rows } = await this.deps.db.query<{ agent_id: string; product: string }>(
-      `select xa.agent_id, xa.product from external_agents xa join agents a on a.principal_id = xa.agent_id
-        where xa.connection_id = $1 and a.producer = 'external' and a.deleted_at is null and not a.paused
+    const { rows } = await this.deps.db.query<{ agent_id: string; product: string; paused: boolean }>(
+      `select xa.agent_id, xa.product, a.paused from external_agents xa join agents a on a.principal_id = xa.agent_id
+        where xa.connection_id = $1 and a.producer = 'external' and a.deleted_at is null
         order by xa.agent_id`,
       [s.connectionId],
     );
@@ -290,8 +313,16 @@ export class ExternalHub implements HubControl {
     const live = rows.filter((r) => !gone?.has(r.agent_id));
     // Kept with them: an Agent `adopt`ed while this read was under way (made after it, so not in its rows) — `ready` comes once per socket,
     // so whatever the set already holds was adopted on THIS socket; one detached since was taken out of it by `revoke`.
-    if (this.sessions.get(s.connectionId) === s) this.agents.set(s, new Set([...(this.agents.get(s) ?? []), ...live.map((r) => r.agent_id)]));
-    s.send({ type: "ready", socketSeq: s.socketSeq, product: bound.rows[0]?.product ?? PRODUCT_BEFORE_PRODUCTS, agents: live.map((r) => ({ agentId: r.agent_id, product: r.product })) });
+    if (this.sessions.get(s.connectionId) === s) {
+      this.agents.set(s, new Set([...(this.agents.get(s) ?? []), ...live.map((r) => r.agent_id)]));
+      this.tell(s, this.agents.get(s)!);
+    }
+    s.send({
+      type: "ready",
+      socketSeq: s.socketSeq,
+      product: bound.rows[0]?.product ?? PRODUCT_BEFORE_PRODUCTS,
+      agents: live.filter((r) => !r.paused).map((r) => ({ agentId: r.agent_id, product: r.product })),
+    });
     await this.deps.db.query(
       `update agent_runs r set offers = 0
         where r.producer = 'external' and r.status = 'queued' and r.offers > 0
@@ -657,10 +688,12 @@ export class ExternalHub implements HubControl {
     }
     // A result is sent only after the connector's check of the product passed: a failed check kept for the owner is over (review #31). A
     // refused key only by a result on a key (F1): the owner's chat answered on the login says nothing of the key.
-    await this.deps.db.query(
+    const cleared = await this.deps.db.query(
       "update external_connections set check_failed = null, updated_at = now() where id = $1 and check_failed is not null and (check_failed <> 'key_refused' or $2)",
       [s.connectionId, report.seen === "key"],
     );
+    // (The check is the connection's: every Agent on it shows it.)
+    if ((cleared.rowCount ?? 0) > 0) this.tell(s, this.agents.get(s) ?? []);
     await this.recordLaunch(s, run, report);
     s.send({ type: "run.done", offerId: ref.offerId, outcome });
   }
@@ -714,7 +747,7 @@ export class ExternalHub implements HubControl {
     if (code === "key_refused") return this.keyRefused(s, ref, run, fence);
     // Why, as the connector named it (a fixed word of its own: `self_check_failed`, `timeout`, `product_missing`, `empty_answer` — an
     // answer of no text, twice, or one `result` found so —, `cancelled` — a launch the site stopped whose product had already said its
-    // cost…): counted for the operator. The owner reads 不能回复 and 重试 (`agent_error`), the asker in a group 暂时无法回复, as before;
+    // cost…): counted for the operator. The owner reads why (`endOfFailure`) and 重试, the asker in a group 暂时无法回复, as before;
     // an interrupted run ends by its interruption (port-impl.ts `recorded`).
     if (code !== undefined) this.deps.log.info({ metric: "external_run_failed", code, runId: run.id }, "external run: its product could not answer");
     // A failure's reported cost counts as a result's does, written before the end; it never says which payer (a key is read from a
@@ -726,12 +759,13 @@ export class ExternalHub implements HubControl {
     // product had already said its cost) is a COST, never an end (fix wave W4): the site's own canceller ends the run as it ends it
     // (停止 `stopped`, an interjection by its lease, a timeout by the sweep) — never `agent_error` with 重试.
     if (code === "cancelled") return;
-    // A cap the key launch was given (key billing D5): the run fails with the cap's own code; anything else is `agent_error`.
-    const end = code === "max_turns" || code === "budget_spent" ? CAPPED[code] : AGENT_ERROR;
-    const ended = await this.deps.port.endExternalRun(run, end, "running", async (t) => (await fence(t)) !== null);
+    // A failure with a next step of its own keeps its code (sweep.ts `endOfFailure`: a cap, not logged in, the plan used up, the product not
+    // there); anything else is `agent_error`.
+    const ended = await this.deps.port.endExternalRun(run, endOfFailure(code), "running", async (t) => (await fence(t)) !== null);
     const kept = CHECK_FAILURES.find((c) => c === code);
     if (ended && kept !== undefined) {
       await this.deps.db.query("update external_connections set check_failed = $2, updated_at = now() where id = $1", [s.connectionId, kept]);
+      this.tell(s, this.agents.get(s) ?? []);
     }
     if (!ended) await this.lateCost(s, ref, costUsd);
     s.send(ended ? { type: "run.done", offerId: ref.offerId, outcome: "failed" } : { type: "run.stale", offerId: ref.offerId });
@@ -768,6 +802,7 @@ export class ExternalHub implements HubControl {
       if (notices.length > 0) void seam?.pushAfterCommit(notices);
       await this.writeSeen(s, run.agentId, "unknown");
       await this.deps.db.query("update external_connections set check_failed = 'key_refused', updated_at = now() where id = $1", [s.connectionId]);
+      this.tell(s, this.agents.get(s) ?? []);
       this.deps.log.info({ metric: "external_key_refused", runId: run.id }, "external run: the window's key was refused; strangers' calls wait as 留言");
     }
     s.send(ended ? { type: "run.done", offerId: ref.offerId, outcome: end.status === "cancelled" ? "cancelled" : "failed" } : { type: "run.stale", offerId: ref.offerId });

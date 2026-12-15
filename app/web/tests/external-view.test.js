@@ -202,6 +202,9 @@ describe("an external reply's `via` and an external failure's words (W1 carried 
     expect(externalFailureText(agent, failed("agent_lost"))).toBe("和 Claude Code 的连接断了，不知道 小助手 回完没有，这次没有回复。可以重试。");
     expect(externalFailureText(agent, failed("agent_error"))).toBe("Claude Code 出错了，这次没有回复。可以重试。");
     expect(externalFailureText(agent, failed("agent_config"))).toBe("Claude Code 的设置有问题，这次没有回复。请检查电脑上的 Claude Code。");
+    // Not logged in, or the plan used up: what it is and the next step — never "it broke, try again", which would only fail again.
+    expect(externalFailureText(agent, failed("agent_signed_out"))).toBe("电脑上的 Claude Code 还没有登录，或者登录过期了，小助手 这次没有回复。照电脑上那个窗口里写的登录一次，再重试。");
+    expect(externalFailureText(agent, failed("agent_used_up"))).toBe("你的 Claude Code 到了用量上限，小助手 这次没有回复。额度恢复以后就能照常回复。");
     // 可以重试 only where 重试 is offered: a run that is not retryable says no such thing (fix round 1, finding 12).
     expect(externalFailureText(agent, runOf("r", "failed", { error: "agent_offline", retryable: false }))).toBe("你的电脑一直不在线，小助手 这次没有回复。");
     expect(externalFailureText(agent, runOf("r", "failed", { error: "agent_error", retryable: false }))).toBe("Claude Code 出错了，这次没有回复。");

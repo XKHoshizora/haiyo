@@ -65,8 +65,11 @@ export interface ExternalBuilt {
   readonly seam: WaitingSeam;
   /** The hub, once bound (null before). */
   hub(): ExternalHub | null;
-  /** Step two: the hub around the port made with the seam's configuration, the seam's pushes, and the wire. */
-  bind(o: { config: Config & WithExternal; port: DbAgentPort; log: Log; push: WaitingPush }): ExternalHub;
+  /**
+   * Step two: the hub around the port made with the seam's configuration, the seam's pushes, the owner's pages told of an Agent whose
+   * computer came or went (`changed`), and the wire.
+   */
+  bind(o: { config: Config & WithExternal; port: DbAgentPort; log: Log; push: WaitingPush; changed?: (ownerId: string, agentId: string) => void }): ExternalHub;
   /** The app is closing: no more offers, sockets closed (1001), what was under way waited for, the wire unset. Before the database closes. */
   stop(): Promise<void>;
 }
@@ -89,7 +92,7 @@ export function buildExternal(deps: { db: Db }): ExternalBuilt {
       if (hub !== null) throw new Error("external: bound twice");
       push = o.push;
       log = o.log;
-      hub = new ExternalHub({ db: deps.db, config: o.config, port: o.port, log: o.log });
+      hub = new ExternalHub({ db: deps.db, config: o.config, port: o.port, log: o.log, ...(o.changed === undefined ? {} : { changed: o.changed }) });
       const bound = hub;
       wire = { online: (id) => bound.online(id) };
       setExternalWire(wire);

@@ -264,13 +264,13 @@ const FORM_WORDS = { full: "全部功能", owner_only: "仅主人" };
 
 /**
  * Why a test turn failed, as the card says it: the site's own words for a code it knows, else the plain sentence — then what to do, in
- * `words` (`connectCopyOf` the product).
+ * `words` (`connectCopyOf` the product), unless the words say it themselves (`EXTERNAL_COPY.ownNext`: not logged in, the plan used up).
  */
 function testFailureLine(code, agent, product, vendor, words) {
   if (code === "self_check_failed") return words.selfCheckFailed(agent, product);
   if (code === "key_refused") return words.keyRefused(agent, vendor);
   const known = typeof code === "string" && Object.hasOwn(EXTERNAL_COPY.failed, code);
-  return `${known ? externalFailureLine(code, agent, product, false) : words.testFailed}${words.testNext}`;
+  return `${known ? externalFailureLine(code, agent, product, false) : words.testFailed}${EXTERNAL_COPY.ownNext.has(code) ? "" : words.testNext}`;
 }
 
 /**

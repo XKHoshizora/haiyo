@@ -440,6 +440,20 @@ describe("the profile, what it may answer, the notice, the test turn", () => {
     expect(d.sent.filter(([k]) => k === "test")).toHaveLength(2);
   });
 
+  it("failed because nobody is logged in there, or the plan is used up: that, with its own next step — never to look whether the window is open", async () => {
+    for (const [code, said] of [
+      ["agent_signed_out", "电脑上的 Claude Code 还没有登录，或者登录过期了"],
+      ["agent_used_up", "你的 Claude Code 到了用量上限"],
+      ["agent_config", "Claude Code 的设置有问题"],
+    ]) {
+      const d = openCard(double({ tests: [{ state: "failed", code }] }));
+      await toTest(d);
+      await until(() => expect(text()).toContain(said));
+      expect(text()).not.toContain(CONNECT_COPY.testNext);
+      cleanup();
+    }
+  });
+
   it("failed because the computer's check did not pass (self_check_failed): said plainly, with what to do", async () => {
     const d = openCard(double({ tests: [{ state: "failed", code: "self_check_failed" }] }));
     await toTest(d);
