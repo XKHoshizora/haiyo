@@ -56,6 +56,8 @@ export interface ContextAttachment {
   name: string;
   image: boolean;
   audio?: true;
+  /** Only an earlier recording in the owner's chat. A missing record cannot tell us whether the Agent got the audio. */
+  audioHistory?: "sent" | "omitted" | "unknown";
   ref?: string;
   /**
    * A numbered picture's place in what the reply answers (agents/context.ts `toAttachment`; pictures-see-pictures, 2026-12-09): one OF
@@ -194,10 +196,14 @@ export const ALBUM_NOTE = "附件后若注明“未展示”，说明你没有�
  * a reason after it is added only from what is left: `ContextPlan.build`).
  */
 // Reserve the fact along with the name, even when the plan can afford no optional album notes.
-// The same call can carry a newer recording. An older one remaining a label says nothing
-// about what the model can hear now, or what it heard when that older recording arrived.
-const AUDIO_LABEL = "（本轮仅收到文件名，未收到音频内容）";
-const nameText = (a: ContextAttachment): string => attachmentLabel(a) + (a.audio ? AUDIO_LABEL : "");
+// An earlier recording never travels again. Say what went with the answer then, without claiming
+// what the model understood. A current recording still needs the name-only label for a refusal.
+const AUDIO_LABEL = {
+  sent: "（这段录音当时已发给你，本轮不再附上）",
+  omitted: "（本轮仅收到文件名，未收到音频内容）",
+  unknown: `（${NOT_SHOWN.no_audio}）`,
+};
+const nameText = (a: ContextAttachment): string => attachmentLabel(a) + (a.audio ? AUDIO_LABEL[a.audioHistory ?? "omitted"] : "");
 
 /** An album's text parts besides its files: its lead, and its quote and caption (`text`); either may be empty. */
 const albumTexts = (e: ContextEntry): string[] => [e.lead ?? "", e.text];
@@ -311,7 +317,7 @@ function fileParts(a: ContextAttachment, content: AttachmentContent | null): Par
 function albumFileParts(a: ContextAttachment, content: AttachmentContent | null, reason: CoverageReason | null, note: NotShownNote = "none"): Part[] {
   const label = attachmentLabel(a);
   if (content === null) return [{ type: "text", text: nameText(a) + notShownText(reason, note) }];
-  if (content.type === "audio") return [{ type: "text", text: label }, { ...content, label: AUDIO_LABEL }];
+  if (content.type === "audio") return [{ type: "text", text: label }, { ...content, label: AUDIO_LABEL.omitted }];
   return [{ type: "text", text: label }, content.type === "text" ? { type: "text", text: content.text } : attachmentPart(a, content)];
 }
 
@@ -837,8 +843,10 @@ export class ContextPlan {
   private noteNotShown(): void {
     if (this.notesMade) return;
     this.notesMade = true;
+    // An earlier recording already says what was sent. The album's optional mark would tell
+    // the model it never saw the contents, even for a recording the earlier reply was given.
     const notShown = this.kept.flatMap((k) =>
-      isAlbumEntry(k.entry) ? filesOf(k.entry).flatMap((a, at) => (k.contents[at] === null && !k.dropped[at] ? [{ k, a, at }] : [])) : [],
+      isAlbumEntry(k.entry) ? filesOf(k.entry).flatMap((a, at) => (k.contents[at] === null && !k.dropped[at] && a.audioHistory === undefined ? [{ k, a, at }] : [])) : [],
     );
     const cost = (a: ContextAttachment, reason: CoverageReason | null, note: NotShownNote): number => estimateTokens(nameText(a) + notShownText(reason, note), this.ratio);
     for (const step of ["mark", "reason"] as const) {

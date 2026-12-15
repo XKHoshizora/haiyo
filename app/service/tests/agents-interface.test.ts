@@ -163,6 +163,8 @@ describe("the interface for a recording in the owner's chat", () => {
     const last = stub.requests.at(-1)!;
     expect(last.raw.includes(CANNED_ENCRYPTED_REASONING)).toBe(false);
     expect(last.raw.includes("input_audio")).toBe(false);
+    expect(last.raw.includes("这段录音当时已发给你，本轮不再附上")).toBe(true);
+    expect(last.raw.includes("仅收到文件名")).toBe(false);
     expect(last.body.tools.every((t: { function?: { name: string } }) => !!t.function?.name)).toBe(true);
     const calls = last.body.messages.flatMap((m: { tool_calls?: unknown[] }) => m.tool_calls ?? []);
     const results = last.body.messages.filter((m: { role: string }) => m.role === "tool");
@@ -269,6 +271,7 @@ describe("the interface for a recording in the owner's chat", () => {
     expect(await worker.runOnce()).toBe(true);
     expect(paths()).toEqual(["/v1/responses", chat, chat]);
     expect(stub.requests[2]!.raw.includes("input_audio")).toBe(true);
+    expect(stub.requests[2]!.raw.includes("这段录音当时已发给你，本轮不再附上")).toBe(true);
     expect(await s.routes()).toEqual(["openai_chat", "openai_chat"]);
     expect(await worker.runOnce()).toBe(false);
   });
@@ -327,6 +330,14 @@ describe("the interface for a recording in the owner's chat", () => {
     expect(await runsOf(s.conv)).toEqual([{ status: "done", error: null, retry_of: null }]);
     const record = await db.query("select attachment_coverage from agent_runs where conversation_id = $1 and purpose = 'reply'", [s.conv]);
     expect(record.rows[0].attachment_coverage[0].items[0].reason).toBe("no_audio");
+    // Both refused requests carried the bytes. Only the third request produced the
+    // reply the next turn sees, so neither refusal is evidence the Agent got the clip.
+    await say(s.owner, s.conv, "2");
+    expect(await worker.runOnce()).toBe(true);
+    const next = stub.requests[3]!;
+    expect(next.raw.includes("input_audio")).toBe(false);
+    expect(next.raw.includes("本轮仅收到文件名，未收到音频内容")).toBe(true);
+    expect(next.raw.includes("这段录音当时已发给你")).toBe(false);
   });
 
   it("a refusal on Responses leaves the mark and recording on Chat when Chat can take audio", async () => {

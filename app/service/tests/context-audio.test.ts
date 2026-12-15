@@ -2,8 +2,9 @@ import { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { buildContext, fileKey, type LoadedContext } from "../src/agents/context.ts";
 import { ownerTurn } from "../src/agents/port-impl.ts";
-import { CALL_ATTACHMENT_MAX_BYTES } from "../src/agents/runtime/context.ts";
+import { CALL_ATTACHMENT_MAX_BYTES, ContextPlan, minimalTokens, type ContextEntry } from "../src/agents/runtime/context.ts";
 import type { Protocol } from "../src/config.ts";
+import { estimateTokens } from "../src/metering/prices.ts";
 import { memo, wave } from "./helpers/audio.ts";
 
 const state = {
@@ -31,6 +32,30 @@ async function plan(allowed: boolean, protocol: Protocol, mime: string, data: Bu
 }
 
 describe("who can send audio to the model", () => {
+  it.each([
+    ["sent", "（这段录音当时已发给你，本轮不再附上）"],
+    ["omitted", "（本轮仅收到文件名，未收到音频内容）"],
+    ["unknown", "（本轮未附上这段录音）"],
+  ] as const)("the plan reserves the exact label of an earlier recording whose delivery is %s", (audioHistory, suffix) => {
+    const file = { id: "a", name: "a.wav", image: false, audio: true as const, audioHistory };
+    const earlier: ContextEntry = { role: "user", text: "", attachments: [file] };
+    const entries: ContextEntry[] = [earlier, { role: "assistant", text: "1" }, { role: "user", text: "2" }];
+    // In a tight window even one token matters. The line must fit whole with its fact,
+    // or fall out of history. The hold counts the same line at its UTF-8 bytes.
+    const label = `[文件：a.wav]${suffix}`;
+    const ratio = 1.5;
+    const room = estimateTokens(label, ratio);
+    expect(minimalTokens(earlier, ratio)).toBe(room);
+    const budget = room + estimateTokens("1", ratio) + estimateTokens("2", ratio);
+    const plan = new ContextPlan(entries, budget, ratio);
+    plan.keepOlder();
+    const part = plan.build().messages[0]!.parts[0]!;
+    expect(part.type === "text" && part.text === label).toBe(true);
+    const tight = new ContextPlan(entries, budget - 1, ratio);
+    tight.keepOlder();
+    expect(tight.attachments(true).length).toBe(0);
+  });
+
   it.each([
     ["a group", "group", {}],
     ["a group of Agents", "group", { group_turn: true, triggered_by: "agent" }],
