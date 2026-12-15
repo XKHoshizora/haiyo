@@ -60,6 +60,16 @@ describe("the duration that admits a clip", () => {
     expect(audioSeconds("audio/mpeg", b)).toBeNull();
   });
 
+  it("checks the last frame even past a hundred thousand frames of a low bitrate recording", () => {
+    const frame = Buffer.alloc(104);
+    frame.writeUInt32BE(0xfffb1000);
+    const count = 100_001;
+    const b = Buffer.alloc(count * frame.length, frame);
+    expect(audioSeconds("audio/mpeg", b)).toBeCloseTo(count * 1152 / 44100);
+    b[b.length - frame.length + 2] = 0x20;
+    expect(audioSeconds("audio/mpeg", b)).toBeNull();
+  });
+
   it("takes the last granule on the same Ogg stream with the codec clock and Opus pre-skip", () => {
     const page = (flags: number) => {
       const b = Buffer.alloc(48);

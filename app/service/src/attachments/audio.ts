@@ -108,11 +108,12 @@ function mp3(b: Buffer): number | null {
   if (tag(b, p + 36) === "VBRI" && size >= 54) return indexed(b.readUInt32BE(p + 50));
 
   // Untagged variable bitrate must not be charged at the first frame's rate. Step between headers
-  // (including each frame's padding bit), with a bound even for a file made of tiny frames.
+  // including each frame's padding bit. Even the smallest legal frame advances by a positive
+  // size, so the bytes already admitted bound the walk without cutting a low bitrate memo short.
   const header = b.readUInt16BE(p);
   const clock = b[p + 2]! & 0xfc;
   let frames = 0;
-  while (p + 4 <= end && frames < 100_000) {
+  while (p + 4 <= end) {
     if (b.readUInt16BE(p) !== header || (b[p + 2]! & 0xfc) !== clock) return null;
     p += size + ((b[p + 2]! >> 1) & 1);
     frames++;
