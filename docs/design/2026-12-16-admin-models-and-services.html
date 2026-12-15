@@ -278,7 +278,7 @@
 
   <section class="s">
     <h2>5 · 供应商忙不过来，替补顶上了</h2>
-    <p>免费的厂商常常限制每分钟的次数。忙的时候由替补回答，钱由本站出，大家的点数不变。</p>
+    <p>免费的厂商常常限制每分钟的次数。忙的时候由替补回答；替补回答的那一条按替补的价格算，替补也不收费才不花点数。</p>
     <div class="pair"><div class="app" data-demo="busy"></div>
       <div class="aside"><div><b>替你省了什么</b><p>不用守着。页面写明从几点开始、顶了多少条、多花了多少钱。</p></div><div class="count" aria-live="polite"></div></div></div>
   </section>
@@ -290,7 +290,7 @@
       <div class="sheet">
         <h3>选模型的时候</h3>
         <div class="pick" style="margin-bottom:0">
-          <button type="button" aria-pressed="true" tabindex="-1"><span class="m o"></span><b>GLM-4.7-Flash</b><span class="tag g">免费 · 不花点数</span><small>由 Z.ai 处理，服务器在新加坡，不用来训练模型。忙的时候改由 GPT-6 Luna 回答（CanalAPI 转给 OpenAI）。</small></button>
+          <button type="button" aria-pressed="true" tabindex="-1"><span class="m o"></span><b>GLM-4.7-Flash</b><span class="tag g">免费 · 不花点数</span><small>由 Z.ai 处理，服务器在新加坡，不用来训练模型。忙的时候改由 GPT-6 Luna 回答（CanalAPI 转给 OpenAI），那一条按它的价格算。</small></button>
           <button type="button" aria-pressed="false" tabindex="-1"><span class="m o"></span><b>GPT-6 Luna</b><span class="tag g">免费 · 用每天的点数</span><small>经 CanalAPI 转给 OpenAI 处理。一条普通回复约 0.3 点。</small></button>
         </div>
       </div>
@@ -307,8 +307,8 @@
     <h2>我替你定的三件事</h2>
     <ol class="plain">
       <li><b>会拿聊天去训练、或者不许给别人用的供应商，不能选。</b>聊天里有别人的话，他们没答应过。条款没查到的，可以先只给你自己试；你看过条款、贴上链接以后，才能给大家用。</li>
-      <li><b>换掉一个模型，用它的 Agent 会一起换过去，价格只会不变或变低。</b>新模型更贵的话，差价由本站出，保存前会写明每天大约多少钱。想让大家自己决定，就另外加一个。</li>
-      <li><b>密码和验证码，15 分钟只问一次。</b>只管这三页。给人加点数、停用账号，还是每次都问。</li>
+      <li><b>换掉一个模型，用它的 Agent 会一起换过去，价格只会不变或变低。</b>新模型更贵的话，差价由本站出，保存前会写明每天大约多少钱。想让大家自己决定，就另外加一个。不收费的模型只能换成同样不收费的。</li>
+      <li><b>密码和验证码，15 分钟只问一次。</b>只管这三页。大家的话要多发给一家新的公司时，每次都问。给人加点数、停用账号，也还是每次都问。</li>
     </ol>
   </section>
 </main>
@@ -317,7 +317,7 @@
 (() => {
   "use strict";
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-  /* An ordinary reply: 2000 tokens in, 500 out. One point is $0.001 of the vendor's price. */
+  /* An ordinary reply: 2000 tokens in, 500 out. One point is $0.001 of the vendor's official price (no discount is typed). */
   const pts = (m, f = 1) => Math.round((m.in * 2 + m.out * 0.5) * f * 10) / 10;
   const p1 = (n) => (n === 0 ? "0" : n < 0.1 ? "<0.1" : n.toFixed(1));
 
@@ -332,7 +332,7 @@
     kimi: { name: "Kimi", sub: "国际站", host: "api.moonshot.ai", models: [M("kimi-k2.6", "Kimi K2.6", .95, 4, 1, { rec: true }), M("kimi-k3.1-pro", "Kimi K3.1 Pro", 2, 10)] },
     minimax: { name: "MiniMax", sub: "国际站", host: "api.minimax.io", models: [M("m3.1", "MiniMax-M3.1-Flash", .15, .6, 1, { rec: true }), M("m4", "MiniMax-M4", .8, 3.1)] },
     openrouter: { name: "OpenRouter", sub: "转给很多家", host: "openrouter.ai", pre: "sk-or-", models: [M("or-luna", "GPT-6 Luna", .1, .5, 1, { rec: true }), M("or-kimi", "Kimi K3.1 Pro", 2, 10)] },
-    canal: { name: "CanalAPI", sub: "中转：再转给 OpenAI、Anthropic", host: "canalapi.com", f: .7, facts: { others: "可以", train: "按 OpenAI、Anthropic 的条款", where: "经 CanalAPI", src: "运营者填写", seen: "12-16" },
+    canal: { name: "CanalAPI", sub: "中转：再转给 OpenAI、Anthropic", host: "canalapi.com", facts: { others: "可以", train: "按 OpenAI、Anthropic 的条款", where: "经 CanalAPI", src: "运营者填写", seen: "12-16" },
       models: [M("gpt-6-luna", "GPT-6 Luna", .1, .5, 1, { rec: true }), M("claude-haiku-5-5", "Claude Haiku 5.5", .1, .5, 1, { rec: true }), M("gpt-6-sol", "GPT-6 Sol", 2, 10), M("claude-sonnet-5-5", "Claude Sonnet 5.5", 2, 10), M("gpt-6.3-astra", "GPT-6.3 Astra", 8, 40)] },
     jev: { name: "TypeSafe", sub: "小判断 Jev", host: "api.typesafe.ai", job: "judge", what: "Jev" },
     exa: { name: "Exa", sub: "联网搜索", host: "api.exa.ai", job: "web", what: "Exa" },
@@ -370,7 +370,7 @@
   }
   const modelOf = (conn, id) => VENDORS[conn].models.find((m) => m.id === id);
   const nameOf = (id) => { for (const v of Object.values(VENDORS)) { const m = v.models?.find((x) => x.id === id); if (m) return m.name; } return id; };
-  const price = (conn, m) => pts(m, VENDORS[conn].f ?? 1);
+  const price = (_conn, m) => pts(m);
   const money = (n) => (n === 0 ? "$0" : n < 0.01 ? "不到 $0.01" : `$${n.toFixed(2)}`);
 
   class App {
@@ -390,7 +390,7 @@
     later(ms, fn) { clearTimeout(this.t); this.t = setTimeout(() => { fn(); this.render(); }, ms); }
     toast(text, undo) { this.s.toast = { text, undo }; clearTimeout(this.tt); this.tt = setTimeout(() => { this.s.toast = null; this.render(); }, 7000); }
     /* One password + code opens the pages for 15 minutes. */
-    sure(title, go) { if (this.s.sure) return go(); this.s.ask = { title, go }; }
+    sure(title, go, bound = null) { if (this.s.sure && !bound) return go(); this.s.ask = { title, go, bound }; }
     remember(what) { const { conns, offers, jobs, alert } = this.s; this.s.err = null; this.s.last = { what, was: structuredClone({ conns, offers, jobs, alert }) }; }
 
     click(e) {
@@ -420,17 +420,16 @@
         case "jobto": d.to = a; break;
         case "jobsave": this.sure("换一个功能用的模型", () => { this.remember(`${JOBS.find((j) => j[0] === d.j)[1]} 改用 ${d.to}`); s.jobs[d.j] = [d.to, s.jobs[d.j]?.[0] === d.to ? null : s.jobs[d.j]?.[0] ?? null, "刚换上"]; s.drawer = null; this.toast("已换上，从下一次开始用", true); }); break;
         case "draw": this.sure("打开画图", () => { s.jobs.draw = ["GPT-Image 2.6", null, "还没有人画过"]; this.toast("画图已打开，每张约 25 点"); }); break;
-        case "usual": this.sure("平时就用替补", () => { this.remember("GLM-4.7-Flash 和 Claude Haiku 5.5 对调"); s.alert = null; s.conns[1].busy = false; s.offers[0] = { ...s.offers[0], conn: "canal", id: "claude-haiku-5-5", cap: 0, by: "glm-4.7-flash" }; this.toast("已对调。大家仍然不花点数，本站每天约付 $0.44", true); }); break;
+        case "usual": this.sure("平时就用替补", () => { this.remember("GLM-4.7-Flash 和 Claude Haiku 5.5 对调"); s.alert = null; s.conns[1].busy = false; s.offers[0] = { ...s.offers[0], conn: "canal", id: "claude-haiku-5-5", cap: undefined, by: "glm-4.7-flash" }; this.toast("已对调。从现在起每条按 Claude Haiku 5.5 的价格算，约 0.3 点", true); }); break;
         case "fine": s.alert = null; this.toast("好。恢复以后会自己换回 GLM-4.7-Flash"); break;
         case "undo": if (s.last) { Object.assign(s, structuredClone(s.last.was)); const w = s.last.what; s.last = null; this.toast(`已撤回：${w}`); } break;
         case "num": s.drawer = { k: "num", n: a }; s.v.num = ""; break;
         case "numsave": { const n = this.numOf(); if (!n.ok) { s.err = n.say; break; } const [k] = n.row; this.sure("改一个数字", () => { s.nums = { ...s.nums, [k]: n.v }; s.drawer = null; this.toast(n.row[7] ? "已保存，明天 09:00 起生效" : "已保存，从下一次开始"); }); break; }
-        case "set": { const o = s.offers.find((x) => x.conn === a && x.id === c); const m = modelOf(a, c); const base = price(a, m); s.drawer = { k: "set", conn: a, id: c, free: o.free, pct: o.cap === undefined || !base ? 100 : Math.round(o.cap / base * 100), by: o.by, off: o.shelf === "off" }; break; }
+        case "set": { const o = s.offers.find((x) => x.conn === a && x.id === c); s.drawer = { k: "set", conn: a, id: c, free: o.free, by: o.by, off: o.shelf === "off" }; break; }
         case "sf": d.free = a === "1"; break;
-        case "sp": d.pct = Number(a); break;
         case "sb": d.by = a; break;
         case "so": d.off = !d.off; break;
-        case "setsave": this.sure("改一个模型的设置", () => { const o = s.offers.find((x) => x.conn === d.conn && x.id === d.id); this.remember(`${nameOf(d.id)} 的设置`); Object.assign(o, { free: d.free, by: d.by, shelf: d.off ? "off" : "on", cap: price(d.conn, modelOf(d.conn, d.id)) * d.pct / 100 }); s.drawer = null; this.toast("已保存，从下一条回复开始", true); }); break;
+        case "setsave": this.sure("改一个模型的设置", () => { const o = s.offers.find((x) => x.conn === d.conn && x.id === d.id); this.remember(`${nameOf(d.id)} 的设置`); Object.assign(o, { free: d.free, by: d.by, shelf: d.off ? "off" : "on" }); s.drawer = null; this.toast("已保存，从下一条回复开始", true); }); break;
         case "connkey": d.rekey = true; s.v.newkey = ""; break;
         case "reset": return this.reset();
       }
@@ -444,7 +443,7 @@
       if (owner && owner !== d.v && !v.custom) { s.err = `这是 ${VENDORS[owner].name} 的密钥，没有发给 ${v.name}。`; s.errTo = owner; return; }
       if (v.from && !/@/.test(s.v.from ?? "")) { s.err = "请填寄信用的地址"; return; }
       d.k = "test"; d.n = 0; d.on = new Set((v.models ?? []).filter((m) => m.rec).map((m) => m.id)); d.free = {};
-      for (const m of v.models ?? []) d.free[m.id] = pts(m, v.f ?? 1) <= 1;
+      for (const m of v.models ?? []) d.free[m.id] = pts(m) <= 1;
       const total = v.models ? 4 : 2; const step = () => { if (++d.n < total) this.later(520, step); }; this.later(650, step);
     }
     publish(who) {
@@ -460,7 +459,7 @@
           if (!s.jobs.new) { s.jobs.new = [m.name, null, ""]; s.jobs.memory = [m.name, first[1] ? nameOf(first[1]) : null, "还没有用过"]; s.jobs.look = [m.name, first[1] ? nameOf(first[1]) : null, "还没有用过"]; }
         }
         s.drawer = null; this.toast(v.models ? (who === "mine" ? "只有你自己能选到，试好了再给大家" : "大家现在就能选到") : `${v.name} 已接上`, true);
-      });
+      }, who === "on" ? v.name : null);
     }
     rekey() {
       const s = this.s; if ((s.v.newkey ?? "").trim().length < 6) { s.err = "请粘贴新密钥"; return; }
@@ -494,7 +493,7 @@
       el.innerHTML = `<div class="side">${menu}</div><div class="work"><div class="bar">${this.narrow ? `<button type="button" class="btn" data-do="menu">菜单</button>` : "<span></span>"}<span>所有者 <button type="button" class="btn" data-do="noop" style="margin-left:6px">退出登录</button></span></div><div class="body">${page}</div></div>
         ${s.menu ? `<div class="mask"><div class="menu-sheet" role="dialog" aria-label="菜单">${menu}</div></div>` : ""}
         ${s.drawer ? `<div class="mask"><div class="drawer" role="dialog" aria-modal="true" data-enter>${this.drawer()}</div></div>` : ""}
-        ${s.ask ? `<div class="mask" style="z-index:7"><div class="modal" role="dialog" aria-modal="true" data-enter><h4>${esc(s.ask.title)}</h4><p>确认是你本人。接下来 15 分钟，在这三页里不再问。</p>
+        ${s.ask ? `<div class="mask" style="z-index:7"><div class="modal" role="dialog" aria-modal="true" data-enter><h4>${esc(s.ask.title)}</h4><p>${s.ask.bound ? `大家的话从现在起也会发给 ${esc(s.ask.bound)}。这一步每次都要确认是你本人。` : "确认是你本人。接下来 15 分钟，在这三页里不再问。"}</p>
           <div class="field"><label>密码<input class="inp" type="password" data-in="pw1" autocomplete="off" style="margin-top:6px"></label></div><div class="field" style="margin:0"><label>验证码<input class="inp" inputmode="numeric" data-in="pw2" autocomplete="off" style="margin-top:6px;width:160px;display:block"></label></div>
           <div class="ft"><button type="button" class="btn" data-do="close">取消</button><button type="button" class="btn p" data-do="prove">确认</button></div></div></div>` : ""}
         ${s.toast ? `<div class="toast" role="status"><span>${esc(s.toast.text)}</span>${s.toast.undo && s.last ? `<button type="button" class="link" data-do="undo">撤回</button>` : ""}</div>` : ""}`;
@@ -510,8 +509,8 @@
       const s = this.s;
       if (s.alert === "key") return `<div class="alert r" data-enter><p><b>CanalAPI 的密钥失效了</b>，09:12 起被拒绝。画图停了。聊天没有断，由 Z.ai 的 GLM-5.3-Flash 和 GLM-5.4 顶着，已经回了 148 条。</p>
         <div class="act"><input class="inp" type="password" data-in="newkey" aria-label="新密钥" placeholder="粘贴新密钥" autocomplete="off"><button type="button" class="btn p" data-do="rekey" ${s.trying ? "disabled" : ""}>${s.trying ? "正在试……" : "换上"}</button></div>${s.err ? `<div class="err">${esc(s.err)}</div>` : ""}</div>`;
-      if (s.alert === "busy") return `<div class="alert"><p><b>GLM-4.7-Flash 忙不过来</b>，Z.ai 说请求太多，10:42 起。Claude Haiku 5.5 顶上了 312 条，本站多付 $0.10，大家没有多花点数。系统每分钟再试一次，恢复了会自己换回去。</p>
-        <div class="act"><button type="button" class="btn p" data-do="usual">平时就用 Claude Haiku 5.5</button><button type="button" class="btn" data-do="fine">就这样</button></div></div>`;
+      if (s.alert === "busy") return `<div class="alert"><p><b>GLM-4.7-Flash 忙不过来</b>，Z.ai 说请求太多，10:42 起。Claude Haiku 5.5 顶上了 312 条，这些按它的价格算（一条约 0.3 点）。系统每分钟再试一次，恢复了会自己换回去。</p>
+        <div class="act"><button type="button" class="btn p" data-do="usual">平时就用 Claude Haiku 5.5（一条约 0.3 点）</button><button type="button" class="btn" data-do="fine">就这样</button></div></div>`;
       return `<p class="ok-line"><span><span class="dot g"></span>都正常</span><span>今天本站花了约 $4.07</span></p>`;
     }
     use() {
@@ -603,10 +602,10 @@
       if (!done) return `${this.head(`接上 ${v.name}`)}<div class="bd"><ul class="steps" aria-live="polite">${li}</ul></div>`;
       if (!v.models) return `${this.head(`接上 ${v.name}`)}<div class="bd"><ul class="steps">${li}</ul><p>${{ judge: "接上以后，「小判断」就用 TypeSafe 的 Jev。", web: "接上以后，Agent 能联网搜索，每次 7 点。", mail: "接上以后，验证邮箱和找回密码的信从这里寄出。", push: "接上以后，iPhone 通知从这里发出。有一条通知送达，才算真的通了。" }[v.job]}</p></div><div class="ft"><button type="button" class="btn p" data-do="publish|on">接上</button></div>`;
       const block = v.paidOnly && !d.paid; const on = [...d.on];
-      const list = v.models.map((m) => `<button type="button" aria-pressed="${d.on.has(m.id)}" data-do="tick|${m.id}"><span class="m">${d.on.has(m.id) ? "✓" : ""}</span><b>${m.name}</b><span class="pr">${m.zero ? "厂商不收费" : `一条约 ${p1(pts(m, v.f ?? 1))} 点`}</span><small>${m.tools ? "会用工具" : "不会用工具"} · ${m.see ? "能看图" : "看不了图"} · 能记住很长的聊天</small></button>`).join("");
-      const spare = s.offers.find((o) => o.free); const each = on.map((id) => { const m = v.models.find((x) => x.id === id); const free = d.free[id]; const n = pts(m, v.f ?? 1);
+      const list = v.models.map((m) => `<button type="button" aria-pressed="${d.on.has(m.id)}" data-do="tick|${m.id}"><span class="m">${d.on.has(m.id) ? "✓" : ""}</span><b>${m.name}</b><span class="pr">${m.zero ? "厂商不收费" : `一条约 ${p1(pts(m))} 点`}</span><small>${m.tools ? "会用工具" : "不会用工具"} · ${m.see ? "能看图" : "看不了图"} · 能记住很长的聊天</small></button>`).join("");
+      const spare = s.offers.find((o) => o.free); const each = on.map((id) => { const m = v.models.find((x) => x.id === id); const free = d.free[id]; const n = pts(m);
         return `<div class="field"><div class="lab">${m.name}</div><span class="mini"><button type="button" aria-pressed="${free}" data-do="free|${id}|1">免费</button><button type="button" aria-pressed="${!free}" data-do="free|${id}|0">付费</button></span>
-          <div class="hint">${m.zero ? "不花大家的点数。本站每天约 $0（厂商不收费）。" : free ? `算在每人每天的 300 点里，一条约 ${p1(n)} 点。${s.kind === "empty" ? "还没有真实使用可以参考；每 100 人每人聊 30 句，本站每天约 " + money(n * 3) + "（估算）。" : `按过去 7 天：如果免费聊天都改用它，本站每天约 ${money(n * 3.18)}（估算）。`}` : `从余额里扣，一条约 ${p1(n)} 点，和厂商收的一样多。`}${free && n > 3 ? ` <b>比现在的免费模型贵 ${Math.round(n / .3)} 倍，大家的点数会很快用完。</b>` : ""}${spare ? ` 忙的时候由 ${nameOf(spare.id)} 顶上，本站付。` : ""}</div></div>`; }).join("");
+          <div class="hint">${m.zero ? "不花大家的点数。本站每天约 $0（厂商不收费）。" : free ? `算在每人每天的 300 点里，一条约 ${p1(n)} 点。${s.kind === "empty" ? "还没有真实使用可以参考；每 100 人每人聊 30 句，本站每天约 " + money(n * 3) + "（估算）。" : `按过去 7 天：如果免费聊天都改用它，本站每天约 ${money(n * 3.18)}（估算）。`}` : `从余额里扣，一条约 ${p1(n)} 点，和厂商收的一样多。`}${free && n > 3 ? ` <b>比现在的免费模型贵 ${Math.round(n / .3)} 倍，大家的点数会很快用完。</b>` : ""}${spare ? ` 忙的时候由 ${nameOf(spare.id)} 顶上，那一条按它的价格算。` : ""}</div></div>`; }).join("");
       return `${this.head(`接上 ${v.name}`)}<div class="bd"><ul class="steps">${li}</ul>
         ${block ? `<div class="alert r"><p><b>免费档的密钥不能给大家用。</b>Google 的条款写着，免费档的内容会用来改进产品，并有人查看。</p><div class="act"><button type="button" class="btn" data-do="paidok">这把密钥的项目已经开通付费</button></div></div>` : ""}
         <div class="lab" style="font-weight:500;margin-bottom:6px">给大家用哪个</div><div class="pick">${list}</div>${each}
@@ -617,7 +616,7 @@
     conn() {
       const s = this.s; const d = s.drawer; const v = VENDORS[d.v]; const c = s.conns.find((x) => x.v === d.v); const f = facts(v);
       const models = v.models ? `<div class="subh" style="margin-top:4px"><h4>这家的模型</h4><span class="dim">系统每天更新</span></div><div class="pick">${v.models.map((m) => { const o = s.offers.find((x) => x.conn === d.v && x.id === m.id); return `<button type="button" aria-pressed="false" data-do="${o ? "noop" : `vendor-model|${m.id}`}" ${o ? "disabled" : ""}><span class="m">${o ? "" : "+"}</span><b>${m.name}</b><span class="pr">${o ? "大家在用" : m.zero ? "厂商不收费" : `一条约 ${p1(price(d.v, m))} 点`}</span><small>${m.see ? "能看图" : "看不了图"} · 会用工具</small></button>`; }).join("")}</div>` : "";
-      return `${this.head(v.name)}<div class="bd">${c?.bad ? `<div class="alert r"><p>${c.bad}</p></div>` : ""}${d.rekey ? `<div class="field"><label>新密钥<input class="inp" type="password" data-in="newkey" placeholder="粘贴" autocomplete="off" style="margin-top:6px"></label>${s.err ? `<div class="err">${esc(s.err)}</div>` : `<div class="hint">先真的问一句，通了才换。旧的再留 24 小时，可以换回来。</div>`}<button type="button" class="btn p" data-do="rekey" style="margin-top:8px" ${s.trying ? "disabled" : ""}>${s.trying ? "正在试……" : "换上"}</button></div>` : ""}<div class="kv"><div><span>地址</span><span>${v.host}</span></div><div><span>密钥</span><span>····${c?.last4 ?? ""}${c?.from ? "（来自部署配置）" : ""}${d.rekey ? "" : ` <button type="button" class="link" data-do="connkey" style="margin-left:8px">换一把</button>`}</span></div>${v.f ? `<div><span>实际价格</span><span>官方价的 70%（中转的折扣，只填一次）</span></div>` : ""}<div><span>最近</span><span>${c?.bad ?? c?.ok ?? ""}，今天 ${c?.spend ?? "$0"}</span></div>${v.models ? `<div><span>条款</span><span>给别人用：${f.others}。拿去训练：${f.train}。<small class="dim" style="display:block">${f.src} · ${f.seen}</small></span></div>` : ""}</div>${models}</div>`;
+      return `${this.head(v.name)}<div class="bd">${c?.bad ? `<div class="alert r"><p>${c.bad}</p></div>` : ""}${d.rekey ? `<div class="field"><label>新密钥<input class="inp" type="password" data-in="newkey" placeholder="粘贴" autocomplete="off" style="margin-top:6px"></label>${s.err ? `<div class="err">${esc(s.err)}</div>` : `<div class="hint">先真的问一句，通了才换。用到这把密钥的地方一起换。</div>`}<button type="button" class="btn p" data-do="rekey" style="margin-top:8px" ${s.trying ? "disabled" : ""}>${s.trying ? "正在试……" : "换上"}</button></div>` : ""}<div class="kv"><div><span>地址</span><span>${v.host}</span></div><div><span>密钥</span><span>····${c?.last4 ?? ""}${c?.from ? "（来自部署配置）" : ""}${d.rekey ? "" : ` <button type="button" class="link" data-do="connkey" style="margin-left:8px">换一把</button>`}</span></div><div><span>最近</span><span>${c?.bad ?? c?.ok ?? ""}，今天 ${c?.spend ?? "$0"}</span></div>${v.models ? `<div><span>条款</span><span>给别人用：${f.others}。拿去训练：${f.train}。<small class="dim" style="display:block">${f.src} · ${f.seen}</small></span></div>` : ""}</div>${models}</div>`;
     }
     replace() {
       const s = this.s; const d = s.drawer; const from = modelOf(d.conn, d.id); const o = s.offers.find((x) => x.conn === d.conn && x.id === d.id); const now = o.cap ?? price(d.conn, from);
@@ -626,21 +625,19 @@
       let box = "";
       let foot = `<button type="button" class="btn p" disabled>试一句，然后替换</button>`;
       if (d.to) {
-        const to = modelOf(d.to.conn, d.to.id); const n = price(d.to.conn, to); const more = n > now + .05; const pay = Math.min(now, n);
-        box = `<div class="kv"><div><span>大家付</span><span>一条约 ${p1(now)} 点 → ${p1(pay)} 点${more ? "（不变）" : n < now ? "（更便宜）" : ""}</span></div><div><span>谁会变</span><span>${o.agents.toLocaleString("en")} 个 Agent 一起换过去，主人不用做什么</span></div>
+        const to = modelOf(d.to.conn, d.to.id); const n = price(d.to.conn, to); const zeroToPaid = from.zero && !to.zero; const more = !zeroToPaid && n > now + .05; const pay = zeroToPaid ? n : Math.min(now, n);
+        box = `<div class="kv"><div><span>大家付</span><span>一条约 ${p1(now)} 点 → ${p1(pay)} 点${zeroToPaid ? `（${from.name} 不收费，换成收费的模型以后，按 ${to.name} 的价格算）` : more ? "（不变）" : n < now ? "（更便宜）" : ""}</span></div><div><span>谁会变</span><span>${o.agents.toLocaleString("en")} 个 Agent 一起换过去，主人不用做什么</span></div>
           <div><span>本站</span><span>${more ? `<b>每条补 ${p1(n - now)} 点。</b>按上周每天 ${o.today} 条算，每天约 ${money((n - now) * o.today / 1000)}（估算）` : "不多花钱"}</span></div><div><span>大家的话</span><span>改由 ${VENDORS[d.to.conn].name} 处理，说明会自动更新</span></div></div>`;
         foot = d.trying ? `<button type="button" class="btn p" disabled>正在试……</button>` : more ? `<button type="button" class="btn" data-do="swap">还是替换</button><button type="button" class="btn p" data-do="also">另外加一个，让大家自己选</button>` : `<button type="button" class="btn p" data-do="swap">试一句，然后替换</button>`;
       }
       return `${this.head(`把 ${from.name} 换成`)}<div class="bd"><div class="pick" style="margin:0">${list}</div></div>${box ? `<div class="sum">${box}</div>` : ""}<div class="ft">${foot}</div>`;
     }
     setting() {
-      const s = this.s; const d = s.drawer; const m = modelOf(d.conn, d.id); const o = s.offers.find((x) => x.conn === d.conn && x.id === d.id); const base = price(d.conn, m); const n = base * d.pct / 100; const lose = base - n;
-      const opt = (p, l) => `<button type="button" aria-pressed="${d.pct === p}" data-do="sp|${p}">${l}</button>`;
-      const cost = lose <= 0.004 ? "本站不倒贴。" : `<b>本站每条倒贴 ${p1(lose)} 点</b>，按今天 ${o.today.toLocaleString("en")} 条算，每天约 ${money(lose * o.today / 1000)}（估算）。${d.pct === 0 ? `不花点数就没有上限：一个人整天不停地聊，一天最多能花本站约 ${money(base * 28.8)}。` : ""}`;
+      const s = this.s; const d = s.drawer; const m = modelOf(d.conn, d.id); const o = s.offers.find((x) => x.conn === d.conn && x.id === d.id); const base = price(d.conn, m); const n = base;
       const spare = s.conns.filter((c) => VENDORS[c.v].models).flatMap((c) => VENDORS[c.v].models.filter((x) => !(c.v === d.conn && x.id === d.id) && !(m.see && !x.see)).map((x) => ({ c: c.v, x }))).sort((a, b) => (a.c === d.conn) - (b.c === d.conn) || price(a.c, a.x) - price(b.c, b.x)).slice(0, 5);
-      return `${this.head(m.name)}<div class="bd"><div class="field"><div class="lab">给大家</div><span class="mini"><button type="button" aria-pressed="${d.free}" data-do="sf|1">免费</button><button type="button" aria-pressed="${!d.free}" data-do="sf|0">付费</button></span><div class="hint">${m.zero ? "厂商不收费，不花大家的点数。" : d.pct === 0 ? "不花大家的点数。" : `${d.free ? "从每天的免费点数里扣" : "从余额里扣"}，一条约 ${p1(n)} 点。`}</div></div>
-        ${m.zero ? "" : `<div class="field"><div class="lab">价格</div><span class="mini">${opt(100, "照厂商价")}${opt(50, "减半")}${opt(120, "加两成")}${opt(0, "不花点数")}</span><div class="hint">${cost}</div></div>`}
-        <div class="lab" style="font-weight:500;margin-bottom:6px">忙的时候、坏了的时候，谁来顶</div><div class="pick">${spare.map(({ c, x }) => `<button type="button" aria-pressed="${d.by === x.id}" data-do="sb|${x.id}"><span class="m o"></span><b>${x.name}</b><span class="pr">${x.zero ? "厂商不收费" : `一条约 ${p1(price(c, x))} 点`}</span><small>${VENDORS[c].name}${c === d.conn ? "，同一家：那家坏了会一起停" : ""}</small></button>`).join("")}</div><div class="hint dim" style="margin:-6px 0 14px">替补回答的时候，大家付的不变，多出来的由本站付。</div>
+      return `${this.head(m.name)}<div class="bd"><div class="field"><div class="lab">给大家</div><span class="mini"><button type="button" aria-pressed="${d.free}" data-do="sf|1">免费</button><button type="button" aria-pressed="${!d.free}" data-do="sf|0">付费</button></span><div class="hint">${m.zero ? "厂商不收费，不花大家的点数。" : `${d.free ? "从每天的免费点数里扣" : "从余额里扣"}，一条约 ${p1(n)} 点。`}</div></div>
+        ${m.zero ? "" : `<div class="field"><div class="lab">价格</div><div>一条约 ${p1(base)} 点</div><div class="hint">跟着 ${VENDORS[d.conn].name} 的官方价，全站一个规则，在「额度与价格」里。这里不能单独改。</div></div>`}
+        <div class="lab" style="font-weight:500;margin-bottom:6px">忙的时候、坏了的时候，谁来顶</div><div class="pick">${spare.map(({ c, x }) => `<button type="button" aria-pressed="${d.by === x.id}" data-do="sb|${x.id}"><span class="m o"></span><b>${x.name}</b><span class="pr">${x.zero ? "厂商不收费" : `一条约 ${p1(price(c, x))} 点`}</span><small>${VENDORS[c].name}${c === d.conn ? "，同一家：那家坏了会一起停" : ""}</small></button>`).join("")}</div><div class="hint dim" style="margin:-6px 0 14px">${m.zero ? "替补回答的那一条按替补的价格算；替补也不收费，才不花点数。" : "替补回答的时候，大家付的不变，多出来的由本站付。"}</div>
         <div class="pick"><button type="button" aria-pressed="${d.off}" data-do="so"><span class="m">${d.off ? "✓" : ""}</span><b>不再给新的人选</b><span></span><small>在用的 ${o.agents.toLocaleString("en")} 个 Agent 照常</small></button></div></div><div class="ft"><button type="button" class="btn p" data-do="setsave">保存</button></div>`;
     }
     job() {
