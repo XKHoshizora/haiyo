@@ -58,4 +58,10 @@ The review read the installed SDK adapters and the numbers; where it contradicts
 7. **Formats.** The upload sniffer calls m4a `audio/x-m4a`: normalised to `audio/mp4` once verified. WebM is left out of this slice (the sniffer cannot tell an audio-only WebM from a video).
 8. **The sender's note is true.** Coverage is written from what was actually sent — after a retry without the clip, it says the clip was not taken; the audio reasons are added to the schema and to the page; and the model is told as a fact that it received a file's name only.
 
+## Which request goes to Responses · 2026-12-16
+
+For an OpenAI model usually called through Chat, a recording goes to Responses when that model has already answered there for this provider, address and key. Use the same evidence as an interface edit (`repliedOn`). A listing or an enabled endpoint alone leaves the recording on Chat. Only the catalogue's own OpenAI entries count here, since many other makers speak Chat too. The 听语音 mark follows the interface that would take a recording, including a refusal learned there.
+
+Choose before planning the reply. Its tools, level, window, metering and run record follow that request. If no clip fits, plan the ordinary request with the file names and keep the omission reasons. Once admitted, all rounds stay together. Only the interface actually called can earn a reply or a refusal. The saved choice stays put. The next question goes through that choice, with earlier tool calls and results rendered for that interface and no recording sent again.
+
 Checked on a real model before it ships, per route: a recording that states a fact found nowhere else (a neutral file name), so an answer can only come from listening; a 1-minute and a long clip for usage, hold and charge; the refusal path; the follow-up turn.

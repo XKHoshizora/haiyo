@@ -6,7 +6,7 @@ import { ianaZone, personZone, UNKNOWN_ZONE } from "../accounts/zone.ts";
 import type { BlobStore } from "../attachments/blob.ts";
 import type { Config, Protocol } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
-import { currentMembership, lockConversation } from "../conversations/store.ts";
+import { currentMembership, lockConversation, VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Db, Tx } from "../db.ts";
 import { AppError, isBusy } from "../errors.ts";
 import { AccountDisabled, admitRun, classSql, HeldBack, olderMarkSql, raiseHold, type ChargeTo } from "../metering/admit.ts";
@@ -79,7 +79,7 @@ import { closeOfRun, retirePictures, storedOfRun } from "../images/records.ts";
 import { GENERATE_IMAGE, answeringLook, imageSpec, pictureWithheldText, type DrawScope, type PictureNote } from "./tools/image.ts";
 import { askedForLook, firstLookFailed, firstLookSql, firstLookTurn, lookPrice, type FirstLook, type Portrait } from "./first-look.ts";
 import { ledgerOn } from "../images/settings.ts";
-import { ALBUM_MIN, albumCoverageSchema, type AttachmentCoverage, type AttachmentRef, type StoredMessage } from "../messages/model.ts";
+import { ALBUM_MIN, albumCoverageSchema, type AttachmentCoverage, type AttachmentRef, type CoverageReason, type StoredMessage } from "../messages/model.ts";
 import { IMAGE_AFTER_FILE, imageMessageFull, SEND_FILE, type SendScope } from "./tools/send-file.ts";
 import { coveredSince, loadEndReport, loadExtension, loadOpening, loadReport, loadStep, pageBefore, writtenSince, type EndReportLoad, type OpeningLoad, type ReportLoad, type ReportRange } from "../errands/loaders.ts";
 import { finalLineTokens, RESULT_FRAMING_BYTES, UNUSABLE } from "./runtime/loop.ts";
@@ -752,6 +752,8 @@ interface RunFlags {
    */
   filesRead: Map<string, FileReads> | null;
   audioOmitted?: true;
+  /** When none of this assignment's recordings fitted, keep why while planning the ordinary request. */
+  audioOmissions?: Map<string, CoverageReason>;
   /** The first characters the context showed of each file whose text it cut (`BuiltContext.shownChars`), counted with `filesRead`. */
   shownChars?: ReadonlyMap<string, number>;
   /**
@@ -960,7 +962,7 @@ export interface Plannable {
 interface PlanSource<M extends Plannable> {
   /** In-site only. A lifted step or a friend turn resolves its own model through the same windows. */
   windows?: Pick<ReplyWindows, "start">;
-  resolve(t: Tx, agent: AgentRow & WithStanding, level: AgentRow["reasoning"]): Promise<M | null>;
+  resolve(t: Tx, agent: AgentRow & WithStanding, level: AgentRow["reasoning"], hasAudio?: () => Promise<boolean>): Promise<M | null>;
   ratio(t: Tx, m: M): Promise<{ key: string; ratio: number }>;
   tools(m: M): boolean;
 }
@@ -1553,7 +1555,7 @@ export class DbAgentPort implements AgentPort {
   private siteSource(windows: Pick<ReplyWindows, "start">): PlanSource<ResolvedRun> {
     return {
       windows,
-      resolve: (t, agent, level) => resolveForRun(t, this.deps.config, { ...agent, reasoning: level }, windows),
+      resolve: (t, agent, level, hasAudio) => resolveForRun(t, this.deps.config, { ...agent, reasoning: level }, windows, hasAudio),
       ratio: async (t, m) => {
         const key = ratioKey(m);
         return { key, ratio: await readRatio(t, key) };
@@ -2107,6 +2109,7 @@ export class DbAgentPort implements AgentPort {
     for (let plan = 0; plan < PLANS_AT_MOST; plan += 1) {
       const begun = await this.beginOnce(run, closing);
       if (begun !== STALE_PLAN) return begun;
+      delete this.flagsOf(run.id).audioOmissions;
     }
     return BUSY;
   }
@@ -2345,10 +2348,20 @@ export class DbAgentPort implements AgentPort {
       // An automatic retry starts within ten minutes of its original call, or not at all (the bound is on starting).
       if (this.tooLate(state)) return { end: RETRY_TOO_LATE };
 
+      // As for recent activity, "own" alone can mean a group or an errand. Only the actual
+      // owner's addressed messages can change this request. Look at the links, never a quoted
+      // file, an earlier turn or an upload still waiting to be sent. The resolver asks only
+      // where the two routes differ. The bytes and whether they fit wait for buildContext.
+      const activity = ownerTurn(inSite, place, agent.ownerId, state);
+      const hasAudio = async () => (await t.query(
+        `select 1 from messages m ${VISIBLE_JOIN}
+           join attachments a on a.message_id = m.id and a.conversation_id = m.conversation_id
+          where m.conversation_id = $2 and m.seq = any($3::bigint[]) and m.sender_id = $4 and a.mime like 'audio/%' limit 1`,
+        [agent.id, run.conversationId, state.call_seqs, agent.ownerId],
+      )).rowCount === 1;
       let resolved;
       try {
-        resolved = await source.resolve(t, agent, levelOf(agent, state.lane, forOthers));
-
+        resolved = await source.resolve(t, agent, levelOf(agent, state.lane, forOthers), activity && !flagsOf().audioOmissions ? hasAudio : undefined);
       } catch (err) {
         if (err instanceof KeyOriginError) return { end: KEY_NOT_FOR_ORIGIN };
         if (!(err instanceof KeyUnreadableError)) throw err;
@@ -2375,10 +2388,6 @@ export class DbAgentPort implements AgentPort {
       // 备注名, slice 2: in the Agent's own conversation the same statement also reads whom the names its owner gave people mean, for
       // the ones its owner's latest messages hold (`remarksSaidSql`) — a column, never a statement more; elsewhere, and on a schema
       // without the table (`remarksOn`), the statement is what it was.
-      // "own" is also the lane for an owner's call in a group and the place of an errand report. Authorise
-      // BOTH the passage and the tool here on the locked run, before reading anything. The external planner
-      // shares this function and supplies no site window. A greeting, a confirmation and a draft have no asker.
-      const activity = ownerTurn(inSite, place, agent.ownerId, state);
       const remarks = this.remarksOn && place === "own";
       const readRecent = activity && flagsOf().recent === undefined;
       const column = readRecent ? (remarks ? recentSql("$4", "$2") : recentSql("$2", "$3")) : "";
@@ -2786,6 +2795,7 @@ export class DbAgentPort implements AgentPort {
       context = await buildContext(blobs, first.loaded, first.resolved, log, {
         signal: closing ? AbortSignal.any([closing, deadline]) : deadline,
         stop: () => this.shouldStop(run),
+        audioOmissions: mine.audioOmissions,
       });
     } catch (err) {
       if (closing?.aborted) throw closing.reason;
@@ -2794,6 +2804,19 @@ export class DbAgentPort implements AgentPort {
       return BUSY;
     }
     if (closing?.aborted) throw closing.reason;
+
+    // Only the rendered request can tell us that every clip fell out (format, duration, room
+    // or a missing blob). Nothing was admitted or sent. Plan once on the kept interface with
+    // the same omissions: swapping the protocol here would take the wrong tools, level and
+    // ratio with it. A window retry already owns its route and must stay there.
+    const sounds = context.messages.flatMap((m) => m.parts.filter((p) => p.type === "audio"));
+    if (!retry && resolved.basis === "audio" && !sounds.length) {
+      mine.audioOmissions = new Map();
+      for (const entry of context.coverage) for (const item of entry.items) {
+        if (item.state === "omitted") mine.audioOmissions.set(item.id, item.reason);
+      }
+      return this.beginOnce(run, closing);
+    }
 
     // Occasionally only the bytes (never read with a lock held) uncover a gap. It is still a preview: nothing
     // has been admitted yet. At most one such restart, since tidy sets mine.gist even when it could do nothing.
@@ -2838,7 +2861,6 @@ export class DbAgentPort implements AgentPort {
     // The plan and every check of spare room use window tokens. Admission, the no-usage estimate
     // and every extension (including the last call with tools) reserve the same clips at their
     // billable rate. Apply the difference after correcting text so the learned ratio never scales it.
-    const sounds = context.messages.flatMap((m) => m.parts.filter((p) => p.type === "audio"));
     const audioWindow = sounds.reduce((n, p) => n + p.windowTokens, 0);
     const extra = sounds.reduce((n, p) => n + p.billableTokens, 0) - audioWindow;
     const billableFixed = context.fixedTokens + extra;

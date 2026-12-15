@@ -1640,7 +1640,7 @@ export async function buildContext(
   loaded: LoadedContext,
   resolved: Pick<Resolved, "vision" | "pdf" | "audioIn"> & { call?: Partial<Pick<ModelCall, "protocol" | "maxOutputTokens">> },
   log: Pick<FastifyBaseLogger, "error">,
-  { signal, stop = () => false }: { signal?: AbortSignal; stop?: () => boolean } = {},
+  { signal, stop = () => false, audioOmissions }: { signal?: AbortSignal; stop?: () => boolean; audioOmissions?: ReadonlyMap<string, CoverageReason> } = {},
 ): Promise<BuiltContext> {
   const h = loaded.history;
   let plan = new ContextPlan(loaded.entries, loaded.budget, loaded.planRatio, h?.floor);
@@ -1688,6 +1688,9 @@ export async function buildContext(
       if (got?.complete) plan.offer(slot, { type: "image", mime: found.mime, data: got.data }, index);
       else omit("read_failed");
     } else if (found.mime.startsWith("audio/")) {
+      // We may be building the ordinary, names-only turn after no recording fitted on the
+      // listening interface. Its limits still decide. Never try the bytes on a second one.
+      if (audioOmissions) return omit(audioOmissions.get(attachment.id) ?? "no_audio");
       // The newest stretch of user messages can include an unaddressed message. Conversely a file
       // can be visible on a later reading without belonging to this turn. Require both the plan's
       // current turn and the owner's assignment, before even opening the blob.

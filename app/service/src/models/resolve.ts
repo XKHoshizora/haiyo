@@ -3,9 +3,9 @@ import { REASONING_LEVELS, type Config, type ReasoningAllowance, type ReasoningL
 import type { Queryable } from "../db.ts";
 import { catalogue } from "../providers/catalogue.ts";
 import { KeyUnreadableError } from "../providers/crypto.ts";
-import { contextByPrefix, modelHints } from "../providers/hints.ts";
-import { effectiveBaseUrl, keyMaySend, modelRoute, type ProviderInterfaces, type RouteBasis, type RoutableModel } from "../providers/interfaces.ts";
-import { listProviders, loadProviderForCall, ProviderKeyUnreadable, providerInterfaces, toolsOf, type ProviderModel } from "../providers/store.ts";
+import { contextByPrefix, isOpenAIModel, modelHints } from "../providers/hints.ts";
+import { effectiveBaseUrl, keyMaySend, modelRoute, type ProviderInterfaces, type RouteBasis } from "../providers/interfaces.ts";
+import { listProviders, loadProviderForCall, ProviderKeyUnreadable, providerInterfaces, repliedOn, toolsOf, type ProviderModel } from "../providers/store.ts";
 import { chatModelSlot, siteKey, type WithSiteKeys } from "../site-keys.ts";
 import { takesAudio } from "./audio.ts";
 import type { ModelCall } from "./gateway.ts";
@@ -40,7 +40,7 @@ export interface Resolved {
    * `call.protocol` is the same), and why. What was learned of it and its ratio are kept by it (design §8).
    */
   via?: ModelCall["protocol"];
-  basis?: RouteBasis;
+  basis?: RouteBasis | "audio";
   /**
    * Whether its replies may be offered tools (agents/port-impl.ts `begin`): a site model's `tools` (configuration, the
    * operator's); a provider model's unless its entry says `tools: false` (absent: not known yet — offered until a reply
@@ -72,9 +72,21 @@ const listedOn = <M extends { name: string }>(models: readonly M[], name: string
  * declared only on interfaces the provider does not have, or not on an address that listed it). The one statement of a
  * provider model's route, for `resolveModel`, `modelsUsable` and agents/store.ts `assertModelChoice`.
  */
-export function providerRoute(model: RoutableModel, interfaces: ProviderInterfaces): { via: ModelCall["protocol"]; basis: RouteBasis; baseUrl: string } | null {
+export function providerRoute(model: ProviderModel, interfaces: ProviderInterfaces, audio = false): { via: ModelCall["protocol"]; basis: RouteBasis | "audio"; baseUrl: string } | null {
   const route = modelRoute(model, interfaces);
   if (route.via === undefined) return null;
+  // A relay answered 200 on Chat having silently dropped both kinds of recording. Only for the
+  // request that carries one, use Responses where this very model has answered. As for keeping
+  // an interface on edit, repliedOn reads the store's evidence for the present address and key
+  // (validObservations). An enabled interface or a declaration alone says nothing of a reply.
+  if (audio && route.via === "openai_chat" && repliedOn(model).includes("openai_responses") && isOpenAIModel(model.name)) {
+    const via = "openai_responses";
+    const endpoint = interfaces.endpoints.find((e) => e.protocol === via);
+    if (endpoint) {
+      const baseUrl = effectiveBaseUrl(interfaces.baseUrl, interfaces.baseAsTyped, via, endpoint.baseUrl);
+      if (model.learned?.[via]?.reply?.baseUrl === baseUrl) return { via, basis: "audio", baseUrl };
+    }
+  }
   const endpoint = interfaces.endpoints.find((e) => e.protocol === route.via)!;
   return { via: route.via, basis: route.basis, baseUrl: effectiveBaseUrl(interfaces.baseUrl, interfaces.baseAsTyped, route.via, endpoint.baseUrl) };
 }
@@ -123,8 +135,14 @@ export const providerUpstream = (providerId: string, via: ModelCall["protocol"],
 
 export const siteAudio = (site: SiteModel) => takesAudio({ ...site, upstreamId: siteUpstream(site.id) }, site.tier === "paid");
 
-export const providerAudio = (id: string, model: string, route: ReturnType<typeof providerRoute>) =>
-  route !== null && takesAudio({ upstreamId: providerUpstream(id, route.via, route.baseUrl), protocol: route.via, model, baseUrl: route.baseUrl });
+/** The mark asks the same question as a reply carrying a recording. A refusal on that route
+ * takes the mark away too. It never sends the same clip on to a relay's silent Chat endpoint. */
+export function providerAudio(id: string, model: ProviderModel, interfaces: ProviderInterfaces) {
+  const route = providerRoute(model, interfaces, true);
+  if (!route) return null;
+  const { via, baseUrl } = route;
+  return takesAudio({ upstreamId: providerUpstream(id, via, baseUrl), protocol: via, model: model.name, baseUrl }) ? route : null;
+}
 
 /**
  * A call's route: the upstream it goes to (`upstreamId`: the site model, or the provider, the interface and its address), the
@@ -380,6 +398,7 @@ export async function resolveForRun(
   config: Parameters<typeof resolveModel>[1],
   agent: Parameters<typeof resolveModel>[2],
   windows?: Pick<ReplyWindows, "start">,
+  hasAudio?: () => Promise<boolean>,
 ): Promise<ResolvedRun | null> {
   const choice = agent.model;
   if (choice === null) return null;
@@ -437,8 +456,10 @@ export async function resolveForRun(
   }
   const listed = provider ? listedOn(provider.models, choice.model) : undefined;
   if (!provider || !listed) return null;
-  // The interface it is called through and that interface's address (design §3); none: unavailable, nothing to call.
-  const route = providerRoute(listed, provider.interfaces);
+  // Ask about the assignment only when a recording would change the route. Decide before the
+  // key check, thinking allowance, tools, window and ratio: all belong to the actual request.
+  const audio = providerAudio(choice.providerId, listed, provider.interfaces);
+  const route = audio && (audio.basis !== "audio" || await hasAudio?.()) ? audio : providerRoute(listed, provider.interfaces);
   if (route === null) return null;
   const { via, basis, baseUrl } = route;
   // The saved key goes only to an origin it was entered for (design §2, §12): nothing is resolved to call at an address on another,
@@ -476,7 +497,7 @@ export async function resolveForRun(
     contextTokens: window.contextTokens,
     vision: abilities.vision,
     pdf: abilities.pdf,
-    ...(providerAudio(choice.providerId, listed.name, route) ? { audioIn: true as const } : {}),
+    ...(audio ? { audioIn: true as const } : {}),
     reasoningAllowed,
     reasoning,
     providerId: choice.providerId,
