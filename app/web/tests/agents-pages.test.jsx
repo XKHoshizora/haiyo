@@ -360,11 +360,11 @@ describe("creating an Agent", () => {
     const shown = () => [...list().querySelectorAll(":scope > li")].filter((li) => li.textContent !== "");
     const runPush = (app, run) => push(app.transport, { type: "run", conversationId: A1, run: { ...queued, ...run } });
     /** Creates MyBot, its create answer carrying `greeting` (none: omitted); the run's own read (`GET …/run`) never answers. */
-    async function created({ greeting = queued, persona = "" } = {}) {
+    async function created({ greeting = queued, persona = "", replyMode = "always" } = {}) {
       let app;
       const createAgent = vi.fn(async () => {
         app.env.sync = () => syncOf([agentConv(A1, AG1)], [], [...PRINCIPALS, agentPrincipal(AG1, "mybot", "MyBot")]);
-        return { ...agentOf(AG1, { handle: "mybot", name: "MyBot", model: SITE_MODEL, persona }), ...(greeting ? { greeting } : {}) };
+        return { ...agentOf(AG1, { handle: "mybot", name: "MyBot", model: SITE_MODEL, persona, replyMode }), ...(greeting ? { greeting } : {}) };
       });
       app = await openAgents({ api: { createAgent } });
       app.transport.handlers.run = () => new Promise(() => {});
@@ -420,6 +420,15 @@ describe("creating an Agent", () => {
       expect(within(failed).queryByRole("button", { name: /重试/ })).toBeNull();
       // Nor does the empty conversation's hint stand beside it.
       expect(list().textContent).not.toContain("说点什么吧");
+    });
+
+    it("an Agent that answers only when called: its failed set-up greeting says to call it — an ordinary message would start nothing", async () => {
+      const app = await created({ replyMode: "mention" });
+      await runPush(app, { status: "failed", error: "no_quota", retryable: false });
+      const failed = list().querySelector("li.run-status");
+      expect(failed.textContent).toContain("在消息里 @MyBot，就会开始设定。");
+      expect(failed.textContent).toContain(greetingFailedNext("MyBot", true));
+      expect(failed.textContent).not.toContain("给 MyBot 发一条消息");
     });
 
     it("a hello that could not be made (a persona given) ends quietly: the line and the animation go, the empty conversation's hint stays", async () => {
