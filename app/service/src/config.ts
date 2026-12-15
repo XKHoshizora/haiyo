@@ -77,6 +77,8 @@ export interface SiteModel {
   vision: boolean;
   pdf: boolean;
   reasoning: ReasoningLevel[];
+  /** Learned on this deployment's route (site-models.ts), never an operator setting. */
+  refusedEfforts?: ReasoningLevel[];
   /**
    * Chat Completions only: the upstream thinks unless told not to, and takes the common switch for it (`thinking:
    * {type: "enabled" | "disabled"}`, src/models/gateway.ts). Absent: false, nothing of it is sent.

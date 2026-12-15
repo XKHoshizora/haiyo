@@ -246,6 +246,10 @@ export function sendableLevels(protocol: ModelCall["protocol"], levels: readonly
   return offRefused && positive.length ? positive : ["none", ...positive];
 }
 
+/** The picker, the maximum charge shown beside it, a save and the call itself read the same list. */
+export const siteLevels = (site: Pick<SiteModel, "protocol" | "reasoning" | "refusedEfforts">): ReasoningLevel[] =>
+  sendableLevels(site.protocol, site.reasoning, site.refusedEfforts?.includes("none"));
+
 /**
  * The output limit a call at `level` is sent and held for: the reply's own limit (`replyLimit`: a site model's
  * `maxOutputTokens`, `PROVIDER_DEFAULT_MAX_OUTPUT_TOKENS` for a provider model), and at any level but `none` the
@@ -385,7 +389,7 @@ export async function resolveForRun(
     const callable = siteCallable(config, choice.id);
     if (!callable) return null;
     const { site, apiKey } = callable;
-    const reasoningAllowed = sendableLevels(site.protocol, site.reasoning);
+    const reasoningAllowed = siteLevels(site);
     const reasoning = callLevel(reasoningAllowed, wanted);
     const output = outputAtLevel(site.maxOutputTokens, site.contextTokens, reasoning, config.reasoningAllowanceTokens);
     return {
@@ -404,6 +408,7 @@ export async function resolveForRun(
         // It lists a level other than `none` (which is no thinking level), or takes the thinking switch.
         thinks: site.reasoning.some((level) => level !== "none") || site.thinkingSwitch === true,
         upstreamId: siteUpstream(site.id),
+        refusedEfforts: site.refusedEfforts,
       },
       contextTokens: site.contextTokens,
       vision: site.vision,

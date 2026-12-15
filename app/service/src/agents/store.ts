@@ -4,7 +4,7 @@ import { lockConversation } from "../conversations/store.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import { handleOf } from "../principals/store.ts";
-import { providerAbilities, providerContext, providerRoute, sendableLevels } from "../models/resolve.ts";
+import { providerAbilities, providerContext, providerRoute, siteLevels } from "../models/resolve.ts";
 import { lockProviderModels } from "../providers/store.ts";
 import { dropLook } from "./look-store.ts";
 import { forgetSummaries } from "./summary/store.ts";
@@ -333,7 +333,7 @@ export async function assertModelChoice(
     const site = config.siteModels.find((m) => m.id === model.id);
     if (!site || (site.offShelf === true && !kept)) throw new AppError(400, "invalid_request");
     listed = site.reasoning;
-    offered = sendableLevels(site.protocol, listed);
+    offered = siteLevels(site);
   } else {
     // Locked `for key share` (in the caller's transaction): a concurrent delete of the provider waits or has happened. The lock is
     // taken first, in a statement of its own, and the models and interfaces read after it in a new one (a new snapshot under read

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { readOwnedAgent } from "../src/agents/store.ts";
 import { REASONING_LEVELS, type Protocol, type ReasoningLevel } from "../src/config.ts";
 import { createSlots } from "../src/slots.ts";
+import { loadSiteModels } from "../src/site-models.ts";
 import { createModelGateway, REASONING_PARAMS, type ModelEvent } from "../src/models/gateway.ts";
 import { callLevel, KeyOriginError, modelsUsable, outputLimit, resolveForRun, resolveModel, sendableLevels, sentLevel, unlistedLevels } from "../src/models/resolve.ts";
 import { catalogue, replaceCatalogue } from "../src/providers/catalogue.ts";
@@ -339,6 +340,39 @@ describe("resolveModel", () => {
     expect(callLevel(["max", "medium"], "none")).toBe("medium");
     for (const wanted of REASONING_LEVELS) expect(callLevel(REASONING_LEVELS, wanted)).toBe(wanted);
     for (const wanted of REASONING_LEVELS) expect(callLevel([], wanted)).toBe("none");
+  });
+
+  it("a site model that refuses off starts its next reply at low even after the deployment is loaded again", async () => {
+    const owner = await signUp(app, "site_effort");
+    const original = config().siteModels;
+    const site = { ...original.find((m) => m.id === "thinker")!, protocol: "openai_responses" as const, baseUrl: stub.baseUrl };
+    const agent = { model: { source: "site" as const, id: site.id }, reasoning: "none" as const, ownerId: owner.id };
+    config().siteModels = [site];
+    stub.reset();
+    stub.answer((req, res) => {
+      if (req.body.reasoning?.effort !== "none") return answerCanned(req, res);
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "Unsupported reasoning.effort" } }));
+    });
+    try {
+      const reply = async () => {
+        const resolved = (await resolveModel(db, config(), agent))!;
+        const request = { ...resolved.call, system: "", messages: [{ role: "user" as const, parts: [{ type: "text" as const, text: "a" }] }], reasoning: resolved.reasoning, signal: new AbortController().signal };
+        for await (const event of app.deps.models.stream(request)) expect(event.type).toBeDefined();
+      };
+      await reply();
+      expect(stub.requests.map((r) => r.body.reasoning?.effort)).toEqual(["none", undefined]);
+      expect((await resolveModel(db, config(), agent))?.reasoning).toBe("low");
+      config().siteModels = (await loadSiteModels(db, [site])).models;
+      await reply();
+      expect(stub.requests.map((r) => r.body.reasoning?.effort)).toEqual(["none", undefined, "low"]);
+      expect((await api(app, owner, "GET", "/api/models")).json.siteModels[0].reasoning).toEqual(["low", "medium"]);
+      config().siteModels = (await loadSiteModels(db, [{ ...site, model: site.model + "-other" }])).models;
+      expect((await resolveModel(db, config(), agent))?.reasoning).toBe("none");
+    } finally {
+      config().siteModels = original;
+      stub.reset();
+    }
   });
 
   it("a site model whose configured levels were narrowed below an Agent's saved one: the nearest listed level below it, as for a provider model", async () => {

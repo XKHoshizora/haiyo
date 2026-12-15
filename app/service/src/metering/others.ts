@@ -1,7 +1,7 @@
 import { lockAccount, MICRO_PER_POINT, nextSiteMidnight, siteDayStart } from "../accounts/store.ts";
 import type { Config, ReasoningLevel, SiteModel } from "../config.ts";
 import type { Queryable, Tx } from "../db.ts";
-import { callLevel, outputLimit, sendableLevels } from "../models/resolve.ts";
+import { callLevel, outputLimit, siteLevels } from "../models/resolve.ts";
 import { costMicro } from "./prices.ts";
 
 /**
@@ -422,10 +422,10 @@ export const othersWanted = (agent: { othersReasoning: ReasoningLevel; proactive
  */
 export function othersReplyCeilingMicro(
   config: Pick<Config, "reasoningAllowanceTokens" | "tools">,
-  site: Pick<SiteModel, "protocol" | "reasoning" | "maxOutputTokens" | "contextTokens" | "inputMicroPerToken" | "outputMicroPerToken" | "tools">,
+  site: Pick<SiteModel, "protocol" | "reasoning" | "refusedEfforts" | "maxOutputTokens" | "contextTokens" | "inputMicroPerToken" | "outputMicroPerToken" | "tools">,
   level: ReasoningLevel,
 ): bigint {
-  const run = callLevel(sendableLevels(site.protocol, site.reasoning), level);
+  const run = callLevel(siteLevels(site), level);
   const out = outputLimit(site.maxOutputTokens, site.contextTokens, run, config.reasoningAllowanceTokens);
   const call = costMicro(site, Math.max(0, site.contextTokens - out), out);
   if (!(config.tools.enabled && site.tools)) return call;

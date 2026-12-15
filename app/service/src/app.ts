@@ -97,7 +97,7 @@ import { appOriginCheck } from "./origin.ts";
 import { applyConnectTuning } from "./net-tuning.ts";
 import { createSiteKeyTester, type SiteKeyTester } from "./site-key-test.ts";
 import { createSiteKeys, keyNow, MAIL_KEY_VARIABLE, siteKey, useVariableKey, type SiteKeys, type WithSiteKeys } from "./site-keys.ts";
-import { publishSiteModels } from "./site-models.ts";
+import { markSiteEffortRefused, publishSiteModels } from "./site-models.ts";
 import { createSlots, type Slots } from "./slots.ts";
 import type { Hub } from "./sync/hub.ts";
 import { registerSync } from "./sync/routes.ts";
@@ -664,6 +664,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
       async rememberEffort(call) {
         const provider = call.provider;
         if (provider) await db.tx((t) => markEffortRefused(t, provider.ownerId, provider.providerId, call));
+        else await markSiteEffortRefused(db, config, call);
       },
     }),
     siteKeys,

@@ -12,7 +12,7 @@ import { OWN_KEY_NOMINAL_MICRO, othersReplyCeilingMicro } from "../metering/othe
 import { abilitiesOf, abilitiesView, modelHints, type Abilities } from "../providers/hints.ts";
 import { requirePrincipal } from "../session.ts";
 import { onShelf } from "../site-models.ts";
-import { providerDefaultContext, sendableLevels, siteAudio } from "./resolve.ts";
+import { providerDefaultContext, siteAudio, siteLevels } from "./resolve.ts";
 
 const { reportedTools: _reportedTools, ...siteMediaView } = abilitiesView;
 
@@ -130,10 +130,10 @@ export function registerModelRoutes(app: FastifyInstance): void {
         vision: m.vision,
         pdf: m.pdf,
         // (The levels it can run at: a level its protocol sends as another is listed as that one. models/resolve.ts `sendableLevels`.)
-        reasoning: m.reasoning.length === 0 ? [] : sendableLevels(m.protocol, m.reasoning),
+        reasoning: m.reasoning.length === 0 ? [] : siteLevels(m),
         contextTokens: m.contextTokens,
         tools: m.tools,
-        othersCeiling: Object.fromEntries(sendableLevels(m.protocol, m.reasoning).map((level) => [level, aboutPoints(othersReplyCeilingMicro(config, m, level))])),
+        othersCeiling: Object.fromEntries(siteLevels(m).map((level) => [level, aboutPoints(othersReplyCeilingMicro(config, m, level))])),
         ...siteMedia(m),
       });
       return {
