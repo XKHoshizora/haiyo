@@ -1475,8 +1475,9 @@ free-plus-balance figure (`via.points`, Wire shapes).
   or the provider model's name, `points` what you were charged for those calls — taken from the free allowance and the
   balance; what was forgiven is not in it, so it is not the true cost (`"0"` for `provider`, and for site calls that were
   forgiven in full) —, `paidBy` is `"site"` on a `memory` row of a site model (the site's memory allowance paid it, not your
-  points; `points` is then what that allowance paid, and no other row has the key), `replies` how many were
-  replies; `agentId` is `null` for persona drafts and memory calls. Largest first. Runs that never reached a model (no model recorded)
+  points; `points` is then what that allowance paid, and no other row has the key), `replies` how many replies
+  finished (one that failed or was stopped is none, though what it was charged is in `points`; a model that only ever failed, for
+  nothing, has no row); `agentId` is `null` for persona drafts and memory calls. Largest first. Runs that never reached a model (no model recorded)
   are not listed. What web searches were charged is never in a model's `points`:
 - `recentPictures` (present only when pictures were drawn in these days; Agents and runs, Pictures in chat): per Agent, how many
   pictures and what they were charged (the allowance and the balance) — a line of its own: a picture is no usage record, so it

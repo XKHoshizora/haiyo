@@ -84,6 +84,12 @@ describe("usage and balance", () => {
     expect(mainText()).toContain("用你自己的供应商时，模型本身不扣点，联网搜索照样扣点。联网搜索单独列出。");
   });
 
+  it("a model none of whose replies finished (stopped, and still charged): the points alone, never 0 次回复", async () => {
+    const usage = usageOf({ recent: [{ agentId: AG1, model: "free-1", source: "site", points: "0.5", replies: 0 }] });
+    await openUsage({ getUsage: vi.fn(async () => usage) });
+    expect(recentRows()).toEqual([["小助手", "小模型（本站）", "0.5 点"]]);
+  });
+
   it("while the site offers web search, with none in these days yet: the model costs no points, web searches do (fix round 1, I2)", async () => {
     const usage = usageOf({ recent: [{ agentId: AG1, model: "own-1", source: "provider", points: "0", replies: 1 }] });
     await openUsage({ getUsage: vi.fn(async () => usage), models: { ...MODELS, webSearchAvailable: true } });

@@ -210,7 +210,7 @@ export function UsagePage({ back }) {
                   <strong>{agentName(r.agentId, r.purpose)}</strong>
                   <p>{modelName(r)}</p>
                 </div>
-                <span>{r.paidBy === "site" ? "由站点承担" : `${r.pointsText} 点${r.agentId ? ` · ${r.replies} 次回复` : ""}`}</span>
+                <span>{r.paidBy === "site" ? "由站点承担" : `${r.pointsText} 点${r.agentId && r.replies > 0 ? ` · ${r.replies} 次回复` : ""}`}</span>
               </li>
             ))}
             {recentWeb.map((w) => (
