@@ -1639,8 +1639,11 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 }
 .modal-head { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; padding: 14px 14px 8px 22px; }
 .modal-head .icon-btn { flex: none; }
-/* (A dialog's × is a 44px target for a finger, the head no taller for it.) */
-@media (pointer: coarse), (max-width: 480px) { .modal-head .icon-btn { width: 44px; height: 44px; margin: -3px -3px -3px 0; } }
+/* (A dialog's and the details panel's × are 44px targets for a finger, their heads no taller for it; so is a notice's ×, beside its 44px buttons.) */
+@media (pointer: coarse), (max-width: 480px) {
+  .modal-head .icon-btn, .side-head .icon-btn { width: 44px; height: 44px; margin: -3px -3px -3px 0; }
+  .notice-actions > .icon-btn { width: 44px; height: 44px; }
+}
 .modal-head h2 { font-size: 19px; font-weight: 700; }
 .modal-body { min-height: 0; padding: 4px 22px 14px; overflow-y: auto; overscroll-behavior: contain; font-size: 15px; }
 /* A second list in a dialog (添加成员: 我的 Agent under the friends). */

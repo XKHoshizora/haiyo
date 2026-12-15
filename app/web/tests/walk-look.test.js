@@ -78,9 +78,11 @@ describe("what a finger presses on a touch screen or a narrow page", () => {
     expect(merged(rules.filter((r) => r.conditions.includes(TOUCH) && r.selectors.includes(".composer-tools .menu-anchor > .icon-btn::after"))).inset).toBe("-7px");
   });
 
-  it("makes a page's 返回, a dialog's × and a row's buttons 44px", () => {
+  it("makes a page's 返回, a dialog's, the details panel's and a notice's × and a row's buttons 44px", () => {
     expect(at(".back", TOUCH)["min-height"]).toBe("44px");
     expect(at(".modal-head .icon-btn", TOUCH)).toMatchObject({ width: "44px", height: "44px" });
+    expect(at(".side-head .icon-btn", TOUCH)).toMatchObject({ width: "44px", height: "44px" });
+    expect(at(".notice-actions > .icon-btn", TOUCH)).toMatchObject({ width: "44px", height: "44px" });
     expect(at(".member-actions .btn", TOUCH)["min-height"]).toBe("44px");
   });
 });
