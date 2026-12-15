@@ -19,7 +19,7 @@ import { providerBody } from "./helpers/providers.ts";
 
 /** resolveModel: an Agent's model choice as a callable model, or null when there is none to call. */
 
-const { app, db } = useApp({ env: SITE_ENV, allowInsecureLocal: true });
+const { app, db } = useApp({ env: SITE_ENV, allowInsecureLocal: true, agentWorker: false });
 const config = () => app.deps.config;
 
 let stub: ProtocolStub;
@@ -491,6 +491,36 @@ describe("resolveModel through a provider's interfaces", () => {
     expect((await api(app, owner, "PATCH", `/api/providers/${id}`, { baseUrl: stub.baseUrl + "/other", confirm: true })).status).toBe(200);
     expect((await of(owner, id, name, "none"))?.reasoning).toBe("none");
     stub.reset();
+  });
+
+  it.each(["openai_chat", "openai_responses"] as const)("two Agents saved at off through %s keep separate levels on their first and second replies", async (protocol) => {
+    const owner = await signUp(app, "reply_" + protocol);
+    const name = "gpt-6.3-astra";
+    const models = [{ name }, { name: STUB_MODEL, reasoning: true, reasoningLevels: ["low", "high"] }];
+    const made = await api(app, owner, "POST", "/api/providers", providerBody({ protocol, baseUrl: stub.baseUrl, models }));
+    const create = (model: string) => mustCreateAgent(app, owner, { model: { source: "provider", providerId: made.json.id, model }, reasoning: "none" });
+    const first = await create(name);
+    const neighbour = await create(STUB_MODEL);
+    let txn = 0;
+    stub.reset();
+    stub.answer((req, res) => {
+      if (req.body.model !== name || (req.body.thinking?.type !== "disabled" && req.body.reasoning?.effort !== "none")) return answerCanned(req, res);
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "Unsupported reasoning effort none" } }));
+    });
+    try {
+      // The worker records that the route answered after the gateway learned the refusal. Make
+      // both replies through it, so replacing that earlier write loses the second call's level.
+      for (const agent of [first, neighbour, first, neighbour]) {
+        const sent = await api(app, owner, "POST", `/api/conversations/${agent.conversationId}/messages`, { text: "a", clientTxn: `levels${++txn}` });
+        expect(sent.status).toBe(201);
+        expect(await app.agentWorker.runOnce()).toBe(true);
+      }
+      const off = protocol === "openai_chat" ? "disabled" : "none";
+      expect(stub.requests.map(({ body }) => body.reasoning?.effort ?? body.reasoning_effort ?? body.thinking?.type)).toEqual([off, undefined, off, "low", off]);
+    } finally {
+      stub.reset();
+    }
   });
 
   it("a refused positive effort is omitted after a restart without changing any other value", async () => {
