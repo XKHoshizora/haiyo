@@ -116,6 +116,8 @@ export const CITE_HOW = "引用查到的消息或文件时，在那句话末尾�
 const isGroup = (place: Place): boolean => place === "group";
 const isSocial = (place: Place): boolean => place === "social";
 
+const ACTIONS = "这条回复里调用了相应的工具，才会有图片、搜索结果或文件，光说要做不会有结果。";
+
 /**
  * What a reply offered tools is told in place of `NO_TOOLS` (plan Task 6; the product owner's "先应一声、再交付"): what
  * the three tools are for (agents/tools/index.ts), when to use them and to say so first, that what they find is material
@@ -127,7 +129,7 @@ const isSocial = (place: Place): boolean => place === "social";
 export function toolsPassage(place: Place, web?: WebPrompt, ask = false, noFile = false, consult = false, draw?: DrawPrompt): string {
   // The one greeting its owner asked for a drawing with: only the picture tool. No searches or files named or offered here.
   if (draw === "portrait") return [DRAW_RULES[1], DRAW_RULES[2]].join("\n");
-  const passage = withDraw(noFile && isSocial(place) ? noFilePassage(web, consult) : toolsPassageOf(place, web), draw);
+  const passage = ACTIONS + "\n" + withDraw(noFile && isSocial(place) ? noFilePassage(web, consult) : toolsPassageOf(place, web), draw);
   // Errands: a reply offered `ask_agent` (only ever in its Agent's own conversation) is told its rules after everything else. F1 fix
   // round 1, item 1: once extensions are built (an unnamed turn may answer a report, errands/extension.ts `continuationOf`), also when to
   // use it for such a turn (`ASK_RULES_ANSWER`, after the first rule).
@@ -1758,6 +1760,7 @@ export function agentGroupSystemText(
   const scene = [
     `你是「${labelName(agent.name, agent.handle)}」（@${agent.handle}），${labelSafe(owner)} 在 ${PRODUCT_NAME} 里的个人 Agent。今天是${siteDate(now, zone)}。`,
     ...(room.tools ? [
+      ACTIONS,
       room.tools.web === "offered"
         ? "你可以用 current_time 看现在的日期和时间，用 search_web 上网搜索公开的、最新的信息（搜索词会发给外部的搜索服务）。"
         : "你可以用 current_time 看现在的日期和时间。",
