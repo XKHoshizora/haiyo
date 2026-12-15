@@ -168,6 +168,8 @@ export interface Estimated {
  * message (or 200 tokens of it); no call is made. `rate_limited`: the owner had started their replies a minute in the
  * run's lane (`agentRunsPerMinute` for their own, `agentOthersRunsPerMinute` for everyone else's); the run was recorded
  * failed by the trigger (runs.ts), never by the worker, and nothing was called.
+ * `picture_not_made`: the reply finished with a drawing label but no picture or answer to post. The owner can
+ * retry the reply as usual; the calls did finish and are charged as usual.
  * `thinking_exhausted`: the model stopped at its output limit having only thought, no answer (charged what the
  * upstream reported). `took_too_long`: the reply's own time ran out (`AGENT_RUN_TIMEOUT_MS`, `TOOLS.runTimeoutMs`) before
  * it had anything to post — the model was reached and was still working (thinking, most often); charged only what an
@@ -186,6 +188,7 @@ export type RunErrorCode =
   | "context_too_small"
   | "rate_limited"
   | "thinking_exhausted"
+  | "picture_not_made"
   | "took_too_long"
   | "model_gone"
   | "model_refused";

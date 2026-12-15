@@ -11,6 +11,9 @@ const DRAWN = /\[图片(?:[ \t]*〔f\d+〕)?[ \t]*[：:](?:按主人的话「[^\
 const SENT = /\[你发的文件(?:[ \t]*〔f\d+〕)?[ \t]*[：:][^\r\n\]]+\]/;
 const LABELS = new RegExp(`${DRAWN.source}|${SENT.source}`, "g");
 
+/** A finished reply may have had nothing but this label. Its failure then belongs to the picture. */
+export const hasPictureLabel = (text: string): boolean => DRAWN.test(text);
+
 export function withoutDeliveryLabels(text: string): string {
   if (!DRAWN.test(text) && !SENT.test(text)) return text;
   return text.split(/\r?\n/).flatMap((line) => {

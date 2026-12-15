@@ -270,10 +270,11 @@ describe("the sentences batch 2A names", () => {
 
   it("every error a failed run can carry has its own sentence (none falls back to the generic one)", () => {
     const failed = (error) => ({ id: "r", status: "failed", error, retryable: true });
-    const codes = ["no_quota", "provider_rejected", "provider_unavailable", "address_not_allowed", "context_too_small", "thinking_exhausted", "took_too_long", "busy", "rate_limited", "agent_paused", "agent_deleted", "model_gone", "model_refused"];
+    const codes = ["no_quota", "provider_rejected", "provider_unavailable", "address_not_allowed", "context_too_small", "thinking_exhausted", "took_too_long", "picture_not_made", "busy", "rate_limited", "agent_paused", "agent_deleted", "model_gone", "model_refused"];
     const texts = codes.map((code) => runFailureText(failed(code), NOW));
     for (const [i, text] of texts.entries()) expect(text, codes[i]).not.toBe("这次没有回复成功。");
     expect(new Set(texts).size).toBe(codes.length);
+    for (const source of ["site", "provider"]) expect(runFailureText(failed("picture_not_made"), NOW, source) === "这次没有画出图片。").toBe(true);
     expect(runFailureText(failed("rate_limited"), NOW)).toBe("发得太快了，请稍后重试。");
     expect(runFailureText(failed("model_gone"), NOW)).toBe("这个模型不可用，换一个模型。");
     expect(runFailureText(failed("agent_paused"), NOW)).toBe("已暂停，这次没有回复。");

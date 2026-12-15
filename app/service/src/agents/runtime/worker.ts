@@ -29,7 +29,7 @@ import {
   type ToolTrace,
   type Usage,
 } from "./port.ts";
-import { missingDelivery, withoutDeliveryLabels } from "./deliveries.ts";
+import { hasPictureLabel, missingDelivery, withoutDeliveryLabels } from "./deliveries.ts";
 import { partText } from "./context.ts";
 import { OWN_WORDS_TURN } from "./prompt.ts";
 import { parseProposalBlock } from "../persona.ts";
@@ -617,7 +617,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     // what it had said is discarded and nothing is posted; its owner has 重试 (never tried again by itself).
     if (finished === null && why === "timeout" && last.ceiling === true) return (await carried(false)) ? undefined : failed(failedEnd("took_too_long", { kind: "timeout", progress: last.progress === true }));
 
-    const text = withoutDeliveryLabels(cleanModelText(out.text));
+    const draft = cleanModelText(out.text);
+    const text = withoutDeliveryLabels(draft);
     const reasoning = cleanModelText(out.reasoning);
     const said = hasVisibleText(text) || hasVisibleText(reasoning);
     // In a group `post` takes the run's mark out of what is kept of the reply (the port keeps the mark from `begin`), and
@@ -635,12 +636,14 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     // A complete answer, or one cut off by the time limit (posted as truncated). Nothing said: failed — an answer that
     // finished with nothing in it is the provider's answer (`provider_unavailable`); the reply's time running out is said
     // as that (`took_too_long`: its model was reached, and still working), which is never passing (`passingEnding`).
-    const nothing = (): RunEnd =>
-      noAnswer !== UNAVAILABLE
-        ? noAnswer
-        : finished === null
-          ? failedEnd("took_too_long", { kind: "timeout", progress: last.progress === true })
-          : failedEnd("provider_unavailable", { kind: "nothing" });
+    const nothing = (): RunEnd => {
+      if (noAnswer !== UNAVAILABLE) return noAnswer;
+      if (finished === null) return failedEnd("took_too_long", { kind: "timeout", progress: last.progress === true });
+      // A picture or a note the reply really carries gets first claim below. With neither, a drawing
+      // label alone means the model answered but no picture was made. Say so on the failed run, where
+      // the owner can retry it. There are no words of the Agent's to post and no passing failure to retry.
+      return failedEnd(hasPictureLabel(draft) ? "picture_not_made" : "provider_unavailable", { kind: "nothing" });
+    };
     if (!said) return (await carried(false)) ? undefined : failed(nothing());
     const toolCalls = finished !== null && trace.length > 0 ? { toolCalls: trace } : {};
     const posted = await post(run, { text, reasoning, stopped: false, truncated: finished === null || finished.truncated, ...looked, ...toolCalls, ...answered });
