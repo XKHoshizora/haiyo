@@ -4,7 +4,7 @@ import type { Queryable } from "../db.ts";
 
 /**
  * What one reply was planned to receive and what it saw (docs/design/2026-12-13-run-diagnostics.md). The keys are as private as the values:
- * a map keyed by tool, for instance, could keep words somebody wrote. No open strings or nested records. Validate at both
+ * a map keyed by tool, for instance, could keep words somebody wrote. No open strings or keys, even in a nested object. Validate at both
  * doors, including a read of a row written by another version of the service. An absent or unreadable record says nothing.
  */
 const count = z.int().nonnegative();
@@ -51,11 +51,27 @@ const observed = (r: Omit<z.infer<typeof fifth>, "version">) => consistent(r) &&
 
 // One closed outcome per clip in the addressed turn. Neither a file id nor a label belongs here,
 // and a mixed album must be able to say that only some of its clips went through.
-export const runDiagnostics = fifth.extend({
+const sixth = fifth.extend({
   version: z.literal(6),
   audio: z.array(z.enum(["sent", "no_audio", "audio_format", "audio_size", "audio_length", "budget", "read_failed"])).nonempty().nullable(),
-}).refine((r) => observed(r) && (r.audio === null || r.shown_entries !== null));
-export const storedDiagnostics = z.union([runDiagnostics, fifth.refine(observed), fourth.refine(consistent), third.refine(consistent), second.refine(consistent), fields.refine(consistent)]);
+});
+const heard = (r: Omit<z.infer<typeof sixth>, "version">) => observed(r) && (r.audio === null || r.shown_entries !== null);
+
+// Three events of this run, each possible once. Even an unanswered question counts as asked. Nothing
+// from the judgement (the two speakers' words, the abilities or the probability) belongs to the record.
+const seventh = sixth.extend({
+  version: z.literal(7),
+  promise: z.strictObject({ asked: z.boolean(), continued: z.boolean(), acted: z.boolean() }),
+}).refine((r) => heard(r) && (!r.promise.asked || (r.tools_offered ?? 0) > 0)
+  && (!r.promise.continued || r.promise.asked) && (!r.promise.acted || (r.promise.continued && (r.tool_rounds ?? 0) > 0)));
+// Both records describe the same one question, turn and action. The announcing run need never
+// have had a tool round of its own. Keep reading the former single-run record by its old rules.
+export const runDiagnostics = sixth.extend({
+  version: z.literal(8),
+  promise: z.strictObject({ asked: z.boolean(), followed_up: z.boolean(), acted: z.boolean() }),
+}).refine((r) => heard(r) && (!r.promise.asked || (r.tools_offered ?? 0) > 0)
+  && (!r.promise.followed_up || r.promise.asked) && (!r.promise.acted || r.promise.followed_up));
+export const storedDiagnostics = z.union([runDiagnostics, seventh, sixth.refine(heard), fifth.refine(observed), fourth.refine(consistent), third.refine(consistent), second.refine(consistent), fields.refine(consistent)]);
 export type StoredDiagnostics = z.infer<typeof storedDiagnostics>;
 export type RunDiagnostics = z.infer<typeof runDiagnostics>;
 
@@ -63,9 +79,10 @@ export type RunDiagnostics = z.infer<typeof runDiagnostics>;
  * An owner can stop the reply between admission and its first call. Even zero tools or rounds would claim
  * something about a call that never took place. Only the worker opening the stream can fill those fields in.
  */
-export function diagnosticsOf(plan: Omit<RunDiagnostics, "version" | "audio" | "gist_outcome" | "window_retry" | "reasoning_sent" | "reasoning_basis" | "shown_entries" | "tools_offered" | "drawing" | "tool_rounds" | "forced_final" | "plain_fallback">): RunDiagnostics {
+export function diagnosticsOf(plan: Omit<RunDiagnostics, "version" | "promise" | "audio" | "gist_outcome" | "window_retry" | "reasoning_sent" | "reasoning_basis" | "shown_entries" | "tools_offered" | "drawing" | "tool_rounds" | "forced_final" | "plain_fallback">): RunDiagnostics {
   return {
-    version: 6,
+    version: 8,
+    promise: { asked: false, followed_up: false, acted: false },
     audio: null,
     gist_outcome: null,
     floor_kept: plan.floor_kept,

@@ -1027,7 +1027,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   const agentPort = createAgentPort({
     db: deps.db,
     config,
-    friends: { wake: () => friendsWorker?.wake(), posted: (at) => friendsWorker?.posted(at) },
+    friends: { wake: () => friendsWorker?.wake(), posted: (at) => friendsWorker?.posted(at), checking: (work) => friendsWorker?.checking?.(work) },
     blobs: deps.blobs,
     realtime: app.realtime,
     conversations: deps.conversations,

@@ -30,7 +30,9 @@ export interface FriendsWorker {
   /** One pass, at `now` (default: the database's clock, which the turns' times were written by): how many runs it queued. */
   tick(now?: Date): Promise<number>;
   /** An Agent's message was posted in a friend chat (after its commit). */
-  posted(at: FriendChatMessage): void;
+  posted(at: FriendChatMessage): void | Promise<void>;
+  /** An optional check of a just-posted group turn. Idle includes the decision it can wake. */
+  checking?(work: Promise<void>): void;
   /** An owner's message was stored in a friend chat (after its commit). */
   said(at: FriendChatMessage): void;
   /** Starts the timer (the app's `onReady`); nothing when the worker was built without one. */
@@ -165,11 +167,10 @@ export function createFriendsWorker(deps: FriendsWorkerDeps): FriendsWorker {
    * is false). Never throws and never waits: it runs on its own (`idle()` waits for it). A missed group judgement
    * adds nobody; an earlier unanswered request survives unless an owner wrote. A lost callback is the poll's to take.
    */
-  function continued(at: FriendChatMessage): void {
+  function continued(at: FriendChatMessage): void | Promise<void> {
     if ("group" in at) {
-      void track(decideGroup(deps, at).then((due) => { if (due) wakeAt(due); }).catch(() =>
+      return track(decideGroup(deps, at).then((due) => { if (due) wakeAt(due); }).catch(() =>
         log.error({ metric: "agent_group_decision_failed" }, "a group judgement is left for the next pass")));
-      return;
     }
     void track(
       decideContinue({ db, judge: deps.judge, config, log }, at)
@@ -182,6 +183,7 @@ export function createFriendsWorker(deps: FriendsWorkerDeps): FriendsWorker {
     wake,
     tick,
     posted: continued,
+    checking: (work) => { void track(work); },
     said: continued,
     start() {
       if (!deps.background || closed || timer !== null) return;

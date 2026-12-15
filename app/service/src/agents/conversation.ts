@@ -304,6 +304,8 @@ export interface AgentReply extends LookupFields {
    * `toolCalls`, as agents/replay.ts `storedToolCalls` keeps them, in the Agent's own conversation only.
    */
   toolCalls?: readonly ToolTrace[];
+  /** Only which delivery labels the final answer copied, before taking the labels out. */
+  claimed?: { picture: boolean; file: boolean };
   /**
    * Errands (B3): the reply's request carried material — a replayed web excerpt, report material or a told passage (port-impl.ts
    * `carriedMaterial`): the message is stored with `material: true`, a key no wire, search, summary or review reads
@@ -709,6 +711,13 @@ export async function postAsAgent(
   // alone) — decided before anything of the turn is stored, so what it says before a tool (its acknowledgement) carries it too.
   if (!ack && reply.remembered === true) body.remembered = true;
   if (reply.material === true) body.material = true;
+  // A discarded draft tells us nothing about the answer. Even in the answer the record wins:
+  // a picture that really got attached needs no correction, nor does a file that really went out.
+  if (!ack && reply.claimed) {
+    const picture = reply.claimed.picture && carried === null;
+    const file = reply.claimed.file && sent.length === 0;
+    if (picture || file) body.unkept = picture && file ? "both" : picture ? "picture" : "file";
+  }
   // (Pictures in chat: the owner's note of a picture that was not made — with the reply, and never beside a picture it does carry.)
   // The invitation exists only as a posted, whole question: a cut or stopped reply asked nothing.
   const invite = !ack && own && reply.lookInvite && !truncated && !reply.stopped && hasVisibleText(text) ? reply.lookInvite : undefined;

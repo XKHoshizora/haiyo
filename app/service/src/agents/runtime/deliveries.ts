@@ -40,6 +40,26 @@ export function withoutDeliveryLabels(text: string): string {
   }).join("\n").trim();
 }
 
+/** A label that survived into the answer is evidence of a claim, even when the label itself
+ * is taken out. Only the transaction that claims the attachments knows which claims are true. */
+export function deliveryClaims(text: string): { claimed?: { picture: boolean; file: boolean } } {
+  const picture = DRAWN.test(text);
+  const file = SENT.test(text);
+  return picture || file ? { claimed: { picture, file } } : {};
+}
+
+/** The words in the record are the speaker's. These are ours, on the input side and only
+ * beside that speaker's own turn. Never turn an arbitrary value from a body into a prompt. */
+export function afterClaim(unkept: unknown): { after?: string } {
+  switch (unkept) {
+    case "action": return { after: "这条回复说要做的事没有执行。" };
+    case "picture": return { after: "这条回复没有发出图片。" };
+    case "file": return { after: "这条回复没有发出文件。" };
+    case "both": return { after: "这条回复没有发出图片，也没有发出文件。" };
+    default: return {};
+  }
+}
+
 /** Only the fact about the discarded draft goes back. Never repeat the draft, or ask for a particular answer. */
 export function missingDelivery(text: string, canCall: (name: string) => boolean): string | null {
   const draw = DRAWN.test(text) && canCall(GENERATE_IMAGE);

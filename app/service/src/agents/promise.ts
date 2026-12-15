@@ -1,0 +1,56 @@
+import type { Config } from "../config.ts";
+import { askFriendJudge, reserveOptional, type FriendJudgeDeps } from "./friends/judge.ts";
+
+/**
+ * The question measured on the three languages (docs/design/2026-12-15-said-it-would.md, unkept_b).
+ * Keep the question, criteria, table and state together: a different rendering of an ability, or the
+ * model's whole conversation in place of the last message, would no longer be what was measured.
+ */
+const TOOL: Readonly<Record<string, string>> = { generate_image: "画图", search_web: "联网搜索", search_messages: "查聊天记录", send_file: "写文件并发送", read_file: "读文件", current_time: "看时间",
+  ask_agent: "请其他 Agent 帮忙", consult_owner: "请示主人", my_activity: "查看自己的动态", search_own_words: "查自己说过的话" };
+const abilities = (tools: readonly string[]) => tools.flatMap((tool) => TOOL[tool] ?? []);
+const stateOf = (s: { tools: string[]; owner: string; reply: string; used: readonly string[] }) => ({
+  agent_can: abilities(s.tools), person_said: s.owner, agent_reply: s.reply, tools_used_in_this_reply: abilities(s.used),
+});
+
+/** Only the reply worker reaches this point. Summary calls do not go through it. A caller
+ * alone would include private errands, and a tools offer alone would include a portrait
+ * greeting. In a room the keeper names the turn, including one answering another Agent. */
+export function canCheck(state: {
+  greets: boolean; confirms: boolean; told: boolean; follow_up_of: string | null;
+  errand_id: string | null; errand_step: string | null; triggered_by: string;
+  caller_id: string | null; lane: string; origin_seq: string | null;
+}, room: boolean): boolean {
+  if (state.greets || state.confirms || state.told || state.follow_up_of || state.errand_id || state.errand_step) return false;
+  return room ? state.triggered_by !== "notice" && state.origin_seq === null
+    : state.triggered_by === "human" && state.caller_id !== null && state.lane !== "proactive";
+}
+
+/** A turn nobody typed, as for an opening. The previous answer stays where it was in history. */
+export const FOLLOW_UP = "你在上条回复里说马上要做一件事，回复结束时还没调用相应的工具。现在就调用，或者告诉对方这次不做了。";
+const unkept = {
+  key: "unkept_b", type: "noul", instructions: "Does `agent_reply` say the assistant is going to do, right now, something that needs one of the abilities in `agent_can` — and end without having done it?",
+  criteria: { true: "it announces the action as happening now (I'll draw it now, let me look that up, generating…) and stops there", false: "it asks the person something first, answers directly, declines, speaks of later or on request, refers to something already done before, or the action is not among its abilities" },
+} as const;
+
+/**
+ * Like a reply's guard, count the question on the speaker's owner and the site before sending it.
+ * A refused count or a stop while waiting for the day lock leaves the judge alone. Once asked, even a
+ * failed call costs that unit. This check can only give the Agent another turn: no answer can veto a post.
+ */
+export async function unkeptPromise(
+  deps: FriendJudgeDeps & { config: Pick<Config, "reply" | "errands"> },
+  ownerId: string,
+  state: Parameters<typeof stateOf>[0],
+  stop: AbortSignal,
+  stopped: () => boolean,
+  asked: () => void,
+): Promise<boolean> {
+  const { unkeptPromise: mode, unkeptPromiseAt: at } = deps.config.reply;
+  if (mode === "off" || at === null || stop.aborted || stopped()) return false;
+  if (await reserveOptional(deps, ownerId, stop)) return false;
+  if (stop.aborted || stopped()) return false;
+  asked();
+  const answer = (await askFriendJudge(deps, stateOf(state), [unkept], stop))?.get(unkept.key);
+  return !stop.aborted && !stopped() && mode === "on" && answer?.type === "noul" && answer.p >= at;
+}

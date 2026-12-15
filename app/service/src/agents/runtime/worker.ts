@@ -30,7 +30,7 @@ import {
   type ToolTrace,
   type Usage,
 } from "./port.ts";
-import { hasPictureLabel, missingDelivery, withoutDeliveryLabels } from "./deliveries.ts";
+import { deliveryClaims, hasPictureLabel, missingDelivery, withoutDeliveryLabels } from "./deliveries.ts";
 import { partText } from "./context.ts";
 import { OWN_WORDS_TURN } from "./prompt.ts";
 import { parseProposalBlock } from "../persona.ts";
@@ -163,6 +163,8 @@ interface Round {
   opened: boolean;
   /** Whether any text or thinking came in this round (what decides whether a failure without a status is passing). */
   said: boolean;
+  /** The gateway knew before opening this request that it would leave its tools out. */
+  omitted?: true;
   /** The gateway made this round's request again without an earlier reply's replayed tool use (`replay_lowered`). */
   lowered?: boolean;
   /** A positive refusal before the gateway emitted anything, including reasoning or a tool call. */
@@ -388,7 +390,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     try {
       if (why === null) {
         opened = true;
-        stream = models.stream({ ...request, signal: controller.signal, ...(resizeOnRefusal ? { resizeOnRefusal: true } : {}) }, first ? (tools) => { sent = tools; } : undefined);
+        stream = models.stream({ ...request, signal: controller.signal, ...(resizeOnRefusal ? { resizeOnRefusal: true } : {}) }, first || request.tools ? (tools) => { sent = tools; } : undefined);
         for await (const event of stream) {
           started = true;
           if (event.type === "finish") {
@@ -454,7 +456,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     }
     return {
       finished, failure, ...(status === undefined ? {} : { status }), why: why as Interruption | null, opened, said: spoke,
-      ...(lowered ? { lowered } : {}), ...(inputTooLong ? { inputTooLong: true as const } : {}),
+      ...(lowered ? { lowered } : {}), ...(inputTooLong ? { inputTooLong: true as const } : {}), ...(sent === false ? { omitted: true as const } : {}),
     };
   }
 
@@ -651,7 +653,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     };
     if (!said) return (await carried(false)) ? undefined : failed(nothing());
     const toolCalls = finished !== null && trace.length > 0 ? { toolCalls: trace } : {};
-    const posted = await post(run, { text, reasoning, stopped: false, truncated: finished === null || finished.truncated, ...looked, ...toolCalls, ...answered });
+    const posted = await post(run, { text, reasoning, ...deliveryClaims(draft), stopped: false, truncated: finished === null || finished.truncated, ...looked, ...toolCalls, ...answered });
     // All it said was inside a persona block that a limit cut off (in a group, also: it only thought, or said only the
     // mark and labels): as an answer that said nothing — it had produced something, so it is never passing.
     if (posted === "empty") return failed(finished === null && noAnswer === UNAVAILABLE ? failedEnd("took_too_long", { kind: "timeout", progress: true }) : noAnswer);
@@ -808,8 +810,9 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
 
   /**
    * A reply that offers tools (README "Agents and runs", Tools in a reply). Round by round, the model is called with the
-   * tools and, after the first round, every round so far (`steps`); a round that calls none is the answer. Each call of
-   * a round that called tools is answered, in order, by its place in the round (never by its id), with its own id and
+   * tools and, after the first round, every round so far (`steps`); a round that calls none normally ends the reply.
+   * Once, a reply that promised action can keep the turn (`continuePromise`), with its words posted as before a tool.
+   * Each call of a round that called tools is answered, in order, by its place in the round (never by its id), with its own id and
    * name as it came:
    * - garbled — a tool not offered, an input null or one the tool's schema refuses (`fitsSchema`), or any call of a round
    *   cut at its limit (its input may be cut) — is not run: `UNUSABLE`; the reply's second marks the tools unusable;
@@ -960,7 +963,6 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         return "busy";
       }
     };
-    /** `ceiling`: time ended it, and it was the far ceiling (not its tools' time): `conclude` fails it whatever it wrote. */
     let ending: { last: Pick<Round, "finished" | "failure" | "why" | "status"> & { ceiling?: boolean }; noAnswer?: RunEnd };
     const atCeiling = (): boolean => patient && Date.now() >= ceiling;
     /**
@@ -1041,7 +1043,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       // answer already written. Only that very call can fall back: after a tool ran, the first draft would
       // precede its result. Keep the original finish and the steps it saw, discard any half of the new draft,
       // and let the ordinary post replace what was streamed. A stop, a time limit and shutdown stand as usual.
-      if (redraft && round.why === null && (round.failure !== null || finished === null) && hasVisibleText(redraft.text)) {
+      if (redraft && round.why === null && (round.failure !== null || finished === null) && hasVisibleText(withoutDeliveryLabels(redraft.text))) {
         out.restart();
         out.text = redraft.text;
         out.reasoning = redraft.reasoning;
@@ -1090,13 +1092,13 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       // offers, deadlines, money and loop guard still apply. There is no new tool round until a call is made.
       // A forced last call, a provider without tools or too little room for the correction simply keeps the words
       // (conclude). Never resend the draft as an example and never start the whole run over on a length refusal.
-      if (!plain && forced === null && !finished.truncated && finished.toolCalls.length === 0 && correction === null) {
+      if (!bounds.following && !plain && forced === null && !finished.truncated && finished.toolCalls.length === 0 && correction === null) {
         const fact = missingDelivery(cleanModelText(said.text), (name) => offered.has(name) && !invoked.has(name));
         if (fact !== null && estimateTokens(`\n\n${fact}`, bounds.planRatio) <= room - stepsTokens + finalLineTokens(bounds.planRatio)) {
           const system = withFinalLine(prepared.call.system, fact);
           const next = holdTokens([system, ...texts, toolsText, ...(steps.length ? [JSON.stringify(steps)] : [])], bounds.contextTokens, prepared.call.maxOutputTokens);
           if (await extend(next + TOOL_PREAMBLE_TOKENS, "redraft") === "ok") {
-            correction = { step: steps.length, system, first: round, text: withoutDeliveryLabels(cleanModelText(out.text)), reasoning: cleanModelText(out.reasoning) };
+            correction = { step: steps.length, system, first: round, text: cleanModelText(out.text), reasoning: cleanModelText(out.reasoning) };
             // An acknowledgement's message takes the place of what the owner has already seen. Here no
             // message is posted. Drop the unsent pieces and tell the same sockets, in order with the
             // pieces already sent, to forget this draft before any of the next one reaches them.
@@ -1107,13 +1109,27 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         }
       }
       if (forced !== null || plain || finished.toolCalls.length === 0) {
+        // One repair per ending, including a redraft that itself offered to do something. A refused,
+        // omitted or forced tool set is no offer, and a draft with a copied label has its own remedy.
+        if (!plain && forced === null && !finished.truncated && !round.omitted && round.why === null &&
+          correction === null && interrupted() === null && hasVisibleText(withoutDeliveryLabels(cleanModelText(said.text)))) {
+          bounds.checkEnding?.([...invoked]);
+        }
         ending = { last: round };
         trace = traces.slice(0, carried).flat();
         break;
       }
       // Work follows: what the reply said before it, when it shows anything, is posted at once as its acknowledgement —
       // one per reply — and the answer is what it says after it.
-      if (!acknowledged && hasVisibleText(withoutDeliveryLabels(cleanModelText(out.text)))) acknowledged = await acknowledge(run, out, replayed ? {} : { replayed });
+      // The announcement already did this for a follow-up. A model can still speak before
+      // calling the tool. Discard that preface on every such round, including from the live
+      // draft, or it would be joined to the answer and posted there a second time.
+      if (bounds.following) {
+        if (out.text || out.reasoning) {
+          out.restart();
+          port.emit(run, { reset: true });
+        }
+      } else if (!acknowledged && hasVisibleText(withoutDeliveryLabels(cleanModelText(out.text)))) acknowledged = await acknowledge(run, out, replayed ? {} : { replayed });
       if (acknowledged) progress = true;
 
       guard.roundDone();
@@ -1160,6 +1176,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
               rewriting = false;
             }
             invoked.add(toolCall.name);
+            if (diagnostics?.promise.followed_up) diagnostics.promise.acted = true;
             const ran = await runTool(run, toolCall, shutdown, patient ? Math.min(deadline, ceiling) : deadline, kind === "image", { usage: meter.usage(), estimated: meter.estimated() });
             if (ran.abandoned) {
               // Observe settlement now. Waiting for the final join below could leave a failed
@@ -1210,6 +1227,10 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
             }
           }
         }
+        // Count the same usable result as the trace. An error, something the loop answered
+        // itself, or a call that threw never got one. This is independent of whether the model
+        // will finish another round or the conversation keeps traces at all.
+        if (traced && bounds.following) await bounds.following.result();
         const result: ToolResult = { id: toolCall.id, name: toolCall.name, output };
         results.push(result);
         // Refused (the tool's refusal, the loop's note, garbled, failed): the sentence it got, never its input.
@@ -1271,7 +1292,10 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         // (The calls behind it are still asked: one that has settled answers at once, `settleBy` being shared — H-D.)
         continue;
       }
-      if (outcome !== null) carry(outcome);
+      if (outcome !== null) {
+        carry(outcome);
+        if (bounds.following && !isRefusal(outcome.output)) await bounds.following.result();
+      }
     }
     // Nothing settling after the grace may publish into a run that has ended. If the model
     // stopped at a request to rewrite, only now do we know there will be no further attempt.
@@ -1352,7 +1376,10 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       return n;
     },
     async idle() {
-      while (pumping || inFlight.size > 0) await Promise.allSettled([pumping, ...inFlight]);
+      do {
+        while (pumping || inFlight.size > 0) await Promise.allSettled([pumping, ...inFlight]);
+        await port.idleChecks?.();
+      } while (pumping || inFlight.size > 0);
     },
     hold() {
       holds++;
@@ -1375,6 +1402,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         const ended = (async () => {
           await pumping;
           await Promise.all([...inFlight]);
+          await port.idleChecks?.();
         })();
         if (!(await within(ended, SHUTDOWN_GRACE_MS))) {
           log.warn(

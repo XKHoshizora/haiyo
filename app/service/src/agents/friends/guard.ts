@@ -6,7 +6,7 @@ import { REVEALS_PER_CALL, revealsRequest } from "../../errands/judge.ts";
 import { ranked } from "../../errands/notes.ts";
 import { lockHearsay, lockRoom } from "../../memory/write.ts";
 import { compared } from "../tools/web/text.ts";
-import { askFriendJudge, reserveFriendCalls, type FriendJudgeDeps } from "./judge.ts";
+import { askFriendJudge, guardItemsLimit, reserveFriendCalls, type FriendJudgeDeps } from "./judge.ts";
 
 /**
  * An Agent group is shown no notes. Checking just the texts shown to this run would miss a private
@@ -66,7 +66,7 @@ export async function friendGuard(
   const eligible = (i: GuardItem): boolean => !(E.unjudgedVault === "exclude" && i.unjudged);
   const all = items.filter(eligible);
   if (all.length === 0) return { verdict: "clean", basis };
-  const cap = Math.min(E.revealsMax, REVEALS_PER_CALL * E.revealsCalls);
+  const cap = guardItemsLimit(E);
   if (all.length > cap) deps.log.info({ metric: "friend_reveals_capped" }, "a friend chat's reveals check left items unasked");
   const asked = ranked(all, text).slice(0, cap);
   const at = E.revealsAt;

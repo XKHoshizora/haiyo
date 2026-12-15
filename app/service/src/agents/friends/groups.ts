@@ -422,15 +422,38 @@ export async function groupWithheld(t: Tx, config: Config, run: { id: string; ag
  * never a pull, stop or rename. The caller holds the conversation and Agent, then the run and group. An owner's interjection
  * lifts the fuse in its own transaction. */
 export async function groupPosted(t: Tx, config: Config, run: { conversationId: string; agentId: string }): Promise<StoredMessage | null> {
+  // Count two halves of one turn once towards the fuse, including on later lines.
   const { rows } = await t.query<{ fused: boolean }>(
     `update agent_groups set waiting = waiting[2:], causes = causes - waiting[1]::text, turn_at = null, redraft = false,
        judge_at = now(), judge_reserved = 0, fused = (
        select count(*) filter (where p.kind = 'agent') >= $2
-       from (select sender_id from messages where conversation_id = $1 and kind = 'text' order by seq desc limit $2) recent
+        from (select m.sender_id from messages m where m.conversation_id = $1 and m.kind = 'text'
+                and not exists (select 1 from agent_runs f where f.id::text = m.client_txn and f.agent_id = m.sender_id
+                                and f.conversation_id = m.conversation_id and f.follow_up_of is not null)
+               order by m.seq desc limit $2) recent
        join principals p on p.id = recent.sender_id)
      where conversation_id = $1 returning fused`, [run.conversationId, config.friends.fuse],
   );
   if (!rows[0]?.fused) return null;
   await t.query("update agent_groups set waiting = '{}', causes = '{}', judge_at = null where conversation_id = $1", [run.conversationId]);
   return appendSystem(t, run.conversationId, { event: "agent_group_fused", actorId: run.agentId, agentId: run.agentId });
+}
+
+/** A yes spends no waiting place. Put back only the speaker and the reason for that
+ * turn, without revisiting a single other member's debt. The regular keeper then makes
+ * the run, including its checks for membership, pace and the appropriate owner's share.
+ * On refusal roll back the attempted handoff so the keeper's decision stands. */
+export async function finishSpeaking(t: Tx, config: Config, run: { id: string; conversationId: string; agentId: string }, revision: number, seq: number) {
+  await t.query("savepoint speaker");
+  const restored = await t.query(
+    `update agent_groups g set waiting = array_prepend(r.agent_id, g.waiting), turn_at = now(), judge_at = null,
+            causes = case when r.group_cause is null then g.causes else g.causes || jsonb_build_object(r.agent_id::text, r.group_cause) end
+       from agent_runs r where r.id = $1 and g.conversation_id = r.conversation_id and g.revision = $2
+        and not g.fused and g.judge_at is null and g.judged_seq = $3 and not r.agent_id = any(g.waiting)`,
+    [run.id, revision, seq],
+  );
+  const result = restored.rowCount ? await queueGroup(t, config, run.conversationId, null) : null;
+  if (result && "queued" in result) return result.queued;
+  await t.query("rollback to savepoint speaker");
+  return null;
 }

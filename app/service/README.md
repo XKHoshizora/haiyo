@@ -232,6 +232,9 @@ Gemini's `gemini-nano-banana-3`, OpenAI's the site image model), and what EACH p
 for its owner, `inputCostMicroUsd` for the fuse, from the vendor's measured tokens per input picture at list price; all unset by
 default, and until the engine, its key and both amounts are set `generate_image` is offered without `images` and drawing from
 words is exactly what it was)),
+`REPLY` (reply judgements, JSON, every field optional). `unkeptPromise` is `on` by default. `observe` asks the same
+question and records that it was asked, leaving the reply as written. `off` asks nothing. `unkeptPromiseAt` is the
+probability at which the Agent gets a follow-up turn (0 to 1, default 0.7, `null` closes the question).
 `TOOLS` (what bounds a reply's tools, JSON, every field optional; Agents and runs, Tools in a reply: `enabled` (default
 true; false: no reply is offered any tool), `maxRounds` (rounds of one reply that may call tools, 1–50, default 8),
 `maxPoints` (whole points one reply's tool rounds may spend before it must answer — its first round is bounded by
@@ -2244,7 +2247,7 @@ others' use;
 or everyone whose call it answered has had a block with you, either way, since the call and before it began — a call from
 such a person is dropped and the others are still answered; with none left nothing was called or charged).
 `retryable`: it failed and trying again as it is may work (false
-after `provider_rejected`, `address_not_allowed` and `context_too_small`, while the Agent's model is not there to call —
+for a follow-up to an announcement, after `provider_rejected`, `address_not_allowed` and `context_too_small`, while the Agent's model is not there to call —
 `modelUsable` false (Agent): a `model_gone` failure is retryable again once it is, as read now by `GET …/run` and
 `GET …/runs` —, after `model_refused` while the Agent's model is still called the same way, and for every run that did
 not fail; true
@@ -2335,7 +2338,7 @@ reply of one of your Agents in this conversation (your Agent conversation, or a 
 member's Agent's run, another conversation's, or an unknown id is the 404 of a run that does not exist, and a group you are not a
 current member of that of a conversation that does not exist); 409 `busy_run` while the Agent has a reply queued or running there;
 409 `agent_paused` / `agent_deleted`; 409 `model_gone` while the Agent's model is not there to call (`modelUsable` false); 400
-`invalid_request` without `runId`, when the run did not fail, or when the Agent has no model — in a group also when the Agent is
+`invalid_request` without `runId`, for a follow-up, when the run did not fail, or when the Agent has no model — in a group also when the Agent is
 not in the group now or the run is from an earlier stay; 409 `nothing_to_retry` when a later reply took it on since (it was
 retried, or its calls answered) or no call of it still stands (each blocked, refused by a limit, or a relay from before a halt since): the web closes that failure quietly;
 409 `model_refused` for a run its model's interface refused, while the Agent's model is still called the same way (The route
@@ -7363,7 +7366,39 @@ the rounds used (or their estimate).
 
 A reply offered none is exactly the one call above, as before tools existed. A reply offered some calls the model round
 by round (Calling a model, Tools): each round carries the tools and, after the first, every round so far; a round that
-calls no tool is the answer. Each call of a round that called tools is answered in order, by its place in the round
+calls no tool ends the reply. The tools passage counts towards the system budget, including the sentence that
+saying one will draw, search or send a file does none of those things.
+
+Only after a whole answer has been posted and settled as `done` can the site ask about a promise of immediate
+action (`REPLY`, design 2026-12-15). Neither the post nor the worker slot waits. The question takes the words
+actually posted, the last incoming message, the abilities offered and which were used earlier in the reply. It
+needs a final round still offered tools that called none, in a reply to a person or a room of Agents. No check
+for a forced ending, a stop, a copied-label repair, a greeting, confirmation, summary, errand or follow-up.
+The keeper decides on the line first. The optional question checks affordability without taking a hold and
+leaves room at the owner, friends and site limits for a full privacy check, one call per 20 items or part
+thereof up to both `ERRANDS.revealsMax` and `ERRANDS.revealsCalls` (zero calls with a null threshold).
+It gets at most one second, including reservation.
+A failed or missing judgement leaves the reply alone.
+
+On a yes the Agent gets one ordinary new run (`follow_up_of`, migration 146), with the fact as an input turn.
+The same calls, lane, access and accounting rules apply again. The run has its own hold and settlement. In a
+room the same speaker finishes under the keeper's original reason, without taking another member's place.
+The first locked read checks the announcement itself. If its owner pressed Stop on that run or a person
+wrote in the conversation after the post, the follow-up ends quietly, free, and the next waiting call is
+taken as usual. Once under way the follow-up takes Stop like any reply. The announcement already serves as
+its acknowledgement. A follow-up gets no copied-label regeneration and no retry, automatic or manual.
+
+The announcing message keeps a private `unkept` mark until a tool of the follow-up returns a usable result.
+Any such result counts, even if the final model call fails. A failed or refused call leaves the mark. Recovery
+posting a stored picture also counts, even if the worker never got the result. An answer that copied a delivery
+label without the actual picture or file carries its own fact. In later history these facts follow the answer
+on the input side. Neither the published event nor a reader's copy carries the mark.
+
+Diagnostics version 8 records three booleans under `promise` on both runs. `asked` counts a question sent,
+`followed_up` a turn queued, and `acted` a tool invoked in that turn, independent of its result. Version 7
+records retain their original meaning.
+
+Each call of a round that called tools is answered in order, by its place in the round
 (never by its id, which may repeat or be empty), with its own id and name as it came:
 
 - **garbled** — a tool not offered, an input null, or one its tool's schema refuses (an object with every required key,

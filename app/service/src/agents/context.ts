@@ -12,7 +12,7 @@ import { postingRun } from "../messages/read.ts";
 import type { ModelCall } from "../models/gateway.ts";
 import type { Resolved } from "../models/resolve.ts";
 import { handleOf } from "../principals/store.ts";
-import { withoutDeliveryLabels } from "./runtime/deliveries.ts";
+import { afterClaim, withoutDeliveryLabels } from "./runtime/deliveries.ts";
 import { renderProposalBlock } from "./persona.ts";
 import {
   GREETING_TURN,
@@ -202,6 +202,9 @@ export async function readPairSummary(
 
 /** What `loadContext` read: everything `buildContext` needs but the attachments' bytes. */
 export interface LoadedContext {
+  /** The last incoming message on this page, before adding a quote, speaker label or attachment.
+   * A judgement of the reply needs the words alone, never a rendering or a second read of the chat. */
+  personSaid?: string;
   audioSeqs?: readonly number[];
   /** The unadorned system and what the model can actually see. Kept apart for the no-tools call and for a smaller retry. */
   history?: HistoryPlan;
@@ -475,6 +478,7 @@ export type Speaker = Omit<Member, "appellation">;
 
 /** A message as loaded: its entry, its seq, and where it belongs (`answers`). */
 interface Loaded {
+  personSaid?: string;
   quote: number | null;
   calls: number[];
   /** Its entry: as loaded, without numbers; with a reply's numbers once what is shown is known (`build`, `loadContext`). */
@@ -575,6 +579,7 @@ interface MessageRow {
   run_id: string | null;
   created_at: Date | null;
   tool_calls: unknown;
+  unkept: unknown;
   web_sources: unknown;
   web_cites: unknown;
   /**
@@ -805,6 +810,7 @@ async function loadPage(
             case when $11::boolean and m.sender_id = $1 then m.id::text end as message_id,
             case when $11::boolean and m.sender_id = $1 then r.id::text end as run_id,
             case when $11::boolean and m.sender_id = $1 then m.created_at end as created_at,
+            case when m.sender_id = $1 then m.body ->> 'unkept' end as unkept,
             case when $11::boolean and m.sender_id = $1 then m.body -> 'toolCalls' end as tool_calls,
             case when $11::boolean and m.sender_id = $1 then m.body -> 'webSources' end as web_sources,
             case when $11::boolean and m.sender_id = $1 then m.body -> 'webCites' end as web_cites
@@ -938,6 +944,7 @@ async function loadPage(
         attachments: files.map((a) => toAttachment(a, seq, run.conversationId, refs, own, role === "user" && answered.has(seq) ? "answered" : undefined)),
         ...(files.length > 0 ? { source: { seq, senderId: r.sender_id } } : {}),
         ...(ack ? { ack: true as const } : {}),
+        ...afterClaim(r.unkept),
       };
       const entry = scope === undefined || facts === null ? plain : withReplay(plain, r.tool_calls, {
         ...facts,
@@ -972,6 +979,7 @@ async function loadPage(
         : null;
     const quotedNames = quotedFile === undefined ? [] : quotedFile.map((a) => a.name);
     const loadedOne: Loaded = { quote: visible && quoted ? replyTo : null, calls: r.answers === null ? [] : r.calls.map(Number), entry: build(null), build, excerpt, real: false, ask, asked: false, drawing, drawn: false, seq, answers: r.answers === null ? seq : Number(r.answers), reply: r.answers !== null, placed: r.placed, speaker, hidden, ...(quotedNames.length > 0 ? { quotedNames } : {}) };
+    if (role === "user") loadedOne.personSaid = r.text ?? "";
     if (!r.greeting || role !== "assistant") return [loadedOne];
     // A new Agent's greeting (fix round, review #6): what it said is shown to every later call of the first topic, paired with the turn
     // its own call was shown (`GREETING_TURN`, what is so, in the system's voice: a call never starts with the Agent's turn) — both
@@ -1426,6 +1434,7 @@ export async function loadContext(
   }
   return {
     system: text,
+    ...(run.refs ? { personSaid: ordered.findLast((l) => l.personSaid !== undefined)?.personSaid ?? "" } : {}),
     ...(history ? { history } : {}),
     ...(withoutNote !== undefined ? { systemWithoutAlbumNote: withoutNote } : {}),
     speakers,

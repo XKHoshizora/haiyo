@@ -90,7 +90,9 @@ it.each([true, false])("the second Agent answers only if there is still somethin
   judge.answer(() => ({ closing: 1, "addressed_*": 0, "adds_*": Number(complete), adds_waiting: complete ? addsAt - 0.001 : addsAt }));
   await answer(id, ids[0]!, reply);
   expect((await waiting(id)).length).toBe(Number(!complete));
-  const checks = judge.calls.slice(before + 2).filter((r) => r.questions.length === 1);
+  // A reply with tools now checks its ending before it posts. The question here is the separate
+  // one about the next speaker, asked only after the answer has reached the room.
+  const checks = judge.calls.slice(before + 2).filter((r) => r.questions.length === 1 && r.questions[0]!.key !== "unkept_b");
   expect(checks.length).toBe(1);
   const check = checks[0]!;
   const state = JSON.parse(check.state);
@@ -117,7 +119,7 @@ it("a second Agent called by the person answers even when the first answer leave
   expect(await waiting(id)).toEqual(ids);
   const before = judge.calls.length;
   for (const speaker of ids) await answer(id, speaker);
-  expect(judge.calls.slice(before).filter((r) => r.questions.length === 1).length).toBe(0);
+  expect(judge.calls.slice(before).filter((r) => r.questions.length === 1 && r.questions[0]!.key !== "unkept_b").length).toBe(0);
   expect((await db.query("select 1 from agent_runs where conversation_id = $1 and group_cause ->> 'why' = 'called'", [id])).rowCount).toBe(2);
 });
 
@@ -190,7 +192,7 @@ it.each(["failed", "partial"])("the next Agent still answers when the judgement 
     return { closing: 0, adds_0: 0, adds_waiting: 0 };
   });
   await answer(id, ids[0]!, `一百元。${members[1]!.name}，还能打折吗？`);
-  expect(judge.calls.length - before).toBe(1);
+  expect(judge.calls.slice(before).filter((c) => c.questions[0]!.key !== "unkept_b").length).toBe(1);
   expect(await waiting(id)).toEqual([ids[1]]);
   judge.answer(() => ({ closing: 1, "addressed_*": 0, "adds_*": 0 }));
   await answer(id, ids[1]!);
@@ -222,11 +224,12 @@ it.each(["missing", "refused"])("only the second place falls away when the third
   const limit = friends.judgePerOwnerDay;
   const before = judge.calls.length;
   try {
+    // Leave three places for the keeper. The optional check gets none.
     if (why === "refused") friends.judgePerOwnerDay = 6;
     judge.answer((_, questions) => why === "missing" && questions[0]!.key === "addressed_1"
       ? new Error("down") : { closing: 0, "addressed_*": 0, "adds_*": 0 });
     await answer(id, ids[0]!);
-    expect(judge.calls.length - before).toBe(3);
+    expect(judge.calls.length - before).toBe(why === "refused" ? 3 : 4);
     expect(await waiting(id)).toEqual([ids[2]]);
   } finally {
     friends.judgePerOwnerDay = limit;
@@ -253,7 +256,7 @@ it("the original question stays apart when two later answers fill the judge's wh
     judge.answer(() => ({ closing: 1, "addressed_*": 0, "adds_*": 0 }));
     await answer(id, ids[1]!, "下午三点见。");
     expect(await app.friends.tick()).toBe(0);
-    const checks = judge.calls.slice(before).filter((r) => r.questions.length === 1);
+    const checks = judge.calls.slice(before).filter((r) => r.questions.length === 1 && r.questions[0]!.key !== "unkept_b");
     expect(checks.length).toBe(1);
     const state = JSON.parse(checks[0]!.state);
     expect(state.latest.text === question).toBe(true);
@@ -275,7 +278,7 @@ it("a person writing during the second Agent's check gives that Agent a new plac
   let checking = false;
   const ask = judge.ask;
   const during = vi.spyOn(judge, "ask").mockImplementation(async (state, questions, signal) => {
-    if (questions.length !== 1) return ask(state, questions, signal);
+    if (questions.length !== 1 || questions[0]!.key === "unkept_b") return ask(state, questions, signal);
     checking = true;
     await delay;
     return new Map([[questions[0]!.key, { type: "noul", p: 0 }]]);
@@ -339,6 +342,7 @@ it("an answer asking the third member puts that member next and a later question
   judge.answer(() => ({ closing: 0, "adds_*": 0, adds_waiting: 1, addressed_0: 1, addressed_1: 0 }));
   const before = judge.calls.length;
   await answer(id, ids[0]!, `@${members[2]!.handle} 你觉得呢？`);
+  expect(judge.calls.at(-1)!.questions[0]!.key).toBe("unkept_b");
   expect(judge.calls[before]!.questions[0]!.instructions.includes(members[2]!.name)).toBe(true);
   expect(judge.calls.slice(before).filter((r) => r.questions[0]!.key === "adds_waiting").length).toBe(0);
   expect(await waiting(id)).toEqual([ids[2], ids[1]]);

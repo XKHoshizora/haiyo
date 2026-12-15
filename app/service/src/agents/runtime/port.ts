@@ -62,6 +62,12 @@ export interface Prepared {
 
 /** What bounds a reply's tool rounds besides the site's `TOOLS` (the worker's `ToolLimits`): the run's own numbers. */
 export interface ToolRun {
+  /**
+   * Note that the ending could be checked once it is posted. The worker knows which tools actually
+   * ran, but only the port will know whether anything was posted and what the reader finally saw.
+   * This records names in memory only. No reservation, judgement or other work precedes the post.
+   */
+  readonly checkEnding?: (used: readonly string[]) => void;
   /** At most how many calls of each tool, by name, one reply runs (loop.ts `LoopGuard`); a tool not named has only the round cap. */
   readonly perTool: Readonly<Record<string, number>>;
   /**
@@ -74,6 +80,10 @@ export interface ToolRun {
    * never answered (a retry; agents/conversation.ts `standingAcknowledgement`) — so it posts none (worker.ts). Absent: false.
    */
   readonly acknowledged?: boolean;
+  /** The posted announcement already spoke for this work. Giving the Agent this turn was
+   * also the one repair of that reply. An ordinary retry with an acknowledgement still
+   * has its own repair, so the presence of an acknowledgement alone cannot decide this. */
+  readonly following?: { result(): Promise<void> };
   /**
    * Tools that answer a repeated call themselves (pictures in chat: `generate_image`, whose every later call is answered from its
    * message's record — design 2026-12-07 §4): a call the loop would answer as a repeat (`REPEATED`) is passed to the tool instead. Its
@@ -345,6 +355,8 @@ export interface Reply extends LookupFields {
    * stop, a time-out, `extend` ending it, a reply offered no tools.
    */
   toolCalls?: readonly ToolTrace[];
+  /** Only which delivery labels the final answer copied, before taking the labels out. */
+  claimed?: { picture: boolean; file: boolean };
   /**
    * Errands (fix round 3): false when none of the requests that were answered reached the model with the earlier replies' replayed
    * tool use — the gateway lowered it (`replay_lowered`), or it was the plain call, which sends none. Absent: as the request was
@@ -365,6 +377,8 @@ export interface SpentSoFar {
 }
 
 export interface AgentPort {
+  /** Post-time work owns no worker slot. Include it when draining the service or a test. */
+  idleChecks?(): Promise<void>;
   /**
    * The oldest queued reply whose owner has fewer than `agentMaxConcurrentRuns` running, now `running`; null when none. A
    * reply held back at admission is passed over while every call it waits for runs, and, until it is admitted, so are its

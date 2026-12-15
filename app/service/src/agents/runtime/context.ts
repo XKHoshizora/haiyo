@@ -102,6 +102,9 @@ export interface ContextEntry {
   /** A delivery without a replay. Count it with its reply even when the reply had no words. It belongs on the input
    * side of the exchange, never in the Agent's speech (agents/replay.ts, withDeliveries). */
   receipt?: string;
+  /** A fact correcting the preceding answer. Keep and cost it with that answer, so trimming
+   * older turns can neither detach the fact nor leave the claim as an example of success. */
+  after?: string;
   /**
    * An Agent's acknowledgement (agents/context.ts `loadPage`, a plan that replays): right before an entry with a replay it
    * is sent at the head of that answer's turn, after the last result, not before the first call (`ContextPlan.build`), so
@@ -326,7 +329,7 @@ export function minimalTokens(e: ContextEntry, ratio = 1): number {
   const own = isAlbumEntry(e)
     ? albumTexts(e).reduce((n, s) => n + estimateTokens(s, ratio), 0) + files.reduce((n, a) => n + estimateTokens(nameText(a), ratio), 0)
     : estimateTokens(e.text, ratio) + (files[0] ? estimateTokens(nameText(files[0]), ratio) : 0);
-  return own + (e.receipt ? estimateTokens(e.receipt, ratio) : 0) + replayParts(e).reduce((n, p) => n + partTokens(p, ratio), 0);
+  return own + (e.after ? estimateTokens(e.after, ratio) : 0) + (e.receipt ? estimateTokens(e.receipt, ratio) : 0) + replayParts(e).reduce((n, p) => n + partTokens(p, ratio), 0);
 }
 
 /**
@@ -964,6 +967,11 @@ export class ContextPlan {
         add("tool", round.results);
       }
       if (held.length || parts.length) add(entry.role, [...held, ...parts]);
+      if (entry.after) {
+        const fact: Part[] = [{ type: "text", text: entry.after }];
+        add("user", fact);
+        stamps.push({ at: entryAt, role: "user", parts: fact, cut: false, files: [] });
+      }
       held = [];
     }
     return { messages, tokens, fixed, stamps };

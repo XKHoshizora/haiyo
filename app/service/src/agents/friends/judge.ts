@@ -2,6 +2,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { siteDay } from "../../accounts/store.ts";
 import type { Config } from "../../config.ts";
 import type { Db, Queryable } from "../../db.ts";
+import { REVEALS_PER_CALL } from "../../errands/judge.ts";
 import type { Answer, Judge, Question } from "../../judge/client.ts";
 import { judgementsOn, lockJudgementsOn } from "../proactive/decide.ts";
 
@@ -42,6 +43,21 @@ export async function reserveFriendCalls(deps: FriendJudgeDeps, ownerId: string,
   return refusal;
 }
 
+/** The guard ranks at most this many items. Keep its two caps together: whichever binds also
+ * decides how many batches an optional question must leave room for. */
+export function guardItemsLimit(E: Config["errands"]): number {
+  return Math.min(E.revealsMax, REVEALS_PER_CALL * E.revealsCalls);
+}
+
+/** The guard reserves one batch at a time. Even a single item in its last batch needs a whole
+ * call, and the next speaker's items are unknown here. Leave a full guard at every limit under
+ * the same day lock, without charging those calls. A closed threshold sends no batches. */
+export function reserveOptional(deps: FriendJudgeDeps & { config: Pick<Config, "errands"> }, ownerId: string, signal: AbortSignal) {
+  const E = deps.config.errands;
+  const spare = E.revealsAt === null ? 0 : Math.ceil(guardItemsLimit(E) / REVEALS_PER_CALL);
+  return reserve(deps, ownerId, 1, "guard", undefined, undefined, { signal, spare });
+}
+
 /** A group worker can die after reserving and before recording the decision. The mark goes with both counters, never in
  * a second transaction. The group row comes before the day lock; nobody takes a conversation or an Agent after either. */
 export async function reserveGroupJudgement(deps: FriendJudgeDeps, ownerId: string, conversationId: string, lease: string, calls: number) {
@@ -54,6 +70,7 @@ export async function reserveGroupJudgement(deps: FriendJudgeDeps, ownerId: stri
 async function reserve(
   deps: FriendJudgeDeps, ownerId: string, calls: number, which: FriendWhich, alsoOwner?: string,
   group?: { conversationId: string; lease: string },
+  optional?: { signal: AbortSignal; spare: number },
 ): Promise<FriendJudgeRefusal | null> {
   const F = deps.config.friends;
   const judgeConfig = deps.config.judge;
@@ -74,7 +91,15 @@ async function reserve(
         n -= current.rows[0].judge_reserved;
         if (n <= 0) return null;
       }
+      // A connection may still be waiting when the optional caller gives up. Bound
+      // that wait too, and never spend a guard's place after the caller left.
+      const spare = optional?.spare ?? 0;
+      if (optional) {
+        optional.signal.throwIfAborted();
+        await t.query("set local lock_timeout = '1s'");
+      }
       await lockJudgementsOn(t, day);
+      optional?.signal.throwIfAborted();
       const used = await t.query<{ mine: number; theirs: number; all_calls: number; starts: number }>(
         `select coalesce(sum(continue_calls + guard_calls + start_calls) filter (where owner_id = $2), 0)::int as mine,
                 coalesce(sum(continue_calls + guard_calls + start_calls) filter (where owner_id = $3::uuid), 0)::int as theirs,
@@ -84,11 +109,12 @@ async function reserve(
         [day, ownerId, alsoOwner ?? null],
       );
       const u = used.rows[0]!;
-      if (u.mine + n > F.judgePerOwnerDay || (alsoOwner !== undefined && u.theirs + n > F.judgePerOwnerDay)) return "owner";
-      if (u.all_calls + n > F.judgeShare * judgeConfig.dailyLimit) return "share";
+      if (u.mine + n + spare > F.judgePerOwnerDay || (alsoOwner !== undefined && u.theirs + n > F.judgePerOwnerDay)) return "owner";
+      if (u.all_calls + n + spare > F.judgeShare * judgeConfig.dailyLimit) return "share";
       if (which === "start" && u.starts + n > F.startShare * judgeConfig.dailyLimit) return "start_share";
       // The site's one daily total (`judge_usage`) holds the friends' calls too (review #7): every other consumer's limit reads it.
-      if ((await judgementsOn(t, day)) + n > judgeConfig.dailyLimit) return "site";
+      if ((await judgementsOn(t, day)) + n + spare > judgeConfig.dailyLimit) return "site";
+      optional?.signal.throwIfAborted();
       const column = COLUMN[which];
       await t.query(
         `insert into friend_judge_usage (owner_id, day, ${column}) values ($1, $2::date, $3)
@@ -97,6 +123,7 @@ async function reserve(
       );
       if (group) await t.query("update agent_groups set judge_reserved = $2 where conversation_id = $1", [group.conversationId, calls]);
       await t.query("insert into judge_usage (day, calls) values ($1::date, $2) on conflict (day) do update set calls = judge_usage.calls + $2", [day, n]);
+      optional?.signal.throwIfAborted();
       return null;
     });
   } catch {
@@ -116,11 +143,12 @@ export async function friendJudgementsOn(q: Queryable, day: string): Promise<num
  * its `timeoutMs`). The answers by key (a key left out is no answer), or null when there is no judgement model or the call failed —
  * no new speaker is authorised. An Agent group may already have unanswered requests from before that line.
  */
-export async function askFriendJudge(deps: FriendJudgeDeps, state: string | object, questions: readonly Question[]): Promise<Map<string, Answer> | null> {
+export async function askFriendJudge(deps: FriendJudgeDeps, state: string | object, questions: readonly Question[], stop?: AbortSignal): Promise<Map<string, Answer> | null> {
   const judgeConfig = deps.config.judge;
   if (deps.judge === null || judgeConfig === null) return null;
   try {
-    const signal = AbortSignal.timeout(judgeConfig.timeoutMs * Math.max(1, judgeConfig.channels.length));
+    const deadline = AbortSignal.timeout(judgeConfig.timeoutMs * Math.max(1, judgeConfig.channels.length));
+    const signal = stop ? AbortSignal.any([stop, deadline]) : deadline;
     return await (typeof state === "string" ? deps.judge.ask(state, questions, signal) : deps.judge.ask(JSON.stringify(state), questions, signal, "json"));
   } catch {
     return null;

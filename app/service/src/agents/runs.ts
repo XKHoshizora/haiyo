@@ -192,12 +192,14 @@ export interface RunRow {
   route?: string | null;
   /** A new Agent's first reply (`agent_runs.greets`); absent: not read (as false). */
   greets?: boolean;
+  /** Private link only. A failed follow-up has already spent the reply's one repair. */
+  follow_up_of?: string | null;
   /** The owner message a redraw draws for again (`agent_runs.redraw_seq`, as text); null or absent: not one. */
   redraw_seq?: string | null;
 }
 
 /** Columns of `agent_runs r` in the shape of `RunRow`. */
-export const RUN_COLUMNS = "r.id, r.status, r.error, r.resets_at, r.dismissed_at, r.greets, r.redraw_seq::text as redraw_seq";
+export const RUN_COLUMNS = "r.id, r.status, r.error, r.resets_at, r.dismissed_at, r.greets, r.follow_up_of, r.redraw_seq::text as redraw_seq";
 
 /**
  * Each failed one of `rows` refused `model_refused` gets its `route` (`RunRow.route`), in place: so `retryable` can tell whether the
@@ -222,7 +224,7 @@ export async function withRefusedRoutes<R extends RunRow>(q: Queryable, rows: re
  * set-up, which the failed line says.
  */
 export function toWireRun(r: RunRow, route?: string | null): WireRun {
-  const offered = retryable(r, route) && r.tellable !== false && r.greets !== true;
+  const offered = retryable(r, route) && r.tellable !== false && r.greets !== true && !r.follow_up_of;
   return {
     id: r.id,
     status: r.status,
@@ -277,7 +279,7 @@ export async function runSitePlace(q: Queryable, conversationId: string): Promis
  */
 type StayAlias = "m" | "am";
 const latestInStay = (m: StayAlias): string =>
-  `lateral (select x.id, x.status, x.error, x.resets_at, x.dismissed_at, x.greets, x.redraw_seq, x.lane from agent_runs x
+  `lateral (select x.id, x.status, x.error, x.resets_at, x.dismissed_at, x.greets, x.follow_up_of, x.redraw_seq, x.lane from agent_runs x
              where x.agent_id = ${m}.principal_id and x.conversation_id = ${m}.conversation_id and x.purpose = 'reply'
                and x.errand_report is null
                and x.covers_seq > ${m}.joined_seq
@@ -1252,7 +1254,7 @@ const notTestTurn = (): string => (externalWire() === null ? "" : " and not exis
 async function pairsOf(t: Tx, agentIds: readonly string[], conversationId: string): Promise<Map<string, Pair>> {
   const { rows } = await t.query<{ id: string; agent_id: string; foldable: boolean; lane: Lane; caller_id: string | null }>(
     `select r.id, r.agent_id, r.lane, r.caller_id,
-            (r.status = 'queued' and r.held_back_by is null and r.retry_of is null and not r.owner_retry and r.whisper_id is null and not r.greets
+            (r.status = 'queued' and r.held_back_by is null and r.retry_of is null and r.follow_up_of is null and not r.owner_retry and r.whisper_id is null and not r.greets
              and not r.confirms and r.lane <> 'proactive' and r.errand_id is null${notTestTurn()}) as foldable
        from agent_runs r where r.agent_id = any($1::uuid[]) and r.conversation_id = $2 and r.status in ('queued', 'running')
       order by r.id for update of r`,
@@ -2915,6 +2917,37 @@ export const transientFailure = (end: { status: string; transient?: true }): boo
  */
 export type AutoRetry = { retry: Announced; attempt: number } | { gaveUp: "attempts" | "window" | "rate_limited" } | null;
 
+/** The same gates for two ways of answering a call again without a new message. The Agent
+ * lock is held. A real call already waiting or a caller who lost access always wins. */
+async function anotherTurn(t: Tx, runId: string, agent: AgentRow, conversationId: string, lane: Lane, config: RunLimits) {
+  const active = await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1", [agent.id, conversationId]);
+  if (active.rowCount !== 0) return null;
+  if (await overLaneLimit(t, agent.ownerId, lane, config, { waiting: false })) return "rate_limited" as const;
+  // The calls it answered that still stand (`standingSeqs`, THE rule: T2 fix 3, S3): with none left there is nothing to answer again,
+  // and nothing is queued — what waited behind it is taken instead (T2 fix 2, R1: a reply with no call is never made of a call reply).
+  // It covers the last left.
+  const calls = await standingSeqs(t, runId);
+  if (calls !== null && calls.length === 0) return null;
+  return { calls };
+}
+
+/** Like an automatic retry the new run answers the very same standing calls, on the same
+ * lane, billed to the same account. There is no failed attempt to count or delay to wait out.
+ * A group of Agents has its own queue and never comes through this function. */
+export async function followUp(t: Tx, runId: string, agent: AgentRow, conversationId: string, config: RunLimits): Promise<Announced | null> {
+  if (agent.deleted || agent.paused || !agent.model || isExternal(agent)) return null;
+  const previous = (await t.query<{ lane: Lane; caller_id: string; asker_ids: string[] | null; covers: string }>(
+    `select lane, caller_id, asker_ids, covers_seq::text as covers from agent_runs
+      where id = $1 and caller_id is not null and triggered_by = 'human' and lane <> 'proactive'`, [runId],
+  )).rows[0];
+  if (!previous) return null;
+  const ready = await anotherTurn(t, runId, agent, conversationId, previous.lane, config);
+  if (!ready || ready === "rate_limited") return null;
+  const covers = ready.calls?.at(-1) ?? Number(previous.covers);
+  return queueRun(t, agent, conversationId, covers, "human", { lane: previous.lane, id: previous.caller_id }, previous.asker_ids, ready.calls ?? [covers]);
+}
+
+
 /**
  * The automatic retry of reply run `runId` of `agent` in `conversationId`, which has just failed for a reason that clears
  * by itself (`transientFailure`; the caller checks it), in the transaction that recorded that — `finish` or recovery
@@ -2976,14 +3009,10 @@ export async function scheduleAutoRetry(
   const notBefore = new Date(now.getTime() + delays[attempt - 1]!);
   if (notBefore.getTime() - run.original_at.getTime() > AUTO_RETRY_WINDOW_MS) return { gaveUp: "window" };
   // Something else holds the Agent's one active run there already: nothing is queued beside it.
-  const active = await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1", [agent.id, conversationId]);
-  if (active.rowCount !== 0) return null;
-  if (await overLaneLimit(t, agent.ownerId, run.lane, config, { waiting: false })) return { gaveUp: "rate_limited" };
-  // The calls it answered that still stand (`standingSeqs`, THE rule: T2 fix 3, S3): with none left there is nothing to answer again,
-  // and nothing is queued — what waited behind it is taken instead (T2 fix 2, R1: a reply with no call is never made of a call reply).
-  // It covers the last left.
-  const calls = await standingSeqs(t, runId);
-  if (calls !== null && calls.length === 0) return null;
+  const ready = await anotherTurn(t, runId, agent, conversationId, run.lane, config);
+  if (ready === "rate_limited") return { gaveUp: ready };
+  if (!ready) return null;
+  const { calls } = ready;
   const covers = calls === null ? Number(run.covers ?? 0) : calls.at(-1)!;
   const queued = await t.query<RunRow>(
     `insert into agent_runs as r (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by, caller_id, lane,
@@ -3138,6 +3167,9 @@ export async function retryRun(
   const standing = standingOf(agent, seam);
   // In a social conversation only an external Agent's run is retried (above); its row says so, and the run's producer did.
   if (place === "social" && standing === null) throw notFound();
+  // An announcement's extra turn can fail like any other reply. It can never be started
+  // again by id: that would make a new answer to the original request and buy it another
+  // repair. Read only ordinary targets under lock, even on an old client's direct POST.
   const failed = await failedRunOf(t, runId);
   const covers = failed?.covers == null ? null : Number(failed.covers);
   if (!failed || failed.status !== "failed" || !canReply(agent) || covers === null) throw new AppError(400, "invalid_request");
@@ -3384,7 +3416,7 @@ async function failedRunOf(t: Tx, runId: string): Promise<FailedRun | null> {
                        and (r.call_seqs is null or x.call_seqs is null or x.call_seqs && r.call_seqs
                             or (r.whisper_id is not null and x.whisper_id = r.whisper_id)
                             or (${originOnlySql("r")} and x.origin_seq = r.origin_seq))) as taken
-       from agent_runs r where r.id = $1 for update of r`,
+       from agent_runs r where r.id = $1 and r.follow_up_of is null for update of r`,
     [runId],
   );
   return rows[0] ?? null;
@@ -3426,6 +3458,10 @@ export async function stopRun(
     await t.query("update agent_runs set stop_asked = true where id = $1", [runId]);
     return { stopped: null, running: true, next: nextOf(null) };
   }
+  // Stop can be pressed on the last streamed words while the post and settlement are crossing
+  // the wire. Keep the successful post and its charge. The optional turn checks this bit again
+  // under the same Agent lock, including when a different instance handled the button.
+  if (status === "done") await t.query("update agent_runs set stop_asked = true where id = $1 and not stop_asked", [runId]);
   if (status !== "queued") return { stopped: null, running: false, next: nextOf(null) };
   const stopped = await t.query<RunRow>(`update agent_runs as r set status = 'stopped', finished_at = now() where r.id = $1 returning ${RUN_COLUMNS}`, [runId]);
   const ended = { ownerId, conversationId, run: toWireRun(stopped.rows[0]!) };
