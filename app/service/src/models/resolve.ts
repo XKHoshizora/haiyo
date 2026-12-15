@@ -231,11 +231,26 @@ export const unlistedLevels = (protocol: ModelCall["protocol"], model: string): 
  * itself. The protocol fills in only when neither the owner nor that model has a list. Keep the raw list
  * until `sendableLevels`: an older Agent may still have a level its interface now sends under another name.
  */
+/**
+ * The thinking levels this model was seen to refuse. A refusal of a level is a fact about the model at
+ * that address, not about the interface it was called through: the two OpenAI interfaces reach the same
+ * model, and one of them (Responses, on a relay) refuses `none` with a message that names nothing — so
+ * what either learned serves both. Seen on acceptance, 2026-12-16: a recording routed to Responses for an
+ * Agent saved at 不思考 failed, though Chat had already learned that this model cannot stop thinking.
+ */
+export function refusedEffortsOf(model: Pick<ProviderModel, "learned">, protocol: ModelCall["protocol"]): ReasoningLevel[] | undefined {
+  const own = model.learned?.[protocol]?.efforts;
+  const other = protocol === "openai_chat" ? "openai_responses" : protocol === "openai_responses" ? "openai_chat" : null;
+  const shared = other ? model.learned?.[other]?.efforts : undefined;
+  if (!shared || (own && own.baseUrl !== shared.baseUrl)) return own?.values;
+  return REASONING_LEVELS.filter((level) => own?.values.includes(level) || shared.values.includes(level));
+}
+
 export function providerAbilities(model: ProviderModel, protocol: ModelCall["protocol"]) {
   const hints = modelHints(model.name);
   const reasoning = model.reasoning ?? hints.reasoning;
   const levels = reasoning ? model.reasoningLevels ?? hints.reasoningLevels ?? unlistedLevels(protocol, model.name) : [];
-  const refusedEfforts = model.learned?.[protocol]?.efforts?.values;
+  const refusedEfforts = refusedEffortsOf(model, protocol);
   // A refusal to think decides the level on its own. Otherwise the list decides, even when the owner
   // turned thinking on. Capture its basis before mapping to the protocol or the next catalogue refresh.
   const reasoningBasis: ResolvedRun["reasoningBasis"] = reasoning

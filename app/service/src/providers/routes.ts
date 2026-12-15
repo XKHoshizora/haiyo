@@ -5,7 +5,7 @@ import { PROTOCOLS, type Config, type Protocol } from "../config.ts";
 import type { Queryable } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import { perPrincipalLimit, type PrincipalLimit } from "../limits.ts";
-import { callLevel, providerAbilities, providerAudio, providerContext, providerUpstream } from "../models/resolve.ts";
+import { callLevel, providerAbilities, providerAudio, providerContext, providerUpstream, refusedEffortsOf } from "../models/resolve.ts";
 import { ModelError } from "../models/gateway.ts";
 import { uuidParam, userText } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
@@ -257,7 +257,7 @@ const providerOf = (config: Config, p: ProviderRow): z.infer<typeof providerView
         interface: m.interface,
         interfaceBy: m.interfaceBy,
         ...route,
-        ...("via" in route && m.learned?.[route.via]?.efforts?.values.includes("none") ? { offRefused: true as const } : {}),
+        ...("via" in route && refusedEffortsOf(m, route.via)?.includes("none") ? { offRefused: true as const } : {}),
         ...(replied.length > 0 ? { replied } : {}),
         ...("via" in route && m.learned?.[route.via]?.refused ? { refused: true as const } : {}),
       };
