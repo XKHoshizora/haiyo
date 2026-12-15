@@ -897,10 +897,10 @@ export interface MessagePage {
 
 /**
  * SQL (S8, `listMessages` when `externalWire() !== null` and `before === undefined`): detects whether this membership is a later human
- * joiner in a group that still has an undisclosed external Agent who joined earlier (`xm.joined_seq < me.joined_seq`). Null for every
+ * joiner in a group (started with people or with Agents) that still has an undisclosed external Agent who joined earlier (`xm.joined_seq < me.joined_seq`). Null for every
  * in-site group, founding member, non-group, or already-disclosed membership — so zero extra queries run for them.
  */
-export const LATER_JOINER_DISCLOSE_COLUMN = `, case when exists (select 1 from conversations c where c.id = me.conversation_id and c.type = 'group') and exists (select 1 from principals p where p.id = me.principal_id and p.kind = 'human') and not exists (select 1 from external_member_disclosures d where d.membership_id = me.id) and exists (select 1 from memberships xm join agents xa on xa.principal_id = xm.principal_id and xa.producer = 'external' where xm.conversation_id = me.conversation_id and xm.left_seq is null and xm.joined_seq < me.joined_seq) then jsonb_build_object('id', me.id, 'joinedSeq', me.joined_seq) end as disclose`;
+export const LATER_JOINER_DISCLOSE_COLUMN = `, case when exists (select 1 from conversations c where c.id = me.conversation_id and (c.type = 'group' or exists (select 1 from agent_groups g where g.conversation_id = c.id))) and exists (select 1 from principals p where p.id = me.principal_id and p.kind = 'human') and not exists (select 1 from external_member_disclosures d where d.membership_id = me.id) and exists (select 1 from memberships xm join agents xa on xa.principal_id = xm.principal_id and xa.producer = 'external' where xm.conversation_id = me.conversation_id and xm.left_seq is null and xm.joined_seq < me.joined_seq) then jsonb_build_object('id', me.id, 'joinedSeq', me.joined_seq) end as disclose`;
 
 /**
  * Claims and builds the one-time first-open `external_processor` disclosure wire messages for a later-joining membership in

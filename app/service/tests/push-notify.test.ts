@@ -926,6 +926,41 @@ test("a muted member gets only the message naming them even when their preview h
   expect(JSON.parse(requests()[0]!.body).aps.alert.body === PUSH_BODY).toBe(true);
 });
 
+test("someone taken out while their Agent stays is told once and can still open the group", async () => {
+  const a = await signUp(app, "stay_a");
+  const b = await signUp(app, "stay_b");
+  const id = await group(app, a, "群聊", [b, await signUp(app, "stay_c")]);
+  await db.query(`with x as (insert into principals (kind, handle, display_name, owner_id) values ('agent', 'stay_b_x', 'x', $1) returning id)
+                  insert into memberships (conversation_id, principal_id, role, joined_seq) select $2, id, 'speaker', 0 from x`, [b.id, id]);
+  await app.push.idle();
+  const token = await phone(b);
+  requests().length = 0;
+  expect((await api(app, a, "POST", `/api/conversations/${id}/members/${b.id}/remove`, { keepAgents: true })).status).toBe(200);
+  await app.push.idle();
+  expect(pushedTo()).toEqual([token]);
+  const told = JSON.parse(requests()[0]!.body);
+  expect(told.c === id && told.aps.alert.body === "你已被移出群聊 群聊").toBe(true);
+  // From here on this is somebody watching: what is said rings no phone.
+  await say(a, id, "1");
+  expect(pushedTo()).toEqual([token]);
+});
+
+test("a person brought into a group started with Agents hears of it on their phone", async () => {
+  const a = await signUp(app, "room_a");
+  const b = await signUp(app, "room_b");
+  const token = await phone(b);
+  const id = (await db.query<{ id: string }>("insert into conversations (type, title, creator_id) values ('agent_social', '群聊', $1) returning id", [a.id])).rows[0]!.id;
+  await db.query("insert into agent_groups (conversation_id) values ($1)", [id]);
+  const notice = await db.tx(async (t) => {
+    await t.query("insert into memberships (conversation_id, principal_id, role, joined_seq) values ($1, $2, 'observer', 0), ($1, $3, 'speaker', 0)", [id, a.id, b.id]);
+    return insertMessage(t, id, a.id, "system", { event: "member_joined", actorId: a.id, principalId: b.id, text: "1" }, null);
+  });
+  app.deps.conversations.publish({ messages: [notice], conversations: [] }, app.log);
+  await app.push.idle();
+  expect(pushedTo()).toEqual([token]);
+  expect(JSON.parse(requests()[0]!.body).c === id).toBe(true);
+});
+
 test("only the people invited hear about a new group and only the member removed hears about removal", async () => {
   const a = await signUp(app, "invite_a");
   const b = await signUp(app, "invite_b");
