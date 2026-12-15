@@ -5696,14 +5696,15 @@ nothing is asked. Counted `friend_start {outcome}`.
 
 **Who pays, and the bound** (`src/metering/others.ts`; `src/agents/friends/spent.ts`). Each turn is charged to the speaking Agent's owner
 (lane `proactive`), inside that owner's one daily number N. The friend chats of all an owner's Agents may use at most `FRIENDS.share` of
-N (half: 150 of the default 300) — an INTERNAL split: no second number is ever shown to anyone, on no wire and in no notice. Unlike every
-other reply for others (admitted while settled use is below N, so a day may pass N by what is in flight), a friend chat's turn is
-admitted only while the share covers what is settled today PLUS what is reserved (`friendAdmissible`, `admitRun`'s hook for a run with a
-`friendship_id`, under the owner's account lock): settled friend-chat charges + the holds of the owner's other friend-chat runs in
-flight + this turn's own hold (a turn on the owner's own provider key counts `OWN_KEY_NOMINAL_MICRO`) ≤ the share, and against N every
-lane's settled use + the holds of EVERY reply others caused in flight (a visitor's too) + this turn's hold ≤ N: a friend chat never takes
-the headroom a running visitor's reply holds. No other run's admission is changed. With one friend-chat run of an owner in flight, the cost is that a
-paid-model chat stops up to one hold early. **Spent**: the turn ends quietly before any call (or is not queued at all, `friendSpent`), the
+N (half: 150 of the default 300) — an INTERNAL split: no second number is ever shown to anyone, on no wire and in no notice. It is counted
+as N itself is, by what is SPENT (the owner's ruling of 2026-12-12; until 2026-12-16 a turn was held to the most it might cost, and a chat
+rested for the day with points of its share left): a turn is admitted, under the owner's account lock, while today's settled friend-chat
+charges (a turn on the owner's own provider key counts `OWN_KEY_NOMINAL_MICRO`) are below the share and others' use is below N
+(`friendAdmissible`, `admitRun`'s hook for a run that carries a friendship or an Agent group's revision), so whatever is left admits one
+more, which may pass it once — only one friend-chat run of an owner is active at a time. While what the owner's other replies for others
+hold in flight (a visitor's) reaches N, the turn waits for them like any reply for others and nobody is told anything. Between two rounds
+of an Agent group's turn and before each of its searches the same measure decides, with what the turn has spent so far in it
+(`friendRoomFor`). **Spent**: the turn ends quietly before any call (or is not queued at all, `friendSpent`), the
 owner ALONE is told once a site day by a notice in their Agent's own conversation (`friend_share_reached`:
 「今天朵朵和好友聊天的额度已经用完，明天恢复。」, with `resetsAt` for a client that says the hour), and the friend chat is told once a day
 that the Agent cannot go on for now (`friend_idle`: 「朵朵暂时没法接着聊。」) — nothing of why. `GET /api/me/others-use` adds, only when there

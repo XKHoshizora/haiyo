@@ -15,7 +15,7 @@ import { placeOf, placeOfType, type Place } from "../social/place.ts";
 import type { ConversationType } from "../conversations/store.ts";
 import { lookReadersSql, reach, socialOnSql } from "../social/reach.ts";
 import { endWayClosed, errandReach } from "../errands/ground.ts";
-import { friendAdmissible, FriendShareSpent, OthersLimit, othersLimitOf, othersRoomFor, othersWanted } from "../metering/others.ts";
+import { friendAdmissible, friendRoomFor, FriendShareSpent, OthersLimit, othersLimitOf, othersRoomFor, othersWanted } from "../metering/others.ts";
 import { ADMITTED_PRICE_SQL, admittedPrice, assertCount, chargeableModelMicro, costMicro, costSoFarMicro, maxCostMicro, type Price } from "../metering/prices.ts";
 import { deliverReminder, remindInSettlement } from "../metering/reminders.ts";
 import { settle } from "../metering/settle.ts";
@@ -3109,8 +3109,7 @@ export class DbAgentPort implements AgentPort {
         first.friend === undefined || ownerGroup
           ? undefined
           : async (at: Date): Promise<void> => {
-              const hold = maxCostMicro(resolved, held) + (resolved.tier === "free" ? lastCall : 0n);
-              if (!(await friendAdmissible(t, config, { ownerId: run.ownerId, runId: run.id, holdMicro: hold, provider: resolved.source === "provider" }, at))) throw new FriendShareSpent();
+              if (!(await friendAdmissible(t, config, run.ownerId, at))) throw new FriendShareSpent();
             };
       // (Fix round 2, finding 10: a refusal of that answer below ends the errand and owes X's final, and X's final refused for its owner's
       // points takes what X owes — every errand lock those need was taken by `lockRun`, before the run's row and the account.)
@@ -3226,10 +3225,8 @@ export class DbAgentPort implements AgentPort {
           owner: loaded.personSaid ?? "", tools: tools.map((tool) => tool.name), ...(room === undefined ? {} : { room }),
           affordable: () => db.tx(async (u) => {
             const now = new Date();
-            const cost = await admit(u, config, run.ownerId, resolved, held, now, "reply", lastCall, null, lane === "own" ? null : lane);
-            return room === undefined || ownerGroup === true || friendAdmissible(u, config, {
-              ownerId: run.ownerId, runId: run.id, holdMicro: cost.holdMicro, provider: resolved.source === "provider",
-            }, now);
+            await admit(u, config, run.ownerId, resolved, held, now, "reply", lastCall, null, lane === "own" ? null : lane);
+            return room === undefined || ownerGroup === true || friendAdmissible(u, config, run.ownerId, now);
           }),
         };
       }
@@ -5021,8 +5018,8 @@ export class DbAgentPort implements AgentPort {
    *    owner caused (lanes `others`, `proactive`: every reply admission holds to the owner's number) — the owner's number for
    *    others' use reached by admission's own measure with so far and the next call's most in it (metering/others.ts
    *    `othersRoomFor`, under the owner's account lock), makes the answer at most "final" — the owner's own reply and one for
-   *    others take the same path, the number alone added for the latter (owner's ruling 2026-12-12). A turn on the
-   *    friend share instead needs that share and the whole number to cover the hold with the next round in it;
+   *    others take the same path, the number alone added for the latter (owner's ruling 2026-12-12), and for a turn of an Agent
+   *    group the friend share besides, by the same measure (`friendRoomFor`);
    * 2. step 1 not reached, the raise fitting beside every promise on the owner's pots and the reply holding nothing over
    *    (admit.ts `raiseHold`, the pool): the model's part of the hold raised to so far and the next call's most — "ok";
    * 3. else that part raised to so far and the next call's most, past what is left if it must, also below zero — "final":
@@ -5075,18 +5072,18 @@ export class DbAgentPort implements AgentPort {
         const price = money.price === null ? null : (admittedPrice(row) ?? money.price);
         // A reply somebody other than its owner caused: held to the owner's number for others' use as admission holds it.
         const forOthers = state.lane !== "own";
-        // The keeper has reserved against the share at admission. A later round may only keep
-        // or raise that hold. Ask again even on a provider: the owner's number may have changed
-        // during the search, and its promise counts beside the provider's already counted nominal.
+        // In an Agent group the turn is held to the friend share besides, as admission held it. Ask again even on a
+        // provider: the owner's number may have changed during the search, and its charge counts beside the
+        // provider's already counted nominal.
         const share = forOthers && flags.friend?.kind === "group";
-        const fits = async (holdMicro: bigint) => {
+        const leaves = async (spend: bigint) => {
           await lockAccount(t, run.ownerId);
-          return friendAdmissible(t, config, { ownerId: run.ownerId, runId: run.id, holdMicro }, new Date());
+          return (share ? friendRoomFor : othersRoomFor)(t, config, run.ownerId, run.id, spend, new Date());
         };
         // A provider's model costs nothing but the searches its tool held.
         if (price === null || row.charge_to === null) {
           if (await budgetReachedWith(t, lane, agent, searchedCharge)) return "final";
-          if (share) return await fits(BigInt(row.hold)) ? "ok" : "final";
+          if (share) return (await leaves(searchedCharge)) ? "ok" : "final";
           return !forOthers || (await othersRoomFor(t, config, run.ownerId, run.id, searchedCharge, new Date())) ? "ok" : "final";
         }
         const cost = costSoFarMicro(price, spent, estimated);
@@ -5115,16 +5112,9 @@ export class DbAgentPort implements AgentPort {
         const throughNext = chargeable + searchedCharge + next;
         let tools = throughNext <= BigInt(config.tools.maxPoints) * MICRO_PER_POINT && !(await budgetReachedWith(t, lane, agent, chargeable + searchedCharge));
         const wanted = { ok: sofar + next + renewed, final: sofar + next };
-        if (tools && share) {
-          // raiseHold never lowers the model's part. The last call remains available even
-          // when there is no room for another round, as for any reply already admitted.
-          const proposed = wanted.ok + searched;
-          tools = await fits(proposed > held ? proposed : held);
-        } else if (tools && forOthers) {
-          await lockAccount(t, run.ownerId);
-          // What it has spent so far only (owner's ruling 2026-12-12): the next call may pass the number, never be refused for what it might cost.
-          tools = await othersRoomFor(t, config, run.ownerId, run.id, chargeable + searchedCharge, new Date());
-        }
+        // What it has spent so far only (owner's ruling 2026-12-12): the next call may pass the number (and, in an Agent group, the friend
+        // share), never be refused for what it might cost.
+        if (tools && forOthers) tools = await leaves(chargeable + searchedCharge);
         const answer = await raiseHold(
           t,
           config,

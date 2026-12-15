@@ -224,11 +224,10 @@ export class OthersLimit extends Error {
   }
 }
 
-// ---------- Agent friends (design 2026-12-07, step A §5): the friend share of N, with what is in flight reserved.
+// ---------- Agent friends (design 2026-12-07, step A §5): the friend share of N.
 //
-// Friend chats happen while their owners are away, so — unlike every other reply for others, which is admitted while SETTLED use is
-// below N and may overshoot by what is in flight — a friend chat's turn is admitted only while the share covers what is settled PLUS what
-// is reserved (the controller's decision, 2026-12-07). The share is an internal split of the one number: nothing ever shows it.
+// An internal split of the one number: nothing ever shows it. Counted as N itself is, by what is spent (owner's ruling 2026-12-12; until
+// 2026-12-16 a turn was held to the most it might cost, and a chat rested for the day with points of its share left).
 
 /** THE turns that take the same active place: a pair by its friendship and a group by the revision of its conversation.
  * A turn keeps its place even when the owner pays directly. Only the money below needs to distinguish the two cases. */
@@ -265,8 +264,8 @@ export async function friendUseToday(q: Queryable, config: Pick<Config, "siteTim
 
 /**
  * Whether the owner's friend chats are spent for today, as far as settled use says (no lock, nothing reserved: what CONTINUE's options,
- * START's lease and a waiting turn are held to before any run exists — admission decides, `friendAdmissible`): the friend share is used
- * up, or the whole number is.
+ * START's lease and a waiting turn are held to before any run exists, and what admission decides by, `friendAdmissible`): the friend share
+ * is used up, or the whole number is.
  */
 export async function friendSpent(q: Queryable, config: Pick<Config, "others" | "friends" | "siteTimezone">, ownerId: string, now: Date): Promise<boolean> {
   if ((await friendUseToday(q, config, ownerId, now)) >= (await friendShareOf(q, config, ownerId))) return true;
@@ -274,40 +273,34 @@ export async function friendSpent(q: Queryable, config: Pick<Config, "others" | 
 }
 
 /**
- * THE admission rule of a turn paid by the friend share (a pair or an Agent group), under the owner's account lock
- * (taken here: a no-op when the caller holds it): admitted only while
- *   settled friend-chat use today + the holds of the owner's OTHER friend-chat runs in flight + this turn's hold ≤ the friend share, and
- *   settled others' use today (every lane others cause) + the holds of every reply others caused in flight (a visitor's too) + this
- *   turn's hold ≤ N.
- * `holdMicro`: what admission is about to hold for it (the wallet's own `hold_micro`: the most its call can cost); a turn on the
- * owner's own provider key counts `OWN_KEY_NOMINAL_MICRO` instead at admission (`provider`). After admission that nominal
- * is already in today's use. A search or a later round passes only the whole proposed hold, including earlier searches,
- * even on a provider. Counting just the increase would lose the rest: the query excludes this run. A run in flight whose
- * hold is not written yet (claimed, not admitted) reserves nothing: one friend-chat run of an owner is active at a time
- * (agents/friends/turns.ts), and each admission reads what the one before it wrote under this same lock.
+ * THE admission rule of a turn paid by the friend share (a pair or an Agent group), under the owner's account lock (taken here: a no-op
+ * when the caller holds it): admitted while friend chats' use today is below the share and others' use below the whole number — by what is
+ * SPENT (`friendSpent`), never by what the turn might cost, as every reply for others is (owner's ruling 2026-12-12: whatever is left
+ * admits one more, which may pass it once). One friend-chat run of an owner is active at a time (agents/friends/turns.ts), so nothing
+ * else of the share is in flight beside it. What the owner's other replies for others hold is read by admission itself right after: the
+ * turn waits for them (`othersAdmission`), and is not told its day is spent.
  */
-export async function friendAdmissible(
-  t: Tx,
+export async function friendAdmissible(t: Tx, config: Pick<Config, "others" | "friends" | "siteTimezone">, ownerId: string, now: Date): Promise<boolean> {
+  await lockAccount(t, ownerId);
+  return !(await friendSpent(t, config, ownerId, now));
+}
+
+/**
+ * Whether the friend share and the whole number leave room for more of the turn `runId` (an Agent group's that may search): what
+ * `othersRoomFor` is to every other reply for others, asked between two of its rounds and before each of its searches. `spend` is what it
+ * has already spent, never what the next call or search may cost. A turn on the owner's own provider key has its nominal in today's use
+ * since its admission: its `spend` is its searches alone. Under the owner's account lock, the caller's.
+ */
+export async function friendRoomFor(
+  t: Queryable,
   config: Pick<Config, "others" | "friends" | "siteTimezone">,
-  turn: { ownerId: string; runId: string; holdMicro: bigint; provider?: boolean },
+  ownerId: string,
+  runId: string,
+  spend: bigint,
   now: Date,
 ): Promise<boolean> {
-  await lockAccount(t, turn.ownerId);
-  // What is in flight: the friend chats' holds (the share's), and the holds of every reply others caused (N's: a visitor's reply running
-  // with the last of N leaves none of it to a friend chat — review #8).
-  // A provider holds nothing for the model. Its searches are ordinary promises against the wallet,
-  // just as on a site model. Until settlement those promises are visible only here, in the hold.
-  const held = await t.query<{ friends: string; others: string }>(
-    `select coalesce(sum(r.hold_micro) filter (where ${FRIEND_COST_SQL}), 0)::text as friends,
-            coalesce(sum(r.hold_micro), 0)::text as others
-       from agent_runs r
-      where r.owner_id = $1 and r.status = 'running' and r.id <> $2
-        and (${FRIEND_COST_SQL} or (r.purpose = 'reply' and r.lane = any($3::text[])))`,
-    [turn.ownerId, turn.runId, OTHERS_LANES],
-  );
-  const own = turn.provider === true ? OWN_KEY_NOMINAL_MICRO : turn.holdMicro;
-  if ((await friendUseToday(t, config, turn.ownerId, now)) + BigInt(held.rows[0]!.friends) + own > (await friendShareOf(t, config, turn.ownerId))) return false;
-  return (await othersUseToday(t, config, turn.ownerId, now)) + BigInt(held.rows[0]!.others) + own <= (await othersLimitOf(t, config, turn.ownerId));
+  if ((await friendUseToday(t, config, ownerId, now)) + spend >= (await friendShareOf(t, config, ownerId))) return false;
+  return othersRoomFor(t, config, ownerId, runId, spend, now);
 }
 
 /** A friend chat's turn refused at admission: the friend share (or the whole number) does not cover it. */
