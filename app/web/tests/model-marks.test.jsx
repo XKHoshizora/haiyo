@@ -74,21 +74,32 @@ describe("ModelMarks", () => {
     expect(all[1].querySelector(".model-mark-text").getAttribute("aria-hidden")).toBe("true");
   });
 
-  it("a column a model has no mark in keeps its room with a hidden copy of the column's own mark, so every column is as wide as its word and rows line up", () => {
+  it("the shared tracks keep the columns aligned without copies of missing marks", () => {
     const { container } = render(<ModelMarks marks={["free", "tools"]} columns={["price", "vision", "reasoning", "tools"]} decorative />);
     const cells = [...container.querySelectorAll("[data-col]")];
-    expect(cells.map((c) => c.dataset.col)).toEqual(["price", "vision", "reasoning", "tools"]);
-    const gap = cells[1];
-    expect(gap.classList.contains("model-gap")).toBe(true);
-    expect(gap.getAttribute("aria-hidden")).toBe("true");
-    expect(gap.getAttribute("role")).toBeNull();
-    expect(gap.querySelector(".model-mark-text").textContent).toBe("看图");
-    expect(gap.querySelector("svg")).not.toBeNull();
+    expect(cells.map((c) => c.dataset.col)).toEqual(["price", "tools"]);
+    expect(cells[1].style.gridColumn).toBe("4");
+    expect(container.querySelector(".model-gap")).toBeNull();
+  });
+
+  it("five marks leave room for the name, keep audio visible and say the full set on the row", () => {
+    const marks = ["free", "vision", "reasoning", "tools", "audioIn"];
+    render(<ModelSelect label="模型" groups={[{ id: "g", label: "组", empty: "无", options: [{ key: "a", name: "甲", marks }] }]} onChange={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "模型" }));
+    const option = row("甲");
+    expect(option.querySelector(".model-more").textContent).toBe("+2");
+    expect(option.querySelector('[aria-label="听语音"]')).not.toBeNull();
+    expect(option.title).toContain("甲");
+    for (const word of ["免费", "看图", "思考", "工具", "听语音"]) {
+      expect(option.title).toContain(word);
+      expect(option.getAttribute("aria-label")).toContain(word);
+    }
+    expect(pickerPanel().querySelector(".model-legend").textContent).toContain("听语音");
   });
 });
 
 describe("the price column", () => {
-  it("every price chip, and the hidden copy that keeps the column, carries the longest price word as its sizer, so the column is one width whichever word a row has", () => {
+  it("every price chip carries the longest price word as its sizer, so the column is one width whichever word a row has", () => {
     const { container } = render(
       <>
         <ModelMarks marks={["free"]} columns={["price"]} />
@@ -96,7 +107,7 @@ describe("the price column", () => {
         <ModelMarks marks={[]} columns={["price"]} />
       </>,
     );
-    expect([...container.querySelectorAll('[data-col="price"]')].map((c) => c.dataset.sizer)).toEqual(["需余额", "需余额", "需余额"]);
+    expect([...container.querySelectorAll('[data-col="price"]')].map((c) => c.dataset.sizer)).toEqual(["需余额", "需余额"]);
     const rules = parseCss(read("src/styles.css"));
     const decl = Object.assign({}, ...rulesFor(rules, '.model-mark[data-col="price"]::after', null).map((r) => r.decl));
     expect(decl).toMatchObject({ content: "attr(data-sizer)", visibility: "hidden" });
@@ -115,12 +126,12 @@ describe("the price column", () => {
 describe("the table of marks", () => {
   const ALL_TRUE = { vision: true, reasoning: true, tools: true, pdf: true, audioIn: true, videoIn: true, imageOut: true, videoOut: true, audioOut: true };
 
-  it("holds the whole vocabulary, each with its word, name and icon; only 看图, 思考, 工具 are shown now", () => {
+  it("holds the whole vocabulary, each with its word, name and icon; 看图, 思考, 工具 and 听语音 are shown now", () => {
     expect(ABILITIES.map((a) => [a.kind, a.text, a.shown])).toEqual([
       ["vision", "看图", true],
       ["reasoning", "思考", true],
       ["tools", "工具", true],
-      ["audioIn", "听语音", false],
+      ["audioIn", "听语音", true],
       ["videoIn", "看视频", false],
       ["pdf", "读 PDF", false],
       ["imageOut", "画图", false],
@@ -180,26 +191,26 @@ describe("the table of marks", () => {
     }
   });
 
-  it("the reserved rows read the fields the service now carries (audioIn, videoIn, pdf, imageOut, videoOut, audioOut) and are still not drawn", () => {
-    const MEDIA = { audioIn: "audioIn", videoIn: "videoIn", pdf: "pdf", imageOut: "imageOut", videoOut: "videoOut", audioOut: "audioOut" };
+  it("the reserved rows read the fields the service now carries (videoIn, pdf, imageOut, videoOut, audioOut) and are still not drawn", () => {
+    const MEDIA = { videoIn: "videoIn", pdf: "pdf", imageOut: "imageOut", videoOut: "videoOut", audioOut: "audioOut" };
     for (const [kind, field] of Object.entries(MEDIA)) {
       const row = ABILITIES.find((a) => a.kind === kind);
       expect([kind, row.shown, row.from({ [field]: true }), row.from({})]).toEqual([kind, false, true, false]);
     }
     const everything = { audioIn: true, videoIn: true, pdf: true, imageOut: true, videoOut: true, audioOut: true, reportedTools: true };
-    expect(abilityMarks(everything)).toEqual(["tools"]);
+    expect(abilityMarks(everything)).toEqual(["tools", "audioIn"]);
     const { container } = render(<ModelMarks marks={abilityMarks(everything)} />);
-    expect(wordsOf(container)).toEqual(["工具"]);
+    expect(wordsOf(container)).toEqual(["工具", "听语音"]);
   });
 
   it("a reserved row never renders (nor is it said under a model's name in the picker), even when the model's data says it is true", () => {
-    expect(abilityMarks(ALL_TRUE)).toEqual(["vision", "reasoning", "tools"]);
+    expect(abilityMarks(ALL_TRUE)).toEqual(["vision", "reasoning", "tools", "audioIn"]);
     const { container } = render(<ModelMarks marks={Object.keys(ALL_TRUE)} />);
-    expect(wordsOf(container)).toEqual(["看图", "思考", "工具"]);
-    expect(container.textContent).not.toMatch(/PDF|语音|视频|画图/);
+    expect(wordsOf(container)).toEqual(["看图", "思考", "工具", "听语音"]);
+    expect(container.textContent).not.toMatch(/PDF|生成语音|视频|画图/);
     render(<ModelSelect label="模型" groups={[{ id: "g", label: "组", empty: "无", options: [{ key: "a", name: "甲", marks: Object.keys(ALL_TRUE) }] }]} onChange={() => {}} />);
     fireEvent.click(screen.getByRole("button", { name: "模型" }));
-    expect(marksUnder("甲")).toEqual(["看图", "思考", "工具"]);
+    expect(marksUnder("甲")).toEqual(["看图", "思考", "工具", "听语音"]);
   });
 
   it("flipping `shown` on one row draws it, in table order, with its accessible name (and puts it in the legend); flipped back, it is gone", () => {
@@ -227,29 +238,20 @@ describe("the picker's rows (the words under a model's name)", () => {
     expect(rowName(row("deepseek-v4-flash-vision-exp"))).toBe("deepseek-v4-flash-vision-exp");
   });
 
-  it("a provider model with nothing stored that the catalogue reports is marked 工具; one stored false is not, whatever is reported; what it takes and answers with reaches the row and draws nothing yet", () => {
+  it("a provider model with nothing stored that the catalogue reports is marked 工具; one stored false is not, whatever is reported; audio follows the service", () => {
     openPicker();
     expect(marksUnder("deepseek-chat")).toEqual(["工具"]);
     expect(marksUnder("qwen-plus")).toEqual(["思考"]);
-    expect(marksUnder("qwen-omni-turbo")).toEqual(["看图", "工具"]);
-    // The fields are carried to the marks' table (a reserved row turned on would draw them): flip one and it is there.
-    const audio = ABILITIES.find((a) => a.kind === "audioIn");
-    audio.shown = true;
-    try {
-      const omni = modelChoices(STATE).providers[0].models.find((c) => c.name === "qwen-omni-turbo");
-      expect(omni.marks).toEqual(["vision", "tools", "audioIn"]);
-    } finally {
-      audio.shown = false;
-    }
+    expect(marksUnder("qwen-omni-turbo")).toEqual(["看图", "工具", "听语音"]);
   });
 
-  it("a site model keeps its own boolean tools (the operator's word); what the catalogue knows it to take reaches its row too, undrawn", () => {
+  it("a site model keeps its own boolean tools (the operator's word); audio is the server's answer too", () => {
     const state = { ...STATE, siteModels: [{ id: "omni", label: "Omni", tier: "free", vision: true, pdf: false, reasoning: [], tools: false, audioIn: true, videoOut: true }], providers: {} };
-    expect(modelChoices(state).site[0].marks).toEqual(["free", "vision"]);
+    expect(modelChoices(state).site[0].marks).toEqual(["free", "vision", "audioIn"]);
     const video = ABILITIES.find((a) => a.kind === "videoOut");
     video.shown = true;
     try {
-      expect(modelChoices(state).site[0].marks).toEqual(["free", "vision", "videoOut"]);
+      expect(modelChoices(state).site[0].marks).toEqual(["free", "vision", "audioIn", "videoOut"]);
     } finally {
       video.shown = false;
     }

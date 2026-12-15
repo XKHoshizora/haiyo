@@ -606,9 +606,11 @@ describe("the marks under a model's name", () => {
       expect(listbox().textContent).not.toMatch(/联网/);
     }
     // Each kind of mark has its own column, so the marks line up from row to row (a provider's rows give no room to a price).
-    const columns = (name) => [...rowOf(name).querySelectorAll("[data-col]")].map((m) => m.dataset.col);
-    expect(columns("小模型")).toEqual(["price", "vision", "reasoning", "tools"]);
-    expect(columns("plain")).toEqual(["vision", "reasoning", "tools"]);
+    const grid = (name) => rowOf(name).querySelector(".model-marks");
+    expect(grid("小模型").dataset.columns).toBe("4");
+    expect(grid("小模型").querySelector('[data-col="tools"]').style.gridColumn).toBe("4");
+    expect(grid("plain").dataset.columns).toBe("3");
+    expect(grid("plain").childElementCount).toBe(0);
   });
 
   it("the marks are the icons of ModelMarks, after the name (and the level pill), before the radio mark; their legend under the list says the abilities of the rows shown", async () => {

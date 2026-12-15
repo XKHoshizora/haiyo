@@ -6,7 +6,7 @@ import { GENERIC_MARK, SITE_MARK } from "../ui/brandPaths.js";
 import { isEnter } from "../ui/keys.js";
 import { useLayer } from "../ui/layers.js";
 import { brandIcon } from "../ui/ModelBrand.jsx";
-import { MarksLegend, ModelMarks, PRICE_TEXT, columnOrder, markKinds } from "../ui/ModelMarks.jsx";
+import { MarksLegend, ModelMarks, PRICE_TEXT, columnOrder, markKinds, markWords } from "../ui/ModelMarks.jsx";
 import { bareProviderName } from "../ui/modelBrands.js";
 import { useMediaQuery } from "../ui/pointer.js";
 import { asset } from "../ui/primitives.jsx";
@@ -249,6 +249,13 @@ export function ModelSelect({
       // Upstream gap (no slot in a row for more than its logo): the marks go after the name and its level pill, before the radio mark.
       const marks = template(`marks-${cat.models.indexOf(model)}`);
       if (marks && !row.querySelector(":scope > .model-marks")) row.insertBefore(marks.firstElementChild.cloneNode(true), row.querySelector(":scope > .ams-dot"));
+      // The selector knows only the name. A compact row must still disclose every ability to
+      // keyboard and screen-reader users, including the two behind the count.
+      if (!entry.disabled && entry.marks?.length) {
+        const words = markWords(entry.marks);
+        row.title = [name, ...words].join(" · ");
+        if (words.length > 4) row.setAttribute("aria-label", row.title);
+      }
       const reason = row.querySelector(".ams-text > .ams-small");
       if (reason && entry.reason) reason.title = entry.reason;
     }

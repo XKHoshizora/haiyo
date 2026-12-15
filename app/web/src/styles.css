@@ -549,10 +549,37 @@ svg.model-brand { color: var(--ink-3); }
    wider than its 320 px beside its button, for the marks; each row's marks as icons, after the name and its level pill, with their legend
    under the list; a disabled row's reason in full; a thin thumb at the list's right while it can scroll; the gear. */
 .model-select .ams-popup.ams-multi:not(.ams-sheet) { width: 400px; }
-.model-select .model-marks { flex: none; }
+.model-select .ams-list { container: model-list / inline-size; }
+.model-select .ams-row:has(.model-marks) .ams-text { min-width: min(10em, 50%); }
+.model-select .model-marks { flex: none; display: grid; justify-items: center; }
+.model-select .model-more { padding: 0 3px; }
 .model-select .model-mark-ability { padding: 0 5px; }
-.model-select .model-mark-ability .model-mark-icon { display: block; }
-.model-select .model-mark-ability .model-mark-text { display: none; }
+.model-select .model-mark-ability .model-mark-icon { display: var(--mark-icon, block); }
+.model-select .model-mark-ability .model-mark-text { display: var(--mark-word, none); }
+/* The selector's pane can be much narrower than the screen. Below the name floor the marks get
+   their own line, with the radio and effort control staying beside the name. In a wide pane each
+   extra column needs another word's width on both halves before we switch from icons to words. */
+@container model-list (max-width: 359px) {
+  .model-select .ams-row:has(.model-marks) {
+    display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; row-gap: 4px;
+  }
+  .model-select .ams-row:has(.model-marks) .ams-text { grid-column: 2; min-width: 0; }
+  .model-select .ams-row:has(.model-marks) .ams-dot { grid-area: 1 / 4; }
+  .model-select .ams-row:has(.model-marks) .ams-pill { grid-area: 1 / 3; }
+  .model-select .model-marks { grid-area: 2 / 2 / 3 / -1; justify-content: start; }
+}
+@container model-list (min-width: 360px) {
+  .model-select .model-marks[data-columns="1"] { --mark-track: 4.2em; --mark-word: inline; --mark-icon: none; }
+}
+@container model-list (min-width: 440px) {
+  .model-select .model-marks[data-columns="2"] { --mark-track: 4.2em; --mark-word: inline; --mark-icon: none; }
+}
+@container model-list (min-width: 520px) {
+  .model-select .model-marks[data-columns="3"] { --mark-track: 4.2em; --mark-word: inline; --mark-icon: none; }
+}
+@container model-list (min-width: 600px) {
+  .model-select .model-marks[data-columns="4"] { --mark-track: 4.2em; --mark-word: inline; --mark-icon: none; }
+}
 .model-select .model-mark svg, .model-select .model-legend svg { width: 13px; height: 13px; color: inherit; }
 .model-select .model-legend { flex: none; display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 4px 0 0; padding: 6px 8px 2px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink-3); }
 .model-select .model-legend span { display: inline-flex; align-items: center; gap: 4px; }
@@ -619,8 +646,7 @@ svg.model-brand { color: var(--ink-3); }
 .model-check { flex: none; display: grid; place-items: center; width: 14px; color: var(--purple); }
 /* Why an option cannot be chosen. */
 .model-reason { flex: none; font-size: 12px; }
-/* The marks (src/ui/ModelMarks.jsx) on a page's rows (the provider pages): money and the abilities, each as its word. Each column is as wide as its own
-   word: a row without that mark holds a hidden copy (.model-gap), so nothing has a fixed width, a long word cannot spill, and the marks line up from row to row. */
+/* The marks (src/ui/ModelMarks.jsx) on a page's rows (the provider pages): money and the abilities, each as its word. The picker shares its tracks above. */
 .model-marks { flex: none; display: flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 11.5px; }
 .model-mark {
   display: inline-flex; align-items: center; justify-content: center; height: 18px; padding: 0 6px; border-radius: 5px; font-size: 11.5px; line-height: 18px;
@@ -632,7 +658,6 @@ svg.model-brand { color: var(--ink-3); }
 .model-mark[data-col="price"]::after { content: attr(data-sizer); grid-area: 1 / 1; visibility: hidden; user-select: none; }
 /* The word is an element of its own (a bare text node cannot be placed in the grid cell, it would drop to a second row under the hidden sizer). */
 .model-mark[data-col="price"] > .model-price-word { grid-area: 1 / 1; }
-.model-gap { visibility: hidden; user-select: none; }
 .model-mark-free { background: var(--ok-bg); color: var(--ok); }
 .model-mark-paid { background: var(--warn-bg); color: var(--warn); }
 /* On a page row the marks have a line of their own and say their words; they may wrap rather than push the actions. */
