@@ -172,9 +172,30 @@ function finishable(reply, stream) {
 }
 
 /**
+ * Whether a group's picture steps aside on a phone (owner's ruling, 2026-12-16: no break inside a short name): when the name is cut beside it,
+ * or when it breaks beside the picture but fits on one line without it (「两个人的小 / 群」). A long name that breaks anyway keeps the picture.
+ * `measure(withPicture)`: `{clipped, lines}` of the name with the picture shown or not.
+ */
+export function groupPictureStepsAside(phone, measure) {
+  if (!phone) return false;
+  const beside = measure(true);
+  if (beside.clipped) return true;
+  return beside.lines > 1 && measure(false).lines === 1;
+}
+
+/** How many lines a box's text takes (by the tops of its line boxes). */
+function linesOf(el) {
+  const range = document.createRange?.();
+  if (!range?.getClientRects) return 1;
+  range.selectNodeContents(el);
+  return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size || 1;
+}
+
+/**
  * On a phone, a group's picture above its conversation steps aside when the whole name cannot be shown beside it (owner,
- * 2026-12-13); the name then has that room. Everywhere else, and whenever the name fits, the picture stays. Measured with the
- * picture in place, on each change of the name, the picture or the header's width; nothing is stored.
+ * 2026-12-13), or when a short name would break beside it (2026-12-16: `groupPictureStepsAside`); the name then has that room.
+ * Everywhere else, and whenever the name fits, the picture stays. Measured on each change of the name, the picture or the header's
+ * width; nothing is stored.
  */
 function useRoomForGroupName(head, title, picture) {
   useLayoutEffect(() => {
@@ -183,9 +204,12 @@ function useRoomForGroupName(head, title, picture) {
       const pic = head.querySelector(':scope > [aria-label="群头像"]');
       const name = head.querySelector(".chat-title h2");
       if (!pic || !name) return;
-      pic.style.display = "";
       const phone = typeof window.matchMedia === "function" && window.matchMedia("(max-width: 860px)").matches;
-      if (phone && (name.scrollHeight > name.clientHeight + 1 || name.scrollWidth > name.clientWidth + 1)) pic.style.display = "none";
+      const measure = (shown) => {
+        pic.style.display = shown ? "" : "none";
+        return { clipped: name.scrollHeight > name.clientHeight + 1 || name.scrollWidth > name.clientWidth + 1, lines: linesOf(name) };
+      };
+      pic.style.display = groupPictureStepsAside(phone, measure) ? "none" : "";
     };
     fit();
     const watch = typeof ResizeObserver === "function" ? new ResizeObserver(fit) : null;
