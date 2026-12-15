@@ -128,8 +128,8 @@ describe("the launch block, every launch", () => {
       const shim = config.mcpServers.haiyo!;
       assert.equal(shim.type, "stdio");
       assert.equal(shim.command, process.execPath);
-      assert.equal(basename(shim.args[0]!), "mcp-shim.ts");
-      assert.equal(shim.args.length, 2);
+      assert.deepEqual([basename(shim.args[0]!), shim.args[1]], ["haiyo-connect.mjs", "--mcp-shim"]);
+      assert.equal(shim.args.length, 3);
       assert.equal(shim.env, undefined);
       assert.ok(!rec.mcpConfig!.includes(TOKEN));
       // cwd: a fresh, empty directory of its own under the root, named by nothing but random hex.

@@ -1,4 +1,3 @@
-import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { KEY_VARS_SCRUBBED, PRODUCTS, VENDORS, VENDOR_BEFORE_VENDORS, vendorsOf } from "./products/index.ts";
 import { PRODUCT_BEFORE_PRODUCTS } from "./products/ids.ts";
@@ -9,6 +8,7 @@ import { KeyNotPrivate, keyStore, newKey, publicKeyOf, type KeyStore, type Store
 import { claimPairing, codeOf, osOf, waitForConfirmation } from "./protocol/pairing.ts";
 import type { OpenSocket } from "./protocol/ws.ts";
 import { defaultRoot, prepareRoot, removeLeftovers, removeRootIfEmpty } from "./runroot.ts";
+import { SELF } from "./self.ts";
 import { lazyApiKeys, type ApiKeyStore } from "./apikey.ts";
 import { readHidden, takeApiKey, takeApiKeys, windowKey, type Hidden } from "./secret.ts";
 
@@ -257,14 +257,12 @@ async function loginOf(io: MainIo, products: readonly ProductRecord[], args: Arg
   return io.print(done.end === "logged_in" ? SAY.loggedIn(record.name) : SAY.notLoggedIn(record.name)), done.end === "logged_in" ? 0 : 1;
 }
 
-/** This connector's own bin, as the window's lines name it. */
-const BIN = join(import.meta.dirname, "..", "bin", "haiyo-connect.mjs");
 /**
  * A line that runs this connector with `args` (review BLOCK 7: a product's login is one of these, never a shell line of its own): `node`
  * and the bin's absolute path, as the page's own lines start it — the path quoted only when it holds a character a shell would read
  * (single quotes: PowerShell's on Windows, the window's own shell; a POSIX shell's elsewhere).
  */
-export function connectorLine(args: readonly string[], platform: NodeJS.Platform = process.platform, bin: string = BIN): string {
+export function connectorLine(args: readonly string[], platform: NodeJS.Platform = process.platform, bin: string = SELF): string {
   const path = /^[A-Za-z0-9_.\\/:-]+$/.test(bin) ? bin : platform === "win32" ? `'${bin.replaceAll("'", "''")}'` : `'${bin.replaceAll("'", "'\\''")}'`;
   return ["node", path, ...args].join(" ");
 }

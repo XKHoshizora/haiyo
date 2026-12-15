@@ -6,6 +6,7 @@ import { DETACH, killTree } from "../proc.ts";
 import { MAX_FRAME, type LaunchBilling } from "../protocol/frames.ts";
 import { openRelay, type Relay } from "../relay.ts";
 import { makeRunDirs, prepareRoot, removeRunDirs, type RunDirs } from "../runroot.ts";
+import { SHIM_ARGS } from "../self.ts";
 import { composeMessage } from "./message.ts";
 import { ANSWER_MAX_CHARS, onceMoreIfEmpty, REPLY_MS, withReminder, type FailCode, type KillWhy, type Product, type RunEnd, type RunHandle, type RunInput } from "./product.ts";
 
@@ -57,8 +58,6 @@ export interface ClaudeOptions {
   replyMs?: number;
   /** The tree kill (default proc.ts `killTree`; tests stand in for its verdict). */
   killTree?: (c: ChildProcess) => Promise<boolean>;
-  /** The shim's script (default ../mcp-shim.ts, run by this very node). */
-  shim?: string;
   /** The owner's Anthropic API key this window holds (secret.ts): only the key launch's environment ever gets it. Absent: none. */
   apiKey?: string | null;
   /** Whether this computer's product has a login, until `probeLogin` reads it (absent: yes — today's launch). */
@@ -72,12 +71,11 @@ export const PROBE_MS = 20_000;
 
 /** sweep.ts `DEADLINES.replySeconds`: the site's reply time after acceptance (every product's: products/product.ts). */
 export { REPLY_MS };
-const SHIM_SCRIPT = join(import.meta.dirname, "..", "mcp-shim.ts");
 
-/** Writes the MCP config naming only the shim (started by this node, with the relay's address: no secret). */
-export function writeShimConfig(ctl: string, relayAddress: string, shim: string = SHIM_SCRIPT): string {
+/** Writes the MCP config naming only the shim (this program, started by this node with the relay's address: no secret). */
+export function writeShimConfig(ctl: string, relayAddress: string): string {
   const file = join(ctl, "mcp.json");
-  writeFileSync(file, JSON.stringify({ mcpServers: { [SHIM_SERVER]: { type: "stdio", command: process.execPath, args: [shim, relayAddress] } } }), { mode: 0o600 });
+  writeFileSync(file, JSON.stringify({ mcpServers: { [SHIM_SERVER]: { type: "stdio", command: process.execPath, args: [...SHIM_ARGS, relayAddress] } } }), { mode: 0o600 });
   return file;
 }
 
@@ -255,7 +253,7 @@ export class ClaudeProduct implements Product {
       relay = await openRelay({ dir: dirs.ctl, url: mcp.url, token: mcp.token });
       const systemPromptFile = join(dirs.ctl, "system.txt");
       writeFileSync(systemPromptFile, envelope.system, { mode: 0o600 });
-      const mcpConfig = writeShimConfig(dirs.ctl, relay.address, this.o.shim);
+      const mcpConfig = writeShimConfig(dirs.ctl, relay.address);
       const r: LaunchWith = { dirs, mcpConfig, systemPromptFile, message: composeMessage(envelope), tools: mcp.tools, budgetUsd: run.budgetUsd ?? null, apiKey, until };
       // (D3) The owner's own run on a key Agent: the login when this computer has one, else the key.
       let launch: Launch = billing === "key" || (billing === "owner" && !this.loggedIn && apiKey !== null) ? "key" : "subscription";

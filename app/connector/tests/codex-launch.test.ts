@@ -249,8 +249,8 @@ describe("the Codex launch, every run", () => {
       assert.equal(dirname(catalog), dirname(instructions));
       assert.notEqual(dirname(catalog), exec.cwd);
       // The shim: this node, the shim's script and the relay's address — no token.
-      assert.equal(basename(shimArgs[0]!), "mcp-shim.ts");
-      assert.equal(shimArgs.length, 2);
+      assert.deepEqual([basename(shimArgs[0]!), shimArgs[1]], ["haiyo-connect.mjs", "--mcp-shim"]);
+      assert.equal(shimArgs.length, 3);
       // The message: on the launch's stdin, nowhere else; the system text in the instructions file, never on a command line.
       assert.equal(exec.stdin, ENVELOPE_STDIN);
       assert.equal(exec.instructions, "SYSTEM-TEXT persona and notes");
