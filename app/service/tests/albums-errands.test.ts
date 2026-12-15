@@ -1,7 +1,7 @@
 import type { FastifyBaseLogger } from "fastify";
 import { describe, expect, it } from "vitest";
 import { createAgentPort } from "../src/agents/port-impl.ts";
-import { REPORT_DATA } from "../src/agents/runtime/prompt.ts";
+import { EXTENSION_DATA, extensionSystemText, PERSON_EXTENSION_DATA, PERSON_STEP_DATA, REPORT_DATA, STEP_DATA } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import { ASK_MATERIAL, ASK_NOTES, askAgentTool } from "../src/agents/tools/ask.ts";
 import type { RunScope } from "../src/agents/tools/index.ts";
@@ -199,6 +199,22 @@ describe("a report reads file messages (§7.2, S28)", () => {
 
   it("REPORT_DATA says what files is", () => {
     expect(REPORT_DATA).toContain("files 是随这句话一起发的文件个数（文件本身你看不到）");
+  });
+
+  it("so do the step's and the extension's data sentences, which are given the same entries (MA-STEP-FILES)", () => {
+    for (const data of [STEP_DATA, PERSON_STEP_DATA, EXTENSION_DATA, PERSON_EXTENSION_DATA]) expect(data).toContain("files 是随这句话一起发的文件个数（文件本身你看不到）");
+  });
+
+  it("an extension's request gives a file message as a step's does: {from, files} with no caption, {from, caption, files} with one", () => {
+    const thread = [
+      { from: "you", text: "你好" },
+      { from: "them", text: "", caption: true as const, files: 3 },
+      { from: "them", text: "这是车票", caption: true as const, files: 2 },
+    ];
+    const at = new Date("2026-12-05T04:00:00Z");
+    const system = extensionSystemText({ name: "小助", persona: "我是小助。" }, { displayName: "阿丽" }, { to: { name: "阿默", handle: "amo" }, opening: "开场", instructions: [], notes: [], thread, instruction: "周日也行" }, at, "Asia/Shanghai").text;
+    const data = JSON.parse(system.split(`${EXTENSION_DATA}\n`)[1]!.split("\n")[0]!) as { thread: unknown };
+    expect(data.thread).toEqual([{ from: "you", text: "你好" }, { from: "them", files: 3 }, { from: "them", caption: "这是车票", files: 2 }]);
   });
 
   it("B's album with a caption: a late report is given {from, caption, files: N}, never a file's name", async () => {
