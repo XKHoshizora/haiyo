@@ -24,7 +24,7 @@ export interface Resolved {
   vision: boolean;
   pdf: boolean;
   audioIn?: true;
-  /** The levels the model lists, `none` always among them (a provider model's saved list, else its current catalogue or protocol levels). */
+  /** The levels the model lists (a provider model's saved list, else its current catalogue or protocol levels). */
   reasoningAllowed: readonly ReasoningLevel[];
   /** The Agent's effective level (`callLevel`): what the call is sent at and its output limit is sized for. */
   reasoning: ReasoningLevel;
@@ -161,13 +161,13 @@ export async function modelRouteOf(q: Queryable, config: RouteConfig, agent: Pic
 
 /**
  * An Agent's effective level, the one a call is made at: `wanted` (its saved level) when the model lists it, else the
- * nearest listed level below it in `REASONING_LEVELS` order, `none` when none is — `none` is always there. The one rule,
+ * nearest listed level below it in `REASONING_LEVELS` order, or the lowest when even that is above it. The one rule,
  * for site and provider models alike; the web shows the same (app/web/src/pages/ModelPicker.jsx `effectiveLevel`). The saved
  * level is never rewritten by it.
  */
 export function callLevel(allowed: readonly ReasoningLevel[], wanted: ReasoningLevel): ReasoningLevel {
-  for (let i = REASONING_LEVELS.indexOf(wanted); i > 0; i -= 1) if (allowed.includes(REASONING_LEVELS[i]!)) return REASONING_LEVELS[i]!;
-  return "none";
+  for (let i = REASONING_LEVELS.indexOf(wanted); i >= 0; i -= 1) if (allowed.includes(REASONING_LEVELS[i]!)) return REASONING_LEVELS[i]!;
+  return REASONING_LEVELS.find((level) => allowed.includes(level)) ?? "none";
 }
 
 /**
@@ -231,12 +231,14 @@ export function providerAbilities(model: ProviderModel, protocol: ModelCall["pro
 }
 
 /**
- * The levels a model on `protocol` that lists `levels` can RUN at, `none` first (ruling 5 of fix round 3): each listed level as the
+ * The levels a model on `protocol` that lists `levels` can RUN at. An empty list is a model that does not reason.
+ * A model with no known list already got its protocol defaults above. Otherwise even switching thinking off
+ * is a choice the list must offer, since some models refuse that value. Each listed level as the
  * protocol sends it, once. This is the list everything shows and chooses from (a form's options, the effective level, `GET /api/models`),
  * so nothing offers a level no reply will be made at: a Gemini model that lists `max` shows `xhigh` as its top.
  */
 export const sendableLevels = (protocol: ModelCall["protocol"], levels: readonly ReasoningLevel[]): ReasoningLevel[] =>
-  REASONING_LEVELS.filter((level) => level === "none" || levels.some((listed) => listed !== "none" && sentLevel(protocol, listed) === level));
+  levels.length === 0 ? ["none"] : REASONING_LEVELS.filter((level) => levels.some((listed) => sentLevel(protocol, listed) === level));
 
 /**
  * The output limit a call at `level` is sent and held for: the reply's own limit (`replyLimit`: a site model's
@@ -345,7 +347,7 @@ export class ReplyWindows {
  * decides first), and goes only to an origin it was entered for (`KeyOriginError` otherwise).
  * Site and provider models share everything after this.
  *
- * The call is sized for the Agent's `reasoning` level (absent, as for a persona draft: `none`): its output limit is
+ * The call is sized for the Agent's `reasoning` level (absent, as for a persona draft: the lowest): its output limit is
  * `outputLimit` at `callLevel`. It sends the thinking switch (Chat Completions only, src/models/gateway.ts) for a site
  * model whose configuration sets `thinkingSwitch`, and for a provider model that resolves to one that reasons; and it
  * names its upstream (`site:<id>`; `provider:<id>:<via>@<baseUrl>`, so a provider's other interface or new address is a new upstream), under

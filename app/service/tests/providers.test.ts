@@ -129,10 +129,10 @@ describe("creating and reading providers", () => {
       { models: [{ name: "m", vision: "yes" }] },
       { models: [{ name: "m", extra: 1 }] },
       { models: "m1,m2" },
-      // reasoningLevels: distinct levels above none, in order. Each choice is independent.
+      // reasoningLevels: distinct levels, in order. Each choice is independent.
       { models: [{ name: "m", reasoning: true, reasoningLevels: ["high", "low"] }] },
       { models: [{ name: "m", reasoning: true, reasoningLevels: ["low", "low"] }] },
-      { models: [{ name: "m", reasoning: true, reasoningLevels: ["none", "low"] }] },
+      { models: [{ name: "m", reasoning: true, reasoningLevels: ["low", "none"] }] },
       { models: [{ name: "m", reasoning: true, reasoningLevels: ["minimal"] }] },
       { models: [{ name: "m", reasoning: true, reasoningLevels: ["turbo"] }] },
       { models: [{ name: "m", reasoning: true, reasoningLevels: [] }] },

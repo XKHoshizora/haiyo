@@ -297,17 +297,18 @@ export async function countLiveAgents(q: Queryable, ownerId: string): Promise<nu
 
 /**
  * 400 `invalid_request` unless the model exists for this owner and the reasoning level suits it: a site model
- * must be in `config.siteModels` and allows `none` plus its own `reasoning` levels; a provider model must be
+ * must be in `config.siteModels` and allows its own `reasoning` levels. A provider model must be
  * listed by a provider of this owner (providers/store.ts; a malformed `models` value lists nothing) and routed to one of its
  * interfaces (models/resolve.ts `providerRoute`: an unavailable model is no choice; its levels are those of that interface), with a context
  * larger than the output limit its calls get (`providerDefaultMaxOutputTokens`; a site model's is checked when the
- * configuration loads), and allows `none` only, unless its `reasoning` flag is set: then `none` and its
+ * configuration loads), and allows `none` only, unless its `reasoning` flag is set: then its
  * resolved levels (`providerAbilities`). With no model chosen yet any level is accepted (it is checked when
  * a model is chosen). A run does not check again and never fails for it: it is made at the Agent's effective level
- * (models/resolve.ts `callLevel`) — the saved one when the model still lists it, else the nearest listed level below it.
+ * (models/resolve.ts `callLevel`) — the saved one when the model still lists it, else the nearest listed level below it or, failing that, the lowest.
  *
- * The levels a save accepts are EXACTLY the ones the picker offers (fix round 4, F4): `none` and the levels the model can RUN at
- * (models/resolve.ts `sendableLevels`: each level it lists as its protocol sends it — a Gemini model that
+ * A save accepts the levels the picker offers. Older clients and drafts can still ask for the default
+ * (`none`). Return the lowest level so a new Agent can start there without reading the model twice.
+ * The picker uses what the protocol sends (models/resolve.ts `sendableLevels`: a Gemini model that
  * lists `max` offers `xhigh`, and `max` itself is no choice). Each of `levels` is held to that: the Agent's own level and its two
  * levels for others (`othersReasoning`, `proactiveReasoning`). One exception, so that nothing saved before stops being saveable:
  * a level sent back UNCHANGED for an Agent whose model is unchanged (`saved`) is accepted as it stands — the Agent's own when the
@@ -324,8 +325,8 @@ export async function assertModelChoice(
   levels: ReasoningLevel | readonly LevelAsked[],
   config: Pick<Config, "siteModels" | "providerDefaultMaxOutputTokens"> & Partial<Pick<Config, "providerDefaultContextTokens">>,
   kept = false,
-): Promise<void> {
-  if (model === null) return;
+): Promise<ReasoningLevel> {
+  if (model === null) return "none";
   let listed: readonly ReasoningLevel[];
   let protocol: Protocol;
   if (model.source === "site") {
@@ -348,10 +349,11 @@ export async function assertModelChoice(
   }
   const offered = sendableLevels(protocol, listed);
   for (const asked of typeof levels === "string" ? [{ level: levels } as LevelAsked] : levels) {
-    if (offered.includes(asked.level)) continue;
+    if (asked.level === "none" || offered.includes(asked.level)) continue;
     if (asked.saved === asked.level && (asked.forOthers === true || listed.includes(asked.level))) continue;
     throw new AppError(400, "invalid_request");
   }
+  return offered[0]!;
 }
 
 /** A level a save names (`assertModelChoice`). */

@@ -6,10 +6,10 @@ import type { ReasoningLevel } from "../config.ts";
  * so that hints.ts need not import store.ts, which imports interfaces.ts, which imports hints.ts.
  */
 
-/** The thinking levels a model may list as the ones it supports: every level above `none`, in this order. */
-export const MODEL_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const satisfies readonly ReasoningLevel[];
+/** A provider or its owner can explicitly list the ability to switch thinking off. An absent list is still automatic. */
+export const MODEL_LEVELS = ["none", "low", "medium", "high", "xhigh", "max"] as const satisfies readonly ReasoningLevel[];
 export type ModelLevel = (typeof MODEL_LEVELS)[number];
-/** A model's supported levels: 1–5 distinct ones, in `MODEL_LEVELS` order. */
+/** A model's supported levels: one or more distinct ones, in `MODEL_LEVELS` order. */
 export const modelLevels = z
   .array(z.enum(MODEL_LEVELS))
   .min(1)

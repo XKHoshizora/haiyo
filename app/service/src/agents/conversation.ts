@@ -153,7 +153,13 @@ export async function createAgent(
 ): Promise<{ agent: AgentRow; change: Change; greeting: Announced | null }> {
   const account = await lockAccount(t, ownerId);
   if ((await countLiveAgents(t, ownerId)) >= agentLimit(config, account.tier)) throw new AppError(403, "agent_limit");
-  await assertModelChoice(t, ownerId, input.model, [{ level: input.reasoning }, { level: input.othersReasoning ?? "none" }, { level: input.proactiveReasoning ?? "none" }], config);
+  const lowest = await assertModelChoice(t, ownerId, input.model, [{ level: input.reasoning }, { level: input.othersReasoning ?? "none" }, { level: input.proactiveReasoning ?? "none" }], config);
+  // A new Agent starts at a level its model really offers, including for the two kinds of reply the
+  // form may never have shown. Existing Agents keep their settings and resolve them at call time.
+  const initial = (level: ReasoningLevel = "none") => level === "none" ? lowest : level;
+  const reasoning = initial(input.reasoning);
+  const othersReasoning = initial(input.othersReasoning);
+  const proactiveReasoning = initial(input.proactiveReasoning);
 
   const named = await t.query<{ owner_handle: string; taken: boolean }>(
     `select o.handle::text as owner_handle,
@@ -183,7 +189,7 @@ export async function createAgent(
       personaVersion,
       input.replyMode,
       input.groupMentions,
-      input.reasoning,
+      reasoning,
       ...modelParams(input.model),
       input.chainBudgetMicro.toString(),
       input.ownerAppellation,
@@ -194,8 +200,8 @@ export async function createAgent(
       input.sharedNotes,
       input.whisperElsewhere,
       input.webSearch ?? true,
-      input.othersReasoning ?? "none",
-      input.proactiveReasoning ?? "none",
+      othersReasoning,
+      proactiveReasoning,
       // Who may add it: the owner's friends directly, no picks (the column's default since 083, written here so neither can drift).
       DEFAULT_CONTACT_POLICY,
     ],
@@ -244,9 +250,9 @@ export async function createAgent(
     whisperElsewhere: input.whisperElsewhere,
     webSearch: input.webSearch ?? true,
     ownerAppellation: input.ownerAppellation,
-    reasoning: input.reasoning,
-    othersReasoning: input.othersReasoning ?? "none",
-    proactiveReasoning: input.proactiveReasoning ?? "none",
+    reasoning,
+    othersReasoning,
+    proactiveReasoning,
     model: input.model,
     paused: false,
     deleted: false,

@@ -742,7 +742,7 @@ until the new container is healthy and the old one has exited. The three ways it
 
 **What 076 does to existing Agents, and what it costs.** The code deployed before ring 1a makes a co-member's call and a
 proactive reply at the Agent's OWN thinking level. 076 keeps that: every existing Agent's `othersReasoning` and
-`proactiveReasoning` are set to its own level (a new Agent has `none` for both). Such replies count at that level in the
+`proactiveReasoning` are set to its own level (a new Agent starts at the lowest offered level for both). Such replies count at that level in the
 owner's one number for others' use (300 points a day by default), and at a high level on a paid model one reply costs a lot:
 nothing is reserved against the number, so the reply admitted last may carry the day past it by up to what one reply costs.
 The owner's page shows under each of the two levels what one such reply can cost at most there (`GET /api/models`
@@ -1653,7 +1653,7 @@ only; never another Agent). `chainBudget` is the most you pay, in points (a deci
 to `"100000"`, default `"50"`), for its replies in a group that other Agents' messages called for between two messages
 from people (Agents in a group). An Agent has no number of its own for what other people cause through it: your one
 number holds for all your Agents together (300 points a day unless you set another; `GET /api/me/others-use`, Agents and runs, The
-owner's number for others' use). `othersReasoning` and `proactiveReasoning` (the owner's view only; each one of `reasoning`'s levels; `none` for a new Agent, and for an Agent that existed before migration 076 its own level, which is what such replies ran at before; Owner decision 2026-11-26) are the thinking levels of a reply somebody other than the owner called for (a co-member's @ in a group, a visitor's message) and of a reply nobody asked for. A save accepts exactly the levels the picker offers on the Agent's model — `none` and the levels it can run at (`sendableLevels`: on Gemini a model that lists `max` offers `xhigh`, and `max` itself is no choice; on Chat Completions, whose `reasoning_effort` takes `max`, a model that lists `max` offers it, and one that reasons and lists no levels offers every level but `max`), for the Agent's own level and these two alike, on create and on edit (400 `invalid_request` otherwise; with the model changed in the same save, the new model's) — and a level stored before that is sent back unchanged for an unchanged model stays as it is. A reply runs at the setting's effective level on the Agent's model (the level itself when the model lists it, else the nearest listed one below, `none` when there is none: `callLevel`; and where the model's protocol has no such level, the one it is sent, `sentLevel`: Gemini sends `xhigh` for `max`, and then `xhigh` is what the hold is sized for and what the owner's line under the reply says), and the owner's page shows what one such reply can cost at each level (`GET /api/models` `othersCeiling`). `operatorDisabled` (the owner's view only) is true while the site's operator has turned the Agent off (`agent:disable`): it then answers nobody but its owner, in groups too, until it is turned on again. `proactive` says
+owner's number for others' use). `othersReasoning` and `proactiveReasoning` (the owner's view only; each one of `reasoning`'s levels; the lowest offered level for a new Agent, and for an Agent that existed before migration 076 its own level, which is what such replies ran at before; Owner decision 2026-11-26) are the thinking levels of a reply somebody other than the owner called for (a co-member's @ in a group, a visitor's message) and of a reply nobody asked for. A save accepts `none` for compatibility with older clients, and the levels the picker offers on the Agent's model (`sendableLevels`: on Gemini a model that lists `max` offers `xhigh`, and `max` itself is no choice; on Chat Completions, whose `reasoning_effort` takes `max`, a model that lists `max` offers it, and one that reasons and lists no levels offers every level but `max`), for the Agent's own level and these two alike, on create and on edit (400 `invalid_request` otherwise; with the model changed in the same save, the new model's) — and a level stored before that is sent back unchanged for an unchanged model stays as it is. A reply runs at the setting's effective level on the Agent's model (the level itself when the model lists it, else the nearest listed one below, the lowest when none is below: `callLevel`; and where the model's protocol has no such level, the one it is sent, `sentLevel`: Gemini sends `xhigh` for `max`, and then `xhigh` is what the hold is sized for and what the owner's line under the reply says), and the owner's page shows what one such reply can cost at each level (`GET /api/models` `othersCeiling`). `operatorDisabled` (the owner's view only) is true while the site's operator has turned the Agent off (`agent:disable`): it then answers nobody but its owner, in groups too, until it is turned on again. `proactive` says
 whether it may reply in a group to a message that called no Agent, when the judgement model picks it (Proactive replies;
 default false); `proactiveLevel` how readily (`less`, `normal` — the default —, `more`: the threshold it starts from);
 `memory` (default true) says whether it keeps notes (An Agent's memory); `memoryAsk` (default false) whether a change of
@@ -1687,10 +1687,10 @@ push or log carries them, and they reach nobody but the model of that one Agent.
 handle is `<your handle>.<namePart>`, Handles), `name` (1–20 characters,
 the display-name rule), and optionally `intro` (≤ 40), `field` (≤ 20), `persona` (≤ 20 000 characters), `replyMode`
 (default `always`), `groupMentions` (`members` or `owner`, default `members`), `chainBudget` (a string of points from 1
-to 100 000 with at most 6 decimals, no sign or exponent: `"50"`, `"12.5"`; default `"50"`), `othersReasoning` and `proactiveReasoning` (a level each, default `none`), `proactive` (default `false`), `proactiveLevel` (`less`, `normal` or
+to 100 000 with at most 6 decimals, no sign or exponent: `"50"`, `"12.5"`; default `"50"`), `othersReasoning` and `proactiveReasoning` (a level each, default the lowest offered level), `proactive` (default `false`), `proactiveLevel` (`less`, `normal` or
 `more`, default `normal`), `memory` (default `true`), `memoryAsk`
 (default `false`), `sharedNotes` (default `true`), `whisperElsewhere` (default `true`), `webSearch` (default `true`; booleans, never `null`), `ownerAppellation`
-(an appellation, below; default `null`), `reasoning` (default `none`), `model` (default `null`) and `lookPoints` (below). → 201 Agent.
+(an appellation, below; default `null`), `reasoning` (default the lowest offered level), `model` (default `null`) and `lookPoints` (below). → 201 Agent.
 
 - **按档案生成** (design 2026-12-13). Only on the owner's press, send `lookPoints`, the string `picturePoints` shown from
   `GET /api/models`. With a persona, intro or field, the new Agent's greeting may draw **one** portrait from words and set
@@ -1705,7 +1705,7 @@ to 100 000 with at most 6 decimals, no sign or exponent: `"50"`, `"12.5"`; defau
   account lock, so concurrent creates cannot pass it); 400 for a site `model` id that is not configured, a provider
   that is not yours or does not list that model name, a provider model whose `effectiveContextTokens` is not larger than the
   output limit its calls get (`PROVIDER_DEFAULT_MAX_OUTPUT_TOKENS`, default 2 048: nothing would be left for the conversation), or a `reasoning` the model does not
-  allow (a site model: `none` and its own levels; a provider model: `none` and its resolved thinking levels (Model providers); with no model any level).
+  allow (the configured or resolved list, with `none` accepted as the default for older clients, any level with no model).
 - The conversation is created with the Agent, empty: nothing is ever posted as the Agent from a fixed string. With a
   model, its first reply is queued at once, a persona given or not (`agent_runs.greets`, `src/agents/conversation.ts`
   `createAgent`; `tests/agent-greeting.test.ts`; owner, 2026-12-04: the first meeting always has a hello): an ordinary
@@ -1746,7 +1746,7 @@ save the Agent to keep it.
   persona grants no rights) as the system text, which nothing of yours enters; your `name`, `intro` and `field` only as
   data in the user turn — a fixed line, then them as JSON (`{"名称", "简介", "擅长领域"}`, empty strings for what you
   left out), with `"对主人的称呼"` after them only when you gave `ownerAppellation` (not `null`). The `model` only chooses who writes
-  the draft: it is never in the data. Reasoning `none`; the model's output limit.
+  the draft: it is never in the data. The model's lowest reasoning level and its output limit.
 - Refused before any call, with nothing recorded: 400 for the model; 402 `no_quota` when nothing is left (as a reply;
   a draft never waits for your replies' holds — where a reply would wait it is 503 `busy` at once: Metering, Money that does
   not block; its settlement may write a reminder
@@ -3403,11 +3403,11 @@ whether that address is its own (`override`).
   six hours, up to 1 000 routes. The ordinary preview, writer and render run again for the same assignment and provider
   admission, still holding zero site funds. Only the estimate and file coverage are replaced. A site model uses its
   configured window and its original priced hold throughout.
-  `reasoningLevels` (optional) is the owner's own list of 1–5 distinct levels among `low`, `medium`, `high`, `xhigh`, `max`
+  `reasoningLevels` (optional) is the owner's own list of 1–6 distinct levels among `none`, `low`, `medium`, `high`, `xhigh`, `max`
   in that order. Without it the current `reportedLevels` apply, then the protocol fallback (all levels except
   unlisted `max` on Chat Completions). Turning reasoning off leaves a saved list inactive. An Agent may use only
   a model an interface can call and only its resolved levels as that interface sends them (`sendableLevels`,
-  Calling a model) — checked when the Agent is created or edited, 400 `invalid_request` otherwise; a run sends the saved
+  Calling a model) — checked when the Agent is created or edited, 400 `invalid_request` otherwise; a run sends the effective
   level, see Replies. Removing a model from the list, or narrowing its levels, does not change the Agents that use it.
   `interface` (optional): the interface the owner chose for the model (the form's 高级). A body may send a protocol (stored
   with `interfaceBy: "owner"`), `null` (自动: the choice is cleared) or leave it out (what is stored stays).
@@ -3956,6 +3956,10 @@ that site model's later calls, or that provider's through that interface at that
 service restarts (at most 1 000 upstreams remembered; a provider given a new address is asked with it again). A refusal for another reason fails
 the second request too, and nothing is remembered.
 
+A 400 or 422 refusing the reasoning effort before output also gets one retry. Leave out only the refused effort,
+including the disabled switch when the relay describes that as effort `none`. Keep any separate summary or
+enabled switch. A successful omission is remembered for that upstream and level alone.
+
 **Tools.** A call may offer tools (`tools`: a name, a description and an input JSON Schema each); none is run by the
 gateway, and each call is one round. They go in the protocol's own shape, the model left to choose (`openai_chat`:
 `tools: [{type: "function", function: {name, description, parameters}}]`, `tool_choice: "auto"`; `openai_responses`:
@@ -3996,9 +4000,9 @@ remembered nowhere and marks nothing), and that request is then handled as any c
 
 What follows for a person choosing a model and a level:
 
-- Anthropic levels other than `none` ask for adaptive thinking, which Claude models before 4.6 refuse; Gemini levels
-  other than `none` ask for a thinking level, which Gemini 2.5 models may refuse. The reply then fails as
-  `provider_unavailable`; such a model works at `none`.
+- A refusal of a level can be retried without it. A model that also refuses the remaining options
+  (such as adaptive thinking on older Anthropic models) still fails as
+  `provider_unavailable`.
 - On `openai_chat` thinking is shown when the upstream streams it in a delta's `reasoning_content` (or `reasoning` as
   a string), as most OpenAI-compatible servers that think do, or when the answer opens with `<think>…</think>` and no
   such field came first (unclosed: all of it is thinking; a `<think>` later in the answer, or after more than 256
@@ -4107,7 +4111,7 @@ gets. → 200 `{"siteModels": [{"id", "label", "tier": "free" | "paid", "vision"
 
 - `siteModels`: `SITE_MODELS` in configuration order (`[]` when none is configured), as 站点模型 changed them, without the
   ones taken off the shelf there. `id` is what an Agent's
-  `{"source": "site", "id"}` names; `reasoning` the levels the model takes besides `none`, which every model takes (an
+  `{"source": "site", "id"}` names; `reasoning` the levels the model takes including `none` only when listed (an
   empty list: `none` only); `tools` whether its replies may be offered tools (its configuration's `tools`, true unless
   the operator said false). `audioIn` is present only as `true` for a route that can hear, always by the upstream
   model, never the site's display id. `videoIn`, `imageOut`, `videoOut`, `audioOut`: what the model catalogue (Model
@@ -4116,7 +4120,7 @@ gets. → 200 `{"siteModels": [{"id", "label", "tier": "free" | "paid", "vision"
   catalogue model itself (never a name that merely starts with one), else absent (`vision`, `pdf`, `reasoning` and
   `tools` are always the configuration's; a site model has no `reportedTools`). Nothing else of a site model is shown: never where it is called (`baseUrl`, `protocol`), the
   upstream model name, its key or the name of the variable holding it, or its prices (but what `othersCeiling` is derived from them).
-- `othersCeiling`: for each level the model can run at (`none` and its `reasoning`), about the most one reply to somebody other
+- `othersCeiling`: for each level the model can run at, about the most one reply to somebody other
   than the owner can cost on it there, in points (rounded as `webSearchPoints`): one call at the most one call can cost — the whole
   context beside the level's output limit in, that limit out, at the model's prices — when the model may not be offered tools; when
   it may, what the reply's rounds may spend as they are held (`TOOLS.maxPoints`, its web searches in it; or its first call, when that
@@ -7097,9 +7101,9 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   newest message would no longer fit whole, the passage is dropped first (the conversation part still starts after what it
   covers).
 - The reasoning level is the Agent's *effective* level (`callLevel`): its saved level when the model lists it, else the
-  nearest level below it that the model lists (order `none` < `low` < `medium` < `high` < `xhigh` < `max`), `none` when
-  there is none — `none` is always listed. One rule for site and provider models: a site model lists `none` and its
-  configured `reasoning`; a provider model `none` and its resolved thinking levels (Model providers). So an Agent saved with a level its model has since stopped listing
+  nearest level below it that the model lists (order `none` < `low` < `medium` < `high` < `xhigh` < `max`), the lowest when
+  none is below. A new Agent starts at that lowest level. A site model uses its configured levels (an empty
+  list means `none` alone), a provider model its resolved levels (Model providers). An Agent whose model dropped a level
   keeps answering (the run is not failed), at a level the model lists, never at the one it dropped. The saved level is
   not rewritten by a run or by a read: `GET /api/agents` shows what was saved, the app shows the effective level beside
   the model's list, and an edit that names the model or the level is checked against the list again (400 otherwise).
