@@ -18,6 +18,7 @@ import { refusalText, settled, useAction } from "./useAction.js";
 import { MemoryRoom, useMemoryRoom } from "./MemoryRoom.jsx";
 import { MemoryHearsay } from "./MemoryHearsay.jsx";
 import { LearnedStrip } from "./LearnedStrip.jsx";
+import { AgentActivity } from "./AgentActivity.jsx";
 import { AgentOthersTab } from "./AgentOthers.jsx";
 import { CONNECT_COPY, CONNECT_FORGET_COMMAND, CONNECT_ROUTES, PairingStep, RestartLine, connectCopyOf, connectsVia } from "./ConnectAgent.jsx";
 import { AgentLook } from "./LookPicture.jsx";
@@ -814,7 +815,7 @@ function AgentDetail({ agent }) {
   const seenNews = waitingSeen(actions, agent.id, news);
   // The memory tab is for a live Agent: one deleted while it is open falls back to the profile, as a tab not offered does (so does 「别人」).
   const tab =
-    (nav.agentTab === "memory" && !live) || (nav.agentTab === "others" && !othersOn) || (nav.agentTab === "waiting" && !waitingOn) ? "profile" : (nav.agentTab ?? "profile");
+    ((nav.agentTab === "memory" || nav.agentTab === "activity") && !live) || (nav.agentTab === "others" && !othersOn) || (nav.agentTab === "waiting" && !waitingOn) ? "profile" : (nav.agentTab ?? "profile");
   const note = nav.agentNote?.agentId === agent.id ? nav.agentNote.text : null;
   const listShown = tab === "waiting" && waitingOn;
   useEffect(() => {
@@ -891,7 +892,7 @@ function AgentDetail({ agent }) {
             options={[
               ["profile", "资料"],
               ["convs", "参与的会话"],
-              ...(live ? [["memory", "记忆宫殿"]] : []),
+              ...(live ? [["activity", "最近做了什么"], ["memory", "记忆宫殿"]] : []),
               ...(othersOn ? [["others", "别人"]] : []),
               ...(waitingOn ? [["waiting", waitingLabel]] : []),
             ]}
@@ -945,6 +946,7 @@ function AgentDetail({ agent }) {
               </>
             )}
             {tab === "convs" && <Conversations agent={agent} />}
+            {tab === "activity" && live && <AgentActivity key={agent.id} agent={agent} />}
             {tab === "memory" && live && <AgentMemory agent={agent} />}
             {tab === "others" && othersOn && <AgentOthersTab key={agent.id} agent={agent} />}
             {tab === "waiting" && waitingOn && <WaitingList key={agent.id} agent={agent} />}

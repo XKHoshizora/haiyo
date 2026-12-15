@@ -1,3 +1,4 @@
+import { noActivity } from "./helpers/no-activity.ts";
 import { describe, expect, test } from "vitest";
 import { postAsAgent, type StepPost } from "../src/agents/conversation.ts";
 import { createAgentPort } from "../src/agents/port-impl.ts";
@@ -192,6 +193,7 @@ describe("R2 (D5): X's step input — the listed set, released instructions, the
     for (const t of Object.values(ALWAYS)) expect(request).toContain(t.slice(-6));
     for (const t of Object.values(NEVER)) expect(request).not.toContain(t.slice(-6));
     expect(JSON.stringify(r.gateway.calls[0]!.messages)).toContain(STEP_TURN);
+    noActivity(r.gateway.calls[0]!);
     expect(await xMessages(st.s, st.x)).toEqual([ALWAYS.opening, "好的，我问问主人几点合适。"]);
   });
 });

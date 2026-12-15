@@ -231,6 +231,8 @@ export const addMemoryNote = (body) => request("POST", "/api/memory/notes", body
 /** patch: {text?, vault?} → Note */
 export const patchMemoryNote = (noteId, patch) => request("PATCH", `/api/memory/notes/${seg(noteId)}`, patch);
 export const deleteMemoryNote = (noteId) => request("DELETE", `/api/memory/notes/${seg(noteId)}`);
+/** → {items, next}. The cursor is opaque and belongs to this Agent's list. */
+export const getAgentActivity = (agentId, before) => request("GET", withQuery(`/api/agents/${seg(agentId)}/activity`, { before }));
 /** → {notes, used, limit, hearsay: [{id, text, speakerName, speakerHandle: string | null, group: {id, title} | null, saidAt}], hearsayUsed, hearsayLimit} */
 export const getAgentMemory = (agentId) => request("GET", `/api/agents/${seg(agentId)}/memory`);
 /** 最近学到的 → {items: [{kind, noteId, text, vault, how: "add" | "replace" | "manual", at, changeId: string | null}], week, keepDays} */

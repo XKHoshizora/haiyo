@@ -1,3 +1,4 @@
+import { noActivity } from "./helpers/no-activity.ts";
 import pg from "pg";
 import { describe, expect, it } from "vitest";
 import { createAgentPort } from "../src/agents/port-impl.ts";
@@ -75,6 +76,7 @@ describe("Y's answer", () => {
     r.gateway.reply("周六可以。");
     expect(await r.worker.runOnce()).toBe(true);
     expect(r.gateway.calls[0]!.tools?.map((t) => t.name)).toEqual([SEARCH_MESSAGES, CURRENT_TIME]);
+    noActivity(r.gateway.calls[0]!);
     expect(r.gateway.calls[0]!.system).not.toContain("read_file");
     // ... nor in the tools' own descriptions (fix round 2, review finding 7: the search's said "可以用 read_file 读").
     expect(JSON.stringify(r.gateway.calls[0]!.tools)).not.toContain("read_file");

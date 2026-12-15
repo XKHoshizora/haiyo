@@ -1,3 +1,4 @@
+import { noActivity } from "./helpers/no-activity.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAgentPort, recoverRuns, type DbAgentPort } from "../src/agents/port-impl.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
@@ -146,6 +147,7 @@ describe("the opening's request", () => {
     await say(g, a.id, { text: "CANARY_GROUP 群里说的" });
     await instruct(e, "去跟对方说一声，我们周六见。");
     const call = await runOpening(r);
+    noActivity(call);
     const all = sent(call);
     for (const canary of ["CANARY_YINTRO", "CANARY_YPERSONA", "CANARY_UNLISTED", "CANARY_VAULT", "CANARY_HEARSAY", "CANARY_SUMMARY", "CANARY_WEB", "CANARY_EXCERPT", "CANARY_TOLD", "CANARY_REPORT", "CANARY_FOUND", "CANARY_FILE", "CANARY_GROUP"]) {
       expect([canary, all.includes(canary)]).toEqual([canary, false]);

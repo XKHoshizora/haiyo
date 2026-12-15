@@ -143,7 +143,7 @@ describe("what a reply offered tools is told", () => {
     gateway.reply("你好。");
     expect(await toolWorker().runOnce()).toBe(true);
     const offered = gateway.calls.at(-1)!;
-    expect(offered.tools?.map((t) => t.name)).toEqual([SEARCH_MESSAGES, CURRENT_TIME, READ_FILE, SEND_FILE]);
+    expect(offered.tools?.map((t) => t.name)).toEqual([SEARCH_MESSAGES, CURRENT_TIME, READ_FILE, SEND_FILE, "my_activity"]);
     expect(offered.system).toContain(toolsPassage("own"));
     expect(offered.system).not.toContain(NO_TOOLS);
     // The text it would be sent without them, for when they are not sent.

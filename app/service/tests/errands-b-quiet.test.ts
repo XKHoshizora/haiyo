@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync } from "node:fs";
 import pg from "pg";
 import { describe, expect, it } from "vitest";
+import { recentSql } from "../src/agents/activity.ts";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { interruptRuns } from "../src/agents/runs.ts";
 import { lockAgent } from "../src/agents/store.ts";
@@ -279,6 +280,9 @@ const DISABLE_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: s
   ["then null when e.end_cause = ? then ? when e.end_reason = ? then case", "then null when e.end_reason = ? then case", "B3: a person card's close reads the operator's end (errands/store.ts `personCloseSql`)"],
 ];
 const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
+  // The owner read projects the last few doings too. Like the remarks in that same read below, no extra
+  // statement or lock. Keep the measured fingerprints and counts for all eight scenarios unchanged.
+  [shapeOf(recentSql("$4", "$2")), "", "what the Agent did: one column on the owner's existing read"],
   // A group's first words release the maker's delayed opening in the insert itself. Neither
   // change matches a row in these scenarios. Pin the exact clauses independently of the
   // helpers: a further write here, or another exemption from the minute, must fail again.

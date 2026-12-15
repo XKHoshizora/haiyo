@@ -1567,6 +1567,9 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
         text: commonErrorText,
       }),
     /** → value: the room (`memoryRoomOf`), or null when the answer was not one. */
+    loadAgentActivity: (agentId, before) =>
+      attempt(() => api.getAgentActivity(agentId, before), { text: commonErrorText }),
+
     loadMemoryRoom: (agentId) =>
       attempt(() => (agentId ? api.getAgentMemory(agentId) : api.listMemoryNotes()), { map: memoryRoomOf, text: commonErrorText }),
     /** body: {text, vault?} → value: the note. 409 room_full, 422 note_refused. */

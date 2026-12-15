@@ -1,3 +1,4 @@
+import { noActivity } from "./helpers/no-activity.ts";
 import { describe, expect, it } from "vitest";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -78,6 +79,7 @@ describe("the hello: one explicit opener a revision", () => {
     expect(await app.agentWorker.runOnce()).toBe(true);
     expect(gateway.calls).toHaveLength(calls + 1);
     const call = gateway.calls.at(-1)!;
+    noActivity(call);
     // Whom it talks with, as itself; both owners read; nothing is promised for the owner; the persona whole.
     expect(call.system).toContain("朵朵");
     expect(call.system).toContain("团子");

@@ -1,3 +1,4 @@
+import { noActivity } from "./helpers/no-activity.ts";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAgentPort } from "../src/agents/port-impl.ts";
@@ -158,6 +159,7 @@ describe("a tool call in a social run names only that conversation", () => {
     gateway.reply("好。");
     expect(await toolWorker().runOnce()).toBe(true);
     const call = gateway.calls.at(-1)!;
+    noActivity(call);
     expect(call.tools?.map((t) => t.name)).toEqual(["search_messages", "current_time", "read_file", "send_file"]);
     expect(call.tools).toEqual([...toolSpecs({ place: "social" }), sendFileSpec]);
     expect(JSON.stringify(call.tools)).not.toContain("群");

@@ -60,7 +60,9 @@ export const EXCERPT_SNIPPET_MAX_WEIGHT = 40;
  * character of the content — and counted apart from the step-1 caps as well (what one message carries bounds the files; `CALLS_MAX`
  * the calls kept).
  */
-export const REPLAY_TOOLS: readonly string[] = [SEARCH_WEB, SEARCH_MESSAGES, CURRENT_TIME, ASK_AGENT, SEND_FILE];
+// Kept here as a literal like the wire name: replay must not load the activity reader (it imports message reads).
+const MY_ACTIVITY = "my_activity";
+export const REPLAY_TOOLS: readonly string[] = [SEARCH_WEB, SEARCH_MESSAGES, CURRENT_TIME, ASK_AGENT, SEND_FILE, MY_ACTIVITY];
 
 /**
  * Errands (B11; v2 §3.5): what a replayed `ask_agent` result holds. Of the thread's latest call in the 2 newest replies that hold one
@@ -169,14 +171,18 @@ const INPUT_KEYS: Readonly<Record<string, readonly string[]>> = {
   [SEARCH_WEB]: ["query"],
   [SEARCH_MESSAGES]: ["query", "from", "before", "after"],
   [CURRENT_TIME]: [],
+  [MY_ACTIVITY]: [],
   [ASK_AGENT]: [],
   [SEND_FILE]: ["name", "content"],
 };
 /** The tools whose calls take no input (a refused one replays as `{}`, not as a redacted query). */
-const NO_INPUT: ReadonlySet<string> = new Set([CURRENT_TIME, ASK_AGENT]);
+const NO_INPUT: ReadonlySet<string> = new Set([CURRENT_TIME, ASK_AGENT, MY_ACTIVITY]);
 /** Of a list of calls, how many are `ask_agent`'s and how many count against the step-1 caps. */
 const asksIn = (calls: ReadonlyArray<{ name: string }>): number => calls.filter((c) => c.name === ASK_AGENT).length;
-/** Of a list of calls, how many are `send_file`'s: counted apart from the step-1 caps too. */
+/** The history lookup, like a sent file, consumes the common cap only. A clock or search beside it
+ * still gets its own trace even if all the configured search and clock calls were made. */
+const lookupsIn = (calls: ReadonlyArray<{ name: string }>): number => calls.filter((c) => c.name === MY_ACTIVITY).length;
+
 const sendsIn = (calls: ReadonlyArray<{ name: string }>): number => calls.filter((c) => c.name === SEND_FILE).length;
 
 /**
@@ -240,7 +246,7 @@ function keptInput(name: string, input: unknown, refs: RunRefs | null): Record<s
 export function storedToolCalls(trace: readonly ToolTrace[], refs: RunRefs | null, maxCalls: number): StoredToolCall[] | null {
   const asks = asksIn(trace);
   // (`send_file` calls count against no step-1 cap; with them the calls kept are still at most `CALLS_MAX`.)
-  const capped = trace.length - asks - sendsIn(trace);
+  const capped = trace.length - asks - sendsIn(trace) - lookupsIn(trace);
   if (trace.length === 0 || asks > 1 || capped > Math.min(maxCalls, CALLS_MAX) || trace.length - asks > CALLS_MAX || !trace.every((c) => REPLAY_TOOLS.includes(c.name))) return null;
   if (!trace.every((c, i) => Number.isSafeInteger(c.round) && c.round >= 1 && c.round <= ROUNDS_MAX && (i === 0 || c.round >= trace[i - 1]!.round))) return null;
   return trace.map((c): StoredToolCall => {
@@ -403,6 +409,7 @@ function resultOf(c: StoredToolCall, facts: ReplayFacts, real: boolean): unknown
     return { results_returned_then: returned, text_kept_here: false, note: WEB_NOTE, sites: sitesOf(c.pages ?? [], facts), date: facts.day };
   }
   if (c.name === SEARCH_MESSAGES) return { messages_found_then: c.found ?? 0, text_kept_here: false, note: MESSAGES_NOTE, date: facts.day };
+  if (c.name === MY_ACTIVITY) return { text_kept_here: false, note: "当时查过自己做过的事，详情需要重新查。", date: facts.day };
   if (c.name === ASK_AGENT) return askResultOf(facts.asked, facts.day);
   if (c.name === SEND_FILE) return { text_kept_here: false, note: FILE_SENT_NOTE, date: facts.day };
   return { note: TIME_NOTE, date: facts.day };
@@ -417,7 +424,7 @@ function resultOf(c: StoredToolCall, facts: ReplayFacts, real: boolean): unknown
  */
 export function replayOf(toolCalls: unknown, facts: ReplayFacts, offered: ReadonlySet<string>, maxCalls: number, real = false): ReplayRound[] | null {
   const calls = toolCallsOf(toolCalls);
-  if (calls === null || calls.length - asksIn(calls) - sendsIn(calls) > maxCalls || !calls.every((c) => offered.has(c.name))) return null;
+  if (calls === null || calls.length - asksIn(calls) - sendsIn(calls) - lookupsIn(calls) > maxCalls || !calls.every((c) => offered.has(c.name))) return null;
   const rounds: ReplayRound[] = [];
   let round = 0;
   for (const [index, c] of calls.entries()) {

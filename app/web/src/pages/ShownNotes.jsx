@@ -32,7 +32,7 @@ const memoryPageOf = (kind, agentId) =>
     ? { href: "/settings/memory", patch: { section: "settings", settingsPage: "memory", pane: "main" } }
     : { href: `/agents/${agentId}`, patch: { section: "agents", agentId, agentView: "detail", agentTab: "memory", pane: "main" } };
 
-function MemoryLink({ kind, agentId, children }) {
+export function MemoryLink({ kind, agentId, children }) {
   const { dispatch } = useStore();
   const page = memoryPageOf(kind, agentId);
   const open = (event) => {
