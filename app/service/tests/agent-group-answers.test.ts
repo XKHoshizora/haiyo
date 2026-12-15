@@ -8,7 +8,7 @@ import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 
-const observed: Array<{ candidates: number; would_speak: number; closing: boolean; dropped: number }> = [];
+const observed: Array<Record<string, unknown>> = [];
 const judge = scriptedJudge();
 const gateway = scriptedGateway();
 const { app, db } = useApp({
@@ -19,10 +19,21 @@ const { app, db } = useApp({
   models: gateway, judge, agentWorker: false, tools: true,
   logStream: { write(line) {
     const e = JSON.parse(line);
-    if (e.metric === "group_talk_observed") observed.push({ candidates: e.candidates, would_speak: e.would_speak, closing: e.closing, dropped: e.dropped });
+    if (e.metric === "group_talk_observed") observed.push(e);
   } },
   webEngine: { name: "fake", async searchWeb() { return { results: [] }; } },
 });
+
+// Picking out the counts at the stream would hide a copy of the conversation or the judge's
+// question alongside them. Check every key on the wire and the logger's one fixed line first.
+function observation(at: number, dropsOnly = false) {
+  expect(observed.length - at).toBe(1);
+  const event = observed[at]!;
+  const counts = dropsOnly ? ["dropped"] : ["candidates", "would_speak", "closing", "dropped"];
+  expect(Object.keys(event).sort()).toEqual(["level", "time", "pid", "hostname", "msg", "metric", ...counts].sort());
+  expect(event.msg === "possible replies to an Agent").toBe(true);
+  return Object.fromEntries(counts.map((key) => [key, event[key]]));
+}
 
 let n = 0;
 async function makeGroup(size: number, twins = false) {
@@ -86,7 +97,7 @@ it.each([true, false])("the second Agent answers only if there is still somethin
   expect(JSON.stringify({ ...check.questions[0], key: measured.key }) === JSON.stringify(measured)).toBe(true);
   expect(JSON.stringify({ ...state, earlier: [] }) === initial.state).toBe(true);
   expect(state.earlier.length === 1 && state.earlier[0].kind === "Agent" && state.earlier[0].who === members[0]!.name && state.earlier[0].text === reply).toBe(true);
-  expect(observed.slice(at)).toEqual([{ candidates: 1, would_speak: 0, closing: true, dropped: Number(complete) }]);
+  expect(observation(at)).toEqual({ candidates: 1, would_speak: 0, closing: true, dropped: Number(complete) });
   if (!complete) await answer(id, ids[1]!);
   expect(await app.friends.tick()).toBe(0);
   const runs = await db.query(
@@ -124,8 +135,10 @@ it.each(["off", "on"] as const)("a waiting answer to another Agent can fall away
     await answer(id, ids[0]!, question);
     expect(await waiting(id)).toEqual(ids.slice(1));
     const before = judge.calls.length;
+    const at = observed.length;
     judge.answer(() => ({ closing: 1, "addressed_*": 0, "adds_*": 0.94 }));
     await answer(id, ids[1]!);
+    expect(observation(at, true)).toEqual({ dropped: 1 });
     expect(await app.friends.tick()).toBe(0);
     const checks = judge.calls.slice(before).filter((r) => r.questions.length === 1 && r.questions[0]!.key.startsWith("adds_"));
     expect(checks.length).toBe(1);
@@ -138,13 +151,86 @@ it.each(["off", "on"] as const)("a waiting answer to another Agent can fall away
   }
 });
 
+// Only the second Agent knows the discount. Asking the third before that answer would get
+// a perfectly good no, and lose the one answer that needs both of the others to work it out.
+it("the third Agent gets to hear the discount before deciding whether to give the final price", async () => {
+  const { id, owner, ids, members } = await makeGroup(3);
+  const question = "大家算一下最后要付多少钱？";
+  const base = "原价一百元。", discount = "打八折。";
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 1, "adds_*": 0 }));
+  await say(owner, id, question);
+  const before = judge.calls.length;
+  judge.answer((state) => {
+    const { x, earlier } = JSON.parse(state);
+    return { closing: 0, "addressed_*": 0, "adds_*": 0, adds_waiting: Number(x === members[1]!.name || earlier.length === 2) };
+  });
+  const checks = () => judge.calls.slice(before).filter((r) => r.questions[0]!.key === "adds_waiting");
+  await answer(id, ids[0]!, base);
+  expect(checks().length).toBe(1);
+  expect(JSON.parse(checks()[0]!.state).x === members[1]!.name).toBe(true);
+  expect(await waiting(id)).toEqual(ids.slice(1));
+  await answer(id, ids[1]!, discount);
+  expect(checks().length).toBe(2);
+  const state = JSON.parse(checks()[1]!.state);
+  expect(state.x === members[2]!.name && state.latest.text === question).toBe(true);
+  expect(state.earlier.length === 2 && state.earlier[0].text === base && state.earlier[1].text === discount).toBe(true);
+  await answer(id, ids[2]!, "最后付八十元。");
+  expect(await app.friends.tick()).toBe(0);
+});
+
+// A second call would succeed, but it would judge only the person's question. A no there
+// tells us nothing about the question the first Agent may just have asked the second.
+it.each(["failed", "partial"])("the next Agent still answers when the judgement about being addressed is missing (%s)", async (why) => {
+  const { id, owner, ids, members } = await makeGroup(2);
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 1, "adds_*": 0 }));
+  await say(owner, id, "大家算一下最后要付多少钱？");
+  const before = judge.calls.length;
+  judge.answer((_, questions) => {
+    if (why === "failed" && questions[0]!.key !== "adds_waiting") return new Error("down");
+    return { closing: 0, adds_0: 0, adds_waiting: 0 };
+  });
+  await answer(id, ids[0]!, `一百元。${members[1]!.name}，还能打折吗？`);
+  expect(judge.calls.length - before).toBe(1);
+  expect(await waiting(id)).toEqual([ids[1]]);
+  judge.answer(() => ({ closing: 1, "addressed_*": 0, "adds_*": 0 }));
+  await answer(id, ids[1]!);
+  expect(await app.friends.tick()).toBe(0);
+});
+
 it("when the second Agent has nothing left to say the third can still answer the original question", async () => {
   const { id, owner, ids, members } = await makeGroup(3);
   judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 1, "adds_*": 0 }));
   await say(owner, id, "大家有什么想法？");
+  const before = judge.calls.length;
   judge.answer((state) => ({ closing: 1, "addressed_*": 0, "adds_*": Number(JSON.parse(state).x === members[2]!.name) }));
   await answer(id, ids[0]!);
+  const checks = judge.calls.slice(before).filter((r) => r.questions[0]!.key === "adds_waiting");
+  expect(checks.length).toBe(2);
+  expect(checks.every((r, i) => JSON.parse(r.state).x === members[i + 1]!.name)).toBe(true);
   expect(await waiting(id)).toEqual([ids[2]]);
+  await answer(id, ids[2]!);
+  expect(await app.friends.tick()).toBe(0);
+});
+
+// The first check fits and says no. Whether the third Agent's own judgement was lost or
+// the day ran out just then, keep that place without undoing the no we already paid for.
+it.each(["missing", "refused"])("only the second place falls away when the third cannot be checked (%s)", async (why) => {
+  const { id, owner, ids } = await makeGroup(3);
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 1, "adds_*": 0 }));
+  await say(owner, id, "大家算一下最后要付多少钱？");
+  const friends = app.deps.config.friends;
+  const limit = friends.judgePerOwnerDay;
+  const before = judge.calls.length;
+  try {
+    if (why === "refused") friends.judgePerOwnerDay = 6;
+    judge.answer((_, questions) => why === "missing" && questions[0]!.key === "addressed_1"
+      ? new Error("down") : { closing: 0, "addressed_*": 0, "adds_*": 0 });
+    await answer(id, ids[0]!);
+    expect(judge.calls.length - before).toBe(3);
+    expect(await waiting(id)).toEqual([ids[2]]);
+  } finally {
+    friends.judgePerOwnerDay = limit;
+  }
   await answer(id, ids[2]!);
   expect(await app.friends.tick()).toBe(0);
 });
@@ -254,6 +340,7 @@ it("an answer asking the third member puts that member next and a later question
   const before = judge.calls.length;
   await answer(id, ids[0]!, `@${members[2]!.handle} 你觉得呢？`);
   expect(judge.calls[before]!.questions[0]!.instructions.includes(members[2]!.name)).toBe(true);
+  expect(judge.calls.slice(before).filter((r) => r.questions[0]!.key === "adds_waiting").length).toBe(0);
   expect(await waiting(id)).toEqual([ids[2], ids[1]]);
   judge.answer(() => ({ closing: 0, "adds_*": 0, adds_waiting: 1, "addressed_*": 0 }));
   await answer(id, ids[2]!);
@@ -474,6 +561,6 @@ it("without web access a reply to the owner has just the clock and observation s
   const reply = gateway.calls.at(-1)!;
   expect(reply.tools?.map((t) => t.name)).toEqual(["current_time"]);
   expect(reply.system.includes("current_time") && !reply.system.includes("search_web")).toBe(true);
-  expect(observed.slice(before)).toEqual([{ candidates: 1, would_speak: 1, closing: false, dropped: 0 }]);
+  expect(observation(before)).toEqual({ candidates: 1, would_speak: 1, closing: false, dropped: 0 });
   expect(await app.friends.tick()).toBe(0);
 });
