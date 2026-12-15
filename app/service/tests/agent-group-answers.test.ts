@@ -76,9 +76,7 @@ it.each([true, false])("the second Agent answers only if there is still somethin
   const measured = initial.questions.find((q) => q.key.startsWith("adds_"))!;
   const at = observed.length;
   const addsAt = app.deps.config.friends.groupAddsAt;
-  judge.answer((_state, questions) => questions.length === 1
-    ? { "adds_*": complete ? addsAt - 0.001 : addsAt }
-    : { closing: 1, "addressed_*": 0, "adds_*": Number(complete) });
+  judge.answer(() => ({ closing: 1, "addressed_*": 0, "adds_*": Number(complete), adds_waiting: complete ? addsAt - 0.001 : addsAt }));
   await answer(id, ids[0]!, reply);
   expect((await waiting(id)).length).toBe(Number(!complete));
   const checks = judge.calls.slice(before + 2).filter((r) => r.questions.length === 1);
@@ -151,6 +149,35 @@ it("when the second Agent has nothing left to say the third can still answer the
   expect(await app.friends.tick()).toBe(0);
 });
 
+// Filling the window with later replies must not turn one of those replies into the question.
+// The last Agent could add something after the first reply, but the second has now said it.
+it("the original question stays apart when two later answers fill the judge's whole window", async () => {
+  const { id, owner, ids } = await makeGroup(3);
+  const limits = app.deps.config.proactive;
+  const { transcriptMessages, transcriptChars } = limits;
+  limits.transcriptMessages = 2;
+  limits.transcriptChars = 4;
+  try {
+    const question = "去哪里，几点见？";
+    judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 1, "adds_*": 0 }));
+    await say(owner, id, question);
+    judge.answer(() => ({ closing: 1, "addressed_*": 0, "adds_*": 0, adds_waiting: 1 }));
+    await answer(id, ids[0]!, "公园门口见。");
+    const before = judge.calls.length;
+    judge.answer(() => ({ closing: 1, "addressed_*": 0, "adds_*": 0 }));
+    await answer(id, ids[1]!, "下午三点见。");
+    expect(await app.friends.tick()).toBe(0);
+    const checks = judge.calls.slice(before).filter((r) => r.questions.length === 1);
+    expect(checks.length).toBe(1);
+    const state = JSON.parse(checks[0]!.state);
+    expect(state.latest.text === question).toBe(true);
+    expect(state.earlier.length === 2 && state.earlier[0].text === "公园门口" && state.earlier[1].text === "下午三点").toBe(true);
+  } finally {
+    limits.transcriptMessages = transcriptMessages;
+    limits.transcriptChars = transcriptChars;
+  }
+});
+
 // Hold only the extra question. A new line must take the conversation lock and replace the list
 // while that call is still out. Use the very same second Agent so a stale removal by id would show.
 it("a person writing during the second Agent's check gives that Agent a new place the old no cannot take away", async () => {
@@ -175,7 +202,8 @@ it("a person writing during the second Agent's check gives that Agent a new plac
     expect(await app.agentWorker.runOnce()).toBe(true);
     await vi.waitFor(() => expect(checking).toBe(true));
     expect(await app.friends.tick()).toBe(0);
-    judge.answer(() => ({ hush: 0, closing: 0, addressed_1: 1, "addressed_*": 0, "adds_*": 0 }));
+    // The second Agent is now the quietest and comes first among the new candidates.
+    judge.answer(() => ({ hush: 0, closing: 0, addressed_0: 1, "addressed_*": 0, "adds_*": 0 }));
     const next = await api(app, owner, "POST", `/api/conversations/${id}/messages`, { text: "再问一件事。", clientTxn: `group${++n}` });
     expect(next.status).toBe(201);
     release();
