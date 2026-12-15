@@ -1277,6 +1277,13 @@ html[data-kbd="3"] .composer { flex-shrink: 1; min-height: 0; overflow-y: auto; 
 @media (hover: hover) { .composer-resize:hover::after { opacity: .65; } }
 .composer-tools { display: flex; align-items: center; gap: 6px; min-height: 30px; }
 .composer-tools > .icon-btn, .composer-tools .menu-anchor > .icon-btn { width: 30px; height: 30px; }
+/* On a touch screen (or a narrow page) the tools keep their drawn 30px but reach 44px: an invisible ring each, and 14px between them so that the
+   rings meet without overlapping. (The box below is later in the page and positioned: where a ring passes over its edge, the box takes the press.) */
+@media (pointer: coarse), (max-width: 480px) {
+  .composer-tools { gap: 14px; }
+  .composer-tools > .icon-btn, .composer-tools .menu-anchor > .icon-btn { position: relative; }
+  .composer-tools > .icon-btn::after, .composer-tools .menu-anchor > .icon-btn::after { content: ""; position: absolute; inset: -7px; }
+}
 .composer-row { display: flex; gap: 10px; align-items: flex-end; margin-top: 3px; }
 .composer-input { position: relative; flex: 1; min-width: 0; }
 /* The box and, behind it, the layer that draws its tags (Composer.jsx) lay their text out alike: the same type, padding,
@@ -1375,6 +1382,8 @@ html[data-kbd="3"] .mention-picker { width: min(340px, var(--above-width, 100%))
 /* ───────── pages (profile, contacts, agents, settings) */
 .page { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 12px 26px 0; }
 .back { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; padding: 6px 8px 6px 0; font-size: 15px; }
+/* (A page's 返回 is a 44px target for a finger: 35px drawn otherwise.) */
+@media (pointer: coarse), (max-width: 480px) { .back { min-height: 44px; } }
 @media (hover: hover) { .back:hover { color: var(--purple-dark); } }
 .profile-head { display: flex; align-items: center; gap: 22px; padding: 10px 0 14px; flex-wrap: wrap; }
 .profile-head h2 { font-size: 24px; font-weight: 700; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -1630,6 +1639,8 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 }
 .modal-head { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; padding: 14px 14px 8px 22px; }
 .modal-head .icon-btn { flex: none; }
+/* (A dialog's × is a 44px target for a finger, the head no taller for it.) */
+@media (pointer: coarse), (max-width: 480px) { .modal-head .icon-btn { width: 44px; height: 44px; margin: -3px -3px -3px 0; } }
 .modal-head h2 { font-size: 19px; font-weight: 700; }
 .modal-body { min-height: 0; padding: 4px 22px 14px; overflow-y: auto; overscroll-behavior: contain; font-size: 15px; }
 /* A second list in a dialog (添加成员: 我的 Agent under the friends). */
@@ -1894,4 +1905,4 @@ button.viewer-original-btn { background: none; }
 .group-picture .avatar-fallback img { border-radius: 50%; }
 
 /* A touch screen or a narrow one: the buttons of a dialog's foot, of a panel's action stack, of a notice, of the persona card and of the blocks page's rows, and a dialog form's own button (the add dialog's 查找), are 44px targets (shared; first asked by Agent social's screens). */
-@media (pointer: coarse), (max-width: 480px) { .modal-foot .btn, .stack-actions .btn, .notice .btn, .modal-body form > .btn, .persona-card .card-actions .btn, .blocks-rows .member-actions .btn { min-height: 44px; } }
+@media (pointer: coarse), (max-width: 480px) { .modal-foot .btn, .stack-actions .btn, .notice .btn, .modal-body form > .btn, .persona-card .card-actions .btn, .member-actions .btn { min-height: 44px; } }
