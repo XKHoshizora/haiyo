@@ -16,5 +16,6 @@ export interface Sniffed {
 export async function sniff(head: Buffer): Promise<Sniffed> {
   const found = await fileTypeFromBuffer(head);
   if (!found) return { mime: "application/octet-stream", inline: false };
-  return { mime: found.mime, inline: INLINE_MIMES.has(found.mime) };
+  // Only the brand read by the sniffer earns this spelling. An extension cannot turn a video into audio.
+  return { mime: found.mime === "audio/x-m4a" ? "audio/mp4" : found.mime, inline: INLINE_MIMES.has(found.mime) };
 }

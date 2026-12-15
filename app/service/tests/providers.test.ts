@@ -754,6 +754,17 @@ describe("listing the provider's models", () => {
     expect(await api(app, owner, "GET", "/api/providers")).toEqual(before);
   });
 
+  it("neither a saved nor a freshly listed model on Messages promises audio", async () => {
+    const owner = await signUp(app, "audio");
+    const name = pick("hears", (e) => e.chat && e.audioIn === true).id;
+    const p = await mustCreate(owner, { baseUrl: stub.baseUrl(), protocol: "anthropic", models: [{ name }] });
+    stub.answer(() => ({ status: 200, body: JSON.stringify({ data: [{ id: name }] }) }));
+    const list = await api(app, owner, "POST", `/api/providers/${p.id}/models/list`);
+    expect(list.json.listed.length).toBe(1);
+    expect(list.json.listed[0]).not.toHaveProperty("audioIn");
+    expect(p.models[0]).not.toHaveProperty("audioIn");
+  });
+
   it("a listed model the catalogue knows comes with its abilities — reportedTools, and what else it takes and answers with — only as true; an unknown name with none", async () => {
     const owner = await signUp(app, "abel");
     const p = await mustCreate(owner, { baseUrl: stub.baseUrl() });

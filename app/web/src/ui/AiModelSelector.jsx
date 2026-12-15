@@ -15,6 +15,19 @@ import { AiModelSelector } from "../vendor/hoshizora-design/ai-model-selector.mj
 import { composing } from "./keys.js";
 
 /**
+ * Keep the very id the selector closes over for a press. Only modelRow sees both the model
+ * and its freshly appended option, including a disabled one (which is absent from list.rows).
+ * After a search neither the displayed words nor the position identifies that option. Do this
+ * in the wrapper so the owner's selector stays byte for byte the one we received.
+ */
+class SelectorWithRowIds extends AiModelSelector {
+  modelRow(list, model) {
+    super.modelRow(list, model);
+    list.el.lastElementChild.dataset.modelId = model.id;
+  }
+}
+
+/**
  * - `options`: the component's own (models, providers, value, effort, labels, disabled, variant…), data only — `update` is told only
  *   those that changed.
  * - `onValueChange(id, model, effort)`, `onEffortChange(value)`, `onOpenChange(open)`: what the person does (never what `update` does).
@@ -53,7 +66,7 @@ export function ModelSelector({ options, trigger = {}, text = null, decorate = n
 
   useLayoutEffect(() => {
     const root = host.current;
-    const selector = new AiModelSelector(root, {
+    const selector = new SelectorWithRowIds(root, {
       ...latest.current.options,
       onValueChange: (id, model, effort) => {
         latest.current.onValueChange?.(id, model, effort);

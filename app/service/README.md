@@ -3453,7 +3453,8 @@ whether that address is its own (`override`).
   what the catalogue knows the model to take (audio, video) and answer with (images, video, audio), each present only
   as `true` and only for a model the catalogue knows itself (`modelHints`; nothing is guessed from a name's wording).
   Read when the provider is shown, not stored — nothing of them is ever stored, which is why they need no `reported`
-  twin. Nothing is done with them yet beyond showing them.
+  twin. For `audioIn` the selected interface and a refusal learned for this particular upstream model also count
+  (`src/models/audio.ts`). Both a fresh listing and a saved provider use this same decision for 听语音.
 
 **Interfaces** (`src/providers/interfaces.ts`; design `docs/design/2026-12-04-provider-endpoints.md`). One provider can
 serve several interfaces: `openai_chat` (OpenAI Chat Completions), `openai_responses` (OpenAI Responses), `anthropic`
@@ -3786,7 +3787,7 @@ speech, image or video model…).
   `reasoningLevels` the levels of the model's `effort` option in its lab's own entry, among ours (absent when the lab
   turns thinking on and off or sets a token budget instead: then every level is right); and six abilities, each present
   only as `true` (absent: no, or the catalogue does not say): `reportedTools` (the catalogue's `tool_call`: its replies
-  can call tools), `audioIn` and `videoIn` (audio, video among what it takes), `imageOut`, `videoOut` and `audioOut`
+  can call tools), `audioIn` (can hear on this route), `videoIn` (takes video), `imageOut`, `videoOut` and `audioOut`
   (images, video, audio among what it answers with). **These six and `reasoningLevels` are answered only for the model
   itself** — the name as it is, or without its `-latest` and date — never for a name that merely starts with an id:
   `o1-mini` is not given `o1`'s (neither its tools nor its levels), a relay's `gpt-4-all` not `gpt-4`'s,
@@ -4108,7 +4109,8 @@ gets. → 200 `{"siteModels": [{"id", "label", "tier": "free" | "paid", "vision"
   ones taken off the shelf there. `id` is what an Agent's
   `{"source": "site", "id"}` names; `reasoning` the levels the model takes besides `none`, which every model takes (an
   empty list: `none` only); `tools` whether its replies may be offered tools (its configuration's `tools`, true unless
-  the operator said false); `audioIn`, `videoIn`, `imageOut`, `videoOut`, `audioOut`: what the model catalogue (Model
+  the operator said false). `audioIn` is present only as `true` for a route that can hear, always by the upstream
+  model, never the site's display id. `videoIn`, `imageOut`, `videoOut`, `audioOut`: what the model catalogue (Model
   providers, From the catalogue) knows the model to take and answer with, each present only as `true` — looked up by the
   name the model is called by when the catalogue knows that name, else by its `id`, in both cases only when that is a
   catalogue model itself (never a name that merely starts with one), else absent (`vision`, `pdf`, `reasoning` and
@@ -7018,7 +7020,7 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
 - Attachments, read only through the download's own permission with the Agent as reader, and only after their stored
   size passed the limit: a PNG, JPEG or WebP image (what all four protocols take) of at most 5 MB as the image when the
   model sees images, else `[图片：name]` (a GIF always; at most 10 images a call, the newest); a PDF of at most 10 MB as the file when the model reads PDFs,
-  else `[文件：name]`; any other file as `[文件：name]` followed by its text when its bytes are text — valid UTF-8, no
+  else `[文件：name]`; audio as below, any other file as `[文件：name]` followed by its text when its bytes are text — valid UTF-8, no
   NUL, at most 1 in 100 characters a control character other than tab, line breaks and form feed; decided by the bytes,
   not the name or type — at most 100 000 characters a file and 200 000 a call (newest first), cut with `…（已截断）`, a
   byte-order mark dropped and what message text may not hold removed (bidi controls, control characters); else
@@ -7034,6 +7036,23 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   failed and none of this reply's has succeeded (a missing blob counts as an answer of the store) is the store down: the
   run fails `busy`, as it does when reading takes longer than `AGENT_RUN_TIMEOUT_MS`; once one read has succeeded, every
   later failure is shown by its name (`tests/runs-faults.test.ts`).
+- Audio goes only with the owner's addressed turn in their own conversation, including that reply's tool rounds.
+  The label alone stays in history. A group, friend, visitor, errand or external Agent gets the label alone too.
+  Duration comes from the permitted bytes at reply time (`src/attachments/audio.ts`). WAV, MP3, M4A and Ogg
+  share the call's 20 MiB. Before a recording is read, each binary part counts at its padded base64 size.
+  Before a call carrying audio leaves, its whole encoded JSON must fit the same ceiling, including tools
+  and earlier rounds. Otherwise the recording stays a label and the sender gets `audio_size`.
+  The coverage line can give `no_audio`, `audio_format`, `audio_size`, `audio_length`
+  (unknown or too long), `budget` or the ordinary read failure. Diagnostics version 6 records only the outcomes
+  in `audio` (one `sent` or omission reason per clip, null without an observation).
+- The wire check for a new route uses a neutral file name and a fact spoken only in the recording.
+  Chat Completions sends `{type:"input_audio",input_audio:{data,format}}` with bare base64 and `wav` or `mp3`.
+  Gemini sends `{inlineData:{mimeType,data}}` with bare base64. Responses sends
+  `{type:"input_audio",audio_url:"data:<mime>;base64,…"}` (at most 20 minutes). Messages receives text only.
+  Before enabling Responses or paid site audio in `AUDIO_ACCEPTANCE`, check the actual answer, the follow-up,
+  a refusal with tools, and reported input against the tariff, hold and settlement at one and fifteen minutes.
+  `src/metering/prices.ts` keeps both rates. A modality refusal before any output retries with labels once.
+  A successful retry retires that route's mark for six hours in this process. A bad clip teaches nothing.
 - The budget: the model's context, less the call's output limit (at a reasoning level, its thinking allowance included)
   and the system text (and, for a reply offered tools, their reservation: Tools in a reply), less a tenth of what that
   leaves (kept free for what the estimate may be short by), counted in the

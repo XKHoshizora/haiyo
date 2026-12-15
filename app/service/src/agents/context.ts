@@ -5,7 +5,8 @@ import { isMissingBlob, type BlobStore } from "../attachments/blob.ts";
 import { findDownloadable, type Downloadable } from "../attachments/store.ts";
 import { currentMembership, VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Queryable } from "../db.ts";
-import { IMAGE_TOKENS, pdfTokens } from "../metering/prices.ts";
+import { audioSeconds } from "../attachments/audio.ts";
+import { AUDIO, IMAGE_TOKENS, pdfTokens } from "../metering/prices.ts";
 import { attachmentsSql, notAcknowledgement, notReport, type AttachmentCoverage, type AttachmentRef, type CoverageReason } from "../messages/model.ts";
 import { postingRun } from "../messages/read.ts";
 import type { ModelCall } from "../models/gateway.ts";
@@ -101,6 +102,8 @@ export class SummaryReadFailed extends Error {}
  * group (`group`), whoever called it there.
  */
 export interface ContextRun {
+  /** Only the locked run knows that this is an ordinary call from the owner in their own chat. */
+  ownerTurn?: true;
   /** Retry a preview whose optional read failed in a fresh transaction. No summary and no more counts. */
   skipSummary?: boolean;
   /** Omitted by readers other than the in-site reply planner. */
@@ -199,6 +202,7 @@ export async function readPairSummary(
 
 /** What `loadContext` read: everything `buildContext` needs but the attachments' bytes. */
 export interface LoadedContext {
+  audioSeqs?: readonly number[];
   /** The unadorned system and what the model can actually see. Kept apart for the no-tools call and for a smaller retry. */
   history?: HistoryPlan;
   /** The run's system text, with its notes passage known apart (what the budget and the estimate measure). */
@@ -612,7 +616,7 @@ export const toAttachment = (
 ): ContextAttachment => {
   const ref = withRef(refs !== null && own !== null && isUuid(a.id) && own.has(a.id.toLowerCase()) ? refs.file(a.id, { conversationId, seq }) : null);
   // `of` (a picture of the message being answered, or of a quoted one): said only by a label that carries a number (`attachmentLabel`).
-  return { id: a.id, name: a.name, image: a.inline === true, ...ref, ...(of !== undefined && ref.ref !== undefined && a.inline === true ? { of } : {}) };
+  return { id: a.id, name: a.name, image: a.inline === true, ...(a.mime?.startsWith("audio/") ? { audio: true as const } : {}), ...ref, ...(of !== undefined && ref.ref !== undefined && a.inline === true ? { of } : {}) };
 };
 
 /** `text` with `ALBUM_NOTE` after it when `albums`, else exactly as it was (`withAlbumNote`). */
@@ -1431,6 +1435,7 @@ export async function loadContext(
     entries,
     places,
     attachments,
+    ...(run.ownerTurn && run.group === null && !run.answersNoCall ? { audioSeqs: run.addressed ?? [run.coversSeq] } : {}),
     topicStart: start,
     leftOut,
     ...(history && could.attachments(false).length ? { afterFiles: backlog } : {}),
@@ -1633,7 +1638,7 @@ export function withRoster(scene: LoadedScene, speakers: readonly Speaker[]): Gr
 export async function buildContext(
   blobs: BlobStore,
   loaded: LoadedContext,
-  resolved: Pick<Resolved, "vision" | "pdf">,
+  resolved: Pick<Resolved, "vision" | "pdf" | "audioIn"> & { call?: Partial<Pick<ModelCall, "protocol" | "maxOutputTokens">> },
   log: Pick<FastifyBaseLogger, "error">,
   { signal, stop = () => false }: { signal?: AbortSignal; stop?: () => boolean } = {},
 ): Promise<BuiltContext> {
@@ -1643,7 +1648,7 @@ export async function buildContext(
   let served = false;
   let failed = 0;
 
-  async function read(attachment: ContextAttachment, key: string, max: number, probe?: (head: Uint8Array) => boolean) {
+  async function read(key: string, max: number, probe?: (head: Uint8Array) => boolean) {
     let got: { data: Buffer; complete: boolean } | null;
     try {
       got = await readPrefix(blobs, key, max, { ...(probe ? { probe } : {}), ...(signal ? { signal } : {}) });
@@ -1651,18 +1656,18 @@ export async function buildContext(
       if (signal?.aborted) throw signal.reason;
       failed++;
       if (!served && failed >= 2) throw new BlobStoreDown(err);
-      log.error({ err, attachmentId: attachment.id }, "a sent attachment could not be read: it is shown by its name");
+      log.error({ failed }, "a sent attachment could not be read: it is shown by its name");
       return null;
     }
     served = true;
-    if (!got) log.error({ attachmentId: attachment.id }, "the blob of a sent attachment is missing");
+    if (!got) log.error({ missing: 1 }, "the blob of a sent attachment is missing");
     return got;
   }
   /**
    * File `index` of the message at `slot`: its content offered when it may be shown, else why not kept (`ContextPlan.omit`: an
    * album's label says it, and the run's record has it; design 2026-12-01 §6.3). The checks, and what is read, are as before albums.
    */
-  async function show(slot: number, index: number, attachment: ContextAttachment): Promise<void> {
+  async function show(slot: number, index: number, attachment: ContextAttachment, older = false): Promise<void> {
     const omit = (reason: CoverageReason): void => plan.omit(slot, index, reason);
     if (stop()) return omit("read_failed");
     const room = plan.room(slot, index);
@@ -1679,15 +1684,34 @@ export async function buildContext(
       if (found.size > IMAGE_MAX_BYTES) return omit("image_size");
       if (found.size > plan.bytesLeft) return omit("call_bytes");
       if (room < IMAGE_TOKENS) return omit("budget");
-      const got = await read(attachment, found.blobKey, found.size);
+      const got = await read(found.blobKey, found.size);
       if (got?.complete) plan.offer(slot, { type: "image", mime: found.mime, data: got.data }, index);
       else omit("read_failed");
+    } else if (found.mime.startsWith("audio/")) {
+      // The newest stretch of user messages can include an unaddressed message. Conversely a file
+      // can be visible on a later reading without belonging to this turn. Require both the plan's
+      // current turn and the owner's assignment, before even opening the blob.
+      if (older || seq === null || !loaded.audioSeqs?.includes(seq) || !resolved.audioIn || !resolved.call?.protocol) return omit("no_audio");
+      const rule = AUDIO[resolved.call.protocol];
+      if (!rule) return omit("no_audio");
+      const mime = found.mime === "audio/x-m4a" ? "audio/mp4" : found.mime === "audio/ogg; codecs=opus" ? "audio/ogg" : found.mime;
+      if (!rule.formats.includes(mime)) return omit("audio_format");
+      if (!plan.canShowAudio(found.size)) return omit("audio_size");
+      const got = await read(found.blobKey, found.size);
+      if (!got?.complete || got.data.length !== found.size) return omit("read_failed");
+      const seconds = audioSeconds(mime, got.data);
+      // An M4A brand alone never established that this file contains a timed audio track.
+      if (mime === "audio/mp4" && seconds === null) return omit("audio_format");
+      if (seconds === null || seconds > rule.seconds) return omit("audio_length");
+      const windowTokens = Math.ceil(seconds * rule.window);
+      const billableTokens = Math.ceil(seconds * rule.billable);
+      plan.offer(slot, { type: "audio", mime, data: got.data, windowTokens, billableTokens }, index);
     } else if (found.mime === "application/pdf") {
       if (!resolved.pdf) return omit("no_pdf");
       if (found.size > PDF_MAX_BYTES) return omit("pdf_size");
       if (found.size > plan.bytesLeft) return omit("call_bytes");
       if (room < pdfTokens(found.size)) return omit("budget");
-      const got = await read(attachment, found.blobKey, found.size);
+      const got = await read(found.blobKey, found.size);
       if (got?.complete) plan.offer(slot, { type: "pdf", data: got.data }, index);
       else omit("read_failed");
     } else {
@@ -1697,7 +1721,7 @@ export async function buildContext(
       // A text costs at least its name, a line break and one character.
       if (room < plan.textTokens(attachmentLabel(attachment)) + 2) return omit("budget");
       const max = Math.min(found.size, maxChars * UTF8_MAX_BYTES_PER_CHAR, plan.bytesLeft);
-      const got = await read(attachment, found.blobKey, max, startsLikeText);
+      const got = await read(found.blobKey, max, startsLikeText);
       if (!got) return omit("read_failed");
       const text = fileText(got.data, got.complete, maxChars);
       if (!text) return omit("not_text");
@@ -1724,7 +1748,7 @@ export async function buildContext(
       plan = plan.withLessRoom(loaded.entries, room);
     }
   }
-  for (const [slot, attachment, index] of plan.attachments(true)) await show(slot, index, attachment);
+  for (const [slot, attachment, index] of plan.attachments(true)) await show(slot, index, attachment, true);
   const { messages, tokens, fixed, stamps } = plan.build();
   // A file offered again beside the disclosure may itself no longer fit. That can let EVERY
   // displaced entry back in. Decide from the stamps we will send and leave the file decision

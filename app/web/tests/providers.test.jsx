@@ -978,7 +978,7 @@ describe("the models of a provider", () => {
     await click(inRow("我的 OpenAI").getByRole("button", { name: "编辑" }));
     const names = ["deepseek-chat", "qwen-plus", "qwen-vl-max", "house-blend", "qwen-omni-turbo"];
     const marks = (name) => [...modelRow(name).querySelectorAll(".model-mark")].map((m) => m.querySelector(".model-mark-text")?.textContent ?? m.textContent);
-    expect(names.map(marks)).toEqual([["工具"], ["思考"], ["看图", "工具"], [], ["看图", "工具"]]);
+    expect(names.map(marks)).toEqual([["工具"], ["思考"], ["看图", "工具"], [], ["看图", "工具", "听语音"]]);
     const box = (name) => within(modelRow(name)).getByLabelText("会用工具（查聊天记录、看文件）");
     for (const name of names) await click(within(modelRow(name)).getByRole("button", { name: `高级设置：${name}` }));
     expect(names.map((name) => [box(name).checked, box(name).indeterminate])).toEqual([[false, true], [false, false], [true, false], [false, true], [false, true]]);
@@ -1355,7 +1355,7 @@ describe("同步模型", () => {
     const sol = rowOf("gpt-6-sol");
     expect(sol.textContent).toContain("GPT-6 Sol");
     // The marks are the picker's own, in their order; 工具 is what the catalogue reports of the model (a listed row stores nothing).
-    expect([...sol.querySelectorAll(".model-mark")].map((t) => t.textContent)).toEqual(["看图", "思考", "工具"]);
+    expect([...sol.querySelectorAll(".model-mark")].map((t) => t.textContent)).toEqual(["看图", "思考", "工具", "听语音"]);
     // A row the catalogue reports nothing of has no 工具: o3-mini here, and a guess never has.
     expect([...rowOf("o3-mini").querySelectorAll(".model-mark")].map((t) => t.textContent)).toEqual(["思考"]);
     expect([...rowOf("house-blend").querySelectorAll(".model-mark")]).toEqual([]);
@@ -1446,7 +1446,7 @@ describe("同步模型", () => {
     const off = providerOf(P1, { models: [{ name: "gpt-6-sol", vision: true, pdf: true, reasoning: true, contextTokens: 64000, tools: false, reportedTools: true }] });
     await openSync({ providers: [off] });
     expect(rowOf("gpt-6-sol").textContent).toContain("已添加");
-    expect([...rowOf("gpt-6-sol").querySelectorAll(".model-mark")].map((t) => t.textContent)).toEqual(["看图", "思考"]);
+    expect([...rowOf("gpt-6-sol").querySelectorAll(".model-mark")].map((t) => t.textContent)).toEqual(["看图", "思考", "听语音"]);
   });
 
   it("a model added from the list stores no tools, whatever the catalogue reports: its row is marked 工具 at once and its box is the mixed one", async () => {

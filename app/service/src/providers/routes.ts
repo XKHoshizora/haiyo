@@ -5,7 +5,7 @@ import { PROTOCOLS, type Config, type Protocol } from "../config.ts";
 import type { Queryable } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import { perPrincipalLimit, type PrincipalLimit } from "../limits.ts";
-import { providerAbilities, providerContext } from "../models/resolve.ts";
+import { providerAbilities, providerAudio, providerContext, providerRoute } from "../models/resolve.ts";
 import { ModelError } from "../models/gateway.ts";
 import { uuidParam, userText } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
@@ -238,6 +238,7 @@ const providerOf = (config: Config, p: ProviderRow): z.infer<typeof providerView
       const hints = modelHints(m.name);
       const { vision, pdf, reasoning } = hints;
       const route = routeView(m, interfaces);
+      const { audioIn: _audio, ...reported } = abilitiesOf(hints);
       const replied = repliedOn(m);
       return {
         name: m.name,
@@ -250,7 +251,8 @@ const providerOf = (config: Config, p: ProviderRow): z.infer<typeof providerView
         reasoningLevels: m.reasoningLevels,
         reportedLevels: hints.reasoningLevels,
         tools: m.tools,
-        ...abilitiesOf(hints),
+        ...reported,
+        ...(providerAudio(p.id, m.name, providerRoute(m, interfaces)) ? { audioIn: true as const } : {}),
         interface: m.interface,
         interfaceBy: m.interfaceBy,
         ...route,
@@ -711,9 +713,11 @@ export function registerProviderRoutes(
         // A saved model as the apply would leave it (its stored choice and kept sources); a new one with this listing's sources.
         const model = saved && modelRoute(saved, interfaces).via !== undefined ? saved : saved ? applyListing([saved], snapshot)[0]! : entry;
         const route = modelRoute(model, interfaces);
+        const { audioIn: _audio, ...hints } = modelHints(entry.name);
         return {
           name: entry.name,
-          ...modelHints(entry.name),
+          ...hints,
+          ...(providerAudio(req.params.id, entry.name, providerRoute(model, interfaces)) ? { audioIn: true as const } : {}),
           added: saved !== undefined,
           ...(route.via === undefined ? { unavailable: route.unavailable, declared: route.declared } : { via: route.via }),
         };

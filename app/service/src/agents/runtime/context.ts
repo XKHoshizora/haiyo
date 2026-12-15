@@ -1,3 +1,4 @@
+import { CALL_ATTACHMENT_MAX_BYTES } from "../../attachments/limits.ts";
 import { IMAGE_TOKENS, pdfTokens } from "../../metering/prices.ts";
 import { CONTEXT_HEADROOM, estimateTokens, lastToWeight, TOOL_TEXT_FACTOR, weight, weightWithin } from "../../metering/tokens.ts";
 import type { AttachmentCoverage, CoverageItem, CoverageReason } from "../../messages/model.ts";
@@ -36,7 +37,9 @@ export const CALL_FILE_MAX_CHARS = 200_000;
  * sends at its peak (the bytes, their base64 text, the request body holding it, its encoded bytes), this bounds the
  * memory replies take for attachments: 8 × 20 MiB × 5, about 800 MiB, at the default.
  */
-export const CALL_ATTACHMENT_MAX_BYTES = 20 * 1024 * 1024;
+export { CALL_ATTACHMENT_MAX_BYTES };
+/** Each binary part is padded separately. No need to allocate its base64 to measure it. */
+const base64Bytes = (bytes: number): number => 4 * Math.ceil(bytes / 3);
 /** UTF-8 takes at most this many bytes per character: reading 4 × n bytes yields at least n characters of a text. */
 export const UTF8_MAX_BYTES_PER_CHAR = 4;
 /** Ends a file's text that was cut. */
@@ -52,6 +55,7 @@ export interface ContextAttachment {
   id: string;
   name: string;
   image: boolean;
+  audio?: true;
   ref?: string;
   /**
    * A numbered picture's place in what the reply answers (agents/context.ts `toAttachment`; pictures-see-pictures, 2026-12-09): one OF
@@ -119,6 +123,7 @@ export interface ContextEntry {
 
 /** What an attachment is shown as instead of its name: an image, a PDF, or the text of a file (cut already). */
 export type AttachmentContent =
+  | Omit<Extract<Part, { type: "audio" }>, "label">
   | { type: "image"; mime: string; data: Uint8Array }
   | { type: "pdf"; data: Uint8Array }
   | { type: "text"; text: string; chars: number; cut?: boolean };
@@ -150,6 +155,10 @@ const NOT_SHOWN: Readonly<Record<CoverageReason, string>> = {
   no_vision: "当前模型看不了图片",
   pdf_size: "PDF 超过 10 MB",
   no_pdf: "当前模型读不了 PDF",
+  no_audio: "本轮未附上这段录音",
+  audio_format: "不支持这种音频格式",
+  audio_size: "音频超过本次附件大小上限",
+  audio_length: "音频时长未知或超限",
   text_budget: "文字超出一次能读的总量",
   not_text: "内容不是文字",
   read_failed: "暂时读不出来",
@@ -181,7 +190,11 @@ export const ALBUM_NOTE = "附件后若注明“未展示”，说明你没有�
  * What an attachment is planned at by name: its label — an album's too, which is what its file costs at least, shown or not (a mark or
  * a reason after it is added only from what is left: `ContextPlan.build`).
  */
-const nameText = (a: ContextAttachment): string => attachmentLabel(a);
+// Reserve the fact along with the name, even when the plan can afford no optional album notes.
+// The same call can carry a newer recording. An older one remaining a label says nothing
+// about what the model can hear now, or what it heard when that older recording arrived.
+const AUDIO_LABEL = "（本轮仅收到文件名，未收到音频内容）";
+const nameText = (a: ContextAttachment): string => attachmentLabel(a) + (a.audio ? AUDIO_LABEL : "");
 
 /** An album's text parts besides its files: its lead, and its quote and caption (`text`); either may be empty. */
 const albumTexts = (e: ContextEntry): string[] => [e.lead ?? "", e.text];
@@ -249,6 +262,8 @@ export function partTokens(p: TurnPart, ratio = 1): number {
     case "tool-call":
     case "tool-result":
       return estimateTokens(partText(p)!, ratio * TOOL_TEXT_FACTOR);
+    case "audio":
+      return p.windowTokens;
     case "image":
       return IMAGE_TOKENS;
     case "file":
@@ -261,8 +276,10 @@ const replayParts = (e: ContextEntry): TurnPart[] => (e.replay ?? []).flatMap((r
 
 /** The attachment's part: its content when there is some, else its name. */
 function attachmentPart(a: ContextAttachment, content: AttachmentContent | null): Part {
-  if (content === null) return { type: "text", text: attachmentLabel(a) };
+  if (content === null) return { type: "text", text: nameText(a) };
   switch (content.type) {
+    case "audio":
+      return { ...content, label: nameText(a) };
     case "image":
       return { type: "image", mime: content.mime, data: content.data };
     case "pdf":
@@ -290,7 +307,8 @@ function fileParts(a: ContextAttachment, content: AttachmentContent | null): Par
  */
 function albumFileParts(a: ContextAttachment, content: AttachmentContent | null, reason: CoverageReason | null, note: NotShownNote = "none"): Part[] {
   const label = attachmentLabel(a);
-  if (content === null) return [{ type: "text", text: label + notShownText(reason, note) }];
+  if (content === null) return [{ type: "text", text: nameText(a) + notShownText(reason, note) }];
+  if (content.type === "audio") return [{ type: "text", text: label }, { ...content, label: AUDIO_LABEL }];
   return [{ type: "text", text: label }, content.type === "text" ? { type: "text", text: content.text } : attachmentPart(a, content)];
 }
 
@@ -307,7 +325,7 @@ export function minimalTokens(e: ContextEntry, ratio = 1): number {
   const files = filesOf(e);
   const own = isAlbumEntry(e)
     ? albumTexts(e).reduce((n, s) => n + estimateTokens(s, ratio), 0) + files.reduce((n, a) => n + estimateTokens(nameText(a), ratio), 0)
-    : estimateTokens(e.text, ratio) + (files[0] ? estimateTokens(attachmentLabel(files[0]), ratio) : 0);
+    : estimateTokens(e.text, ratio) + (files[0] ? estimateTokens(nameText(files[0]), ratio) : 0);
   return own + (e.receipt ? estimateTokens(e.receipt, ratio) : 0) + replayParts(e).reduce((n, p) => n + partTokens(p, ratio), 0);
 }
 
@@ -504,7 +522,7 @@ function bare(e: ContextEntry, text: string): ContextEntry {
 
 /** All of `e` as one text, to be cut from the front: an album's lead, labels and text; else its text and its file's label. */
 const wholeText = (e: ContextEntry): string =>
-  (isAlbumEntry(e) ? [e.lead ?? "", ...filesOf(e).map(attachmentLabel), e.text] : [e.text, ...filesOf(e).slice(0, 1).map(attachmentLabel)]).filter((s) => s !== "").join("\n");
+  (isAlbumEntry(e) ? [e.lead ?? "", ...filesOf(e).map(nameText), e.text] : [e.text, ...filesOf(e).slice(0, 1).map(nameText)]).filter((s) => s !== "").join("\n");
 
 /** An entry with where it is in the entries the plan was made of. */
 interface Placed {
@@ -546,6 +564,9 @@ export class ContextPlan {
   fileCharsLeft = CALL_FILE_MAX_CHARS;
   /** Bytes attachments may still take in this call. */
   bytesLeft = CALL_ATTACHMENT_MAX_BYTES;
+  /** What remains after encoding the files already chosen, including pictures and PDFs.
+   * Keep the ordinary memory allowance for calls that never send a recording. */
+  private inlineLeft = CALL_ATTACHMENT_MAX_BYTES;
 
   constructor(
     private readonly entries: readonly ContextEntry[],
@@ -753,6 +774,11 @@ export class ContextPlan {
     return this.imagesLeft > 0;
   }
 
+  /** Even an otherwise empty request needs room for the JSON around the recording. */
+  canShowAudio(bytes: number): boolean {
+    return base64Bytes(bytes) < this.inlineLeft;
+  }
+
   /**
    * Shows `content` instead of file `index`'s name (of the message at `slot`) when it fits (and is within the per-call limits);
    * true if so. Refused, why is kept (`coverage`, an album's label): the budget, the call's bytes, its images, its text.
@@ -764,19 +790,22 @@ export class ContextPlan {
     const refused: CoverageReason | null =
       cost > this.room(slot, index)
         ? "budget"
-        : bytes > this.bytesLeft
-          ? "call_bytes"
-          : content.type === "image" && this.imagesLeft === 0
-            ? "images_max"
-            : content.type === "text" && content.chars > this.fileCharsLeft
-              ? "text_budget"
-              : null;
+        : content.type === "audio" && !this.canShowAudio(bytes)
+          ? "audio_size"
+          : bytes > this.bytesLeft
+            ? "call_bytes"
+            : content.type === "image" && this.imagesLeft === 0
+              ? "images_max"
+              : content.type === "text" && content.chars > this.fileCharsLeft
+                ? "text_budget"
+                : null;
     if (refused !== null) {
       this.omit(slot, index, refused);
       return false;
     }
     this.left = this.room(slot, index) - cost;
     this.bytesLeft -= bytes;
+    this.inlineLeft -= content.type === "text" ? bytes : base64Bytes(bytes);
     k.contents[index] = content;
     k.reasons[index] = null;
     if (content.type === "image") this.imagesLeft--;
@@ -808,7 +837,7 @@ export class ContextPlan {
     const notShown = this.kept.flatMap((k) =>
       isAlbumEntry(k.entry) ? filesOf(k.entry).flatMap((a, at) => (k.contents[at] === null && !k.dropped[at] ? [{ k, a, at }] : [])) : [],
     );
-    const cost = (a: ContextAttachment, reason: CoverageReason | null, note: NotShownNote): number => estimateTokens(attachmentLabel(a) + notShownText(reason, note), this.ratio);
+    const cost = (a: ContextAttachment, reason: CoverageReason | null, note: NotShownNote): number => estimateTokens(nameText(a) + notShownText(reason, note), this.ratio);
     for (const step of ["mark", "reason"] as const) {
       const from: NotShownNote = step === "mark" ? "none" : "mark";
       for (const { k, a, at } of notShown) {
@@ -886,7 +915,7 @@ export class ContextPlan {
       for (const p of parts) {
         const n = partTokens(p);
         tokens += n;
-        if (p.type === "image" || p.type === "file") fixed += n;
+        if (p.type === "image" || p.type === "file" || p.type === "audio") fixed += n;
       }
       const last = messages[messages.length - 1];
       if (last?.role === role && role !== "tool") last.parts.push(...parts);

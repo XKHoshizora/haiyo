@@ -25,7 +25,7 @@ export interface Prepared {
    * Count entries before neighbouring ones merge into a turn. Keep that count and the plan's offer beside
    * the record until the worker opens the first stream. Neither the record nor those facts go on the request.
    */
-  readonly diagnostics?: { record: RunDiagnostics; reasoningBasis: NonNullable<RunDiagnostics["reasoning_basis"]>; entries: number; drawing: "unavailable" | "removed_for_room" | "offered" };
+  readonly diagnostics?: { record: RunDiagnostics; audio?: () => RunDiagnostics["audio"]; reasoningBasis: NonNullable<RunDiagnostics["reasoning_basis"]>; entries: number; drawing: "unavailable" | "removed_for_room" | "offered" };
   /** A first length refusal can teach a guessed route a smaller window. Plan again on the same
    * admission, before any output, and give that one retry precedence over lowering replay. */
   readonly retryWindow?: (deadline: number) => Promise<Prepared | RunEnd>;
@@ -82,7 +82,7 @@ export interface ToolRun {
   readonly repeatsToTool?: readonly string[];
   /** The model's context, in tokens. */
   readonly contextTokens: number;
-  /** The images and PDFs the call shows, at their constants (metering/prices.ts): sent, and held, in every round. */
+  /** The images, PDFs and audio the call shows, at billable rates (metering/prices.ts): sent, and held, in every round. */
   readonly fixedTokens: number;
   /** The model's learned ratio: a round's added text is estimated at it when no usage is reported, as `inputChars` is. */
   readonly ratio: number;

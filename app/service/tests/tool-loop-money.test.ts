@@ -20,6 +20,9 @@ import { costOf, grant, METER_ENV, paidReply } from "./helpers/metering.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
 import { setOwnerLimit } from "./helpers/others.ts";
 import { providerBody } from "./helpers/providers.ts";
+import { wave } from "./helpers/audio.ts";
+import { pick } from "./helpers/catalog.ts";
+import { multipart, MULTIPART } from "./helpers/multipart.ts";
 import { closeAllSockets } from "./helpers/ws.ts";
 
 /**
@@ -308,6 +311,28 @@ describe("the money of a reply that offers tools", () => {
     const none = { inputChars: 0, outputChars: 0 };
     expect(await port.extend(ticket, spent, none, 1000)).toBe("final");
     expect(await port.extend(ticket, U(spent.inputTokens - 1, 0), none, 1000)).toBe("ok");
+  });
+
+  it("each tool round resending audio holds its billable tokens again", async () => {
+    const gateway = scriptedGateway().callTools([{ name: "search", input: { query: "a" } }]).reply("ok");
+    const config = { ...app.deps.config, siteModels: app.deps.config.siteModels.map((m) => ({
+      ...m, protocol: "openai_chat" as const, model: pick("hears", (e) => e.audioIn === true).id,
+    })) };
+    const { worker, port } = toolWorker(gateway, toolbox(), config);
+    const extend = vi.spyOn(port, "extend");
+    const { owner, conv } = await owned("clip");
+    const upload = await app.inject({
+      method: "POST", url: `/api/conversations/${conv}/attachments`,
+      headers: { cookie: owner.cookie, "content-type": MULTIPART },
+      payload: multipart([{ name: "file", filename: "a.wav", type: "audio/wav", data: wave(60) }]),
+    });
+    const sent = await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { attachmentId: upload.json().id, clientTxn: `tm${++txn}` });
+    expect(sent.status).toBe(201);
+    expect(await worker.runOnce()).toBe(true);
+    expect(gateway.calls.map((c) => c.messages.flatMap((m) => m.parts.filter((p) => p.type === "audio")).length)).toEqual([1, 1]);
+    const [first, second] = gateway.calls;
+    const text = [first!.system + LONGEST_FINAL_LINE, JSON.stringify(TOOLS), JSON.stringify(second!.steps)];
+    expect(extend.mock.calls[0]![3]).toBeGreaterThanOrEqual(holdTokens(text, CONTEXT, MAX_OUT) + TOOL_PREAMBLE_TOKENS + 1200);
   });
 
   it("three rounds are admitted once and settled once: one usage record, its tokens the rounds' sums, charged once; the run teaches the ratio nothing", async () => {

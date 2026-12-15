@@ -43,11 +43,19 @@ function consistent(r: Omit<z.infer<typeof fields>, "version">): boolean {
 const second = fields.extend({ version: z.literal(2), window_retry: z.boolean() });
 const third = second.extend({ version: z.literal(3), floor_kept: z.boolean() });
 const fourth = third.extend({ version: z.literal(4), gist_outcome: z.enum(["made", "no_allowance", "busy", "failed", "timeout"]).nullable() });
-export const runDiagnostics = fourth.extend({
+const fifth = fourth.extend({
   version: z.literal(5),
   reasoning_basis: z.enum(["site", "saved", "catalogue", "default"]).nullable(),
-}).refine((r) => consistent(r) && (r.reasoning_basis !== null) === (r.reasoning_sent !== null));
-export const storedDiagnostics = z.union([runDiagnostics, fourth.refine(consistent), third.refine(consistent), second.refine(consistent), fields.refine(consistent)]);
+});
+const observed = (r: Omit<z.infer<typeof fifth>, "version">) => consistent(r) && (r.reasoning_basis !== null) === (r.reasoning_sent !== null);
+
+// One closed outcome per clip in the addressed turn. Neither a file id nor a label belongs here,
+// and a mixed album must be able to say that only some of its clips went through.
+export const runDiagnostics = fifth.extend({
+  version: z.literal(6),
+  audio: z.array(z.enum(["sent", "no_audio", "audio_format", "audio_size", "audio_length", "budget", "read_failed"])).nonempty().nullable(),
+}).refine((r) => observed(r) && (r.audio === null || r.shown_entries !== null));
+export const storedDiagnostics = z.union([runDiagnostics, fifth.refine(observed), fourth.refine(consistent), third.refine(consistent), second.refine(consistent), fields.refine(consistent)]);
 export type StoredDiagnostics = z.infer<typeof storedDiagnostics>;
 export type RunDiagnostics = z.infer<typeof runDiagnostics>;
 
@@ -55,9 +63,10 @@ export type RunDiagnostics = z.infer<typeof runDiagnostics>;
  * An owner can stop the reply between admission and its first call. Even zero tools or rounds would claim
  * something about a call that never took place. Only the worker opening the stream can fill those fields in.
  */
-export function diagnosticsOf(plan: Omit<RunDiagnostics, "version" | "gist_outcome" | "window_retry" | "reasoning_sent" | "reasoning_basis" | "shown_entries" | "tools_offered" | "drawing" | "tool_rounds" | "forced_final" | "plain_fallback">): RunDiagnostics {
+export function diagnosticsOf(plan: Omit<RunDiagnostics, "version" | "audio" | "gist_outcome" | "window_retry" | "reasoning_sent" | "reasoning_basis" | "shown_entries" | "tools_offered" | "drawing" | "tool_rounds" | "forced_final" | "plain_fallback">): RunDiagnostics {
   return {
-    version: 5,
+    version: 6,
+    audio: null,
     gist_outcome: null,
     floor_kept: plan.floor_kept,
     window_retry: false,

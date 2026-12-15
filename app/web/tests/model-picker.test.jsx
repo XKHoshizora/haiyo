@@ -472,6 +472,39 @@ describe("where the list opens (the selector's own placement)", () => {
 });
 
 describe("searching", () => {
+  it("keeps the second model's marks when a search by id hides the first model with the same label", async () => {
+    const siteModels = [
+      { ...SITE_MODELS[0], label: "同名模型", audioIn: true },
+      { ...SITE_MODELS[1], label: "同名模型", audioIn: false },
+    ];
+    await openForm({ models: { ...MODELS, siteModels } });
+    await openPicker();
+    const first = ["免费", "工具", "听语音"];
+    const second = ["需余额", "看图", "思考", "工具"];
+    expect(pickerRows().map(rowMarks)).toEqual([first, second]);
+    await typeSearch("paid-1");
+    expect(pickerRows().map(rowMarks)).toEqual([second]);
+    expect(activeRow().title.includes("听语音")).toBe(false);
+    expect(pickerPanel().querySelector('.model-legend [data-kind="audioIn"]')).toBeNull();
+    await typeSearch("");
+    expect(pickerRows().map(rowMarks)).toEqual([first, second]);
+  });
+
+  it("keeps each provider's marks when both tabs and both rows have the same names", async () => {
+    const model = { name: "shared", vision: false, pdf: false, reasoning: false, contextTokens: 64000, tools: false };
+    const providers = [
+      providerOf(P1, { name: OWN, models: [{ ...model, audioIn: true }] }),
+      providerOf("00000000-0000-4000-8000-0000000000e2", { name: OWN, models: [{ ...model, vision: true }] }),
+    ];
+    await openForm({ providers });
+    await openPicker();
+    const tabs = pickerTabs().filter((t) => t.getAttribute("aria-label") === OWN);
+    await click(tabs[1]);
+    expect(pickerRows().map(rowMarks)).toEqual([["看图"]]);
+    await click(tabs[0]);
+    expect(pickerRows().map(rowMarks)).toEqual([["听语音"]]);
+  });
+
   it("finds the letters typed in order in a model's name, its id or its provider's name, in any case; the menu looks as when browsing, filtered: the rail keeps the sources with a match, the list the matches of the one shown", async () => {
     await openForm();
     await openPicker();
@@ -606,9 +639,11 @@ describe("the marks under a model's name", () => {
       expect(listbox().textContent).not.toMatch(/联网/);
     }
     // Each kind of mark has its own column, so the marks line up from row to row (a provider's rows give no room to a price).
-    const columns = (name) => [...rowOf(name).querySelectorAll("[data-col]")].map((m) => m.dataset.col);
-    expect(columns("小模型")).toEqual(["price", "vision", "reasoning", "tools"]);
-    expect(columns("plain")).toEqual(["vision", "reasoning", "tools"]);
+    const grid = (name) => rowOf(name).querySelector(".model-marks");
+    expect(grid("小模型").dataset.columns).toBe("4");
+    expect(grid("小模型").querySelector('[data-col="tools"]').style.gridColumn).toBe("4");
+    expect(grid("plain").dataset.columns).toBe("3");
+    expect(grid("plain").childElementCount).toBe(0);
   });
 
   it("the marks are the icons of ModelMarks, after the name (and the level pill), before the radio mark; their legend under the list says the abilities of the rows shown", async () => {
