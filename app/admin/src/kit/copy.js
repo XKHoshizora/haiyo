@@ -149,6 +149,32 @@ export const ORDINARY_REPLY = { input: 2000, output: 500 };
 export const replyCostLine = (before, after) => `一条普通回复（输入 ${ORDINARY_REPLY.input} token、输出 ${ORDINARY_REPLY.output} token）：${before} 点 → ${after} 点`;
 
 /**
+ * 每日额度 (docs/design/2026-12-16-free-allowance.md §4): the free points a day, others' daily part, memory's daily amount and two prices,
+ * changed over the deployment's own values. Every name is said as what it is for a person, never as the variable behind it.
+ */
+export const SITE_NUMBERS_LINE = "改每天的数量，从下次恢复时起生效，今天谁的点数都不变，在那之前可以撤回；改价格，从下一条回复起生效，已经开始的回复仍按开始时的价格。";
+/** The numbers by the service's names (app/service/src/site-numbers.ts SITE_NUMBER_NAMES): what each is, and one line of what it does. */
+const NUMBERS = {
+  freeDaily: { label: "每人每天的免费点数", hint: "每个人每天免费用的点数，用完后再从余额扣。" },
+  othersDaily: { label: "别人每天最多能用多少", hint: "别人用某人的 Agent，每天合计最多花掉这个人多少点；本人在自己的设置里改过的，按本人的。" },
+  memoryDaily: { label: "记忆整理，站点每天出", hint: "每个人的 Agent 整理记忆，每天由站点出的点数，不占本人的免费点数。" },
+  searchPrice: { label: "联网搜索一次", hint: "每次搜索扣的点数。" },
+  picturePrice: { label: "画一张图", hint: "每张图扣的点数。" },
+};
+export const numberLabel = (name) => NUMBERS[name]?.label ?? name;
+export const numberHint = (name) => NUMBERS[name]?.hint ?? "";
+/** Why a number is not in use now, or cannot be changed here. */
+export const NUMBER_OFF = { searchPrice: "联网搜索现在没有开启。", picturePrice: "画图现在没有开启。" };
+export const PICTURES_UNPRICED = "画图还没有在部署配置里定价，不能在这里改。";
+/** When a change takes effect, by kind. */
+export const dailyWhen = (time) => `${time} 起生效，今天谁的点数都不变。在那之前可以撤回。`;
+export const PRICE_WHEN = "从下一条回复起生效；已经开始的回复仍按开始时的价格。";
+/** Past threefold: the number typed a second time (the service holds to it too: `site_number_again`). */
+export const TYPE_AGAIN = "改动超过三倍，请把新的数字再输一遍。";
+/** What may be typed: the service's range (`site_number_out_of_range`, in its words). */
+export const numberRange = (row) => (row.whole ? `请填 ${row.min} 到 ${row.max} 之间的整数点数` : `请填 ${row.min} 到 ${row.max} 之间的点数，最多 6 位小数`);
+
+/**
  * After a setup link, which address to sign in with: the one the service's answer names (`signInAs`), or — from a service that does not
  * name it yet — the one that received the mail.
  */
