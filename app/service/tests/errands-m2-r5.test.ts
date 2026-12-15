@@ -455,8 +455,9 @@ describe("R5: Y's final on done and ended (lifted)", () => {
     expect((await runsOf(t0.errand.id)).map((x) => x.status)).toEqual(["failed", "failed"]);
     expect(await oweds(db, t0.errand.id)).toEqual([]);
     expect(await owedOrRefused(t0.errand.id)).toEqual([{ side: "target", kind: "final", uptoSeq: endSeq, tries: 2, refusedAt: expect.any(Date), told: true, reported: false }]);
-    // (Fix round 1, finding 6: never `provisional_b` — 「…{Y} 在总结里写了」 — for a final that was not written: B reads `done_b`.)
-    expect((await linesOf(t0.errand.id)).filter((l) => l.owner_id === t0.b.id).map((l) => l.code)).toEqual(["done_b"]);
+    // (Fix round 1, finding 6: never `provisional_b` — 「…{Y} 在总结里写了」 — for a final that was not written: B reads `unsettled_b`,
+    // 「先谈到这里，还有没定的。」.)
+    expect((await linesOf(t0.errand.id)).filter((l) => l.owner_id === t0.b.id).map((l) => l.code)).toEqual(["unsettled_b"]);
   });
 
   test("Y paused on an ended errand refuses Y's final with stopped_b (numbered by end_seq) and discharges it", async () => {
