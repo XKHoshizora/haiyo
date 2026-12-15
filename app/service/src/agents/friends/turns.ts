@@ -129,6 +129,7 @@ export async function dueTurns(q: Queryable, now: Date | null, limit: number): P
 export interface ChatLine {
   seq: number;
   senderId: string;
+  unkept?: unknown;
   /** The writer's kind never changes with a later departure, or with who fits on the turn's short roster. */
   agent: boolean;
   name: string;
@@ -160,7 +161,7 @@ export async function chatLines(q: Queryable, conversationId: string, agentId: s
     const files = attachmentsOf(r.body).map((a) => a.name);
     const said = typeof r.body.text === "string" ? r.body.text : "";
     const sent = files.length === 0 ? "" : `（发了文件：${files.join("、")}）`;
-    return { seq: Number(r.seq), senderId: r.sender_id, agent: r.agent, name: r.name, handle: r.handle,
+    return { seq: Number(r.seq), senderId: r.sender_id, ...(r.sender_id === agentId && r.body.unkept ? { unkept: r.body.unkept } : {}), agent: r.agent, name: r.name, handle: r.handle,
       text: said === "" ? sent : sent === "" ? said : `${said}\n${sent}` };
   });
 }

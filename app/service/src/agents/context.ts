@@ -12,7 +12,7 @@ import { postingRun } from "../messages/read.ts";
 import type { ModelCall } from "../models/gateway.ts";
 import type { Resolved } from "../models/resolve.ts";
 import { handleOf } from "../principals/store.ts";
-import { withoutDeliveryLabels } from "./runtime/deliveries.ts";
+import { afterClaim, withoutDeliveryLabels } from "./runtime/deliveries.ts";
 import { renderProposalBlock } from "./persona.ts";
 import {
   GREETING_TURN,
@@ -579,6 +579,7 @@ interface MessageRow {
   run_id: string | null;
   created_at: Date | null;
   tool_calls: unknown;
+  unkept: unknown;
   web_sources: unknown;
   web_cites: unknown;
   /**
@@ -809,6 +810,7 @@ async function loadPage(
             case when $11::boolean and m.sender_id = $1 then m.id::text end as message_id,
             case when $11::boolean and m.sender_id = $1 then r.id::text end as run_id,
             case when $11::boolean and m.sender_id = $1 then m.created_at end as created_at,
+            case when m.sender_id = $1 then m.body ->> 'unkept' end as unkept,
             case when $11::boolean and m.sender_id = $1 then m.body -> 'toolCalls' end as tool_calls,
             case when $11::boolean and m.sender_id = $1 then m.body -> 'webSources' end as web_sources,
             case when $11::boolean and m.sender_id = $1 then m.body -> 'webCites' end as web_cites
@@ -942,6 +944,7 @@ async function loadPage(
         attachments: files.map((a) => toAttachment(a, seq, run.conversationId, refs, own, role === "user" && answered.has(seq) ? "answered" : undefined)),
         ...(files.length > 0 ? { source: { seq, senderId: r.sender_id } } : {}),
         ...(ack ? { ack: true as const } : {}),
+        ...afterClaim(r.unkept),
       };
       const entry = scope === undefined || facts === null ? plain : withReplay(plain, r.tool_calls, {
         ...facts,

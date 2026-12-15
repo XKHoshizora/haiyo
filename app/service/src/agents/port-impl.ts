@@ -29,6 +29,7 @@ import { withoutAudio } from "../models/gateway.ts";
 import type { ToolCall, ToolSpec } from "../models/gateway.ts";
 import { halfWindow, KeyOriginError, ReplyWindows, resolveForRun, routeOf, type Resolved, type ResolvedRun } from "../models/resolve.ts";
 import { diagnosticsOf, writeDiagnostics, type RunDiagnostics } from "./diagnostics.ts";
+import { afterClaim } from "./runtime/deliveries.ts";
 import { unkeptPromise } from "./promise.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { toldHits, toldPassage } from "./tools/elsewhere.ts";
@@ -3346,7 +3347,7 @@ export class DbAgentPort implements AgentPort {
         });
     const entries: ContextEntry[] = lines.map((l) =>
       l.senderId === agent.id
-        ? { role: "assistant", text: l.text, attachments: [] }
+        ? { role: "assistant", text: l.text, attachments: [], ...afterClaim(l.unkept) }
         : {
             role: "user",
             text: `${speakerLabel(mark, labelName(l.name, l.handle), l.senderId === friend?.id ? "对方" : l.agent ? "Agent" : l.senderId === agent.ownerId ? "你的主人" : "对方的主人")}${l.text}`,

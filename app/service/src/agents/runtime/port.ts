@@ -348,6 +348,8 @@ export interface Reply extends LookupFields {
    * stop, a time-out, `extend` ending it, a reply offered no tools.
    */
   toolCalls?: readonly ToolTrace[];
+  /** Only which delivery labels the final answer copied, before taking the labels out. */
+  claimed?: { picture: boolean; file: boolean };
   /**
    * Errands (fix round 3): false when none of the requests that were answered reached the model with the earlier replies' replayed
    * tool use — the gateway lowered it (`replay_lowered`), or it was the plain call, which sends none. Absent: as the request was

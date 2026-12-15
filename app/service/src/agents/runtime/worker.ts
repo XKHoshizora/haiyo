@@ -30,7 +30,7 @@ import {
   type ToolTrace,
   type Usage,
 } from "./port.ts";
-import { hasPictureLabel, missingDelivery, withoutDeliveryLabels } from "./deliveries.ts";
+import { deliveryClaims, hasPictureLabel, missingDelivery, withoutDeliveryLabels } from "./deliveries.ts";
 import { partText } from "./context.ts";
 import { OWN_WORDS_TURN } from "./prompt.ts";
 import { parseProposalBlock } from "../persona.ts";
@@ -653,7 +653,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     };
     if (!said) return (await carried(false)) ? undefined : failed(nothing());
     const toolCalls = finished !== null && trace.length > 0 ? { toolCalls: trace } : {};
-    const posted = await post(run, { text, reasoning, stopped: false, truncated: finished === null || finished.truncated, ...looked, ...toolCalls, ...answered });
+    const posted = await post(run, { text, reasoning, ...deliveryClaims(draft), stopped: false, truncated: finished === null || finished.truncated, ...looked, ...toolCalls, ...answered });
     // All it said was inside a persona block that a limit cut off (in a group, also: it only thought, or said only the
     // mark and labels): as an answer that said nothing — it had produced something, so it is never passing.
     if (posted === "empty") return failed(finished === null && noAnswer === UNAVAILABLE ? failedEnd("took_too_long", { kind: "timeout", progress: true }) : noAnswer);
@@ -1029,7 +1029,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       // answer already written. Only that very call can fall back: after a tool ran, the first draft would
       // precede its result. Keep the original finish and the steps it saw, discard any half of the new draft,
       // and let the ordinary post replace what was streamed. A stop, a time limit and shutdown stand as usual.
-      if (redraft && round.why === null && (round.failure !== null || finished === null) && hasVisibleText(redraft.text)) {
+      if (redraft && round.why === null && (round.failure !== null || finished === null) && hasVisibleText(withoutDeliveryLabels(redraft.text))) {
         out.restart();
         out.text = redraft.text;
         out.reasoning = redraft.reasoning;
@@ -1084,7 +1084,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
           const system = withFinalLine(prepared.call.system, fact);
           const next = holdTokens([system, ...texts, toolsText, ...(steps.length ? [JSON.stringify(steps)] : [])], bounds.contextTokens, prepared.call.maxOutputTokens);
           if (await extend(next + TOOL_PREAMBLE_TOKENS, "redraft") === "ok") {
-            correction = { step: steps.length, system, first: round, text: withoutDeliveryLabels(cleanModelText(out.text)), reasoning: cleanModelText(out.reasoning) };
+            correction = { step: steps.length, system, first: round, text: cleanModelText(out.text), reasoning: cleanModelText(out.reasoning) };
             // An acknowledgement's message takes the place of what the owner has already seen. Here no
             // message is posted. Drop the unsent pieces and tell the same sockets, in order with the
             // pieces already sent, to forget this draft before any of the next one reaches them.

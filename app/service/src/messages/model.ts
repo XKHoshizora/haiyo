@@ -399,7 +399,7 @@ export type WireCoverage = z.infer<typeof coverageWireSchema>;
  * reviewed. The errands' `errand` and `report` keys are NOT here: they are sent to the conversation's owner (the errands lanes add
  * them to the wire) so that the page can draw the 转述 label.
  */
-export const CONTEXT_ONLY_KEYS: readonly string[] = ["toolCalls", "material"];
+export const CONTEXT_ONLY_KEYS: readonly string[] = ["toolCalls", "material", "unkept"];
 
 /**
  * One mention of a message (`messages.mentions`, migration 049; Task M): who it means — a member of the conversation when
