@@ -21,6 +21,11 @@ export const register = (body) => request("POST", "/api/register", body); // {in
 export const acceptTerms = (body) => request("POST", "/api/me/terms", body); // {termsVersion, privacyVersion, adult: true}
 export const signIn = (body) => request("POST", "/api/auth/sign-in/email", body); // {email, password, rememberMe?}
 export const signOut = () => request("POST", "/api/auth/sign-out");
+/**
+ * Deleting my account (accounts/deletion.ts): with my password → {ok: true, finalAt} (ISO: when it becomes final; a sign-in before then
+ * brings it back); every session of mine ends with it. 403 wrong_password.
+ */
+export const deleteAccount = (password) => request("POST", "/api/me/delete", { password });
 export const verifyEmail = (token) => request("GET", withQuery("/api/auth/verify-email", { token }));
 export const requestPasswordReset = (body) => request("POST", "/api/auth/request-password-reset", body); // {email, redirectTo?}
 export const resetPassword = (body) => request("POST", "/api/auth/reset-password", body); // {newPassword, token}

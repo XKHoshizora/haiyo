@@ -1229,6 +1229,8 @@ function holdOf(conv, social, people) {
   if (reason === "agent_deleted") {
     return { kind: "agentDeleted", reason, text: "这个 Agent 已删除，会话只能查看，不能再发送消息。", pending: [], canRestore: false };
   }
+  // The other person deleted their account (accounts/deletion.ts): nobody can write to them; the history stays.
+  if (reason === "account_closed") return { kind: "accountClosed", reason, text: "对方已注销账号，不能再发送新消息。已有历史仍可查看。", pending: [], canRestore: false };
   if (reason === "blocked") {
     const name = people[conv.peerId]?.name ?? "对方";
     const lines = [];
@@ -1260,6 +1262,8 @@ function personView(p, version) {
     displayName: p.displayName,
     ...(remark ? { remark } : {}),
     avatar: avatarUrl(p.id, version),
+    // An erased account (accounts/erase.ts): its name, 已注销用户, and no face, nothing to open.
+    ...(p.erased === true ? { erased: true, avatar: null } : {}),
   };
 }
 
@@ -1614,6 +1618,7 @@ function othersAgentView(p, version, ownerId) {
     ownerId,
     mine: false,
     avatar: avatarUrl(p.id, version),
+    ...(p.erased === true ? { erased: true, avatar: null } : {}),
     loaded: false,
     /** An external Agent's mark, from its public profile (`external {product}`); absent for an in-site one. */
     ...externalKey(p.external),
