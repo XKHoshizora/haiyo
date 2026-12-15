@@ -257,7 +257,7 @@ describe("the Agent passes the pictures it means, the engine gets them", () => {
     const drawn = (await api(app, w.owner, "GET", `/api/conversations/${w.conv}/messages`)).json.messages.at(-1).attachment.id as string;
     await reply(w, "把刚才那张的背景换成海边", {}, { prompt: "把这张的背景换成海边", images: ["f1"] });
     // (f1: the one file its context shows — the picture it drew, labelled by what its owner asked for.)
-    expect(textsOf(gateway.calls.at(-2)!).some((t) => t.includes("[图片 〔f1〕：按主人的话「画一只猫」画的]"))).toBe(true);
+    expect(gateway.calls.at(-2)!.messages.some((m) => m.parts.some((p) => p.type === "tool-result" && p.name === GENERATE_IMAGE && (p.output as { picture?: string }).picture === "〔f1〕"))).toBe(true);
     expect(edits.calls).toHaveLength(1);
     expect(edits.calls[0]!.inputs).toMatchObject([{ mime: "image/webp" }]);
     expect((await records(w.conv)).map((r) => r.state)).toEqual(["captured", "captured"]);

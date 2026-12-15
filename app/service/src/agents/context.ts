@@ -34,7 +34,7 @@ import { originOnlySql } from "./origin.ts";
 import type { AgentRow } from "./store.ts";
 import type { RunRefs } from "./tools/refs.ts";
 import { baseOf, countPlaced, readSummary, shownSummary, stayOf, type PlacedReader, type Summary } from "./summary/store.ts";
-import { askResultOf, hasExcerpt, mostRecent, toolCallsOf, withReplay, type AskedFacts, type ReplayFacts, type ReplayScope } from "./replay.ts";
+import { askResultOf, hasExcerpt, mostRecent, toolCallsOf, withDeliveries, withReplay, type AskedFacts, type ReplayFacts, type ReplayScope } from "./replay.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { withoutLinksAndCalls } from "../errands/text.ts";
 import { siteDateTime } from "./tools/clock.ts";
@@ -831,14 +831,10 @@ async function loadPage(
       run.addressed ?? [],
     ],
   );
-  // Pictures in chat (design 2026-12-07 §11): the Agent's OWN earlier replies that carry a picture — the only messages of the Agent's
-  // that have a file — are shown as a TEXT label (`pictureLabel`), never as image content: what each was drawn for (the record's
-  // `subject`, the owner's own words) is read by its attachment, in one more statement only when the page holds such a reply (none
-  // does until the site has drawn: the page's statements are otherwise the ones they were). The subject is the start of the owner's
-  // message the picture was drawn for: only a reader who may see that message is given it — in a group, one after the asker's line (the
-  // membership cutoff, `group.after`; a reply of a run that also answered a later call can be shown past that line while its picture's
-  // message is not). Any other reads the label without it (its number alone).
-  // (Its picture: the inline one of its files — a reply may also carry files it wrote, `send_file`, which are never inline.)
+  // The inline attachment is evidence of a drawing only while its captured record still names it (093: deleting the
+  // attachment sets the key null, leaving the old message body intact). Read that evidence once per page that needs
+  // it. Only show the subject to a reader who may see the owner's original message: in a group the reply can be
+  // visible across the asker's membership cutoff when the request itself is not. Neither path reads the bytes.
   const drawnIds = rows.flatMap((r) => (r.sender_id === run.agentId ? (r.attachments ?? []).filter((a) => a.inline === true).slice(0, 1).map((a) => a.id) : []));
   const drawnFor = drawnIds.length === 0 ? new Map<string, { subject: string; triggerSeq: number }>() : await picturesByAttachment(q, drawnIds);
   const subjectOf = (id: string): string => {
@@ -895,8 +891,7 @@ async function loadPage(
     // only: its files are never the model's, only recorded (`hidden`) — as not visible only when the asker's line, the membership cutoff,
     // is why; else the budget's (T4 part 4, item C).
     const visible = seq > from;
-    // (The Agent's own picture is no file of the turn: its label, below. Nor are the files it wrote and sent — `send_file`, design
-    // 2026-12-10: each is a label too, with its number in a reply offered tools, so that `read_file` reads it as any attachment.)
+    // A delivery is never offered to the planner as an upload: the number belongs to the tool result (withDeliveries).
     const mine = role === "assistant" ? (r.attachments ?? []) : [];
     const picture = mine.find((a) => a.inline === true);
     const wrote = mine.filter((a) => a.inline !== true);
@@ -924,16 +919,9 @@ async function loadPage(
             ? quotedAlbumLabel(quotedFile)
             : attachmentLabel(quotedLabels[0] ?? toAttachment(quotedFile[0]!, replyTo, run.conversationId, null)));
       const said = entryText(r.text ?? "", quote, numbered ? quotedLabels.map(attachmentLabel) : []);
-      // Its own earlier picture: the label first (numbered with `refs` in a reply offered tools), then what it said.
-      const drawn = picture === undefined ? "" : pictureLabel(refs?.file(picture.id, { conversationId: run.conversationId, seq }) ?? null, subjectOf(picture.id));
-      // The files it wrote, after its picture: each a label, numbered with `refs` (the body is `postAsAgent`'s own writing: its files
-      // are the message's).
-      const sent = wrote.map((a) => sentFileLabel(isUuid(a.id) ? (refs?.file(a.id, { conversationId: run.conversationId, seq }) ?? null) : null, a.name));
-      const labels = [...(drawn === "" ? [] : [drawn]), ...sent].join("\n");
-      const text = labels === "" ? said : said === "" ? labels : `${labels}\n${said}`;
       const plain: ContextEntry = {
         role,
-        text: block === null ? text : text === "" ? block : `${text}\n\n${block}`,
+        text: block === null ? said : said === "" ? block : `${said}\n\n${block}`,
         // Its files in the sender's order, numbered with `refs` in that order; with its seq and sender for the run's record.
         attachments: files.map((a) => toAttachment(a, seq, run.conversationId, refs, own, role === "user" && answered.has(seq) ? "answered" : undefined)),
         ...(files.length > 0 ? { source: { seq, senderId: r.sender_id } } : {}),
@@ -941,6 +929,11 @@ async function loadPage(
       };
       const withAsk = facts === null || askRow === undefined ? facts : { ...facts, asked: askedOf(askRow, asked) };
       const entry = scope === undefined || withAsk === null ? plain : withReplay(plain, r.tool_calls, withAsk, scope, real);
+      if (mine.length > 0) {
+        const number = (id: string) => isUuid(id) ? refs?.file(id, { conversationId: run.conversationId, seq }) ?? null : null;
+        const drawn = picture === undefined ? null : drawnFor.has(picture.id) ? { subject: subjectOf(picture.id), ref: number(picture.id) } : "gone";
+        return withDeliveries(entry, r.message_id, scope, drawn, wrote.map((a) => ({ name: a.name, size: a.size, ref: number(a.id) })));
+      }
       return calls?.has(seq) ? { ...entry, pinned: true as const } : entry;
     };
     const excerpt = facts !== null && hasExcerpt(r.tool_calls);
@@ -971,23 +964,6 @@ async function loadPage(
   const older = rows[rows.length - 1]?.unread ?? null;
   return { loaded, oldest: rows.length > 0 ? Number(rows[rows.length - 1]!.seq) : null, more: rows.length === limit && (!group || rows.at(-1)?.earlier === true), unread: older === null ? null : unreadCoverage(run, older) };
 }
-
-/**
- * How the Agent's own earlier picture reads in a later turn (pictures in chat, design 2026-12-07 §11): TEXT, never image content —
- * `[图片 〔f3〕：按主人的话「一只淋雨的橘猫」画的]`: the run's file number when the reply is offered tools (`ref`; none otherwise), and the
- * owner's own words it was drawn for (the record's `subject`: the start of their message — no model's prompt is stored, and nothing
- * is captioned). A picture whose record is gone, or whose owner's message the reader may not see (`loadPage`), says only that the
- * Agent drew it. Never `[图片]` alone.
- */
-export const pictureLabel = (ref: string | null, subject: string): string =>
-  `[图片${ref === null ? "" : ` ${ref}`}：${subject === "" ? "你画的一张图" : `按主人的话「${subject}」画的`}]`;
-
-/**
- * How a file the Agent itself wrote and sent (`send_file`, design 2026-12-10) reads in a later turn: a label, never its content —
- * `[你发的文件 〔f3〕：报告.md]`: the run's file number when the reply is offered tools (`ref`; none otherwise), which `read_file` takes
- * as any attachment's (「把刚才那个表格再加一列」: it reads the old one and sends a new one), and the file's name.
- */
-export const sentFileLabel = (ref: string | null, name: string): string => `[你发的文件${ref === null ? "" : ` ${ref}`}：${name}]`;
 
 /**
  * SQL, the scalar `loadPage` reads on a full page's oldest row (`before`: its seq): the owner's (`$6`) file messages the Agent (`$1`)
@@ -1037,7 +1013,7 @@ const shown = (l: Loaded, mark: string | null): ContextEntry => labelledEntry(l.
 
 /** Whether `mark` occurs in anything of a loaded message the model is shown: its text, its files' names, who said it. */
 const shows = (l: Loaded, mark: string): boolean =>
-  [l.entry.text, ...filesOf(l.entry).map((a) => a.name), ...(l.quotedNames ?? []), l.speaker === null ? "" : labelName(l.speaker.name, l.speaker.handle)].some((s) => s.includes(mark));
+  [l.entry.text, l.entry.receipt ?? "", ...filesOf(l.entry).map((a) => a.name), ...(l.quotedNames ?? []), l.speaker === null ? "" : labelName(l.speaker.name, l.speaker.handle)].some((s) => s.includes(mark));
 
 /**
  * Who said what is loaded and is in the group now (`Loaded.speaker.present`), the latest to speak first, each once: the
@@ -1333,7 +1309,7 @@ export async function loadContext(
     // order they are shown, the oldest first, so that a later file leaves every label before it as it was, wherever the
     // reading stopped. (The plan is made again with the labels as they are now: they are a little longer.)
     run.refs.plant(text.text);
-    for (const l of kept) for (const said of [l.entry.text, ...filesOf(l.entry).map((a) => a.name), ...(l.quotedNames ?? []), l.speaker?.name ?? "", l.speaker?.handle ?? ""]) run.refs.plant(said);
+    for (const l of kept) for (const said of [l.entry.text, l.entry.receipt ?? "", ...filesOf(l.entry).map((a) => a.name), ...(l.quotedNames ?? []), l.speaker?.name ?? "", l.speaker?.handle ?? ""]) run.refs.plant(said);
     // An earlier reply's replayed calls and results too: their inputs and sentences are text it is shown (R2-m3).
     for (const l of kept) for (const round of l.entry.replay ?? []) for (const p of [...round.calls, ...round.results]) run.refs.plant(partText(p)!);
     for (const at of could.shownAt()) ordered[at]!.entry = ordered[at]!.build(run.refs, ordered[at]!.real, ordered[at]!.asked);

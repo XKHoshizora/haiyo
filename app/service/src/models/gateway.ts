@@ -58,6 +58,9 @@ export interface ReplayResult {
   id: string;
   name: string;
   output: unknown;
+  /** A delivered attachment remains part of the conversation when the provider refuses old calls. Its number
+   * must still be usable, but a fact about the post must never become something the assistant said. */
+  whenLowered?: string;
 }
 
 /** One part of a turn: a user's or an assistant's (`Part`), an earlier call (assistant turns), its result (`tool` turns). */
@@ -767,7 +770,15 @@ function toModelMessages(messages: ModelCall["messages"], native: Protocol | nul
   for (const m of messages) {
     if (m.role === "tool") {
       if (native !== null) out.push({ role: "tool", content: m.parts.flatMap((p) => (p.type === "tool-result" ? [resultPart(replayWireId(native, p.id), p.name, p.output)] : [])) });
-      else joined = true;
+      else {
+        const records = m.parts.flatMap((p): TextPart[] => p.type === "tool-result" && p.whenLowered ? [{ type: "text", text: p.whenLowered }] : []);
+        if (records.length > 0) {
+          const last = out.at(-1);
+          if (last?.role === "user" && Array.isArray(last.content)) last.content.push(...records);
+          else out.push({ role: "user", content: records });
+        }
+        joined = true;
+      }
       continue;
     }
     if (m.role === "user") {

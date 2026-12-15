@@ -53,10 +53,12 @@ async function grouped(name: string, handle: string) {
 const textsOf = (call: ModelCall): string[] => call.messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])));
 /** The number the reply's context gave the file called `name` (`f2`). */
 const numberOf = (call: ModelCall, name: string): string => {
-  const label = textsOf(call).find((t) => t.includes(`：${name}]`));
-  const n = label === undefined ? null : /〔(f\d+)〕：/.exec(label.slice(0, label.indexOf(`：${name}]`) + 1));
-  if (!n) throw new Error(`no number for ${name}`);
-  return n[1]!;
+  for (const p of call.messages.flatMap((m) => m.parts)) {
+    if (p.type !== "tool-result" || p.name !== SEND_FILE) continue;
+    const result = p.output as { name?: string; file?: string };
+    if (result.name === name) return /〔(f\d+)〕/.exec(result.file ?? "")?.[1] ?? "";
+  }
+  return "";
 };
 /** What the tool answered each call of the round before `call`, in the calls' order. */
 const resultsOf = (call: ModelCall) => (call.steps ?? []).at(-1)!.results.map((r) => r.output as Record<string, string>);

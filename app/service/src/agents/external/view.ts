@@ -240,7 +240,8 @@ function align(plan: PlanView): { entries: ProjectedEntry[]; offered: Map<string
   let at = 0;
   for (const stamp of plan.context.stamps) {
     const e = entries[stamp.at];
-    if (e === undefined || e.role !== stamp.role || e.replay !== undefined) throw new Misaligned();
+    const record = e?.receipt && stamp.role === "user" && stamp.parts.length === 1 && stamp.parts[0]?.type === "text" && stamp.parts[0].text === e.receipt;
+    if (e === undefined || (e.role !== stamp.role && !record) || e.replay !== undefined) throw new Misaligned();
     for (const part of stamp.parts) {
       const here = flat[at++];
       if (here === undefined || here.part !== part || here.role !== stamp.role) throw new Misaligned();
