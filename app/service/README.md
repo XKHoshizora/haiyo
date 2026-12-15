@@ -2605,6 +2605,11 @@ plugin on a subscription alone since 2026-12-11). Switched off while external Ag
 pairing code, a claim, a 确认, an external Agent (409 `external_off`), and a connector's socket (closed 1013 before `hello`: the client
 keeps its key and tries again later) — so those Agents read 不在线 and their queued runs end by their stored outcomes, never silently.
 At close the hub stops first (sockets closed 1001, what was under way waited for), before the database.
+Whenever an Agent's computer comes or goes, or its product's check begins or stops failing, its owner's sockets get `{type: "agent", id}`, the
+push of any change of an Agent: the page reads 在线 / 不在线 again by itself.
+A failure the connector names keeps its reason on the run (`run.error`, read by the owner alone) where the owner's next step differs:
+`not_logged_in` → `agent_signed_out`, `limit_reached` → `agent_used_up`, `product_missing` → `agent_config`, a cap its own code; any other
+is `agent_error`.
 
 #### `GET /api/connector/ws`
 The connector's WebSocket (subprotocol `haiyo-connector.1`; `src/agents/external/socket.ts`): `hello {nonce, serverTime, minVersion}`,
