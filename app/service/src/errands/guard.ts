@@ -2,6 +2,7 @@ import type { FastifyBaseLogger } from "fastify";
 import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
 import { exactTs } from "../memory/write.ts";
+import { webSourcesOf } from "../messages/lookups.ts";
 import { askReveals, isCountRefusal, REVEALS_PER_CALL, reserveCalls, type ErrandJudgeDeps } from "./judge.ts";
 import { ranked } from "./notes.ts";
 import type { GuardText } from "./seams.ts";
@@ -185,6 +186,17 @@ export async function guardState(q: Pick<Db, "query">, errandId: string, revisio
 
 // The verbatim guard itself (`guardHit`, pure) lives in vault/verbatim.ts, a module with no errand in it; re-exported for its callers here.
 export { guardHit } from "../vault/verbatim.ts";
+
+/**
+ * The verbatim guard on everything an outward post of an errand shows its other reader: its text, and the title and address of each web
+ * page it is posted with (`webSources`: every page its run was handed, cited or not — the reader's `plainLinks` and source list show them).
+ * The marker left the text, the page did not: a title or an address can hold a vault passage that the text does not. Read the sources with
+ * the reader's own decoder (`webSourcesOf`) and check each field apart, so that no match straddles two of them. One rule for X's step, its
+ * extension and a held supplement's release, before the post and again under its locks.
+ */
+export function shownHit(text: string, webSources: unknown, items: readonly GuardItem[]): boolean {
+  return guardHit(text, items) || webSourcesOf(webSources).some((s) => guardHit(s.title, items) || guardHit(s.url, items));
+}
 
 /**
  * The guard on `text` for errand `errandId` (its items at `revision`, the run's: `guardItems`): true is a hit. Counted `errand_guard {at}`

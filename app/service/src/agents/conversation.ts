@@ -8,7 +8,7 @@ import type { Change } from "../conversations/events.ts";
 import { currentMembership, lockConversation, VISIBLE_JOIN } from "../conversations/store.ts";
 import { basisHash, BUILT, effectiveTurns, lockContacts, lockForPost, lockMemoryOf, queueClamp, type Built } from "../errands/basis.ts";
 import { closingOf, fuseReached, pastLifetime, takeFinals, postTurn, routeCounters, settleAtPost, type RoutedPost, type ThreadTurns, type TurnPosted } from "../errands/engine.ts";
-import { guardHit, guardState } from "../errands/guard.ts";
+import { guardState, shownHit } from "../errands/guard.ts";
 import type { Route, RouteChecks } from "../errands/seams.ts";
 import { endWayClosed, errandReach } from "../errands/ground.ts";
 import { closePerson, personOpen } from "../errands/person-close.ts";
@@ -890,6 +890,8 @@ export interface StepPost {
   basis: string;
   revision: number;
   text: string;
+  /** The web pages the post will store beside its text (`webFields`'s `webSources`), held to the same guard under the post's locks. */
+  webSources?: unknown;
   verdict: "clean" | "hit" | "no_count";
 }
 
@@ -1130,7 +1132,7 @@ async function errandRefusal(
       await t.query("update agent_runs set interrupted = coalesce(interrupted, 'notes_changed') where id = $1", [runId]);
       return { refused: "errand_ended" };
     }
-    if (step.verdict !== "clean" || guardHit(step.text, held.items)) {
+    if (step.verdict !== "clean" || shownHit(step.text, step.webSources, held.items)) {
       await mark("errand_ended");
       // (One life: a person card's privacy stop is a real close — §1's table, through `closePerson`.)
       if (isPerson(e)) {

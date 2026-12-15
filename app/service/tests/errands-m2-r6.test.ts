@@ -332,6 +332,23 @@ describe("R6 (D11): X's query passes the guard against every listed note and the
   });
 });
 
+describe("X's step shows its other reader the pages it was handed: they are held to the guard as its text is (etp-INT review #5)", () => {
+  test.each(["title", "url"] as const)("a vault number in a page's %s stops an otherwise clean step: nothing posted, the thread ends private", async (field) => {
+    const e = await stepDue(`page${field}`);
+    // The query and the answer carry none of it: only the page the run was handed, stored beside the text for B to read.
+    const digits = "314159265358979";
+    await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [e.a.id, digits]);
+    const url = field === "url" ? `https://example.org/${digits}` : "https://example.org/";
+    const r = rig(LIFTED, { results: [{ url, title: field === "title" ? digits : "日历", snippet: "日期" }] });
+    r.gateway.callTools(search("成都 周六 天气预报")).reply("好的，我们定周六。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(r.queries).toEqual(["成都 周六 天气预报"]);
+    expect((await db.query("select state, end_reason from errands where id = $1", [e.errand.id])).rows).toEqual([{ state: "ended", end_reason: "private" }]);
+    expect((await db.query("select 1 from messages where conversation_id = $1 and sender_id = $2 and body ->> 'text' like '%定周六%'", [e.s, e.x])).rowCount).toBe(0);
+    await dropQueued(e.errand.id);
+  });
+});
+
 describe("R6 fix round 1 (the task review's BLOCK findings)", () => {
   test("finding 1: a note A's card lists is guarded even after X lost the right to read it (shared notes off; memory off)", async () => {
     for (const [i, off] of ["shared_notes = false", "memory = false"].entries()) {
