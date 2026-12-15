@@ -72,7 +72,7 @@ import { settleWaitingRun } from "./external/waiting.ts";
 // An errand's answer refused at admission by its asker's numbers (`askerAdmissible`; plan B6a): ONE class, thrown by `askerHook` (in-site)
 // and by `admitExternal` (external) alike.
 import { AskerRefused } from "../errands/limits.ts";
-import { addRead, contextBudget, holdsNewest, minimalTokens, partText, withReads, type ContextEntry, type FileReads } from "./runtime/context.ts";
+import { addRead, contextBudget, holdsNewest, minimalTokens, partText, partTokens, withReads, type ContextEntry, type FileReads } from "./runtime/context.ts";
 import type { Pictures } from "../images/pipeline.ts";
 import { closeOfRun, retirePictures, storedOfRun } from "../images/records.ts";
 import { GENERATE_IMAGE, answeringLook, imageSpec, pictureWithheldText, type DrawScope, type PictureNote } from "./tools/image.ts";
@@ -2656,7 +2656,7 @@ export class DbAgentPort implements AgentPort {
       const planOf = async (numbered: boolean, reserved: number): Promise<{ loaded: LoadedContext; refs: RunRefs | null }> => {
         const refs = numbered ? new RunRefs({}, web === "offered") : null;
         const replay = refs !== null && place === "own" && offer !== null ? { replay: { tools: new Set(offer.tools.map((tool) => tool.name)), timeZone: zone, maxCalls: maxCallsOf(config.tools) } } : {};
-        const loaded = await loadContext(t, { ...plan, reserved: reserved + estimateTokens(recent, planned), ...(inSite ? { search: numbered && offer?.tools.some((tool) => tool.name === SEARCH_MESSAGES) === true } : {}), ...(refs ? { refs } : {}), ...replay }, asPlanned(resolved), system(refs !== null), this.deps.drawMark);
+        const loaded = await loadContext(t, { ...plan, reserved, ...(inSite ? { search: numbered && offer?.tools.some((tool) => tool.name === SEARCH_MESSAGES) === true } : {}), ...(refs ? { refs } : {}), ...replay }, asPlanned(resolved), system(refs !== null), this.deps.drawMark);
         if (invitation) loaded.entries.push({ role: "user", text: invitation.statement, attachments: [], created: true });
         // The empty conversation's greeting turn has to be there BEFORE holdsNewest decides if the picture tool fits.
         if (portrait?.kind === "create" && !hasOwnerTurn(loaded)) loaded.entries.push({ role: "user", text: GREETING_TURN, attachments: [] });
@@ -2798,10 +2798,21 @@ export class DbAgentPort implements AgentPort {
     // at the gateway. This last part is held and metered with the rest of the request on every protocol and
     // through every tool round, but no reusable system text, history stamp or stored message acquires it.
     const last = context.messages.at(-1);
-    const recent = last?.role === "user" ? first.recent : undefined;
-    if (recent && last) {
-      last.parts.push({ type: "text", text: recent });
-      context.inputTokensEstimate += estimateTokens(recent);
+    let recent = first.recent ?? "";
+    if (recent && last?.role === "user") {
+      // Give the conversation its full plan first, even on the attempt without tools. Only the built parts
+      // tell us what really fitted (including the album's labels and contents). Spend the remainder at the
+      // plan's ratio, dropping oldest whole facts first. A heading on its own tells the model nothing.
+      let room = loaded.budget;
+      for (const message of context.messages) for (const part of message.parts) room -= partTokens(part, planned);
+      while (recent && estimateTokens(recent, planned) > room) {
+        const end = recent.lastIndexOf("\n");
+        recent = end > recent.indexOf("\n") ? recent.slice(0, end) : "";
+      }
+      if (recent) {
+        last.parts.push({ type: "text", text: recent });
+        context.inputTokensEstimate += estimateTokens(recent);
+      }
     }
     const { covers, key, ratio, reserved } = first;
     // The tools the reply is offered (step 1): `read_file` and the search in their album wording when what the call renders holds an album
@@ -3140,7 +3151,7 @@ export class DbAgentPort implements AgentPort {
     // Errands (B3): what the request carried — a replayed web excerpt, reports, a told passage — marks the message it posts (the replayed
     // part only when it reaches the model: `posting`).
     flags.material = carriedMaterial(false, result.prepared.call.messages);
-    flags.activityMaterial = !!recent;
+    flags.activityMaterial = last?.role === "user" && !!recent;
     flags.toldMaterial = first.told;
     if (first.step !== undefined) flags.step = first.step;
     if (first.friend !== undefined) flags.friend = first.friend;

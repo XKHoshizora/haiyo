@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { requestFor } from "../src/agents/proactive/candidates.ts";
 import {
   ALBUM_NOTE,
+  contextBudget,
   ContextPlan,
   holdsNewest,
   IMAGES_PER_CALL,
@@ -479,6 +480,33 @@ describe("an album, on the real port", () => {
     expect(sent.status).toBe(201);
     await answer("一个像素。");
     expect(textsOf(lastCall()).at(-1)).toBe("> [3 个附件：a.png 等]\n第一张是什么？");
+  });
+
+  it("gives up activity before it cuts an album that fits without the extra text", async () => {
+    // Measure the real allowance, including the album wording. Leave enough for both labels and their
+    // contents but less than one activity line. The same caption must reach the model both times, even
+    // when this model has no tool offer left to sacrifice to get the owner's message through.
+    const { owner, agent, conv } = await owned("albroom", "tiny");
+    const send = async (caption: string) => {
+      await sendAlbum(owner, conv, [["a.txt", "甲"], ["b.txt", "乙"]], caption);
+      const n = gateway.calls.length;
+      await answer("好。");
+      expect(gateway.calls.length - n).toBe(1);
+      expect(textsOf(lastCall()).at(-1) === caption).toBe(true);
+    };
+    await send("说");
+    const room = contextBudget(3000, 200, { rest: lastCall().system, passage: "" });
+    const caption = "说".repeat(room - 60);
+    await send(caption);
+    await db.query(
+      `insert into memory_changes (owner_id, agent_id, conversation_id, status, ops)
+       values ($1, $2, $3, 'applied', '[{"op":"add","kind":"self"}]')`, [owner.id, agent.id, conv],
+    );
+    await send(caption);
+    const result = await db.query(
+      "select 1 from messages where conversation_id = $1 and sender_id = $2 and body ? 'material'", [conv, agent.id],
+    );
+    expect(result.rowCount).toBe(0);
   });
 
   it("the newest album whose mandatory part does not fit ends the run context_too_small with no call; one file with the same caption is answered, cut", async () => {
