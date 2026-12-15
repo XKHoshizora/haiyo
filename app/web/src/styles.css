@@ -424,6 +424,15 @@ html[data-kbd="plain"][data-shell] .app { height: 100%; }
 .rows-setting .checks label { min-height: 44px; overflow-wrap: anywhere; }
 .rows-setting .checks input { flex: none; }
 .rows-empty { padding: 28px 20px; color: var(--ink-3); text-align: center; }
+/* A list that is still loading (ui/primitives.jsx ListSkeleton): still rows of a row's own size and a label's, so the real ones take their place
+   without moving anything. Quiet shapes in the line colour; no shimmer. */
+.rows-skeleton { min-height: 30px; }
+.row-skeleton { display: flex; align-items: center; gap: 13px; min-height: 74px; padding: 9px 16px 9px 20px; }
+.row-skeleton .sk-face { flex: none; width: 48px; height: 48px; border-radius: 50%; background: var(--line); }
+.row-skeleton .sk-lines { flex: 1; display: flex; flex-direction: column; gap: 10px; }
+.row-skeleton .sk-lines > span { display: block; height: 12px; border-radius: 6px; background: var(--line); }
+.row-skeleton .sk-lines > span:first-child { width: 38%; }
+.row-skeleton .sk-lines > span:last-child { width: 62%; }
 .row {
   width: 100%; min-height: 74px; display: flex; align-items: center; gap: 13px; padding: 9px 16px 9px 17px; border: 0;
   border-left: 3px solid transparent; background: none; text-align: left;

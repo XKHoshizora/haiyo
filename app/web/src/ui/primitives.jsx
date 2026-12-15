@@ -225,6 +225,29 @@ export function Modal({ title, onClose, children, footer, wide, returnTo = null,
 }
 
 /**
+ * A list not loaded yet, drawn as still rows of its own size (a label's height, then `rows` rows: a face and two lines), so that nothing moves
+ * when the real rows come in their place. No motion. For a screen reader: 正在读取….
+ */
+export function ListSkeleton({ rows = 6 }) {
+  return (
+    <>
+      <li className="rows-label rows-skeleton" role="status">
+        <span className="sr-only">正在读取…</span>
+      </li>
+      {Array.from({ length: rows }, (_, i) => (
+        <li key={i} className="row-skeleton" aria-hidden="true">
+          <span className="sk-face" />
+          <span className="sk-lines">
+            <span />
+            <span />
+          </span>
+        </li>
+      ))}
+    </>
+  );
+}
+
+/**
  * The line of a list that is not loaded yet: loading until the first sync has answered; once the connection has failed (it retries by itself,
  * with a back-off), the failure and a retry, never 「正在读取…」 for ever.
  */

@@ -22,7 +22,8 @@ import {
   relationOf,
   socialOn,
 } from "../state/social.js";
-import { Avatar, LoadingRow, Tag, Btn, IconBtn, Modal, Notice, Reason, KV } from "../ui/primitives.jsx";
+import { Avatar, ListSkeleton, LoadingRow, Tag, Btn, IconBtn, Modal, Notice, Reason, KV } from "../ui/primitives.jsx";
+import { byShownName } from "../state/nameOrder.js";
 import { ListHeader, SearchBox } from "./ChatList.jsx";
 import { BlockModal } from "./BlockModal.jsx";
 import { AddFriendModal } from "./AddFriendModal.jsx";
@@ -56,10 +57,12 @@ export function ContactsList() {
   const incoming = incomingRequests(state);
   const outgoing = outgoingRequests(state);
   const requests = [...incoming.map((r) => ({ ...r, kind: "incoming" })), ...outgoing.map((r) => ({ ...r, kind: "outgoing" }))].filter((r) => visible(r.id));
-  const allFriends = friendIds(state);
+  // (Friends and my Agents by the name I am shown, as a person reads them — state/nameOrder.js —, never in the service's order by account name.)
+  const allFriends = byShownName(state, friendIds(state));
   const friends = allFriends.filter(visible);
   // My own Agents (never someone else's from a group), below my friends as in the prototype; a deleted one is not a contact.
-  const allAgents = myAgents(state).filter((a) => !a.deleted);
+  const mineById = new Map(myAgents(state).filter((a) => !a.deleted).map((a) => [a.id, a]));
+  const allAgents = byShownName(state, [...mineById.keys()]).map((id) => mineById.get(id));
   const agents = allAgents.filter((a) => matchesPerson(a, query));
   // Agent social: the Agents I let in or asked, and the requests waiting on my own Agents (nothing while the site's switch is off).
   // (My Agents' requests, 托办, are rows of their own: 「我的 Agent 发出的申请」; their other rows are not drawn here.)
@@ -67,6 +70,9 @@ export function ContactsList() {
   const social = on ? agentContactsOf(state) : { mine: [], waiting: [] };
   const socialRows = (on ? myOwnAgentRows(state) : []).filter((r) => r.state !== "ended").length + social.waiting.length + (on ? myAgentsAsks(state).length : 0);
   const nothing = allFriends.length === 0 && incoming.length === 0 && outgoing.length === 0 && allAgents.length === 0 && socialRows === 0;
+  // My Agents come with the sync and my friends after it (/api/social): drawn as each came, the friends pushed the Agents down. Until both
+  // are in, the list is a still skeleton of rows (nothing moves when they come); a search typed meanwhile shows what is there.
+  const settling = !(state.loaded && state.socialLoaded) && !query.trim();
 
   return (
     <>
@@ -80,6 +86,9 @@ export function ContactsList() {
       />
       <SearchBox value={query} onChange={setQuery} placeholder="搜索联系人的名字或账号" />
       <ul className="rows">
+        {settling && (state.connectionFailed ? <LoadingRow /> : <ListSkeleton />)}
+        {!settling && (
+        <>
         {requests.length > 0 && <li className="rows-label">待处理的申请</li>}
         {requests.map((r) => (
           <li key={`${r.kind}:${r.id}`}>
@@ -140,11 +149,10 @@ export function ContactsList() {
           </li>
         ))}
         <AgentContactRows query={query} />
-        {requests.length === 0 && friends.length === 0 && agents.length === 0 && socialRows === 0 && !state.loaded && !query.trim() && (
-          <LoadingRow />
-        )}
-        {requests.length === 0 && friends.length === 0 && agents.length === 0 && socialRows === 0 && (state.loaded || query.trim()) && (
+        {requests.length === 0 && friends.length === 0 && agents.length === 0 && socialRows === 0 && (
           <li className="rows-empty">{nothing && !query.trim() ? "还没有联系人，点右上角的按钮添加好友" : "没有找到匹配的联系人"}</li>
+        )}
+        </>
         )}
       </ul>
       {/* (Opened from the chat list's menu too: the focus then comes back to this list's own 添加好友.) */}

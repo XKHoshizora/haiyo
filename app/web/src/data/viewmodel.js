@@ -1863,6 +1863,8 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     attachmentsPerMessage: perMessage,
     account: model.me,
     loaded: model.synced,
+    /** Whether `/api/social` (friends, requests, blocks) has answered: it comes after the sync, so a list of friends waits for it too. */
+    socialLoaded: Boolean(social),
     providers: model.providers ?? {},
     usage: usageView(model.usage),
     siteModels: model.siteModels ?? [],

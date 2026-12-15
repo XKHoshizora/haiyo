@@ -4,7 +4,7 @@ import { PRODUCT_NAME } from "../src/brand.js";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { ANN, D1, direct, emptySocial, apiError, deferred, syncOf, wire } from "./fixtures.js";
+import { A1, A2, AG1, AG2, ANN, BO, D1, PRINCIPALS, agentConv, agentPrincipal, direct, emptySocial, apiError, deferred, syncOf, wire } from "./fixtures.js";
 import {
   CY,
   D2,
@@ -86,6 +86,31 @@ describe("contacts list", () => {
     expect(document.querySelector(".main-col select")).toBeNull();
   });
 
+  it("lists friends and my Agents by the name shown (pinyin), not in the service's order (by account name)", async () => {
+    // (The service sends 朵拉 dora, 小陈 chen, 阿波 bo, 小安 ann: by pinyin 阿波, 朵拉, 小安, 小陈.)
+    const social = socialWith({ friends: [PEOPLE[DORA], PEOPLE[CY], PEOPLE[BO], PEOPLE[ANN]] });
+    const principals = [...PRINCIPALS, agentPrincipal(AG1, "zeta", "小助手"), agentPrincipal(AG2, "alpha", "阿厨")];
+    await openApp({ sync: () => syncOf([direct(D1, ANN, { lastSeq: 1, readSeq: 1 }), agentConv(A1, AG1), agentConv(A2, AG2)], [wire(D1, 1, ANN, "早")], principals), social });
+    await goContacts();
+    expect(rowNames()).toEqual(["阿波", "朵拉", "小安", "小陈", "阿厨", "小助手"]);
+  });
+
+  it("does not jump while it loads: a still skeleton, not my Agents first and my friends pushed in above them, until both have answered", async () => {
+    const friends = deferred();
+    const principals = [...PRINCIPALS, agentPrincipal(AG1)];
+    await openApp({ sync: () => syncOf([direct(D1, ANN, { lastSeq: 1, readSeq: 1 }), agentConv(A1, AG1)], [wire(D1, 1, ANN, "早")], principals), handlers: { social: () => friends.promise } });
+    await goContacts();
+    const list = document.querySelector(".list-col .rows");
+    expect(rowNames()).toEqual([]);
+    expect(list.querySelectorAll(".row-skeleton").length).toBeGreaterThan(3);
+    expect(list.querySelector('[role="status"]').textContent).toBe("正在读取…");
+    expect(list.querySelector(".row-skeleton").getAttribute("aria-hidden")).toBe("true");
+    await act(async () => friends.resolve(socialWith()));
+    await flush();
+    expect(list.querySelector(".row-skeleton")).toBeNull();
+    expect(rowNames()).toEqual(["小安", "小助手"]);
+  });
+
   it("request expiry counts down while the page is shown (at least every minute)", async () => {
     const social = socialWith({ incoming: [request("r1", PEOPLE[CY], { expiresAt: new Date(NOW + 62 * 60 * 1000).toISOString() })] });
     await openApp({ sync: baseSync, social });
@@ -105,7 +130,8 @@ describe("contacts list", () => {
     env.social = socialWith({ incoming: [request("r9", PEOPLE[CY])], friends: [PEOPLE[ANN], PEOPLE[DORA]] });
     await push(transport, { type: "social" });
     await flush();
-    expect(rowNames()).toEqual(["小陈", "小安", "朵拉"]);
+    // (The request first, then the friends by name: 朵拉 duo before 小安 xiao.)
+    expect(rowNames()).toEqual(["小陈", "朵拉", "小安"]);
     env.social = socialWith({ friends: [] });
     await push(transport, { type: "social" });
     await flush();
