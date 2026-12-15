@@ -545,7 +545,9 @@ describe("the Agent entry", () => {
 describe("empty states", () => {
   it("a list without any conversation says how to start one", async () => {
     await openApp({ sync: () => syncOf([]) });
-    expect(document.querySelector(".list-col .rows-empty").textContent).toBe("还没有会话，点右上角的“+”添加好友或发起群聊");
+    // (Its two next steps, pages/StartHere.jsx: tests/start-here.test.jsx.)
+    expect(document.querySelector(".list-col .start-here .start-line").textContent).toBe("还没有会话");
+    expect([...document.querySelectorAll(".list-col .start-here button")].map((b) => b.textContent)).toEqual(["创建我的第一个 Agent", "找朋友"]);
   });
 });
 
