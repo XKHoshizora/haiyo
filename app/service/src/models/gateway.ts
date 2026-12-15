@@ -1072,13 +1072,20 @@ function audioRejection(err: unknown, model: string): AudioOmission | null {
   const codes = [error?.code, parsed?.code, error?.type, parsed?.type].filter((v): v is string => typeof v === "string");
   // Only an audio-specific code describes the clip itself. A generic invalid_request_error
   // beside a mention of the format does not say that the format is invalid.
-  const words = [withoutModel((message ?? "").slice(0, REFUSAL_CHARS), model), ...codes.filter((c) => /audio/i.test(c))].join(" ").replace(/[_-]/g, " ");
-  if (!AUDIO_INPUT.test(words)) return null;
+  // A validator may say only "unknown parameter" and put the entire path in param. Look for
+  // the submitted part's own field names before normalising underscores. Read no echoed input
+  // or neighbouring fields: an error about something else can include a copy of the whole clip.
+  const assertion = withoutModel((message ?? "").slice(0, REFUSAL_CHARS), model);
+  const field = (e.statusCode === 400 || e.statusCode === 422) && [error?.param, parsed?.param, assertion].some(
+    (v) => typeof v === "string" && /\b(?:input_audio|audio_url)\b/i.test(v.slice(0, REFUSAL_CHARS)),
+  );
+  const words = [assertion, ...codes.filter((c) => /audio/i.test(c))].join(" ").replace(/[_-]/g, " ");
+  if (!field && !AUDIO_INPUT.test(words)) return null;
   if (e.statusCode === 413 || /too large|size limit|too big|过大/i.test(words)) return "audio_size";
   if (/too long|exceeds? (?:the )?(?:maximum )?(?:duration|length)|duration limit|length limit|过长/i.test(words)) return "audio_length";
   if (/malformed|corrupt|invalid (?:input )?audio|cannot decode|failed to decode/i.test(words)) return "audio_format";
   if (/format|codec|encoding|格式/i.test(words) && /invalid|unsupported|not supported|does not support|不支持/i.test(words)) return "audio_format";
-  return REFUSES_AUDIO.test(words) || codes.some((c) => REFUSAL_CODES.has(c) || /unsupported|not[_-]supported/i.test(c)) ? "no_audio" : null;
+  return field || REFUSES_AUDIO.test(words) || codes.some((c) => REFUSAL_CODES.has(c) || /unsupported|not[_-]supported/i.test(c)) ? "no_audio" : null;
 }
 
 /** `attempt`'s events: its finish also says how many reasoning tokens the upstream reported (0: none). */
