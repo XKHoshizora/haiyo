@@ -460,6 +460,14 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "x.lane <> ?) < $2",
     "external Agents S1 fix round 1 (I8): the same for the count of the owner's running runs for others",
   ],
+  // 每日额度 (docs/design/2026-12-16-free-allowance.md §4; migration 151): the admission's update also writes the prices of a search and
+  // of a picture the reply keeps — two columns more in a statement that was already made, no statement more, no lock more. (Before the
+  // site models' entry below, which turns the text this leaves back to the route's.)
+  [
+    "output_micro_per_token = $11, search_price_micro = $12, picture_price_micro = $13 where id = $1",
+    "output_micro_per_token = $11 where id = $1",
+    "每日额度: the admission's update also writes the search and picture prices the reply keeps (metering/admit.ts `admitRun`)",
+  ],
   // 站点模型 (docs/design/2026-12-10-admin-site-models-and-prices.md, revision 2 §3: a reply keeps the price it started with): the admission's
   // update also writes the two unit prices held at, and the extension's money read and settlement's run read return them
   // (metering/prices.ts `ADMITTED_PRICE_SQL`) — two columns more in statements that were already made, no statement more, no lock more.

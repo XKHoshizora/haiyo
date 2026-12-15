@@ -176,6 +176,7 @@ describe("每日额度: a daily amount", () => {
 });
 
 describe("每日额度: a price", () => {
+  const FREE_MODEL = { source: "site", id: "meter_free" } as const;
   /** A free-tier Agent of a person with plenty of points, and a running reply of it admitted now. */
   async function admitted(who: Actor, agent: MeteredAgent): Promise<string> {
     const run = await runningRun(db, who.id, agent);
@@ -194,9 +195,10 @@ describe("每日额度: a price", () => {
   it("is in effect for the next reply at once; a reply admitted before keeps the search and picture prices it started with", async () => {
     const o = await enrolledOwner(app, db);
     const person = await signUp(people, "sn_price");
-    const agent = await meteredAgent(app, db, person, { source: "site", id: "meter_free" });
-    const before = await admitted(person, agent);
-    const older = await admitted(person, agent);
+    // (One running reply per Agent and conversation: an Agent for each.)
+    const [one, two, three] = [await meteredAgent(people, db, person, FREE_MODEL), await meteredAgent(people, db, person, FREE_MODEL), await meteredAgent(people, db, person, FREE_MODEL)];
+    const before = await admitted(person, one);
+    const older = await admitted(person, two);
     expect(await prices(before)).toEqual({ s: "13000000", p: "25000000" });
 
     const s = await set(o, "searchPrice", null, 7n * M);
@@ -206,14 +208,14 @@ describe("每日额度: a price", () => {
     const p = await page(o);
     expect([p.rows.searchPrice!.value, p.rows.searchPrice!.source, p.rows.searchPrice!.next, p.rows.picturePrice!.value]).toEqual(["7", "backOffice", null, "30.5"]);
 
-    const after = await admitted(person, agent);
+    const after = await admitted(person, three);
     expect(await prices(after)).toEqual({ s: "7000000", p: "30500000" });
     // The search of the reply admitted before is held at 13, the later one's at 7.
-    expect((await searchOn(person, agent, before)).priceMicro).toBe(13n * M);
-    expect((await searchOn(person, agent, after)).priceMicro).toBe(7n * M);
+    expect((await searchOn(person, one, before)).priceMicro).toBe(13n * M);
+    expect((await searchOn(person, three, after)).priceMicro).toBe(7n * M);
     // A run admitted before migration 151 has none: the price in effect now.
     await db.query("update agent_runs set search_price_micro = null, picture_price_micro = null where id = $1", [older]);
-    expect((await searchOn(person, agent, older)).priceMicro).toBe(7n * M);
+    expect((await searchOn(person, two, older)).priceMicro).toBe(7n * M);
 
     // 恢复: the deployment's at once.
     const r = await clear(o, "searchPrice", { value: 7_000_000 });
