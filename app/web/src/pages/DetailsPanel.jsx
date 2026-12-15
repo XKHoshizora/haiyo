@@ -14,7 +14,7 @@ import { MemberSheet } from "./PersonProfile.jsx";
 import { AgentLook, LookAvatarButton, lookAgentOf } from "./LookPicture.jsx";
 import { RealNameLine, RemarkRow } from "./RemarkRow.jsx";
 import { ME } from "../data/identities.js";
-import { groupMemberOrder } from "../state/nameOrder.js";
+import { groupMembers } from "../state/nameOrder.js";
 import { X } from "../icons.js";
 
 /**
@@ -102,8 +102,8 @@ export function DetailsPanel({ conv }) {
         {/* (A group's members, or the two of a conversation: 「发言成员」 named the design's speakers, a word nobody else uses.) */}
         <h3>{group || conv.social?.kind === "group" ? "群成员" : "成员"}</h3>
         <ul className="side-list">
-          {/* (A group's members in 群资料's order; the two of a conversation as they were.) */}
-          {(group ? groupMemberOrder(state, conv.members, conv.memberRoles.find((m) => m.isCreator)?.id ?? null) : conv.members).map((id) => {
+          {/* (A group's members, an Agent group's too, in 群资料's order: `groupMembers`; the two of a conversation as they were.) */}
+          {(group || agentGroup ? groupMembers(state, conv) : conv.members).map((id) => {
             const mark = markOf(id);
             const face = (
               <>

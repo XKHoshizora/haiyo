@@ -1,7 +1,7 @@
 // Names in the order a person reads them (src/state/nameOrder.js): by the name shown, as the reader's language collates it — never by
 // account name or id — and a group's members as 群资料 lists them (the owner's ruling, 2026-12-16).
 import { describe, expect, it } from "vitest";
-import { byShownName, collationLanguage, groupMemberOrder, indexLetter } from "../src/state/nameOrder.js";
+import { byShownName, collationLanguage, collationLocale, groupMemberOrder, groupMembers, indexLetter } from "../src/state/nameOrder.js";
 
 const person = (id, name, extra = {}) => [id, { id, name, handle: `@${id}`, ...extra }];
 const state = (people, agents = {}) => ({ people: Object.fromEntries(people), agents });
@@ -15,7 +15,24 @@ describe("the reader's language for ordering names", () => {
   });
 });
 
+describe("the collation asked for", () => {
+  it("is pinyin for every Chinese reader, said explicitly (zh-TW and zh-HK collate by stroke otherwise); any other language as it is", () => {
+    expect(collationLocale("zh-CN")).toBe("zh-CN-u-co-pinyin");
+    expect(collationLocale("zh-TW")).toBe("zh-TW-u-co-pinyin");
+    expect(collationLocale("zh-HK-u-co-stroke")).toBe("zh-HK-u-co-pinyin");
+    expect(collationLocale("ja-JP")).toBe("ja-JP");
+    const tw = new Intl.Collator(collationLocale("zh-TW"), { sensitivity: "base" });
+    // (By stroke they read 王李張陳; by pinyin 陳 chen, 李 li, 王 wang, 張 zhang.)
+    expect(["王", "李", "陳", "張"].sort(tw.compare)).toEqual(["陳", "李", "王", "張"]);
+  });
+});
+
 describe("the letter a name is filed under, for a Chinese reader", () => {
+  it("files traditional characters by their pinyin too, not all under one letter", () => {
+    expect(Array.from("王李陳張劉黃", (ch) => indexLetter(`${ch}某`)).join("")).toBe("WLCZLH");
+  });
+
+
   it("is a Chinese name's pinyin initial, a Latin name's first letter, and 「#」 for anything else", () => {
     const sample = "吴冯郑孙周林司欧艾八曹丁鄂高何江康李马倪潘齐任沈唐王谢杨张";
     expect(Array.from(sample, (ch) => indexLetter(`${ch}某`)).join("")).toBe("WFZSZLSOABCDEGHJKLMNPQRSTWXYZ");
@@ -39,6 +56,11 @@ describe("a list sorted by the name shown", () => {
     ]);
     // 陈 chen, 褚 chu, 王 wang, 小 xiao, 赵 zhao — Ann among the A's, Zoe among the Z's.
     expect(byShownName(s, ["p1", "p2", "p3", "p4", "p5", "p6", "p7"]).map((id) => s.people[id].name)).toEqual(["Ann", "陈一鸣", "褚橙橙", "王晓雨", "小林", "赵大川", "Zoe"]);
+  });
+
+  it("gives every Latin letter its place: Ian, Uma and Vera among the I, U and V names, not before Ann", () => {
+    const s = state([person("a", "Vera"), person("b", "Uma"), person("c", "Ian"), person("d", "Ann"), person("e", "王晓雨"), person("f", "Tom")]);
+    expect(byShownName(s, ["a", "b", "c", "d", "e", "f"]).map((id) => s.people[id].name)).toEqual(["Ann", "Ian", "Tom", "Uma", "Vera", "王晓雨"]);
   });
 
   it("orders numbers in names by their value", () => {
@@ -77,5 +99,19 @@ describe("a group's members", () => {
 
   it("when I made the group I am still first, once", () => {
     expect(names(groupMemberOrder(s, ["p2", "me", "p1"], "me"))).toEqual(["林知夏", "陈一鸣", "王晓雨"]);
+  });
+});
+
+describe("one order for a group's members, whichever page lists them", () => {
+  it("an Agent group's: its Agents' owners as the conversation says them (mine read as me), each Agent after its owner", () => {
+    const s = { ...state([person("me", "林知夏"), person("p1", "王晓雨")], { a1: { id: "a1", name: "小记", ownerId: "me" } }), account: { id: "real-me" } };
+    s.people.x1 = { id: "x1", name: "团子" };
+    s.people.x2 = { id: "x2", name: "阿默" };
+    const conv = {
+      members: ["x1", "a1", "x2", "p1", "me"],
+      creatorId: "p1",
+      social: { kind: "group", agents: [{ id: "a1", ownerId: "real-me" }, { id: "x1", ownerId: "p1" }, { id: "x2", ownerId: "someone-else" }] },
+    };
+    expect(groupMembers(s, conv).map((id) => (s.people[id] ?? s.agents[id]).name)).toEqual(["林知夏", "小记", "王晓雨", "团子", "阿默"]);
   });
 });
