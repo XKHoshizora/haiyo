@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { siteDay } from "../src/accounts/store.ts";
 import { lockJudgementsOn } from "../src/agents/proactive/decide.ts";
+import { recoverRuns } from "../src/agents/port-impl.ts";
 import { canCheck } from "../src/agents/promise.ts";
 import { GENERATE_IMAGE } from "../src/agents/tools/image.ts";
 import type { ImageEngine } from "../src/images/engine.ts";
@@ -331,11 +332,47 @@ describe("a reply that says it will act and ends without doing so", () => {
     await record(await latestRunId(db, id), true, true, true);
   });
 
+  it("keeps the announcement through a refused call and clears it when a later call returns a result", async () => {
+    const { run } = await own();
+    gateway.reply(first).callTools([{ name: GENERATE_IMAGE, input: { prompt: asked } }]).callTools([clock]).reply(last);
+    await work();
+    vi.spyOn(app.agentPort, "tool").mockResolvedValueOnce({ output: { error: "refused" } });
+    const extend = app.agentPort.extend.bind(app.agentPort);
+    const marks: number[] = [];
+    vi.spyOn(app.agentPort, "extend").mockImplementation(async (...args) => {
+      marks.push((await marked(run)) ?? 0);
+      return extend(...args);
+    });
+    await work();
+    expect(marks).toEqual([1, 0]);
+    expect(await marked(run)).toBe(0);
+  });
+
   it("clears the announcement on a result even if the answering round fails", async () => {
     const { run } = await own();
     gateway.reply(first).callTools([clock]).fail("provider_unavailable");
     await work();
     await work();
+    expect(await marked(run)).toBe(0);
+    await record(run, true, true, true);
+  });
+
+  it("recognises the picture recovered before the tool could return to the worker", async () => {
+    const { id, run } = await own();
+    gateway.reply(first).callTools([{ name: GENERATE_IMAGE, input: { prompt: asked } }]);
+    await work();
+    // Simulate a lost process between the store and the tool's answer. Recovery has just
+    // the committed rows, no worker's memory or diagnostics for this turn.
+    const tool = app.agentPort.tool.bind(app.agentPort);
+    let recovered = 0;
+    vi.spyOn(app.agentPort, "tool").mockImplementationOnce(async (...args) => {
+      await tool(...args);
+      recovered = await recoverRuns(db, app.deps.config, app.log);
+      throw new Error();
+    });
+    await work();
+    expect(recovered).toBe(1);
+    expect(await posted(id, first, last)).toEqual({ messages: 2, acks: 0, first: 1, last: 0, pictures: 1 });
     expect(await marked(run)).toBe(0);
     await record(run, true, true, true);
   });
