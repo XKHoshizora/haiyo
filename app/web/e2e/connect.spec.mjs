@@ -38,7 +38,11 @@ test("connect Claude Code: a code and the one line, the six digits and 确认, t
   // (2) the one line, with this site — the code not in it (EXT-3: typed at the computer's prompt) but shown beside it.
   const origin = new URL(page.url()).origin;
   const line = card.locator(".connect-command");
-  await expect(line).toHaveText(`node app/connector/bin/haiyo-connect.mjs --site ${origin} --pair`);
+  await expect(line).toHaveText(`node "$HOME/Downloads/haiyo-connect.mjs" --site ${origin} --pair`);
+  // The program the line runs, handed out by this very site (the web build puts it there): the file itself, never the client's page.
+  const program = await page.request.get(await card.getByRole("link", { name: "下载 haiyo-connect" }).getAttribute("href"));
+  expect(program.status()).toBe(200);
+  expect((await program.text()).split("\n")[0]).toBe("#!/usr/bin/env node");
   const code = /^[A-Z2-9]{8}$/.exec((await card.locator(".connect-code strong").innerText()).trim())?.[0];
   expect(code, "the card shows the code beside the line").toBeTruthy();
   // The computer's side: the stub connector claims the code for a machine it names.
@@ -75,7 +79,7 @@ test("connect Claude Code: a code and the one line, the six digits and 确认, t
   await expect(card.getByRole("status").filter({ hasText: "连接好了，代码助手 可回复。" })).toBeVisible({ timeout: 30_000 });
   expect(stub.frames.filter((f) => f.type === "run.offer")).toHaveLength(1);
   // Once paired: the line that brings it back online, with no code (the pairing's is spent).
-  await expect(card.locator(".connect-restart .connect-command")).toHaveText(`node app/connector/bin/haiyo-connect.mjs --site ${origin}`);
+  await expect(card.locator(".connect-restart .connect-command")).toHaveText(`node "$HOME/Downloads/haiyo-connect.mjs" --site ${origin}`);
   await expect(card).not.toContainText("定时处理");
   // Left as it was found: the Agent deleted (断开 first, its connection revoked), so the service's next start — the switch off again —
   // finds nothing external alive and is the service every other spec runs against (src/agents/external/wire.ts).

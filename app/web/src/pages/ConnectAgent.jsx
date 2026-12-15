@@ -35,11 +35,16 @@ export const CONNECT_ROUTES = {
 };
 
 /**
- * The connector as the one person who can run it today runs it — the owner, from a checkout (wiring §3: the live check runs the `bin` from
- * the checkout; Node 24 runs its TypeScript directly, nothing is installed): a path relative to the checkout's top folder, which
- * `CONNECT_COPY.run` names — so the line runs exactly as shown, no placeholder in it. `npx haiyo-connect@<pinned>` replaces it at C5.
+ * The connector, handed out by this very site as one file (docs/design/2026-12-16-external-agents-last-slices.md slice 1; the web build puts
+ * it beside the page: app/connector/build.mjs), so it is always the version this site speaks to.
  */
-const CONNECTOR_BIN = "node app/connector/bin/haiyo-connect.mjs";
+const PROGRAM = "haiyo-connect.mjs";
+/**
+ * How it is run, from any folder and the same in PowerShell, zsh and bash: each of them reads `$HOME` inside double quotes, and a browser
+ * puts a download in that folder's `Downloads` unless its owner chose another (`CONNECT_COPY.needs` says what to change then) — so the line
+ * runs as shown, no placeholder in it. `npx haiyo-connect` replaces it once the package is published.
+ */
+const CONNECTOR_BIN = `node "$HOME/Downloads/${PROGRAM}"`;
 /**
  * THE ONE LINE the owner runs on the computer to pair it. The code is NOT in it (EXT-3): the window asks for it at its prompt — a command
  * line is kept in the shell's history and shown in the process list — and the card shows the code beside the line to type there.
@@ -116,11 +121,15 @@ export const CONNECT_COPY = Object.freeze({
   local: "在我电脑上运行的",
   /** §4.1: the owner's question beside the machine's name, the same six digits on both screens. */
   check: (check, machine, os) => `电脑上显示的是 ${check} 吗？把「${machine} · ${osLabel(os)}」连接到你的账号？`,
-  run: `在这台电脑上打开终端，先进入 ${PRODUCT_NAME} 代码所在的文件夹（最外层、里面有 app 文件夹的那个），再运行下面这一行（需要 Node.js 24 或更新版本）。运行后先输入下面的配对码，再给这台电脑起个名字，然后会显示 6 位数字：`,
+  run: "在要连接的那台电脑上下载 haiyo-connect（只有一个文件，不用安装），再打开终端（Windows 上是 PowerShell），运行下面这一行。运行后先输入下面的配对码，再给这台电脑起个名字，然后会显示 6 位数字：",
+  download: "下载 haiyo-connect",
+  /** Beside the line that brings a paired computer back: the file deleted, or the window said it is too old. */
+  downloadAgain: "重新下载 haiyo-connect",
+  needs: "需要 Node.js 24 或更新版本（可以在 nodejs.org 下载）。如果浏览器把 haiyo-connect 存到了别的文件夹，把这一行引号里的位置换成那里。",
   /** The code beside the line, to type at the window's prompt (EXT-3: never in the line). */
   code: "配对码：",
   /** Once paired: the line with no code (the first one's code is spent), for a window closed or a computer restarted. */
-  restart: (agent) => `以后电脑上那个窗口关掉了，要让 ${agent} 重新上线：在同一个文件夹里运行下面这一行（不用配对码）：`,
+  restart: (agent) => `以后电脑上那个窗口关掉了，要让 ${agent} 重新上线：在电脑上打开终端，运行下面这一行（不用配对码）：`,
   copy: "复制",
   copied: "已复制。",
   copyFailed: "没能复制。请选中上面这一行，手动复制。",
@@ -170,9 +179,9 @@ export const CONNECT_COPY = Object.freeze({
     form === "full" ? `别人找 ${agent} 也会自动回复，费用记在你的 key 上。` : `只在你找 ${agent} 时回复，费用记在你的 key 上。别人找 ${agent}，会变成给你的留言。`,
   billingNote: `${PRODUCT_NAME} 看不到你的 key，只按你选的来。`,
   /** The key chosen while the computer's window runs the line (D1): that window is stopped and started again, asking for the key. */
-  keyRun: (vendor) => `要用 key：${STOP_WINDOW}，再在同一个文件夹里运行下面这一行。${keyAsked(vendor)}`,
+  keyRun: (vendor) => `要用 key：${STOP_WINDOW}，再运行下面这一行。${keyAsked(vendor)}`,
   /** The same for an Agent whose computer is not running the line now (F9): nothing to stop — the line is run in a terminal. */
-  keyStart: (vendor) => `在电脑上打开终端，进入 ${PRODUCT_NAME} 代码所在的文件夹（最外层、里面有 app 文件夹的那个），运行下面这一行。${keyAsked(vendor)}`,
+  keyStart: (vendor) => `在电脑上打开终端，运行下面这一行。${keyAsked(vendor)}`,
   /**
    * The key the window holds was refused (D6), on the test step and on the 连接 card: no 重试 — the key is what to change. The page does not
    * know where that key came from (the window's ANTHROPIC_API_KEY, one typed, one saved) nor whether a saved one was deleted (review B6: a
@@ -184,7 +193,7 @@ export const CONNECT_COPY = Object.freeze({
    * K7: when a key is remembered and how to remove it (the 连接 card of a key Agent). The site does not know whether this computer kept one
    * (only after a reply went through on it, and only where a keychain answers): the line says when one is kept, never that one was used.
    */
-  keyKept: `粘贴进窗口的 API key，在第一次回复成功后会${KEPT_WHERE}（写在系统环境变量里的 key 不会保存）。如果这台电脑上保存了 key，要删除就在电脑上那个文件夹里运行下面这一行：`,
+  keyKept: `粘贴进窗口的 API key，在第一次回复成功后会${KEPT_WHERE}（写在系统环境变量里的 key 不会保存）。如果这台电脑上保存了 key，要删除就在电脑上运行下面这一行：`,
   ownerOnlyLine: EXTERNAL_COPY.ownerOnly,
   /** §8.3, the owner at connect, once — the Agent by its name where the design wrote 「它」. */
   connected: (agent, product, company) =>
@@ -273,6 +282,17 @@ function testFailureLine(code, agent, product, vendor, words) {
   return `${known ? externalFailureLine(code, agent, product, false) : words.testFailed}${EXTERNAL_COPY.ownNext.has(code) ? "" : words.testNext}`;
 }
 
+/** The connector's one file, from this site: a button that downloads it, under the name the lines run it by. */
+function ProgramLink({ small = false, children }) {
+  return (
+    <div className="stack-actions">
+      <a className={`btn btn-ghost${small ? " btn-sm" : ""}`} href={`/${PROGRAM}`} download={PROGRAM}>
+        {children}
+      </a>
+    </div>
+  );
+}
+
 /**
  * Once paired: how Agent `agent` of `product` is brought back online. Through the command-line connector, the line with no code
  * (`CONNECT_RESTART_COMMAND`) — for an Agent on its owner's own API key (`withKey`) the line with `--key`, the window asking for the key again
@@ -286,9 +306,12 @@ export function RestartLine({ agent, product = PRODUCT_BEFORE_PRODUCTS, withKey 
     <div className="connect-restart">
       <p className="muted">{keyed ? (running ? CONNECT_COPY.keyRun(vendor) : CONNECT_COPY.keyStart(vendor)) : connectCopyOf(product).restart(agent)}</p>
       {runsLine && (
-        <pre className="connect-command">
-          <code>{keyed ? CONNECT_KEY_COMMAND() : CONNECT_RESTART_COMMAND()}</code>
-        </pre>
+        <>
+          <pre className="connect-command">
+            <code>{keyed ? CONNECT_KEY_COMMAND() : CONNECT_RESTART_COMMAND()}</code>
+          </pre>
+          <ProgramLink small>{CONNECT_COPY.downloadAgain}</ProgramLink>
+        </>
       )}
     </div>
   );
@@ -444,6 +467,7 @@ export function PairingStep({ product, agentId = null, agentName = "", routes = 
           <p>{words.run}</p>
           {runsLine && (
             <>
+              <ProgramLink>{CONNECT_COPY.download}</ProgramLink>
               <pre className="connect-command">
                 <code>{CONNECT_COMMAND()}</code>
               </pre>
@@ -457,6 +481,7 @@ export function PairingStep({ product, agentId = null, agentName = "", routes = 
                   {copied ? CONNECT_COPY.copied : CONNECT_COPY.copyFailed}
                 </p>
               )}
+              <p className="muted">{CONNECT_COPY.needs}</p>
             </>
           )}
           <p className="connect-code">

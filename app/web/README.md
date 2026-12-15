@@ -27,7 +27,8 @@ written without lookbehind first.
 ## Test and build
 
 - `npm test` runs ESLint and vitest (`tests/`).
-- `npm run build` writes `dist/` (git-ignored).
+- `npm run build` writes `dist/` (git-ignored): the client, and `haiyo-connect.mjs` — the connector as one file, bundled from `../connector`
+  (`../connector/build.mjs`), which the card 「连接我自己的 Agent」 hands out.
 - `npm run e2e` runs the browser end-to-end suite (`e2e/`, Playwright, Chromium; not part of `npm test`). Needs
   Playwright's Chromium once per machine: `npx playwright install chromium`.
 

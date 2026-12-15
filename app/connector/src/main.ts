@@ -123,7 +123,7 @@ const SAY = {
       ? `这台电脑上没有找到 ${names[0]}。请先安装 ${names[0]} 并登录，再运行这一行。`
       : `这台电脑上没有找到 ${names.join("、")} 中的任何一个。请先安装其中一个并登录，再运行这一行。`,
   /** (§2) A pairing kept here names a product this version does not know: that connection is not made, nothing of it read or run. */
-  unknownProduct: "这台电脑上有一个 Agent 的连接用的 AI 产品，这个版本的 haiyo-connect 不认识，所以没有连接它。请换成新版本的 haiyo-connect 再运行这一行。",
+  unknownProduct: "这台电脑上有一个 Agent 的连接用的 AI 产品，这个版本的 haiyo-connect 不认识，所以没有连接它。请在 Haiyo 上重新下载 haiyo-connect，换掉原来的文件，再运行这一行。",
   /** (§2) The site bound the connection to a product this computer did not say it has: nothing kept. */
   pairedOther: "Haiyo 上选的 AI 产品不是这台电脑上找到的，为了安全这次没有连接。请在 Haiyo 上重新点「连接 Agent」，选这台电脑上装好的产品。",
   notPaired: "这台电脑还没有连接到这个 Haiyo。请在 Haiyo 上点「连接 Agent」，运行网页给出的那一行（带 --pair）。",
@@ -360,7 +360,7 @@ export const ON_LINE = {
   back: "已重新连接。",
   replaced: "另一个 haiyo-connect 窗口接管了这台电脑的连接，这个窗口停止。",
   revoked: "这台电脑和 Haiyo 的连接已经失效（可能在网页上断开了，或连接到了别处）。要再连接，请在 Haiyo 上重新点「连接 Agent」。",
-  tooOld: "这个 haiyo-connect 版本太旧了，请换成新版本再运行。",
+  tooOld: "这个 haiyo-connect 版本太旧了。请在 Haiyo 上打开你的 Agent，在「连接」里重新下载 haiyo-connect，换掉原来的文件，再运行这一行。",
   /**
    * (Review B7) The message is written at once (EXT-INITWAIT), before the check reads the product's `init`: when the check then fails, the
    * message HAD been handed over — what it produced is not used, and the product is stopped at once.

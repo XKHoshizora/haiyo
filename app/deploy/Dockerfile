@@ -12,6 +12,8 @@ WORKDIR /build/app/web
 COPY app/web/package.json app/web/package-lock.json ./
 RUN npm ci
 COPY app/web/ ./
+# The connector's sources: the web build bundles them into the one file the site hands out (dist/haiyo-connect.mjs).
+COPY app/connector/ /build/app/connector/
 RUN npm run build
 
 # --- 1b. the admin app: app/admin -> static files (served on ADMIN_ORIGIN's host only) ----
