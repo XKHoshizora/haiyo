@@ -471,8 +471,21 @@ const laterRound = (call: ModelCall): boolean => (call.steps?.length ?? 0) > 0;
  */
 export class Refusals {
   private readonly byUpstream = new Map<string, Map<OptionalField, number>>();
+  /** Values a model was seen to take (`streamCall`: the off value on Responses), as many as upstreams at most, oldest forgotten first. */
+  private readonly taken = new Set<string>();
 
   constructor(private readonly now: () => number = () => Date.now()) {}
+
+  took(id: string | undefined): boolean {
+    return id !== undefined && this.taken.has(id);
+  }
+
+  take(id: string | undefined): void {
+    if (id === undefined) return;
+    this.taken.delete(id);
+    this.taken.add(id);
+    if (this.taken.size > MAX_REMEMBERED_UPSTREAMS) this.taken.delete(this.taken.values().next().value!);
+  }
 
   of(upstreamId: string | undefined): Set<OptionalField> {
     const refused = upstreamId === undefined ? undefined : this.byUpstream.get(upstreamId);
@@ -512,6 +525,35 @@ function refuses(err: unknown, field: OptionalField): boolean {
   if (!e) return false;
   const body = (e.responseBody ?? "").slice(0, REFUSAL_CHARS);
   return (e.statusCode === 400 || e.statusCode === 422) && NAMES[field].test(body) && ((field !== "tools" && field !== "effort") || !TOO_LONG.test(body));
+}
+
+/**
+ * Whether `err` is a 400 or 422 that names nothing: no parameter, no code of its own (a bare status or a generic request error
+ * is none), and words that name no optional field (`NAMES`), not the request's length (`TOO_LONG`) and nothing it carried
+ * (`MEDIA_WORDS`), read without the model's own id (`withoutModel`: "…-thinking" names no field). A relay that wraps its
+ * upstream's refusal says only that (2026-12-16: "the upstream provider rejected the request"). Only read here; never kept.
+ */
+function namesNothing(err: unknown, model: string): boolean {
+  const answer = apiFailure(err);
+  const status = answer?.statusCode;
+  if (status !== 400 && status !== 422) return false;
+  const raw = (answer?.responseBody ?? "").slice(0, REFUSAL_CHARS);
+  let body: unknown;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    // A cut-off JSON object or a page may say anything: only plain text is read as the message.
+    if (/^\s*[<{\[]/.test(raw)) return false;
+    body = raw;
+  }
+  const parsed = record(body);
+  const error = record(parsed?.error);
+  const named = [error?.param, parsed?.param, error?.code, parsed?.code].some((v) =>
+    (typeof v === "string" || typeof v === "number") && !["", String(status)].includes(String(v).trim()) && !REQUEST_ERRORS.has(String(v).trim()),
+  );
+  if (named) return false;
+  const message = withoutModel([error?.message, parsed?.message, parsed?.error, body].find((m): m is string => typeof m === "string") ?? "", model);
+  return !TOO_LONG.test(message) && !MEDIA_WORDS.test(message) && !Object.values(NAMES).some((name) => name.test(message));
 }
 
 /** The codes that say the model is not served here (design 2026-12-04-provider-endpoints §7). */
@@ -1154,7 +1196,8 @@ const sendsReplay = (call: ModelCall, sent: readonly OptionalField[], lowered: b
  * The call as events: one attempt (`attempt`), and when the upstream refused an optional field it sent
  * (`OptionalField`) before anything came back, one more without it — the refusal remembered for the call's upstream
  * once that one shows leaving it out helped (its first event came), so a refusal for some other reason, which fails
- * the retry too, is not. Tools are never left out of a call with `steps`. A call that offered tools and did not send
+ * the retry too, is not. The off value on Responses is also left out once after a 400 or 422 that names nothing, unless this
+ * process saw the model take it there (`namesNothing`, `Refusals.took`). Tools are never left out of a call with `steps`. A call that offered tools and did not send
  * them finishes `toolsRefused`. A model that stopped for length with no answer (no text that shows anything, no tool
  * call with an input), having reasoned — reasoning came, or the upstream reported reasoning tokens — ends
  * `thinking_exhausted`, with the usage it reported, instead of finishing.
@@ -1181,6 +1224,9 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
     if (call.refusedEfforts?.includes(call.reasoning) || refusals.of(effortId).has("effort")) left.add("effort");
     /** The fields that may be left out on a refusal: all but the tools of a later round. */
     const droppable = (field: OptionalField) => field !== "tools" || !laterRound(call);
+
+    /** A request to Responses that carries the off value, which a reasoning model there may not know. */
+    const offSent = (sent: readonly OptionalField[]) => call.protocol === "openai_responses" && call.reasoning === "none" && sent.includes("effort");
     /** The field the first attempt was refused, left out of the retry. */
     let refused: OptionalField | undefined;
     /** The replay was lowered after the upstream refused the request carrying it. */
@@ -1219,6 +1265,8 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
               await rememberEffort({ provider, upstreamId, protocol, baseUrl, model, reasoning }).catch(() => {});
             }
           }
+          // The model took the off value here: no refusal that names nothing is blamed on it again.
+          if (!started && offSent(sent)) refusals.take(effortId);
           started = true;
           if (event.type === "finish") {
             const { usage, truncated, reasoningTokens, toolCalls, assistant } = event;
@@ -1278,6 +1326,15 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
         if (!started && !retry && !call.signal.aborted && call.reasoning === "none" && sent.includes("effort") && refuses(err, "thinking")) {
           const body = (apiFailure(err)?.responseBody ?? "").slice(0, REFUSAL_CHARS);
           if (/\b(?:disabled|none|off)\b/i.test(body) && !TOO_LONG.test(body)) refused = "effort";
+        }
+        // A relay can refuse the off value on Responses in words that name nothing (`namesNothing`; seen 2026-12-16 on a model
+        // that cannot stop thinking). It is the one value such a request carries that a model may not know: for a model this
+        // process never saw take it there, one request without it, learned from only when that one answers (above). An earlier
+        // reply's tool use is lowered first (above), so the answer that teaches it is never one that lowering alone made work.
+        // Never after another field's retry or a recording's: a request failing for any other reason is sent twice, or three
+        // times when it also carried a replay — the most any call already could.
+        if (refused === undefined && !started && !retry && omitted === null && !call.signal.aborted && offSent(sent) && !refusals.took(effortId) && namesNothing(err, call.model)) {
+          refused = "effort";
         }
         if (refused === undefined) throw err;
         left.add(refused);

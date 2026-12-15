@@ -615,6 +615,99 @@ describe("an optional field the upstream refuses (the thinking switch, the reaso
     expect(stub.requests.every((r) => r.body.store === false)).toBe(true);
   });
 
+  describe("the off value on Responses refused in words that name nothing (seen 2026-12-16)", () => {
+    const VAGUE = { error: { message: "the upstream provider rejected the request", type: "upstream_error" } };
+    /** Answers `body` with 400 to a request carrying the off value, else (`always`: every request) the canned stream. */
+    const vague = (body: unknown = VAGUE, always = false) => (req: StubRequest, res: import("node:http").ServerResponse) => {
+      if (!always && req.body.reasoning?.effort !== "none") return answerCanned(req, res);
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end(JSON.stringify(body));
+    };
+    const efforts = () => stub.requests.map((r) => r.body.reasoning?.effort ?? null);
+    function gatewayLearning() {
+      const learned: string[] = [];
+      const g = createModelGateway({ calls: createSlots(8), allowInsecureLocal: true, rememberEffort: async (c) => void learned.push(c.reasoning) });
+      return { g, learned };
+    }
+    const off = (upstreamId: string, over: Partial<ModelCall> = {}) => call("openai_responses", { upstreamId, thinks: true, ...over });
+
+    it("is asked once more without it, and the refusal is learned from that answer alone", async () => {
+      const { g, learned } = gatewayLearning();
+      // (The model's own id in the words is no field: a "-thinking" model's refusal still names nothing.)
+      stub.answer(vague({ error: { message: `the upstream provider rejected the request (${STUB_MODEL}-thinking)`, type: "upstream_error" } }));
+      expect(answered(await collect(g.stream(off("vague-1", { model: `${STUB_MODEL}-thinking` }))))).toBe(true);
+      expect(efforts()).toEqual(["none", null]);
+      expect(learned).toEqual(["none"]);
+      // The next call of that model leaves it out at once.
+      expect(answered(await collect(g.stream(off("vague-1", { model: `${STUB_MODEL}-thinking` }))))).toBe(true);
+      expect(efforts()).toEqual(["none", null, null]);
+    });
+
+    it("a request that fails for another reason is sent twice at most and teaches nothing", async () => {
+      const { g, learned } = gatewayLearning();
+      stub.answer(vague(VAGUE, true));
+      for (let i = 1; i <= 2; i++) {
+        await expect(collect(g.stream(off("vague-2")))).rejects.toMatchObject({ code: "provider_unavailable", upstreamStatus: 400 });
+        expect(stub.requests.length).toBe(2 * i);
+      }
+      expect(efforts()).toEqual(["none", null, "none", null]);
+      expect(learned).toEqual([]);
+    });
+
+    it("with an earlier reply's tool use, it is lowered first, and only then is the value left out", async () => {
+      const tools = [{ name: "search_web", description: "lookup", parameters: { type: "object", properties: {} } }];
+      const replay: ModelCall["messages"] = [
+        { role: "user", parts: [{ type: "text", text: "Hi" }] },
+        { role: "assistant", parts: [{ type: "tool-call", id: "0123456789abcdef012345", name: "search_web", input: {} }] },
+        { role: "tool", parts: [{ type: "tool-result", id: "0123456789abcdef012345", name: "search_web", output: { note: "seen" } }] },
+        { role: "assistant", parts: [{ type: "text", text: "Done." }] },
+        { role: "user", parts: [{ type: "text", text: "And?" }] },
+      ];
+      const { g, learned } = gatewayLearning();
+      const native = (r: StubRequest) => r.raw.includes('"function_call"');
+      stub.answer(vague(VAGUE, true));
+      await expect(collect(g.stream(off("vague-3", { tools, messages: replay })))).rejects.toMatchObject({ code: "provider_unavailable" });
+      expect(stub.requests.map((r) => [native(r), r.body.reasoning?.effort ?? null])).toEqual([[true, "none"], [false, "none"], [false, null]]);
+      expect(learned).toEqual([]);
+      // A relay that refuses only the replay is answered by the lowered request: nothing is blamed on the value.
+      stub.reset();
+      stub.answer((req, res) => (native(req) ? vague(VAGUE, true)(req, res) : answerCanned(req, res)));
+      expect(answered(await collect(g.stream(off("vague-3b", { tools, messages: replay }))))).toBe(true);
+      expect(stub.requests.map((r) => r.body.reasoning?.effort)).toEqual(["none", "none"]);
+      expect(learned).toEqual([]);
+    });
+
+    it("a model seen to take the off value is not blamed for it", async () => {
+      const { g, learned } = gatewayLearning();
+      expect(answered(await collect(g.stream(off("vague-4"))))).toBe(true);
+      stub.answer(vague());
+      await expect(collect(g.stream(off("vague-4")))).rejects.toMatchObject({ code: "provider_unavailable" });
+      expect(efforts()).toEqual(["none", "none"]);
+      expect(learned).toEqual([]);
+    });
+
+    it.each([
+      ["a parameter", { error: { message: "the upstream provider rejected the request", param: "input" } }],
+      ["a code of its own", { error: { message: "the upstream provider rejected the request", code: "invalid_value" } }],
+      ["the length", { error: { message: "context length exceeded" } }],
+      ["something sent", { error: { message: "invalid image in the request" } }],
+      ["another field", { error: { message: "the upstream provider rejected the request: tools" } }],
+    ])("a refusal that names %s is not blamed on the off value", async (_what, body) => {
+      stub.answer(vague(body));
+      await expect(collect(gateway.stream(off("vague-named")))).rejects.toMatchObject({ code: "provider_unavailable" });
+      expect(efforts()).toEqual(["none"]);
+    });
+
+    it("only the off value is retried so: a level, a model that does not think, and Chat's switch fail at once", async () => {
+      stub.answer(vague(VAGUE, true));
+      await expect(collect(gateway.stream(off("vague-5", { reasoning: "low" })))).rejects.toMatchObject({ code: "provider_unavailable" });
+      await expect(collect(gateway.stream(call("openai_responses", { upstreamId: "vague-5" })))).rejects.toMatchObject({ code: "provider_unavailable" });
+      await expect(collect(gateway.stream(call("openai_chat", { upstreamId: "vague-5", thinkingSwitch: true })))).rejects.toMatchObject({ code: "provider_unavailable" });
+      expect(stub.requests.length).toBe(3);
+    });
+
+  });
+
   it("refusing the disabled value of a switch leaves the enabled switch available", async () => {
     const send = (reasoning: "none" | "low") => collect(gateway.stream(call("openai_chat", { upstreamId: "switch-value", thinkingSwitch: true, reasoning })));
     stub.answer(refusing((b) => b.thinking?.type === "disabled", "Unsupported value for thinking.type: disabled"));
