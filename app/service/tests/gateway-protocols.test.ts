@@ -142,9 +142,20 @@ describe("audio on the wire", () => {
     expect(takesAudio(request)).toBe(true);
   });
 
+  it("a streamed delta ends the chance to retry even when the next event rejects audio", async () => {
+    const request = call("openai_chat", { upstreamId: "late", model, messages, tools });
+    const error = { error: { message: "audio input is not supported", type: "invalid_request_error", code: "model_not_supported", param: null } };
+    stub.answer(streaming(chatChunk({ content: "ok" }) + "data: " + JSON.stringify(error) + "\n\ndata: [DONE]\n\n"));
+    const events = gateway.stream(request)[Symbol.asyncIterator]();
+    expect((await events.next()).value.type).toBe("text");
+    await expect(events.next()).rejects.toMatchObject({ code: "provider_unavailable" });
+    expect(stub.requests.length).toBe(1);
+    expect(takesAudio(request)).toBe(true);
+  });
+
   it("never retries an ambiguous mention and never learns from a failed retry", async () => {
     const request = call("openai_chat", { upstreamId: "busy", model, messages, tools });
-    for (const [message, count] of [["invalid request with audio", 1], ["audio input is not supported", 2]] as const) {
+    for (const [message, count] of [["invalid request with audio", 1], ["unknown parameter, audio format is wav", 1], ["audio input is not supported", 2]] as const) {
       stub.reset();
       stub.answer((_req, res) => { res.writeHead(400).end(JSON.stringify({ error: { message } })); });
       await expect(collect(gateway.stream(request))).rejects.toMatchObject({ code: "provider_unavailable" });

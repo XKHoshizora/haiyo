@@ -38,6 +38,15 @@ describe("the duration that admits a clip", () => {
     expect(audioSeconds("audio/mpeg", b)).toBeCloseTo(duration);
   });
 
+  it("a declared frame count cannot describe hours of sound inside one MP3 frame", () => {
+    const b = Buffer.alloc(417);
+    b.writeUInt32BE(0xfffb9000);
+    b.write("Xing", 36);
+    b.writeUInt32BE(1, 40);
+    b.writeUInt32BE(10_000_000, 44);
+    expect(audioSeconds("audio/mpeg", b)).toBeNull();
+  });
+
   it("takes the last granule on the same Ogg stream with the codec clock and Opus pre-skip", () => {
     const page = (flags: number) => {
       const b = Buffer.alloc(48);

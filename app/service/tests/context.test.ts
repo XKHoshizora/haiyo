@@ -377,6 +377,20 @@ describe("audio in the owner's conversation", () => {
     expect((await record(conv)).attachment_coverage[0].items[0].reason).toBe(reason);
   });
 
+  it("an unreported label retry is settled on the text that went through", async () => {
+    const { owner, conv } = await owned("adjust", "hears");
+    await sendFile(owner, conv, "a.wav", wave(60));
+    const hold = gateway.hang();
+    const running = app.agentWorker.runOnce();
+    const call = await hold.reached;
+    const label = clips(call)[0]?.label;
+    call.onAudioOmitted?.("no_audio");
+    hold.release("ok");
+    await running;
+    expect(typeof label).toBe("string");
+    expect((await usageInput(await latestRunId(db, conv)))?.input).toBe(estimateTokens(call.system) + estimateTokens(label!));
+  });
+
   it("a retry with the name corrects the stored coverage and the diagnostic without touching the other file", async () => {
     const { owner, conv } = await owned("retryclip", "hears");
     const ids = [await upload(owner, conv, "a.wav", wave(1)), await upload(owner, conv, "b.png", PNG)];

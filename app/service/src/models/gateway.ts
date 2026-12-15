@@ -763,9 +763,9 @@ function toModelMessages(messages: ModelCall["messages"], native: Protocol | nul
           ? [audioPosition(audio, p)]
           : p.type === "image" || p.type === "audio"
             ? [{ type: "file" as const, mediaType: p.mime, data: p.data }]
-          : p.type === "file"
-            ? [{ type: "file" as const, mediaType: p.mime, data: p.data, filename: p.name }]
-            : [],
+            : p.type === "file"
+              ? [{ type: "file" as const, mediaType: p.mime, data: p.data, filename: p.name }]
+              : [],
     ),
   });
   if (!carriesReplay(messages)) {
@@ -1036,9 +1036,10 @@ function audioRejection(err: unknown, model: string): AudioOmission | null {
   if (typeof code === "string" && /^(?:audio_input_not_supported|unsupported_audio_input|unsupported_audio)$/.test(code)) return "no_audio";
   if (!/\b(?:input_audio|audio(?:_url)?)\b|音频/i.test(words)) return null;
   if (e.statusCode === 413 || /too large|size limit|too big|过大/i.test(words)) return "audio_size";
-  if (/too long|duration|length limit|过长/i.test(words)) return "audio_length";
-  if (/format|codec|encoding|malformed|corrupt|invalid (?:input_)?audio|decode|格式/i.test(words)) return "audio_format";
-  return /(?:does(?:n't| not) support|unsupported|cannot accept|不支持)\s*['"]?(?:input_audio|audio|音频)|(?:input_audio|audio(?: input| inputs| modality)?|音频)['"]?\s*(?:(?:is|are) )?(?:not supported|unsupported|not allowed|not enabled|不支持)/i.test(words)
+  if (/too long|exceeds? (?:the )?(?:maximum )?(?:duration|length)|duration limit|length limit|过长/i.test(words)) return "audio_length";
+  if (/malformed|corrupt|invalid (?:input_)?audio|cannot decode|failed to decode/i.test(words)) return "audio_format";
+  if (/format|codec|encoding|格式/i.test(words) && /invalid|unsupported|not supported|does not support|不支持/i.test(words)) return "audio_format";
+  return /(?:does(?:n't| not) support|unsupported|cannot accept|不支持)\s*['"]?(?:input_audio|input audio|audio|音频)|(?:input_audio|audio(?: input| inputs| modality)?|音频)['"]?\s*(?:(?:is|are) )?(?:not supported|unsupported|not allowed|not enabled|不支持)/i.test(words)
     ? "no_audio" : null;
 }
 

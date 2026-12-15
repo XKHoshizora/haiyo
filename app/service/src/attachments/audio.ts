@@ -89,11 +89,17 @@ function mp3(b: Buffer): number | null {
   if (p + size > end) return null;
   const mono = (b[p + 3]! >> 6) === 3;
   const x = p + 4 + (version === 3 ? (mono ? 17 : 32) : (mono ? 9 : 17));
+  // Check the index against the smallest legal frame for this clock. A corrupt frame count
+  // must not turn a few hundred bytes into hours, even on a model with a very large window.
+  const indexed = (count: number) => {
+    const least = Math.floor(samples * 125 * (version === 3 ? 32 : 8) / hz);
+    return count * least <= end - p ? count * samples / hz : null;
+  };
   if (tag(b, x) === "Xing" || tag(b, x) === "Info") {
     if (x + 12 > p + size || !(b.readUInt32BE(x + 4) & 1)) return null;
-    return b.readUInt32BE(x + 8) * samples / hz;
+    return indexed(b.readUInt32BE(x + 8));
   }
-  if (tag(b, p + 36) === "VBRI" && size >= 54) return b.readUInt32BE(p + 50) * samples / hz;
+  if (tag(b, p + 36) === "VBRI" && size >= 54) return indexed(b.readUInt32BE(p + 50));
 
   // Untagged variable bitrate must not be charged at the first frame's rate. Step between headers
   // (including each frame's padding bit), with a bound even for a file made of tiny frames.

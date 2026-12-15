@@ -436,8 +436,6 @@ const sameBasis = (a: PlanBasis, b: PlanBasis): boolean => a.calls === b.calls &
 /** The level a run of `agent` in `lane` is made at (`forOthers`: its level for others or for replies nobody asked for). */
 const levelOf = (agent: AgentRow, lane: Lane, forOthers: boolean): AgentRow["reasoning"] => (forOthers ? othersWanted(agent, lane) : agent.reasoning);
 
-// An admitted owner answer still belongs to the room's keeper. A provider can replan it and a restart
-// can find it in the owner lane. Neither may send it through visitor access or an ordinary automatic retry.
 /** The lane alone includes the owner's calls in groups. The conversation alone includes errand
  * reports. Both the private activity tools and audio require the actual owner asking here. */
 export function ownerTurn(
@@ -449,6 +447,8 @@ export function ownerTurn(
     !state.told && !state.group_turn && state.errand_id === null;
 }
 
+// An admitted owner answer still belongs to the room's keeper. A provider can replan it and a restart
+// can find it in the owner lane. Neither may send it through visitor access or an ordinary automatic retry.
 const keeperTurn = (s: RunState) => s.social && s.caller_id === null && s.errand_id === null && (s.lane === "proactive" || s.group_turn);
 
 /** Why `postAsAgent` refuses a run's reply (409): the Agent's state, or what interrupted the run. */
@@ -2838,8 +2838,12 @@ export class DbAgentPort implements AgentPort {
     // The plan and every check of spare room use window tokens. Admission, the no-usage estimate
     // and every extension (including the last call with tools) reserve the same clips at their
     // billable rate. Apply the difference after correcting text so the learned ratio never scales it.
-    const extra = context.messages.reduce((n, m) => m.parts.reduce((sum, p) => sum + (p.type === "audio" ? p.billableTokens - p.windowTokens : 0), n), 0);
+    const sounds = context.messages.flatMap((m) => m.parts.filter((p) => p.type === "audio"));
+    const audioWindow = sounds.reduce((n, p) => n + p.windowTokens, 0);
+    const extra = sounds.reduce((n, p) => n + p.billableTokens, 0) - audioWindow;
     const billableFixed = context.fixedTokens + extra;
+    let roundFixed = billableFixed;
+    let inputChars = correctedEstimate(context.inputTokensEstimate, context.fixedTokens, ratio) + extra;
     const preparedFor = (proposes: boolean, acknowledged: boolean): Prepared => ({
       call: {
         ...resolved.call,
@@ -2848,7 +2852,7 @@ export class DbAgentPort implements AgentPort {
         messages: context.messages,
         reasoning: resolved.reasoning,
       },
-      inputChars: correctedEstimate(context.inputTokensEstimate, context.fixedTokens, ratio) + extra,
+      inputChars,
       tools,
       // A reply that may carry a proposal's card (persona.ts `mayPropose`, the one check; fix round, review #3): its card never comes
       // bare (worker.ts `withOwnWords`). Never a greeting's, a confirmation's or an errand run's.
@@ -2863,7 +2867,7 @@ export class DbAgentPort implements AgentPort {
               ...(offer.repeatsToTool ? { repeatsToTool: offer.repeatsToTool } : {}),
               acknowledged,
               contextTokens: resolved.contextTokens,
-              fixedTokens: billableFixed,
+              get fixedTokens() { return roundFixed; },
               ratio,
               planRatio: planned,
               planned: correctedEstimate(context.inputTokensEstimate, context.fixedTokens, planned),
@@ -3177,12 +3181,19 @@ export class DbAgentPort implements AgentPort {
       }
       return outcomes.length ? outcomes : null;
     };
-    if (clips.size && flags.coverage) result.prepared.call.onAudioOmitted = (reason) => {
+    if (sounds.length) result.prepared.call.onAudioOmitted = (reason) => {
       // The ordinary fallback and each tool round share these messages. Replace the parts once,
       // leaving the other files and all tool state in place. Finalise the record with the post.
       const messages = result.prepared.call.messages;
       messages.splice(0, messages.length, ...withoutAudio(messages));
-      flags.coverage = flags.coverage!.map((entry) => ({
+      // The worker has already taken the texts for future holds. Add the replacement labels at
+      // their bytes there. The estimate used only in the absence of reported usage takes their
+      // ordinary text weight instead. Earlier rounds keep the estimates they already recorded.
+      const fixed = context.fixedTokens - audioWindow;
+      roundFixed = fixed + sounds.reduce((n, p) => n + Buffer.byteLength(p.label), 0);
+      inputChars = correctedEstimate(context.inputTokensEstimate - audioWindow + sounds.reduce((n, p) => n + estimateTokens(p.label), 0), fixed, ratio);
+      if (!flags.coverage) return;
+      flags.coverage = flags.coverage.map((entry) => ({
         ...entry,
         items: entry.items.map((item) => item.state === "shown" && clips.has(item.id) ? { ...item, state: "omitted", reason } : item),
       }));
@@ -3216,6 +3227,7 @@ export class DbAgentPort implements AgentPort {
     // A stamp is an entry before merging. Stamps themselves carry what people wrote and files they sent.
     return {
       ...result.prepared,
+      get inputChars() { return inputChars; },
       ...(retryWindow ? { retryWindow } : {}),
       ...(retry ? { tidyMs: retry.tidyMs, rememberWindow: () => this.windows.remember(resolved) } : {}),
       diagnostics: { record: diagnostics, audio, reasoningBasis: resolved.reasoningBasis, entries: context.stamps.length, drawing: removed === "drawing_removed_for_room" ? "removed_for_room" : offer?.draw ? "offered" : "unavailable" },
