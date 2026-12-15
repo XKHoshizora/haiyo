@@ -24,6 +24,7 @@ import {
 } from "../state/social.js";
 import { Avatar, ListSkeleton, LoadingRow, Tag, Btn, IconBtn, Modal, Notice, Reason, KV } from "../ui/primitives.jsx";
 import { byShownName } from "../state/nameOrder.js";
+import { StartHere } from "./StartHere.jsx";
 import { ListHeader, SearchBox } from "./ChatList.jsx";
 import { BlockModal } from "./BlockModal.jsx";
 import { AddFriendModal } from "./AddFriendModal.jsx";
@@ -45,6 +46,15 @@ const REL = {
  * do (the service would answer that it expired).
  */
 const LAPSED = "已过期";
+
+/** Nobody in my address book at all, as far as is known (both lists have answered): no friend, request, Agent of mine or Agent contact. */
+export function addressBookEmpty(state) {
+  if (!state.loaded || !state.socialLoaded) return false;
+  const on = socialOn(state);
+  const waiting = on ? agentContactsOf(state).waiting.length : 0;
+  const socialRows = (on ? myOwnAgentRows(state) : []).filter((r) => r.state !== "ended").length + waiting + (on ? myAgentsAsks(state).length : 0);
+  return friendIds(state).length === 0 && incomingRequests(state).length === 0 && outgoingRequests(state).length === 0 && !myAgents(state).some((a) => !a.deleted) && socialRows === 0;
+}
 
 export function ContactsList() {
   const { state, dispatch, actions } = useStore();
@@ -149,9 +159,9 @@ export function ContactsList() {
           </li>
         ))}
         <AgentContactRows query={query} />
-        {requests.length === 0 && friends.length === 0 && agents.length === 0 && socialRows === 0 && (
-          <li className="rows-empty">{nothing && !query.trim() ? "还没有联系人，点右上角的按钮添加好友" : "没有找到匹配的联系人"}</li>
-        )}
+        {/* (Nobody at all: the two next steps, StartHere. A search with nothing found: says so.) */}
+        {requests.length === 0 && friends.length === 0 && agents.length === 0 && socialRows === 0 &&
+          (nothing && !query.trim() ? <StartHere line="还没有联系人" inList /> : <li className="rows-empty">没有找到匹配的联系人</li>)}
         </>
         )}
       </ul>
@@ -169,7 +179,8 @@ export function ContactCard() {
   const { busy, run } = useAction();
   const now = useNow();
   const [dialog, setDialog] = useState(null); // "block" | "unfriend"
-  if (!who || id === ME) return <div className="empty-main">选择一位联系人</div>;
+  // (Nobody to choose — a new account — the main pane offers the two next steps instead of 「选择一位联系人」.)
+  if (!who || id === ME) return addressBookEmpty(state) ? <StartHere line="还没有联系人" /> : <div className="empty-main">选择一位联系人</div>;
 
   const rel = relationOf(state, id);
   const request = requestWith(state, id);

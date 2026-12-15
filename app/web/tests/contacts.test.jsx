@@ -73,7 +73,7 @@ describe("contacts list", () => {
   it("an empty address book says how to start; no Agent, owner or identity picker anywhere", async () => {
     await openApp();
     await goContacts();
-    expect(screen.getByText("还没有联系人，点右上角的按钮添加好友")).toBeTruthy();
+    expect(document.querySelector(".list-col .start-here .start-line").textContent).toBe("还没有联系人");
     const social = socialWith({ incoming: [request("r1", PEOPLE[CY])] });
     cleanup();
     await openApp({ sync: baseSync, social });

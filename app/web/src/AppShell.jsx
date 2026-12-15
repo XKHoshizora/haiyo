@@ -28,6 +28,7 @@ import { ContactsList, ContactCard } from "./pages/Contacts.jsx";
 import { AgentsList, AgentMain } from "./pages/Agents.jsx";
 import { SettingsList, SettingsMain } from "./pages/Settings.jsx";
 import { SharedAgent } from "./pages/AgentCard.jsx";
+import { StartHere } from "./pages/StartHere.jsx";
 import { useNow } from "./pages/useAction.js";
 import { useJumpTo } from "./pages/useJumpTo.js";
 
@@ -330,7 +331,9 @@ export default function Shell() {
   if (nav.section === "chat") {
     list = <ChatList />;
     if (visiting) main = <VisitChat key={nav.agentId} id={nav.agentId} />;
-    else if (!conv) main = nav.convId && !state.loaded ? <PendingChat /> : <div className="empty-main">选择一个会话开始聊天</div>;
+    // (Nothing to choose — a new account — the main pane offers the two next steps instead of 「选择一个会话开始聊天」.)
+    else if (!conv)
+      main = nav.convId && !state.loaded ? <PendingChat /> : state.loaded && state.order.length === 0 ? <StartHere line="还没有会话" /> : <div className="empty-main">选择一个会话开始聊天</div>;
     else if (nav.view === "profile") main = <GroupProfile conv={conv} />;
     else {
       main = <ChatView conv={conv} />;

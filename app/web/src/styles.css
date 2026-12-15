@@ -391,6 +391,13 @@ html[data-kbd="plain"][data-shell] .app { height: 100%; }
   display: flex; flex-direction: column; min-height: 0;
 }
 .empty-main { margin: auto; color: var(--ink-3); font-size: 16px; }
+/* A new account's empty list or main pane (pages/StartHere.jsx): one short line and the two next steps, centred. In a list where two panes show,
+   the list keeps its line and the main pane has the buttons (said once). */
+.start-here { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 32px 20px; text-align: center; }
+.start-here .start-line { color: var(--ink-2); font-size: 15px; }
+.start-actions { display: flex; flex-direction: column; gap: 10px; width: min(280px, 100%); }
+.start-actions .btn { height: 44px; font-size: 15px; }
+@media (min-width: 861px) { .start-here.in-list .start-actions { display: none; } }
 
 /* ───────── list column */
 .list-head { padding: 14px 20px 10px; }
