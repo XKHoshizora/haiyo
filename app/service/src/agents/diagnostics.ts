@@ -66,12 +66,21 @@ const seventh = sixth.extend({
   && (!r.promise.continued || r.promise.asked) && (!r.promise.acted || (r.promise.continued && (r.tool_rounds ?? 0) > 0)));
 // Both records describe the same one question, turn and action. The announcing run need never
 // have had a tool round of its own. Keep reading the former single-run record by its old rules.
-export const runDiagnostics = sixth.extend({
+const eighth = sixth.extend({
   version: z.literal(8),
   promise: z.strictObject({ asked: z.boolean(), followed_up: z.boolean(), acted: z.boolean() }),
-}).refine((r) => heard(r) && (!r.promise.asked || (r.tools_offered ?? 0) > 0)
-  && (!r.promise.followed_up || r.promise.asked) && (!r.promise.acted || r.promise.followed_up));
-export const storedDiagnostics = z.union([runDiagnostics, seventh, sixth.refine(heard), fifth.refine(observed), fourth.refine(consistent), third.refine(consistent), second.refine(consistent), fields.refine(consistent)]);
+});
+const promised = (r: Omit<z.infer<typeof eighth>, "version">) => heard(r) && (!r.promise.asked || (r.tools_offered ?? 0) > 0)
+  && (!r.promise.followed_up || r.promise.asked) && (!r.promise.acted || r.promise.followed_up);
+
+// What the vendor says came from a prompt cache and went into one, over all of the reply's rounds. Counted with the deployment's
+// cache off too: several vendors cache by themselves, and only that count says what turning it on adds. Null: none reported it.
+export const runDiagnostics = eighth.extend({
+  version: z.literal(9),
+  cache_read_tokens: count.nullable(),
+  cache_write_tokens: count.nullable(),
+}).refine((r) => promised(r) && (r.shown_entries !== null || (r.cache_read_tokens === null && r.cache_write_tokens === null)));
+export const storedDiagnostics = z.union([runDiagnostics, eighth.refine(promised), seventh, sixth.refine(heard), fifth.refine(observed), fourth.refine(consistent), third.refine(consistent), second.refine(consistent), fields.refine(consistent)]);
 export type StoredDiagnostics = z.infer<typeof storedDiagnostics>;
 export type RunDiagnostics = z.infer<typeof runDiagnostics>;
 
@@ -79,9 +88,11 @@ export type RunDiagnostics = z.infer<typeof runDiagnostics>;
  * An owner can stop the reply between admission and its first call. Even zero tools or rounds would claim
  * something about a call that never took place. Only the worker opening the stream can fill those fields in.
  */
-export function diagnosticsOf(plan: Omit<RunDiagnostics, "version" | "promise" | "audio" | "gist_outcome" | "window_retry" | "reasoning_sent" | "reasoning_basis" | "shown_entries" | "tools_offered" | "drawing" | "tool_rounds" | "forced_final" | "plain_fallback">): RunDiagnostics {
+export function diagnosticsOf(plan: Omit<RunDiagnostics, "version" | "cache_read_tokens" | "cache_write_tokens" | "promise" | "audio" | "gist_outcome" | "window_retry" | "reasoning_sent" | "reasoning_basis" | "shown_entries" | "tools_offered" | "drawing" | "tool_rounds" | "forced_final" | "plain_fallback">): RunDiagnostics {
   return {
-    version: 8,
+    version: 9,
+    cache_read_tokens: null,
+    cache_write_tokens: null,
     promise: { asked: false, followed_up: false, acted: false },
     audio: null,
     gist_outcome: null,

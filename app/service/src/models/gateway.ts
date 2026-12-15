@@ -127,8 +127,9 @@ export interface ModelCall {
   /**
    * Where what the next reply sends again ends, only on a deployment that caches prompts (`REPLY.promptCache`): the length of the
    * part of `system` and of `systemWithoutTools` that stays (UTF-16, measured as the text was composed), and how many of
-   * `messages` are finished history (0: none of them can be used again, as in a room whose labels carry a fresh mark). Read for
-   * Anthropic alone, the one protocol that caches only what it is told to. Absent: the request is exactly a call's without it.
+   * `messages` are finished history (0: none of them will be sent again behind the same text, as in a room whose labels carry a
+   * fresh mark). Read for Anthropic alone, the one protocol that caches only what it is told to. Absent: the request is exactly a
+   * call's without it.
    */
   cachePrefix?: { system: number; withoutTools?: number; turns: number };
   /**
@@ -550,10 +551,11 @@ const NAMES_HINT = /cache[_ -]?control|prompt[_ -]?cach/i;
  * answered a hinted request, any failure may be the hints'. After that only one that names them is.
  */
 function blamesHints(err: unknown, known: boolean): boolean {
-  // (An `error` event of a stream it had accepted is an object of the adapter's own, with the status its type stands for.)
-  const answer = apiFailure(err) ?? record(err);
-  if (BUSY_STATUS.has(answer?.statusCode as number)) return false;
-  const words = answer instanceof APICallError ? answer.responseBody : answer?.message;
+  // An `error` event of a stream it had accepted is an object of the adapter's own, with the status its type stands for.
+  const refusal = apiFailure(err);
+  const event = record(err);
+  if (BUSY_STATUS.has((refusal?.statusCode ?? event?.statusCode) as number)) return false;
+  const words = refusal?.responseBody ?? event?.message;
   return !known || (typeof words === "string" && NAMES_HINT.test(words.slice(0, REFUSAL_CHARS)));
 }
 

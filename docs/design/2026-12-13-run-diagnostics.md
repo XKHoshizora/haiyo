@@ -42,6 +42,7 @@ whenever its conversation or account is erased; gone with its run.
 | `drawing` | one of `unavailable`, `removed_for_room`, `offered`, `omitted_by_gateway`, `invoked` |
 | `tool_rounds`, `forced_final` | rounds made; why a final was forced: `spend`, `rounds`, `repeat`, `malformed`, `room`, or null — the first that matched, in the order the code tests them today |
 | `plain_fallback` | whether a later round was refused and the reply was asked again without tools |
+| `cache_read_tokens`, `cache_write_tokens` (version 9) | the vendor's own count of the input all the reply's calls read from a prompt cache and wrote to one: a part of the input charged, never added to it; null when no call reported one |
 
 No seq numbers, no tool names, no model names, no counts of notes, no provider strings. The forced-final reason is OBSERVED:
 the order of the tests, the single `extend`, the prompts and the metering do not change.

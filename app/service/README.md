@@ -232,9 +232,11 @@ Gemini's `gemini-nano-banana-3`, OpenAI's the site image model), and what EACH p
 for its owner, `inputCostMicroUsd` for the fuse, from the vendor's measured tokens per input picture at list price; all unset by
 default, and until the engine, its key and both amounts are set `generate_image` is offered without `images` and drawing from
 words is exactly what it was)),
-`REPLY` (reply judgements, JSON, every field optional). `unkeptPromise` is `on` by default. `observe` asks the same
+`REPLY` (how replies are made, JSON, every field optional). `unkeptPromise` is `on` by default. `observe` asks the same
 question and records that it was asked, leaving the reply as written. `off` asks nothing. `unkeptPromiseAt` is the
-probability at which the Agent gets a follow-up turn (0 to 1, default 0.7, `null` closes the question).
+probability at which the Agent gets a follow-up turn (0 to 1, default 0.7, `null` closes the question). `promptCache` is
+`off` by default: every request is byte for byte what it was before there was such a thing. `on` arranges the system text
+of replies so that vendors can reuse the start of it, and tells Anthropic where to (Calling a model, Prompt caching).
 `TOOLS` (what bounds a reply's tools, JSON, every field optional; Agents and runs, Tools in a reply: `enabled` (default
 true; false: no reply is offered any tool), `maxRounds` (rounds of one reply that may call tools, 1–50, default 8),
 `maxPoints` (whole points one reply's tool rounds may spend before it must answer — its first round is bounded by
@@ -434,7 +436,7 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `GET /api/admin/people/:id/ledger` `?before&limit` | `people.read`: 点数流水, newest first, by pages (`limit` 50, at most 100) → `{rows, next}` |
 | `GET /api/admin/people/:id/usage` | `people.read`: 用量, the last 30 accounting days → `{since, days}` |
 | `GET /api/admin/people/:id/usage/runs` | `people.read` — the same days' settled site and provider replies, newest first (`before`, `limit` as for the ledger) → `{rows: [{id, at}], next}`, the run id and settlement time |
-| `GET /api/admin/runs/:id/diagnostics` | `people.read` — one reply on that usage list by run id → `{diagnostics}`, the versioned estimates, counts and choices of [the reply plan](../../docs/design/2026-12-13-run-diagnostics.md). Before the first stream opens only the plan is known. Version 2 adds `window_retry` (boolean, the reply was planned again at half the window). Version 1 remains readable. The record is null when missing or past 30 days. A run outside the list gets the same 404 as an unknown id |
+| `GET /api/admin/runs/:id/diagnostics` | `people.read` — one reply on that usage list by run id → `{diagnostics}`, the versioned estimates, counts and choices of [the reply plan](../../docs/design/2026-12-13-run-diagnostics.md). Before the first stream opens only the plan is known. Version 2 adds `window_retry` (boolean, the reply was planned again at half the window). Version 9 adds `cache_read_tokens` and `cache_write_tokens`, the input its rounds read from a prompt cache and wrote to one as the vendor reported it (null: not reported), with `REPLY.promptCache` off too. Version 1 remains readable. The record is null when missing or past 30 days. A run outside the list gets the same 404 as an unknown id |
 | `GET /api/admin/people/:id/audit` `?before&limit` | `audit.read`: 操作记录, the audit rows naming the person, newest first, by pages → `{rows, next}` |
 | `GET /api/admin/people/:id/disable-preview` | `people.disable`: what 停用账号 would end now, read before it is confirmed — `{personId, disabled, running, queued, errands}` (404 for no person); numbers only, no audit row |
 | `GET /api/admin/reports` `?queue&after&limit` | `reports.read`: `open` (default) or `looks`, oldest waiting first, or `handled` (Agent reports, last decision first). After a report id, 50 by default, at most 100 → `{rows: [{id, agentId, reporterId, reason, createdAt, outcome, disabled, agentGone, agent?, owner?, reporter?}], next}` — the last three only with `people.read` too (the report queue, below); not audited |
@@ -4009,6 +4011,22 @@ sent it, before anything streamed, is asked once more with it lowered (before th
 remembered nowhere and marks nothing), and that request is then handled as any call is; the stream says so first
 (`replay_lowered`).
 
+**Prompt caching** (`REPLY.promptCache`, off by default; `prompt.ts` `arranged`, `gateway.ts` `PromptCaches`). Vendors reuse only
+the start of a request that did not change since the last one. With the switch on, the system text of a reply puts what stays (who
+the Agent is, its tools' rules, its persona) before what is of this reply alone (the day, the language of the message it answers, a
+room's people and the run's mark, the notes), with one line between the two that says so. Nothing else is said, left out or said
+twice. The order is another input to the model on all four protocols, which is why the switch covers it and not the hints alone.
+OpenAI's interfaces and Gemini then reuse the prefix by themselves and are sent nothing more. `anthropic` caches only what it is told
+to: the call says where its lasting part ends (`ModelCall.cachePrefix`), the system text goes as two blocks, the first with
+`cache_control: {type: "ephemeral"}` (the tools, which Anthropic puts before it, are in that part), and the last turn of the finished
+history carries a second one. The newest question, this answer's own rounds and a draft that was never posted are never in it, nor is
+any turn of a room: its labels carry a fresh mark each time.
+A hint never costs a reply. A hinted request that reached the upstream and failed before anything came back is asked once more
+without hints, the same in everything else, whatever the status, but for 429, 503 and 529 (a busy upstream). Only the plain request
+says anything about the model, its tools, a field or the length of the input. When it is answered, that address, interface and model
+go without hints for 6 hours. Once a hinted request was answered, a later failure is not asked again so, unless it names the hint.
+Reasoning, tools and everything after work as above. Judgements, summaries, memory and errand steps never ask for a cache.
+
 What follows for a person choosing a model and a level:
 
 - A refusal of a level can be retried without it. A model that also refuses the remaining options
@@ -4032,7 +4050,9 @@ the stream, or a leading `<think>` block; reasoning comes out in its place among
 becomes text. The gateway reads the stream in time proportional to its bytes however they are cut, and stops reading
 it — the SDK still reads all of it, so the answer is whole — at a line, or an event's data, over 1 048 576
 characters), and each tool call the model makes (its id, the tool's name, its input); then one finish: the usage the
-upstream reported for this round alone (reasoning tokens count as output; none reported: no usage), whether the model
+upstream reported for this round alone (reasoning tokens count as output; input read from a prompt cache or written to one counts as
+input, at its full number, and is named apart when the upstream says so: `cachedInputTokens`, `cacheWriteTokens`; none reported: no
+usage), whether the model
 stopped for length, the round's tool calls (none: the model answered), and the round's assistant turn — opaque, plain
 JSON, to be passed back untouched in the next call's `steps` — and `toolsRefused` when the tools offered were not sent.
 A tool call is guaranteed this, and nothing more (the caller decides the rest): its name is one of the tools the call

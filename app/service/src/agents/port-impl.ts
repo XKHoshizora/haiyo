@@ -2585,6 +2585,9 @@ export class DbAgentPort implements AgentPort {
       let lookOffer: { points: string; ordinary: boolean } | undefined;
       let lookClosed = false;
       let portrait: Portrait | undefined;
+      // Whether this deployment caches prompts: then the text is arranged for it (prompt.ts `arranged`). An external Agent's is not: its
+      // own program calls its model, and finds its place in the text as it always was (external/view.ts).
+      const forCache = inSite && config.reply.promptCache === "on";
       const system =
         (offered: boolean) =>
         (mark: string, speakers: readonly Speaker[]): SystemText => {
@@ -2597,7 +2600,7 @@ export class DbAgentPort implements AgentPort {
                 ? LOOK_CLOSED_LINE
                 : "";
           const extra = [remarked, first, received, answer].filter(Boolean).join("\n\n");
-          return !extra ? s : { text: `${s.text}\n\n${extra}`, rest: `${s.rest}\n\n${extra}`, passage: s.passage };
+          return !extra ? s : { ...s, text: `${s.text}\n\n${extra}`, rest: `${s.rest}\n\n${extra}` };
         };
       const systemPlain =
         (offered: boolean) =>
@@ -2612,23 +2615,23 @@ export class DbAgentPort implements AgentPort {
           // Y's answer in an errand's conversation is offered no `read_file` (B6b): its passage does not name it.
           const tools: ToolsPrompt = offered && answering ? { ...(typeof said === "object" ? said : {}), noFile: true, ...(consulting ? { consult: true as const } : {}) } : said;
           const text = scene
-            ? groupSystemText({ ...agent, bare }, { displayName }, withRoster(scene, speakers), now, zone, mark, unasked, notes, told === null ? tools : "told", replyLanguage, calls.length, look)
+            ? groupSystemText({ ...agent, bare }, { displayName }, withRoster(scene, speakers), now, zone, mark, unasked, notes, told === null ? tools : "told", replyLanguage, calls.length, look, forCache)
 
             : socialScene
-              ? socialSystemText(agent, socialScene.owners, socialScene.other, now, zone, mark, notes, tools, replyLanguage, askedBy ?? undefined, look)
-              : systemText(agent, { displayName }, now, agent.persona === "" ? "onboarding" : hello ? "hello" : "normal", zone, notes, tools, replyLanguage, proposes, look);
+              ? socialSystemText(agent, socialScene.owners, socialScene.other, now, zone, mark, notes, tools, replyLanguage, askedBy ?? undefined, look, forCache)
+              : systemText(agent, { displayName }, now, agent.persona === "" ? "onboarding" : hello ? "hello" : "normal", zone, notes, tools, replyLanguage, proposes, look, forCache);
           // A new Agent's first reply greets its owner in its own words (`greets`): the fixed instruction last — with no persona yet
           // the set-up's start (`GREETING_LINE`), with one a hello in its persona's voice (`helloLine`; owner, 2026-12-04).
           if (state.greets && place === "own") {
             const line = hello ? helloLine(agent.ownerAppellation) : GREETING_LINE;
-            return { text: `${text.text}\n\n${line}`, rest: `${text.rest}\n\n${line}`, passage: text.passage };
+            return { ...text, text: `${text.text}\n\n${line}`, rest: `${text.rest}\n\n${line}` };
           }
           // The reply queued as its owner confirmed a proposal says so in its own words (`confirms`): the fixed instruction last.
-          if (state.confirms && place === "own") return { text: `${text.text}\n\n${CONFIRMED_LINE}`, rest: `${text.rest}\n\n${CONFIRMED_LINE}`, passage: text.passage };
+          if (state.confirms && place === "own") return { ...text, text: `${text.text}\n\n${CONFIRMED_LINE}`, rest: `${text.rest}\n\n${CONFIRMED_LINE}` };
           // What a reply `告诉他们` queued is to tell, after the rest (measured with it: `rest`).
           if (told === null) return text;
           const passage = toldPassage(told);
-          return { text: `${text.text}\n\n${passage}`, rest: `${text.rest}\n\n${passage}`, passage: text.passage };
+          return { ...text, text: `${text.text}\n\n${passage}`, rest: `${text.rest}\n\n${passage}` };
         };
       // In a group, at most `AGENT_GROUP_CONTEXT_TOKENS` of its latest `GROUP_CONTEXT_MESSAGES` messages are shown, and
       // nothing at or before its asker's line (`askerLine`, Task 10b: its askers — those whose questions it answers and everyone it
@@ -2962,6 +2965,11 @@ export class DbAgentPort implements AgentPort {
         ...resolved.call,
         system: context.system.text,
         ...(tools.length > 0 && withoutTools !== null ? { systemWithoutTools: withoutTools } : {}),
+        // Both texts stay up to a place of their own. All but the last turn is finished history, and the next reply sends it again —
+        // but never where each run puts a fresh mark on every label: writing those turns to a cache would pay for what nobody reads.
+        ...(context.system.stays === undefined ? {} : {
+          cachePrefix: { system: context.system.stays, withoutTools: first.withoutTools?.stays, turns: loaded.mark === null ? context.messages.length - 1 : 0 },
+        }),
         messages: context.messages,
         reasoning: resolved.reasoning,
       },
@@ -3478,12 +3486,13 @@ export class DbAgentPort implements AgentPort {
     const answer = cause && !opening ? lines.find((l) => l.seq === cause.seq) : null;
     if (cause && !opening && !answer) return { end: NOTHING_LEFT };
     const mark = newMark((m) => lines.some((l) => l.text.includes(m) || l.name.includes(m)) || agent.persona.includes(m), this.deps.drawMark);
+    const forCache = config.reply.promptCache === "on";
     const systemFor = (offer: Offer | null) => friend
-      ? friendSystemText(agent, { displayName: owner.rows[0]!.display_name }, friend, now, zone, mark)
+      ? friendSystemText(agent, { displayName: owner.rows[0]!.display_name }, friend, now, zone, mark, forCache)
       : agentGroupSystemText(agent, owner.rows[0]!.display_name, roster, now, zone, mark, {
           people, opening, answering: answer ?? null, redraft: row.redraft ? row.redraft_kind ?? "changed" : null,
           ...(offer ? { tools: offer.web ? { web: offer.web } : {} } : {}),
-        });
+        }, forCache);
     const entries: ContextEntry[] = lines.map((l) =>
       l.senderId === agent.id
         ? { role: "assistant", text: l.text, attachments: [], ...afterClaim(l.unkept) }
