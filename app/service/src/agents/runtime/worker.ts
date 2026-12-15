@@ -938,7 +938,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     const drawn = (outcome: ToolOutcome | null): void => {
       drawing--;
       if (!watching || shown === "picture") return;
-      rewriting ||= outcome?.retryDrawing === true;
+      rewriting = outcome?.carries !== true && (rewriting || outcome?.retryDrawing === true);
       if (outcome?.carries !== true && (drawing > 0 || rewriting)) return;
       shown = outcome?.carries === true ? "picture" : "picture_failed";
       port.activity(run, shown);
@@ -1276,7 +1276,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     // Nothing settling after the grace may publish into a run that has ended. If the model
     // stopped at a request to rewrite, only now do we know there will be no further attempt.
     watching = false;
-    if (rewriting && drawing === 0 && carrying !== true) port.activity(run, "picture_failed");
+    if (rewriting && drawing === 0) port.activity(run, "picture_failed");
     quiet();
     log.info({ metric: "tool_rounds", runId: run.id, ...tally, final: forced !== null }, "agent run: its tool rounds");
     // A card that came bare is asked once more for its words, with no tools (`withOwnWords`).
