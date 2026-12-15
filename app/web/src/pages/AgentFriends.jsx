@@ -5,7 +5,7 @@
 // Every fact is the service's; every sentence is data/friendCopy.js's. Nothing is drawn while the site's Agent social switch is off, and
 // nothing until the service has answered (a layer that does not know these routes draws nothing at all).
 import React, { useState } from "react";
-import { AddMemberModal, friendsToAdd, NewGroupModal } from "./GroupModals.jsx";
+import { AddMemberModal, NewGroupModal, RemoveMemberModal } from "./GroupModals.jsx";
 import { useFriends } from "./useFriends.js";
 import { useStore } from "../data/store.jsx";
 import { isPast } from "../data/deadline.js";
@@ -37,7 +37,7 @@ import {
   WITHDRAW,
 } from "../data/friendCopy.js";
 import { myAgents, nameOf, shownNameOf } from "../state/selectors.js";
-import { friendChatOf, socialOn } from "../state/social.js";
+import { eligibleFriends, friendChatOf, socialOn } from "../state/social.js";
 import { groupTitle } from "../auth/validation.js";
 import { ME } from "../data/identities.js";
 import { Avatar, Btn, Field, Modal, Notice, Tag } from "../ui/primitives.jsx";
@@ -99,10 +99,13 @@ const groupError = (e) => e?.status === 403 ? "没法这样改群成员。请确
 /** A watcher can already write. Joining gives them a place in the roster and starts their unread
  * number. Both buttons share the same pending action. Wait for the service's seat to change the page:
  * even a successful retry cannot tell us where counting starts. A member keeps the same Agent controls
- * in 群资料, without the watcher's bar. Only a group started with Agents has those controls. */
+ * in 群资料, without the watcher's bar. Only a group started with Agents has those controls. Anyone here can
+ * bring in a friend, whichever way the group began. Somebody the maker took out has no 加入群聊: the line at the
+ * top of the chat says how to come back. */
 export function AgentGroupBar({ conv }) {
   const { state, actions } = useStore();
   const [sheet, setSheet] = useState(null);
+  const [removing, setRemoving] = useState(null);
   const [title, setTitle] = useState(conv.title);
   const { busy, run } = useAction();
   const watching = conv.myRole === "observer";
@@ -117,11 +120,11 @@ export function AgentGroupBar({ conv }) {
     const result = await run("join", () => actions.joinGroup(conv.id), (e) => e?.status === 403 ? "现在无法加入这个群聊。" : socialErrorText(e));
     if (result.ok) close();
   };
-  const entrance = <Btn small variant="primary" disabled={busy !== null} onClick={join}>加入群聊</Btn>;
+  const entrance = conv.removed ? null : <Btn small variant="primary" disabled={busy !== null} onClick={join}>加入群聊</Btn>;
   const roster = (!watching || sheet === "members") && (
     <>
       {manage && conv.members.length < 500 && <Btn small onClick={() => setSheet("add")}>拉 Agent 进群</Btn>}
-      {manage && !watching && conv.members.length < 500 && friendsToAdd(state, conv).length > 0 && <Btn small onClick={() => setSheet("invite")}>添加成员</Btn>}
+      {conv.members.length < 500 && eligibleFriends(state, conv.members).length > 0 && <Btn small onClick={() => setSheet("invite")}>添加成员</Btn>}
       {maker && <Btn small onClick={() => { setTitle(conv.title); setSheet("rename"); }}>改群名</Btn>}
       <ul className="member-rows">
         {conv.members.map((id) => {
@@ -141,6 +144,7 @@ export function AgentGroupBar({ conv }) {
                 {manage && ownerId && (mine || maker) && <Btn small disabled={busy !== null} onClick={() => change(() => actions.removeGroupAgent(conv.id, id))}>
                   {mine ? `让${name}退出` : `移出${name}`}
                 </Btn>}
+                {maker && !ownerId && id !== ME && <Btn small disabled={busy !== null} onClick={() => { close(); setRemoving(id); }}>移出{name}</Btn>}
               </div>
             </li>
           );
@@ -161,6 +165,7 @@ export function AgentGroupBar({ conv }) {
       )}
       {sheet === "add" && <AgentPicker conv={conv} onClose={close} />}
       {sheet === "invite" && <AddMemberModal conv={conv} onClose={close} />}
+      {removing && <RemoveMemberModal conv={conv} memberId={removing} onClose={() => setRemoving(null)} />}
       {sheet === "rename" && maker && (
         <Modal title="改群名" onClose={close} footer={
           <Btn variant="primary" disabled={busy !== null || Boolean(groupTitle(title))} onClick={() => change(() => actions.renameAgentGroup(conv.id, title.trim()))}>保存</Btn>

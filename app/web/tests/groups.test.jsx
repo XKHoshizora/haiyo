@@ -496,6 +496,28 @@ describe("Agents in a group (batch 2C)", () => {
     expect(within(memberRow("你")).queryByRole("button", { name: "移除" })).toBeNull();
   });
 
+  it.each([
+    ["连同 Agent 一起移出", false],
+    ["只移出小安，Agent 留下", true],
+  ])("taking out a person whose Agent is here asks one thing: %s", async (answer, keeps) => {
+    const removePerson = vi.fn(async () => ({ ok: true }));
+    const removeMember = vi.fn();
+    await openApp({ sync: withAgents(CREATED), social: social(), api: { removePerson, removeMember }, handlers });
+    await openProfile();
+    await click(within(memberRow("小安")).getByRole("button", { name: "移除" }));
+    expect(dialog().textContent).toContain("小安的 Agent（安的助手）也在群里，要一起移出吗？");
+    // Taking them all is the first answer, and nothing is sent before one of the two is picked.
+    expect([...dialog().querySelectorAll(".stack-actions button")].map((b) => b.textContent)).toEqual(["连同 Agent 一起移出", "只移出小安，Agent 留下"]);
+    expect(within(dialog()).queryByRole("button", { name: "确认移除" })).toBeNull();
+    expect(removePerson).not.toHaveBeenCalled();
+    await click(dialogButton(answer));
+    expect(removePerson).toHaveBeenCalledTimes(1);
+    expect(removePerson).toHaveBeenCalledWith(G1, ANN, keeps);
+    expect(removeMember).not.toHaveBeenCalled();
+    expect(toastText()).toBe("已将小安移出群聊");
+    expect(dialog()).toBeNull();
+  });
+
   it("an owner who is not the creator may remove their own Agent and nobody else (asked first); someone else's Agent has no 移除", async () => {
     const members = [MEMBER(ANN, true), MEMBER(ME_ID), MEMBER(BO), MEMBER(AG3), MEMBER(OAG)];
     const removeMember = vi.fn(async () => {
@@ -578,7 +600,7 @@ describe("Agents in a group (batch 2C)", () => {
     await click(dialogButton("确认移除"));
     expect(toastText()).toBe("只有群的创建者和 Agent 的主人可以把 Agent 移出群聊。");
     await click(dialogButton("取消"));
-    await click(within(memberRow("小安")).getByRole("button", { name: "移除" }));
+    await click(within(memberRow("阿波")).getByRole("button", { name: "移除" }));
     expect(dialog().textContent).toContain("对方会立刻失去这个群聊的全部内容");
     await click(dialogButton("确认移除"));
     expect(toastText()).toBe("只有群的创建者可以移除成员。");

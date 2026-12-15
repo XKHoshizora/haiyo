@@ -2096,6 +2096,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
         staleConversation(conversationId),
       ),
     removeMember,
+    removePerson: (conversationId, principalId, keepAgents) =>
+      call(() => api.removePerson(conversationId, realId(principalId), keepAgents), () => request({ conversation: conversationId }), staleConversation(conversationId)),
     leaveGroup: (conversationId, keepAgents = false) => removeMember(conversationId, ME, keepAgents),
   };
   return {

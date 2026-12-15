@@ -306,7 +306,7 @@ export function noticeText(system, fallback, nameOf, where = {}) {
         : `${n(system.principalId)}退出了群聊${system.newCreatorId ? `，${n(system.newCreatorId)}成为新的创建者` : ""}`;
       break;
     case "member_removed":
-      text = `${n(system.actorId)}将${n(system.principalId)}移出了群聊`;
+      text = `${n(system.actorId)}将${n(system.principalId)}移出了群聊${system.watching ? `，${n(system.principalId)}的 Agent 还在群里，仍可旁观` : ""}`;
       break;
     case "group_renamed":
       if (!title) return fallback;
@@ -1808,6 +1808,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
       creatorId: direct ? null : alias(conv.creatorId),
       peerId: conv.peerId,
       myRole: conv.myRole,
+      ...(conv.removed ? { removed: true } : {}),
       closed: conv.closed,
       canSend: conv.canSend,
       hold: holdOf(conv, social, people),
