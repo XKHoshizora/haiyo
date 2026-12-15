@@ -1033,7 +1033,7 @@ const ENDED_IN_GROUP = new Set(["halted", "agent_removed"]);
  * - `status`: my Agent's reply failed, was halted, or its Agent was taken out — the status line, with `run`;
  * - `unavailable`: someone else's Agent could not reply (no reason is known, nor shown).
  */
-function groupRunRow(conversationId, agentId, slot, offersAt, agent = null) {
+function groupRunRow(conversationId, agentId, slot, offersAt, agent = null, lastSeq = null) {
   // A reply being written that runs a tool now: what kind of thing it looks at (its status line); no key otherwise.
   const activity = slot.activity ? { activity: slot.activity, ...(slot.progress !== undefined ? { progress: slot.progress } : {}) } : {};
   if ("run" in slot) {
@@ -1043,8 +1043,9 @@ function groupRunRow(conversationId, agentId, slot, offersAt, agent = null) {
     // My external Agent's owner line (§2.5, §8.3): on its row while running (`line`), or alone while queued and my computer is offline
     // (`external`); an in-site row gets no key.
     const line = external && !slot.posted && !slot.unknown ? externalRunLine(agent, { ...run, posted: false }) : null;
-    // A reply that draws (`drew`, model.js): what the page keeps its picture's waiting box by — its run, and where it began.
-    const reply = slot.drew ? { reply: { key: run.id, since: typeof slot.since === "number" ? slot.since : null } } : {};
+    // A reply that draws (`drew`, model.js): what the page keeps its picture's waiting box by — its run, and where it began; known only from
+    // an answer (after a reload: no place of its own), from the group's newest message, as its own chat's row does (AgentChatBits).
+    const reply = slot.drew ? { reply: { key: run.id, since: typeof slot.since === "number" ? slot.since : lastSeq } } : {};
     if (runActive(run.status, external)) return slot.posted || slot.unknown ? null : { agentId, mine: true, kind: "replying", run, ...activity, ...reply, ...(line ? { line } : {}) };
     if (run.status === "failed" || (run.status === "cancelled" && ENDED_IN_GROUP.has(run.error))) return { agentId, mine: true, kind: "status", run };
     if (line) return { agentId, mine: true, kind: "external", run, line };
@@ -1096,7 +1097,7 @@ function groupRunRows(conv, slots, offersAt, agentOf) {
   const at = new Map(conv.members.map((m, i) => [m.id, i]));
   const place = (id) => at.get(id) ?? Number.MAX_SAFE_INTEGER;
   return Object.entries(slots ?? {})
-    .map(([agentId, slot]) => groupRunRow(conv.id, agentId, slot, offersAt, agentOf(agentId)))
+    .map(([agentId, slot]) => groupRunRow(conv.id, agentId, slot, offersAt, agentOf(agentId), typeof conv.lastSeq === "number" ? conv.lastSeq : null))
     .filter(Boolean)
     .sort((a, b) => place(a.agentId) - place(b.agentId) || (a.agentId < b.agentId ? -1 : 1));
 }
