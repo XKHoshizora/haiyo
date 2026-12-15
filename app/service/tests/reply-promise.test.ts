@@ -74,6 +74,10 @@ async function marked(run: string) {
 }
 
 describe("a reply that says it will act and ends without doing so", () => {
+  it("installs the link at 146 without taking the place of another migration at 145", async () => {
+    expect((await db.query("select 1 from pgmigrations where name = '146_reply_follow_up'")).rowCount).toBe(1);
+  });
+
   it("the site can observe, turn the question off or change the measured threshold", () => {
     const reply = (value: object) => hermetic({ REPLY: JSON.stringify(value) }).config.reply;
     expect(hermetic({}).config.reply).toEqual({ unkeptPromise: "on", unkeptPromiseAt: 0.7 });
@@ -213,6 +217,138 @@ describe("a reply that says it will act and ends without doing so", () => {
     expect((await api(app, owner, "POST", `/api/conversations/${id}/runs/${next}/stop`)).status).toBe(200);
     expect(await marked(run)).toBe(1);
     expect(await app.agentWorker.runOnce()).toBe(false);
+  });
+
+  it.each(["a person writes", "the owner stops the announcement"])("gives up the turn quietly when %s after the worker claims it", async (why) => {
+    const { owner, id, run } = await own();
+    gateway.reply(first, { usage });
+    await work();
+    const next = await latestRunId(db, id);
+    expect(next !== run).toBe(true);
+    // A claim has already made the child running. A check at enqueue or even at claim would miss
+    // both events. Put them just before the first locked read and let the real worker end the run:
+    // that ending also owns taking the call that waited behind it.
+    const begin = app.agentPort.begin.bind(app.agentPort);
+    let stopped = 0;
+    vi.spyOn(app.agentPort, "begin").mockImplementationOnce(async (...args) => {
+      if (why === "a person writes") await say(owner, id, last);
+      else stopped = (await api(app, owner, "POST", `/api/conversations/${id}/runs/${run}/stop`)).status;
+      return begin(...args);
+    });
+    await work();
+    expect(stopped).toBe(why === "a person writes" ? 0 : 200);
+    expect(gateway.calls.length).toBe(1);
+    expect((await db.query("select 1 from agent_runs where id = $1 and status = 'cancelled' and error is null and hold_micro = 0", [next])).rowCount).toBe(1);
+    expect((await db.query("select 1 from usage_records where run_id = $1 and cost_micro <> 0", [next])).rowCount).toBe(0);
+    expect(await posted(id, first, last)).toEqual({ messages: 1, acks: 0, first: 1, last: 0, pictures: 0 });
+    expect(await marked(run)).toBe(1);
+    if (why === "a person writes") {
+      judge.answer(() => ({ unkept_b: 0 }));
+      gateway.reply(last);
+      await work();
+      expect(gateway.calls.length).toBe(2);
+      expect(await posted(id, first, last)).toEqual({ messages: 2, acks: 0, first: 1, last: 1, pictures: 0 });
+    }
+    expect(await app.agentWorker.runOnce()).toBe(false);
+  });
+
+  it("honours Stop on the follow-up itself once its call has begun", async () => {
+    const { owner, id } = await own();
+    gateway.reply(first);
+    await work();
+    const next = await latestRunId(db, id);
+    const hold = gateway.hang();
+    const running = work();
+    try {
+      await hold.reached;
+      expect((await api(app, owner, "POST", `/api/conversations/${id}/runs/${next}/stop`)).status).toBe(200);
+      // Stop is polled while the gateway is silent. Releasing it first would race an ordinary empty finish.
+      await running;
+    } finally {
+      hold.release();
+    }
+    expect((await db.query("select 1 from agent_runs where id = $1 and status = 'stopped' and hold_micro = 0", [next])).rowCount).toBe(1);
+    expect(await posted(id, first, last)).toEqual({ messages: 1, acks: 0, first: 1, last: 0, pictures: 0 });
+  });
+
+  it("neither invites nor posts another acknowledgement before the result", async () => {
+    const { id } = await own();
+    gateway.reply(first).callTools([clock], { text: first }).reply(last);
+    await work();
+    await work();
+    const invites = (i: number) => gateway.calls[i]!.system.includes("先用一句很短的话说一声");
+    expect(invites(0)).toBe(true);
+    expect.soft(invites(1)).toBe(false);
+    expect(await posted(id, first, last)).toEqual({ messages: 2, acks: 0, first: 1, last: 1, pictures: 0 });
+  });
+
+  it("offers no retry for a failed follow-up and refuses one by id even with automatic retries enabled", async () => {
+    const { owner, id } = await own();
+    gateway.reply(first).fail("provider_unavailable");
+    await work();
+    const next = await latestRunId(db, id);
+    const limits = app.deps.config.agents;
+    const delays = limits.autoRetryDelaysMs;
+    try {
+      limits.autoRetryDelaysMs = [0];
+      await work();
+    } finally {
+      limits.autoRetryDelaysMs = delays;
+    }
+    const shown = (await api(app, owner, "GET", `/api/conversations/${id}/run`)).json.run;
+    expect(shown.id === next && shown.status === "failed").toBe(true);
+    expect.soft(shown.retryable).toBe(false);
+    expect((await api(app, owner, "POST", `/api/conversations/${id}/runs/retry`, { runId: next })).status).toBe(400);
+    expect(await app.agentWorker.runOnce()).toBe(false);
+    expect((await db.query("select 1 from agent_runs where conversation_id = $1", [id])).rowCount).toBe(2);
+  });
+
+  it("posts a follow-up with an unsupported delivery marked without buying a second repair", async () => {
+    const { id, run } = await own();
+    gateway.reply(first).reply(`${last}[图片：你画的一张图]`);
+    await work();
+    const next = await latestRunId(db, id);
+    await work();
+    expect(gateway.calls.length).toBe(2);
+    expect(promise().length).toBe(1);
+    expect(await posted(id, first, last)).toEqual({ messages: 2, acks: 0, first: 1, last: 1, pictures: 0 });
+    expect(await marked(run)).toBe(1);
+    expect(await marked(next)).toBe(1);
+  });
+
+  it.each(["fails", "refuses"])("keeps the announcement marked when the only tool call %s", async (how) => {
+    const { id, run } = await own();
+    gateway.reply(first).callTools([clock]).reply(last);
+    await work();
+    const tool = vi.spyOn(app.agentPort, "tool");
+    if (how === "fails") tool.mockRejectedValueOnce(new Error());
+    else tool.mockResolvedValueOnce({ output: { error: "refused" } });
+    await work();
+    expect(tool.mock.calls.length).toBe(1);
+    expect(await posted(id, first, last)).toEqual({ messages: 2, acks: 0, first: 1, last: 1, pictures: 0 });
+    expect(await marked(run)).toBe(1);
+    await record(run, true, true, true);
+    await record(await latestRunId(db, id), true, true, true);
+  });
+
+  it("clears the announcement on a result even if the answering round fails", async () => {
+    const { run } = await own();
+    gateway.reply(first).callTools([clock]).fail("provider_unavailable");
+    await work();
+    await work();
+    expect(await marked(run)).toBe(0);
+    await record(run, true, true, true);
+  });
+
+  it("clears the announcement when recovery posts the stored picture on its own", async () => {
+    const { id, run } = await own();
+    gateway.reply(first).callTools([{ name: GENERATE_IMAGE, input: { prompt: asked } }]).reply(last);
+    await work();
+    vi.spyOn(app.agentPort, "post").mockRejectedValueOnce(new Error("Connection terminated unexpectedly"));
+    await work();
+    expect(await posted(id, first, last)).toEqual({ messages: 2, acks: 0, first: 1, last: 0, pictures: 1 });
+    expect(await marked(run)).toBe(0);
+    await record(run, true, true, true);
   });
 
   it("with a judge available but no tools offered there is no question or reservation", async () => {
