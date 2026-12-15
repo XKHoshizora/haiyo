@@ -70,6 +70,7 @@ import { registerPrincipalRoutes } from "./principals/routes.ts";
 import { createJudge, type Judge } from "./judge/client.ts";
 import { createMailSender, RESEND_API_URL, type MailSender } from "./auth/mail-sender.ts";
 import { createModelGateway, type ModelGateway } from "./models/gateway.ts";
+import { markEffortRefused } from "./providers/store.ts";
 import { registerModelRoutes } from "./models/routes.ts";
 import { registerCatalogRefresh } from "./providers/catalog-refresh.ts";
 import { guardedFetch } from "./providers/guard.ts";
@@ -656,7 +657,15 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     uploads: overrides.uploads ?? createUploadSlots(),
     searches: overrides.searches ?? createSlots(MAX_CONCURRENT_SEARCHES, MAX_SEARCHES_IN_FLIGHT),
     providerProbe,
-    models: overrides.models ?? createModelGateway({ ...insecureLocal, calls: providerCalls, ceilingMs: gatewayCeilingMs(config) }),
+    models: overrides.models ?? createModelGateway({
+      ...insecureLocal,
+      calls: providerCalls,
+      ceilingMs: gatewayCeilingMs(config),
+      async rememberEffort(call) {
+        const provider = call.provider;
+        if (provider) await db.tx((t) => markEffortRefused(t, provider.ownerId, provider.providerId, call));
+      },
+    }),
     siteKeys,
     testSiteKey:
       overrides.testSiteKey ??

@@ -5,7 +5,7 @@ import { PROTOCOLS, type Config, type Protocol } from "../config.ts";
 import type { Queryable } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import { perPrincipalLimit, type PrincipalLimit } from "../limits.ts";
-import { providerAbilities, providerAudio, providerContext, providerRoute } from "../models/resolve.ts";
+import { callLevel, providerAbilities, providerAudio, providerContext, providerRoute, providerUpstream } from "../models/resolve.ts";
 import { ModelError } from "../models/gateway.ts";
 import { uuidParam, userText } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
@@ -122,6 +122,7 @@ const modelView = z.object({
   declared: z.array(protocolEnum).optional(),
   /** What a reply through `via` found of tools (read-only; the owner's `tools` wins). */
   learnedTools: z.boolean().optional(),
+  offRefused: z.literal(true).optional(),
   replied: z.array(protocolEnum).optional(),
   refused: z.literal(true).optional(),
 });
@@ -256,6 +257,7 @@ const providerOf = (config: Config, p: ProviderRow): z.infer<typeof providerView
         interface: m.interface,
         interfaceBy: m.interfaceBy,
         ...route,
+        ...("via" in route && m.learned?.[route.via]?.efforts?.values.includes("none") ? { offRefused: true as const } : {}),
         ...(replied.length > 0 ? { replied } : {}),
         ...("via" in route && m.learned?.[route.via]?.refused ? { refused: true as const } : {}),
       };
@@ -612,8 +614,9 @@ export function registerProviderRoutes(
         logFailure(req.log, req.params.id, protocol, failure);
         return failed(failure, protocol);
       }
-      // A call through the gateway like a reply's, but nothing is metered or recorded: a provider costs no points.
-      const { reasoning } = providerAbilities(saved ?? { name: model }, protocol);
+      // The test may name another interface. Use exactly what a reply there would ask for,
+      // including anything learned on that interface, while keeping the test's own short limit.
+      const { reasoning, allowed, refusedEfforts } = providerAbilities(saved ?? { name: model }, protocol);
       const signal = AbortSignal.timeout(CHAT_TEST.timeoutMs);
       // Unlike detection and the list-only test, this sends a real chat request for the selected model through
       // the same streaming gateway as a reply. Require actual output AND finish, never just a 200 or a token limit.
@@ -634,13 +637,15 @@ export function registerProviderRoutes(
           model,
           system: "",
           messages: [{ role: "user", parts: [{ type: "text", text: CHAT_TEST.text }] }],
-          reasoning: "none",
+          reasoning: callLevel(allowed, "none"),
+          refusedEfforts,
+          ...(saved ? { provider: { ownerId: me.id, providerId: req.params.id } } : {}),
           maxOutputTokens: CHAT_TEST.maxOutputTokens,
           thinkingSwitch: reasoning,
           // As a reply's call says it (`ModelCall.thinks`); the test's own 15 s (`signal`) bound it whatever it allows.
           thinks: reasoning,
           // As a reply names it (src/models/resolve.ts, design §8): what this upstream refused on this interface is remembered for both.
-          upstreamId: `provider:${req.params.id}:${protocol}@${address}`,
+          upstreamId: providerUpstream(req.params.id, protocol, address),
           signal,
         });
         let answered = false;

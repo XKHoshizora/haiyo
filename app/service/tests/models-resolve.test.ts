@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { readOwnedAgent } from "../src/agents/store.ts";
 import { REASONING_LEVELS, type Protocol, type ReasoningLevel } from "../src/config.ts";
-import { REASONING_PARAMS, type ModelEvent } from "../src/models/gateway.ts";
+import { createSlots } from "../src/slots.ts";
+import { createModelGateway, REASONING_PARAMS, type ModelEvent } from "../src/models/gateway.ts";
 import { callLevel, KeyOriginError, modelsUsable, outputLimit, resolveForRun, resolveModel, sendableLevels, sentLevel, unlistedLevels } from "../src/models/resolve.ts";
 import { catalogue, replaceCatalogue } from "../src/providers/catalogue.ts";
 import * as hints from "../src/providers/hints.ts";
@@ -10,7 +11,7 @@ import { createProvider, type ProviderModel } from "../src/providers/store.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { createAgent, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
-import { CANNED_TEXT, protocolStub, STUB_MODEL, type ProtocolStub } from "./helpers/models.ts";
+import { answerCanned, CANNED_TEXT, protocolStub, STUB_MODEL, type ProtocolStub } from "./helpers/models.ts";
 import { AUDIO_ACCEPTANCE, refusedAudio } from "../src/models/audio.ts";
 import { pick } from "./helpers/catalog.ts";
 import { providerBody } from "./helpers/providers.ts";
@@ -145,6 +146,7 @@ describe("resolveModel", () => {
         thinkingSwitch: true,
         thinks: true,
         // Design §8: the interface it is called through is part of who the upstream is.
+        provider: { ownerId: owner.id, providerId: provider.id },
         upstreamId: `provider:${provider.id}:gemini@https://api.example.com/v1`,
       },
       // Its one interface, by the default rule (a provider made with one protocol pins nothing).
@@ -183,13 +185,13 @@ describe("resolveModel", () => {
     };
     const room = Math.floor((50000 - config().providerDefaultMaxOutputTokens) / 2);
     const at = (level: "low" | "medium" | "high") => config().providerDefaultMaxOutputTokens + Math.min(config().reasoningAllowanceTokens[level], room);
-    expect(await narrowed(["low"])).toMatchObject({ name: "deep", reasoningAllowed: ["low"], reasoning: "low", call: { maxOutputTokens: at("low"), thinkingSwitch: true } });
+    expect(await narrowed(["low"])).toMatchObject({ name: "deep", reasoningAllowed: ["none", "low"], reasoning: "low", call: { maxOutputTokens: at("low"), thinkingSwitch: true } });
     // (Listed `max` on this protocol is run, and so listed, as `xhigh`: the saved `xhigh` runs at it.)
-    expect(await narrowed(["low", "medium", "max"])).toMatchObject({ reasoningAllowed: ["low", "medium", "xhigh"], reasoning: "xhigh" });
-    expect(await narrowed(["low", "medium"])).toMatchObject({ reasoningAllowed: ["low", "medium"], reasoning: "medium", call: { maxOutputTokens: at("medium") } });
-    expect(await narrowed(["high", "xhigh"])).toMatchObject({ reasoningAllowed: ["high", "xhigh"], reasoning: "xhigh" });
-    expect(await narrowed(["high"])).toMatchObject({ reasoningAllowed: ["high"], reasoning: "high" });
-    expect(await narrowed(["max"])).toMatchObject({ reasoningAllowed: ["xhigh"], reasoning: "xhigh" });
+    expect(await narrowed(["low", "medium", "max"])).toMatchObject({ reasoningAllowed: ["none", "low", "medium", "xhigh"], reasoning: "xhigh" });
+    expect(await narrowed(["low", "medium"])).toMatchObject({ reasoningAllowed: ["none", "low", "medium"], reasoning: "medium", call: { maxOutputTokens: at("medium") } });
+    expect(await narrowed(["high", "xhigh"])).toMatchObject({ reasoningAllowed: ["none", "high", "xhigh"], reasoning: "xhigh" });
+    expect(await narrowed(["high"])).toMatchObject({ reasoningAllowed: ["none", "high"], reasoning: "high" });
+    expect(await narrowed(["max"])).toMatchObject({ reasoningAllowed: ["none", "xhigh"], reasoning: "xhigh" });
     // Fix round 3, point 3b: this provider speaks Gemini, which has no `max` level (the call is sent `xhigh`: gateway.ts
     // REASONING_PARAMS). The level resolved IS the level sent: what the hold is sized for and what the owner's line says.
     // (`max` is no choice on it: a save takes what the picker offers. An Agent saved with it before is read here.)
@@ -203,9 +205,9 @@ describe("resolveModel", () => {
     for (const protocol of ["openai_chat", "openai_responses", "anthropic", "gemini"] as const) {
       for (const level of REASONING_LEVELS) expect([protocol, level, REASONING_PARAMS[protocol][sentLevel(protocol, level)]]).toEqual([protocol, level, REASONING_PARAMS[protocol][level]]);
     }
-    expect(sendableLevels("gemini", ["low", "max"])).toEqual(["low", "xhigh"]);
+    expect(sendableLevels("gemini", ["low", "max"])).toEqual(["none", "low", "xhigh"]);
     // Chat Completions takes `max` (since 2026-12-13): a model that lists it runs at it.
-    expect(sendableLevels("openai_chat", ["low", "max"])).toEqual(["low", "max"]);
+    expect(sendableLevels("openai_chat", ["low", "max"])).toEqual(["none", "low", "max"]);
     expect(sendableLevels("openai_chat", REASONING_LEVELS)).toEqual([...REASONING_LEVELS]);
     expect(sendableLevels("anthropic", REASONING_LEVELS)).toEqual([...REASONING_LEVELS]);
     expect([sentLevel("openai_chat", "max"), sentLevel("gemini", "max"), sentLevel("anthropic", "max"), sentLevel("openai_responses", "max")]).toEqual(["max", "xhigh", "max", "max"]);
@@ -343,8 +345,8 @@ describe("resolveModel", () => {
     const owner = await signUp(app, "sita");
     const agent = await agentWith(owner, { model: { source: "site", id: "thinker" }, reasoning: "medium" });
     const withLevels = (levels: Array<"low" | "medium" | "high" | "xhigh" | "max">) => ({ ...config(), siteModels: config().siteModels.map((m) => (m.id === "thinker" ? { ...m, reasoning: levels } : m)) });
-    expect(await resolveModel(db, withLevels(["low", "high"]), agent)).toMatchObject({ reasoningAllowed: ["low", "high"], reasoning: "low", call: { maxOutputTokens: 8192 + config().reasoningAllowanceTokens.low } });
-    expect(await resolveModel(db, withLevels(["high"]), agent)).toMatchObject({ reasoningAllowed: ["high"], reasoning: "high", call: { maxOutputTokens: 8192 + config().reasoningAllowanceTokens.high } });
+    expect(await resolveModel(db, withLevels(["low", "high"]), agent)).toMatchObject({ reasoningAllowed: ["none", "low", "high"], reasoning: "low", call: { maxOutputTokens: 8192 + config().reasoningAllowanceTokens.low } });
+    expect(await resolveModel(db, withLevels(["high"]), agent)).toMatchObject({ reasoningAllowed: ["none", "high"], reasoning: "none", call: { maxOutputTokens: 8192 } });
     expect(await resolveModel(db, withLevels([]), agent)).toMatchObject({ reasoningAllowed: ["none"], reasoning: "none" });
   });
 
@@ -380,37 +382,104 @@ describe("resolveModel through a provider's interfaces", () => {
     resolveModel(db, config(), { model: { source: "provider", providerId, model }, ownerId: owner.id, ...(reasoning ? { reasoning } : {}) });
   const listed = (kind: "list" | "sibling", address: string, declared: Protocol[]) => ({ sources: [{ address, kind, declared }] });
 
-  it("a catalogue model without an off switch gives a new Agent its lowest level and an old Agent the same call", async () => {
+  it("a catalogue that lost off keeps both new and existing Agents at off until the model refuses it", async () => {
     const owner = await signUp(app, "floor");
     const name = "gpt-6.3-astra";
     const made = await make(owner, ["openai_chat"], [{ name }]);
     const model = { source: "provider", providerId: made.id, model: name };
     const created = await mustCreateAgent(app, owner, { model });
-    expect([created.reasoning, created.othersReasoning, created.proactiveReasoning]).toEqual(["low", "low", "low"]);
+    expect([created.reasoning, created.othersReasoning, created.proactiveReasoning]).toEqual(["none", "none", "none"]);
     const resolved = await of(owner, made.id, name, "none");
-    expect(resolved?.reasoningAllowed).toEqual(["low", "medium", "high", "xhigh", "max"]);
-    expect(resolved?.reasoning).toBe("low");
+    expect(resolved?.reasoningAllowed).toEqual(["none", "low", "medium", "high", "xhigh", "max"]);
+    expect(resolved?.reasoning).toBe("none");
   });
 
-  it.each(["openai_chat", "openai_responses", "anthropic", "gemini"] as const)("the owner's list sets the lowest level sent over %s and an explicit none is still allowed", async (protocol) => {
+  it.each(["openai_chat", "openai_responses", "anthropic", "gemini"] as const)("a saved list of positive levels leaves the off request over %s as it was", async (protocol) => {
     const owner = await signUp(app, "listed");
     const created = await api(app, owner, "POST", "/api/providers", providerBody({
       protocol, baseUrl: stub.baseUrl, models: [{ name: STUB_MODEL, reasoning: true, reasoningLevels: ["medium", "max"] }],
     }));
     expect(created.status).toBe(201);
     const resolved = await of(owner, created.json.id, STUB_MODEL, "none");
-    expect(resolved?.reasoning).toBe("medium");
-    expect(resolved?.call.maxOutputTokens).toBeGreaterThan(config().providerDefaultMaxOutputTokens);
+    expect(resolved?.reasoning).toBe("none");
+    expect(resolved?.call.maxOutputTokens).toBe(config().providerDefaultMaxOutputTokens);
     stub.reset();
     const request = { ...resolved!.call, system: "", messages: [{ role: "user" as const, parts: [{ type: "text" as const, text: "a" }] }], reasoning: resolved!.reasoning, signal: new AbortController().signal };
     for await (const event of app.deps.models.stream(request)) expect(event.type).toBeDefined();
     expect(stub.requests.length).toBe(1);
     const body = stub.requests[0]!.body;
-    expect(body.reasoning_effort ?? body.reasoning?.effort ?? body.output_config?.effort ?? body.generationConfig?.thinkingConfig?.thinkingLevel).toBe("medium");
-    expect(body.thinking?.type).not.toBe("disabled");
+    expect(body.reasoning_effort ?? body.reasoning?.effort ?? body.output_config?.effort ?? body.generationConfig?.thinkingConfig?.thinkingLevel).toBe(protocol === "openai_responses" ? "none" : undefined);
+    expect(body.thinking?.type).toBe(protocol === "openai_chat" || protocol === "anthropic" ? "disabled" : undefined);
     const models = [{ name: STUB_MODEL, reasoning: true, reasoningLevels: ["none", "medium"] }];
     expect((await api(app, owner, "PATCH", `/api/providers/${created.json.id}`, { models })).status).toBe(200);
     expect((await of(owner, created.json.id, STUB_MODEL, "none"))?.reasoning).toBe("none");
+  });
+
+  it.each(["openai_chat", "openai_responses"] as const)("off refused through %s is learned by this model alone and sizes the next reply, draft and test alike", async (protocol) => {
+    const owner = await signUp(app, "levels_" + protocol);
+    const name = "gpt-6.3-astra";
+    const models = [{ name }, { name: STUB_MODEL, reasoning: true, reasoningLevels: ["low"] }];
+    const made = await api(app, owner, "POST", "/api/providers", providerBody({ protocol, baseUrl: stub.baseUrl, models }));
+    const id = made.json.id;
+    const model = { source: "provider", providerId: id, model: name };
+    const agent = await agentWith(owner, { model, reasoning: "none" });
+    const test = async () => expect((await api(app, owner, "POST", `/api/providers/${id}/test`, { model: name })).json.ok).toBe(true);
+    const draft = async () => expect((await api(app, owner, "POST", "/api/agents/draft-persona", { name: "a", model })).status).toBe(200);
+    const attempts = () => stub.requests.map(({ body }) => body.reasoning?.effort ?? body.reasoning_effort ?? body.thinking?.type);
+    stub.reset();
+    stub.answer((req, res) => {
+      if (req.body.thinking?.type !== "disabled" && req.body.reasoning?.effort !== "none") return answerCanned(req, res);
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "Unsupported reasoning effort none" } }));
+    });
+    // Let each of the calls outside the worker be first to learn this. The test also records a
+    // working interface, so a write that replaces all the other facts on it loses the refusal.
+    if (protocol === "openai_chat") await test();
+    else await draft();
+    expect(attempts()).toEqual([protocol === "openai_chat" ? "disabled" : "none", undefined]);
+    const read = async () => (await api(app, owner, "GET", "/api/providers")).json.providers[0].models;
+    expect((await read()).map((m: any) => m.offRefused)).toEqual([true, undefined]);
+    expect((await of(owner, id, STUB_MODEL, "none"))?.reasoning).toBe("none");
+    const next = await resolveModel(db, config(), agent);
+    expect(next?.reasoningAllowed).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect(next?.reasoning).toBe("low");
+    expect(next?.call.maxOutputTokens).toBe(config().providerDefaultMaxOutputTokens + config().reasoningAllowanceTokens.low);
+    const created = await mustCreateAgent(app, owner, { model });
+    expect([created.reasoning, created.othersReasoning, created.proactiveReasoning]).toEqual(["low", "low", "low"]);
+    const fresh = createModelGateway({ calls: createSlots(4), allowInsecureLocal: true });
+    const request = { ...next!.call, system: "", messages: [{ role: "user" as const, parts: [{ type: "text" as const, text: "a" }] }], reasoning: next!.reasoning, signal: new AbortController().signal };
+    for await (const event of fresh.stream(request)) expect(event.type).toBeDefined();
+    await draft();
+    await test();
+    expect(attempts().slice(2)).toEqual(["low", "low", "low"]);
+    expect((await read())[0].offRefused).toBe(true);
+    expect((await readOwnedAgent(db, owner.id, agent.id))?.reasoning).toBe("none");
+    expect((await api(app, owner, "PATCH", `/api/providers/${id}`, { baseUrl: stub.baseUrl + "/other", confirm: true })).status).toBe(200);
+    expect((await of(owner, id, name, "none"))?.reasoning).toBe("none");
+    stub.reset();
+  });
+
+  it("a refused positive effort is omitted after a restart without changing any other value", async () => {
+    const owner = await signUp(app, "levels_restart");
+    const models = [{ name: STUB_MODEL, reasoning: true }];
+    const made = await api(app, owner, "POST", "/api/providers", providerBody({ baseUrl: stub.baseUrl, models }));
+    stub.reset();
+    stub.answer((req, res) => {
+      if (req.body.reasoning_effort !== "low") return answerCanned(req, res);
+      res.writeHead(422, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "Unsupported reasoning_effort" } }));
+    });
+    const send = async (gateway: typeof app.deps.models, level: ReasoningLevel) => {
+      const resolved = (await of(owner, made.json.id, STUB_MODEL, level))!;
+      const request = { ...resolved.call, system: "", messages: [{ role: "user" as const, parts: [{ type: "text" as const, text: "a" }] }], reasoning: resolved.reasoning, signal: new AbortController().signal };
+      for await (const event of gateway.stream(request)) expect(event.type).toBeDefined();
+    };
+    await send(app.deps.models, "low");
+    const fresh = createModelGateway({ calls: createSlots(4), allowInsecureLocal: true });
+    await send(fresh, "low");
+    await send(fresh, "medium");
+    expect(stub.requests.map(({ body }) => body.reasoning_effort)).toEqual(["low", undefined, undefined, "medium"]);
+    stub.reset();
   });
 
   it("a model the catalogue learns about starts reading and thinking without an edit and the picker can save exactly those levels", async () => {
@@ -427,11 +496,11 @@ describe("resolveModel through a provider's interfaces", () => {
       expect(await read()).toEqual([false, false, false, false, ["none"], "none"]);
       const entry = { id: name, name, lab: "test", vision: true, pdf: true, reasoning: true, chat: true };
       replaceCatalogue([...original.models, { ...entry, reasoningLevels: ["low", "high"] }], original.providers);
-      expect(await read()).toEqual([true, true, true, true, ["low", "high"], "high"]);
+      expect(await read()).toEqual([true, true, true, true, ["none", "low", "high"], "high"]);
       expect((await createAgent(app, owner, { model, reasoning: "high" })).status).toBe(201);
       expect((await createAgent(app, owner, { model, reasoning: "medium" })).status).toBe(400);
       replaceCatalogue([...original.models, { ...entry, vision: false, reasoningLevels: ["medium"] }], original.providers);
-      expect(await read()).toEqual([false, true, true, true, ["medium"], "medium"]);
+      expect(await read()).toEqual([false, true, true, true, ["none", "medium"], "medium"]);
       const shown = (await api(app, owner, "GET", "/api/providers")).json.providers[0].models[0];
       expect(shown.automaticAbilities).toEqual({ vision: false, pdf: true, reasoning: true });
       expect(shown.reportedLevels).toEqual(["medium"]);
@@ -454,9 +523,9 @@ describe("resolveModel through a provider's interfaces", () => {
       const resolved = await of(owner, made.id, name, "max");
       return [resolved?.vision, resolved?.pdf, resolved?.call.thinks, resolved?.reasoningAllowed];
     };
-    expect(await read("gpt-5.1")).toEqual([false, true, true, ["max"]]);
+    expect(await read("gpt-5.1")).toEqual([false, true, true, ["none", "max"]]);
     expect(await read("gpt-5.1-latest")).toEqual([true, false, false, ["none"]]);
-    expect(await read("gpt-5.1-20261001")).toEqual([true, false, true, ["low", "medium", "high"]]);
+    expect(await read("gpt-5.1-20261001")).toEqual([true, false, true, ["none", "low", "medium", "high"]]);
     const chat = ["none", "low", "medium", "high", "xhigh"];
     expect(await read("gpt-5.1-custom")).toEqual([true, false, true, chat]);
     expect(await read("custom-vision-reason")).toEqual([true, false, true, chat]);
@@ -537,9 +606,9 @@ describe("resolveModel through a provider's interfaces", () => {
     ]);
     const save = async (model: string, reasoning: ReasoningLevel) => (await createAgent(app, owner, { model: { source: "provider", providerId: made.id, model }, reasoning })).status;
     // Listing max: Anthropic and Chat Completions send it as it is; Gemini has no max and is sent xhigh for it.
-    expect(await of(owner, made.id, "deep-a", "max")).toMatchObject({ via: "anthropic", reasoningAllowed: ["low", "max"], reasoning: "max" });
-    expect(await of(owner, made.id, "deep-c", "max")).toMatchObject({ via: "openai_chat", reasoningAllowed: ["low", "max"], reasoning: "max" });
-    expect(await of(owner, made.id, "deep-g", "max")).toMatchObject({ via: "gemini", reasoningAllowed: ["low", "xhigh"], reasoning: "xhigh" });
+    expect(await of(owner, made.id, "deep-a", "max")).toMatchObject({ via: "anthropic", reasoningAllowed: ["none", "low", "max"], reasoning: "max" });
+    expect(await of(owner, made.id, "deep-c", "max")).toMatchObject({ via: "openai_chat", reasoningAllowed: ["none", "low", "max"], reasoning: "max" });
+    expect(await of(owner, made.id, "deep-g", "max")).toMatchObject({ via: "gemini", reasoningAllowed: ["none", "low", "xhigh"], reasoning: "xhigh" });
     // Listing none: every level, but on Chat Completions not max (a compatible vendor may refuse it) — a max asked runs at xhigh.
     expect(await of(owner, made.id, "any-a", "max")).toMatchObject({ via: "anthropic", reasoningAllowed: [...REASONING_LEVELS], reasoning: "max" });
     expect(await of(owner, made.id, "any-c", "max")).toMatchObject({ via: "openai_chat", reasoningAllowed: ["none", "low", "medium", "high", "xhigh"], reasoning: "xhigh" });

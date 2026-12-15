@@ -154,6 +154,10 @@ export interface ModelCall {
    * nothing is remembered.
    */
   upstreamId?: string;
+  /** The saved model to which a successful retry belongs, and what it already learned. The
+   * gateway's small cache alone cannot tell a new process what to leave out. */
+  provider?: { ownerId: string; providerId: string };
+  refusedEfforts?: readonly ReasoningLevel[];
   /**
    * The worker can rebuild this first request at a smaller window. Only then may a refusal of
    * the input end the call before lowering a replay. A fixed window gets the same second
@@ -667,6 +671,8 @@ const MODEL_CALL_CEILING_MS = 1_800_000;
 export const mayThink = (call: Pick<ModelCall, "reasoning" | "thinks">): boolean => call.reasoning !== "none" || call.thinks === true;
 
 export interface GatewayOptions {
+  /** Called only when the retry answers. Keep the route and the value, never the request or response. */
+  rememberEffort?: (refusal: Pick<ModelCall, "provider" | "upstreamId" | "protocol" | "baseUrl" | "model" | "reasoning">) => Promise<void>;
   /** Where its calls are counted: the app's one count of calls through the guard (`GuardOptions.calls`). */
   calls: Slots;
   /** Tests only (`BuildOptions`): models may be reached at loopback addresses, over `http:` there. */
@@ -697,7 +703,7 @@ export function createModelGateway(options: GatewayOptions): ModelGateway {
   const probe = createProviderProbe(guardedFetch({ ...guard, ...PROBE_GUARD }));
   const refusals = new Refusals();
   return {
-    stream: (call, opening) => streamCall(call, keyBound(silenceAllowed(call), call.keyOrigins), refusals, opening),
+    stream: (call, opening) => streamCall(call, keyBound(silenceAllowed(call), call.keyOrigins), refusals, opening, options.rememberEffort),
     async listModels(p) {
       try {
         return await probe.listModels(p);
@@ -1116,7 +1122,7 @@ const sendsReplay = (call: ModelCall, sent: readonly OptionalField[], lowered: b
  * that is the request the conversation makes with no replay, and it gets all of the above as any call does — its own
  * refusal of a field included. Nothing is remembered of the first one, nor is any field taken for refused by it.
  */
-async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refusals: Refusals, opening?: (tools: boolean) => void): AsyncGenerator<ModelEvent> {
+async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refusals: Refusals, opening?: (tools: boolean) => void, rememberEffort?: GatewayOptions["rememberEffort"]): AsyncGenerator<ModelEvent> {
   try {
     call.signal.throwIfAborted();
     const left = refusals.of(call.upstreamId);
@@ -1125,7 +1131,7 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
     const modelId = call.upstreamId === undefined ? undefined : JSON.stringify([call.upstreamId, call.protocol, call.baseUrl, call.model]);
     const effortId = modelId === undefined ? undefined : `${modelId}\0effort:${call.reasoning}`;
     if (refusals.of(modelId).has("thinking")) left.add("thinking");
-    if (refusals.of(effortId).has("effort")) left.add("effort");
+    if (call.refusedEfforts?.includes(call.reasoning) || refusals.of(effortId).has("effort")) left.add("effort");
     /** The fields that may be left out on a refusal: all but the tools of a later round. */
     const droppable = (field: OptionalField) => field !== "tools" || !laterRound(call);
     /** The field the first attempt was refused, left out of the retry. */
@@ -1158,7 +1164,14 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
       try {
         for await (const event of attempt(call, send, left, native)) {
           if (!started && omitted === "no_audio") refusedAudio(call);
-          if (!started && refused !== undefined) refusals.add(refused === "effort" ? effortId : refused === "thinking" ? modelId : call.upstreamId, refused);
+          if (!started && refused !== undefined) {
+            refusals.add(refused === "effort" ? effortId : refused === "thinking" ? modelId : call.upstreamId, refused);
+            if (refused === "effort" && rememberEffort) {
+              const { provider, upstreamId, protocol, baseUrl, model, reasoning } = call;
+              // A failed write must never turn a retry that answered into a failed model call.
+              await rememberEffort({ provider, upstreamId, protocol, baseUrl, model, reasoning }).catch(() => {});
+            }
+          }
           started = true;
           if (event.type === "finish") {
             const { usage, truncated, reasoningTokens, toolCalls, assistant } = event;

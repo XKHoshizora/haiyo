@@ -171,14 +171,14 @@ describe("fix round 3, ruling 5: no list offers a level no reply runs at", () =>
 
   it("a Chat Completions model that lists max is listed with max as its top (GET /api/models), and a reply set to max is sent, held and recorded at max", async () => {
     const { listed, call, via } = await atMax("oth_top");
-    expect(listed).toEqual(["high", "max"]);
+    expect(listed).toEqual(["none", "high", "max"]);
     expect(call).toMatchObject({ reasoning: "max", maxOutputTokens: 800 + allowance().max });
     expect(via).toMatchObject({ reasoning: "max" });
   });
 
   it("a Gemini model that lists max (a level Gemini cannot send) is listed with xhigh as its top (GET /api/models), and a reply set to max is sent, held and recorded at xhigh", async () => {
     const { listed, call, via } = await atMax("oth_gem");
-    expect(listed).toEqual(["high", "xhigh"]);
+    expect(listed).toEqual(["none", "high", "xhigh"]);
     expect(call).toMatchObject({ reasoning: "xhigh", maxOutputTokens: 800 + allowance().xhigh });
     expect(via).toMatchObject({ reasoning: "xhigh" });
   });

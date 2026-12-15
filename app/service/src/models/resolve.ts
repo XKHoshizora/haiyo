@@ -119,7 +119,7 @@ export async function modelUsable(q: Queryable, config: RouteConfig, agent: Pick
 /** The upstream a site model is called at (`ModelCall.upstreamId`). */
 const siteUpstream = (id: string): string => `site:${id}`;
 /** The upstream a provider model is called at: its provider, its interface and that interface's address (design §8). */
-const providerUpstream = (providerId: string, via: ModelCall["protocol"], baseUrl: string): string => `provider:${providerId}:${via}@${baseUrl}`;
+export const providerUpstream = (providerId: string, via: ModelCall["protocol"], baseUrl: string): string => `provider:${providerId}:${via}@${baseUrl}`;
 
 export const siteAudio = (site: SiteModel) => takesAudio({ ...site, upstreamId: siteUpstream(site.id) }, site.tier === "paid");
 
@@ -216,6 +216,8 @@ export const unlistedLevels = (protocol: ModelCall["protocol"], model: string): 
 export function providerAbilities(model: ProviderModel, protocol: ModelCall["protocol"]) {
   const hints = modelHints(model.name);
   const reasoning = model.reasoning ?? hints.reasoning;
+  const levels = reasoning ? model.reasoningLevels ?? hints.reasoningLevels ?? unlistedLevels(protocol, model.name) : [];
+  const refusedEfforts = model.learned?.[protocol]?.efforts?.values;
   // A refusal to think decides the level on its own. Otherwise the list decides, even when the owner
   // turned thinking on. Capture its basis before mapping to the protocol or the next catalogue refresh.
   const reasoningBasis: ResolvedRun["reasoningBasis"] = reasoning
@@ -226,19 +228,23 @@ export function providerAbilities(model: ProviderModel, protocol: ModelCall["pro
     vision: model.vision ?? hints.vision,
     pdf: model.pdf ?? hints.pdf,
     reasoning,
-    levels: reasoning ? model.reasoningLevels ?? hints.reasoningLevels ?? unlistedLevels(protocol, model.name) : [],
+    levels,
+    refusedEfforts,
+    allowed: sendableLevels(protocol, levels, refusedEfforts?.includes("none")),
   };
 }
 
 /**
  * The levels a model on `protocol` that lists `levels` can RUN at. An empty list is a model that does not reason.
- * A model with no known list already got its protocol defaults above. Otherwise even switching thinking off
- * is a choice the list must offer, since some models refuse that value. Each listed level as the
- * protocol sends it, once. This is the list everything shows and chooses from (a form's options, the effective level, `GET /api/models`),
- * so nothing offers a level no reply will be made at: a Gemini model that lists `max` shows `xhigh` as its top.
+ * The old catalogue reducer and older provider forms could not keep an explicit off. Taking its
+ * absence for a refusal would start charging for thinking on an Agent that never asked for it.
+ * Only a refusal of that value on this model and interface takes it out of the choices. Where
+ * there is no positive level at all we cannot invent one: keep the plain call and its limit.
  */
-export const sendableLevels = (protocol: ModelCall["protocol"], levels: readonly ReasoningLevel[]): ReasoningLevel[] =>
-  levels.length === 0 ? ["none"] : REASONING_LEVELS.filter((level) => levels.some((listed) => sentLevel(protocol, listed) === level));
+export function sendableLevels(protocol: ModelCall["protocol"], levels: readonly ReasoningLevel[], offRefused = false): ReasoningLevel[] {
+  const positive = REASONING_LEVELS.filter((level) => level !== "none" && levels.some((listed) => sentLevel(protocol, listed) === level));
+  return offRefused && positive.length ? positive : ["none", ...positive];
+}
 
 /**
  * The output limit a call at `level` is sent and held for: the reply's own limit (`replyLimit`: a site model's
@@ -434,7 +440,7 @@ export async function resolveForRun(
   // and the call carries the origins, so the gateway holds every request to them on its final url as it is sent (`keyOrigins`).
   if (!keyMaySend(baseUrl, provider.keyOrigins)) throw new KeyOriginError();
   const abilities = providerAbilities(listed, via);
-  const reasoningAllowed = sendableLevels(via, abilities.levels);
+  const reasoningAllowed = abilities.allowed;
   const reasoning = callLevel(reasoningAllowed, wanted);
   // A catalogue refresh, an edit or a new output limit can take the room away after selection.
   const window = providerWindow(config, listed);
@@ -456,6 +462,8 @@ export async function resolveForRun(
       maxOutputTokens: output.maxOutputTokens,
       thinkingSwitch: abilities.reasoning,
       thinks: abilities.reasoning,
+      provider: { ownerId: agent.ownerId, providerId: choice.providerId },
+      refusedEfforts: abilities.refusedEfforts,
       // Its interface and its address too (design §8): what an upstream refused is its own on each interface, and forgotten when
       // the provider is pointed elsewhere.
       upstreamId: providerUpstream(choice.providerId, via, baseUrl),

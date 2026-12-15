@@ -1,5 +1,5 @@
 import type { Config } from "../config.ts";
-import { REASONING_LEVELS, type ProactiveLevel, type Protocol, type ReasoningLevel } from "../config.ts";
+import { REASONING_LEVELS, type ProactiveLevel, type ReasoningLevel } from "../config.ts";
 import { lockConversation } from "../conversations/store.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
@@ -328,12 +328,12 @@ export async function assertModelChoice(
 ): Promise<ReasoningLevel> {
   if (model === null) return "none";
   let listed: readonly ReasoningLevel[];
-  let protocol: Protocol;
+  let offered: ReasoningLevel[];
   if (model.source === "site") {
     const site = config.siteModels.find((m) => m.id === model.id);
     if (!site || (site.offShelf === true && !kept)) throw new AppError(400, "invalid_request");
     listed = site.reasoning;
-    protocol = site.protocol;
+    offered = sendableLevels(site.protocol, listed);
   } else {
     // Locked `for key share` (in the caller's transaction): a concurrent delete of the provider waits or has happened. The lock is
     // taken first, in a statement of its own, and the models and interfaces read after it in a new one (a new snapshot under read
@@ -344,10 +344,10 @@ export async function assertModelChoice(
     // Through the interface it is called through (design §3); one no interface can call (unavailable) is no choice.
     const route = provider && entry ? providerRoute(entry, provider.interfaces) : null;
     if (!entry || route === null || providerContext(config, entry) <= config.providerDefaultMaxOutputTokens) throw new AppError(400, "invalid_request");
-    listed = providerAbilities(entry, route.via).levels;
-    protocol = route.via;
+    const abilities = providerAbilities(entry, route.via);
+    listed = abilities.levels;
+    offered = abilities.allowed;
   }
-  const offered = sendableLevels(protocol, listed);
   for (const asked of typeof levels === "string" ? [{ level: levels } as LevelAsked] : levels) {
     if (asked.level === "none" || offered.includes(asked.level)) continue;
     if (asked.saved === asked.level && (asked.forOthers === true || listed.includes(asked.level))) continue;

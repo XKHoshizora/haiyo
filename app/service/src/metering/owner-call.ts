@@ -25,7 +25,7 @@ import { correctedEstimate, estimateTokens, holdTokens, planRatio, ratioKey, rea
  *    model's ratio when above 1, a tenth of the room free), then admission (402 `no_quota`) holding the most the input
  *    can cost: its utf-8 bytes, at most what the context leaves beside the output limit (tokens.ts `holdTokens`; no ratio
  *    in it). Any refusal rolls all of it back: nothing recorded, nothing called.
- * 2. The call, outside any transaction, reasoning `none`, ended after `spec.deadlineMs`.
+ * 2. The call, outside any transaction, at the level admitted, ended after `spec.deadlineMs`.
  * 3. One transaction: settled (`settle`: a failed call is charged only what the upstream reported; with no usage
  *    reported, on the input's estimate in weight corrected by the model's learned ratio — the same read as the fit's —
  *    and the output in weight) and the run ended. An owner call teaches no ratio: only replies do.
@@ -112,7 +112,7 @@ export async function ownerCall(deps: OwnerCallDeps, spec: OwnerCallSpec, closin
   const { ownerId, system, user, label } = spec;
 
   /** `input`: the input estimate settlement falls back on (in weight, corrected by the model's ratio; not the hold). */
-  let started: { runId: string; call: Resolved["call"]; input: number };
+  let started: { runId: string; call: Resolved["call"]; reasoning: Resolved["reasoning"]; input: number };
   try {
     started = await db.tx(async (t) => {
       const inserted = await t.query<{ id: string }>(
@@ -153,7 +153,7 @@ export async function ownerCall(deps: OwnerCallDeps, spec: OwnerCallSpec, closin
       }
       const input = correctedEstimate(estimateTokens(system) + estimateTokens(user), 0, ratio);
       await admitRun(t, config, runId, ownerId, sized, holdTokens([system, user], sized.contextTokens, sized.call.maxOutputTokens), new Date());
-      return { runId, call: sized.call, input };
+      return { runId, call: sized.call, reasoning: sized.reasoning, input };
     });
   } catch (error) {
     return { kind: "not_started", error };
@@ -176,7 +176,7 @@ export async function ownerCall(deps: OwnerCallDeps, spec: OwnerCallSpec, closin
         ...started.call,
         system,
         messages: [{ role: "user", parts: [{ type: "text", text: user }] }],
-        reasoning: "none",
+        reasoning: started.reasoning,
         signal,
       });
       // A vendor iterator can ignore abort even in return(). End the metered call on time in that
