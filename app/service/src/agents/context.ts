@@ -1648,7 +1648,7 @@ export async function buildContext(
   let served = false;
   let failed = 0;
 
-  async function read(key: string, max: number, probe?: (head: Uint8Array) => boolean) {
+  async function read(attachmentId: string, key: string, max: number, probe?: (head: Uint8Array) => boolean) {
     let got: { data: Buffer; complete: boolean } | null;
     try {
       got = await readPrefix(blobs, key, max, { ...(probe ? { probe } : {}), ...(signal ? { signal } : {}) });
@@ -1656,11 +1656,11 @@ export async function buildContext(
       if (signal?.aborted) throw signal.reason;
       failed++;
       if (!served && failed >= 2) throw new BlobStoreDown(err);
-      log.error({ failed }, "a sent attachment could not be read: it is shown by its name");
+      log.error({ err, attachmentId }, "a sent attachment could not be read: it is shown by its name");
       return null;
     }
     served = true;
-    if (!got) log.error({ missing: 1 }, "the blob of a sent attachment is missing");
+    if (!got) log.error({ attachmentId }, "the blob of a sent attachment is missing");
     return got;
   }
   /**
@@ -1684,7 +1684,7 @@ export async function buildContext(
       if (found.size > IMAGE_MAX_BYTES) return omit("image_size");
       if (found.size > plan.bytesLeft) return omit("call_bytes");
       if (room < IMAGE_TOKENS) return omit("budget");
-      const got = await read(found.blobKey, found.size);
+      const got = await read(attachment.id, found.blobKey, found.size);
       if (got?.complete) plan.offer(slot, { type: "image", mime: found.mime, data: got.data }, index);
       else omit("read_failed");
     } else if (found.mime.startsWith("audio/")) {
@@ -1697,7 +1697,7 @@ export async function buildContext(
       const mime = found.mime === "audio/x-m4a" ? "audio/mp4" : found.mime === "audio/ogg; codecs=opus" ? "audio/ogg" : found.mime;
       if (!rule.formats.includes(mime)) return omit("audio_format");
       if (!plan.canShowAudio(found.size)) return omit("audio_size");
-      const got = await read(found.blobKey, found.size);
+      const got = await read(attachment.id, found.blobKey, found.size);
       if (!got?.complete || got.data.length !== found.size) return omit("read_failed");
       const seconds = audioSeconds(mime, got.data);
       // An M4A brand alone never established that this file contains a timed audio track.
@@ -1711,7 +1711,7 @@ export async function buildContext(
       if (found.size > PDF_MAX_BYTES) return omit("pdf_size");
       if (found.size > plan.bytesLeft) return omit("call_bytes");
       if (room < pdfTokens(found.size)) return omit("budget");
-      const got = await read(found.blobKey, found.size);
+      const got = await read(attachment.id, found.blobKey, found.size);
       if (got?.complete) plan.offer(slot, { type: "pdf", data: got.data }, index);
       else omit("read_failed");
     } else {
@@ -1721,7 +1721,7 @@ export async function buildContext(
       // A text costs at least its name, a line break and one character.
       if (room < plan.textTokens(attachmentLabel(attachment)) + 2) return omit("budget");
       const max = Math.min(found.size, maxChars * UTF8_MAX_BYTES_PER_CHAR, plan.bytesLeft);
-      const got = await read(found.blobKey, max, startsLikeText);
+      const got = await read(attachment.id, found.blobKey, max, startsLikeText);
       if (!got) return omit("read_failed");
       const text = fileText(got.data, got.complete, maxChars);
       if (!text) return omit("not_text");
