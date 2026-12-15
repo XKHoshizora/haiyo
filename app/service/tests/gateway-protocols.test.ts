@@ -113,22 +113,56 @@ describe("audio on the wire", () => {
     expect(inline?.mimeType === "audio/mpeg" && inline.data === b64(data)).toBe(true);
   });
 
-  it("retries a structured rejection of audio once with labels and every tool, learning just this route", async () => {
+  it.each([
+    [400, "model_not_supported", "This model does not support audio input"],
+    [400, "model_not_supported", "This model does not support the audio modality."],
+    [404, "unsupported_model", "The input modality AUDIO is not available for this model."],
+    [422, "invalid_argument", "Unsupported input modality: AUDIO"],
+    [400, "model_not_supported", "Input modality: audio"],
+  ] as const)("retries a refusal of the audio modality with the same model and tools and learns just this route (case %#)", async (status, code, message) => {
     const request = call("openai_chat", { upstreamId: "media", model, messages, tools });
     const reasons: string[] = [];
     stub.answer((req, res) => {
       if (stub.requests.length > 1) return answerCanned(req, res);
-      res.writeHead(400).end(JSON.stringify({ error: { code: "model_not_supported", message: "This model does not support audio input", tools: [] } }));
+      res.writeHead(status).end(JSON.stringify({ error: { code, message, tools: [] } }));
     });
     const events = await collect(gateway.stream({ ...request, onAudioOmitted: (reason) => reasons.push(reason) }));
     expect(events.at(-1)?.type).toBe("finish");
     expect(events.at(-1)).not.toHaveProperty("toolsRefused");
     expect(reasons).toEqual(["no_audio"]);
+    expect(stub.requests.every((r) => r.body.model === model)).toBe(true);
     expect(stub.requests.map((r) => [r.raw.includes("input_audio"), r.raw.includes("仅收到文件名"), r.body.tools?.length])).toEqual([[true, false, 1], [false, true, 1]]);
     expect(takesAudio(request)).toBe(false);
     expect(takesAudio({ ...request, upstreamId: "elsewhere" })).toBe(true);
     expect(takesAudio({ ...request, protocol: "gemini" })).toBe(true);
     expect(takesAudio({ ...request, model: catalogueEntry("also hears", (e) => e.audioIn === true && e.id !== model).id })).toBe(true);
+  });
+
+  it("drops a refused thinking switch on the label retry and keeps the label and tools", async () => {
+    const request = call("openai_chat", { upstreamId: "media-thinking", model, messages, tools, thinkingSwitch: true });
+    const reasons: string[] = [];
+    stub.answer((req, res) => {
+      if (stub.requests.length > 2) return answerCanned(req, res);
+      const message = stub.requests.length === 1 ? "Audio input is not supported" : "Unknown parameter: thinking";
+      res.writeHead(400).end(JSON.stringify({ error: { message } }));
+    });
+    const events = await collect(gateway.stream({ ...request, onAudioOmitted: (reason) => reasons.push(reason) }));
+    expect(events.at(-1)?.type).toBe("finish");
+    expect(reasons).toEqual(["no_audio"]);
+    expect(stub.requests.map((r) => [r.raw.includes("input_audio"), r.raw.includes("仅收到文件名"), "thinking" in r.body, r.body.tools?.length])).toEqual([
+      [true, false, true, 1], [false, true, true, 1], [false, true, false, 1],
+    ]);
+    expect(takesAudio(request)).toBe(false);
+  });
+
+  it("a second refusal of audio cannot drop a tool or condemn the model after the clip is gone", async () => {
+    const request = call("openai_chat", { upstreamId: "media-twice", model, messages, tools });
+    stub.answer((_req, res) => {
+      res.writeHead(400).end(JSON.stringify({ error: { code: "model_not_supported", message: "Audio input is not supported", tools: [] } }));
+    });
+    await expect(collect(gateway.stream(request))).rejects.toMatchObject({ code: "provider_unavailable" });
+    expect(stub.requests.length).toBe(2);
+    expect(takesAudio(request)).toBe(true);
   });
 
   it.each(["invalid audio data", "audio file too large", "unsupported audio format"])("a bad clip teaches nothing and costs no tool when the error says %s", async (message) => {
@@ -157,7 +191,7 @@ describe("audio on the wire", () => {
     const request = call("openai_chat", { upstreamId: "busy", model, messages, tools });
     for (const [message, count] of [["invalid request with audio", 1], ["unknown parameter, audio format is wav", 1], ["audio input is not supported", 2]] as const) {
       stub.reset();
-      stub.answer((_req, res) => { res.writeHead(400).end(JSON.stringify({ error: { message } })); });
+      stub.answer((_req, res) => { res.writeHead(400).end(JSON.stringify({ error: { type: "invalid_request_error", message } })); });
       await expect(collect(gateway.stream(request))).rejects.toMatchObject({ code: "provider_unavailable" });
       expect(stub.requests.length).toBe(count);
       expect(takesAudio(request)).toBe(true);

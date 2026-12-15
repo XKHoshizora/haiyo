@@ -1013,6 +1013,15 @@ export function withoutAudio(messages: ModelCall["messages"]): ModelCall["messag
   return messages.map((m) => ({ ...m, parts: m.parts.map((p) => p.type === "audio" ? { type: "text" as const, text: p.label } : p) }));
 }
 
+// Relays put the modality on either side of the refusal, sometimes after a list heading.
+// The words must belong to the same assertion. A mere mention of audio elsewhere in an
+// error about a field is no reason to take the clip out of the request.
+const AUDIO_INPUT = /\baudio\b|音频|音訊|语音/i;
+const AUDIO_UNSUPPORTED = String.raw`not (?:supported|allowed|enabled|available|accepted|permitted)|unsupported|(?:does(?:n't| not)|cannot|can't) (?:support|accept|process|handle)|不支持|不可用`;
+const REFUSES_AUDIO = new RegExp(
+  String.raw`(?:${AUDIO_UNSUPPORTED})[^.。!！]{0,60}?(?:${AUDIO_INPUT.source})|(?:${AUDIO_INPUT.source})[^.。!！]{0,60}?(?:${AUDIO_UNSUPPORTED})`, "i",
+);
+
 /**
  * Look at the assertion, not a copy of the request a relay may include beside it. A structured
  * model error can be about one input modality. A rejection of this particular encoding, size or
@@ -1020,7 +1029,7 @@ export function withoutAudio(messages: ModelCall["messages"]): ModelCall["messag
  */
 function audioRejection(err: unknown, model: string): AudioOmission | null {
   const e = apiFailure(err);
-  if (!e || ![400, 413, 415, 422].includes(e.statusCode ?? 0)) return null;
+  if (!e || e.statusCode === undefined || e.statusCode < 400 || e.statusCode >= 500 || OWN_MEANING.has(e.statusCode)) return null;
   const raw = e.responseBody ?? "";
   let body: unknown;
   try {
@@ -1031,16 +1040,18 @@ function audioRejection(err: unknown, model: string): AudioOmission | null {
   const parsed = record(body);
   const error = record(parsed?.error);
   const message = [error?.message, parsed?.message, parsed?.error, body].find((v): v is string => typeof v === "string");
-  const words = withoutModel((message ?? "").slice(0, REFUSAL_CHARS), model);
-  const code = error?.code ?? parsed?.code;
-  if (typeof code === "string" && /^(?:audio_input_not_supported|unsupported_audio_input|unsupported_audio)$/.test(code)) return "no_audio";
-  if (!/\b(?:input_audio|audio(?:_url)?)\b|音频/i.test(words)) return null;
+  // A relay can split the assertion across fields: the code says "not supported" and the
+  // message says what. Read code and type too, including a type beside a numeric relay code.
+  const codes = [error?.code, parsed?.code, error?.type, parsed?.type].filter((v): v is string => typeof v === "string");
+  // Only an audio-specific code describes the clip itself. A generic invalid_request_error
+  // beside a mention of the format does not say that the format is invalid.
+  const words = [withoutModel((message ?? "").slice(0, REFUSAL_CHARS), model), ...codes.filter((c) => /audio/i.test(c))].join(" ").replace(/[_-]/g, " ");
+  if (!AUDIO_INPUT.test(words)) return null;
   if (e.statusCode === 413 || /too large|size limit|too big|过大/i.test(words)) return "audio_size";
   if (/too long|exceeds? (?:the )?(?:maximum )?(?:duration|length)|duration limit|length limit|过长/i.test(words)) return "audio_length";
-  if (/malformed|corrupt|invalid (?:input_)?audio|cannot decode|failed to decode/i.test(words)) return "audio_format";
+  if (/malformed|corrupt|invalid (?:input )?audio|cannot decode|failed to decode/i.test(words)) return "audio_format";
   if (/format|codec|encoding|格式/i.test(words) && /invalid|unsupported|not supported|does not support|不支持/i.test(words)) return "audio_format";
-  return /(?:does(?:n't| not) support|unsupported|cannot accept|不支持)\s*['"]?(?:input_audio|input audio|audio|音频)|(?:input_audio|audio(?: input| inputs| modality)?|音频)['"]?\s*(?:(?:is|are) )?(?:not supported|unsupported|not allowed|not enabled|不支持)/i.test(words)
-    ? "no_audio" : null;
+  return REFUSES_AUDIO.test(words) || codes.some((c) => REFUSAL_CODES.has(c) || /unsupported|not[_-]supported/i.test(c)) ? "no_audio" : null;
 }
 
 /** `attempt`'s events: its finish also says how many reasoning tokens the upstream reported (0: none). */
@@ -1074,8 +1085,9 @@ const sendsReplay = (call: ModelCall, sent: readonly OptionalField[], lowered: b
  * call with an input), having reasoned — reasoning came, or the upstream reported reasoning tokens — ends
  * `thinking_exhausted`, with the usage it reported, instead of finishing.
  *
- * Before anything else, an upstream that does not serve the model on this interface (`interfaceRefusal`) ends the call
- * `model_refused` at once, after that one request: nothing is lowered, left out or remembered — but words rejecting an
+ * A refusal of the audio alone replaces it with the label once, before deciding about the model or fields. The
+ * resulting request still gets the ordinary fallbacks below. An upstream that does not serve the model on this
+ * interface (`interfaceRefusal`) ends the call `model_refused` at once: nothing is lowered, left out or remembered — but words rejecting an
  * optional field (`FIELD_REJECTED`) are about that field, and handled as they always were.
  *
  * Next, a request that sent an earlier reply's tool use in its own form (`sendsReplay`) and was answered 400 or
@@ -1123,10 +1135,11 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
       } catch (err) {
         // An audio refusal can carry model_not_supported and echo the entire tools array. Decide it
         // before either classifier and keep the replay and every offered tool on the one label retry.
-        if (omitted !== null) throw err;
-        const reason = hasAudio(call) ? audioRejection(err, call.model) : null;
+        // A repeated audio error after the replacement cannot justify another retry or tell us
+        // anything about the model. An independent error on that same request still can.
+        const reason = omitted !== null || hasAudio(call) ? audioRejection(err, call.model) : null;
         if (reason !== null) {
-          if (started || call.signal.aborted) throw err;
+          if (omitted !== null || started || call.signal.aborted) throw err;
           omitted = reason;
           call = { ...call, messages: withoutAudio(call.messages) };
           call.onAudioOmitted?.(reason);
