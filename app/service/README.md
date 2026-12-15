@@ -7362,7 +7362,9 @@ actually posted, the last incoming message, the abilities offered and which were
 needs a final round still offered tools that called none, in a reply to a person or a room of Agents. No check
 for a forced ending, a stop, a copied-label repair, a greeting, confirmation, summary, errand or follow-up.
 The keeper decides on the line first. The optional question checks affordability without taking a hold and
-leaves at least one place for required checks at each limit. It gets at most one second, including reservation.
+leaves room at the owner, friends and site limits for a full privacy check, one call per 20 items or part
+thereof up to both `ERRANDS.revealsMax` and `ERRANDS.revealsCalls` (zero calls with a null threshold).
+It gets at most one second, including reservation.
 A failed or missing judgement leaves the reply alone.
 
 On a yes the Agent gets one ordinary new run (`follow_up_of`, migration 146), with the fact as an input turn.

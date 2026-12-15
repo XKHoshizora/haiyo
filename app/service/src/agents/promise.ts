@@ -39,7 +39,7 @@ const unkept = {
  * failed call costs that unit. This check can only give the Agent another turn: no answer can veto a post.
  */
 export async function unkeptPromise(
-  deps: FriendJudgeDeps & { config: Pick<Config, "reply"> },
+  deps: FriendJudgeDeps & { config: Pick<Config, "reply" | "errands"> },
   ownerId: string,
   state: Parameters<typeof stateOf>[0],
   stop: AbortSignal,
