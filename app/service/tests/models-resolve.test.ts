@@ -11,6 +11,7 @@ import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { createAgent, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { CANNED_TEXT, protocolStub, STUB_MODEL, type ProtocolStub } from "./helpers/models.ts";
+import { AUDIO_ACCEPTANCE, refusedAudio } from "../src/models/audio.ts";
 import { pick } from "./helpers/catalog.ts";
 import { providerBody } from "./helpers/providers.ts";
 
@@ -44,6 +45,25 @@ describe("resolveModel", () => {
       const resolved = await resolveModel(db, config(), agent);
       const yes = protocol === "gemini" || protocol === "openai_chat";
       expect([p.models[0].audioIn === true, resolved?.audioIn === true]).toEqual([yes, yes]);
+    }
+  });
+
+  it("a verified Responses route and its mark lose audio together when that model refuses", async () => {
+    const owner = await signUp(app, "responses");
+    const model = pick("takes audio", (e) => e.audioIn === true).id;
+    const body = providerBody({ protocol: "openai_responses", models: [{ name: model }] });
+    const p = (await api(app, owner, "POST", "/api/providers", body)).json;
+    const agent = await agentWith(owner, { model: { source: "provider", providerId: p.id, model } });
+    const marked = async () => (await api(app, owner, "GET", "/api/providers")).json.providers[0].models[0].audioIn === true;
+    const saved = AUDIO_ACCEPTANCE.responses;
+    try {
+      AUDIO_ACCEPTANCE.responses = true;
+      const before = await resolveModel(db, config(), agent);
+      expect([before?.audioIn, await marked()]).toEqual([true, true]);
+      refusedAudio(before!.call);
+      expect([!!(await resolveModel(db, config(), agent))?.audioIn, await marked()]).toEqual([false, false]);
+    } finally {
+      AUDIO_ACCEPTANCE.responses = saved;
     }
   });
 
