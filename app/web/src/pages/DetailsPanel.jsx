@@ -108,7 +108,8 @@ export function DetailsPanel({ conv }) {
             const face = (
               <>
                 <Avatar id={id} size={36} />
-                <IdentityLine id={id} />
+                {/* (My own Agent's conversation: no 主人：你 — true of all of it, as in its messages.) */}
+                <IdentityLine id={id} showOwner={!agentChat} />
               </>
             );
             return (

@@ -1573,6 +1573,8 @@ describe("a new topic", () => {
     expect(side.textContent).not.toMatch(/不随关系获得|发言成员/);
     expect(within(side).getByRole("heading", { name: "成员" })).toBeTruthy();
     expect(side.textContent).toContain("谁能看到这里的消息");
+    // (Its member row does not say 主人：你 either: in my own chat with my own Agent it is true of everything.)
+    expect(side.textContent).not.toContain("主人");
     expect(side.textContent).not.toMatch(/文件夹|电脑/);
     await click(within(side).getByRole("button", { name: "管理这个 Agent" }));
     expect(document.querySelector(".main-col .eyebrow").textContent).toBe("我的 Agent");
