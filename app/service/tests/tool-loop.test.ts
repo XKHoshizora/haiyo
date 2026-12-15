@@ -1727,6 +1727,26 @@ describe("a picture call the reply abandoned is waited for before the reply ends
   const draw = () => scriptedGateway().callTools([{ name: "generate_image", input: { prompt: "一只淋雨的橘猫" } }], { text: "好的，我来画。" });
   const aborted = (signal: AbortSignal) => new Promise<void>((resolve) => (signal.aborted ? resolve() : signal.addEventListener("abort", () => resolve(), { once: true })));
 
+  it("a drawing that settles without a picture says so while the next model call is still running", async () => {
+    const gateway = draw();
+    const next = gateway.hang();
+    const fake = drawing(async (_call, signal) => {
+      await aborted(signal);
+      await next.reached;
+      return { output: {}, carries: "note" };
+    });
+    const running = runOn(fake, gateway, { runTimeoutMs: 300 });
+    await next.reached;
+    // Both promises are released together. Let the settlement reach the worker but keep the model
+    // waiting, so the reply's own end cannot be what tells the reader how the drawing ended.
+    await new Promise((resolve) => setImmediate(resolve));
+    const during = [...fake.activities];
+    next.release("1");
+    await running;
+    expect(during).toEqual(["image", "picture_failed"]);
+    expect(fake.activities).toEqual(during);
+  });
+
   it("the owner's stop lands while the picture is being stored: the call ends after it was abandoned, and the stopped reply is posted WITH it", async () => {
     const fake = drawing(async (_call, signal, f) => {
       f.stop();

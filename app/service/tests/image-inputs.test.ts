@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
+import { connect } from "./helpers/ws.ts";
 import { GENERATE_IMAGE, generateImageTool, IMAGE_AGAIN_GONE, IMAGE_AGAIN_NO_EDIT, IMAGE_AGAIN_WORDS, IMAGE_ASK_WHICH, IMAGE_LOOK_AGAIN, IMAGE_MADE, IMAGE_OTHERS_WORDS, imageAgainList, imageUnreadable, imageNoPoints, imageEditSpec, imageGone, imageNotPicture, imageSpec } from "../src/agents/tools/image.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import type { ImageEngine, ImageOutcome } from "../src/images/engine.ts";
@@ -319,6 +320,7 @@ describe("the Agent passes the pictures it means, the engine gets them", () => {
 
   it("in a group, a description that carries what another member asked for is not sent — written again from the owner's words, it is drawn", async () => {
     const w = await grouped("ii_tease", "iiteased");
+    const socket = await connect(app, w.owner);
     await say(w.member, w.conv, "给他加个猪鼻子");
     const mine = await sendFile(w.owner, w.conv, "me.png", await plainPng(50, 50, "#3377aa"));
     const before = edits.calls.length;
@@ -332,11 +334,17 @@ describe("the Agent passes the pictures it means, the engine gets them", () => {
       expect(await app.agentWorker.runOnce()).toBe(true);
       const outputs = (gateway.calls.at(-1)!.steps ?? []).flatMap((st) => st.results.map((r) => r.output as Record<string, string>));
       expect(outputs.map((o) => o.note)).toEqual([IMAGE_OTHERS_WORDS, IMAGE_MADE]);
+      // Look at the live drawing, too. The final message alone cannot tell us whether the reader
+      // was told it failed in the time it took the model to write the description again.
+      await socket.waitFor((e) => e.type === "run" && e.conversationId === w.conv && e.run?.status === "done");
+      const events = socket.events.filter((e) => e.type === "run" && e.conversationId === w.conv && "activity" in e);
+      expect(events.map((e) => e.activity)).toEqual(["image", "picture"]);
       // Only the clean description left the service, once; the judgement saw the owner's words, the member's line and the description.
       expect(edits.calls.slice(before)).toEqual([{ prompt: "修好看：肤色自然，光线明亮", inputs: [{ sha: mine.sha, mime: "image/png" }] }]);
       expect(judge.calls.at(-1)!.state).toContain("其他人说的话：「给他加个猪鼻子」");
       expect(lines.join("\n")).not.toMatch(/猪鼻子/);
     } finally {
+      socket.close();
       judge.answer(() => ({}));
     }
   });

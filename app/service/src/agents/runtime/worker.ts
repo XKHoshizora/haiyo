@@ -929,8 +929,22 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
      * drawing. That stays until the reply ends or another tool's kind replaces it (the reader keeps its place).
      */
     let shown: Activity | null = null;
+    // A drawing can span several model calls. A check can ask for new words, and a call already
+    // abandoned can still store its picture while the model goes on. Count the calls still able to
+    // do that, including one running now: the last failure decides, but any picture wins at once.
+    let drawing = 0;
+    let rewriting = false;
+    let watching = true;
+    const drawn = (outcome: ToolOutcome | null): void => {
+      drawing--;
+      if (!watching || shown === "picture") return;
+      rewriting ||= outcome?.retryDrawing === true;
+      if (outcome?.carries !== true && (drawing > 0 || rewriting)) return;
+      shown = outcome?.carries === true ? "picture" : "picture_failed";
+      port.activity(run, shown);
+    };
     const quiet = (): void => {
-      if (shown === null || shown === "picture" || shown === "picture_failed") return;
+      if (shown === null || shown === "image" || shown === "picture" || shown === "picture_failed") return;
       shown = null;
       port.activity(run, null);
     };
@@ -1136,24 +1150,29 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
             // no kind shows nothing.
             const kind = Object.hasOwn(bounds.kinds, toolCall.name) ? bounds.kinds[toolCall.name] : undefined;
             if (kind === undefined) quiet();
-            else if (kind !== shown) {
+            else if (kind !== shown && shown !== "image") {
               shown = kind;
               port.activity(run, kind);
             }
-            if (diagnostics && kind === "image") diagnostics.drawing = "invoked";
+            if (kind === "image") {
+              if (diagnostics) diagnostics.drawing = "invoked";
+              drawing++;
+              rewriting = false;
+            }
             invoked.add(toolCall.name);
             const ran = await runTool(run, toolCall, shutdown, patient ? Math.min(deadline, ceiling) : deadline, kind === "image", { usage: meter.usage(), estimated: meter.estimated() });
-            if (ran.abandoned) abandoned.push({ tool: toolCall.name, settled: ran.abandoned });
+            if (ran.abandoned) {
+              // Observe settlement now. Waiting for the final join below could leave a failed
+              // drawing spinning for all the time the next model call takes to answer.
+              const settled = ran.abandoned.then((outcome) => {
+                drawn(outcome);
+                return outcome;
+              });
+              abandoned.push({ tool: toolCall.name, settled });
+            } else if (kind === "image") drawn(ran.outcome);
             if (ran.interrupted !== null) {
               cut = ran.interrupted;
               break;
-            }
-            // Say how the drawing ended in place of the ordinary quiet. Losing the connection can look just
-            // like that quiet to a reader. An abandoned call can still store a picture under the run's lock
-            // (below), so leave that decision to the posted reply while one is outstanding.
-            if (kind === "image" && (ran.outcome?.carries === true || abandoned.length === 0)) {
-              shown = ran.outcome?.carries === true ? "picture" : "picture_failed";
-              port.activity(run, shown);
             }
             if (ran.outcome === null) {
               tally.failed++;
@@ -1254,6 +1273,10 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       }
       if (outcome !== null) carry(outcome);
     }
+    // Nothing settling after the grace may publish into a run that has ended. If the model
+    // stopped at a request to rewrite, only now do we know there will be no further attempt.
+    watching = false;
+    if (rewriting && drawing === 0 && carrying !== true) port.activity(run, "picture_failed");
     quiet();
     log.info({ metric: "tool_rounds", runId: run.id, ...tally, final: forced !== null }, "agent run: its tool rounds");
     // A card that came bare is asked once more for its words, with no tools (`withOwnWords`).

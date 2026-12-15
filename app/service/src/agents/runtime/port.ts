@@ -139,6 +139,9 @@ export interface ToolOutcome {
    * still fails, and the file is retired with it.
    */
   carries?: true | "note";
+  /** The drawing tool asked for another description in this very reply. Only the tool knows which
+   * checks do that. The worker keeps the drawing live without reading the words given to the model. */
+  retryDrawing?: true;
 }
 
 /**
