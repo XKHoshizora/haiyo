@@ -40,3 +40,20 @@ On the acceptance site, by me, with test Agents on the owner's providers: a shor
 ## Not in this step
 
 Video; recording in the app (microphone permission, the iOS shell, re-review by Apple) and whether a voice note is sent as sound or as text; transcoding; reading a clip's real duration; audio OUT.
+
+## Revised after review (Codex 6.2, REVISE, 9 items) — the first slice, and what the review corrected
+
+The review read the installed SDK adapters and the numbers; where it contradicts the sections above, this section wins.
+
+**First slice: a person's own chat with their Agent only.** Groups and other rooms keep today's behaviour (name only) for now: there a clip would also reach the vendor of an Agent the sender did not address, and telling the sender who receives it is its own piece of work.
+
+1. **How each interface really carries audio** (installed adapters): Gemini — the file part goes out as inline data with its mime type, as is. Chat Completions — the adapter sends `input_audio` for wav and mp3 only. Responses — the adapter REFUSES audio bytes (and its pass-through would send `input_file`, which is wrong): the gateway must put `{type:"input_audio", audio_url:"data:<mime>;base64,…"}` on the wire itself. Until that is built AND answered by a real model, audio resolves to "no" on Responses. Anthropic — none.
+2. **Duration is read, not guessed.** Size cannot stand in for length (a 128 kb/s minute would reserve 15k tokens or a 15-minute clip 14k, depending on the guess). A bounded read of the container gives the duration for wav (`fmt`/`data`), m4a (timescale/duration), mp3 with a Xing/VBRI header or constant bitrate, and ogg (last granule) — no dependency. A clip whose duration cannot be read this way is not sent (`audio_length`), nor one over the vendor's per-clip limit.
+3. **Room and charge are two numbers.** A clip occupies fewer window tokens than it is billed (GPT-6.3 Astra: about 600 a minute in the window, 1,200 a minute billed; Gemini 1,920 a minute). Room is reserved with the window rate, the hold with the billable rate, per interface, from the duration — and every tool round that resends the clip is budgeted. Before audio is enabled on a paid SITE model, the reported usage is checked against the site's tariff on a real call.
+4. **One resolved answer, on the server.** "Does this model listen here" is computed once from the actual upstream model, the interface it is called through and what was learned about it, and that single value feeds every mark (picker, provider page, Agent page) and `buildContext`. No owner switch for audio in this step. A site model's mark never comes from a display id.
+5. **Refusal.** Only an explicit rejection of the audio, before anything streamed, triggers the one retry — with the file's name instead of its bytes and the tools untouched. It is remembered per upstream + interface + MODEL (not per endpoint), and not for a malformed or oversized clip. It never becomes "model refused" or "tools unusable".
+6. **Only for the turn it was sent in.** The clip's bytes go with the reply to the message that carried it (and that reply's tool rounds). On later turns the model sees the file's name and its own earlier reply — nothing is resent or paid again, and nothing stands in for it.
+7. **Formats.** The upload sniffer calls m4a `audio/x-m4a`: normalised to `audio/mp4` once verified. WebM is left out of this slice (the sniffer cannot tell an audio-only WebM from a video).
+8. **The sender's note is true.** Coverage is written from what was actually sent — after a retry without the clip, it says the clip was not taken; the audio reasons are added to the schema and to the page; and the model is told as a fact that it received a file's name only.
+
+Checked on a real model before it ships, per route: a recording that states a fact found nowhere else (a neutral file name), so an answer can only come from listening; a 1-minute and a long clip for usage, hold and charge; the refusal path; the follow-up turn.
