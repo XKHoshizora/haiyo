@@ -81,7 +81,7 @@ describe("creating and reading providers", () => {
       apiKey: "sk-live-abcdef-WXYZ1234",
       // The view adds how each is called and the size a call would get today. Only a size the
       // owner chose belongs in storage: keep contextTokens in this comparison for the second model.
-      models: res.json.models.map(({ via: _via, basis: _basis, effectiveContextTokens: _effective, automaticAbilities: _automatic, ...stored }: Record<string, unknown>) => stored),
+      models: res.json.models.map(({ via: _via, basis: _basis, effectiveContextTokens: _effective, automaticContextTokens: _blank, automaticAbilities: _automatic, ...stored }: Record<string, unknown>) => stored),
       // Its one interface, following its main address, and where the key may go (design 2026-12-04 §2).
       interfaces: { baseUrl: "https://api.example.com", baseAsTyped: false, endpoints: [{ protocol: "openai_chat", baseUrl: null }] },
       keyOrigins: ["https://api.example.com"],

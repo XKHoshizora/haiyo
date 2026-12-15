@@ -14,8 +14,8 @@ it("a run may record that its reply was made at the model's own default; Down le
   const owner = await signUp(app, "dflt147");
   const run = async (reasoning: string) =>
     (await db.query<{ id: string }>(
-      `insert into agent_runs (purpose, owner_id, status, started_at, caller_id, lane, source, model, reasoning)
-       values ('memory', $1, 'running', now(), $1, 'own', 'site', 'fast', $2) returning id`,
+      `insert into agent_runs (purpose, owner_id, status, started_at, caller_id, lane, source, model, charge_to, reasoning)
+       values ('memory', $1, 'running', now(), $1, 'own', 'site', 'fast', 'memory', $2) returning id`,
       [owner.id, reasoning],
     )).rows[0]!.id;
   const left = await run("default");
