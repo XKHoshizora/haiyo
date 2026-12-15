@@ -635,9 +635,11 @@ describe("an optional field the upstream refuses (the thinking switch, the reaso
       const { g, learned } = gatewayLearning();
       // (The model's own id in the words is no field: a "-thinking" model's refusal still names nothing.)
       stub.answer(vague({ error: { message: `the upstream provider rejected the request (${STUB_MODEL}-thinking)`, type: "upstream_error" } }));
-      expect(answered(await collect(g.stream(off("vague-1", { model: `${STUB_MODEL}-thinking` }))))).toBe(true);
+      let leftOut = 0;
+      expect(answered(await collect(g.stream(off("vague-1", { model: `${STUB_MODEL}-thinking`, onEffortLeftOut: () => void leftOut++ }))))).toBe(true);
       expect(efforts()).toEqual(["none", null]);
       expect(learned).toEqual(["none"]);
+      expect(leftOut).toBe(1);
       // The next call of that model leaves it out at once.
       expect(answered(await collect(g.stream(off("vague-1", { model: `${STUB_MODEL}-thinking` }))))).toBe(true);
       expect(efforts()).toEqual(["none", null, null]);
@@ -706,6 +708,16 @@ describe("an optional field the upstream refuses (the thinking switch, the reaso
       expect(stub.requests.length).toBe(3);
     });
 
+    it("tells the call when its level was not sent, and only then", async () => {
+      let leftOut = 0;
+      const told = { onEffortLeftOut: () => void leftOut++ };
+      expect(answered(await collect(gateway.stream(off("told", told))))).toBe(true);
+      expect(answered(await collect(gateway.stream(call("openai_chat", { reasoning: "high", ...told }))))).toBe(true);
+      expect(leftOut).toBe(0);
+      expect(answered(await collect(gateway.stream(call("openai_chat", { reasoning: "high", refusedEfforts: ["high"], ...told }))))).toBe(true);
+      expect(stub.requests.at(-1)!.body.reasoning_effort).toBeUndefined();
+      expect(leftOut).toBe(1);
+    });
   });
 
   it("refusing the disabled value of a switch leaves the enabled switch available", async () => {

@@ -782,6 +782,8 @@ interface RunFlags {
    */
   filesRead: Map<string, FileReads> | null;
   audioOmitted?: true;
+  /** A request of the reply answered without its thinking level (gateway.ts `onEffortLeftOut`): its post says so (`reasoning`). */
+  effortLeftOut?: true;
   /** When none of this assignment's recordings fitted, keep why while planning the ordinary request. */
   audioOmissions?: Map<string, CoverageReason>;
   /** The first characters the context showed of each file whose text it cut (`BuiltContext.shownChars`), counted with `filesRead`. */
@@ -3303,6 +3305,11 @@ export class DbAgentPort implements AgentPort {
     // Its record, and — when a file of it was not shown — what its `read_file` calls reach, to finalise it at the post.
     flags.coverage = result.coverage;
     delete flags.audioOmitted;
+    delete flags.effortLeftOut;
+    // The upstream refused the level and the reply was made without it: the line under the reply says the model's own default.
+    result.prepared.call.onEffortLeftOut = () => {
+      flags.effortLeftOut = true;
+    };
     const clips = new Set(loaded.entries.flatMap((e) => filesOf(e).filter((a) => a.audio).map((a) => a.id)));
     const audio = (): RunDiagnostics["audio"] => {
       if (!clips.size || !flags.coverage) return null;
@@ -5661,6 +5668,10 @@ export class DbAgentPort implements AgentPort {
         // `read_file` reached in this run folded in (`withReads`). Only a run that read a file of it pays the statement.
         if (as === "reply" && done !== null && !("refused" in done) && flags?.coverage && (flags.audioOmitted || flags.filesRead?.size)) {
           await t.query("update agent_runs set attachment_coverage = $2::jsonb where id = $1", [run.id, JSON.stringify(flags.filesRead ? withReads(flags.coverage, flags.filesRead, flags.shownChars) : flags.coverage)]);
+        }
+        // The level admission recorded was not sent (the upstream refused it): the reply's line names what was used instead.
+        if (as === "reply" && done !== null && !("refused" in done) && flags?.effortLeftOut) {
+          await t.query("update agent_runs set reasoning = 'default' where id = $1", [run.id]);
         }
         return done;
       });

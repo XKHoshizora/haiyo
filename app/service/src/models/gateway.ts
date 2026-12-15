@@ -133,6 +133,11 @@ export interface ModelCall {
    */
   /** A retry without audio must carry through to this reply's later rounds and its coverage. */
   onAudioOmitted?: (reason: AudioOmission) => void;
+  /**
+   * Told when a request of the call that asked for a thinking level answers without it: the upstream refused that level (now, or
+   * before: `refusedEfforts`, `Refusals`), so the model thought as it does by default. What the reply's line then names.
+   */
+  onEffortLeftOut?: () => void;
   messages: Array<{ role: "user" | "assistant" | "tool"; parts: TurnPart[] }>;
   reasoning: ReasoningLevel;
   /** Sent as it is: the reply's limit and, at a level, its thinking allowance (src/models/resolve.ts `outputLimit`). */
@@ -1224,7 +1229,8 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
     if (call.refusedEfforts?.includes(call.reasoning) || refusals.of(effortId).has("effort")) left.add("effort");
     /** The fields that may be left out on a refusal: all but the tools of a later round. */
     const droppable = (field: OptionalField) => field !== "tools" || !laterRound(call);
-
+    /** Whether the call asks for its level in a field of its own: a request that leaves that field out does not say it. */
+    const wantsEffort = optionalFields(call, new Set()).includes("effort");
     /** A request to Responses that carries the off value, which a reasoning model there may not know. */
     const offSent = (sent: readonly OptionalField[]) => call.protocol === "openai_responses" && call.reasoning === "none" && sent.includes("effort");
     /** The field the first attempt was refused, left out of the retry. */
@@ -1265,8 +1271,11 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
               await rememberEffort({ provider, upstreamId, protocol, baseUrl, model, reasoning }).catch(() => {});
             }
           }
-          // The model took the off value here: no refusal that names nothing is blamed on it again.
-          if (!started && offSent(sent)) refusals.take(effortId);
+          if (!started) {
+            // The model took the off value here: no refusal that names nothing is blamed on it again. Or the level was not sent.
+            if (offSent(sent)) refusals.take(effortId);
+            if (wantsEffort && !sent.includes("effort")) call.onEffortLeftOut?.();
+          }
           started = true;
           if (event.type === "finish") {
             const { usage, truncated, reasoningTokens, toolCalls, assistant } = event;

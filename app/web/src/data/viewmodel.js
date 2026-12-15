@@ -488,7 +488,8 @@ export function microPoints(value) {
 }
 
 
-const VIA_LEVELS = new Set(["none", "low", "medium", "high", "xhigh", "max"]);
+// `default`: the upstream refused the level the run asked for, and the model thought as it does by default.
+const VIA_LEVELS = new Set(["none", "low", "medium", "high", "xhigh", "max", "default"]);
 const isText = (v) => typeof v === "string" && v.length > 0;
 
 /**

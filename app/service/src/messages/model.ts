@@ -741,7 +741,8 @@ const wireShape = {
           z.object({ source: z.literal("site"), id: z.string(), label: z.string() }),
           z.object({ source: z.literal("provider"), model: z.string() }),
         ]),
-        reasoning: z.enum(REASONING_LEVELS),
+        /** `default`: the upstream refused the level the run asked for, and the model thought as it does by default. */
+        reasoning: z.enum([...REASONING_LEVELS, "default"]),
         points: z.string(),
         /** Present (true) only when nobody called the Agent: the reply came from a proactive run. Never false. */
         proactive: z.literal(true).optional(),

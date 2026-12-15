@@ -229,7 +229,7 @@ export const EXTERNAL_RECEIPT_COLUMN =
 interface ViaRow {
   via_source: "site" | "provider" | "external" | null;
   via_model: string | null;
-  via_reasoning: ReasoningLevel | null;
+  via_reasoning: ReasoningLevel | "default" | null;
   /** Micro-points charged for the run (free allowance plus balance), as text. */
   via_points: string | null;
   /** Whether the run was a proactive one (nobody called its Agent) as stored on the run row: a run a mention took over is not. */

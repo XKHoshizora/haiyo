@@ -17,6 +17,8 @@ export interface ReplyOptions {
   truncated?: boolean;
   /** Deltas of at most this many code points (default 8). */
   chunkSize?: number;
+  /** The upstream refused the call's level and it was made without it: the call is told (`onEffortLeftOut`) as it starts. */
+  effortLeftOut?: true;
 }
 
 /** A call held by `hang()`. */
@@ -279,6 +281,7 @@ export function scriptedGateway(): ScriptedGateway {
       yield finish;
       return;
     }
+    if (step.options.effortLeftOut) call.onEffortLeftOut?.();
     yield* emit("reasoning", step.options.reasoning ?? "");
     yield* emit("text", step.text);
     signal.throwIfAborted();
