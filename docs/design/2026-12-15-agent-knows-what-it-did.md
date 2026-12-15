@@ -47,3 +47,22 @@ Only one, and it can wait for step two: what to call the text an Agent writes ab
 ## Not in this page
 
 Step two (the Agent's own text about itself), step three (recalling its own words across rooms), and any summarising of activity by a model.
+
+## Revised after review (Codex 6.2, REVISE, 9 items) — made smaller, not longer
+
+The review's audience findings (a fact true between X and Y told in a room that also holds Z; an errand named before it was posted; rooms that share one storage type) all come from one sentence of point 3: "plus doings whose other party is present". It is dropped. **Step one is for the owner and the Agent's own chat with its owner, and nowhere else:**
+
+- In the owner's own chat (and on the Agent's page): everything in point 1.
+- In every other room: nothing new. What happened in that room is already in its history; what happened elsewhere is not told there. Telling X's Agent "we talked on Tuesday" belongs to step three and needs its own audience work.
+
+This removes the audience table and the dispatch by run type: the tool and the "recently" lines exist only for a run in the Agent's own conversation answering its owner.
+
+Taken from the review as facts for the implementer:
+- Errands: an incoming one counts only once its opening was POSTED (the receiving side's card), never from the draft; "it wanted to ask me" is read from the `asks_you` delivery and its consultation, queued vs delivered by `message_id`.
+- Talk in other rooms is counted from posted final messages joined to their runs (not from queued runs, not acknowledgements); "unasked" from the recorded cause.
+- Pictures and files: the fact and where, without the stored subject (it holds the request's words); files by the posted attachments' visible names.
+- Memory: from applied `memory_changes` (actor, room, operation), text from the surviving note under current settings; manual entries by the owner are not the Agent's doings; older than the retention of that table is simply not listed.
+- "Recently" goes at the END of the request, fixed for the run, so the reusable prefix is untouched; the errands-off path makes no new statement (its fingerprints stay).
+- The tool has a recognised metadata-only replay, so a reply that used it keeps its other tool traces, and rows it showed are not re-fed later.
+
+Build order: errands and consultations (the case that started this) → talks and unasked replies → groups joined/left → pictures and files → memory changes. Measure on the way: is "did you just look for me?" answered right without a tool call; statements per turn; cached input tokens.
