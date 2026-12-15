@@ -92,9 +92,10 @@ function AgentModel({ agentId, deleted = false }) {
   const agent = state.agents[agentId];
   // (An external Agent has no model here: its owner's own product replies, and the header carries its mark instead.)
   if (deleted || !agent?.loaded || !agent.mine || agent.deleted || agent.external) return null;
+  // (The dot is an element of its own: on a phone the stylesheet lets it go with the subtitle before it, and the model reads whole.)
   return (
     <>
-      {" · "}
+      <span className="head-dot" aria-hidden="true">{" · "}</span>
       <AgentModelSwitch agentId={agentId} />
     </>
   );

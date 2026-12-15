@@ -1734,6 +1734,9 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
   }
   .rail-item.active { background: none; color: var(--purple-dark); }
   .rail-icon { height: 26px; }
+  /* My Agent's own conversation: the header's second line is its model alone (it is changed there); 你的 Agent · 专属会话 and the dot give way,
+     rather than both being cut to fragments (「你的 Age… · 演…」). */
+  .chat-title p:has(> .model-select, > .head-model) > :is(.chat-sub, .head-dot) { display: none; }
   .badge { right: -10px; }
   .side-col { left: 0; }
 }

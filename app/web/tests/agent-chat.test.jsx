@@ -197,6 +197,20 @@ describe("the header and the list row", () => {
     expect(input().disabled).toBe(false);
   });
 
+  it("on a phone the header's second line is the model alone: 你的 Agent · 专属会话 and its dot give way, rather than both being cut short", async () => {
+    // (At 360px the line read 「你的 Age… · 演…」: the subtitle and the model each cut to a fragment.)
+    await openAgentChat();
+    const line = document.querySelector(".chat-head .chat-title p");
+    const [sub, dot] = line.children;
+    expect(sub.className).toBe("chat-sub");
+    expect(dot.className).toBe("head-dot");
+    expect(dot.getAttribute("aria-hidden")).toBe("true");
+    expect(dot.textContent).toBe(" · ");
+    const css = readFileSync(resolve(import.meta.dirname, "../src/styles.css"), "utf8");
+    const phone = css.slice(css.indexOf("@media (max-width: 640px) {"));
+    expect(phone).toMatch(/\.chat-title p:has\(> \.model-select, > \.head-model\) > :is\(\.chat-sub, \.head-dot\) \{ display: none; \}/);
+  });
+
   it("the header names the Agent's model now, with its brand mark; the model opens the model picker right there; no model reads 未选模型", async () => {
     const subtitle = () => document.querySelector(".chat-head .chat-title p");
     await openAgentChat({ agent: { model: PROVIDER_MODEL }, providers: [providerOf()] });
