@@ -7,7 +7,7 @@
 // that replaces the bubble in the same commit (its picture to develop, or its failed card), or React's second mount in StrictMode. A
 // developed loader is destroyed at once. (A bubble made again later, its conversation left and opened again, starts a loader of its own.)
 // A failed card nothing hands on (a stored reply after a reload) is a loader started and failed at once: the component has no way to
-// begin in its failed state, so its last moment plays — the dots, still on the ground, settle in 0.8 s and 没画成 fades in — once, as
+// begin in its failed state, so its last moment plays — the dots, still on the ground, settle in 0.8 s and 创作失败 fades in — once, as
 // the card is made; it never plays again (scrolled away and back it stays as it was).
 // It is the waiting, the arrival and the failure: its card has no header; its progress pill shows only when the vendor reports how far it
 // is (`progress`: never otherwise — a percentage is never made up); its 重新生成 only for the owner of the Agent (`canRetry`, as the
@@ -15,10 +15,10 @@
 // the button is not shown and the card cannot be reached (`inert`); no regenerate after a picture. A press is the page's (`onRetry`):
 // the page turns the card back to waiting (`failed` false: the component's own retry, from its failure into a new wait). It
 // announces nothing (`announce: false`: the page announces the reply once, pages/ChatView.jsx); while it waits it is hidden
-// from assistive technology (the line under it says what happens), and once failed it is read in place by its own name (图片。没画成).
+// from assistive technology (the line under it says what happens), and once failed it is read in place by its own name (图片。创作失败).
 // Its words are the component's own Chinese — the page's language (`locale`: the document's `lang`, index.html; named, since a card is
 // made before it is placed, where no ancestor's `lang` can be read) — but for `failed`, the page's
-// 没画成 (the 画图 the page says everywhere, where the component says 生成失败), and its `alt`, 图片. Its theme is the page's (the class
+// 创作失败 (where the component says 生成失败), and its `alt`, 图片. Its theme is the page's (the class
 // `light` / `dark` on <html>, ui/theme.js). Its shape is its box's (`aspect`, as CSS writes a ratio; the component's `--ail-aspect`), its width the box's
 // (`--ail-max-width` none).
 // The component itself keeps its frames to the screen: none while its card is off screen or the tab hidden, none once it has settled, a
@@ -27,7 +27,7 @@ import React, { useLayoutEffect, useRef } from "react";
 import { AiImageLoader } from "../vendor/hoshizora-design/ai-image-loader.mjs";
 
 /** What the page says where the component would say otherwise (above): only these; the rest is the component's own Chinese. */
-const LABELS = { failed: "没画成" };
+const LABELS = { failed: "创作失败" };
 const ALT = "图片";
 
 /**
@@ -104,7 +104,7 @@ function letGo(drawKey, entry, owner) {
 
 /**
  * The card of drawing `drawKey`, filling its positioned parent: waiting while the picture is made; `failed` (the drawing ended without
- * one) — the dots fall back and it stays so, 没画成; `result` (the picture's decoded `<img>`) — it develops, then `onDone()` (also when it
+ * one) — the dots fall back and it stays so, 创作失败; `result` (the picture's decoded `<img>`) — it develops, then `onDone()` (also when it
  * could not use the picture): the picture itself takes over. `progress`: how far the vendor says it is (0..1), when it says — told only
  * when it is a number in range above what it was last told (a late or lower one is not), so the pill never goes back or shows a guess.
  * `canRetry` (read as the card is made): the owner's card, with 重新生成; `onRetry`: what a press does, or null — not now. `failed` back

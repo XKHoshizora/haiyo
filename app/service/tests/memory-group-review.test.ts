@@ -30,7 +30,6 @@ beforeEach(() => {
   judge.answer(() => ({ sort: 0.05 }));
 });
 afterEach(async () => {
-  app.deps.config.memory.writeGate = "observe";
   await closeAllSockets();
   await app.deps.proactive!.idle();
   await memory().idle();
@@ -117,7 +116,6 @@ describe("the owner's own remark, flagged", () => {
 
   it("keeps each addition unjudged when the group exchange between the owner's lines cannot fit whole", async () => {
     const w = await world("wgb");
-    app.deps.config.memory.writeGate = "on";
     // Either line can be the reason for either note. Even leaving just the first intervening turn out can make an answer
     // look as though it belonged to a different question. A judge ready to refuse both must never be given that exchange.
     const seq = await db.tx(async (t) => {
@@ -157,7 +155,8 @@ describe("the owner's own remark, flagged", () => {
     const checks = judge.calls.filter((c) => c.questions[0]?.key === "general");
     expect(checks).toHaveLength(2);
     for (const [i, note] of ["A", "B"].entries()) expect(checks[i]!.state === JSON.stringify({ turns, note })).toBe(true);
-    expect((await chips(w.owner, w.agent.conversationId))[0].system.lines).toHaveLength(2);
+    // Both candidates have four settled negatives. The owner hears nothing in the Agent's own conversation either.
+    expect((await chips(w.owner, w.agent.conversationId)).length).toBe(0);
     expect(await reviewedSeq(w.agent.id, w.g)).toBe(seq);
   });
 
@@ -202,7 +201,8 @@ describe("the owner's own remark, flagged", () => {
       { ref: "n2", room: "self", text: "回答要简短" },
     ]);
     expect(sent.room_left).toEqual({ owner: 2000 - 4, self: 3000 - 5 });
-    for (const word of ["replace", "remove", "unlock", "合并", "替换", "删除", "锁"]) expect([word, call!.system.includes(word)]).toEqual([word, false]);
+    expect(call!.system.includes("主人又提到已记下的事实仍用 seen")).toBe(true);
+    for (const word of ["used", "replace", "remove", "unlock", "合并", "替换", "删除", "锁"]) expect([word, call!.system.includes(word)]).toEqual([word, false]);
     expect((await notesOf(w.owner)).map((n) => [n.id, n.text, n.vault])).toEqual([
       [seeded.id, "喜欢喝茶", false],
       [expect.any(String), "喝咖啡", false],

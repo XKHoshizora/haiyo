@@ -1088,8 +1088,9 @@ export interface MemoryConfig {
    */
   mergeAuto: "off" | "on";
   /**
-   * Whether a review keeps an addition only when a reason to remember it was found (memory/sort.ts): "observe" (default) counts
-   * what would have been left out, "on" leaves it out, "off" never asks about an addition. A replace is only counted, in every mode.
+   * "on" (default) asks the review to leave one-offs out and drops an addition only when all four reasons to keep it fall
+   * below half (memory/sort.ts). "observe" and "off" keep the old review text and writes, so observation measures what the
+   * gate alone would change. "off" never asks about an addition. A replace is only counted, in every mode.
    */
   writeGate: "off" | "observe" | "on";
   /** A room holds at most this many notes besides its size limit: an addition beyond it is dropped as a full room. */
@@ -1197,7 +1198,7 @@ const memorySchema = z.preprocess(renamedReviewWeight, z.strictObject({
   personaFactAt: probability(0.38),
   // A review's merge op joins the notes verbatim (the product owner's decision of 2026-11-21): no model text, no judge question.
   mergeAuto: z.enum(["off", "on"]).default("on"),
-  writeGate: z.enum(["off", "observe", "on"]).default("observe"),
+  writeGate: z.enum(["off", "observe", "on"]).default("on"),
   roomNotes: positive(150, 100_000),
   passageShare: z.number().gt(0).max(1).default(0.25),
   freeDailyPoints: z.number().int().min(0).max(1_000_000).default(20),

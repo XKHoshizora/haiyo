@@ -108,15 +108,15 @@
 <body>
 <main>
   <h1>画图等待效果</h1>
-  <p class="intro">Agent 画图时，聊天里图片要出现的位置先放一个方框，里面的小圆点轻轻起伏；下面一行字说正在画。画好后方框留着；回复带着图片到达时，图片就在方框里出现，圆点散开，图片从微微模糊变清楚。没画成时，画图一结束方框就淡出。下面三种圆点效果同时演示：先等 6 秒，再显出图片。</p>
+  <p class="intro">Agent 画图时，聊天里图片要出现的位置先放一个方框，里面的小圆点轻轻起伏；下面一行字说正在画。画好后方框留着；回复带着图片到达时，图片就在方框里出现，圆点散开，图片从微微模糊变清楚。创作失败时，画图一结束方框就淡出。下面三种圆点效果同时演示：先等 6 秒，再显出图片。</p>
   <div class="controls">
     <button type="button" id="replay">重播</button>
     <label><input type="checkbox" id="wide"> 图片是横的（演示形状和方框不一样时）</label>
     <label><input type="checkbox" id="reduced"> 减少动态效果（系统设置里开了时的样子）</label>
-    <label><input type="checkbox" id="notmade"> 演示没画成</label>
+    <label><input type="checkbox" id="notmade"> 演示创作失败</label>
   </div>
   <div class="panels" id="panels"></div>
-  <p class="foot">真实使用中：画了 30 秒还没好时，那行字会改成「比平时久一点，还在画」；没画成时，回复里只留原来那行「没画成」的小字。</p>
+  <p class="foot">真实使用中：画了 30 秒还没好时，那行字会改成「比平时久一点，还在画」；创作失败时，回复里的图片卡片会显示「创作失败」。</p>
 </main>
 <script type="module">
 // ───── ui/dotField.js, verbatim ─────
@@ -497,7 +497,7 @@ function play(panel, spec, wide, made) {
   // shows through the dots.
   timers.push(setTimeout(async () => {
     if (!made) {
-      bubble.textContent = "这张没画成，换个说法再试试？";
+      bubble.textContent = "这张图创作失败，换个说法再试试？";
       const note = document.createElement("p");
       note.className = "note";
       note.textContent = "服务商拒绝";

@@ -120,18 +120,18 @@ export const IMAGE_NO_POINTS_GROUP = "这次画不了图，原因只有主人自
 /** The vendor refused: with the categories this service knows (`refusalWords`), or without any. */
 export const imageRefused = (words: string): string => (words ? `画图服务没有画这张：它认为内容不合规（${words}）。` : "画图服务没有画这张：它认为内容不合规。");
 export const IMAGE_UNAVAILABLE = "画图暂时用不了。";
-export const IMAGE_NOT_MADE = "这张没画成。主人可以在这张图的卡片上点「重新生成」再试一次，也可以再说一次。";
+export const IMAGE_NOT_MADE = "这张图创作失败。主人可以在这张图的卡片上点「重新生成」再试一次，也可以再说一次。";
 /**
  * Not made, where no card's 重新生成 can act on it now (PIC-REDRAW-NOTE): the message's latest record is another run's picture stored
  * and never posted, or a request still open — never one the redraw may follow (runs.ts `redrawPicture`: 409 until reconciliation
  * closes it). The fact, and the one way that works: asking again.
  */
-export const IMAGE_NOT_MADE_ASK = "这张没画成。要再试，请主人再说一次。";
+export const IMAGE_NOT_MADE_ASK = "这张图创作失败。要再试，请主人再说一次。";
 /**
  * A later call of the same reply while the reply's own record is still open (H6): its first call was abandoned (its tool timer) and may
  * still store the picture — which then shows above the reply — or end without one, which its owner is then shown. Nothing more is drawn.
  */
-export const IMAGE_STILL_DRAWING = "这张图还在画，还不知道能不能画好：画好了会显示在你这条回复文字的上方，没画成的话主人会看到。这次不再画一张，也别说成已经画好了。";
+export const IMAGE_STILL_DRAWING = "这张图还在画，还不知道能不能画好。画好了会显示在你这条回复文字的上方。如果创作失败，主人会看到提示。这次不再画一张，也别说成已经画好了。";
 /** A later reply to the same message, whose picture an earlier reply carried. */
 export const IMAGE_ALREADY = "这条消息已经画过一张图了，在你前面那条回复里。这次不再画；主人想再要一张，请主人再说一次。";
 /** `images` names something that is no picture of this reply's: a number it was never given, or a file that is not a picture. */
@@ -315,7 +315,7 @@ function fromRecord(scope: Scope, draw: DrawScope, record: PictureRecord): ToolO
       if (open && record.runId === scope.id && draw.drawing?.() === true) return { output: { note: IMAGE_STILL_DRAWING } };
       // This reply's own record, closed without a picture (`unknown`, `void`): the reason its first call was told stands — its owner's
       // note is not overwritten, and the call hears the same (H3: a fuse or breaker that closed between the reservation and the request
-      // leaves a `void` its first call was told was 暂时用不了, never 没画成).
+      // leaves a `void` its first call was told was 暂时用不了, never 创作失败).
       const told = record.runId === scope.id ? draw.noted?.() : undefined;
       if (told?.status === "unavailable") return error(IMAGE_UNAVAILABLE);
       if (told?.status === "not_made") return error(IMAGE_NOT_MADE);

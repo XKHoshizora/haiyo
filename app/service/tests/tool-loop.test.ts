@@ -1697,7 +1697,7 @@ describe("a picture's status (pictures in chat): once a picture is stored the ru
 
   it("a call that made no picture (refused, failed, the owner's note only) goes quiet as any tool's end: `image`, then null", async () => {
     for (const outcome of [refused, { output: { error: "画图暂时用不了。" } }]) {
-      const gateway = scriptedGateway().callTools([{ name: "generate_image", input: { prompt: "一只淋雨的橘猫" } }]).reply("这张没画成。");
+      const gateway = scriptedGateway().callTools([{ name: "generate_image", input: { prompt: "一只淋雨的橘猫" } }]).reply("这张图创作失败。");
       const fake = drawing(async () => outcome);
       await runOn(fake, gateway);
       expect(fake.activities).toEqual(["image", null]);
@@ -1746,7 +1746,7 @@ describe("a picture call the reply abandoned is waited for before the reply ends
     const fake = drawing(async (_call, signal, f) => {
       f.stop();
       await aborted(signal);
-      return { output: { error: "这张没画成。" } };
+      return { output: { error: "这张图创作失败。" } };
     });
     await runOn(fake, draw());
     expect(fake.posted).toEqual([]);
@@ -1816,7 +1816,7 @@ describe("a picture call the reply abandoned is waited for before the reply ends
     expect(carrying.releasedWith).toEqual([true]);
 
     const plain = drawing(async () => ({ output: { error: "画图暂时用不了。" } }), { post: failing });
-    await runOn(plain, scriptedGateway().callTools([{ name: "generate_image", input: { prompt: "一只淋雨的橘猫" } }]).reply("这次没画成。"));
+    await runOn(plain, scriptedGateway().callTools([{ name: "generate_image", input: { prompt: "一只淋雨的橘猫" } }]).reply("这次创作失败。"));
     expect(plain.released).toBe(0);
     expect(plain.finished.map((f) => f.end)).toEqual([expect.objectContaining({ status: "failed", error: "busy" })]);
   });

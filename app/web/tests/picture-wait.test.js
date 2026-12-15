@@ -17,9 +17,9 @@ import {
 import { parseCss, read, rulesFor } from "./css-rules.js";
 
 describe("the box and its line", () => {
-  it("a drawing says 正在画图…, which is also what its loader is called; a failed card is read as 图片没画成", () => {
+  it("a drawing says 正在画图…, which is also what its loader is called; a failed card is read as 图片创作失败", () => {
     expect(DRAWING_LINE).toBe("正在画图…");
-    expect(PICTURE_FAILED_LINE).toBe("图片没画成");
+    expect(PICTURE_FAILED_LINE).toBe("图片创作失败");
   });
 
   it("the box takes the size the site asks every picture for (`pictureSize`): each of its three shapes, as that picture is drawn", () => {

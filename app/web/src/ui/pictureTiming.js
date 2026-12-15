@@ -39,7 +39,7 @@ export const PICTURE_USUAL_MS = 30_000;
 /** What a reply says while its tool draws a picture (pages/AgentChatBits.jsx). */
 export const DRAWING_LINE = "正在画图…";
 /** What is announced of a reply that carries a failed card (pages/ChatView.jsx). */
-export const PICTURE_FAILED_LINE = "图片没画成";
+export const PICTURE_FAILED_LINE = "图片创作失败";
 
 /** Which line the box says after `elapsedMs` of drawing: `usual` (正在画图… and how long it usually takes), then `long`. */
 export const pictureStage = (elapsedMs) => (elapsedMs < PICTURE_USUAL_MS ? "usual" : "long");
