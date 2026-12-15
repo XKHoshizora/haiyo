@@ -302,11 +302,11 @@ const geminiLevel = (thinkingLevel: "low" | "medium" | "high" | "xhigh") => ({
 
 /**
  * How each reasoning level is asked for, per protocol: the SDK provider options sent with the call (on the wire:
- * README, "Calling a model"). A level a protocol cannot express is its nearest lower one (Chat Completions has no
- * `max` effort, Gemini no `max` thinking level: both `xhigh`). `none` switches thinking off where the protocol can
- * (Anthropic `thinking: disabled`) and is left out otherwise: Gemini's levels cannot switch it off, and OpenAI refuses
- * `reasoning_effort` from models that do not reason, which are exactly the ones sent `none`. The OpenAI levels also
- * mark the model as one that reasons (`forceReasoning`), so the effort is sent whatever the model is called.
+ * README, "Calling a model"). Gemini has no `max` thinking level and gets `xhigh`. At `none`, Anthropic
+ * takes its disabled switch and Gemini has no such switch. OpenAI's two interfaces need to know the
+ * model too: Chat gets its switch in chatFetch and Responses its explicit off in responsesFetch. Models
+ * that do not reason can refuse even the presence of an effort. A positive level marks the model as one
+ * that reasons (`forceReasoning`), so the effort is sent whatever the model is called.
  */
 export const REASONING_PARAMS: Readonly<Record<Protocol, Readonly<Record<ReasoningLevel, ProviderOptions>>>> = {
   openai_chat: {
@@ -435,10 +435,11 @@ export const TOOLS_REFUSAL_TTL_MS = 6 * 60 * 60 * 1000;
 function optionalFields(call: ModelCall, left: ReadonlySet<OptionalField>): OptionalField[] {
   const fields: OptionalField[] = [];
   // A relay can call the disabled switch "reasoning effort none" even though that is not the spelling
-  // on our wire. At none only those two switches can have sent it. At a positive level Chat may send
+  // on our wire. Responses takes the value itself on a reasoning model. At a positive level Chat may send
   // both fields: dropping the effort leaves the switch alone, and conversely.
   const chatSwitch = call.protocol === "openai_chat" && call.thinkingSwitch === true && !left.has("thinking");
-  if (!left.has("effort") && (call.reasoning !== "none" || chatSwitch || call.protocol === "anthropic")) fields.push("effort");
+  const responsesOff = call.protocol === "openai_responses" && call.thinks === true;
+  if (!left.has("effort") && (call.reasoning !== "none" || chatSwitch || responsesOff || call.protocol === "anthropic")) fields.push("effort");
   if (chatSwitch && (call.reasoning !== "none" || !left.has("effort"))) fields.push("thinking");
   if (call.protocol === "openai_responses" && call.reasoning !== "none" && !left.has("summary")) fields.push("summary");
   if (offersTools(call) && (laterRound(call) || !left.has("tools"))) fields.push("tools");
@@ -1005,10 +1006,13 @@ function audioPosition(audio: Map<string, string>, p: Extract<Part, { type: "aud
   return { type: "text", text };
 }
 
-function responsesFetch(fetch: typeof globalThis.fetch, audio: Map<string, string>): typeof globalThis.fetch {
+function responsesFetch(fetch: typeof globalThis.fetch, audio: Map<string, string>, off: boolean): typeof globalThis.fetch {
   return ((input, init) => {
     if (typeof init?.body !== "string") throw new ModelError("provider_unavailable");
     const body = JSON.parse(init.body);
+    // Asking the SDK to force reasoning to send this one value also changes the system role
+    // and asks for encrypted reasoning. Keep the off call as it was in every other respect.
+    if (off) body.reasoning = { ...body.reasoning, effort: "none" };
     let count = 0;
     for (const item of body.input) {
       if (item.role !== "user" || !Array.isArray(item.content)) continue;
@@ -1118,7 +1122,9 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
     const left = refusals.of(call.upstreamId);
     // Refusing one value says nothing about another. Remember a successful omission under that level
     // alone, with the same bound and eviction as the other fields. No upstream id: remember nothing.
-    const effortId = call.upstreamId === undefined ? undefined : `${call.upstreamId}\0effort:${call.reasoning}`;
+    const modelId = call.upstreamId === undefined ? undefined : JSON.stringify([call.upstreamId, call.protocol, call.baseUrl, call.model]);
+    const effortId = modelId === undefined ? undefined : `${modelId}\0effort:${call.reasoning}`;
+    if (refusals.of(modelId).has("thinking")) left.add("thinking");
     if (refusals.of(effortId).has("effort")) left.add("effort");
     /** The fields that may be left out on a refusal: all but the tools of a later round. */
     const droppable = (field: OptionalField) => field !== "tools" || !laterRound(call);
@@ -1152,7 +1158,7 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
       try {
         for await (const event of attempt(call, send, left, native)) {
           if (!started && omitted === "no_audio") refusedAudio(call);
-          if (!started && refused !== undefined) refusals.add(refused === "effort" ? effortId : call.upstreamId, refused);
+          if (!started && refused !== undefined) refusals.add(refused === "effort" ? effortId : refused === "thinking" ? modelId : call.upstreamId, refused);
           started = true;
           if (event.type === "finish") {
             const { usage, truncated, reasoningTokens, toolCalls, assistant } = event;
@@ -1197,6 +1203,12 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
           continue;
         }
         refused = started || retry || call.signal.aborted ? undefined : sent.find((field) => droppable(field) && refuses(err, field));
+        // A relay can refuse the disabled VALUE in the spelling of the switch itself. A bare
+        // "unknown parameter thinking" says nothing about whether the model needs a positive level.
+        if (!started && !retry && !call.signal.aborted && call.reasoning === "none" && sent.includes("effort") && refuses(err, "thinking")) {
+          const body = (apiFailure(err)?.responseBody ?? "").slice(0, REFUSAL_CHARS);
+          if (/\b(?:disabled|none|off)\b/i.test(body) && !TOO_LONG.test(body)) refused = "effort";
+        }
         if (refused === undefined) throw err;
         left.add(refused);
         retry = true;
@@ -1246,8 +1258,9 @@ async function* attempt(call: ModelCall, fetch: typeof globalThis.fetch, left: R
   try {
     // An earlier reply's calls, as the wire names them: none of this answer's rounds (`withChatFields`).
     const replayed = new Set(native ? call.messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "tool-call" ? [replayWireId(call.protocol, p.id)] : []))) : []);
-    const audio = call.protocol === "openai_responses" && hasAudio(call) ? new Map<string, string>() : undefined;
-    const send = audio ? responsesFetch(fetch, audio) : tap ? chatFetch(fetch, tap, thinking, chatRounds(call.steps), replayed) : native && call.protocol === "gemini" ? geminiReplayFetch(fetch) : fetch;
+    const off = call.reasoning === "none" && sent.includes("effort");
+    const audio = call.protocol === "openai_responses" && (off || hasAudio(call)) ? new Map<string, string>() : undefined;
+    const send = audio ? responsesFetch(fetch, audio, off) : tap ? chatFetch(fetch, tap, thinking, chatRounds(call.steps), replayed) : native && call.protocol === "gemini" ? geminiReplayFetch(fetch) : fetch;
     const result = streamText({
       model: languageModel(call, send),
       ...(system === "" ? {} : { instructions: system }),
