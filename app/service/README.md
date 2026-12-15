@@ -2072,7 +2072,8 @@ who the Agent is, what it does and how it speaks; what it learned about you goes
 so confirming a persona never puts facts about you in it (the persona aid has nothing to card). A reply that carries a
 proposal says, in its own words, what the card is and that nothing changes until you confirm it; one that came with no
 words of its own is asked once more for them, with no tools (`src/agents/runtime/worker.ts` `withOwnWords`, held and
-charged as a further call of the same reply), its words put before the card — none given, the card stays alone.
+charged as a further call of the same reply; not asked when the reply itself left nothing of your points), its words put before the
+card — none given, the card stays alone.
 Only an ordinary reply of yours in the Agent's own conversation may carry a card (`src/agents/persona.ts` `mayPropose`, one
 check for the prompt, the re-ask and the post): never a greeting (the set-up greeting asks its first question), a
 confirmation's reply or a run of an errand; their text gets no proposal rules and any block in it is dropped. A greeting or

@@ -19,7 +19,7 @@ import { friendAdmissible, friendRoomFor, FriendShareSpent, OthersLimit, othersL
 import { ADMITTED_PRICE_SQL, admittedPrice, assertCount, chargeableModelMicro, costMicro, costSoFarMicro, maxCostMicro, type Price } from "../metering/prices.ts";
 import { deliverReminder, remindInSettlement } from "../metering/reminders.ts";
 import { settle } from "../metering/settle.ts";
-import { classOf } from "../metering/wallet.ts";
+import { classOf, lockPots } from "../metering/wallet.ts";
 import { recentActivity, recentSql, type RecentActivity } from "./activity.ts";
 import { correctedEstimate, estimateTokens, holdTokens, planRatio, ratioKey, readRatio, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weight as textWeight } from "../metering/tokens.ts";
 import { freshRefs, loadNotes, type ShownNote } from "../memory/passage.ts";
@@ -5024,13 +5024,15 @@ export class DbAgentPort implements AgentPort {
    *    (admit.ts `raiseHold`, the pool): the model's part of the hold raised to so far and the next call's most — "ok";
    * 3. else that part raised to so far and the next call's most, past what is left if it must, also below zero — "final":
    *    a reply that has started is never refused for money (Task H); short of it, it only stops calling tools.
-   * "stop" only for a run no longer running, or one this process did not begin. A hold is never lowered. A provider's model costs
+   * "stop" for a run no longer running, or one this process did not begin — and for an `optional` call (what the reply could do without:
+   * the sentence beside a bare card, worker.ts `withOwnWords`) when what the reply has spent so far leaves nothing of the pots its model
+   * may use: the last of them may be overshot once, by the reply, never again by an extra. A hold is never lowered here. A provider's model costs
    * nothing: nothing is held, and the answer is "ok", or "final" once a budget of its lane is reached with the web searches it held —
    * its chain budget, or, for a reply for others, the owner's number with what its searches were charged as its spend (read without
    * the account's lock except on the friend share: it raises no hold, and a search is decided under the lock at its pre-hold) — its rounds and its context bound it
    * otherwise, in the worker.
    */
-  async extend(run: RunTicket, spent: Usage | null, estimated: Estimated, nextInputTokens: number, draft?: "redraft"): Promise<"ok" | "final" | "stop"> {
+  async extend(run: RunTicket, spent: Usage | null, estimated: Estimated, nextInputTokens: number, draft?: "redraft" | "optional"): Promise<"ok" | "final" | "stop"> {
     assertCount("extend: estimated.inputChars", estimated.inputChars);
     assertCount("extend: estimated.outputChars", estimated.outputChars);
     assertCount("extend: nextInputTokens", nextInputTokens);
@@ -5112,6 +5114,14 @@ export class DbAgentPort implements AgentPort {
         const throughNext = chargeable + searchedCharge + next;
         let tools = throughNext <= BigInt(config.tools.maxPoints) * MICRO_PER_POINT && !(await budgetReachedWith(t, lane, agent, chargeable + searchedCharge));
         const wanted = { ok: sofar + next + renewed, final: sofar + next };
+        if (draft === "optional" && row.charge_to !== "memory") {
+          const { pots } = await lockPots(t, config, run.ownerId, new Date());
+          // As settlement will charge it: the searches on the allowance first, then the model's part on its class's pots.
+          const onBalance = searchedCharge > pots.A ? searchedCharge - pots.A : 0n;
+          const after = { A: pots.A - (searchedCharge - onBalance), B: pots.B - onBalance };
+          const free = classOf(row.charge_to) === "AB" ? after.A : 0n;
+          if (free + (after.B > 0n ? after.B : 0n) <= chargeable) return "stop";
+        }
         // What it has spent so far only (owner's ruling 2026-12-12): the next call may pass the number (and, in an Agent group, the friend
         // share), never be refused for what it might cost.
         if (tools && forOthers) tools = await leaves(chargeable + searchedCharge);

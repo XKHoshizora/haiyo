@@ -6,6 +6,7 @@ import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
+import { grant } from "./helpers/metering.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 import { closeAllSockets } from "./helpers/ws.ts";
@@ -280,6 +281,28 @@ describe("the card never comes bare", () => {
     const kept = await lastFromAgent(b.owner, b.conv, b.agent.id);
     expect(kept.text).toBe("确认之前什么都不会变。");
     expect(kept.proposal.persona).toBe(PERSONA);
+  });
+
+  it("with nothing left of its owner's points after the reply itself, the extra sentence is not asked for: the card is posted as it is, and the balance owes what the reply cost, no more", async () => {
+    const PAID = { source: "site", id: "thinker" } as const;
+    const { owner, agent, conv } = await owned({ model: PAID });
+    const balance = async () => Number((await db.query<{ b: string }>("select balance_micro::text as b from accounts where principal_id = $1", [owner.id])).rows[0]!.b);
+    // 100 × 3 + 100 × 6 = 900 micro-points of the 900 there are: the last of them.
+    await grant(db, owner.id, 900n);
+    gateway.reply(BARE, { usage: { inputTokens: 100, outputTokens: 100 } });
+    expect((await say(owner, conv, "好的")).status).toBe(201);
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(callsHere()).toHaveLength(1);
+    expect((await lastFromAgent(owner, conv, agent.id)).proposal).toMatchObject({ status: "open", persona: PERSONA });
+    expect(await balance()).toBe(0);
+    // One micro-point more than it costs: something is left, and whatever is left admits one more.
+    const other = await owned({ model: PAID });
+    await grant(db, other.owner.id, 901n);
+    gateway.reply(BARE, { usage: { inputTokens: 100, outputTokens: 100 } }).reply("这是我整理的设定卡片。", { usage: { inputTokens: 100, outputTokens: 10 } });
+    expect((await say(other.owner, other.conv, "好的")).status).toBe(201);
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(callsHere()).toHaveLength(3);
+    expect((await lastFromAgent(other.owner, other.conv, other.agent.id)).text).toBe("这是我整理的设定卡片。");
   });
 
   it("a proposal that came with its words is posted as it is, after one call", async () => {
