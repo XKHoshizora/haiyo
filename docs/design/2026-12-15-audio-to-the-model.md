@@ -1,5 +1,7 @@
 # A model that can listen gets the audio · 2026-12-15
 
+**Status · 2026-12-16.** Responses passed the listening check on a real relay with GPT-6.3 Astra. The paid site tariff check is still open.
+
 The owner, looking at another client's model picker: it marks which models take audio; ours does not. Decided with him: do audio first (video later, hold-to-talk later).
 
 ## Today
@@ -47,7 +49,7 @@ The review read the installed SDK adapters and the numbers; where it contradicts
 
 **First slice: a person's own chat with their Agent only.** Groups and other rooms keep today's behaviour (name only) for now: there a clip would also reach the vendor of an Agent the sender did not address, and telling the sender who receives it is its own piece of work.
 
-1. **How each interface really carries audio** (installed adapters): Gemini — the file part goes out as inline data with its mime type, as is. Chat Completions — the adapter sends `input_audio` for wav and mp3 only. Responses — the adapter REFUSES audio bytes (and its pass-through would send `input_file`, which is wrong): the gateway must put `{type:"input_audio", audio_url:"data:<mime>;base64,…"}` on the wire itself. Until that is built AND answered by a real model, audio resolves to "no" on Responses. Anthropic — none.
+1. **How each interface really carries audio** (installed adapters): Gemini — the file part goes out as inline data with its mime type, as is. Chat Completions — the adapter sends `input_audio` for wav and mp3 only. Responses — the adapter refuses audio bytes, so the gateway puts `{type:"input_audio", audio_url:"data:<mime>;base64,…"}` on the wire itself. With the same question and clip, the relay returned 200 on Chat for both mp3 and wav but the model reported no recording. On Responses it repeated the spoken words. Nested `input_audio` and `input_file` both returned 400 there. Anthropic — none.
 2. **Duration is read, not guessed.** Size cannot stand in for length (a 128 kb/s minute would reserve 15k tokens or a 15-minute clip 14k, depending on the guess). A bounded read of the container gives the duration for wav (`fmt`/`data`), m4a (timescale/duration), mp3 with a Xing/VBRI header or constant bitrate, and ogg (last granule) — no dependency. A clip whose duration cannot be read this way is not sent (`audio_length`), nor one over the vendor's per-clip limit.
 3. **Room and charge are two numbers.** A clip occupies fewer window tokens than it is billed (GPT-6.3 Astra: about 600 a minute in the window, 1,200 a minute billed; Gemini 1,920 a minute). Room is reserved with the window rate, the hold with the billable rate, per interface, from the duration — and every tool round that resends the clip is budgeted. Before audio is enabled on a paid SITE model, the reported usage is checked against the site's tariff on a real call.
 4. **One resolved answer, on the server.** "Does this model listen here" is computed once from the actual upstream model, the interface it is called through and what was learned about it, and that single value feeds every mark (picker, provider page, Agent page) and `buildContext`. No owner switch for audio in this step. A site model's mark never comes from a display id.

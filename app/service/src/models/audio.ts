@@ -9,7 +9,7 @@ export type AudioOmission = "no_audio" | "audio_format" | "audio_size" | "audio_
  * that Responses heard it, nor what a paid site's tariff should charge. Open each here only after its
  * acceptance run. An owner's provider has no site tariff.
  */
-export const AUDIO_ACCEPTANCE = { responses: false, paidSite: false };
+export const AUDIO_ACCEPTANCE = { responses: true, paidSite: false };
 
 /** The lists and the reply must see the same refusal. Keep just the route, never a key or a call.
  * Six hours as for tools, but a model next to this one at the same address may still hear perfectly. */

@@ -13,7 +13,7 @@ import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { createAgent, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { answerCanned, CANNED_TEXT, protocolStub, STUB_MODEL, type ProtocolStub } from "./helpers/models.ts";
-import { AUDIO_ACCEPTANCE, refusedAudio } from "../src/models/audio.ts";
+import { refusedAudio } from "../src/models/audio.ts";
 import { pick } from "./helpers/catalog.ts";
 import { providerBody } from "./helpers/providers.ts";
 
@@ -45,7 +45,7 @@ describe("resolveModel", () => {
       const p = (await api(app, owner, "POST", "/api/providers", providerBody({ name: protocol, protocol, models: [{ name: model }] }))).json;
       const agent = await agentWith(owner, { model: { source: "provider", providerId: p.id, model } });
       const resolved = await resolveModel(db, config(), agent);
-      const yes = protocol === "gemini" || protocol === "openai_chat";
+      const yes = protocol !== "anthropic";
       expect([p.models[0].audioIn === true, resolved?.audioIn === true]).toEqual([yes, yes]);
     }
   });
@@ -57,15 +57,18 @@ describe("resolveModel", () => {
     const p = (await api(app, owner, "POST", "/api/providers", body)).json;
     const agent = await agentWith(owner, { model: { source: "provider", providerId: p.id, model } });
     const marked = async () => (await api(app, owner, "GET", "/api/providers")).json.providers[0].models[0].audioIn === true;
-    const saved = AUDIO_ACCEPTANCE.responses;
-    try {
-      AUDIO_ACCEPTANCE.responses = true;
-      const before = await resolveModel(db, config(), agent);
-      expect([before?.audioIn, await marked()]).toEqual([true, true]);
-      refusedAudio(before!.call);
-      expect([!!(await resolveModel(db, config(), agent))?.audioIn, await marked()]).toEqual([false, false]);
-    } finally {
-      AUDIO_ACCEPTANCE.responses = saved;
+    const before = await resolveModel(db, config(), agent);
+    expect([before?.audioIn, await marked()]).toEqual([true, true]);
+    refusedAudio(before!.call);
+    expect([!!(await resolveModel(db, config(), agent))?.audioIn, await marked()]).toEqual([false, false]);
+  });
+
+  it("a free site model on Responses can listen while a paid one still waits for the tariff check", async () => {
+    const model = pick("takes audio", (e) => e.audioIn === true).id;
+    const siteModels = config().siteModels.map((m) => ({ ...m, protocol: "openai_responses" as const, model }));
+    for (const { id, tier } of siteModels) {
+      const resolved = await resolveModel(db, { ...config(), siteModels }, { ownerId: "", model: { source: "site", id } });
+      expect(resolved?.audioIn === true).toBe(tier === "free");
     }
   });
 
