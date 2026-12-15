@@ -42,6 +42,7 @@ describe("README route reference", () => {
     const duplicates = documented.filter((r, i) => documented.indexOf(r) !== i);
     expect(duplicates).toEqual([]);
     const served = servedRoutes();
+    expect(README).toContain("GET /api/agents/:id/activity");
     for (const r of WITH_OR_WITHOUT_EXTERNAL) expect([documented.includes(r), served.includes(r)]).toEqual([true, true]);
     expect(served.length).toBeGreaterThan(30);
     // Errands milestone 2 (R2, carried C3): routes documented for the milestone but registered only once it is built (errands/basis.ts

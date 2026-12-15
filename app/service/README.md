@@ -1816,6 +1816,13 @@ or removed: nothing of the save is kept); 409 `agent_deleted`; 409 `proactive_un
 (checked once the Agent is found yours and not deleted; an Agent left proactive when `JUDGE` is removed stays so, inert,
 and any edit that does not send `"proactive": true`, turning it off included, is accepted); 404 `not_found` unless yours.
 
+#### `GET /api/agents/:id/activity`
+
+The owner's 「最近做了什么」. 404 for anyone else's Agent or a deleted Agent. `limit` is 1–50 (default 20).
+Returns `{ items, next }`, latest first. Pass the last page's non-null `next` as `before` for the next page.
+Every item has `at` (UTC) and `kind`. An `errand` names the other party, direction, state and whether a report
+reached this owner. `askOwner`, when present, is `queued` or `delivered`. `threadId` opens the conversation.
+
 #### `PUT /api/agents/:id/appellations/:principalId`
 
 *Session: required.* Body (no other key): `appellation` (a string: 1–20 characters once trimmed, on one line — no line

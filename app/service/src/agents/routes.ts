@@ -58,6 +58,7 @@ import {
   type AgentRow,
   type AppellationEntry,
 } from "./store.ts";
+import { activityPage, activityParams, readActivity } from "./activity.ts";
 import { siteOffersWebSearch } from "./tools/web/engine.ts";
 
 const empty = z.object({});
@@ -758,6 +759,17 @@ export function registerAgentRoutes(
    * an id that is nobody's is for a `PUT`, never a 400, which would tell them apart; when `apply` says it changed
    * something, the owner's sockets are told after commit (`agent`) and nobody else is — the people named are not.
    */
+  api.get(
+    "/api/agents/:id/activity",
+    { schema: { params: idParams, querystring: activityParams, response: { 200: activityPage } } },
+    async (req) => {
+      const me = await requirePrincipal(req);
+      const agent = await readOwnedAgent(db, me.id, req.params.id);
+      if (!agent || agent.deleted) throw notFound();
+      return readActivity(db, agent, req.query);
+    },
+  );
+
   const editAppellations = async (
     ownerId: string,
     params: { id: string; principalId: string },
