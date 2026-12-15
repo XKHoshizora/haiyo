@@ -333,10 +333,10 @@ describe("a reply in a group", () => {
     // check: nothing anybody said in the group travels with that last line.
     const tail = own.messages.at(-1)!.parts.at(-1)!;
     expect(tail.type === "text" && tail.text.includes('"action":"joined"') && !tail.text.includes("总结")).toBe(true);
-    expect(own.messages.slice(0, -1)).toEqual([
+    expect(own.messages).toEqual([
       { role: "user", parts: [{ type: "text", text: SECRET.privateAsk }] },
       { role: "assistant", parts: [{ type: "text", text: SECRET.privateReply }] },
-      { role: "user", parts: [{ type: "text", text: "刚才群里说了什么？" }] },
+      { role: "user", parts: [{ type: "text", text: "刚才群里说了什么？" }, tail] },
     ]);
   });
 
