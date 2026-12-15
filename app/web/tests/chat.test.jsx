@@ -411,7 +411,7 @@ describe("timeline", () => {
     expect(timeline().querySelector('[data-msg="m8"]').textContent).toContain("还在吗");
   });
 
-  it("quotes: an invisible one says so, a visible file quote shows the file name, names come from people", async () => {
+  it("a visible quote puts the speaker and words in one button that goes to the original, a hidden one has no button", async () => {
     const sync = () =>
       syncOf(
         [group(G1, { lastSeq: 12, readSeq: 12 })],
@@ -423,7 +423,19 @@ describe("timeline", () => {
       );
     await openApp({ sync });
     await openChat("周末小组");
-    const quotes = [...document.querySelectorAll(".bubble blockquote")].map((x) => x.textContent);
+    const blocks = [...timeline().querySelectorAll(".bubble > blockquote")];
+    const quotes = blocks.map((x) => x.textContent);
+    expect(blocks[0].querySelector("button")).toBeNull();
+    for (const block of blocks.slice(1)) {
+      const button = block.querySelector("button");
+      expect(button).toBeTruthy();
+      expect([...button.children].map((child) => child.tagName)).toEqual(["STRONG", "SPAN"]);
+      expect(button.firstElementChild.textContent.length).toBeGreaterThan(0);
+      expect(button.lastElementChild.textContent.length).toBeGreaterThan(0);
+    }
+    fireEvent.click(blocks[2].querySelector("button"));
+    await flush();
+    expect(timeline().querySelector(".msg.flash")?.dataset.msg).toBe("m11");
     expect(quotes).toEqual(["引用的消息不在你的可见范围内", "小安行程.pdf", "阿波这个文件"]);
   });
 

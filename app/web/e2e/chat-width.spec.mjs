@@ -34,7 +34,7 @@ test.beforeEach(async () => {
 
 test("hostile content in every kind of message never makes the column wider than the screen (320, 375, 402)", async ({ people }) => {
   const ann = await people.member("Ann", { contextOptions: PHONE });
-  const bo = await people.member("Bo");
+  const bo = await people.member("Bo", { displayName: "名".repeat(32) });
   const dm = await befriend(ann, bo);
   const page = ann.page;
   const agent = await agentApi(ann, { name: `宽度${uniq(4)}` });
@@ -54,6 +54,21 @@ test("hostile content in every kind of message never makes the column wider than
     await page.setViewportSize({ width, height: 800 });
     await expectNoSideways(page, `a person's chat at ${width}`);
   }
+  // A narrow column can fit the whole quote by breaking the speaker's name every other letter. Give both the name and the words
+  // more than a line's width, and measure the lines the reader actually sees: one above three, with the whole preview tappable.
+  await page.setViewportSize({ width: 360, height: 800 });
+  const quote = chat.locator(".bubble > blockquote");
+  const speaker = quote.locator("strong");
+  const lines = (el) => el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight);
+  expect(await speaker.evaluate(lines)).toBeCloseTo(1, 1);
+  await expect(speaker).toHaveCSS("text-overflow", "ellipsis");
+  const words = quote.locator("button > span");
+  expect(await words.evaluate(lines)).toBeCloseTo(3, 1);
+  expect(await words.evaluate((el) => el.getBoundingClientRect().top >= el.previousElementSibling.getBoundingClientRect().bottom)).toBe(true);
+  expect(await quote.evaluate(lines)).toBeLessThan(5);
+  await expectNoSideways(page, "a long quote at 360");
+  await quote.getByRole("button").tap();
+  await expect(chat.locator(`.msg.flash[data-msg="m${seq}"]`)).toHaveCount(1);
   await page.setViewportSize({ width: 402, height: 874 });
   await polishShot(page, "ui2-width-person-chat");
   await page.getByRole("button", { name: "返回列表" }).click();

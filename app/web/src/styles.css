@@ -728,10 +728,15 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
   background: rgba(var(--glass-rgb), 0.78); border: 1px solid var(--line); box-shadow: var(--shadow-hairline);
 }
 .msg.mine .bubble { background: var(--bubble-mine); border-color: transparent; }
-.bubble blockquote {
-  margin-bottom: 6px; padding: 4px 9px; border-left: 3px solid var(--purple); background: rgba(var(--glass-rgb), 0.5);
-  border-radius: 6px; font-size: 13.5px; color: var(--ink-2); display: flex; gap: 6px;
+/* A reply's quote, never a blockquote in the message's Markdown. Give the speaker the whole first line even on a phone:
+   beside a long preview the name could be squeezed down to one letter per line. The padding belongs to the button too. */
+.bubble > blockquote { margin-bottom: 6px; font-size: 13.5px; color: var(--ink-2); }
+.bubble > blockquote > :is(button, span) {
+  display: block; width: 100%; padding: 4px 9px; border: 0; border-left: 3px solid var(--purple); border-radius: 6px;
+  background: rgba(var(--glass-rgb), 0.5); text-align: start; white-space: inherit;
 }
+.bubble > blockquote > button > strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bubble > blockquote > button > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .msg-foot { display: flex; align-items: center; gap: 10px; min-height: 18px; font-size: 12.5px; color: var(--ink-3); }
 .receipt, .failed { display: inline-flex; align-items: center; gap: 3px; }
 .failed { color: var(--danger); font-weight: 600; }
