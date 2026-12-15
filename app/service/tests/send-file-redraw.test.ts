@@ -71,7 +71,7 @@ async function failedOnce(name: string) {
   const conv = agent.conversationId as string;
   const asked = await say(owner, conv, "画一只淋雨的橘猫，再写个说明");
   vendor.answers = [NO_ANSWER];
-  gateway.callTools([draw]).reply("这张没画成。");
+  gateway.callTools([draw]).reply("这张图创作失败。");
   await app.agentWorker.runOnce();
   const [failed] = await fromAgent(owner, conv, agent.id);
   expect(failed).toMatchObject({ pictureNote: { status: "not_made" }, pictureFailed: true, pictureFor: asked });
@@ -115,7 +115,7 @@ describe("重新生成 after a later reply that carries a file", () => {
     const { owner, agent, conv, asked, failed } = await failedOnce("sr_failed_file");
     expect((await redraw(owner, conv, failed.seq)).status).toBe(201);
     vendor.answers = [NO_ANSWER];
-    gateway.callTools([draw]).callTools([write]).reply("还是没画成，说明先发你。");
+    gateway.callTools([draw]).callTools([write]).reply("这次创作还是失败了，说明先发你。");
     await app.agentWorker.runOnce();
     const second = (await fromAgent(owner, conv, agent.id)).at(-1);
     expect(second).toMatchObject({ pictureNote: { status: "not_made" }, pictureFailed: true, pictureFor: asked, files: [{ name: "说明.md" }] });

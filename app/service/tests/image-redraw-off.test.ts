@@ -19,7 +19,7 @@ describe("重新生成 while the site does not draw", () => {
     const conv = agent.conversationId as string;
     const sent = await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "画一只猫", clientTxn: "rdo1" });
     const asked = sent.json.message.seq as number;
-    gateway.reply("这张没画成。");
+    gateway.reply("这张图创作失败。");
     await app.agentWorker.runOnce();
     const reply = (await api(app, owner, "GET", `/api/conversations/${conv}/messages`)).json.messages.find((m: { senderId: string }) => m.senderId === agent.id);
     await db.query("update messages set body = body || $3::jsonb where conversation_id = $1 and seq = $2", [conv, reply.seq, JSON.stringify({ pictureNote: { status: "not_made" }, pictureFor: asked })]);

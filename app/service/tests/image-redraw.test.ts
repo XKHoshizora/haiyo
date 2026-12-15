@@ -74,7 +74,7 @@ async function failedOnce(name: string, first: ImageOutcome = NO_ANSWER) {
   const w = await owned(name);
   const asked = await say(w.owner, w.conv, "画一只淋雨的橘猫");
   vendor.answers = [first];
-  drawing("这张没画成。");
+  drawing("这张图创作失败。");
   await app.agentWorker.runOnce();
   const [failed] = await fromAgent(w.owner, w.conv, w.agent.id);
   return { ...w, asked, failed };
@@ -84,7 +84,7 @@ describe("a press of 重新生成", () => {
   it("is a new reply answering the same message again: the next attempt is drawn, reserved and charged as the first; the first record stays as it ended", async () => {
     const { owner, agent, conv, asked, failed } = await failedOnce("rd_own");
     // What the failed reply carries: its note, its card (every reader), the message it drew for.
-    expect(failed).toMatchObject({ text: "这张没画成。", pictureNote: { status: "not_made" }, pictureFailed: true, pictureFor: asked });
+    expect(failed).toMatchObject({ text: "这张图创作失败。", pictureNote: { status: "not_made" }, pictureFailed: true, pictureFor: asked });
     expect(resultOf(gateway.calls.at(-1)!)).toEqual({ error: IMAGE_NOT_MADE });
     const before = await records(conv);
     expect(before).toEqual([{ n: 1, state: "unknown", seq: asked, charged: "0" }]);
@@ -95,7 +95,7 @@ describe("a press of 重新生成", () => {
     drawing("画好了，一只在雨里的橘猫。");
     await app.agentWorker.runOnce();
     // The model was given the conversation up to the owner's message — not its failed reply — and its tool drew again.
-    expect(JSON.stringify(gateway.calls.at(-2)!.messages)).not.toContain("这张没画成。");
+    expect(JSON.stringify(gateway.calls.at(-2)!.messages)).not.toContain("这张图创作失败。");
     expect(resultOf(gateway.calls.at(-1)!)).toMatchObject({ note: IMAGE_MADE });
     expect(vendor.prompts).toEqual([PROMPT, PROMPT]);
     const replies = await fromAgent(owner, conv, agent.id);
@@ -118,7 +118,7 @@ describe("a press of 重新生成", () => {
     const second = await redraw(owner, conv, failed.seq);
     expect([second.status, second.json.error]).toEqual([409, "busy_run"]);
     vendor.answers = [NO_ANSWER];
-    drawing("还是没画成。");
+    drawing("这次创作还是失败了。");
     await app.agentWorker.runOnce();
     const replies = await fromAgent(owner, conv, agent.id);
     expect(replies.map((r) => [r.pictureFailed, r.pictureFor])).toEqual([
@@ -268,7 +268,7 @@ describe("a press of 重新生成", () => {
     await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: agent.id });
     const asked = await say(owner, g, "@redrawer 画一只猫");
     vendor.answers = [NO_ANSWER];
-    drawing("这张没画成。");
+    drawing("这张图创作失败。");
     await app.agentWorker.runOnce();
     const mine = (await fromAgent(owner, g, agent.id)).at(-1);
     const theirs = (await fromAgent(member, g, agent.id)).at(-1);

@@ -655,6 +655,14 @@ describe("the last of the owner's points (owner's ruling 2026-12-12: while anyth
 });
 
 describe("no picture: what the model is told, what the owner alone is shown, nothing charged", () => {
+  it("the two ways to try again and the warning while a drawing is under way all say 创作失败", () => {
+    // A reply can use the words the tool gives the model. Check the words themselves here: the tests of the calls
+    // compare each result with its constant, and would still pass if that constant went back to the old wording.
+    expect(IMAGE_NOT_MADE).toBe("这张图创作失败。主人可以在这张图的卡片上点「重新生成」再试一次，也可以再说一次。");
+    expect(IMAGE_NOT_MADE_ASK).toBe("这张图创作失败。要再试，请主人再说一次。");
+    expect(IMAGE_STILL_DRAWING).toContain("如果创作失败，主人会看到提示。");
+  });
+
   it("no points left: the quote in the owner's own conversation, the numbers on the owner's note; no record, so the message may be tried again", async () => {
     const { owner, agent, conv } = await owned("it_points");
     await pointsGone(owner.id);
@@ -696,7 +704,7 @@ describe("no picture: what the model is told, what the owner alone is shown, not
     vendor.answer = { kind: "refused", category: "sexual" };
     await say(owner, g, "@sketchy 画一只猫");
     draw();
-    gateway.reply("这张没画成。");
+    gateway.reply("这张图创作失败。");
     await app.agentWorker.runOnce();
     const mine = (await fromAgent(owner, g, agent.id)).at(-1);
     expect([mine.pictureNote, mine.pictureFailed]).toEqual([{ status: "refused", category: "色情" }, true]);
@@ -704,7 +712,7 @@ describe("no picture: what the model is told, what the owner alone is shown, not
     expect([theirs.pictureNote, theirs.pictureFailed]).toEqual([undefined, true]);
   });
 
-  it("the vendor refuses: the category in the model's material and on the owner's note; an error: 暂时用不了; no answer: 没画成 — each recorded once, never retried", async () => {
+  it("the vendor refuses: the category in the model's material and on the owner's note; an error: 暂时用不了; no answer: 创作失败 — each recorded once, never retried", async () => {
     const cases: Array<[ImageOutcome, string, Record<string, unknown>, string]> = [
       [{ kind: "refused", category: "sexual" }, imageRefused("色情"), { status: "refused", category: "色情" }, "refused"],
       [{ kind: "refused", category: "" }, imageRefused(""), { status: "refused" }, "refused"],
@@ -718,7 +726,7 @@ describe("no picture: what the model is told, what the owner alone is shown, not
       await say(owner, conv, "画一只猫");
       // The model tries twice in the reply: the second call is answered from the record, not sent.
       gateway.callTools([{ name: GENERATE_IMAGE, input: { prompt: PROMPT } }, { name: GENERATE_IMAGE, input: { prompt: "换个说法的猫" } }]);
-      gateway.reply("这次没画成。");
+      gateway.reply("这次创作失败。");
       await app.agentWorker.runOnce();
       expect(resultOf(gateway.calls.at(-1)!, 0)).toEqual({ error: said });
       expect(resultOf(gateway.calls.at(-1)!, 1)).toEqual({ error: said });
@@ -756,7 +764,7 @@ describe("no picture: what the model is told, what the owner alone is shown, not
     vendor.answer = null;
     expect((await api(app, owner, "POST", `/api/conversations/${conv}/runs/retry`, { runId: await latestRunId(db, conv) })).status).toBe(201);
     draw("再试一次的猫", "");
-    gateway.reply("这张没画成，要再画请再说一次。");
+    gateway.reply("这张图创作失败，要再画请再说一次。");
     await app.agentWorker.runOnce();
     expect(resultOf(gateway.calls.at(-1)!)).toEqual({ error: IMAGE_NOT_MADE });
     expect(vendor.prompts).toEqual([PROMPT]);
@@ -935,14 +943,14 @@ describe("a later call of the same reply while its own record is still open (H6)
     try {
       gateway.callTools([{ name: GENERATE_IMAGE, input: { prompt: PROMPT } }]);
       gateway.callTools([{ name: GENERATE_IMAGE, input: { prompt: "再画一次" } }]);
-      gateway.reply("这次没画成。");
+      gateway.reply("这次创作失败。");
       await app.agentWorker.runOnce();
     } finally {
       pictures.engine = real;
     }
     expect(resultOf(gateway.calls[2]!, 0)).toEqual({ error: IMAGE_NOT_MADE });
     const [reply] = await fromAgent(owner, conv, agent.id);
-    expect(reply).toMatchObject({ text: "这次没画成。", pictureNote: { status: "not_made" }, pictureFor: seq });
+    expect(reply).toMatchObject({ text: "这次创作失败。", pictureNote: { status: "not_made" }, pictureFor: seq });
     expect((await records(conv)).map((r) => [r.state, r.charged])).toEqual([["unknown", "0"]]);
   });
 });
