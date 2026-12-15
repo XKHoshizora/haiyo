@@ -1150,6 +1150,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
             }
             if (diagnostics && kind === "image") diagnostics.drawing = "invoked";
             invoked.add(toolCall.name);
+            if (diagnostics?.promise.followed_up) diagnostics.promise.acted = true;
             const ran = await runTool(run, toolCall, shutdown, patient ? Math.min(deadline, ceiling) : deadline, kind === "image", { usage: meter.usage(), estimated: meter.estimated() });
             if (ran.abandoned) abandoned.push({ tool: toolCall.name, settled: ran.abandoned });
             if (ran.interrupted !== null) {
@@ -1336,7 +1337,10 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       return n;
     },
     async idle() {
-      while (pumping || inFlight.size > 0) await Promise.allSettled([pumping, ...inFlight]);
+      do {
+        while (pumping || inFlight.size > 0) await Promise.allSettled([pumping, ...inFlight]);
+        await port.idleChecks?.();
+      } while (pumping || inFlight.size > 0);
     },
     hold() {
       holds++;
@@ -1359,6 +1363,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         const ended = (async () => {
           await pumping;
           await Promise.all([...inFlight]);
+          await port.idleChecks?.();
         })();
         if (!(await within(ended, SHUTDOWN_GRACE_MS))) {
           log.warn(

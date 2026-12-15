@@ -9,7 +9,7 @@ import type { ConversationEvents } from "../conversations/events.ts";
 import { currentMembership, lockConversation } from "../conversations/store.ts";
 import type { Db, Tx } from "../db.ts";
 import { AppError, isBusy } from "../errors.ts";
-import { AccountDisabled, admitRun, classSql, HeldBack, olderMarkSql, raiseHold, type ChargeTo } from "../metering/admit.ts";
+import { AccountDisabled, admit, admitRun, classSql, HeldBack, olderMarkSql, raiseHold, type ChargeTo } from "../metering/admit.ts";
 import { runPartyDisabledSql } from "../principals/active.ts";
 import { placeOf, placeOfType, type Place } from "../social/place.ts";
 import type { ConversationType } from "../conversations/store.ts";
@@ -30,7 +30,8 @@ import type { ToolCall, ToolSpec } from "../models/gateway.ts";
 import { halfWindow, KeyOriginError, ReplyWindows, resolveForRun, routeOf, type Resolved, type ResolvedRun } from "../models/resolve.ts";
 import { diagnosticsOf, writeDiagnostics, type RunDiagnostics } from "./diagnostics.ts";
 import { afterClaim } from "./runtime/deliveries.ts";
-import { unkeptPromise } from "./promise.ts";
+import { hasVisibleText } from "../schemas.ts";
+import { FOLLOW_UP, unkeptPromise } from "./promise.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { toldHits, toldPassage } from "./tools/elsewhere.ts";
 import { RunRefs } from "./tools/refs.ts";
@@ -135,6 +136,7 @@ import {
   refusedAtAdmission,
   AUTO_RETRY_WINDOW_MS,
   RUN_COLUMNS,
+  followUp,
   scheduleAutoRetry,
   takeDeferred,
   transientFailure,
@@ -166,7 +168,7 @@ import type { Judge } from "../judge/client.ts";
 import { friendChatOf } from "../social/friend-chat.ts";
 import { fuseAfterPost } from "./friends/continue.ts";
 import { agentGroupSystemText } from "./runtime/prompt.ts";
-import { finishGroupTurn, groupPosted, groupPeople, groupRoster, groupWithheld, turnSpeaks, type FriendTurn, type GroupCause } from "./friends/groups.ts";
+import { finishGroupTurn, finishSpeaking, groupPosted, groupPeople, groupRoster, groupWithheld, turnSpeaks, type FriendTurn, type GroupCause } from "./friends/groups.ts";
 import { friendBasisNow, friendGuard, groupQueryHit } from "./friends/guard.ts";
 import { siteDateTime } from "./tools/clock.ts";
 import { tellFriendSpent } from "./friends/spent.ts";
@@ -236,7 +238,7 @@ export interface AgentPortDeps {
    * Agent friends' worker (agents/friends/worker.ts), when there is one: woken when a friend-chat run ends (its owner's next turn that
    * waited may be queued now). Read only by a friend-chat run.
    */
-  friends?: Pick<FriendsWorker, "wake" | "posted"> | null;
+  friends?: Pick<FriendsWorker, "wake" | "posted" | "checking"> | null;
 }
 
 /**
@@ -488,6 +490,7 @@ interface RunState {
   caller_id: string | null;
   /** An automatic retry (runs.ts `scheduleAutoRetry`): the run of its original call; null for an original. */
   retry_of: string | null;
+  follow_up_of: string | null;
   /** How many automatic attempts came before it (0: none, an original or the owner's own 重试). */
   auto_attempt: number;
   /** An automatic retry: when its original call was made (the start bound, `AUTO_RETRY_WINDOW_MS`); else null. */
@@ -520,7 +523,7 @@ interface RunState {
   first_look?: FirstLook | null;
 }
 const RUN_STATE =
-  "status, covers_seq::text, interrupted, lane, call_seqs::text[] as call_seqs, origin_seq::text as origin_seq, held_back_by is not null as marked, stop_asked, whisper_id is not null as told, triggered_by, caller_id, greets, confirms, retry_of, auto_attempt, progressed, " +
+  "status, covers_seq::text, interrupted, lane, call_seqs::text[] as call_seqs, origin_seq::text as origin_seq, held_back_by is not null as marked, stop_asked, whisper_id is not null as told, triggered_by, caller_id, greets, confirms, retry_of, follow_up_of, auto_attempt, progressed, " +
   "errand_id, errand_step, errand_report, errand_turn, errand_revision, errand_thread_seq::text as errand_thread_seq, " +
   "case when auto_attempt > 0 then (select o.created_at from agent_runs o where o.id = agent_runs.retry_of) end as original_at, " +
   "coalesce((select sc.type = 'agent_social' from conversations sc where sc.id = agent_runs.conversation_id), false) as social, " +
@@ -666,6 +669,17 @@ const isHello = (state: Pick<RunState, "greets">, agent: { persona: string }, pl
  * forgotten the run.
  */
 interface RunFlags {
+  /** Only for an ordinary answer to a person or a turn kept by an Agent room. The last
+   * round and the actual post supply the remaining two facts. None goes in diagnostics. */
+  ending?: {
+    tools: string[];
+    owner: string;
+    affordable: () => Promise<boolean>;
+    used?: readonly string[];
+    posted?: { text: string; seq: number };
+    room?: number;
+  };
+  following?: boolean;
   /** Set even for an empty read. Replanning history or retrying the window must not move the cutoff mid-run. */
   recent?: string;
   /** Private facts given to this reply, independently of replay. An offer alone or an empty tail gives it none. */
@@ -1536,6 +1550,11 @@ export class DbAgentPort implements AgentPort {
    * `running` by the previous one is recovered (`recoverRuns`) before anything could flag it.
    */
   private readonly flags = new Map<string, RunFlags>();
+  private readonly checks = new Set<Promise<void>>();
+
+  async idleChecks(): Promise<void> {
+    while (this.checks.size) await Promise.allSettled([...this.checks]);
+  }
   // Admission can put a reply back in the queue after it paid for its summary. Carry only that outcome between
   // attempts, never the old attempt's stop, files or plan. A cancellation instead of a claim ends it too. As with
   // diagnostics, a restart can lose the observation: the durable guard against paying twice is the queue's own mark.
@@ -2134,6 +2153,7 @@ export class DbAgentPort implements AgentPort {
     const read = () => db.tx(async (t) => {
       // (The begin's read alone carries the look: `lookStateSql`.)
       const { agent, state, errand } = await this.lockRun(t, run, "running", undefined, true);
+      mine.following = state.follow_up_of !== null;
       const plan = await this.planIn(t, run, agent, state, errand, now, source);
       // An admitted provider call buys only this assignment on this route. Check on BOTH reads:
       // the Agent, the provider or the callers can change while a writer runs. Never forward the
@@ -2672,6 +2692,13 @@ export class DbAgentPort implements AgentPort {
         const refs = numbered ? new RunRefs({}, web === "offered") : null;
         const replay = refs !== null && place === "own" && offer !== null ? { replay: { tools: new Map(offer.tools.map((tool) => [tool.name, tool.parameters])), timeZone: zone, maxCalls: maxCallsOf(config.tools) } } : {};
         const loaded = await loadContext(t, { ...plan, reserved, ...(inSite ? { search: numbered && offer?.tools.some((tool) => tool.name === SEARCH_MESSAGES) === true } : {}), ...(refs ? { refs } : {}), ...replay }, asPlanned(resolved), system(refs !== null), this.deps.drawMark);
+        // Like an opening this turn has no new author. The original call still anchors the
+        // history and authorises the tools. Put our fact after the answer, never in a replay
+        // step with no result (which some protocols would send as an assistant prefill).
+        if (state.follow_up_of) {
+          loaded.entries.push({ role: "user", text: FOLLOW_UP, attachments: [], created: true });
+          loaded.places.push(0);
+        }
         if (invitation) loaded.entries.push({ role: "user", text: invitation.statement, attachments: [], created: true });
         // The empty conversation's greeting turn has to be there BEFORE holdsNewest decides if the picture tool fits.
         if (portrait?.kind === "create" && !hasOwnerTurn(loaded)) loaded.entries.push({ role: "user", text: GREETING_TURN, attachments: [] });
@@ -2781,6 +2808,7 @@ export class DbAgentPort implements AgentPort {
     });
     diagnostics.gist_outcome = mine.gist ?? null;
     diagnostics.window_retry = retryOf !== undefined;
+    if (mine.following) diagnostics.promise = { asked: true, followed_up: true, acted: false };
     mine.diagnostics = diagnostics;
 
     const deadline = AbortSignal.timeout(config.agentRunTimeoutMs);
@@ -2845,18 +2873,6 @@ export class DbAgentPort implements AgentPort {
     const audioWindow = sounds.reduce((n, p) => n + p.windowTokens, 0);
     const extra = sounds.reduce((n, p) => n + p.billableTokens, 0) - audioWindow;
     const billableFixed = context.fixedTokens + extra;
-    // Take the words the post can show, with the run's labels, marks and private blocks out. The
-    // ability list belongs to this plan too: a smaller retry can take away an earlier offer.
-    const judge = this.deps.judge;
-    const check = !judge || !config.judge || tools.length === 0 ? {} : {
-      unkeptPromise: async (text: string, signal: AbortSignal, asked: () => void) => {
-        const reply = turnText({ text, refs: first.tools?.refs ?? null, stopped: false, truncated: false }, loaded.mark);
-        if (reply === null) return false;
-        return unkeptPromise({ db, config, judge, log }, run.ownerId, {
-          tools: tools.map((t) => t.name), owner: loaded.personSaid ?? "", reply,
-        }, signal, () => this.shouldStop(run), asked);
-      },
-    };
     let roundFixed = billableFixed;
     let inputChars = correctedEstimate(context.inputTokensEstimate, context.fixedTokens, ratio) + extra;
     const preparedFor = (proposes: boolean, acknowledged: boolean): Prepared => ({
@@ -2878,7 +2894,7 @@ export class DbAgentPort implements AgentPort {
           : {
               perTool: offer.perTool,
               kinds: offer.kinds,
-              ...check,
+              checkEnding: (used) => { if (mine.ending) mine.ending.used = used; },
               // (Pictures in chat: `generate_image` answers its own repeats.)
               ...(offer.repeatsToTool ? { repeatsToTool: offer.repeatsToTool } : {}),
               acknowledged,
@@ -3137,6 +3153,26 @@ export class DbAgentPort implements AgentPort {
       // An acknowledgement already stands for what it answers (an earlier attempt's: a retry): it posts none.
       const standing = tools.length > 0 ? await standingAcknowledgement(t, run.conversationId, run.agentId, run.id) : null;
       const acknowledged = standing !== null;
+      const room = first.friend?.kind === "group" ? first.friend.revision : undefined;
+      const human = state.triggered_by === "human" && state.caller_id !== null && state.lane !== "proactive";
+      if (tools.length && this.deps.judge && config.judge && config.reply.unkeptPromise !== "off" && config.reply.unkeptPromiseAt !== null &&
+        !mine.following && !state.greets && !state.confirms && !state.told && state.errand_id === null && state.errand_step === null &&
+        (human || (room !== undefined && state.triggered_by !== "notice" && state.origin_seq === null))) {
+        // Reprice after settlement, when the first run no longer holds any points. admit only
+        // reads the pots and the shares under their locks. admitRun, in the new run, alone
+        // writes a hold and will price its actual, possibly longer input again.
+        const lane = ownerGroup ? "own" : state.lane;
+        mine.ending = {
+          owner: loaded.personSaid ?? "", tools: tools.map((tool) => tool.name), ...(room === undefined ? {} : { room }),
+          affordable: () => db.tx(async (u) => {
+            const now = new Date();
+            const cost = await admit(u, config, run.ownerId, resolved, held, now, "reply", lastCall, null, lane === "own" ? null : lane);
+            return room === undefined || ownerGroup === true || friendAdmissible(u, config, {
+              ownerId: run.ownerId, runId: run.id, holdMicro: cost.holdMicro, provider: resolved.source === "provider",
+            }, now);
+          }),
+        };
+      }
       return {
         prepared: preparedFor(mayPropose(state, run.conversationId === agent.conversationId), acknowledged),
         read: marked && marked.readSeq > marked.previous ? marked.readSeq : null,
@@ -3369,6 +3405,10 @@ export class DbAgentPort implements AgentPort {
     if (opening) entries.push({ role: "user", text: "（系统：群里还没有人说话。）", attachments: [], created: true });
     else if (row.opener !== null) entries.push({ role: "user", text: row.opener === "hello" ? friendHelloTurn(name) : friendStartTurn(name), attachments: [], created: true });
     // The one redraft of a line the guard refused (§3.2): told only that, last — the refused line itself is nowhere (it was never posted).
+    if (state.follow_up_of) {
+      entries.push({ role: "user", text: FOLLOW_UP, attachments: [], created: true });
+      places.push(0);
+    }
     if (friend && row.redraft) entries.push({ role: "user", text: FRIEND_REDRAFT_TURN, attachments: [], created: true });
     // Nothing to answer: the chat is empty and this is no opener, or its last word is the Agent's own (it has said what it wanted).
     if (entries.at(-1)?.role !== "user") return { end: NOTHING_LEFT };
@@ -5512,7 +5552,7 @@ export class DbAgentPort implements AgentPort {
         // A friend chat's line that was posted: the far fuse, in this transaction (agents/friends/continue.ts `fuseAfterPost`).
         if (guarded !== undefined && done !== null && !("refused" in done) && !done.duplicate) {
           fuse = guarded.kind === "group"
-            ? await groupPosted(t, this.deps.config, run)
+            ? await groupPosted(t, this.deps.config, run, flags?.ending?.used !== undefined)
             : await fuseAfterPost(t, this.deps.config, { friendshipId: guarded.friendshipId, conversationId: run.conversationId, agentId: run.agentId });
         }
         // The final reply (never the acknowledgement) finalises the run's record in its own transaction (design 2026-12-01 §6.4): what
@@ -5545,6 +5585,12 @@ export class DbAgentPort implements AgentPort {
         return "empty";
       }
       const { message, duplicate, triggered } = posted;
+      // Only this body passed every guard, the label and citation filters and the last
+      // access check. Do not judge a duplicate, an acknowledgement, or a private draft.
+      if (!duplicate && as === "reply" && flags?.ending?.used && !message.body.stopped && !message.body.truncated &&
+        !message.body.unkept && typeof message.body.text === "string" && hasVisibleText(message.body.text)) {
+        flags.ending.posted = { text: message.body.text, seq: Number(message.seq) };
+      }
       // An errand's turn (B7a): counted by its number, and what its post did to the thread (settled, X's final report queued) goes
       // through the errands' door once committed, after the message is published (below).
       const turn = posted.errand;
@@ -5560,7 +5606,7 @@ export class DbAgentPort implements AgentPort {
         await this.deps.firstPicture?.(run.id).catch(() => this.deps.log.warn({ metric: "first_look_pending" }, "the first picture awaits its copy"));
       }
       // Agent friends: a line was posted in a friend chat — who speaks next is asked now (CONTINUE; not once the fuse stands).
-      if (!duplicate && guarded !== undefined && fused === null) {
+      if (!duplicate && guarded !== undefined && fused === null && !flags?.ending?.posted) {
         const at = { conversationId: run.conversationId, seq: Number(message.seq) };
         this.deps.friends?.posted(guarded.kind === "group" ? { ...at, group: true } : { ...at, friendshipId: guarded.friendshipId });
       }
@@ -5770,7 +5816,84 @@ export class DbAgentPort implements AgentPort {
         this.deps.log.warn("provider reply outcome could not be recorded");
       }
     }
-    if (known?.diagnostics && result.revision) void writeDiagnostics(this.deps.db, this.deps.log, run.id, result.revision, known.diagnostics);
+    if (!known?.diagnostics || !result.revision) return;
+    const ending = known.ending;
+    if (ending?.posted && ending.used && end.status === "done" && result.ended.run.status === "done" &&
+      !known.stop && !result.interrupted && result.reply === ending.posted.seq) {
+      // Neither the post nor a worker place waits on the optional question. Track it only
+      // for an orderly shutdown and for readers waiting for all background work to finish.
+      const check = this.afterAnswer(run, ending, ending.posted, ending.used, known.diagnostics, result.revision)
+        .catch(() => this.deps.log.warn({ code: "reply_check_failed" }));
+      this.checks.add(check);
+      if (ending.room !== undefined) this.deps.friends?.checking?.(check);
+      void check.then(() => this.checks.delete(check));
+    } else void writeDiagnostics(this.deps.db, this.deps.log, run.id, result.revision, known.diagnostics);
+  }
+
+  /** Only the published words can reach this question. Bound the whole optional path,
+   * including waiting for a connection and for the day lock. A late reservation can never
+   * start a late call, nor can an upstream ignoring its abort start a late turn. */
+  private async afterAnswer(
+    run: RunTicket, ending: NonNullable<RunFlags["ending"]>, posted: { text: string; seq: number }, used: readonly string[],
+    record: RunDiagnostics, revision: string,
+  ): Promise<void> {
+    const { db, config, judge, log } = this.deps;
+    const { room } = ending;
+    const signal = AbortSignal.timeout(Math.min(config.judge?.timeoutMs ?? 1000, 1000));
+    const open = async () => {
+      if (!judge || !await ending.affordable() || signal.aborted) return false;
+      const current = await db.query("select 1 from agent_runs where id = $1 and status = 'done' and not stop_asked and xmin::text = $2", [run.id, revision]);
+      if (!current.rowCount || signal.aborted) return false;
+      return unkeptPromise({ db, config, judge, log }, run.ownerId, {
+        tools: ending.tools, owner: ending.owner, reply: posted.text, used,
+      }, signal, () => signal.aborted, () => { record.promise.asked = true; });
+    };
+    const yes = await untilAborted(open(), signal).catch(() => false);
+    let next: Announced | null = null;
+    if (yes && !signal.aborted) {
+      next = await db.tx(async (t) => {
+        await lockConversation(t, run.conversationId);
+        const agent = await lockAgent(t, run.agentId, run.conversationId);
+        // A new line, a Stop or a run already being taken supersedes this offer. Keep the
+        // fact nevertheless. No later speaker should copy an action that never took place.
+        const current = (await t.query<{ stopped: boolean; newer: boolean }>(
+          `select stop_asked as stopped, exists (select 1 from messages where conversation_id = $2
+             and seq > $3 and kind in ('text', 'file')) as newer from agent_runs
+            where id = $1 and status = 'done' and follow_up_of is null for update`,
+          [run.id, run.conversationId, posted.seq],
+        )).rows[0];
+        if (!current) return null;
+        const marked = await t.query(
+          `update messages set body = body || '{"unkept":"action"}'::jsonb
+            where conversation_id = $1 and seq = $2 and sender_id = $3 and client_txn = $4 and not (body ? 'unkept')`,
+          [run.conversationId, posted.seq, run.agentId, run.id],
+        );
+        if (!marked.rowCount || current.stopped || current.newer) return null;
+        const made = room === undefined
+          ? await followUp(t, run.id, agent, run.conversationId, config)
+          : await finishSpeaking(t, config, run, room, posted.seq);
+        if (!made) return null;
+        await t.query("update agent_runs set follow_up_of = $2 where id = $1", [made.run.id, run.id]);
+        record.promise.followed_up = true;
+        await writeDiagnostics(t, log, run.id, revision, record);
+        return made;
+      });
+    }
+    if (next) {
+      this.announce(next);
+      return;
+    }
+    await writeDiagnostics(db, log, run.id, revision, record);
+    if (room !== undefined) {
+      // Crash recovery uses the ordinary due judgement. Normally make it due immediately.
+      const due = await db.query(
+        `update agent_groups set judge_at = now() where conversation_id = $1 and revision = $2 and not fused
+           and judge_at is not null and judged_seq < $3 and not exists (
+             select 1 from messages where conversation_id = $1 and kind = 'text' and seq > $3)`,
+        [run.conversationId, room, posted.seq],
+      );
+      if (due.rowCount) this.deps.friends?.posted({ conversationId: run.conversationId, seq: posted.seq, group: true });
+    }
   }
 
   /**
@@ -5987,6 +6110,16 @@ export class DbAgentPort implements AgentPort {
       // the whole cost forgiven, its hold released. What streamed was seen live in the Agent's own conversation, and a pause, a delete or a
       // stop is its owner's choice: settled as any reply (security review S2, finding 1: else stream, pause before the post, repeat).
       const s = state.rows[0];
+      // A queued run can be stopped before a worker ever takes it. Start with the fact on
+      // the announcement, and retire it only on a real dispatch, even if the tool declined.
+      // This also covers admission failures, cancellation and an empty or tool-free answer.
+      if (s.follow_up_of && this.flags.get(run.id)?.diagnostics?.promise.acted) {
+        await t.query(`update messages set body = body - 'unkept'
+          where conversation_id = $1 and sender_id = $2 and client_txn = $3 and body ->> 'unkept' = 'action'`,
+          [run.conversationId, run.agentId, s.follow_up_of]);
+        await t.query(`update agent_runs set diagnostics = jsonb_set(diagnostics, '{promise,acted}', 'true')
+          where id = $1 and diagnostics ->> 'version' = '8' and diagnostics -> 'promise' ->> 'followed_up' = 'true'`, [s.follow_up_of]);
+      }
       // A refusal at admission comes here too, sometimes before friendPlan even ran. Read the turn from the run itself.
       // The conversation, Agent and run are ours, then the group row before settlement takes the account.
       // Only the keeper can queue another turn. The guard's redraft, if any, already has its own due time.
@@ -6020,7 +6153,7 @@ export class DbAgentPort implements AgentPort {
       // Failed for a passing reason: the system tries it again by itself (runs.ts `scheduleAutoRetry`), the retry keeping its
       // assignment and taking the slot BEFORE anything that waits behind it (never one its owner asked to stop). Otherwise, THE
       // consumption takes what waited (runs.ts `takeDeferred`), in this same transaction.
-      const retried = transientFailure(final) && !keeperTurn(s) && !state.rows[0].stop_asked ? await scheduleAutoRetry(t, run.id, agent, run.conversationId, now, config) : null;
+      const retried = transientFailure(final) && !s.follow_up_of && !keeperTurn(s) && !state.rows[0].stop_asked ? await scheduleAutoRetry(t, run.id, agent, run.conversationId, now, config) : null;
       // Errands (B2b): the engine for a run that serves one; for any run, what an errand owes of the Agent here, before what waited.
       const errandNext = retried !== null && "retry" in retried ? null : await errandAfterEnd(t, config, run, state.rows[0], errand, final, owedHere, this.deps.built);
       const next = (retried !== null && "retry" in retried) || ext?.skipDeferred ? nextOf(null) : await takeDeferred(t, agent, run.conversationId, Number(state.rows[0].covers_seq ?? 0), config);
@@ -6454,7 +6587,7 @@ async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<Fastif
   // A run the service lost mid-call failed for a passing reason: the system tries it again by itself (runs.ts
   // `scheduleAutoRetry`), the retry keeping its assignment and taking the slot first (never one its owner asked to stop: a stop of
   // a run nobody here works on releases it so). Otherwise THE consumption takes what waited behind it, in this transaction.
-  const retried = transientFailure(end) && !keeperTurn(state) && !state.stop_asked ? await scheduleAutoRetry(t, runId, agent, conversationId, now, config) : null;
+  const retried = transientFailure(end) && !state.follow_up_of && !keeperTurn(state) && !state.stop_asked ? await scheduleAutoRetry(t, runId, agent, conversationId, now, config) : null;
   // Errands (B2b): the engine for a run that serves one (a run lost to a restart is run again once); for any run, what an errand owes
   // of the Agent here, before what waited.
   const errandNext = retried !== null && "retry" in retried ? null : await errandAfterEnd(t, config, { id: runId, agentId: agent.id, conversationId }, state, errand, end, owes, built);

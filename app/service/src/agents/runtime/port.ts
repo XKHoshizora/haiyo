@@ -370,6 +370,8 @@ export interface SpentSoFar {
 }
 
 export interface AgentPort {
+  /** Post-time work owns no worker slot. Include it when draining the service or a test. */
+  idleChecks?(): Promise<void>;
   /**
    * The oldest queued reply whose owner has fewer than `agentMaxConcurrentRuns` running, now `running`; null when none. A
    * reply held back at admission is passed over while every call it waits for runs, and, until it is admitted, so are its

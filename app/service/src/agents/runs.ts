@@ -1252,7 +1252,7 @@ const notTestTurn = (): string => (externalWire() === null ? "" : " and not exis
 async function pairsOf(t: Tx, agentIds: readonly string[], conversationId: string): Promise<Map<string, Pair>> {
   const { rows } = await t.query<{ id: string; agent_id: string; foldable: boolean; lane: Lane; caller_id: string | null }>(
     `select r.id, r.agent_id, r.lane, r.caller_id,
-            (r.status = 'queued' and r.held_back_by is null and r.retry_of is null and not r.owner_retry and r.whisper_id is null and not r.greets
+            (r.status = 'queued' and r.held_back_by is null and r.retry_of is null and r.follow_up_of is null and not r.owner_retry and r.whisper_id is null and not r.greets
              and not r.confirms and r.lane <> 'proactive' and r.errand_id is null${notTestTurn()}) as foldable
        from agent_runs r where r.agent_id = any($1::uuid[]) and r.conversation_id = $2 and r.status in ('queued', 'running')
       order by r.id for update of r`,
@@ -2915,6 +2915,37 @@ export const transientFailure = (end: { status: string; transient?: true }): boo
  */
 export type AutoRetry = { retry: Announced; attempt: number } | { gaveUp: "attempts" | "window" | "rate_limited" } | null;
 
+/** The same gates for two ways of answering a call again without a new message. The Agent
+ * lock is held. A real call already waiting or a caller who lost access always wins. */
+async function anotherTurn(t: Tx, runId: string, agent: AgentRow, conversationId: string, lane: Lane, config: RunLimits) {
+  const active = await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1", [agent.id, conversationId]);
+  if (active.rowCount !== 0) return null;
+  if (await overLaneLimit(t, agent.ownerId, lane, config, { waiting: false })) return "rate_limited" as const;
+  // The calls it answered that still stand (`standingSeqs`, THE rule: T2 fix 3, S3): with none left there is nothing to answer again,
+  // and nothing is queued — what waited behind it is taken instead (T2 fix 2, R1: a reply with no call is never made of a call reply).
+  // It covers the last left.
+  const calls = await standingSeqs(t, runId);
+  if (calls !== null && calls.length === 0) return null;
+  return { calls };
+}
+
+/** Like an automatic retry the new run answers the very same standing calls, on the same
+ * lane, billed to the same account. There is no failed attempt to count or delay to wait out.
+ * A group of Agents has its own queue and never comes through this function. */
+export async function followUp(t: Tx, runId: string, agent: AgentRow, conversationId: string, config: RunLimits): Promise<Announced | null> {
+  if (agent.deleted || agent.paused || !agent.model || isExternal(agent)) return null;
+  const previous = (await t.query<{ lane: Lane; caller_id: string; asker_ids: string[] | null; covers: string }>(
+    `select lane, caller_id, asker_ids, covers_seq::text as covers from agent_runs
+      where id = $1 and caller_id is not null and triggered_by = 'human' and lane <> 'proactive'`, [runId],
+  )).rows[0];
+  if (!previous) return null;
+  const ready = await anotherTurn(t, runId, agent, conversationId, previous.lane, config);
+  if (!ready || ready === "rate_limited") return null;
+  const covers = ready.calls?.at(-1) ?? Number(previous.covers);
+  return queueRun(t, agent, conversationId, covers, "human", { lane: previous.lane, id: previous.caller_id }, previous.asker_ids, ready.calls ?? [covers]);
+}
+
+
 /**
  * The automatic retry of reply run `runId` of `agent` in `conversationId`, which has just failed for a reason that clears
  * by itself (`transientFailure`; the caller checks it), in the transaction that recorded that — `finish` or recovery
@@ -2976,14 +3007,10 @@ export async function scheduleAutoRetry(
   const notBefore = new Date(now.getTime() + delays[attempt - 1]!);
   if (notBefore.getTime() - run.original_at.getTime() > AUTO_RETRY_WINDOW_MS) return { gaveUp: "window" };
   // Something else holds the Agent's one active run there already: nothing is queued beside it.
-  const active = await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1", [agent.id, conversationId]);
-  if (active.rowCount !== 0) return null;
-  if (await overLaneLimit(t, agent.ownerId, run.lane, config, { waiting: false })) return { gaveUp: "rate_limited" };
-  // The calls it answered that still stand (`standingSeqs`, THE rule: T2 fix 3, S3): with none left there is nothing to answer again,
-  // and nothing is queued — what waited behind it is taken instead (T2 fix 2, R1: a reply with no call is never made of a call reply).
-  // It covers the last left.
-  const calls = await standingSeqs(t, runId);
-  if (calls !== null && calls.length === 0) return null;
+  const ready = await anotherTurn(t, runId, agent, conversationId, run.lane, config);
+  if (ready === "rate_limited") return { gaveUp: ready };
+  if (!ready) return null;
+  const { calls } = ready;
   const covers = calls === null ? Number(run.covers ?? 0) : calls.at(-1)!;
   const queued = await t.query<RunRow>(
     `insert into agent_runs as r (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by, caller_id, lane,
@@ -3426,6 +3453,10 @@ export async function stopRun(
     await t.query("update agent_runs set stop_asked = true where id = $1", [runId]);
     return { stopped: null, running: true, next: nextOf(null) };
   }
+  // Stop can be pressed on the last streamed words while the post and settlement are crossing
+  // the wire. Keep the successful post and its charge. The optional turn checks this bit again
+  // under the same Agent lock, including when a different instance handled the button.
+  if (status === "done") await t.query("update agent_runs set stop_asked = true where id = $1 and not stop_asked", [runId]);
   if (status !== "queued") return { stopped: null, running: false, next: nextOf(null) };
   const stopped = await t.query<RunRow>(`update agent_runs as r set status = 'stopped', finished_at = now() where r.id = $1 returning ${RUN_COLUMNS}`, [runId]);
   const ended = { ownerId, conversationId, run: toWireRun(stopped.rows[0]!) };

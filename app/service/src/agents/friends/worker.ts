@@ -31,6 +31,8 @@ export interface FriendsWorker {
   tick(now?: Date): Promise<number>;
   /** An Agent's message was posted in a friend chat (after its commit). */
   posted(at: FriendChatMessage): void;
+  /** An optional check of a just-posted group turn. Idle includes the decision it can wake. */
+  checking?(work: Promise<void>): void;
   /** An owner's message was stored in a friend chat (after its commit). */
   said(at: FriendChatMessage): void;
   /** Starts the timer (the app's `onReady`); nothing when the worker was built without one. */
@@ -182,6 +184,7 @@ export function createFriendsWorker(deps: FriendsWorkerDeps): FriendsWorker {
     wake,
     tick,
     posted: continued,
+    checking: (work) => { void track(work); },
     said: continued,
     start() {
       if (!deps.background || closed || timer !== null) return;
