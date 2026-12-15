@@ -135,6 +135,12 @@ const ACCEPTANCE_RULES = {
   agree: (v) => (v === true ? "" : "请先阅读并同意服务条款和隐私政策"),
 };
 const ACCEPTANCE_INITIAL = { adult: false, agree: false };
+/**
+ * Beside the agreement, before its box is ticked: that what people say to Agents goes to AI model providers, and where the policy says
+ * who they are (App Review 5.1.2(i): personal data shared with third-party AI is disclosed, then explicitly permitted — the box is that
+ * permission). The policy's own words, shorter.
+ */
+export const AI_DISCLOSURE = "你发给 Agent 的内容，以及你在有 Agent 的群里说的话，会交给 AI 模型服务商来生成回复；交给谁、保存多久，见隐私政策。";
 /** What is sent once both are ticked. */
 const acceptance = () => ({ termsVersion: LEGAL_VERSIONS.terms, privacyVersion: LEGAL_VERSIONS.privacy, adult: true });
 
@@ -144,7 +150,7 @@ function AcceptanceChecks({ form }) {
       <CheckField error={form.errors.adult} hint={`${PRODUCT_NAME} 只给 18 岁以上的人使用。`} {...form.bindCheck("adult")}>
         我已年满 18 岁
       </CheckField>
-      <CheckField error={form.errors.agree} {...form.bindCheck("agree")}>
+      <CheckField error={form.errors.agree} hint={AI_DISCLOSURE} {...form.bindCheck("agree")}>
         我已阅读并同意《<LegalLink doc="terms" />》和《<LegalLink doc="privacy" />》
       </CheckField>
     </>

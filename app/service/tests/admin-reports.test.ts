@@ -11,7 +11,8 @@ import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { plainPng } from "./helpers/images.ts";
-import { ADMIN_ENV, clearOperators, enrolledOwner, type Owner } from "./helpers/operators.ts";
+import { bootstrapOwner } from "../src/admin/operators.ts";
+import { ADMIN_ENV, OWNER_EMAIL, clearOperators, enrolledOwner, type Owner } from "./helpers/operators.ts";
 import { SOCIAL_ON, seedSocial } from "./helpers/social.ts";
 
 /**
@@ -370,5 +371,60 @@ describe("report.material (查看举报材料)", () => {
     expect((await people.inject({ method: "PUT", url: `/api/agents/${w.agent.id}/look`, headers: { cookie: w.owner.cookie, "content-type": "image/png" }, payload: await plainPng(26, 30) })).statusCode).toBe(200);
     expect((await owner.b.call("GET", `/api/admin/reports/${id}/picture?operation=${operationId}`)).status).toBe(404);
     expect(lines.join("\n")).not.toContain("NOTE_CANARY");
+  }, 120_000);
+});
+
+/**
+ * The owners hear of a report when it is made (the terms' §6: reports are read and handled within 24 hours; App Review 1.2: a timely
+ * response): one `report_received` mail to every active owner, in the report's own transaction. It names the kind of report and the
+ * back office's queue — never the note, a name, a handle or an id.
+ */
+describe("a new report is mailed to the site's owners", () => {
+  const notices = async () =>
+    (await db.query<{ recipient: string; subject: string; body: string }>("select recipient, subject, body from mail_outbox where kind = 'report_received' order by id")).rows;
+  const lookOf = async (w: Awaited<ReturnType<typeof world>>) => {
+    const put = await people.inject({ method: "PUT", url: `/api/agents/${w.agent.id}/look`, headers: { cookie: w.owner.cookie, "content-type": "image/png" }, payload: await plainPng(24, 30) });
+    expect(put.statusCode).toBe(200);
+    return (JSON.parse(put.body) as { look: { revision: number } }).look.revision;
+  };
+
+  it("an Agent report: one mail to the owner, with the queue's address and no word of the report; the open report again, none", async () => {
+    await bootstrapOwner(app.operatorAuth!, { email: OWNER_EMAIL, name: "所有者" });
+    const w = await world();
+    const id = await report(w.visitor, w.agent.id, NOTE);
+    const mails = await notices();
+    expect(mails).toHaveLength(1);
+    expect(mails[0]!.recipient).toBe(OWNER_EMAIL);
+    expect(mails[0]!.body).toContain(`${ADMIN_ENV.ADMIN_ORIGIN}/reports`);
+    expect(mails[0]!.body).toContain("一个 Agent");
+    expect(mails[0]!.body).toContain("24 小时");
+    for (const secret of ["NOTE_CANARY", id, w.agent.id, w.owner.handle, w.visitor.handle, `ry${w.tag}`, `ro${w.tag}`, `rv${w.tag}`])
+      expect([secret, `${mails[0]!.subject}\n${mails[0]!.body}`.includes(secret)]).toEqual([secret, false]);
+    // Reported again while that report waits: the same report, nothing new to tell.
+    expect(await report(w.visitor, w.agent.id, "again")).toBe(id);
+    expect(await notices()).toHaveLength(1);
+    expect(lines.join("\n")).not.toContain("NOTE_CANARY");
+  }, 120_000);
+
+  it("a look report: one mail that says it is a look; again while open, none; an owner disabled since is not told", async () => {
+    const { operatorId } = await bootstrapOwner(app.operatorAuth!, { email: OWNER_EMAIL, name: "所有者" });
+    const w = await world();
+    const revision = await lookOf(w);
+    const first = await api(people, w.visitor, "POST", `/api/agents/${w.agent.id}/look/report`, { revision, note: NOTE });
+    expect(first.status).toBe(201);
+    expect((await notices()).map((m) => m.body.includes("一张 Agent 形象"))).toEqual([true]);
+    expect((await api(people, w.visitor, "POST", `/api/agents/${w.agent.id}/look/report`, { revision })).json).toEqual({ id: first.json.id });
+    expect(await notices()).toHaveLength(1);
+    await db.query("update operators set disabled_at = now() where id = $1", [operatorId]);
+    const other = await signUp(people, `rz${w.tag}`);
+    await seedSocial(people, { owner: w.owner, agentId: w.agent.id, visitor: other });
+    expect(await report(other, w.agent.id)).toEqual(expect.any(String));
+    expect(await notices()).toHaveLength(1);
+  }, 120_000);
+
+  it("with no owner yet, a report is made as ever and nothing is mailed", async () => {
+    const w = await world();
+    expect(await report(w.visitor, w.agent.id, NOTE)).toEqual(expect.any(String));
+    expect(await notices()).toEqual([]);
   }, 120_000);
 });
