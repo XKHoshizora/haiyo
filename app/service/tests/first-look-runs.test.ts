@@ -139,6 +139,15 @@ describe("a look at creation", () => {
     expect([draws, await charged()]).toEqual([1, 0]);
   });
 
+  it("does not ask the optional question about a greeting offered the portrait tool", async () => {
+    await created();
+    gateway.reply("ok");
+    const first = await run();
+    await app.agentWorker.idle();
+    expect(first.tools?.some((t) => t.name === GENERATE_IMAGE)).toBe(true);
+    expect(judge.calls.filter((c) => c.questions.some((q) => q.key === "unkept_b")).length).toBe(0);
+  });
+
   it("a personal model key covers the greeting but the owner's remaining allowance and balance pay for the picture", async () => {
     const owner = await signUp(app, "portrait_key");
     const provider = await api(app, owner, "POST", "/api/providers", providerBody({ models: [{ name: "mine", contextTokens: 32000 }] }));
@@ -325,6 +334,8 @@ describe("a look at creation", () => {
   it("only the first confirmation carries the question and the price, and the judge's yes on the real question sets the reply picture without a tap", async () => {
     const a = await interviewing();
     const asked = await confirm(a);
+    await app.agentWorker.idle();
+    expect(judge.calls.some((c) => c.questions.some((q) => q.key === "unkept_b"))).toBe(false);
     expect(asked.system.includes("还没有形象")).toBe(true);
     expect(asked.tools?.length ?? 0).toBe(0);
     expect((await reply(a.owner, a.conv)).lookOffer).toBe("25");

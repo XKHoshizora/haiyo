@@ -1,5 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { siteDay } from "../src/accounts/store.ts";
+import { lockJudgementsOn } from "../src/agents/proactive/decide.ts";
+import { canCheck } from "../src/agents/promise.ts";
 import { GENERATE_IMAGE } from "../src/agents/tools/image.ts";
 import type { ImageEngine } from "../src/images/engine.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -80,6 +83,25 @@ describe("a reply that says it will act and ends without doing so", () => {
     expect(() => reply({ unkeptPromiseAt: 1.01 })).toThrow();
   });
 
+  it("only considers replies to people and ordinary turns in a room of Agents", () => {
+    // A greeting can offer a portrait, and a private step and an answer can both have a
+    // person behind them. Checking just the tool count or just who paid would admit all three.
+    const person = { triggered_by: "human", lane: "own", caller_id: "caller", origin_seq: null, greets: false,
+      confirms: false, told: false, errand_id: null, errand_step: null, follow_up_of: null };
+    const room = { ...person, triggered_by: "agent", caller_id: null, lane: "proactive" };
+    expect(canCheck(person, false)).toBe(true);
+    expect(canCheck(room, true)).toBe(true);
+    expect(canCheck(room, false)).toBe(false);
+    for (const step of ["opening", "step", "answer", "report", "extension"]) {
+      expect(canCheck({ ...person, errand_id: "work", errand_step: step }, false)).toBe(false);
+    }
+    for (const change of [{ greets: true }, { confirms: true }, { told: true }, { follow_up_of: "run" }, { errand_id: "work" }]) {
+      expect(canCheck({ ...person, ...change }, false)).toBe(false);
+      expect(canCheck({ ...room, ...change }, true)).toBe(false);
+    }
+    expect(canCheck({ ...room, triggered_by: "notice", origin_seq: "1" }, true)).toBe(false);
+  });
+
   it("posts the whole answer and finishes its run before asking even when the judge is slow", async () => {
     const { id, run } = await own();
     const order: string[] = [];
@@ -135,6 +157,9 @@ describe("a reply that says it will act and ends without doing so", () => {
     expect(isDeepStrictEqual(again.tools, tools)).toBe(true);
     expect(again.steps?.length ?? 0).toBe(0);
     expect(again.messages.at(-1)?.role).toBe("user");
+    // The fresh input already says what is missing and invites the call. The historical
+    // correction is for a later reader if this attempt ends without one.
+    expect(JSON.stringify(again.messages.at(-1)).includes("没有执行")).toBe(false);
     expect(JSON.stringify(again.messages.at(-1)).includes("上条回复")).toBe(true);
     expect(again.messages.some((m) => m.role === "assistant" && JSON.stringify(m).includes(first))).toBe(true);
     expect(await posted(id, first, last)).toEqual({ messages: 2, acks: 0, first: 1, last: 1, pictures: 1 });
@@ -208,6 +233,17 @@ describe("a reply that says it will act and ends without doing so", () => {
     await record(run, false);
   });
 
+  it("asks about the post after its product labels are taken out", async () => {
+    const { id } = await own();
+    judge.answer(() => ({ unkept_b: 0 }));
+    gateway.reply(`${first}〔m12345〕`);
+    await work();
+    expect(promise().length).toBe(1);
+    const same = await db.query("select 1 from messages where conversation_id = $1 and body ->> 'text' = $2",
+      [id, JSON.parse(promise()[0]!.state).agent_reply]);
+    expect(same.rowCount).toBe(1);
+  });
+
   it("honours Stop on the posted run while the judge is answering", async () => {
     const { owner, id, run } = await own();
     const ask = judge.ask.bind(judge);
@@ -260,6 +296,23 @@ describe("a reply that says it will act and ends without doing so", () => {
     expect(promise().length).toBe(Number(sent));
     expect(await posted(id, first, last)).toEqual({ messages: 1, acks: 0, first: 1, last: 0, pictures: 0 });
     await record(run, sent);
+  });
+
+  it("does not take a place after its time ran out waiting for the day lock", async () => {
+    const { run } = await own();
+    gateway.reply(first);
+    await db.tx(async (t) => {
+      await lockJudgementsOn(t, siteDay(new Date(), app.deps.config.siteTimezone));
+      await work();
+    });
+    // Take the same lock again. Any reservation the timed-out caller left on the
+    // connection has now had a chance to run. It must still leave the day alone.
+    await db.tx(async (t) => {
+      await lockJudgementsOn(t, siteDay(new Date(), app.deps.config.siteTimezone));
+      expect((await t.query("select 1 from judge_usage")).rowCount).toBe(0);
+    });
+    expect(promise().length).toBe(0);
+    await record(run, false);
   });
 
   it("does not spend a judgement when the first call uses up the points", async () => {

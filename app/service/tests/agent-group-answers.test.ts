@@ -224,12 +224,12 @@ it.each(["missing", "refused"])("only the second place falls away when the third
   const limit = friends.judgePerOwnerDay;
   const before = judge.calls.length;
   try {
-    // Leave the same three places for the post after the reply's own judgement.
-    if (why === "refused") friends.judgePerOwnerDay = 7;
+    // Leave three places for the keeper. The optional check gets none.
+    if (why === "refused") friends.judgePerOwnerDay = 6;
     judge.answer((_, questions) => why === "missing" && questions[0]!.key === "addressed_1"
       ? new Error("down") : { closing: 0, "addressed_*": 0, "adds_*": 0 });
     await answer(id, ids[0]!);
-    expect(judge.calls.length - before).toBe(4);
+    expect(judge.calls.length - before).toBe(why === "refused" ? 3 : 4);
     expect(await waiting(id)).toEqual([ids[2]]);
   } finally {
     friends.judgePerOwnerDay = limit;
@@ -342,8 +342,8 @@ it("an answer asking the third member puts that member next and a later question
   judge.answer(() => ({ closing: 0, "adds_*": 0, adds_waiting: 1, addressed_0: 1, addressed_1: 0 }));
   const before = judge.calls.length;
   await answer(id, ids[0]!, `@${members[2]!.handle} 你觉得呢？`);
-  expect(judge.calls[before]!.questions[0]!.key).toBe("unkept_b");
-  expect(judge.calls[before + 1]!.questions[0]!.instructions.includes(members[2]!.name)).toBe(true);
+  expect(judge.calls.at(-1)!.questions[0]!.key).toBe("unkept_b");
+  expect(judge.calls[before]!.questions[0]!.instructions.includes(members[2]!.name)).toBe(true);
   expect(judge.calls.slice(before).filter((r) => r.questions[0]!.key === "adds_waiting").length).toBe(0);
   expect(await waiting(id)).toEqual([ids[2], ids[1]]);
   judge.answer(() => ({ closing: 0, "adds_*": 0, adds_waiting: 1, "addressed_*": 0 }));

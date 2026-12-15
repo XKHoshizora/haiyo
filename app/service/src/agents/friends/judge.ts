@@ -45,8 +45,8 @@ export async function reserveFriendCalls(deps: FriendJudgeDeps, ownerId: string,
 /** The optional question pays for one call only if the next guard could still ask.
  * Count that room at every limit under the very same day lock. Looking first, outside the
  * reservation, would let two ordinary replies both take the last place. */
-export function reserveOptional(deps: FriendJudgeDeps, ownerId: string) {
-  return reserve(deps, ownerId, 1, "guard", undefined, undefined, 1);
+export function reserveOptional(deps: FriendJudgeDeps, ownerId: string, signal: AbortSignal) {
+  return reserve(deps, ownerId, 1, "guard", undefined, undefined, signal);
 }
 
 /** A group worker can die after reserving and before recording the decision. The mark goes with both counters, never in
@@ -61,7 +61,7 @@ export async function reserveGroupJudgement(deps: FriendJudgeDeps, ownerId: stri
 async function reserve(
   deps: FriendJudgeDeps, ownerId: string, calls: number, which: FriendWhich, alsoOwner?: string,
   group?: { conversationId: string; lease: string },
-  spare = 0,
+  optional?: AbortSignal,
 ): Promise<FriendJudgeRefusal | null> {
   const F = deps.config.friends;
   const judgeConfig = deps.config.judge;
@@ -82,7 +82,15 @@ async function reserve(
         n -= current.rows[0].judge_reserved;
         if (n <= 0) return null;
       }
+      // A connection may still be waiting when the optional caller gives up. Bound
+      // that wait too, and never spend a guard's place after the caller left.
+      const spare = optional ? 1 : 0;
+      if (optional) {
+        optional.throwIfAborted();
+        await t.query("set local lock_timeout = '1s'");
+      }
       await lockJudgementsOn(t, day);
+      optional?.throwIfAborted();
       const used = await t.query<{ mine: number; theirs: number; all_calls: number; starts: number }>(
         `select coalesce(sum(continue_calls + guard_calls + start_calls) filter (where owner_id = $2), 0)::int as mine,
                 coalesce(sum(continue_calls + guard_calls + start_calls) filter (where owner_id = $3::uuid), 0)::int as theirs,
@@ -97,6 +105,7 @@ async function reserve(
       if (which === "start" && u.starts + n > F.startShare * judgeConfig.dailyLimit) return "start_share";
       // The site's one daily total (`judge_usage`) holds the friends' calls too (review #7): every other consumer's limit reads it.
       if ((await judgementsOn(t, day)) + n + spare > judgeConfig.dailyLimit) return "site";
+      optional?.throwIfAborted();
       const column = COLUMN[which];
       await t.query(
         `insert into friend_judge_usage (owner_id, day, ${column}) values ($1, $2::date, $3)
@@ -105,6 +114,7 @@ async function reserve(
       );
       if (group) await t.query("update agent_groups set judge_reserved = $2 where conversation_id = $1", [group.conversationId, calls]);
       await t.query("insert into judge_usage (day, calls) values ($1::date, $2) on conflict (day) do update set calls = judge_usage.calls + $2", [day, n]);
+      optional?.throwIfAborted();
       return null;
     });
   } catch {

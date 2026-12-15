@@ -234,7 +234,7 @@ default, and until the engine, its key and both amounts are set `generate_image`
 words is exactly what it was)),
 `REPLY` (reply judgements, JSON, every field optional). `unkeptPromise` is `on` by default. `observe` asks the same
 question and records that it was asked, leaving the reply as written. `off` asks nothing. `unkeptPromiseAt` is the
-probability at which the reply continues (0 to 1, default 0.7, `null` closes the question).
+probability at which the Agent gets a follow-up turn (0 to 1, default 0.7, `null` closes the question).
 `TOOLS` (what bounds a reply's tools, JSON, every field optional; Agents and runs, Tools in a reply: `enabled` (default
 true; false: no reply is offered any tool), `maxRounds` (rounds of one reply that may call tools, 1–50, default 8),
 `maxPoints` (whole points one reply's tool rounds may spend before it must answer — its first round is bounded by
@@ -7353,16 +7353,29 @@ the rounds used (or their estimate).
 
 A reply offered none is exactly the one call above, as before tools existed. A reply offered some calls the model round
 by round (Calling a model, Tools): each round carries the tools and, after the first, every round so far; a round that
-calls no tool normally ends the reply. A whole, visible answer with tools still offered can be checked once for a
-promise of immediate action (`REPLY`, design 2026-12-15). The site asks about the available abilities, the last
-incoming message and those words alone, on the same owner and site counts as the reply guard. A refusal to count,
-no answer, a stop, a forced ending or too little room or money for another turn leaves the words alone.
+calls no tool ends the reply. The tools passage counts towards the system budget, including the sentence that
+saying one will draw, search or send a file does none of those things.
 
-On a yes, the ordinary acknowledgement rules apply. The same reply carries that assistant turn forward with
-no tool results and one system line for the next call alone. The call has the same tools, hold and settlement rules
-as any other round. Only a round that calls tools spends a tool round. Diagnostics version 7 records three booleans
-under `promise` for the question sent, the continued call opened and a tool invoked on that call (`asked`, `continued`,
-`acted`). Earlier records stay as they were.
+Only after a whole answer has been posted and settled as `done` can the site ask about a promise of immediate
+action (`REPLY`, design 2026-12-15). Neither the post nor the worker slot waits. The question takes the words
+actually posted, the last incoming message, the abilities offered and which were used earlier in the reply. It
+needs a final round still offered tools that called none, in a reply to a person or a room of Agents. No check
+for a forced ending, a stop, a copied-label repair, a greeting, confirmation, summary, errand or follow-up.
+The keeper decides on the line first. The optional question checks affordability without taking a hold and
+leaves at least one place for required checks at each limit. It gets at most one second, including reservation.
+A failed or missing judgement leaves the reply alone.
+
+On a yes the Agent gets one ordinary new run (`follow_up_of`, migration 145), with the fact as an input turn.
+The same calls, lane, access and accounting rules apply again. The run has its own hold and settlement. In a
+room the same speaker finishes under the keeper's original reason, without taking another member's place.
+A newer line or Stop can supersede the offer. The announcing message keeps a private `unkept` mark until the
+follow-up calls a tool, including if it never runs. An answer that copied a delivery label without the actual
+picture or file also carries the corresponding fact. In later history these facts follow the answer on the
+input side. Neither the published event nor a reader's copy carries the mark.
+
+Diagnostics version 8 records three booleans under `promise` on both runs. `asked` counts a question sent,
+`followed_up` a turn queued, and `acted` a tool invoked in that turn, independent of its result. Version 7
+records retain their original meaning.
 
 Each call of a round that called tools is answered in order, by its place in the round
 (never by its id, which may repeat or be empty), with its own id and name as it came:

@@ -31,7 +31,7 @@ import { halfWindow, KeyOriginError, ReplyWindows, resolveForRun, routeOf, type 
 import { diagnosticsOf, writeDiagnostics, type RunDiagnostics } from "./diagnostics.ts";
 import { afterClaim } from "./runtime/deliveries.ts";
 import { hasVisibleText } from "../schemas.ts";
-import { FOLLOW_UP, unkeptPromise } from "./promise.ts";
+import { canCheck, FOLLOW_UP, unkeptPromise } from "./promise.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { toldHits, toldPassage } from "./tools/elsewhere.ts";
 import { RunRefs } from "./tools/refs.ts";
@@ -456,6 +456,15 @@ export function ownerTurn(
 // can find it in the owner lane. Neither may send it through visitor access or an ordinary automatic retry.
 const keeperTurn = (s: RunState) => s.social && s.caller_id === null && s.errand_id === null && (s.lane === "proactive" || s.group_turn);
 
+/** The provisional mark covers a turn that never gets as far as its model. For the
+ * attempt itself, give that fact just once, in the form that asks for the missing action. */
+function finishAction(entries: ContextEntry[], places: number[]) {
+  const last = entries.at(-1);
+  if (last?.role === "assistant" && last.after === afterClaim("action").after) delete last.after;
+  entries.push({ role: "user", text: FOLLOW_UP, attachments: [], created: true });
+  places.push(0);
+}
+
 /** Why `postAsAgent` refuses a run's reply (409): the Agent's state, or what interrupted the run. */
 const REFUSED: ReadonlySet<string> = new Set(["agent_paused", "agent_deleted", "agent_removed", "halted", "owner_spoke", "access_ended", "notes_changed", "errand_ended"]);
 
@@ -678,6 +687,7 @@ interface RunFlags {
     used?: readonly string[];
     posted?: { text: string; seq: number };
     room?: number;
+    keeper?: Promise<void>;
   };
   following?: boolean;
   /** Set even for an empty read. Replanning history or retrying the window must not move the cutoff mid-run. */
@@ -2696,8 +2706,7 @@ export class DbAgentPort implements AgentPort {
         // history and authorises the tools. Put our fact after the answer, never in a replay
         // step with no result (which some protocols would send as an assistant prefill).
         if (state.follow_up_of) {
-          loaded.entries.push({ role: "user", text: FOLLOW_UP, attachments: [], created: true });
-          loaded.places.push(0);
+          finishAction(loaded.entries, loaded.places);
         }
         if (invitation) loaded.entries.push({ role: "user", text: invitation.statement, attachments: [], created: true });
         // The empty conversation's greeting turn has to be there BEFORE holdsNewest decides if the picture tool fits.
@@ -3154,10 +3163,8 @@ export class DbAgentPort implements AgentPort {
       const standing = tools.length > 0 ? await standingAcknowledgement(t, run.conversationId, run.agentId, run.id) : null;
       const acknowledged = standing !== null;
       const room = first.friend?.kind === "group" ? first.friend.revision : undefined;
-      const human = state.triggered_by === "human" && state.caller_id !== null && state.lane !== "proactive";
-      if (tools.length && this.deps.judge && config.judge && config.reply.unkeptPromise !== "off" && config.reply.unkeptPromiseAt !== null &&
-        !mine.following && !state.greets && !state.confirms && !state.told && state.errand_id === null && state.errand_step === null &&
-        (human || (room !== undefined && state.triggered_by !== "notice" && state.origin_seq === null))) {
+      if (tools.length && this.deps.judge && config.judge && config.reply.unkeptPromise !== "off" &&
+        config.reply.unkeptPromiseAt !== null && canCheck(state, room !== undefined)) {
         // Reprice after settlement, when the first run no longer holds any points. admit only
         // reads the pots and the shares under their locks. admitRun, in the new run, alone
         // writes a hold and will price its actual, possibly longer input again.
@@ -3406,8 +3413,7 @@ export class DbAgentPort implements AgentPort {
     else if (row.opener !== null) entries.push({ role: "user", text: row.opener === "hello" ? friendHelloTurn(name) : friendStartTurn(name), attachments: [], created: true });
     // The one redraft of a line the guard refused (§3.2): told only that, last — the refused line itself is nowhere (it was never posted).
     if (state.follow_up_of) {
-      entries.push({ role: "user", text: FOLLOW_UP, attachments: [], created: true });
-      places.push(0);
+      finishAction(entries, places);
     }
     if (friend && row.redraft) entries.push({ role: "user", text: FRIEND_REDRAFT_TURN, attachments: [], created: true });
     // Nothing to answer: the chat is empty and this is no opener, or its last word is the Agent's own (it has said what it wanted).
@@ -5552,7 +5558,7 @@ export class DbAgentPort implements AgentPort {
         // A friend chat's line that was posted: the far fuse, in this transaction (agents/friends/continue.ts `fuseAfterPost`).
         if (guarded !== undefined && done !== null && !("refused" in done) && !done.duplicate) {
           fuse = guarded.kind === "group"
-            ? await groupPosted(t, this.deps.config, run, flags?.ending?.used !== undefined)
+            ? await groupPosted(t, this.deps.config, run)
             : await fuseAfterPost(t, this.deps.config, { friendshipId: guarded.friendshipId, conversationId: run.conversationId, agentId: run.agentId });
         }
         // The final reply (never the acknowledgement) finalises the run's record in its own transaction (design 2026-12-01 §6.4): what
@@ -5606,9 +5612,12 @@ export class DbAgentPort implements AgentPort {
         await this.deps.firstPicture?.(run.id).catch(() => this.deps.log.warn({ metric: "first_look_pending" }, "the first picture awaits its copy"));
       }
       // Agent friends: a line was posted in a friend chat — who speaks next is asked now (CONTINUE; not once the fuse stands).
-      if (!duplicate && guarded !== undefined && fused === null && !flags?.ending?.posted) {
+      if (!duplicate && guarded !== undefined && fused === null) {
         const at = { conversationId: run.conversationId, seq: Number(message.seq) };
-        this.deps.friends?.posted(guarded.kind === "group" ? { ...at, group: true } : { ...at, friendshipId: guarded.friendshipId });
+        // The keeper sees every real line at once. Only the optional question waits for
+        // the keeper, so even its last call of the day can go to a waiting speaker.
+        const keeper = this.deps.friends?.posted(guarded.kind === "group" ? { ...at, group: true } : { ...at, friendshipId: guarded.friendshipId });
+        if (keeper && flags?.ending?.posted) flags.ending.keeper = keeper;
       }
       // A social reply that was shown notes (ring 1b): counted once it is posted, with how many (memory/stats.ts: no id, no text).
       if (!duplicate && flags?.place === "social" && flags.shownNotes > 0) {
@@ -5841,7 +5850,8 @@ export class DbAgentPort implements AgentPort {
     const { room } = ending;
     const signal = AbortSignal.timeout(Math.min(config.judge?.timeoutMs ?? 1000, 1000));
     const open = async () => {
-      if (!judge || !await ending.affordable() || signal.aborted) return false;
+      await ending.keeper;
+      if (!judge || signal.aborted || !await ending.affordable() || signal.aborted) return false;
       const current = await db.query("select 1 from agent_runs where id = $1 and status = 'done' and not stop_asked and xmin::text = $2", [run.id, revision]);
       if (!current.rowCount || signal.aborted) return false;
       return unkeptPromise({ db, config, judge, log }, run.ownerId, {
@@ -5884,16 +5894,6 @@ export class DbAgentPort implements AgentPort {
       return;
     }
     await writeDiagnostics(db, log, run.id, revision, record);
-    if (room !== undefined) {
-      // Crash recovery uses the ordinary due judgement. Normally make it due immediately.
-      const due = await db.query(
-        `update agent_groups set judge_at = now() where conversation_id = $1 and revision = $2 and not fused
-           and judge_at is not null and judged_seq < $3 and not exists (
-             select 1 from messages where conversation_id = $1 and kind = 'text' and seq > $3)`,
-        [run.conversationId, room, posted.seq],
-      );
-      if (due.rowCount) this.deps.friends?.posted({ conversationId: run.conversationId, seq: posted.seq, group: true });
-    }
   }
 
   /**
