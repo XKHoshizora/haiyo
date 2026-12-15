@@ -1156,6 +1156,19 @@ export interface MemoryConfig {
     digest: "off" | "testers" | "on";
     /** The owners (principal ids) `digest: "testers"` writes the week's note for. */
     digestTesters: string[];
+    /**
+     * 怎么跟你说话 (slice 1, memory/manners.ts): "off" — a review is asked nothing about it and nothing is written; "observe" (default) —
+     * the owner's complaints about how a reply was said are judged, counted and become habits exactly as with "on", but no reply is given
+     * one and nobody is shown one; "on" — the replies in the owner's own conversation are given them, and the Agent's page shows them.
+     */
+    manner: "off" | "observe" | "on";
+    /**
+     * How sure the decision model must be (memory/manner-questions.ts; scripts/calibrate-manners.mjs measures it). Null — as each is until
+     * it was measured — concludes nothing: what was noticed stays noticed. `complaint`: a line is the owner's own complaint of that kind,
+     * at this or more. `form`: the wish is only about wording, at this or more. `persona`: it turns round what the persona sets, at this
+     * or more (such a one never starts by itself).
+     */
+    mannerAt: { complaint: number | null; form: number | null; persona: number | null };
   };
 }
 
@@ -1165,6 +1178,9 @@ const renamedReviewWeight = (v: unknown): unknown => {
   const { reviewMessageChars, ...rest } = v as Record<string, unknown>;
   return Object.hasOwn(rest, "reviewMessageWeight") ? rest : { ...rest, reviewMessageWeight: reviewMessageChars };
 };
+
+/** A threshold that holds nothing until it was measured: null by default. */
+const measured = z.number().gt(0).max(1).nullable().default(null);
 
 const memorySchema = z.preprocess(renamedReviewWeight, z.strictObject({
   model: z.string().min(1).max(200).nullable().default(null),
@@ -1226,6 +1242,9 @@ const memorySchema = z.preprocess(renamedReviewWeight, z.strictObject({
     digest: z.enum(["off", "testers", "on"]).default("testers"),
     // At most 100, as `ERRANDS.onlyOwners`: a list for a trial, not a way to run the site.
     digestTesters: z.array(z.uuid()).max(100).default([]),
+    manner: z.enum(["off", "observe", "on"]).default("observe"),
+    // Above 0, as `explicitAt`: at 0 every answer would be a yes.
+    mannerAt: defaulted({ complaint: measured, form: measured, persona: measured }),
   }),
 }).transform((m) => ({ ...m, summaryMinFoldWeight: m.summaryMinFoldWeight ?? Math.floor(m.summaryMaxWeight / 2) })));
 

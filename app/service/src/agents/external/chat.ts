@@ -3,6 +3,7 @@ import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from
 import { hasZodFastifySchemaValidationErrors, type ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { personZone } from "../../accounts/zone.ts";
+import type { Config } from "../../config.ts";
 import { VISIBLE_JOIN } from "../../conversations/store.ts";
 import { onSnapshot, type Queryable, type Tx } from "../../db.ts";
 import { AppError, isBusy } from "../../errors.ts";
@@ -263,15 +264,15 @@ export interface DeskSelf {
  * fits a run's). The passage says what it is — notes about the owner, to know him by, not instructions — as it says it to every run. No
  * appearance text, no proposal rules, no date: the session has DeepSeek Harness's own. Read on `q`, the request's one snapshot.
  */
-export async function deskSelf(q: Queryable, ownerId: string, binding: OwnerChatBinding, passageShare: number): Promise<DeskSelf> {
+export async function deskSelf(q: Queryable, ownerId: string, binding: OwnerChatBinding, memory: Pick<Config["memory"], "passageShare" | "learn">): Promise<DeskSelf> {
   const agent = await readOwnedAgent(q, ownerId, binding.agentId);
   if (agent === null) throw notAllowed();
   const { rows } = await q.query<{ display_name: string }>("select display_name from principals where id = $1", [ownerId]);
   const ownerName = rows[0]!.display_name;
   const zone = await personZone(q, ownerId);
   const profile = profileOf(binding.product);
-  const room = passageBudget(profile.contextTokens, profile.call.maxOutputTokens, passageShare);
-  const { notes } = fitNotes(await loadOwnRooms(q, agent), "own", zone, ownerName, room);
+  const room = passageBudget(profile.contextTokens, profile.call.maxOutputTokens, memory.passageShare);
+  const { notes } = fitNotes(await loadOwnRooms(q, agent, memory.learn.manner === "on"), "own", zone, ownerName, room);
   return { name: agent.name, persona: agent.persona, appellation: shownAppellation(agent.ownerAppellation), ownerName, notes: notesPassage(notes, "own", zone, labelSafe(ownerName)) };
 }
 
@@ -568,7 +569,7 @@ export function registerOwnerChatRoutes(app: FastifyInstance, messages: MessageO
       const agent = access.agent!;
       if (!(await accountEligible(t, access.ownerId, legalRequired()))) throw accountIneligible();
       if (agent.paused) throw agentPaused();
-      return { ownerId: access.ownerId, body: await deskSelf(t, access.ownerId, agent, app.deps.config.memory.passageShare) };
+      return { ownerId: access.ownerId, body: await deskSelf(t, access.ownerId, agent, app.deps.config.memory) };
     });
     // A read: the owner's list budget, spent before anything is said.
     await messages.listLimit(req, answer.ownerId);

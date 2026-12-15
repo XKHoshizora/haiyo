@@ -2499,7 +2499,7 @@ export class DbAgentPort implements AgentPort {
           : await loadNotes(
               t,
               agent,
-              place === "own" ? { place: "own" } : group ? { place: "group", conversationId: run.conversationId, line, stay: groupScene?.stay } : { place: "social" },
+              place === "own" ? { place: "own", manners: config.memory.learn.manner === "on" } : group ? { place: "group", conversationId: run.conversationId, line, stay: groupScene?.stay } : { place: "social" },
             );
       const notes = found === null ? NO_NOTES : fitNotes(found, place, zone, displayName, passageBudget(resolved.contextTokens, resolved.call.maxOutputTokens, config.memory.passageShare), planned).notes;
       // A social run records what it was shown: the refs of the notes `fitNotes` kept (each note a visitor may be shown carries its ref);
@@ -6402,7 +6402,7 @@ async function answeredSince(t: Tx, run: RunTicket, original: string): Promise<b
 
 
 /** The texts of the notes and hearsay a run was shown (what its web search's query guard compares a query with). */
-const shownTexts = (notes: PromptNotes): string[] => [...notes.owner, ...notes.self, ...notes.hearsay].map((n) => n.text);
+const shownTexts = (notes: PromptNotes): string[] => [...[...notes.owner, ...notes.self, ...notes.hearsay].map((n) => n.text), ...(notes.manners ?? [])];
 
 /** The metric of each bound that refuses a web search at its pre-hold (README "Metrics in the log"); none for a run no search can be held for. */
 const REFUSED_METRIC: Readonly<Record<RefusedBy, string | null>> = {

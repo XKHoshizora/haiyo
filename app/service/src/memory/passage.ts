@@ -1,7 +1,8 @@
 import type { Queryable } from "../db.ts";
 import { NO_GROUP_TITLE, NO_NOTES, type PromptNote, type PromptNotes } from "../agents/runtime/prompt.ts";
+import { mannersSql } from "./manners.ts";
 import { listHearsay, notesFor, type NoteKind } from "./store.ts";
-import { listRoomExact, listRoomVersioned, type ExactNote } from "./write.ts";
+import { listRoomExact, listRoomVersioned, listRoomWith, type ExactNote } from "./write.ts";
 
 /**
  * What a group the Agent's owner is no longer a member of is called in the passage: after leaving, the group's title is
@@ -14,10 +15,11 @@ export const LEFT_GROUP_TITLE = "一个已离开的群";
  * Where a run's notes are read for: the owner's own conversation with the Agent, a group, or a social conversation (whoever the
  * reply speaks to: ring 1b, option A, makes no distinction between people). A group's comes with the reply's asker's line
  * (agents/context.ts `askerLine`; 0 when nothing bounds it) and the Agent's current stay there (its joining: `notesFor` `stay`),
- * which `notesFor` keeps to.
+ * which `notesFor` keeps to. Only the owner's own place can ask for how they like to be spoken to (`manners`, memory/manners.ts): the
+ * other two have no word for it.
  */
 export type NotesPlace =
-  | { place: "own" }
+  | { place: "own"; manners?: boolean }
   | { place: "group"; conversationId: string; line: number; stay?: { joinedSeq: number; joinedAt: Date } }
   | { place: "social" };
 
@@ -57,15 +59,20 @@ async function socialNotes(q: Queryable, agent: NotesAgent): Promise<PromptNotes
  * nothing with memory off, none about the owner when it does not use the shared ones), each note with its reference at the version read
  * (`exactTs`, in the same read as its text), as a social reply's are: what `fitNotes` keeps of the NEW ones can then be recorded on the
  * run (agents/port-impl.ts; 越用越懂你 T0.2). The texts given to the model are exactly `notesFor`'s.
+ *
+ * With `manners` (`MEMORY.learn.manner` "on") the read of the Agent's own room also returns how the owner likes to be spoken to: a column
+ * of a statement that is made anyway (`mannersSql`), never a statement more. This is the one place it is read for a model.
  */
-async function ownRoomNotes(q: Queryable, agent: NotesAgent): Promise<{ owner: SocialNote[]; self: SocialNote[] }> {
+async function ownRoomNotes(q: Queryable, agent: NotesAgent, manners: boolean): Promise<{ owner: SocialNote[]; self: SocialNote[]; manners?: string[] }> {
   if (!agent.memory) return { owner: [], self: [] };
   const withRef = (entries: Awaited<ReturnType<typeof listRoomVersioned>>): SocialNote[] =>
     entries.map((e) => ({ ...e.note, ref: { kind: e.note.kind, id: e.note.id, version: e.version } }));
   // In sequence: `q` is one transaction client, which runs one query at a time.
   const owner = agent.sharedNotes ? withRef(await listRoomVersioned(q, { kind: "owner", ownerId: agent.ownerId })) : [];
-  const self = withRef(await listRoomVersioned(q, { kind: "self", agentId: agent.id }));
-  return { owner, self };
+  const room = { kind: "self", agentId: agent.id } as const;
+  if (!manners) return { owner, self: withRef(await listRoomVersioned(q, room)) };
+  const { notes, value } = await listRoomWith(q, room, mannersSql("$1"));
+  return { owner, self: withRef(notes), manners: value as string[] };
 }
 
 /**
@@ -73,10 +80,11 @@ async function ownRoomNotes(q: Queryable, agent: NotesAgent): Promise<{ owner: S
  * native-session.md §How 1): the owner's own place's two rooms exactly as a reply there is given them (`ownRoomNotes`: nothing with memory
  * off, none about the owner when it does not use the shared ones, the locked ones included — it is the owner's own chat), and NEVER the
  * room 听说的: a heard thing is nobody's word to the owner, and the session it goes to has the computer's tools. A heard thing the owner
- * confirmed is an owner note already: the owner's confirmation is the boundary.
+ * confirmed is an owner note already: the owner's confirmation is the boundary. How the owner likes to be spoken to (`manners`) comes
+ * along as it does for a reply there: it is the same Agent speaking to the same person.
  */
-export async function loadOwnRooms(q: Queryable, agent: NotesAgent): Promise<PromptNotes> {
-  return { ...(await ownRoomNotes(q, agent)), hearsay: [] };
+export async function loadOwnRooms(q: Queryable, agent: NotesAgent, manners: boolean): Promise<PromptNotes> {
+  return { ...(await ownRoomNotes(q, agent, manners)), hearsay: [] };
 }
 
 /**
@@ -108,7 +116,7 @@ export async function loadNotes(q: Queryable, agent: NotesAgent, where: NotesPla
   const found =
     where.place === "group"
       ? await notesFor(q, agent, { conversationId: where.conversationId, group: true, line: where.line, stay: where.stay })
-      : { ...(await ownRoomNotes(q, agent)), hearsay: agent.memory ? await listHearsay(q, agent.id) : [] };
+      : { ...(await ownRoomNotes(q, agent, where.manners === true)), hearsay: agent.memory ? await listHearsay(q, agent.id) : [] };
   const ids = [...new Set(found.hearsay.map((h) => h.conversationId))];
   const titles = new Map<string, string>();
   if (ids.length > 0) {

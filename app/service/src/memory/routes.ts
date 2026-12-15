@@ -17,6 +17,7 @@ import { groupPlaceSql } from "../social/place.ts";
 import { confirmChange, discardChange, undoChange, type FullRoom } from "./apply.ts";
 import { noCallCanStart } from "./call.ts";
 import { recentLearned } from "./learned.ts";
+import { forgetManner, mannersShown, startManner } from "./manners.ts";
 import { loadNotes } from "./passage.ts";
 import { CHANGE_KEEP_DAYS } from "./sweep.ts";
 import { ownerNote } from "./clean.ts";
@@ -40,6 +41,8 @@ const agentNoteParams = z.object({ id: uuidParam, noteId: uuidParam });
 const agentHearsayParams = z.object({ id: uuidParam, hearsayId: uuidParam });
 const noteParams = z.object({ id: uuidParam });
 const changeParams = z.object({ id: uuidParam, changeId: uuidParam });
+const mannerParams = z.object({ id: uuidParam, mannerId: uuidParam });
+const mannerView = z.object({ id: z.string(), text: z.string(), at: z.string(), said: z.array(z.string()) });
 /** How a decision on a change ended; `dropped` (a confirmation only, when any): how many of its in-place ops were left out, their note having changed since. */
 const changeStatus = z.object({ status: z.enum(["applied", "undone", "discarded"]), dropped: z.number().int().positive().optional() });
 
@@ -305,7 +308,7 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
       return true;
     }
     if (resolved === null) return true;
-    const found = await loadNotes(db, agent, { place: "own" });
+    const found = await loadNotes(db, agent, { place: "own", manners: config.memory.learn.manner === "on" });
     const planned = planRatio(await db.tx((t) => readRatio(t, ratioKey(resolved))));
     // (Task TZ: measured as its own conversation's reply is made — in its owner's zone.)
     return fitNotes(found, "own", await personZone(db, agent.ownerId), ownerName, passageBudget(resolved.contextTokens, resolved.call.maxOutputTokens, config.memory.passageShare), planned).fits;
@@ -450,6 +453,7 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
             ),
             week: z.number(),
             keepDays: z.number(),
+            manners: z.object({ active: z.array(mannerView), watching: z.array(mannerView) }).optional(),
           }),
         },
       },
@@ -459,7 +463,45 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
       await readLimit(req, me.id);
       const agent = await ownAgent(me.id, req.params.id);
       const learned = await recentLearned(db, agent, new Date());
-      return { items: learned.items.map((i) => ({ ...i, at: i.at.toISOString() })), week: learned.week, keepDays: CHANGE_KEEP_DAYS };
+      // 怎么跟你说话 (slice 1): only once it has an effect. While it is being observed nothing says it exists: a 对，就这样 that changed nothing
+      // would be a lie.
+      const { manner, mannerAt } = config.memory.learn;
+      const noticed = manner === "on" && agent.memory ? await mannersShown(db, agent.id, mannerAt.complaint) : null;
+      const seen = (list: NonNullable<typeof noticed>["active"]) => list.map((m) => ({ ...m, at: m.at.toISOString() }));
+      return {
+        items: learned.items.map((i) => ({ ...i, at: i.at.toISOString() })),
+        week: learned.week,
+        keepDays: CHANGE_KEEP_DAYS,
+        ...(noticed ? { manners: { active: seen(noticed.active), watching: seen(noticed.watching) } } : {}),
+      };
+    },
+  );
+
+  // The owner's two answers to what their Agent has noticed of how they like to be spoken to: it is so (from the next reply), or it is
+  // not — which is also how one in force is taken back. Nothing is asked and no model is called.
+  api.post(
+    "/api/agents/:id/manners/:mannerId/confirm",
+    { schema: { params: mannerParams, querystring: empty, body: empty.nullish(), response: { 200: ok } } },
+    async (req) => {
+      const me = await requirePrincipal(req);
+      await writeLimit(req, me.id);
+      const agent = await ownAgent(me.id, req.params.id);
+      if (!(await db.tx((t) => startManner(t, agent.id, req.params.mannerId)))) throw notFound();
+      count(db, "manner_yes");
+      return { ok: true as const };
+    },
+  );
+  api.delete(
+    "/api/agents/:id/manners/:mannerId",
+    { schema: { params: mannerParams, querystring: empty, body: empty.nullish(), response: { 200: ok } } },
+    async (req) => {
+      const me = await requirePrincipal(req);
+      await writeLimit(req, me.id);
+      const agent = await ownAgent(me.id, req.params.id);
+      const was = await db.tx((t) => forgetManner(t, agent.id, req.params.mannerId));
+      if (was === null) throw notFound();
+      count(db, was === "active" ? "manner_undone" : "manner_no");
+      return { ok: true as const };
     },
   );
 

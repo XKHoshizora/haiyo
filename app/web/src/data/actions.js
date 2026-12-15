@@ -1551,8 +1551,9 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     // ───────── the memory palace. `agentId` null is 关于我 (mine, shared by my Agents); an Agent's id is its own room. The rooms
     // are not held in the model: the page that shows one reads it when it opens and again after every write.
     /**
-     * 最近学到的 of my Agent (`GET /api/agents/:id/learned`) → value `{items, week, keepDays}`: what it really learned lately (a review's
-     * adds and corrections whose note is still there, and what I typed), or null when the answer was not that.
+     * 最近学到的 of my Agent (`GET /api/agents/:id/learned`) → value `{items, week, keepDays, manners}`: what it really learned lately (a
+     * review's adds and corrections whose note is still there, and what I typed), or null when the answer was not that. `manners`
+     * (`{active, watching}`): how it speaks to me because of what I complained about, and what it only noticed; both empty when not told.
      */
     loadLearned: (agentId) =>
       attempt(() => api.getAgentLearned(agentId), {
@@ -1562,10 +1563,18 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
                 items: answer.items.filter((i) => typeof i?.noteId === "string" && typeof i.text === "string" && (i.kind === "owner" || i.kind === "self")),
                 week: Number(answer.week) || 0,
                 keepDays: Number(answer.keepDays) || 30,
+                manners: Object.fromEntries(
+                  ["active", "watching"].map((list) => [
+                    list,
+                    (Array.isArray(answer.manners?.[list]) ? answer.manners[list] : []).filter((m) => typeof m?.id === "string" && typeof m.text === "string" && Array.isArray(m.said)),
+                  ]),
+                ),
               }
             : null,
         text: commonErrorText,
       }),
+    confirmManner: (agentId, mannerId) => attempt(() => api.confirmManner(agentId, mannerId), memoryWrite(agentId)),
+    forgetManner: (agentId, mannerId) => attempt(() => api.forgetManner(agentId, mannerId), memoryWrite(agentId)),
     /** → value: the room (`memoryRoomOf`), or null when the answer was not one. */
     loadAgentActivity: (agentId, before) =>
       attempt(() => api.getAgentActivity(agentId, before), { text: commonErrorText }),

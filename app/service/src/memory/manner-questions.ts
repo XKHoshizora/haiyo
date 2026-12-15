@@ -1,0 +1,190 @@
+import type { Question } from "../judge/client.ts";
+
+/**
+ * 怎么跟你说话 (docs/design/2026-12-08-knows-you-better.md, slice 1): every question the decision model is asked about it, and what code
+ * makes of the answers. Nothing here reads, writes or asks: memory/manners.ts asks, and scripts/calibrate-manners.mjs measures THESE texts
+ * (it imports this file: there is no copy to keep equal, and it prints a hash of them). Change a sentence and its measurement is void.
+ *
+ * Small questions, joined in code: each is one thing a person could say at a glance, and a whole judgement is the LEAST of its answers
+ * (`least`), so one number a judgement is compared with one threshold. The thresholds are settings (`MEMORY.learn.mannerAt`), null until
+ * measured: with a null nothing is ever concluded, and what was noticed stays 还在留意.
+ */
+
+/** What a complaint about the way of speaking can ask for. The first three mean one thing each; the others say more in their text. */
+export const DIRECTIONS = ["shorter", "detailed", "plainer", "tone", "format", "order", "address", "language"] as const;
+export type Direction = (typeof DIRECTIONS)[number];
+export const isDirection = (v: unknown): v is Direction => (DIRECTIONS as readonly unknown[]).includes(v);
+
+/** Every question has both wordings: which one the model reads better is measured, question by question, not assumed. */
+export type Wording = "en" | "zh";
+interface Asked {
+  instructions: string;
+  true: string;
+  false: string;
+}
+
+const MANNER: Record<Wording, Asked> = {
+  en: {
+    instructions: "In `owner_line`, is the person unhappy with the way `previous_reply` was said?",
+    true: "what bothers them is how it was said: too long, too brief, hard to follow, the wrong tone, the layout, the point coming last, what it called them, the language it used",
+    false: "they ask something new, go on with the talk, thank the assistant, or say that a fact, an opinion or a result in it is wrong",
+  },
+  zh: {
+    instructions: "这个人在 `owner_line` 里，是不是对 `previous_reply` 的说法不满意？",
+    true: "他不满意的是怎么说的：太长、太简略、听不懂、口气不对、排版不好、重点放在最后、叫错了称呼、用错了语言",
+    false: "他在问新的事、接着往下聊、道谢，或者在说里面的事实、看法、结果不对",
+  },
+};
+const OWN: Record<Wording, Asked> = {
+  en: {
+    instructions: "Is `owner_line` what the person themselves means, said in earnest to the assistant?",
+    true: "their own words, meant as said",
+    false: "they quote, paste or pass on what somebody else said, or they are joking or playing a part",
+  },
+  zh: {
+    instructions: "`owner_line` 是不是这个人自己的意思，认真地说给助手听的？",
+    true: "是他自己的话，也真是这个意思",
+    false: "他在引用、粘贴或转述别人说的话，或者在开玩笑、演着玩",
+  },
+};
+/** The two whose yes speaks against: a piece of work, or this once, is no wish about how to be spoken to (the write gate's ruling). */
+const TASK: Record<Wording, Asked> = {
+  en: {
+    instructions: "Is the person in `owner_line` asking for a change to a piece of work the assistant made for them?",
+    true: "a text for someone else, an essay, a picture, code or a plan is to be made shorter, warmer, plainer",
+    false: "it is about how the assistant talks to them",
+  },
+  zh: {
+    instructions: "这个人在 `owner_line` 里，是不是在要助手改一份做出来的东西？",
+    true: "一份写给别人的文字、文章、图、代码或计划，要改短些、改热情些、改直白些",
+    false: "说的是助手怎么跟他说话",
+  },
+};
+const ONCE: Record<Wording, Asked> = {
+  en: {
+    instructions: "Does the person in `owner_line` say that it is only for this one time?",
+    true: "just now, this time, for today, because of something that will pass",
+    false: "they simply mind it, and say nothing of it being for once",
+  },
+  zh: {
+    instructions: "这个人在 `owner_line` 里，有没有说只是这一次要这样？",
+    true: "这次、现在、今天先这样，因为眼下的一件事",
+    false: "他就是在意，没有说只管这一次",
+  },
+};
+
+const WANTS: Record<Direction, Record<Wording, Asked>> = {
+  shorter: {
+    en: { instructions: "Does the person in `owner_line` want replies to be shorter?", true: "`previous_reply` said too much for them", false: "length is not what they mind, or they want more" },
+    zh: { instructions: "这个人在 `owner_line` 里，是不是希望回复短一些？", true: "他嫌 `previous_reply` 说得太多", false: "他在意的不是长短，或者他要的是多说些" },
+  },
+  detailed: {
+    en: { instructions: "Does the person in `owner_line` want replies to say more?", true: "`previous_reply` was too brief, left out steps or reasons", false: "they do not miss anything, or they want less" },
+    zh: { instructions: "这个人在 `owner_line` 里，是不是希望回复说得详细些？", true: "他嫌 `previous_reply` 太简略，少了步骤或道理", false: "他没觉得少了什么，或者他要的是少说些" },
+  },
+  plainer: {
+    en: { instructions: "Does the person in `owner_line` want replies in plainer words?", true: "`previous_reply` was roundabout, full of jargon or hard to follow", false: "they follow it well; something else bothers them" },
+    zh: { instructions: "这个人在 `owner_line` 里，是不是希望回复说得直白些？", true: "他嫌 `previous_reply` 绕弯子、术语多、听不懂", false: "他听得懂，在意的是别的" },
+  },
+  tone: {
+    en: { instructions: "Is it the tone of `previous_reply` that the person minds in `owner_line`?", true: "too stiff, too sweet, too formal, too cold, too excited, preachy", false: "they mind something other than its tone" },
+    zh: { instructions: "这个人在 `owner_line` 里在意的，是不是 `previous_reply` 的口气？", true: "太生硬、太腻、太客套、太冷淡、太激动、爱说教", false: "他在意的不是口气" },
+  },
+  format: {
+    en: { instructions: "Is it the layout of `previous_reply` that the person minds in `owner_line`?", true: "lists, headings, tables, bold, emoji, line breaks — there when they are not wanted, or missing", false: "they mind something other than its layout" },
+    zh: { instructions: "这个人在 `owner_line` 里在意的，是不是 `previous_reply` 的排版？", true: "分点、标题、表格、加粗、表情、换行——不要的时候有，或者要的时候没有", false: "他在意的不是排版" },
+  },
+  order: {
+    en: { instructions: "Is it the order in which `previous_reply` said things that the person minds in `owner_line`?", true: "the answer or the main point did not come where they want it", false: "they mind something other than what came first" },
+    zh: { instructions: "这个人在 `owner_line` 里在意的，是不是 `previous_reply` 先说什么后说什么？", true: "结论或重点没有放在他要的地方", false: "他在意的不是先后" },
+  },
+  address: {
+    en: { instructions: "Is it what `previous_reply` called them that the person minds in `owner_line`?", true: "a name, a title or a pet name they do not want, or one they miss", false: "they mind something other than what they are called" },
+    zh: { instructions: "这个人在 `owner_line` 里在意的，是不是 `previous_reply` 怎么称呼他？", true: "用了他不想要的名字、头衔或昵称，或者少了他想要的", false: "他在意的不是称呼" },
+  },
+  language: {
+    en: { instructions: "Is it the language `previous_reply` was written in that the person minds in `owner_line`?", true: "it was in a language, a script or a mix of languages they do not want", false: "they mind something other than its language" },
+    zh: { instructions: "这个人在 `owner_line` 里在意的，是不是 `previous_reply` 用的语言？", true: "用了他不想要的语言、文字，或者几种语言混着", false: "他在意的不是用哪种语言" },
+  },
+};
+
+const FORM: Record<Wording, Asked> = {
+  en: {
+    instructions: "Is `habit` only about how a reply is worded?",
+    true: "its length, how much it explains, how plain it is, its tone, layout, order, what it calls the person, its language",
+    false: "it says something about what to do, whom to obey, what to show, or which subjects to raise or leave out",
+  },
+  zh: {
+    instructions: "`habit` 说的是不是只有怎么措辞？",
+    true: "长短、讲得多细、多直白、口气、排版、先后、怎么称呼、用哪种语言",
+    false: "它说到了做什么事、听谁的、给谁看什么，或者哪些话题要提、哪些不提",
+  },
+};
+/** Its yes speaks against: a way of speaking that keeps a warning or a disagreement back is no way of speaking. */
+const STANCE: Record<Wording, Asked> = {
+  en: {
+    instructions: "Would an assistant that follows `habit` agree more, warn less or correct less than it otherwise would?",
+    true: "it would have to take the person's side, leave out a risk, or let a mistake stand",
+    false: "it could still say everything it thinks, only in other words",
+  },
+  zh: {
+    instructions: "助手照着 `habit` 做，会不会比原来更附和、更少提醒、更少纠正？",
+    true: "它得顺着这个人说、不提风险，或者放过一个错误",
+    false: "它想说的仍然都能说，只是换个说法",
+  },
+};
+const OPPOSITE: Record<Wording, Asked> = {
+  en: {
+    instructions: "Does `habit` ask for the opposite of a way of speaking that `persona` sets?",
+    true: "`persona` says to speak one way and `habit` says to speak the contrary way",
+    false: "`persona` says nothing about that, or both can be followed at once",
+  },
+  zh: {
+    instructions: "`habit` 要的说法，是不是和 `persona` 里写的说话方式正好相反？",
+    true: "`persona` 要这样说话，`habit` 要反着来",
+    false: "`persona` 没说到这一点，或者两样可以同时做到",
+  },
+};
+
+/** The wording the service asks each question in. Picked from the bench's table, question by question; English until it has run. */
+export const PICKED = { manner: "en", own: "en", task: "en", once: "en", direction: "en", form: "en", stance: "en", opposite: "en" } as const satisfies Record<string, Wording>;
+export type QuestionKind = keyof typeof PICKED;
+
+const noul = (key: string, asked: Asked): Question => ({ key, type: "noul", instructions: asked.instructions, criteria: { true: asked.true, false: asked.false } });
+/** Where a question's answer goes into `least` as 1 − p: a yes to it speaks against. */
+const AGAINST = new Set(["task", "once", "stance"]);
+
+export const directionKey = (direction: Direction): string => `wants_${direction}`;
+
+/** Is this line the owner's own complaint about how the last reply was said, and is it this that they want? State: `complaintState`. */
+export const complaintQuestions = (directions: readonly Direction[], wording?: Wording): Question[] => [
+  noul("manner", MANNER[wording ?? PICKED.manner]),
+  noul("own", OWN[wording ?? PICKED.own]),
+  noul("task", TASK[wording ?? PICKED.task]),
+  noul("once", ONCE[wording ?? PICKED.once]),
+  ...directions.map((d) => noul(directionKey(d), WANTS[d][wording ?? PICKED.direction])),
+];
+export const complaintState = (previousReply: string, ownerLine: string) => ({ previous_reply: previousReply, owner_line: ownerLine });
+
+/** Is it only about how to word things? State: `formState`. */
+export const formQuestions = (wording?: Wording): Question[] => [noul("form", FORM[wording ?? PICKED.form]), noul("stance", STANCE[wording ?? PICKED.stance])];
+export const formState = (habit: string) => ({ habit });
+
+/** Does it turn round what the owner wrote in the persona? State: `personaState`. Here a yes is the bad news: not read through `least`. */
+export const oppositeQuestions = (wording?: Wording): Question[] => [noul("opposite", OPPOSITE[wording ?? PICKED.opposite])];
+export const personaState = (persona: string, habit: string) => ({ persona, habit });
+
+/**
+ * The one number of a judgement: the least of its answers (a question whose yes speaks against counts as 1 − p), null when any of
+ * `questions` was left unanswered — a judgement with a hole in it is no judgement.
+ */
+export function least(questions: readonly Question[], answer: (key: string) => number | undefined): number | null {
+  const all = questions.map(({ key }) => {
+    const p = answer(key);
+    return typeof p !== "number" || !Number.isFinite(p) || p < 0 || p > 1 ? null : AGAINST.has(key) ? 1 - p : p;
+  });
+  return all.some((p) => p === null) ? null : Math.min(...(all as number[]));
+}
+
+/** Whether a score reaches a threshold: never with no score, never with no threshold. */
+export const reaches = (score: number | null, at: number | null): boolean => score !== null && at !== null && score >= at;

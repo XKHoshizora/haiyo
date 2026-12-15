@@ -42,6 +42,8 @@
 
 ### 第 1 片：怎么跟你说话
 
+> 已做，比下面写的简单：见文末 [Slice 1 as built, 2026-12-16](#slice-1-as-built-2026-12-16)。两处不一样的地方以那一节为准。
+
 **放哪**：新表 `agent_lessons(id, agent_id → principals cascade, owner_id → principals cascade, shelf('style'|'bond'|'story'|'way'), text, direction, status('watching'|'active'), persona_conflict, created_at, activated_at, cause_message_id → messages set null, used_message_id → messages set null)` 和 `lesson_evidence(lesson_id → agent_lessons cascade, message_id → messages cascade, day, kind('complaint'|'chip'|'seen'), direction, score)`。证据只有指针，没有文字。
 
 **任务 T1.1（裁定 2）：带不出去，靠结构。** 读 `agent_lessons` 给模型的只有一个函数 `lessonsFor(agent, place)`（`src/memory/lessons.ts`），只在 `place === "own"`、记忆开着、不是托办也不是问候的运行里返回内容，其余返回空。`notesFor`（`store.ts:149`）、`socialNotes`（`passage.ts:40`）、托办的选笔记（`errands/notes.ts:92-125`、`guard.ts:120`）、画图读保险箱（`agents/tools/image.ts:114`）、朋友聊天都只查 `owner_notes` / `agent_notes`，不改一行，也就读不到。测试 `tests/lessons-places.test.ts`：种一条带特殊字样的习惯，群回复、社交回复、Agent 之间、托办的开场和每一步、朋友聊天、画图的提示词里都搜不到；再加一条源码检查：`agent_lessons` 这个表名只出现在 `src/memory/lessons.ts`、`learned.ts`、`routes.ts` 和迁移里。
@@ -122,6 +124,34 @@
 3. **看得见的进步是假的。** 对策：只数真学到的；「用上了」有程序核对和 0.9 的门槛；量不到就不显示。
 4. **额度不够，功能悄悄不工作。** 对策：T0.0 先量；按每位 Agent 估；必要时调那一个数。
 5. **小憩的提示词越加越重，原来校准过的记忆质量下降。** 对策：每加一种操作都重跑 60 段校准，不低于 56 才合并；群里的提示词一个字不加。
+
+## Slice 1 as built, 2026-12-16
+
+Re-read against today's code. Since revision 2 the write gate refuses a verdict on one result as a note, so a bare 「太长了」 now goes nowhere; that is exactly what this slice picks up. 「以后短一点」 is still a note at once, as before.
+
+**The rule, whole.** In the owner's own chat the review names the owner's line that complains of how the reply before it was said, and the wish in one short sentence. Complained of on **two different days**: the Agent speaks so. The opposite complained of **twice since**: taken back. What turns the persona round, and anything while 先问我再记 is on, never starts by itself: the owner's 「对，就这样」 starts it.
+
+**Stays.** Only the owner's own chat teaches it, and only a reply there is given it. A table of its own that one file names; that file gives a model one thing, a column of the statement that already reads the Agent's own notes (no statement more). The decision model judges, code counts. Thresholds null until measured: a null concludes nothing, the line keeps its score and counts once there is one. `off | observe | on`.
+
+**Dropped, and why nothing is lost.**
+
+| Was | Now |
+|---|---|
+| `agent_lessons` with shelves, status, direction, persona flag, two message pointers | `agent_manners`: kind, wish, what it is against, `active_since` (null: only noticed). The other shelves are other slices |
+| evidence with day, kind, direction | a pointer and a score. The day is the message's own time, read in **the owner's** zone (two complaints of one evening are one day, wherever the site is); there is one kind of evidence since the button is gone |
+| Q4, "the same habit?" | the review is shown what was noticed and points at it; "shorter", "more detailed", "plainer" each mean one thing, so the same kind is the same wish |
+| two long questions (Q1, Qd), five thresholds | small ones a person answers at a glance, over one state; a judgement is the least of its answers. Three thresholds |
+| `MEMORY.roomLessons`, a full room, a notice to tidy it | none. It is measured with the notes and they make room for it; a person complains of a few things, not of a hundred |
+| notices in the chat for learned and taken back, 可恢复, the two bubbles side by side | the Agent's page: what it speaks by (撤销), what it only noticed (对，就这样 / 不是), each with the owner's own words |
+| no greeting | a greeting in the own chat is the same Agent speaking to the same person |
+
+**Added.** A question whether following the wish would make the Agent agree more, warn less or correct less: such a one is not kept at all. A piece of work (「这篇写短点」) and "just this once" are no complaint, as the write gate rules for notes. The questions may use half of a day's checks, as every question that may go unasked.
+
+**Not built here.** Mentioning it in passing in the next chat. Slice 0's line is written ahead and stays off; when it is redone as a fact given to the next reply, `active_since` is what it needs.
+
+**Known cost of observing.** The review's request gains about 450 tokens whenever a line of the owner's answers a reply, in observation too, because the review is what notices. So the review's own bench runs first, with and without (`--no-manners`).
+
+**Order of measuring.** (1) `calibrate-memory.mjs --mode review`, then `--no-manners`: no window lost. (2) `calibrate-manners.mjs --measure reaction`, `form`, `persona`: pick the wording, freeze the threshold, then each `--heldout` once. (3) Set `mannerAt`, stay on `observe`, read `manner_*` for two weeks: `taken_back` against `learned`. (4) `--probe --at <form>`. (5) `on`. After that: `manner_again` should be rare, `manner_undone` rarer.
 
 ## Revision 2 — each attack item → accepted / rejected
 

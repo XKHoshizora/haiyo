@@ -107,6 +107,39 @@ describe("最近学到的", () => {
     expect(strip()).toBeNull();
   });
 
+  it("怎么跟你说话: what the Agent speaks by with 撤销, what it only noticed with its two answers, each with my own words; also when nothing else was learned", async () => {
+    const manner = (id, text, said) => ({ id, text, at: at(12), said });
+    let manners = { active: [manner("m1", "回答短一点，先说结论", ["太长了", "又这么长"])], watching: [manner("m2", "不要客套", ["别那么客气"]), manner("m3", "少用感叹号", [])] };
+    const svc = service([], {
+      getAgentLearned: vi.fn(async () => ({ items: [], week: 0, keepDays: 30, manners: structuredClone(manners) })),
+      confirmManner: vi.fn(async (_agent, id) => {
+        manners = { active: [...manners.active, ...manners.watching.filter((m) => m.id === id)], watching: manners.watching.filter((m) => m.id !== id) };
+        return { ok: true };
+      }),
+      forgetManner: vi.fn(async (_agent, id) => {
+        manners = { active: manners.active.filter((m) => m.id !== id), watching: manners.watching.filter((m) => m.id !== id) };
+        return { ok: true };
+      }),
+    });
+    await openPalace(svc);
+    const list = (title) => [...(strip().querySelector(`ul[aria-label="${title}"]`)?.querySelectorAll(".memory-text") ?? [])].map((p) => p.textContent);
+    const [speaks, noticed] = ["怎么跟你说话", "小助手留意到了，还没照着做"];
+    expect([list(speaks), list(noticed)]).toEqual([["回答短一点，先说结论"], ["不要客套", "少用感叹号"]]);
+    expect(rowWith("回答短一点").querySelector(".memory-source").textContent).toBe("你说过「太长了」「又这么长」");
+    expect(rowWith("少用感叹号").querySelector(".memory-source")).toBeNull();
+    expect(within(rowWith("不要客套")).getAllByRole("button").map((b) => b.textContent)).toEqual(["对，就这样", "不是"]);
+    // With no note learned lately there is nothing to say of days.
+    expect(strip().textContent).not.toMatch(/最近 30 天|它/);
+
+    await click(within(rowWith("不要客套")).getByRole("button", { name: "对，就这样" }));
+    expect(svc.api.confirmManner).toHaveBeenCalledWith(AG1, "m2");
+    expect([list(speaks), list(noticed)]).toEqual([["回答短一点，先说结论", "不要客套"], ["少用感叹号"]]);
+    await click(within(rowWith("少用感叹号")).getByRole("button", { name: "不是" }));
+    await click(within(rowWith("回答短一点")).getByRole("button", { name: "撤销" }));
+    expect(svc.api.forgetManner.mock.calls).toEqual([[AG1, "m3"], [AG1, "m1"]]);
+    expect([list(speaks), list(noticed)]).toEqual([["不要客套"], []]);
+  });
+
   it("a 撤销 the service refuses says why on the row, and the list is read again", async () => {
     const svc = service([item("n1", "不吃香菜")], { undoMemoryChange: vi.fn(async () => { throw apiError(409, "stale_change"); }) });
     await openPalace(svc);
