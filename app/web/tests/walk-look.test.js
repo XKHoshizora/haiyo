@@ -23,11 +23,11 @@ describe("a block of code without a hover", () => {
   it("shows 复制 in a strip of its own above the code, never over the end of the first line, with a 44px reach", () => {
     const touch = (selector) => at(selector, "(hover: none)");
     expect(touch(".md-copy").opacity).toBe("1");
-    expect(touch(".md-code:has(> .md-copy) > pre")["padding-top"]).toBe("38px");
-    // The strip is taller than the button and its offset: the code starts under it.
-    const button = at(".md-copy", null);
-    expect(parseFloat(button.top) + parseFloat(button.height)).toBeLessThan(38);
+    const strip = parseFloat(touch(".md-code:has(> .md-copy) > pre")["padding-top"]);
     expect(touch(".md-copy::after")).toMatchObject({ content: '""', position: "absolute", inset: "-9px -6px" });
+    // The code starts under the button and under its ring too (the ring reaches 9px below the button): no tap on the first line is 复制's.
+    const button = at(".md-copy", null);
+    expect(parseFloat(button.top) + parseFloat(button.height) + 9).toBeLessThan(strip);
     expect(parseFloat(button.height) + 18).toBeGreaterThanOrEqual(44);
   });
 
@@ -72,6 +72,8 @@ describe("what a finger presses on a touch screen or a narrow page", () => {
     expect(drawn).toBe(30);
     const ring = at(".composer-tools > .icon-btn::after", TOUCH);
     expect(ring).toMatchObject({ content: '""', position: "absolute", inset: "-7px" });
+    // Its lower edge passes over the strip that resizes the box: the ring is above the strip, so a tap there is the tool's, not nothing.
+    expect(Number(ring["z-index"])).toBeGreaterThan(Number(at(".composer-resize", null)["z-index"]));
     expect(drawn + 14).toBe(44);
     expect(at(".composer-tools", TOUCH).gap).toBe("14px");
     expect(at(".composer-tools > .icon-btn", TOUCH).position).toBe("relative");
@@ -97,11 +99,13 @@ describe("what a finger presses on a touch screen or a narrow page", () => {
     for (const selector of [".errand-counter::before", ".errand-foot .text-link::after", ".errand-line .text-link::after"]) expect(ring(selector)["min-height"], selector).toBe("44px");
   });
 
-  it("makes a page's 返回, a dialog's, the details panel's and a notice's × and a row's buttons 44px", () => {
+  it("makes a page's 返回, a dialog's, the details panel's and a notice's × and the buttons of the rows meant (members, blocks, a request) 44px", () => {
     expect(at(".back", TOUCH)["min-height"]).toBe("44px");
     expect(at(".modal-head .icon-btn", TOUCH)).toMatchObject({ width: "44px", height: "44px" });
     expect(at(".side-head .icon-btn", TOUCH)).toMatchObject({ width: "44px", height: "44px" });
     expect(at(".notice-actions > .icon-btn", TOUCH)).toMatchObject({ width: "44px", height: "44px" });
-    expect(at(".member-actions .btn", TOUCH)["min-height"]).toBe("44px");
+    expect(at(":is(.blocks-rows, .people-rows, .rel-rows) .member-actions .btn", TOUCH)["min-height"]).toBe("44px");
+    // (Not every row's: the provider page's, the look field's and the sync list's keep their sizes.)
+    expect(rules.some((r) => r.conditions.includes(TOUCH) && r.selectors.includes(".member-actions .btn"))).toBe(false);
   });
 });

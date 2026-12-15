@@ -1133,7 +1133,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
    reach for the finger (an invisible ring: the strip keeps its size). */
 @media (hover: none) {
   .md-copy { opacity: 1; }
-  .md-code:has(> .md-copy) > pre { padding-top: 38px; }
+  .md-code:has(> .md-copy) > pre { padding-top: 42px; }
   .md-copy::after { content: ""; position: absolute; inset: -9px -6px; }
 }
 .md-table { max-width: 100%; overflow-x: auto; }
@@ -1241,6 +1241,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 /* The whole name's width, as a row of no height: a bubble shrink-wraps the card, and sized from the cut name it showed, each cut narrowed the card and the
    next cut was shorter still, down to the size line's width. The card takes its width from the whole name (up to its max-width) and the cut is made in
    that. Generated content, never seen: no second copy of the name in the page, nothing for a screen reader. */
+/* (It relies on the card's own max-width, min(360px, 100%): the whole name never widens the card past that, nor past its bubble.) */
 .file-card-text::after { content: attr(data-name); display: block; height: 0; overflow: hidden; visibility: hidden; white-space: pre; font-weight: 700; }
 /* The name's middle goes with "…" and its end (the extension) stays. */
 .file-name { display: flex; min-width: 0; max-width: 100%; }
@@ -1294,11 +1295,12 @@ html[data-kbd="3"] .composer { flex-shrink: 1; min-height: 0; overflow-y: auto; 
 .composer-tools { display: flex; align-items: center; gap: 6px; min-height: 30px; }
 .composer-tools > .icon-btn, .composer-tools .menu-anchor > .icon-btn { width: 30px; height: 30px; }
 /* On a touch screen (or a narrow page) the tools keep their drawn 30px but reach 44px: an invisible ring each, and 14px between them so that the
-   rings meet without overlapping. (The box below is later in the page and positioned: where a ring passes over its edge, the box takes the press.) */
+   rings meet without overlapping. A ring's lower edge passes over the strip that resizes the box (`.composer-resize`, z-index 5, the box's top
+   edge), where a tap did nothing: the ring is above it (z-index 6), so a tap there is the tool's; the strip keeps the rest of its length. */
 @media (pointer: coarse), (max-width: 480px) {
   .composer-tools { gap: 14px; }
   .composer-tools > .icon-btn, .composer-tools .menu-anchor > .icon-btn { position: relative; }
-  .composer-tools > .icon-btn::after, .composer-tools .menu-anchor > .icon-btn::after { content: ""; position: absolute; inset: -7px; }
+  .composer-tools > .icon-btn::after, .composer-tools .menu-anchor > .icon-btn::after { content: ""; position: absolute; inset: -7px; z-index: 6; }
 }
 .composer-row { display: flex; gap: 10px; align-items: flex-end; margin-top: 3px; }
 .composer-input { position: relative; flex: 1; min-width: 0; }
@@ -1944,4 +1946,4 @@ button.viewer-original-btn { background: none; }
 .group-picture .avatar-fallback img { border-radius: 50%; }
 
 /* A touch screen or a narrow one: the buttons of a dialog's foot, of a panel's action stack, of a notice, of the persona card and of the blocks page's rows, and a dialog form's own button (the add dialog's 查找), are 44px targets (shared; first asked by Agent social's screens). */
-@media (pointer: coarse), (max-width: 480px) { .modal-foot .btn, .stack-actions .btn, .notice .btn, .modal-body form > .btn, .persona-card .card-actions .btn, .member-actions .btn { min-height: 44px; } }
+@media (pointer: coarse), (max-width: 480px) { .modal-foot .btn, .stack-actions .btn, .notice .btn, .modal-body form > .btn, .persona-card .card-actions .btn, :is(.blocks-rows, .people-rows, .rel-rows) .member-actions .btn { min-height: 44px; } }

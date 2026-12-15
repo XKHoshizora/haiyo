@@ -36,7 +36,7 @@ function Members({ conv }) {
   return (
     <>
       <h3>群成员</h3>
-      <ul className="member-rows">
+      <ul className="member-rows people-rows">
         {ordered.map(({ id, isCreator }) => {
           const about = aboutOf(state, id);
           // The creator may remove anyone else; an Agent's owner may take their own Agent out.

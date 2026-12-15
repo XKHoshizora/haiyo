@@ -185,7 +185,7 @@ export function AddMemberModal({ conv, onClose }) {
       <SearchField value={query} onChange={setQuery} label={friendsOnly ? "搜索好友" : "搜索好友或我的 Agent"} />
       {offered.length === 0 && agents.length === 0 && <p className="muted">{friendsOnly ? "没有可以添加的旁观好友。" : "没有可以添加的好友或 Agent：你的好友都已在群里，或与你有拉黑关系，你的 Agent 也都已在群里。"}</p>}
       {offered.length + agents.length > 0 && shown.length + shownAgents.length === 0 && <p className="muted">{friendsOnly ? "没有找到匹配的好友。" : "没有找到匹配的好友或 Agent。"}</p>}
-      <ul className="member-rows" aria-label="可添加的好友">
+      <ul className="member-rows people-rows" aria-label="可添加的好友">
         {shown.map((id) => (
           <li key={id}>
             <Avatar id={id} size={40} />
@@ -200,7 +200,7 @@ export function AddMemberModal({ conv, onClose }) {
       {shownAgents.length > 0 && (
         <>
           <h3>我的 Agent</h3>
-          <ul className="member-rows" aria-label="可添加的 Agent">
+          <ul className="member-rows people-rows" aria-label="可添加的 Agent">
             {shownAgents.map((a) => (
               <li key={a.id}>
                 <Avatar id={a.id} size={40} />
