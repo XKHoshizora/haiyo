@@ -4,6 +4,7 @@ import { LEFT_GROUP_TITLE } from "../memory/passage.ts";
 import { weight } from "../metering/tokens.ts";
 import { attachmentsSql } from "../messages/model.ts";
 import { postingRun } from "../messages/read.ts";
+import { originOnlySql } from "./origin.ts";
 import { NO_GROUP_TITLE } from "./runtime/prompt.ts";
 import type { AgentRow } from "./store.ts";
 
@@ -63,19 +64,22 @@ const errands = `
 // A friend chat shares its storage type with visits. A group can also hold people. Identify both by the run
 // that actually posted, and count inside the requested interval. The lane alone cannot say who spoke unasked:
 // even an answer to a direct mention in an Agent group travels in the proactive lane. An old unknown cause
-// is evidence of a post but never evidence that nobody asked.
+// there is evidence of a post but never evidence that nobody asked. An ordinary group's volunteer has no
+// revision: the proactive lane records the choice, and its origin survives even a retry on the owner's lane.
+const volunteered = `(c.type = 'group' and r.agent_group_revision is null and (r.lane = 'proactive' or ${originOnlySql("r")}))`;
 const talks = `
   select max(m.created_at) as at, 't.' || c.id as key,
          jsonb_build_object('kind', 'talk', 'room', case when f.id is null then 'group' else 'friend' end,
            'where', case when f.id is null then ${visible.room} else ${visible.name()} end, 'count', count(*),
            'unasked', count(*) filter (where case when f.id is not null then r.opener in ('hello', 'start')
+                                                  when ${volunteered} then true
                                                   else r.group_cause ->> 'why' in ('adds', 'opening') end)) as fact
     from scope s join messages m on m.sender_id = s.agent and m.created_at > s.since and m.created_at < s.until
     join agent_runs r on ${postingRun("m", "r")} and m.client_txn = r.id::text
     join conversations c on c.id = m.conversation_id
     left join agent_friendships f on f.id = r.friendship_id and s.agent in (f.lo_id, f.hi_id)
     left join principals p on p.id = case when f.lo_id = s.agent then f.hi_id else f.lo_id end
-   where m.kind = 'text' and r.errand_id is null and (f.id is not null or r.agent_group_revision is not null)
+   where m.kind = 'text' and r.errand_id is null and (f.id is not null or r.agent_group_revision is not null or ${volunteered})
    group by c.id, f.id, p.id, s.owner, s.own`;
 
 // The joining line is the FIRST visible message of the stay; the leaving line is its last. The actor of the
@@ -150,8 +154,9 @@ const events = (kind?: ActivityKind) => (kind ? queries[kind] : Object.values(qu
 
 /**
  * The owner's existing read carries the latest facts as one more column. It never reads the errand tables:
- * the home row says when a visit might need a look (143). An ack shares
- * that run but not its transaction key, and an interim report can even be the latest text from this sender.
+ * the home row says when a visit might need a look (143). A posted final starts the next interval even when
+ * it answers a confirmation without a call. An ack shares its run but not its transaction key, and an interim
+ * report can even be the latest text from this sender.
  * Use the same projections as the owner's page, narrowing the time window BEFORE counting posted turns.
  */
 export const recentSql = (agent: string, own: string) => `, (
@@ -159,7 +164,7 @@ export const recentSql = (agent: string, own: string) => `, (
     select ${agent}::uuid as agent, $1::uuid as owner, ${own}::uuid as own, 'infinity'::timestamptz as until,
            coalesce((select m.created_at from messages m join agent_runs r on ${postingRun("m", "r")}
                       where m.conversation_id = ${own} and m.sender_id = ${agent} and m.kind = 'text' and m.client_txn = r.id::text
-                        and r.errand_id is null and not r.greets and not r.confirms and r.lane = 'own' and r.triggered_by = 'human'
+                        and r.errand_id is null
                         and (m.body -> 'report') is distinct from 'true'::jsonb
                       order by m.seq desc limit 1), '-infinity') as since
   ), events as (${[talks, groups, made, memory].join("\n union all\n")})

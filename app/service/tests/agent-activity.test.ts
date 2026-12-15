@@ -172,6 +172,42 @@ describe("what an Agent did", () => {
     expect(JSON.stringify(replay).includes("askOwner")).toBe(false);
   });
 
+  it("starts a new interval after the posted answer to a confirmation even though no message called for it", async () => {
+    const { b, y, agent } = await consult();
+    const own = agent.conversationId;
+    await db.query(
+      `with r as (insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, confirms)
+                  values ('reply', $1, $2, $3, 'done', true) returning id)
+       insert into messages (conversation_id, seq, sender_id, kind, body, client_txn)
+       select $1, 10, $2, 'text', '{"text":"ok"}', id::text from r`, [own, y, b.id],
+    );
+    await db.query("update conversations set seq = 10 where id = $1", [own]);
+    gateway.reply("好。");
+    await say(b, own);
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(JSON.stringify(gateway.calls.at(-1)!.messages).includes("askOwner")).toBe(false);
+    expect((await lastReply(own, y)).material).toBe(false);
+  });
+
+  it("counts a posted volunteer in an ordinary group and remembers the origin on an owner retry", async () => {
+    const { b, y } = await visit(false);
+    const id = await room(b.id);
+    for (const [i, lane] of ["proactive", "own"].entries()) {
+      await db.query(
+        `with r as (insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, lane, triggered_by, origin_seq, call_seqs)
+                    values ('reply', $1, $2, $3, 'done', $4, 'human', $5, '{}') returning id)
+         insert into messages (conversation_id, seq, sender_id, kind, body, client_txn)
+         select $1, $5::bigint + 1, $2, 'text', '{}'::jsonb, 'ack:' || id from r
+         union all select $1, $5::bigint + 2, $2, 'text', '{}'::jsonb, id::text from r`, [id, y, b.id, lane, 3 * i + 1],
+      );
+    }
+    const items = (await api(app, b, "GET", page(y))).json.items;
+    expect(items.length).toBe(1);
+    expect(items[0].room).toBe("group");
+    expect(items[0].count).toBe(2);
+    expect(items[0].unasked).toBe(2);
+  });
+
   it("counts only the posted finals of friend chats and Agent groups and reads their causes even on the proactive lane", async () => {
     const { x, y, a, b, s } = await visit();
     const pair = await db.query<{ id: string }>(
