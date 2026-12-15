@@ -8,7 +8,7 @@ import { AuthRoot, useSession } from "../src/auth/AuthRoot.jsx";
 import { titled } from "../src/brand.js";
 import { RETURN_KEY, clearResetToken, takeReturn } from "../src/auth/router.js";
 import { signInLockedText } from "../src/auth/errors.js";
-import { LEGAL_VERSIONS } from "../src/legal/versions.js";
+import { LEGAL_CHANGES, LEGAL_VERSIONS } from "../src/legal/versions.js";
 import { draftKeys, peekDraft, saveDraft } from "../src/data/drafts.js";
 import { StoreProvider, createDataLayer, emptyState } from "../src/data/store.jsx";
 import { SettingsList, SettingsMain } from "../src/pages/Settings.jsx";
@@ -538,9 +538,10 @@ describe("an account asked to accept again (GET /api/me termsAccepted false)", (
     expect(place()).toBe("/chat/00000000-0000-4000-8000-0000000000c1");
   });
 
-  it("names the third-party AI beside the agreement there too", async () => {
+  it("names the third-party AI beside the agreement there too, and says in one line what the new versions changed", async () => {
     await gate();
     expect(screen.getByText(AI_LINE)).toBeTruthy();
+    expect(document.body.textContent).toContain(`服务条款和隐私政策有了新版本：${LEGAL_CHANGES}`);
   });
 
   it("sends nothing until both are ticked; then records them and opens the app", async () => {

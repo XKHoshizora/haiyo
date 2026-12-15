@@ -65,8 +65,8 @@ describe("the documents' versions", () => {
   it("both were raised on 2026-12-16: the texts now say where recordings, pictures, pushes and external Agents' content go, and what others' calls cost", () => {
     // A new use of what people send (an earlier raise: the errands' check, plan W7) and a new cost are things people agree to again
     // (src/legal/versions.js): everyone is asked at their next sign-in while the site requires the terms.
-    expect(LEGAL_VERSIONS.privacy).toBe("2026-12-16.1");
-    expect(LEGAL_VERSIONS.terms).toBe("2026-12-16.1");
+    expect(LEGAL_VERSIONS.privacy).toBe("2026-12-16.2");
+    expect(LEGAL_VERSIONS.terms).toBe("2026-12-16.2");
   });
 });
 
@@ -85,11 +85,11 @@ describe("the texts", () => {
     }
   });
 
-  it("the terms and the privacy policy say 18 in every language; the account deletion line is one marked TODO per language", () => {
+  it("the terms and the privacy policy say 18 in every language; no line is marked TODO any more (deleting an account shipped)", () => {
     for (const lang of LANGS) {
       for (const doc of ["terms", "privacy"]) expect([doc, lang, readFileSync(path.join(TEXTS, `${doc}.${lang}.md`), "utf8").includes("18")]).toEqual([doc, lang, true]);
       const all = DOCS.map((doc) => readFileSync(path.join(TEXTS, `${doc}.${lang}.md`), "utf8")).join("\n");
-      expect([lang, all.match(/\{\{TODO/g)?.length ?? 0]).toEqual([lang, 1]);
+      expect([lang, all.match(/\{\{TODO/g)?.length ?? 0]).toEqual([lang, 0]);
     }
   });
 
@@ -170,6 +170,17 @@ describe("the texts", () => {
     en: ["recordings", "The judgement model:", "External Agents", "picture service", "Apple's push service", "通知里显示什么", "even when they are not in the group", "description of its looks", "excerpts of web search results", "what the Agent did recently", "remark names", "account is disabled"],
     ja: ["録音", "判定モデル：", "外部接続の Agent", "画像生成サービス", "Apple のプッシュ通知サービス", "通知里显示什么", "グループに参加していなくても", "外見の説明", "ウェブ検索の結果の抜粋", "最近したこと", "備考名", "アカウントが停止"],
   };
+  // Deleting an account (accounts/deletion.ts, erase.ts): where, the 14 days, what stays under which name, and that backups follow later.
+  const DELETION = {
+    zh: ["删除整个账号", "14 天内", "已注销用户", "备份", "被举报的人不会知道是谁举报的"],
+    en: ["Deleting your whole account", "within 14 days", "已注销用户", "backups", "The person reported is not told who reported them"],
+    ja: ["アカウント全体の削除", "14 日以内", "已注销用户", "バックアップ", "誰が通報したかが知らされることはありません"],
+  };
+  it.each(LANGS)("the privacy policy and the terms (%s) say how an account is deleted and what stays", (lang) => {
+    const all = privacyText(lang) + readFileSync(path.join(TEXTS, `terms.${lang}.md`), "utf8");
+    for (const term of DELETION[lang]) expect([lang, term, all.includes(term)]).toEqual([lang, term, true]);
+  });
+
   it.each(LANGS)("the privacy policy (%s) says the facts of 2026-12-16", (lang) => {
     const text = privacyText(lang);
     for (const term of NEW_FACTS[lang]) expect([lang, term, text.includes(term)]).toEqual([lang, term, true]);

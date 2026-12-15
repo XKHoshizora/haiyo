@@ -11,6 +11,7 @@ For questions, suggestions or reports, write to support@haiyo.org.
 ## Account and privacy
 
 - Forgot your password: on the sign-in page, choose 忘记密码 (Forgot password).
+- Deleting your account: in 设置 (Settings) → 我的资料 (My profile); signing in within 14 days cancels it.
 - For questions about your data, write from the address you signed up with, so we can tell it is you.
 
 ## Operator
