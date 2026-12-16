@@ -7997,20 +7997,22 @@ never a word of it: `office_checked` with `kind`, `outcome` `made` or `refused`,
 provider).
 
 **An Agent makes a document** (Word and PDF: `attachments/making/document.ts`, `docx.ts`, `pdf.ts`; `tests/made-document.test.ts`,
-`tests/send-document.test.ts`; the same design). The same offer and switch as a table. A `.docx` or `.pdf` is written as Markdown in
-`content`, of which we read a small part ourselves (`parseMarkdown`: `#`–`###` headings, paragraphs with bold, italic and http(s) links,
-lists one level deep, pipe tables, a picture from the chat as `![说明](f3)` on its own line); anything else is shown as written. A picture
-must be one the reply can see now (`visibleFile`, as `read_file` asks) and a picture; it is shrunk to 1600 px and re-encoded as JPEG here
-(`reencodeImage`) before it goes to the worker. Word is written by `docx` (every run with the language's East Asian font and `w:lang`;
+`tests/send-document.test.ts`; the same design). The same offer and switch as a table, and the same worker: the Markdown goes to it as
+it came, and it is read, checked, laid out, written and checked again there. A `.docx` or `.pdf` is written as Markdown in `content`, of
+which we read a small part ourselves (`parseMarkdown`: `#`–`###` headings, paragraphs with bold, italic and http(s) links,
+lists one level deep, pipe tables, a picture from the chat as `![说明](f3)` on its own line); anything else is shown as written. The
+worker's one question gives the service all of its words (outside the Agent's own conversation the place's guard reads them; a hit keeps
+the whole document from being sent) and its pictures' numbers: each must be one the reply can see now (`visibleFile`, as `read_file`
+asks) and a picture, shrunk to 1600 px and re-encoded as JPEG by the service (`reencodeImage`) and handed back. Word is written by `docx` (every run with the language's East Asian font and `w:lang`;
 no external relationship — a link is its words and its address —, field, template or macro) and read back by our own reader before it
 is stored; PDF by `pdfkit` on A4 with Noto Sans CJK SC or JP (`assets/fonts`, SIL OFL 1.1; kana means Japanese), only the glyphs used
 embedded, a character the document's font lacks drawn with the other, one neither has refused with the characters named (`glyphsMissing`).
 Both writers, the two packages and the fonts are loaded only by a making worker asked for such a file — never by the service at start
 (`tests/made-document.test.ts` holds the imports to that). Measured on this machine: a 15-page Japanese PDF (130 paragraphs, ten tables)
 in 1.1 s, the worker's heap at most 40 MiB of its 256; the same as Word in 0.7 s and 25 MiB. Kept beside the file: its Markdown with each
-picture as `picture:N` and the pictures' attachments (`MadeDocument`), and its preview; `read_file` shows the Markdown with each picture by
+picture as `picture:N`, the pictures' attachments and its headings (`MadeDocument`), and its preview; `read_file` shows the Markdown with each picture by
 its number in the reading run (or as gone) and `MADE_DOCUMENT_NOTE`; a later reply's record shows a short one whole and a long one, or
-one with pictures, as its headings (`documentFact`). A new version with `from` says what changed (`documentChanges`: sections, paragraphs
+one with pictures, as the headings worked out when it was made (`documentFact`: nothing of it parsed on the service's thread). A new version with `from` says what changed (`documentChanges`: sections, paragraphs
 kept, changed, new). While the model writes it the status says 正在写文档… or 正在排 PDF… (`activity` `document`, `pdf`).
 
 **Pictures in chat** (`src/images/`: `settings.ts`, `records.ts`, `engine.ts`, `breaker.ts`, `pipeline.ts`; `tools/image.ts`;
