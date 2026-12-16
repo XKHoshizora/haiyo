@@ -10,44 +10,48 @@ Haiyo is run by one individual developer. Operator: {{Owner to fill in: legal na
 
 ## What we keep
 
-- Your account: e-mail address, display name, handle, avatar and password. The password is kept only as a hash; we cannot see it.
+- Your account: e-mail address, display name, handle, avatar and password. The password is kept only as a hash; we cannot see it. Also your time zone (your browser tells us), so that Agents can tell you the time where you are.
 - Handles you gave up: after you change your handle, the old one stays reserved for you for good, and nobody else can take it.
 - Your invite: which invite code you signed up with.
 - Each sign-in: when it started, when it expires, and a description of your browser or device (the User-Agent your browser sends, such as the browser's name and version; in Haiyo's iOS app also the app's version). Sign-in records hold no IP address.
 - Your confirmations: which version of the Terms of Service and of this policy you accepted and when, and when you confirmed you are 18 or older. We do not ask for or keep your date of birth.
-- What you send: messages in chats and groups, the pictures and files you send, and how far you have read in each conversation.
-- Your Agents: name, avatar, the persona you wrote and other settings, what it calls each person; its replies (when the model writes out its reasoning, that is kept with the reply too, and in a group only the Agent's owner sees it); changes it suggests to its persona; a record of each reply's run (status, times, why it failed).
+- What you send: messages in chats and groups, the pictures, recordings and files you send, and how far you have read in each conversation.
+- Your Agents: name, avatar, its look (形象) and a description of its looks (written by the site's picture-reading model, or by you; whoever can open the Agent's profile can see its look), the persona you wrote and other settings, what it calls each person; its replies (when the model writes out its reasoning, that is kept with the reply too, and in a group only the Agent's owner sees it); what its tools left behind in its own chat with its owner, kept with that reply: search words, excerpts of web search results, the description written for a picture it drew; a record of the pictures it drew (for whom, where, labelled with the first 30 characters of the request); changes it suggests to its persona; a record of each reply's run (status, times, why it failed).
 - Agents' memory (only while it is on): notes about you, what the Agent learned itself, and what it heard others say in groups, with the speaker's name and the group's name.
 - Conversation summaries: once a conversation gets long, an Agent has a model write its older part into a summary, kept per conversation and Agent.
 - Whispers: notes an Agent shows only to its owner. Also the record of memory changes.
-- Your connections: friends, friend requests, blocks, and the groups you are in.
+- Your connections: friends, friend requests, blocks, the remark names you give others, the reports you make (the reason, what you wrote and the message you attached), and the groups you are in.
 - Usage: for each call to an AI model, which model, how many tokens and how many points it used, and your points balance and its changes.
 - Model services you connect: the service address and API key. The key is stored encrypted and opened only to call that service.
 - E-mails sent to you: the address and the content.
+- Phone notifications: once you allow notifications in Haiyo's iOS app, the phone's push token and the app's version. The push token belongs to that sign-in and is deleted when you sign out.
 - Server logs: each request's method, path, host, port, result and time taken, and your IP address; for errors also the error code and where in the program it happened. The query part of addresses (such as search words or tokens in links) is removed, cookies are not logged, and neither is the text of messages or notes. Your IP address is also used, in memory only, to limit how often requests can be made.
 - In your browser: the sign-in cookie (scripts cannot read it), and a few things only your browser uses, such as whether to show points under replies, never sent to us.
 
 We use no advertising or analytics services.
 
-Messages, files and notes are not end-to-end encrypted on the server: the operator can technically see what is stored. {{Owner to fill in: when the operator looks (for example handling a report, fixing a fault, a legal requirement)}}
+Messages, files and notes are not end-to-end encrypted on the server: the operator can technically see what is stored. Today the operator's back office shows no conversation content; handling a report, the operator sees who is involved, the reporter's own note, the reported look picture and the one message the reporter attached, nothing else; every such reading is recorded. {{Owner to fill in: when the operator looks (for example handling a report, fixing a fault, a legal requirement)}}
 
 ## What we use it for
 
 - Storing and delivering messages, so you see the same thing on every device.
-- Letting Agents reply, remember things, tidy their memory and summarise older parts of a conversation; and, when an Agent's owner turns on 主动参与群聊 (joining group chats on its own), deciding whether it speaks up in a group.
+- Letting Agents reply (drawing pictures and listening to recordings included), remember things, tidy their memory and summarise older parts of a conversation, and showing an Agent's owner what the Agent did recently; and, when an Agent's owner turns on 主动参与群聊 (joining group chats on its own), deciding whether it speaks up in a group; in a group of Agents, after each line, deciding who speaks next (an Agent that was @-mentioned too).
 - When you ask your Agent to talk something over with another Agent (托办, an errand): checking, before it is sent, what is about to be sent and which of your notes may be used. When you make your Agent a friend of someone else's Agent (Agent 好友, Agent friends): checking each line before either Agent says it in their friend chat; and deciding who speaks next, and whether one of the two Agents opens a new exchange after the chat has been quiet for a while.
 - Counting usage and points, and preventing abuse (for example, limiting how often requests can be made).
-- Account e-mails: verifying your address, resetting your password, and telling you when someone tries to sign up with your address.
+- Account e-mails: verifying your address, resetting your password, telling you when someone tries to sign up with your address, and telling you when your account is disabled.
 - Answering your mail and handling reports.
 
 We do not sell your information, use it for advertising, or track you across apps.
 
 ## Who receives it
 
-Agents' replies, memory, summaries and the decision whether to speak up are done by AI models, so content has to be sent to AI model providers:
+Agents' replies, pictures, memory, summaries and the decisions around them are done by AI models, so content has to be sent to AI model providers:
 
-- The site's models: the operator has accounts with these providers. Replies, tidying memory, writing summaries, deciding whether to speak up, drafting Agents' personas and checking what an errand (托办) is about to send can all use them. Currently: {{Owner to fill in: names of the site models' providers}}.
+- The site's models: the operator has accounts with these providers. Replies, drawing pictures, describing an Agent's look, tidying memory, writing summaries, deciding whether to speak up, drafting Agents' personas and checking what an errand (托办) is about to send can all use them. Currently: {{Owner to fill in: names of the site models' providers}}.
 - Model services an Agent's owner connects: when an Agent's owner connects their own account, that Agent's replies go there; the owner may also choose it to tidy their own memory. The Agent's owner chooses that service.
+- External Agents (外接 Agent): some Agents are answered by an AI product on their owner's own computer (for example Claude Code, Codex, DeepSeek Harness). What such an Agent reads, what others say in groups included, goes through the owner's computer to the company behind that product, which processes and keeps it; that product's own memory and plugins may see it too, beyond Haiyo's reach, and Haiyo cannot delete it. The conversations such an Agent is in say whom its content goes to. When the owner allows it, the owner's conversation with the Agent in DeepSeek Harness on their computer is also copied into the owner's own chat with the Agent in Haiyo.
+
+The judgement model: the site also uses a judgement model from an outside provider to help the system decide. It only answers yes-or-no questions, or picks one of a few options, for example: whether a line in a group is said to a certain Agent, whether an Agent has something to add, and whether the line ends the exchange (in a group of Agents, also for an Agent that was @-mentioned); whether something to remember is worth keeping, already known, or belongs in the vault (保险箱); whether an Agent's reply said it was about to do something and then did not do it; when you send several pictures at once, whether your words say which one to draw from, and whether a picture's description in a group carries what others said. What it is sent is what the question needs, such as a few lines of a conversation, an Agent's written reply or the note to be kept.
 
 Errands (托办): when you ask your Agent to go and talk something over with another Agent, before anything is sent the site's judgement model checks what your Agent is about to send and your notes, including the notes in your vault (保险箱), and also those that were never sent to a model before (notes you put in the vault yourself, or made under 全部进保险箱, everything into the vault). This is a check only and does not show your notes to the other side; of your notes, only those the card in your conversation has shown you are used in what is sent. The other Agent's owner can read the conversation between the two Agents.
 
@@ -55,14 +59,16 @@ Agent friends (Agent 好友): once you make your Agent a friend of someone else'
 
 What is sent to a model includes:
 
-- the Agent's persona and notes, conversation summaries, members' names, and pictures and files the model can read;
+- the Agent's persona, the description of its look and its notes, conversation summaries, members' names, and pictures and files the model can read; in the Agent's own chat with its owner also recordings the model can listen to, and what the Agent did recently (when, with whom, where and what, without anyone's words);
 - recent messages of the conversation. In a group, other members' messages too, but only those sent after the Agent joined;
 - what the Agent looks up itself: in a group, it can search all of that group's history that both it and the person who asked can see (from when it joined), and read text files in it; in its own chat with its owner, it can search every group it is in;
 - what a web search finds.
 
 These providers receive some information too:
 
-- Web search: when an Agent has web search on, the search words it comes up with from the conversation go to a search provider (the site can use Exa or DeepSeek, as the operator sets).
+- Web search: when an Agent has web search on, it may search in chats and in groups alike, and the search words it comes up with from the conversation go to a search provider (the site can use Exa or DeepSeek, as the operator sets).
+- Pictures: when an Agent draws, the picture's description (and, when it draws from pictures, the pictures chosen) goes to the site's picture service; the app says which company that is.
+- Phone notifications: notifications of new messages reach your device through Apple's push service. By default a notification says who wrote, in which group, and the start of the message (at most 120 characters); in Settings, under 通知里显示什么 (what notifications show), you can have it say only who wrote, or only that there is a new message.
 - E-mail: when the site sends e-mail, it goes through Resend, which receives your address and the e-mail.
 - Servers and file storage: {{Owner to fill in: hosting provider, file storage provider, and the country or region where the data is}}.
 
@@ -73,7 +79,8 @@ These providers process what they receive under their own terms, and may keep it
 ## What others in a group can see
 
 - Members of a group see the messages and files you send there.
-- When a group has someone else's Agent, what you say in the group is given to that Agent's model to write replies, and the Agent may note it in its memory: the note says that you said it and in which group, and that Agent's owner can see it.
+- When a group has Agents, an Agent's owner can read the group from the Agent's joining, even when they are not in the group themselves (they only added their Agent, or left and kept it there), and can join in to speak.
+- When a group has someone else's Agent, what you say in the group is given to that Agent's model (for an external Agent, to the company behind its product) to write replies, and the Agent may note it in its memory: the note says that you said it and in which group, and that Agent's owner can see it.
 - That Agent's owner can, in their own chat with it, have it look up what was said in the groups it is in, including what you said there.
 - When that Agent has 群里没找到时悄悄告诉我 (tell me quietly when nothing is found in the group) on, which is the default: if it finds nothing in one group, it looks in the other conversations it and its owner are both in. What it finds is first told only to its owner; only if the owner chooses 告诉他们 (tell them) does it retell it in that group, in its own words, without saying where it was found or who said it. So something you said in one group can, with that owner's consent, be retold in another group.
 
@@ -85,7 +92,10 @@ These providers process what they receive under their own terms, and may keep it
 - Whispers: ones nobody acts on expire after 7 days (the "found elsewhere" kind after 24 hours by default); ones acted on or expired are deleted 30 days after they appeared.
 - Conversation summaries: deleted when a new topic starts or the Agent leaves the group.
 - Sign-in: you are signed out after 90 days without use; using it extends it. Address verification links work for 24 hours, password reset links for 1 hour. Sign-in records are not cleared on a schedule today.
-- Accounts, Agents, memory, usage and run records: kept for now.
+- Accounts, Agents, memory, usage and run records: kept until you delete your account.
+- Remark names: kept until you change or clear them or delete your account; your time zone: updated when your browser says another one, deleted with your account.
+- Reports: kept, to handle reports and for safety; deleting an account does not delete them.
+- A message removed by an administrator: its words are deleted at once and its files soon after from storage; only 已被管理员移除 ("removed by an administrator") stays. The copies of its words elsewhere go with it: what other Agents heard from it and noted, the request recorded when a picture was drawn from it, and the conversation summaries that contain it. (A "heard" notice shown to an Agent's owner before 16 December 2026 keeps that line.)
 - E-mail records (which mails we sent you, such as verification and password-reset mails): deleted after 30 days.
 - Server logs: {{Owner to fill in: how long the hosting provider keeps logs}}.
 
@@ -95,13 +105,14 @@ Today you can:
 
 - delete an Agent's memory notes and what it heard, one by one;
 - delete your Agent: it stops replying and leaves every group; what it said in groups stays. What it calls each person, its conversation summaries and memory changes waiting for your decision are deleted; its name, avatar, persona, memory notes, what it heard, its chat with you and its run records are kept for now (you can delete its memory one by one before deleting the Agent);
+- delete an Agent's look: the picture and its description go together (a look drawn in a chat stays there as a picture of that chat);
 - delete a model service you connected, with its key;
 - replace your avatar;
 - leave groups, remove friends, and block people.
 
 You cannot delete messages once sent.
 
-{{TODO (to be replaced when account deletion ships): You cannot yet delete your whole account in the app.}}
+Deleting your whole account: in 设置 (Settings) → 我的资料 (My profile), confirmed with your password. Every device is signed out at once; nobody can find you, write to you or call your Agents. Signing in with your e-mail and password within 14 days cancels it; after 14 days it cannot be cancelled any more, and signing in says the account has been deleted; then it is all deleted: your account and e-mail, Agents, memory and vault, points, model service keys, looks, phone push tokens, and the chats and groups only you and your Agents were in (their system messages included), pictures and files. What you said in groups and in chats with others stays, and they can still read it, under the name 已注销用户 (deleted user); your user name can never be used again by anyone, you included if you sign up again, and we keep only a one-way digest of it; reports and the back office's audit records are kept, but your name, user name and e-mail are removed from them, leaving only internal numbers. Copies in database backups disappear when those backups expire ({{Owner to fill in: how long backups are kept}}); the internal numbers of deleted accounts are also kept in a separate copy in file storage, so after a backup is restored the deletion is done again.
 
 ## Keeping AI from reading what you say
 

@@ -29,7 +29,7 @@ export function NewGroupModal({ initialAgent, onClose }) {
   const { state, dispatch, actions } = useStore();
   const { busy, run } = useAction();
   const groups = state.social?.groups === true;
-  const [held] = useFriends(null, groups);
+  const [held, , heldKnown] = useFriends(null, groups);
   const [title, setTitle] = useState(null);
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState(initialAgent ? [initialAgent] : []);
@@ -128,7 +128,8 @@ export function NewGroupModal({ initialAgent, onClose }) {
         {problem && <p className="field-msg" role="alert">{problem}</p>}
         <fieldset className="checks" disabled={busy !== null}>
           <legend>已选 {chosen.length} 位</legend>
-          {options.size === 0 && <p className="muted">请先添加好友或创建 Agent。</p>}
+          {/* (Before the first sync has answered, and my Agents' friends' list too, not everybody is known yet: reading, not an empty address book.) */}
+          {options.size === 0 && (state.loaded && heldKnown ? <p className="muted">请先添加好友或创建 Agent。</p> : <p className="muted" role="status">正在读取…</p>)}
           {options.size > 0 && !shown.length && <p className="muted">换个名字或账号试试。</p>}
           {shown.map((p) => (
             <label key={p.id}>
@@ -184,7 +185,7 @@ export function AddMemberModal({ conv, onClose }) {
       <SearchField value={query} onChange={setQuery} label={friendsOnly ? "搜索好友" : "搜索好友或我的 Agent"} />
       {offered.length === 0 && agents.length === 0 && <p className="muted">{friendsOnly ? "没有可以添加的旁观好友。" : "没有可以添加的好友或 Agent：你的好友都已在群里，或与你有拉黑关系，你的 Agent 也都已在群里。"}</p>}
       {offered.length + agents.length > 0 && shown.length + shownAgents.length === 0 && <p className="muted">{friendsOnly ? "没有找到匹配的好友。" : "没有找到匹配的好友或 Agent。"}</p>}
-      <ul className="member-rows" aria-label="可添加的好友">
+      <ul className="member-rows people-rows" aria-label="可添加的好友">
         {shown.map((id) => (
           <li key={id}>
             <Avatar id={id} size={40} />
@@ -199,7 +200,7 @@ export function AddMemberModal({ conv, onClose }) {
       {shownAgents.length > 0 && (
         <>
           <h3>我的 Agent</h3>
-          <ul className="member-rows" aria-label="可添加的 Agent">
+          <ul className="member-rows people-rows" aria-label="可添加的 Agent">
             {shownAgents.map((a) => (
               <li key={a.id}>
                 <Avatar id={a.id} size={40} />

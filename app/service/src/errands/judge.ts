@@ -1,9 +1,9 @@
 import type { FastifyBaseLogger } from "fastify";
 import { siteDay } from "../accounts/store.ts";
-import { judgementsOn, lockJudgementsOn } from "../agents/proactive/decide.ts";
 import type { Config } from "../config.ts";
 import type { Db, Queryable } from "../db.ts";
 import type { Answer, Judge, Question } from "../judge/client.ts";
+import { judgementsOn, lockJudgementsOn } from "../judge/day.ts";
 import { ownerActive } from "../principals/active.ts";
 import type { RouteScores } from "./types.ts";
 
@@ -215,21 +215,6 @@ export async function errandJudgementsOn(q: Queryable, day: string): Promise<num
   return rows[0]!.n;
 }
 
-/**
- * The site's judgements of day `day` and errands' part of them, read in ONE statement (one snapshot): what memory's share is held to
- * (memory/sort.ts). Read in two, an errand's call counted between them would make memory's own count one too low (fix round 1, I-4).
- */
-export async function siteAndErrandJudgementsOn(q: Queryable, day: string): Promise<{ total: number; errands: number; friends: number }> {
-  // (Agent friends' calls are in the site's total too — review #7 — and are no more memory's than errands' are: their part, in the same snapshot.)
-  const { rows } = await q.query<{ total: number; errands: number; friends: number }>(
-    `select coalesce((select calls from judge_usage where day = $1::date), 0)::int as total,
-            coalesce((select sum(calls) from errand_judge_usage where day = $1::date), 0)::int as errands,
-            coalesce((select sum(continue_calls + guard_calls + start_calls) from friend_judge_usage where day = $1::date), 0)::int as friends`,
-    [day],
-  );
-  return rows[0]!;
-}
-
 /** (`disabled`: the owner is a person an operator disabled — 停用账号, B34 review B4 — and nothing is asked for them; no count used up.) */
 export type Refusal = "no_judge" | "owner" | "share" | "site" | "unread" | "disabled";
 
@@ -286,6 +271,34 @@ type Asked = { answers: Map<string, Answer> } | { refused: Refusal } | { failed:
 const COUNTS: ReadonlySet<Refusal> = new Set<Refusal>(["owner", "share", "site"]);
 /** Whether a refusal is a count used up. */
 export const isCountRefusal = (r: Refusal): boolean => COUNTS.has(r);
+
+/**
+ * Where a guard's judge calls are counted (agents/friends/guard.ts `friendGuard`'s `count`): one call reserved for `ownerId` — null when
+ * counted, else what the refusal makes of the line (`no_count` for a count used up, `hit` for anything else: fail closed) — and then the
+ * reserved call made (null: no answer, every item asked a hit).
+ */
+export interface GuardCount {
+  /** What the guard's counters and log lines name: the line it holds back (`line`, words only) and its metrics. */
+  log: { metric: string; capped: string; line: string };
+  reserve(ownerId: string): Promise<"hit" | "no_count" | null>;
+  ask(ownerId: string, state: string, questions: readonly Question[]): Promise<ReadonlyMap<string, Answer> | null>;
+}
+
+/**
+ * The no-release guard's calls counted on the errands' own allowance (`reveals`' bucket): for a line of an errand's that the guard holds
+ * back — Y's answer carrying the words its owner B gave it privately (agents/port-impl.ts) — so that a day of B's friend chats used up
+ * never stops B's answer, nor the errands' day a friend chat.
+ */
+export function errandGuardCount(deps: ErrandJudgeDeps): GuardCount {
+  return {
+    log: { metric: "errand_answer_guard", capped: "errand_answer_reveals_capped", line: "an errand answer carrying its owner's words" },
+    reserve: async (ownerId) => {
+      const refusal = await reserveCalls(deps, ownerId, 1, "reveals");
+      return refusal === null ? null : isCountRefusal(refusal) ? "no_count" : "hit";
+    },
+    ask: (ownerId, state, questions) => askErrandJudge(deps, ownerId, state, questions, "reveals", true),
+  };
+}
 
 /**
  * `n` errand calls of owner `ownerId` for `which`, reserved before any is sent: null when reserved (each call is then made with

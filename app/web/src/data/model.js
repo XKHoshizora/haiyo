@@ -184,6 +184,16 @@ export function applyWaiting(state, agentId) {
   return { ...state, waiting: { ...waiting, [agentId]: (waiting[agentId] ?? 0) + 1 } };
 }
 
+/**
+ * The timers of a conversation changed (the service's `timers` push: set, moved on, stopped): counted per conversation and in all
+ * (`*`), so the line under an answer (pages/Timers.jsx) and an Agent's page read them again. Nothing of a timer comes with it.
+ */
+export function applyTimers(state, conversationId) {
+  if (typeof conversationId !== "string" || conversationId === "") return state;
+  const timers = state.timers ?? {};
+  return { ...state, timers: { ...timers, [conversationId]: (timers[conversationId] ?? 0) + 1, "*": (timers["*"] ?? 0) + 1 } };
+}
+
 /** Which of my stays in a conversation this is; changes whenever I leave it (or am found to have left). */
 export const stayOf = (state, conversationId) => state.stays[conversationId] ?? 0;
 
@@ -1853,7 +1863,9 @@ function chargedCopy(state, conv, wire) {
   // (An errand's card, its vault card and B's card are pushed again at every change of their state, plan X17.)
   // (My message whose 留言 receipts changed — a waiting line turned into its expiry, or gone once answered — is pushed again to me, the one
   // reader they are for, carrying the whole current `receipts`, `[]` included: external Agents, W1 carried K2.)
-  const again = kept?.via !== undefined || REPUBLISHED.has(kept?.system?.event) || Array.isArray(kept?.refused) || Array.isArray(kept?.receipts);
+  // (A message an operator removed is pushed again to everyone who reads it, `removed`: the copy held loses its words at once.)
+  const again =
+    kept?.via !== undefined || REPUBLISHED.has(kept?.system?.event) || Array.isArray(kept?.refused) || Array.isArray(kept?.receipts) || kept?.removed === true;
   return again ? applyMessageUpdate(state, kept) : state;
 }
 
@@ -1872,6 +1884,38 @@ export function applyMessageUpdate(state, wire) {
   let next = state;
   if (list !== held) next = { ...next, messages: { ...next.messages, [id]: list } };
   if (win && shown !== win.messages) next = { ...next, windows: { ...next.windows, [id]: { ...win, messages: shown } } };
+  return next;
+}
+
+/**
+ * A message an operator removed (the service's `removed` push, after `message.hide`): the copy held — and a detached window's — keeps its
+ * place and its sender but nothing of what it said (`removed`, read as 已被管理员移除), and a quote of it in another message held reads as
+ * one I cannot see. Whatever was delivered before: the words leave this client too.
+ */
+export function applyRemoved(state, conversationId, seq) {
+  if (!state.conversations[conversationId] || !Number.isSafeInteger(seq)) return state;
+  const strip = (list) => {
+    let changed = false;
+    const next = list.map((m) => {
+      if (m.seq === seq && !m.removed) {
+        changed = true;
+        return { conversationId: m.conversationId, seq: m.seq, senderId: m.senderId, kind: m.kind === "system" ? "system" : "text", text: "", createdAt: m.createdAt, removed: true };
+      }
+      if (m.replyTo?.seq === seq && m.replyTo.visible) {
+        changed = true;
+        return { ...m, replyTo: { seq, visible: false } };
+      }
+      return m;
+    });
+    return changed ? next : list;
+  };
+  const held = state.messages[conversationId] ?? [];
+  const list = strip(held);
+  const win = state.windows?.[conversationId];
+  const shown = win ? strip(win.messages) : null;
+  let next = state;
+  if (list !== held) next = { ...next, messages: { ...next.messages, [conversationId]: list } };
+  if (win && shown !== win.messages) next = { ...next, windows: { ...next.windows, [conversationId]: { ...win, messages: shown } } };
   return next;
 }
 
@@ -2092,6 +2136,9 @@ export function applyRun(state, conversationId, run, { ordered = true, since, ac
     next.activity = prev.activity;
     if (prev.progress !== undefined) next.progress = prev.progress;
   }
+  // A run known only from an answer (a page loaded, or connected again, while it draws): no push of this connection said it draws, so
+  // the answer does (`activity` image: the service reads the run's picture record). Until a push names the run, the latest answer's word.
+  if (!ordered && next?.status === "running" && next.joined && activity === "image") next.activity = "image";
   if (next?.activity === "image" && isProgress(progress)) next.progress = progress;
   // A provisional place lives only on the ordered run. The last committed one stays on the conversation,
   // so a failed attempt, a disconnect or an ordinary tool push cannot erase it. Keep gist out of ACTIVITIES:
@@ -2312,6 +2359,8 @@ function ownerSlot(prev, run, ordered, from, heldReply, activity, progress) {
     slot.activity = prev.activity;
     if (prev.progress !== undefined) slot.progress = prev.progress;
   }
+  // Known only from an answer (`GET …/runs`) while it draws: the answer says so, as `applyRun`'s.
+  if (!ordered && slot.joined && next?.status === "running" && activity === "image") slot.activity = "image";
   if (slot.activity === "image" && progress !== undefined) slot.progress = progress;
   // A reply that draws (`drew`, kept for its run): the page keeps its picture's waiting box by the run (viewmodel `groupRunRow`).
   if (next && ((prev?.drew && prevRun?.id === next.id) || DRAWING.has(slot.activity))) slot.drew = true;
@@ -2323,26 +2372,30 @@ const DRAWING = new Set(["image", "picture", "picture_failed"]);
 
 /**
  * Someone else's Agent's slot after `value` (there is no run id to tell runs apart: a push is the latest word), and what
- * its tool is doing while it is replying (`activity`, a push's). For a reply that draws, what stands for its run: `replyFrom`
- * — the lastSeq when this connection first saw it draw (its reply comes after it) — and `drew`, both kept across its pushes
- * until its reply is held (a later reply starts afresh): the page keeps its picture's waiting box by them (viewmodel
- * `groupRunRow`).
+ * its tool is doing while it is replying (`activity`, a push's; an answer's `image` while it draws). For a reply that draws, what
+ * stands for its run: `replyFrom` — the lastSeq when this connection first saw it draw (its reply comes after it) — and `drew`, both
+ * kept across its pushes and across an answer (a reconnect's `GET …/runs`, which says no more than `replying`) until its reply is
+ * held (a later reply starts afresh): the page keeps its picture's waiting box by them (viewmodel `groupRunRow`).
  */
 function memberSlot(prev, value, ordered, from, heldReply, activity, progress) {
   if (!ordered && prev && !prev.joined && !prev.unknown) return prev;
   const slot = { state: value };
-  if (!ordered) slot.joined = true;
-  else {
+  if (!ordered) {
+    slot.joined = true;
+    if (value === "replying" && activity === "image") slot.activity = "image";
+  } else {
     slot.since = from;
     if (value === "replying" && heldReply(from)) slot.posted = true;
     if (value === "replying" && activity) slot.activity = activity;
     if (slot.activity === "image" && progress !== undefined) slot.progress = progress;
-    if (value === "replying") {
-      const same = prev && !prev.joined && !prev.posted && prev.state === "replying" && typeof prev.replyFrom === "number";
-      if (same && prev.drew) slot.drew = true;
-      if (DRAWING.has(slot.activity)) slot.drew = true;
-      if (slot.drew) slot.replyFrom = same ? prev.replyFrom : from;
-    }
+  }
+  if (value === "replying") {
+    // Still the reply that drew: replying since, and none of the Agent's held after where its drawing was first seen — known from
+    // `posted` while in order with the pushes, from the messages once known only from an answer (`joined`).
+    const same = prev && !prev.posted && prev.state === "replying" && typeof prev.replyFrom === "number" && (!prev.joined || !heldReply(prev.replyFrom));
+    if (same && prev.drew) slot.drew = true;
+    if (DRAWING.has(slot.activity)) slot.drew = true;
+    if (slot.drew) slot.replyFrom = same ? prev.replyFrom : from;
   }
   return slot;
 }

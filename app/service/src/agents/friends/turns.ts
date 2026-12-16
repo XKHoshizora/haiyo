@@ -100,7 +100,7 @@ export async function queueTurn(t: Tx, config: RunLimits & Pick<Config, "friends
 
 /** The same place for a pair and a group. After the conversation, Agent and friendship or group, take the owner's account
  * last. It stays locked through the insert, so two workers cannot each see the other's place as free. The settled share is
- * advisory here: admission reserves the actual cost under that same lock. */
+ * read here as admission reads it again (metering/others.ts `friendSpent`). */
 export async function friendRoom(t: Tx, config: RunLimits & Pick<Config, "friends">, ownerId: string, own = false): Promise<"spent" | "friend_run" | "visitor" | "pace" | null> {
   await lockAccount(t, ownerId);
   const busy = await t.query<{ friend: boolean; visitor: boolean }>(
@@ -141,20 +141,21 @@ export interface ChatLine {
 /**
  * The newest `limit` messages of friend chat `conversationId` that Agent `agentId` can see (THE visibility rule), oldest first: what a
  * turn is given of the chat's history, and nothing else of anything (design §3.1: this pair's history alone — no note, no summary, no
- * other conversation). Notices are not messages; an owner's file is shown as its caption and its names.
+ * other conversation). Notices are not messages; an owner's file is shown as its caption and its names. Nothing at or before seq `after`
+ * either (0: nothing bounds it): a group turn a person's line caused reads what that person can see (port-impl.ts `friendPlan`).
  */
-export async function chatLines(q: Queryable, conversationId: string, agentId: string, limit: number, cause?: number): Promise<ChatLine[]> {
+export async function chatLines(q: Queryable, conversationId: string, agentId: string, limit: number, cause?: number, after = 0): Promise<ChatLine[]> {
   type Row = { seq: string; sender_id: string; agent: boolean; name: string; handle: string; body: MessageBody };
   const visible = `select m.seq::text as seq, m.sender_id, p.kind = 'agent' as agent,
                           p.display_name as name, ${handleOf("p")} as handle, m.body
                      from messages m ${VISIBLE_JOIN} join principals p on p.id = m.sender_id
-                    where m.conversation_id = $2 and m.kind in ('text', 'file')`;
-  const { rows } = await q.query<Row>(`${visible} order by m.seq desc limit $3`, [agentId, conversationId, limit]);
+                    where m.conversation_id = $2 and m.kind in ('text', 'file') and m.seq > $4::bigint`;
+  const { rows } = await q.query<Row>(`${visible} order by m.seq desc limit $3`, [agentId, conversationId, limit, after]);
   // Another speaker may have started a long exchange before this Agent's place came up. Give the
   // question one of the limit's places, still under this stay's visibility rule. Look up that one
   // seq only when needed so the ordinary read can still walk the newest messages and stop at the cap.
   if (cause !== undefined && rows.length === limit && cause < Number(rows.at(-1)?.seq)) {
-    const original = await q.query<Row>(`${visible} and m.seq = $3`, [agentId, conversationId, cause]);
+    const original = await q.query<Row>(`${visible} and m.seq = $3`, [agentId, conversationId, cause, after]);
     if (original.rows[0]) rows[limit - 1] = original.rows[0];
   }
   return rows.reverse().map((r) => {

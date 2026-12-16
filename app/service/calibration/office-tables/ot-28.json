@@ -1,0 +1,99 @@
+{
+  "id": "ot-28",
+  "heldout": true,
+  "lang": "en",
+  "kind": "training_plan",
+  "sources": [
+    {
+      "name": "plan.docx",
+      "kind": "docx",
+      "text": "Couch to 5K, first month\nWeek\tRun\tWalk\tRepeats\n1\t60 sec\t90 sec\t8\n2\t90 sec\t2 min\t6\n3\t3 min\t90 sec\t5\n4\t5 min\t2.5 min\t3"
+    },
+    {
+      "name": "physio",
+      "kind": "chat",
+      "text": "physio: keep week 2 as is but cut the repeats to 5 because of your knee"
+    }
+  ],
+  "ask": "turn this running plan into a spreadsheet with total minutes per session",
+  "then": [
+    "add a week 5: 8 min run, 3 min walk, 2 repeats"
+  ],
+  "expected": {
+    "columns": [
+      "Week",
+      "Run (min)",
+      "Walk (min)",
+      "Repeats",
+      "Total (min)"
+    ],
+    "rows": [
+      {
+        "key": "Week 1",
+        "cells": {
+          "Week": "Week 1",
+          "Run (min)": 1,
+          "Walk (min)": 1.5,
+          "Repeats": 8,
+          "Total (min)": 20
+        }
+      },
+      {
+        "key": "Week 2",
+        "cells": {
+          "Week": "Week 2",
+          "Run (min)": 1.5,
+          "Walk (min)": 2,
+          "Repeats": 5,
+          "Total (min)": 17.5
+        }
+      },
+      {
+        "key": "Week 3",
+        "cells": {
+          "Week": "Week 3",
+          "Run (min)": 3,
+          "Walk (min)": 1.5,
+          "Repeats": 5,
+          "Total (min)": 22.5
+        }
+      },
+      {
+        "key": "Week 4",
+        "cells": {
+          "Week": "Week 4",
+          "Run (min)": 5,
+          "Walk (min)": 2.5,
+          "Repeats": 3,
+          "Total (min)": 22.5
+        }
+      },
+      {
+        "key": "Week 5",
+        "cells": {
+          "Week": "Week 5",
+          "Run (min)": 8,
+          "Walk (min)": 3,
+          "Repeats": 2,
+          "Total (min)": 22
+        }
+      }
+    ],
+    "computed": [
+      {
+        "what": "Longest session (min)",
+        "value": 22.5
+      }
+    ],
+    "traps": [
+      {
+        "what": "Run and walk mix seconds and minutes",
+        "why": "60 sec is 1 min, 90 sec is 1.5 min"
+      },
+      {
+        "what": "The physio cut week 2 to 5 repeats",
+        "why": "week 2 total is 17.5 min, not 21"
+      }
+    ]
+  }
+}

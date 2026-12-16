@@ -113,10 +113,10 @@ export const APP_CLASSES = new Set(
   exp-footer exp-meta exp-new eyebrow failed field field-error field-hint field-label field-msg file-card flash footnotes
   form-actions form-first form-later form-status agent-form form-columns form-col form-card form-card-title form-card-icon form-card-sub form-card-head
   gist-back gist-band gist-divider gist-fold gist-leaving gist-rail gist-words
-  form-card-toggle form-card-chevron form-card-body form-card-label form-card-summary form-note switch-row form-bar group-avatar group-picture grow head-actions head-model human-input icon-btn identity-line info-lines inline interfaces-summary interfaces-toggle kv kv-row lab-logo lead
+  form-card-toggle form-card-chevron form-card-body form-card-label form-card-summary form-note switch-row form-bar group-avatar group-picture grow head-actions head-dot head-model human-input icon-btn identity-line info-lines inline interfaces-summary interfaces-toggle kv kv-row lab-logo lead
   list-col list-head list-note list-title lookup-rows lookup-words main-col md md-code md-copy md-host md-link md-note md-plain md-table md-text
-  member-actions member-body member-rows mention-copied mention-empty mention-heading mention-picker mention-shown menu menu-anchor messages mine
-  mini-kv modal modal-backdrop modal-body modal-foot modal-head modal-wide model-panel msg msg-action msg-divider msg-foot msg-lookups msg-main msg-meta msg-via
+  member-actions member-body member-open member-rows people-rows contact-main contact-go contact-quiet quiet-action quiet-danger start-here start-line start-actions in-list row-skeleton rows-skeleton sk-face sk-lines mention-copied mention-empty mention-heading mention-picker mention-shown menu menu-anchor messages mine
+  mini-kv modal modal-backdrop modal-body modal-foot modal-head modal-wide model-panel msg msg-action msg-divider msg-foot msg-lookups msg-main msg-meta msg-time msg-via
   msg-system muted n2 n3 n4 notice notice-actions notice-body notice-ok notice-pause notice-sub notice-warn only-mobile
   order-list owner pad page page-body persona-card pills plain-list profile-head proposal-persona proposal-about proposal-about-edit proposal-about-row proposal-not-kept quick-bar radio-cards rail
   rail-bottom rail-icon rail-item rail-me rail-nav readonly reason receipt rel-rows remark-real remark-rows reply-chip reply-points row row-actions row-body
@@ -138,11 +138,11 @@ export const APP_CLASSES = new Set(
   image-open file-icon file-icon-document file-icon-code file-icon-image file-icon-pdf file-icon-spreadsheet file-icon-slides file-icon-archive file-icon-audio file-icon-video file-icon-other
   file-card-text file-card-link file-name file-name-head file-name-tail
   viewer viewer-bar viewer-meta viewer-name viewer-count viewer-actions viewer-btn viewer-original-btn viewer-stage viewer-img viewer-state viewer-spinner
-  viewer-nav viewer-prev viewer-next viewer-who btn-save bubble-menu
+  viewer-nav viewer-prev viewer-next viewer-who btn-save bubble-menu bubble-menu-note
   connect-cloud connect-command connect-digits connect-owner-chat connect-which composer-field composer-field-off composer-mirror mention mention-agent mention-self mention-gone mention-card mention-card-body mention-card-name mention-card-handle mention-chip
-  cite-web cite-link web-sources web-source-n web-source-title web-source-host web-sources-more sources-toggle sources-block proposal-card md-link-plain quiet row-chevron row-more danger-row auth-stack chat-sub head-counts head-count head-counts-sep attachment-media attachment-audio attachment-video media-frame media-meta media-name media-save file-card-meta
+  cite-web cite-link web-sources web-source-n web-source-title web-source-host web-sources-more sources-toggle sources-block proposal-card errand-question md-link-plain quiet row-chevron row-more danger-row auth-stack chat-sub head-counts head-count head-counts-sep attachment-media attachment-audio attachment-video media-frame media-meta media-name media-save file-card-meta
   auth-legal check-field legal-page legal-top legal-brand legal-lang legal-doc legal-version legal-todo legal-nav
-  album album-grid album-cell album-files msg-coverage
+  album album-grid album-cell album-files msg-coverage msg-picture-note
   picture-wait picture-frame picture-loader picture-stage picture-sources typing-status typing-host typing-indicator typing-wave ati-root typing-after ail ail-frame ail-fail ail-retry
   staging-chips staging-chip staging-thumb staging-icon staging-text staging-name staging-state staging-progress staging-retry staging-remove
   diagram diagram-open diagram-tools diagram-name diagram-note diagram-stage`.split(/\s+/),

@@ -154,8 +154,26 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "131's Down drops agent_runs.group_look_shown: whether an answer being written in a group was shown the look. A run in flight at that moment is prepared again by the next worker, which decides afresh; nothing said or charged changes. It must be undone before 130.",
   "132_group_seats":
     "132's Down drops memberships.seat_version and attention_after_seq. A change of seat and where counting began are forgotten. Roles, stays and read markers remain. It must be undone before 131.",
-  "150_external_cloud_connectors":
-    "150's Down REFUSES while an assistant is connected by URL or an Agent made for one is not deleted. Otherwise it drops external_oauth_requests (every sign-in under way is lost, and such an app signs in again) and external_connections.since_seq (where each connection by URL began). The rows of deleted Agents stay as they are. It must be undone before the migration under it.",
+  "158_external_cloud_connectors":
+    "158's Down REFUSES while an assistant is connected by URL or an Agent made for one is not deleted. Otherwise it drops external_oauth_requests (every sign-in under way is lost, and such an app signs in again) and external_connections.since_seq (where each connection by URL began). The rows of deleted Agents stay as they are. It must be undone before 157.",
+  "155_site_connections":
+    "155's Down drops site_connections and site_versions: every vendor connected on 供应商 and every change made on 模型与功能 since 155 is lost, and the keys kept under those connections' own slots are deleted. The site goes back to the deployment's SITE_MODELS with the 站点模型 changes of 124. Agents on a model that came from the back office have no model until their owner picks one. Stop the service first. It must be undone before 154.",
+  "154_agent_timers":
+    "154's Down drops agent_timers (every timer an Agent was set: the owner's sentence, its rule, its next moment and its state) agent_runs.timed (the fact a timed reply was made from) and the trigger that ends an Agent's timers when its stay in a room ends. A timed reply still queued or running is cancelled; every timed run's cause becomes `human`. Their messages remain. Stop the service first. It must be undone before the migration right under it in migrations/.",
+  "153_judge_picture_calls":
+    "153's Down drops judge_usage.picture_calls: of today's judgements, how many were a picture's questions. The day's total stays, and nothing said or charged changes; pictures' questions are refused at their share only while it is there, so stop the service before undoing it. It must be undone before 152.",
+  "152_judge_day_parts":
+    "152's Down drops judge_usage.unasked_calls and optional_calls: of today's judgements, how many were about what is said in groups that nobody asked an Agent about (whether one volunteers, what listening Agents hear), and how many were the question after a reply that called no tool. The day's total stays, and nothing said or charged changes. It must be undone before 151.",
+  "151_manners":
+    "151's Down drops the tables agent_manners and agent_manner_lines: everything Agents had picked up of how their owners like to be spoken to, in force or still noticed, and which of the owners' messages it rested on. No note, message or Agent changes; the next complaints begin again. It must be undone before 150.",
+  "150_report_people_and_messages":
+    "150's Down REFUSES while any report is of a person, a group or a message, or closed by removing a message, or any message was removed by an operator (messages.removed_at): the code before it reads none of them, and a removed message's words are gone. Otherwise it drops person_id and message_attached from agent_reports, messages.removed_at and the new indexes, and puts back reports of an Agent only. It must be undone before 149.",
+  "149_account_deletion":
+    "149's Down REFUSES while anyone has asked to delete their account or has been erased (principals.deletion_requested_at, erased_at): dropping them would bring a leaving person back to everyone, and an erased tombstone has no login. Otherwise it drops both columns and the list of erased accounts' handles (erased_handles: only hashes), and puts back the rule that every person has a login. It must be undone before 148.",
+  "148_cached_input_price":
+    "148's Down drops agent_runs.cached_input_micro_per_token and usage_records.cache_read_tokens and cache_write_tokens. A reply still running settles what it read from a prompt cache at the input price; the records forget what was read and written, their charges stay. It must be undone before 147.",
+  "147_run_tool_prices":
+    "147's Down drops agent_runs.search_price_micro, picture_price_micro and free_daily_micro: the prices of a search and a picture a reply was admitted at, and the free allowance of its day. A reply still running is charged for a later search or picture at the price in effect then and settles on the allowance of the day it settles (the back office's 每日额度 may have changed either). Nothing else changes. It must be undone before 146.",
   "146_reply_follow_up":
     "146's Down drops the link from a follow-up to the reply that announced the action. Both runs and their messages remain. Finish queued and running follow-ups and stop the service first. It must be undone before 145.",
   "145_site_effort_refusals":

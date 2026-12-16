@@ -1,0 +1,668 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>后台三页：模型、服务和额度</title>
+<style>
+  :root {
+    color-scheme: light;
+    --layout: #f5f5f5; --bg: #fff; --raised: #fff; --text: rgba(0,0,0,.88); --text2: rgba(0,0,0,.62);
+    --line: #d9d9d9; --split: #f0f0f0; --head: #fafafa; --hover: #fafafa;
+    --primary: #1677ff; --primary-hover: #4096ff; --primary-bg: #e6f4ff; --primary-text: #0958d9; --on-primary: #fff;
+    --danger: #ff4d4f; --danger-btn: #d9363e;
+    --g-bg: #f6ffed; --g-line: #b7eb8f; --g-text: #237804;
+    --y-bg: #fffbe6; --y-line: #ffe58f; --y-text: #874d00;
+    --r-bg: #fff2f0; --r-line: #ffccc7; --r-text: #a8071a;
+    --mask: rgba(0,0,0,.45); --shadow: 0 6px 16px rgba(0,0,0,.08), 0 3px 6px -4px rgba(0,0,0,.12);
+    --page: #eef0f3; --frame: #c9ced6;
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --layout: #0a0a0a; --bg: #141414; --raised: #1f1f1f; --text: rgba(255,255,255,.88); --text2: rgba(255,255,255,.62);
+    --line: #424242; --split: #303030; --head: #1d1d1d; --hover: #1d1d1d;
+    --primary: #1668dc; --primary-hover: #3c89e8; --primary-bg: #111a2c; --primary-text: #65a9f3; --on-primary: #fff;
+    --danger: #dc4446; --danger-btn: #b5363a;
+    --g-bg: #162312; --g-line: #274916; --g-text: #8fd460;
+    --y-bg: #2b2111; --y-line: #594214; --y-text: #e8b339;
+    --r-bg: #2c1618; --r-line: #5b2526; --r-text: #f37370;
+    --mask: rgba(0,0,0,.6); --shadow: 0 6px 16px rgba(0,0,0,.5);
+    --page: #050607; --frame: #34383f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --layout: #0a0a0a; --bg: #141414; --raised: #1f1f1f; --text: rgba(255,255,255,.88); --text2: rgba(255,255,255,.62);
+      --line: #424242; --split: #303030; --head: #1d1d1d; --hover: #1d1d1d;
+      --primary: #1668dc; --primary-hover: #3c89e8; --primary-bg: #111a2c; --primary-text: #65a9f3; --on-primary: #fff;
+      --danger: #dc4446; --danger-btn: #b5363a;
+      --g-bg: #162312; --g-line: #274916; --g-text: #8fd460;
+      --y-bg: #2b2111; --y-line: #594214; --y-text: #e8b339;
+      --r-bg: #2c1618; --r-line: #5b2526; --r-text: #f37370;
+      --mask: rgba(0,0,0,.6); --shadow: 0 6px 16px rgba(0,0,0,.5);
+      --page: #050607; --frame: #34383f;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--page); color: var(--text); font: 14px/1.5715 var(--font); }
+  button, input { font: inherit; color: inherit; }
+
+  /* ---- the page around the sketches ---- */
+  main { max-width: 1280px; margin: 0 auto; padding: 32px 20px 80px; }
+  main > header h1 { font-size: 30px; line-height: 1.3; margin: 0 0 8px; text-wrap: balance; }
+  .lead { font-size: 16px; line-height: 1.75; max-width: 44em; margin: 0; color: var(--text2); }
+  .ctl { position: sticky; top: 0; z-index: 30; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 20px -20px 0; padding: 10px 20px; background: var(--page); }
+  .seg { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--split); }
+  .seg button { border: 0; background: none; padding: 5px 14px; border-radius: 6px; cursor: pointer; min-height: 32px; }
+  .seg button[aria-pressed="true"] { background: var(--raised); box-shadow: 0 1px 2px rgba(0,0,0,.16); font-weight: 600; }
+  section.s { margin-top: 44px; }
+  section.s > h2 { font-size: 21px; line-height: 1.4; margin: 0 0 4px; }
+  section.s > p { margin: 0 0 14px; font-size: 15px; line-height: 1.75; color: var(--text2); max-width: 46em; }
+  .pair { display: grid; grid-template-columns: minmax(0,1fr) 232px; gap: 20px; align-items: start; }
+  body.phone .pair { grid-template-columns: 377px minmax(0, 300px); }
+  .aside { position: sticky; top: 64px; display: grid; gap: 14px; font-size: 14px; line-height: 1.7; }
+  .aside b { display: block; font-size: 14px; }
+  .aside p { margin: 0; color: var(--text2); }
+  .count { border-top: 1px solid var(--line); padding-top: 12px; font-variant-numeric: tabular-nums; }
+  .count strong { font-size: 22px; line-height: 1.3; font-weight: 600; color: var(--text); }
+  .reset { border: 0; background: none; color: var(--primary-text); padding: 4px 0; cursor: pointer; text-align: left; min-height: 32px; }
+  table.five { width: 100%; border-collapse: collapse; margin-top: 8px; background: var(--bg); border-radius: 8px; overflow: hidden; font-variant-numeric: tabular-nums; }
+  table.five th, table.five td { text-align: left; padding: 11px 14px; border-top: 1px solid var(--split); vertical-align: top; line-height: 1.6; }
+  table.five thead th { border-top: 0; background: var(--head); font-weight: 600; }
+  table.five tbody th { font-weight: 600; }
+  table.five td + td { font-weight: 400; }
+  .now { color: var(--g-text); font-weight: 600; }
+  .people { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .sheet { background: var(--bg); border: 1px solid var(--split); border-radius: 10px; padding: 16px; }
+  .sheet h3 { margin: 0 0 8px; font-size: 15px; }
+  .sheet p { margin: 6px 0; line-height: 1.7; }
+  .sheet small, .dim { color: var(--text2); font-size: 13px; }
+  .plain { margin: 0; padding-left: 1.3em; font-size: 15px; line-height: 1.8; max-width: 48em; }
+  .plain li + li { margin-top: 10px; }
+
+  /* ---- the back office ---- */
+  .app { position: relative; height: 640px; overflow: hidden; display: flex; background: var(--layout); border: 1px solid var(--frame); border-radius: 10px; }
+  .side { width: 176px; flex: none; background: var(--bg); padding: 4px; overflow: auto; }
+  .brandline { font-weight: 600; font-size: 15px; padding: 14px 16px 12px; white-space: nowrap; }
+  .menu { display: grid; gap: 4px; }
+  .menu button { border: 0; background: none; text-align: left; padding: 8px 16px; min-height: 40px; border-radius: 8px; cursor: pointer; }
+  .menu button:hover { background: var(--hover); }
+  .menu button[aria-current="page"] { background: var(--primary-bg); color: var(--primary-text); }
+  .menu .off { padding: 8px 16px; min-height: 40px; color: var(--text2); }
+  .menu .n { display: inline-block; min-width: 18px; margin-left: 6px; padding: 0 5px; border-radius: 9px; background: var(--danger-btn); color: #fff; font-size: 12px; line-height: 18px; text-align: center; }
+  .work { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .bar { flex: none; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 20px; }
+  .body { flex: 1; overflow: auto; padding: 0 20px 24px; overscroll-behavior: contain; }
+  .narrow .side { display: none; }
+  .narrow .bar { padding: 10px 14px; } .narrow .body { padding: 0 14px 24px; }
+  .title { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 6px 0 4px; }
+  .title h3 { font-size: 20px; line-height: 1.4; margin: 0; font-weight: 600; flex: 1; min-width: 6em; }
+  .intro { color: var(--text2); margin: 0 0 14px; }
+  .subh { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 22px 0 8px; }
+  .subh h4 { margin: 0; font-size: 16px; font-weight: 600; flex: 1; }
+
+  .btn { border: 1px solid var(--line); background: var(--raised); border-radius: 6px; padding: 4px 15px; min-height: 32px; cursor: pointer; white-space: nowrap; }
+  .btn:hover { border-color: var(--primary-hover); color: var(--primary-text); }
+  .btn.p { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+  .btn.p:hover { background: var(--primary-hover); border-color: var(--primary-hover); color: var(--on-primary); }
+  .btn.sm { padding: 0 8px; min-height: 26px; border-radius: 4px; }
+  .btn:disabled { cursor: not-allowed; background: var(--split); border-color: var(--line); color: var(--text2); }
+  .narrow .btn.sm { min-height: 34px; padding: 0 12px; }
+  .link { border: 0; background: none; padding: 0; color: var(--primary-text); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-align: left; }
+  :is(button, input, [tabindex]):focus-visible { outline: 2px solid var(--primary-hover); outline-offset: 2px; }
+
+  .tag { display: inline-block; font-size: 12px; line-height: 20px; padding: 0 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--head); white-space: nowrap; }
+  .tag.g { background: var(--g-bg); border-color: var(--g-line); color: var(--g-text); }
+  .tag.y { background: var(--y-bg); border-color: var(--y-line); color: var(--y-text); }
+  .tag.r { background: var(--r-bg); border-color: var(--r-line); color: var(--r-text); }
+  .tag.b { background: var(--primary-bg); border-color: transparent; color: var(--primary-text); }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 7px; background: var(--text2); vertical-align: 1px; }
+  .dot.g { background: #52c41a; } .dot.r { background: #ff4d4f; } .dot.y { background: #faad14; }
+
+  .list { background: var(--bg); border-radius: 8px; overflow: hidden; }
+  .row { display: grid; gap: 4px 16px; align-items: center; padding: 12px 16px; border-top: 1px solid var(--split); }
+  .row:first-child { border-top: 0; }
+  .row.h { background: var(--head); font-weight: 600; padding-block: 10px; }
+  .row .k { display: none; color: var(--text2); }
+  .row b { font-weight: 600; }
+  .row small { display: block; color: var(--text2); font-size: 12px; line-height: 1.55; }
+  .row .act { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+  .r-models { grid-template-columns: 1.35fr 1fr 1fr 1.15fr auto; }
+  .r-jobs { grid-template-columns: 1.05fr 1.25fr .95fr 1.2fr auto; }
+  .r-conns { grid-template-columns: 1.25fr 1.5fr 1.2fr .7fr auto; }
+  .r-nums { grid-template-columns: 1.5fr .8fr 1.5fr auto; }
+  .r-models .act { min-width: 152px; flex-wrap: nowrap; } .r-jobs .act, .r-conns .act, .r-nums .act { min-width: 60px; }
+  .narrow .row .act { min-width: 0; }
+  .narrow .list { background: none; overflow: visible; display: grid; gap: 10px; border-radius: 0; }
+  .narrow .row { grid-template-columns: minmax(0, 1fr); background: var(--bg); border: 1px solid var(--split); border-radius: 8px; padding: 12px 14px; }
+  .narrow .row.h { display: none; }
+  .narrow .row .k { display: inline; }
+  .narrow .row .act { justify-content: flex-start; margin-top: 6px; }
+
+  .alert { display: grid; gap: 8px; border: 1px solid var(--y-line); background: var(--y-bg); border-radius: 8px; padding: 12px 16px; margin: 0 0 12px; line-height: 1.65; }
+  .alert.r { border-color: var(--r-line); background: var(--r-bg); }
+  .alert.g { border-color: var(--g-line); background: var(--g-bg); }
+  .alert p { margin: 0; }
+  .alert .act { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .alert .act input { flex: 1 1 190px; }
+  .ok-line { display: flex; flex-wrap: wrap; gap: 2px 14px; color: var(--text2); margin: 0 0 4px; }
+
+  .inp { width: 100%; min-height: 34px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); padding: 4px 11px; }
+  .inp::placeholder { color: var(--text2); }
+  .field { margin: 0 0 16px; }
+  .field > label, .field > .lab { display: block; margin-bottom: 6px; font-weight: 500; }
+  .field .hint { color: var(--text2); font-size: 13px; margin-top: 5px; }
+  .err { color: var(--r-text); font-size: 13px; margin-top: 5px; }
+
+  .mask { position: absolute; inset: 0; background: var(--mask); z-index: 5; display: flex; justify-content: flex-end; }
+  .drawer { width: min(480px, 100%); height: 100%; background: var(--raised); display: flex; flex-direction: column; box-shadow: var(--shadow); }
+  .drawer .hd { flex: none; display: flex; gap: 10px; align-items: center; padding: 14px 20px; border-bottom: 1px solid var(--split); }
+  .drawer .hd h4 { margin: 0; font-size: 16px; font-weight: 600; flex: 1; min-width: 0; }
+  .x { border: 0; background: none; cursor: pointer; font-size: 18px; line-height: 1; width: 34px; height: 34px; border-radius: 6px; }
+  .x:hover { background: var(--hover); }
+  .drawer .bd { flex: 1; overflow: auto; padding: 16px 20px; overscroll-behavior: contain; }
+  .sum { flex: none; max-height: 52%; overflow: auto; padding: 12px 20px 0; border-top: 1px solid var(--split); } .sum .kv { margin: 0; } .sum + .ft { border-top: 0; }
+  .drawer .ft { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--split); }
+  .modal { margin: auto; width: min(380px, calc(100% - 24px)); max-height: calc(100% - 24px); overflow: auto; background: var(--raised); border-radius: 8px; padding: 20px 22px; box-shadow: var(--shadow); }
+  .modal h4 { margin: 0 0 8px; font-size: 16px; }
+  .modal p { margin: 0 0 14px; color: var(--text2); }
+  .modal .ft { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+  .menu-sheet { margin-right: auto; width: 224px; height: 100%; background: var(--raised); padding: 6px; }
+
+  .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0 0 16px; }
+  .narrow .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tile { border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 9px 11px; min-height: 48px; text-align: left; cursor: pointer; line-height: 1.4; }
+  .tile:hover { border-color: var(--primary-hover); }
+  .tile small { display: block; color: var(--text2); font-size: 12px; }
+  .steps { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 7px; }
+  .steps li { display: flex; gap: 10px; }
+  .steps i { flex: none; width: 18px; font-style: normal; color: var(--g-text); text-align: center; }
+  .steps .wait { color: var(--text2); } .steps .wait i { color: var(--text2); }
+  .spin { display: inline-block; width: 13px; height: 13px; margin-top: 4px; border: 2px solid var(--line); border-top-color: var(--primary); border-radius: 50%; animation: sp .8s linear infinite; }
+  @keyframes sp { to { transform: rotate(1turn); } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
+  .pick { display: grid; gap: 8px; margin: 0 0 14px; }
+  .pick button { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 2px 10px; align-items: start; text-align: left; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 10px 12px; cursor: pointer; }
+  .pick button[aria-pressed="true"] { border-color: var(--primary); background: var(--primary-bg); }
+  .pick button:disabled { cursor: not-allowed; background: var(--head); color: var(--text2); }
+  .pick .m { width: 16px; height: 16px; margin-top: 3px; border: 1px solid var(--line); border-radius: 4px; background: var(--raised); color: var(--on-primary); font-size: 12px; line-height: 14px; text-align: center; }
+  .pick .m.o { border-radius: 50%; }
+  .pick button[aria-pressed="true"] .m { background: var(--primary); border-color: var(--primary); }
+  .pick small { display: block; color: var(--text2); font-size: 12px; grid-column: 2 / -1; line-height: 1.6; }
+  .pick .pr { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .kv { margin: 0 0 14px; border: 1px solid var(--split); border-radius: 8px; background: var(--bg); }
+  .kv div { display: grid; grid-template-columns: 7.2em minmax(0, 1fr); gap: 10px; padding: 9px 12px; border-top: 1px solid var(--split); line-height: 1.6; }
+  .kv div:first-child { border-top: 0; }
+  .kv dt, .kv span:first-child { color: var(--text2); }
+  .mini { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .mini button { border: 0; background: var(--raised); padding: 4px 12px; min-height: 32px; cursor: pointer; white-space: nowrap; }
+  .mini button + button { border-left: 1px solid var(--line); }
+  .mini button[aria-pressed="true"] { background: var(--primary-bg); color: var(--primary-text); font-weight: 600; }
+  .toast { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); z-index: 9; max-width: calc(100% - 28px); background: var(--raised); border: 1px solid var(--split); border-radius: 8px; padding: 9px 14px; box-shadow: var(--shadow); display: flex; gap: 12px; align-items: center; }
+  .todo { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .todo li { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; background: var(--bg); border: 1px solid var(--split); border-radius: 8px; padding: 14px 16px; }
+  .todo .c { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line); text-align: center; line-height: 20px; font-size: 13px; color: var(--text2); }
+  .todo .done .c { background: var(--g-bg); border-color: var(--g-line); color: var(--g-text); }
+  .todo small { color: var(--text2); display: block; }
+  .narrow .todo li { grid-template-columns: 26px minmax(0, 1fr); } .narrow .todo li > .btn { grid-column: 2; justify-self: start; }
+
+  @media (max-width: 1020px) { .pair, body.phone .pair { grid-template-columns: minmax(0, 1fr); } .aside { position: static; order: -1; gap: 8px; } body.phone .app { max-width: 377px; } }
+  @media (max-width: 700px) {
+    main { padding: 22px 0 60px; } main > header, section.s > h2, section.s > p, .aside, .five-wrap, .plain, .people { margin-left: 14px; margin-right: 14px; }
+    .ctl { margin: 14px 0 0; padding: 10px 14px; } .ctl .w { display: none; }
+    main > header h1 { font-size: 25px; }
+    .app { border-radius: 0; border-inline: 0; height: 620px; } body.phone .app { max-width: none; }
+    .people { grid-template-columns: minmax(0, 1fr); }
+    table.five thead { display: none; } table.five tr { display: block; border-top: 1px solid var(--split); padding: 10px 14px; } table.five tr:first-child { border-top: 0; }
+    table.five tbody th, table.five tbody td { display: block; border: 0; padding: 1px 0; } table.five td::before { content: attr(data-k) "："; color: var(--text2); font-weight: 400; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>密钥粘贴一次，剩下的让系统自己查、自己试</h1>
+    <p class="lead">后台里「站点模型」「外部服务」和正在做的「每日额度」合并成三页：<b>模型与功能</b>（给谁用、做什么）、<b>供应商</b>（从谁那里买、密钥）、<b>额度与价格</b>（每人每天多少）。下面每一块都能点，数字是示例。</p>
+  </header>
+
+  <div class="ctl" role="group" aria-label="草图的显示方式">
+    <span class="seg w"><button type="button" data-size="wide" aria-pressed="true">电脑</button><button type="button" data-size="phone" aria-pressed="false">手机</button></span>
+    <span class="seg"><button type="button" data-theme-set="" aria-pressed="true">跟随系统</button><button type="button" data-theme-set="light" aria-pressed="false">浅色</button><button type="button" data-theme-set="dark" aria-pressed="false">深色</button></span>
+  </div>
+
+  <section class="s" style="margin-top:20px">
+    <h2>你最常做的五件事</h2>
+    <p>「填」是要手打或粘贴的内容。另外，15 分钟里要输一次密码和验证码；今天是每次保存都要输。</p>
+    <div class="five-wrap"><table class="five">
+      <thead><tr><th>要做的事</th><th>今天</th><th>改好以后</th></tr></thead>
+      <tbody>
+        <tr><th>从零开始配好</th><td data-k="今天">填 44 项，写进 5 段配置，部署一次</td><td data-k="改好以后"><span class="now">填 5 项</span>，点 15 下</td></tr>
+        <tr><th>加一家供应商，给大家用它的一个模型</th><td data-k="今天">填 15 项，其中 9 项要去官网查，部署一次</td><td data-k="改好以后"><span class="now">填 1 项</span>，点 5 下</td></tr>
+        <tr><th>密钥失效了</th><td data-k="今天">有人抱怨才知道；同一把密钥填 3 遍，点 13 下</td><td data-k="改好以后">系统发邮件告诉你，点开就是这一页；<span class="now">填 1 项</span>，点 2 下</td></tr>
+        <tr><th>换成更好或更便宜的模型</th><td data-k="今天">改 11 到 13 项，部署一次，没试过就上线</td><td data-k="改好以后"><span class="now">不用填</span>，点 4 下；先试过才换</td></tr>
+        <tr><th>现在有东西坏了</th><td data-k="今天">翻日志，再一行一行点「测试」</td><td data-k="改好以后">页面顶上直接写着哪里坏了、谁在顶着；<span class="now">点 2 下</span></td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section class="s">
+    <h2>1 · 第一次打开</h2>
+    <p>什么都还没有的时候，页面只列出还差什么。接上一家模型供应商以后，记忆、描述样子、新 Agent 默认这些功能会自己挑好模型。你现在的网站打开时，看到的是已有的配置，原样不动。</p>
+    <div class="pair"><div class="app" data-demo="empty"></div>
+      <div class="aside"><div><b>替你省了什么</b><p>不用知道要配哪些东西，也不用分别给六个功能指定模型。</p></div><div class="count" aria-live="polite"></div></div></div>
+  </section>
+
+  <section class="s">
+    <h2>2 · 接上 Z.ai，把它的免费模型给大家</h2>
+    <p>点「添加模型」，选 Z.ai，随便填一串密钥，点「连接」。再试一次填 <code>sk-ant-</code> 开头的：那是 Anthropic 的密钥，发出去之前就会被拦下。</p>
+    <div class="pair"><div class="app" data-demo="add"></div>
+      <div class="aside"><div><b>替你省了什么</b><p>地址、模型名、能不能看图、能记多长、价格都不用查。厂商不收费，就不花大家的点数。</p></div><div class="count" aria-live="polite"></div></div></div>
+  </section>
+
+  <section class="s">
+    <h2>3 · 密钥失效了</h2>
+    <p>新密钥会先真的问一句，通了才换上。一次换好所有用到这把密钥的地方。</p>
+    <div class="pair"><div class="app" data-demo="keybad"></div>
+      <div class="aside"><div><b>替你省了什么</b><p>不用等人抱怨，不用猜哪几行是同一把密钥。没修好之前，替补先顶着，聊天不断。</p></div><div class="count" aria-live="polite"></div></div></div>
+  </section>
+
+  <section class="s">
+    <h2>4 · 出了更好的模型，把旧的换掉</h2>
+    <p>点 Claude Sonnet 5.5 那一行的「换成别的」，选 GLM-5.4。再试试选一个更贵的，看看会怎么说。</p>
+    <div class="pair"><div class="app" data-demo="replace"></div>
+      <div class="aside"><div><b>替你省了什么</b><p>217 个 Agent 一起换，主人什么都不用做，也不会因为你换了模型多花点数。不满意，恢复到之前的一版。</p></div><div class="count" aria-live="polite"></div></div></div>
+  </section>
+
+  <section class="s">
+    <h2>5 · 供应商忙不过来，替补顶上了</h2>
+    <p>免费的厂商常常限制每分钟的次数。忙的时候由替补回答；替补回答的那一条按替补的价格算，替补也不收费才不花点数。</p>
+    <div class="pair"><div class="app" data-demo="busy"></div>
+      <div class="aside"><div><b>替你省了什么</b><p>不用守着。页面写明从几点开始、顶了多少条、多花了多少钱。</p></div><div class="count" aria-live="polite"></div></div></div>
+  </section>
+
+  <section class="s">
+    <h2>6 · 大家会看到什么</h2>
+    <p>大家的话发给谁，跟着你的设置自动写出来，不用另外写说明。模型上线的同一刻，这里就更新。</p>
+    <div class="people">
+      <div class="sheet">
+        <h3>选模型的时候</h3>
+        <div class="pick" style="margin-bottom:0">
+          <button type="button" aria-pressed="true" tabindex="-1"><span class="m o"></span><b>GLM-4.7-Flash</b><span class="tag g">免费 · 不花点数</span><small>由 Z.ai 处理，服务器在新加坡，不用来训练模型。忙的时候改由 GPT-6 Luna 回答（CanalAPI 转给 OpenAI），那一条按它的价格算。</small></button>
+          <button type="button" aria-pressed="false" tabindex="-1"><span class="m o"></span><b>GPT-6 Luna</b><span class="tag g">免费 · 用每天的点数</span><small>经 CanalAPI 转给 OpenAI 处理。一条普通回复约 0.3 点。</small></button>
+        </div>
+      </div>
+      <div class="sheet">
+        <h3>隐私政策 › 你的话会发给谁</h3>
+        <p><b>Z.ai</b>：聊天。新加坡。不用来训练模型。<br><small>12 月 16 日起 · 依据：Z.ai 服务条款（2026-12-05 版）</small></p>
+        <p><b>CanalAPI，再转给 OpenAI、Anthropic</b>：聊天、记忆、描述 Agent 的样子、画图。</p>
+        <p><b>TypeSafe</b>：判断 Agent 要不要开口；Agent 替你跟别人说话之前，核对有没有说出你的笔记。<br><b>Exa</b>：Agent 查资料时用的搜索词。<br><b>Resend</b>：你的邮箱和我们寄给你的信。<br><b>苹果</b>：发到 iPhone 上的通知。</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="s">
+    <h2>我替你定的三件事</h2>
+    <ol class="plain">
+      <li><b>会拿聊天去训练、或者不许给别人用的供应商，不能选。</b>聊天里有别人的话，他们没答应过。条款没查到的，可以先只给你自己试；你看过条款、贴上链接以后，才能给大家用。</li>
+      <li><b>换掉一个模型，用它的 Agent 会一起换过去，价格只会不变或变低。</b>新模型更贵的话，差价由本站出，保存前会写明每天大约多少钱。想让大家自己决定，就另外加一个。不收费的模型只能换成同样不收费的。</li>
+      <li><b>密码和验证码，15 分钟只问一次。</b>只管这三页。大家的话要多发给一家新的公司时，每次都问。给人加点数、停用账号，也还是每次都问。</li>
+    </ol>
+  </section>
+</main>
+
+<script>
+(() => {
+  "use strict";
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  /* An ordinary reply: 2000 tokens in, 500 out. One point is $0.001 of the vendor's official price (no discount is typed). */
+  const pts = (m, f = 1) => Math.round((m.in * 2 + m.out * 0.5) * f * 10) / 10;
+  const p1 = (n) => (n === 0 ? "0" : n < 0.1 ? "<0.1" : n.toFixed(1));
+
+  const M = (id, name, i, o, see = 1, extra = {}) => ({ id, name, in: i, out: o, see: !!see, tools: true, ctx: "100 万字以内", ...extra });
+  const VENDORS = {
+    zai: { name: "Z.ai", sub: "智谱国际站", host: "api.z.ai", facts: { others: "可以", train: "不会", where: "新加坡", src: "Z.ai 服务条款，2026-12-05 版", seen: "12-16 核对" },
+      models: [M("glm-4.7-flash", "GLM-4.7-Flash", 0, 0, 0, { zero: true, rec: true }), M("glm-5.3-flash", "GLM-5.3-Flash", .15, .5), M("glm-5.4", "GLM-5.4", 1.4, 4.4), M("glm-5.3", "GLM-5.3", 1.4, 4.4, 0)] },
+    openai: { name: "OpenAI", host: "api.openai.com", pre: "sk-", models: [M("gpt-6-luna", "GPT-6 Luna", .1, .5, 1, { rec: true }), M("gpt-6-sol", "GPT-6 Sol", 2, 10), M("gpt-6.3-astra", "GPT-6.3 Astra", 8, 40)] },
+    anthropic: { name: "Anthropic", host: "api.anthropic.com", pre: "sk-ant-", models: [M("claude-haiku-5-5", "Claude Haiku 5.5", .1, .5, 1, { rec: true }), M("claude-sonnet-5-5", "Claude Sonnet 5.5", 2, 10), M("claude-opus-5-5", "Claude Opus 5.5", 4, 20)] },
+    google: { name: "Google", sub: "Gemini", host: "generativelanguage.googleapis.com", pre: "AIza", paidOnly: true, facts: { others: "开通付费后可以", train: "免费档会用来改进产品，并有人查看", where: "没有写明", src: "Gemini API 附加条款", seen: "12-16 核对" }, models: [M("gemini-3.8-flash", "Gemini 3.8 Flash", .75, 3.75, 1, { rec: true }), M("gemini-4-neon", "Gemini 4 Neon", 3, 15)] },
+    deepseek: { name: "DeepSeek", host: "api.deepseek.com", models: [M("deepseek-flash", "DeepSeek V4.1 Flash", .15, .6, 1, { rec: true }), M("deepseek-v4-pro", "DeepSeek V4 Pro", .66, 1.98, 0)] },
+    kimi: { name: "Kimi", sub: "国际站", host: "api.moonshot.ai", models: [M("kimi-k2.6", "Kimi K2.6", .95, 4, 1, { rec: true }), M("kimi-k3.1-pro", "Kimi K3.1 Pro", 2, 10)] },
+    minimax: { name: "MiniMax", sub: "国际站", host: "api.minimax.io", models: [M("m3.1", "MiniMax-M3.1-Flash", .15, .6, 1, { rec: true }), M("m4", "MiniMax-M4", .8, 3.1)] },
+    openrouter: { name: "OpenRouter", sub: "转给很多家", host: "openrouter.ai", pre: "sk-or-", models: [M("or-luna", "GPT-6 Luna", .1, .5, 1, { rec: true }), M("or-kimi", "Kimi K3.1 Pro", 2, 10)] },
+    canal: { name: "CanalAPI", sub: "中转：再转给 OpenAI、Anthropic", host: "canalapi.com", facts: { others: "可以", train: "按 OpenAI、Anthropic 的条款", where: "经 CanalAPI", src: "运营者填写", seen: "12-16" },
+      models: [M("gpt-6-luna", "GPT-6 Luna", .1, .5, 1, { rec: true }), M("claude-haiku-5-5", "Claude Haiku 5.5", .1, .5, 1, { rec: true }), M("gpt-6-sol", "GPT-6 Sol", 2, 10), M("claude-sonnet-5-5", "Claude Sonnet 5.5", 2, 10), M("gpt-6.3-astra", "GPT-6.3 Astra", 8, 40)] },
+    jev: { name: "TypeSafe", sub: "小判断 Jev", host: "api.typesafe.ai", job: "judge", what: "Jev" },
+    exa: { name: "Exa", sub: "联网搜索", host: "api.exa.ai", job: "web", what: "Exa" },
+    resend: { name: "Resend", sub: "发邮件", host: "api.resend.com", job: "mail", what: "Resend", from: true },
+    apple: { name: "苹果推送", sub: "手机通知", host: "api.push.apple.com", job: "push", what: "苹果推送" },
+    other: { name: "其他地址", sub: "中转或自己的机器", host: "", custom: true, models: [M("gpt-6-luna", "GPT-6 Luna", .1, .5, 1, { rec: true })] },
+  };
+  const facts = (v) => v.facts ?? { others: "可以", train: "不会", where: "见条款", src: "随系统带的条款表（示例）", seen: "12-16 核对" };
+  const JOBS = [
+    ["new", "新 Agent 默认", "建 Agent 时先替主人选好"], ["memory", "记忆、整理长聊天", "本站出钱"], ["look", "描述 Agent 的样子", "要会看图"],
+    ["judge", "小判断", "该不该开口、有没有泄露"], ["draw", "画图", "每张 25 点"], ["edit", "照着图片画", "每张图另加 2 点"],
+    ["web", "联网搜索", "每次 7 点"], ["mail", "发邮件", "验证邮箱、找回密码"], ["push", "手机通知", "iPhone"]];
+
+  const offer = (conn, id, o = {}) => ({ conn, id, free: false, agents: 0, today: 0, shelf: "on", ...o });
+  function seed(kind) {
+    const s = { kind, page: "use", conns: [], offers: [], jobs: {}, drawer: null, ask: null, toast: null, menu: false, sure: false, last: null, taps: 0, typed: new Set(), v: {}, alert: null };
+    if (kind === "empty") return s;
+    s.conns = [
+      { v: "canal", last4: "a91c", ok: "2 分钟前正常", spend: "$2.94", from: "部署" }, { v: "jev", last4: "77f0", ok: "刚刚正常", spend: "$0.46" },
+      { v: "exa", last4: "0c2e", ok: "8 分钟前正常", spend: "$0.67" }, { v: "resend", last4: "k3Qd", ok: "1 小时前送达", spend: "$0" }, { v: "apple", last4: "9XQ2", ok: "2 分钟前送达", spend: "$0" }];
+    s.offers = [
+      offer("canal", "gpt-6-luna", { free: true, agents: 1204, today: 2310, by: "claude-haiku-5-5" }), offer("canal", "claude-haiku-5-5", { free: true, agents: 611, today: 870, by: "gpt-6-luna" }),
+      offer("canal", "gpt-6-sol", { agents: 88, today: 61, by: "claude-sonnet-5-5" }), offer("canal", "claude-sonnet-5-5", { agents: 217, today: 96, by: "gpt-6-sol" })];
+    s.jobs = { new: ["GPT-6 Luna", null, ""], memory: ["Claude Haiku 5.5", "GPT-6 Luna", "今天 412 次 · $0.21"], look: ["Claude Haiku 5.5", "GPT-6 Luna", "今天 6 次 · <$0.01"], judge: ["Jev", "Jev（经 CanalAPI）", "今天 18,420 次 · $0.46"],
+      draw: ["GPT-Image 2.6", null, "今天 31 张 · $0.78"], edit: ["Nano Banana 3", null, "今天 4 张 · $0.16"], web: ["Exa", null, "今天 96 次 · $0.67"], mail: ["Resend", null, "今天 14 封"], push: ["苹果推送", null, "2 分钟前送达"] };
+    if (kind !== "add") {
+      s.conns.splice(1, 0, { v: "zai", last4: "e05b", ok: "刚刚正常", spend: "$0" });
+      s.offers.unshift(offer("zai", "glm-4.7-flash", { free: true, agents: 342, today: 1480, by: kind === "busy" ? "claude-haiku-5-5" : "gpt-6-luna" }));
+      for (const o of s.offers) if (o.conn === "canal") o.by = o.free ? "glm-5.3-flash" : "glm-5.4";
+      s.jobs.memory[1] = s.jobs.look[1] = "GLM-5.3-Flash";
+    }
+    if (kind === "keybad") { s.alert = "key"; s.conns[0].bad = "09:12 起，CanalAPI 不认这把密钥"; }
+    if (kind === "busy") { s.alert = "busy"; s.conns[1].busy = true; s.offers = s.offers.filter((o) => o.id !== "claude-haiku-5-5"); }
+    return s;
+  }
+  const modelOf = (conn, id) => VENDORS[conn].models.find((m) => m.id === id);
+  const nameOf = (id) => { for (const v of Object.values(VENDORS)) { const m = v.models?.find((x) => x.id === id); if (m) return m.name; } return id; };
+  const price = (_conn, m) => pts(m);
+  const money = (n) => (n === 0 ? "$0" : n < 0.01 ? "不到 $0.01" : `$${n.toFixed(2)}`);
+
+  class App {
+    constructor(el) {
+      this.el = el; this.kind = el.dataset.demo; this.s = seed(this.kind);
+      this.side = el.parentElement.querySelector(".count");
+      el.addEventListener("click", (e) => this.click(e));
+      el.addEventListener("input", (e) => { const n = e.target.dataset.in; if (!n) return; this.s.v[n] = e.target.value; if (!n.startsWith("pw")) this.s.typed.add(`${n}:${this.s.drawer?.v ?? this.s.drawer?.n ?? ""}`); if (n === "num") this.numPreview(); if (this.s.err) { this.s.err = null; el.querySelector(".err")?.remove(); } this.tally(); });
+      el.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && (this.s.ask || this.s.drawer || this.s.menu)) { this.close(); this.render(); }
+        if (e.key === "Enter" && e.target.matches("input")) e.target.closest("[data-enter]")?.querySelector(".btn.p")?.click();
+      });
+      new ResizeObserver(() => { const n = el.clientWidth < 720; if (n !== this.narrow) { this.narrow = n; this.render(); } }).observe(el);
+    }
+    reset() { clearTimeout(this.t); this.s = seed(this.kind); this.render(); }
+    close() { const s = this.s; if (s.ask) s.ask = null; else if (s.menu) s.menu = false; else { s.drawer = null; clearTimeout(this.t); } }
+    later(ms, fn) { clearTimeout(this.t); this.t = setTimeout(() => { fn(); this.render(); }, ms); }
+    toast(text, undo) { this.s.toast = { text, undo }; clearTimeout(this.tt); this.tt = setTimeout(() => { this.s.toast = null; this.render(); }, 7000); }
+    /* One password + code opens the pages for 15 minutes. */
+    sure(title, go, bound = null) { if (this.s.sure && !bound) return go(); this.s.ask = { title, go, bound }; }
+    remember(what) { const { conns, offers, jobs, alert } = this.s; this.s.err = null; this.s.last = { what, was: structuredClone({ conns, offers, jobs, alert }) }; }
+
+    click(e) {
+      const b = e.target.closest("[data-do]"); if (!b || b.disabled) { if (e.target.classList.contains("mask")) { this.close(); this.render(); } return; }
+      const [act, a, c] = b.dataset.do.split("|"); const s = this.s; const d = s.drawer;
+      if (!["close", "menu", "reset", "noop"].includes(act)) s.taps += 1;
+      if (["add", "vendor", "go", "conn", "replace", "set", "job", "num"].includes(act)) s.toast = null;
+      switch (act) {
+        case "go": s.page = a; s.menu = false; s.drawer = null; break;
+        case "menu": s.menu = true; break;
+        case "close": this.close(); break;
+        case "add": s.drawer = { k: "pick" }; s.v.key = ""; break;
+        case "vendor": s.drawer = { k: "key", v: a }; s.err = null; break;
+        case "connect": this.connect(); break;
+        case "tick": d.on.has(a) ? d.on.delete(a) : d.on.add(a); break;
+        case "free": d.free[a] = c === "1"; break;
+        case "paidok": d.paid = !d.paid; break;
+        case "publish": this.publish(a); break;
+        case "prove": { const k = s.ask; s.sure = true; s.ask = null; s.v.pw1 = s.v.pw2 = ""; k.go(); break; }
+        case "conn": s.drawer = { k: "conn", v: a }; break;
+        case "rekey": this.rekey(); break;
+        case "replace": s.drawer = { k: "replace", conn: a, id: c, to: null }; break;
+        case "to": d.to = { conn: a, id: c }; break;
+        case "swap": this.swap(); break;
+        case "also": this.also(); break;
+        case "job": s.drawer = { k: "job", j: a, to: null }; break;
+        case "jobto": d.to = a; break;
+        case "jobsave": this.sure("换一个功能用的模型", () => { this.remember(`${JOBS.find((j) => j[0] === d.j)[1]} 改用 ${d.to}`); s.jobs[d.j] = [d.to, s.jobs[d.j]?.[0] === d.to ? null : s.jobs[d.j]?.[0] ?? null, "刚换上"]; s.drawer = null; this.toast("已换上，从下一次开始用", true); }); break;
+        case "draw": this.sure("打开画图", () => { s.jobs.draw = ["GPT-Image 2.6", null, "还没有人画过"]; this.toast("画图已打开，每张约 25 点"); }); break;
+        case "usual": this.sure("平时就用替补", () => { this.remember("GLM-4.7-Flash 和 Claude Haiku 5.5 对调"); s.alert = null; s.conns[1].busy = false; s.offers[0] = { ...s.offers[0], conn: "canal", id: "claude-haiku-5-5", cap: undefined, by: "glm-4.7-flash" }; this.toast("已对调。从现在起每条按 Claude Haiku 5.5 的价格算，约 0.3 点", true); }); break;
+        case "fine": s.alert = null; this.toast("好。恢复以后会自己换回 GLM-4.7-Flash"); break;
+        case "undo": if (s.last) { Object.assign(s, structuredClone(s.last.was)); const w = s.last.what; s.last = null; this.toast(`已恢复到上一版：${w}`); } break;
+        case "num": s.drawer = { k: "num", n: a }; s.v.num = ""; break;
+        case "numsave": { const n = this.numOf(); if (!n.ok) { s.err = n.say; break; } const [k] = n.row; this.sure("改一个数字", () => { s.nums = { ...s.nums, [k]: n.v }; s.drawer = null; this.toast(n.row[7] ? "已保存，明天 09:00 起生效" : "已保存，从下一次开始"); }); break; }
+        case "set": { const o = s.offers.find((x) => x.conn === a && x.id === c); s.drawer = { k: "set", conn: a, id: c, free: o.free, by: o.by, off: o.shelf === "off" }; break; }
+        case "sf": d.free = a === "1"; break;
+        case "sb": d.by = a; break;
+        case "so": d.off = !d.off; break;
+        case "setsave": this.sure("改一个模型的设置", () => { const o = s.offers.find((x) => x.conn === d.conn && x.id === d.id); this.remember(`${nameOf(d.id)} 的设置`); Object.assign(o, { free: d.free, by: d.by, shelf: d.off ? "off" : "on" }); s.drawer = null; this.toast("已保存，从下一条回复开始", true); }); break;
+        case "connkey": d.rekey = true; s.v.newkey = ""; break;
+        case "reset": return this.reset();
+      }
+      this.render();
+    }
+    connect() {
+      const s = this.s; const d = s.drawer; const v = VENDORS[d.v]; const key = (s.v.key ?? "").trim();
+      const owner = key.startsWith("sk-ant-") ? "anthropic" : key.startsWith("sk-or-") ? "openrouter" : key.startsWith("AIza") ? "google" : null;
+      if (v.custom && !/^https:\/\/[^/]+\./.test(s.v.addr ?? "")) { s.err = "地址要以 https:// 开头，不能是内网地址"; return; }
+      if (key.length < 6) { s.err = "请粘贴密钥"; return; }
+      if (owner && owner !== d.v && !v.custom) { s.err = `这是 ${VENDORS[owner].name} 的密钥，没有发给 ${v.name}。`; s.errTo = owner; return; }
+      if (v.from && !/@/.test(s.v.from ?? "")) { s.err = "请填寄信用的地址"; return; }
+      d.k = "test"; d.n = 0; d.on = new Set((v.models ?? []).filter((m) => m.rec).map((m) => m.id)); d.free = {};
+      for (const m of v.models ?? []) d.free[m.id] = pts(m) <= 1;
+      const total = v.models ? 4 : 2; const step = () => { if (++d.n < total) this.later(520, step); }; this.later(650, step);
+    }
+    publish(who) {
+      const s = this.s; const d = s.drawer; const v = VENDORS[d.v];
+      this.sure(v.models ? "给大家用新的模型" : `接上 ${v.name}`, () => {
+        this.remember(`接上 ${v.name}`);
+        s.conns.push({ v: d.v, last4: (s.v.key ?? "").slice(-4), ok: "刚刚试过，正常", spend: "$0" });
+        if (v.job) s.jobs[v.job] = [v.what, null, "刚刚试过，正常"];
+        else {
+          const first = [...d.on]; const spare = s.offers.find((o) => o.free);
+          [...first].reverse().forEach((id) => { const other = first.find((x) => x !== id); s.offers.unshift(offer(d.v, id, { free: d.free[id], by: spare?.id ?? other ?? null, shelf: who })); });
+          const m = modelOf(d.v, first[0]);
+          if (!s.jobs.new) { s.jobs.new = [m.name, null, ""]; s.jobs.memory = [m.name, first[1] ? nameOf(first[1]) : null, "还没有用过"]; s.jobs.look = [m.name, first[1] ? nameOf(first[1]) : null, "还没有用过"]; }
+        }
+        s.drawer = null; this.toast(v.models ? (who === "mine" ? "只有你自己能选到，试好了再给大家" : "大家现在就能选到") : `${v.name} 已接上`, true);
+      }, who === "on" ? v.name : null);
+    }
+    rekey() {
+      const s = this.s; if ((s.v.newkey ?? "").trim().length < 6) { s.err = "请粘贴新密钥"; return; }
+      this.sure("换一把密钥", () => { s.trying = true; this.later(1100, () => { s.trying = false; if (s.alert === "key") s.alert = null; const c = s.conns.find((x) => x.v === (s.drawer?.v ?? "canal")); delete c.bad; delete c.from; c.last4 = s.v.newkey.trim().slice(-4); c.ok = "刚刚试过，正常"; s.v.newkey = ""; s.drawer = null; this.toast("新密钥通了，用到它的地方都在用新的了"); }); });
+    }
+    swap() {
+      const s = this.s; const d = s.drawer; const to = modelOf(d.to.conn, d.to.id); const from = modelOf(d.conn, d.id);
+      this.sure("替换一个模型", () => { d.trying = true; this.later(1100, () => {
+        this.remember(`${from.name} 换成 ${to.name}`); const o = s.offers.find((x) => x.conn === d.conn && x.id === d.id);
+        const cap = o.cap ?? price(d.conn, from); Object.assign(o, { conn: d.to.conn, id: d.to.id, cap: Math.min(cap, price(d.to.conn, to)), by: d.id });
+        s.drawer = null; this.toast(`${o.agents.toLocaleString("en")} 个 Agent 已改用 ${to.name}`, true); }); });
+    }
+    also() {
+      const s = this.s; const d = s.drawer;
+      this.sure("多给大家一个选择", () => { this.remember(`加上 ${nameOf(d.to.id)}`); s.offers.push(offer(d.to.conn, d.to.id, { by: d.id })); s.drawer = null; this.toast("已加上。想用的人自己选，原来的 Agent 不变", true); });
+    }
+
+    /* ---- views ---- */
+    tally() {
+      const s = this.s; if (!this.side) return;
+      this.side.innerHTML = `<div>你在这块点了 <strong>${s.taps}</strong> 下，填了 <strong>${s.typed.size}</strong> 项</div><button type="button" class="reset">从头再来</button>`;
+      this.side.querySelector("button").onclick = () => this.reset();
+    }
+    render() {
+      const s = this.s; const el = this.el; const f = document.activeElement; const keep = el.contains(f) && f.dataset?.in; const scroll = el.querySelector(".body")?.scrollTop ?? 0; const dscroll = el.querySelector(".bd")?.scrollTop ?? 0; const was = this.drawn;
+      el.classList.toggle("narrow", !!this.narrow);
+      const bad = s.alert ? `<span class="n" aria-label="1 件事要处理">1</span>` : "";
+      const menu = `<div class="brandline">Haiyo 运营后台</div><nav class="menu" aria-label="后台菜单"><span class="off">邀请码</span><span class="off">找人</span><span class="off">举报</span>
+        ${[["use", "模型与功能" + bad], ["conns", "供应商"], ["nums", "额度与价格"]].map(([k, l]) => `<button type="button" data-do="go|${k}" ${s.page === k ? 'aria-current="page"' : ""}>${l}</button>`).join("")}</nav>`;
+      const page = s.page === "use" ? this.use() : s.page === "conns" ? this.conns() : this.nums();
+      el.innerHTML = `<div class="side">${menu}</div><div class="work"><div class="bar">${this.narrow ? `<button type="button" class="btn" data-do="menu">菜单</button>` : "<span></span>"}<span>所有者 <button type="button" class="btn" data-do="noop" style="margin-left:6px">退出登录</button></span></div><div class="body">${page}</div></div>
+        ${s.menu ? `<div class="mask"><div class="menu-sheet" role="dialog" aria-label="菜单">${menu}</div></div>` : ""}
+        ${s.drawer ? `<div class="mask"><div class="drawer" role="dialog" aria-modal="true" data-enter>${this.drawer()}</div></div>` : ""}
+        ${s.ask ? `<div class="mask" style="z-index:7"><div class="modal" role="dialog" aria-modal="true" data-enter><h4>${esc(s.ask.title)}</h4><p>${s.ask.bound ? `大家的话从现在起也会发给 ${esc(s.ask.bound)}。这一步每次都要确认是你本人。` : "确认是你本人。接下来 15 分钟，在这三页里不再问。"}</p>
+          <div class="field"><label>密码<input class="inp" type="password" data-in="pw1" autocomplete="off" style="margin-top:6px"></label></div><div class="field" style="margin:0"><label>验证码<input class="inp" inputmode="numeric" data-in="pw2" autocomplete="off" style="margin-top:6px;width:160px;display:block"></label></div>
+          <div class="ft"><button type="button" class="btn" data-do="close">取消</button><button type="button" class="btn p" data-do="prove">确认</button></div></div></div>` : ""}
+        ${s.toast ? `<div class="toast" role="status"><span>${esc(s.toast.text)}</span>${s.toast.undo && s.last ? `<button type="button" class="link" data-do="undo">恢复</button>` : ""}</div>` : ""}`;
+      for (const i of el.querySelectorAll("[data-in]")) if (s.v[i.dataset.in]) i.value = s.v[i.dataset.in];
+      const view = `${s.page}|${s.drawer?.k}|${s.ask ? 1 : 0}`;
+      if (was?.split("|")[0] === s.page) el.querySelector(".body").scrollTop = scroll;
+      if (was === view) { const bd = el.querySelector(".bd"); if (bd) bd.scrollTop = dscroll; }
+      if (keep) el.querySelector(`[data-in="${keep}"]`)?.focus({ preventScroll: true });
+      else if (was && was !== view && (s.drawer || s.ask)) (el.querySelector(".modal input") ?? el.querySelector(".drawer input") ?? el.querySelector(".drawer .x"))?.focus({ preventScroll: true });
+      this.drawn = view; this.tally();
+    }
+    alertCard() {
+      const s = this.s;
+      if (s.alert === "key") return `<div class="alert r" data-enter><p><b>CanalAPI 的密钥失效了</b>，09:12 起被拒绝。画图停了。聊天没有断，由 Z.ai 的 GLM-5.3-Flash 和 GLM-5.4 顶着，已经回了 148 条。</p>
+        <div class="act"><input class="inp" type="password" data-in="newkey" aria-label="新密钥" placeholder="粘贴新密钥" autocomplete="off"><button type="button" class="btn p" data-do="rekey" ${s.trying ? "disabled" : ""}>${s.trying ? "正在试……" : "换上"}</button></div>${s.err ? `<div class="err">${esc(s.err)}</div>` : ""}</div>`;
+      if (s.alert === "busy") return `<div class="alert"><p><b>GLM-4.7-Flash 忙不过来</b>，Z.ai 说请求太多，10:42 起。Claude Haiku 5.5 顶上了 312 条，这些按它的价格算（一条约 0.3 点）。系统每分钟再试一次，恢复了会自己换回去。</p>
+        <div class="act"><button type="button" class="btn p" data-do="usual">平时就用 Claude Haiku 5.5（一条约 0.3 点）</button><button type="button" class="btn" data-do="fine">就这样</button></div></div>`;
+      return `<p class="ok-line"><span><span class="dot g"></span>都正常</span><span>今天本站花了约 $4.07</span></p>`;
+    }
+    use() {
+      const s = this.s;
+      if (s.kind === "empty" && !(s.offers.length && s.jobs.judge && s.jobs.web && s.jobs.mail && s.jobs.draw)) return this.setup();
+      const rows = s.offers.map((o) => {
+        const m = modelOf(o.conn, o.id); const v = VENDORS[o.conn]; const c = s.conns.find((x) => x.v === o.conn); const n = o.cap ?? price(o.conn, m);
+        const state = c?.bad ? `<span class="dot y"></span>替补顶着` : c?.busy ? `<span class="dot y"></span>替补顶着` : `<span class="dot g"></span>${o.today ? "刚刚正常" : "试过，正常"}`;
+        return `<div class="row r-models"><div><b>${m.name}</b> ${o.shelf === "mine" ? '<span class="tag b">只给我试</span>' : o.shelf === "off" ? '<span class="tag">不给新的人选</span>' : ""}<small>${v.name}${m.see ? "" : " · 看不了图"}</small></div>
+          <div><span class="tag ${o.free ? "g" : "y"}">${o.free ? "免费" : "付费"}</span><small>${m.zero || n === 0 ? "不花点数" : `一条约 ${p1(n)} 点`}</small></div>
+          <div><span class="k">在用：</span>${o.agents.toLocaleString("en")} 个 Agent<small>替补：${o.by ? nameOf(o.by) : "还没有"}</small></div>
+          <div>${state}<small>今天 ${o.today.toLocaleString("en")} 条 · ${money(o.today * price(o.conn, m) / 1000)}</small></div>
+          <div class="act"><button type="button" class="btn sm" data-do="set|${o.conn}|${o.id}">设置</button><button type="button" class="btn sm" data-do="replace|${o.conn}|${o.id}">换成别的</button></div></div>`;
+      }).join("");
+      const jobs = JOBS.map(([k, l, note]) => { const j = s.jobs[k]; const stop = s.alert === "key" && (k === "draw"); const held = s.alert === "key" && ["memory", "look"].includes(k);
+        return `<div class="row r-jobs"><div><b>${l}</b><small>${note}</small></div><div><span class="k">现在用：</span>${j ? j[0] : "没有打开"}</div><div><span class="k">替补：</span>${j?.[1] ?? "—"}</div>
+          <div>${!j ? "" : stop ? '<span class="dot r"></span>停了，等新密钥' : held ? '<span class="dot y"></span>替补顶着' : j[2] ? `<span class="dot g"></span>${j[2]}` : `<span class="dim">跟着所选的模型</span>`}</div>
+          <div class="act"><button type="button" class="btn sm" data-do="job|${k}">换</button></div></div>`; }).join("");
+      return `<div class="title"><h3>模型与功能</h3>${s.last ? `<button type="button" class="btn" data-do="undo">恢复到上一版</button>` : ""}</div>${this.alertCard()}
+        <div class="subh"><h4>大家能选的模型</h4><button type="button" class="btn p" data-do="add">添加模型</button></div>
+        <div class="list"><div class="row h r-models"><div>模型</div><div>给大家</div><div>在用</div><div>最近</div><div class="act"></div></div>${rows}</div>
+        <div class="subh"><h4>Haiyo 自己要用的</h4></div>
+        <div class="list"><div class="row h r-jobs"><div>功能</div><div>现在用</div><div>替补</div><div>最近</div><div class="act"></div></div>${jobs}</div>`;
+    }
+    setup() {
+      const s = this.s; const has = (j) => !!s.jobs[j]; const chat = s.offers.length > 0;
+      const li = (done, t, sub, btn) => `<li class="${done ? "done" : ""}"><span class="c">${done ? "✓" : ""}</span><div><b>${t}</b><small>${sub}</small></div>${done ? "" : btn}</li>`;
+      const add = (v, l = "接上") => `<button type="button" class="btn ${chat || v === "pick" ? "p" : ""}" data-do="${v === "pick" ? "add" : `vendor|${v}`}">${l}</button>`;
+      return `<div class="title"><h3>模型与功能</h3></div><p class="intro">接好第一项，大家就能聊天。其余几项随时可以补。</p><ul class="todo">
+        ${li(chat, "聊天用的模型", chat ? `已有：${s.offers.map((o) => nameOf(o.id)).join("、")}。记忆、描述样子、新 Agent 默认也已经挑好。` : "任选一家供应商，粘贴密钥", add("pick", "添加供应商"))}
+        ${li(has("draw"), "画图", has("draw") ? "GPT-Image 2.6，每张约 25 点" : chat ? "刚接上的这家也能画图，不用新密钥" : "接好聊天以后再看", `<button type="button" class="btn ${chat ? "p" : ""}" data-do="draw" ${chat ? "" : "disabled"}>打开</button>`)}
+        ${li(has("judge"), "小判断", "Agent 在群里该不该开口。没有的话，Agent 只在被叫到时回答", add("jev"))}
+        ${li(has("web"), "联网搜索", "没有的话，Agent 查不了资料", add("exa"))}
+        ${li(has("mail"), "发邮件", "验证邮箱、找回密码。没有的话，新人注册不了", add("resend"))}</ul>`;
+    }
+    conns() {
+      const s = this.s;
+      const used = (v) => { const a = s.offers.filter((o) => o.conn === v).map((o) => nameOf(o.id)); const j = { canal: "记忆、描述样子、画图", jev: "小判断", exa: "联网搜索", resend: "发邮件", apple: "手机通知" }[v]; return [a.length ? `聊天：${a.join("、")}` : "", j ?? ""].filter(Boolean).join("；"); };
+      const rows = s.conns.map((c) => `<div class="row r-conns"><div><b>${VENDORS[c.v].name}</b><small>${VENDORS[c.v].host}</small></div><div><span class="k">用在：</span>${used(c.v) || "还没有用到"}</div>
+        <div><span class="dot ${c.bad ? "r" : c.busy ? "y" : "g"}"></span>${c.bad ?? (c.busy ? "请求太多，替补顶着" : c.ok)}</div><div><span class="k">今天：</span>${c.spend}</div><div class="act"><button type="button" class="btn sm" data-do="conn|${c.v}">打开</button></div></div>`).join("");
+      return `<div class="title"><h3>供应商</h3><button type="button" class="btn p" data-do="add">添加供应商</button></div><p class="intro">密钥只在这里填一次，用到它的地方都跟着变。</p>
+        ${s.conns.length ? `<div class="list"><div class="row h r-conns"><div>供应商</div><div>用在哪里</div><div>最近</div><div>今天</div><div class="act"></div></div>${rows}</div>` : `<div class="list"><div class="row"><div>还没有供应商</div></div></div>`}`;
+    }
+    numRow(k) {
+      const n = this.s.nums ?? {};
+      return [["day", "每人每天的免费点数", 300, "点", 50, 2000, "普通的一天约用 111 点", true], ["first", "没有邀请码的新人，头七天", 150, "点", 20, 300, "七天后自动变成上面那个数", true], ["others", "其中别人最多能用掉", 50, "%", 10, 100, "别人找你的 Agent 聊天时", true], ["mem", "记忆，由本站出", 20, "点", 0, 200, "不占上面的点数", true],
+        ["web", "联网搜索一次", 7, "点", 0, 100, "Exa 收 $0.007"], ["pic", "画一张图", 25, "点", 0, 500, "厂商收约 $0.025"], ["rule", "模型的价格", 100, "%", 0, 300, "厂商收多少就是多少，没有加价"], ["mail", "一天花到多少就发邮件告诉我", 30, "$", 1, 5000, "昨天 $4.31。只提醒，不会停掉任何人"]].map((x) => [...x.slice(0, 2), n[x[0]] ?? x[2], ...x.slice(3)]).find((x) => x[0] === k);
+    }
+    numText(r, v = r[2]) { return r[3] === "$" ? `$${v}` : r[0] === "rule" ? `厂商价的 ${v}%` : `${v}${r[3] === "%" ? "%" : " 点"}`; }
+    numOf() {
+      const row = this.numRow(this.s.drawer.n); const raw = (this.s.v.num ?? "").trim(); const v = Number(raw);
+      if (raw === "") return { row, ok: false, say: "请填一个数字" };
+      if (!Number.isFinite(v) || v < row[4] || v > row[5]) return { row, ok: false, say: `能填 ${row[4]} 到 ${row[5]}` };
+      return { row, ok: true, v, say: `${this.numText(row)} → ${this.numText(row, v)}${row[2] && (v > row[2] * 3 || v * 3 < row[2]) ? "。改动超过三倍，请确认没有多打或少打一位" : ""}` };
+    }
+    numPreview() { const el = this.el.querySelector("[data-prev]"); if (el) el.textContent = this.numOf().say; }
+    nums() {
+      const r = (k) => { const x = this.numRow(k); return line(k, x[1], this.numText(x), x[6]); };
+      const line = (k, l, v, w) => `<div class="row r-nums"><div><b>${l}</b></div><div>${v}</div><div class="dim">${w}</div><div class="act"><button type="button" class="btn sm" data-do="num|${k}">改</button></div></div>`;
+      return `<div class="title"><h3>额度与价格</h3></div><p class="intro">每天的数字改了以后，从明天 09:00 起生效；价格从下一次开始。</p>
+        <div class="list"><div class="row h r-nums"><div>项目</div><div>现在</div><div>是什么意思</div><div class="act"></div></div>
+        ${["day", "first", "others", "mem", "web", "pic", "rule", "mail"].map(r).join("")}</div>`;
+    }
+    head(t) { return `<div class="hd"><h4>${t}</h4><button type="button" class="x" data-do="close" aria-label="关闭">×</button></div>`; }
+    drawer() {
+      const s = this.s; const d = s.drawer; const v = VENDORS[d.v];
+      if (d.k === "pick") {
+        const t = (ids) => `<div class="tiles">${ids.filter((i) => !s.conns.some((c) => c.v === i)).map((i) => `<button type="button" class="tile" data-do="vendor|${i}">${VENDORS[i].name}${VENDORS[i].sub ? `<small>${VENDORS[i].sub}</small>` : ""}</button>`).join("")}</div>`;
+        const mine = s.conns.filter((c) => VENDORS[c.v].models); const svc = ["jev", "exa", "resend", "apple"].filter((i) => !s.conns.some((c) => c.v === i));
+        return `${this.head("添加供应商")}<div class="bd">${mine.length && s.page === "use" ? `<div class="field"><div class="lab">已经接上的，直接挑模型</div><div class="tiles" style="margin:0">${mine.map((c) => `<button type="button" class="tile" data-do="conn|${c.v}">${VENDORS[c.v].name}<small>密钥已经有了</small></button>`).join("")}</div></div>` : ""}
+          <div class="lab" style="font-weight:500;margin-bottom:6px">聊天和画图的模型</div>${t(["zai", "openai", "anthropic", "google", "deepseek", "kimi", "minimax", "canal", "openrouter", "other"])}${svc.length ? `<div class="lab" style="font-weight:500;margin-bottom:6px">其他服务</div>${t(svc)}` : ""}</div>`;
+      }
+      if (d.k === "key") return `${this.head(`接上 ${v.name}`)}<div class="bd">
+          ${v.custom ? `<div class="field"><label>地址<input class="inp" data-in="addr" placeholder="https://" autocomplete="off" style="margin-top:6px"></label></div>` : `<div class="field"><div class="lab">地址</div>${v.host}<div class="hint">已经填好，来自 ${v.name} 的官方文档。密钥只会发到这里。</div></div>`}
+          <div class="field"><label>密钥<input class="inp" type="password" data-in="key" placeholder="粘贴" autocomplete="off" style="margin-top:6px"></label>${s.err ? `<div class="err">${esc(s.err)}${s.errTo ? ` <button type="button" class="link" data-do="vendor|${s.errTo}">改成接 ${VENDORS[s.errTo].name}</button>` : ""}</div>` : `<div class="hint">加密保存，之后谁也看不到全文。</div>`}</div>
+          ${v.from ? `<div class="field"><label>寄信用的地址<input class="inp" data-in="from" placeholder="Haiyo &lt;hello@你的域名&gt;" autocomplete="off" style="margin-top:6px"></label></div>` : ""}</div>
+        <div class="ft"><button type="button" class="btn p" data-do="connect">连接</button></div>`;
+      if (d.k === "test") return this.tested();
+      if (d.k === "conn") return this.conn();
+      if (d.k === "replace") return this.replace();
+      if (d.k === "job") return this.job();
+      if (d.k === "set") return this.setting();
+      if (d.k === "num") { const x = this.numRow(d.n); return `${this.head(x[1])}<div class="bd"><div class="field"><label>新的数字${x[3] === "点" ? "（点）" : x[3] === "%" ? "（%）" : "（美元）"}<input class="inp" inputmode="numeric" data-in="num" autocomplete="off" style="margin-top:6px;width:160px;display:block"></label><div class="hint" data-prev aria-live="polite">能填 ${x[4]} 到 ${x[5]}</div>${s.err ? `<div class="err">${esc(s.err)}</div>` : ""}</div><div class="kv"><div><span>现在</span><span>${this.numText(x)}</span></div><div><span>说明</span><span>${x[6]}</span></div><div><span>什么时候变</span><span>${x[7] ? "明天 09:00。今天已经领到的点数不动" : "下一次开始"}</span></div></div></div><div class="ft"><button type="button" class="btn p" data-do="numsave">保存</button></div>`; }
+      return "";
+    }
+    tested() {
+      const s = this.s; const d = s.drawer; const v = VENDORS[d.v]; const f = facts(v); const steps = v.models ? ["密钥有效", `拿到模型列表，${v.models.length} 个能聊天`, "真的问了一句，0.8 秒答完", "会用工具"] : ["密钥有效", v.job === "web" ? "真的搜了一次，花费 $0.007" : v.job === "judge" ? "真的问了一题，花费不到 $0.01" : v.job === "mail" ? "寄信地址的域名已经验证过" : "苹果没有拒绝这把密钥"];
+      const done = d.n >= steps.length; const li = steps.map((t, i) => (i < d.n ? `<li><i>✓</i>${t}</li>` : i === d.n ? `<li class="wait"><i><span class="spin"></span></i>${["正在验证密钥", "正在拿模型列表", "正在问一句话", "正在试工具"][i]}</li>` : "")).join("");
+      if (!done) return `${this.head(`接上 ${v.name}`)}<div class="bd"><ul class="steps" aria-live="polite">${li}</ul></div>`;
+      if (!v.models) return `${this.head(`接上 ${v.name}`)}<div class="bd"><ul class="steps">${li}</ul><p>${{ judge: "接上以后，「小判断」就用 TypeSafe 的 Jev。", web: "接上以后，Agent 能联网搜索，每次 7 点。", mail: "接上以后，验证邮箱和找回密码的信从这里寄出。", push: "接上以后，iPhone 通知从这里发出。有一条通知送达，才算真的通了。" }[v.job]}</p></div><div class="ft"><button type="button" class="btn p" data-do="publish|on">接上</button></div>`;
+      const block = v.paidOnly && !d.paid; const on = [...d.on];
+      const list = v.models.map((m) => `<button type="button" aria-pressed="${d.on.has(m.id)}" data-do="tick|${m.id}"><span class="m">${d.on.has(m.id) ? "✓" : ""}</span><b>${m.name}</b><span class="pr">${m.zero ? "厂商不收费" : `一条约 ${p1(pts(m))} 点`}</span><small>${m.tools ? "会用工具" : "不会用工具"} · ${m.see ? "能看图" : "看不了图"} · 能记住很长的聊天</small></button>`).join("");
+      const spare = s.offers.find((o) => o.free); const each = on.map((id) => { const m = v.models.find((x) => x.id === id); const free = d.free[id]; const n = pts(m);
+        return `<div class="field"><div class="lab">${m.name}</div><span class="mini"><button type="button" aria-pressed="${free}" data-do="free|${id}|1">免费</button><button type="button" aria-pressed="${!free}" data-do="free|${id}|0">付费</button></span>
+          <div class="hint">${m.zero ? "不花大家的点数。本站每天约 $0（厂商不收费）。" : free ? `算在每人每天的 300 点里，一条约 ${p1(n)} 点。${s.kind === "empty" ? "还没有真实使用可以参考；每 100 人每人聊 30 句，本站每天约 " + money(n * 3) + "（估算）。" : `按过去 7 天：如果免费聊天都改用它，本站每天约 ${money(n * 3.18)}（估算）。`}` : `从余额里扣，一条约 ${p1(n)} 点，和厂商收的一样多。`}${free && n > 3 ? ` <b>比现在的免费模型贵 ${Math.round(n / .3)} 倍，大家的点数会很快用完。</b>` : ""}${spare ? ` 忙的时候由 ${nameOf(spare.id)} 顶上，那一条按它的价格算。` : ""}</div></div>`; }).join("");
+      return `${this.head(`接上 ${v.name}`)}<div class="bd"><ul class="steps">${li}</ul>
+        ${block ? `<div class="alert r"><p><b>免费档的密钥不能给大家用。</b>Google 的条款写着，免费档的内容会用来改进产品，并有人查看。</p><div class="act"><button type="button" class="btn" data-do="paidok">这把密钥的项目已经开通付费</button></div></div>` : ""}
+        <div class="lab" style="font-weight:500;margin-bottom:6px">给大家用哪个</div><div class="pick">${list}</div>${each}
+        <div class="lab" style="font-weight:500;margin-bottom:6px">大家的话交给 ${v.name}，条款怎么说</div>
+        <div class="kv"><div><span>给别人用</span><span>${f.others}</span></div><div><span>拿去训练</span><span>${v.paidOnly && d.paid ? "付费档不会" : f.train}</span></div><div><span>在哪里处理</span><span>${f.where}</span></div><div><span>依据</span><span>${f.src} · ${f.seen}</span></div></div></div>
+        <div class="ft"><button type="button" class="btn" data-do="publish|mine" ${on.length ? "" : "disabled"}>先只给我自己试</button><button type="button" class="btn p" data-do="publish|on" ${on.length && !block ? "" : "disabled"}>给大家用</button></div>`;
+    }
+    conn() {
+      const s = this.s; const d = s.drawer; const v = VENDORS[d.v]; const c = s.conns.find((x) => x.v === d.v); const f = facts(v);
+      const models = v.models ? `<div class="subh" style="margin-top:4px"><h4>这家的模型</h4><span class="dim">系统每天更新</span></div><div class="pick">${v.models.map((m) => { const o = s.offers.find((x) => x.conn === d.v && x.id === m.id); return `<button type="button" aria-pressed="false" data-do="${o ? "noop" : `vendor-model|${m.id}`}" ${o ? "disabled" : ""}><span class="m">${o ? "" : "+"}</span><b>${m.name}</b><span class="pr">${o ? "大家在用" : m.zero ? "厂商不收费" : `一条约 ${p1(price(d.v, m))} 点`}</span><small>${m.see ? "能看图" : "看不了图"} · 会用工具</small></button>`; }).join("")}</div>` : "";
+      return `${this.head(v.name)}<div class="bd">${c?.bad ? `<div class="alert r"><p>${c.bad}</p></div>` : ""}${d.rekey ? `<div class="field"><label>新密钥<input class="inp" type="password" data-in="newkey" placeholder="粘贴" autocomplete="off" style="margin-top:6px"></label>${s.err ? `<div class="err">${esc(s.err)}</div>` : `<div class="hint">先真的问一句，通了才换。用到这把密钥的地方一起换。</div>`}<button type="button" class="btn p" data-do="rekey" style="margin-top:8px" ${s.trying ? "disabled" : ""}>${s.trying ? "正在试……" : "换上"}</button></div>` : ""}<div class="kv"><div><span>地址</span><span>${v.host}</span></div><div><span>密钥</span><span>····${c?.last4 ?? ""}${c?.from ? "（来自部署配置）" : ""}${d.rekey ? "" : ` <button type="button" class="link" data-do="connkey" style="margin-left:8px">换一把</button>`}</span></div><div><span>最近</span><span>${c?.bad ?? c?.ok ?? ""}，今天 ${c?.spend ?? "$0"}</span></div>${v.models ? `<div><span>条款</span><span>给别人用：${f.others}。拿去训练：${f.train}。<small class="dim" style="display:block">${f.src} · ${f.seen}</small></span></div>` : ""}</div>${models}</div>`;
+    }
+    replace() {
+      const s = this.s; const d = s.drawer; const from = modelOf(d.conn, d.id); const o = s.offers.find((x) => x.conn === d.conn && x.id === d.id); const now = o.cap ?? price(d.conn, from);
+      const all = s.conns.filter((c) => VENDORS[c.v].models && !c.bad).flatMap((c) => VENDORS[c.v].models.filter((m) => !(c.v === d.conn && m.id === d.id)).map((m) => ({ c: c.v, m, n: price(c.v, m), blind: from.see && !m.see }))).sort((a, b) => a.blind - b.blind || a.n - b.n);
+      const list = all.map(({ c, m, n, blind }) => `<button type="button" aria-pressed="${d.to?.conn === c && d.to?.id === m.id}" data-do="to|${c}|${m.id}" ${blind ? "disabled" : ""}><span class="m o"></span><b>${m.name}</b><span class="pr">${m.zero ? "不花点数" : `一条约 ${p1(n)} 点`}</span><small>${VENDORS[c].name}${blind ? ` · 看不了图，${from.name} 能看，所以不能换` : ""}</small></button>`).join("");
+      let box = "";
+      let foot = `<button type="button" class="btn p" disabled>试一句，然后替换</button>`;
+      if (d.to) {
+        const to = modelOf(d.to.conn, d.to.id); const n = price(d.to.conn, to); const zeroToPaid = from.zero && !to.zero; const more = !zeroToPaid && n > now + .05; const pay = zeroToPaid ? n : Math.min(now, n);
+        box = `<div class="kv"><div><span>大家付</span><span>一条约 ${p1(now)} 点 → ${p1(pay)} 点${zeroToPaid ? `（${from.name} 不收费，换成收费的模型以后，按 ${to.name} 的价格算）` : more ? "（不变）" : n < now ? "（更便宜）" : ""}</span></div><div><span>谁会变</span><span>${o.agents.toLocaleString("en")} 个 Agent 一起换过去，主人不用做什么</span></div>
+          <div><span>本站</span><span>${more ? `<b>每条补 ${p1(n - now)} 点。</b>按上周每天 ${o.today} 条算，每天约 ${money((n - now) * o.today / 1000)}（估算）` : "不多花钱"}</span></div><div><span>大家的话</span><span>改由 ${VENDORS[d.to.conn].name} 处理，说明会自动更新</span></div></div>`;
+        foot = d.trying ? `<button type="button" class="btn p" disabled>正在试……</button>` : more ? `<button type="button" class="btn" data-do="swap">还是替换</button><button type="button" class="btn p" data-do="also">另外加一个，让大家自己选</button>` : `<button type="button" class="btn p" data-do="swap">试一句，然后替换</button>`;
+      }
+      return `${this.head(`把 ${from.name} 换成`)}<div class="bd"><div class="pick" style="margin:0">${list}</div></div>${box ? `<div class="sum">${box}</div>` : ""}<div class="ft">${foot}</div>`;
+    }
+    setting() {
+      const s = this.s; const d = s.drawer; const m = modelOf(d.conn, d.id); const o = s.offers.find((x) => x.conn === d.conn && x.id === d.id); const base = price(d.conn, m); const n = base;
+      const spare = s.conns.filter((c) => VENDORS[c.v].models).flatMap((c) => VENDORS[c.v].models.filter((x) => !(c.v === d.conn && x.id === d.id) && !(m.see && !x.see)).map((x) => ({ c: c.v, x }))).sort((a, b) => (a.c === d.conn) - (b.c === d.conn) || price(a.c, a.x) - price(b.c, b.x)).slice(0, 5);
+      return `${this.head(m.name)}<div class="bd"><div class="field"><div class="lab">给大家</div><span class="mini"><button type="button" aria-pressed="${d.free}" data-do="sf|1">免费</button><button type="button" aria-pressed="${!d.free}" data-do="sf|0">付费</button></span><div class="hint">${m.zero ? "厂商不收费，不花大家的点数。" : `${d.free ? "从每天的免费点数里扣" : "从余额里扣"}，一条约 ${p1(n)} 点。`}</div></div>
+        ${m.zero ? "" : `<div class="field"><div class="lab">价格</div><div>一条约 ${p1(base)} 点</div><div class="hint">跟着 ${VENDORS[d.conn].name} 的官方价，全站一个规则，在「额度与价格」里。这里不能单独改。</div></div>`}
+        <div class="lab" style="font-weight:500;margin-bottom:6px">忙的时候、坏了的时候，谁来顶</div><div class="pick">${spare.map(({ c, x }) => `<button type="button" aria-pressed="${d.by === x.id}" data-do="sb|${x.id}"><span class="m o"></span><b>${x.name}</b><span class="pr">${x.zero ? "厂商不收费" : `一条约 ${p1(price(c, x))} 点`}</span><small>${VENDORS[c].name}${c === d.conn ? "，同一家：那家坏了会一起停" : ""}</small></button>`).join("")}</div><div class="hint dim" style="margin:-6px 0 14px">${m.zero ? "替补回答的那一条按替补的价格算；替补也不收费，才不花点数。" : "替补回答的时候，大家付的不变，多出来的由本站付。"}</div>
+        <div class="pick"><button type="button" aria-pressed="${d.off}" data-do="so"><span class="m">${d.off ? "✓" : ""}</span><b>不再给新的人选</b><span></span><small>在用的 ${o.agents.toLocaleString("en")} 个 Agent 照常</small></button></div></div><div class="ft"><button type="button" class="btn p" data-do="setsave">保存</button></div>`;
+    }
+    job() {
+      const s = this.s; const d = s.drawer; const [, l] = JOBS.find((j) => j[0] === d.j); const now = s.jobs[d.j]?.[0]; const alone = { judge: ["Jev", "只有 TypeSafe 的 Jev 会做小判断"], web: ["Exa", "现在接上的供应商里，只有 Exa 会搜索"], mail: ["Resend", "只有 Resend 会寄信"], push: ["苹果推送", "iPhone 通知只能走苹果"], draw: ["GPT-Image 2.6", "现在接上的供应商里，只有这个会画图"], edit: ["Nano Banana 3", "现在接上的供应商里，只有这个能照着图片画"] }[d.j];
+      if (alone) return `${this.head(l)}<div class="bd"><div class="pick"><button type="button" aria-pressed="true" data-do="noop"><span class="m o"></span><b>${alone[0]}</b><span class="pr">现在用</span><small>${alone[1]}。接上别家以后，会出现在这里。</small></button></div><button type="button" class="btn" data-do="add">添加供应商</button></div>`;
+      const all = s.conns.filter((c) => VENDORS[c.v].models && !c.bad).flatMap((c) => VENDORS[c.v].models.map((m) => ({ c: c.v, m, blind: d.j === "look" && !m.see }))).sort((a, b) => a.blind - b.blind || price(a.c, a.m) - price(b.c, b.m));
+      return `${this.head(l)}<div class="bd"><div class="pick">${all.map(({ c, m, blind }) => `<button type="button" aria-pressed="${(d.to ?? now) === m.name}" data-do="jobto|${m.name}" ${blind ? "disabled" : ""}><span class="m o"></span><b>${m.name}</b><span class="pr">${m.zero ? "厂商不收费" : `一次约 ${p1(price(c, m))} 点`}</span><small>${VENDORS[c].name}${blind ? " · 看不了图，做不了这件事" : ""}</small></button>`).join("")}</div></div><div class="ft"><button type="button" class="btn p" data-do="jobsave" ${d.to && d.to !== now ? "" : "disabled"}>试一次，然后换上</button></div>`;
+    }
+  }
+  /* A model of a vendor already connected: the same last step as a new vendor's, without the key. */
+  const click = App.prototype.click;
+  App.prototype.click = function (e) {
+    const b = e.target.closest('[data-do^="vendor-model|"]');
+    if (!b || b.disabled) return click.call(this, e);
+    const s = this.s; const id = b.dataset.do.split("|")[1]; const conn = s.drawer.v; s.taps += 1;
+    const m = modelOf(conn, id); const n = price(conn, m);
+    this.sure("多给大家一个选择", () => { this.remember(`加上 ${m.name}`); s.offers.push(offer(conn, id, { free: n <= 1, by: s.offers.find((o) => o.free)?.id ?? null })); s.page = "use"; s.drawer = null; this.toast(`试过了，通了。大家能选 ${m.name}，${n <= 1 ? "免费" : "付费"}`, true); });
+    this.render();
+  };
+
+  const apps = [...document.querySelectorAll("[data-demo]")].map((el) => new App(el));
+  window.demos = apps;
+  for (const b of document.querySelectorAll("[data-size]")) b.onclick = () => { document.body.classList.toggle("phone", b.dataset.size === "phone"); for (const x of document.querySelectorAll("[data-size]")) x.setAttribute("aria-pressed", String(x === b)); };
+  for (const b of document.querySelectorAll("[data-theme-set]")) b.onclick = () => { const t = b.dataset.themeSet; if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme; for (const x of document.querySelectorAll("[data-theme-set]")) x.setAttribute("aria-pressed", String(x === b)); };
+})();
+</script>
+</body>
+</html>

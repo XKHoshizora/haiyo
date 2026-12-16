@@ -128,8 +128,9 @@ describe("the DeepSeek engine", () => {
     expect(checked(kept)).toEqual(kept);
   });
 
-  it("no result block (the engine answered without searching): no results; a refusal: refused", async () => {
-    expect(await harness(() => json(answer([{ type: "text", text: "你好" }]))).engine.searchWeb(QUERY, never)).toEqual({ error: "no_results" });
+  it("no result block (the engine answered in words without searching): no search happened; a search that found none: no results; a refusal: refused", async () => {
+    expect(await harness(() => json(answer([{ type: "text", text: "你好" }]))).engine.searchWeb(QUERY, never)).toEqual({ error: "not_searched" });
+    expect(await harness(() => json(answer([]))).engine.searchWeb(QUERY, never)).toEqual({ error: "not_searched" });
     expect(await harness(() => json(searched([]))).engine.searchWeb(QUERY, never)).toEqual({ error: "no_results" });
     expect(await harness(() => json(searched([result(1, { url: "http://x.example.com/" })]))).engine.searchWeb(QUERY, never)).toEqual({ error: "no_results" });
     expect(await harness(() => json(answer([], { stop_reason: "refusal" }))).engine.searchWeb(QUERY, never)).toEqual({ error: "refused" });

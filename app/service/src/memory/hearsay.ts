@@ -482,6 +482,8 @@ async function hearsay(deps: PipelineDeps, agent: Agent, conversationId: string,
         changeId: written.changeId,
         lines,
         vaultLines: lines.map(() => false),
+        // Per line, the link to what was heard (an erasure of the speaker, or the message's removal, changes that line later).
+        heard: written.added.map((a) => ({ conversationId: a.conversationId, speakerId: a.speakerId, saidAt: a.saidAt })),
         pending: false,
         unlock: false,
         full: false,

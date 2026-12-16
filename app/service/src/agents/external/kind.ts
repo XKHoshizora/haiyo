@@ -17,7 +17,7 @@ import { canReply, parseStanding, type ExternalStanding } from "./authority.ts";
 export const PRODUCERS = ["site", "external"] as const;
 export type Producer = (typeof PRODUCERS)[number];
 
-/** The products of §9, as `external_agents.product` names them (migration 103's check; the last two: 150, cloud/products.ts). */
+/** The products of §9, as `external_agents.product` names them (migration 103's check; the last two: 158, cloud/products.ts). */
 export const PRODUCTS = ["claude_code", "codex", "opencode", "antigravity", "deepseek_harness", "hermes", "dots", "grok", "muse", "claude_app", "chatgpt"] as const;
 export type Product = (typeof PRODUCTS)[number];
 
@@ -34,7 +34,7 @@ export const vendorPays = (xa: string): string => `(${xa}.family = 'hosted' and 
 /**
  * THE standing expression of the Agent whose principal id is the SQL expression `agentId` (`ExternalSeam.standingSql`): a `jsonb` object
  * of `ExternalStanding`'s fields — `hosted` (its vendor pays and it answers others by itself: never an assistant its owner connected by URL
- * on the owner's own allowance, 150), `billing` (declared), `billingSeen` (the latest self-check's), `form`, and
+ * on the owner's own allowance, 158), `billing` (declared), `billingSeen` (the latest self-check's), `form`, and
  * `bound` (§2.2: its connection's generation is live — paired and not revoked) — or null for an Agent that is not external. One
  * correlated subquery over `agents`, `external_agents` and `external_connections`, each by its key. Only a connection of the Agent's OWN
  * owner is its connection (S1 fix round 1, C3): a row naming another owner's yields no standing (then it cannot reply: `canReply`).

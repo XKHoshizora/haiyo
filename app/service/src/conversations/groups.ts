@@ -150,7 +150,15 @@ async function promote(t: Tx, c: ConversationRow, member: Membership, actorId: s
   if (!members.some((m) => m.ownerId === principalId)) throw forbidden();
   if (members.filter((m) => m.role === "speaker").length >= MAX_GROUP_MEMBERS) throw forbidden();
   const audience = members.map((m) => m.principalId);
-  await checkGroupAudience(t, audience);
+  // Nobody new reads here. Only a block between this person (or an Agent of theirs here) and someone here refuses the seat: two
+  // others' falling-out since they sat together breaks up no group, so it may not shut the door on a third either.
+  const mine = [principalId, ...members.filter((m) => m.ownerId === principalId).map((m) => m.principalId)];
+  const blocked = await t.query(
+    `select 1 from blocks where (blocker_id = any($1::uuid[]) and blocked_id = any($2::uuid[]))
+        or (blocked_id = any($1::uuid[]) and blocker_id = any($2::uuid[])) limit 1`,
+    [mine, audience],
+  );
+  if (blocked.rowCount) throw forbidden();
   await t.query(
     `update memberships set role = 'speaker', seat_version = seat_version + 1, attention_after_seq = $2
       where id = $1`, [member.id, c.seq],

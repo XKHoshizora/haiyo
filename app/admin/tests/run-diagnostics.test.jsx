@@ -53,6 +53,15 @@ it("shows whether the reply was checked, continued and called a tool on that tur
   expect(dialog.getByText("已判断，跟进时未调用工具")).toBeTruthy();
 });
 
+it("shows what the vendor says came from its cache and went into it, and tells silence from zero", async () => {
+  const dialog = await open({ ...record, version: 9, window_retry: false, floor_kept: true, gist_outcome: null,
+    promise: { asked: false, followed_up: false, acted: false }, cache_read_tokens: 12345, cache_write_tokens: null });
+  expect(await dialog.findByText("从缓存读取的输入")).toBeTruthy();
+  expect(dialog.getByText("12,345")).toBeTruthy();
+  expect(dialog.getByText("写入缓存的输入")).toBeTruthy();
+  expect(dialog.getByText("供应商没有报告")).toBeTruthy();
+});
+
 it("shows a smaller second plan only when the record says whether the reply tried again", async () => {
   const dialog = await open({ ...record, version: 2, window_retry: true });
   expect(await dialog.findByText("缩小上下文后重试")).toBeTruthy();

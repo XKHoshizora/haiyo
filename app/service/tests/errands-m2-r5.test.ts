@@ -6,10 +6,10 @@ import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { deliverPending } from "../src/errands/deliver.ts";
 import { lockAgentsOf } from "../src/agents/store.ts";
-import { closingLine, endCancelled, lateMessage, oweFinals, ownerInThread, oweTargetFinal, pressSummary, runEnded, settleAtPost, takeTargetReport } from "../src/errands/engine.ts";
+import { closingLine, endCancelled, lateMessage, oweFinals, ownerInThread, oweTargetFinal, runEnded, settleAtPost, takeTargetReport } from "../src/errands/engine.ts";
 import { endThread } from "../src/errands/opening.ts";
 import { sweep, type SweepDeps } from "../src/errands/sweep.ts";
-import { askerAdmissible } from "../src/errands/limits.ts";
+import { askerAdmissible, summaryPress } from "../src/errands/limits.ts";
 import { coveredSince, loadEndReport, loadReport, unreportedSpeech } from "../src/errands/loaders.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { addReport, endErrand, lockErrand, oweFinal, oweds, owedKey, queueSummary, queueTurn, readErrand, settleErrand } from "../src/errands/store.ts";
@@ -455,8 +455,9 @@ describe("R5: Y's final on done and ended (lifted)", () => {
     expect((await runsOf(t0.errand.id)).map((x) => x.status)).toEqual(["failed", "failed"]);
     expect(await oweds(db, t0.errand.id)).toEqual([]);
     expect(await owedOrRefused(t0.errand.id)).toEqual([{ side: "target", kind: "final", uptoSeq: endSeq, tries: 2, refusedAt: expect.any(Date), told: true, reported: false }]);
-    // (Fix round 1, finding 6: never `provisional_b` — 「…{Y} 在总结里写了」 — for a final that was not written: B reads `done_b`.)
-    expect((await linesOf(t0.errand.id)).filter((l) => l.owner_id === t0.b.id).map((l) => l.code)).toEqual(["done_b"]);
+    // (Fix round 1, finding 6: never `provisional_b` — 「…{Y} 在总结里写了」 — for a final that was not written: B reads `unsettled_b`,
+    // 「先谈到这里，还有没定的。」.)
+    expect((await linesOf(t0.errand.id)).filter((l) => l.owner_id === t0.b.id).map((l) => l.code)).toEqual(["unsettled_b"]);
   });
 
   test("Y paused on an ended errand refuses Y's final with stopped_b (numbered by end_seq) and discharges it", async () => {
@@ -731,13 +732,13 @@ describe("R5: B's share admission, B's N, B's own points, and B's press 「让 {
 
     const version = (await readErrand(db, t0.errand.id))!.version;
     // A pressing (no refused initiator final), stranger pressing, or stale version -> null (404).
-    expect(await db.tx((t) => pressSummary(t, config(), { errandId: t0.errand.id, by: t0.a.id, version, now: new Date() }))).toBeNull();
-    expect(await db.tx((t) => pressSummary(t, config(), { errandId: t0.errand.id, by: stranger.id, version, now: new Date() }))).toBeNull();
-    expect(await db.tx((t) => pressSummary(t, config(), { errandId: t0.errand.id, by: t0.b.id, version: version + 1, now: new Date() }))).toBeNull();
+    expect(await db.tx((t) => summaryPress(t, config(), { errandId: t0.errand.id, by: t0.a.id, version, now: () => new Date(), built: LIFTED }))).toBeNull();
+    expect(await db.tx((t) => summaryPress(t, config(), { errandId: t0.errand.id, by: stranger.id, version, now: () => new Date(), built: LIFTED }))).toBeNull();
+    expect(await db.tx((t) => summaryPress(t, config(), { errandId: t0.errand.id, by: t0.b.id, version: version + 1, now: () => new Date(), built: LIFTED }))).toBeNull();
 
     // B's own points cannot pay (paid model, balance = 0) -> inline 402 no_quota, nothing queued, button stays!
     await withModel([t0.y], PAID);
-    await expect(db.tx((t) => pressSummary(t, config(), { errandId: t0.errand.id, by: t0.b.id, version, now: new Date() }))).rejects.toMatchObject({
+    await expect(db.tx((t) => summaryPress(t, config(), { errandId: t0.errand.id, by: t0.b.id, version, now: () => new Date(), built: LIFTED }))).rejects.toMatchObject({
       status: 402,
       code: "no_quota",
     });
@@ -745,7 +746,7 @@ describe("R5: B's share admission, B's N, B's own points, and B's press 「让 {
 
     // Once B's own points cover it (free model; note A's share and B's N are STILL spent!): B's press queues on lane `own`, caller B!
     await withModel([t0.y], FREE);
-    const pressed = await db.tx((t) => pressSummary(t, config(), { errandId: t0.errand.id, by: t0.b.id, version, now: new Date() }));
+    const pressed = await db.tx((t) => summaryPress(t, config(), { errandId: t0.errand.id, by: t0.b.id, version, now: () => new Date(), built: LIFTED }));
     expect(pressed).not.toBeNull();
     expect((await runsOf(t0.errand.id)).at(-1)).toMatchObject({ status: "queued", lane: "own", caller_id: t0.b.id, covers: String(endSeq) });
 
@@ -756,8 +757,10 @@ describe("R5: B's share admission, B's N, B's own points, and B's press 「让 {
     expect(r2.gateway.calls).toHaveLength(1);
     expect(await reportsOf(t0.errand.id)).toEqual([{ side: "target", kind: "final", text: "主人让我写的总结。", upto: String(endSeq) }]);
     expect((await linesOf(t0.errand.id)).filter((l) => l.owner_id === t0.b.id).map((l) => l.code)).toEqual(["no_summary_b", "done_b"]);
-    // Button gone: a second press returns null.
-    expect(await db.tx((t) => pressSummary(t, config(), { errandId: t0.errand.id, by: t0.b.id, version, now: new Date() }))).toBeNull();
+    // Button gone: a second press at the card's version as it is now returns null (no refused final is left to press).
+    const now = (await readErrand(db, t0.errand.id))!.version;
+    expect(now).toBeGreaterThan(version);
+    expect(await db.tx((t) => summaryPress(t, config(), { errandId: t0.errand.id, by: t0.b.id, version: now, now: () => new Date(), built: LIFTED }))).toBeNull();
   });
 
   test("refused by B's N (OthersLimit, A's share 0) records refusal with no_summary_b, nothing for A", async () => {

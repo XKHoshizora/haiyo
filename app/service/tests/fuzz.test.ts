@@ -12,6 +12,7 @@ import type { ProviderProbe } from "../src/providers/probe.ts";
 import { api, befriend, group, signUp, TERMS, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, PNG, SITE_ENV } from "./helpers/agents.ts";
 import { useProbeBlobs } from "./helpers/blobs.ts";
+import { WHEN_CLOUD } from "./helpers/external-routes.ts";
 import { useApp } from "./helpers/harness.ts";
 import { plainPng } from "./helpers/images.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
@@ -644,6 +645,10 @@ describe("fuzz", () => {
     const routes = app.routeList.filter((r) => !isAuthMount(r));
     // The table really is the app's: spot-check routes from every module.
     const names = new Set(routes.map((r) => `${r.method} ${r.url}`));
+    // An assistant connected by URL: its routes exist only while `EXTERNAL.cloud` opens a product, shut here as it is by default, so none
+    // is walked. tests/external/cloud-attacks.test.ts reaches them open (malformed codes, tokens, forms, bodies and headers), and
+    // tests/external/cloud-gate.test.ts shows that shut they answer as addresses that never were.
+    expect(WHEN_CLOUD.filter((r) => names.has(r))).toEqual([]);
     for (const known of [
       "GET /api/health",
       "POST /api/register",
@@ -740,7 +745,10 @@ describe("fuzz", () => {
       // 设为形象 takes the Agent's own drawing, which this fixture has no picture engine to make (its deepest refusal is a 400):
       // tests/look-from-message.test.ts reaches it.
       if (route.method === "POST" && route.url === "/api/agents/:id/look/from-message") continue;
-      const deep = sent[i]!.filter((x) => x.label.endsWith("[signed in]") && !SHALLOW.has(x.status));
+      // How the owner likes to be spoken to answers 404 to everything while it is off, as it is by default and here (memory/routes.ts):
+      // tests/memory-manners*.test.ts reach its routes with it on.
+      if (route.url.startsWith("/api/agents/:id/manners/")) continue;
+      const deep =sent[i]!.filter((x) => x.label.endsWith("[signed in]") && !SHALLOW.has(x.status));
       expect([name, deep.length > 0]).toEqual([name, true]);
     }
     expect(wrongBodies).toEqual([]);

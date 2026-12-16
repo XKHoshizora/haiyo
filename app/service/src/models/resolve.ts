@@ -6,7 +6,7 @@ import { KeyUnreadableError } from "../providers/crypto.ts";
 import { contextByPrefix, modelHints } from "../providers/hints.ts";
 import { effectiveBaseUrl, keyMaySend, modelRoute, type ProviderInterfaces, type RouteBasis } from "../providers/interfaces.ts";
 import { listProviders, loadProviderForCall, ProviderKeyUnreadable, providerInterfaces, toolsOf, type ProviderModel } from "../providers/store.ts";
-import { chatModelSlot, siteKey, type WithSiteKeys } from "../site-keys.ts";
+import { siteKey, siteModelSlot, type WithSiteKeys } from "../site-keys.ts";
 import { takesAudio } from "./audio.ts";
 import type { ModelCall } from "./gateway.ts";
 
@@ -28,8 +28,8 @@ export interface Resolved {
   reasoningAllowed: readonly ReasoningLevel[];
   /** The Agent's effective level (`callLevel`): what the call is sent at and its output limit is sized for. */
   reasoning: ReasoningLevel;
-  /** Site models only. */
-  price?: { inputMicroPerToken: number; outputMicroPerToken: number };
+  /** Site models only. `cachedInputMicroPerToken`: input read from a prompt cache, when the model has a price of its own for it. */
+  price?: { inputMicroPerToken: number; outputMicroPerToken: number; cachedInputMicroPerToken?: number };
   tier?: "free" | "paid";
   /** Provider models only (always set for them): the `providers` row the model is on — what its learned ratio is kept under (metering/tokens.ts `ratioKey`). */
   providerId?: string;
@@ -52,16 +52,26 @@ export interface Resolved {
 }
 
 /**
- * The site model `id` as it can be called: configured, with a key for its use — the one kept in the back office for the slot of its
- * `apiKeyEnv`, else the deployment variable of that name (src/site-keys.ts `siteKey`, read now) —, and that key; null when it cannot be.
- * The one statement of a site model's being there (`resolveModel`, `modelsUsable`).
+ * The site model `id` as it can be called: configured, with a key for its use — the one kept in the back office for its slot (its
+ * connection's, or that of its `apiKeyEnv`), else the deployment variable of that name (src/site-keys.ts `siteKey`, read now) —, and that
+ * key; null when it cannot be. The one statement of a site model's being there (`resolveModel`, `modelsUsable`).
  */
 function siteCallable(config: Pick<Config, "siteModels"> & WithSiteKeys, id: string): { site: SiteModel; apiKey: string } | null {
-  const site = config.siteModels.find((m) => m.id === id);
-  // (Its key's use: the slot of ITS variable — models that name one variable share the slot, and so the key.)
-  const apiKey = site ? siteKey(config, chatModelSlot(site.apiKeyEnv)) : null;
+  const found = config.siteModels.find((m) => m.id === id);
+  // A key is never sent to an address on no origin it was entered for: such a model cannot be called (until its key is entered again).
+  const site = found && keyMaySend(found.baseUrl, siteKeyOrigins(found)) ? found : undefined;
+  // (Its key's use: the slot of ITS connection or variable — models that name one variable share the slot, and so the key.)
+  const apiKey = site ? siteKey(config, siteModelSlot(site)) : null;
   return site && apiKey !== null ? { site, apiKey } : null;
 }
+
+/**
+ * The origins a site model's key may go to (docs/design/2026-12-16-admin-models-and-services.md, After review — site calls carry
+ * `keyOrigins` as people's do): a connection's model, those its key was entered for (stored with it); a deployment's, its address's.
+ * Every request of the call is held to them on its final url, so the operator's key never leaves for another host whatever an SDK or a
+ * wrapper does to the request.
+ */
+export const siteKeyOrigins = (site: Pick<SiteModel, "baseUrl" | "keyOrigins">): string[] => (site.keyOrigins !== undefined ? [...site.keyOrigins] : [new URL(site.baseUrl).origin]);
 
 /** The model `name` on a provider's list, or undefined: the one statement of a provider model's being there (as above). */
 const listedOn = <M extends { name: string }>(models: readonly M[], name: string): M | undefined => models.find((m) => m.name === name);
@@ -438,6 +448,7 @@ export async function resolveForRun(
         protocol: site.protocol,
         baseUrl: site.baseUrl,
         apiKey,
+        keyOrigins: siteKeyOrigins(site),
         model: site.model,
         maxOutputTokens: output.maxOutputTokens,
         thinkingSwitch: site.thinkingSwitch === true,
@@ -452,7 +463,10 @@ export async function resolveForRun(
       ...(siteAudio(site) ? { audioIn: true as const } : {}),
       reasoningAllowed,
       reasoning,
-      price: { inputMicroPerToken: site.inputMicroPerToken, outputMicroPerToken: site.outputMicroPerToken },
+      price: {
+        inputMicroPerToken: site.inputMicroPerToken, outputMicroPerToken: site.outputMicroPerToken,
+        ...(site.cachedInputMicroPerToken === undefined ? {} : { cachedInputMicroPerToken: site.cachedInputMicroPerToken }),
+      },
       tier: site.tier,
       tools: site.tools,
     };

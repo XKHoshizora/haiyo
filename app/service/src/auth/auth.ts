@@ -12,8 +12,9 @@ import type { Db, Queryable, Tx } from "../db.ts";
 import { AppError, isBusy } from "../errors.ts";
 import { PRODUCT_NAME } from "../brand.ts";
 import { addressKey, failureLock } from "../limits.ts";
+import { withdrawDeletion } from "../accounts/withdraw.ts";
 import { endConnectionsOfAccount } from "../agents/external/cloud/revoke.ts";
-import { principalDisabledSql } from "../principals/active.ts";
+import { leavingSql, operatorDisabledSql } from "../principals/active.ts";
 import { lockAccountEmail } from "./accounts.ts";
 import { holdUntilFloor, startAnswerClock, type AnswerFloor } from "./answer-floor.ts";
 import { isVerified, pendingInviteOf, takeInviteUse } from "./invites.ts";
@@ -308,13 +309,21 @@ export function createAuth(config: Config, db: Db, sessions: SessionEvents, log:
         // A disabled person (the back office's 停用账号, src/admin/commands/people.ts) gets no session: a sign-in with the right password —
         // Better Auth checks it before it makes one — answers 401 `account_disabled`, the line the sign-in shows (B34 review B9). A session
         // a sign-in makes as the disable commits is ended by the restore (`person.restore`).
+        // A person who asked to delete their account and signs in again within their 14 days (accounts/deletion.ts): the right password
+        // brings everything back — the request is withdrawn here, before the session exists, so the session is an ordinary one. What the
+        // request ended (replies at work, errands) stays ended, as after an operator's restore. An erased account has no login to sign in
+        // with.
         create: {
           before: async (session) => {
-            const { rows } = await currentDb(db).query<{ disabled: boolean }>(
-              `select ${principalDisabledSql("p")} as disabled from principals p where p.auth_user_id = $1`,
+            const { rows } = await currentDb(db).query<{ disabled: boolean; leaving: boolean }>(
+              `select ${operatorDisabledSql("p")} as disabled, ${leavingSql("p")} as leaving from principals p where p.auth_user_id = $1`,
               [session.userId],
             );
             if (rows[0]?.disabled) throw new APIError("UNAUTHORIZED", { code: "ACCOUNT_DISABLED", message: "account disabled" });
+            // Past the 14 days (or on the erasure list) the request is final: the account no longer exists for its sign-in.
+            if (rows[0]?.leaving && !(await withdrawDeletion(currentDb(db), session.userId))) {
+              throw new APIError("UNAUTHORIZED", { code: "ACCOUNT_DELETED", message: "account deleted" });
+            }
           },
         },
         // On the transaction a reset runs in (registerAuthRoutes), so it needs no second pool connection.

@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import { recoverRuns } from "../src/agents/port-impl.ts";
 import { leaveAgentGroups, lockGroupsForDeletion } from "../src/social/agent-groups.ts";
 import { disableAgentIn } from "../src/social/reports.ts";
-import { friendAdmissible, friendChatsByFriend, friendUseToday, OWN_KEY_NOMINAL_MICRO } from "../src/metering/others.ts";
+import { friendAdmissible, friendRoomFor, friendChatsByFriend, friendUseToday, OWN_KEY_NOMINAL_MICRO } from "../src/metering/others.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -252,8 +252,8 @@ it("the writer pays for asking and only the answering Agent's owner pays for che
     "select continue_calls, guard_calls, start_calls from friend_judge_usage where owner_id = $1", [owner.id],
   )).rows[0];
   expect(await usage(a)).toEqual({ continue_calls: 2, guard_calls: 0, start_calls: 0 });
-  // The speaker's check of the ending and the guard's check against the private fact.
-  expect(await usage(b)).toEqual({ continue_calls: 1, guard_calls: 2, start_calls: 0 });
+  // The guard's check against the private fact. (Whether the line kept its promise is counted on nobody: judge/day.ts.)
+  expect(await usage(b)).toEqual({ continue_calls: 1, guard_calls: 1, start_calls: 0 });
   expect((await row(id)).waiting).toEqual([]);
 });
 
@@ -288,18 +288,18 @@ it("settled charges, own keys, reservations and the single active place are shar
   expect(await friendUseToday(db, config, a.id, now, pair)).toBe(0n);
   await db.query(`insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, started_at, lane, agent_group_revision, source, model, charge_to, hold_micro, admitted_at)
     values ('reply', $1, $2, $3, 'running', now(), 'proactive', 1, 'site', 'fast', 'balance', 149000000, now())`, [id, x.id, a.id]);
-  expect(await db.tx((t) => friendAdmissible(t, config, { ownerId: a.id, runId: paid, holdMicro: 1n }, now))).toBe(false);
+  // What a turn in flight holds is not spent: the share still admits one more (the single place keeps it waiting).
+  expect(await db.tx((t) => friendAdmissible(t, config, a.id, now))).toBe(true);
   await db.query("update agent_friendships set turn_agent = $2, turn_at = now(), turn_kind = 'turn' where id = $1 and conversation_id = $3", [pair, x.id, chat]);
   expect(await app.friends.tick()).toBe(0);
   await db.query("update agent_runs set source = 'provider', charge_to = null, hold_micro = 0 where conversation_id = $1 and status = 'running'", [id]);
   expect(await friendUseToday(db, config, a.id, now)).toBe(1_000_000n + OWN_KEY_NOMINAL_MICRO);
-  // The key was counted once at admission. A provider's later search still promises real
-  // points, so it takes room beside the nominal until it is settled, just as on a site model.
-  await db.query("update agent_runs set hold_micro = 13000000, web_micro = 13000000, web_charge_micro = 13000000, web_searches = 1 where conversation_id = $1 and status = 'running'", [id]);
-  const left = 149_000_000n - OWN_KEY_NOMINAL_MICRO - 13_000_000n;
-  const fits = (holdMicro: bigint) => db.tx((t) => friendAdmissible(t, config, { ownerId: a.id, runId: paid, holdMicro }, now));
-  expect(await fits(left)).toBe(true);
-  expect(await fits(left + 1n)).toBe(false);
+  // The key was counted once at admission. What the turn's own searches were charged counts beside
+  // the nominal between its rounds, just as on a site model.
+  const left = 149_000_000n - OWN_KEY_NOMINAL_MICRO;
+  const { rows: [turn] } = await db.query<{ id: string }>("select id from agent_runs where conversation_id = $1 and status = 'running'", [id]);
+  const room = (spend: bigint) => friendRoomFor(db, config, a.id, turn!.id, spend, now);
+  expect([await room(left - 1n), await room(left)]).toEqual([true, false]);
 });
 
 // Leave a real second debtor behind every way the first run can end. A check of the array alone misses a lost wake-up,
@@ -382,7 +382,7 @@ it("the first guard hit leaves the same Agent first and a clean redraft pays onl
   await answersAlone(id, y.id);
   const cause = (await db.query("select min(seq)::int as seq from messages where conversation_id = $1 and kind = 'text'", [id])).rows[0];
   const turns = await db.query("select group_cause, triggered_by from agent_runs where conversation_id = $1", [id]);
-  expect(turns.rows).toEqual(Array(3).fill({ group_cause: { seq: cause.seq, writer: "person", why: "addressed" }, triggered_by: "human" }));
+  expect(turns.rows).toEqual(Array(3).fill({ group_cause: { seq: cause.seq, writer: "person", why: "addressed", asked: [cause.seq] }, triggered_by: "human" }));
 });
 
 it("a second guard hit tells only that owner and lets the next Agent answer without a redraft", async () => {
@@ -504,9 +504,9 @@ it("when only the post's judgement fits the outstanding answer stays and the ext
     gateway.reply("我说完了。");
     expect(await app.agentWorker.runOnce()).toBe(true);
     await app.friends.idle();
-    expect(judge.calls.length - calls).toBe(1);
+    expect(judge.calls.slice(calls).map((c) => c.questions[0]!.key).filter((k) => k !== "unkept_b")).toHaveLength(1);
     expect((await db.query("select continue_calls from friend_judge_usage where owner_id = $1", [a.id])).rows).toEqual([{ continue_calls: 3 }]);
-    expect((await db.query("select calls from judge_usage")).rows).toEqual([{ calls: 3 }]);
+    expect((await db.query("select calls, optional_calls from judge_usage")).rows).toEqual([{ calls: 4, optional_calls: 1 }]);
     expect((await row(id)).waiting).toEqual([y.id]);
   } finally {
     friends.judgePerOwnerDay = limit;
@@ -634,20 +634,26 @@ it.each(["joined", "watching", "person left", "Agent left", "left quietly"])("th
   expect(gateway.calls.at(-1)!.tools?.map((t) => t.name).sort()).toEqual(["current_time", "search_web"]);
 });
 
-// The default search costs thirteen points. Ten left in the share pays for this model but cannot
-// cover that search, even though the whole number for others and the wallet both can. With twenty
-// left the same request goes through. An owner's own question needs none of the share at all.
-it.each(["owner", "ten", "twenty"])("a search for another person goes out only if the share covers it alongside the model (%s)", async (room) => {
+// The default search costs thirteen points. Ten left in the share admit it all the same: whatever is left
+// admits one more, which may pass the share once (owner's ruling 2026-12-12). With a share the model's own
+// first call has used up nothing is left, and it stays home. An owner's own question needs none of it at all.
+it.each(["owner", "ten", "none"])("a search for another person goes out while something is left of the share, whatever it may cost (%s)", async (room) => {
   const { a, b, id, x } = await group();
   const own = room === "owner";
-  await db.query("update accounts set others_points_micro = $2 where principal_id = $1", [a.id, own ? 1_000_000 : room === "ten" ? 20_000_000 : 40_000_000]);
+  await db.query("update accounts set others_points_micro = $2 where principal_id = $1", [a.id, room === "ten" ? 20_000_000 : 1_000_000]);
+  // (Half a point is the smallest share there is: earlier turns used all but a thousandth of one, and the first call costs two.)
+  const earlier = room === "none" ? 499_000n : 0n;
+  if (earlier > 0n) {
+    const run = await paidReply(db, { agentId: x.id, ownerId: a.id, conversationId: x.conversationId, lane: "proactive", micro: earlier });
+    await db.query("update agent_runs set agent_group_revision = 1 where id = $1", [run]);
+  }
   judge.answer(() => ({ hush: 0, closing: 0, addressed_0: 1, addressed_1: 0, "adds_*": 0 }));
   await say(own ? a : b, id);
   const before = searches, start = gateway.calls.length;
-  gateway.callTools([{ name: "search_web", input: { query: "local weather" } }]);
+  gateway.callTools([{ name: "search_web", input: { query: "local weather" } }], { usage: { inputTokens: 2000, outputTokens: 10 } });
   await answersAlone(id, x.id);
   expect(gateway.calls[start]!.tools?.map((t) => t.name).sort()).toEqual(["current_time", "search_web"]);
-  const count = room === "ten" ? 0 : 1;
+  const count = room === "none" ? 0 : 1;
   expect(searches - before).toBe(count);
   const paid = (await db.query(
     `select r.lane, r.web_searches, r.hold_micro = 0 as released, u.cost_micro > 0 as model, u.web_micro > 0 as searched,
@@ -655,7 +661,7 @@ it.each(["owner", "ten", "twenty"])("a search for another person goes out only i
        from agent_runs r join usage_records u on u.run_id = r.id where r.conversation_id = $1`, [id],
   )).rows[0];
   expect(paid).toMatchObject({ lane: own ? "own" : "proactive", web_searches: count, released: true, model: true, searched: !!count });
-  expect(await friendUseToday(db, app.deps.config, a.id, new Date())).toBe(own ? 0n : BigInt(paid.total));
+  expect(await friendUseToday(db, app.deps.config, a.id, new Date())).toBe(own ? 0n : BigInt(paid.total) + earlier);
   expect(await friendUseToday(db, app.deps.config, b.id, new Date())).toBe(0n);
 });
 
@@ -992,4 +998,80 @@ it("a share spent between queueing and admission gives way to the next owner wit
   expect(gateway.calls.length).toBe(calls);
   expect(await eventCount(id, "friend_idle")).toBe(1);
   await answersAlone(id, y.id);
+});
+
+// docs/design/2026-12-12-one-kind-of-group.md, the owner's ruling 4: for a person's request an Agent reads what THAT person can
+// see in the group. An owner who came in with their Agent later asks about earlier talk: the reply is planned from their arrival on.
+// (Nobody volunteers here, so that each answer is the one called: the two calls name the Agent.)
+it("an Agent asked by an owner who came in later is shown nothing said before they arrived; asked by an owner who was there, it is", async () => {
+  const { a, x, y, id } = await group();
+  await db.query("update agents set proactive = false where principal_id = any($1::uuid[])", [[x.id, y.id]]);
+  const c = await signUp(app, `gmc${++n}`);
+  await befriend(app, a, c);
+  const z = await mustCreateAgent(app, c, { handle: `gmember${++n}`, name: `成员${n}`, proactive: false, model: { source: "site", id: "fast" } });
+  const f = await api(app, a, "POST", "/api/agent-friends", { agentId: x.id, with: z.id });
+  expect(f.status).toBe(201);
+  await db.query("update agent_friendships set turn_agent = null, turn_kind = null, turn_at = null, turn_key = null where id = $1", [f.json.id]);
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 0, "adds_*": 0 }));
+  await say(a, id, "EARLIER-LINE 只有早来的人看得到");
+  expect(await app.friends.tick()).toBe(0);
+  expect((await api(app, a, "POST", `/api/agent-groups/${id}/members`, { memberIds: [z.id] })).status).toBe(200);
+  const call = async (who: Actor, text: string) => {
+    // (A stop ruled out: an owner's message only starts a new list once it is.)
+    judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 0, "adds_*": 0 }));
+    const at = `@${x.name as string} `;
+    const sent = await api(app, who, "POST", `/api/conversations/${id}/messages`, { text: `${at}${text}`, clientTxn: `asks${++n}`, mentions: [{ id: x.id, start: 0, length: at.length - 1 }] });
+    expect(sent.status).toBe(201);
+    await app.friends.idle();
+    await answersAlone(id, x.id);
+    return JSON.stringify(gateway.calls.at(-1)!.messages);
+  };
+  const late = await call(c, "LATER-QUESTION 上面大家聊了什么？");
+  expect([late.includes("LATER-QUESTION"), late.includes("EARLIER-LINE")]).toEqual([true, false]);
+  const early = await call(a, "EARLY-QUESTION 上面大家聊了什么？");
+  expect([early.includes("EARLY-QUESTION"), early.includes("EARLIER-LINE")]).toEqual([true, true]);
+});
+
+// The review of 2026-12-16 (BLOCK 1): a newcomer asks both Agents; the first answers and its line asks the second, whose place now has
+// an Agent's line as its cause. That place still answers the newcomer: it keeps the newcomer's floor.
+it("a turn that still answers a newcomer keeps the newcomer's floor when an Agent's line becomes its cause", async () => {
+  const { a, x, y, id } = await group();
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 0, "adds_*": 0 }));
+  await say(a, id, "EARLIER-LINE 只有早来的人看得到");
+  expect(await app.friends.tick()).toBe(0);
+  const c = await signUp(app, `gmc${++n}`);
+  await db.query("insert into memberships (conversation_id, principal_id, role, joined_seq) select id, $2, 'observer', seq from conversations where id = $1", [id, c.id]);
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 1, "adds_*": 0 }));
+  await say(c, id, "NEWCOMER-QUESTION 你们俩都说说？");
+  expect((await row(id)).waiting).toEqual([x.id, y.id]);
+  await run("我先说。你怎么看？");
+  expect((await row(id)).causes[y.id]).toMatchObject({ writer: "agent" });
+  judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
+  await run("我同意。");
+  const sent = JSON.stringify(gateway.calls.at(-1)!.messages);
+  expect([sent.includes("NEWCOMER-QUESTION"), sent.includes("EARLIER-LINE")]).toEqual([true, false]);
+});
+
+// The re-review of 2026-12-16 (ruling 1): the bound follows the cause chain. A newcomer calls only X; X's answer brings Y in. Y's place
+// is new, but the line that made it was written answering the newcomer: Y is bounded by the newcomer too.
+it("an Agent brought in by an answer to a newcomer reads only what the newcomer can see", async () => {
+  const { a, x, y, id } = await group();
+  await db.query("update agents set proactive = (principal_id = $2) where principal_id = any($1::uuid[])", [[x.id, y.id], y.id]);
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 0, "adds_*": 0 }));
+  await say(a, id, "EARLIER-LINE 只有早来的人看得到");
+  expect(await app.friends.tick()).toBe(0);
+  const c = await signUp(app, `gmc${++n}`);
+  await db.query("insert into memberships (conversation_id, principal_id, role, joined_seq) select id, $2, 'observer', seq from conversations where id = $1", [id, c.id]);
+  const at = `@${x.name as string} `;
+  const sent = await api(app, c, "POST", `/api/conversations/${id}/messages`, { text: `${at}NEWCOMER-QUESTION 问问大家？`, clientTxn: `chain${++n}`, mentions: [{ id: x.id, start: 0, length: at.length - 1 }] });
+  expect(sent.status).toBe(201);
+  await app.friends.idle();
+  expect((await row(id)).waiting).toEqual([x.id]);
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 1, "adds_*": 0 }));
+  await run("我先说一句，你也说说？");
+  expect((await row(id)).waiting).toEqual([y.id]);
+  judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
+  await run("我同意。");
+  const seen = JSON.stringify(gateway.calls.at(-1)!.messages);
+  expect([seen.includes("NEWCOMER-QUESTION"), seen.includes("EARLIER-LINE")]).toEqual([true, false]);
 });

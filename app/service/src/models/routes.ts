@@ -7,12 +7,21 @@ import { PRODUCTS } from "../agents/external/kind.ts";
 import { externalOffersOf } from "../agents/external/profile.ts";
 import { siteOffersWebSearch } from "../agents/tools/web/engine.ts";
 import { REASONING_LEVELS, type Config, type SiteModel } from "../config.ts";
+import { pictureQuote } from "../images/pipeline.ts";
 import { EDIT_DEFAULTS } from "../images/settings.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import { OWN_KEY_NOMINAL_MICRO, othersReplyCeilingMicro } from "../metering/others.ts";
 import { abilitiesOf, abilitiesView, modelHints, type Abilities } from "../providers/hints.ts";
 import { requirePrincipal } from "../session.ts";
-import { onShelf } from "../site-models.ts";
+import { offeredTo } from "../site-models.ts";
+import { siteNumber } from "../site-numbers.ts";
+import { OTHER_VENDOR, vendorName, vendorOfHost } from "../site-vendors.ts";
+
+/** Who processes what is sent to `baseUrl`: an official vendor, by its name; nothing for another address (never the address). */
+const processedBy = (baseUrl: string): { vendor?: string } => {
+  const vendor = vendorOfHost(baseUrl);
+  return vendor === OTHER_VENDOR ? {} : { vendor: vendorName(vendor) };
+};
 import { providerDefaultContext, siteAudio, siteLevels } from "./resolve.ts";
 
 const { reportedTools: _reportedTools, ...siteMediaView } = abilitiesView;
@@ -26,6 +35,12 @@ const siteModelView = z.object({
   reasoning: z.array(z.enum(REASONING_LEVELS)),
   contextTokens: z.number(),
   tools: z.boolean(),
+  /**
+   * Who people's words are sent to on this model (docs/design/2026-12-16-admin-models-and-services.md §5: the picker says who processes
+   * it): the vendor's name when its address is an official vendor's (src/site-vendors.ts). Absent for any other address — an address is
+   * never shown here; naming a relay's company comes with the recipients' notice.
+   */
+  vendor: z.string().optional(),
   /**
    * For each level it runs at, about the most one reply to somebody other than the Agent's owner can cost
    * there, in points (`aboutPoints` of metering/others.ts `othersReplyCeilingMicro`): the hint under the two levels for others.
@@ -48,7 +63,7 @@ const modelsResponse = z.object({
   proactiveAvailable: z.boolean(),
   /** Present (true) only while the site offers web search (`TOOLS.web.enabled` and its key there): the Agent form then shows 联网搜索. */
   webSearchAvailable: z.literal(true).optional(),
-  /** With it: about what one search costs, in points (`aboutPoints` of `TOOLS.web.pointsMicroPerSearch`): the form's 每次约 n 点. */
+  /** With it: about what one search costs, in points (`aboutPoints` of the search price, src/site-numbers.ts): the form's 每次约 n 点. */
   webSearchPoints: z.string().optional(),
   /** Pictures in chat (design 2026-12-07 §6): present (`true`) only while the site draws (`IMAGES.enabled`, one picture priced, its key there). */
   picturesAvailable: z.literal(true).optional(),
@@ -128,7 +143,7 @@ export function registerModelRoutes(app: FastifyInstance): void {
       await readLimit(req, me.id);
       const web = siteOffersWebSearch(config, app.deps.webEngine);
       // One search's price, when a reply may search the web: what the form says a search costs.
-      const searchMicro = web ? BigInt(config.tools.web.pointsMicroPerSearch) : null;
+      const searchMicro = web ? siteNumber(config, "searchPrice") : null;
       const view = (m: SiteModel) => ({
         id: m.id,
         label: m.label,
@@ -139,13 +154,15 @@ export function registerModelRoutes(app: FastifyInstance): void {
         reasoning: m.reasoning.length === 0 ? [] : siteLevels(m),
         contextTokens: m.contextTokens,
         tools: m.tools,
+        ...processedBy(m.baseUrl),
         othersCeiling: Object.fromEntries(siteLevels(m).map((level) => [level, aboutPoints(othersReplyCeilingMicro(config, m, level))])),
         ...siteMedia(m),
       });
       return {
-        // (A model taken off the shelf in the back office is no new choice: listed apart. Agents that use it go on: src/site-models.ts.)
-        siteModels: config.siteModels.filter(onShelf).map(view),
-        offShelfModels: config.siteModels.filter((m) => !onShelf(m)).map(view),
+        // (A model the back office offers to no new people, or only to someone else, is no new choice for this person: listed apart.
+        // Agents that use it go on: src/site-config.ts.)
+        siteModels: config.siteModels.filter((m) => offeredTo(m, me.id)).map(view),
+        offShelfModels: config.siteModels.filter((m) => !offeredTo(m, me.id)).map(view),
         othersOwnKeyPoints: formatPoints(OWN_KEY_NOMINAL_MICRO),
         providerDefaults: { contextTokens: providerDefaultContext(config), maxOutputTokens: config.providerDefaultMaxOutputTokens },
         proactiveAvailable: config.judge !== null,
@@ -159,7 +176,7 @@ export function registerModelRoutes(app: FastifyInstance): void {
         ...(app.deps.pictures && config.tools.enabled
           ? {
               picturesAvailable: true as const,
-              picturePoints: aboutPoints(app.deps.pictures.quote.pointsMicro),
+              picturePoints: aboutPoints(pictureQuote(app.deps.pictures).pointsMicro),
               pictureModel: config.images.model.label,
               pictureVendor: config.images.model.vendor,
               pictureSize: pictureSizeOf(config.images.model.size),

@@ -153,7 +153,7 @@ describe("the Agent page", () => {
     for (const social of [undefined, { enabled: false }]) {
       const lane = laneA();
       await openAgent({ social, api: lane });
-      expect(tabs()).toEqual(["资料", "参与的会话", "最近做了什么", "记忆宫殿"]);
+      expect(tabs()).toEqual(["资料", "参与的会话", "最近做了什么", "到点做的事", "记忆宫殿"]);
       for (const [name, fn] of Object.entries(lane)) expect(fn, name).not.toHaveBeenCalled();
       cleanup();
     }
@@ -161,7 +161,7 @@ describe("the Agent page", () => {
 
   it("switch on: the pill is there, and choosing it opens the tab", async () => {
     await openAgent({ social: { enabled: true } });
-    expect(tabs()).toEqual(["资料", "参与的会话", "最近做了什么", "记忆宫殿", "别人"]);
+    expect(tabs()).toEqual(["资料", "参与的会话", "最近做了什么", "到点做的事", "记忆宫殿", "别人"]);
     await click(inMain().getByRole("tab", { name: "别人" }));
     expect(inMain().getByRole("tab", { name: "别人" }).getAttribute("aria-selected")).toBe("true");
     // The page body is the tab's (here its contacts could not be read: its own line), nothing of the profile, the groups or the memory.
@@ -176,7 +176,7 @@ describe("the Agent page", () => {
     app.env.sync = () => ({ ...syncOf([agentConv(A1, AG1)], [], [...PRINCIPALS, agentPrincipal(AG1)]), social: { enabled: false } });
     app.layer.actions.syncNow();
     await flush();
-    expect(tabs()).toEqual(["资料", "参与的会话", "最近做了什么", "记忆宫殿"]);
+    expect(tabs()).toEqual(["资料", "参与的会话", "最近做了什么", "到点做的事", "记忆宫殿"]);
     expect(inMain().getByRole("tab", { name: "资料" }).getAttribute("aria-selected")).toBe("true");
   });
 });

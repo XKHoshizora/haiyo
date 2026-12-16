@@ -391,6 +391,13 @@ html[data-kbd="plain"][data-shell] .app { height: 100%; }
   display: flex; flex-direction: column; min-height: 0;
 }
 .empty-main { margin: auto; color: var(--ink-3); font-size: 16px; }
+/* A new account's empty list or main pane (pages/StartHere.jsx): one short line and the two next steps, centred. In a list where two panes show,
+   the list keeps its line and the main pane has the buttons (said once). */
+.start-here { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 32px 20px; text-align: center; }
+.start-here .start-line { color: var(--ink-2); font-size: 15px; }
+.start-actions { display: flex; flex-direction: column; gap: 10px; width: min(280px, 100%); }
+.start-actions .btn { height: 44px; font-size: 15px; }
+@media (min-width: 861px) { .start-here.in-list .start-actions { display: none; } }
 
 /* ───────── list column */
 .list-head { padding: 14px 20px 10px; }
@@ -424,6 +431,15 @@ html[data-kbd="plain"][data-shell] .app { height: 100%; }
 .rows-setting .checks label { min-height: 44px; overflow-wrap: anywhere; }
 .rows-setting .checks input { flex: none; }
 .rows-empty { padding: 28px 20px; color: var(--ink-3); text-align: center; }
+/* A list that is still loading (ui/primitives.jsx ListSkeleton): still rows of a row's own size and a label's, so the real ones take their place
+   without moving anything. Quiet shapes in the line colour; no shimmer. */
+.rows-skeleton { min-height: 30px; }
+.row-skeleton { display: flex; align-items: center; gap: 13px; min-height: 74px; padding: 9px 16px 9px 20px; }
+.row-skeleton .sk-face { flex: none; width: 48px; height: 48px; border-radius: 50%; background: var(--line); }
+.row-skeleton .sk-lines { flex: 1; display: flex; flex-direction: column; gap: 10px; }
+.row-skeleton .sk-lines > span { display: block; height: 12px; border-radius: 6px; background: var(--line); }
+.row-skeleton .sk-lines > span:first-child { width: 38%; }
+.row-skeleton .sk-lines > span:last-child { width: 62%; }
 .row {
   width: 100%; min-height: 74px; display: flex; align-items: center; gap: 13px; padding: 9px 16px 9px 17px; border: 0;
   border-left: 3px solid transparent; background: none; text-align: left;
@@ -747,7 +763,6 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .msg.mine .msg-main { align-items: flex-end; }
 .msg-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 15px; }
 .msg-meta strong { font-weight: 700; }
-.msg-meta time { color: var(--ink-3); font-size: 12px; }
 .bubble {
   padding: 9px 15px; border-radius: 12px; font-size: 16px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere;
   background: rgba(var(--glass-rgb), 0.78); border: 1px solid var(--line); box-shadow: var(--shadow-hairline);
@@ -784,7 +799,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
   .msg-foot { position: relative; }
   .msg-action { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); border: 0; opacity: 0; }
   .msg-action:focus-visible { position: static; width: auto; height: 20px; padding: 0 8px; margin: 0; clip: auto; border: 1px solid var(--line); opacity: 1; }
-  .bubble, .attachment-image, .attachment-media, .file-card { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+  .bubble, .attachment-image, .attachment-media, .file-card, .proposal-card, .errand-question, .msg-picture-note { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 }
 /* The menu of a bubble. Its max-width and max-height are the message list's (ui/BubbleMenu.jsx `menuLimits`): a longer one (an album's
    回复 and ten 下载 {name}) scrolls inside, without moving the page, and a long name wraps; every item stays at least 44 px tall. */
@@ -799,12 +814,18 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
   text-align: left; font-size: 16px; flex-shrink: 0;
 }
 .bubble-menu button svg { flex-shrink: 0; }
+/* The message's time in full, over its items: quiet, never one of them. */
+.bubble-menu-note { margin: 0; padding: 6px 12px 4px; font-size: 12px; color: var(--ink-3); white-space: nowrap; }
 .bubble-menu button span { min-width: 0; padding-block: 8px; overflow-wrap: anywhere; }
 .bubble-menu button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; background: var(--purple-tint); }
 .bubble-menu button:disabled { color: var(--ink-3); }
 @media (hover: hover) { .bubble-menu button:hover:not(:disabled) { background: var(--purple-tint); } }
 @media (prefers-reduced-motion: reduce) { .bubble-menu { animation: none; } }
 .msg-system { align-self: center; text-align: center; max-width: 78%; }
+/* A conversation's time line (version B, as WeChat): centred, quiet, before the first message shown and after a pause. */
+.msg-time { align-self: center; font-size: 12px; line-height: 18px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+/* A notice in the timeline (a failed reply's line) reads like every other notice: its text from its icon's side, not centred under it. */
+.msg-system .notice { text-align: start; }
 .msg-system > span {
   display: inline-block; padding: 4px 12px; border-radius: 10px; background: rgba(var(--glass-rgb), 0.5); color: var(--ink-2); font-size: 13px;
 }
@@ -1111,7 +1132,13 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .md-copy { position: absolute; top: 6px; right: 6px; height: 26px; background: rgba(var(--glass-rgb), 0.9); opacity: 0; }
 .md-code:focus-within .md-copy { opacity: 1; }
 @media (hover: hover) { .md-code:hover .md-copy { opacity: 1; } }
-@media (hover: none) { .md-copy { opacity: 1; } }
+/* Without a hover 复制 is always there, so it gets a strip of its own above the code instead of standing over the end of its first line; and a 44px
+   reach for the finger (an invisible ring: the strip keeps its size). */
+@media (hover: none) {
+  .md-copy { opacity: 1; }
+  .md-code:has(> .md-copy) > pre { padding-top: 42px; }
+  .md-copy::after { content: ""; position: absolute; inset: -9px -6px; }
+}
 .md-table { max-width: 100%; overflow-x: auto; }
 .md table { border-collapse: collapse; font-size: 14px; line-height: 1.45; }
 .md :is(th, td) { min-width: 5em; padding: 5px 10px; border: 1px solid var(--line-strong); text-align: left; vertical-align: top; }
@@ -1214,6 +1241,11 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .file-card .file-icon-code { color: var(--ink-2); }
 .file-card .file-icon-other { color: var(--ink-3); }
 .file-card > div, .file-card-text { min-width: 0; flex: 1; }
+/* The whole name's width, as a row of no height: a bubble shrink-wraps the card, and sized from the cut name it showed, each cut narrowed the card and the
+   next cut was shorter still, down to the size line's width. The card takes its width from the whole name (up to its max-width) and the cut is made in
+   that. Generated content, never seen: no second copy of the name in the page, nothing for a screen reader. */
+/* (It relies on the card's own max-width, min(360px, 100%): the whole name never widens the card past that, nor past its bubble.) */
+.file-card-text::after { content: attr(data-name); display: block; height: 0; overflow: hidden; visibility: hidden; white-space: pre; font-weight: 700; }
 /* The name's middle goes with "…" and its end (the extension) stays. */
 .file-name { display: flex; min-width: 0; max-width: 100%; }
 .file-name-head { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1265,6 +1297,14 @@ html[data-kbd="3"] .composer { flex-shrink: 1; min-height: 0; overflow-y: auto; 
 @media (hover: hover) { .composer-resize:hover::after { opacity: .65; } }
 .composer-tools { display: flex; align-items: center; gap: 6px; min-height: 30px; }
 .composer-tools > .icon-btn, .composer-tools .menu-anchor > .icon-btn { width: 30px; height: 30px; }
+/* On a touch screen (or a narrow page) the tools keep their drawn 30px but reach 44px: an invisible ring each, and 14px between them so that the
+   rings meet without overlapping. A ring's lower edge passes over the strip that resizes the box (`.composer-resize`, z-index 5, the box's top
+   edge), where a tap did nothing: the ring is above it (z-index 6), so a tap there is the tool's; the strip keeps the rest of its length. */
+@media (pointer: coarse), (max-width: 480px) {
+  .composer-tools { gap: 14px; }
+  .composer-tools > .icon-btn, .composer-tools .menu-anchor > .icon-btn { position: relative; }
+  .composer-tools > .icon-btn::after, .composer-tools .menu-anchor > .icon-btn::after { content: ""; position: absolute; inset: -7px; z-index: 6; }
+}
 .composer-row { display: flex; gap: 10px; align-items: flex-end; margin-top: 3px; }
 .composer-input { position: relative; flex: 1; min-width: 0; }
 /* The box and, behind it, the layer that draws its tags (Composer.jsx) lay their text out alike: the same type, padding,
@@ -1363,6 +1403,8 @@ html[data-kbd="3"] .mention-picker { width: min(340px, var(--above-width, 100%))
 /* ───────── pages (profile, contacts, agents, settings) */
 .page { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 12px 26px 0; }
 .back { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; padding: 6px 8px 6px 0; font-size: 15px; }
+/* (A page's 返回 is a 44px target for a finger: 35px drawn otherwise.) */
+@media (pointer: coarse), (max-width: 480px) { .back { min-height: 44px; } }
 @media (hover: hover) { .back:hover { color: var(--purple-dark); } }
 .profile-head { display: flex; align-items: center; gap: 22px; padding: 10px 0 14px; flex-wrap: wrap; }
 .profile-head h2 { font-size: 24px; font-weight: 700; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -1372,6 +1414,14 @@ html[data-kbd="3"] .mention-picker { width: min(340px, var(--above-width, 100%))
 .eyebrow { font-size: 18px; font-weight: 700; color: var(--ink-2); }
 .head-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .page .pills { padding: 0 0 10px; border-bottom: 1px solid var(--line); }
+/* On a touch screen or a narrow page a pill (the list's filters, a page's tabs) keeps its drawn 34px and reaches 44px: a 5px ring above and
+   below it, inside the row's own padding — the row scrolls sideways, so a ring outside it would be cut and would make it scroll. The row
+   gains 5px of padding above and gives it back as a negative margin: nothing moves. */
+@media (pointer: coarse), (max-width: 480px) {
+  .pills, .page .pills { padding-top: 5px; margin-top: -5px; }
+  .pills button { position: relative; }
+  .pills button::after { content: ""; position: absolute; inset: -5px 0; }
+}
 .page-body { flex: 1; overflow-y: auto; padding: 6px 4px 0 0; padding-bottom: calc(28px + env(safe-area-inset-bottom)); }
 .page-body h3, .side-body h3 { font-size: 17px; font-weight: 700; margin: 18px 0 8px; }
 .lead { font-size: 16px; margin: 10px 0; }
@@ -1447,6 +1497,18 @@ form.page-body .member-rows { max-width: var(--field-w); }
 .connect-cloud li { padding: 3px 0; }
 .plain-list { margin: 10px 0; padding-left: 18px; list-style: disc; }
 .plain-list li { padding: 2px 0; }
+/* A contact's card (pages/Contacts.jsx): the one thing a person comes for under the name — 发消息, a request's answer, 添加好友 — then a quiet list,
+   and last, apart, 解除好友 and 拉黑 as plain words (each still asks first). */
+.contact-main { margin: 6px 0 18px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.contact-main.rel-rows { display: block; }
+.btn.contact-go { min-width: 220px; height: 46px; font-size: 16px; gap: 8px; }
+@media (max-width: 640px) { .contact-main > .btn.contact-go { align-self: stretch; width: 100%; } }
+.contact-quiet { margin-top: 28px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; align-items: flex-start; }
+.contact-quiet > p { margin: 4px 0 2px; }
+.quiet-action { min-height: 44px; padding: 0 2px; border: 0; background: none; font: inherit; font-size: 15px; color: var(--ink-2); text-align: left; }
+.quiet-action.quiet-danger { color: var(--danger); }
+.quiet-action:disabled { opacity: 0.5; }
+@media (hover: hover) { .quiet-action:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; } }
 .apply-box { margin-top: 14px; padding: 14px; border-radius: 12px; border: 1px dashed var(--line-strong); max-width: 620px; }
 
 .field { display: flex; flex-direction: column; gap: 5px; margin: 10px 0; max-width: var(--field-w); }
@@ -1628,6 +1690,11 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 }
 .modal-head { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; padding: 14px 14px 8px 22px; }
 .modal-head .icon-btn { flex: none; }
+/* (A dialog's and the details panel's × are 44px targets for a finger, their heads no taller for it; so is a notice's ×, beside its 44px buttons.) */
+@media (pointer: coarse), (max-width: 480px) {
+  .modal-head .icon-btn, .side-head .icon-btn { width: 44px; height: 44px; margin: -3px -3px -3px 0; }
+  .notice-actions > .icon-btn { width: 44px; height: 44px; }
+}
 .modal-head h2 { font-size: 19px; font-weight: 700; }
 .modal-body { min-height: 0; padding: 4px 22px 14px; overflow-y: auto; overscroll-behavior: contain; font-size: 15px; }
 /* A second list in a dialog (添加成员: 我的 Agent under the friends). */
@@ -1705,6 +1772,8 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
   .profile-head { gap: 12px; }
   .profile-head h2 { font-size: 20px; overflow-wrap: break-word; }
   .member-rows .member-body, .rel-rows .member-body { min-width: 0; flex-basis: 120px; }
+  /* (The same where the face and the name are one button: a long name wraps inside it, and 移除 stays beside it instead of dropping under it.) */
+  .member-rows .member-open { flex-basis: 120px; }
   .member-actions { max-width: 100%; }
   .stack-actions .btn { max-width: 100%; height: auto; min-height: 38px; white-space: normal; padding-top: 8px; padding-bottom: 8px; }
   .card-head { flex-wrap: wrap; }
@@ -1740,6 +1809,9 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
   }
   .rail-item.active { background: none; color: var(--purple-dark); }
   .rail-icon { height: 26px; }
+  /* My Agent's own conversation: the header's second line is its model alone (it is changed there); 你的 Agent · 专属会话 and the dot give way,
+     rather than both being cut to fragments (「你的 Age… · 演…」). */
+  .chat-title p:has(> .model-select, > .head-model) > :is(.chat-sub, .head-dot) { display: none; }
   .badge { right: -10px; }
   .side-col { left: 0; }
 }
@@ -1766,6 +1838,8 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .auth-card .notice { margin: 6px 0; }
 .auth-submit { width: 100%; height: 44px; margin-top: 12px; font-size: 16px; }
 .auth-foot { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+/* A line of the card's own under the form (注册's 「已经注册过？…」): the same 12px from the button as the links below it, not touching it. */
+.auth-card > p.muted { margin-top: 12px; }
 
 /* An Agent's account name in the create form: my handle and the dot, fixed, then the name part's box (family names). */
 .handle-input { display: flex; align-items: center; gap: 2px; min-width: 0; }
@@ -1885,4 +1959,4 @@ button.viewer-original-btn { background: none; }
 .group-picture .avatar-fallback img { border-radius: 50%; }
 
 /* A touch screen or a narrow one: the buttons of a dialog's foot, of a panel's action stack, of a notice, of the persona card and of the blocks page's rows, and a dialog form's own button (the add dialog's 查找), are 44px targets (shared; first asked by Agent social's screens). */
-@media (pointer: coarse), (max-width: 480px) { .modal-foot .btn, .stack-actions .btn, .notice .btn, .modal-body form > .btn, .persona-card .card-actions .btn, .blocks-rows .member-actions .btn { min-height: 44px; } }
+@media (pointer: coarse), (max-width: 480px) { .modal-foot .btn, .stack-actions .btn, .notice .btn, .modal-body form > .btn, .persona-card .card-actions .btn, :is(.blocks-rows, .people-rows, .rel-rows) .member-actions .btn { min-height: 44px; } }

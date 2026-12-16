@@ -143,12 +143,17 @@ export function AgentFace({ id, name, mark = null, children }) {
  * page by then (the dialog counts them: `usePendingAdds`). An add answered 404 (the Agent is not to be found by me any more: a block since,
  * a policy changed) marks it in the dialog's marks (`useOfferedAgents`): this card, and any of it in the same dialog, shows only its face from
  * then on, and the lists drop its row. `label`: its accessible name. A block the page knows of (G2), or the site's switch turned off (G5),
- * leaves the face only as well: nothing to add.
+ * leaves the face only as well: nothing to add. `onRemarkSaved(remark)`: told what was kept of a 备注名 saved on it (the sheet it is in
+ * names it by that answer too: `AgentSheet`).
  */
-export function AgentCard({ agent: answer, onLive, onBusy, label }) {
+export function AgentCard({ agent: answer, onLive, onBusy, label, onRemarkSaved }) {
   const { state, actions, dispatch } = useStore();
   // The answer with the 备注名 I saved here since (an Agent this page does not hold: the answer is from before).
   const [agent, remarkSaved] = useSavedProfile(answer);
+  const saved = (kept) => {
+    remarkSaved(kept);
+    onRemarkSaved?.(kept);
+  };
   const { busy, run } = useAction();
   const { cannot, drop } = useOfferedAgents();
   /** What adding came to: "requested" (waiting for its owner); a let-in one opens the chat and closes the dialog. */
@@ -209,7 +214,7 @@ export function AgentCard({ agent: answer, onLive, onBusy, label }) {
       <p className="social-disclosure" data-testid="social-disclosure">
         {disclosureText([owner])}
       </p>
-      <RemarkRow id={agent.id} profile={agent} onSaved={remarkSaved} />
+      <RemarkRow id={agent.id} profile={agent} onSaved={saved} />
       {outcome && <Notice tone="ok">{`已发给${owner}，等对方同意。${outcome.days} 天没有回应会自动取消。`}</Notice>}
       <div className="agent-found-actions">
         <Btn variant="primary" disabled={Boolean(reason) || outcome !== null || busy !== null} reason={reason} onClick={add}>
@@ -282,6 +287,8 @@ export function AgentSheet({ agentId, profile = null, name = "", onClose, onLive
       alive = false;
     };
   }, [actions, agentId, profile, mine, forget]);
+  // The answer with the 备注名 saved on its card since: the title names it as the card does (an Agent this page does not hold).
+  const [shown, remarkSaved] = useSavedProfile(card?.profile ?? null);
   const closeNow = useRef(onClose);
   closeNow.current = onClose;
   useEffect(() => {
@@ -289,7 +296,6 @@ export function AgentSheet({ agentId, profile = null, name = "", onClose, onLive
   }, [on]);
 
   if (!on) return null;
-  const shown = card?.profile ?? null;
   const live = () => {
     onClose();
     onLive?.();
@@ -298,7 +304,7 @@ export function AgentSheet({ agentId, profile = null, name = "", onClose, onLive
     <OfferedScope marks={marks}>
       <Modal title={shown ? shownNameOf(state, shown) : name} onClose={onClose} returnTo={returnTo} locked={adding}>
         {shown ? (
-          <AgentCard agent={shown} onLive={live} onBusy={onBusy} />
+          <AgentCard agent={card.profile} onLive={live} onBusy={onBusy} onRemarkSaved={remarkSaved} />
         ) : (
           <>
             <WithLook agentId={agentId} name={name} mine={mine}>

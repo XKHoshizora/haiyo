@@ -32,6 +32,9 @@ function MemoryLines({ system }) {
 const FUTURE = /^要(?:记住|改成|忘掉|锁进保险箱|合并成|拆成)：/;
 const asksToRemember = (lines) => lines.length > 0 && lines.every((l) => l.startsWith("要记住："));
 
+
+/** Whether a memory notice shows anything: not once its owner put it away (不用 — discarded). (Its row and its time line go by this.) */
+export const memoryNoticeDraws = (system) => system?.status !== "discarded";
 /**
  * One notice of a change to my Agent's memory, by its state: applied → the chip (closed; opened: the lines, 撤销 or 已撤销,
  * and — when the room is nearly full — a link to the palace's settings); pending → the card asking first; discarded → nothing;
@@ -69,7 +72,7 @@ export function MemoryNotice({ msg, conv }) {
     </p>
   );
 
-  if (system.status === "discarded") return <li className="msg-memory" data-msg={msg.id} hidden />;
+  if (!memoryNoticeDraws(system)) return <li className="msg-memory" data-msg={msg.id} hidden />;
 
   if (system.status === "expired" && (system.unlock || system.lines.some((l) => FUTURE.test(l)))) {
     return (

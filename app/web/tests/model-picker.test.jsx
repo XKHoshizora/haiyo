@@ -91,7 +91,7 @@ const noneChecked = () => pickerTabs().every((tab) => {
 });
 const createButton = () => inMain().getByRole("button", { name: /^创建 Agent$|^创建中…$/ });
 const reasonText = () => document.querySelector(".main-col .form-actions .reason")?.textContent ?? null;
-const PRIVACY = "你和这个 Agent 的对话内容，包括发给 Agent 的图片和文件，会发送给所选模型的服务商。";
+const PRIVACY = "你和这个 Agent 的对话内容，包括发给 Agent 的图片、录音和文件，会发送给所选模型的服务商。";
 const SITE = "Haiyo 提供";
 const OWN = "我的 OpenAI";
 

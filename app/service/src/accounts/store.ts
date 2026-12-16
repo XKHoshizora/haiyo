@@ -61,7 +61,7 @@ export function siteDay(now: Date, timezone: string): string {
 }
 
 /** `day` (`YYYY-MM-DD`) moved by `n` calendar days. */
-function addDays(day: string, n: number): string {
+export function addDays(day: string, n: number): string {
   const [y, m, d] = day.split("-").map(Number) as [number, number, number];
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
 }
@@ -75,13 +75,27 @@ function offsetMs(at: number, timezone: string): number {
   return local - Math.floor(at / 1000) * 1000;
 }
 
-/** The instant at which `day` (`YYYY-MM-DD`) begins in `timezone`. */
+/**
+ * The instant at which `day` (`YYYY-MM-DD`) begins in `timezone`: its first instant whose calendar day is `day`. Where the clock jumps
+ * over midnight (a zone whose summer time starts at 00:00, Asia/Beirut on 2026-03-29), there is no 00:00 that day: the day begins when
+ * the clock jumps, which the offset alone does not find (it settles on the hour before, still the previous day) — the first such instant
+ * is then searched for, to the second, within the hours around it.
+ */
 function startOfDay(day: string, timezone: string): Date {
   const [y, m, d] = day.split("-").map(Number) as [number, number, number];
   const wall = Date.UTC(y, m - 1, d);
   let at = wall;
   for (let i = 0; i < 3; i++) at = wall - offsetMs(at, timezone);
-  return new Date(at);
+  if (siteDay(new Date(at), timezone) === day && siteDay(new Date(at - 1000), timezone) < day) return new Date(at);
+  // The first instant of `day`, between three hours before and three after (no zone moves its clock by more around a midnight).
+  let lo = at - 3 * 3_600_000;
+  let hi = at + 3 * 3_600_000;
+  while (hi - lo > 1000) {
+    const mid = lo + Math.floor((hi - lo) / 2000) * 1000;
+    if (siteDay(new Date(mid), timezone) >= day) hi = mid;
+    else lo = mid;
+  }
+  return new Date(hi);
 }
 
 /** The start of the site day `days` before today's (0: today's own start); used for "the last 7 days". */
@@ -200,9 +214,10 @@ export async function freeUsedToday(q: Queryable, ownerId: string, now: Date, ti
  * The per-person daily counters, keyed by the accounting day's date: what `freshAccountingDay` starts afresh — in the order a settlement
  * writes them (metering/settle.ts: `memory_usage`, then `free_usage`), so the two never wait on each other the other way round. Left as
  * they are: the site's own fuses (`judge_usage`, `web_search_days`), and `errand_judge_usage`, whose sum is errands' share of the site's
- * judge budget (errands/judge.ts `reserve`) and what memory's share is told apart from (memory/sort.ts: the site's less errands') —
- * erasing it would hand errands a second share of the day and count their calls as memory's; and `friend_judge_usage` (Agent friends,
- * migration 114) for the same reason: its sum is friend chats' part of the site's total (agents/friends/judge.ts).
+ * judge budget (errands/judge.ts `reserve`) — erasing it would hand errands a second share of the day —, and `friend_judge_usage` (Agent
+ * friends, migration 114) for the same reason: its sum is friend chats' share (agents/friends/judge.ts). `memory_judge_usage` is each
+ * owner's own day first and goes with the rest: memory's share of the site's day, its sum (memory/sort.ts), starts again on that one day,
+ * under the site's total, which stays.
  */
 const PERSON_DAY_COUNTERS = ["memory_usage", "free_usage", "memory_judge_usage"] as const;
 

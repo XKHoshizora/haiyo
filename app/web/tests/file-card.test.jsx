@@ -83,6 +83,25 @@ describe("the name", () => {
     expect(css).toMatch(/\.file-name-head \{[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/);
     expect(css).toMatch(/\.file-name-tail \{[^}]*flex: none;/);
   });
+
+  it("gives the card the whole name's width to size from, unseen and unread: the cut it shows never narrows the card it is cut to", async () => {
+    // A bubble shrink-wraps the card. Sized from the cut name, each cut made the card narrower and the next cut shorter, until the size line
+    // alone held the width (a long name read 「20…版（修订3）.pdf」 on a wide screen). The whole name, as generated content of a row of no
+    // height, is what the card's width comes from (up to its max-width); the cut is made in that width.
+    const name = "2026年12月杭州苏州上海三日游行程安排-最终版（修订3）.pdf";
+    const { container } = render(<FileCard name={name} size={184_320} url={URL_OF} />);
+    const text = container.querySelector(".file-card-text");
+    expect(text.dataset.name).toBe(name);
+    // (Generated content: no second copy of the name in the page's text.)
+    expect(container.firstElementChild.textContent.split(name)).toHaveLength(2);
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync("src/styles.css", "utf8");
+    const rule = /\.file-card-text::after \{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(rule).toMatch(/content: attr\(data-name\);/);
+    expect(rule).toMatch(/height: 0;/);
+    expect(rule).toMatch(/visibility: hidden;/);
+    expect(rule).toMatch(/white-space: pre;/);
+  });
 });
 
 describe("FileName cut at the pixel", () => {

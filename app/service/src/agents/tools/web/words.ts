@@ -27,3 +27,5 @@ export const WEB_UNAVAILABLE = "联网搜索暂时用不了。";
 export const WEB_TIMEOUT = "这次联网搜索超时了。";
 export const WEB_REFUSED = "搜索服务拒绝了这个搜索。";
 export const WEB_NO_RESULTS = "网上没搜到相关的结果。";
+/** The engine answered in words and ran no search (engine.ts `not_searched`): nothing was looked up, which is not "nothing found". */
+export const WEB_NOT_SEARCHED = "搜索服务这次没有真的去搜，所以没有结果；可以换个说法再搜一次。";

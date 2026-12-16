@@ -6,9 +6,11 @@ import { appendSystem } from "../../conversations/system.ts";
 import type { Db, Queryable, Tx } from "../../db.ts";
 import { AppError } from "../../errors.ts";
 import { JudgeError, type Answer, type Judge } from "../../judge/client.ts";
+import { judgementsOn, releaseJudgement, reserveJudgement, unaskedJudgementsOn, wentOut } from "../../judge/day.ts";
 import type { StoredMessage } from "../../messages/model.ts";
 import { count } from "../../memory/stats.ts";
 import { friendSpent, othersAdmissible, othersReached } from "../../metering/others.ts";
+import { siteNumber } from "../../site-numbers.ts";
 import { askFriendJudge, reserveFriendCalls } from "../friends/judge.ts";
 import { friendRoom } from "../friends/turns.ts";
 import { CANCELLED_OPENING, noneTriggered, overLaneLimit, queueRun, toldSince, type RunLimits, type Triggered } from "../runs.ts";
@@ -23,7 +25,7 @@ import { afterProactive, afterQuiet, thresholdNow, type GroupState } from "./thr
  * Whether one Agent replies unasked to a person's message in a group (batch 2D, design rules 3–15), in three phases:
  * 1. read, without locks: the message is still one to judge and has led to no proactive reply yet, the Agents that may
  *    answer it, the site's judgements today
- *    under its daily limit (`judge_usage`), the transcript and questions (candidates.ts);
+ *    under its daily limit and the groups' under their share of it (`judge_usage`, judge/day.ts), the transcript and questions (candidates.ts);
  * 2. ask the judgement model once, outside any transaction (bounded by its time limit), then count the call and stamp the
  *    options as judged, each in a statement of its own;
  * 3. unless nothing can come of the answers (the winner under the lowest threshold there is, no quiet answer raising
@@ -41,8 +43,8 @@ import { afterProactive, afterQuiet, thresholdNow, type GroupState } from "./thr
  * Task 8): per owner whether someone else just said something lasting about them (`hearsay`), and whether they did
  * (`own`). The answers raise rows of `memory_flags`, written right after the answer (a failed write drops the flags only,
  * never the pick) and returned as `flags` when any were new. A judgement with no proactive Agent, only listeners, asks no
- * pick and can trigger nothing; it is skipped once the day's judgements have reached `memory.listenShare` of the limit,
- * so that listening never uses up what unasked replies need. The transcript starts after the latest join among the
+ * pick and can trigger nothing; it is one of the groups' judgements all the same, and is skipped once they have reached
+ * `memory.listenShare` of their share, so that listening never uses up what unasked replies need. The transcript starts after the latest join among the
  * options (among the listeners when there are none): a listener never narrows what the options are shown, and what it
  * is asked about and flagged is only what came after its own join.
  * Every failure means nobody replies to a message. Only a new group has a fallback (2026-12-14):
@@ -53,7 +55,7 @@ import { afterProactive, afterQuiet, thresholdNow, type GroupState } from "./thr
 export interface DecideDeps {
   db: Db;
   judge: Judge | null;
-  config: RunLimits & Pick<Config, "judge" | "proactive" | "memory" | "siteModels" | "reasoningAllowanceTokens" | "freeDailyMicro">;
+  config: RunLimits & Pick<Config, "judge" | "proactive" | "memory" | "siteModels" | "reasoningAllowanceTokens" | "freeDailyMicro"> & Partial<Pick<Config, "siteNumbers">>;
   log: Pick<FastifyBaseLogger, "info" | "debug">;
   /** Called once per actual call. The maker's Choice also counts, and must still fit both hourly caps. */
   onAsk?: () => void;
@@ -68,8 +70,9 @@ type Skipped = "already_decided" | "hushed" | "under_threshold" | "active_run" |
 /** How often a group is told at most that an Agent keeps quiet (`agent_quieted`): once an hour. */
 const QUIETED_NOTICE_EVERY_MS = 3_600_000;
 
-/** The site day the daily limit was last logged on: once per process and day. */
+/** The site day the daily limit, and the unasked replies' share of it, was last logged on: once per process and day. */
 let limitLoggedOn: string | null = null;
+let shareLoggedOn: string | null = null;
 
 /**
  * What a decision comes to: what `Triggered` says, and — only when the judgement raised any — the memory flags it wrote
@@ -88,13 +91,18 @@ export async function decideProactive(deps: DecideDeps, conversationId: string, 
   if ((!judge || !config.judge) && !invitation?.maker) return noneTriggered();
   const day = siteDay(new Date(), config.siteTimezone);
   const candidates = async (makerOnly = false) => {
-    const seats = invitation ? { makerOnly, day, freeDailyMicro: config.freeDailyMicro } : undefined;
+    // Today's free allowance (每日额度) for the day the options' statement counts in.
+    const seats = invitation ? { makerOnly, day, allowanceMicro: siteNumber(config, "freeDaily", day) } : undefined;
     return affordable(db, await optionsFor(db, conversationId, seq, source.senderId, config, seats), config, new Date(), invitation?.social);
   };
-  const options = await candidates();
+  const dayLeft = async () => !!judge && !!config.judge && !(await atDailyLimit(db, day, config.judge.dailyLimit, log));
+  const mayVolunteer = async () => (await dayLeft()) && !(await unaskedShareSpent(db, day, config, log));
+  // Past their share of the day nobody volunteers; who only listens is asked as if no Agent could.
+  const options = invitation || (await mayVolunteer()) ? await candidates() : [];
   const listeners = invitation ? [] : await listenersFor(db, conversationId, seq);
   if (options.length === 0 && listeners.length === 0) return noneTriggered();
-  const room = async () => !!judge && !!config.judge && !(await atDailyLimit(db, day, config.judge.dailyLimit, log)) && (deps.mayAsk?.() ?? true);
+  // (A group of Agents is opened on the friends' share, not on this one: it asks for the day alone.)
+  const room = async () => (await (invitation?.social ? dayLeft() : mayVolunteer())) && (deps.mayAsk?.() ?? true);
   const canAsk = options.length === 0 ? await mayListen(db, day, config, log) : await room();
   if (!canAsk && !invitation?.maker) return noneTriggered();
   const request = invitation ? noticeRequest(invitation.statement, options) : await requestFor(db, conversationId, seq, options, config.proactive, listeners);
@@ -112,7 +120,7 @@ export async function decideProactive(deps: DecideDeps, conversationId: string, 
     deps.onAsk?.();
   };
   const ask = async (r: JudgeRequest) => {
-    if (!invitation?.social) return askJudgement({ ...deps, onAsk }, r, conversationId, day);
+    if (!invitation?.social) return askJudgement({ ...deps, onAsk }, r, conversationId, day, invitation !== null || options.length > 0 ? "groups" : "listen");
     if (!config.friends) return null;
     const friends = { db, judge, config: { ...config, friends: config.friends }, log };
     if (await reserveFriendCalls(friends, invitation.senderId, 1, "continue")) return null;
@@ -162,12 +170,12 @@ export async function decideProactive(deps: DecideDeps, conversationId: string, 
 
 /**
  * Whether a judgement that only listens (no Agent to pick: the listener questions alone, or a catch-up, memory/catchup.ts) may be
- * asked on site day `day`: under the day's limit, and — so that listening never uses up what unasked replies need — under
- * `listenShare` of it (past it: counted `judge_memory_skipped_share`).
+ * asked on site day `day`: under the day's limit, and — so that listening never uses up what unasked replies need — while the groups'
+ * judgements are under `listenShare` of their share (past it: counted `judge_memory_skipped_share`).
  */
-export async function mayListen(db: Queryable, day: string, config: Pick<DecideDeps["config"], "judge" | "memory">, log: DecideDeps["log"]): Promise<boolean> {
+export async function mayListen(db: Queryable, day: string, config: Pick<DecideDeps["config"], "judge" | "memory" | "proactive">, log: DecideDeps["log"]): Promise<boolean> {
   if (config.judge === null || (await atDailyLimit(db, day, config.judge.dailyLimit, log))) return false;
-  if ((await judgementsOn(db, day)) >= config.memory.listenShare * config.judge.dailyLimit) {
+  if ((await unaskedJudgementsOn(db, day)) >= config.memory.listenShare * config.proactive.judgeShare * config.judge.dailyLimit) {
     count(db, "judge_memory_skipped_share");
     return false;
   }
@@ -175,13 +183,22 @@ export async function mayListen(db: Queryable, day: string, config: Pick<DecideD
 }
 
 /**
- * Asks the judgement model `request` once, each channel for at most `timeoutMs` and nothing longer than all of them together, and
- * counts one more of the site's judgements of `day` whatever came of it. The answers, or null when there were none (logged, why
- * coarsely: `judge_failed`).
+ * Asks the judgement model `request` once, each channel for at most `timeoutMs` and nothing longer than all of them together, after
+ * taking its unit of the groups' share of `day` (judge/day.ts `reserveJudgement`: `groups`, one that may pick an Agent; `listen`, one
+ * that only listens, within `MEMORY.listenShare` of that share) — not taken, nothing is asked (null, and `onAsk` is not called: two
+ * decisions racing for the last unit ask once). The unit stays whatever came of the request, unless it never went out. The answers, or
+ * null when there were none (logged, why coarsely: `judge_failed`).
  */
-export async function askJudgement(deps: Pick<DecideDeps, "db" | "judge" | "config" | "log" | "onAsk">, request: JudgeRequest, conversationId: string, day: string): Promise<Map<string, Answer> | null> {
+export async function askJudgement(
+  deps: Pick<DecideDeps, "db" | "judge" | "config" | "log" | "onAsk">,
+  request: JudgeRequest,
+  conversationId: string,
+  day: string,
+  kind: "groups" | "listen",
+): Promise<Map<string, Answer> | null> {
   const { db, judge, config, log } = deps;
   if (judge === null || config.judge === null) return null;
+  if (!(await reserveJudgement(db, config, day, kind))) return null;
   let answers: Map<string, Answer> | null = null;
   const deadline = AbortSignal.timeout(config.judge.timeoutMs * Math.max(1, config.judge.channels.length));
   deps.onAsk?.();
@@ -191,8 +208,8 @@ export async function askJudgement(deps: Pick<DecideDeps, "db" | "judge" | "conf
     // Why, coarsely (`JudgeError.reason`; out of all the channels' time together: `timeout`).
     const reason = err instanceof JudgeError ? err.reason : deadline.aborted ? "timeout" : "network";
     log.info({ metric: "judge_failed", reason, conversationId }, "the judgement model gave no answer: nothing comes of this judgement");
+    if (!wentOut(err)) await releaseJudgement(db, day, kind);
   }
-  await countJudgement(db, day);
   return answers;
 }
 
@@ -234,23 +251,17 @@ export async function atDailyLimit(q: Queryable, day: string, limit: number, log
 }
 
 /**
- * Errands and friend chats keep their own shares, but reserve out of the same day's total. Both must wait BEFORE
- * reading it: waiting at the upsert alone lets both take its last unit. Keep the errand lock's spelling so a worker
- * already reserving an errand on this day and a new worker reserving a friend call wait on the same key too.
+ * Whether the groups' judgements (whether an Agent volunteers, what listening Agents hear) have reached their share of the site's day
+ * (`PROACTIVE.judgeShare`), so that what the privacy guards, errands and memory may use is never theirs; logged once a day when they
+ * have. Nobody is refused anything by it: an Agent that is called answers as ever, it only offers nothing by itself.
  */
-export async function lockJudgementsOn(t: Tx, day: string): Promise<void> {
-  await t.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`errand-judge:${day}`]);
-}
-
-/** The site's judgements of site day `day` so far (`judge_usage`). */
-export async function judgementsOn(q: Queryable, day: string): Promise<number> {
-  const { rows } = await q.query<{ calls: number }>("select calls from judge_usage where day = $1::date", [day]);
-  return rows[0]?.calls ?? 0;
-}
-
-/** One more of the site's judgements of site day `day` (`judge_usage`), whatever came of it. */
-export async function countJudgement(db: Db, day: string): Promise<void> {
-  await db.query("insert into judge_usage (day, calls) values ($1::date, 1) on conflict (day) do update set calls = judge_usage.calls + 1", [day]);
+async function unaskedShareSpent(q: Queryable, day: string, config: Pick<DecideDeps["config"], "judge" | "proactive">, log: DecideDeps["log"]): Promise<boolean> {
+  if (config.judge === null || (await unaskedJudgementsOn(q, day)) < config.proactive.judgeShare * config.judge.dailyLimit) return false;
+  if (shareLoggedOn !== day) {
+    shareLoggedOn = day;
+    log.info({ metric: "judge_unasked_share" }, "the unasked replies' share of the site's judgements of the day is used up: no Agent volunteers one until the next site day");
+  }
+  return true;
 }
 
 /** What the judgement said that counts: the winner of the pick, if any, and each quiet answer by Agent. */

@@ -12,8 +12,9 @@ import { requirePrincipal } from "../session.ts";
 import { providerBaseUrl, rootUrl, type RootAddress } from "./base-url.ts";
 import { KeyUnreadableError } from "./crypto.ts";
 import { abilitiesOf, abilitiesView, modelHints } from "./hints.ts";
-import { declarationsOf, effectiveBaseUrl, ENDPOINT_ORDER, keyMaySend, modelRoute, shownMainAddress, type ProviderInterfaces, type RoutableModel } from "./interfaces.ts";
-import { readAll, readGroups, snapshotOf, sourceOf, type ReadOutcome } from "./listing-reads.ts";
+import { detectWith, effectiveEndpoints, firstFailure, readEveryList } from "./discovery.ts";
+import { declarationsOf, keyMaySend, modelRoute, shownMainAddress, type ProviderInterfaces, type RoutableModel } from "./interfaces.ts";
+import { sourceOf } from "./listing-reads.ts";
 import { ProviderCallError, toProviderCallError, type DetectTarget, type Detected } from "./probe.ts";
 import {
   applyListing,
@@ -38,17 +39,8 @@ import {
   type ProviderRow,
 } from "./store.ts";
 
-/** How many entries of a provider's model list a refresh or a listing looks at (a refresh's `listed` holds at most these). */
-export const MAX_LISTED_NAMES = 1_000;
 /** How many models `POST /api/providers/:id/models/list` answers at most. */
 export const MAX_LISTED_MODELS = 500;
-
-/** Each interface's effective address on a provider, in `ENDPOINT_ORDER`. */
-const effectiveEndpoints = (p: ProviderInterfaces): Array<{ protocol: Protocol; baseUrl: string }> =>
-  ENDPOINT_ORDER.flatMap((protocol) => {
-    const row = p.endpoints.find((e) => e.protocol === protocol);
-    return row === undefined ? [] : [{ protocol, baseUrl: effectiveBaseUrl(p.baseUrl, p.baseAsTyped, protocol, row.baseUrl) }];
-  });
 
 /**
  * How a model is called on the provider, as the view and a listed row show it (design §3, §10): `via` and `basis` with the usable
@@ -341,21 +333,11 @@ export function registerProviderRoutes(
   };
 
   /** Detection through the probe (design §4); a probe without it (a test's stub) detects nothing and sends nothing. */
-  const detect = async (t: DetectTarget): Promise<Detected[]> =>
-    providerProbe.detect ? providerProbe.detect(t) : ENDPOINT_ORDER.map((protocol) => ({ protocol, result: "not_detected" as const }));
+  const detect = (t: DetectTarget): Promise<Detected[]> => detectWith(providerProbe, t);
 
   /** Every address's list of a provider about to be called (`listing-reads.ts`), each failure logged. */
-  const readLists = async (log: FastifyBaseLogger, providerId: string, target: { apiKey: string; keyOrigins: string[]; interfaces: ProviderInterfaces }, discover: boolean, noListIsEmpty = false) => {
-    const outcomes = await readAll(providerProbe, { apiKey: target.apiKey, keyOrigins: target.keyOrigins }, readGroups(effectiveEndpoints(target.interfaces)), {
-      discover,
-      limit: MAX_LISTED_NAMES,
-      noListIsEmpty,
-    });
-    for (const o of outcomes) if (o.failure !== undefined) logFailure(log, providerId, o.failedAs!, o.failure);
-    return { outcomes, snapshot: snapshotOf(outcomes, MAX_LISTED_NAMES) };
-  };
-  /** The failure to answer when no address gave anything: the first address's (in `ENDPOINT_ORDER`). */
-  const firstFailure = (outcomes: readonly ReadOutcome[]): ProviderCallError => outcomes.find((o) => o.failure !== undefined)?.failure ?? new ProviderCallError("provider_unavailable");
+  const readLists = (log: FastifyBaseLogger, providerId: string, target: { apiKey: string; keyOrigins: string[]; interfaces: ProviderInterfaces }, discover: boolean, noListIsEmpty = false) =>
+    readEveryList(providerProbe, target, { discover, noListIsEmpty, onFailure: (protocol, failure) => logFailure(log, providerId, protocol, failure) });
 
   /**
    * The owner's provider to call, its key opened (404 when it is not theirs). A saved key that cannot be opened —

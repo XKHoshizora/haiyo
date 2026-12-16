@@ -91,6 +91,14 @@ describe("README memory settings", () => {
   });
 });
 
+describe("README, 怎么跟你说话", () => {
+  it("lists the setting with the defaults the service starts with, and every counter it adds", () => {
+    const row = README.split("\n").find((line) => line.startsWith("| `learn` |"));
+    expect(JSON.parse(row!.split("|")[2]!.trim().slice(1, -1))).toEqual(app.deps.config.memory.learn);
+    for (const counter of ["line", "stood", "unjudged", "noticed", "not_form", "against_persona", "learned", "again", "taken_back", "yes", "no", "undone"]) expect([counter, README.includes(`\`manner_${counter}\``)]).toEqual([counter, true]);
+  });
+});
+
 describe("README wire shapes", () => {
   it("the Agent shape names every field an Agent answers with", async () => {
     const owner = await signUp(app, "reader");

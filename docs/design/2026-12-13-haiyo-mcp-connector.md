@@ -5,7 +5,7 @@
 **This page says what exists. Where it and the rest of this file differ, this page wins; where this file and
 [the simple form](2026-12-12-haiyo-connector-simple.md) differ, the simple form wins.** The rest is kept for the slices after it.
 
-**Built** (`app/service/src/agents/external/cloud/`, migration 150, the web's `/connect` page and connect card). The owner pastes
+**Built** (`app/service/src/agents/external/cloud/`, migration 158, the web's `/connect` page and connect card). The owner pastes
 `APP_ORIGIN/api/mcp` into the assistant, signs in to Haiyo, picks one Agent or a new one. The assistant then has two tools. `haiyo_waiting` shows what the
 owner typed to it in their private chat and has not been answered, with a few of their earlier lines. `haiyo_answer` posts one answer there. 断开 on
 the Agent's page ends it. Two gates: `EXTERNAL.enabled`, and `EXTERNAL.cloud`, the list of open products, empty by default. Taking a product out shuts it out at its

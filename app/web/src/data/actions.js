@@ -1554,8 +1554,9 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     // ───────── the memory palace. `agentId` null is 关于我 (mine, shared by my Agents); an Agent's id is its own room. The rooms
     // are not held in the model: the page that shows one reads it when it opens and again after every write.
     /**
-     * 最近学到的 of my Agent (`GET /api/agents/:id/learned`) → value `{items, week, keepDays}`: what it really learned lately (a review's
-     * adds and corrections whose note is still there, and what I typed), or null when the answer was not that.
+     * 最近学到的 of my Agent (`GET /api/agents/:id/learned`) → value `{items, week, keepDays, manners}`: what it really learned lately (a
+     * review's adds and corrections whose note is still there, and what I typed), or null when the answer was not that. `manners`
+     * (`{active, watching}`): how it speaks to me because of what I complained about, and what it only noticed; both empty when not told.
      */
     loadLearned: (agentId) =>
       attempt(() => api.getAgentLearned(agentId), {
@@ -1565,10 +1566,29 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
                 items: answer.items.filter((i) => typeof i?.noteId === "string" && typeof i.text === "string" && (i.kind === "owner" || i.kind === "self")),
                 week: Number(answer.week) || 0,
                 keepDays: Number(answer.keepDays) || 30,
+                manners: Object.fromEntries(
+                  ["active", "watching"].map((list) => [
+                    list,
+                    (Array.isArray(answer.manners?.[list]) ? answer.manners[list] : []).filter((m) => typeof m?.id === "string" && typeof m.text === "string" && Array.isArray(m.said)),
+                  ]),
+                ),
               }
             : null,
         text: commonErrorText,
       }),
+    /**
+     * Timers (pages/Timers.jsx): a conversation's (the lines under its answers) and an Agent's (its page) → value: the list; 停掉, 继续 and
+     * 改 → value: the timer as it is now. 改 to a moment already past says so.
+     */
+    loadRoomTimers: (conversationId) =>
+      attempt(() => api.getConversationTimers(conversationId), { map: (answer) => (Array.isArray(answer?.timers) ? answer.timers : []), text: commonErrorText }),
+    loadAgentTimers: (agentId) => attempt(() => api.getAgentTimers(agentId), { map: (answer) => (Array.isArray(answer?.timers) ? answer.timers : []), text: commonErrorText }),
+    stopTimer: (timerId) => attempt(() => api.stopTimer(timerId), { text: commonErrorText }),
+    resumeTimer: (timerId) => attempt(() => api.resumeTimer(timerId), { text: commonErrorText }),
+    changeTimer: (timerId, body) =>
+      attempt(() => api.changeTimer(timerId, body), { text: (error) => (error.code === "timer_past" ? "这个时间已经过了，换一个吧" : error.code === "timer_same" ? "这个时间已经有同样的一件了" : commonErrorText(error)) }),
+    confirmManner: (agentId, mannerId) => attempt(() => api.confirmManner(agentId, mannerId), memoryWrite(agentId)),
+    forgetManner: (agentId, mannerId) => attempt(() => api.forgetManner(agentId, mannerId), memoryWrite(agentId)),
     /** → value: the room (`memoryRoomOf`), or null when the answer was not one. */
     loadAgentActivity: (agentId, before) =>
       attempt(() => api.getAgentActivity(agentId, before), { text: commonErrorText }),
@@ -1920,6 +1940,12 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     /** value: when my handle may change again (an ISO time), or null when it may now (`GET /api/me`). */
     loadHandleChange: () =>
       attempt(() => api.getMe(), { map: (me) => (typeof me?.handleChangeAvailableAt === "string" ? me.handleChangeAvailableAt : null), text: commonErrorText }),
+    /**
+     * 删除账号 with my password: value when it becomes final (an ISO time). Every session of mine has ended with it: the caller signs out
+     * here too. A refusal's text is `profileErrorText("delete")`'s (`wrong_password`).
+     */
+    deleteAccount: (password) =>
+      attempt(() => api.deleteAccount(password), { map: (res) => (typeof res?.finalAt === "string" ? res.finalAt : null), text: (error) => profileErrorText("delete", error) }),
     /** Uploads my new avatar; on success every URL of it gets a new version. */
     uploadAvatar: (file) => call(() => api.uploadAvatar(file), () => setModel(bumpAvatar(getModel(), uuid()))),
     // social
@@ -1993,6 +2019,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     getAgentFriends: (agentId) => call(() => friendRoute("getAgentFriends")(agentId)),
     listAgentFriends: () => call(() => friendRoute("listAgentFriends")()),
     reportAgent: (body) => call(() => api.reportAgent(body)),
+    /** A person, a group or one message reported (pages/ReportModal.jsx): the service's answer; a refusal's code for its words. */
+    reportContent: (body) => call(() => api.reportContent(body)),
     /**
      * 举报这张形象 (design 2026-12-07 §5): the revision shown, and a note when one was written. Not Agent social's: it is offered whether
      * the site's switch is on or off.
@@ -2078,7 +2106,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     refreshConversation: (conversationId) => request({ conversation: conversationId }),
     /** Asks for a full refresh (a conversation the screen expects is not held yet). */
     syncNow: () => request({ sync: true }),
-    /** Asks for /api/social again, and with it the requests on my Agents (what a `social` push asks for): a held request ran out. */
+    /** Asks for /api/social again, and with it the requests on my Agents (what a `social` push asks for): a held request ran out, or 通讯录's
+        read of my Agents' contacts failed (its 重试). */
     refreshSocial: () => request({ social: true }),
     /** 立即重试: the connection is tried again now instead of after its back-off. */
     retryNow: () => request({ retryNow: true, sync: true }),

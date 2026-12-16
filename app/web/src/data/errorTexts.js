@@ -186,6 +186,9 @@ const PROFILE = {
     invalid_request: "头像需要是 PNG、JPEG 或 WebP 格式的图片。",
     too_large: "头像不能超过 2 MB。",
   },
+  delete: {
+    wrong_password: "密码不对，请再试一次。",
+  },
 };
 /** action: name | handle | avatar */
 export function profileErrorText(action, error) {

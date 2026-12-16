@@ -1,0 +1,476 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>让 Agent 在聊天里发按钮和投票</title>
+<style>
+  /* The app's own colours (app/web/src/styles.css), light first, dark below. */
+  :root {
+    color-scheme: light;
+    --ink: #1d1b2e; --ink-2: #4a4763; --ink-3: #585571;
+    --line: rgba(120, 110, 180, .18); --line-strong: rgba(120, 110, 180, .32);
+    --purple: #5b4fd6; --purple-rgb: 91, 79, 214; --purple-dark: #4a3fc0; --purple-text: #5b4fd6;
+    --purple-soft: #ddd6ff; --purple-soft-rgb: 221, 214, 255; --purple-tint: rgba(196, 186, 255, .42);
+    --on-accent: #fff; --glass-rgb: 255, 255, 255;
+    --pending-bg: #e6e0ff; --tag-ink: #3d2fb3; --gray-rgb: 120, 116, 143;
+    --avatar-bg: #e9e4fb; --avatar-ring: #fff; --bubble-mine: #cdc3fb; --screen-bar: #eceaf7;
+    --page-bg: #f1effd;
+    --page-glow:
+      radial-gradient(60% 50% at 8% 0%, rgba(255, 214, 236, .75), transparent 70%),
+      radial-gradient(50% 45% at 100% 8%, rgba(206, 214, 255, .85), transparent 70%),
+      linear-gradient(135deg, #f4effd, #eef0ff 55%, #f8eefa);
+    --screen: #f6f4fe;
+    --shadow-hairline: 0 1px 2px rgba(60, 50, 120, .05);
+    --shadow-card: 0 6px 20px rgba(50, 40, 110, .08);
+    --font: "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --ink: #ecebf8; --ink-2: #c4c1dc; --ink-3: #aba8c8;
+      --line: rgba(180, 170, 255, .14); --line-strong: rgba(180, 170, 255, .26);
+      --purple: #6e62eb; --purple-rgb: 110, 98, 235; --purple-dark: #b3aaff; --purple-text: #b3aaff;
+      --purple-soft: #2c265c; --purple-soft-rgb: 44, 38, 92; --purple-tint: rgba(124, 110, 255, .16);
+      --on-accent: #fff; --glass-rgb: 43, 39, 71;
+      --pending-bg: #2b2656; --tag-ink: #c5beff; --gray-rgb: 200, 196, 230;
+      --avatar-bg: #2f2a55; --avatar-ring: #18152b; --bubble-mine: #3a3275; --screen-bar: #24203f;
+      --page-bg: #121020;
+      --page-glow:
+        radial-gradient(60% 50% at 8% 0%, rgba(120, 64, 150, .28), transparent 70%),
+        radial-gradient(50% 45% at 100% 8%, rgba(64, 76, 180, .3), transparent 70%),
+        linear-gradient(135deg, #15112a, #110f24 55%, #171026);
+      --screen: #18152b;
+      --shadow-hairline: 0 1px 2px rgba(0, 0, 0, .3);
+      --shadow-card: 0 6px 20px rgba(0, 0, 0, .3);
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--page-bg); background-image: var(--page-glow); background-attachment: fixed; color: var(--ink); font: 16px/1.7 var(--font); }
+  main { max-width: 1180px; margin: 0 auto; padding: 36px 18px 72px; }
+  h1 { font-size: 32px; line-height: 1.3; margin: 0 0 10px; text-wrap: balance; }
+  h2 { font-size: 22px; line-height: 1.4; margin: 56px 0 6px; }
+  p { margin: 8px 0; }
+  .lead { font-size: 18px; max-width: 42em; color: var(--ink-2); }
+  .sub { color: var(--ink-2); max-width: 44em; margin-bottom: 14px; }
+  .muted { color: var(--ink-3); font-size: 14px; }
+  svg { flex: none; }
+
+  /* the two kinds, at the top */
+  .kinds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 20px; max-width: 640px; }
+  .kind { background: rgba(var(--glass-rgb), .78); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; box-shadow: var(--shadow-hairline); }
+  .kind strong { display: flex; align-items: center; gap: 6px; font-size: 16px; }
+  .kind strong svg { color: var(--purple-text); }
+  .kind span { display: block; font-size: 14px; color: var(--ink-2); line-height: 1.6; margin-top: 2px; }
+
+  /* phones */
+  .phones { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; margin-top: 14px; align-items: start; }
+  .cap { text-align: center; margin: 0 0 6px; font-weight: 700; }
+  .cap small { display: block; color: var(--ink-3); font-size: 13.5px; font-weight: 400; }
+  .phone { width: 100%; max-width: 375px; margin: 0 auto; background: var(--screen); border: 1px solid var(--line-strong); border-radius: 28px; overflow: hidden; box-shadow: var(--shadow-card); }
+  .head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: var(--screen-bar); border-bottom: 1px solid var(--line); }
+  .head .back { color: var(--ink-2); }
+  .head .t { min-width: 0; line-height: 1.3; }
+  .head .t b { display: block; font-size: 15px; }
+  .head .t span { font-size: 12px; color: var(--ink-3); }
+  .chat { display: flex; flex-direction: column; gap: 10px; padding: 12px 10px 14px; }
+  .row { display: flex; gap: 8px; align-items: flex-start; }
+  .row.me { flex-direction: row-reverse; }
+  .av { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 700; line-height: 1; background: var(--avatar-bg); color: var(--purple-dark); }
+  .av.ag { background: linear-gradient(135deg, #8f7cf6, #5b4fd6); color: #fff; }
+  .av.a2 { background: linear-gradient(135deg, #f39bc0, #b66ad8); color: #fff; }
+  .main { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: 84%; align-items: flex-start; }
+  .main.wide { width: 84%; }
+  .me .main { align-items: flex-end; }
+  .meta { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; font-size: 11.5px; color: var(--ink-3); line-height: 1.4; }
+  .meta b { color: var(--ink); font-size: 13px; }
+  .tag { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 6px; font-size: 11px; font-weight: 500; background: var(--pending-bg); color: var(--tag-ink); border: 1px solid rgba(var(--purple-rgb), .25); }
+  .tag.muted { background: rgba(var(--gray-rgb), .14); color: var(--ink-2); border-color: transparent; }
+  .b { padding: 7px 11px; border-radius: 12px; font-size: 15px; line-height: 1.55; background: rgba(var(--glass-rgb), .78); border: 1px solid var(--line); box-shadow: var(--shadow-hairline); overflow-wrap: anywhere; }
+  .me .b { background: var(--bubble-mine); border-color: transparent; }
+  .q { display: block; margin: 0 0 5px; padding: 3px 8px; border-left: 3px solid var(--purple); border-radius: 6px; background: rgba(var(--glass-rgb), .5); font-size: 12.5px; color: var(--ink-2); }
+  .mention { color: var(--purple-text); font-weight: 600; }
+  .time { align-self: center; font-size: 11.5px; color: var(--ink-3); }
+  .composer { display: flex; align-items: center; gap: 8px; padding: 8px 10px 10px; border-top: 1px solid var(--line); }
+  .composer span { flex: 1; height: 36px; border-radius: 10px; border: 1px solid var(--line-strong); background: rgba(var(--glass-rgb), .78); color: var(--ink-3); font-size: 14px; display: flex; align-items: center; padding: 0 12px; }
+  .composer i { font-style: normal; height: 36px; padding: 0 14px; border-radius: 10px; background: var(--purple); color: var(--on-accent); font-size: 14px; display: flex; align-items: center; }
+  .under { font-size: 14.5px; color: var(--ink-2); max-width: 375px; margin: 10px auto 0; line-height: 1.65; }
+
+  /* choice buttons, under the Agent's bubble */
+  .opts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .opt { display: inline-flex; align-items: center; gap: 4px; height: 34px; padding: 0 14px; border-radius: 9px; border: 1px solid var(--line-strong); background: rgba(var(--glass-rgb), .75); color: var(--ink); font: inherit; font-size: 14px; font-weight: 500; }
+  .opt.on { background: var(--purple); border-color: var(--purple); color: var(--on-accent); }
+  .opt.off { opacity: .5; }
+  .note { font-size: 12px; color: var(--ink-3); }
+  /* a tap: the tapper's bubble, drawn by our code from the card */
+  .picked { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+  .picked .tag { font-weight: 500; }
+
+  /* a card: the errand card's face */
+  .card { width: 100%; background: rgba(var(--glass-rgb), .78); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px 9px; box-shadow: var(--shadow-hairline); }
+  .card-h { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--ink-3); }
+  .card-h svg { color: var(--purple-text); }
+  .card-h .tag { margin-left: auto; }
+  .card-q { font-size: 15.5px; font-weight: 600; line-height: 1.45; margin: 4px 0 6px; }
+  .prow { position: relative; display: flex; align-items: center; gap: 8px; min-height: 40px; margin-top: 6px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 9px; background: rgba(var(--glass-rgb), .55); overflow: hidden; font-size: 14px; }
+  .prow::before { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--w, 0%); background: rgba(var(--purple-rgb), .16); }
+  .prow > * { position: relative; }
+  .prow .lab { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; }
+  .prow .lab small { color: var(--ink-3); font-size: 12px; }
+  .prow .n { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--ink-2); min-width: 1em; text-align: right; }
+  .prow.mine { border: 2px solid var(--purple); padding: 0 9px; }
+  .prow.mine .lab svg { color: var(--purple-text); }
+  .prow.win .lab { font-weight: 700; }
+  .closed .prow { background: transparent; }
+  .faces { display: flex; padding-left: 5px; }
+  .faces i { width: 20px; height: 20px; margin-left: -5px; border-radius: 50%; border: 1.5px solid var(--avatar-ring); background: var(--avatar-bg); color: var(--purple-dark); font-style: normal; font-size: 10px; font-weight: 700; display: grid; place-items: center; }
+  .card-f { display: flex; justify-content: space-between; gap: 4px 10px; flex-wrap: wrap; margin-top: 8px; font-size: 12px; color: var(--ink-3); }
+
+  /* sign-up rows */
+  .srow { display: flex; align-items: center; gap: 8px; min-height: 42px; border-top: 1px solid var(--line); font-size: 14px; }
+  .card-q + .srow { border-top: 0; }
+  .srow .item { flex: none; width: 3.6em; font-weight: 600; }
+  .srow .who { flex: 1; min-width: 0; color: var(--ink-2); font-size: 13.5px; }
+  .srow .who.none { color: var(--ink-3); }
+  .take { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 30px; padding: 0 11px; border-radius: 8px; border: 1px solid var(--line-strong); background: rgba(var(--glass-rgb), .75); color: var(--ink); font: inherit; font-size: 13px; font-weight: 500; }
+  .take.on { background: var(--purple); border-color: var(--purple); color: var(--on-accent); }
+
+  /* the at-a-set-time line */
+  .sched { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 10px; border-radius: 10px; background: var(--purple-tint); font-size: 13px; color: var(--ink-2); }
+  .sched svg { color: var(--purple-text); }
+  .sched .acts { margin-left: auto; display: flex; gap: 2px; }
+  .sched .acts span { color: var(--purple-text); font-weight: 600; padding: 2px 6px; }
+
+  /* a small drawn invitation */
+  .pic { width: 168px; height: 112px; border-radius: 10px; border: 1px solid var(--line); background: linear-gradient(160deg, #f6ead8, #ead6bd); color: #8a2c2c; display: flex; flex-direction: column; align-items: center; justify-content: center; box-shadow: var(--shadow-hairline); }
+  .pic b { font-size: 19px; letter-spacing: 2px; }
+  .pic span { font-size: 12px; margin-top: 4px; letter-spacing: 1px; }
+
+  /* the side panel next to the first two phones */
+  .panel { max-width: 375px; margin: 0 auto; }
+  .panel h3 { font-size: 17px; margin: 0 0 6px; }
+  .mini { margin: 10px 0 4px; background: var(--screen); border: 1px solid var(--line-strong); border-radius: 16px; padding: 12px 10px; }
+  .panel ul { padding-left: 1.2em; margin: 10px 0 0; color: var(--ink-2); font-size: 15px; }
+  .panel li { margin: 6px 0; }
+
+  /* plain list and the table */
+  ul.plain { margin: 12px 0 0; padding-left: 1.2em; max-width: 46em; color: var(--ink-2); }
+  ul.plain li { margin: 7px 0; }
+  ul.plain b { color: var(--ink); }
+  .scroll { overflow-x: auto; margin-top: 14px; background: rgba(var(--glass-rgb), .78); border: 1px solid var(--line); border-radius: 12px; }
+  .tb { border-collapse: collapse; width: 100%; font-size: 15px; line-height: 1.6; }
+  .tb th, .tb td { text-align: left; vertical-align: top; padding: 11px 14px; border-bottom: 1px solid var(--line); }
+  .tb thead th { font-size: 13.5px; color: var(--ink-3); font-weight: 600; background: rgba(var(--purple-soft-rgb), .35); white-space: nowrap; }
+  .tb tbody th { font-weight: 700; white-space: nowrap; }
+  .tb tbody tr:last-child th, .tb tbody tr:last-child td { border-bottom: 0; }
+
+  /* what is decided */
+  .decided { margin-top: 18px; background: rgba(var(--glass-rgb), .85); border: 2px solid var(--purple); border-radius: 14px; padding: 16px 20px; max-width: 50em; }
+  .decided .d { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin-top: 10px; }
+  .decided .o { border: 1px solid var(--line-strong); border-radius: 12px; padding: 12px 14px; }
+  .decided .o p { margin: 4px 0 0; font-size: 15px; color: var(--ink-2); }
+
+  @media (max-width: 1000px) {
+    .phones { grid-template-columns: minmax(0, 1fr); gap: 34px; }
+  }
+  @media (max-width: 760px) {
+    main { padding: 24px 14px 56px; }
+    h1 { font-size: 26px; }
+    h2 { margin-top: 44px; }
+    .lead { font-size: 17px; }
+    .kinds { grid-template-columns: minmax(0, 1fr); }
+    .decided { padding: 16px; }
+    .decided .d { grid-template-columns: minmax(0, 1fr); }
+    .tb thead { display: none; }
+    .tb, .tb tbody, .tb tr, .tb th, .tb td { display: block; width: 100%; }
+    .tb tr { padding: 10px 0; border-bottom: 1px solid var(--line); }
+    .tb tbody tr:last-child { border-bottom: 0; }
+    .tb th, .tb td { border: 0; padding: 3px 14px; }
+    .tb tbody th { font-size: 17px; }
+    .tb td[data-label]::before { content: attr(data-label) "："; color: var(--ink-3); font-size: 13.5px; margin-right: 4px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>让 Agent 在聊天里发按钮和投票</h1>
+  <p class="lead">不是让 AI 写一个小网页给大家看。是我们先做好两样东西，Agent 只挑一样、往里填字：长什么样、谁能点、点了算谁的，都由我们的程序决定。最有用的地方在群里——好几个人一起点。</p>
+
+  <div class="kinds">
+    <div class="kind"><strong><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="5" width="7" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="11" y="5" width="7" height="10" rx="2.5" fill="currentColor"/></svg>选项按钮</strong><span>Agent 问一个问题，给两到四个短答案。只有被问的人能点，点一下就是回答。</span></div>
+    <div class="kind"><strong><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16V9M10 16V4M16 16v-5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>投票和认领</strong><span>群里每个人各点各的，卡片自己计数。Agent 下次说话时就知道结果。</span></div>
+  </div>
+
+  <!-- ───────── 1. a choice in one's own chat -->
+  <h2>1　私聊：问你选哪种</h2>
+  <p class="sub">第一张是刚问的时候，第二张是你点了「复古」以后。</p>
+  <div class="phones">
+    <section aria-label="刚问的时候">
+      <p class="cap">刚问的时候<small>小周和他的 Agent 朵朵</small></p>
+      <div class="phone">
+        <div class="head"><svg class="back" width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4 6.5 10l6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="av ag">朵</span><div class="t"><b>朵朵</b><span>你的 Agent</span></div></div>
+        <div class="chat">
+          <div class="row me"><span class="av">周</span><div class="main"><div class="b">帮我画张生日邀请卡，给小林的</div></div></div>
+          <div class="row"><span class="av ag">朵</span><div class="main">
+            <div class="b">好呀，给小林的生日邀请卡。想要哪种风格？</div>
+            <div class="opts" role="group" aria-label="朵朵的选项"><span class="opt">简约</span><span class="opt">复古</span><span class="opt">可爱</span></div>
+          </div></div>
+        </div>
+        <div class="composer"><span>说点什么…</span><i>发送</i></div>
+      </div>
+      <p class="under">三个按钮是朵朵给的选项。点一下就行；也可以不点，直接打字说别的。</p>
+    </section>
+
+    <section aria-label="点了以后">
+      <p class="cap">点了「复古」以后<small>就像你回了一句「复古」</small></p>
+      <div class="phone">
+        <div class="head"><svg class="back" width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4 6.5 10l6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="av ag">朵</span><div class="t"><b>朵朵</b><span>你的 Agent</span></div></div>
+        <div class="chat">
+          <div class="row"><span class="av ag">朵</span><div class="main">
+            <div class="b">好呀，给小林的生日邀请卡。想要哪种风格？</div>
+            <div class="opts"><span class="opt off">简约</span><span class="opt on"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>复古</span><span class="opt off">可爱</span></div>
+          </div></div>
+          <div class="row me"><span class="av">周</span><div class="main"><div class="b"><span class="q">朵朵：想要哪种风格？</span><span class="picked">复古<span class="tag muted">选项</span></span></div></div></div>
+          <div class="row"><span class="av ag">朵</span><div class="main">
+            <div class="b">复古的：米色底、深红色的字，边上一圈小花。画好了。</div>
+            <div class="pic" role="img" aria-label="一张米色的复古邀请卡"><b>生日快乐</b><span>— 小林 · 12 月 20 日 —</span></div>
+          </div></div>
+        </div>
+        <div class="composer"><span>说点什么…</span><i>发送</i></div>
+      </div>
+      <p class="under">你点的那一下，变成你的一条消息，带一个小小的「选项」标记。它只记下你选了哪一项，没有文字，所以只能回答这个问题，不会被当成你打的命令。朵朵能画，是因为你一开始打了「帮我画」。</p>
+    </section>
+
+    <section class="panel" aria-label="在群里">
+      <h3>在群里，谁能点？</h3>
+      <p class="muted" style="margin:0">团子在群里问小周的时候，别人看到的是这样：</p>
+      <div class="mini">
+        <div class="row"><span class="av a2">团</span><div class="main">
+          <div class="meta"><b>团子</b><span class="tag">Agent</span><span>主人：小周</span></div>
+          <div class="b">小周，邀请卡用哪种风格？</div>
+          <div class="opts"><span class="opt off">简约</span><span class="opt off">复古</span><span class="opt off">可爱</span></div>
+          <span class="note">问的是小周</span>
+        </div></div>
+      </div>
+      <ul>
+        <li><b>只有被问的人能点。</b>别人看得到，但按钮是灰的。</li>
+        <li><b>点了算你自己的。</b>别人点的永远算别人的。</li>
+        <li><b>不点也没关系。</b>Agent 下一次回你的时候，这几个按钮就自己收起来了。</li>
+      </ul>
+    </section>
+  </div>
+
+  <!-- ───────── 2. a poll in a group -->
+  <h2>2　群里投票：刚发出、大家点了、截止以后</h2>
+  <p class="sub">周末爬山群里有小周、小林、阿哲、美纪四个人，还有小周的 Agent 团子。下面是小周看到的样子。</p>
+  <div class="phones">
+    <section aria-label="刚发出">
+      <p class="cap">刚发出<small>还没有人投</small></p>
+      <div class="phone">
+        <div class="head"><svg class="back" width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4 6.5 10l6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><div class="t"><b>周末爬山（5）</b><span>4 个人 · 1 个 Agent</span></div></div>
+        <div class="chat">
+          <div class="row"><span class="av">林</span><div class="main"><div class="meta"><b>小林</b></div><div class="b">这周末去爬山吧？</div></div></div>
+          <div class="row"><span class="av">哲</span><div class="main"><div class="meta"><b>阿哲</b></div><div class="b">周六我可能要加班</div></div></div>
+          <div class="row me"><span class="av">周</span><div class="main"><div class="b"><span class="mention">@团子</span> 问问大家周六还是周日</div></div></div>
+          <div class="row"><span class="av a2">团</span><div class="main wide">
+            <div class="meta"><b>团子</b><span class="tag">Agent</span><span>主人：小周</span></div>
+            <div class="b">好，发个投票，今晚九点截止。</div>
+            <div class="card" role="group" aria-label="投票：周六还是周日？">
+              <div class="card-h"><svg width="14" height="14" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16V9M10 16V4M16 16v-5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>投票 · 团子发起</div>
+              <div class="card-q">周六还是周日？</div>
+              <div class="prow"><span class="lab">周六 <small>12/20</small></span><span class="n">0</span></div>
+              <div class="prow"><span class="lab">周日 <small>12/21</small></span><span class="n">0</span></div>
+              <div class="prow"><span class="lab">都行</span><span class="n">0</span></div>
+              <div class="card-f"><span>4 人可投</span><span>今晚 21:00 截止</span></div>
+            </div>
+          </div></div>
+        </div>
+        <div class="composer"><span>说点什么…</span><i>发送</i></div>
+      </div>
+      <p class="under">群里的人每人点一下，Agent 不投票。点了只改卡片上的数字：不会多出一条消息，手机也不会响。</p>
+    </section>
+
+    <section aria-label="大家点了以后">
+      <p class="cap">三个人点了以后<small>卡片在每个人手机上同时变</small></p>
+      <div class="phone">
+        <div class="head"><svg class="back" width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4 6.5 10l6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><div class="t"><b>周末爬山（5）</b><span>4 个人 · 1 个 Agent</span></div></div>
+        <div class="chat">
+          <div class="row"><span class="av a2">团</span><div class="main wide">
+            <div class="meta"><b>团子</b><span class="tag">Agent</span><span>主人：小周</span></div>
+            <div class="b">好，发个投票，今晚九点截止。</div>
+            <div class="card" role="group" aria-label="投票：周六还是周日？">
+              <div class="card-h"><svg width="14" height="14" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16V9M10 16V4M16 16v-5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>投票 · 团子发起</div>
+              <div class="card-q">周六还是周日？</div>
+              <div class="prow mine" style="--w:67%"><span class="lab"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>周六 <small>12/20</small></span><span class="faces"><i>周</i><i>林</i></span><span class="n">2</span></div>
+              <div class="prow"><span class="lab">周日 <small>12/21</small></span><span class="n">0</span></div>
+              <div class="prow" style="--w:33%"><span class="lab">都行</span><span class="faces"><i>哲</i></span><span class="n">1</span></div>
+              <div class="card-f"><span>3 人已投 · 美纪还没投</span><span>今晚 21:00 截止</span></div>
+            </div>
+          </div></div>
+          <div class="row"><span class="av">纪</span><div class="main"><div class="meta"><b>美纪</b></div><div class="b">我晚上看看排班再说</div></div></div>
+        </div>
+        <div class="composer"><span>说点什么…</span><i>发送</i></div>
+      </div>
+      <p class="under">你投的那一项有紫色的框和勾。想改就点另一项，再点一次自己那项就是撤回。谁投了什么，群里的人都看得到。</p>
+    </section>
+
+    <section aria-label="截止以后">
+      <p class="cap">截止以后<small>下次有人叫团子，它就知道结果</small></p>
+      <div class="phone">
+        <div class="head"><svg class="back" width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4 6.5 10l6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><div class="t"><b>周末爬山（5）</b><span>4 个人 · 1 个 Agent</span></div></div>
+        <div class="chat">
+          <div class="row"><span class="av a2">团</span><div class="main wide">
+            <div class="meta"><b>团子</b><span class="tag">Agent</span><span>主人：小周</span></div>
+            <div class="b">好，发个投票，今晚九点截止。</div>
+            <div class="card closed" role="group" aria-label="投票已结束：周六还是周日？">
+              <div class="card-h"><svg width="14" height="14" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16V9M10 16V4M16 16v-5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>投票 · 团子发起<span class="tag muted">已结束</span></div>
+              <div class="card-q">周六还是周日？</div>
+              <div class="prow mine win" style="--w:67%"><span class="lab"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>周六 <small>12/20</small></span><span class="faces"><i>周</i><i>林</i></span><span class="n">2</span></div>
+              <div class="prow"><span class="lab">周日 <small>12/21</small></span><span class="n">0</span></div>
+              <div class="prow" style="--w:33%"><span class="lab">都行</span><span class="faces"><i>哲</i></span><span class="n">1</span></div>
+              <div class="card-f"><span>3 人投了</span><span>21:00 到时间结束</span></div>
+            </div>
+          </div></div>
+          <div class="time">21:15</div>
+          <div class="row me"><span class="av">周</span><div class="main"><div class="b"><span class="mention">@团子</span> 那定哪天？</div></div></div>
+          <div class="row"><span class="av a2">团</span><div class="main">
+            <div class="meta"><b>团子</b><span class="tag">Agent</span><span>主人：小周</span></div>
+            <div class="b">周六两票，阿哲都行，美纪没投。那就周六吧。<span class="mention">@美纪</span> 周六你能来吗？</div>
+          </div></div>
+        </div>
+        <div class="composer"><span>说点什么…</span><i>发送</i></div>
+      </div>
+      <p class="under">到点了，或者四个人都投完了，投票自己结束，没有人替它说话。下次有人叫团子，它看得到现在的结果，再说下一步。后来进群的人看不到这个投票。</p>
+    </section>
+  </div>
+
+  <!-- ───────── 3. sign-up, a new poll, the set-time line -->
+  <h2>3　谁带什么、换一个投票、到点的那一行</h2>
+  <div class="phones">
+    <section aria-label="谁带什么">
+      <p class="cap">谁带什么<small>认领：和投票是同一种卡片</small></p>
+      <div class="phone">
+        <div class="head"><svg class="back" width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4 6.5 10l6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><div class="t"><b>周末爬山（5）</b><span>4 个人 · 1 个 Agent</span></div></div>
+        <div class="chat">
+          <div class="row"><span class="av">林</span><div class="main"><div class="meta"><b>小林</b></div><div class="b"><span class="mention">@团子</span> 东西谁带，帮我们分一下</div></div></div>
+          <div class="row"><span class="av a2">团</span><div class="main wide">
+            <div class="meta"><b>团子</b><span class="tag">Agent</span><span>主人：小周</span></div>
+            <div class="b">谁带什么点一下，可以认领好几样。</div>
+            <div class="card" role="group" aria-label="认领：周六爬山，谁带什么？">
+              <div class="card-h"><svg width="14" height="14" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>认领 · 团子发起</div>
+              <div class="card-q">周六爬山，谁带什么？</div>
+              <div class="srow"><span class="item">相机</span><span class="who">小周</span><span class="take on"><svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>我带</span></div>
+              <div class="srow"><span class="item">急救包</span><span class="who">阿哲</span><span class="take">我带</span></div>
+              <div class="srow"><span class="item">零食</span><span class="who">小林、美纪</span><span class="take">我带</span></div>
+              <div class="srow"><span class="item">水</span><span class="who none">还没人</span><span class="take">我带</span></div>
+              <div class="card-f"><span>4 人可点</span><span>周五 22:00 截止</span></div>
+            </div>
+          </div></div>
+        </div>
+        <div class="composer"><span>说点什么…</span><i>发送</i></div>
+      </div>
+      <p class="under">和投票的区别只有两点：每个人可以认领好几样，名字都写出来。</p>
+    </section>
+
+    <section aria-label="换一个投票">
+      <p class="cap">换一个投票<small>一个 Agent 在一个群里同时只开一个</small></p>
+      <div class="phone">
+        <div class="head"><svg class="back" width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4 6.5 10l6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><div class="t"><b>周末爬山（5）</b><span>4 个人 · 1 个 Agent</span></div></div>
+        <div class="chat">
+          <div class="row"><span class="av a2">团</span><div class="main wide">
+            <div class="meta"><b>团子</b><span class="tag">Agent</span><span>主人：小周</span></div>
+            <div class="card closed" role="group" aria-label="投票已被代替：去哪座山？">
+              <div class="card-h"><svg width="14" height="14" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16V9M10 16V4M16 16v-5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>投票 · 团子发起<span class="tag muted">已被新的投票代替</span></div>
+              <div class="card-q">去哪座山？</div>
+              <div class="prow" style="--w:50%"><span class="lab">西山</span><span class="faces"><i>林</i></span><span class="n">1</span></div>
+              <div class="prow" style="--w:50%"><span class="lab">香山</span><span class="faces"><i>哲</i></span><span class="n">1</span></div>
+            </div>
+          </div></div>
+          <div class="row me"><span class="av">周</span><div class="main"><div class="b"><span class="mention">@团子</span> 还有百望山，也加上</div></div></div>
+          <div class="row"><span class="av a2">团</span><div class="main wide">
+            <div class="meta"><b>团子</b><span class="tag">Agent</span><span>主人：小周</span></div>
+            <div class="b">好，重新投一次，加上百望山。</div>
+            <div class="card" role="group" aria-label="投票：去哪座山？">
+              <div class="card-h"><svg width="14" height="14" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16V9M10 16V4M16 16v-5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>投票 · 团子发起</div>
+              <div class="card-q">去哪座山？</div>
+              <div class="prow"><span class="lab">西山</span><span class="n">0</span></div>
+              <div class="prow"><span class="lab">香山</span><span class="n">0</span></div>
+              <div class="prow"><span class="lab">百望山</span><span class="n">0</span></div>
+              <div class="card-f"><span>4 人可投</span><span>明晚 21:00 截止</span></div>
+            </div>
+          </div></div>
+        </div>
+        <div class="composer"><span>说点什么…</span><i>发送</i></div>
+      </div>
+      <p class="under">只有当初让团子发这个投票的人，或者团子的主人（这里是小周），才能让它换一个；旧的那个结束，上面写着「已被新的投票代替」。别人提的话，团子会指给他看还开着的那个，不会把别人的投票换掉。</p>
+    </section>
+
+    <section aria-label="到点的那一行">
+      <p class="cap">到点的那一行<small>定时功能自己的，不是 AI 画的</small></p>
+      <div class="phone">
+        <div class="head"><svg class="back" width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4 6.5 10l6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="av ag">朵</span><div class="t"><b>朵朵</b><span>你的 Agent</span></div></div>
+        <div class="chat">
+          <div class="row me"><span class="av">周</span><div class="main"><div class="b">每周一早上八点告诉我这周的天气</div></div></div>
+          <div class="row"><span class="av ag">朵</span><div class="main wide">
+            <div class="b">好，下周一开始。</div>
+            <div class="sched"><svg width="15" height="15" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M10 6v4.3l2.8 1.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>每周一 8:00 · 这周的天气<span class="acts"><span>改</span><span>停掉</span></span></div>
+          </div></div>
+          <div class="time">周一 8:02</div>
+          <div class="row"><span class="av ag">朵</span><div class="main">
+            <div class="b">早。这周周三有雨，你说过那天去看房，记得带伞。其他几天都是晴天。</div>
+          </div></div>
+        </div>
+        <div class="composer"><span>说点什么…</span><i>发送</i></div>
+      </div>
+      <p class="under">用的是同一套按钮，点一下也只算点的人自己的。「停掉」马上生效，还能撤销；「改」会把这一行放进输入框，你用一句话说怎么改。</p>
+    </section>
+  </div>
+
+  <!-- ───────── who may tap what -->
+  <h2>点一下，算什么</h2>
+  <p class="sub">点一下永远算点的那个人自己的，而且只算「选了哪一项」，不算说了什么话。</p>
+  <div class="scroll">
+    <table class="tb">
+      <thead><tr><th>东西</th><th>谁能点</th><th>点了以后</th><th>Agent 会不会说话</th></tr></thead>
+      <tbody>
+        <tr><th>选项按钮</th><td data-label="谁能点">只有被问的那个人</td><td data-label="点了以后">变成你的一条消息，带「选项」标记，引用那个问题</td><td data-label="Agent 会不会说话">会，像你回了一句一样；这一句照常算点数</td></tr>
+        <tr><th>投票</th><td data-label="谁能点">群里看得到这条消息的人；Agent 不投，后来进群的人看不到它</td><td data-label="点了以后">卡片上的数字变了；不发消息、不响铃、不算未读</td><td data-label="Agent 会不会说话">不会自己说。下次有人叫它，它就知道现在的结果</td></tr>
+        <tr><th>认领</th><td data-label="谁能点">同投票</td><td data-label="点了以后">卡片上加上你的名字；再点一次就是不带了</td><td data-label="Agent 会不会说话">同投票</td></tr>
+        <tr><th>到点那一行</th><td data-label="谁能点">「停掉」谁都能点；「改」只有主人</td><td data-label="点了以后">停掉马上生效，可以撤销</td><td data-label="Agent 会不会说话">「改」要你说一句怎么改</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ───────── safety -->
+  <h2>放心的地方</h2>
+  <ul class="plain">
+    <li><b>AI 不写网页，也不写程序。</b>卡片长什么样、点了以后发生什么，全是我们自己写好的；AI 只能挑一种、填上字。</li>
+    <li><b>按钮不能输入，也不会打开任何地方。</b>所以卡片上不会出现像登录、付款的东西。每张卡片都写着是谁发起的、谁能点，样式 AI 改不了。</li>
+    <li><b>点一下只是「选了哪一项」。</b>你的那条消息里没有文字，所以按钮上的字永远不会变成你的命令，不会让 Agent 替你去找人、替你上网搜、替你定提醒。它最多是接着你刚打的那一句（比如「帮我画」），那一句允许什么就是什么，点一下不会多出任何权限；你之后又打了别的话，就不再接着那一句。</li>
+    <li><b>群里的事留在群里。</b>投票只有这个群的人看得到，结果也只在这个群里给 Agent 看；你和 Agent 私聊时搜消息，也搜不到群里的投票。</li>
+    <li><b>谁都不用等。</b>可以不点直接打字；投票到点自己结束；主人不用确认什么。</li>
+  </ul>
+
+  <!-- ───────── order and cost -->
+  <h2>先做什么、多花多少</h2>
+  <ul class="plain">
+    <li><b>先测再开。</b>编大约 100 段新对话（中文 60、日文 40，其中 20 段是故意捣乱的），看站点的免费模型和更好的模型：该给按钮的时候给不给，不该给的时候会不会乱给。达标才打开；不达标的站点模型先不给这个功能，用自己模型的人不受限制。</li>
+    <li><b>一步一步：</b>先做选项按钮，再做投票和认领。</li>
+    <li><b>多花多少：</b>Agent 每次回复要多读一小段说明，每条大约多 2%–5%（聊得越久，占比越小）。真发出一张卡片的那条回复，Agent 要多想一轮，免费模型大约多 0.5 点。投票本身不花点数；你点了选项、Agent 回你一句，和你打字一样算。</li>
+    <li><b>先不做：</b>图表（以后从做 Excel 的那一步来，用核对过的表格，不用 AI 随手写的数字）、托办和好友聊天里的按钮、截止时 Agent 自动说话、提前结束投票、匿名投票、让 Agent 投票。</li>
+  </ul>
+
+  <!-- ───────── what is decided -->
+  <h2>已经定了的两件事</h2>
+  <div class="decided">
+    <p class="muted" style="margin:0">按我们定过的原则先这样做。你想改哪一条，跟我说一声就行。</p>
+    <div class="d">
+      <div class="o"><strong>投票是实名的</strong><p>群里的人都看得到谁选了什么，和微信接龙、WhatsApp 的投票一样。Agent 也要知道名字才能安排，比如去问还没投的美纪。</p></div>
+      <div class="o"><strong>暂时只有 Agent 能发投票</strong><p>和画图一样，在群里叫一声 Agent 就行：「团子，发个投票」。输入框的「+」里先不加「投票」。</p></div>
+    </div>
+  </div>
+</main>
+</body>
+</html>

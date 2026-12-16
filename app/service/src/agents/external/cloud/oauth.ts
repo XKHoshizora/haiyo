@@ -332,7 +332,7 @@ export function registerCloudOauth(app: FastifyInstance, o: CloudDeps): void {
 
   /**
    * A new Agent of this kind, through `createAgent` (the quota, the name's rules): no model, nothing switched on that would make the site
-   * call one for it (its assistant has a memory of its own), answering its owner alone (150's check holds the row to that), on a
+   * call one for it (its assistant has a memory of its own), answering its owner alone (158's check holds the row to that), on a
    * connection that was never live.
    */
   async function makeAgent(t: Tx, ownerId: string, a: { name: string; namePart: string; product: CloudProduct; clientId: string }): Promise<{ agentId: string; change: Change }> {

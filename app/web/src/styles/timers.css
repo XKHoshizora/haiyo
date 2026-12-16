@@ -1,0 +1,14 @@
+/* An Agent does something at a set time (pages/Timers.jsx): the quiet line under an answer — when and what, then its buttons — and the
+   same line on the Agent's page. One line where it fits; the buttons wrap under it on a narrow screen. */
+.timer-lines { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; max-width: 100%; }
+.timer-line {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0;
+  padding: 6px 10px; border-radius: 10px; background: rgba(var(--purple-soft-rgb), 0.28);
+  font-size: 13px; line-height: 1.5; color: var(--ink-2); overflow-wrap: anywhere;
+}
+.timer-line b { color: var(--ink); font-weight: 600; }
+.timer-line.timer-ended { background: transparent; padding-left: 0; color: var(--ink-3); }
+.timer-acts { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.timer-change { display: inline-flex; gap: 6px; }
+.timer-change input { font: inherit; color: var(--ink); background: var(--surface-solid); border: 1px solid var(--line-strong); border-radius: 8px; padding: 2px 6px; }
+.memory-body .timer-line { padding: 0; background: transparent; }

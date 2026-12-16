@@ -344,9 +344,11 @@ describe("creating an Agent", () => {
       const list = document.querySelector("ol.messages");
       expect(list.textContent).toContain("正在回复…");
       expect(inMain().getByRole("button", { name: "停止生成" })).not.toBeNull();
-      // The one item is the reply being written: no message of the Agent's is there yet, and none is made up.
-      const items = [...list.querySelectorAll(":scope > li")].filter((li) => li.textContent !== "");
+      // The one item is the reply being written: no message of the Agent's is there yet, and none is made up. (Above it, the time line its
+      // message will take, the first of the conversation: nothing moves when it comes.)
+      const items = [...list.querySelectorAll(":scope > li:not(.msg-time)")].filter((li) => li.textContent !== "");
       expect(items.map((li) => li.className)).toEqual(["msg theirs streaming"]);
+      expect(items[0].previousElementSibling.matches(".msg-time")).toBe(true);
       expect(items[0].textContent).toContain("正在回复…");
     });
   }
@@ -357,14 +359,15 @@ describe("creating an Agent", () => {
     const queued = { id: R1, status: "queued", retryable: false, greets: true };
     const LINE = "已创建。MyBot 正在向你打招呼…";
     const list = () => document.querySelector("ol.messages");
-    const shown = () => [...list().querySelectorAll(":scope > li")].filter((li) => li.textContent !== "");
+    // (The time line its greeting will take aside.)
+    const shown = () => [...list().querySelectorAll(":scope > li:not(.msg-time)")].filter((li) => li.textContent !== "");
     const runPush = (app, run) => push(app.transport, { type: "run", conversationId: A1, run: { ...queued, ...run } });
     /** Creates MyBot, its create answer carrying `greeting` (none: omitted); the run's own read (`GET …/run`) never answers. */
-    async function created({ greeting = queued, persona = "" } = {}) {
+    async function created({ greeting = queued, persona = "", replyMode = "always" } = {}) {
       let app;
       const createAgent = vi.fn(async () => {
         app.env.sync = () => syncOf([agentConv(A1, AG1)], [], [...PRINCIPALS, agentPrincipal(AG1, "mybot", "MyBot")]);
-        return { ...agentOf(AG1, { handle: "mybot", name: "MyBot", model: SITE_MODEL, persona }), ...(greeting ? { greeting } : {}) };
+        return { ...agentOf(AG1, { handle: "mybot", name: "MyBot", model: SITE_MODEL, persona, replyMode }), ...(greeting ? { greeting } : {}) };
       });
       app = await openAgents({ api: { createAgent } });
       app.transport.handlers.run = () => new Promise(() => {});
@@ -420,6 +423,15 @@ describe("creating an Agent", () => {
       expect(within(failed).queryByRole("button", { name: /重试/ })).toBeNull();
       // Nor does the empty conversation's hint stand beside it.
       expect(list().textContent).not.toContain("说点什么吧");
+    });
+
+    it("an Agent that answers only when called: its failed set-up greeting says to call it — an ordinary message would start nothing", async () => {
+      const app = await created({ replyMode: "mention" });
+      await runPush(app, { status: "failed", error: "no_quota", retryable: false });
+      const failed = list().querySelector("li.run-status");
+      expect(failed.textContent).toContain("在消息里 @MyBot，就会开始设定。");
+      expect(failed.textContent).toContain(greetingFailedNext("MyBot", true));
+      expect(failed.textContent).not.toContain("给 MyBot 发一条消息");
     });
 
     it("a hello that could not be made (a persona given) ends quietly: the line and the animation go, the empty conversation's hint stays", async () => {
@@ -2351,7 +2363,7 @@ describe("the Agent's page", () => {
     expect(kv).not.toContain("群内回复方式");
     expect(document.querySelector(".main-col .kv .lab-logo").dataset.brand).toBe("generic");
     const tabs = within(inMain().getByRole("tablist", { name: "Agent 分区" })).getAllByRole("tab").map((t) => t.textContent);
-    expect(tabs).toEqual(["资料", "参与的会话", "最近做了什么", "记忆宫殿"]);
+    expect(tabs).toEqual(["资料", "参与的会话", "最近做了什么", "到点做的事", "记忆宫殿"]);
     expect(document.querySelector(".main-col input, .main-col select")).toBeNull();
   });
 

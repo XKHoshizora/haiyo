@@ -1,6 +1,6 @@
 import { aboutPoints } from "../accounts/store.ts";
 import type { Queryable, Tx } from "../db.ts";
-import type { Pictures } from "../images/pipeline.ts";
+import { pictureQuote, type Pictures } from "../images/pipeline.ts";
 import type { Judge } from "../judge/client.ts";
 import type { AgentRow } from "./store.ts";
 
@@ -21,11 +21,17 @@ export interface FirstLook {
   answer_seq: string | null;
   /** Read with the run's plan: the run is a second attempt (the system's own retry or the owner's 重试), never an answer. */
   retried?: boolean;
+  /** Read with the run's plan: the price of a picture the run was admitted at (null: not admitted yet — its first plan — or none). */
+  admitted?: string | null;
 }
 export type Portrait = { kind: "create"; points: string } | { kind: "answer"; points: string; answerSeq: number };
 
-/** The price the owner was shown, exactly as the models route says it. Never substitute a new quote for the one chosen. */
-export const lookPrice = (pictures: Pictures | null | undefined) => pictures ? aboutPoints(pictures.quote.pointsMicro) : null;
+/**
+ * The price the owner was shown, exactly as the models route says it: one picture's price now (images/pipeline.ts `pictureQuote`, which
+ * knows the back office's) — or, for a reply already admitted, the price it was admitted at (`admitted`, which its picture is charged at).
+ * Never substitute a new quote for the one chosen.
+ */
+export const lookPrice = (pictures: Pictures | null | undefined, admitted: bigint | null = null) => (pictures ? aboutPoints(pictureQuote(pictures, admitted).pointsMicro) : null);
 
 /**
  * In the creation transaction, before the greeting can be claimed. A refusal here belongs to the picture alone: even the
@@ -54,6 +60,7 @@ const FIRST_ANSWER = (conversation: string, owner: string, offer: string) =>
 
 /** The extra column of an own run's plan, with pictures on. A look that has since been removed still has a row. */
 export const firstLookSql = `, (select jsonb_build_object('status', fl.status, 'points', fl.points, 'run_id', fl.run_id, 'offer_seq', fl.offer_seq::text,
+    'admitted', agent_runs.picture_price_micro::text,
     'answer_seq', ${FIRST_ANSWER("agent_runs.conversation_id", "agent_runs.owner_id", "fl.offer_seq")}::text,
     'retried', agent_runs.retry_of is not null or agent_runs.owner_retry)
   from agent_first_looks fl where fl.agent_id = agent_runs.agent_id
