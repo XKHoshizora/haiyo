@@ -11,7 +11,7 @@ import { activitySpec } from "../src/agents/tools/activity.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import type { WebEngine, WebResult, WebSearchError } from "../src/agents/tools/web/engine.ts";
 import { holdSearch, recordSearch, SearchRefused, SITE_SCOPE, takeFuse } from "../src/agents/tools/web/hold.ts";
-import { WEB_BUSY, WEB_NO_MONEY, WEB_NO_RESULTS, WEB_QUERY_PRIVATE, WEB_REFUSED, WEB_SITE_DAY, WEB_TIMEOUT, WEB_UNAVAILABLE } from "../src/agents/tools/web/tool.ts";
+import { WEB_BUSY, WEB_NO_MONEY, WEB_NO_RESULTS, WEB_NOT_SEARCHED, WEB_QUERY_PRIVATE, WEB_REFUSED, WEB_SITE_DAY, WEB_TIMEOUT, WEB_UNAVAILABLE } from "../src/agents/tools/web/tool.ts";
 import { lockAgent, type AgentRow } from "../src/agents/store.ts";
 import type { Config, WebSearchConfig } from "../src/config.ts";
 import { admitRun } from "../src/metering/admit.ts";
@@ -677,12 +677,14 @@ describe("a person pays for a search that answered, and for no other", () => {
     ["engine_busy", WEB_BUSY, 0],
     ["engine_failed", WEB_UNAVAILABLE, 0],
     ["engine_refused", WEB_UNAVAILABLE, 0],
+    // The engine answered in words and ran no search: no answer to a search, and the model is told no search happened.
+    ["not_searched", WEB_NOT_SEARCHED, 0],
     ["no_results", WEB_NO_RESULTS, 1],
   ] as const) {
     it(`the engine ends ${kind}: the model is told so (an error, no lookup); ${n === 1 ? "nothing found is an answer: counted and charged" : "not a search of the reply's, and 0 points"}`, async () => {
       const gateway = scriptedGateway();
       const { worker } = webWorker(gateway, fakeEngine(() => ({ error: kind })));
-      const { owner, agent, own } = await owned(`fail${kind.replace("engine_", "e")}`);
+      const { owner, agent, own } = await owned(`fail${kind.replace("engine_", "e").replace("not_searched", "nosrch")}`);
       expect(await searchOnce(worker, gateway, owner, own, "天气？")).toEqual({ error });
       const run = await lastRun(agent.id);
       expect(await recordOf(run.id)).toMatchObject({ web_searches: n, web_micro: (BigInt(n) * PRICE).toString() });

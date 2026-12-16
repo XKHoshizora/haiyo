@@ -7701,8 +7701,9 @@ body or the network `unavailable`, `timeout`:
   `costDollars` (a number, or an object's `total`) is what the call cost the site (Metering, the money fuse).
 - `deepseek_messages`: `POST {baseUrl}/anthropic/v1/messages` with `max_tokens: 1` (one search round, its result block
   and no answer text, as measured on 2026-11-22), thinking off, `system` "Today is <site date>.", its own
-  `deepseek_web_search` tool (never `tool_choice`), `safety_check` high; a refusal, or no result block (it answered
-  without searching): errors. It says nothing of its cost (the estimate stands).
+  `deepseek_web_search` tool (never `tool_choice`), `safety_check` high; a refusal: `refused`; no result block (it answered in
+  words without searching: `not_searched`, no search happened, and the model is told so — never that nothing was found); a result block
+  with nothing usable: no results. It says nothing of its cost (the estimate stands).
 Each one log line per call names the engine, the status class, the time and the number of results — never the query,
 an address, a title, a snippet or an upstream body. The gateway never hands the loop a call
 the provider ran itself (`providerExecuted`): a relay's own `web_search` neither runs ours nor counts as garbled.
@@ -8763,7 +8764,8 @@ row every pre-hold shares, never held while an account is waited for):
 *What came of it* (`hold.ts` `recordSearch`): a person pays for a search that answered, "nothing found" included, and for no other.
 - The engine answered: `web_searches + 1`, and `web_charge_micro` + the lesser of what was held for it and its price, scaled by the
   actual when there is one (so a run's `web_charge_micro` never passes its `web_micro`: migration 066's check).
-- It did not — refused, busy, failed, not reached, timed out, or cut off as the reply was stopped: 0 points, and the search is not
+- It did not — refused, busy, failed, not reached, timed out, answered in words without searching, or cut off as the reply was stopped:
+  0 points, and the search is not
   one the reply counts (`via.webSearches`, `recentWeb`). What was held is given back at once, so the last of the owner's points can
   pay for the next try. The site's fuse keeps its estimate: the vendor may bill the call.
 - The run was settled first (a stop, the service closing, a lost process): it stays as settled, with nothing charged for that search.

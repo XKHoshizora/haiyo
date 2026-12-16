@@ -11,7 +11,7 @@ import type { RunScope } from "../index.ts";
 import type { PlacedCite, RunRefs } from "../refs.ts";
 import type { EngineLog, WebEngine, WebResult, WebSearchError } from "./engine.ts";
 import { fuseMicroUsd, recordSearch, type HeldSearch } from "./hold.ts";
-import { SEARCH_WEB, WEB_BUSY, WEB_NO_RESULTS, WEB_QUERY_LENGTH, WEB_QUERY_PRIVATE, WEB_REFUSED, WEB_TIMEOUT, WEB_UNAVAILABLE } from "./words.ts";
+import { SEARCH_WEB, WEB_BUSY, WEB_NO_RESULTS, WEB_NOT_SEARCHED, WEB_QUERY_LENGTH, WEB_QUERY_PRIVATE, WEB_REFUSED, WEB_TIMEOUT, WEB_UNAVAILABLE } from "./words.ts";
 
 export * from "./words.ts";
 import { cleanSnippet, cleanTitle, guardQuery } from "./text.ts";
@@ -43,6 +43,8 @@ const ENGINE_ERRORS: Readonly<Record<WebSearchError, string>> = {
   timeout: WEB_TIMEOUT,
   refused: WEB_REFUSED,
   no_results: WEB_NO_RESULTS,
+  // No search happened: the model is told so, never that nothing was found.
+  not_searched: WEB_NOT_SEARCHED,
   // The site's key or account (out of credits): the operator's to mend, nothing the model can change by rewording.
   engine_refused: WEB_UNAVAILABLE,
   engine_busy: WEB_BUSY,
@@ -136,7 +138,10 @@ async function guardReads(db: Db, scope: RunScope): Promise<{ ownerSaid: string 
   return { ownerSaid: said.rows[0]?.text ?? null, names: people.rows.flatMap((p) => [p.name, p.handle]) };
 }
 
-/** Whether the engine answered: with results, or that there are none. Any other kind is a search the person did not get. */
+/**
+ * Whether the engine answered: with results, or that a search found none. Any other kind — a search that never ran (`not_searched`)
+ * included — is a search the person did not get.
+ */
 const isAnswer = (found: Awaited<ReturnType<WebEngine["searchWeb"]>>): boolean => "results" in found || found.error === "no_results";
 
 /**
