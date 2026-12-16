@@ -16,9 +16,10 @@
 //   bare: what replaces the fields above when the launch carries --bare (the key launch), e.g. {init: {..., apiKeySource: "ANTHROPIC_API_KEY"}}
 //   loggedIn: what `claude auth status --json` answers (default true), with an account's details beside it as the real one does
 //   probeSystem: (written by tests/helpers.ts) the connector's probe's system text: a launch given it is recorded `probe: true`
+//   changeOnProbe: a probe rewrites this very file before it shows its init (a product that updates itself while it is tried)
 // As the CLI does, print mode's stream-json output without --verbose is refused (exit 1, nothing on stdout).
 import { spawn } from "node:child_process";
-import { readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const here = import.meta.dirname;
@@ -54,6 +55,8 @@ const read = (p) => {
 };
 const rec = {
   argv,
+  // The script's path as the launch named it (a link, or the file it leads to).
+  given: process.argv[1],
   env: { ...process.env },
   cwd: process.cwd(),
   pid: process.pid,
@@ -65,6 +68,7 @@ const rec = {
 };
 // A probe (the connector's own neutral system text, handed in with the scenario as `probeSystem`): recorded as such, counted apart.
 rec.probe = typeof all.probeSystem === "string" && rec.systemPrompt === all.probeSystem;
+if (rec.probe && scenario.changeOnProbe) appendFileSync(import.meta.filename, "\n// updated while it was tried\n");
 // Written whole, then moved into place: a test reading records never sees half a file.
 const save = () => {
   writeFileSync(join(here, `record-${n}.tmp`), JSON.stringify(rec, null, 1));

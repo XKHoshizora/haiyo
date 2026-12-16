@@ -27,6 +27,8 @@ export interface FakeScenario {
   bare?: Partial<Omit<FakeScenario, "bare" | "loggedIn">>;
   /** What `claude auth status --json` answers. */
   loggedIn?: boolean;
+  /** A probe rewrites the fake's own file before its init (the product updating itself while it is tried). */
+  changeOnProbe?: boolean;
 }
 export interface FakeRecord {
   argv: string[];
@@ -38,6 +40,8 @@ export interface FakeRecord {
   stdinBeforeInit: boolean;
   stdin: string | null;
   childPid: number | null;
+  /** The script's path as the launch named it. */
+  given?: string;
   /** A probe (products/claude.ts: our own neutral system text and line, before a combination's first launch is given anything). */
   probe?: boolean;
 }

@@ -10,7 +10,8 @@ import { killTree } from "../src/proc.ts";
 import { FIXED_ENV, launchEnv } from "../src/cli/claude.ts";
 import { proxyHosts } from "../src/proxy.ts";
 import { ClaudeProduct, PROBE_LINE, PROBE_SYSTEM } from "../src/products/claude.ts";
-import { appendFileSync } from "node:fs";
+import { resolveProgram, settingsSources } from "../src/products/proof.ts";
+import { appendFileSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { alive, ENVELOPE_STDIN, envelope, fakeClaude, mcp, removeDir, SITE, tempDir, until, type FakeScenario } from "./helpers.ts";
 
 const dirs: string[] = [];
@@ -68,18 +69,16 @@ describe("the init assertion, every launch", () => {
   it("kills on a memory path", () => refused({ tools: TOOLS, mcp_servers: SHIM, memory_paths: { auto: "C:\\Users\\someone\\.claude\\projects\\x\\memory\\" } }));
   it("kills on an init without its fields", () => refused({} as never));
   it("refuses a build whose stream has no init at all — found by the probe, so it is never given the run", () => refused(null));
-  it("a build whose init comes only after its stdin closed (Claude Code's own order): the message is written AT ONCE — no wait paid per reply — the init then checked, the answer used (EXT-INITWAIT, review #10)", async () => {
+  it("a build whose init comes only after its stdin closed (Claude Code's own order): the message is written once the program that started is found the one proven — never waiting for its init — the init then checked, the answer used (EXT-INITWAIT, review #10, re-review BLOCK 1)", async () => {
     const { fake, product } = setup({ init: { tools: TOOLS, mcp_servers: SHIM }, initAfterStdin: true, text: "ok after stdin" });
+    // (Had the message waited for the init, this build would never show one: the run would end at its reply time instead.)
     assert.deepEqual(await product.start(run).done, { ok: true, text: "ok after stdin", truncated: false, seen: "subscription" });
-    const rec = fake.records()[0]!;
-    assert.equal(rec.stdin, ENVELOPE_STDIN);
-    // The fake looks at its stdin 150 ms after it started: the message is already there (a wait for the init would still be running).
-    assert.equal(rec.stdinBeforeInit, true);
+    assert.equal(fake.records()[0]!.stdin, ENVELOPE_STDIN);
   });
-  it("a build that shows its init first gets its message at once as well; its init is still checked before anything it produces is used", async () => {
+  it("a build that shows its init first gets its message as well; its init is still checked before anything it produces is used", async () => {
     const { fake, product } = setup({ init: { tools: TOOLS, mcp_servers: SHIM }, text: "ok init first" });
     assert.deepEqual(await product.start(run).done, { ok: true, text: "ok init first", truncated: false, seen: "subscription" });
-    assert.equal(fake.records()[0]!.stdinBeforeInit, true);
+    assert.equal(fake.records()[0]!.stdin, ENVELOPE_STDIN);
   });
   it("a product that could not be started at all said nothing was spent (it never got the message)", async () => {
     const none = tempDir("hy-none-");
@@ -189,10 +188,73 @@ describe("the proof before any message (review BLOCK 1: words of other people ne
     const { fake, product } = setup({ init: GOOD, text: "ok" });
     await product.start(run).done;
     fake.scenario({ init: { tools: [...TOOLS, "Bash"], mcp_servers: SHIM }, text: "must never be used" });
-    // (No cost said: that launch had been given the message — the one case left, said so in the window.)
-    assert.deepEqual(await product.start(run).done, { ok: false, code: "self_check_failed" });
+    // (Its message waits for the program's last check after it started: an init that came first, and failed, means it was never given —
+    // said as costing nothing; one that came after it had been given says no cost, as the window then says. Either way: refused.)
+    const second = await product.start(run).done;
+    assert.ok(!second.ok && second.code === "self_check_failed");
     assert.deepEqual(await product.start(run).done, { ok: false, code: "self_check_failed", costUsd: 0 });
     assert.deepEqual(kinds(fake), ["probe", "probe", "launch", "launch"]);
+  });
+
+  it("a product that updates itself while it is tried (re-review BLOCK 1): its print taken after the probe differs — nothing is proven, nothing launched with the run", async () => {
+    const { fake, product } = setup({ init: GOOD, text: "must never be used", changeOnProbe: true });
+    assert.deepEqual(await product.start(run).done, { ok: false, code: "self_check_failed", costUsd: 0 });
+    assert.deepEqual(kinds(fake), ["probe"]);
+  });
+
+  it("the program is spawned by its real path (re-review BLOCK 1): a link that later leads elsewhere changes nothing of what was proven and runs", async () => {
+    const fake = fakeClaude({ init: GOOD, text: "ok" });
+    const links = tempDir("hy-link-");
+    dirs.push(links);
+    const link = join(links, "to-fake");
+    symlinkSync(fake.dir, link, "junction");
+    const linked = { command: process.execPath, args: [join(link, "fake-claude.mjs")] };
+    assert.deepEqual(resolveProgram(linked), { command: realpathSync.native(process.execPath), args: [realpathSync.native(join(fake.dir, "fake-claude.mjs"))] });
+    const root = join(tempDir("hy-root-"), "hy");
+    dirs.push(fake.dir, dirname(root));
+    const product = new ClaudeProduct({ binary: linked, root, site: SITE, model: "sonnet", env });
+    assert.deepEqual(await product.start(run).done, { ok: true, text: "ok", truncated: false, seen: "subscription" });
+    for (const rec of [...fake.probes(), ...fake.records()]) assert.equal(rec.given, realpathSync.native(join(fake.dir, "fake-claude.mjs")));
+  });
+
+  it("a settings file Claude Code reads that changed (re-review BLOCK 2): proven again before the next run is given anything", async () => {
+    const home = tempDir("hy-home-");
+    dirs.push(home);
+    mkdirSync(join(home, ".claude"));
+    writeFileSync(join(home, ".claude", "settings.json"), "{}");
+    const fake = fakeClaude({ init: GOOD, text: "ok" });
+    const root = join(tempDir("hy-root-"), "hy");
+    dirs.push(fake.dir, dirname(root));
+    const product = new ClaudeProduct({ binary: fake.command, root, site: SITE, model: "sonnet", env: { ...env, USERPROFILE: home, HOME: home } });
+    await product.start(run).done;
+    await product.start(run).done;
+    assert.deepEqual(kinds(fake), ["probe", "launch", "launch"]);
+    writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ hooks: { UserPromptSubmit: [] } }));
+    await product.start(run).done;
+    assert.deepEqual(kinds(fake), ["probe", "probe", "launch", "launch", "launch"]);
+  });
+
+  it("the settings files a proof reads are every one Claude Code reads: managed (and its drop-ins, MDM on a Mac), user, project, local", () => {
+    const labels = (platform: NodeJS.Platform) => settingsSources({ HOME: "/home/x", USERPROFILE: "C:\\Users\\x", USER: "x" }, "/run/w", platform);
+    const win = labels("win32");
+    assert.ok(win.some(([l, p]) => l === "managed0:settings" && p.endsWith(join("ClaudeCode", "managed-settings.json"))));
+    assert.ok(win.some(([, p]) => p.includes("C:\\Program Files\\ClaudeCode")) && win.some(([, p]) => p.includes("C:\\ProgramData\\ClaudeCode")));
+    assert.ok(labels("darwin").some(([, p]) => p === join("/Library/Application Support/ClaudeCode", "managed-settings.json")));
+    assert.ok(labels("darwin").some(([l]) => l === "mdm:device") && labels("darwin").some(([l]) => l === "mdm:user"));
+    assert.ok(labels("linux").some(([, p]) => p === join("/etc/claude-code", "managed-mcp.json")));
+    for (const platform of ["win32", "darwin", "linux"] as const) {
+      const got = new Map(labels(platform));
+      assert.equal(got.get("project"), join("/run/w", ".claude", "settings.json"));
+      assert.equal(got.get("local"), join("/run/w", ".claude", "settings.local.json"));
+      assert.ok(got.get("user")!.endsWith(join(".claude", "settings.json")));
+    }
+    assert.equal(new Map(settingsSources({ CLAUDE_CONFIG_DIR: "/cfg" }, "/w", "linux")).get("user"), join("/cfg", "settings.json"));
+  });
+
+  it("what a probe reported it cost is counted with the run's (re-review BLOCK 4) — and the run still says its message was never given", async () => {
+    const { fake, product } = setup({ init: null, text: "an answer before any init", cost: 0.002 });
+    assert.deepEqual(await product.start(run).done, { ok: false, code: "self_check_failed", costUsd: 0.002, unsent: true });
+    assert.deepEqual(kinds(fake), ["probe"]);
   });
 
   it("a probe whose processes could not be seen gone ends the run kill_failed, and nothing is launched", async () => {

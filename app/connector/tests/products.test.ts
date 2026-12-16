@@ -1181,6 +1181,10 @@ describe("what the window says when a reply could not be made", () => {
     built[0]!.end = { ok: false, code: "self_check_failed" };
     await run(w.of(conn(1)), offerFrame());
     assert.equal(w.printed.at(-1), ON_LINE.selfCheck("假产品-fake_one", true));
+    // (Its probe reported a cost: counted, and the message still never given — re-review BLOCK 4.)
+    built[0]!.end = { ok: false, code: "self_check_failed", costUsd: 0.002, unsent: true };
+    await run(w.of(conn(1)), offerFrame());
+    assert.equal(w.printed.at(-1), ON_LINE.selfCheck("假产品-fake_one", false));
     await w.close();
   });
 

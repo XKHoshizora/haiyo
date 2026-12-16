@@ -30,7 +30,15 @@ export interface LaunchReport {
   seen?: "key" | "subscription";
   costUsd?: number;
 }
-export type RunEnd = ({ ok: true; text: string; truncated: boolean } & LaunchReport) | { ok: false; code: FailCode; costUsd?: number };
+export type RunEnd =
+  | ({ ok: true; text: string; truncated: boolean } & LaunchReport)
+  | {
+      ok: false;
+      code: FailCode;
+      costUsd?: number;
+      /** The run's message never reached the product though something was spent before (its probe's cost): said so where `costUsd` cannot. */
+      unsent?: true;
+    };
 export type FailCode =
   | "cancelled"
   | "timeout"

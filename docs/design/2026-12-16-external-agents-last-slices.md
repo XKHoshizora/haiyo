@@ -81,3 +81,12 @@ init the first time a window launches each combination (in practice once on the 
 updates itself or the site's tools change) — never per reply; and when Claude Code sends its first request before the kill lands, one tiny
 request of ours on the owner's plan or key. Codex was already proven before its message: `debug prompt-input` prints the launch's tools with
 no model call, every launch.
+
+After the re-review the proof is for exactly what runs: the program by its real path (spawned by that path, so a link moved to another
+version changes nothing), its size, time and contents (SHA-256), the launch block and environment, and every settings file Claude Code reads
+— managed (`managed-settings.json`, `managed-mcp.json`, the `managed-settings.d` drop-ins; on a Mac the managed preferences; on Windows the
+registry's policy keys), user, project and local. The print is taken again after the probe and once more after the launch started, before
+its stdin has the message; anything different and nothing of the run is given. What a probe reports it cost is added to the run's cost.
+Each launch now reads its program whole two or three times (a few tenths of a second for Claude Code's few hundred megabytes). Connectors
+from before this (below 1.4.0) are refused by the site and told plainly to update. Left outside any proof: the organisation's settings a
+signed-in launch fetches from the vendor — no file shows them; the launch's own init check still applies.

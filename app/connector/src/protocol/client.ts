@@ -419,7 +419,7 @@ export class ConnectorClient {
     this.emit({
       type: end.ok ? "answered" : "run_failed",
       offerId,
-      ...(end.ok ? (end.seen !== undefined ? { seen: end.seen } : {}) : { code: end.code, ...(end.costUsd === 0 ? { unsent: true } : {}) }),
+      ...(end.ok ? (end.seen !== undefined ? { seen: end.seen } : {}) : { code: end.code, ...(end.costUsd === 0 || end.unsent === true ? { unsent: true } : {}) }),
     });
     const kept = { frame, sentOn: null as WsSocket | null };
     this.results.set(offerId, kept);
