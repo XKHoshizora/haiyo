@@ -115,7 +115,7 @@ import {
 } from "./runtime/port.ts";
 import { detectLanguage, type ReplyLanguage } from "./runtime/language.ts";
 import { TEST_TURN, remarksPassage } from "./runtime/prompt.ts";
-import { outwardTexts, remarksSaidSql } from "../principals/remarks.ts";
+import { remarksSaidSql, saidOutward } from "../principals/remarks.ts";
 import { cleanText, CONFIRMED_LINE, CONFIRMED_TURN, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, helloLine, LOOK_CLOSED_LINE, lookPassage, newMark, NO_NOTES, noTools, offerLookLine, openingSystemText, OWN_WORDS_RULES, passageBudget, portraitLine, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type DrawPrompt, type RemovedTools, type SystemText, type ToolsPrompt, type WebPrompt, FRIEND_REDRAFT_TURN, friendChatOpens, friendHelloTurn, friendStartTurn, friendSystemText, labelName, speakerLabel } from "./runtime/prompt.ts";
 import { errandSearch, holdSearch as preHoldSearch, SearchRefused, type HeldSearch, type RefusedBy } from "./tools/web/hold.ts";
 import { fuseLine, WEB_NO_MONEY, WEB_QUERY_PRIVATE, WEB_UNAVAILABLE, type ErrandGuard, type WebScope } from "./tools/web/tool.ts";
@@ -2548,7 +2548,8 @@ export class DbAgentPort implements AgentPort {
         // Here B is the speaker and X the recipient. The ordinary outward substitution must read B's contacts
         // and break a shared nickname in X's favour, the reverse of an opening. Leave B's own message alone.
         const { rows } = await t.query<{ key: string; text: string }>(
-          `select k.key, m.body ->> 'text' as text from errand_instructions i
+          `select k.key, ${saidOutward("b", "m.body ->> 'text'")} as text from errand_instructions i
+             cross join (select $3::uuid as owner_id, $4::uuid as target_id) b
              join errand_marks k on k.key = 'errand-answer:' || i.id::text
              join agent_conversations ac on ac.conversation_id = i.own_conversation_id and ac.agent_id = $2
              join messages m on m.conversation_id = ac.conversation_id and m.seq = any(i.call_seqs) and m.sender_id = $3 and m.kind = 'text'
@@ -2557,9 +2558,7 @@ export class DbAgentPort implements AgentPort {
           [errand.id, agent.id, agent.ownerId, errand.initiatorId],
         );
         if (rows.length > 0) {
-          // (principals/remarks.ts `outwardTexts`, with B's 备注名 and X as the recipient.)
-          const outward = await outwardTexts(t, agent.ownerId, { recipientId: errand.initiatorId }, rows.map((r) => r.text));
-          instructions = outward.map((text) => withoutLinksAndCalls(text));
+          instructions = rows.map((r) => withoutLinksAndCalls(r.text));
           answer = `这是主人对你刚才转述的事的答复。用自己的话把答复带给对方，只说和这件事有关的内容。\n${JSON.stringify(instructions)}`;
           flagsOf().answerMarks = rows.map((r) => r.key);
         }

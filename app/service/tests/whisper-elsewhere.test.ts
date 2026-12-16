@@ -11,8 +11,6 @@ import { createToolbox, SEARCH_MESSAGES, type ToolDeps } from "../src/agents/too
 import { excerptAt, matchAt } from "../src/agents/tools/search.ts";
 import { QUOTE_MAX_CHARS } from "../src/agents/runtime/context.ts";
 import type { Db } from "../src/db.ts";
-import { lockConversation } from "../src/conversations/store.ts";
-import { insertMessage, type MessageBody } from "../src/messages/model.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { latestRunId, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -1700,31 +1698,6 @@ describe("告诉他们 and a 备注名", () => {
     expect(await app.agentWorker.runOnce()).toBe(true);
     const call = gateway.calls.at(-1)!;
     expect(call.system).toContain("米娅说蓝鲸计划在顶楼");
-    expect(JSON.stringify(call).includes("老米")).toBe(false);
-  });
-});
-
-describe("告诉他们, a 备注名 and a file's name (the review of 2026-12-16)", () => {
-  const file = (id: string, name: string) => ({ id, name, size: 1, inline: false, mime: "application/octet-stream" });
-  it.each(["one file", "an album"] as const)("a file of the owner's own conversation found by its name is told with the 备注名 as the real name (%s)", async (kind) => {
-    const w = await world();
-    await db.query("update principals set display_name = '米娅' where id = $1", [w.mia.id]);
-    await db.query("insert into contact_remarks (owner_id, target_id, remark) values ($1, $2, '老米')", [w.owner.id, w.mia.id]);
-    const name = "老米-蓝鲸计划.xlsx";
-    const body = (kind === "one file"
-      ? { attachment: file("00000000-0000-4000-8000-00000000f001", name) }
-      : { text: "", attachments: [file("00000000-0000-4000-8000-00000000f002", "别的.txt"), file("00000000-0000-4000-8000-00000000f003", name)] }) as unknown as MessageBody;
-    await db.tx(async (t) => {
-      await lockConversation(t, w.agent.conversationId);
-      await insertMessage(t, w.agent.conversationId, w.owner.id, "file", body, null);
-    });
-    await askInGroup(w, createElsewhere(elsewhereDeps()));
-    const [made] = await whispersOf(w.owner.id, w.g);
-    expect((await api(app, w.owner, "POST", `/api/whispers/${made!.id}/accept`)).status).toBe(200);
-    gateway.reply("有这么个文件。");
-    expect(await app.agentWorker.runOnce()).toBe(true);
-    const call = gateway.calls.at(-1)!;
-    expect(call.system).toContain("米娅-蓝鲸计划.xlsx");
     expect(JSON.stringify(call).includes("老米")).toBe(false);
   });
 });

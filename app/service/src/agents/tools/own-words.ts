@@ -1,8 +1,7 @@
-import type { Queryable } from "../../db.ts";
 import { withoutQuoted } from "../../errands/text.ts";
 import { inSearchBudget, searchRows, type SearchRow } from "../../messages/search.ts";
 import { weight } from "../../metering/tokens.ts";
-import { outwardTexts, termsByRemark } from "../../principals/remarks.ts";
+import { outwardTexts } from "../../principals/remarks.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
 import type { ToolOutcome } from "../runtime/port.ts";
 import { cleanText, TOOL_MATERIAL } from "../runtime/prompt.ts";
@@ -61,27 +60,16 @@ export async function searchOwnWords(deps: ToolDeps, scope: RunScope, input: { q
   if (weight(term) > QUERY_MAX_WEIGHT) return { output: { error: QUERY_TOO_LONG } };
   const taken = deps.searches.take(scope.agentId);
   if (taken !== "taken") return { output: { error: SEARCH_BUSY } };
-  type Hit = { row: SearchRow; text: string };
-  let found: { hits: Hit[]; more: boolean };
+  let found: { hits: Array<{ row: SearchRow; text: string }>; more: boolean };
   try {
     signal.throwIfAborted();
     found = await inSearchBudget(deps.db, deps.config.searchStatementTimeoutMs, async (t) => {
-      // The words as given, and — when they hold the real name of someone the owner calls by a 备注名 — the same words with that 备注名
-      // (principals/remarks.ts `termsByRemark`): what the owner wrote as 「小胖」 is found by 「王建国」 too, and given with the real name.
-      const each: Array<{ hits: Hit[]; more: boolean }> = [];
-      for (const said of await termsByRemark(t, scope.ownerId, term)) each.push(await searchFor(t, said));
-      const bySeq = new Map(each.flatMap((f) => f.hits).map((h) => [String(h.row.seq), h]));
-      const hits = [...bySeq.values()].sort((a, b) => b.row.created_at.getTime() - a.row.created_at.getTime() || Number(b.row.seq) - Number(a.row.seq));
-      return { hits, more: each.some((f) => f.more) };
-    });
-    /** One search of `said` (the term or its 备注名 form): the owner's text messages, paged back as described above. */
-    async function searchFor(t: Queryable, said: string): Promise<{ hits: Hit[]; more: boolean }> {
-      const hits: Hit[] = [];
+      const hits: Array<{ row: SearchRow; text: string }> = [];
       /** The owner's matching messages in (`after`, `upTo`], newest sent first, at most `limit`. */
       const rowsIn = (after: number, upTo: number, limit: number) =>
         searchRows(t, scope.agentId, {
           conversationIds: [scope.conversationId],
-          term: said,
+          term,
           from: null,
           before: null,
           after: null,
@@ -126,7 +114,7 @@ export async function searchOwnWords(deps: ToolDeps, scope: RunScope, input: { q
         upTo = next;
       }
       return { hits, more: true };
-    }
+    });
   } catch (err) {
     if (timedOut(err)) return { output: { error: SEARCH_TIMEOUT } };
     throw err;

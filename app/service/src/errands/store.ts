@@ -3,7 +3,7 @@ import { lockActiveRuns, RUN_COLUMNS, toWireRun, type RunRow } from "../agents/r
 import type { Queryable, Tx } from "../db.ts";
 import { exactTs } from "../memory/write.ts";
 import { handleOf } from "../principals/store.ts";
-import { outwardTexts } from "../principals/remarks.ts";
+import { saidOutward } from "../principals/remarks.ts";
 import { closedBySubject } from "../social/reach.ts";
 import { BUILT, clampParams, heldBackSql, type Built, type QueueClamp } from "./basis.ts";
 import { CLOSING, closeOpenedErrand, summarySql, type TargetLineCode } from "./deliver.ts";
@@ -1274,7 +1274,7 @@ export async function setNotesRevision(t: Tx, id: string, revision: number): Pro
 /**
  * The disclosed set: the opening shown whole, the owner's instructions (the text of A's messages at each instruction's `call_seqs`, joined
  * by a line break, in revision order), the listed notes that still hold (their text with each 备注名 of A's read as the real name, as the
- * instructions are: principals/remarks.ts `outwardTexts`; the note exists, is A's or X's, is at the stored version and is not
+ * instructions are: principals/remarks.ts `saidOutward`; the note exists, is A's or X's, is at the stored version and is not
  * now in the vault unless A typed, named or said it, and X may still read it NOW — X's memory on, and for A's notes X's shared notes on:
  * integration part 3, item 3), the four display names now and the two Agents' handles.
  *
@@ -1284,8 +1284,8 @@ export async function setNotesRevision(t: Tx, id: string, revision: number): Pro
  * is true). A run passes its own `errand_revision`, so a row written after it was queued never reaches what it posts.
  */
 export async function disclosedSet(q: Queryable, id: string, o: { revision?: number } = {}): Promise<Disclosed> {
-  const head = await q.query<{ owner_id: string; revision: number; opening_text: string | null; a: string; x: string; y: string; b: string; x_handle: string; y_handle: string }>(
-    `select e.owner_id, e.revision, e.opening_text, pa.display_name as a, px.display_name as x, py.display_name as y, pb.display_name as b,
+  const head = await q.query<{ revision: number; opening_text: string | null; a: string; x: string; y: string; b: string; x_handle: string; y_handle: string }>(
+    `select e.revision, e.opening_text, pa.display_name as a, px.display_name as x, py.display_name as y, pb.display_name as b,
             ${handleOf("px")} as x_handle, ${handleOf("py")} as y_handle
        from errands e
        join principals pa on pa.id = e.owner_id
@@ -1299,17 +1299,17 @@ export async function disclosedSet(q: Queryable, id: string, o: { revision?: num
   if (!h) throw new Error("errands: no such errand");
   const revision = o.revision ?? h.revision;
   const instructions = await q.query<{ text: string | null }>(
-    `select (select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
+    `select ${saidOutward("e", `(select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
                from messages m
               where m.conversation_id = i.own_conversation_id and m.seq = any(i.call_seqs) and m.sender_id = e.owner_id
-                and m.kind = 'text') as text
+                and m.kind = 'text')`)} as text
        from errand_instructions i join errands e on e.id = i.errand_id
       where i.errand_id = $1 and i.revision <= $2
       order by i.revision, i.created_at, i.id`,
     [id, revision],
   );
   const notes = await q.query<{ kind: "owner" | "self"; id: string; version: string; vault: boolean; how: DisclosedNote["how"]; text: string }>(
-    `select en.note_kind as kind, en.note_id as id, en.note_version as version, n.vault, en.how, n.text
+    `select en.note_kind as kind, en.note_id as id, en.note_version as version, n.vault, en.how, ${saidOutward("e", "n.text")} as text
        from errand_notes en
        join errands e on e.id = en.errand_id
        join agents xa on xa.principal_id = e.initiator_id
@@ -1329,15 +1329,11 @@ export async function disclosedSet(q: Queryable, id: string, o: { revision?: num
       order by en.revision, en.note_kind, en.note_id`,
     [id, revision],
   );
-  // Each 备注名 of A's in the instructions and the notes read as the real name (principals/remarks.ts `outwardTexts`): they go to the
-  // errand's runs, which talk to someone else.
-  const said = instructions.rows.map((r) => r.text ?? "");
-  const outward = await outwardTexts(q, h.owner_id, { errandId: id }, [...said, ...notes.rows.map((r) => r.text)]);
   return {
     revision,
     opening: h.opening_text,
-    instructions: outward.slice(0, said.length),
-    notes: notes.rows.map((r, i) => ({ kind: r.kind, id: r.id, version: r.version, vault: r.vault, how: r.how, text: outward[said.length + i]! })),
+    instructions: instructions.rows.map((r) => r.text ?? ""),
+    notes: notes.rows.map((r) => ({ kind: r.kind, id: r.id, version: r.version, vault: r.vault, how: r.how, text: r.text })),
     names: { a: h.a, x: h.x, y: h.y, b: h.b, xHandle: h.x_handle, yHandle: h.y_handle },
   };
 }
