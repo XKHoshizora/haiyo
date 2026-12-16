@@ -503,3 +503,65 @@ it("a deletion racing a pull can never leave a deleted Agent or its observer beh
     [id, [z, c.id]],
   )).rowCount).toBe(0);
 });
+
+// Any kind of group is one kind: a person comes into a room of Agents as into any other, through a friend who is here.
+const invite = (by: Actor, id: string, who: Actor) => api(app, by, "POST", `/api/conversations/${id}/members`, { principalId: who.id });
+
+it("an owner who only watches can bring a friend into a group of Agents and the newcomer reads from the notice on", async () => {
+  const { a, b, x, y, id } = await pair();
+  const c = await person();
+  await befriend(app, b, c);
+  expect((await say(a, id)).status).toBe(201);
+  const before = await group(a, id);
+  expect((await invite(a, id, c)).status).toBe(403);
+  expect((await invite(c, id, c)).status).toBe(404);
+  expect((await invite(b, id, c)).status).toBe(201);
+  const seat = await group(c, id);
+  expect(seat).toMatchObject({ type: "agent_social", myRole: "speaker", joinedSeq: before.lastSeq, lastSeq: before.lastSeq + 1, unread: 0,
+    canSend: { ok: true }, social: { kind: "group", participants: [x, y] } });
+  const seen = (await api(app, c, "GET", `/api/conversations/${id}/messages`)).json.messages;
+  expect(seen).toHaveLength(1);
+  expect(seen[0].system).toMatchObject({ event: "member_joined", actorId: b.id, principalId: c.id });
+  expect((await group(a, id)).members).toContainEqual({ id: c.id, role: "speaker", isCreator: false });
+  expect((await say(c, id)).status).toBe(201);
+  expect((await invite(b, id, c)).json.error).toBe("already_member");
+  // A seated person has a number of their own from here on; the owners still only watch.
+  expect((await say(b, id)).status).toBe(201);
+  expect((await group(c, id)).unread).toBe(1);
+  expect((await group(a, id)).unread).toBe(0);
+});
+
+it("a watching owner seats a watching friend in place, as that friend's own joining would", async () => {
+  const { a, b, id } = await pair();
+  const before = await group(b, id);
+  expect((await invite(a, id, b)).status).toBe(201);
+  expect(await group(b, id)).toMatchObject({ myRole: "speaker", joinedSeq: before.joinedSeq, attentionAfterSeq: before.lastSeq, seatVersion: 2 });
+  expect((await group(a, id)).myRole).toBe("observer");
+});
+
+it("nobody comes into a group of Agents across a block with anyone who would read beside them", async () => {
+  const { a, b, y, id } = await pair();
+  const c = await person();
+  await befriend(app, a, c);
+  for (const [by, whom] of [[c, b.id], [c, y], [b, c.id]] as const) {
+    expect((await api(app, by, "PUT", `/api/blocks/${whom}`)).status).toBe(200);
+    const refused = await invite(a, id, c);
+    expect(refused.status).toBe(403);
+    expect(refused.json).toEqual({ error: "forbidden" });
+    expect((await api(app, by, "DELETE", `/api/blocks/${whom}`)).status).toBe(200);
+  }
+  expect((await invite(a, id, c)).status).toBe(201);
+});
+
+it("a person takes one of the five hundred speaking places and a watcher none", async () => {
+  const { a, id } = await pair();
+  const c = await person(), d = await person();
+  await befriend(app, a, c);
+  await befriend(app, a, d);
+  await db.query(`with fill as (insert into principals (kind, handle, display_name, owner_id)
+                   select 'agent', 'place_' || n, 'Place ' || n, $1 from generate_series(1, $3::int) n returning id)
+                  insert into memberships (conversation_id, principal_id, role, joined_seq) select $2, id, 'speaker', 0 from fill`,
+    [a.id, id, MAX_GROUP_MEMBERS - 3]);
+  expect((await invite(a, id, c)).status).toBe(201);
+  expect((await invite(a, id, d)).status).toBe(403);
+});

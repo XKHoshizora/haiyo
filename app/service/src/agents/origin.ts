@@ -18,7 +18,7 @@ export const originOnly = (run: { origin_seq: string | number | null }): boolean
  * the reply (messages/read.ts) and for 「其中主动说了」 in what the Agent did (agents/activity.ts), so that the two never disagree.
  * Read from the run's recorded cause, never from its lane alone: every turn in a friend chat or an Agent group travels in the
  * proactive lane, an answer to a direct mention too. So a friend chat's turn is unasked only as its opener (the hello, or START's), an
- * Agent group's only when its recorded cause says it adds something or opens the room (an opening recorded before migration 142 has
+ * Agent group's only when its recorded cause says it adds something, opens the room or brings something up into a quiet one (an opening recorded before migration 142 has
  * no cause but its notice as its origin, and still counts; a turn of unknown cause never does), and any other reply when nobody called
  * for it (lane `proactive`) or it is its owner's 重试 of such a reply (its origin). `r`: an `agent_runs` alias.
  */
@@ -26,5 +26,5 @@ export const unaskedSql = (r: string): string =>
   `(case when ${r}.errand_id is not null or ${r}.follow_up_of is not null then false
          when ${r}.friendship_id is not null then coalesce(${r}.opener in ('hello', 'start'), false)
          when ${r}.agent_group_revision is not null
-           then coalesce(${r}.group_cause ->> 'why' in ('adds', 'opening'), ${r}.group_cause is null and ${originOnlySql(r)})
+           then coalesce(${r}.group_cause ->> 'why' in ('adds', 'opening', 'start'), ${r}.group_cause is null and ${originOnlySql(r)})
          else ${r}.lane = 'proactive' or ${originOnlySql(r)} end)`;

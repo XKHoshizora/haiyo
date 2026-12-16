@@ -100,6 +100,9 @@ export const listMembers = (conversationId) => request("GET", `/api/conversation
 export const addMember = (conversationId, principalId) => request("POST", `/api/conversations/${seg(conversationId)}/members`, { principalId });
 export const removeMember = (conversationId, principalId) =>
   request("DELETE", `/api/conversations/${seg(conversationId)}/members/${seg(principalId)}`);
+/** The creator takes a person out: with their Agents, or only the person, who then watches through them → {ok: true} */
+export const removePerson = (conversationId, principalId, keepAgents) =>
+  request("POST", `/api/conversations/${seg(conversationId)}/members/${seg(principalId)}/remove`, { keepAgents });
 export const leaveGroup = (conversationId, keepAgents) =>
   request("POST", `/api/conversations/${seg(conversationId)}/leave`, { keepAgents });
 

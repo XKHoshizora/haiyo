@@ -51,9 +51,11 @@ export interface Judge {
   /**
    * Asks `questions` about `state` in one call. A key whose answer is missing or malformed is left out of the map (the
    * caller reads that as "no answer"); so is a question that cannot be sent (`askable`), and a key asked again after the
-   * first. Rejects with a `JudgeError` when every channel failed, and with the signal's reason when `signal` aborts.
+   * first. Rejects with a `JudgeError` when every channel failed, and with the signal's reason when `signal` aborts. `optional`: nobody's
+   * line needs the answer (a quiet group's question): it takes a place among the calls in flight only while at least half of them are
+   * free, and never waits for one — else it is `busy`, and nothing is sent. The last places stay for the questions a line needs.
    */
-  ask(state: string, questions: readonly Question[], signal?: AbortSignal, format?: "json"): Promise<Map<string, Answer>>;
+  ask(state: string, questions: readonly Question[], signal?: AbortSignal, format?: "json", optional?: boolean): Promise<Map<string, Answer>>;
 }
 
 /** The most options one choice question is sent with; one with more is not sent (`askable`). */
@@ -127,10 +129,11 @@ export function createJudge(
   const slots = judgeSlots(config.channels);
   const keyOf = (channel: { url: string; apiKeyEnv: string }): string | null =>
     opts.keys ? opts.keys.siteKey(slots[config.channels.indexOf(channel)] ?? "") : variableSiteKey(channel.apiKeyEnv, opts.env ?? process.env);
+  const calls = createSlots(MAX_CALLS);
   const fetch = guardedFetch({
     maxResponseBytes: MAX_RESPONSE_BYTES,
     timeoutMs: config.timeoutMs,
-    calls: createSlots(MAX_CALLS),
+    calls,
     ...(opts.allowInsecureLocal === true ? { allowInsecureLocal: true } : {}),
   });
 
@@ -139,11 +142,14 @@ export function createJudge(
     channel: { url: string; apiKeyEnv: string },
     body: string,
     questions: readonly Question[],
-    signal?: AbortSignal,
+    signal: AbortSignal | undefined,
+    optional: boolean,
   ): Promise<Map<string, Answer> | JudgeFailure> {
     // The key is read now, at each attempt, as a site model's is, and never kept: one changed in the back office is used by the next.
     const key = keyOf(channel);
     if (key === null) return "key_unset";
+    // Read and taken in the same turn of the event loop (the guard takes its place before its first wait): no other call comes between.
+    if (optional && MAX_CALLS - calls.inProgress() < MAX_CALLS / 2) return "busy";
     const bound = AbortSignal.timeout(config.timeoutMs);
     try {
       const res = await fetch(channel.url, {
@@ -166,7 +172,7 @@ export function createJudge(
   }
 
   return {
-    async ask(state, questions, signal, format) {
+    async ask(state, questions, signal, format, optional = false) {
       signal?.throwIfAborted();
       // What can be sent, each key once (the first question asked under it).
       const keys = new Set<string>();
@@ -183,7 +189,7 @@ export function createJudge(
       let sent = false;
       let busy = false;
       for (const channel of config.channels) {
-        const answers = await attempt(channel, body, sendable, signal);
+        const answers = await attempt(channel, body, sendable, signal, optional);
         // The caller gave up: that is its abort, not a channel's failure, and no other channel is tried.
         signal?.throwIfAborted();
         if (typeof answers !== "string") return answers;

@@ -23,6 +23,8 @@ describe("FRIENDS", () => {
       groupAddsAt: 0.85,
       groupClosingAt: 0.5,
       groupTalk: "observe",
+      groupStart: "observe",
+      groupStartAt: null,
       share: 0.5,
       fuse: 200,
       turnDelayMs: 8000,
@@ -53,5 +55,8 @@ describe("FRIENDS", () => {
     for (const old of ['{"continueAt":0.8}', '{"continueAt":null}']) expect(() => loadConfig({ ...base, FRIENDS: old }), old).toThrow(/continueAt was removed.*continues: true/);
     expect(() => loadConfig({ ...base, FRIENDS: '{"judgeShare":0.1,"startShare":0.2}' })).toThrow(/startShare/);
     expect(() => loadConfig({ ...base, FRIENDS: '{"startQuietHours":80}' })).toThrow(/startQuietHours/);
+    // An Agent brings something up in a quiet group only at a threshold its bench chose. Until then it can only be observed.
+    expect(() => loadConfig({ ...base, FRIENDS: '{"groupStart":"on"}' })).toThrow(/groupStartAt/);
+    expect(loadConfig({ ...base, FRIENDS: '{"groupStart":"on","groupStartAt":0.7}' }).friends).toMatchObject({ groupStart: "on", groupStartAt: 0.7 });
   });
 });

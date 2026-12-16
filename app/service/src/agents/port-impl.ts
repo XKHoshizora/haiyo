@@ -20,7 +20,7 @@ import { ADMITTED_PRICE_SQL, admittedPrice, AUDIO, assertCount, chargeableModelM
 import { deliverReminder, remindInSettlement } from "../metering/reminders.ts";
 import { settle } from "../metering/settle.ts";
 import { classOf, lockPots } from "../metering/wallet.ts";
-import { recentActivity, recentSql, type RecentActivity } from "./activity.ts";
+import { activityHere, recentActivity, recentSql, type RecentActivity } from "./activity.ts";
 import { correctedEstimate, estimateTokens, holdTokens, planRatio, ratioKey, readRatio, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weight as textWeight } from "../metering/tokens.ts";
 import { freshRefs, loadNotes, type ShownNote } from "../memory/passage.ts";
 import { count } from "../memory/stats.ts";
@@ -175,11 +175,12 @@ import type { Judge } from "../judge/client.ts";
 import { countedJudge } from "../judge/day.ts";
 import { friendChatOf } from "../social/friend-chat.ts";
 import { fuseAfterPost } from "./friends/continue.ts";
-import { agentGroupSystemText } from "./runtime/prompt.ts";
-import { askedOf, finishGroupTurn, finishSpeaking, groupPosted, groupPeople, groupRoster, groupWithheld, turnSpeaks, type FriendTurn, type GroupCause } from "./friends/groups.ts";
+import { agentGroupSystemText, groupStartTurn, NOTHING_TO_SAY } from "./runtime/prompt.ts";
+import { askedOf, finishGroupTurn, finishSpeaking, groupPosted, groupPeople, groupRoster, groupWithheld, quietHours, turnSpeaks, type FriendTurn, type GroupCause } from "./friends/groups.ts";
 import { friendBasisNow, friendGuard, groupQueryHit } from "./friends/guard.ts";
 import { siteDateTime } from "./tools/clock.ts";
 import { tellFriendSpent } from "./friends/spent.ts";
+import { quietLabel } from "./friends/start.ts";
 import { chatLines, friendFacts, lineWithheld } from "./friends/turns.ts";
 import { appendSystem } from "../conversations/system.ts";
 import type { FriendsWorker } from "./friends/worker.ts";
@@ -3506,7 +3507,8 @@ export class DbAgentPort implements AgentPort {
    * there is one. A group holds the speaker to the first place at the queued revision. A pair is held to its
    * friendship as its row names it (`friendship_id`, `friendship_revision`: live at that revision, its side not stopped by its owner, no
    * fuse, the chat writable — friend-chat.ts `friendSpeaks`; anything else ends it quietly, before any call). Its request is this one
-   * chat and the persona, with no notes, hearsay, summary or other conversation. Keep the group token and message
+   * chat and the persona, with no notes, hearsay, summary or other conversation, except that an Agent bringing something up in a quiet
+   * group is given its OWN open notes and its doings in that room. Keep the group token and message
    * caps. A pair opens from its seed and has no tools. An Agent group opens from facts in the system text
    * and has the same public tools on every turn. All speakers keep the level used for turns in these rooms.
    */
@@ -3526,7 +3528,7 @@ export class DbAgentPort implements AgentPort {
     // regardless of who pays. Neither can fall back to another kind of reply when its authority is gone.
     let turn: FriendTurn;
     if (row.agent_group_revision !== null) {
-      turn = { kind: "group", revision: row.agent_group_revision };
+      turn = { kind: "group", revision: row.agent_group_revision, ...(row.group_cause?.why === "start" ? { start: true as const } : {}) };
     } else {
       if (row.friendship_id === null || row.friendship_revision === null) return { end: ACCESS_ENDED };
       const chat = await friendChatOf(t, run.conversationId, agent.id);
@@ -3557,36 +3559,50 @@ export class DbAgentPort implements AgentPort {
     // A notice opens with the room alone. Even a redraft is still answering that notice. Validate it again,
     // but leave the statement the pick saw out of the speaker's history. Older openings already have origin_seq.
     const cause = row.group_cause;
-    const opening = turn.kind === "group" && (cause?.writer === "notice" || state.origin_seq !== null);
+    // Bringing something up after a long quiet is no such opening: the chat is there to be read, and no notice has to stand. Once it
+    // has spoken, the turn in which it does what it announced (`follow_up_of`) is a turn like any other.
+    const unprompted = turn.kind === "group" && turn.start === true;
+    const start = unprompted && !state.follow_up_of;
+    const opening = turn.kind === "group" && !unprompted && (cause?.writer === "notice" || state.origin_seq !== null);
     if (opening && (!agent.proactive || !await invitationAt(t, run.conversationId, cause?.seq ?? Number(state.origin_seq), config, true))) return { end: ENDED_QUIETLY };
     // People's lines it still answers (their call, the line it was judged to answer, one it adds to — also once an Agent's line became its
     // cause: groups.ts `askedOf`): it reads what THOSE people can see in the group, the strictest (the owner's ruling 4 of 2026-12-13,
     // context.ts `causeLine`), as an ordinary group's reply keeps to its asker's line — so a newcomer's question is never answered from
     // what was said before they came. A turn only Agents' lines caused keeps to the Agent's own stay, as before. The same for its redraft
-    // and its follow-up: each is planned here again from the cause it carries.
-    const asked = opening ? [] : askedOf(cause);
+    // and its follow-up: each is planned here again from the cause it carries. Bringing something up answers no line: it reads the room
+    // as its own stay allows.
+    const asked = opening || unprompted ? [] : askedOf(cause);
     const after = asked.length > 0 ? await causeLine(t, run.conversationId, asked) : 0;
-    const lines = opening ? [] : await chatLines(t, run.conversationId, agent.id, GROUP_CONTEXT_MESSAGES, cause?.seq, after);
+    const lines = opening ? [] : await chatLines(t, run.conversationId, agent.id, GROUP_CONTEXT_MESSAGES, unprompted ? undefined : cause?.seq, after);
     const roster = friend ? [] : await groupRoster(t, run.conversationId);
     const people = friend ? [] : await groupPeople(t, run.conversationId);
     // Take the writer from the very line we will show. A recorded cause confers no right to see
     // across a departure and rejoin. If it is no longer visible there is nothing here to answer.
-    const answer = cause && !opening ? lines.find((l) => l.seq === cause.seq) : null;
-    if (cause && !opening && !answer) return { end: NOTHING_LEFT };
+    const answer = cause && !opening && !unprompted ? lines.find((l) => l.seq === cause.seq) : null;
+    if (cause && !opening && !unprompted && !answer) return { end: NOTHING_LEFT };
+    // What it has to talk about: its own notes outside the vault, as any conversation with others is shown them (never those about
+    // its owner, never hearsay), recorded for its owner like a visitor's reply; and what it did in this room, never elsewhere.
+    const ownName = owner.rows[0]!.display_name;
+    const own = start ? await loadNotes(t, { ...agent, sharedNotes: false }, { place: "social" }) : null;
+    const notes = own && fitNotes(own, "social", zone, ownName, passageBudget(resolved.contextTokens, resolved.call.maxOutputTokens, config.memory.passageShare), planned).notes.self;
+    const quiet = start ? quietLabel(await quietHours(t, run.conversationId)) : "";
+    const fresh = notes && { quiet, notes: notes.map((m) => m.text), here: await activityHere(t, agent, run.conversationId) };
     const mark = newMark((m) => lines.some((l) => l.text.includes(m) || l.name.includes(m)) || agent.persona.includes(m), this.deps.drawMark);
     const forCache = config.reply.promptCache === "on";
     const systemFor = (offer: Offer | null) => friend
-      ? friendSystemText(agent, { displayName: owner.rows[0]!.display_name }, friend, now, zone, mark, forCache)
-      : agentGroupSystemText(agent, owner.rows[0]!.display_name, roster, now, zone, mark, {
-          people, opening, answering: answer ?? null, redraft: row.redraft ? row.redraft_kind ?? "changed" : null,
+      ? friendSystemText(agent, { displayName: ownName }, friend, now, zone, mark, forCache)
+      : agentGroupSystemText(agent, ownName, roster, now, zone, mark, {
+          people, opening, ...(fresh ? { start: fresh } : {}), answering: answer ?? null, redraft: row.redraft ? row.redraft_kind ?? "changed" : null,
           ...(offer ? { tools: offer.web ? { web: offer.web } : {} } : {}),
         }, forCache);
+    // A person may sit in a group without an Agent of theirs in it. The two ends of a friendship are always owned here.
+    const owns = (id: string) => friend !== null || roster.some((m) => m.ownerId === id);
     const entries: ContextEntry[] = lines.map((l) =>
       l.senderId === agent.id
         ? { role: "assistant", text: l.text, attachments: [], ...afterClaim(l.unkept) }
         : {
             role: "user",
-            text: `${speakerLabel(mark, labelName(l.name, l.handle), l.senderId === friend?.id ? "对方" : l.agent ? "Agent" : l.senderId === agent.ownerId ? "你的主人" : "对方的主人")}${l.text}`,
+            text: `${speakerLabel(mark, labelName(l.name, l.handle), l.senderId === friend?.id ? "对方" : l.agent ? "Agent" : l.senderId === agent.ownerId ? "你的主人" : owns(l.senderId) ? "对方的主人" : "群成员")}${l.text}`,
             attachments: [],
           },
     );
@@ -3603,6 +3619,7 @@ export class DbAgentPort implements AgentPort {
     // give it a fact marked as the system's own. The room is in the system text already. There is no
     // speaker to label here and no reason to repeat the judge's notice or invite an answer to the owner.
     if (opening) entries.push({ role: "user", text: "（系统：群里还没有人说话。）", attachments: [], created: true });
+    else if (start) entries.push({ role: "user", text: groupStartTurn(quiet, lines.length > 0), attachments: [], created: true });
     else if (row.opener !== null) entries.push({ role: "user", text: row.opener === "hello" ? friendHelloTurn(name) : friendStartTurn(name), attachments: [], created: true });
     // The one redraft of a line the guard refused (§3.2): told only that, last — the refused line itself is nowhere (it was never posted).
     if (state.follow_up_of) {
@@ -3645,7 +3662,7 @@ export class DbAgentPort implements AgentPort {
     };
     const plain = {
       basis: basisOf(state, agent, level), resolved, key, ratio, covers,
-      told: false, forOthers: true, social: null, mayAsk: false, friend: turn,
+      told: false, forOthers: true, social: notes && { shown: notes.flatMap((m) => ("ref" in m ? [(m as { ref: ShownNote }).ref] : [])) }, mayAsk: false, friend: turn,
       ownerGroup: turn.kind === "group" && cause?.writer === "person" && answer?.senderId === agent.ownerId,
     };
     // Even an opening has the clock and can look up public facts. Ask the real toolbox so the
@@ -3675,7 +3692,8 @@ export class DbAgentPort implements AgentPort {
           const refs = new RunRefs({}, web);
           return {
             ...plain, loaded, offer, reserved, withoutTools: without,
-            tools: { refs, heardTo: covers, timeZone: zone, ...(web ? { shown: [], ownerAsked: plain.ownerGroup } : {}) },
+            // An opener given its own notes may talk about them, never send them out: its searches are guarded against them.
+            tools: { refs, heardTo: covers, timeZone: zone, ...(web ? { shown: fresh ? fresh.notes : [], ownerAsked: plain.ownerGroup } : {}) },
           };
         }
         removed = removedForRoom(offer);
@@ -5927,6 +5945,8 @@ export class DbAgentPort implements AgentPort {
   ): Promise<(FriendTurn & { text: string; basis: string }) | "withheld" | null> {
     const text = turnText(reply, mark);
     if (text === null) return null;
+    // It was asked whether anything comes to mind, and nothing did: no post, and nothing to check.
+    if (friend.kind === "group" && friend.start && text.includes(NOTHING_TO_SAY)) return null;
     const { db, config, log } = this.deps;
     // Before each guard call the turn must still stand (review #4). This short check only reads the run and takes the
     // group row alone for a group, no lock for a pair. A removal, stop or change of audience ends the check here.

@@ -26,6 +26,7 @@ export const conversationEntrySchema = z.object({
   creatorId: z.string().optional(),
   avatarVersion: z.number().optional(),
   myRole: role,
+  removed: z.literal(true).optional(),
   closed: z.boolean(),
   createdAt: z.string(),
   peerId: z.string().optional(),

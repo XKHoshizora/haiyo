@@ -266,7 +266,7 @@ async function renderNoticeDetail(
       if (e.watching) return { text: `${n(e.principalId)}不再是群成员，因 Agent 还在群里，仍可旁观` };
       return { text: `${n(e.principalId)}退出了群聊${e.newCreatorId ? `，${n(e.newCreatorId)}成为新的创建者` : ""}` };
     case "member_removed":
-      return { text: `${n(e.actorId)}将${n(e.principalId)}移出了群聊` };
+      return { text: `${n(e.actorId)}将${n(e.principalId)}移出了群聊${e.watching ? `，${n(e.principalId)}的 Agent 还在群里，仍可旁观` : ""}` };
     case "agent_pulled":
       return { text: `${n(e.actorId)}把${n(e.agentId)}拉进了群` };
     case "agent_group_fused":

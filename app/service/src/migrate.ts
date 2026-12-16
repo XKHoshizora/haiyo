@@ -154,6 +154,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "131's Down drops agent_runs.group_look_shown: whether an answer being written in a group was shown the look. A run in flight at that moment is prepared again by the next worker, which decides afresh; nothing said or charged changes. It must be undone before 130.",
   "132_group_seats":
     "132's Down drops memberships.seat_version and attention_after_seq. A change of seat and where counting began are forgotten. Roles, stays and read markers remain. It must be undone before 131.",
+  "157_group_last_slices":
+    "157's Down forgets which watching owners were taken out of a group by its creator (they can join again by themselves) and since when each group of Agents has been quiet; an Agent's waiting turn to bring something up there is dropped. Nobody's seat, message or charge changes. Stop the service first. It must be undone before 156.",
   "156_agent_heard":
     "156's Down drops the table agent_heard: which recordings each Agent was already given with a posted answer. Afterwards a recording brought back by a quote, 重新生成 or a retry can be sent to the model, and paid for, again. It also clears agent_runs.external_cost_micro on runs of a provider's model (what their recordings were counted at toward their owners' numbers for others today) and allows it again only on external runs. It must be undone before 155.",
   "155_site_connections":
