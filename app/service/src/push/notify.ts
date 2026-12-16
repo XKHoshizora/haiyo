@@ -475,8 +475,8 @@ async function messageTargets(db: Db, messages: StoredMessage[]): Promise<Messag
 type GroupTarget = MessageTarget & { removed: boolean; watching: boolean; actorId: string };
 
 /**
- * An invitation belongs to the stay beginning at this notice; a removal belongs to the stay ending
- * at it. The people receiving the ordinary conversation refresh include every bystander, and after
+ * An invitation belongs to the stay, or the speaking seat of a watcher seated in place (`attention_after_seq`), beginning at this
+ * notice; a removal belongs to the stay ending at it. The people receiving the ordinary conversation refresh include every bystander, and after
  * a removal the one person we do want is already gone. Match the boundary and the addressee on
  * the committed notice. A removal that left the person's Agents in ends no stay: it is told to the same
  * person, who watches from there on. A group started with Agents tells an invited person the same.
@@ -493,7 +493,8 @@ async function groupTargets(db: Db, message: StoredMessage): Promise<GroupTarget
         and not ${blockedEitherWay("ms.principal_id", "m.sender_id")}
         and case m.body ->> 'event'
               when 'group_created' then ms.left_seq is null and ms.joined_seq = 0 and (m.body -> 'memberIds') ? ms.principal_id::text
-              when 'member_joined' then ms.left_seq is null and ms.joined_seq = m.seq - 1 and m.body ->> 'principalId' = ms.principal_id::text
+              when 'member_joined' then ms.left_seq is null and m.seq - 1 in (ms.joined_seq, ms.attention_after_seq)
+                                    and m.body ->> 'principalId' = ms.principal_id::text
               when 'member_removed' then m.body ->> 'principalId' = ms.principal_id::text
                                      and case when m.body ? 'watching' then ms.left_seq is null and ms.joined_seq < m.seq else ms.left_seq = m.seq end
               else false end`,

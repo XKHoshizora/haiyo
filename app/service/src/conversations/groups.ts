@@ -276,9 +276,10 @@ export async function removeMember(
       const watching = staying ? { watching: true as const } : {};
       // Record who could still read at the time. The Agent might have left too by the time
       // someone opens the history, and a present-day roster cannot tell these choices apart.
-      change.messages.push(await appendSystem(t, conversationId, leaving
+      const own = await appendSystem(t, conversationId, leaving
         ? { event: "member_left", actorId, principalId: actorId, newCreatorId: null, ...watching }
-        : { event: "member_removed", actorId, principalId: targetId, ...watching }));
+        : { event: "member_removed", actorId, principalId: targetId, ...watching });
+      change.messages.push(own);
       if (staying) {
         // Exactly the same readers, including the maker. Keep the read marker and the floor so an
         // unread tail becomes a quiet mark. Joining again sets a fresh floor. No draft, judgement,
@@ -293,6 +294,9 @@ export async function removeMember(
           ended.cancelled.push(...withdrawal.cancelled);
           ended.running.push(...withdrawal.running);
         }
+        // The person leaves at their own notice, as from any group: what their Agents' leaving says comes after and is not theirs
+        // to read, and their phone hears of a removal by the stay that ended at it (push/notify.ts `groupTargets`).
+        await t.query("update memberships set left_seq = $2 where id = $1 and left_seq is not null", [targetMembership.id, own.seq]);
       }
       return result;
     }

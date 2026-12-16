@@ -1,6 +1,7 @@
 import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
 import net from "node:net";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { removeMember } from "../src/conversations/groups.ts";
 import { insertMessage, MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage } from "../src/messages/model.ts";
 import { createApnsClient, type ApnsClient } from "../src/push/apns.ts";
 import { countsForPush, PRESENCE_PROBE_MS, PUSH_BODY } from "../src/push/notify.ts";
@@ -959,6 +960,45 @@ test("a person brought into a group started with Agents hears of it on their pho
   await app.push.idle();
   expect(pushedTo()).toEqual([token]);
   expect(JSON.parse(requests()[0]!.body).c === id).toBe(true);
+});
+
+test("someone taken out while their Agent stayed hears of being invited back", async () => {
+  const a = await signUp(app, "back_a");
+  const b = await signUp(app, "back_b");
+  const id = await group(app, a, "群聊", [b, await signUp(app, "back_c")]);
+  await db.query(`with x as (insert into principals (kind, handle, display_name, owner_id) values ('agent', 'back_b_x', 'x', $1) returning id)
+                  insert into memberships (conversation_id, principal_id, role, joined_seq) select $2, id, 'speaker', 0 from x`, [b.id, id]);
+  await app.push.idle();
+  const token = await phone(b);
+  requests().length = 0;
+  expect((await api(app, a, "POST", `/api/conversations/${id}/members/${b.id}/remove`, { keepAgents: true })).status).toBe(200);
+  await app.push.idle();
+  expect((await api(app, a, "POST", `/api/conversations/${id}/members`, { principalId: b.id })).status).toBe(201);
+  await app.push.idle();
+  expect(pushedTo()).toEqual([token, token]);
+  const told = JSON.parse(requests()[1]!.body);
+  expect(told.c === id && told.aps.alert.body === "back_a 邀请你加入了群聊 群聊").toBe(true);
+});
+
+test("a person taken out of a group started with Agents, together with their Agents, hears of it", async () => {
+  const a = await signUp(app, "gone_a");
+  const b = await signUp(app, "gone_b");
+  const x = await mustCreateAgent(app, a, { handle: "gone_ax", model: { source: "site", id: "fast" } });
+  const y = await mustCreateAgent(app, b, { handle: "gone_by", model: { source: "site", id: "fast" } });
+  const id = (await db.query<{ id: string }>("insert into conversations (type, title, creator_id) values ('agent_social', '群聊', $1) returning id", [a.id])).rows[0]!.id;
+  await db.query("insert into agent_groups (conversation_id) values ($1)", [id]);
+  await db.query(
+    "insert into memberships (conversation_id, principal_id, role, joined_seq) values ($1, $2, 'observer', 0), ($1, $3, 'speaker', 0), ($1, $4, 'speaker', 0), ($1, $5, 'speaker', 0)",
+    [id, a.id, b.id, x.id, y.id],
+  );
+  const token = await phone(b);
+  requests().length = 0;
+  const { change } = await db.tx((t) => removeMember(t, id, a.id, { personId: b.id, keepAgents: false, agentGroups: true }));
+  app.deps.conversations.publish(change, app.log);
+  await app.push.idle();
+  expect(pushedTo()).toEqual([token]);
+  const told = JSON.parse(requests()[0]!.body);
+  expect(told.c === undefined && told.aps.alert.body === "你已被移出群聊 群聊").toBe(true);
 });
 
 test("only the people invited hear about a new group and only the member removed hears about removal", async () => {
