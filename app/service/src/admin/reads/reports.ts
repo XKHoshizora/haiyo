@@ -21,7 +21,16 @@ interface Who {
 }
 interface ReportRow {
   id: string;
-  agentId: string;
+  /** What it is of (migration 157): an Agent, a person, a group or a message; `look` in the looks' queue. */
+  kind: "agent" | "person" | "group" | "message" | "look";
+  /** The Agent reported, or the Agent that wrote the message reported; null for a person's or a group's report. */
+  agentId: string | null;
+  /** The person reported, or the person who wrote the message reported; null otherwise. */
+  personId: string | null;
+  /** The group reported, or the conversation of the message reported; null otherwise. */
+  conversationId: string | null;
+  /** Whether the reporter attached the message (its words are material: 查看举报材料). */
+  attached: boolean;
   reporterId: string;
   createdAt: string;
   reason: ReportReason | "look";
@@ -32,6 +41,10 @@ interface ReportRow {
   agent?: Who | null;
   owner?: (Who & { id: string }) | null;
   reporter?: Who | null;
+  /** Only with `people.read`: the person reported (with their id, whose page their name opens). */
+  person?: (Who & { id: string }) | null;
+  /** Only with `people.read`: the group's title, for a group's report. */
+  groupTitle?: string | null;
 }
 
 export const REPORT_QUEUES = ["open", "handled", "looks"] as const;
@@ -62,17 +75,22 @@ export async function reportPage(
   const order = handled ? "desc" : "asc";
   const gone = "a.principal_id is null or a.deleted_at is not null";
   const { rows } = await t.query<Omit<ReportRow, "createdAt"> & { createdAt: Date }>(
-    `select r.id, r.agent_id as "agentId", r.reporter_id as "reporterId", r.created_at as "createdAt",
+    `select r.id, ${looks ? "'look'" : "r.target_kind"} as kind, r.agent_id as "agentId", ${looks ? "null::uuid" : "r.person_id"} as "personId",
+            ${looks ? "null::uuid" : "r.conversation_id"} as "conversationId", ${looks ? "false" : "r.message_attached"} as attached,
+            r.reporter_id as "reporterId", r.created_at as "createdAt",
             ${looks ? "'look' as reason, null::text as outcome" : "r.reason, r.outcome"},
-            a.disabled_at is not null as disabled, ${gone} as "agentGone"
+            a.disabled_at is not null as disabled, r.agent_id is not null and (${gone}) as "agentGone"
             ${names ? `,
             case when not (${gone}) and ${present("ap")} then ${who("ap")} end as agent,
             case when ${present("op")} then ${who("op", true)} end as owner,
-            case when ${present("rp")} then ${who("rp")} end as reporter` : ""}
+            case when ${present("rp")} then ${who("rp")} end as reporter,
+            ${looks ? "null::json" : `case when ${present("pp")} then ${who("pp", true)} end`} as person,
+            ${looks ? "null::text" : "case when r.target_kind = 'group' then (select c.title from conversations c where c.id = r.conversation_id) end"} as "groupTitle"` : ""}
        from ${table} r left join agents a on a.principal_id = r.agent_id
        ${names ? `left join principals ap on ap.id = r.agent_id
        left join principals op on op.id = ap.owner_id
-       left join principals rp on rp.id = r.reporter_id` : ""}
+       left join principals rp on rp.id = r.reporter_id
+       ${looks ? "" : "left join principals pp on pp.id = r.person_id"}` : ""}
       where r.handled_at is ${handled ? "not null" : "null"}
         and ($1::uuid is null or (r.${time}, r.id) ${handled ? "<" : ">"} (select c.${time}, c.id from ${table} c where c.id = $1))
       order by r.${time} ${order}, r.id ${order} limit $2`,

@@ -1,7 +1,11 @@
 import { z } from "zod";
 import { announceEnded } from "../../agents/group-leave.ts";
+import { holdBlob } from "../../attachments/pending.ts";
+import { sendMail } from "../../auth/mailer.ts";
 import type { Queryable } from "../../db.ts";
+import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../../messages/model.ts";
 import { closeReport, enableAgent } from "../../social/reports.ts";
+import { contentRemovedMail } from "../mail.ts";
 import { CommandRefused, type Command } from "../registry.ts";
 
 /**
@@ -26,9 +30,18 @@ type ReportInput = z.infer<typeof REPORT>;
 const REASONS = ["test", "other"] as const;
 
 /** `closeReport`'s refusals for a whole id (a full id is never short or ambiguous). */
-function refusedOf(refused: "short" | "not_found" | "ambiguous" | "already"): CommandRefused {
-  return refused === "already" ? new CommandRefused(409, "already_handled") : refused === "not_found" ? new CommandRefused(404, "not_found") : new CommandRefused(400, "invalid_input");
+function refusedOf(refused: "short" | "not_found" | "ambiguous" | "already" | "not_an_agent"): CommandRefused {
+  return refused === "already"
+    ? new CommandRefused(409, "already_handled")
+    : refused === "not_found"
+      ? new CommandRefused(404, "not_found")
+      : refused === "not_an_agent"
+        ? new CommandRefused(400, "not_an_agent_report")
+        : new CommandRefused(400, "invalid_input");
 }
+
+/** The audit's target ids of a closed report: the report, and its Agent when it names one. */
+const reportTargets = (reportId: string, agentId: string | null): string[] => [`report:${reportId}`, ...(agentId ? [`principal:${agentId}`] : [])];
 
 export const agentDisable: Command<ReportInput> = {
   name: "agent.disable",
@@ -49,7 +62,7 @@ export const agentDisable: Command<ReportInput> = {
     return {
       // `agentGone`: the Agent was deleted already — the report is closed, there is nothing to disable.
       result: { reportId: r.closed, agentId: r.agentId, outcome: "disabled", agentGone: disabled === null, wasDisabled: disabled?.wasDisabled ?? false, ended: { queued, running } },
-      targetIds: [`report:${r.closed}`, `principal:${r.agentId}`],
+      targetIds: reportTargets(r.closed, r.agentId),
       fields: { agentGone: disabled === null, wasDisabled: disabled?.wasDisabled ?? false, queued, running },
     };
   },
@@ -95,30 +108,43 @@ export const reportDismiss: Command<ReportInput> = {
   async run(t, _ctx, input) {
     const r = await closeReport(t, input.reportId, "dismissed");
     if ("refused" in r) throw refusedOf(r.refused);
-    return { result: { reportId: r.closed, agentId: r.agentId, outcome: "dismissed" }, targetIds: [`report:${r.closed}`, `principal:${r.agentId}`], fields: {} };
+    return { result: { reportId: r.closed, agentId: r.agentId, outcome: "dismissed" }, targetIds: reportTargets(r.closed, r.agentId), fields: {} };
   },
 };
 
-/** What a report's material is: of an Agent report or a look report (migration 089), its Agent, and whether it has a note and a picture. */
+/** What a report is of (migrations 089, 157). */
+export type MaterialKind = "agent" | "look" | "person" | "group" | "message";
+
+/**
+ * What a report's material is: of an Agent, a look, a person, a group or a message, the principal it names (its Agent, the person, a
+ * message's writer; none for a group), whether it has a note and a picture, and whether the reporter attached the message (still there).
+ */
 interface MaterialHead {
-  kind: "agent" | "look";
-  agentId: string;
+  kind: MaterialKind;
+  subjectId: string | null;
   hasNote: boolean;
   /** A look report: the reported revision's `full` file while it is still the Agent's picture; null otherwise. */
   pictureKey: string | null;
+  /** A message report the reporter attached the message to, while the message is still there (not removed). */
+  hasMessage: boolean;
 }
 
-/** The report `reportId` — an Agent report, else a look report — as `report.material` records it; null for neither. */
+/** SQL: whether report `r`'s attached message is there to be shown (a removed one has no words left). */
+const ATTACHED = "r.message_attached and exists (select 1 from messages am where am.id = r.message_id and am.removed_at is null)";
+
+/** The report `reportId` — of `agent_reports` (every kind but a look), else a look report — as `report.material` records it; null for neither. */
 async function materialHead(q: Queryable, reportId: string): Promise<MaterialHead | null> {
-  const { rows } = await q.query<{ kind: "agent" | "look"; agent_id: string; has_note: boolean; picture_key: string | null }>(
-    `select 'agent' as kind, r.agent_id, r.note is not null and r.note <> '' as has_note, null::text as picture_key from agent_reports r where r.id = $1
+  const { rows } = await q.query<{ kind: MaterialKind; subject_id: string | null; has_note: boolean; picture_key: string | null; has_message: boolean }>(
+    `select r.target_kind as kind, coalesce(r.agent_id, r.person_id) as subject_id, r.note is not null and r.note <> '' as has_note,
+            null::text as picture_key, ${ATTACHED} as has_message
+       from agent_reports r where r.id = $1
      union all
-     select 'look', r.agent_id, r.note <> '', case when lk.revision = r.revision and lk.state <> 'none' then lk.full_key end
+     select 'look', r.agent_id, r.note <> '', case when lk.revision = r.revision and lk.state <> 'none' then lk.full_key end, false
        from look_reports r left join agent_looks lk on lk.agent_id = r.agent_id where r.id = $1`,
     [reportId],
   );
   const r = rows[0];
-  return r ? { kind: r.kind, agentId: r.agent_id, hasNote: r.has_note, pictureKey: r.picture_key } : null;
+  return r ? { kind: r.kind, subjectId: r.subject_id, hasNote: r.has_note, pictureKey: r.picture_key, hasMessage: r.has_message } : null;
 }
 
 export const reportMaterial: Command<ReportInput> = {
@@ -130,15 +156,80 @@ export const reportMaterial: Command<ReportInput> = {
   input: REPORT,
   reasons: REASONS,
   target: (input) => `report:${input.reportId}`,
-  audit: { kind: "id", hasNote: "bool", hasPicture: "bool" },
+  audit: { kind: "id", hasNote: "bool", hasPicture: "bool", hasMessage: "bool" },
   async run(t, _ctx, input) {
     const head = await materialHead(t, input.reportId);
     if (head === null) throw new CommandRefused(404, "not_found");
     const hasPicture = head.pictureKey !== null;
     return {
-      result: { reportId: input.reportId, kind: head.kind, agentId: head.agentId, hasNote: head.hasNote, hasPicture },
-      targetIds: [`report:${input.reportId}`, `principal:${head.agentId}`],
-      fields: { kind: head.kind, hasNote: head.hasNote, hasPicture },
+      result: { reportId: input.reportId, kind: head.kind, agentId: head.subjectId, hasNote: head.hasNote, hasPicture, hasMessage: head.hasMessage },
+      targetIds: reportTargets(input.reportId, head.subjectId),
+      fields: { kind: head.kind, hasNote: head.hasNote, hasPicture, hasMessage: head.hasMessage },
+    };
+  },
+};
+
+/**
+ * 移除这条消息 (`message.hide {reportId}`; the owner's rulings of 2026-12-16): the message a message report names is removed for everybody,
+ * in one transaction — its words and files gone (its body becomes `{"removed": true}`, every reader is shown 「已被管理员移除」, no model,
+ * memory or search reads it again; its files are held for the blob sweep), every open report of that message closed `hidden`, and its
+ * writer told plainly by mail (an Agent's message: the Agent's owner). After commit the message is pushed again, so open chats change at
+ * once. A stop of someone's words: it needs a factor proof.
+ */
+export const messageHide: Command<ReportInput> = {
+  name: "message.hide",
+  permission: "agents.moderate",
+  danger: "stops-someone",
+  input: REPORT,
+  reasons: REASONS,
+  target: (input) => `report:${input.reportId}`,
+  audit: { files: "int", told: "bool" },
+  async run(t, ctx, input) {
+    const { rows } = await t.query<{ id: string; message_id: string | null; target_kind: string; handled: boolean }>(
+      "select id, message_id::text, target_kind, handled_at is not null as handled from agent_reports where id = $1 for update",
+      [input.reportId],
+    );
+    const report = rows[0];
+    if (!report) throw new CommandRefused(404, "not_found");
+    if (report.target_kind !== "message" || report.message_id === null) throw new CommandRefused(400, "not_a_message_report");
+    if (report.handled) throw new CommandRefused(409, "already_handled");
+    const files = await t.query<{ blob_key: string | null; original_key: string | null }>(
+      "delete from attachments where message_id = $1 returning blob_key, original_key",
+      [report.message_id],
+    );
+    for (const f of files.rows) for (const key of [f.blob_key, f.original_key]) if (key) await holdBlob(t, key);
+    const removed = await t.query<MessageRow>(
+      `update messages m set body = '{"removed": true}'::jsonb, kind = case when m.kind = 'file' then 'text' else m.kind end, mentions = null,
+              removed_at = coalesce(m.removed_at, now())
+        where m.id = $1 returning ${MESSAGE_COLUMNS}`,
+      [report.message_id],
+    );
+    const message = removed.rows[0] ? toStored(removed.rows[0]) : null;
+    await t.query(
+      "update agent_reports set handled_at = now(), outcome = 'hidden' where message_id = $1 and target_kind = 'message' and handled_at is null",
+      [report.message_id],
+    );
+    // Its writer, told plainly: a person at their address; an Agent's owner at theirs, naming the Agent. Nobody for an erased account.
+    let told = false;
+    if (message) {
+      const writer = await t.query<{ email: string | null; agent: string | null }>(
+        `select u.email, case when w.kind = 'agent' then w.display_name end as agent
+           from principals w join principals o on o.id = coalesce(w.owner_id, w.id) left join "user" u on u.id = o.auth_user_id
+          where w.id = $1`,
+        [message.senderId],
+      );
+      const to = writer.rows[0];
+      if (to?.email) {
+        const mail = contentRemovedMail(to.agent);
+        told = await sendMail(t, "content_removed", to.email, mail.subject, mail.body, ctx.mailPolicy);
+      }
+      const conversations = ctx.services?.conversations;
+      if (conversations) ctx.afterCommit(() => conversations.publish({ messages: [message], conversations: [] }, ctx.services!.log));
+    }
+    return {
+      result: { reportId: report.id, messageRemoved: message !== null, files: files.rows.length, told },
+      targetIds: [`report:${report.id}`, ...(message?.senderId ? [`principal:${message.senderId}`] : [])],
+      fields: { files: files.rows.length, told },
     };
   },
 };
@@ -160,15 +251,26 @@ export async function materialGrant(q: Queryable, operatorId: string, operationI
   return rows[0]!.ok;
 }
 
-/** The report's note ('' for none) and, for a look report, the reported picture's file key while it is still current; null for no report. */
-export async function reportMaterialOf(q: Queryable, reportId: string): Promise<{ kind: "agent" | "look"; note: string; pictureKey: string | null } | null> {
-  const { rows } = await q.query<{ kind: "agent" | "look"; note: string | null; picture_key: string | null }>(
-    `select 'agent' as kind, r.note, null::text as picture_key from agent_reports r where r.id = $1
+/**
+ * The report's note ('' for none); for a look report, the reported picture's file key while it is still current; for a message report the
+ * reporter attached the message to, that message's words and its files' names while it is still there — the one message, nothing around
+ * it. Null for no report.
+ */
+export async function reportMaterialOf(
+  q: Queryable,
+  reportId: string,
+): Promise<{ kind: MaterialKind; note: string; pictureKey: string | null; message: { text: string; files: string[] } | null } | null> {
+  const { rows } = await q.query<{ kind: MaterialKind; note: string | null; picture_key: string | null; message_text: string | null; files: string[] | null; attached: boolean }>(
+    `select r.target_kind as kind, r.note, null::text as picture_key, ${ATTACHED} as attached,
+            m.body ->> 'text' as message_text,
+            (select coalesce(array_agg(a.name order by a.created_at, a.id), '{}') from attachments a where a.message_id = m.id) as files
+       from agent_reports r left join messages m on m.id = r.message_id where r.id = $1
      union all
-     select 'look', r.note, case when lk.revision = r.revision and lk.state <> 'none' then lk.full_key end
+     select 'look', r.note, case when lk.revision = r.revision and lk.state <> 'none' then lk.full_key end, false, null, null
        from look_reports r left join agent_looks lk on lk.agent_id = r.agent_id where r.id = $1`,
     [reportId],
   );
   const r = rows[0];
-  return r ? { kind: r.kind, note: r.note ?? "", pictureKey: r.picture_key } : null;
+  if (!r) return null;
+  return { kind: r.kind, note: r.note ?? "", pictureKey: r.picture_key, message: r.attached ? { text: r.message_text ?? "", files: r.files ?? [] } : null };
 }

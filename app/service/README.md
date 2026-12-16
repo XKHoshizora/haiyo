@@ -552,7 +552,9 @@ hours; until this, the only way to learn of one was to open the queue. A new rep
 sending for 24 hours) to every active owner, in the report's own transaction: 「有人举报了一个 Agent。」 or 「…一张 Agent 形象。」, the
 queue's address (`ADMIN_ORIGIN` + `/reports`; on a site without one, the command line's lists) and nothing of the report — no note,
 name, handle or id. A burst of reports is held by the outbox's cap per address and kind an hour (`MAIL_PER_ADDRESS_HOUR`); the queue
-lists every report whatever was mailed. With no active owner nothing is written (`tests/admin-reports.test.ts`).
+lists every report whatever was mailed. With no active owner nothing is written (`tests/admin-reports.test.ts`). A report of a person, a
+group or a message (`POST /api/reports/content`) says 「有人举报了一个人。」, 「…一个群。」 or 「…一条消息。」 the same way. The mail that
+reaches the hour's cap says that more may come without one.
 
 **The report queue** (task B4, `src/admin/commands/reports.ts`; the list: `src/admin/reads/reports.ts`). Each row of the list is the
 report's ids, reason, time, decision and the Agent's state now. To an operator who also holds `people.read` (the owner's ruling of
@@ -561,6 +563,13 @@ whose page the Agent's name opens) and `reporter` `{name, handle}` — display n
 null when that one is gone (an Agent deleted — its name part is free at once, so its handle could name another Agent now —, a person
 erased: `erasures`), the ids as they are. Without `people.read` the three fields are absent and the row is the ids alone. Reading the
 list writes no audit row: what it adds is what `people.read` opens on a person's page anyway. No note, conversation or picture is in it.
+`message.hide {reportId}` (`agents.moderate`, `stops-someone`; migration 157) removes the message a message report names for everybody, in one
+transaction: its body becomes `{"removed": true}` (its words gone from every reader, model, memory and search; a file message becomes a text
+one), its files are held for the blob sweep, `messages.removed_at` is set, every open report of that message closes `hidden`, and its writer
+— a person, or an Agent's owner — gets one plain mail (`content_removed`: that a message of theirs broke the terms and was removed, where to
+reply; never which message or its words). After commit the message is pushed again: open chats show 「已被管理员移除」 at once (`removed: true`
+on the wire). Refused: 400 `not_a_message_report`, 409 `already_handled`. A person's report is acted on from their page (停用账号); any
+report is closed by `report.dismiss`. `agent.disable` refuses a report that is not of an Agent (400 `not_an_agent_report`).
 `agent.disable {reportId}` closes that Agent report
 `disabled` and disables its Agent in the same transaction (`closeReport`, the one path of `agent:disable` and
 `reports:close`: the replies others asked of it stop, its owner's own go on) — receipt `{reportId, agentId, outcome,
@@ -5318,6 +5327,21 @@ sweep within a minute after the command line), and its owner's own replies go on
 catch up at their next sync (a typed message to a disabled Agent is answered 403 at once). `reports:close --outcome disabled` disables the
 Agent too, by the same path (an outcome that only recorded would read as having acted); `dismissed` only records.
 
+#### `POST /api/reports/content`
+
+*Session: required. Not gated by `SOCIAL.enabled`.* Reports a person, a group or one message (`src/social/content-reports.ts`, migration 157),
+in the same quiet form as an Agent's report: body `{"kind": "person", "personId"}`, `{"kind": "group", "conversationId"}` or
+`{"kind": "message", "conversationId", "seq", "attach": boolean}`, each with `reason` (`spam` | `harassment` | `privacy` | `other`) and an
+optional `note` (at most 500). Who may report what: a person they share a conversation with (now or before), are friends with or have a
+friend request with; a group they are in now (also watching through an Agent); a person's or an Agent's message of a conversation they
+can read now (the visibility rule), not their own, not removed. Anything else — a stranger, oneself, a message from before they joined —
+is the same 404 as a target that does not exist. `attach`: the reporter attaches the message reported; only then can an operator read its
+words (查看举报材料, recorded; the one message, nothing around it). The row is in `agent_reports` (`target_kind` `person` | `group` |
+`message`; a message's writer in `person_id`, or in `agent_id` for an Agent's). One open report per reporter and target: reported again while
+it waits, the same report's `id`. A new report tells the site's owners by mail (Back office, the owners' notice of a report). The reported
+person is never told who reported, nor that anyone did. Limit: five a minute. → 201 `{"id"}`; 404 `not_found`. Counter `content_reported`
+(the kind and the reason, never the note).
+
 #### `POST /api/agents/:id/persona-facts/:seq`
 
 *Session: required; the Agent's owner only.* Body `{"move": boolean}` (ring 1a: the persona aid): answers the `persona_fact` card at
@@ -6032,6 +6056,7 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
                                        // (then no text, no ids, nothing of it);
                                        // absent when not a reply. A quoted notice: kind "text", senderId null
   "system": { "event": "member_joined", "actorId": "…", "principalId": "…" },   // system notices only
+  "removed": true,     // only when an operator removed it (message.hide): `text` is "", no file; the web shows 已被管理员移除
   "mentions": [{ "id": "…", "start": 0, "length": 7 }],   // who its mentions mean, as decided when it was sent
                                        // (Mentions): ranges of "text" in UTF-16 code units, ascending; to every reader;
                                        // absent when it names nobody (and on messages from before mentions were stored)

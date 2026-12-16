@@ -16,7 +16,8 @@ export type MailKind =
   | "admin_checkpoint"
   | "account_disabled"
   | "report_received"
-  | "account_deletion";
+  | "account_deletion"
+  | "content_removed";
 
 /** How long a mail is worth sending: until the link in it stops working (the routes' own constants); a mail with no such link, a day. */
 const EXPIRES_AFTER_SECONDS: Record<MailKind, number> = {
@@ -34,6 +35,8 @@ const EXPIRES_AFTER_SECONDS: Record<MailKind, number> = {
   report_received: 24 * 60 * 60,
   // A person's own request to delete their account (accounts/deletion.ts): worth delivering while a sign-in can still bring it back.
   account_deletion: 14 * 24 * 60 * 60,
+  // A message of theirs an operator removed (src/admin/mail.ts `contentRemovedMail`): their one word of it, worth delivering for a week.
+  content_removed: 7 * 24 * 60 * 60,
 };
 
 /**

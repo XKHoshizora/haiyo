@@ -104,9 +104,11 @@ describe("举报", () => {
     const list = (query = "") => o.b.call("GET", `/api/admin/reports${query}`);
     const first = await list("?limit=1");
     expect(first.status).toBe(200);
-    const who = { agent: expect.any(Object), owner: expect.any(Object), reporter: expect.any(Object) };
+    const who = { agent: expect.any(Object), owner: expect.any(Object), reporter: expect.any(Object), person: null, groupTitle: null };
+    // (An Agent's report: the social conversation its reporter shares with the Agent, when there is one — the visitor's, not the owner's.)
+    const shared = (await db.query("select conversation_id from agent_reports where id = $1", [ids[0]])).rows[0].conversation_id;
     expect(first.json).toEqual({
-      rows: [{ id: ids[0], agentId: w.agent.id, reporterId: expect.any(String), reason: "spam", createdAt: expect.any(String), outcome: null, disabled: false, agentGone: false, ...who }],
+      rows: [{ id: ids[0], kind: "agent", agentId: w.agent.id, personId: null, conversationId: shared, attached: false, reporterId: expect.any(String), reason: "spam", createdAt: expect.any(String), outcome: null, disabled: false, agentGone: false, ...who }],
       next: ids[0],
     });
     // Even if the first report is closed while the page is open, the second one is still next.
@@ -132,11 +134,12 @@ describe("举报", () => {
       expect(JSON.stringify(r.json)).not.toContain("NOTE_CANARY");
       return r.json.rows as Array<Record<string, unknown>>;
     };
-    const ids = { id, agentId: w.agent.id, reporterId: w.visitor.id, reason: "spam", createdAt: expect.any(String), outcome: null, disabled: false, agentGone: false };
+    const ids = { id, kind: "agent", agentId: w.agent.id, personId: null, conversationId: w.social, attached: false, reporterId: w.visitor.id, reason: "spam", createdAt: expect.any(String), outcome: null, disabled: false, agentGone: false };
+    const nobody = { person: null, groupTitle: null };
     const agent = { name: agentName, handle: `${w.owner.handle}.ry${w.tag}` };
     const owner = { id: w.owner.id, name: `ro${w.tag}`, handle: w.owner.handle };
     // A name is handed over as it is (the page shows it as text).
-    expect(await rows()).toEqual([{ ...ids, agent, owner, reporter: { name: "<b>举报人</b>", handle: w.visitor.handle } }]);
+    expect(await rows()).toEqual([{ ...ids, agent, owner, reporter: { name: "<b>举报人</b>", handle: w.visitor.handle }, ...nobody }]);
 
     // Without people.read (a role that may read the queue alone): the row as it was, the ids and nothing of who they are.
     const presets = ROLE_PERMISSIONS as Record<Role, readonly Permission[]>;
@@ -156,12 +159,12 @@ describe("举报", () => {
     // erased. The ids stay as they were.
     await db.query("update agents set deleted_at = now() where principal_id = $1", [w.agent.id]);
     await db.query("insert into erasures (principal_id) values ($1)", [w.visitor.id]);
-    expect(await rows()).toEqual([{ ...ids, agentGone: true, agent: null, owner, reporter: null }]);
+    expect(await rows()).toEqual([{ ...ids, agentGone: true, agent: null, owner, reporter: null, ...nobody }]);
     await db.query("insert into erasures (principal_id) values ($1)", [w.owner.id]);
-    expect(await rows()).toEqual([{ ...ids, agentGone: true, agent: null, owner: null, reporter: null }]);
+    expect(await rows()).toEqual([{ ...ids, agentGone: true, agent: null, owner: null, reporter: null, ...nobody }]);
     // The handled queue names them likewise.
     await proven(o, "report.dismiss", { reportId: id });
-    expect(await rows("handled")).toEqual([{ ...ids, outcome: "dismissed", agentGone: true, agent: null, owner: null, reporter: null }]);
+    expect(await rows("handled")).toEqual([{ ...ids, outcome: "dismissed", agentGone: true, agent: null, owner: null, reporter: null, ...nobody }]);
     // Reading the list writes no audit row.
     expect((await audit()).map((r) => r.command)).toEqual(["report.dismiss"]);
   }, 120_000);
@@ -308,7 +311,7 @@ describe("report.material (查看举报材料)", () => {
     const operationId = randomUUID();
     const opened = await proven(owner, "report.material", { reportId: id }, operationId);
     expect(opened.status).toBe(200);
-    expect(opened.json.receipt.result).toEqual({ reportId: id, kind: "agent", agentId: w.agent.id, hasNote: true, hasPicture: false });
+    expect(opened.json.receipt.result).toEqual({ reportId: id, kind: "agent", agentId: w.agent.id, hasNote: true, hasPicture: false, hasMessage: false });
     expect(opened.json.once).toBeUndefined();
     const read = await owner.b.call("GET", `/api/admin/reports/${id}/material?operation=${operationId}`);
     expect(read).toMatchObject({ status: 200, json: { kind: "agent", note: NOTE, hasPicture: false } });
@@ -317,7 +320,7 @@ describe("report.material (查看举报材料)", () => {
     expect((await owner.b.call("GET", `/api/admin/reports/${other}/material?operation=${operationId}`)).status).toBe(403);
     expect((await owner.b.call("GET", `/api/admin/reports/${id}/picture?operation=${operationId}`)).status).toBe(404);
     // Recorded before anything was handed out, with what it is — never the note.
-    expect((await audit()).at(-1)).toEqual({ command: "report.material", outcome: "ok", target_ids: [`report:${id}`, `principal:${w.agent.id}`], fields: { kind: "agent", hasNote: true, hasPicture: false } });
+    expect((await audit()).at(-1)).toEqual({ command: "report.material", outcome: "ok", target_ids: [`report:${id}`, `principal:${w.agent.id}`], fields: { kind: "agent", hasNote: true, hasPicture: false, hasMessage: false } });
     const stored = JSON.stringify((await db.query("select receipt from admin_operations")).rows);
     for (const where of [stored, JSON.stringify(await audit()), lines.join("\n")]) expect(where).not.toContain("NOTE_CANARY");
     // The report is not handled by being read.
@@ -350,7 +353,8 @@ describe("report.material (查看举报材料)", () => {
     expect((await owner.b.call("GET", "/api/admin/reports")).json.rows).toEqual([]);
     expect((await owner.b.call("GET", "/api/admin/reports?queue=looks")).json).toEqual({
       rows: [{
-        id, agentId: w.agent.id, reporterId: co.id, createdAt: expect.any(String), reason: "look", outcome: null, disabled: false, agentGone: false,
+        id, kind: "look", agentId: w.agent.id, personId: null, conversationId: null, attached: false, reporterId: co.id, createdAt: expect.any(String), reason: "look", outcome: null, disabled: false, agentGone: false,
+        person: null, groupTitle: null,
         agent: { name: expect.any(String), handle: `${w.owner.handle}.ry${w.tag}` },
         owner: { id: w.owner.id, name: `ro${w.tag}`, handle: w.owner.handle },
         reporter: { name: `rc${w.tag}`, handle: co.handle },
@@ -360,7 +364,7 @@ describe("report.material (查看举报材料)", () => {
 
     const operationId = randomUUID();
     const opened = await proven(owner, "report.material", { reportId: id }, operationId);
-    expect(opened.json.receipt.result).toEqual({ reportId: id, kind: "look", agentId: w.agent.id, hasNote: true, hasPicture: true });
+    expect(opened.json.receipt.result).toEqual({ reportId: id, kind: "look", agentId: w.agent.id, hasNote: true, hasPicture: true, hasMessage: false });
     expect((await owner.b.call("GET", `/api/admin/reports/${id}/material?operation=${operationId}`)).json).toEqual({ kind: "look", note: NOTE, hasPicture: true });
     const picture = await app.inject({ method: "GET", url: `/api/admin/reports/${id}/picture?operation=${operationId}`, headers: { host: new URL(ADMIN_ENV.ADMIN_ORIGIN).host, cookie: owner.b.cookie } });
     expect(picture.statusCode).toBe(200);

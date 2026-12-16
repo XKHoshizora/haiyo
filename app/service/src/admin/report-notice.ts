@@ -1,7 +1,7 @@
 import { sendMail, type MailPolicy } from "../auth/mailer.ts";
 import type { Config } from "../config.ts";
 import type { Queryable } from "../db.ts";
-import { reportReceivedMail } from "./mail.ts";
+import { reportReceivedMail, type ReportedKind } from "./mail.ts";
 
 /**
  * Tells the site's owners that a person made a new report (an Agent's: `POST /api/reports`; a look's: `POST /api/agents/:id/look/report`).
@@ -12,7 +12,7 @@ import { reportReceivedMail } from "./mail.ts";
  * report. A flood of reports is held by the outbox's own cap per address and kind an hour (`MAIL_PER_ADDRESS_HOUR`); the queue lists
  * every report whatever was mailed. With no active owner, nothing is written. Returns how many mails were written; nothing is logged here.
  */
-export async function mailNewReport(q: Queryable, what: "agent" | "look", config: Pick<Config, "admin">, policy: MailPolicy): Promise<number> {
+export async function mailNewReport(q: Queryable, what: ReportedKind, config: Pick<Config, "admin">, policy: MailPolicy): Promise<number> {
   const { rows: owners } = await q.query<{ email: string }>(
     `select u.email from operators o join operator_auth."user" u on u.id = o.login_id where o.role = 'owner' and o.disabled_at is null order by o.id`,
   );

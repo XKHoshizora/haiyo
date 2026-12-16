@@ -80,6 +80,7 @@ import { createProviderProbe, PROBE_GUARD, type ProviderProbe } from "./provider
 import { registerProviderRoutes } from "./providers/routes.ts";
 import { createSocialEvents, type SocialEvents } from "./social/events.ts";
 import { registerAgentContactRoutes } from "./social/agent-contact-routes.ts";
+import { registerContentReportRoutes } from "./social/content-reports.ts";
 import { registerAgentGroups } from "./social/agent-groups.ts";
 import { registerFriendshipRoutes } from "./social/friendship-routes.ts";
 import { createFriendsWorker, type FriendsWorker } from "./agents/friends/worker.ts";
@@ -1274,6 +1275,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   registerPrincipalRoutes(app);
   registerSocialRoutes(app);
   registerAgentContactRoutes(app);
+  registerContentReportRoutes(app);
   registerFriendshipRoutes(app);
   // The creation route is shared. Making a group of Agents still spends one of the same changes as a later pull.
   const agentGroupChanges = perPrincipalLimit(app, 20);

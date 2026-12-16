@@ -638,6 +638,11 @@ const wireShape = {
   /** For system notices: the `SystemEvent` (without `text`), so a client can re-render it. */
   system: z.looseObject({ event: z.string() }).optional(),
   /**
+   * An operator removed it for everybody (`message.hide`, migration 157): its words and files are gone (`text` is empty, no file), and
+   * the reader is shown 「已被管理员移除」. Present only then.
+   */
+  removed: z.literal(true).optional(),
+  /**
    * Who its mentions mean, as stored when it was sent (`Mention`: ranges of `text`, UTF-16 code units): to every reader of
    * the message, ids of members only. Absent when it names nobody (and on every message from before mentions were stored).
    */

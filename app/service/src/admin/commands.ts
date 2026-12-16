@@ -11,7 +11,7 @@ import type { OperatorAuth } from "./auth.ts";
 import { accountGrant, accountReverse, accountTakeBack, operatorConfirmLink, operatorLinkAccount } from "./commands/accounts.ts";
 import { inviteCreate, inviteRevoke } from "./commands/invites.ts";
 import { disablePreview, personDisable, personRestore } from "./commands/people.ts";
-import { agentDisable, agentEnable, materialGrant, reportDismiss, reportMaterial, reportMaterialOf } from "./commands/reports.ts";
+import { agentDisable, agentEnable, materialGrant, messageHide, reportDismiss, reportMaterial, reportMaterialOf } from "./commands/reports.ts";
 import { secretClear, secretSet, secretTest } from "./commands/secrets.ts";
 import { siteModelClear, siteModelSet } from "./commands/site-models.ts";
 import { publishSiteModels } from "../site-models.ts";
@@ -52,6 +52,7 @@ export const COMMANDS: Registry = {
   [agentEnable.name]: agentEnable,
   [reportDismiss.name]: reportDismiss,
   [reportMaterial.name]: reportMaterial,
+  [messageHide.name]: messageHide,
   [accountGrant.name]: accountGrant,
   [accountTakeBack.name]: accountTakeBack,
   [accountReverse.name]: accountReverse,
@@ -240,13 +241,13 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
  */
 export function registerCommandRoutes(app: FastifyInstance, op: OperatorAuth, surface: { surface: "admin" }): void {
   const db = app.deps.db;
-  const { config, built, errands, sessions } = app.deps;
+  const { config, built, errands, sessions, conversations } = app.deps;
   // (The reply worker's port is decorated before the back office's routes are registered, app.ts.)
   // (外部服务: the app's key lookup, and `secret.test`'s one cheap call per use of a name.)
   const { siteKeys, testSiteKey } = app.deps;
   // (站点模型: the app's list rebuilt from what is committed, src/site-models.ts.)
   const siteModels = { publish: () => publishSiteModels(db, config, app.log) };
-  const services: CommandServices = { config, ...(built ? { built } : {}), runs: app.agentPort ?? null, errands, sessions, log: app.log, siteKeys, testSiteKey, siteModels };
+  const services: CommandServices = { config, ...(built ? { built } : {}), runs: app.agentPort ?? null, errands, sessions, conversations, log: app.log, siteKeys, testSiteKey, siteModels };
   const env: DispatchEnv = { db, log: app.log, mailPolicy: op.mailPolicy, config, services };
   const per = (n: number) => Math.max(1, Math.round(n * app.deps.config.rateLimitScale));
   const operators = new WeakMap<FastifyRequest, string>();
@@ -315,11 +316,25 @@ export function registerCommandRoutes(app: FastifyInstance, op: OperatorAuth, su
   };
   typed.get(
     "/api/admin/reports/:id/material",
-    { config: surface, schema: { ...material, response: { 200: z.object({ kind: z.enum(["agent", "look"]), note: z.string(), hasPicture: z.boolean() }) } } },
+    {
+      config: surface,
+      schema: {
+        ...material,
+        response: {
+          200: z.object({
+            kind: z.enum(["agent", "look", "person", "group", "message"]),
+            note: z.string(),
+            hasPicture: z.boolean(),
+            // A message report the reporter attached the message to: that one message, its words and its files' names.
+            message: z.object({ text: z.string(), files: z.array(z.string()) }).optional(),
+          }),
+        },
+      },
+    },
     async (req, reply) => {
       const m = await granted(req);
       void reply.header("cache-control", "no-store");
-      return { kind: m.kind, note: m.note, hasPicture: m.pictureKey !== null };
+      return { kind: m.kind, note: m.note, hasPicture: m.pictureKey !== null, ...(m.message ? { message: m.message } : {}) };
     },
   );
   typed.get("/api/admin/reports/:id/picture", { config: surface, schema: material }, async (req, reply) => {

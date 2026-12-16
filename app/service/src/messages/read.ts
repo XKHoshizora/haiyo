@@ -428,6 +428,8 @@ function toWire(
     text: wireText(msg),
     createdAt: msg.createdAt.toISOString(),
   };
+  // Removed by an operator (`message.hide`): nothing of what it said is left to show — no quote, no file, no lookup.
+  if ((msg.body as { removed?: unknown }).removed === true) return { ...wire, text: "", removed: true };
   const { album, one } = filesOf(msg);
   if (album) {
     // An album (design 2026-12-01 §4.4): its files, its caption alone, `text` for a reader that knows only `attachment` (the caption,
@@ -440,7 +442,8 @@ function toWire(
   }
   const replyToSeq = msg.body.replyToSeq;
   if (typeof replyToSeq === "number") {
-    const q = visibleQuote;
+    // (A quoted message an operator removed is quoted as one this reader cannot see: none of its words are left.)
+    const q = visibleQuote && (visibleQuote.body as { removed?: unknown }).removed !== true ? visibleQuote : null;
     if (q && q.conversationId === msg.conversationId && q.seq === replyToSeq) {
       const quote: Extract<NonNullable<WireMessage["replyTo"]>, { visible: true }> = {
         seq: replyToSeq,

@@ -87,6 +87,7 @@ export const ERASURE_PLAN: readonly ErasureEntry[] = [
   { column: "agent_notes.agent_id", act: "delete", why: "their Agents' memory" },
   { column: "agent_reports.agent_id", act: "keep", why: "a report against their Agent stays, for safety" },
   { column: "agent_reports.reporter_id", act: "keep", why: "a report they made stays: the reported Agent is someone else's" },
+  { column: "agent_reports.person_id", act: "keep", why: "a report against them (as a person, or of a message they wrote) stays, for safety" },
   { column: "agent_runs.agent_id", act: "keep", why: "the reply records usage rows hang on; what they carried of notes is cleared (step: runs)" },
   { column: "agent_runs.caller_id", act: "keep", why: "a reply of someone else's Agent they asked for: the other owner's record" },
   { column: "agent_runs.owner_id", act: "keep", why: "as agent_runs.agent_id" },

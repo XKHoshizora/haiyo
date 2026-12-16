@@ -154,6 +154,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "131's Down drops agent_runs.group_look_shown: whether an answer being written in a group was shown the look. A run in flight at that moment is prepared again by the next worker, which decides afresh; nothing said or charged changes. It must be undone before 130.",
   "132_group_seats":
     "132's Down drops memberships.seat_version and attention_after_seq. A change of seat and where counting began are forgotten. Roles, stays and read markers remain. It must be undone before 131.",
+  "157_report_people_and_messages":
+    "157's Down REFUSES while any report is of a person, a group or a message, or closed by removing a message, or any message was removed by an operator (messages.removed_at): the code before it reads none of them, and a removed message's words are gone. Otherwise it drops person_id and message_attached from agent_reports, messages.removed_at and the new indexes, and puts back reports of an Agent only. It must be undone before 156.",
   "156_account_deletion":
     "156's Down REFUSES while anyone has asked to delete their account or has been erased (principals.deletion_requested_at, erased_at): dropping them would bring a leaving person back to everyone, and an erased tombstone has no login. Otherwise it drops both columns and the list of erased accounts' handles (erased_handles: only hashes), and puts back the rule that every person has a login. It must be undone before the migration right under it in migrations/.",
   "146_reply_follow_up":
