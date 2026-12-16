@@ -4748,8 +4748,9 @@ is available here. Giving your own id returns 409 `already_member`. Use the join
 
 *Session: required.* Join as yourself while watching through one of your Agents. No body. No friendship needed
 or granted. Available in ordinary groups even when Agent groups are off. Shares the Agent group change limit.
-A pair, closed group or missing stay gives 404. No Agent of yours seated here while watching, a block anywhere
-in the audience or no speaking seat left gives 403 `forbidden`.
+A pair, closed group or missing stay gives 404. No Agent of yours seated here while watching, a block between you (or
+an Agent of yours here) and anyone in the audience, or no speaking seat left gives 403 `forbidden`. A block between two
+others already here refuses nobody: taking a seat brings no new reader.
 
 The same membership becomes a speaker. Its `seatVersion` advances once and `attentionAfterSeq` is the last sequence
 before the `member_joined` notice. History and `readSeq` stay put. Everyone gets the notice and a conversation refresh.
