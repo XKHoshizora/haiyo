@@ -3,7 +3,7 @@ import type { Queryable } from "../db.ts";
 import { attachmentsSql, notDesk } from "../messages/model.ts";
 import { cutToWeight, lastToWeight, weight } from "../metering/tokens.ts";
 import { handleOf } from "../principals/store.ts";
-import { outwardTexts, saidOutward } from "../principals/remarks.ts";
+import { outwardTexts } from "../principals/remarks.ts";
 import { readRecord } from "./askback.ts";
 import { BUILT, type Built } from "./built.ts";
 import { disclosedSet } from "./store.ts";
@@ -601,19 +601,22 @@ export async function loadStep(
   // the opening carried out, and every later one, in order — so a condition A gave in the first ask ("if he asks when, say two") is there
   // when P asks. An Agent errand's statement is unchanged: revisions 1 to R.)
   const disclosed = await disclosedSet(q, o.errandId, { revision: o.revision });
-  const instructions = await q.query<{ text: string | null }>(
-    `select ${saidOutward("e", `(select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
+  const instructions = await q.query<{ owner: string; text: string | null }>(
+    `select e.owner_id as owner, (select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
                from messages m
-              where m.conversation_id = i.own_conversation_id and m.seq = any(i.call_seqs) and m.sender_id = e.owner_id and m.kind = 'text')`)} as text
+              where m.conversation_id = i.own_conversation_id and m.seq = any(i.call_seqs) and m.sender_id = e.owner_id and m.kind = 'text') as text
        from errand_instructions i join errands e on e.id = i.errand_id
       where i.errand_id = $1 and i.revision >= ${o.person === true ? 0 : 1} and i.revision <= $2
       order by i.revision, i.created_at, i.id`,
     [o.errandId, o.revision],
   );
+  // Each 备注名 of A's read as the real name (principals/remarks.ts `outwardTexts`): the step talks to someone else.
+  const said = instructions.rows.map((r) => r.text ?? "").filter((t) => t !== "");
+  const owner = instructions.rows[0]?.owner;
   return {
     to: { name: disclosed.names.y, handle: disclosed.names.yHandle },
     opening: disclosed.opening,
-    instructions: instructions.rows.map((r) => r.text ?? "").filter((t) => t !== ""),
+    instructions: owner === undefined ? said : await outwardTexts(q, owner, { errandId: o.errandId }, said),
     notes: disclosed.notes.map((n) => n.text),
     ...(await recentThread(q, o, "initiator")),
   };
@@ -701,15 +704,17 @@ export async function loadExtension(
   o: { errandId: string; revision: number; conversationId: string; upTo: number; maxWeight: number; person?: boolean },
 ): Promise<ExtensionLoad> {
   const step = await loadStep(q, { ...o, revision: o.revision - 1 });
-  const { rows } = await q.query<{ text: string | null }>(
-    `select ${saidOutward("e", `(select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
+  const { rows } = await q.query<{ owner: string; text: string | null }>(
+    `select e.owner_id as owner, (select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
                from messages m
-              where m.conversation_id = e.own_conversation_id and m.seq = any(x.call_seqs) and m.sender_id = e.owner_id and m.kind = 'text')`)} as text
+              where m.conversation_id = e.own_conversation_id and m.seq = any(x.call_seqs) and m.sender_id = e.owner_id and m.kind = 'text') as text
        from errand_extensions x join errands e on e.id = x.errand_id
       where x.errand_id = $1 and x.revision = $2`,
     [o.errandId, o.revision],
   );
-  const text = rows[0]?.text ?? null;
+  // (Each 备注名 of A's read as the real name, as the step's instructions are.)
+  const raw = rows[0]?.text ?? null;
+  const text = raw === null ? null : (await outwardTexts(q, rows[0]!.owner, { errandId: o.errandId }, [raw]))[0]!;
   return { ...step, instruction: text === null || text.trim() === "" ? null : text };
 }
 

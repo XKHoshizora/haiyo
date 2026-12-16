@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createInvite } from "../src/auth/invites.ts";
+import { replaceRemarks } from "../src/principals/remarks.ts";
 import { messageAlert, requestAlert } from "../src/push/alert.ts";
 import { api, befriend, group, signUp, TERMS, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
@@ -200,5 +201,17 @@ describe("whose it is", () => {
     expect((await register("rmk_gone_new")).status).toBe(201);
     expect((await db.query("select 1 from principals where id = $1", [old])).rowCount).toBe(0);
     expect(await stored()).toEqual([]);
+  });
+});
+
+describe("replaceRemarks: the one way a 备注名 becomes the real name (lanes c-aud and c-herr)", () => {
+  it("one pass over the original text, longest first, never inside what it put in, never a one-character 备注名", () => {
+    const names = [{ remark: "小胖", name: "小安" }, { remark: "小安", name: "张三" }, { remark: "安", name: "李四" }, { remark: "胖子", name: "王五" }];
+    expect(replaceRemarks("小胖去西安", names)).toBe("小安去西安");
+    expect(replaceRemarks("小胖子来了", names)).toBe("小安子来了");
+    expect(replaceRemarks("小安和小胖", names)).toBe("张三和小安");
+    expect(replaceRemarks("", names)).toBe("");
+    expect(replaceRemarks("没有名字", [])).toBe("没有名字");
+    expect(replaceRemarks("大胖子", [{ remark: "胖子", name: "王五" }, { remark: "大胖子", name: "赵六" }])).toBe("赵六");
   });
 });

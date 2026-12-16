@@ -211,6 +211,19 @@ describe("the opening's request", () => {
     for (const present of ["我跟王建国说过爬山的事了，贝贝也知道", "好的，王建国那边我记下了。", "王建国喜欢早起"]) expect([present, all.includes(present)]).toEqual([present, true]);
   });
 
+  it("one pass over what the owner wrote: a name already put in is never read again, and a one-character 备注名 never in free text", async () => {
+    const r = rig();
+    const a = await signUp(app, "Rn");
+    const e = await drafting(a, await signUp(app, "Rnb"));
+    const [p1, p2, p3] = [await signUp(app, "Rn1"), await signUp(app, "Rn2"), await signUp(app, "Rn3")];
+    for (const [p, name] of [[p1, "王建国"], [p2, "李四"], [p3, "张三"]] as const) await db.query("update principals set display_name = $2 where id = $1", [p.id, name]);
+    await db.query("insert into contact_remarks (owner_id, target_id, remark) values ($1, $2, '小胖'), ($1, $3, '建国'), ($1, $4, '安')", [a.id, p1.id, p2.id, p3.id]);
+    await markSince("2000-01-01T00:00:00Z");
+    await say(e.own, a.id, { text: "小胖去西安了，建国也去" });
+    await instruct(e, "去跟对方说一声，我们周六见。");
+    expect(sent(await runOpening(r))).toContain("王建国去西安了，李四也去");
+  });
+
   it("the history is cut at openingWeight (4 000), the newest kept", async () => {
     const r = rig();
     const e = await drafting(await signUp(app, "Wt"));

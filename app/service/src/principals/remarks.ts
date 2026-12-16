@@ -9,9 +9,7 @@ import { agentSeenSql, handleOf } from "./store.ts";
 // stays the principal's own name: so a client shows `remark ?? displayName` and still has the real one, and nobody else's answer carries
 // it. Slice 2: in the owner's OWN conversation with their Agent it is also a name the errand's recipient is read by, a name a search's `from` matches, and a short passage of the reply (`remarksGiven`); no other run is given it. Its text is never
 // logged. A run that talks to someone else is given the owner's words — and the Agent's replies to them, which may repeat one — with each
-// 备注名 read as the real name (`saidOutward`, `outwardTexts`): an errand's instructions, its opening's history and tool, the notes its card
-// lists (errands/loaders.ts, store.ts, agents/tools/own-words.ts), and what a told reply tells from the owner's own conversation
-// (agents/tools/elsewhere.ts `toldHits`).
+// 备注名 read as the real name (`outwardTexts`, by `replaceRemarks`): see there for where.
 
 /**
  * Whether `contact_remarks` is there: asked first, in the caller's snapshot, as one cheap statement — a statement that names a missing table
@@ -69,51 +67,89 @@ export const remarksSaidSql = (): string => `(select coalesce(jsonb_agg(jsonb_bu
                                     order by sm.seq desc limit ${SAID_IN_LATEST}) said
                      where position(cr.remark in said.text) > 0))`;
 
-/**
- * Slice 2, SQL: an owner's instruction text (`text`: a SQL expression) as an errand's runs are given it — every 备注名 of the errand's
- * owner that occurs in it, read as the real name of whom it means (`e`: an `errands` alias). The words are the owner's private names:
- * left as typed, an opening says the recipient's to them (seen on the acceptance site, 2026-12-10), or a third person's to the recipient.
- * A run that talks to someone else never holds one, so it cannot say one; the owner's own message is untouched. The longest first (one
- * 备注名 inside another); a 备注名 two are called by is the recipient's when it is theirs, and otherwise left as typed (whom it means is
- * not known here: the owner's word, not a wrong name). With none in it, `text`.
- */
-export const saidOutward = (e: string, text: string): string => saidOutwardBy(`${e}.owner_id`, `${e}.target_id`, text);
+/** A 备注名 and the real name it is read as (`replaceRemarks`). */
+export interface RemarkName {
+  remark: string;
+  name: string;
+}
 
 /**
- * `saidOutward` by its parts (SQL expressions): the 备注名 of `owner` in `text`, the one two are called by read as `recipient`'s when it
- * is theirs (null: none preferred — such a one is left as typed).
+ * THE way a 备注名 becomes the real name in what a run that talks to someone else is given (shared by every caller: `outwardTexts`, and any
+ * other lane's use — one rule, one place). ONE pass over the original text, left to right: at each place the longest 备注名 that starts there
+ * (equal lengths: by the 备注名, so the same on every machine) is put in as its real name and the pass goes on AFTER it, so a name put in is
+ * never read again (「小胖」→「小安」 and 「小安」→「张三」 make 「小胖去西安」 「小安去西安」, never 「小张三…」). A one-character 备注名 is never read
+ * in free text: one character occurs inside other words far too often to mean the person (「安」 in 「西安」). Pure.
  */
-export const saidOutwardBy = (owner: string, recipient: string, text: string): string =>
-  `(select coalesce((with recursive r as (
-                       select g.remark, g.name, row_number() over (order by char_length(g.remark) desc, g.remark collate "C") as n
-                         from (select cr.remark, (array_agg(rp.display_name order by (cr.target_id = ${recipient}) desc))[1] as name
-                                 from contact_remarks cr join principals rp on rp.id = cr.target_id
-                                where cr.owner_id = ${owner} and position(cr.remark in s.t) > 0
-                                group by cr.remark
-                               having count(*) = 1 or bool_or(cr.target_id = ${recipient})) g),
-                     f(n, t) as (select 0::bigint, s.t union all select r.n, replace(f.t, r.remark, r.name) from f join r on r.n = f.n + 1)
-                     select f.t from f order by f.n desc limit 1), s.t)
-      from (select ${text} as t) s)`;
+export function replaceRemarks(text: string, names: readonly RemarkName[]): string {
+  const order = names
+    .filter((n) => Array.from(n.remark).length > 1)
+    .sort((a, b) => b.remark.length - a.remark.length || (a.remark < b.remark ? -1 : a.remark > b.remark ? 1 : 0));
+  if (order.length === 0 || text === "") return text;
+  let out = "";
+  for (let i = 0; i < text.length; ) {
+    const hit = order.find((n) => text.startsWith(n.remark, i));
+    if (hit === undefined) {
+      out += text[i];
+      i += 1;
+    } else {
+      out += hit.name;
+      i += hit.remark.length;
+    }
+  }
+  return out;
+}
+
+/** Whose recipient breaks a tie when two are called by one 备注名: an errand's, the errand an errand run serves, a given one, or nobody. */
+export type OutwardFor = { errandId: string } | { runId: string } | { recipientId: string } | null;
 
 /**
- * `texts` as a run that talks to someone else is given them (`saidOutwardBy`), in order, for a text read in TypeScript before it is shown:
- * each 备注名 of `ownerId`'s read as the real name — where two are called so, the recipient's of the errand `errandId` names (or of the
- * errand run `runId` serves), else left as typed (`null`: no errand). One statement; none for no text.
+ * `texts` as a run that talks to someone else is given them, in order: every 备注名 of `ownerId`'s in them read as the real name of whom it
+ * means (`replaceRemarks`). The words are the owner's private names: left as typed, an opening says the recipient's to them (seen on the
+ * acceptance site, 2026-12-10), or a third person's to the recipient. A run that talks to someone else never holds one, so it cannot say one;
+ * the owner's own message is untouched. A 备注名 two are called by is the recipient's when it is theirs (`of`: the errand's, the errand run
+ * `runId` serves, `recipientId`), and otherwise left as typed (whom it means is not known: the owner's word, not a wrong name). Where: an
+ * errand's instructions, its opening's history and tool, the notes its card lists, the answer an owner gives an interim (errands/store.ts,
+ * loaders.ts, agents/tools/own-words.ts, agents/port-impl.ts), and what a told reply tells from the owner's own conversation
+ * (agents/tools/elsewhere.ts `toldHits`). One statement — the 备注名 that occur, with their names — and none for no text.
  */
-export async function outwardTexts(q: Queryable, ownerId: string, of: { errandId: string } | { runId: string } | null, texts: readonly string[]): Promise<string[]> {
-  if (texts.length === 0) return [];
-  // (Always `$2`, a null for no errand: a parameter the statement does not name has no type Postgres can tell.)
+export async function outwardTexts(q: Queryable, ownerId: string, of: OutwardFor, texts: readonly string[]): Promise<string[]> {
+  if (texts.every((t) => t === "")) return [...texts];
+  // (Always `$2`, a null for no recipient: a parameter the statement does not name has no type Postgres can tell.)
   const recipient =
-    of === null
+    of === null || "recipientId" in of
       ? "$2::uuid"
       : "errandId" in of
         ? "(select re.target_id from errands re where re.id = $2::uuid)"
         : "(select re.target_id from agent_runs rr join errands re on re.id = rr.errand_id where rr.id = $2::uuid)";
-  const { rows } = await q.query<{ t: string | null }>(
-    `select ${saidOutwardBy("$1::uuid", recipient, "x.t")} as t from unnest($3::text[]) with ordinality as x (t, n) order by x.n`,
-    [ownerId, of === null ? null : "errandId" in of ? of.errandId : of.runId, [...texts]],
+  const { rows } = await q.query<RemarkName>(
+    `select g.remark, g.name
+       from (select cr.remark, (array_agg(rp.display_name order by (cr.target_id = ${recipient}) desc nulls last, rp.id))[1] as name,
+                    count(*) as called, coalesce(bool_or(cr.target_id = ${recipient}), false) as theirs
+               from contact_remarks cr join principals rp on rp.id = cr.target_id
+              where cr.owner_id = $1::uuid and char_length(cr.remark) > 1
+                and exists (select 1 from unnest($3::text[]) as x (t) where position(cr.remark in x.t) > 0)
+              group by cr.remark) g
+      where g.called = 1 or g.theirs`,
+    [ownerId, of === null ? null : "errandId" in of ? of.errandId : "runId" in of ? of.runId : of.recipientId, [...texts]],
   );
-  return texts.map((t, i) => rows[i]?.t ?? t);
+  return rows.length === 0 ? [...texts] : texts.map((t) => replaceRemarks(t, rows));
+}
+
+/**
+ * The searches that find what `ownerId` wrote about someone by the name they are known by (agents/tools/own-words.ts): `term` itself, and
+ * `term` with each real name in it written as the 备注名 the owner gave that one (`replaceRemarks` the other way round: one pass, longest
+ * first; a name two of the owner's people share is left as it is). One statement; just `term` when nothing changes.
+ */
+export async function termsByRemark(q: Queryable, ownerId: string, term: string): Promise<string[]> {
+  const { rows } = await q.query<{ remark: string; name: string }>(
+    `select min(cr.remark) as remark, rp.display_name as name
+       from contact_remarks cr join principals rp on rp.id = cr.target_id
+      where cr.owner_id = $1::uuid and char_length(cr.remark) > 1 and char_length(rp.display_name) > 1 and position(rp.display_name in $2::text) > 0
+      group by rp.display_name having count(distinct cr.target_id) = 1`,
+    [ownerId, term],
+  );
+  const other = replaceRemarks(term, rows.map((r) => ({ remark: r.name, name: r.remark })));
+  return other === term ? [term] : [term, other];
 }
 
 /** SQL: the 备注名 `viewer` (a SQL expression: an id with its cast) gave principal `p` (a `principals` alias), or null. */

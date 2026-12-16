@@ -305,12 +305,29 @@ export async function toldHits(q: Queryable, runId: string, { timeZone, elsewher
   if (whisper === null) return [];
   if (!(await mayTell(q, whisper, { ttlHours: elsewhereTtlHours, ownRunId: runId })).may) return [];
   const rows = await readableHits(q, [whisper.id]);
-  // A hit said in the owner's own conversation with the Agent — the owner's words, or the Agent's replies that may repeat them — can hold
-  // a 备注名 of the owner's, which only the owner sees: the told reply talks to the group, so it is given each as the real name
-  // (principals/remarks.ts `outwardTexts`), where the words are moving with it (its mentions are not the told reply's). The owner was shown
-  // the hit as written. A hit said anywhere else is other people's words, given as they wrote them.
-  const own = rows.filter((r) => r.conversationType === "agent" && typeof r.text === "string" && typeof r.matchedName !== "string");
-  const outward = await outwardTexts(q, whisper.ownerId, null, own.flatMap((r) => [hitLine(r.text), hitLine(r.text).slice(0, r.at)]));
-  const told = new Map(own.map((r, i) => [r, { ...r, text: outward[2 * i]!, at: outward[2 * i + 1]!.length, mentions: null }]));
+  // A hit said in the owner's own conversation with the Agent — the owner's words or files, or the Agent's replies that may repeat them —
+  // can hold a 备注名 of the owner's, which only the owner sees: the told reply talks to the group, so everything of it that it may be
+  // given — its text, the name of the file it shows (an album's file whose name matched, a captionless file's) — is given with each as the
+  // real name (principals/remarks.ts `outwardTexts`), where the words are moving with it (its mentions are not the told reply's). The owner
+  // was shown the hit as written. A hit said anywhere else is other people's words, given as they wrote them.
+  const own = rows.filter((r) => r.conversationType === "agent");
+  const fields = (r: HitRow): string[] => [hitLine(r.text), hitLine(r.text).slice(0, r.at), r.matchedName ?? "", r.attachmentName ?? ""];
+  const outward = await outwardTexts(q, whisper.ownerId, null, own.flatMap(fields));
+  const told = new Map(
+    own.map((r, i) => {
+      const [text, before, matched, attached] = outward.slice(4 * i, 4 * i + 4) as [string, string, string, string];
+      return [
+        r,
+        {
+          ...r,
+          text: typeof r.text === "string" ? text : r.text,
+          at: before.length,
+          mentions: null,
+          ...(typeof r.matchedName === "string" ? { matchedName: matched } : {}),
+          attachmentName: r.attachmentName === null ? null : attached,
+        },
+      ];
+    }),
+  );
   return rows.map((row) => hitOf(told.get(row) ?? row, timeZone));
 }

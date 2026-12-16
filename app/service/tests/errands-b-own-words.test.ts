@@ -103,6 +103,15 @@ describe("search_own_words", () => {
     expect((await search(e, "小胖")).texts).toEqual([]);
   });
 
+  it("a search for the real name finds what the owner wrote with the 备注名, given with the real name", async () => {
+    const e = await drafting("Rv");
+    const third = await signUp(app, "Rvc");
+    await db.query("update principals set display_name = '王建国' where id = $1", [third.id]);
+    await db.query("insert into contact_remarks (owner_id, target_id, remark) values ($1, $2, '小胖')", [e.errand.ownerId, third.id]);
+    await say(e.own, e.errand.ownerId, { text: "小胖说想吃 HOTPOT2 火锅" });
+    expect((await search(e, "王建国")).texts).toEqual(["王建国说想吃 HOTPOT2 火锅"]);
+  });
+
   it("an old real hit behind 60 newer quoted ones is found (it pages back until the real hits are filled)", async () => {
     const e = await drafting("Pg");
     await say(e.own, e.errand.ownerId, { text: "REALWORD 是我自己的话" });
