@@ -5671,7 +5671,7 @@ export class DbAgentPort implements AgentPort {
         }
         // The level admission recorded was not sent (the upstream refused it): the reply's line names what was used instead.
         if (as === "reply" && done !== null && !("refused" in done) && flags?.effortLeftOut) {
-          await t.query("update agent_runs set reasoning = 'default' where id = $1", [run.id]);
+          await t.query("update agent_runs set reasoning_left_out = true where id = $1", [run.id]);
         }
         return done;
       });

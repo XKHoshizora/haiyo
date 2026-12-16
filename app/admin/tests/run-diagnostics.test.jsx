@@ -53,6 +53,13 @@ it("shows whether the reply was checked, continued and called a tool on that tur
   expect(dialog.getByText("已判断，跟进时未调用工具")).toBeTruthy();
 });
 
+it("a level the upstream refused shows the model's own default as the level sent", async () => {
+  const dialog = await open({ ...record, version: 9, window_retry: false, floor_kept: true, gist_outcome: null, reasoning_basis: "saved", audio: null,
+    promise: { asked: false, followed_up: false, acted: false }, reasoning_left_out: true });
+  expect(await dialog.findByText("模型默认（不接受设定的强度）")).toBeTruthy();
+  expect(dialog.queryByText("高")).toBeNull();
+});
+
 it("shows a smaller second plan only when the record says whether the reply tried again", async () => {
   const dialog = await open({ ...record, version: 2, window_retry: true });
   expect(await dialog.findByText("缩小上下文后重试")).toBeTruthy();

@@ -5,7 +5,8 @@ import type { Queryable } from "../src/db.ts";
 
 const runId = "r";
 const example = {
-  version: 8,
+  version: 9,
+  reasoning_left_out: false,
   promise: { asked: false, followed_up: false, acted: false },
   audio: null,
   reasoning_basis: "saved",
@@ -36,16 +37,20 @@ describe("what may be kept of a reply", () => {
   it("a plan alone says nothing about what reached a first call, even how many rounds it took", () => {
     const record = diagnosticsOf(example);
     expect(record).toEqual({
-      ...example, reasoning_basis: null, reasoning_sent: null, shown_entries: null, tools_offered: null, drawing: null, tool_rounds: null, forced_final: null, plain_fallback: null,
+      ...example, reasoning_basis: null, reasoning_sent: null, reasoning_left_out: null, shown_entries: null, tools_offered: null, drawing: null, tool_rounds: null, forced_final: null, plain_fallback: null,
     });
     expect(runDiagnostics.safeParse(record).success).toBe(true);
-    for (const field of ["reasoning_basis", "reasoning_sent", "shown_entries", "tools_offered", "drawing", "tool_rounds", "forced_final", "plain_fallback"] as const) {
+    for (const field of ["reasoning_basis", "reasoning_sent", "reasoning_left_out", "shown_entries", "tools_offered", "drawing", "tool_rounds", "forced_final", "plain_fallback"] as const) {
       expect(runDiagnostics.safeParse({ ...record, [field]: example[field] ?? "room" }).success).toBe(false);
     }
   });
 
   it("reads older versions without inventing a floor or a retry", () => {
-    const { floor_kept, window_retry, gist_outcome, reasoning_basis, audio, promise, ...rest } = example;
+    const { floor_kept, window_retry, gist_outcome, reasoning_basis, audio, promise, reasoning_left_out, ...rest } = example;
+    // Version eight: the same record without whether the level was left out.
+    const eighth = { ...rest, version: 8, floor_kept, window_retry, gist_outcome, reasoning_basis, audio, promise };
+    expect(storedDiagnostics.parse(eighth)).toEqual(eighth);
+    expect(storedDiagnostics.safeParse({ ...eighth, reasoning_left_out }).success).toBe(false);
     const before = { ...rest, version: 1 };
     const fourth = { ...rest, version: 4, floor_kept, window_retry, gist_outcome };
     const fifth = { ...fourth, version: 5, reasoning_basis };
@@ -76,7 +81,7 @@ describe("what may be kept of a reply", () => {
 
   it("the written record has exactly the keys of version five, even when the source has more", async () => {
     const record = diagnosticsOf({ ...example, extra: true } as Parameters<typeof diagnosticsOf>[0]);
-    Object.assign(record, { reasoning_basis: "saved", reasoning_sent: "max", shown_entries: 1, tools_offered: 2, drawing: "offered", tool_rounds: 0, plain_fallback: false });
+    Object.assign(record, { reasoning_basis: "saved", reasoning_sent: "max", reasoning_left_out: false, shown_entries: 1, tools_offered: 2, drawing: "offered", tool_rounds: 0, plain_fallback: false });
     const query = vi.fn(async (_sql: string, _values: unknown[]) => ({}));
     const warn = vi.fn();
     await writeDiagnostics({ query } as unknown as Queryable, { warn }, runId, "1", record);
@@ -104,7 +109,8 @@ describe("what may be kept of a reply", () => {
     }
     expect(valid({ ...example, audio: ["sent", "no_audio", "audio_format", "audio_size", "audio_length", "budget", "read_failed"] })).toBe(true);
     expect(valid({ ...example, audio: ["other"] })).toBe(false);
-    expect(valid({ ...example, version: 9 })).toBe(false);
+    expect(valid({ ...example, version: 10 })).toBe(false);
+    expect(valid({ ...example, reasoning_left_out: true })).toBe(true);
     // The judgement itself can carry both speakers' words. Even one extra key, including one nested
     // beside the three observations, must make the entire record unreadable.
     for (const promise of [{ ...example.promise, text: "" }, { ...example.promise, asked: 1 }, { asked: true, followed_up: false },

@@ -357,8 +357,9 @@ describe("which model and level a reply of mine used (via)", () => {
   });
 
   it("says each thinking level in words: 不思考, 思考：低, 中, 高, 很高, 最高, and a level the model refused as 思考：模型默认", async () => {
-    const levels = ["none", "low", "medium", "high", "xhigh", "max", "default"];
-    await openAgentChat({ messages: [...BASE, ...levels.map((reasoning, i) => wire(A1, 3 + i, AG1, `第${i}`, { via: { ...SOL, reasoning } }))] });
+    const levels = ["none", "low", "medium", "high", "xhigh", "max", "high"];
+    const via = (reasoning, i) => ({ ...SOL, reasoning, ...(i === 6 ? { levelLeftOut: true } : {}) });
+    await openAgentChat({ messages: [...BASE, ...levels.map((reasoning, i) => wire(A1, 3 + i, AG1, `第${i}`, { via: via(reasoning, i) }))] });
     expect(levels.map((_l, i) => viaLine(3 + i).textContent)).toEqual([
       "GPT-6 Sol · 不思考",
       "GPT-6 Sol · 思考：低",

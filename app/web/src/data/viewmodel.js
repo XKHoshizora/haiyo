@@ -488,8 +488,7 @@ export function microPoints(value) {
 }
 
 
-// `default`: the upstream refused the level the run asked for, and the model thought as it does by default.
-const VIA_LEVELS = new Set(["none", "low", "medium", "high", "xhigh", "max", "default"]);
+const VIA_LEVELS = new Set(["none", "low", "medium", "high", "xhigh", "max"]);
 const isText = (v) => typeof v === "string" && v.length > 0;
 
 /**
@@ -511,6 +510,8 @@ function viaView(via) {
   return {
     model,
     reasoning: via.reasoning,
+    // The upstream refused that level and the reply was made without it, at the model's own default.
+    ...(via.levelLeftOut === true ? { levelLeftOut: true } : {}),
     points: via.points,
     ...(via.proactive === true ? { proactive: true } : {}),
     ...(isCountAbove0(via.webSearches) ? { webSearches: via.webSearches } : {}),

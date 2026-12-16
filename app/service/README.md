@@ -6023,11 +6023,11 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
                                        // field and appellation only when proposed, about only when proposed and the
                                        // Agent's memory is on (Persona proposals)
   "via": { "model": { "source": "site", "id": "…", "label": "…" } | { "source": "provider", "model": "…" },
-           "reasoning": "none" | "low" | "medium" | "high" | "xhigh" | "max" | "default", "points": "6.9", "proactive": true },
+           "reasoning": "none" | "low" | "medium" | "high" | "xhigh" | "max", "levelLeftOut": true, "points": "6.9", "proactive": true },
                                        // an Agent's reply, for the Agent's owner only (absent for everyone else): the
-                                       // model and reasoning level its run used ("default": the upstream refused the
-                                       // level and the reply was made without one, at the model's own default; migration
-                                       // 147), and what you were charged for it (below);
+                                       // model and reasoning level its run used (`levelLeftOut: true` only when the upstream
+                                       // refused that level and the reply was made without it, at the model's own default;
+                                       // migration 147), and what you were charged for it (below);
                                        // `proactive: true` only when nobody called the Agent for it (otherwise absent)
   "lookups": { "search": 2, "file": 1, "time": 1 },   // an Agent's reply whose tools ran: how many calls of each kind
                                        // (only kinds above 0), to whoever reads the reply (What a reply looked up, below)

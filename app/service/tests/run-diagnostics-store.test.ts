@@ -6,7 +6,7 @@ import { useApp } from "./helpers/harness.ts";
 
 const { app, db } = useApp({ agentWorker: false });
 const record = {
-  version: 8, promise: { asked: false, followed_up: false, acted: false }, audio: null, reasoning_basis: "saved", gist_outcome: null, floor_kept: true, window_retry: false, window_tokens: 16000, window_basis: "saved", output_cap: 2048, thinking_allowance: 0, reasoning_asked: "none", reasoning_sent: "none",
+  version: 9, promise: { asked: false, followed_up: false, acted: false }, audio: null, reasoning_basis: "saved", gist_outcome: null, floor_kept: true, window_retry: false, window_tokens: 16000, window_basis: "saved", output_cap: 2048, thinking_allowance: 0, reasoning_asked: "none", reasoning_sent: "none", reasoning_left_out: false,
   system_tokens: 700, history_budget: 11000, tool_reservation: 0, shown_entries: 2, summary_backlog: 0, summary_carried: false,
   tools_offered: 0, tools_removed_for_room: false, drawing: "unavailable", tool_rounds: 0, forced_final: null, plain_fallback: false,
 };

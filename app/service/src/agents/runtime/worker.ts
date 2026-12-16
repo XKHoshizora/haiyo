@@ -389,11 +389,17 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     let started = false;
     let inputTooLong = false;
     let recordingRefused = false;
+    /** The gateway left this call's level out (the upstream refused it): what the record says was sent. */
+    let leftOut = false;
     try {
       if (why === null) {
         opened = true;
         stream = models.stream({
           ...request, signal: controller.signal,
+          onEffortLeftOut: () => {
+            leftOut = true;
+            request.onEffortLeftOut?.();
+          },
           ...(retry?.retryWindow ? { resizeOnRefusal: true } : {}),
           ...(retry?.retryOnChat ? { returnToChat: true } : {}),
         }, first || request.tools ? (tools) => { sent = tools; } : undefined);
@@ -453,6 +459,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       record.shown_entries = entries;
       record.audio = first.audio?.() ?? null;
       record.reasoning_sent = request.reasoning;
+      record.reasoning_left_out = leftOut;
       record.reasoning_basis = first.reasoningBasis;
       record.tools_offered = sent === false ? 0 : request.tools?.length ?? 0;
       record.drawing = drawing;

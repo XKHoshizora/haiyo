@@ -271,17 +271,17 @@ describe("which model and thinking level a reply used: its Agent's owner's only"
     expect([reply.text, reply.via]).toEqual(["HIGH-q9x 你好。", { model: { source: "site", id: SOL.id, label: SOL.label }, reasoning: "low", points: "0.02" }]);
   });
 
-  it("a reply made without its level (the upstream refused it) says the model's own default, not the level asked for; the next one, sent its level, says that level", async () => {
+  it("a reply made without its level (the upstream refused it) says so beside the level asked for; the next one, sent its level, says that level alone", async () => {
     const owner = await signUp(app, "oleg");
     const agent = await mustCreateAgent(app, owner, { handle: "dflt_bot", name: "默默", model: { source: "site", id: SOL.id }, reasoning: "high", persona: "你好。" });
     const via = async () => (await api(app, owner, "GET", `/api/conversations/${agent.conversationId}/messages`)).json.messages.at(-1).via;
     await say(owner, agent.conversationId, "你好");
     await answer("DFLT-q9x 你好。", { usage: { inputTokens: 10, outputTokens: 10 }, effortLeftOut: true });
     expect(gateway.calls.at(-1)!.reasoning).toBe("high");
-    expect(await via()).toEqual({ model: { source: "site", id: SOL.id, label: SOL.label }, reasoning: "default", points: "0.02" });
+    expect(await via()).toEqual({ model: { source: "site", id: SOL.id, label: SOL.label }, reasoning: "high", levelLeftOut: true, points: "0.02" });
     await say(owner, agent.conversationId, "再说一次");
     await answer("DFLT-q9x 好。", { usage: { inputTokens: 10, outputTokens: 10 } });
-    expect((await via()).reasoning).toBe("high");
+    expect(await via()).toEqual({ model: { source: "site", id: SOL.id, label: SOL.label }, reasoning: "high", points: "0.02" });
   });
 
   it("a site model taken out of the configuration since is named by its id; a run without its level recorded, or without its usage record, gives no via", async () => {
