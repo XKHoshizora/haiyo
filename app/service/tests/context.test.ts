@@ -540,9 +540,8 @@ describe("audio where other people are", () => {
     expect(run.attachment_coverage[0].items[0].reason).toBe("no_audio");
   });
 
-  // Review 2026-12-16, BLOCK 1: with the one who asked gone, `askerLine` falls back to the people still there. Lane c-aud fixes it at its
-  // root; until that lane is merged here this is expected to fail. Take `.fails` away with that merge.
-  it.fails("a recording or a picture sent before someone joined never reaches a reply to them, even once they have left", async () => {
+  // Review 2026-12-16, BLOCK 1: with the one who asked gone, the line falls back to nobody earlier than that person (`askerLine`, lane c-aud).
+  it("a recording or a picture sent before someone joined never reaches a reply to them, even once they have left", async () => {
     const { owner, mia, g, calls: [a] } = await room("grpleft", ["listens"]);
     await sendFile(mia, g, "a.wav", wave(1));
     await sendFile(mia, g, "p.png", PNG);
