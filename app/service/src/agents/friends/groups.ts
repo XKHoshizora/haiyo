@@ -30,6 +30,7 @@ import { FRIEND_TURN_SQL, friendSpent } from "../../metering/others.ts";
 import { principalDisabledSql } from "../../principals/active.ts";
 import { handleOf } from "../../principals/store.ts";
 import { friendSpeaks, type FriendRefusal } from "../../social/friend-chat.ts";
+import { refusedInGroup } from "../refusal.ts";
 import { RUN_COLUMNS, toWireRun, type RunRow } from "../runs.ts";
 import { labelName, labelSafe, oneLine } from "../runtime/prompt.ts";
 import { lockAgent } from "../store.ts";
@@ -87,6 +88,22 @@ export async function groupPeople(q: Queryable, id: string) {
   return rows.map((m) => ({ ...m, name: labelSafe(m.name) }));
 }
 
+/**
+ * The Agents here that person `sender`'s line may not reach, by the rule of every group (runs.ts `triggerInGroup`, proactive/candidates.ts
+ * `mayAnswerUnasked`): any across a block or a bar between the two (`refusedInGroup`), and any the line calls (`called`: its picked
+ * mentions) that only its owner may call (`groupMentions` `owner`) when the sender is not that owner. Taking part by itself (`proactive`)
+ * opens nothing to calls.
+ */
+async function shutTo(q: Queryable, id: string, sender: string, called: string[]): Promise<Set<string>> {
+  const { rows } = await q.query<{ id: string }>(
+    `select p.id from memberships m join principals p on p.id = m.principal_id join agents a on a.principal_id = p.id
+      where m.conversation_id = $1 and m.left_seq is null
+        and (${refusedInGroup("$2::uuid", "p.id")} or (p.id = any($3::uuid[]) and a.group_mentions = 'owner' and p.owner_id <> $2))`,
+    [id, sender, called],
+  );
+  return new Set(rows.map((r) => r.id));
+}
+
 /** Hours since anybody last wrote here (since the group was made, when nobody has). A notice is no one's words. */
 export async function quietHours(q: Queryable, id: string): Promise<number> {
   const { rows } = await q.query<{ hours: number }>(
@@ -125,6 +142,9 @@ async function groupSpeaks(t: Tx, config: Pick<Config, "social">, run: { convers
        join agents a on a.principal_id = m.principal_id join principals p on p.id = a.principal_id join principals o on o.id = p.owner_id
       where c.id = $1 and c.closed_at is null and not g.fused and g.revision = $3 and g.waiting[1] = $2
         and (a.proactive or g.causes -> ($2::uuid)::text ->> 'why' = 'called')
+        and (g.causes -> ($2::uuid)::text ->> 'why' is distinct from 'called' or exists (
+              select 1 from messages cm where cm.conversation_id = c.id and cm.seq = (g.causes -> ($2::uuid)::text ->> 'seq')::bigint
+                 and (cm.sender_id = o.id or (a.group_mentions = 'members' and not ${refusedInGroup("cm.sender_id", "a.principal_id")}))))
         and not a.paused and a.deleted_at is null and a.disabled_at is null and a.producer <> 'external' and not ${principalDisabledSql("o")}
         and exists (select 1 from memberships b where b.conversation_id = c.id and b.role = 'speaker' and b.left_seq is null and b.principal_id <> $2)
       for update of g`, [run.conversationId, run.agentId, revision],
@@ -197,11 +217,13 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     const message = found.rows[0];
     if (!message) return null;
     const roster = (await groupRoster(t, id)).filter((m) => m.joined < seq);
-    return { message, roster, people: await groupPeople(t, id) };
+    const called = (message.mentions ?? []).map((m) => m.id);
+    return { message, roster, people: await groupPeople(t, id), shut: message.human ? await shutTo(t, id, message.sender, called) : new Set<string>() };
   });
   if (!snapshot) return null;
-  const { message, roster } = snapshot;
-  const ranked = candidates(roster, message.sender, message.text, (message.mentions ?? []).map((m) => m.id));
+  const { message, roster, shut } = snapshot;
+  // Left out of the line altogether, as an ordinary group's Agent stays silent: nobody is told, and no judgement is spent on it.
+  const ranked = candidates(roster, message.sender, message.text, (message.mentions ?? []).map((m) => m.id)).filter((m) => !shut.has(m.id));
   const spent = new Map<string, boolean>();
   const options: typeof ranked = [];
   const now = new Date();

@@ -1097,3 +1097,45 @@ it("an Agent asked by a person a friend brought into a group of Agents is shown 
   expect([asked.includes("LATER-QUESTION"), asked.includes("EARLIER-LINE")]).toEqual([true, false]);
 });
 
+// A person who is not its owner reaches an Agent here exactly as in any other group (runs.ts `triggerInGroup`): 「只有主人能叫」 holds,
+// and taking part by itself opens nothing to calls. Such an Agent stays silent on that line, as an ordinary group's does; nobody is told.
+it("a guest's call reaches an Agent only its owner may call nowhere, whatever it takes part in by itself; its owner's call and an open Agent's do", async () => {
+  const { a, x, y, id } = await group();
+  const c = await signUp(app, `gmc${++n}`);
+  await befriend(app, a, c);
+  expect((await api(app, a, "POST", `/api/conversations/${id}/members`, { principalId: c.id })).status).toBe(201);
+  await db.query("update agents set group_mentions = 'owner' where principal_id = $1", [x.id]);
+  const runsOf = async (agent: string) => (await db.query("select 1 from agent_runs where conversation_id = $1 and agent_id = $2", [id, agent])).rowCount;
+  // Even a line the judge would read as said to everyone leaves it out: only y is asked about and only y answers.
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 1, "adds_*": 0 }));
+  const from = judge.calls.length;
+  await callOut(c, id, x, "你来说说？");
+  expect((await row(id)).waiting).toEqual([y.id]);
+  expect(JSON.stringify(judge.calls.slice(from).map((call) => call.questions))).not.toContain(x.name as string);
+  await answersAlone(id, y.id);
+  expect(await runsOf(x.id)).toBe(0);
+  expect(await eventCount(id, "friend_idle")).toBe(0);
+  // Its owner calls it.
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 0, "adds_*": 0 }));
+  await callOut(a, id, x, "你来说说？");
+  expect((await row(id)).waiting).toEqual([x.id]);
+  await answersAlone(id, x.id);
+  // Open to everyone here and not taking part by itself: the guest's call is a call.
+  await db.query("update agents set group_mentions = 'members', proactive = false where principal_id = $1", [x.id]);
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 0, "adds_*": 0 }));
+  await callOut(c, id, x, "那你呢？");
+  expect((await row(id)).waiting).toEqual([x.id]);
+  // Changed before its turn came: a call is held to the setting of the moment, as it is let in.
+  await db.query("update agents set group_mentions = 'owner' where principal_id = $1", [x.id]);
+  expect(await app.friends.tick()).toBe(0);
+  expect((await row(id)).waiting).toEqual([]);
+  await db.query("update agents set group_mentions = 'members' where principal_id = $1", [x.id]);
+  await callOut(c, id, x, "那你呢？");
+  expect((await row(id)).waiting).toEqual([x.id]);
+  await answersAlone(id, x.id);
+  // A block between the guest and its owner closes it, as anywhere.
+  expect((await api(app, a, "PUT", `/api/blocks/${c.id}`)).status).toBe(200);
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 0, "adds_*": 0 }));
+  await callOut(c, id, x, "还在吗？");
+  expect((await row(id)).waiting).toEqual([]);
+});
