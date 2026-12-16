@@ -4,7 +4,7 @@ import { LEFT_GROUP_TITLE } from "../memory/passage.ts";
 import { weight } from "../metering/tokens.ts";
 import { attachmentsSql } from "../messages/model.ts";
 import { postingRun } from "../messages/read.ts";
-import { originOnlySql } from "./origin.ts";
+import { unaskedSql } from "./origin.ts";
 import { NO_GROUP_TITLE } from "./runtime/prompt.ts";
 import type { AgentRow } from "./store.ts";
 
@@ -32,6 +32,8 @@ const visible = {
  * sought its owner and whether the notice got there. Date the entry by the latest of those facts, so a consultation on
  * an old thread and a report delivered after a reply each come back into view. The initiator has no asks_you
  * delivery: use the time of the question itself (144), only on that side. Settlement dates the end for both.
+ * Who is waiting is read as each side's card reads it: the initiator by `consulting`; the target also while its question is open after
+ * the other side consulted later and took `consulting` (errands/deliver.ts `receivedCardM2`: B's card still asks).
  */
 const errands = `
   select greatest(e.opened_at, e.ended_at, asked.at, report.at, case when e.initiator_id = s.agent then e.initiator_asked_at end) as at,
@@ -42,6 +44,7 @@ const errands = `
            'otherKind', p.kind, 'threadId', e.conversation_id, 'errandId', e.id,
            'state', case when e.state in ('done', 'ended') then 'over'
                          when e.consulting = case when e.initiator_id = s.agent then 'initiator' else 'target' end then 'waiting'
+                         when e.target_id = s.agent and e.target_consults > 0 then 'waiting'
                          else 'open' end,
            'reported', report.at is not null, 'askOwner', asked.delivery,
            'askedAt', case when e.initiator_id = s.agent then e.initiator_asked_at else asked.created_at end)) as fact, e.conversation_id as place
@@ -65,18 +68,15 @@ const errands = `
    where e.opened_at is not null and e.conversation_id is not null`;
 
 // A friend chat shares its storage type with visits. A group can also hold people. Identify both by the run
-// that actually posted, and count inside the requested interval. The lane alone cannot say who spoke unasked:
-// even an answer to a direct mention in an Agent group travels in the proactive lane. An old unknown cause
-// there is evidence of a post but never evidence that nobody asked. An ordinary group's volunteer has no
-// revision: the proactive lane records the choice, and its origin survives even a retry on the owner's lane.
-const volunteered = `(c.type = 'group' and r.agent_group_revision is null and (r.lane = 'proactive' or ${originOnlySql("r")}))`;
+// that actually posted, and count inside the requested interval. Whether a line was said unasked is the very
+// reading its owner sees on it as 「主动回复」 (origin.ts `unaskedSql`: by the cause, never by the lane alone).
+// An ordinary group's line is listed only when it was said unasked; an answer to a call there is no talk of its own.
+const volunteered = `(c.type = 'group' and r.agent_group_revision is null and ${unaskedSql("r")})`;
 const talks = `
   select max(m.created_at) as at, 't.' || c.id as key,
          jsonb_build_object('kind', 'talk', 'room', case when f.id is null then 'group' else 'friend' end,
            'where', case when f.id is null then ${visible.room} else ${visible.name()} end, 'count', count(*),
-           'unasked', count(*) filter (where case when f.id is not null then r.opener in ('hello', 'start')
-                                                  when ${volunteered} then true
-                                                  else r.group_cause ->> 'why' in ('adds', 'opening', 'start') end)) as fact, c.id as place
+           'unasked', count(*) filter (where ${unaskedSql("r")})) as fact, c.id as place
     from scope s join messages m on m.sender_id = s.agent and m.created_at > s.since and m.created_at < s.until
     join agent_runs r on ${postingRun("m", "r")} and m.client_txn = r.id::text
     join conversations c on c.id = m.conversation_id
@@ -135,9 +135,22 @@ const memory = `
    where h.status = 'applied' and coalesce(h.resolved_at, h.created_at) > s.since and coalesce(h.resolved_at, h.created_at) < s.until
      and op ->> 'kind' in ('owner', 'self') and op ->> 'op' in ('add', 'replace', 'remove', 'lock', 'unlock', 'merge', 'split')`;
 
+// What a timer made (agents/timers): its answers, counted per timer and room within the interval, by the run that posted each. The
+// Agent's note of the timer (`what`) names it; never the owner's sentence.
+const timed = `
+  select max(m.created_at) as at, 'd.' || tm.id || '.' || c.id as key,
+         jsonb_build_object('kind', 'timed', 'what', tm.what, 'room', case when c.id = s.own then 'own' else c.type end,
+                            'where', ${visible.room}, 'count', count(*)) as fact, c.id as place
+    from scope s join messages m on m.sender_id = s.agent and m.created_at > s.since and m.created_at < s.until
+    join agent_runs r on ${postingRun("m", "r")} and m.client_txn = r.id::text
+    join agent_timers tm on tm.id = (r.timed ->> 'id')::uuid and tm.agent_id = s.agent
+    join conversations c on c.id = m.conversation_id
+   where m.kind = 'text' and r.triggered_by = 'timed'
+   group by tm.id, c.id, s.own, s.owner`;
+
 // Every projection also names the conversation it happened in (`place`): the whole list is the owner's, one room's part is that room's
 // (`activityHere`). It is a column beside the fact, never a field of one.
-const queries = { errand: errands, talk: talks, group: groups, made, memory };
+const queries = { errand: errands, talk: talks, group: groups, made, memory, timed };
 export type ActivityKind = keyof typeof queries;
 export interface ActivityRow {
   at: string;

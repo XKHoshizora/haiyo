@@ -8,10 +8,7 @@ import { agentSeenSql, handleOf } from "./store.ts";
 // principal to a viewer adds ONE optional field, `remark`, the viewer's own for that principal (absent: none), beside `displayName`, which
 // stays the principal's own name: so a client shows `remark ?? displayName` and still has the real one, and nobody else's answer carries
 // it. Slice 2: in the owner's OWN conversation with their Agent it is also a name the errand's recipient is read by, a name a search's `from` matches, and a short passage of the reply (`remarksGiven`); no other run is given it. Its text is never
-// logged. A run that talks to someone else is given the owner's words — and the Agent's replies to them, which may repeat one — with each
-// 备注名 read as the real name (`saidOutward`, `outwardTexts`): an errand's instructions, its opening's history and tool, the notes its card
-// lists (errands/loaders.ts, store.ts, agents/tools/own-words.ts), and what a told reply tells from the owner's own conversation
-// (agents/tools/elsewhere.ts `toldHits`).
+// logged.
 
 /**
  * Whether `contact_remarks` is there: asked first, in the caller's snapshot, as one cheap statement — a statement that names a missing table
@@ -77,44 +74,17 @@ export const remarksSaidSql = (): string => `(select coalesce(jsonb_agg(jsonb_bu
  * 备注名 inside another); a 备注名 two are called by is the recipient's when it is theirs, and otherwise left as typed (whom it means is
  * not known here: the owner's word, not a wrong name). With none in it, `text`.
  */
-export const saidOutward = (e: string, text: string): string => saidOutwardBy(`${e}.owner_id`, `${e}.target_id`, text);
-
-/**
- * `saidOutward` by its parts (SQL expressions): the 备注名 of `owner` in `text`, the one two are called by read as `recipient`'s when it
- * is theirs (null: none preferred — such a one is left as typed).
- */
-export const saidOutwardBy = (owner: string, recipient: string, text: string): string =>
+export const saidOutward = (e: string, text: string): string =>
   `(select coalesce((with recursive r as (
                        select g.remark, g.name, row_number() over (order by char_length(g.remark) desc, g.remark collate "C") as n
-                         from (select cr.remark, (array_agg(rp.display_name order by (cr.target_id = ${recipient}) desc))[1] as name
+                         from (select cr.remark, (array_agg(rp.display_name order by (cr.target_id = ${e}.target_id) desc))[1] as name
                                  from contact_remarks cr join principals rp on rp.id = cr.target_id
-                                where cr.owner_id = ${owner} and position(cr.remark in s.t) > 0
+                                where cr.owner_id = ${e}.owner_id and position(cr.remark in s.t) > 0
                                 group by cr.remark
-                               having count(*) = 1 or bool_or(cr.target_id = ${recipient})) g),
+                               having count(*) = 1 or bool_or(cr.target_id = ${e}.target_id)) g),
                      f(n, t) as (select 0::bigint, s.t union all select r.n, replace(f.t, r.remark, r.name) from f join r on r.n = f.n + 1)
                      select f.t from f order by f.n desc limit 1), s.t)
       from (select ${text} as t) s)`;
-
-/**
- * `texts` as a run that talks to someone else is given them (`saidOutwardBy`), in order, for a text read in TypeScript before it is shown:
- * each 备注名 of `ownerId`'s read as the real name — where two are called so, the recipient's of the errand `errandId` names (or of the
- * errand run `runId` serves), else left as typed (`null`: no errand). One statement; none for no text.
- */
-export async function outwardTexts(q: Queryable, ownerId: string, of: { errandId: string } | { runId: string } | null, texts: readonly string[]): Promise<string[]> {
-  if (texts.length === 0) return [];
-  // (Always `$2`, a null for no errand: a parameter the statement does not name has no type Postgres can tell.)
-  const recipient =
-    of === null
-      ? "$2::uuid"
-      : "errandId" in of
-        ? "(select re.target_id from errands re where re.id = $2::uuid)"
-        : "(select re.target_id from agent_runs rr join errands re on re.id = rr.errand_id where rr.id = $2::uuid)";
-  const { rows } = await q.query<{ t: string | null }>(
-    `select ${saidOutwardBy("$1::uuid", recipient, "x.t")} as t from unnest($3::text[]) with ordinality as x (t, n) order by x.n`,
-    [ownerId, of === null ? null : "errandId" in of ? of.errandId : of.runId, [...texts]],
-  );
-  return texts.map((t, i) => rows[i]?.t ?? t);
-}
 
 /** SQL: the 备注名 `viewer` (a SQL expression: an id with its cast) gave principal `p` (a `principals` alias), or null. */
 export const remarkSql = (p: string, viewer: string): string =>

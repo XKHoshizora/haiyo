@@ -303,6 +303,12 @@ describe("a call no act covers is KEPT: a call row, the owner told at once, the 
       expect(await refusalsOf(t, w.x.id)).toEqual([]);
     });
     // After commit: the notice's own transaction stores it, then exactly that notice (of X's inbox) is pushed.
+    // The call itself, committed as a send commits it (the test's transaction above rolled back): a notice is decided only while a call of
+    // that sender still waits there (the re-review of 2026-12-16).
+    await db.tx(async (t) => {
+      await lockConversation(t, w.g);
+      await leaveWaiting(t, callOf(w, { seqs: [await say(t, w.g, w.mia.id, "在吗")], caller: others(w.mia) }), log);
+    });
     actOnTriggered(triggered!, { ...after, pushAfterCommit: seam.pushAfterCommit });
     for (let i = 0; i < 200 && pushed.length === 0; i++) await sleep(20);
     const stored = (await db.query<{ id: string; text: string }>("select id, text from external_waiting_notices where agent_id = $1", [w.x.id])).rows;
@@ -383,6 +389,12 @@ describe("calls, the list's groups, overflow, the fuse, the minute, the owner's 
       due = later.triggered.waiting;
     });
     // After commit (the test's transaction rolled back: nothing of mia's is stored for X), its own transaction stores it and pushes it.
+    // The call itself, committed as a send commits it (the test's transaction above rolled back): a notice is decided only while a call of
+    // that sender still waits there (the re-review of 2026-12-16).
+    await db.tx(async (t) => {
+      await lockConversation(t, w.g);
+      await leaveWaiting(t, callOf(w, { seqs: [await say(t, w.g, w.mia.id, "在吗")], caller: others(w.mia) }), log);
+    });
     await seam.pushAfterCommit(due!);
     expect(pushed).toEqual([{ ownerId: w.owner.id, agentId: w.x.id, noticeId: expect.any(String) }]);
   });
@@ -1606,6 +1618,68 @@ describe("a 留言 nobody can answer any more is ended where that happens: nothi
       await stopPersonWork(t, w.owner.id);
       await t.query("update principals set disabled_at = null where id = $1", [w.owner.id]);
       expect(await open(t, w)).toEqual(nothing);
+    });
+  });
+});
+
+describe("the review of 2026-12-16: nothing left behind, also in a group and for what an earlier departure left", () => {
+  const openCalls = async (t: Tx, w: World) => (await callsOf(t, w.x.id)).filter((c) => c.state === "waiting" || (c.state === "released" && c.run === null)).map((c) => c.seq);
+
+  it("a person who blocks the Agent withdraws their own 留言 in a group; another caller's stays", async () => {
+    const w = await world();
+    await withExt(async (t) => {
+      await miaCalls(t, w, "米娅的");
+      const neds = await miaCalls(t, w, "内德的", w.ned);
+      await blockPrincipal(t, w.mia.id, w.x.id);
+      expect(await openCalls(t, w)).toEqual([neds.seq]);
+    });
+  });
+
+  it("a 留言 an earlier departure left waiting is off the list and the envelope at once, and the sweep sets it aside", async () => {
+    const w = await world();
+    await withExt(async (t) => {
+      const a = await miaCalls(t, w);
+      // A departure that ended nothing (as before 2026-12-16): only the Agent's stay ends.
+      await t.query(
+        "update memberships set left_seq = (select seq from conversations where id = $1) where conversation_id = $1 and principal_id = $2 and left_seq is null",
+        [w.g, w.x.id],
+      );
+      expect(await listWaiting(t, w.owner.id, w.x.id)).toEqual([]);
+      expect(await waitingForEnvelope(t, w.x.id)).toEqual([]);
+      await expireWaiting(t);
+      expect(await openCalls(t, w)).toEqual([]);
+      expect(await receiptsFor(t, w.mia.id, w.g)).toEqual([{ seq: a.seq, agentId: w.x.id, state: "waiting", text: WAITING_COPY.receipt("外接助手", "主人甲") }]);
+    });
+  });
+});
+
+describe("the re-review of 2026-12-16: a release and a notice check what holds now", () => {
+  it("a block that stands when 让它处理 is pressed — made before this check existed, with no ending — refuses that call: no run, it is set aside", async () => {
+    const w = await world();
+    await withExt(async (t) => {
+      const a = await miaCalls(t, w);
+      // A block written straight into the table: nothing ended the call when it was made.
+      await t.query("insert into blocks (blocker_id, blocked_id) values ($1, $2)", [w.mia.id, w.x.id]);
+      const before = await runsOfX(t, w);
+      expect(await release(t, w, SUBSCRIPTION, [a.id])).toEqual({ calls: [{ id: a.id, outcome: "gone", runId: null }], queued: [] });
+      expect(await runsOfX(t, w)).toBe(before);
+      expect((await callsOf(t, w.x.id)).map((c) => c.state)).toEqual(["dismissed"]);
+    });
+  });
+
+  it.each(["the Agent left", "the call no longer waits"] as const)("a notice decided after %s is not stored: the group's name is not read for it", async (what) => {
+    const w = await world();
+    await withExt(async (t) => {
+      const seq = await say(t, w.g, w.mia.id, "在吗");
+      const kept = await leaveWaiting(t, callOf(w, { seqs: [seq], caller: others(w.mia) }), log);
+      expect(kept.outcome).toBe("kept");
+      if (kept.outcome !== "kept") return;
+      if (what === "the Agent left") {
+        await t.query("update memberships set left_seq = (select seq from conversations where id = $1) where conversation_id = $1 and principal_id = $2 and left_seq is null", [w.g, w.x.id]);
+      } else await dismiss(t, w, [(await callAt(t, w, seq)).id]);
+      await t.query("update conversations set title = '改过名的群' where id = $1", [w.g]);
+      expect(await storeNotices(t, kept.notices)).toEqual([]);
+      expect(await noticesOf(t, w.x.id)).toEqual([]);
     });
   });
 });

@@ -1,4 +1,3 @@
-import { ledgerForMoney } from "../images/settings.ts";
 import { lockAccount, MICRO_PER_POINT, nextSiteMidnight, siteDayStart } from "../accounts/store.ts";
 import type { EndedRuns } from "../agents/group-leave.ts";
 import { lockAgent, lockAgents } from "../agents/store.ts";
@@ -8,9 +7,7 @@ import type { Queryable, Tx } from "../db.ts";
 import { AppError } from "../errors.ts";
 import { classOfCall } from "../metering/admit.ts";
 import { chainsCountSql, countsNominalSql, othersLimitOf, OWN_KEY_NOMINAL_MICRO } from "../metering/others.ts";
-import { room, somethingLeft, type PayClass } from "../metering/pool.ts";
-import { maxCostMicro } from "../metering/prices.ts";
-import { lockPots, readParts } from "../metering/wallet.ts";
+import { lockPots } from "../metering/wallet.ts";
 import { resolveModel, type Resolved } from "../models/resolve.ts";
 import { BUILT, type Built } from "./basis.ts";
 import { bumpCard, m2Wire, summaryState, type TargetLineCode } from "./deliver.ts";
@@ -141,78 +138,17 @@ export async function askerAdmissible(
   const report = o.kind === "report";
   // Milestone 2 (S5, §5; O1: no count caps as product rules): a thread runs to its far fuse (20 answers a side), so no count of answers
   // refuses anything (`askerTurnsPerDay` was removed by I3's flip) — B's answer threshold is the share alone.
-  const n = await othersLimitOf(t, config, errand.targetOwnerId);
+  const n = await othersLimitOf(t, config, errand.targetOwnerId, now);
   // ⌊N × askerShare⌋ points, in micro-points.
   const shareMicro = ((n * ppm(E.askerShare)) / (PPM * MICRO_PER_POINT)) * MICRO_PER_POINT;
   const over = report ? used.micro >= shareMicro : used.micro * PPM >= ppm(E.askerTurnShare) * shareMicro;
   return over ? "asker_share" : "ok";
 }
 
-// ---------- Milestone 2 (S5, §5): A's spending — X's step only while A's pots cover it and one final page.
-
-/**
- * Whether A's pots cover X's step (§5, "A's spending"): checked at the step's admission, under A's account lock (`lockPots`; the caller —
- * the admission of X's `step` or `extension` run, R lane — holds the run's row; lock order: the run's row, then the account), against the
- * step's hold `o.stepHoldMicro` (what admission will hold for it: `maxCostMicro` of its input bound, plus its last call's room) plus ONE
- * final page's hold on the same model: its input what a page can carry (`pageInputTokens`: the step's own held input — the persona, D5's
- * set and its frame are in it —, a whole page of the thread, the running summary and the report's frame; never more than the model's context
- * leaves beside the page's output) and its output `reportOutputTokens` (at most the model's own). The pots
- * are read by the model's class (admission's `classOfCall` rule: a free-tier model the free allowance then the balance, a paid-tier one
- * the balance alone), beside everything A's other running runs hold (`readParts`, the run `o.runId` aside): `ok` while the step and the
- * page fit in that room (pool.ts `room`), else `points_self` — the caller (agents/port-impl.ts `begin`, the admission of X's step or
- * extension: `stepHook`) then stops the thread with it (the base ending with `STOPS.points`' cause and line: A reads `points_self`, B `peer_stopped`). A check, not a reservation: A's own chat can still spend the rest, and X's final is then refused
- * (`no_summary`, 「让 {X} 总结一下」). On A's own provider key nothing is debited and nothing is checked → `ok`. As shipped (steps not built,
- * `o.built` absent: the constants) → `ok` with not one statement.
- */
-/** Bytes a token of a running summary is held at (a hold counts a byte a token, tokens.ts `holdTokens`; a CJK character is 3 bytes). */
-const SUMMARY_BYTES_PER_TOKEN = 8;
-/** Bytes of a report's own frame (its instructions and labels) beyond a step's. */
-const PAGE_FRAME_BYTES = 2000;
-
-/**
- * The input a final page is held at, as far as a step can tell (2026-12-05: the bound was the model's WHOLE context, so a paid model
- * asked for some 300 points of balance before a second exchange). A page's request is the persona, D5's set, the running summary carried
- * in and one page of the thread (`stepThreadWeight`, 3 bytes a weight) in a report's frame; the step's own held input `stepHeld` already
- * holds the persona, the set and a frame, so: that, a whole page, a summary (`reportOutputTokens`) and a frame's difference — capped by
- * what one call of the model carries beside the page's output (tokens.ts `holdTokens` caps every hold there). An estimate from above in
- * the ordinary case, not a reservation: a final that still does not fit its owner's points is refused with its own line (`no_summary`).
- */
-export function pageInputTokens(config: Pick<Config, "errands">, stepHeld: number, contextTokens: number, output: number): number {
-  const page = stepHeld + 3 * config.errands.stepThreadWeight + SUMMARY_BYTES_PER_TOKEN * config.errands.reportOutputTokens + PAGE_FRAME_BYTES;
-  return Math.max(0, Math.min(page, contextTokens - output));
-}
-
-export async function stepCovered(
-  t: Tx,
-  config: Pick<Config, "errands" | "freeDailyMicro" | "siteTimezone"> & Partial<Pick<Config, "images">>,
-  o: {
-    ownerId: string;
-    runId: string | null;
-    resolved: Pick<Resolved, "source" | "tier" | "price" | "call" | "contextTokens">;
-    stepHoldMicro: bigint;
-    /** The input tokens the step's hold was worked out from (agents/port-impl.ts `begin`: `held`). */
-    stepHeldTokens: number;
-    now: Date;
-    built?: Built;
-  },
-): Promise<"ok" | "points_self"> {
-  if (!stepsBuilt(o.built) || o.resolved.source === "provider") return "ok";
-  const cls: PayClass = o.resolved.tier === "free" ? "AB" : "B";
-  const { pots } = await lockPots(t, config, o.ownerId, o.now);
-  // (I3 steps 5–6 review #5: admission's own class rule first — nothing left of what the model's class may use is refused there,
-  // `no_quota`, whatever the step and the page cost: a zero-priced site model's cost nothing, so the room below would say ok.)
-  if (!somethingLeft(pots, cls)) return "points_self";
-  const parts = await readParts(t, o.ownerId, o.runId, ledgerForMoney(config));
-  const output = Math.min(o.resolved.call.maxOutputTokens, config.errands.reportOutputTokens);
-  const input = pageInputTokens(config, o.stepHeldTokens, o.resolved.contextTokens, output);
-  const page = maxCostMicro({ price: o.resolved.price, call: { ...o.resolved.call, maxOutputTokens: output } }, input);
-  return o.stepHoldMicro + page <= room(pots, parts, cls) ? "ok" : "points_self";
-}
-
 // ---------- Milestone 2 (S5; §4's table "What each owner reads, by cause"): a limit that stops the thread says so to each owner.
 
 /**
- * The limits that stop an open thread (§4, §5): `points` A's own points (X's step not covered: `stepCovered`); `share` A's share of B's
+ * The limits that stop an open thread (§4, §5): `points` A's own points (nothing left to admit X's step with: agents/port-impl.ts `begin`); `share` A's share of B's
  * others' points (Y's answer refused `asker_share`); `others_limit` B's N (Y's answer refused by admission's `OthersLimit`); `privacy` a
  * privacy check that cannot run (the judge's daily number: `reveals` not counted).
  */

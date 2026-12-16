@@ -20,7 +20,7 @@ import { quietLabel, startOption, type StartDeps } from "./start.ts";
  *    therefore held against all the Agents' shares TOGETHER (somebody, as against nobody) and the highest one opens.
  *  - A stop in words was judged when it was said (groups.ts `decideGroup`): such a group has no due time until a person writes again.
  *  - An opener nobody took up does not begin the waits afresh (`groupPosted`), so the next comes later, and from somebody else.
- *  - Nobody's line asks the question: it is optional (judge.ts `reserveGroupStart`), counted on no owner and within half the site's day.
+ *  - Nobody's line asks the question: it is the optional one (judge.ts `reserveGroupStart`), on no owner, within the optional share.
  *  - An opener keeps the answer it was chosen with (`p`) and is held to the setting of the moment until it posts (groups.ts `groupSpeaks`).
  *
  * `FRIENDS.groupStart`: `observe` (as shipped) asks and counts and never opens; `on` opens, and cannot be set without a measured

@@ -1,5 +1,5 @@
 import sharp from "sharp";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { siteDay } from "../src/accounts/store.ts";
 import { lockAgent } from "../src/agents/store.ts";
 import { RunNotRunning } from "../src/agents/runtime/port.ts";
@@ -283,7 +283,9 @@ describe("no picture: the record is closed, the reservation released, nothing le
       expect(await drawPicture(pictures(engine).p, request(w))).toEqual({ kind: "not_made" });
       expect(await recordOf(w)).toMatchObject({ state: "unknown", attachmentId: null });
       expect(await attachmentsOf(w)).toEqual([]);
-      expect(await pending()).toBe(0);
+      // The vendor's original is discarded once its own write has returned, and nothing waits for that (pipeline.ts `dropOriginal`):
+      // the call may answer first, so its hold is waited for here rather than read at once.
+      await vi.waitFor(async () => expect(await pending()).toBe(0), { timeout: 5000, interval: 50 });
     }
   });
 
@@ -440,7 +442,7 @@ describe("nothing is reserved and the vendor is not asked", () => {
     // (Today by the pipeline's clock, this process's — not the database host's, which runs ahead: a day apart around midnight.)
     await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, $2::date, 10000000)", [w.owner.id, siteDay(new Date(), app.deps.config.siteTimezone)]);
     const { engine, calls } = fakeEngine({ kind: "made", bytes: await plainPng(8, 8) });
-    expect(await drawPicture(pictures(engine).p, request(w))).toEqual({ kind: "no_points", freeLeftMicro: 0n, balanceMicro: 0n });
+    expect(await drawPicture(pictures(engine).p, request(w))).toEqual({ kind: "no_points", freeLeftMicro: 0n, balanceMicro: 0n, quoteMicro: 6_000_000n });
     expect(calls).toHaveLength(0);
     expect(await recordOf(w)).toBeNull();
   });

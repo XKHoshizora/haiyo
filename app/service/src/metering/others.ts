@@ -1,13 +1,15 @@
-import { lockAccount, MICRO_PER_POINT, nextSiteMidnight, siteDayStart } from "../accounts/store.ts";
+import { lockAccount, MICRO_PER_POINT, nextSiteMidnight, siteDay, siteDayStart } from "../accounts/store.ts";
 import type { Config, ReasoningLevel, SiteModel } from "../config.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { callLevel, outputLimit, siteLevels } from "../models/resolve.ts";
+import { searchRoom, siteNumber } from "../site-numbers.ts";
 import { costMicro } from "./prices.ts";
 
 /**
  * Others' use of an owner's Agents (README "Agent social", One number): ONE number per owner, N — the most points a site day that
  * what people other than the owner cause on all of the owner's Agents may use, in both lanes they cause (`others`: someone else
- * called; `proactive`: nobody did) — the account's own (`accounts.others_points_micro`), else `OTHERS.pointsPerDay` (300).
+ * called; `proactive`: nobody did) — the account's own (`accounts.others_points_micro`), else the site's of that day (src/site-numbers.ts
+ * `othersDaily`: the back office's 每日额度, else `OTHERS.pointsPerDay`, 300).
  *
  * One measure, "others' use today" (`othersUseToday`), read by admission, by every refusal at a call and by the owner's page: the
  * wallet charges settled today for replies of those lanes (their model points and their web searches alike), plus a nominal
@@ -76,13 +78,20 @@ export const chainCountSql = (nominal: string, cost: string): string => `greates
 export const chainsCountSql = (rows: string, nominal: string): string =>
   `(select coalesce(sum(${chainCountSql(nominal, "k.cost")}), 0) from (select j.chain, coalesce(sum(j.cost), 0) as cost from (${rows}) j group by j.chain) k)`;
 
-/** N from the account's own number (`accounts.others_points_micro`, as text; null: none set), else the configuration's. */
-const limitFrom = (config: Pick<Config, "others">, own: string | null): bigint => (own === null ? BigInt(config.others.pointsPerDay) * MICRO_PER_POINT : BigInt(own));
+/** What `othersLimitOf` and its kin read of the configuration: the site's number (每日额度) of the day it counts in. */
+type LimitConfig = Pick<Config, "others" | "siteTimezone"> & Partial<Pick<Config, "siteNumbers">>;
 
-/** The owner's N in micro-points: the account's own, else the configuration's. */
-export async function othersLimitOf(q: Queryable, config: Pick<Config, "others">, ownerId: string): Promise<bigint> {
+/**
+ * N from the account's own number (`accounts.others_points_micro`, as text; null: none set), else the site's of the site day `now` is in
+ * (`siteNumber` `othersDaily`: the back office's, else `OTHERS.pointsPerDay`).
+ */
+const limitFrom = (config: LimitConfig, own: string | null, now: Date): bigint =>
+  own === null ? siteNumber(config, "othersDaily", siteDay(now, config.siteTimezone)) : BigInt(own);
+
+/** The owner's N in micro-points on the site day `now` is in: the account's own, else the site's. */
+export async function othersLimitOf(q: Queryable, config: LimitConfig, ownerId: string, now: Date): Promise<bigint> {
   const { rows } = await q.query<{ points: string | null }>("select others_points_micro::text as points from accounts where principal_id = $1", [ownerId]);
-  return limitFrom(config, rows[0]?.points ?? null);
+  return limitFrom(config, rows[0]?.points ?? null, now);
 }
 
 /**
@@ -126,7 +135,7 @@ export const LAUNCH_BUDGET_SHARE_DIVISOR = 4n;
  * the wallet, so `othersAdmission` does not see it).
  */
 export async function othersBudgetMicro(q: Queryable, config: Pick<Config, "others" | "siteTimezone">, ownerId: string, now: Date): Promise<bigint> {
-  const limit = await othersLimitOf(q, config, ownerId);
+  const limit = await othersLimitOf(q, config, ownerId, now);
   const left = limit - (await othersUseToday(q, config, ownerId, now));
   const open = (left > 0n ? left : 0n) + OWN_KEY_NOMINAL_MICRO;
   const quarter = limit / LAUNCH_BUDGET_SHARE_DIVISOR;
@@ -136,7 +145,7 @@ export async function othersBudgetMicro(q: Queryable, config: Pick<Config, "othe
 
 /** Whether others' use today has reached the owner's N (no lock: what a call is refused by before any run exists). */
 export async function othersReached(q: Queryable, config: Pick<Config, "others" | "siteTimezone">, ownerId: string, now: Date): Promise<boolean> {
-  return (await othersUseToday(q, config, ownerId, now)) >= (await othersLimitOf(q, config, ownerId));
+  return (await othersUseToday(q, config, ownerId, now)) >= (await othersLimitOf(q, config, ownerId, now));
 }
 
 /**
@@ -172,7 +181,7 @@ async function othersInFlight(
     [ownerId, OTHERS_LANES, runId],
   );
   const row = rows[0]!;
-  return { used, held: BigInt(row.held), ids: row.ids, limit: limitFrom(config, row.points) };
+  return { used, held: BigInt(row.held), ids: row.ids, limit: limitFrom(config, row.points, now) };
 }
 
 /**
@@ -218,17 +227,17 @@ export async function othersRoomFor(
 
 /** A reply refused at admission because others' use today has reached its owner's N. */
 export class OthersLimit extends Error {
-  constructor() {
+  /** `at`: the moment admission decided it — the site day the owner's notice of it belongs to (agents/runs.ts `othersReachedNotice`). */
+  constructor(readonly at: Date = new Date()) {
     super("others' use of the owner's Agents has reached its daily number");
     this.name = "OthersLimit";
   }
 }
 
-// ---------- Agent friends (design 2026-12-07, step A §5): the friend share of N, with what is in flight reserved.
+// ---------- Agent friends (design 2026-12-07, step A §5): the friend share of N.
 //
-// Friend chats happen while their owners are away, so — unlike every other reply for others, which is admitted while SETTLED use is
-// below N and may overshoot by what is in flight — a friend chat's turn is admitted only while the share covers what is settled PLUS what
-// is reserved (the controller's decision, 2026-12-07). The share is an internal split of the one number: nothing ever shows it.
+// An internal split of the one number: nothing ever shows it. Counted as N itself is, by what is spent (owner's ruling 2026-12-12; until
+// 2026-12-16 a turn was held to the most it might cost, and a chat rested for the day with points of its share left).
 
 /** THE turns that take the same active place: a pair by its friendship and a group by the revision of its conversation.
  * A turn keeps its place even when the owner pays directly. Only the money below needs to distinguish the two cases. */
@@ -238,9 +247,9 @@ export const FRIEND_TURN_SQL = "(r.friendship_id is not null or r.agent_group_re
 // who pays. Admission puts an answer to the speaker's own owner in the owner's lane before taking the hold.
 const FRIEND_COST_SQL = "(r.friendship_id is not null or (r.agent_group_revision is not null and r.lane <> 'own'))";
 
-/** The friend share of the owner's N, in micro-points: `FRIENDS.share` of it as it is now (rounded down). */
-export async function friendShareOf(q: Queryable, config: Pick<Config, "others" | "friends">, ownerId: string): Promise<bigint> {
-  const n = await othersLimitOf(q, config, ownerId);
+/** The friend share of the owner's N on the site day `now` is in, in micro-points: `FRIENDS.share` of it as it is now (rounded down). */
+export async function friendShareOf(q: Queryable, config: Pick<Config, "others" | "friends" | "siteTimezone"> & Partial<Pick<Config, "siteNumbers">>, ownerId: string, now: Date): Promise<bigint> {
+  const n = await othersLimitOf(q, config, ownerId, now);
   return (n * BigInt(Math.round(config.friends.share * 1_000_000))) / 1_000_000n;
 }
 
@@ -265,49 +274,43 @@ export async function friendUseToday(q: Queryable, config: Pick<Config, "siteTim
 
 /**
  * Whether the owner's friend chats are spent for today, as far as settled use says (no lock, nothing reserved: what CONTINUE's options,
- * START's lease and a waiting turn are held to before any run exists — admission decides, `friendAdmissible`): the friend share is used
- * up, or the whole number is.
+ * START's lease and a waiting turn are held to before any run exists, and what admission decides by, `friendAdmissible`): the friend share
+ * is used up, or the whole number is.
  */
 export async function friendSpent(q: Queryable, config: Pick<Config, "others" | "friends" | "siteTimezone">, ownerId: string, now: Date): Promise<boolean> {
-  if ((await friendUseToday(q, config, ownerId, now)) >= (await friendShareOf(q, config, ownerId))) return true;
+  if ((await friendUseToday(q, config, ownerId, now)) >= (await friendShareOf(q, config, ownerId, now))) return true;
   return othersReached(q, config, ownerId, now);
 }
 
 /**
- * THE admission rule of a turn paid by the friend share (a pair or an Agent group), under the owner's account lock
- * (taken here: a no-op when the caller holds it): admitted only while
- *   settled friend-chat use today + the holds of the owner's OTHER friend-chat runs in flight + this turn's hold ≤ the friend share, and
- *   settled others' use today (every lane others cause) + the holds of every reply others caused in flight (a visitor's too) + this
- *   turn's hold ≤ N.
- * `holdMicro`: what admission is about to hold for it (the wallet's own `hold_micro`: the most its call can cost); a turn on the
- * owner's own provider key counts `OWN_KEY_NOMINAL_MICRO` instead at admission (`provider`). After admission that nominal
- * is already in today's use. A search or a later round passes only the whole proposed hold, including earlier searches,
- * even on a provider. Counting just the increase would lose the rest: the query excludes this run. A run in flight whose
- * hold is not written yet (claimed, not admitted) reserves nothing: one friend-chat run of an owner is active at a time
- * (agents/friends/turns.ts), and each admission reads what the one before it wrote under this same lock.
+ * THE admission rule of a turn paid by the friend share (a pair or an Agent group), under the owner's account lock (taken here: a no-op
+ * when the caller holds it): admitted while friend chats' use today is below the share and others' use below the whole number — by what is
+ * SPENT (`friendSpent`), never by what the turn might cost, as every reply for others is (owner's ruling 2026-12-12: whatever is left
+ * admits one more, which may pass it once). One friend-chat run of an owner is active at a time (agents/friends/turns.ts), so nothing
+ * else of the share is in flight beside it. What the owner's other replies for others hold is read by admission itself right after: the
+ * turn waits for them (`othersAdmission`), and is not told its day is spent.
  */
-export async function friendAdmissible(
-  t: Tx,
+export async function friendAdmissible(t: Tx, config: Pick<Config, "others" | "friends" | "siteTimezone">, ownerId: string, now: Date): Promise<boolean> {
+  await lockAccount(t, ownerId);
+  return !(await friendSpent(t, config, ownerId, now));
+}
+
+/**
+ * Whether the friend share and the whole number leave room for more of the turn `runId` (an Agent group's that may search): what
+ * `othersRoomFor` is to every other reply for others, asked between two of its rounds and before each of its searches. `spend` is what it
+ * has already spent, never what the next call or search may cost. A turn on the owner's own provider key has its nominal in today's use
+ * since its admission: its `spend` is its searches alone. Under the owner's account lock, the caller's.
+ */
+export async function friendRoomFor(
+  t: Queryable,
   config: Pick<Config, "others" | "friends" | "siteTimezone">,
-  turn: { ownerId: string; runId: string; holdMicro: bigint; provider?: boolean },
+  ownerId: string,
+  runId: string,
+  spend: bigint,
   now: Date,
 ): Promise<boolean> {
-  await lockAccount(t, turn.ownerId);
-  // What is in flight: the friend chats' holds (the share's), and the holds of every reply others caused (N's: a visitor's reply running
-  // with the last of N leaves none of it to a friend chat — review #8).
-  // A provider holds nothing for the model. Its searches are ordinary promises against the wallet,
-  // just as on a site model. Until settlement those promises are visible only here, in the hold.
-  const held = await t.query<{ friends: string; others: string }>(
-    `select coalesce(sum(r.hold_micro) filter (where ${FRIEND_COST_SQL}), 0)::text as friends,
-            coalesce(sum(r.hold_micro), 0)::text as others
-       from agent_runs r
-      where r.owner_id = $1 and r.status = 'running' and r.id <> $2
-        and (${FRIEND_COST_SQL} or (r.purpose = 'reply' and r.lane = any($3::text[])))`,
-    [turn.ownerId, turn.runId, OTHERS_LANES],
-  );
-  const own = turn.provider === true ? OWN_KEY_NOMINAL_MICRO : turn.holdMicro;
-  if ((await friendUseToday(t, config, turn.ownerId, now)) + BigInt(held.rows[0]!.friends) + own > (await friendShareOf(t, config, turn.ownerId))) return false;
-  return (await othersUseToday(t, config, turn.ownerId, now)) + BigInt(held.rows[0]!.others) + own <= (await othersLimitOf(t, config, turn.ownerId));
+  if ((await friendUseToday(t, config, ownerId, now)) + spend >= (await friendShareOf(t, config, ownerId, now))) return false;
+  return othersRoomFor(t, config, ownerId, runId, spend, now);
 }
 
 /** A friend chat's turn refused at admission: the friend share (or the whole number) does not cover it. */
@@ -416,12 +419,13 @@ export const othersWanted = (agent: { othersReasoning: ReasoningLevel; proactive
  * The most one reply to somebody other than the owner can cost on site model `site` at `level` (its effective level there): what the
  * owner's page says under each of the two level selects. One call at its most — the whole context beside the level's output limit in,
  * that limit out, at the model's prices — when it may not be offered tools. Offered them, what its rounds may spend as port-impl.ts
- * `extend` holds them — no round after its first is started that could take it past `TOOLS.maxPoints`, its web searches included
- * (tools/web/hold.ts), so its rounds come to at most that bound, or to its first call when that alone is more — and one last call
- * at its most, which a reply that has started always makes. Shown, never reserved: no reply is held to it.
+ * `extend` holds them — no round after its first is started that could take it past `TOOLS.maxPoints`, its web searches counted at no
+ * more than the deployment's price each, so its rounds come to at most that bound, or to its first call when that alone is more —, the
+ * searches it may make (site-numbers.ts `searchRoom`) at what one costs now, and one last call at its most, which a reply that has
+ * started always makes. Shown, never reserved: no reply is held to it.
  */
 export function othersReplyCeilingMicro(
-  config: Pick<Config, "reasoningAllowanceTokens" | "tools">,
+  config: Pick<Config, "reasoningAllowanceTokens" | "tools"> & Partial<Pick<Config, "siteNumbers">>,
   site: Pick<SiteModel, "protocol" | "reasoning" | "refusedEfforts" | "maxOutputTokens" | "contextTokens" | "inputMicroPerToken" | "outputMicroPerToken" | "tools">,
   level: ReasoningLevel,
 ): bigint {
@@ -430,5 +434,9 @@ export function othersReplyCeilingMicro(
   const call = costMicro(site, Math.max(0, site.contextTokens - out), out);
   if (!(config.tools.enabled && site.tools)) return call;
   const bound = BigInt(config.tools.maxPoints) * MICRO_PER_POINT;
-  return (call > bound ? call : bound) + call;
+  // Its searches, while the site searches: as many as a reply may make (site-numbers.ts `searchRoom`, within `TOOLS.web.perReply`), each
+  // at the price now — the price is what they cost, never a ceiling.
+  const room = Math.min(searchRoom(config), config.tools.web.perReply);
+  const searches = config.tools.web.enabled ? BigInt(room) * siteNumber(config, "searchPrice") : 0n;
+  return (call > bound ? call : bound) + searches + call;
 }

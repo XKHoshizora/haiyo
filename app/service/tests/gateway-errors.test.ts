@@ -398,7 +398,7 @@ describe("an answer cut off at the output limit having only thought: thinking_ex
     const { events, error } = await run(gateway.stream(call(protocol, { reasoning: "high" })));
     expect(events.map((e) => e.type)).toEqual(["reasoning", "reasoning"]);
     expectModelError(error, "thinking_exhausted");
-    expect((error as ModelError).usage).toEqual({ inputTokens: 11, outputTokens: 19 });
+    expect((error as ModelError).usage).toMatchObject({ inputTokens: 11, outputTokens: 19 });
     expect((error as ModelError).status).toBe(502);
   });
 
@@ -407,7 +407,7 @@ describe("an answer cut off at the output limit having only thought: thinking_ex
     const { events, error } = await run(gateway.stream(call(protocol, { reasoning: "high" })));
     expect(events).toEqual([]);
     expectModelError(error, "thinking_exhausted");
-    expect((error as ModelError).usage).toEqual({ inputTokens: 11, outputTokens: 19 });
+    expect((error as ModelError).usage).toMatchObject({ inputTokens: 11, outputTokens: 19 });
   });
 
   it("an answer whose only text shows nothing counts as none; an unclosed <think> is reasoning", async () => {

@@ -42,6 +42,19 @@ export { storeGenerated } from "../attachments/store.ts";
 
 export const OPEN_STATES = ["reserved", "dispatched", "stored"] as const;
 export type PictureState = (typeof OPEN_STATES)[number] | "captured" | "refused" | "failed" | "unknown" | "discarded" | "void";
+
+/**
+ * Which of `runIds` are drawing now: a record of theirs `reserved` or `dispatched` — its one request to the vendor about to leave, or
+ * not answered yet. What the reply's `activity` push said when its drawing began (`image`), for a page that loaded or connected again
+ * since and so never heard it (`GET …/run`, `GET …/runs`: agents/run-routes.ts). One statement, by the run's index; asked only while
+ * the ledger is read.
+ */
+export async function drawingRuns(q: Queryable, runIds: readonly string[]): Promise<Set<string>> {
+  if (runIds.length === 0) return new Set();
+  const { rows } = await q.query<{ run_id: string }>("select distinct run_id from image_generations where run_id = any($1::uuid[]) and state in ('reserved', 'dispatched')", [[...runIds]]);
+  return new Set(rows.map((r) => r.run_id));
+}
+
 /** The endings without a picture, and the open state each may be reached from. */
 const CLOSES = { void: ["reserved"], refused: ["dispatched"], failed: ["dispatched"], unknown: ["dispatched"], discarded: ["stored"] } as const satisfies Record<string, readonly PictureState[]>;
 export type ClosedState = keyof typeof CLOSES;
@@ -133,6 +146,18 @@ export async function openPictureParts(q: Queryable, ownerId: string, except: st
     [ownerId, except],
   );
   return rows.map((r) => ({ run: r.run_id, cls: "AB" as const, promised: BigInt(r.reserved), over: 0n }));
+}
+
+/**
+ * What run `runId`'s pictures still hold, in micro-points: its records that are open (reserved, sent, or stored and not yet charged —
+ * a stored picture is charged with the post that carries it). What the reply has spoken for besides its own hold (port-impl.ts `extend`).
+ */
+export async function openPictureMicroOfRun(q: Queryable, runId: string): Promise<bigint> {
+  const { rows } = await q.query<{ n: string }>(
+    "select coalesce(sum(reserved_micro), 0)::text as n from image_generations where run_id = $1 and state in ('reserved', 'dispatched', 'stored')",
+    [runId],
+  );
+  return BigInt(rows[0]!.n);
 }
 
 /** The record of the picture for one owner message (the key) — its latest attempt — whatever its state; null when the message has none. */
@@ -324,11 +349,16 @@ export async function capture(
   const record = rows[0] ? toRecord(rows[0]) : null;
   if (record === null || record.state !== "stored" || record.attachmentId === null) throw new PictureNotStored(id);
   if (!(await linkAttachment(t, record.attachmentId, messageId))) throw new Error(`picture ${id}: its attachment is already linked`);
-  if (record.runId !== null) await t.query("select 1 from agent_runs where id = $1 for update", [record.runId]);
+  // (Its run's row, locked; with the free allowance the run was admitted under — what the picture was promised stays covered by it
+  // when it is captured on a later day with a smaller one, migration 147.)
+  const promisedUnder =
+    record.runId === null
+      ? null
+      : ((await t.query<{ under: string | null }>("select free_daily_micro::text as under from agent_runs where id = $1 for update", [record.runId])).rows[0]?.under ?? null);
   // (The account row first, then the clock: `lockPots` locks it again, which a transaction holding it passes at once.)
   if (typeof clock === "function") await lockAccount(t, record.ownerId);
   const now = typeof clock === "function" ? clock() : clock;
-  const { pots } = await lockPots(t, config, record.ownerId, now);
+  const { pots } = await lockPots(t, config, record.ownerId, now, promisedUnder === null ? null : BigInt(promisedUnder));
   const mine: Part = { run: pictureKey(id), cls: "AB", promised: record.reservedMicro, over: 0n };
   // Everything else promised on the pots: every running reply's hold (this record's own run's too) and every other open picture.
   const others = [...(await readParts(t, record.ownerId, null)), ...(await openPictureParts(t, record.ownerId, id))];

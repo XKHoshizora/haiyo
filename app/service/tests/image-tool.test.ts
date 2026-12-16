@@ -29,6 +29,7 @@ import { latestRunId, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { plainPng } from "./helpers/images.ts";
 import { grant } from "./helpers/metering.ts";
+import { scriptedJudge } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { closeAllSockets, connect } from "./helpers/ws.ts";
 
@@ -60,7 +61,14 @@ const engine: ImageEngine = {
 };
 const gateway = scriptedGateway();
 const lines: string[] = [];
-const { app, db } = useApp({ env: ENV, models: gateway, agentWorker: false, tools: true, imageEngine: engine, logStream: { write: (line) => void lines.push(line) } });
+/**
+ * A judgement model for a picture's questions only (no `JUDGE` settings: nothing else asks it): in a group it says a description
+ * carries none of the other members' words — the check fails closed, so without an answer nothing would be drawn there —, and it
+ * answers nothing else (no portrait agreed or offered, which of several pictures unjudged), as with no judgement model at all.
+ */
+const judge = scriptedJudge();
+judge.answer(() => ({ foreign: 0.02 }));
+const { app, db } = useApp({ env: ENV, models: gateway, judge, agentWorker: false, tools: true, imageEngine: engine, logStream: { write: (line) => void lines.push(line) } });
 
 afterEach(async () => {
   await closeAllSockets();

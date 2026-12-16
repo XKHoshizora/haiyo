@@ -64,7 +64,7 @@ export interface SyncConversation {
   agentId?: string;
   /** Agent conversations only. */
   agent?: { paused: boolean; deleted: boolean };
-  canSend: { ok: true } | { ok: false; reason: "blocked" | "not_friends" | "closed" | "agent_deleted" | "no_access" | "agent_unavailable" };
+  canSend: { ok: true } | { ok: false; reason: "blocked" | "not_friends" | "account_closed" | "closed" | "agent_deleted" | "no_access" | "agent_unavailable" };
   /**
    * Social conversations only (`type` `agent_social`): the participants and their Agents. `myRole` there is `speaker` for a
    * participant and `observer` for a supervising owner.

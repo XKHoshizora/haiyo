@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>每天免费用多少</title>
+<style>
+  :root {
+    color-scheme: light;
+    --ink: #1d1b2e; --ink-2: #4a4763; --ink-3: #585571;
+    --line: rgba(120, 110, 180, .2); --line-strong: rgba(120, 110, 180, .38);
+    --purple: #5b4fd6; --purple-dark: #4a3fc0; --purple-soft: #ddd6ff; --on-accent: #fff;
+    --card: #ffffff; --row: #faf9ff; --page: #f1effd; --screen: #f6f4fe; --track: #e9e6f8;
+    --bubble-mine: #cdc3fb;
+    --bar: #5b4fd6; --bar-over: #c2410c;
+    --ok-bg: #dff3e7; --ok-ink: #14543a; --warn-bg: #fde6d8; --warn-ink: #6e2b10;
+    --shadow: 0 6px 20px rgba(50, 40, 110, .08);
+    --font: "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --ink: #ecebf8; --ink-2: #c4c1dc; --ink-3: #aba8c8;
+      --line: rgba(180, 170, 255, .16); --line-strong: rgba(180, 170, 255, .32);
+      --purple: #6e62eb; --purple-dark: #b3aaff; --purple-soft: #2c265c; --on-accent: #fff;
+      --card: #211d38; --row: #29254a; --page: #121020; --screen: #18152b; --track: #332e57;
+      --bubble-mine: #3a3275;
+      --bar: #8478f0; --bar-over: #e07a3c;
+      --ok-bg: #173a2b; --ok-ink: #b8f0d4; --warn-bg: #43261b; --warn-ink: #ffd3bf;
+      --shadow: 0 6px 20px rgba(0, 0, 0, .3);
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.7 var(--font); }
+  main { max-width: 1040px; margin: 0 auto; padding: 36px 18px 72px; }
+  h1 { font-size: 32px; line-height: 1.3; margin: 0 0 10px; text-wrap: balance; }
+  h2 { font-size: 22px; line-height: 1.4; margin: 56px 0 6px; }
+  h3 { font-size: 17px; line-height: 1.5; margin: 0 0 6px; }
+  p { margin: 8px 0; }
+  a { color: var(--purple-dark); text-underline-offset: 3px; }
+  .lead { font-size: 18px; max-width: 38em; color: var(--ink-2); }
+  .sub { color: var(--ink-2); max-width: 42em; margin-bottom: 16px; }
+  .muted { color: var(--ink-3); font-size: 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; min-width: 0; }
+  .card p { color: var(--ink-2); font-size: 15px; }
+  .card.on { border: 2px solid var(--purple); padding: 15px; }
+  .card p.big, .quota .big { font-size: 26px; line-height: 1.3; font-weight: 700; color: var(--ink); margin: 4px 0; }
+  .tag { display: inline-block; font-size: 12px; line-height: 1.5; padding: 1px 8px; border-radius: 999px; font-weight: 600; white-space: nowrap; vertical-align: 2px; }
+  .tag.rec { background: var(--purple); color: var(--on-accent); }
+  .tag.soft { background: var(--purple-soft); color: var(--purple-dark); }
+  .tag.ok { background: var(--ok-bg); color: var(--ok-ink); }
+  .tag.no { background: var(--warn-bg); color: var(--warn-ink); }
+  .btn { display: inline-flex; align-items: center; min-height: 34px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--card); color: var(--ink); font-size: 14px; white-space: nowrap; }
+  .btn.main { background: var(--purple); border-color: transparent; color: var(--on-accent); }
+  .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+  .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+  .two.wide { gap: 28px; align-items: start; }
+
+  /* the day, as bars */
+  .day { margin-top: 14px; }
+  .day > p { margin: 0 0 10px; }
+  .bar { position: relative; display: grid; grid-template-columns: 11.5em minmax(0, 1fr) 11em; gap: 14px; align-items: center; padding: 8px 0; border-radius: 8px; }
+  .bar .name, .bar .num { font-size: 15px; line-height: 1.4; }
+  .bar .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .track { position: relative; height: 14px; }
+  .fill { position: absolute; inset: 0 auto 0 0; background: var(--bar); border-radius: 0 4px 4px 0; }
+  .over .fill { background: var(--bar-over); }
+  .cap-line { position: absolute; top: -6px; bottom: -6px; width: 2px; background: var(--ink); box-shadow: 0 0 0 2px var(--card); }
+  .tip { display: none; position: absolute; z-index: 2; left: 12.4em; top: calc(100% - 4px); max-width: 30em; padding: 8px 12px; border-radius: 10px; background: var(--ink); color: var(--page); font-size: 13.5px; line-height: 1.6; }
+  .bar:hover .tip, .bar:focus .tip { display: block; }
+  .key { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13.5px; color: var(--ink-2); margin: 10px 0 0; padding: 0; list-style: none; }
+  .key i { display: inline-block; vertical-align: -1px; margin-right: 6px; width: 16px; height: 10px; border-radius: 2px; background: var(--bar); }
+  .key .o i { background: var(--bar-over); }
+  .key .l i { width: 2px; height: 14px; border-radius: 0; background: var(--ink); vertical-align: -3px; }
+
+  /* screens */
+  .phone { width: 100%; max-width: 375px; margin: 12px auto 0; background: var(--screen); border: 1px solid var(--line-strong); border-radius: 26px; padding: 18px 16px 22px; box-shadow: var(--shadow); }
+  .cap { text-align: center; margin: 0; }
+  .quota { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin: 12px 0; }
+  .quota p { margin: 4px 0; }
+  .left { height: 8px; border-radius: 4px; background: var(--track); overflow: hidden; margin: 10px 0; }
+  .left span { display: block; height: 100%; background: var(--bar); border-radius: 4px; }
+  .chat { display: flex; flex-direction: column; gap: 9px; }
+  .b { max-width: 86%; padding: 8px 12px; border-radius: 14px; font-size: 15px; line-height: 1.6; }
+  .b.me { align-self: flex-end; background: var(--bubble-mine); }
+  .note { font-size: 14px; color: var(--ink-2); line-height: 1.6; }
+  .go { color: var(--purple-dark); white-space: nowrap; font-weight: 600; }
+
+  .steps { display: grid; grid-template-columns: minmax(0, 1fr) 26px minmax(0, 1fr) 26px minmax(0, 1fr); gap: 8px; align-items: stretch; margin-top: 14px; }
+  .arr { align-self: center; text-align: center; color: var(--ink-3); font-size: 20px; }
+  .arr::before { content: "→"; }
+
+  /* tables */
+  .scroll { overflow-x: auto; margin-top: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; line-height: 1.6; }
+  th, td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  tbody tr:last-child > * { border-bottom: 0; }
+  thead th { font-size: 13.5px; color: var(--ink-3); font-weight: 600; background: var(--row); white-space: nowrap; }
+  tbody th { font-weight: 600; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  tr.hi > * { background: var(--purple-soft); }
+  th small { display: block; font-weight: 400; color: var(--ink-3); font-size: 13px; }
+
+  .desk { background: var(--screen); border: 1px solid var(--line-strong); border-radius: 14px; box-shadow: var(--shadow); padding: 18px 22px 22px; margin-top: 12px; }
+  .desk .top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: baseline; }
+  .desk td { vertical-align: middle; }
+  .desk tbody th { vertical-align: middle; }
+  .dialog { background: var(--card); border: 1px solid var(--line-strong); border-radius: 12px; padding: 16px 18px; min-width: 0; }
+  .field { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+  .field b { border: 1px solid var(--line-strong); border-radius: 8px; padding: 3px 14px; background: var(--row); font-variant-numeric: tabular-nums; }
+  .log { list-style: none; margin: 0; padding: 0; font-size: 14.5px; }
+  .log li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .log small { display: block; color: var(--ink-3); font-size: 13px; }
+
+  .opts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin-top: 12px; }
+  .opt { border: 1px solid var(--line-strong); border-radius: 12px; padding: 14px 16px; background: var(--card); }
+  .opt.rec { border: 2px solid var(--purple); padding: 13px 15px; }
+  .opt p { margin: 4px 0 0; font-size: 15px; color: var(--ink-2); }
+  .q { margin-top: 24px; }
+  ul.plain { margin: 12px 0 0; padding-left: 1.2em; max-width: 44em; color: var(--ink-2); }
+  ul.plain li { margin: 5px 0; }
+
+  @media (max-width: 760px) {
+    main { padding: 24px 14px 56px; }
+    h1 { font-size: 26px; }
+    h2 { margin-top: 44px; }
+    .three, .two, .opts, .steps { grid-template-columns: minmax(0, 1fr); }
+    .arr::before { content: "↓"; }
+    .bar { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 10px; padding: 10px 0; }
+    .bar .track { grid-column: 1 / -1; grid-row: 2; }
+    .tip { left: 0; max-width: 100%; }
+    .desk { padding: 14px 12px 16px; }
+    .money th, .money td { padding: 10px 8px; font-size: 14px; }
+    /* wide tables become one block per row */
+    table.stack, table.stack tbody, table.stack tr, table.stack th, table.stack td { display: block; width: 100%; }
+    table.stack thead { display: none; }
+    table.stack tr { padding: 12px 14px; border-bottom: 1px solid var(--line); }
+    table.stack tbody tr:last-child { border-bottom: 0; }
+    table.stack th, table.stack td { border: 0; padding: 2px 0; }
+    table.stack td[data-l]::before { content: attr(data-l) "："; color: var(--ink-3); }
+    table.stack td .btn { margin-top: 6px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>每天免费用多少</h1>
+  <p class="lead">建议每天 300 点。不过现在不够用，主要不是因为数字小：<strong>和 Agent 聊得越久，同样一句话越贵</strong>；搜索的标价也偏高。先把这两处修好，再加到 300 点，用得很多的人一天也够。</p>
+  <p class="sub">这些数字可以做成在后台改，不用重新发布。需要你定的只有两件事，<a href="#decide">在这里</a>。</p>
+
+  <h2>免费的一天，够做什么</h2>
+  <p class="sub">竖线是当天的免费点数。鼠标停在某一行上，或在手机上点一下，能看到点数花在哪里。</p>
+  <div class="card day">
+    <h3>普通的一天</h3>
+    <p>聊 30 句，其中查 3 次资料、画 1 张图；Agent 和朋友们聊 20 句，再回答别人 10 次。</p>
+    <div class="bar" tabindex="0"><div class="name">今天，第一天来的人</div><div class="track"><div class="fill" style="width:18.5%"></div><div class="cap-line" style="left:33.3%"></div></div><div class="num">111 / 200 点 <span class="tag ok">够</span></div><div class="tip">聊天 19 · 查资料 41 · 画图 26 · Agent 的社交 17 · 回答别人 8</div></div>
+    <div class="bar over" tabindex="0"><div class="name">今天，聊过 200 来句以后</div><div class="track"><div class="fill" style="width:36.7%"></div><div class="cap-line" style="left:33.3%"></div></div><div class="num">220 / 200 点 <span class="tag no">不够</span></div><div class="tip">聊天 116 · 查资料 50 · 画图 29 · Agent 的社交 17 · 回答别人 8</div></div>
+    <div class="bar" tabindex="0"><div class="name"><strong>改后，聊多久都一样</strong></div><div class="track"><div class="fill" style="width:18.5%"></div><div class="cap-line" style="left:50%"></div></div><div class="num">111 / 300 点 <span class="tag ok">够</span></div><div class="tip">聊天 35 · 查资料 25 · 画图 26 · Agent 的社交 17 · 回答别人 8</div></div>
+  </div>
+  <div class="card day">
+    <h3>用得很多的一天</h3>
+    <p>聊 80 句，其中查 8 次资料、画 2 张图；Agent 和朋友们聊 40 句，再回答别人 25 次。</p>
+    <div class="bar over" tabindex="0"><div class="name">今天，第一天来的人</div><div class="track"><div class="fill" style="width:51.8%"></div><div class="cap-line" style="left:33.3%"></div></div><div class="num">311 / 200 点 <span class="tag no">不够</span></div><div class="tip">聊天 91 · 查资料 113 · 画图 52 · Agent 的社交 34 · 回答别人 20</div></div>
+    <div class="bar over" tabindex="0"><div class="name">今天，聊过 200 来句以后</div><div class="track"><div class="fill" style="width:92.7%"></div><div class="cap-line" style="left:33.3%"></div></div><div class="num">556 / 200 点 <span class="tag no">不够</span></div><div class="tip">聊天 309 · 查资料 135 · 画图 58 · Agent 的社交 34 · 回答别人 20</div></div>
+    <div class="bar" tabindex="0"><div class="name"><strong>改后，聊多久都一样</strong></div><div class="track"><div class="fill" style="width:44.2%"></div><div class="cap-line" style="left:50%"></div></div><div class="num">265 / 300 点 <span class="tag ok">够</span></div><div class="tip">聊天 93 · 查资料 65 · 画图 52 · Agent 的社交 34 · 回答别人 20</div></div>
+  </div>
+  <ul class="key"><li><i></i>用掉的点数，够用</li><li class="o"><i></i>超过了当天的点数</li><li class="l"><i></i>当天的免费点数</li></ul>
+  <p class="muted">都是约数：按代码里的价格和提示词的实际长度算出来。「一天做多少事」是我假设的，还没有真实用户可以量。200 点是代码里的数，验收站为了测试方便，实际设的是 5000 点。</p>
+
+  <h2>先修这两处，比加点数更管用</h2>
+  <div class="two">
+    <div class="card"><h3>聊得越久，一句话越贵</h3><p class="big">0.4 点 → 3.9 点</p><p>现在每回一句，都会把以前的聊天几乎全部重新读一遍。200 点第一天能聊约 125 句，聊过 200 来句以后，一天只够约 50 句。</p><p><strong>改成：</strong>逐字读最近约 40 个来回，更早的读整理好的大意。群里早就是这样。一句普通的话，从此最多约 1.2 点。Poe 也默认这么做，让点数更耐用。</p><p class="muted">自己出钱的人不受影响，照样全部读。</p></div>
+    <div class="card"><h3>搜索的标价偏高</h3><p class="big">13 点 → 7 点</p><p>13 点是按搜索公司以前的收费算的。<a href="https://exa.ai/pricing.md">现在的价目表</a>里，一次搜索 0.7 美分，也就是 7 点。</p><p>扣点时会按对方报来的实际花费往下调，所以大家可能早就只付 7 点，只是页面还写着 13 点。看一次真实搜索的账就能确认。</p></div>
+  </div>
+
+  <h2>大家在页面上看到什么</h2>
+  <div class="two wide">
+    <section aria-label="平常的样子">
+      <p class="cap"><strong>平常</strong></p>
+      <div class="phone">
+        <strong>用量与余额</strong>
+        <div class="quota">
+          <p>今天还剩 <span class="big">212 点</span></p>
+          <div class="left"><span style="width:70.7%"></span></div>
+          <p class="note">大约还能聊 180 句，或查 22 次，或画 7 张</p>
+          <p class="note">明天 09:00 恢复到 300 点</p>
+        </div>
+        <p class="note">别人用你的 Agent，最多用掉其中一半。<span class="go">修改 ›</span></p>
+      </div>
+    </section>
+    <section aria-label="用完的样子">
+      <p class="cap"><strong>用完了</strong></p>
+      <div class="phone"><div class="chat">
+        <div class="b me">那再帮我看看周日的天气</div>
+        <div class="note">今天的免费额度用完了，明天 09:00 恢复。想现在继续，可以 <span class="go">接上自己的模型 ›</span></div>
+      </div></div>
+      <ul class="plain">
+        <li>只有一个数，画图和搜索不另外设限。剩多少都能用，最后一次超一点也没关系。</li>
+        <li>现在别人每天最多花你 300 点，比你一天的 200 点还多，等于没有保护。改成一半，想多想少你自己改。</li>
+      </ul>
+    </section>
+  </div>
+
+  <h2>开放注册后，怎么防批量注册</h2>
+  <p class="sub">守住门口，不动屋里的人。已经进来的人，不会因为全站花多了就不能用。</p>
+  <div class="steps">
+    <div class="card"><h3>1. 门口</h3><p>验证邮箱，再过一次「是不是真人」的检查。</p><p>没有邀请码的新人，每天先放 100 位。满了就说：「今天的新人名额满了，明天 09:00 再开；有邀请码现在就能进。」</p></div>
+    <div class="arr" aria-hidden="true"></div>
+    <div class="card"><h3>2. 第一周</h3><p>没有邀请码的人，每天先给一半，150 点。第一晚聊 40 句、查 3 次、给 Agent 画一张形象，大约 80 点，够用。</p><p>有邀请码的人，一来就是 300 点。</p></div>
+    <div class="arr" aria-hidden="true"></div>
+    <div class="card on"><h3>3. 之后</h3><p>每天 300 点，到时候自动变，不用申请。</p></div>
+  </div>
+  <div class="two">
+    <div class="card"><h3>有人用程序注册 2000 个号</h3><p>照现在的设置直接开放：<strong>当天最多花掉 440 美元。</strong></p><p>改后：就算名额全被占走，第一天最多 17 美元，一周后每天 119 美元。一个月都没人管，会涨到每天约 855 美元，所以还需要旁边这封邮件。</p></div>
+    <div class="card"><h3>花得不对劲，发邮件告诉你</h3><p>一天超过 30 美元（可改）就发一封：花了多少，其中新号占多少，点哪里能把名额关掉。</p><p><strong>现在有两处「全站到数就停」，要改掉：</strong>搜索一天花到 20 美元，所有人都不能搜了，每天来 900 到 1600 人就会碰到；画图也有一处。改成只提醒，另留一个很高的数，防我们自己的程序出错。</p></div>
+  </div>
+  <p class="muted">这次不做：手机号、设备识别、记录上网地址、给人打信用分。</p>
+
+  <h2>免费模型以后怎么换</h2>
+  <div class="three">
+    <div class="card"><h3>现在：站点出钱</h3><p>每句最多约 1.2 点。</p><p>质量最有数，人越多花得越多。</p></div>
+    <div class="card on"><h3>厂商官方免费 <span class="tag soft">值得先试</span></h3><p>智谱国际站 <a href="https://docs.z.ai/guides/overview/pricing">Z.ai 的 GLM-4.7-Flash</a>，收费是 0。</p><p>条款允许给自己产品的用户用，接口里的内容不拿去训练，数据在新加坡处理。</p><p>看不了图；能同时接多少人还没查到；以后也可能取消。</p></div>
+    <div class="card"><h3>自己的机器</h3><p>可以就用同一个模型，厂商把它公开了。</p><p>租一台机器每天约 14 到 26 美元，出故障要自己管。</p></div>
+  </div>
+  <ul class="plain">
+    <li><strong>换了之后，聊天可以不扣点。</strong>点数只用来搜索和画图，用完了也还能继续聊。</li>
+    <li>名字叫「Haiyo 免费模型」，点开能看到现在是哪家的、内容送到哪里。换的时候大家不用重新选。</li>
+    <li>免费的那家忙不过来或看不了图时，自动换成现在这个，多出来的钱站点付。</li>
+    <li>会拿聊天内容去训练、或可能有人工查看的免费模型一律不用，因为聊天里有别人说的话。谷歌的免费档就属于这种。</li>
+  </ul>
+
+  <h2>后台能改：「每日额度」这一页</h2>
+  <p class="sub">能。做法和已有的「站点模型」页一样：只有你能改，要再输一次密码和验证码，每次改动都留记录。</p>
+  <div class="desk">
+    <div class="top"><h3>每日额度</h3><span class="muted">Haiyo 运营后台 · 示意</span></div>
+    <div class="scroll">
+      <table class="stack">
+        <thead><tr><th>项目</th><th>现在</th><th>建议</th><th>改了什么时候生效</th><th></th></tr></thead>
+        <tbody>
+          <tr><th>每人每天</th><td data-l="现在">200 点</td><td data-l="建议"><strong>300 点</strong></td><td data-l="生效">下次恢复时</td><td><span class="btn">修改</span></td></tr>
+          <tr><th>没有邀请码的人，第一周每天</th><td data-l="现在">不区分</td><td data-l="建议"><strong>150 点</strong></td><td data-l="生效">下次恢复时</td><td><span class="btn">修改</span></td></tr>
+          <tr><th>其中别人最多能用</th><td data-l="现在">300 点</td><td data-l="建议"><strong>一半</strong></td><td data-l="生效">下次恢复时</td><td><span class="btn">修改</span></td></tr>
+          <tr><th>记忆整理，站点出</th><td data-l="现在">20 点</td><td data-l="建议">20 点</td><td data-l="生效">下次恢复时</td><td><span class="btn">修改</span></td></tr>
+          <tr><th>每天放进多少没有邀请码的新人</th><td data-l="现在">只能凭邀请码</td><td data-l="建议"><strong>100 位</strong></td><td data-l="生效">马上</td><td><span class="btn">修改</span></td></tr>
+          <tr><th>搜索一次</th><td data-l="现在">13 点</td><td data-l="建议"><strong>7 点</strong></td><td data-l="生效">下一次搜索</td><td><span class="btn">修改</span></td></tr>
+          <tr><th>画一张图</th><td data-l="现在">约 25 点</td><td data-l="建议">不变</td><td data-l="生效">下一张图</td><td><span class="btn">修改</span></td></tr>
+          <tr><th>一天花到多少就发邮件给我</th><td data-l="现在">没有</td><td data-l="建议"><strong>30 美元</strong></td><td data-l="生效">马上</td><td><span class="btn">修改</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="two">
+      <div class="dialog">
+        <h3>修改：每人每天</h3>
+        <div class="field"><b>200</b> → <b>300</b> 点</div>
+        <p class="note">普通的一天约 111 点，够。<br>用得很多的一天约 265 点，够。<br>按昨天的用量，站点每天约多花 1 美元。</p>
+        <p class="note">明天 09:00 起生效，今天谁的点数都不变。在那之前可以撤回。</p>
+        <div class="acts"><span class="btn main">确认修改</span><span class="btn">取消</span></div>
+      </div>
+      <div class="dialog">
+        <h3>改动记录</h3>
+        <ul class="log">
+          <li>搜索一次：13 → 7 点<small>12月18日 · 你 · 已生效</small></li>
+          <li>每天放进的新人：0 → 100 位<small>12月17日 · 你 · 已生效</small></li>
+        </ul>
+        <p class="note"><strong>防手误：</strong>一次改动超过三倍，要把数字再输一遍；明显不对的数存不进去；「恢复」能回到原来的设置。</p>
+      </div>
+    </div>
+  </div>
+  <p class="muted">日期和记录是示例。仍然只能随发布改的：模型接到哪里、密钥、每天几点恢复、各种判断的门槛。</p>
+
+  <h2>站点每天花多少钱</h2>
+  <div class="scroll">
+    <table class="money">
+      <thead><tr><th>每天来的人</th><th class="n">100</th><th class="n">1000</th><th class="n">10000</th></tr></thead>
+      <tbody>
+        <tr><th>照现在的设置<small>大家刚来 → 都聊久了</small></th><td class="n">$6 → 11</td><td class="n">$64 → 112</td><td class="n">$640 → 1120</td></tr>
+        <tr class="hi"><th>这份建议</th><td class="n"><strong>$8</strong></td><td class="n"><strong>$78</strong></td><td class="n"><strong>$780</strong></td></tr>
+        <tr><th>以后聊天换成免费模型<small>自己租机器的钱另算</small></th><td class="n">$2</td><td class="n">$23</td><td class="n">$230</td></tr>
+        <tr><th>每个人都把点数用光</th><td class="n">$32</td><td class="n">$320</td><td class="n">$3200</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="muted">假设：六成人用得少（约 19 点），三成普通（约 78 点），一成用光；另加记忆，以及当天没来的人的 Agent 花掉的。从 200 点加到 300 点，每 1000 人一天大约只多 10 美元，因为只有用得最多的人会碰到上限。</p>
+
+  <h2>别人怎么做</h2>
+  <p class="sub">你记得的那些开源项目，免费模型大多是厂商的限时活动，今天有，明天可能换。有自己用户的产品，多半每天给一份点数，或一次给一份试用；用完后常见的下一步是「接上自己的账号」。读到的页面里，没有一家写着「全站用完，所有人都停」。</p>
+  <div class="scroll">
+    <table class="stack">
+      <thead><tr><th>产品</th><th>免费给什么</th><th>谁出钱，用完怎样</th><th>怎么防多开账号</th><th>内容会被怎么用</th></tr></thead>
+      <tbody>
+        <tr><th><a href="https://openrouter.ai/docs/api-reference/limits">OpenRouter</a></th><td data-l="免费">每天 50 次，充过 10 美元后 1000 次</td><td data-l="用完">第二天再来，或用付费的；谁出钱没写</td><td data-l="防多开">充过钱才放宽；新账号头几天，部分付费模型限得更紧；<a href="https://openrouter.ai/terms">条款</a>禁止多开</td><td data-l="内容">能不能给会训练的厂商，有单独开关</td></tr>
+        <tr><th><a href="https://opencode.ai/docs/zen/">OpenCode Zen</a></th><td data-l="免费">十来个限时免费的模型</td><td data-l="用完">多数是厂商想收集反馈；用完提示订阅或接自己的账号</td><td data-l="防多开">免费的只能在自家软件里用</td><td data-l="内容">逐个写明：有的训练，有的保留 30 天</td></tr>
+        <tr><th><a href="https://kilo.ai/docs/gateway/models-and-providers">Kilo Code</a></th><td data-l="免费">轮换的免费模型；不登录每小时 200 次</td><td data-l="用完">换一个模型；<a href="https://github.com/Kilo-Org/cloud/blob/main/apps/web/src/routers/admin/auto-free-config-router.ts">免费名单就在他们的后台改</a></td><td data-l="防多开"><a href="https://github.com/Kilo-Org/cloud/blob/main/packages/web-shared/src/lib/ai-gateway/free-model-rate-limit.ts">登录后按账号算，没登录按上网地址算</a>；有真人检查</td><td data-l="内容">标着「会收集数据」</td></tr>
+        <tr><th><a href="https://docs.cline.bot/getting-started/free-models">Cline</a></th><td data-l="免费">轮换的活动，不写具体数</td><td data-l="用完">订阅、充值或用自己的账号</td><td data-l="防多开">要登录，免费的只能在自家软件里用</td><td data-l="内容">可能用来改进模型</td></tr>
+        <tr><th><a href="https://github.com/CherryHQ/cherry-studio/blob/main/docs/website/content/pre-basic/providers/cherryai/README.md">Cherry Studio</a></th><td data-l="免费">自带 Qwen3-8B，不承诺长期有</td><td data-l="用完">硅基流动免费提供</td><td data-l="防多开">请求带软件的签名；<a href="https://github.com/CherryHQ/cherry-studio/blob/main/.agents/notes/proposed/feature/2026-11-10-amd-free-models.md">提案里要求先登录</a></td><td data-l="内容">没找到说明</td></tr>
+        <tr><th><a href="https://lobehub.com/pricing">LobeHub</a>、<a href="https://dify.ai/pricing">Dify</a></th><td data-l="免费">LobeHub 一次给约 50 个任务；Dify 给 200 次</td><td data-l="用完">他们自己出；升级，Dify 也能用自己的账号</td><td data-l="防多开">一次性的量，没写别的</td><td data-l="内容">没读</td></tr>
+        <tr><th><a href="https://github.com/danny-avila/LibreChat/blob/main/librechat.example.yaml">LibreChat</a></th><td data-l="免费">站长自己定：开始给多少，多久补一次</td><td data-l="用完">站长出</td><td data-l="防多开">没写</td><td data-l="内容">看站长</td></tr>
+        <tr><th><a href="https://huggingface.co/docs/inference-providers/pricing">Hugging Face</a></th><td data-l="免费">免费用户现在没有；付费会员每月 2 美元</td><td data-l="用完">充值</td><td data-l="防多开">没写</td><td data-l="内容">没读</td></tr>
+        <tr><th><a href="https://help.poe.com/hc/en-us/articles/19944206309524-Poe-FAQs">Poe</a></th><td data-l="免费">每天一份点数，不累积，没写多少</td><td data-l="用完">等明天或购买；群里谁叫的谁付</td><td data-l="防多开">没写</td><td data-l="内容">没读</td></tr>
+        <tr><th><a href="https://help.openai.com/en/articles/9275245-chatgpt-free-tier-faq">ChatGPT</a></th><td data-l="免费">日常文字不限量；画图、传文件另外限</td><td data-l="用完">告诉你什么时候再来</td><td data-l="防多开">有防滥用，没写怎么做</td><td data-l="内容">这一页没写</td></tr>
+        <tr><th>Claude、Character.AI</th><td data-l="免费">Claude 每五小时一份，只看到搜索摘要；Character.AI 的页面打不开，<strong>没查实</strong></td><td data-l="用完">没查实</td><td data-l="防多开">没查实</td><td data-l="内容">没查实</td></tr>
+        <tr><th><a href="https://github.com/pollinations/pollinations/blob/main/shared/registry/free-model-limits.ts">Pollinations</a></th><td data-l="免费">每分钟 20 次，24 小时 2000 次</td><td data-l="用完">换成收费模型</td><td data-l="防多开">账户里要有做任务得来或买来的余额</td><td data-l="内容">没读</td></tr>
+        <tr><th><a href="https://console.groq.com/docs/rate-limits">Groq</a>、<a href="https://inference-docs.cerebras.ai/support/rate-limits">Cerebras</a></th><td data-l="免费">Groq 整个站点一天 100 次；Cerebras 一次给 5 美元，30 天过期</td><td data-l="用完">不再回答，要付费</td><td data-l="防多开">按公司算，不按人算</td><td data-l="内容">条款允许给用户用，也不训练；但量太小，用不了</td></tr>
+        <tr><th><a href="https://aistudio.google.com/docs/terms">谷歌 AI Studio</a></th><td data-l="免费">数字只在账号里看得到</td><td data-l="用完">等第二天，或付费</td><td data-l="防多开">按项目算</td><td data-l="内容">会用来改进产品，可能有人工查看；给欧洲用户只能用付费的</td></tr>
+        <tr><th><a href="https://docs.z.ai/legal-agreement/terms-of-use">Z.ai</a>、<a href="https://docs.bigmodel.cn/cn/terms/user-agreement">智谱国内站</a></th><td data-l="免费">GLM-4.7-Flash 收费为 0；上限只在账号里看得到</td><td data-l="用完">厂商出</td><td data-l="防多开">国内站：不当使用多个账户会被冻结</td><td data-l="内容">接口里的内容原则上不训练；国内站写明，免费服务不该用在要求稳定的正式产品上</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="muted">都是 2026 年 12 月 16 日读的。</p>
+
+  <h2 id="decide">需要你定的两件事</h2>
+  <h3 class="q">1. 每天 300 点；没有邀请码的新人，第一周先给一半？</h3>
+  <div class="opts">
+    <div class="opt rec"><strong>这样定</strong> <span class="tag rec">建议</span><p>普通的一天够用，一周后自动变成 300 点。程序注册的号，头一周每个每天最多花掉约 0.17 美元。</p></div>
+    <div class="opt"><strong>所有人一来就是 300 点</strong><p>更简单，没有「第一周」这回事。代价是每个假号每天能花掉的钱接近两倍。</p></div>
+  </div>
+  <h3 class="q">2. 开放注册后，没有邀请码的新人每天先放 100 位，满了请他明天再来？</h3>
+  <div class="opts">
+    <div class="opt rec"><strong>先放 100 位</strong> <span class="tag rec">建议</span><p>顺利的话，你随时在后台调高，马上生效。有邀请码的人不受影响。</p></div>
+    <div class="opt"><strong>不限人数，只发邮件提醒</strong><p>谁来了都能进。代价是一个晚上就可能花掉几百美元，等你看到邮件才停得住。</p></div>
+  </div>
+
+  <h2>我最没把握的地方</h2>
+  <ul class="plain">
+    <li><strong>大家一天到底用多少，是假设的。</strong>试用开始后先量两周，再信 1000 人和 10000 人那两列。</li>
+    <li><strong>只逐字读最近约 40 个来回，会不会让 Agent 显得健忘。</strong>打开之前先对比着测，变差就放宽。</li>
+    <li>GLM-4.7-Flash 的中、日、英文聊天质量，以及能同时接多少人，都还没测。</li>
+  </ul>
+</main>
+</body>
+</html>

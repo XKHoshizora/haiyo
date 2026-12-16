@@ -79,7 +79,7 @@ export interface DemoResult {
   groupTitle: string;
 }
 
-/** A free site model if there is one, else the first; null when the site has none. Of those offered for a new choice (上架). */
+/** A free site model if there is one, else the first; null when the site has none. Of those offered to everybody for a new choice. */
 function demoModel(config: Pick<Config, "siteModels">): AgentModel {
   const offered = config.siteModels.filter(onShelf);
   const chosen = offered.find((m) => m.tier === "free") ?? offered[0];

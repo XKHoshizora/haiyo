@@ -8,8 +8,7 @@ import { GENERATE_IMAGE, PROMPT_MAX } from "./image-words.ts";
 import { refusalWords } from "../../images/engine.ts";
 import type { Judge } from "../../judge/client.ts";
 import { decodes } from "../../images/fit.ts";
-import { drawPicture, type DrawRequest, type Pictures } from "../../images/pipeline.ts";
-import { quoteWith } from "../../images/settings.ts";
+import { admittedPictureMicro, drawPicture, type DrawRequest, type Pictures } from "../../images/pipeline.ts";
 import { inputsOf, OPEN_STATES, recordFor, REDRAWABLE, type PictureRecord } from "../../images/records.ts";
 import type { AttachmentRef, PictureNote } from "../../messages/model.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
@@ -178,6 +177,12 @@ export const WHICH_TELLS_FROM = 0.25;
  */
 export const IMAGE_OTHERS_WORDS = "还没有画，也没有扣点数。这段描述里有群里其他人提的、主人这次没有要求的内容，没有发出去。只按主人这条消息要的重写 prompt（别人说的不写进去），再调用一次。";
 /**
+ * In a group, that check could not be made (no judgement model, its share of the day used, a failure, no answer): nothing is drawn in
+ * this reply — the call is refused, and every later call of the same reply too, so that no round or point goes on trying again. A fact
+ * for the model, which says it in its own words.
+ */
+export const IMAGE_GROUP_UNCHECKED = "现在没法检查这段描述里有没有群里其他人提的内容，所以这次在这个群里画不了图。没有画，也没有扣点数；这条回复里再调用也画不了。";
+/**
  * The question for that, and the probability from which the description counts as carrying it. Calibrated on 26 new synthetic cases
  * (zh / ja / en; scripts/dev/bench/picture-foreign.mjs, jev-latest, 2026-12-09): the 12 that carry it answered 0.91–0.98, the 14 that
  * do not (the owner's wish written out in more detail; the owner asking for what the others said) 0.02–0.19.
@@ -247,6 +252,9 @@ export interface DrawScope {
    * (`IMAGE_LOOK_AGAIN`). Absent: no such check is made.
    */
   once?(key: string): boolean;
+  /** Refuses every later call of this reply (`refuseMore`), or says whether that was done (`refused`): the run's own memory. */
+  refuseMore?(): void;
+  refused?(): boolean;
   /** How far the vendor says the picture is (0..1, rising, never 1), for the page's live drawing signal (port-impl.ts `activity`). */
   progress?(progress: number): void;
 }
@@ -429,14 +437,25 @@ async function othersSaid(db: Pick<Db, "query">, scope: Scope, seq: number): Pro
   return rows.map((r) => r.text).reverse();
 }
 
-/** Whether `prompt` carries what `others` asked for and the owner's words did not; false when the judgement model gave no answer. */
-async function carriesOthers(judge: Judge, ownerText: string, others: readonly string[], prompt: string, signal: AbortSignal): Promise<boolean> {
+/**
+ * Whether `prompt` carries what `others` asked for and the owner's words did not: `yes`, `no`, or `unchecked` — no judgement model, its
+ * share of the day used, a failure, an answer that does not say. A check that protects the group's other members: its caller treats
+ * `unchecked` as no drawing at all (fails closed).
+ */
+export async function carriesOthers(
+  judge: Judge | null | undefined,
+  ownerText: string,
+  others: readonly string[],
+  prompt: string,
+  signal: AbortSignal,
+): Promise<"yes" | "no" | "unchecked"> {
+  if (!judge) return "unchecked";
   try {
     const answer = (await judge.ask(othersState(ownerText, others, prompt), [{ key: "foreign", type: "noul", instructions: OTHERS_QUESTION }], signal)).get("foreign");
-    return answer?.type === "noul" && answer.p >= OTHERS_FROM;
+    return answer?.type === "noul" ? (answer.p >= OTHERS_FROM ? "yes" : "no") : "unchecked";
   } catch {
     signal.throwIfAborted();
-    return false;
+    return "unchecked";
   }
 }
 
@@ -450,6 +469,8 @@ export async function generateImageTool(deps: { pictures: Pictures | null | unde
   if (!p || !draw || typeof input.prompt !== "string") return error(UNUSABLE);
   const prompt = cleanModelText(input.prompt);
   if (prompt === "") return error(UNUSABLE);
+  // An earlier call of this reply found the group check could not be made: nothing more is tried in it.
+  if (draw.refused?.()) return error(IMAGE_GROUP_UNCHECKED);
   // `images`: a list (none and an empty one are the same: words only) — and only where the site has an engine that takes pictures.
   const list = input.images === undefined || input.images === null ? [] : input.images;
   if (!Array.isArray(list) || (list.length > 0 && p.edit === null)) return error(UNUSABLE);
@@ -458,7 +479,8 @@ export async function generateImageTool(deps: { pictures: Pictures | null | unde
   // extra reference picture for a portrait: what the owner agreed to was the one picture's price.
   if (draw.portrait?.kind === "answer" ? typeof input.as_look !== "boolean" : input.as_look !== undefined) return error(UNUSABLE);
   const portrait = draw.portrait?.kind === "create" || input.as_look === true ? draw.portrait : undefined;
-  if (portrait && (scope.place !== "own" || draw.redraw || list.length > 0 || portrait.points !== lookPrice(p))) return error(UNUSABLE);
+  // (The portrait is held to the price its reply was admitted at — what its picture is charged at —, not to one changed since.)
+  if (portrait && (scope.place !== "own" || draw.redraw || list.length > 0 || portrait.points !== lookPrice(p, await admittedPictureMicro(deps.db, scope.id)))) return error(UNUSABLE);
   // One picture per owner message: a message that has its record is answered from it, whatever is asked now — but for the owner's
   // 重新生成 (`redraw`) after an attempt that may be tried again (another run's: this run's own record answers its own second call).
   const known = await recordFor(deps.db, { agentId: scope.agentId, conversationId: scope.conversationId, triggerSeq: draw.triggerSeq });
@@ -504,12 +526,19 @@ export async function generateImageTool(deps: { pictures: Pictures | null | unde
   }
   // In a group, what others said just before must not reach the picture unless the owner asked for it: one yes/no to the judgement
   // model over the owner's words, the others' recent lines and this description (`OTHERS_QUESTION`). It does: not sent, nothing drawn or
-  // charged, written again. No judgement model, no answer, or nobody else spoke: as before.
-  if (scope.place === "group" && deps.judge) {
+  // charged, written again. It could not be asked or gave no answer (the check fails closed): nothing is drawn in this reply, and the
+  // model is told so rather than asked to write it again. Nobody else spoke: as before.
+  if (scope.place === "group") {
     const others = await othersSaid(deps.db, scope, draw.triggerSeq);
-    if (others.length > 0 && (await carriesOthers(deps.judge, draw.ownerText, others, prompt, signal))) {
+    const carries = others.length === 0 ? "no" : await carriesOthers(deps.judge, draw.ownerText, others, prompt, signal);
+    if (carries === "yes") {
       p.log.info({ metric: "image_others_words" }, "pictures: a description carrying what others in the group asked for was not sent");
       return { output: { note: IMAGE_OTHERS_WORDS }, retryDrawing: true };
+    }
+    if (carries === "unchecked") {
+      p.log.info({ metric: "image_others_unchecked" }, "pictures: the group check could not be made; nothing is drawn in this reply");
+      draw.refuseMore?.();
+      return error(IMAGE_GROUP_UNCHECKED);
     }
   }
   // The pictures the call is about, checked and read before anything is reserved: one that cannot be used ends the call here.
@@ -548,8 +577,8 @@ export async function generateImageTool(deps: { pictures: Pictures | null | unde
       return fromRecord(scope, draw, out.record);
     case "no_points": {
       const now = p.now();
-      // (The quote of THIS drawing: one picture's, plus each picture sent.)
-      const quotePoints = formatPoints(quoteWith(p.quote, p.inputQuote, pictures.inputs.length).pointsMicro);
+      // (The quote of THIS drawing it was refused at: one picture's at its reply's price, plus each picture sent.)
+      const quotePoints = formatPoints(out.quoteMicro);
       draw.note({
         status: "no_points",
         quote: quotePoints,

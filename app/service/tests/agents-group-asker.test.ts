@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { askerLine, causeLine } from "../src/agents/context.ts";
 import { decideProactive } from "../src/agents/proactive/decide.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
@@ -1188,4 +1189,26 @@ describe("what the rule does not change", () => {
       { role: "user", parts: [{ type: "text", text: "好的" }] },
     ]);
   });
+});
+
+// The review of 2026-12-16 (HARDEN): an asker who left since is not in the group, so the line takes the safe side — but never earlier
+// than what that asker could see: their own last joining counts as well as the latest joining of the people still there.
+it("an asker who has left since keeps the line at their own last joining: a departure never moves it back", async () => {
+  const [a, b, c, p] = [await signUp(app, "dl-a"), await signUp(app, "dl-b"), await signUp(app, "dl-c"), await signUp(app, "dl-p")];
+  for (const f of [b, c, p]) await befriend(app, a, f);
+  const agent = (await mustCreateAgent(app, a, { handle: "dl_bot", model: FAST })) as { id: string };
+  const g = await group(app, a, "dl", [b, c]);
+  expect((await api(app, a, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
+  await say(a, g, "早先的话");
+  expect((await api(app, a, "POST", `/api/conversations/${g}/members`, { principalId: p.id })).status).toBe(201);
+  const joined = Number((await db.query("select joined_seq from memberships where conversation_id = $1 and principal_id = $2 and left_seq is null", [g, p.id])).rows[0].joined_seq);
+  const asked = await say(p, g, "我刚进群，大家说了什么？");
+  const run = (await db.query<{ id: string }>(
+    `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, finished_at, lane, caller_id, triggered_by, covers_seq, asker_ids, call_seqs)
+     values ('reply', $1, $2, $3, 'cancelled', now(), 'others', $4, 'human', $5, array[$4::uuid], array[$5::bigint]) returning id`,
+    [g, agent.id, a.id, p.id, asked],
+  )).rows[0]!.id;
+  expect([await askerLine(db, run), await causeLine(db, g, asked)]).toEqual([joined, joined]);
+  expect((await api(app, p, "POST", `/api/conversations/${g}/leave`, { keepAgents: false })).status).toBe(200);
+  expect([await askerLine(db, run), await causeLine(db, g, asked)]).toEqual([joined, joined]);
 });

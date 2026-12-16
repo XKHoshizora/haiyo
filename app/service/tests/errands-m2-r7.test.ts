@@ -249,18 +249,22 @@ describe("R7 (D7): the extension's input — revision R's set, its own instructi
 });
 
 describe("R7 (D7): the post — publish before first use, in one commit (AcceptExtension)", () => {
-  test.each(["title", "url"] as const)("a vault passage in the cited %s stops an otherwise clean extension", async (field) => {
+  test.each(["title", "url"] as const)("a vault passage in the cited %s (an address percent-encoded) is left out of the extension's message, which goes: only X's words end it", async (field) => {
     // The search and the answer carry none of the vault passage. Only the source that the answer actually cites
-    // carries it, and it is the stored, reader-visible fields that have to meet the same verbatim guard.
+    // carries it: that stored, reader-visible page is left out, and the citation draws nothing (guard.ts `shownFields`).
     const digits = "314159265358979";
     const r = await extensionReady(field, { web: true, stagedVault: true, stagedText: digits });
-    const url = field === "url" ? `https://example.org/${digits}` : "https://example.org/";
+    const encoded = [...digits].map((c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`).join("");
+    const url = field === "url" ? `https://example.org/${encoded}` : "https://example.org/";
     const w = rig(LIFTED, { results: [{ url, title: field === "title" ? digits : "日历", snippet: "日期" }] });
     w.gateway.callTools([{ name: SEARCH_WEB, input: { query: "日历" } }]).reply("查到日期了。〔w1〕");
     expect(await w.worker.runOnce()).toBe(true);
     const e = (await readErrand(db, r.errand.id))!;
-    expect([e.state, e.endReason, e.revision]).toEqual(["ended", "private", 1]);
-    expect((await xMessages(r.s, r.x)).length).toBe(1);
+    expect([e.state, e.endReason]).toEqual(["open", null]);
+    expect((await xMessages(r.s, r.x)).length).toBe(2);
+    const posted = (await db.query<{ body: Record<string, unknown> }>("select body from messages where conversation_id = $1 and sender_id = $2 order by seq desc limit 1", [r.s, r.x])).rows[0]!.body;
+    expect([posted.webSources, posted.webCites, posted.plainLinks]).toEqual([undefined, undefined, true]);
+    expect(JSON.stringify(posted).includes(digits) || JSON.stringify(posted).includes(encoded)).toBe(false);
     await dropQueued(r.errand.id);
   });
 

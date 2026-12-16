@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { siteDay } from "../src/accounts/store.ts";
 import type { Config } from "../src/config.ts";
 import type { Db } from "../src/db.ts";
-import { createGuardText, guardErrand, guardHit, guardItems, reveals, type GuardDeps } from "../src/errands/guard.ts";
+import { createGuardText, guardErrand, guardHit, guardItems, reveals, shownFields, type GuardDeps, type GuardItem } from "../src/errands/guard.ts";
 import { readErrand } from "../src/errands/store.ts";
 import type { ErrandRow } from "../src/errands/types.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
@@ -130,6 +130,25 @@ describe("guardHit (the verbatim guard, pure)", () => {
     expect(guardHit("the pass phrase is here", items)).toBe(true);
     expect(guardHit("a phrase is here", items)).toBe(false);
     expect(guardHit("电话 1381234 多少", [{ text: "号码13812345678", vault: false }])).toBe(true);
+  });
+});
+
+describe("shownFields (the pages a line shown to someone else keeps, pure)", () => {
+  const items: GuardItem[] = [{ kind: "owner", id: "n1", text: "我的银行卡尾号是 4096", vault: true, unjudged: false, updatedAt: new Date(0) }];
+  const page = (url: string, title: string) => ({ webSources: [{ n: 1, url, title }, { n: 2, url: "https://weather.example.test/a", title: "成都天气" }], webCites: [{ n: 1 }, { n: 2 }] });
+  const kept = (fields: ReturnType<typeof page>) => (shownFields(fields, items).webSources as Array<{ n: number }>).map((p) => p.n);
+
+  test("a literal % never keeps the rest of a title or an address from being decoded: each encoded character is read on its own (its second review, block 4)", () => {
+    expect(kept(page("https://shop.example.test/", "折扣 50% · %34%30%39%36"))).toEqual([2]);
+    expect(kept(page("https://shop.example.test/%34%30%39%36?q=50%", "折扣"))).toEqual([2]);
+    // A broken sequence beside it (half of 「王」) is left as it is, and the rest is still read.
+    expect(kept(page("https://shop.example.test/%E7%8E/%34%30%39%36", "折扣"))).toEqual([2]);
+  });
+
+  test("both forms are held: the address as stored and as decoded, a character of several bytes decoded whole; a page that meets nothing is kept", () => {
+    expect(kept(page("https://shop.example.test/4096", "折扣"))).toEqual([2]);
+    expect(kept(page(`https://shop.example.test/${encodeURIComponent("银行卡尾号是")}?q=50%`, "折扣 50%"))).toEqual([2]);
+    expect(kept(page("https://shop.example.test/%E7%8E%8B?q=50%", "折扣 50% · %34%30"))).toEqual([1, 2]);
   });
 });
 

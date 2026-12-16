@@ -7,7 +7,7 @@ import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worke
 import { lockAgent } from "../src/agents/store.ts";
 import { createToolbox, SEARCH_WEB } from "../src/agents/tools/index.ts";
 import type { WebEngine, WebResult } from "../src/agents/tools/web/engine.ts";
-import { holdSearch, SearchRefused } from "../src/agents/tools/web/hold.ts";
+import { holdSearch, recordSearch, SearchRefused } from "../src/agents/tools/web/hold.ts";
 import { WEB_NO_MONEY } from "../src/agents/tools/web/words.ts";
 import type { Config } from "../src/config.ts";
 import { AppError } from "../src/errors.ts";
@@ -116,7 +116,7 @@ async function admittedReply(owner: Actor, agent: MeteredAgent, config: Config):
 }
 
 /** The pre-hold of a search of `runId` (of `agent`) as port-impl.ts calls it, under `lockRun`'s locks; `gate`: waited for before commit. */
-const preHold = (owner: Actor, agent: MeteredAgent, runId: string, config: Config, gate?: { held: () => void; wait: Promise<void> }) =>
+const heldSearch = (owner: Actor, agent: MeteredAgent, runId: string, config: Config, gate?: { held: () => void; wait: Promise<void> }) =>
   db.tx(async (t) => {
     const locked = await lockAgent(t, agent.agentId, agent.conversationId);
     await t.query("select 1 from agent_runs where id = $1 for update", [runId]);
@@ -127,6 +127,13 @@ const preHold = (owner: Actor, agent: MeteredAgent, runId: string, config: Confi
     }
     return held;
   });
+
+/** A search held and answered, the engine saying nothing of its cost. */
+const preHold = async (...o: Parameters<typeof heldSearch>) => {
+  const held = await heldSearch(...o);
+  await recordSearch(db, held, { answered: true }, 1_000_000_000n);
+  return held;
+};
 
 /** A gate: `held` is called inside a transaction, which waits on `wait` (`release`) before it commits. */
 function gated() {

@@ -93,16 +93,6 @@ describe("search_own_words", () => {
     expect((await search(e, "我知道了")).texts).toEqual(["他说我知道了"]);
   });
 
-  it("a 备注名 of the owner's comes back as the real name, and a search for the 备注名 itself finds nothing", async () => {
-    const e = await drafting("Rw");
-    const third = await signUp(app, "Rwc");
-    await db.query("update principals set display_name = '王建国' where id = $1", [third.id]);
-    await db.query("insert into contact_remarks (owner_id, target_id, remark) values ($1, $2, '小胖')", [e.errand.ownerId, third.id]);
-    await say(e.own, e.errand.ownerId, { text: "上次小胖说想吃 HOTPOT 火锅" });
-    expect((await search(e, "HOTPOT")).texts).toEqual(["上次王建国说想吃 HOTPOT 火锅"]);
-    expect((await search(e, "小胖")).texts).toEqual([]);
-  });
-
   it("an old real hit behind 60 newer quoted ones is found (it pages back until the real hits are filled)", async () => {
     const e = await drafting("Pg");
     await say(e.own, e.errand.ownerId, { text: "REALWORD 是我自己的话" });

@@ -61,3 +61,24 @@ export function errorLine(err: unknown): string {
   const { type, message, code } = errSerializer(err);
   return `${type}: ${message}${code === undefined ? "" : ` (${code})`}`;
 }
+
+/** A log call's details as one console line, for a place with no logger of its own: each error by `errorLine`, anything else as it is. */
+export function detailsLine(details: object): string {
+  return Object.entries(details)
+    .map(([k, v]) => `${k} ${isErrorLike(v) ? errorLine(v) : typeof v === "object" && v !== null ? JSON.stringify(v) : String(v)}`)
+    .join(", ");
+}
+
+/**
+ * For a process whose errors no logger writes (the CLI; the server before its app's logger is up, and after): an error nothing caught is
+ * written by the same rule — its line and its stack, never what else it carries — and the process ends as it would have (exit code 1).
+ */
+export function exitOnUncaught(): void {
+  const end = (err: unknown): void => {
+    const s = isErrorLike(err) ? errSerializer(err) : null;
+    process.stderr.write(`${s === null ? String(err) : `${errorLine(err)}\n${s.stack}`}\n`);
+    process.exit(1);
+  };
+  process.on("uncaughtException", end);
+  process.on("unhandledRejection", end);
+}

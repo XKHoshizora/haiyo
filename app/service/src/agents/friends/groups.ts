@@ -50,7 +50,17 @@ export interface GroupCause {
   /** `start` alone: the share of "somebody" it was chosen with (group-start.ts `readOpener`). Until it is posted it is held to the
    * threshold of the moment (`groupSpeaks`). */
   p?: number;
+  /**
+   * The people's lines this place still answers (their seqs), whatever line caused it last: an Agent's line that becomes the cause of a
+   * place owed to a person's question keeps that question here, so the turn still reads only what those people can see (agents/context.ts
+   * `causeLine`, the strictest of them). Absent (a cause written before 2026-12-16): the cause's own line when a person wrote it.
+   */
+  asked?: number[];
 }
+
+/** The people's lines a place answers (`GroupCause.asked`; for an older cause, its own line when a person wrote it). */
+export const askedOf = (cause: GroupCause | null | undefined): number[] =>
+  cause == null ? [] : cause.asked ?? (cause.writer === "person" ? [cause.seq] : []);
 
 interface Member extends Candidate {
   ownerId: string;
@@ -138,10 +148,10 @@ type SpeakConfig = Pick<Config, "social"> & Partial<Pick<Config, "friends">>;
 
 /** The group row last (the only lock on a guard check). The conversation is the group's identity, never a friendship.
  * The head stays on the list while the run is
- * active, so admission, the guard (before each call), a redraft and the post all have exactly the same condition to check. A turn a
- * person's line caused, however (called, addressed, something to add), is held to access as it stands, as in any group: never across a
- * block or a bar between that person and the Agent or its owner (`refusedInGroup`), and a call only from its owner or when 「群里谁能叫」 is
- * everyone (`triggerInGroup`). An opener is held to the setting of the moment, not the one it was chosen under: openers on, and the
+ * active, so admission, the guard (before each call), a redraft and the post all have exactly the same condition to check. A turn is
+ * held to access as it stands, as in any group, for every person its place still answers (`GroupCause.asked`, `askedOf`: whether called,
+ * addressed or something to add, also through an Agent's line): never across a block or a bar between that person and the Agent or its
+ * owner (`refusedInGroup`); and a call only from its owner or when 「群里谁能叫」 is everyone (`triggerInGroup`). An opener is held to the setting of the moment, not the one it was chosen under: openers on, and the
  * answer it was chosen with (`p`) still at the threshold. */
 async function groupSpeaks(t: Tx, config: SpeakConfig, run: { conversationId: string; agentId: string }, revision: number): Promise<FriendRefusal | null> {
   if (!groupsOn(config)) return "closed";
@@ -152,10 +162,11 @@ async function groupSpeaks(t: Tx, config: SpeakConfig, run: { conversationId: st
        join agents a on a.principal_id = m.principal_id join principals p on p.id = a.principal_id join principals o on o.id = p.owner_id
       where c.id = $1 and c.closed_at is null and not g.fused and g.revision = $3 and g.waiting[1] = $2
         and (a.proactive or g.causes -> ($2::uuid)::text ->> 'why' = 'called')
-        and ((coalesce(g.causes -> ($2::uuid)::text ->> 'writer', '') <> 'person' and coalesce(g.causes -> ($2::uuid)::text ->> 'why', '') <> 'called') or exists (
-              select 1 from messages cm where cm.conversation_id = c.id and cm.seq = (g.causes -> ($2::uuid)::text ->> 'seq')::bigint
-                 and not ${refusedInGroup("cm.sender_id", "a.principal_id")}
-                 and (g.causes -> ($2::uuid)::text ->> 'why' is distinct from 'called' or cm.sender_id = o.id or a.group_mentions = 'members')))
+        and not exists (select 1 from messages am where am.conversation_id = c.id and ${refusedInGroup("am.sender_id", "a.principal_id")}
+              and am.seq in (select jsonb_array_elements_text(coalesce(g.causes -> ($2::uuid)::text -> 'asked',
+                case when g.causes -> ($2::uuid)::text ->> 'writer' = 'person' then jsonb_build_array(g.causes -> ($2::uuid)::text -> 'seq') end))::bigint))
+        and (coalesce(g.causes -> ($2::uuid)::text ->> 'why', '') <> 'called' or a.group_mentions = 'members' or exists (
+              select 1 from messages cm where cm.conversation_id = c.id and cm.seq = (g.causes -> ($2::uuid)::text ->> 'seq')::bigint and cm.sender_id = o.id))
         and (g.causes -> ($2::uuid)::text ->> 'why' is distinct from 'start' or (g.causes -> ($2::uuid)::text ->> 'p')::float8 >= $4::float8)
         and not a.paused and a.deleted_at is null and a.disabled_at is null and a.producer <> 'external' and not ${principalDisabledSql("o")}
         and exists (select 1 from memberships b where b.conversation_id = c.id and b.role = 'speaker' and b.left_seq is null and b.principal_id <> $2)
@@ -214,7 +225,7 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     if (!(await lockConversation(t, id))) return null;
     const found = await t.query<{
       lease: string; sender: string; owner: string; human: boolean; mentions: Mention[] | null; text: string;
-      waiting: string[]; causes: Record<string, GroupCause>;
+      waiting: string[]; causes: Record<string, GroupCause>; wrote: GroupCause | null;
     }>(
       `update agent_groups g set judge_at = clock_timestamp() + make_interval(secs =>
            ($3::double precision * (1 + least(cardinality(g.waiting), $5)) + $4::double precision) / 1000)
@@ -223,7 +234,9 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
           and not g.fused and g.judge_at <= now() and g.judged_seq < $2 and not exists (
             select 1 from messages n where n.conversation_id = $1 and n.seq > $2 and n.kind = 'text')
         returning g.judge_at::text as lease, p.id as sender, coalesce(p.owner_id, p.id) as owner,
-                  p.kind = 'human' as human, m.mentions, m.body ->> 'text' as text, g.waiting, g.causes`,
+                  p.kind = 'human' as human, m.mentions, m.body ->> 'text' as text, g.waiting, g.causes,
+                  (select w.group_cause from agent_runs w where w.id::text = m.client_txn and w.agent_id = m.sender_id
+                      and w.conversation_id = m.conversation_id) as wrote`,
       [id, seq, timeout, config.friends.pollMs, GROUP_OPTIONS],
     );
     const message = found.rows[0];
@@ -303,8 +316,8 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   }
   const decision = await db.tx(async (t) => {
     if (!(await lockConversation(t, id))) return null;
-    const current = await t.query<{ waiting: string[] }>(
-      `select waiting from agent_groups where conversation_id = $1 and judge_at = $2 and not fused and not exists (
+    const current = await t.query<{ waiting: string[]; causes: Record<string, GroupCause> }>(
+      `select waiting, causes from agent_groups where conversation_id = $1 and judge_at = $2 and not fused and not exists (
          select 1 from messages where conversation_id = $1 and kind = 'text' and seq > $3) for update`, [id, message.lease, seq],
     );
     if (!current.rows[0]) return null;
@@ -313,9 +326,18 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     const dropped = owed.length - kept.length;
     const waiting = [...new Set([...fresh, ...kept])];
     // The speaker answering second can still be answering the person, even though the last line is now
-    // another Agent's. Keep each surviving cause unless a fresh invitation moved that Agent to the front.
-    const causes = Object.fromEntries(picks.filter((m) => message.causes[m.id]?.why !== "called")
-      .map(({ id, why }) => [id, { seq, writer: message.human ? "person" : "agent", why }]));
+    // another Agent's. Keep each surviving cause unless a fresh invitation moved that Agent to the front —
+    // and then keep the people it answers (`GroupCause.asked`), the ONE place a cause is made from a line:
+    // a person's line answers that person alone; an Agent's line carries the people the turn that wrote it
+    // answered (its own cause, `wrote`), so an Agent brought in by an answer to a newcomer reads only what
+    // the newcomer can see, however long the chain; and a place still owed keeps the people it owed.
+    const before = current.rows[0].causes ?? {};
+    const chain = message.human ? [seq] : askedOf(message.wrote);
+    const causes = Object.fromEntries(picks.filter((m) => before[m.id]?.why !== "called")
+      .map(({ id, why }) => [id, {
+        seq, writer: message.human ? "person" : "agent", why,
+        asked: [...new Set([...chain, ...(message.human ? [] : askedOf(kept.includes(id) ? before[id] : undefined))])].sort((p, q) => p - q),
+      } satisfies GroupCause]));
     const written = await t.query<{ turn_at: Date | null }>(
       `with eligible as (
          select array(

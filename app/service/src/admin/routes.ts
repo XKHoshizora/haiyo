@@ -11,6 +11,7 @@ import { COMMANDS, digested, registerCommandRoutes } from "./commands.ts";
 import { operatorNoticeMail } from "./mail.ts";
 import { PROOF_FOR, proofHash, type ProofFor } from "./operations.ts";
 import { registerReadRoutes } from "./reads/routes.ts";
+import { registerSiteRoutes } from "./site-routes.ts";
 import { voidFactors } from "./operators.ts";
 import { ROLE_PERMISSIONS } from "./permissions.ts";
 import { IDLE_SECONDS, betterAuthSession, endSession, recordSession, requireOperator } from "./sessions.ts";
@@ -176,7 +177,7 @@ class Refusal {
   constructor(readonly status: number, readonly code: string) {}
 }
 
-export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth): void {
+export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth, opts: { allowInsecureLocal?: boolean } = {}): void {
   const config = app.deps.config;
   const admin = config.admin!;
   const db = app.deps.db;
@@ -495,4 +496,6 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth): voi
   // The dispatcher (A3, src/admin/commands.ts) and the reads (B2, src/admin/reads/routes.ts: the person page, the reconciliation).
   registerCommandRoutes(app, op, ADMIN_ROUTE);
   registerReadRoutes(app, op, ADMIN_ROUTE);
+  // 供应商 and 模型与功能: the pages' read and their trials (src/admin/site-routes.ts).
+  registerSiteRoutes(app, op, ADMIN_ROUTE, { allowInsecureLocal: opts.allowInsecureLocal === true });
 }

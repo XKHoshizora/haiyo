@@ -670,7 +670,7 @@ function shanghaiClock(iso) {
   return `${pad(at.getUTCHours())}:${pad(at.getUTCMinutes())}`;
 }
 
-test("message times: one from yesterday reads 昨天 HH:mm, today's HH:mm; my own messages put the time before my name, others' after theirs", async ({ people }) => {
+test("message times, as WeChat: a centred line 昨天 HH:mm before yesterday's message and HH:mm before today's after the pause; none over a message, its full time on hover and for a screen reader", async ({ people }) => {
   const ann = await people.member("Ann");
   const bo = await people.member("Bo");
   const conversationId = await befriend(ann, bo);
@@ -683,13 +683,19 @@ test("message times: one from yesterday reads 昨天 HH:mm, today's HH:mm; my ow
   await expect(rail(ann.page)).toBeVisible();
   const chat = await openChat(ann.page, bo.displayName);
   const mine = messagesWith(chat, `昨天说的话 ${tag}`);
-  await expect(mine.locator(".msg-meta time")).toHaveText(`昨天 ${shanghaiClock(at)}`);
-  await expect(mine.locator(".msg-meta time")).toHaveAttribute("title", /^\d{4}年\d{1,2}月\d{1,2}日 星期[一二三四五六日] \d\d:\d\d$/);
   const theirs = messagesWith(chat, `今天回的话 ${tag}`);
-  await expect(theirs.locator(".msg-meta time")).toHaveText(/^\d\d:\d\d$/);
-  const order = (item) => item.locator(".msg-meta").evaluate((meta) => [...meta.children].map((e) => e.tagName.toLowerCase()));
-  expect(await order(mine), "my own message: time, then name").toEqual(["time", "strong"]);
-  expect(await order(theirs), "theirs: name, then time").toEqual(["strong", "time"]);
+  // (The line right before each: a sibling of the message's row in the list.)
+  const lineBefore = (item) => item.evaluate((li) => (li.previousElementSibling?.matches(".msg-time") ? li.previousElementSibling.textContent : null));
+  expect(await lineBefore(mine)).toBe(`昨天 ${shanghaiClock(at)}`);
+  expect(await lineBefore(theirs)).toMatch(/^\d\d:\d\d$/);
+  // A chat between two: no name and no time over either message.
+  await expect(mine.locator(".msg-meta")).toHaveCount(0);
+  await expect(theirs.locator(".msg-meta")).toHaveCount(0);
+  await expect(chat.locator("li.msg time")).toHaveCount(0);
+  const full = /^\d{4}年\d{1,2}月\d{1,2}日 星期[一二三四五六日] \d\d:\d\d$/;
+  await expect(mine.locator(".msg-main")).toHaveAttribute("title", full);
+  await expect(mine.locator(".sr-only").first()).toHaveText(new RegExp(`^你，${full.source.slice(1)}`));
+  await expect(theirs.locator(".sr-only").first()).toHaveText(new RegExp(`^${bo.displayName}，`));
   await shot(ann.page, "message-times");
 });
 

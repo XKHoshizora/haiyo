@@ -47,6 +47,22 @@ export function formatMessageAt(ms, now) {
   return d.getFullYear() === n.getFullYear() ? day : `${d.getFullYear()}年${day}`;
 }
 
+/**
+ * A conversation's time line (shown between messages after a pause, as WeChat): today "23:05", yesterday "昨天 23:05", the five days before
+ * "星期三 23:05", earlier this year "11月15日 23:05", an earlier year "2025年11月15日 23:05". Local, 24-hour.
+ */
+export function formatTimeLine(ms, now) {
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) return "";
+  const d = new Date(ms);
+  const n = new Date(now);
+  const day = (k) => new Date(n.getFullYear(), n.getMonth(), n.getDate() - k).getTime();
+  if (ms >= day(0)) return clock(d);
+  if (ms >= day(1)) return `昨天 ${clock(d)}`;
+  if (ms >= day(6)) return `星期${WEEKDAYS[d.getDay()]} ${clock(d)}`;
+  const date = `${d.getMonth() + 1}月${d.getDate()}日 ${clock(d)}`;
+  return d.getFullYear() === n.getFullYear() ? date : `${d.getFullYear()}年${date}`;
+}
+
 /** A message bubble's tooltip, the full form: "2026年11月17日 星期二 23:05". */
 export function formatMessageTitle(ms) {
   if (ms === null || ms === undefined || !Number.isFinite(ms)) return "";
@@ -820,6 +836,9 @@ function errandThreads(model) {
   return ids;
 }
 
+/** What a message an operator removed reads as, to everybody (the service's `removed`). */
+export const REMOVED_TEXT = "已被管理员移除";
+
 function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, keepsOwners, proposalAt, social, groups = false, socialChat = false, errandThread = false, convSocial: social_ = null }) {
   const { m, files } = readFiles(wireMessage);
   if (files) return albumView(m, files, { alias, meId, pair, peerReadSeq, now, nameOf, proposalAt, errandThread });
@@ -830,6 +849,8 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   let hidden = false;
   // As in the prototype, a file or image message's `text` is its file name; the caption is separate.
   if (attachment) text = attachment.name;
+  // An operator removed it for everybody (message.hide): nothing of it is left but the fact.
+  else if (m.removed === true) text = REMOVED_TEXT;
   else if (kind === "system") {
     // A notice of an event this client does not know shows nothing (it stays in the list, so seqs and reads are kept).
     const said = noticeText(system, text, nameOf, { agentId, social, groups, group: social_?.kind === "group" });
@@ -845,6 +866,7 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
     caption: attachment ? m.text ?? "" : null,
     at: formatMessageAt(timeOf(m.createdAt), now),
     atTitle: formatMessageTitle(timeOf(m.createdAt)),
+    atLine: formatTimeLine(timeOf(m.createdAt), now),
     createdAt: m.createdAt,
     // Read by the other side: the peer of a direct chat, or the Agent of its conversation.
     status: m.senderId === meId && pair && peerReadSeq !== null && m.seq <= peerReadSeq ? "read" : "sent",
@@ -858,6 +880,7 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
     via: m.via !== undefined && keepsOwners(m.senderId) ? viaView(m.via) : null,
     stopped: Boolean(m.stopped),
     truncated: Boolean(m.truncated),
+    ...(m.removed === true ? { removed: true } : {}),
     proposal: m.proposal ?? null,
     // What its tools looked up (an Agent's reply): the counts, the messages found that I can see (the service sends no
     // more), and the words searched for — only in my Agent's own conversation, whatever a message carries elsewhere.
@@ -940,6 +963,13 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   }
   // An Agent's acknowledgement: shown as any message, including in the chat list (rowMessage).
   if (m.ack === true) view.ack = true;
+  // A reply a timer made (`timed`: it came by itself at its time; `stop`: its answers went unread and it stopped there), and the timers a
+  // reply set or changed (`timers`): its small mark and the line under it (pages/Timers.jsx). No key on any other message.
+  if (m.kind === "text" && m.timed && typeof m.timed.id === "string") view.timed = { id: m.timed.id, at: m.timed.at, ...(m.timed.stop === true ? { stop: true } : {}) };
+  if (m.kind === "text" && Array.isArray(m.timers)) {
+    const ids = m.timers.filter((id) => typeof id === "string");
+    if (ids.length > 0) view.timers = ids;
+  }
   // Said at the desk (`desk`: mine or my Agent's, recorded from my DeepSeek Harness session with it): its small mark by the time
   // (pages/Messages.jsx). No key on any other message, so an old view is unchanged.
   if (m.kind === "text" && m.desk === true) {
@@ -985,6 +1015,7 @@ function albumView(m, files, { alias, meId, pair, peerReadSeq, now, nameOf, prop
     caption,
     at: formatMessageAt(timeOf(m.createdAt), now),
     atTitle: formatMessageTitle(timeOf(m.createdAt)),
+    atLine: formatTimeLine(timeOf(m.createdAt), now),
     createdAt: m.createdAt,
     status: m.senderId === meId && pair && peerReadSeq !== null && m.seq <= peerReadSeq ? "read" : "sent",
     replyTo: m.replyTo ? `m${m.replyTo.seq}` : null,
@@ -1033,7 +1064,7 @@ const ENDED_IN_GROUP = new Set(["halted", "agent_removed"]);
  * - `status`: my Agent's reply failed, was halted, or its Agent was taken out — the status line, with `run`;
  * - `unavailable`: someone else's Agent could not reply (no reason is known, nor shown).
  */
-function groupRunRow(conversationId, agentId, slot, offersAt, agent = null) {
+function groupRunRow(conversationId, agentId, slot, offersAt, agent = null, lastSeq = null) {
   // A reply being written that runs a tool now: what kind of thing it looks at (its status line); no key otherwise.
   const activity = slot.activity ? { activity: slot.activity, ...(slot.progress !== undefined ? { progress: slot.progress } : {}) } : {};
   if ("run" in slot) {
@@ -1043,8 +1074,9 @@ function groupRunRow(conversationId, agentId, slot, offersAt, agent = null) {
     // My external Agent's owner line (§2.5, §8.3): on its row while running (`line`), or alone while queued and my computer is offline
     // (`external`); an in-site row gets no key.
     const line = external && !slot.posted && !slot.unknown ? externalRunLine(agent, { ...run, posted: false }) : null;
-    // A reply that draws (`drew`, model.js): what the page keeps its picture's waiting box by — its run, and where it began.
-    const reply = slot.drew ? { reply: { key: run.id, since: typeof slot.since === "number" ? slot.since : null } } : {};
+    // A reply that draws (`drew`, model.js): what the page keeps its picture's waiting box by — its run, and where it began; known only from
+    // an answer (after a reload: no place of its own), from the group's newest message, as its own chat's row does (AgentChatBits).
+    const reply = slot.drew ? { reply: { key: run.id, since: typeof slot.since === "number" ? slot.since : lastSeq } } : {};
     if (runActive(run.status, external)) return slot.posted || slot.unknown ? null : { agentId, mine: true, kind: "replying", run, ...activity, ...reply, ...(line ? { line } : {}) };
     if (run.status === "failed" || (run.status === "cancelled" && ENDED_IN_GROUP.has(run.error))) return { agentId, mine: true, kind: "status", run };
     if (line) return { agentId, mine: true, kind: "external", run, line };
@@ -1096,7 +1128,7 @@ function groupRunRows(conv, slots, offersAt, agentOf) {
   const at = new Map(conv.members.map((m, i) => [m.id, i]));
   const place = (id) => at.get(id) ?? Number.MAX_SAFE_INTEGER;
   return Object.entries(slots ?? {})
-    .map(([agentId, slot]) => groupRunRow(conv.id, agentId, slot, offersAt, agentOf(agentId)))
+    .map(([agentId, slot]) => groupRunRow(conv.id, agentId, slot, offersAt, agentOf(agentId), typeof conv.lastSeq === "number" ? conv.lastSeq : null))
     .filter(Boolean)
     .sort((a, b) => place(a.agentId) - place(b.agentId) || (a.agentId < b.agentId ? -1 : 1));
 }
@@ -1167,6 +1199,7 @@ function pendingBaseView(p, { held, alias, now }) {
     caption: attachment ? p.text : null,
     at: formatMessageAt(p.at, now),
     atTitle: formatMessageTitle(p.at),
+    atLine: formatTimeLine(p.at, now),
     createdAt: Number.isFinite(p.at) ? new Date(p.at).toISOString() : null,
     status: p.status,
     clientTxn: p.clientTxn,
@@ -1229,6 +1262,8 @@ function holdOf(conv, social, people) {
   if (reason === "agent_deleted") {
     return { kind: "agentDeleted", reason, text: "这个 Agent 已删除，会话只能查看，不能再发送消息。", pending: [], canRestore: false };
   }
+  // The other person deleted their account (accounts/deletion.ts): nobody can write to them; the history stays.
+  if (reason === "account_closed") return { kind: "accountClosed", reason, text: "对方已注销账号，不能再发送新消息。已有历史仍可查看。", pending: [], canRestore: false };
   if (reason === "blocked") {
     const name = people[conv.peerId]?.name ?? "对方";
     const lines = [];
@@ -1260,6 +1295,8 @@ function personView(p, version) {
     displayName: p.displayName,
     ...(remark ? { remark } : {}),
     avatar: avatarUrl(p.id, version),
+    // An erased account (accounts/erase.ts): its name, 已注销用户, and no face, nothing to open.
+    ...(p.erased === true ? { erased: true, avatar: null } : {}),
   };
 }
 
@@ -1614,6 +1651,7 @@ function othersAgentView(p, version, ownerId) {
     ownerId,
     mine: false,
     avatar: avatarUrl(p.id, version),
+    ...(p.erased === true ? { erased: true, avatar: null } : {}),
     loaded: false,
     /** An external Agent's mark, from its public profile (`external {product}`); absent for an in-site one. */
     ...externalKey(p.external),
@@ -1864,6 +1902,8 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     attachmentsPerMessage: perMessage,
     account: model.me,
     loaded: model.synced,
+    /** Whether `/api/social` (friends, requests, blocks) has answered: it comes after the sync, so a list of friends waits for it too. */
+    socialLoaded: Boolean(social),
     providers: model.providers ?? {},
     usage: usageView(model.usage),
     siteModels: model.siteModels ?? [],
@@ -1897,6 +1937,8 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     social: { enabled: model.socialOn === true, ...(model.agentGroups ? { groups: true } : {}) },
     /** My external Agent's id → how many `waiting` pushes came (model.js `waiting`): its 留言 tab's 新 and its open list follow it. */
     waitingNews: model.waiting ?? {},
+    /** Conversation id (and `*`, all) → how many `timers` pushes came (model.js `applyTimers`): the lines and the Agent's page read again. */
+    timersNews: model.timers ?? {},
   };
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MICRO_PER_POINT } from "../src/accounts/store.ts";
-import { friendAdmissible, friendShareOf, friendSpent, friendUseToday } from "../src/metering/others.ts";
+import { friendAdmissible, friendRoomFor, friendShareOf, friendSpent, friendUseToday } from "../src/metering/others.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -11,9 +11,8 @@ import { scriptedGateway } from "./helpers/models.ts";
 /**
  * Agent friends, step A task 4 (design §5; the controller's decisions of 2026-12-07): who pays, and the bound. Every turn is charged to
  * the speaking Agent's owner (lane `proactive`), inside that owner's one daily number N. Friend chats of all an owner's Agents may use
- * at most `FRIENDS.share` of N (half) — an internal split: no second number is ever shown — and a turn is admitted only while that share
- * covers what is settled today PLUS what is reserved (the holds of the owner's friend-chat runs in flight, and its own), under the
- * owner's account lock; the same against N for the whole. Spent: the turn ends before any call; the owner alone is told once a site day
+ * at most `FRIENDS.share` of N (half) — an internal split: no second number is ever shown — and a turn is admitted while something is left
+ * of that share and of N by what is spent today, under the owner's account lock. Spent: the turn ends before any call; the owner alone is told once a site day
  * (in their Agent's own conversation), the chat once a day that the Agent cannot go on for now — nothing of why.
  * Real Postgres, a scripted model (the metering models: 100 / 1 000 micro-points a token, at most 1 000 output tokens — one call holds
  * a little over 1 point). Synthetic people only.
@@ -67,13 +66,13 @@ const notices = async (conv: string, event: string) =>
   (await db.query<{ text: string }>("select body ->> 'text' as text from messages where conversation_id = $1 and kind = 'system' and body ->> 'event' = $2 order by seq", [conv, event])).rows.map((r) => r.text);
 const posted = async (conv: string) => (await db.query<{ text: string }>("select body ->> 'text' as text from messages where conversation_id = $1 and kind = 'text' order by seq", [conv])).rows.map((r) => r.text);
 
-describe("the friend share: half of the one number, with what is in flight reserved", () => {
+describe("the friend share: half of the one number, by what is spent", () => {
   it("the share is FRIENDS.share of N as it is now; friend chats' use is their settled charges alone; a visitor's use is no part of it", async () => {
     const p = await friends();
     const { config } = app.deps;
-    expect(await friendShareOf(db, config, p.a.id)).toBe(150n * MICRO_PER_POINT);
+    expect(await friendShareOf(db, config, p.a.id, new Date())).toBe(150n * MICRO_PER_POINT);
     await setN(p.a, "40");
-    expect(await friendShareOf(db, config, p.a.id)).toBe(20n * MICRO_PER_POINT);
+    expect(await friendShareOf(db, config, p.a.id, new Date())).toBe(20n * MICRO_PER_POINT);
     await spentTurn(p, "x", points(3.5));
     // A visitor's reply (lane others) and an unasked group reply (lane proactive, no friendship): in N, not in the friend share.
     await paidReply(db, { agentId: p.x.id, ownerId: p.a.id, conversationId: p.x.conversationId, lane: "others", micro: points(9) });
@@ -83,91 +82,91 @@ describe("the friend share: half of the one number, with what is in flight reser
     expect(await friendSpent(db, config, p.a.id, new Date())).toBe(false);
   });
 
-  it("admitted only while the share covers settled + reserved + this turn's hold, and N covers everyone's settled use + what friend chats reserve", async () => {
+  it("admitted while something is left of the share and of N, whatever the turn may cost; refused at either (owner's ruling 2026-12-12)", async () => {
     const p = await friends();
     const { config } = app.deps;
     await setN(p.a, "40");
-    const ask = (runId: string, hold: bigint) => db.tx((t) => friendAdmissible(t, config, { ownerId: p.a.id, runId, holdMicro: hold }, new Date()));
-    const mine = await runningTurn(p, 0n);
-    // Share 20: 15 settled, a hold of 5 fits exactly; 5.000001 does not.
-    await spentTurn(p, "x", points(15));
-    expect(await ask(mine, points(5))).toBe(true);
-    expect(await ask(mine, points(5) + 1n)).toBe(false);
-    // Another friend-chat run of the owner in flight holds 2: its reservation counts (this one's own row never counts twice).
-    const other = await friends({ a: p.a, b: p.b });
-    await db.query("update agent_runs set hold_micro = $2 where id = $1", [await runningTurn(other, 0n), points(2).toString()]);
-    expect(await ask(mine, points(3))).toBe(true);
-    expect(await ask(mine, points(3) + 1n)).toBe(false);
-    // The whole number: visitors used 22 of N 40 today; with 15 of friend chats settled and 2 reserved, 1 more fits, 1.000001 does not.
-    await paidReply(db, { agentId: p.x.id, ownerId: p.a.id, conversationId: p.x.conversationId, lane: "others", micro: points(22) });
-    expect(await ask(mine, points(1))).toBe(true);
-    expect(await ask(mine, points(1) + 1n)).toBe(false);
-    expect(await friendSpent(db, config, p.a.id, new Date())).toBe(false);
-    await spentTurn(p, "x", points(5));
-    expect(await friendSpent(db, config, p.a.id, new Date())).toBe(true);
+    const ask = () => db.tx((t) => friendAdmissible(t, config, p.a.id, new Date()));
+    // Share 20: the last micro-point of it admits one more.
+    await spentTurn(p, "x", points(20) - 1n);
+    expect(await ask()).toBe(true);
+    await spentTurn(p, "x", 1n);
+    expect([await ask(), await friendSpent(db, config, p.a.id, new Date())]).toEqual([false, true]);
+    // The share with room again (N 60: 30), the whole number used by visitors: refused at it, not a micro-point before.
+    await setN(p.a, "60");
+    await paidReply(db, { agentId: p.x.id, ownerId: p.a.id, conversationId: p.x.conversationId, lane: "others", micro: points(40) - 1n });
+    expect(await ask()).toBe(true);
+    await paidReply(db, { agentId: p.x.id, ownerId: p.a.id, conversationId: p.x.conversationId, lane: "others", micro: 1n });
+    expect(await ask()).toBe(false);
   });
 
-  it("N covers what every reply others caused holds in flight, not only friend chats' (review #8): a visitor's reply running with the last of N leaves no room for a hello", async () => {
+  it("between two rounds and before a search the same measure, with what the turn itself has spent: below the share and N, never by what the next call may cost", async () => {
     const p = await friends();
     const { config } = app.deps;
     await setN(p.a, "40");
-    const mine = await runningTurn(p, 0n);
-    // Visitors used 30 of N 40 today, and a visitor's reply running now holds 8 more: 2 are left, whatever the friend share says.
-    await paidReply(db, { agentId: p.x.id, ownerId: p.a.id, conversationId: p.x.conversationId, lane: "others", micro: points(30) });
+    const mine = await runningTurn(p, points(5));
+    await spentTurn(p, "x", points(15));
+    const room = (spend: bigint) => friendRoomFor(db, config, p.a.id, mine, spend, new Date());
+    expect([await room(points(5) - 1n), await room(points(5))]).toEqual([true, false]);
+    // N: what a visitor's running reply holds is not this turn's to take (18 of the 25 left beside the 15).
     await db.query(
       `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, started_at, lane, source, model, charge_to, hold_micro, admitted_at)
        values ('reply', $1, $2, $3, 'running', now(), 'others', 'site', 'meter_paid', 'balance', $4, now())`,
-      [p.x.conversationId, p.x.id, p.a.id, points(8).toString()],
+      [p.x.conversationId, p.x.id, p.a.id, points(23).toString()],
     );
-    const ask = (hold: bigint) => db.tx((t) => friendAdmissible(t, config, { ownerId: p.a.id, runId: mine, holdMicro: hold }, new Date()));
-    expect(await ask(points(2))).toBe(true);
-    expect(await ask(points(2) + 1n)).toBe(false);
+    expect([await room(points(2) - 1n), await room(points(2))]).toEqual([true, false]);
   });
 
-  it("two pairs of one owner racing for the last of the share: exactly one is admitted", async () => {
-    const who = await people();
-    const first = await friends(who);
-    const second = await friends(who);
-    const { config } = app.deps;
-    await setN(who.a, "40");
-    await spentTurn(first, "x", points(14));
-    const one = await runningTurn(first, 0n);
-    const two = await runningTurn(second, 0n);
-    // Share 20, 14 used: one hold of 4 fits, two do not. Each admission writes its hold under the owner's account lock, as `admitRun` does.
-    const admit = (runId: string) =>
-      db.tx(async (t) => {
-        const ok = await friendAdmissible(t, config, { ownerId: who.a.id, runId, holdMicro: points(4) }, new Date());
-        if (ok) await t.query("update agent_runs set hold_micro = $2 where id = $1", [runId, points(4).toString()]);
-        return ok;
-      });
-    const both = await Promise.all([admit(one), admit(two)]);
-    expect(both.filter(Boolean)).toHaveLength(1);
+  it("what a visitor's running reply holds of N makes the turn wait for it, and never tells anyone the day is spent", async () => {
+    const p = await friends();
+    await setN(p.a, "40");
+    expect(await app.friends.tick()).toBe(1);
+    await paidReply(db, { agentId: p.x.id, ownerId: p.a.id, conversationId: p.x.conversationId, lane: "others", micro: points(30) });
+    const visitor = (
+      await db.query<{ id: string }>(
+        `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, started_at, lane, source, model, charge_to, hold_micro, admitted_at)
+         values ('reply', $1, $2, $3, 'running', now(), 'others', 'site', 'meter_paid', 'balance', $4, now()) returning id`,
+        [p.x.conversationId, p.x.id, p.a.id, points(10).toString()],
+      )
+    ).rows[0]!.id;
+    const calls = gateway.calls.length;
+    await app.agentWorker.runOnce();
+    expect(gateway.calls).toHaveLength(calls);
+    expect((await db.query("select status, held_back_by from agent_runs where conversation_id = $1", [p.conv])).rows).toEqual([{ status: "queued", held_back_by: [visitor] }]);
+    expect(await notices(p.x.conversationId, "friend_share_reached")).toEqual([]);
+    expect(await notices(p.conv, "friend_idle")).toEqual([]);
+    // The visitor's reply cost less than it held: the hello is made.
+    await db.query("update agent_runs set status = 'done', hold_micro = 0, finished_at = now() where id = $1", [visitor]);
+    gateway.reply("团子你好。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(await posted(p.conv)).toEqual(["团子你好。"]);
   });
 });
 
 describe("spent: the turn ends before any call; the owner is told privately, the chat neutrally, each once a day", () => {
-  it("a hello the share cannot cover is not made: no call, nothing charged; 小周 reads in 朵朵's own conversation that today's friend chat allowance is used up — no number —, the chat reads that 朵朵 cannot go on for now; a second refusal the same day says neither again", async () => {
+  it("a hello with nothing left of the share is not made: no call, nothing charged; 小周 reads in 朵朵's own conversation that today's friend chat allowance is used up — no number —, the chat reads that 朵朵 cannot go on for now; a second refusal the same day says neither again", async () => {
     const who = await people();
     const p = await friends(who);
     await setN(p.a, "2");
-    // Share 1 point; one call of the metering model holds a little over 1 point.
+    // Share 1 point, used up while the hello waits in the queue: admission finds nothing left.
     const calls = gateway.calls.length;
     expect(await app.friends.tick()).toBe(1);
+    const used = await spentTurn(p, "x", points(1));
     expect(await app.agentWorker.runOnce()).toBe(true);
     expect(gateway.calls).toHaveLength(calls);
     expect(await posted(p.conv)).toEqual([]);
-    expect((await db.query("select status, error from agent_runs where conversation_id = $1", [p.conv])).rows).toEqual([{ status: "cancelled", error: null }]);
-    expect((await db.query<{ n: string }>("select coalesce(sum(cost_micro), 0)::text as n from usage_records where owner_id = $1", [p.a.id])).rows[0]!.n).toBe("0");
+    expect((await db.query("select status, error from agent_runs where conversation_id = $1 and id <> $2", [p.conv, used])).rows).toEqual([{ status: "cancelled", error: null }]);
+    expect((await db.query<{ n: string }>("select coalesce(sum(cost_micro), 0)::text as n from usage_records where owner_id = $1", [p.a.id])).rows[0]!.n).toBe(points(1).toString());
     expect(await notices(p.x.conversationId, "friend_share_reached")).toEqual(["今天朵朵和好友聊天的额度已经用完，明天恢复。"]);
     expect(await notices(p.conv, "friend_idle")).toEqual(["朵朵暂时没法接着聊。"]);
     // Nothing private where 阿哲 reads, and no number anywhere.
     expect(await notices(p.y.conversationId, "friend_share_reached")).toEqual([]);
     const seen = JSON.stringify((await api(app, p.b, "GET", "/api/sync")).json);
     expect(seen).not.toContain("额度");
-    // Another turn of 朵朵's the same day, in another friend chat: refused again, and nobody is told the same thing twice.
+    // Another turn of 朵朵's the same day, in another friend chat: not even queued now, and nobody is told the same thing twice.
     const again = await friends(who);
-    expect(await app.friends.tick()).toBe(1);
-    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(await app.friends.tick()).toBe(0);
+    expect(await app.agentWorker.runOnce()).toBe(false);
     expect(gateway.calls).toHaveLength(calls);
     const told = await Promise.all([notices(p.x.conversationId, "friend_share_reached"), notices(again.x.conversationId, "friend_share_reached")]);
     expect(told.flat()).toHaveLength(1);

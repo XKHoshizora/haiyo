@@ -740,7 +740,10 @@ describe("fuzz", () => {
       // 设为形象 takes the Agent's own drawing, which this fixture has no picture engine to make (its deepest refusal is a 400):
       // tests/look-from-message.test.ts reaches it.
       if (route.method === "POST" && route.url === "/api/agents/:id/look/from-message") continue;
-      const deep = sent[i]!.filter((x) => x.label.endsWith("[signed in]") && !SHALLOW.has(x.status));
+      // How the owner likes to be spoken to answers 404 to everything while it is off, as it is by default and here (memory/routes.ts):
+      // tests/memory-manners*.test.ts reach its routes with it on.
+      if (route.url.startsWith("/api/agents/:id/manners/")) continue;
+      const deep =sent[i]!.filter((x) => x.label.endsWith("[signed in]") && !SHALLOW.has(x.status));
       expect([name, deep.length > 0]).toEqual([name, true]);
     }
     expect(wrongBodies).toEqual([]);

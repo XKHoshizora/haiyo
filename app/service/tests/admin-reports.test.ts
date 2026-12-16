@@ -11,7 +11,9 @@ import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { plainPng } from "./helpers/images.ts";
-import { ADMIN_ENV, clearOperators, enrolledOwner, type Owner } from "./helpers/operators.ts";
+import { bootstrapOwner } from "../src/admin/operators.ts";
+import { mailNewReport } from "../src/admin/report-notice.ts";
+import { ADMIN_ENV, OWNER_EMAIL, clearOperators, enrolledOwner, type Owner } from "./helpers/operators.ts";
 import { SOCIAL_ON, seedSocial } from "./helpers/social.ts";
 
 /**
@@ -102,9 +104,11 @@ describe("举报", () => {
     const list = (query = "") => o.b.call("GET", `/api/admin/reports${query}`);
     const first = await list("?limit=1");
     expect(first.status).toBe(200);
-    const who = { agent: expect.any(Object), owner: expect.any(Object), reporter: expect.any(Object) };
+    const who = { agent: expect.any(Object), owner: expect.any(Object), reporter: expect.any(Object), person: null, groupTitle: null };
+    // (An Agent's report: the social conversation its reporter shares with the Agent, when there is one — the visitor's, not the owner's.)
+    const shared = (await db.query("select conversation_id from agent_reports where id = $1", [ids[0]])).rows[0].conversation_id;
     expect(first.json).toEqual({
-      rows: [{ id: ids[0], agentId: w.agent.id, reporterId: expect.any(String), reason: "spam", createdAt: expect.any(String), outcome: null, disabled: false, agentGone: false, ...who }],
+      rows: [{ id: ids[0], kind: "agent", agentId: w.agent.id, personId: null, conversationId: shared, attached: false, reporterId: expect.any(String), reason: "spam", createdAt: expect.any(String), outcome: null, disabled: false, agentGone: false, ...who }],
       next: ids[0],
     });
     // Even if the first report is closed while the page is open, the second one is still next.
@@ -130,11 +134,12 @@ describe("举报", () => {
       expect(JSON.stringify(r.json)).not.toContain("NOTE_CANARY");
       return r.json.rows as Array<Record<string, unknown>>;
     };
-    const ids = { id, agentId: w.agent.id, reporterId: w.visitor.id, reason: "spam", createdAt: expect.any(String), outcome: null, disabled: false, agentGone: false };
+    const ids = { id, kind: "agent", agentId: w.agent.id, personId: null, conversationId: w.social, attached: false, reporterId: w.visitor.id, reason: "spam", createdAt: expect.any(String), outcome: null, disabled: false, agentGone: false };
+    const nobody = { person: null, groupTitle: null };
     const agent = { name: agentName, handle: `${w.owner.handle}.ry${w.tag}` };
     const owner = { id: w.owner.id, name: `ro${w.tag}`, handle: w.owner.handle };
     // A name is handed over as it is (the page shows it as text).
-    expect(await rows()).toEqual([{ ...ids, agent, owner, reporter: { name: "<b>举报人</b>", handle: w.visitor.handle } }]);
+    expect(await rows()).toEqual([{ ...ids, agent, owner, reporter: { name: "<b>举报人</b>", handle: w.visitor.handle }, ...nobody }]);
 
     // Without people.read (a role that may read the queue alone): the row as it was, the ids and nothing of who they are.
     const presets = ROLE_PERMISSIONS as Record<Role, readonly Permission[]>;
@@ -154,12 +159,12 @@ describe("举报", () => {
     // erased. The ids stay as they were.
     await db.query("update agents set deleted_at = now() where principal_id = $1", [w.agent.id]);
     await db.query("insert into erasures (principal_id) values ($1)", [w.visitor.id]);
-    expect(await rows()).toEqual([{ ...ids, agentGone: true, agent: null, owner, reporter: null }]);
+    expect(await rows()).toEqual([{ ...ids, agentGone: true, agent: null, owner, reporter: null, ...nobody }]);
     await db.query("insert into erasures (principal_id) values ($1)", [w.owner.id]);
-    expect(await rows()).toEqual([{ ...ids, agentGone: true, agent: null, owner: null, reporter: null }]);
+    expect(await rows()).toEqual([{ ...ids, agentGone: true, agent: null, owner: null, reporter: null, ...nobody }]);
     // The handled queue names them likewise.
     await proven(o, "report.dismiss", { reportId: id });
-    expect(await rows("handled")).toEqual([{ ...ids, outcome: "dismissed", agentGone: true, agent: null, owner: null, reporter: null }]);
+    expect(await rows("handled")).toEqual([{ ...ids, outcome: "dismissed", agentGone: true, agent: null, owner: null, reporter: null, ...nobody }]);
     // Reading the list writes no audit row.
     expect((await audit()).map((r) => r.command)).toEqual(["report.dismiss"]);
   }, 120_000);
@@ -306,7 +311,7 @@ describe("report.material (查看举报材料)", () => {
     const operationId = randomUUID();
     const opened = await proven(owner, "report.material", { reportId: id }, operationId);
     expect(opened.status).toBe(200);
-    expect(opened.json.receipt.result).toEqual({ reportId: id, kind: "agent", agentId: w.agent.id, hasNote: true, hasPicture: false });
+    expect(opened.json.receipt.result).toEqual({ reportId: id, kind: "agent", agentId: w.agent.id, hasNote: true, hasPicture: false, hasMessage: false });
     expect(opened.json.once).toBeUndefined();
     const read = await owner.b.call("GET", `/api/admin/reports/${id}/material?operation=${operationId}`);
     expect(read).toMatchObject({ status: 200, json: { kind: "agent", note: NOTE, hasPicture: false } });
@@ -315,7 +320,7 @@ describe("report.material (查看举报材料)", () => {
     expect((await owner.b.call("GET", `/api/admin/reports/${other}/material?operation=${operationId}`)).status).toBe(403);
     expect((await owner.b.call("GET", `/api/admin/reports/${id}/picture?operation=${operationId}`)).status).toBe(404);
     // Recorded before anything was handed out, with what it is — never the note.
-    expect((await audit()).at(-1)).toEqual({ command: "report.material", outcome: "ok", target_ids: [`report:${id}`, `principal:${w.agent.id}`], fields: { kind: "agent", hasNote: true, hasPicture: false } });
+    expect((await audit()).at(-1)).toEqual({ command: "report.material", outcome: "ok", target_ids: [`report:${id}`, `principal:${w.agent.id}`], fields: { kind: "agent", hasNote: true, hasPicture: false, hasMessage: false } });
     const stored = JSON.stringify((await db.query("select receipt from admin_operations")).rows);
     for (const where of [stored, JSON.stringify(await audit()), lines.join("\n")]) expect(where).not.toContain("NOTE_CANARY");
     // The report is not handled by being read.
@@ -348,7 +353,8 @@ describe("report.material (查看举报材料)", () => {
     expect((await owner.b.call("GET", "/api/admin/reports")).json.rows).toEqual([]);
     expect((await owner.b.call("GET", "/api/admin/reports?queue=looks")).json).toEqual({
       rows: [{
-        id, agentId: w.agent.id, reporterId: co.id, createdAt: expect.any(String), reason: "look", outcome: null, disabled: false, agentGone: false,
+        id, kind: "look", agentId: w.agent.id, personId: null, conversationId: null, attached: false, reporterId: co.id, createdAt: expect.any(String), reason: "look", outcome: null, disabled: false, agentGone: false,
+        person: null, groupTitle: null,
         agent: { name: expect.any(String), handle: `${w.owner.handle}.ry${w.tag}` },
         owner: { id: w.owner.id, name: `ro${w.tag}`, handle: w.owner.handle },
         reporter: { name: `rc${w.tag}`, handle: co.handle },
@@ -358,7 +364,7 @@ describe("report.material (查看举报材料)", () => {
 
     const operationId = randomUUID();
     const opened = await proven(owner, "report.material", { reportId: id }, operationId);
-    expect(opened.json.receipt.result).toEqual({ reportId: id, kind: "look", agentId: w.agent.id, hasNote: true, hasPicture: true });
+    expect(opened.json.receipt.result).toEqual({ reportId: id, kind: "look", agentId: w.agent.id, hasNote: true, hasPicture: true, hasMessage: false });
     expect((await owner.b.call("GET", `/api/admin/reports/${id}/material?operation=${operationId}`)).json).toEqual({ kind: "look", note: NOTE, hasPicture: true });
     const picture = await app.inject({ method: "GET", url: `/api/admin/reports/${id}/picture?operation=${operationId}`, headers: { host: new URL(ADMIN_ENV.ADMIN_ORIGIN).host, cookie: owner.b.cookie } });
     expect(picture.statusCode).toBe(200);
@@ -370,5 +376,70 @@ describe("report.material (查看举报材料)", () => {
     expect((await people.inject({ method: "PUT", url: `/api/agents/${w.agent.id}/look`, headers: { cookie: w.owner.cookie, "content-type": "image/png" }, payload: await plainPng(26, 30) })).statusCode).toBe(200);
     expect((await owner.b.call("GET", `/api/admin/reports/${id}/picture?operation=${operationId}`)).status).toBe(404);
     expect(lines.join("\n")).not.toContain("NOTE_CANARY");
+  }, 120_000);
+});
+
+/**
+ * The owners hear of a report when it is made (the terms' §6: reports are read and handled within 24 hours; App Review 1.2: a timely
+ * response): one `report_received` mail to every active owner, in the report's own transaction. It names the kind of report and the
+ * back office's queue — never the note, a name, a handle or an id.
+ */
+describe("a new report is mailed to the site's owners", () => {
+  const notices = async () =>
+    (await db.query<{ recipient: string; subject: string; body: string }>("select recipient, subject, body from mail_outbox where kind = 'report_received' order by id")).rows;
+  const lookOf = async (w: Awaited<ReturnType<typeof world>>) => {
+    const put = await people.inject({ method: "PUT", url: `/api/agents/${w.agent.id}/look`, headers: { cookie: w.owner.cookie, "content-type": "image/png" }, payload: await plainPng(24, 30) });
+    expect(put.statusCode).toBe(200);
+    return (JSON.parse(put.body) as { look: { revision: number } }).look.revision;
+  };
+
+  it("an Agent report: one mail to the owner, with the queue's address and no word of the report; the open report again, none", async () => {
+    await bootstrapOwner(app.operatorAuth!, { email: OWNER_EMAIL, name: "所有者" });
+    const w = await world();
+    const id = await report(w.visitor, w.agent.id, NOTE);
+    const mails = await notices();
+    expect(mails).toHaveLength(1);
+    expect(mails[0]!.recipient).toBe(OWNER_EMAIL);
+    expect(mails[0]!.body).toContain(`${ADMIN_ENV.ADMIN_ORIGIN}/reports`);
+    expect(mails[0]!.body).toContain("一个 Agent");
+    expect(mails[0]!.body).toContain("24 小时");
+    for (const secret of ["NOTE_CANARY", id, w.agent.id, w.owner.handle, w.visitor.handle, `ry${w.tag}`, `ro${w.tag}`, `rv${w.tag}`])
+      expect([secret, `${mails[0]!.subject}\n${mails[0]!.body}`.includes(secret)]).toEqual([secret, false]);
+    // Reported again while that report waits: the same report, nothing new to tell.
+    expect(await report(w.visitor, w.agent.id, "again")).toBe(id);
+    expect(await notices()).toHaveLength(1);
+    expect(lines.join("\n")).not.toContain("NOTE_CANARY");
+  }, 120_000);
+
+  it("a look report: one mail that says it is a look; again while open, none; an owner disabled since is not told", async () => {
+    const { operatorId } = await bootstrapOwner(app.operatorAuth!, { email: OWNER_EMAIL, name: "所有者" });
+    const w = await world();
+    const revision = await lookOf(w);
+    const first = await api(people, w.visitor, "POST", `/api/agents/${w.agent.id}/look/report`, { revision, note: NOTE });
+    expect(first.status).toBe(201);
+    expect((await notices()).map((m) => m.body.includes("一张 Agent 形象"))).toEqual([true]);
+    expect((await api(people, w.visitor, "POST", `/api/agents/${w.agent.id}/look/report`, { revision })).json).toEqual({ id: first.json.id });
+    expect(await notices()).toHaveLength(1);
+    await db.query("update operators set disabled_at = now() where id = $1", [operatorId]);
+    const other = await signUp(people, `rz${w.tag}`);
+    await seedSocial(people, { owner: w.owner, agentId: w.agent.id, visitor: other });
+    expect(await report(other, w.agent.id)).toEqual(expect.any(String));
+    expect(await notices()).toHaveLength(1);
+  }, 120_000);
+
+  it("when the hour's cap is reached, the last mail says that more may come without a mail", async () => {
+    await bootstrapOwner(app.operatorAuth!, { email: OWNER_EMAIL, name: "所有者" });
+    const policy = { deliver: true, perAddressHour: 2 };
+    expect(await db.tx((t) => mailNewReport(t, "agent", app.deps.config, policy))).toBe(1);
+    expect(await db.tx((t) => mailNewReport(t, "look", app.deps.config, policy))).toBe(1);
+    expect(await db.tx((t) => mailNewReport(t, "agent", app.deps.config, policy))).toBe(0);
+    const bodies = (await notices()).map((m) => m.body.includes("之后可能还有新的举报"));
+    expect(bodies).toEqual([false, true]);
+  }, 120_000);
+
+  it("with no owner yet, a report is made as ever and nothing is mailed", async () => {
+    const w = await world();
+    expect(await report(w.visitor, w.agent.id, NOTE)).toEqual(expect.any(String));
+    expect(await notices()).toEqual([]);
   }, 120_000);
 });

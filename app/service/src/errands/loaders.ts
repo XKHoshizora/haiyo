@@ -3,7 +3,7 @@ import type { Queryable } from "../db.ts";
 import { attachmentsSql, notDesk } from "../messages/model.ts";
 import { cutToWeight, lastToWeight, weight } from "../metering/tokens.ts";
 import { handleOf } from "../principals/store.ts";
-import { outwardTexts, saidOutward } from "../principals/remarks.ts";
+import { saidOutward } from "../principals/remarks.ts";
 import { readRecord } from "./askback.ts";
 import { BUILT, type Built } from "./built.ts";
 import { disclosedSet } from "./store.ts";
@@ -735,8 +735,7 @@ async function answeringOf(q: Queryable, errandId: string, ownConversationId: st
  * The opening's input (plan B4a; v2 §3.2): the disclosed set at `revision` (the run's own `errand_revision`); the full instruction (the
  * text of A's messages at the instructions' `call_seqs`, up to that revision); and, on attempt 1 only, the history: walking A's own
  * conversation back from just before the instruction's last message (never past the latest new topic), A's text messages that are not
- * the instruction, each through `withoutQuoted` (an earlier paste is not A's own words), each 备注名 of A's read as the real name
- * (principals/remarks.ts `outwardTexts`: the opening talks to another owner's Agent), and X's text replies that are material-free
+ * the instruction, each through `withoutQuoted` (an earlier paste is not A's own words), and X's text replies that are material-free
  * (`NOT_MATERIAL_FREE`) and were sent after `material_since` — none at all when that mark is missing (PA2-N15) — newest first until
  * their weight reaches `maxWeight` (the one that crosses it keeps its newest part: `lastToWeight`). A's files, system lines, fixed
  * messages and every other sender are never read; nor is anything said at the desk, A's words or X's (`notDesk`; docs/design/2026-12-12-
@@ -795,7 +794,6 @@ export async function loadOpening(
         limit 100`,
       [o.ownConversationId, before, topic, o.ownerId, o.agentId, NOT_MATERIAL_FREE, instructionSeqs],
     );
-    const kept: Array<{ seq: number; fromA: boolean; text: string; skipped: number }> = [];
     for (const m of page.rows) {
       const seq = Number(m.seq);
       before = seq;
@@ -805,22 +803,16 @@ export async function loadOpening(
         skipped++;
         continue;
       }
-      kept.push({ seq, fromA, text: fromA ? withoutQuoted(m.text ?? "") : (m.text ?? ""), skipped });
-    }
-    // The opening talks to another owner's Agent: A's words, and X's replies that may repeat them, are given with each 备注名 of A's read
-    // as the real name (principals/remarks.ts `outwardTexts`), as the instruction is — one statement a page.
-    const outward = await outwardTexts(q, o.ownerId, { errandId: o.errandId }, kept.map((k) => k.text));
-    for (const [i, k] of kept.entries()) {
-      const text = outward[i]!.trim();
+      const text = (fromA ? withoutQuoted(m.text ?? "") : (m.text ?? "")).trim();
       if (text === "") continue;
       const left = o.maxWeight - used;
       const shown = weight(text) <= left ? text : lastToWeight(text, left).trim();
       if (shown !== "") {
-        history.push({ role: k.fromA ? "user" : "assistant", text: shown, seq: k.seq });
+        history.push({ role: fromA ? "user" : "assistant", text: shown, seq });
         used += weight(shown);
-        if (!k.fromA) read++;
+        if (!fromA) read++;
       }
-      if (shown !== text) return { ...none, history: history.reverse(), replies: { read, skipped: k.skipped } };
+      if (shown !== text) return { ...none, history: history.reverse(), replies: { read, skipped } };
     }
     if (page.rows.length < 100) break;
   }

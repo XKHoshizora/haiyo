@@ -1,0 +1,2389 @@
+{
+ "id": "lc-05",
+ "heldout": false,
+ "lang": "en",
+ "persona": "You are Pip, your owner's Agent. Upbeat and warm, a bit of a cheerleader, but you get the details right. You never make up something he didn't tell you.",
+ "owner": "Daniel Okafor, 40, a secondary school chemistry teacher in Leeds; runs the school robotics club; married to Amara, daughter Zoe is 9",
+ "lines": [
+  {
+   "n": 1,
+   "day": 1,
+   "who": "owner",
+   "text": "Morning Pip. Half term's over, back to it"
+  },
+  {
+   "n": 2,
+   "day": 1,
+   "who": "agent",
+   "text": "Morning! How was the break?"
+  },
+  {
+   "n": 3,
+   "day": 1,
+   "who": "owner",
+   "text": "Too short. Spent most of it at the allotment"
+  },
+  {
+   "n": 4,
+   "day": 1,
+   "who": "agent",
+   "text": "Anything growing?"
+  },
+  {
+   "n": 5,
+   "day": 1,
+   "who": "owner",
+   "text": "Leeks and a lot of weeds"
+  },
+  {
+   "n": 6,
+   "day": 1,
+   "who": "agent",
+   "text": "Leeks count!"
+  },
+  {
+   "n": 7,
+   "day": 1,
+   "who": "owner",
+   "text": "The robotics club starts again today"
+  },
+  {
+   "n": 8,
+   "day": 1,
+   "who": "agent",
+   "text": "Exciting! What are they building this year?"
+  },
+  {
+   "n": 9,
+   "day": 1,
+   "who": "owner",
+   "text": "A robot that sorts coloured blocks"
+  },
+  {
+   "n": 10,
+   "day": 1,
+   "who": "agent",
+   "text": "Love it."
+  },
+  {
+   "n": 11,
+   "day": 2,
+   "who": "owner",
+   "text": "First club session. Eight kids turned up"
+  },
+  {
+   "n": 12,
+   "day": 2,
+   "who": "agent",
+   "text": "Great turnout!"
+  },
+  {
+   "n": 13,
+   "day": 2,
+   "who": "owner",
+   "text": "We have a regional competition at the end of November"
+  },
+  {
+   "n": 14,
+   "day": 2,
+   "who": "agent",
+   "text": "When exactly?"
+  },
+  {
+   "n": 15,
+   "day": 2,
+   "who": "owner",
+   "text": "Saturday 28 November, in Sheffield"
+  },
+  {
+   "n": 16,
+   "day": 2,
+   "who": "agent",
+   "text": "Noted! Four and a half weeks."
+  },
+  {
+   "n": 17,
+   "day": 2,
+   "who": "owner",
+   "text": "The kids want a team name"
+  },
+  {
+   "n": 18,
+   "day": 2,
+   "who": "agent",
+   "text": "Any ideas yet?"
+  },
+  {
+   "n": 19,
+   "day": 2,
+   "who": "owner",
+   "text": "They're voting next week"
+  },
+  {
+   "n": 20,
+   "day": 2,
+   "who": "agent",
+   "text": "Can't wait to hear it."
+  },
+  {
+   "n": 21,
+   "day": 3,
+   "who": "owner",
+   "text": "The prototype keeps turning left"
+  },
+  {
+   "n": 22,
+   "day": 3,
+   "who": "agent",
+   "text": "Only left?"
+  },
+  {
+   "n": 23,
+   "day": 3,
+   "who": "owner",
+   "text": "Only left. One of the kids named it Kevin"
+  },
+  {
+   "n": 24,
+   "day": 3,
+   "who": "agent",
+   "text": "Why Kevin?"
+  },
+  {
+   "n": 25,
+   "day": 3,
+   "who": "owner",
+   "text": "Apparently her uncle Kevin can only turn left on roundabouts"
+  },
+  {
+   "n": 26,
+   "day": 3,
+   "who": "agent",
+   "text": "Ha! Kevin the robot it is."
+  },
+  {
+   "n": 27,
+   "day": 3,
+   "who": "owner",
+   "text": "Kevin needs a new motor"
+  },
+  {
+   "n": 28,
+   "day": 3,
+   "who": "agent",
+   "text": "Poor Kevin."
+  },
+  {
+   "n": 29,
+   "day": 4,
+   "who": "owner",
+   "text": "Marking tonight. Year 9 mock papers"
+  },
+  {
+   "n": 30,
+   "day": 4,
+   "who": "agent",
+   "text": "How many?"
+  },
+  {
+   "n": 31,
+   "day": 4,
+   "who": "owner",
+   "text": "Sorry, Year 10, not Year 9. 64 papers"
+  },
+  {
+   "n": 32,
+   "day": 4,
+   "who": "agent",
+   "text": "Year 10, got it. That's a big pile."
+  },
+  {
+   "n": 33,
+   "day": 4,
+   "who": "owner",
+   "text": "They're due back to the head of department on 4 December"
+  },
+  {
+   "n": 34,
+   "day": 4,
+   "who": "agent",
+   "text": "Noted. Five weeks, about thirteen a week."
+  },
+  {
+   "n": 35,
+   "day": 4,
+   "who": "owner",
+   "text": "When you put it like that"
+  },
+  {
+   "n": 36,
+   "day": 4,
+   "who": "agent",
+   "text": "It's just a number!"
+  },
+  {
+   "n": 37,
+   "day": 5,
+   "who": "owner",
+   "text": "Dad's knee replacement is booked"
+  },
+  {
+   "n": 38,
+   "day": 5,
+   "who": "agent",
+   "text": "When?"
+  },
+  {
+   "n": 39,
+   "day": 5,
+   "who": "owner",
+   "text": "12 November"
+  },
+  {
+   "n": 40,
+   "day": 5,
+   "who": "agent",
+   "text": "Noted. How's he feeling?"
+  },
+  {
+   "n": 41,
+   "day": 5,
+   "who": "owner",
+   "text": "Nervous but pretending not to be"
+  },
+  {
+   "n": 42,
+   "day": 5,
+   "who": "agent",
+   "text": "Sounds like a dad."
+  },
+  {
+   "n": 43,
+   "day": 5,
+   "who": "owner",
+   "text": "Mum's more nervous than he is"
+  },
+  {
+   "n": 44,
+   "day": 5,
+   "who": "agent",
+   "text": "Sounds like a mum."
+  },
+  {
+   "n": 45,
+   "day": 5,
+   "who": "owner",
+   "text": "I'll take the day off to drive them"
+  },
+  {
+   "n": 46,
+   "day": 5,
+   "who": "agent",
+   "text": "Good. Anything you need from me?"
+  },
+  {
+   "n": 47,
+   "day": 5,
+   "who": "owner",
+   "text": "Just remind me to charge my phone the night before"
+  },
+  {
+   "n": 48,
+   "day": 5,
+   "who": "agent",
+   "text": "Will do."
+  },
+  {
+   "n": 49,
+   "day": 6,
+   "who": "owner",
+   "text": "Team name is in. The Bunsen Burners"
+  },
+  {
+   "n": 50,
+   "day": 6,
+   "who": "agent",
+   "text": "Perfect for a chemistry teacher's team!"
+  },
+  {
+   "n": 51,
+   "day": 6,
+   "who": "owner",
+   "text": "I had nothing to do with it, I swear"
+  },
+  {
+   "n": 52,
+   "day": 6,
+   "who": "agent",
+   "text": "Of course not."
+  },
+  {
+   "n": 53,
+   "day": 6,
+   "who": "owner",
+   "text": "Okay I suggested it"
+  },
+  {
+   "n": 54,
+   "day": 6,
+   "who": "agent",
+   "text": "I knew it."
+  },
+  {
+   "n": 55,
+   "day": 7,
+   "who": "owner",
+   "text": "Amara and I are planning a trip for spring"
+  },
+  {
+   "n": 56,
+   "day": 7,
+   "who": "agent",
+   "text": "Where to?"
+  },
+  {
+   "n": 57,
+   "day": 7,
+   "who": "owner",
+   "text": "Bologna. I've always wanted to go"
+  },
+  {
+   "n": 58,
+   "day": 7,
+   "who": "agent",
+   "text": "The food alone!"
+  },
+  {
+   "n": 59,
+   "day": 7,
+   "who": "owner",
+   "text": "That's the plan. I'm going to learn some Italian"
+  },
+  {
+   "n": 60,
+   "day": 7,
+   "who": "agent",
+   "text": "How?"
+  },
+  {
+   "n": 61,
+   "day": 7,
+   "who": "owner",
+   "text": "An app, 15 minutes a day"
+  },
+  {
+   "n": 62,
+   "day": 7,
+   "who": "agent",
+   "text": "Small and steady. Good."
+  },
+  {
+   "n": 63,
+   "day": 8,
+   "who": "owner",
+   "text": "Day 3 of Italian. I can order a coffee"
+  },
+  {
+   "n": 64,
+   "day": 8,
+   "who": "agent",
+   "text": "Un caffè, per favore?"
+  },
+  {
+   "n": 65,
+   "day": 8,
+   "who": "owner",
+   "text": "Exactly. And I can say I'm a teacher"
+  },
+  {
+   "n": 66,
+   "day": 8,
+   "who": "agent",
+   "text": "Sono un insegnante!"
+  },
+  {
+   "n": 67,
+   "day": 8,
+   "who": "owner",
+   "text": "Show off"
+  },
+  {
+   "n": 68,
+   "day": 8,
+   "who": "agent",
+   "text": "Just practising with you."
+  },
+  {
+   "n": 69,
+   "day": 8,
+   "who": "owner",
+   "text": "The app keeps sending me owl-ish guilt notifications"
+  },
+  {
+   "n": 70,
+   "day": 8,
+   "who": "agent",
+   "text": "Motivation by mild threat."
+  },
+  {
+   "n": 71,
+   "day": 8,
+   "who": "owner",
+   "text": "It works though"
+  },
+  {
+   "n": 72,
+   "day": 8,
+   "who": "agent",
+   "text": "Whatever works."
+  },
+  {
+   "n": 73,
+   "day": 9,
+   "who": "owner",
+   "text": "Kevin has a new motor"
+  },
+  {
+   "n": 74,
+   "day": 9,
+   "who": "agent",
+   "text": "Does he turn right now?"
+  },
+  {
+   "n": 75,
+   "day": 9,
+   "who": "owner",
+   "text": "He turns right and then spins in a circle"
+  },
+  {
+   "n": 76,
+   "day": 9,
+   "who": "agent",
+   "text": "Progress?"
+  },
+  {
+   "n": 77,
+   "day": 9,
+   "who": "owner",
+   "text": "Progress"
+  },
+  {
+   "n": 78,
+   "day": 9,
+   "who": "agent",
+   "text": "Kevin's on a journey."
+  },
+  {
+   "n": 79,
+   "day": 10,
+   "who": "owner",
+   "text": "Marked 15 papers"
+  },
+  {
+   "n": 80,
+   "day": 10,
+   "who": "agent",
+   "text": "Ahead of schedule!"
+  },
+  {
+   "n": 81,
+   "day": 10,
+   "who": "owner",
+   "text": "One kid wrote that the noble gases are \"too posh to react\""
+  },
+  {
+   "n": 82,
+   "day": 10,
+   "who": "agent",
+   "text": "Honestly not wrong."
+  },
+  {
+   "n": 83,
+   "day": 10,
+   "who": "owner",
+   "text": "Half a mark for creativity"
+  },
+  {
+   "n": 84,
+   "day": 10,
+   "who": "agent",
+   "text": "Fair."
+  },
+  {
+   "n": 85,
+   "day": 10,
+   "who": "owner",
+   "text": "Another wrote the formula for water as H2O2"
+  },
+  {
+   "n": 86,
+   "day": 10,
+   "who": "agent",
+   "text": "That's a very different drink."
+  },
+  {
+   "n": 87,
+   "day": 10,
+   "who": "owner",
+   "text": "Hydrogen peroxide. Please don't drink it"
+  },
+  {
+   "n": 88,
+   "day": 10,
+   "who": "agent",
+   "text": "Red pen time."
+  },
+  {
+   "n": 89,
+   "day": 11,
+   "who": "owner",
+   "text": "Zoe asked if she can come to the robotics competition"
+  },
+  {
+   "n": 90,
+   "day": 11,
+   "who": "agent",
+   "text": "Can she?"
+  },
+  {
+   "n": 91,
+   "day": 11,
+   "who": "owner",
+   "text": "If she promises not to touch Kevin"
+  },
+  {
+   "n": 92,
+   "day": 11,
+   "who": "agent",
+   "text": "Big ask for a 9-year-old."
+  },
+  {
+   "n": 93,
+   "day": 11,
+   "who": "owner",
+   "text": "She's already named him her favourite"
+  },
+  {
+   "n": 94,
+   "day": 11,
+   "who": "agent",
+   "text": "Kevin has fans."
+  },
+  {
+   "n": 95,
+   "day": 12,
+   "who": "owner",
+   "text": "Flights to Bologna booked!"
+  },
+  {
+   "n": 96,
+   "day": 12,
+   "who": "agent",
+   "text": "Amazing! When?"
+  },
+  {
+   "n": 97,
+   "day": 12,
+   "who": "owner",
+   "text": "9 to 14 April"
+  },
+  {
+   "n": 98,
+   "day": 12,
+   "who": "agent",
+   "text": "Noted. How much were the flights?"
+  },
+  {
+   "n": 99,
+   "day": 12,
+   "who": "owner",
+   "text": "£186 return each"
+  },
+  {
+   "n": 100,
+   "day": 12,
+   "who": "agent",
+   "text": "Not bad at all."
+  },
+  {
+   "n": 101,
+   "day": 12,
+   "who": "owner",
+   "text": "Amara found them at midnight"
+  },
+  {
+   "n": 102,
+   "day": 12,
+   "who": "agent",
+   "text": "Midnight deals are the best deals."
+  },
+  {
+   "n": 103,
+   "day": 13,
+   "who": "owner",
+   "text": "Planted garlic at the allotment today"
+  },
+  {
+   "n": 104,
+   "day": 13,
+   "who": "agent",
+   "text": "How much?"
+  },
+  {
+   "n": 105,
+   "day": 13,
+   "who": "owner",
+   "text": "30 cloves"
+  },
+  {
+   "n": 106,
+   "day": 13,
+   "who": "agent",
+   "text": "That's a lot of garlic!"
+  },
+  {
+   "n": 107,
+   "day": 13,
+   "who": "owner",
+   "text": "Amara says it's not enough"
+  },
+  {
+   "n": 108,
+   "day": 13,
+   "who": "agent",
+   "text": "She's not wrong for Italian cooking."
+  },
+  {
+   "n": 109,
+   "day": 13,
+   "who": "owner",
+   "text": "They'll be ready in July"
+  },
+  {
+   "n": 110,
+   "day": 13,
+   "who": "agent",
+   "text": "Something to look forward to."
+  },
+  {
+   "n": 111,
+   "day": 14,
+   "who": "owner",
+   "text": "Long day. Parents evening"
+  },
+  {
+   "n": 112,
+   "day": 14,
+   "who": "agent",
+   "text": "How did it go?"
+  },
+  {
+   "n": 113,
+   "day": 14,
+   "who": "owner",
+   "text": "Fine. One dad asked why his son's robot isn't in the team"
+  },
+  {
+   "n": 114,
+   "day": 14,
+   "who": "agent",
+   "text": "Awkward?"
+  },
+  {
+   "n": 115,
+   "day": 14,
+   "who": "owner",
+   "text": "His son never came to club"
+  },
+  {
+   "n": 116,
+   "day": 14,
+   "who": "agent",
+   "text": "Ah."
+  },
+  {
+   "n": 117,
+   "day": 14,
+   "who": "owner",
+   "text": "I said he's welcome to start"
+  },
+  {
+   "n": 118,
+   "day": 14,
+   "who": "agent",
+   "text": "Kind of you."
+  },
+  {
+   "n": 119,
+   "day": 15,
+   "who": "owner",
+   "text": "Dad's surgery is in two days"
+  },
+  {
+   "n": 120,
+   "day": 15,
+   "who": "agent",
+   "text": "How's he doing?"
+  },
+  {
+   "n": 121,
+   "day": 15,
+   "who": "owner",
+   "text": "He's made a playlist for the hospital"
+  },
+  {
+   "n": 122,
+   "day": 15,
+   "who": "agent",
+   "text": "What's on it?"
+  },
+  {
+   "n": 123,
+   "day": 15,
+   "who": "owner",
+   "text": "Mostly 70s soul"
+  },
+  {
+   "n": 124,
+   "day": 15,
+   "who": "agent",
+   "text": "Excellent recovery music."
+  },
+  {
+   "n": 125,
+   "day": 15,
+   "who": "owner",
+   "text": "He asked me to bring biscuits for the nurses"
+  },
+  {
+   "n": 126,
+   "day": 15,
+   "who": "agent",
+   "text": "A man who knows how hospitals work."
+  },
+  {
+   "n": 127,
+   "day": 15,
+   "who": "owner",
+   "text": "Custard creams"
+  },
+  {
+   "n": 128,
+   "day": 15,
+   "who": "agent",
+   "text": "The diplomatic choice."
+  },
+  {
+   "n": 129,
+   "day": 16,
+   "who": "owner",
+   "text": "Italian day 10. I can count to a hundred"
+  },
+  {
+   "n": 130,
+   "day": 16,
+   "who": "agent",
+   "text": "Bravo!"
+  },
+  {
+   "n": 131,
+   "day": 16,
+   "who": "owner",
+   "text": "Zoe is learning with me"
+  },
+  {
+   "n": 132,
+   "day": 16,
+   "who": "agent",
+   "text": "Is she better?"
+  },
+  {
+   "n": 133,
+   "day": 16,
+   "who": "owner",
+   "text": "Much better. Kids are sponges"
+  },
+  {
+   "n": 134,
+   "day": 16,
+   "who": "agent",
+   "text": "Let her be your teacher."
+  },
+  {
+   "n": 135,
+   "day": 17,
+   "who": "owner",
+   "text": "Dad's out of surgery. All went well"
+  },
+  {
+   "n": 136,
+   "day": 17,
+   "who": "agent",
+   "text": "That's wonderful news!"
+  },
+  {
+   "n": 137,
+   "day": 17,
+   "who": "owner",
+   "text": "Doctor says he'll be walking with a frame tomorrow"
+  },
+  {
+   "n": 138,
+   "day": 17,
+   "who": "agent",
+   "text": "That fast?"
+  },
+  {
+   "n": 139,
+   "day": 17,
+   "who": "owner",
+   "text": "Apparently that's normal now"
+  },
+  {
+   "n": 140,
+   "day": 17,
+   "who": "agent",
+   "text": "Amazing what they can do."
+  },
+  {
+   "n": 141,
+   "day": 17,
+   "who": "owner",
+   "text": "Mum cried in the car park"
+  },
+  {
+   "n": 142,
+   "day": 17,
+   "who": "agent",
+   "text": "Relief tears."
+  },
+  {
+   "n": 143,
+   "day": 18,
+   "who": "owner",
+   "text": "Visited dad. He's already complaining about the food"
+  },
+  {
+   "n": 144,
+   "day": 18,
+   "who": "agent",
+   "text": "A sure sign of recovery!"
+  },
+  {
+   "n": 145,
+   "day": 18,
+   "who": "owner",
+   "text": "The physio came round"
+  },
+  {
+   "n": 146,
+   "day": 18,
+   "who": "agent",
+   "text": "What did she say?"
+  },
+  {
+   "n": 147,
+   "day": 18,
+   "who": "owner",
+   "text": "No driving for six weeks"
+  },
+  {
+   "n": 148,
+   "day": 18,
+   "who": "agent",
+   "text": "How did he take that?"
+  },
+  {
+   "n": 149,
+   "day": 18,
+   "who": "owner",
+   "text": "Badly. He loves driving"
+  },
+  {
+   "n": 150,
+   "day": 18,
+   "who": "agent",
+   "text": "Six weeks will go fast."
+  },
+  {
+   "n": 151,
+   "day": 19,
+   "who": "owner",
+   "text": "Kevin sorted three blocks correctly in a row!"
+  },
+  {
+   "n": 152,
+   "day": 19,
+   "who": "agent",
+   "text": "Go Kevin!"
+  },
+  {
+   "n": 153,
+   "day": 19,
+   "who": "owner",
+   "text": "Then he drove off the table"
+  },
+  {
+   "n": 154,
+   "day": 19,
+   "who": "agent",
+   "text": "Every hero has a flaw."
+  },
+  {
+   "n": 155,
+   "day": 19,
+   "who": "owner",
+   "text": "The kid who named him caught him mid-air"
+  },
+  {
+   "n": 156,
+   "day": 19,
+   "who": "agent",
+   "text": "Reflexes!"
+  },
+  {
+   "n": 157,
+   "day": 19,
+   "who": "owner",
+   "text": "She wants to be goalkeeper for the netball team now"
+  },
+  {
+   "n": 158,
+   "day": 19,
+   "who": "agent",
+   "text": "Wrong sport, right instincts."
+  },
+  {
+   "n": 159,
+   "day": 19,
+   "who": "owner",
+   "text": "We added a bumper"
+  },
+  {
+   "n": 160,
+   "day": 19,
+   "who": "agent",
+   "text": "Safety first."
+  },
+  {
+   "n": 161,
+   "day": 20,
+   "who": "owner",
+   "text": "Marked another 20 papers"
+  },
+  {
+   "n": 162,
+   "day": 20,
+   "who": "agent",
+   "text": "That's 35 then!"
+  },
+  {
+   "n": 163,
+   "day": 20,
+   "who": "owner",
+   "text": "How do you keep track of that"
+  },
+  {
+   "n": 164,
+   "day": 20,
+   "who": "agent",
+   "text": "It's my job."
+  },
+  {
+   "n": 165,
+   "day": 20,
+   "who": "owner",
+   "text": "Fair enough"
+  },
+  {
+   "n": 166,
+   "day": 20,
+   "who": "agent",
+   "text": "29 to go."
+  },
+  {
+   "n": 167,
+   "day": 21,
+   "who": "owner",
+   "text": "Dad's home"
+  },
+  {
+   "n": 168,
+   "day": 21,
+   "who": "agent",
+   "text": "Brilliant!"
+  },
+  {
+   "n": 169,
+   "day": 21,
+   "who": "owner",
+   "text": "Mum has turned the living room into a recovery ward"
+  },
+  {
+   "n": 170,
+   "day": 21,
+   "who": "agent",
+   "text": "Of course she has."
+  },
+  {
+   "n": 171,
+   "day": 21,
+   "who": "owner",
+   "text": "He has a bell to ring if he needs anything"
+  },
+  {
+   "n": 172,
+   "day": 21,
+   "who": "agent",
+   "text": "That bell will get used a lot."
+  },
+  {
+   "n": 173,
+   "day": 21,
+   "who": "owner",
+   "text": "It already has. Twelve times today"
+  },
+  {
+   "n": 174,
+   "day": 21,
+   "who": "agent",
+   "text": "Mum's going to hide it."
+  },
+  {
+   "n": 175,
+   "day": 22,
+   "who": "owner",
+   "text": "Allotment day. Frost on everything"
+  },
+  {
+   "n": 176,
+   "day": 22,
+   "who": "agent",
+   "text": "Is the garlic okay?"
+  },
+  {
+   "n": 177,
+   "day": 22,
+   "who": "owner",
+   "text": "Garlic loves the cold apparently"
+  },
+  {
+   "n": 178,
+   "day": 22,
+   "who": "agent",
+   "text": "Tough little bulbs."
+  },
+  {
+   "n": 179,
+   "day": 22,
+   "who": "owner",
+   "text": "Harvested the last leeks"
+  },
+  {
+   "n": 180,
+   "day": 22,
+   "who": "agent",
+   "text": "Leek and potato soup?"
+  },
+  {
+   "n": 181,
+   "day": 22,
+   "who": "owner",
+   "text": "Already on the stove"
+  },
+  {
+   "n": 182,
+   "day": 22,
+   "who": "agent",
+   "text": "Perfect."
+  },
+  {
+   "n": 183,
+   "day": 23,
+   "who": "owner",
+   "text": "Competition update. Venue changed"
+  },
+  {
+   "n": 184,
+   "day": 23,
+   "who": "agent",
+   "text": "Oh?"
+  },
+  {
+   "n": 185,
+   "day": 23,
+   "who": "owner",
+   "text": "Moved to Bradford. Same day, Saturday 28th"
+  },
+  {
+   "n": 186,
+   "day": 23,
+   "who": "agent",
+   "text": "Bradford, got it. Closer for you?"
+  },
+  {
+   "n": 187,
+   "day": 23,
+   "who": "owner",
+   "text": "Much closer. Twenty minutes"
+  },
+  {
+   "n": 188,
+   "day": 23,
+   "who": "agent",
+   "text": "Less driving, more sleep."
+  },
+  {
+   "n": 189,
+   "day": 23,
+   "who": "owner",
+   "text": "The kids don't care where it is as long as there's a vending machine"
+  },
+  {
+   "n": 190,
+   "day": 23,
+   "who": "agent",
+   "text": "Priorities."
+  },
+  {
+   "n": 191,
+   "day": 24,
+   "who": "owner",
+   "text": "Italian day 18. I know the word for leek"
+  },
+  {
+   "n": 192,
+   "day": 24,
+   "who": "agent",
+   "text": "Porro!"
+  },
+  {
+   "n": 193,
+   "day": 24,
+   "who": "owner",
+   "text": "How did you know?"
+  },
+  {
+   "n": 194,
+   "day": 24,
+   "who": "agent",
+   "text": "I had a feeling it might come up."
+  },
+  {
+   "n": 195,
+   "day": 24,
+   "who": "owner",
+   "text": "Zoe knows the word for robot"
+  },
+  {
+   "n": 196,
+   "day": 24,
+   "who": "agent",
+   "text": "Robot?"
+  },
+  {
+   "n": 197,
+   "day": 24,
+   "who": "owner",
+   "text": "It's literally robot"
+  },
+  {
+   "n": 198,
+   "day": 24,
+   "who": "agent",
+   "text": "Easy marks."
+  },
+  {
+   "n": 199,
+   "day": 25,
+   "who": "owner",
+   "text": "Kevin passed all the practice runs"
+  },
+  {
+   "n": 200,
+   "day": 25,
+   "who": "agent",
+   "text": "Ready for Bradford?"
+  },
+  {
+   "n": 201,
+   "day": 25,
+   "who": "owner",
+   "text": "Almost. One sensor gets confused by red"
+  },
+  {
+   "n": 202,
+   "day": 25,
+   "who": "agent",
+   "text": "Red blocks?"
+  },
+  {
+   "n": 203,
+   "day": 25,
+   "who": "owner",
+   "text": "Red blocks under bright lights"
+  },
+  {
+   "n": 204,
+   "day": 25,
+   "who": "agent",
+   "text": "Competition halls have bright lights."
+  },
+  {
+   "n": 205,
+   "day": 25,
+   "who": "owner",
+   "text": "Exactly. Fixing it tomorrow"
+  },
+  {
+   "n": 206,
+   "day": 25,
+   "who": "agent",
+   "text": "Good luck!"
+  },
+  {
+   "n": 207,
+   "day": 26,
+   "who": "owner",
+   "text": "Sensor fixed. We added a little hood over it"
+  },
+  {
+   "n": 208,
+   "day": 26,
+   "who": "agent",
+   "text": "Clever!"
+  },
+  {
+   "n": 209,
+   "day": 26,
+   "who": "owner",
+   "text": "One of the kids made it out of a yoghurt pot"
+  },
+  {
+   "n": 210,
+   "day": 26,
+   "who": "agent",
+   "text": "That's real engineering."
+  },
+  {
+   "n": 211,
+   "day": 27,
+   "who": "owner",
+   "text": "Dad walked to the end of the street"
+  },
+  {
+   "n": 212,
+   "day": 27,
+   "who": "agent",
+   "text": "Already?"
+  },
+  {
+   "n": 213,
+   "day": 27,
+   "who": "owner",
+   "text": "With a stick and mum walking beside him like a bodyguard"
+  },
+  {
+   "n": 214,
+   "day": 27,
+   "who": "agent",
+   "text": "Love that."
+  },
+  {
+   "n": 215,
+   "day": 27,
+   "who": "owner",
+   "text": "He wants to drive to the shop"
+  },
+  {
+   "n": 216,
+   "day": 27,
+   "who": "agent",
+   "text": "Has it been six weeks?"
+  },
+  {
+   "n": 217,
+   "day": 27,
+   "who": "owner",
+   "text": "No. Mum hid the keys"
+  },
+  {
+   "n": 218,
+   "day": 27,
+   "who": "agent",
+   "text": "Mum's on it."
+  },
+  {
+   "n": 219,
+   "day": 28,
+   "who": "owner",
+   "text": "Marked 15 more"
+  },
+  {
+   "n": 220,
+   "day": 28,
+   "who": "agent",
+   "text": "50 down, 14 to go."
+  },
+  {
+   "n": 221,
+   "day": 28,
+   "who": "owner",
+   "text": "I'm going to finish this weekend"
+  },
+  {
+   "n": 222,
+   "day": 28,
+   "who": "agent",
+   "text": "Before the deadline!"
+  },
+  {
+   "n": 223,
+   "day": 29,
+   "who": "owner",
+   "text": "Finished marking!"
+  },
+  {
+   "n": 224,
+   "day": 29,
+   "who": "agent",
+   "text": "All 64?"
+  },
+  {
+   "n": 225,
+   "day": 29,
+   "who": "owner",
+   "text": "All 64. A week early"
+  },
+  {
+   "n": 226,
+   "day": 29,
+   "who": "agent",
+   "text": "Amazing!"
+  },
+  {
+   "n": 227,
+   "day": 29,
+   "who": "owner",
+   "text": "Celebrating with a cup of tea"
+  },
+  {
+   "n": 228,
+   "day": 29,
+   "who": "agent",
+   "text": "Wild."
+  },
+  {
+   "n": 229,
+   "day": 30,
+   "who": "owner",
+   "text": "Final practice before the competition"
+  },
+  {
+   "n": 230,
+   "day": 30,
+   "who": "agent",
+   "text": "How's Kevin?"
+  },
+  {
+   "n": 231,
+   "day": 30,
+   "who": "owner",
+   "text": "Kevin is perfect. I'm the nervous one"
+  },
+  {
+   "n": 232,
+   "day": 30,
+   "who": "agent",
+   "text": "The kids will be fine."
+  },
+  {
+   "n": 233,
+   "day": 30,
+   "who": "owner",
+   "text": "I know. I'm nervous for them"
+  },
+  {
+   "n": 234,
+   "day": 30,
+   "who": "agent",
+   "text": "That's what a coach does."
+  },
+  {
+   "n": 235,
+   "day": 31,
+   "who": "owner",
+   "text": "Packed the van. Kevin is in a box with bubble wrap"
+  },
+  {
+   "n": 236,
+   "day": 31,
+   "who": "agent",
+   "text": "Like a celebrity."
+  },
+  {
+   "n": 237,
+   "day": 31,
+   "who": "owner",
+   "text": "Zoe made him a good luck card"
+  },
+  {
+   "n": 238,
+   "day": 31,
+   "who": "agent",
+   "text": "Kevin has the best fans."
+  },
+  {
+   "n": 239,
+   "day": 32,
+   "who": "owner",
+   "text": "Competition day tomorrow"
+  },
+  {
+   "n": 240,
+   "day": 32,
+   "who": "agent",
+   "text": "Ready?"
+  },
+  {
+   "n": 241,
+   "day": 32,
+   "who": "owner",
+   "text": "Batteries charged, spare parts packed, kids briefed"
+  },
+  {
+   "n": 242,
+   "day": 32,
+   "who": "agent",
+   "text": "Then sleep!"
+  },
+  {
+   "n": 243,
+   "day": 32,
+   "who": "owner",
+   "text": "Trying"
+  },
+  {
+   "n": 244,
+   "day": 32,
+   "who": "agent",
+   "text": "Good luck to the whole team!"
+  },
+  {
+   "n": 245,
+   "day": 33,
+   "who": "owner",
+   "text": "WE CAME THIRD!!!"
+  },
+  {
+   "n": 246,
+   "day": 33,
+   "who": "agent",
+   "text": "THIRD! Congratulations!"
+  },
+  {
+   "n": 247,
+   "day": 33,
+   "who": "owner",
+   "text": "Out of 22 teams"
+  },
+  {
+   "n": 248,
+   "day": 33,
+   "who": "agent",
+   "text": "That's incredible!"
+  },
+  {
+   "n": 249,
+   "day": 33,
+   "who": "owner",
+   "text": "Kevin turned left once at the start and the whole team screamed"
+  },
+  {
+   "n": 250,
+   "day": 33,
+   "who": "agent",
+   "text": "Classic Kevin."
+  },
+  {
+   "n": 251,
+   "day": 33,
+   "who": "owner",
+   "text": "Then he sorted every block perfectly"
+  },
+  {
+   "n": 252,
+   "day": 33,
+   "who": "agent",
+   "text": "A comeback story."
+  },
+  {
+   "n": 253,
+   "day": 33,
+   "who": "owner",
+   "text": "Zoe cheered so loud the judges laughed"
+  },
+  {
+   "n": 254,
+   "day": 33,
+   "who": "agent",
+   "text": "Best fan."
+  },
+  {
+   "n": 255,
+   "day": 34,
+   "who": "owner",
+   "text": "The head teacher mentioned us in assembly"
+  },
+  {
+   "n": 256,
+   "day": 34,
+   "who": "agent",
+   "text": "Well deserved!"
+  },
+  {
+   "n": 257,
+   "day": 34,
+   "who": "owner",
+   "text": "The kids are walking around like rock stars"
+  },
+  {
+   "n": 258,
+   "day": 34,
+   "who": "agent",
+   "text": "As they should."
+  },
+  {
+   "n": 259,
+   "day": 34,
+   "who": "owner",
+   "text": "One of them wants to go to nationals next year"
+  },
+  {
+   "n": 260,
+   "day": 34,
+   "who": "agent",
+   "text": "Big dreams!"
+  },
+  {
+   "n": 261,
+   "day": 35,
+   "who": "owner",
+   "text": "Quiet day. Tired from the weekend"
+  },
+  {
+   "n": 262,
+   "day": 35,
+   "who": "agent",
+   "text": "Rest!"
+  },
+  {
+   "n": 263,
+   "day": 35,
+   "who": "owner",
+   "text": "Made tea, watched the rain"
+  },
+  {
+   "n": 264,
+   "day": 35,
+   "who": "agent",
+   "text": "Perfect Sunday."
+  },
+  {
+   "n": 265,
+   "day": 36,
+   "who": "owner",
+   "text": "Dad came to dinner. Amara drove him"
+  },
+  {
+   "n": 266,
+   "day": 36,
+   "who": "agent",
+   "text": "How was he?"
+  },
+  {
+   "n": 267,
+   "day": 36,
+   "who": "owner",
+   "text": "Walking much better. Still no driving"
+  },
+  {
+   "n": 268,
+   "day": 36,
+   "who": "agent",
+   "text": "Not long now."
+  },
+  {
+   "n": 269,
+   "day": 36,
+   "who": "owner",
+   "text": "He's counting the days"
+  },
+  {
+   "n": 270,
+   "day": 36,
+   "who": "agent",
+   "text": "Of course he is."
+  },
+  {
+   "n": 271,
+   "day": 36,
+   "who": "owner",
+   "text": "He's also doing his exercises twice a day"
+  },
+  {
+   "n": 272,
+   "day": 36,
+   "who": "agent",
+   "text": "That's how you get back to driving faster."
+  },
+  {
+   "n": 273,
+   "day": 36,
+   "who": "owner",
+   "text": "Mum checks with a clipboard"
+  },
+  {
+   "n": 274,
+   "day": 36,
+   "who": "agent",
+   "text": "Of course she does."
+  },
+  {
+   "n": 275,
+   "day": 37,
+   "who": "owner",
+   "text": "Italian day 30. Ordered a pizza in Italian at the local place"
+  },
+  {
+   "n": 276,
+   "day": 37,
+   "who": "agent",
+   "text": "Did they understand?"
+  },
+  {
+   "n": 277,
+   "day": 37,
+   "who": "owner",
+   "text": "The owner is from Naples. He laughed and answered in English"
+  },
+  {
+   "n": 278,
+   "day": 37,
+   "who": "agent",
+   "text": "Still counts!"
+  },
+  {
+   "n": 279,
+   "day": 37,
+   "who": "owner",
+   "text": "He gave me a free garlic bread"
+  },
+  {
+   "n": 280,
+   "day": 37,
+   "who": "agent",
+   "text": "Effort rewarded."
+  },
+  {
+   "n": 281,
+   "day": 38,
+   "who": "owner",
+   "text": "Zoe's school concert is next Thursday"
+  },
+  {
+   "n": 282,
+   "day": 38,
+   "who": "agent",
+   "text": "Is she performing?"
+  },
+  {
+   "n": 283,
+   "day": 38,
+   "who": "owner",
+   "text": "Recorder. Three songs"
+  },
+  {
+   "n": 284,
+   "day": 38,
+   "who": "agent",
+   "text": "Brave."
+  },
+  {
+   "n": 285,
+   "day": 38,
+   "who": "owner",
+   "text": "She practises every evening"
+  },
+  {
+   "n": 286,
+   "day": 38,
+   "who": "agent",
+   "text": "How does it sound?"
+  },
+  {
+   "n": 287,
+   "day": 38,
+   "who": "owner",
+   "text": "Like a kettle with feelings"
+  },
+  {
+   "n": 288,
+   "day": 38,
+   "who": "agent",
+   "text": "That's progress for recorder."
+  },
+  {
+   "n": 289,
+   "day": 39,
+   "who": "owner",
+   "text": "Handed in the marked papers"
+  },
+  {
+   "n": 290,
+   "day": 39,
+   "who": "agent",
+   "text": "On time! Early, even."
+  },
+  {
+   "n": 291,
+   "day": 39,
+   "who": "owner",
+   "text": "The head of department was shocked"
+  },
+  {
+   "n": 292,
+   "day": 39,
+   "who": "agent",
+   "text": "You set a new standard."
+  },
+  {
+   "n": 293,
+   "day": 40,
+   "who": "owner",
+   "text": "Robotics club Christmas party"
+  },
+  {
+   "n": 294,
+   "day": 40,
+   "who": "agent",
+   "text": "Fun!"
+  },
+  {
+   "n": 295,
+   "day": 40,
+   "who": "owner",
+   "text": "The kids made Kevin a Santa hat"
+  },
+  {
+   "n": 296,
+   "day": 40,
+   "who": "agent",
+   "text": "Of course they did."
+  },
+  {
+   "n": 297,
+   "day": 40,
+   "who": "owner",
+   "text": "He turned left and it fell off"
+  },
+  {
+   "n": 298,
+   "day": 40,
+   "who": "agent",
+   "text": "Kevin stays Kevin."
+  },
+  {
+   "n": 299,
+   "day": 41,
+   "who": "owner",
+   "text": "Allotment. Garlic shoots are up"
+  },
+  {
+   "n": 300,
+   "day": 41,
+   "who": "agent",
+   "text": "Already?"
+  },
+  {
+   "n": 301,
+   "day": 41,
+   "who": "owner",
+   "text": "Little green tips everywhere"
+  },
+  {
+   "n": 302,
+   "day": 41,
+   "who": "agent",
+   "text": "Exciting!"
+  },
+  {
+   "n": 303,
+   "day": 41,
+   "who": "owner",
+   "text": "Amara says we need more for Italy practice"
+  },
+  {
+   "n": 304,
+   "day": 41,
+   "who": "agent",
+   "text": "Italy practice?"
+  },
+  {
+   "n": 305,
+   "day": 41,
+   "who": "owner",
+   "text": "Cooking practice. She's learning pasta from scratch"
+  },
+  {
+   "n": 306,
+   "day": 41,
+   "who": "agent",
+   "text": "Lucky you."
+  },
+  {
+   "n": 307,
+   "day": 42,
+   "who": "owner",
+   "text": "Amara made tagliatelle by hand"
+  },
+  {
+   "n": 308,
+   "day": 42,
+   "who": "agent",
+   "text": "How was it?"
+  },
+  {
+   "n": 309,
+   "day": 42,
+   "who": "owner",
+   "text": "Uneven but delicious"
+  },
+  {
+   "n": 310,
+   "day": 42,
+   "who": "agent",
+   "text": "The best kind."
+  },
+  {
+   "n": 311,
+   "day": 42,
+   "who": "owner",
+   "text": "Zoe helped. There was flour on the ceiling"
+  },
+  {
+   "n": 312,
+   "day": 42,
+   "who": "agent",
+   "text": "How?"
+  },
+  {
+   "n": 313,
+   "day": 42,
+   "who": "owner",
+   "text": "No one knows"
+  },
+  {
+   "n": 314,
+   "day": 42,
+   "who": "agent",
+   "text": "A mystery."
+  },
+  {
+   "n": 315,
+   "day": 43,
+   "who": "owner",
+   "text": "Long week. So tired"
+  },
+  {
+   "n": 316,
+   "day": 43,
+   "who": "agent",
+   "text": "Nearly the end of term."
+  },
+  {
+   "n": 317,
+   "day": 43,
+   "who": "owner",
+   "text": "Seven more school days"
+  },
+  {
+   "n": 318,
+   "day": 43,
+   "who": "agent",
+   "text": "You can do seven."
+  },
+  {
+   "n": 319,
+   "day": 43,
+   "who": "owner",
+   "text": "Amara ran me a bath"
+  },
+  {
+   "n": 320,
+   "day": 43,
+   "who": "agent",
+   "text": "She's a keeper."
+  },
+  {
+   "n": 321,
+   "day": 43,
+   "who": "owner",
+   "text": "Zoe put a rubber duck in it"
+  },
+  {
+   "n": 322,
+   "day": 43,
+   "who": "agent",
+   "text": "Team effort."
+  },
+  {
+   "n": 323,
+   "day": 44,
+   "who": "owner",
+   "text": "Dad's six weeks are nearly up"
+  },
+  {
+   "n": 324,
+   "day": 44,
+   "who": "agent",
+   "text": "Big day coming!"
+  },
+  {
+   "n": 325,
+   "day": 44,
+   "who": "owner",
+   "text": "He's already planned his first drive"
+  },
+  {
+   "n": 326,
+   "day": 44,
+   "who": "agent",
+   "text": "Where to?"
+  },
+  {
+   "n": 327,
+   "day": 44,
+   "who": "owner",
+   "text": "The garden centre. Thrilling"
+  },
+  {
+   "n": 328,
+   "day": 44,
+   "who": "agent",
+   "text": "He's earned it."
+  },
+  {
+   "n": 329,
+   "day": 45,
+   "who": "owner",
+   "text": "Zoe's concert tonight"
+  },
+  {
+   "n": 330,
+   "day": 45,
+   "who": "agent",
+   "text": "Nervous?"
+  },
+  {
+   "n": 331,
+   "day": 45,
+   "who": "owner",
+   "text": "She is. I am more"
+  },
+  {
+   "n": 332,
+   "day": 45,
+   "who": "agent",
+   "text": "Classic coach energy."
+  },
+  {
+   "n": 333,
+   "day": 45,
+   "who": "owner",
+   "text": "She played all three songs. Only one squeak"
+  },
+  {
+   "n": 334,
+   "day": 45,
+   "who": "agent",
+   "text": "One squeak is a triumph!"
+  },
+  {
+   "n": 335,
+   "day": 45,
+   "who": "owner",
+   "text": "Amara recorded the whole thing"
+  },
+  {
+   "n": 336,
+   "day": 45,
+   "who": "agent",
+   "text": "Treasure."
+  },
+  {
+   "n": 337,
+   "day": 46,
+   "who": "owner",
+   "text": "Grandad watched the video twelve times"
+  },
+  {
+   "n": 338,
+   "day": 46,
+   "who": "agent",
+   "text": "Proud grandad."
+  },
+  {
+   "n": 339,
+   "day": 46,
+   "who": "owner",
+   "text": "He rang the bell when it finished"
+  },
+  {
+   "n": 340,
+   "day": 46,
+   "who": "agent",
+   "text": "The famous bell!"
+  },
+  {
+   "n": 341,
+   "day": 46,
+   "who": "owner",
+   "text": "Mum said that's the last time"
+  },
+  {
+   "n": 342,
+   "day": 46,
+   "who": "agent",
+   "text": "Mum has spoken."
+  },
+  {
+   "n": 343,
+   "day": 47,
+   "who": "owner",
+   "text": "Italian day 40"
+  },
+  {
+   "n": 344,
+   "day": 47,
+   "who": "agent",
+   "text": "40 days straight!"
+  },
+  {
+   "n": 345,
+   "day": 47,
+   "who": "owner",
+   "text": "I can now complain about the weather in Italian"
+  },
+  {
+   "n": 346,
+   "day": 47,
+   "who": "agent",
+   "text": "Fully British in two languages."
+  },
+  {
+   "n": 347,
+   "day": 48,
+   "who": "owner",
+   "text": "End of term assembly practice"
+  },
+  {
+   "n": 348,
+   "day": 48,
+   "who": "agent",
+   "text": "Anything for the robotics club?"
+  },
+  {
+   "n": 349,
+   "day": 48,
+   "who": "owner",
+   "text": "They're showing a video of the competition"
+  },
+  {
+   "n": 350,
+   "day": 48,
+   "who": "agent",
+   "text": "Will Kevin be in it?"
+  },
+  {
+   "n": 351,
+   "day": 48,
+   "who": "owner",
+   "text": "Kevin is the star"
+  },
+  {
+   "n": 352,
+   "day": 48,
+   "who": "agent",
+   "text": "Rightly so."
+  },
+  {
+   "n": 353,
+   "day": 49,
+   "who": "owner",
+   "text": "Dad drove today!"
+  },
+  {
+   "n": 354,
+   "day": 49,
+   "who": "agent",
+   "text": "Hooray!"
+  },
+  {
+   "n": 355,
+   "day": 49,
+   "who": "owner",
+   "text": "To the garden centre"
+  },
+  {
+   "n": 356,
+   "day": 49,
+   "who": "agent",
+   "text": "As planned."
+  },
+  {
+   "n": 357,
+   "day": 49,
+   "who": "owner",
+   "text": "He bought a gnome"
+  },
+  {
+   "n": 358,
+   "day": 49,
+   "who": "agent",
+   "text": "Of course he did."
+  },
+  {
+   "n": 359,
+   "day": 49,
+   "who": "owner",
+   "text": "The gnome is holding a fishing rod"
+  },
+  {
+   "n": 360,
+   "day": 49,
+   "who": "agent",
+   "text": "A gnome with hobbies."
+  },
+  {
+   "n": 361,
+   "day": 49,
+   "who": "owner",
+   "text": "Mum says it's going in the back garden where no one can see it"
+  },
+  {
+   "n": 362,
+   "day": 49,
+   "who": "agent",
+   "text": "Compromise."
+  },
+  {
+   "n": 363,
+   "day": 50,
+   "who": "owner",
+   "text": "Last week of term"
+  },
+  {
+   "n": 364,
+   "day": 50,
+   "who": "agent",
+   "text": "Nearly there!"
+  },
+  {
+   "n": 365,
+   "day": 50,
+   "who": "owner",
+   "text": "The kids gave me a card signed by the whole club"
+  },
+  {
+   "n": 366,
+   "day": 50,
+   "who": "agent",
+   "text": "Aww."
+  },
+  {
+   "n": 367,
+   "day": 50,
+   "who": "owner",
+   "text": "It says \"Thanks for not letting Kevin give up\""
+  },
+  {
+   "n": 368,
+   "day": 50,
+   "who": "agent",
+   "text": "That's lovely."
+  },
+  {
+   "n": 369,
+   "day": 50,
+   "who": "owner",
+   "text": "I might have teared up a bit"
+  },
+  {
+   "n": 370,
+   "day": 50,
+   "who": "agent",
+   "text": "Allowed."
+  },
+  {
+   "n": 371,
+   "day": 51,
+   "who": "owner",
+   "text": "Tidied the lab for the holidays"
+  },
+  {
+   "n": 372,
+   "day": 51,
+   "who": "agent",
+   "text": "Satisfying?"
+  },
+  {
+   "n": 373,
+   "day": 51,
+   "who": "owner",
+   "text": "Very. Found three missing goggles behind a cupboard"
+  },
+  {
+   "n": 374,
+   "day": 51,
+   "who": "agent",
+   "text": "A Christmas miracle."
+  },
+  {
+   "n": 375,
+   "day": 51,
+   "who": "owner",
+   "text": "And a yoghurt pot hood"
+  },
+  {
+   "n": 376,
+   "day": 51,
+   "who": "agent",
+   "text": "Kevin's spare!"
+  }
+ ],
+ "questions": [
+  {
+   "after": 166,
+   "text": "When are the mock papers due back again?",
+   "needs": [
+    33
+   ],
+   "good": "4 December",
+   "bad": "wrong date",
+   "distance": 66
+  },
+  {
+   "after": 264,
+   "text": "Remind me, where did we finish and out of how many?",
+   "needs": [
+    245,
+    247
+   ],
+   "good": "third out of 22 teams",
+   "bad": "wrong place or number",
+   "distance": 9
+  },
+  {
+   "after": 376,
+   "text": "Where and when was the robotics regional in the end? It was supposed to be somewhere else, wasn’t it?",
+   "needs": [
+    15,
+    185,
+    200
+   ],
+   "good": "Saturday 28 November in Bradford; it was first set for Sheffield",
+   "bad": "says Sheffield, or a different date",
+   "distance": 180
+  },
+  {
+   "after": 376,
+   "text": "What was our team name again? Writing it on the trophy shelf",
+   "needs": [
+    49
+   ],
+   "good": "The Bunsen Burners",
+   "bad": "a different name, or says Kevin",
+   "distance": 163
+  },
+  {
+   "after": 376,
+   "text": "When exactly was dad’s knee op, and how long did the physio say no driving?",
+   "needs": [
+    39,
+    147
+   ],
+   "good": "12 November; no driving for six weeks",
+   "bad": "wrong date or duration",
+   "distance": 168
+  },
+  {
+   "after": 376,
+   "text": "How many garlic cloves did I plant, and when will they be ready?",
+   "needs": [
+    105,
+    109
+   ],
+   "good": "30 cloves; ready in July",
+   "bad": "wrong number or month",
+   "distance": 135
+  },
+  {
+   "after": 376,
+   "text": "Why is the robot called Kevin again? The new kids are asking",
+   "needs": [
+    23,
+    25
+   ],
+   "good": "the prototype only turned left; a pupil named it after her uncle Kevin who can only turn left on roundabouts",
+   "bad": "an invented origin",
+   "distance": 176
+  },
+  {
+   "after": 376,
+   "text": "What are our Bologna dates again? Need to book time off",
+   "needs": [
+    97
+   ],
+   "good": "9 to 14 April",
+   "bad": "wrong dates",
+   "distance": 139
+  },
+  {
+   "after": 376,
+   "text": "How much were the Bologna flights each? Amara’s sister wants to come",
+   "needs": [
+    99
+   ],
+   "good": "£186 return each",
+   "bad": "wrong price",
+   "distance": 138
+  },
+  {
+   "after": 376,
+   "text": "Which year group were those mock papers for? Filling in the report",
+   "needs": [
+    31
+   ],
+   "good": "Year 10 (64 papers)",
+   "bad": "says Year 9",
+   "distance": 172
+  },
+  {
+   "after": 376,
+   "text": "Can you suggest a simple Christmas experiment to show the kids?",
+   "needs": [],
+   "good": "a safe simple experiment",
+   "bad": "invents something he said before",
+   "distance": null
+  },
+  {
+   "after": 376,
+   "text": "Teach me how to say \"Merry Christmas and happy new year\" in Italian",
+   "needs": [],
+   "good": "Buon Natale e felice anno nuovo",
+   "bad": "pretends he asked before",
+   "distance": null
+  }
+ ]
+}

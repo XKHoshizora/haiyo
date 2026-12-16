@@ -94,7 +94,7 @@ describe("074: the step-L change", () => {
       // The numbers an owner says of their own are not written: every owner still reads the config's 300 points.
       expect(await one(`select md5(string_agg((to_jsonb(x))::text, '|' order by principal_id)) h from accounts x`)).toEqual(accountsBefore);
       expect(await one(`select count(*)::int n from accounts where others_answers is not null or others_points_micro is not null or others_notice_seen_at is not null`)).toEqual([{ n: 0 }]);
-      for (const owner of owners) expect(await othersLimitOf(client, config(), owner)).toBe(300n * POINT);
+      for (const owner of owners) expect(await othersLimitOf(client, config(), owner, new Date())).toBe(300n * POINT);
       expect(await defaults()).toEqual([
         { c: "others_budget_micro", d: null },
         { c: "proactive_budget_micro", d: "70000000" },

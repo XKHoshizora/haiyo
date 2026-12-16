@@ -368,9 +368,12 @@ export interface Reply extends LookupFields {
   replayed?: boolean;
 }
 
+/** What a reply's calls used. The two cache counts are parts of the input, never added to it (models/gateway.ts `ModelUsage`). */
 export interface Usage {
   inputTokens: number;
   outputTokens: number;
+  cachedInputTokens?: number;
+  cacheWriteTokens?: number;
 }
 
 /** What a reply's calls have cost so far, as the worker tells `extend` (`spent`, `estimated`) and a tool call (`AgentPort.tool`). */
@@ -452,9 +455,10 @@ export interface AgentPort {
    * also when nothing is left: the hold may then pass what is left, even below zero; a reply that has started is never
    * refused for money); "stop": no further call, only for a run no longer running (ended elsewhere), the hold as it was —
    * the worker posts what the reply wrote. A provider's model holds nothing: "ok", or "final" once a budget of its lane
-   * is reached.
+   * is reached. `draft`: "redraft", a draft thrown away and written again (no round of tools has completed); "optional", a call the reply
+   * can do without: "stop" too when what it has spent leaves nothing of its owner's points.
    */
-  extend(run: RunTicket, spent: Usage | null, estimated: Estimated, nextInputTokens: number, draft?: "redraft"): Promise<"ok" | "final" | "stop">;
+  extend(run: RunTicket, spent: Usage | null, estimated: Estimated, nextInputTokens: number, draft?: "redraft" | "optional"): Promise<"ok" | "final" | "stop">;
   /**
    * What the reply's tools are doing, for its status line: as a tool starts, its kind (`ToolRun.kinds`; told again only
    * when it changes); null as soon as the model is called again, a tool with no kind starts, or the reply ends while one

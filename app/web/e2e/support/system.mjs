@@ -163,6 +163,8 @@ async function dropLeftErrands(pg) {
     if (db[0].name !== E2E_DATABASE) throw new Error();
     const { rows } = await client.query("select to_regclass('public.errands') is not null as there");
     if (!rows[0].there || (await client.query("select 1 from errands limit 1")).rowCount === 0) return;
+    // (Migration 091 makes a schema of its own, `operator_auth`: dropped too, or the migrations cannot make it again.)
+    await client.query("drop schema if exists operator_auth cascade");
     await client.query("drop schema public cascade");
     await client.query("create schema public");
   } finally {

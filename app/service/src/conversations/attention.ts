@@ -34,5 +34,5 @@ export const alertSeatsSql = alertSeats("(ms.left_seq is null or m.seq <= ms.lef
  * what is added to the icon. A call is a stored mention of this person, once even if named twice. */
 export const mutedSql = (seat: "me" | "ms" | "r"): string => `coalesce((to_jsonb(${seat}) ->> 'muted')::boolean, false)`;
 
-/** Read the same way, so that a sync survives 149 taken back: nobody was then taken out and left watching. */
+/** Read the same way, so that a sync survives 157 taken back: nobody was then taken out and left watching. */
 export const removedSql = (seat: "me"): string => `coalesce((to_jsonb(${seat}) ->> 'removed')::boolean, false)`;

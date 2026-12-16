@@ -41,6 +41,7 @@ import { ASK_AGENT } from "./tools/ask.ts";
 import { GENERATE_IMAGE } from "./tools/image-words.ts";
 import { withoutLinksAndCalls } from "../errands/text.ts";
 import { siteDateTime } from "./tools/clock.ts";
+import { saidShown, timedHistory, timedOf } from "./timers/words.ts";
 import { hasVisibleText } from "../schemas.ts";
 import {
   ALBUM_NOTE,
@@ -113,6 +114,8 @@ export interface ContextRun {
   ownerId: string;
   conversationId: string;
   coversSeq: number;
+  /** The zone the run's facts are dated in (a timer's answer's moment, agents/timers): its hearer's. Absent: the replay's, else UTC. */
+  timeZone?: string;
   /**
    * The run's conversation is a group, not the Agent's own conversation with its owner (null): the most of the group's
    * history its model is shown — `maxTokens` tokens, counted as the plan counts them (text in weight, attachments at their
@@ -412,7 +415,8 @@ export async function readPrefix(
  * wherever what it covers moves forward — so a question folded in while the reply waited is not answered from before its
  * sender's joining, and an older member's does not move the line). Where an asker cannot be told — the run's askers are not
  * known (a run recorded before they were, a chain whose first person cannot be told), or one is not in the group now
- * (left since, or never in it) — the latest joining among the group's people now counts as well (the safe side). 0 when
+ * (left since, or never in it) — the latest joining among the group's people now counts as well (the safe side); and an asker's own
+ * latest joining always counts, present or not, so a departure never moves the line back to an earlier member's. 0 when
  * nothing bounds it (no such run; no person in the group now). The Agent's own joining needs no line here: the
  * visibility rule with the Agent as reader (`VISIBLE_JOIN`) bounds everything it is shown already, so a reply is shown
  * nothing before the later of the two. Everything that shows a reply's model what was said in its group — this context
@@ -423,14 +427,16 @@ export async function readPrefix(
 export async function askerLine(q: Queryable, runId: string): Promise<number> {
   const { rows } = await q.query<{ line: string }>(
     `select greatest(
-              coalesce(max(j.joined), 0),
+              coalesce(max(j.last), 0),
               case when bool_or(j.joined is null) is not false
                    then (select coalesce(max(ms.joined_seq), 0) from memberships ms join principals p on p.id = ms.principal_id
                           where ms.conversation_id = r.conversation_id and ms.left_seq is null and p.kind = 'human')
                    else 0 end)::text as line
        from agent_runs r
        left join lateral (select (select ms.joined_seq from memberships ms
-                                   where ms.conversation_id = r.conversation_id and ms.principal_id = a.id and ms.left_seq is null) as joined
+                                   where ms.conversation_id = r.conversation_id and ms.principal_id = a.id and ms.left_seq is null) as joined,
+                                 (select max(ms.joined_seq) from memberships ms
+                                   where ms.conversation_id = r.conversation_id and ms.principal_id = a.id) as last
                             from unnest(r.asker_ids) as a (id)) j on true
       where r.id = $1
       group by r.id, r.conversation_id`,
@@ -440,24 +446,26 @@ export async function askerLine(q: Queryable, runId: string): Promise<number> {
 }
 
 /**
- * The asker's line of a turn in an Agent group that a person's line caused (`agent_runs.group_cause`, writer `person`: such a turn records
- * its cause, never its askers), by `askerLine`'s rule with that person as the one asker — the owner's ruling 4 of 2026-12-13
- * (docs/design/2026-12-12-one-kind-of-group.md): for a person's request an Agent reads what THAT person can see in the group. The
- * person's present joining (`joined_seq`, a watching owner's seat kept as it changes); not in the group now (left since), the latest
- * joining among its people now (the safe side). 0 when nothing bounds it. Written apart from `askerLine`, whose statement is pinned as it
- * is (tests/errands-b-quiet.test.ts); the two read the same memberships the same way.
+ * The asker's line of a turn in an Agent group that people's lines caused (`agent_runs.group_cause`: such a turn records its causes, never
+ * its askers — friends/groups.ts `askedOf`, the lines of `seqs`), by `askerLine`'s rule with their writers as the askers — the owner's
+ * ruling 4 of 2026-12-13 (docs/design/2026-12-12-one-kind-of-group.md): for a person's request an Agent reads what THAT person can see in
+ * the group; for several, the strictest. Each writer's latest joining (`joined_seq`, a watching owner's seat kept as it changes), present or
+ * not; with one of them not in the group now, the latest joining among its people now as well (the safe side). 0 when nothing bounds it.
+ * Written apart from `askerLine`, which reads a run's recorded askers; the two read the same memberships the same way.
  */
-export async function causeLine(q: Queryable, conversationId: string, seq: number): Promise<number> {
+export async function causeLine(q: Queryable, conversationId: string, seqs: number | readonly number[]): Promise<number> {
+  const asked = typeof seqs === "number" ? [seqs] : [...seqs];
+  if (asked.length === 0) return 0;
   const { rows } = await q.query<{ line: string }>(
-    `select greatest(coalesce(ms.joined_seq, 0),
-              case when ms.joined_seq is null
+    `with w as (select distinct m.sender_id as id from messages m where m.conversation_id = $1 and m.seq = any($2::bigint[]))
+     select greatest(
+              coalesce((select max(ms.joined_seq) from w join memberships ms on ms.conversation_id = $1 and ms.principal_id = w.id), 0),
+              case when exists (select 1 from w where not exists (
+                                  select 1 from memberships ms where ms.conversation_id = $1 and ms.principal_id = w.id and ms.left_seq is null))
                    then (select coalesce(max(hs.joined_seq), 0) from memberships hs join principals hp on hp.id = hs.principal_id
-                          where hs.conversation_id = m.conversation_id and hs.left_seq is null and hp.kind = 'human')
-                   else 0 end)::text as line
-       from messages m
-       left join memberships ms on ms.conversation_id = m.conversation_id and ms.principal_id = m.sender_id and ms.left_seq is null
-      where m.conversation_id = $1 and m.seq = $2`,
-    [conversationId, seq],
+                          where hs.conversation_id = $1 and hs.left_seq is null and hp.kind = 'human')
+                   else 0 end)::text as line`,
+    [conversationId, asked],
   );
   return Number(rows[0]?.line ?? 0);
 }
@@ -589,6 +597,8 @@ interface MessageRow {
   placed: boolean;
   /** Posted by a new Agent's greeting (`agent_runs.greets`): it answers the creation (covers 0), not a message. */
   greeting: boolean;
+  /** Posted by a timer's reply (`agent_runs.timed`, agents/timers): the fact it was made from; null for any other. */
+  timed: unknown;
   /** The persona proposal the Agent's reply made, if any (`persona_proposals` by `message_id`). */
   proposal_persona: string | null;
   proposal_intro: string | null;
@@ -837,7 +847,7 @@ async function loadPage(
             case when $14::boolean and m.seq > $3 and (m.kind = 'file' or
               (m.sender_id = $1 and (m.body ? 'attachment' or m.body ? 'attachments')))
               then ${ownFilesSql("m")} end as own_files,
-            m.body -> 'replyToSeq' as reply_to, coalesce(r.call_seqs, array[r.covers_seq])::text[] as calls, r.covers_seq::text as answers, ${notAcknowledgement("m")} as placed, r.greets is true as greeting,
+            m.body -> 'replyToSeq' as reply_to, coalesce(r.call_seqs, array[r.covers_seq])::text[] as calls, r.covers_seq::text as answers, ${notAcknowledgement("m")} as placed, r.greets is true as greeting, r.timed,
             pp.persona as proposal_persona, pp.intro as proposal_intro, pp.field as proposal_field, pp.appellation as proposal_appellation, pp.about as proposal_about,
             case when $11::boolean and m.sender_id = $1 then m.id::text end as message_id,
             case when $11::boolean and m.sender_id = $1 then r.id::text end as run_id,
@@ -1037,6 +1047,16 @@ async function loadPage(
     const quotedNames = quotedFile === undefined ? [] : quotedFile.map((a) => a.name);
     const loadedOne: Loaded = { quote: visible && quoted ? replyTo : null, calls: r.answers === null ? [] : r.calls.map(Number), entry: build(null), build, excerpt, real: false, ask, asked: false, drawing, drawn: false, seq, answers: r.answers === null ? seq : Number(r.answers), reply: r.answers !== null, placed: r.placed, speaker, hidden, ...(quotedNames.length > 0 ? { quotedNames } : {}) };
     if (role === "user") loadedOne.personSaid = r.text ?? "";
+    // An answer a timer made (agents/timers): the fact it was made from goes before it, in the system's voice, as a greeting's turn does
+    // below — the owner asked for this on that day and the time had come, never as if the owner had just written. Once a run: with its
+    // final answer (an acknowledgement of the same run is a reply too, so the fact, which is not, still goes before both). The owner's
+    // sentence in it is history at its own place: a reply whose reader came after it (its line, `group.after`) is not shown it.
+    const timed = role === "assistant" && r.placed ? timedOf(r.timed) : null;
+    if (timed !== null) {
+      const shownSaid = saidShown(timed, run.group?.after ?? 0, run.group === null);
+      const fact: ContextEntry = { role: "user", text: timedHistory(timed, run.timeZone ?? run.replay?.timeZone ?? "UTC", shownSaid), attachments: [], created: true };
+      return [{ ...loadedOne, entry: fact, build: () => fact, excerpt: false, ask: false, drawing: false, reply: false, placed: false, hidden: null }, loadedOne];
+    }
     if (!r.greeting || role !== "assistant") return [loadedOne];
     // A new Agent's greeting (fix round, review #6): what it said is shown to every later call of the first topic, paired with the turn
     // its own call was shown (`GREETING_TURN`, what is so, in the system's voice: a call never starts with the Agent's turn) — both

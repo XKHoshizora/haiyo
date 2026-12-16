@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { reserveFriendCalls, reserveOptional } from "../src/agents/friends/judge.ts";
+import { siteDay } from "../src/accounts/store.ts";
+import { reserveFriendCalls } from "../src/agents/friends/judge.ts";
+import { mayListen } from "../src/agents/proactive/decide.ts";
+import { reserveCalls } from "../src/errands/judge.ts";
+import { OPTIONAL_SHARE, PICTURE_SHARE, reserveJudgement, reserveMemoryJudgement, reserveOptional } from "../src/judge/day.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -224,37 +228,77 @@ describe("reveals: the site judge on the friends' count, fail closed", () => {
 });
 
 describe("the friends' judge bucket: one atomic reservation a call", () => {
-  it.each(["owner", "share"] as const)("leaves every batch of a guard on the %s count before asking an optional question", async (limit) => {
+  it("an optional question takes nothing of the friends' share or of an owner's day: it is counted on its own and in the site's total, and refused once its own twentieth of the site's day is used", async () => {
     const a = await signUp(app, `bucket${++n}`);
-    // 21 items take two calls (20 + 1), even with room for five batches. Equally, when capped
-    // at two batches, 100 items take only two. At three places left the optional call fits
-    // exactly. At two, both places belong to the guard, which asks one batch at a time.
-    const config = {
-      ...app.deps.config,
-      errands: { ...app.deps.config.errands, revealsMax: limit === "share" ? 100 : 21, revealsCalls: limit === "share" ? 2 : 5 },
-      friends: { ...app.deps.config.friends, judgePerOwnerDay: limit === "owner" ? 3 : 10, judgeShare: limit === "share" ? 0.003 : 0.2 },
-    };
-    const deps = { db, judge, config, log: app.log };
+    const day = siteDay(new Date(), app.deps.config.siteTimezone);
+    const site = async () => (await db.query<{ calls: number; optional: number }>("select calls, optional_calls as optional from judge_usage where day = $1::date", [day])).rows[0] ?? { calls: 0, optional: 0 };
+    const friends = async () => Number((await db.query<{ n: string }>("select coalesce(sum(continue_calls + guard_calls + start_calls), 0) as n from friend_judge_usage where day = $1::date", [day])).rows[0]!.n);
+    const lines: Record<string, unknown>[] = [];
+    const deps = { db, judge, config: app.deps.config, log: { info: (o: unknown) => void lines.push(o as Record<string, unknown>) } as unknown as typeof app.log };
     const signal = new AbortController().signal;
-    expect(await reserveOptional(deps, a.id, signal)).toBeNull();
-    expect(await reserveOptional(deps, a.id, signal)).toBe(limit);
-    expect(await reserveFriendCalls(deps, a.id, 1, "guard")).toBeNull();
-    expect(await reserveFriendCalls(deps, a.id, 1, "guard")).toBeNull();
-    expect(await usage(a.id)).toEqual({ continue_calls: 0, guard_calls: 3, start_calls: 0 });
-    expect(await reserveFriendCalls(deps, a.id, 1, "guard")).toBe(limit);
+    const before = await site();
+    const theirs = await friends();
+    const own = Math.floor(app.deps.config.judge!.dailyLimit * OPTIONAL_SHARE);
+    expect(OPTIONAL_SHARE).toBe(0.05);
+    // Its own share but two used, and nobody else's call counted yet: far from half the day.
+    await db.query("insert into judge_usage (day, calls, optional_calls) values ($1::date, $2, $2) on conflict (day) do update set calls = $2, optional_calls = $2", [day, own - 2]);
+    try {
+      expect(await reserveOptional(deps, signal)).toBeNull();
+      // Two racing for the last of it: one of them.
+      expect((await Promise.all([reserveOptional(deps, signal), reserveOptional(deps, signal)])).sort()).toEqual([null, "share"].sort());
+      expect(await site()).toEqual({ calls: own, optional: own });
+      expect(lines).toEqual([{ metric: "judge_optional_refused", reason: "share" }]);
+      // Whoever asked has left: nothing is counted. No judgement model: nothing to count.
+      expect(await reserveOptional(deps, AbortSignal.abort())).toBe("unread");
+      expect(await reserveOptional({ ...deps, judge: null }, signal)).toBe("no_judge");
+      expect([await site(), await friends(), await usage(a.id)]).toEqual([{ calls: own, optional: own }, theirs, null]);
+      // What an Agent's chat needs still has all of its own.
+      expect(await reserveFriendCalls(deps, a.id, 1, "guard")).toBeNull();
+      expect(await usage(a.id)).toEqual({ continue_calls: 0, guard_calls: 1, start_calls: 0 });
+    } finally {
+      await db.query("update judge_usage set calls = $2, optional_calls = $3 where day = $1::date", [day, before.calls, before.optional]);
+    }
   });
 
-  it("an optional question uses only the first half of the site's day; what is needed still has the rest", async () => {
-    const a = await signUp(app, `bucket${++n}`);
-    const deps = { db, judge, config: app.deps.config, log: app.log };
+  it("the shares of the site's day add up: with memory, the groups, pictures and the optional question each at the whole of theirs, the privacy guards and errands still have every unit of their own, and the day ends at its limit", async () => {
+    const a = await signUp(app, `shares${++n}`);
+    const b = await signUp(app, `shares${++n}`);
+    const config = app.deps.config;
+    const limit = config.judge!.dailyLimit;
+    const day = siteDay(new Date(), config.siteTimezone);
+    const deps = { db, judge, config, log: { info: () => {} } as unknown as typeof app.log };
     const signal = new AbortController().signal;
-    const half = Math.floor(app.deps.config.judge!.dailyLimit / 2);
-    const before = Number((await db.query<{ n: string }>("select coalesce(sum(calls), 0) as n from judge_usage where day = (now() at time zone $1)::date", [app.deps.config.siteTimezone])).rows[0]!.n);
-    await db.query("insert into judge_usage (day, calls) values ((now() at time zone $1)::date, $2) on conflict (day) do update set calls = judge_usage.calls + $2", [app.deps.config.siteTimezone, half - before - 1]);
-    expect(await reserveOptional(deps, a.id, signal)).toBeNull();
-    expect(await reserveOptional(deps, a.id, signal)).toBe("site");
-    expect(await reserveFriendCalls(deps, a.id, 1, "guard")).toBeNull();
-    await db.query("update judge_usage set calls = $2 where day = (now() at time zone $1)::date", [app.deps.config.siteTimezone, before]);
+    const total = async () => (await db.query<{ calls: number }>("select calls from judge_usage where day = $1::date", [day])).rows[0]?.calls ?? 0;
+    const before = await total();
+    expect(before).toBe(0);
+    // The optional question, asked until it is refused: its own share and no more.
+    let optional = 0;
+    while ((await reserveOptional(deps, signal)) === null) optional++;
+    expect(optional).toBe(limit * OPTIONAL_SHARE);
+    // Every judgement about what is said in groups (whether an Agent volunteers, what listening Agents hear), and a picture's questions,
+    // each taken as they take them until refused: the whole of their shares and no more. Memory's own to the whole of its (as counted).
+    let groups = 0;
+    while (await reserveJudgement(db, config, day, "groups")) groups++;
+    expect(groups).toBe(Math.round(config.proactive.judgeShare * limit));
+    let pictures = 0;
+    while (await reserveJudgement(db, config, day, "pictures")) pictures++;
+    expect(pictures).toBe(limit * PICTURE_SHARE);
+    const memory = Math.round(config.memory.judgeShare * limit);
+    expect(memory).toBe(limit / 5);
+    await db.query("insert into memory_judge_usage (owner_id, day, calls) values ($1, $2::date, $3)", [b.id, day, memory]);
+    await db.query("update judge_usage set calls = calls + $2 where day = $1::date", [day, memory]);
+    // Each of them is at its share: nothing more is asked of any.
+    expect(await reserveOptional(deps, signal)).toBe("share");
+    expect(await mayListen(db, day, config, deps.log)).toBe(false);
+    expect(await reserveMemoryJudgement(db, config, a.id, day)).toBe("site_share");
+    // Errands, then friend chats' privacy guards: every unit of each one's own share, in one reservation each — and not one more.
+    const errands = Math.round(config.errands.judgeShare * limit);
+    const friends = Math.round(config.friends.judgeShare * limit);
+    expect(await reserveCalls(deps, a.id, errands, "reveals")).toBeNull();
+    expect(await reserveFriendCalls(deps, b.id, friends, "guard")).toBeNull();
+    expect(await reserveCalls(deps, a.id, 1, "reveals")).toBe("share");
+    expect(await reserveFriendCalls(deps, b.id, 1, "guard")).toBe("share");
+    expect(await total()).toBe(limit);
   });
 
   it("an owner's day, the friends' share of the site's limit, START's share within it; refused, nothing is counted", async () => {

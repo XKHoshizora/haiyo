@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { diagnosticsOf, runDiagnostics, storedDiagnostics, writeDiagnostics } from "../src/agents/diagnostics.ts";
+import { cachedDiagnostics, diagnosticsOf, runDiagnostics, storedDiagnostics, writeDiagnostics } from "../src/agents/diagnostics.ts";
 import type { Queryable } from "../src/db.ts";
 
 const runId = "r";
@@ -139,6 +139,41 @@ describe("what may be kept of a reply", () => {
       await writeDiagnostics({ query } as unknown as Queryable, { warn }, runId, "1", { ...example, ...extra });
       expect(query).toHaveBeenCalledTimes(Object.keys(extra).length === 0 ? 1 : 0);
       expect(warn.mock.calls).toEqual([[{ code: "run_diagnostics_failed" }]]);
+    }
+  });
+});
+
+describe("what a reply keeps of a prompt cache, only on a deployment that caches prompts (REPLY.promptCache)", () => {
+  const cached = { ...example, version: 9, cache_read_tokens: 4, cache_write_tokens: 2 } as const;
+
+  it("one that does not writes the record it always wrote, and a reader of version eight alone reads it", () => {
+    expect(diagnosticsOf(example, false)).toEqual(diagnosticsOf(example));
+    expect(diagnosticsOf(example).version).toBe(8);
+    expect(Object.keys(diagnosticsOf(example)).sort()).toEqual(Object.keys(example).sort());
+  });
+
+  it("one that does writes version nine, both counts unknown until a call that opened reports one", () => {
+    const record = diagnosticsOf(example, true);
+    expect(record).toEqual({ ...diagnosticsOf(example), version: 9, cache_read_tokens: null, cache_write_tokens: null });
+    expect(cachedDiagnostics.safeParse(record).success).toBe(true);
+    expect(cachedDiagnostics.safeParse({ ...record, cache_read_tokens: 4 }).success).toBe(false);
+    expect(cachedDiagnostics.safeParse(cached).success).toBe(true);
+    expect(cachedDiagnostics.safeParse({ ...cached, cache_read_tokens: -1 }).success).toBe(false);
+    expect(cachedDiagnostics.safeParse({ ...cached, version: 10 }).success).toBe(false);
+  });
+
+  it("both versions are written and read, and neither with the other's keys", async () => {
+    const { cache_read_tokens, cache_write_tokens } = cached;
+    expect([storedDiagnostics.parse(cached), storedDiagnostics.parse(example)]).toEqual([cached, example]);
+    expect(storedDiagnostics.safeParse({ ...example, cache_read_tokens, cache_write_tokens }).success).toBe(false);
+    expect(storedDiagnostics.safeParse({ ...example, version: 9 }).success).toBe(false);
+    for (const record of [example, cached]) {
+      const query = vi.fn(async (_sql: string, _values: unknown[]) => ({}));
+      const warn = vi.fn();
+      await writeDiagnostics({ query } as unknown as Queryable, { warn }, runId, "1", { ...record, extra: true });
+      await writeDiagnostics({ query } as unknown as Queryable, { warn }, runId, "1", record);
+      expect([warn.mock.calls.length, query.mock.calls.length]).toEqual([1, 1]);
+      expect(JSON.parse(String(query.mock.calls[0]![1][2]))).toEqual(record);
     }
   });
 });

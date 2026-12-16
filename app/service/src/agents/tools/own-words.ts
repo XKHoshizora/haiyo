@@ -1,7 +1,6 @@
 import { withoutQuoted } from "../../errands/text.ts";
 import { inSearchBudget, searchRows, type SearchRow } from "../../messages/search.ts";
 import { weight } from "../../metering/tokens.ts";
-import { outwardTexts } from "../../principals/remarks.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
 import type { ToolOutcome } from "../runtime/port.ts";
 import { cleanText, TOOL_MATERIAL } from "../runtime/prompt.ts";
@@ -14,8 +13,7 @@ import { QUERY_TOO_LONG, QUERY_TOO_SHORT, SEARCH_BUSY, SEARCH_TIMEOUT } from "./
  * Errands (B4b; v2 §3.2): `search_own_words`, the one tool of an errand's opening run — a search scope of its own: the owner's own
  * conversation with the Agent, messages the OWNER sent only (`searchRows` `sentBy`), text messages only (`textOnly`, in the statement, and
  * every row's kind checked again: a file's name or caption — one file's or an album's — is not searched), any age up to what the run covers, and of each hit only what is left once its quoted and block-quoted spans are dropped
- * (`withoutQuoted`: an earlier paste is not the owner's own words) and each 备注名 of the owner's is read as the real name
- * (principals/remarks.ts `outwardTexts`: what it finds goes to another owner's Agent). A hit whose text no longer holds the words once they are dropped is
+ * (`withoutQuoted`: an earlier paste is not the owner's own words). A hit whose text no longer holds the words once they are dropped is
  * no hit: the search pages back until `SEARCH_RESULTS_MAX` real hits are found or the conversation is read (at most `OWN_WORDS_PAGES`
  * pages of `OWN_WORDS_PAGE`). Never a report, never what was said at the desk (`withoutDesk`), never anything the Agent or anyone else
  * wrote. Its results carry no number (nothing of
@@ -99,13 +97,10 @@ export async function searchOwnWords(deps: ToolDeps, scope: RunScope, input: { q
           rows.sort((a, b) => b.created_at.getTime() - a.created_at.getTime() || Number(b.seq) - Number(a.seq));
           next = low - 1;
         }
-        // And again here, by kind (never by a file field, which an album lacks in its singular form): only a text message is. What the
-        // opening is given goes to another owner's Agent: each 备注名 of the owner's read as the real name (principals/remarks.ts
-        // `outwardTexts`), and a hit whose words were only in one is no hit — one statement a page.
-        const texts = rows.filter((row) => row.kind === "text");
-        const outward = await outwardTexts(t, scope.ownerId, { runId: scope.id }, texts.map((row) => withoutQuoted(row.text ?? "")));
-        for (const [i, row] of texts.entries()) {
-          const text = outward[i]!;
+        for (const row of rows) {
+          // And again here, by kind (never by a file field, which an album lacks in its singular form): only a text message is.
+          if (row.kind !== "text") continue;
+          const text = withoutQuoted(row.text ?? "");
           if (matchAt(text, term) < 0) continue;
           hits.push({ row, text });
           if (hits.length > SEARCH_RESULTS_MAX) return { hits, more: true };

@@ -5,11 +5,11 @@ import { createAgentPort, type DbAgentPort } from "../src/agents/port-impl.ts";
 import { FINAL_LINES } from "../src/agents/runtime/loop.ts";
 import { NO_WEB_HERE, WEB_RULES } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
-import { budgetReachedWith, triggerFromAgent } from "../src/agents/runs.ts";
+import { budgetReachedWith, stopRun, triggerFromAgent } from "../src/agents/runs.ts";
 import { lockAgent, type AgentRow } from "../src/agents/store.ts";
 import { createToolbox, SEARCH_WEB } from "../src/agents/tools/index.ts";
 import type { WebEngine, WebResult, WebSearchError } from "../src/agents/tools/web/engine.ts";
-import { holdSearch, recordSearchCost, SearchRefused, SITE_SCOPE } from "../src/agents/tools/web/hold.ts";
+import { holdSearch, recordSearch, SearchRefused, SITE_SCOPE } from "../src/agents/tools/web/hold.ts";
 import { WEB_LANE_BUDGET, WEB_NO_MONEY, WEB_QUERY_PRIVATE, WEB_REPLY_CAP, WEB_SITE_DAY } from "../src/agents/tools/web/tool.ts";
 import type { Config, WebSearchConfig } from "../src/config.ts";
 import { admitRun } from "../src/metering/admit.ts";
@@ -372,14 +372,18 @@ describe("a provider model's reply pays for its searches from the owner's points
     expect([await freeUsed(owner.id), await balanceOf(owner.id)]).toEqual([FREE_DAY, 0n]);
   });
 
-  it("the count and the charge stand: the engine failing, the reply stopped while the engine runs", async () => {
+  it("a person pays for a search that answered: neither one whose engine failed nor one whose reply was stopped while the engine ran is counted or charged", async () => {
     {
       const gateway = scriptedGateway();
       const { worker } = webWorker(gateway, fakeEngine(() => ({ error: "unavailable" })));
       const { owner, agent, own } = await owned("pvd", "provider");
       await say(owner, own, "天气？");
       await searchRun(worker, gateway);
-      expect(await recordOf((await lastRun(agent.id)).id)).toMatchObject({ web_searches: 1, free: PRICE.toString() });
+      expect(await recordOf((await lastRun(agent.id)).id)).toMatchObject({ web_searches: 0, web_micro: "0", free: "0", cost: "0" });
+      // Nothing of it under the reply, and no line of it on 用量. The site's fuse keeps its estimate.
+      expect((await api(app, owner, "GET", `/api/conversations/${own}/messages`)).json.messages.at(-1).via.webSearches).toBeUndefined();
+      expect((await api(app, owner, "GET", "/api/usage")).json.recentWeb).toBeUndefined();
+      expect(await siteSpent()).toBeGreaterThan(0n);
     }
     {
       const gateway = scriptedGateway();
@@ -402,8 +406,57 @@ describe("a provider model's reply pays for its searches from the owner's points
       await running;
       const run = await lastRun(agent.id);
       expect(run.status).toBe("stopped");
-      expect(await recordOf(run.id)).toMatchObject({ web_searches: 1, free: PRICE.toString(), cost: PRICE.toString() });
+      expect(await recordOf(run.id)).toMatchObject({ web_searches: 0, web_micro: "0", free: "0", cost: "0" });
     }
+  });
+
+  it("a reply already marked to end unposted when its search comes (a stop, the owner's word, a change of audience) buys none: refused before the engine, nothing counted or charged", async () => {
+    const gateway = scriptedGateway();
+    const engine = fakeEngine();
+    const { port, worker } = webWorker(gateway, engine);
+    const { owner, agent, own } = await owned("pvz", "provider");
+    await say(owner, own, "天气？");
+    // The mark lands after the round that asked for the search and before its pre-hold, as one made by another request does.
+    const seam = port as unknown as { holdSearch(run: { id: string }, spent?: unknown): Promise<unknown> };
+    const hold = seam.holdSearch.bind(port);
+    seam.holdSearch = async (run, spent) => {
+      await db.query("update agent_runs set interrupted = 'access_ended' where id = $1 and status = 'running'", [run.id]);
+      return hold(run, spent);
+    };
+    gateway.callTools([{ name: SEARCH_WEB, input: { query: QUERY } }]).reply("好。");
+    expect(await worker.runOnce()).toBe(true);
+    expect(engine.queries).toEqual([]);
+    const run = await lastRun(agent.id);
+    expect([run.web_searches, run.web_micro]).toEqual([0, "0"]);
+    expect((await recordOf(run.id))?.web_searches ?? 0).toBe(0);
+    expect(await freeUsed(owner.id)).toBe(0n);
+    expect(gateway.pending()).toBe(0);
+  });
+
+  it("Stop pressed after the round that asked for a search and before its pre-hold: the search is refused, nothing counted or charged, the reply ends stopped", async () => {
+    const gateway = scriptedGateway();
+    const engine = fakeEngine();
+    const { port, worker } = webWorker(gateway, engine);
+    const { owner, agent, own } = await owned("pvs", "provider");
+    await say(owner, own, "天气？");
+    // The stop route's own two steps (run-routes.ts): its transaction keeps the stop in the run's row (`stopRun`: `stop_asked`, the run
+    // still `running`, nothing `interrupted`), then this process's attempt is told. Both land between the tool's abort check and the hold.
+    const seam = port as unknown as { holdSearch(run: { id: string }, spent?: unknown): Promise<unknown> };
+    const hold = seam.holdSearch.bind(port);
+    seam.holdSearch = async (run, spent) => {
+      await db.tx((t) => stopRun(t, owner.id, own, run.id, app.deps.config));
+      port.stopAsked(run.id);
+      return hold(run, spent);
+    };
+    gateway.callTools([{ name: SEARCH_WEB, input: { query: QUERY } }]);
+    expect(await worker.runOnce()).toBe(true);
+    expect(engine.queries).toEqual([]);
+    const run = await lastRun(agent.id);
+    expect(run.status).toBe("stopped");
+    expect([run.web_searches, run.web_micro]).toEqual([0, "0"]);
+    expect((await recordOf(run.id))?.web_searches ?? 0).toBe(0);
+    expect(await freeUsed(owner.id)).toBe(0n);
+    expect(gateway.pending()).toBe(0);
   });
 });
 
@@ -635,7 +688,7 @@ describe("the pre-hold under the owner's one number", () => {
     return rows[0]!.id;
   }
   /** `holdSearch` of run `runId` as port-impl.ts calls it, under `lockRun`'s locks; `gate`: waited for before commit. */
-  const preHold = (r: { runId: string; ownerId: string; agentId: string; conversationId: string; lane: "own" | "others" | "proactive" }, over: Partial<AgentRow>, config: Config, gate?: { held: () => void; wait: Promise<void> }) =>
+  const heldSearch = (r: { runId: string; ownerId: string; agentId: string; conversationId: string; lane: "own" | "others" | "proactive" }, over: Partial<AgentRow>, config: Config, gate?: { held: () => void; wait: Promise<void> }) =>
     db.tx(async (t) => {
       const locked = await lockAgent(t, r.agentId, r.conversationId);
       await t.query("select 1 from agent_runs where id = $1 for update", [r.runId]);
@@ -646,6 +699,12 @@ describe("the pre-hold under the owner's one number", () => {
       }
       return done;
     });
+  /** A search held and answered, the engine saying nothing of its cost. */
+  const preHold = async (...o: Parameters<typeof heldSearch>) => {
+    const held = await heldSearch(...o);
+    await recordSearch(db, held, { answered: true }, 1_000_000_000n);
+    return held;
+  };
   const webOf = async (id: string) => (await db.query<{ n: number; m: string; c: string | null }>("select web_searches as n, web_micro::text as m, charge_to as c from agent_runs where id = $1", [id])).rows[0]!;
 
   /** Sets the owner's number for others' use to `micro` (as the use page's PUT stores it). */
@@ -861,9 +920,9 @@ describe("the site's money fuse (the operator's cost insurance)", () => {
     expect(await a).toMatchObject({ at80: true, estimateMicroUsd: 2000n });
     expect(await b).toBe(WEB_SITE_DAY);
     expect(await siteCount()).toBe(12);
-    const holds = await db.query<{ id: string; hold: string; n: number }>("select id, hold_micro::text as hold, web_searches as n from agent_runs where id = any($1::uuid[])", [[ra.runId, rb.runId]]);
+    const holds = await db.query<{ id: string; hold: string; web: string }>("select id, hold_micro::text as hold, web_micro::text as web from agent_runs where id = any($1::uuid[])", [[ra.runId, rb.runId]]);
     const byId = new Map(holds.rows.map((h) => [h.id, h]));
-    expect([byId.get(ra.runId)!.n, byId.get(rb.runId)!.n]).toEqual([1, 0]);
+    expect([byId.get(ra.runId)!.web, byId.get(rb.runId)!.web]).toEqual([PRICE.toString(), "0"]);
     expect(BigInt(byId.get(ra.runId)!.hold) - BigInt(byId.get(rb.runId)!.hold)).toBe(PRICE);
   });
 });
@@ -917,9 +976,12 @@ describe("fix round 1 (review websearch2-review.md)", () => {
     return { runId: rows[0]!.id, ownerId, agentId: agent.agentId, conversationId, lane };
   }
   type Running = Awaited<ReturnType<typeof running>>;
-  /** `holdSearch` of `r` under `lockRun`'s locks, with the Agent's own budgets as stored; `gate`: waited for before commit. */
-  const pre = (r: Running, config: Config, gate?: { held: () => void; wait: Promise<void> }) =>
-    db.tx(async (t) => {
+  /**
+   * `holdSearch` of `r` under `lockRun`'s locks, with the Agent's own budgets as stored (`gate`: waited for before commit); then the engine's
+   * answer, saying nothing of its cost.
+   */
+  const pre = async (r: Running, config: Config, gate?: { held: () => void; wait: Promise<void> }) => {
+    const held = await db.tx(async (t) => {
       const locked = await lockAgent(t, r.agentId, r.conversationId);
       await t.query("select 1 from agent_runs where id = $1 for update", [r.runId]);
       const held = await holdSearch(t, config, { run: { id: r.runId, ownerId: r.ownerId, conversationId: r.conversationId }, agent: locked, lane: { lane: r.lane, coversSeq: 0 } }, new Date());
@@ -929,6 +991,9 @@ describe("fix round 1 (review websearch2-review.md)", () => {
       }
       return held;
     });
+    await recordSearch(db, held, { answered: true }, 1_000_000_000n);
+    return held;
+  };
   /** `r` settled as done and ended, as `finish` would. */
   const ended = async (r: Running, config: Config) => {
     await db.tx((t) => settle(t, config, r.runId, null, { inputChars: 0, outputChars: 0 }, "done", new Date(), { log: app.log }));
@@ -1120,7 +1185,7 @@ describe("fix round 1 (review websearch2-review.md)", () => {
     expect((await api(app, a.owner, "GET", "/api/usage")).json.recentWeb).toEqual([{ agentId: a.agent.id, searches: 6, points: formatPoints(total) }]);
   });
 
-  it("a settled run keeps what it was charged (here settled, not yet moved out of running): a correction that comes after changes the site's fuse only", async () => {
+  it("a settled run keeps what it was charged (here settled, not yet moved out of running): an answer that comes after changes the site's fuse only", async () => {
     const owner = await signUp(app, "latefix");
     await grant(db, owner.id, 10n * POINT);
     const provider = (await api(app, owner, "POST", "/api/providers", providerBody({ models: [{ name: "own-1", contextTokens: 32000 }] }))).json;
@@ -1139,10 +1204,11 @@ describe("fix round 1 (review websearch2-review.md)", () => {
     });
     await db.tx((t) => settle(t, config, runId, null, { inputChars: 0, outputChars: 0 }, "done", new Date(), { log: app.log }));
     const before = await siteSpent();
-    expect(await recordSearchCost(db, held, 7_000n, 20_000_000n)).toEqual({ ignored: false, at80: false });
+    // (Not charged: the run no longer holds — so its answer would not be handed to the model either.)
+    expect(await recordSearch(db, held, { answered: true, actual: 7_000n }, 20_000_000n)).toEqual({ ignored: false, at80: false, charged: false });
     expect(await siteSpent()).toBe(before - 6_000n);
-    expect((await db.query<{ c: string }>("select web_charge_micro::text as c from agent_runs where id = $1", [runId])).rows[0]!.c).toBe(PRICE.toString());
-    expect(await recordOf(runId)).toMatchObject({ cost: PRICE.toString(), web_micro: PRICE.toString() });
+    expect((await db.query<{ c: string }>("select web_charge_micro::text as c from agent_runs where id = $1", [runId])).rows[0]!.c).toBe("0");
+    expect(await recordOf(runId)).toMatchObject({ cost: "0", web_micro: "0" });
   });
 
   it("the 80 % line comes once a site day, whatever corrections come after (review M3)", async () => {
@@ -1236,7 +1302,7 @@ describe("fix round 1 (review websearch2-review.md)", () => {
     expect(engine.queries).toEqual([]);
   });
 
-  it("the engine's cost that cannot be written keeps the estimate in the fuse and says so with its code only (review M10)", async () => {
+  it("what came of a search that cannot be written keeps the estimate in the fuse, hands the model no answer it was not charged for, and says so with its code only (review M10)", async () => {
     const said: string[] = [];
     const log = { info: (d: object, m: string) => said.push(JSON.stringify({ d, m })), warn: (d: object, m: string) => said.push(JSON.stringify({ d, m })), error: () => {} };
     const failing = { query: db.query.bind(db), tx: async () => Promise.reject(Object.assign(new Error("the database went away"), { code: "08006" })) } as unknown as typeof db;
@@ -1248,7 +1314,7 @@ describe("fix round 1 (review websearch2-review.md)", () => {
       { query: QUERY },
       new AbortController().signal,
     );
-    expect(out.output).toMatchObject({ results: expect.any(Array) });
+    expect(out.output).toEqual({ error: "联网搜索暂时用不了。" });
     const line = said.find((l) => l.includes("web_site_cost_unrecorded"));
     expect(line && JSON.parse(line).d).toEqual({ metric: "web_site_cost_unrecorded", code: "08006" });
     expect(said.join("")).not.toMatch(/went away|北京|example\.com/);

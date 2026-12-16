@@ -3,7 +3,8 @@ import { decideGroupStart, GROUP_START, GROUP_START_KEY, GROUP_START_NOBODY, gro
 import { reserveFriendCalls } from "../src/agents/friends/judge.ts";
 import { createFriendsWorker } from "../src/agents/friends/worker.ts";
 import { siteDay } from "../src/accounts/store.ts";
-import type { Answer } from "../src/judge/client.ts";
+import { JudgeError, type Answer } from "../src/judge/client.ts";
+import { OPTIONAL_SHARE } from "../src/judge/day.ts";
 import { settled } from "../src/memory/stats.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
@@ -138,16 +139,18 @@ describe("as shipped it only observes", () => {
     expect((await db.query("select 1 from agent_runs where conversation_id = $1 and status <> 'cancelled'", [id])).rowCount).toBe(0);
   });
 
-  // An optional question: nobody's line asks it. It takes nothing from what any owner's Agents need to answer, and only the first half
-  // of the site's day, as every optional question (friends/judge.ts `reserveOptional`).
-  it("spends nothing of an owner's own allowance and stops at half of the site's day", async () => {
+  // The optional question: nobody's line asks it. It takes nothing from what any owner's Agents need to answer, only a unit of the
+  // site's optional share (judge/day.ts `reserveOptional`), and gives it back when its request never went out.
+  it("spends nothing of an owner's own allowance, only the optional share of the site's day, and a unit never sent goes back", async () => {
     const { id, owner, members } = await makeGroup();
     await said(id, members[0]!.id, "新炉子到了。", 7);
     says({ [members[1]!.name]: 0.7 });
     const from = judge.calls.length;
     const day = siteDay(new Date(), app.deps.config.siteTimezone);
-    const used = async () => (await db.query<{ calls: number }>("select coalesce(sum(calls), 0)::int as calls from judge_usage where day = $1::date", [day])).rows[0]!.calls;
+    const used = async () => (await db.query<{ calls: number; optional: number }>(
+      "select coalesce(sum(calls), 0)::int as calls, coalesce(sum(optional_calls), 0)::int as optional from judge_usage where day = $1::date", [day])).rows[0]!;
     const before = await used();
+    const again = () => db.query("update agent_groups set start_backoff = 0, start_due_at = now() - interval '7 hours' where conversation_id = $1", [id]);
     const spy = vi.spyOn(judge, "ask");
     await with_({ judgePerOwnerDay: 1 }, async () => {
       expect(await app.friends.tick()).toBe(0);
@@ -156,20 +159,26 @@ describe("as shipped it only observes", () => {
       expect(spy.mock.calls.filter(([, questions]) => questions.some((q) => q.key === GROUP_START_KEY)).map((call) => call[4])).toEqual([true]);
       spy.mockRestore();
       expect((await db.query("select 1 from friend_judge_usage where owner_id = $1", [owner.id])).rowCount).toBe(0);
-      // Counted in the site's day all the same.
-      expect(await used()).toBe(before + 1);
+      expect(await used()).toEqual({ calls: before.calls + 1, optional: before.optional + 1 });
       // The one call the owner's day still has is there for a person's line.
       expect(await reserveFriendCalls(deps(), owner.id, 1, "continue")).toBeNull();
     });
-    const half = app.deps.config.judge!.dailyLimit / 2;
-    await db.query("update judge_usage set calls = $1 where day = $2::date", [half, day]);
-    await db.query("update agent_groups set start_backoff = 0, start_due_at = now() - interval '7 hours' where conversation_id = $1", [id]);
+    // Its share used up: not asked. A unit left: asked.
+    const share = Math.floor(OPTIONAL_SHARE * app.deps.config.judge!.dailyLimit + 1e-9);
+    await db.query("update judge_usage set optional_calls = $1 where day = $2::date", [share, day]);
+    await again();
     expect(await app.friends.tick()).toBe(0);
     expect(asked(from)).toHaveLength(1);
-    await db.query("update judge_usage set calls = $1 where day = $2::date", [half - 1, day]);
-    await db.query("update agent_groups set start_backoff = 0, start_due_at = now() - interval '7 hours' where conversation_id = $1", [id]);
+    await db.query("update judge_usage set optional_calls = $1 where day = $2::date", [share - 1, day]);
+    await again();
     expect(await app.friends.tick()).toBe(0);
     expect(asked(from)).toHaveLength(2);
+    // No place among the calls in flight: nothing went out, so its unit goes back.
+    await db.query("update judge_usage set optional_calls = 0 where day = $1::date", [day]);
+    judge.answer(() => new JudgeError("busy"));
+    await again();
+    expect(await app.friends.tick()).toBe(0);
+    expect((await used()).optional).toBe(0);
   });
 
   it("switched off, or with groups off, takes no lease and asks nothing", async () => {

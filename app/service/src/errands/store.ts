@@ -1273,8 +1273,7 @@ export async function setNotesRevision(t: Tx, id: string, revision: number): Pro
 
 /**
  * The disclosed set: the opening shown whole, the owner's instructions (the text of A's messages at each instruction's `call_seqs`, joined
- * by a line break, in revision order), the listed notes that still hold (their text with each 备注名 of A's read as the real name, as the
- * instructions are: principals/remarks.ts `saidOutward`; the note exists, is A's or X's, is at the stored version and is not
+ * by a line break, in revision order), the listed notes that still hold (the note exists, is A's or X's, is at the stored version and is not
  * now in the vault unless A typed, named or said it, and X may still read it NOW — X's memory on, and for A's notes X's shared notes on:
  * integration part 3, item 3), the four display names now and the two Agents' handles.
  *
@@ -1309,7 +1308,7 @@ export async function disclosedSet(q: Queryable, id: string, o: { revision?: num
     [id, revision],
   );
   const notes = await q.query<{ kind: "owner" | "self"; id: string; version: string; vault: boolean; how: DisclosedNote["how"]; text: string }>(
-    `select en.note_kind as kind, en.note_id as id, en.note_version as version, n.vault, en.how, ${saidOutward("e", "n.text")} as text
+    `select en.note_kind as kind, en.note_id as id, en.note_version as version, n.vault, en.how, n.text
        from errand_notes en
        join errands e on e.id = en.errand_id
        join agents xa on xa.principal_id = e.initiator_id

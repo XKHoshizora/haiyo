@@ -2,6 +2,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { dateWords, personZone, UNKNOWN_ZONE } from "../../accounts/zone.ts";
 import { SWEEP_EVERY_MS } from "./sweep.ts";
 import { lockConversation } from "../../conversations/store.ts";
+import { blockedEitherWay } from "../../social/relations.ts";
 import type { Db, Queryable, Tx } from "../../db.ts";
 import { AppError, notFound } from "../../errors.ts";
 import { lockAgent } from "../store.ts";
@@ -309,10 +310,16 @@ async function noticeOf(t: Tx, agent: { id: string; ownerId: string }, conversat
             (select count(*)::int from external_waiting_notices n where n.agent_id = $1 and n.pushed and n.created_at > clock_timestamp() - interval '1 hour') as hour,
             (select count(distinct coalesce(n.sender_id::text, ''))::int from external_waiting_notices n
               where n.agent_id = $1 and n.created_at > clock_timestamp() - interval '1 hour' and n.sender_id is distinct from $3::uuid) + 1 as senders
-       from conversations cv where cv.id = $2`,
+       from conversations cv where cv.id = $2
+        -- (Only while the Agent is still there and a call of this sender still waits for it there: a notice decided after a departure or
+        -- an ending reads no title, a renamed group's included, and tells the owner of nothing.)
+        and exists (select 1 from memberships sm where sm.conversation_id = cv.id and sm.principal_id = $1 and sm.left_seq is null)
+        and exists (select 1 from external_waiting ew where ew.agent_id = $1 and ew.conversation_id = cv.id and ew.state = 'waiting'
+                      and ew.receipt_to is not distinct from $3::uuid)`,
     [agent.id, conversationId, sender],
   );
-  const r = rows[0]!;
+  const r = rows[0];
+  if (r === undefined) return null;
   if (r.recent) return null;
   const name = r.agent_name ?? SOMEONE;
   const who = r.sender_name ?? SOMEONE;
@@ -429,7 +436,7 @@ async function lockForAct(t: Tx, agentId: string, ids: readonly string[]) {
   return lockAgent(t, agentId, convs.rows[0]?.conversation_id);
 }
 
-type LockedCall = CallRow & { lapsed: boolean; ended: boolean; release_act: ReleaseAct | "retry" | null };
+type LockedCall = CallRow & { lapsed: boolean; ended: boolean; blocked: boolean; release_act: ReleaseAct | "retry" | null };
 
 /**
  * THE ROWS A RELEASE REACHES THROUGH FOREIGN KEYS, locked before the clock is read (S4R fix round 1, R5), in one stated order: (a) the
@@ -461,13 +468,15 @@ async function lockCalls(t: Tx, agentId: string, ownerId: string, ids: readonly 
     rows.map((r) => r.errand_id),
     [ownerId, agentId, ...rows.map((r) => r.caller_id)],
   );
-  const clock = await t.query<{ id: string; lapsed: boolean; ended: boolean }>(
-    `select c.id, c.expires_at <= clock_timestamp() as lapsed, (c.errand_id is not null and not ${ERRAND_LIVE("c.errand_id")}) as ended
+  const clock = await t.query<{ id: string; lapsed: boolean; ended: boolean; blocked: boolean }>(
+    `select c.id, c.expires_at <= clock_timestamp() as lapsed, (c.errand_id is not null and not ${ERRAND_LIVE("c.errand_id")}) as ended,
+            (${blockedEitherWay("c.receipt_to", "c.agent_id, c.owner_id")}
+              or (c.caller_id is not null and ${blockedEitherWay("c.caller_id", "c.agent_id, c.owner_id")})) as blocked
        from external_waiting c where c.id = any($1::uuid[])`,
     [rows.map((r) => r.id)],
   );
   const read = new Map(clock.rows.map((r) => [r.id, r]));
-  return new Map(rows.map((r) => [r.id, { ...r, lapsed: read.get(r.id)!.lapsed, ended: read.get(r.id)!.ended }]));
+  return new Map(rows.map((r) => [r.id, { ...r, lapsed: read.get(r.id)!.lapsed, ended: read.get(r.id)!.ended, blocked: read.get(r.id)!.blocked }]));
 }
 
 /**
@@ -484,7 +493,8 @@ export type ClaimKey = { root: string } | { id: string };
 export type ClaimAct = ReleaseAct | "retry" | "pending";
 /**
  * What became of each key: `claimed` (its live row is now released with no run — for the run its caller makes next in the same
- * transaction, or pending), `gone` (no live row of it in the state this act takes, or not this owner's Agent's), `expired` (its seven
+ * transaction, or pending), `gone` (no live row of it in the state this act takes, or not this owner's Agent's, or a block now stands
+ * either way between its person and the Agent or its owner — then it is set aside, `endWaitingWhere`), `expired` (its seven
  * days or its errand ended, by the clock read after the locks: expired now), `held` (the standing now lets that act's row not run: the
  * form; left as it was).
  */
@@ -536,6 +546,7 @@ export async function claimCalls(
   const outcomes: ClaimOutcome[] = [];
   const rows: LockedCall[] = [];
   const expired: Record<"days" | "errand", string[]> = { days: [], errand: [] };
+  const blocked: string[] = [];
   const seen = new Set<string>();
   for (const k of keys) {
     const c = "id" in k ? locked.get(k.id) : byRoot.get(k.root);
@@ -544,6 +555,13 @@ export async function claimCalls(
       continue;
     }
     seen.add(c.id);
+    // A block between the call's person and the Agent or its owner, either way, as it stands at this moment — also one made before
+    // blocks ended 留言 (2026-12-16), which nothing cleaned up: the call cannot be answered, so it is set aside, as the block would have.
+    if (c.blocked) {
+      blocked.push(c.id);
+      outcomes.push("gone");
+      continue;
+    }
     if (c.ended || c.lapsed) {
       expired[c.ended ? "errand" : "days"].push(c.id);
       outcomes.push("expired");
@@ -558,6 +576,7 @@ export async function claimCalls(
     outcomes.push("claimed");
     rows.push(c);
   }
+  if (blocked.length > 0) await endWaitingWhere(t, "r.id = any($1::uuid[])", [blocked]);
   await expireCalls(t, expired.days, "days");
   await expireCalls(t, expired.errand, "errand");
   const waiting = rows.filter((c) => c.state === "waiting").map((c) => c.id);
@@ -919,6 +938,10 @@ async function expireCalls(t: Tx, ids: readonly string[], why: "days" | "errand"
   return rows.flatMap((r) => (r.receipt_to === null ? [] : [{ conversationId: r.conversation_id, readerId: r.receipt_to, seq: Number(r.seq) }]));
 }
 
+/** SQL: the call `c` (an `external_waiting` alias) is of an Agent still in its conversation (a current stay). */
+const STILL_THERE = (c: string): string =>
+  `exists (select 1 from memberships sm where sm.conversation_id = ${c}.conversation_id and sm.principal_id = ${c}.agent_id and sm.left_seq is null)`;
+
 /**
  * 留言 NOBODY CAN ANSWER ANY MORE (the audit of 2026-12-16): the calls `where` names — SQL over `r`, an `external_waiting` alias, the alias
  * the in-site waiting calls are dropped by (runs.ts `dropWaiting`), so one predicate serves both — ended in the caller's transaction, the
@@ -1000,6 +1023,9 @@ export async function expireWaiting(t: Tx): Promise<number> {
 
 /** `expireWaiting`, and whose receipt it changed (each caller message once: two Agents' calls on one message are one push). */
 async function expireDue(t: Tx): Promise<{ expired: number; receipts: ReceiptTarget[] }> {
+  // A call whose Agent is no longer in its conversation — one a departure left behind before 2026-12-16, or that any path missed — is
+  // ended as a departure ends it (`endWaitingWhere`); its sender's receipt does not change (the neutral line), so nothing is pushed.
+  await endWaitingWhere(t, `not ${STILL_THERE("r")}`, []);
   const errand = await t.query<{ id: string }>(
     `select c.id from external_waiting c
       where c.errand_id is not null and (c.state = 'waiting' or (c.state = 'released' and c.run_id is null)) and not ${ERRAND_LIVE("c.errand_id")}
@@ -1191,7 +1217,7 @@ async function groupsOf(q: Queryable, agentId: string, ownerId: string | null, l
     `with g as (
        select c.conversation_id, c.receipt_to as sender_id, max(c.arrived_at) as at
          from external_waiting c
-        where c.agent_id = $1 and c.state = 'waiting' and ($2::uuid is null or c.owner_id = $2::uuid)
+        where c.agent_id = $1 and c.state = 'waiting' and ($2::uuid is null or c.owner_id = $2::uuid) and ${STILL_THERE("c")}
         group by c.conversation_id, c.receipt_to
         order by max(c.arrived_at) desc, c.conversation_id, c.receipt_to
         ${limit === null ? "" : `limit ${limit}`})
@@ -1199,7 +1225,8 @@ async function groupsOf(q: Queryable, agentId: string, ownerId: string | null, l
             (select json_agg(json_build_object('id', c.id, 'seq', c.seq::text, 'text', m.body->>'text', 'at', c.arrived_at, 'expires_at', c.expires_at,
                                                'retry', c.retry_of is not null, 'lane', c.lane, 'errand', c.errand_id is not null) order by c.seq, c.id)
                from external_waiting c left join messages m on m.conversation_id = c.conversation_id and m.seq = c.seq
-              where c.agent_id = $1 and c.state = 'waiting' and c.conversation_id = g.conversation_id and c.receipt_to is not distinct from g.sender_id) as calls
+              where c.agent_id = $1 and c.state = 'waiting' and c.conversation_id = g.conversation_id and c.receipt_to is not distinct from g.sender_id
+                and ${STILL_THERE("c")}) as calls
        from g join conversations cv on cv.id = g.conversation_id left join principals ps on ps.id = g.sender_id
       order by g.at desc, g.conversation_id, g.sender_id`,
     [agentId, ownerId],

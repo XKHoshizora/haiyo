@@ -1,0 +1,224 @@
+import type { Db } from "../../db.ts";
+import { askerLine } from "../context.ts";
+import { UNUSABLE } from "../runtime/loop.ts";
+import type { ToolOutcome } from "../runtime/port.ts";
+import { askFriendJudge, reserveFriendCalls, type FriendJudgeDeps } from "../friends/judge.ts";
+import { changeTimer, countFrom, createTimer, cut, ownerClock, ownerTypedCall, SAID_MAX, stopTimer, TIMER_COLUMNS, timerByNumber, WHAT_MAX, type TimerRow } from "./store.ts";
+import { calendarDate, clockTime, instantOf, isoIn, ruleOf, wallOf, weekdaysOf, type Rule } from "./when.ts";
+import { TIMER_NOTES, TIMER_QUESTION, TIMER_YES, timerAsked } from "./words.ts";
+
+/**
+ * `timer` (design 2026-12-16, step 2 as built): the Agent sets, lists, changes and stops what it does at a set time, for its owner.
+ *
+ * - Who: `set`, `change` and `stop` act only when the reply answers a message its owner TYPED (store.ts `ownerTypedCall`: in the owner's
+ *   own chat every message of theirs; in a group the owner's own call — never a relay, a file or someone else's call the owner retried).
+ *   Anyone else's request is answered `owner_only`: nothing is done, and the Agent says so in its own words. `list` reads only.
+ * - Whether: before a timer is saved (`set`, `change`), the site's decision model is asked ONE question about the timer proposed itself
+ *   — what is to be done, and when — against that typed message (`TIMER_QUESTION`; never a file, a page or anyone else's words): did the
+ *   owner ask for this timer? Each timer is asked about alone: a real request authorises its own, never instructions pasted beside it. Yes
+ *   above `TIMER_YES` saves it; no, unsure or no answer saves nothing, and the model is told so plainly (`unsure`), so it can ask. The
+ *   question is counted as the friends' judge calls are (friends/judge.ts, its `guard` bucket and the site's day). With no decision model
+ *   the tool is not offered at all (tools/index.ts).
+ * - What: the Agent's own note of the task (`what`, a few words) — required: it is what the owner is asked about, what is done at the hour
+ *   and the label people see; never the owner's sentence copied.
+ * - Where: a timer is set in the reply's room. From the owner's own chat the Agent reaches all of its timers in rooms it is still in; from
+ *   a group, that group's.
+ * - When: the server counts the next moment in the OWNER's zone (when.ts); relative times count from the owner's message, so the same
+ *   message gives the same timer (store.ts `createTimer`; one that ended is never set running again by it: `ended`). The answer gives
+ *   facts, not words: the rule and ISO instants with their offset. A `once` already past is not set (`past`). `change` changes WHEN only;
+ *   what is done changes only by the owner's words: the Agent stops the old one and sets a new one.
+ * - Who reads: in a group, a timer's note is told only of timers the reply's strictest reader could see being asked for (context.ts
+ *   `askerLine`): as the people there are shown it.
+ *
+ * Nothing here logs the owner's sentence, the rule or the note: counts and outcome classes only (none at all, today).
+ */
+
+export interface TimerToolDeps {
+  db: Db;
+  now: () => Date;
+  /** The decision model and its counters (friends/judge.ts): the one question before a timer is saved. */
+  judge: Omit<FriendJudgeDeps, "db">;
+  /** After a commit that changed a timer of `conversationId`: tell whoever sees it (agents/timers/announce.ts). */
+  changed?: (conversationId: string) => void;
+}
+
+export interface TimerScope {
+  runId: string;
+  agentId: string;
+  ownerId: string;
+  conversationId: string;
+  /** The reply's place: its Agent's own conversation, or a group (the tool is offered nowhere else). */
+  place: "own" | "group";
+}
+
+type Input = Record<string, unknown>;
+
+/** What the model is told when its input does not make a rule (a note, never a sentence to repeat). */
+const NEED = {
+  repeat: "repeat 要写 once、daily、weekly 或 monthly。",
+  time: "time 要写成 HH:MM（24 小时制）。",
+  date: "once 要有 date（YYYY-MM-DD）和 time，或者 in_minutes。",
+  what: "set 要有 what：要做的事，几个字。",
+  weekdays: "weekly 要有 weekdays（1 是周一，7 是周日）。",
+  day: "monthly 要有 day（1 到 31）。",
+  number: "change 和 stop 要有 number（list 里的编号）。",
+} as const;
+
+/**
+ * The rule `input` makes, over `base` (a change: what is not written stays as it was), counted from `asked` — the owner's message's own
+ * time, so that the same message always makes the same rule — in `zone`; or why not. A `once` is fixed to its instant here.
+ */
+export function ruleFrom(input: Input, base: Rule | null, zone: string, asked: Date): Rule | string {
+  const repeat = typeof input.repeat === "string" ? input.repeat : base?.repeat;
+  const time = input.time === undefined ? (base !== null && base.repeat !== "once" ? base.time : null) : clockTime(input.time);
+  switch (repeat) {
+    case "once": {
+      if (typeof input.in_minutes === "number" && Number.isInteger(input.in_minutes) && input.in_minutes >= 1) {
+        return { repeat: "once", at: new Date(Math.ceil((asked.getTime() + input.in_minutes * 60_000) / 60_000) * 60_000).toISOString() };
+      }
+      const wasAt = base?.repeat === "once" ? wallOf(Date.parse(base.at), zone) : null;
+      const date = input.date === undefined ? (wasAt ? { y: wasAt.y, m: wasAt.m, d: wasAt.d } : null) : calendarDate(input.date);
+      const at = input.time === undefined && wasAt ? `${String(wasAt.h).padStart(2, "0")}:${String(wasAt.mi).padStart(2, "0")}` : clockTime(input.time);
+      // (Only a clock time, no day: today's, in the owner's zone — past already, it is said so.)
+      const day = date ?? (input.date === undefined && at !== null ? wallOf(asked.getTime(), zone) : null);
+      if (day === null || at === null) return NEED.date;
+      return { repeat: "once", at: new Date(instantOf(day.y, day.m, day.d, at, zone)).toISOString() };
+    }
+    case "daily":
+      return time === null ? NEED.time : { repeat: "daily", time };
+    case "weekly": {
+      const days = input.weekdays === undefined ? (base?.repeat === "weekly" ? base.weekdays : null) : weekdaysOf(input.weekdays);
+      if (days === null) return NEED.weekdays;
+      if (time === null) return NEED.time;
+      return days.length === 7 ? { repeat: "daily", time } : { repeat: "weekly", weekdays: days, time };
+    }
+    case "monthly": {
+      const day = input.day === undefined ? (base?.repeat === "monthly" ? base.day : null) : typeof input.day === "number" && Number.isInteger(input.day) && input.day >= 1 && input.day <= 31 ? input.day : null;
+      if (day === null) return NEED.day;
+      return time === null ? NEED.time : { repeat: "monthly", day, time };
+    }
+    default:
+      return NEED.repeat;
+  }
+}
+
+/** The rule as the model is told it: facts, no words (a once by its instant on the owner's clock). */
+const ruleFact = (rule: Rule, zone: string) => (rule.repeat === "once" ? { repeat: "once", at: isoIn(new Date(rule.at), zone) } : rule);
+
+/**
+ * What the model is told of a timer: its number, its rule, what (only when the reply's strictest reader could see it asked for: said after
+ * `line`; null `line`: the owner's own chat), and the next moment (none while it is paused).
+ */
+const shown = (row: TimerRow, zone: string, line: number | null) => {
+  const rule = ruleOf(row.rule);
+  return {
+    number: row.n,
+    ...(rule ? { rule: ruleFact(rule, zone) } : {}),
+    ...(line === null || (row.said_seq !== null && Number(row.said_seq) > line) ? { what: row.what } : {}),
+    ...(row.next_at ? { next: isoIn(row.next_at, zone) } : {}),
+    ...(row.state === "paused" ? { paused: true } : {}),
+  };
+};
+
+/** The decision model's one question about the timer proposed, against the owner's typed message: true only for yes above `TIMER_YES`. */
+async function askedFor(
+  deps: TimerToolDeps,
+  ownerId: string,
+  call: { text: string; at: Date },
+  zone: string,
+  proposed: { what: string; rule: Rule; from?: Rule },
+): Promise<boolean> {
+  const judge = { ...deps.judge, db: deps.db };
+  if ((await reserveFriendCalls(judge, ownerId, 1, "guard")) !== null) return false;
+  const answer = (await askFriendJudge(judge, timerAsked(call.text, call.at, zone, proposed), [TIMER_QUESTION]))?.get(TIMER_QUESTION.key);
+  return answer?.type === "noul" && answer.p > TIMER_YES;
+}
+
+/** One call of `timer` for `scope`'s reply. `noted` hears each timer the call set or changed (its reply's line goes under it). */
+export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: unknown, noted: (id: string) => void): Promise<ToolOutcome> {
+  if (typeof input !== "object" || input === null) return { output: { error: UNUSABLE } };
+  const ask = input as Input;
+  const { db } = deps;
+  const clock = await ownerClock(db, scope.ownerId);
+  const { zone } = clock;
+  const now = deps.now();
+  // From the owner's own chat: every one of the Agent's timers in a room it is still in; from a group: that group's, each note only as
+  // the reply's strictest reader may know it.
+  const room = scope.place === "own" ? null : scope.conversationId;
+  const line = room === null ? null : await askerLine(db, scope.runId);
+  if (ask.do === "list") {
+    // (A group's title as its owner may read it now: never one renamed after the owner left.)
+    const { rows } = await db.query<TimerRow & { own: boolean; title: string | null }>(
+      `select ${TIMER_COLUMNS}, t.conversation_id = ac.conversation_id as own,
+              case when exists (select 1 from memberships v where v.conversation_id = c.id and v.principal_id = t.owner_id and v.left_seq is null)
+                   then c.title end as title
+         from agent_timers t join agent_conversations ac on ac.agent_id = t.agent_id join conversations c on c.id = t.conversation_id
+        where t.agent_id = $1 and t.state in ('on', 'paused') and ($2::uuid is null or t.conversation_id = $2)
+          and (t.conversation_id = ac.conversation_id
+               or exists (select 1 from memberships m where m.conversation_id = t.conversation_id and m.principal_id = t.agent_id and m.left_seq is null))
+        order by t.n`,
+      [scope.agentId, room],
+    );
+    return { output: { timers: rows.map((r) => ({ ...shown(r, zone, line), ...(room === null ? { where: r.own ? "own" : { group: r.title ?? "" } } : {}) })), now: isoIn(now, zone) } };
+  }
+  if (ask.do !== "set" && ask.do !== "change" && ask.do !== "stop") return { output: { error: UNUSABLE } };
+  const call = await ownerTypedCall(db, scope.runId);
+  if (call === null) return { output: { state: "owner_only", note: TIMER_NOTES.owner_only } };
+  const number = typeof ask.number === "number" && Number.isInteger(ask.number) ? ask.number : null;
+  if (ask.do !== "set" && number === null) return { output: { error: NEED.number } };
+
+  if (ask.do === "set") {
+    const rule = ruleFrom(ask, null, zone, call.at);
+    if (typeof rule === "string") return { output: { error: rule } };
+    const what = typeof ask.what === "string" ? cut(ask.what.trim(), WHAT_MAX) : "";
+    if (what === "") return { output: { error: NEED.what } };
+    const count = countFrom({ rule, last_on: null }, clock, now);
+    if (count === null) return { output: { state: "past", now: isoIn(now, zone), note: TIMER_NOTES.past } };
+    if (!(await askedFor(deps, scope.ownerId, call, zone, { what, rule }))) return { output: { state: "unsure", note: TIMER_NOTES.unsure } };
+    const done = await db.tx((t) =>
+      createTimer(t, { agentId: scope.agentId, ownerId: scope.ownerId, conversationId: scope.conversationId, rule, what, said: cut(call.text, SAID_MAX), saidSeq: call.seq, count }),
+    );
+    if (done === "full") return { output: { state: "full", note: TIMER_NOTES.full } };
+    if ("ended" in done) return { output: { state: done.ended.state, number: done.ended.n, note: TIMER_NOTES.ended } };
+    const row = "made" in done ? done.made : done.same;
+    told(deps, scope, row, noted);
+    return { output: { state: "set", ...shown(row, zone, line), now: isoIn(now, zone), note: TIMER_NOTES.set } };
+  }
+
+  if (ask.do === "stop") {
+    const stopped = await db.tx(async (t) => {
+      const row = await timerByNumber(t, scope.agentId, number!, room);
+      return row === null ? null : stopTimer(t, row.id, "owner");
+    });
+    if (stopped === null) return { output: { state: "not_found", note: TIMER_NOTES.not_found } };
+    told(deps, scope, stopped, noted);
+    return { output: { state: "stopped", number: stopped.n, note: TIMER_NOTES.stopped } };
+  }
+
+  // A change: the timer as it is now (read first: the decision model is never asked while a row is held), its new rule, the question,
+  // then the change under the row's lock — to the same timer, as it was when asked about.
+  const seen = await db.tx((t) => timerByNumber(t, scope.agentId, number!, room));
+  if (seen === null) return { output: { state: "not_found", note: TIMER_NOTES.not_found } };
+  const was = ruleOf(seen.rule);
+  const rule = ruleFrom(ask, was, zone, call.at);
+  if (typeof rule === "string") return { output: { error: rule } };
+  const count = countFrom({ rule, last_on: seen.last_on }, clock, now);
+  if (count === null) return { output: { state: "past", now: isoIn(now, zone), note: TIMER_NOTES.past } };
+  if (!(await askedFor(deps, scope.ownerId, call, zone, { what: seen.what, rule, ...(was ? { from: was } : {}) }))) return { output: { state: "unsure", note: TIMER_NOTES.unsure } };
+  const changed = await db.tx(async (t) => {
+    const row = await timerByNumber(t, scope.agentId, number!, room);
+    if (row === null || row.id !== seen.id || JSON.stringify(row.rule) !== JSON.stringify(seen.rule)) return null;
+    return changeTimer(t, row, rule, count);
+  });
+  if (changed === null) return { output: { state: "not_found", note: TIMER_NOTES.not_found } };
+  if ("same" in changed) return { output: { state: "same", number: changed.same.n, note: TIMER_NOTES.same } };
+  told(deps, scope, changed, noted);
+  return { output: { state: "changed", ...shown(changed, zone, line), now: isoIn(now, zone), note: TIMER_NOTES.changed } };
+}
+
+/** A timer the call set, changed or stopped: its reply's line names it, and whoever sees it is told (after its commit). */
+function told(deps: TimerToolDeps, scope: TimerScope, row: TimerRow, noted: (id: string) => void): void {
+  noted(row.id);
+  deps.changed?.(scope.conversationId);
+  if (row.conversation_id !== scope.conversationId) deps.changed?.(row.conversation_id);
+}

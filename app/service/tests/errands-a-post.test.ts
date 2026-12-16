@@ -232,6 +232,18 @@ describe("the hold and the post", () => {
     expect(await count("social_pairs")).toBe(0);
   });
 
+  test("Y paused during the window → unavailable (paused, Y's side), nothing posted: it ends at the post, not after the thread's lifetime (hardening 61)", async () => {
+    await befriend(app, a, b);
+    const s = await holding();
+    await db.query("update agents set paused = true where principal_id = $1", [s.y]);
+    at(10_000);
+    expect(await postOpening(deps(), s.errand.id)).toBe("unavailable");
+    expect(await errandRow(s.errand.id)).toMatchObject({ state: "ended", end_reason: "unavailable", end_cause: "paused", conversation_id: null });
+    expect((await db.query("select end_side from errands where id = $1", [s.errand.id])).rows).toEqual([{ end_side: "target" }]);
+    expect(await count("social_pairs")).toBe(0);
+    expect(await count("errand_deliveries where errand_id = $1 and kind = 'line' and code = 'unavailable_other'", [s.errand.id])).toBe(1);
+  });
+
   test("held past sweepMs + 60 s → unavailable (lost), nothing posted", async () => {
     await befriend(app, a, b);
     const s = await holding();

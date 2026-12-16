@@ -8,7 +8,7 @@ import type { Change } from "../conversations/events.ts";
 import { currentMembership, lockConversation, VISIBLE_JOIN } from "../conversations/store.ts";
 import { basisHash, BUILT, effectiveTurns, lockContacts, lockForPost, lockMemoryOf, queueClamp, type Built } from "../errands/basis.ts";
 import { closingOf, fuseReached, pastLifetime, takeFinals, postTurn, routeCounters, settleAtPost, type RoutedPost, type ThreadTurns, type TurnPosted } from "../errands/engine.ts";
-import { guardHit, guardState } from "../errands/guard.ts";
+import { guardHit, guardItemsOf, guardState, shownFields, type GuardItem } from "../errands/guard.ts";
 import type { Route, RouteChecks } from "../errands/seams.ts";
 import { endWayClosed, errandReach } from "../errands/ground.ts";
 import { closePerson, personOpen } from "../errands/person-close.ts";
@@ -334,6 +334,13 @@ export interface AgentReply extends LookupFields {
    * Never on an acknowledgement.
    */
   files?: { list: readonly AttachmentRef[]; perMessage: number };
+  /**
+   * A timer's reply (agents/timers): stored as `timed` — the timer and the moment that came (and `stop`: its answers went unread, so it
+   * stopped) — and sent to every reader: the answer came by itself at its time. Never on an acknowledgement.
+   */
+  timed?: { id: string; at: string; stop?: true };
+  /** The timers the reply's `timer` calls set or changed: stored as `timers`, sent to every reader — the line goes under it. */
+  timers?: string[];
 }
 
 /**
@@ -711,6 +718,9 @@ export async function postAsAgent(
   // alone) — decided before anything of the turn is stored, so what it says before a tool (its acknowledgement) carries it too.
   if (!ack && reply.remembered === true) body.remembered = true;
   if (reply.material === true) body.material = true;
+  // (Timers: the mark of a reply that came by itself at its time, and the timers a reply set or changed. Never on an acknowledgement.)
+  if (!ack && reply.timed !== undefined) body.timed = reply.timed;
+  if (!ack && reply.timers !== undefined && reply.timers.length > 0) body.timers = reply.timers;
   // A discarded draft tells us nothing about the answer. Even in the answer the record wins:
   // a picture that really got attached needs no correction, nor does a file that really went out.
   if (!ack && reply.claimed) {
@@ -742,8 +752,9 @@ export async function postAsAgent(
         agentId,
       ])
     ).rowCount !== 0;
-  // (A reply made from an origin answers no call: it quotes nothing — agents/origin.ts; T2 fix 2, R1.)
-  if (overtaken && !run.rows[0].origin) body.replyToSeq = Number(run.rows[0].covers);
+  // (A reply made from an origin answers no call: it quotes nothing — agents/origin.ts; T2 fix 2, R1. Nor does a timer's: what it covers
+  // is merely the room's latest message when its moment came, anyone's.)
+  if (overtaken && !run.rows[0].origin && reply.timed === undefined) body.replyToSeq = Number(run.rows[0].covers);
   // ... but never quoting a message of someone refused now.
   // ... nor a call of its refused now, whoever wrote it (a relay whose Agent's owner has a block since: T2 fix 1, F13).
   if (body.replyToSeq !== undefined && calls?.refusedSeqs.has(body.replyToSeq)) delete body.replyToSeq;
@@ -804,7 +815,13 @@ export async function postAsAgent(
   }
   // What its text cites, beside it, as `found` is kept: in a group only that group's messages (each reader is sent only
   // those they can see, messages/read.ts) — where a link can be drawn, in its plain and its rendered text alike.
-  Object.assign(body, citedFields(text, placed.cites, refs, read.mentions ?? []));
+  // The web pages among it, shown to someone else, meet the speaking side's guard first (errands/guard.ts `shownFields`: a page that
+  // hits is left out; only the Agent's own words end anything) — an errand step's against what its errand holds back (read under the
+  // post's locks, `errandRefusal`), any other line's against the speaker's own items (its owner's and its own vault notes, its hearsay),
+  // read here, under the post's locks. Read only for a reply with pages, never in the Agent's own conversation (its owner its one reader).
+  const cited = citedFields(text, placed.cites, refs, read.mentions ?? []);
+  const hidden = own || cited.webSources === undefined ? null : (claim?.shown ?? (await guardItemsOf(t, { ownerId: agent.ownerId, agentId })));
+  Object.assign(body, hidden === null ? cited : shownFields(cited, hidden));
   const message = await insertMessage(t, conversationId, agentId, "text", body, runId, read);
   // Spending the invitation and posting its words are one commit. A reply that was told to ask and did not is the end of it,
   // unless it was busy drawing what its owner asked for: then the next reply may ask instead.
@@ -1002,7 +1019,7 @@ async function shownNoteChanged(t: Tx, runId: string, ownerId: string, agentId: 
  * The claim an errand's turn makes with its message (errands/store.ts `claimTurn`); `budget` (R4, carried K4): the post's next turn could
  * not be paid — read by `postTurn` after the message, never written by the claim.
  */
-type ErrandClaim = Parameters<typeof claimTurn>[1] & { budget?: "asker_share"; person?: true };
+type ErrandClaim = Parameters<typeof claimTurn>[1] & { budget?: "asker_share"; person?: true; shown?: readonly GuardItem[] };
 
 /**
  * An errand run's last look before its post (plan B2b; T14, T16), under the conversation's row, both Agents' and now the errand's: only
@@ -1032,6 +1049,8 @@ async function errandRefusal(
   routed?: RoutedPost,
 ): Promise<ErrandClaim | ErrandRefused> {
   const lifted = (built ?? BUILT).steps;
+  // (A step's guard items as its errand holds them back, read under the post's locks below: what its pages are held to, `postAsAgent`.)
+  let shown: readonly GuardItem[] | undefined;
   // Milestone 2, R2 (D6): a lifted step — the contacts before the errand (basis.ts `lockContacts`), then the errand, then the asking side's
   // memory (`lockMemoryOf`), every lock before the clock below.
   if (step !== undefined) await lockContacts(t, step.parties);
@@ -1130,6 +1149,7 @@ async function errandRefusal(
       await t.query("update agent_runs set interrupted = coalesce(interrupted, 'notes_changed') where id = $1", [runId]);
       return { refused: "errand_ended" };
     }
+    shown = held.items;
     if (step.verdict !== "clean" || guardHit(step.text, held.items)) {
       await mark("errand_ended");
       // (One life: a person card's privacy stop is a real close — §1's table, through `closePerson`.)
@@ -1192,6 +1212,8 @@ async function errandRefusal(
     ...(nextUnpaid !== "ok" ? { budget: nextUnpaid } : {}),
     // (P4, N3: a person thread's post is tagged with the errand, `tagMessage`.)
     ...(isPerson(e) ? { person: true as const } : {}),
+    // (A step: what its errand holds back, read above under the post's locks — what the pages it shows are held to, `postAsAgent`.)
+    ...(shown !== undefined ? { shown } : {}),
   };
 }
 
