@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { MADE_DOCUMENT_NOTE, READ_FILE } from "../src/agents/tools/file.ts";
-import { DOCUMENT_ATTACHED, DOCUMENT_NOT_MADE, glyphsMissing, pictureUnknown, SEND_FILE } from "../src/agents/tools/send-file.ts";
+import { DOCUMENT_ATTACHED, DOCUMENT_NOT_MADE, fileNotHere, glyphsMissing, pictureUnknown, SEND_FILE } from "../src/agents/tools/send-file.ts";
 import { DOCX_MIME, PDF_MIME } from "../src/attachments/making/document.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
-import { api, signUp, type Actor } from "./helpers/actors.ts";
+import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { plainPng } from "./helpers/images.ts";
@@ -116,5 +116,26 @@ describe("a reply that makes a document", () => {
     expect(resultsOf(gateway.calls[1]!)).toEqual([{ error: DOCUMENT_NOT_MADE, problems: [glyphsMissing(["😀"])] }]);
     expect(resultsOf(gateway.calls[2]!)).toEqual([{ error: DOCUMENT_NOT_MADE, problems: [pictureUnknown("f9")] }]);
     expect(await filesOf(w.agent.id, w.conv)).toEqual([]);
+  });
+
+  it("in a group: a Word file or PDF holding a vault note's words — in its text, split over a table's cells, in its name — is not sent; the model is told where, never what", async () => {
+    const owner = await signUp(app, "sd_vault");
+    const member = await signUp(app, "sd_vault_m");
+    const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" }, persona: "简短。", handle: "sdvault" });
+    const conv = await group(app, owner, "要文档", [member, await signUp(app, "sd_vault_n")]);
+    expect((await api(app, owner, "POST", `/api/conversations/${conv}/members`, { principalId: agent.id })).status).toBe(201);
+    await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [owner.id, "门禁密码是 884212"]);
+    await say(member, conv, "@sdvault 写个文档");
+    gateway
+      .callTools([make({ name: "周报.docx", content: "# 周报\n\n门禁 884212 记一下。" })])
+      .callTools([make({ name: "周报.pdf", content: "# 周报\n\n| 号 | 码 |\n|---|---|\n| 884 | 212 |" })])
+      .callTools([make({ name: "884212.pdf", content: "# 周报\n\n没什么。" })])
+      .callTools([make({ name: "周报.pdf", content: "# 周报\n\n没什么。" })])
+      .reply("好了。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect([1, 2, 3].map((k) => resultsOf(gateway.calls[k]!))).toEqual([[{ error: fileNotHere("words") }], [{ error: fileNotHere("together") }], [{ error: fileNotHere("name") }]]);
+    expect(resultsOf(gateway.calls[4]!)[0]).toMatchObject({ name: "周报.pdf", note: DOCUMENT_ATTACHED });
+    expect((await filesOf(agent.id, conv)).map((f) => f.name)).toEqual(["周报.pdf"]);
+    expect(lines.join("\n")).not.toMatch(/884212|门禁/);
   });
 });
