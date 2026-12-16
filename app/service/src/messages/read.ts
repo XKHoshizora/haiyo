@@ -574,6 +574,9 @@ export async function toWireForReaders(
 
   const extOn = externalWire() !== null;
   const threads = config.errands?.enabled === true && toPersonBuilt(built);
+  // The posting run's later columns (`late`: 159's `reasoning_left_out`, and what `unaskedSql` reads, UNASKED_COLUMNS) are read by name
+  // from the row, so this code still serves on a schema rolled back before them (none: null, read as not). (Said here, not in the SQL:
+  // the statement's text is pinned, tests/errands-b-quiet.test.ts.)
   const shown = await q.query<{ reader_id: string; id: string; with_reasoning: boolean; with_queries: boolean; remembered: boolean | null; refused: WireMessage["refused"] | null; shown_notes: unknown; coverage: unknown; thread_of?: string | null; has_receipts?: boolean } & ViaRow>(
     `select r.reader_id, m.id,${threads ? "\n            case when c.type = 'agent_social' and m.kind <> 'system' then m.errand_reply_of::text end as thread_of," : ""}
             coalesce(c.type = 'agent' or (c.type in ('group', 'agent_social') and sender.owner_id = r.reader_id), false) as with_reasoning,
@@ -587,8 +590,6 @@ export async function toWireForReaders(
        left join lateral (
          -- The run that posted this reply, looked up once and only for the owner of the Agent that sent it: what \`via\` says (no
          -- usage record, or no model on the run: no \`via\`, toWireVia), and what a social reply could refer to (\`shownNotes\`).
-         -- The run's later columns (\`late\`: \`reasoning_left_out\` is 159's, and what \`unaskedSql\` reads, UNASKED_COLUMNS) are read by name
-         -- from the row, so this code still serves on a schema rolled back before them (none: null, read as not).
          select run.source, run.model, run.reasoning, late.reasoning_left_out as left_out, ${unaskedSql("late")} as proactive,
                  c.type in ('agent', 'group') and m.body -> 'remembered' = 'true'::jsonb as remembered,
                 (u.free_micro + u.balance_micro)::text as points, u.web_searches as web,

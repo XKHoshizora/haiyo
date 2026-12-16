@@ -319,10 +319,17 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   // statement or lock. Keep the measured fingerprints and counts for all eight scenarios unchanged.
   [shapeOf(recentSql("$4", "$2")), "", "what the Agent did: one column on the owner's existing read"],
   // 「主动」 has one reading: the owner's 「主动回复」 is read by the run's cause, as 最近做了什么 counts it, in the same column.
-  [shapeOf(`${unaskedSql("run")} as proactive`), "run.lane = ? as proactive", "the readers' statement reads 「主动回复」 by the run's cause (agents/origin.ts unaskedSql)"],
+  [shapeOf(`${unaskedSql("late")} as proactive`), "run.lane = ? as proactive", "the readers' statement reads 「主动回复」 by the run's cause (agents/origin.ts unaskedSql)"],
   // A reply made without the level its run asked for says so (migration 159): the readers' statement returns the run's flag, one column
   // more inside and out; no statement more, no lock more.
-  [" run.reasoning_left_out as left_out,", "", "the readers' statement reads whether the run's level was left out (messages/read.ts)"],
+  [" late.reasoning_left_out as left_out,", "", "the readers' statement reads whether the run's level was left out (messages/read.ts)"],
+  // Those later columns of the run (159's flag, and what unaskedSql reads: 142's cause, 146's follow-up) are read by name from the row,
+  // so the statement still answers on a schema rolled back before them: one lateral join more in the same statement, no lock.
+  [
+    ` ${shapeOf("cross join lateral jsonb_to_record(to_jsonb(run)) as late (reasoning_left_out boolean, errand_id uuid, follow_up_of uuid, friendship_id uuid, opener text, agent_group_revision integer, group_cause jsonb, lane text, origin_seq bigint)")}`,
+    "",
+    "the readers' statement reads the run's later columns by name (messages/read.ts, agents/origin.ts UNASKED_COLUMNS)",
+  ],
   [" posting.left_out as via_left_out,", "", "the same flag, returned beside the level (messages/read.ts toWireVia)"],
   // A group's first words release the maker's delayed opening in the insert itself. Neither
   // change matches a row in these scenarios. Pin the exact clauses independently of the
