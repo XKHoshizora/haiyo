@@ -10,13 +10,12 @@
 // came, until they are free. The slots are folders in <OS temp dir>/haiyo-test-slots (HAIYO_TEST_SLOTS names another
 // folder), shared by every checkout on the machine.
 // Reads ./.env itself and prints nothing from it. Output of each shard goes to ./.shard-<i>.log; a summary is printed.
-import { readFileSync, createWriteStream } from "node:fs";
+import { createWriteStream, existsSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { scratchDatabases, shardCommand } from "./shard-command.mjs";
-import { existsSync } from "node:fs";
 import { takeSlots } from "./test-slots.mjs";
 const args = process.argv.slice(2);
 let n = 3, workers = 2, tag = "s", keep = false;
