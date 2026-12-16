@@ -22,6 +22,7 @@ import { scriptedGateway } from "./helpers/models.ts";
 const judge = scriptedJudge();
 const gateway = scriptedGateway();
 const observed: Array<Record<string, unknown>> = [];
+let searches = 0, refused = 0;
 const { app, db } = useApp({
   ...hermetic(SITE_ENV, {
     social: { enabled: true }, friends: { groups: true, turnDelayMs: 0, startAt: null, continues: false }, agentOthersRunsPerMinute: 100,
@@ -31,7 +32,9 @@ const { app, db } = useApp({
   logStream: { write(line) {
     const e = JSON.parse(line);
     if (e.metric === "group_start_observed") observed.push(e);
+    if (e.metric === "web_query_refused") refused++;
   } },
+  webEngine: { name: "fake", async searchWeb() { searches++; return { results: [] }; } },
 });
 type Friends = typeof app.deps.config.friends;
 async function with_(over: Partial<Friends>, work: () => Promise<void>) {
@@ -342,6 +345,20 @@ describe("opened at a threshold", () => {
       expect(await posts(id)).toHaveLength(1);
       expect((await row(id)).waiting).toEqual([]);
     }));
+
+  // Its own notes are what it may talk about here, never what it may send out: a search is held to them as any visitor's reply is.
+  it("an opener's search never carries words of the notes it was given", () => open(async () => {
+    const { id, members } = await makeGroup(2);
+    await said(id, members[0]!.id, "新炉子到了。", 7);
+    await db.query("insert into agent_notes (agent_id, text, vault, origin) values ($1, '我家楼下新开的面包店叫麦香坊', false, 'review')", [members[1]!.id]);
+    says({ [members[1]!.name]: 0.9 });
+    expect(await app.friends.tick()).toBe(1);
+    const called = searches, stopped = refused;
+    gateway.callTools([{ name: "search_web", input: { query: "面包店叫麦香坊 营业时间" } }]).reply("你们喜欢吃面包吗？");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    await app.friends.idle();
+    expect([refused - stopped, searches - called]).toEqual([1, 0]);
+  }));
 
   it("a friend brought into the group can be told something new as well, and their words stop it", () => open(async () => {
     const { id, owner, members } = await makeGroup(2);

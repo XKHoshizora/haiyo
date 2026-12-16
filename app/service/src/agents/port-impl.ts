@@ -3601,7 +3601,8 @@ export class DbAgentPort implements AgentPort {
           const refs = new RunRefs({}, web);
           return {
             ...plain, loaded, offer, reserved, withoutTools: without,
-            tools: { refs, heardTo: covers, timeZone: zone, ...(web ? { shown: [], ownerAsked: plain.ownerGroup } : {}) },
+            // An opener given its own notes may talk about them, never send them out: its searches are guarded against them.
+            tools: { refs, heardTo: covers, timeZone: zone, ...(web ? { shown: fresh ? fresh.notes : [], ownerAsked: plain.ownerGroup } : {}) },
           };
         }
         removed = removedForRoom(offer);
