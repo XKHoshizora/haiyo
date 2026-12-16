@@ -7,6 +7,7 @@
 // is one whose name ends in `_e2e` (tests/e2e-entry.test.ts).
 import { buildApp } from "../../src/app.ts";
 import { loadConfig, type Config } from "../../src/config.ts";
+import { catalogue, replaceCatalogue } from "../../src/providers/catalogue.ts";
 import { normaliseBaseUrl } from "../../src/providers/guard.ts";
 
 type Env = Record<string, string | undefined>;
@@ -85,6 +86,14 @@ if (why !== null) {
 }
 
 const config = e2eConfig(process.env);
+// E2E_CATALOGUE_COSTS (a JSON object, model id → {input, output} in dollars per million tokens): the official prices the catalogue gives
+// those models here, as the hourly refresh brings them in production (providers/catalog-reduction.ts keeps `cost`) — the local walk of
+// the back office's 供应商 (scripts/dev/live/admin-look.mjs) offers models at a price only with one.
+if (process.env.E2E_CATALOGUE_COSTS) {
+  const costs = JSON.parse(process.env.E2E_CATALOGUE_COSTS) as Record<string, { input: number; output: number }>;
+  const models = catalogue().models.map((m) => (Object.hasOwn(costs, m.id) ? { ...m, cost: costs[m.id] } : m));
+  replaceCatalogue(models, catalogue().providers);
+}
 // (NODE_ENV=test silences the app's own log; the suite keeps it, as src/server.ts would write it.)
 const app = await buildApp({ config }, { allowInsecureLocal: true, logStream: process.stdout });
 
