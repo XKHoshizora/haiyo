@@ -25,7 +25,7 @@ async function pair(people) {
   return { ann, bo, chats };
 }
 
-test("the same one-emoji message has the same bubble width on both sides; another person's short bubble is not stretched by the name line", async ({ people }) => {
+test("the same one-emoji message has the same bubble width on both sides; another person's short bubble starts by the avatar, nothing over it", async ({ people }) => {
   const { ann, bo, chats } = await pair(people);
   const emoji = "👍";
   await sendText(ann.page, bo.displayName, emoji);
@@ -46,16 +46,18 @@ test("the same one-emoji message has the same bubble width on both sides; anothe
   expect(Math.abs(boMine.width - boTheirs.width)).toBeLessThanOrEqual(1);
   expect(Math.abs(mine.width - boMine.width)).toBeLessThanOrEqual(1);
 
-  // A short text from the person with the long name: narrower than that message's name-and-time line.
+  // A short text from the person with the long name: in a chat between two nothing stands over it (version B, as WeChat) — the bubble
+  // starts by the avatar, level with its top.
   const short = "好";
   await sendText(bo.page, ann.displayName, short);
   const item = messagesWith(chats.ann, short);
   await expect(item).toHaveCount(1);
-  const row = await box(item.locator(".msg-meta"));
+  await expect(item.locator(".msg-meta")).toHaveCount(0);
+  const face = await box(item.locator(".avatar").first());
   const bubble = await box(item.locator(".bubble"));
-  expect(row.width, "the name-and-time line is the wider one here").toBeGreaterThan(bubble.width + 40);
-  // ...and left-aligned with it (the line and the bubble start at the same x).
-  expect(Math.abs(row.x - bubble.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(bubble.y - face.y), "the bubble is level with the avatar").toBeLessThanOrEqual(1);
+  expect(bubble.x - (face.x + face.width)).toBeGreaterThan(0);
+  expect(bubble.x - (face.x + face.width)).toBeLessThanOrEqual(20);
   await capture(ann.page, "fix-same-emoji-bubbles");
 });
 

@@ -88,23 +88,35 @@ function AgentsAskRow({ row, now }) {
 }
 
 /** @param {{query: string}} props The contacts page's search text: a row shows when its name or account name has it. */
+/** An Agent I added, by the name its conversation (or its card) shows. */
+const contactName = (state, row) => {
+  const conv = row.conversationId ? state.convs[row.conversationId] : null;
+  return conv ? convTitle(state, conv) : state.agents[row.agentId] || state.people[row.agentId] ? nameOf(state, row.agentId) : "Agent";
+};
+
+/**
+ * The rows this list shows for `query`: my Agents' asks, the Agents I added (live, asked) and the requests waiting on my Agents; `count`, how
+ * many (the contacts page says 没有找到 when the whole list, these included, shows nothing).
+ */
+export function agentContactRowsFor(state, query) {
+  if (!socialOn(state)) return { agentsAsks: [], live: [], asked: [], incoming: [], count: 0 };
+  const { waiting } = agentContactsOf(state);
+  const mine = myOwnAgentRows(state);
+  const agentsAsks = myAgentsAsks(state).filter((r) => matches(askText(state, r), query));
+  const live = mine.filter((r) => r.state === "live" && matches(contactName(state, r), query));
+  const asked = mine.filter((r) => r.state === "requested" && matches(contactName(state, r), query));
+  const incoming = waiting.filter((w) => matches(`${shownNameOf(state, w.subject)} ${w.subject.displayName} ${w.subject.handle}`, query));
+  return { agentsAsks, live, asked, incoming, count: agentsAsks.length + live.length + asked.length + incoming.length };
+}
+
 export function AgentContactRows({ query }) {
   const { state, dispatch, actions } = useStore();
   const { busy, run } = useAction();
   const now = useNow();
   const [leaving, setLeaving] = useState(null);
   if (!socialOn(state)) return null;
-  const { waiting } = agentContactsOf(state);
-  const mine = myOwnAgentRows(state);
-  const agentsAsks = myAgentsAsks(state).filter((r) => matches(askText(state, r), query));
-
-  const nameFor = (row) => {
-    const conv = row.conversationId ? state.convs[row.conversationId] : null;
-    return conv ? convTitle(state, conv) : state.agents[row.agentId] || state.people[row.agentId] ? nameOf(state, row.agentId) : "Agent";
-  };
-  const live = mine.filter((r) => r.state === "live" && matches(nameFor(r), query));
-  const asked = mine.filter((r) => r.state === "requested" && matches(nameFor(r), query));
-  const incoming = waiting.filter((w) => matches(`${shownNameOf(state, w.subject)} ${w.subject.displayName} ${w.subject.handle}`, query));
+  const { agentsAsks, live, asked, incoming } = agentContactRowsFor(state, query);
+  const nameFor = (row) => contactName(state, row);
 
   const go = async (key, work, done) => {
     const res = await run(key, work, (e) => socialErrorText(e));

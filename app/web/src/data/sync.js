@@ -440,9 +440,11 @@ export function start(
       try {
         const contacts = await transport.listAgentContacts();
         if (my !== conn) return;
-        setModel(applyAgentContacts(getModel(), contacts));
+        setModel({ ...applyAgentContacts(getModel(), contacts), agentContactsFailed: false });
       } catch (err) {
         if (isSignedOut(err)) throw err;
+        // (Said, so that a list waiting on them can stop waiting and offer to read them again: `actions.refreshSocial`.)
+        if (my === conn) setModel({ ...getModel(), agentContactsFailed: true });
       }
     }
   }

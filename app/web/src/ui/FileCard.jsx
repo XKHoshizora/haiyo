@@ -75,7 +75,8 @@ export function FileCard({ name, size, mime = null, url = null, upload = null })
   const content = (
     <>
       <Icon size={28} aria-hidden="true" className={`file-icon file-icon-${kind}`} />
-      <div className="file-card-text">
+      {/* (`data-name`: the whole name's width, for the card to size from — styles.css `.file-card-text::after`.) */}
+      <div className="file-card-text" data-name={name}>
         <FileName name={name} />
         <p className="muted file-card-meta">
           <span>{formatSize(size)} ·</span> <span>仅本会话可见</span>

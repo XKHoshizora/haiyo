@@ -43,6 +43,7 @@ import { ME } from "../data/identities.js";
 import { Avatar, Btn, Field, Modal, Notice, Tag } from "../ui/primitives.jsx";
 import { useAction, useNow } from "./useAction.js";
 import { daysLeft, untilText } from "./untilText.js";
+import { groupMembers } from "../state/nameOrder.js";
 
 /** Pulling into an existing Agent group still has its own, narrower list. Creation belongs to NewGroupModal below. */
 function AgentPicker({ conv, onClose }) {
@@ -124,7 +125,8 @@ export function AgentGroupBar({ conv }) {
       {manage && !watching && conv.members.length < 500 && friendsToAdd(state, conv).length > 0 && <Btn small onClick={() => setSheet("invite")}>添加成员</Btn>}
       {maker && <Btn small onClick={() => { setTitle(conv.title); setSheet("rename"); }}>改群名</Btn>}
       <ul className="member-rows">
-        {conv.members.map((id) => {
+        {/* (In the one order of a group's members, as 群资料 and 会话资料 list them: state/nameOrder.js `groupMembers`.) */}
+        {groupMembers(state, conv).map((id) => {
           const ownerId = agents.get(id);
           const mine = ownerId === state.account.id;
           const name = nameOf(state, id);

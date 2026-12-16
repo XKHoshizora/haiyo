@@ -376,6 +376,9 @@ const notesOf = (card) =>
   );
 
 /** A's card at `msg` (an `errand` event with its `card`) in A's own conversation `conv` with X. */
+/** Whether A's card shows: only with Y to name — found now (`target`) or by the name stored with the errand (`targetName`). */
+export const errandCardDraws = (card) => Boolean(card) && ((card.target && typeof card.target === "object") || typeof card.targetName === "string");
+
 export function ErrandCard({ msg, conv }) {
   const { state, actions } = useStore();
   const { busy, refusal, decide } = useDecision();
@@ -405,7 +408,7 @@ export function ErrandCard({ msg, conv }) {
   useExpiryTick(personOpen ? card.expiresAt : null, { everyMinute: true });
   // The window runs: the countdown, 撤回 and 这次别说 (none once it is over: the service posts the opening now).
   const holding = !ended && card.state === "holding" && left > 0;
-  const drawn = (card.target && typeof card.target === "object") || typeof card.targetName === "string";
+  const drawn = errandCardDraws(card);
   const [hintShown, dismissHint] = useFirstHint(state.account?.id ?? null, errandId, holding && drawn);
   // Y as A may find Y now, or else by the name stored with the errand (`targetName`); with neither, nothing to name: not drawn.
   if (!drawn) return null;

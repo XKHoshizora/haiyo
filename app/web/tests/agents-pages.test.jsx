@@ -344,9 +344,11 @@ describe("creating an Agent", () => {
       const list = document.querySelector("ol.messages");
       expect(list.textContent).toContain("正在回复…");
       expect(inMain().getByRole("button", { name: "停止生成" })).not.toBeNull();
-      // The one item is the reply being written: no message of the Agent's is there yet, and none is made up.
-      const items = [...list.querySelectorAll(":scope > li")].filter((li) => li.textContent !== "");
+      // The one item is the reply being written: no message of the Agent's is there yet, and none is made up. (Above it, the time line its
+      // message will take, the first of the conversation: nothing moves when it comes.)
+      const items = [...list.querySelectorAll(":scope > li:not(.msg-time)")].filter((li) => li.textContent !== "");
       expect(items.map((li) => li.className)).toEqual(["msg theirs streaming"]);
+      expect(items[0].previousElementSibling.matches(".msg-time")).toBe(true);
       expect(items[0].textContent).toContain("正在回复…");
     });
   }
@@ -357,7 +359,8 @@ describe("creating an Agent", () => {
     const queued = { id: R1, status: "queued", retryable: false, greets: true };
     const LINE = "已创建。MyBot 正在向你打招呼…";
     const list = () => document.querySelector("ol.messages");
-    const shown = () => [...list().querySelectorAll(":scope > li")].filter((li) => li.textContent !== "");
+    // (The time line its greeting will take aside.)
+    const shown = () => [...list().querySelectorAll(":scope > li:not(.msg-time)")].filter((li) => li.textContent !== "");
     const runPush = (app, run) => push(app.transport, { type: "run", conversationId: A1, run: { ...queued, ...run } });
     /** Creates MyBot, its create answer carrying `greeting` (none: omitted); the run's own read (`GET …/run`) never answers. */
     async function created({ greeting = queued, persona = "", replyMode = "always" } = {}) {
