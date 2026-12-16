@@ -14,7 +14,7 @@ import { discoverableSql } from "../social/reach.ts";
 import { BUILT, toPersonBuilt, type Built } from "./basis.ts";
 import { guardHit } from "./guard.ts";
 import { lockErrand, oweFinal, personCloseSql, personSql, takeOwed } from "./store.ts";
-import { withoutLinksAndCalls } from "./text.ts";
+import { reportAsShown } from "./text.ts";
 import type { DeliveryKind, EndCause, EndReason, ErrandCardM2, ErrandState, Fuse, LineCode, ReceivedCardM2, ReportKind, Side, VaultCardWire as FrozenVaultCardWire } from "./types.ts";
 
 /**
@@ -180,7 +180,8 @@ const switchedOn = (deps: Pick<DeliverDeps, "config">): boolean => deps.config?.
 
 /**
  * The message of one delivery row, in transaction `t` (the conversation's row and its Agent's are held): a `report` as the Agent's
- * message, body `{text, errand: {id, conversationId}, report: true}` — the text with links and calls stripped (`withoutLinksAndCalls`), no
+ * message, body `{text, errand: {id, conversationId}, report: true}` — the text as its guard was shown it (`reportAsShown`: links and calls
+ * stripped), no
  * mentions stored; the rest as system notices, whose stored body is only `event`, `actorId`, `errandId`, `text` and, for the vault card
  * `revision`, for a line `code` and `n`.
  */
@@ -195,7 +196,7 @@ async function messageOf(t: Tx, conversationId: string, d: DeliveryRow): Promise
     const r = rows[0];
     if (!r) throw new Error("errands: a report delivery without its report");
     const body: MessageBody = {
-      text: withoutLinksAndCalls(r.text),
+      text: reportAsShown(r.text),
       ...(r.conversation_id === null ? {} : { errand: { id: d.errand_id, conversationId: r.conversation_id } }),
       report: true,
     };

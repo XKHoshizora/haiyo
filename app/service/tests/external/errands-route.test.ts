@@ -16,6 +16,10 @@ import { signUp, type Actor } from "../helpers/actors.ts";
 import { SITE_ENV } from "../helpers/agents.ts";
 import { seedErrand } from "../helpers/errands.ts";
 import { useApp } from "../helpers/harness.ts";
+import { scriptedJudge } from "../helpers/judge.ts";
+import type { Judge } from "../../src/judge/client.ts";
+import { deliver } from "../../src/errands/deliver.ts";
+import { withoutLinksAndCalls } from "../../src/errands/text.ts";
 
 /**
  * Slice A, task A1 (docs/design/2026-12-08-external-errands-and-agent-talk.md D2, D3; rulings R3, R4): an external Y's errand ANSWER is
@@ -34,7 +38,9 @@ interface World {
   committed: Array<{ errandId: string; ended: unknown }>;
   logged: Array<Record<string, unknown>>;
 }
-function world(route: RouteChecks, turnsPerSide = 20): World {
+/** A site judge, as an operator configures one (the tests' judges stand in for its calls). */
+const JUDGE = { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 5_000, dailyLimit: 20_000 };
+function world(route: RouteChecks, turnsPerSide = 20, judge?: Judge): World {
   const committed: World["committed"] = [];
   const logged: World["logged"] = [];
   const log = { info: (o: Record<string, unknown>) => void logged.push(o), warn: () => {}, error: () => {}, debug: () => {} };
@@ -44,6 +50,7 @@ function world(route: RouteChecks, turnsPerSide = 20): World {
     errands: { ...app.deps.config.errands, enabled: true, crossOwner: true, turnsPerSide },
     social: { ...app.deps.config.social, enabled: true },
     external: seam,
+    ...(judge === undefined ? {} : { judge: JUDGE }),
   } as Config;
   const errands: ErrandsDeps = {
     ...errandsNotBuilt,
@@ -53,7 +60,7 @@ function world(route: RouteChecks, turnsPerSide = 20): World {
     routeChecks: route,
   };
   const { conversations, reads, blobs } = app.deps;
-  const port = createAgentPort({ db, config, blobs, realtime: app.realtime, conversations, reads, log: log as never, errands, built: LIFTED });
+  const port = createAgentPort({ db, config, blobs, realtime: app.realtime, conversations, reads, log: log as never, errands, built: LIFTED, ...(judge === undefined ? {} : { judge }) });
   return { hub: new ExternalHub({ db, config, port, log: log as never }), committed, logged };
 }
 
@@ -174,10 +181,10 @@ describe("an external Y's errand answer is routed at its post (D2)", () => {
 });
 
 describe("Y has to ask its own owner: the question it writes for B (er review, BLOCK 3)", () => {
-  /** Y's post consulted B; its question to B — the interim report the engine owes it — offered and accepted. */
-  async function questionDue() {
+  /** Y's post consulted B; its question to B — the interim report the engine owes it — offered and accepted (`judge`: the site's, if any). */
+  async function questionDue(judge?: Judge) {
     const th = await answerDue();
-    const w = world(reply("reply", true));
+    const w = world(reply("reply", true), 20, judge);
     const { s, offerId } = await accepted(w, th);
     await w.hub.result(s, { offerId }, "我先问问我主人，周六还是周日？", false, { seen: "key", costUsd: 0.001 });
     const due = await db.query<{ id: string }>("select id from agent_runs where errand_id = $1 and agent_id = $2 and errand_report = 'interim' and status = 'queued'", [th.errandId, th.y]);
@@ -197,7 +204,42 @@ describe("Y has to ask its own owner: the question it writes for B (er review, B
     await w.hub.result(s, { offerId }, "对方想约周末吃饭，你哪天方便？", false, { seen: "key", costUsd: 0.001 });
     expect(s.frames.at(-1)).toMatchObject({ type: "run.done", outcome: "posted" });
     expect(await runOf(run)).toMatchObject({ status: "done" });
-    expect(await written(th.errandId)).toEqual([{ kind: "interim", text: "对方想约周末吃饭，你哪天方便？" }]);
+    // (Written as B will read it: errands/text.ts `withoutLinksAndCalls` — review BLOCK 2.)
+    expect(await written(th.errandId)).toEqual([{ kind: "interim", text: withoutLinksAndCalls("对方想约周末吃饭，你哪天方便？") }]);
+  });
+
+  /** A site judge that finds nothing revealed — so only what the guard itself reads decides. */
+  const clean = () => scriptedJudge().answer(() => ({ "reveals_*": 0 }));
+  /** What B is delivered of Y's question: the report's message in B's conversation with Y, as the outbox stores it. */
+  async function delivered(errandId: string): Promise<string[]> {
+    await deliver({ db, log: { info: () => {}, error: () => {} } }, errandId);
+    const { rows } = await db.query<{ text: string }>("select body->>'text' as text from messages where body->>'report' = 'true' and body->'errand'->>'id' = $1", [errandId]);
+    return rows.map((r) => r.text);
+  }
+
+  it("is guarded as it will be read (review BLOCK 2): an address that splits a private number of A's is taken out first, so the guard sees the number whole and refuses it", async () => {
+    const { th, w, s, run, offerId } = await questionDue(clean());
+    await db.query("insert into owner_notes (owner_id, text, vault) values ($1, '号码 607132', true)", [th.a.id]);
+    await w.hub.result(s, { offerId }, "607 example.com 132 可以吗？", false, { seen: "key", costUsd: 0.001 });
+    expect(s.frames.at(-1)).toMatchObject({ type: "run.done", outcome: "refused" });
+    expect(await runOf(run)).toMatchObject({ status: "cancelled" });
+    expect(await written(th.errandId)).toEqual([]);
+  });
+
+  it("what the guard and the judge are given is exactly what is written and what B is delivered — addresses and @ taken out before either looks (review BLOCK 2)", async () => {
+    const judge = clean();
+    const { th, w, s, offerId } = await questionDue(judge);
+    // (An item to judge against, so that the judge is asked at all.)
+    await db.query("insert into owner_notes (owner_id, text, vault) values ($1, '她周末常去爬山', true)", [th.a.id]);
+    const said = "@alice 还是 @bob，周六 https://plan.example.com/x 你方便吗？";
+    await w.hub.result(s, { offerId }, said, false, { seen: "key", costUsd: 0.001 });
+    expect(s.frames.at(-1)).toMatchObject({ type: "run.done", outcome: "posted" });
+    const shown = withoutLinksAndCalls(said);
+    expect(shown).not.toContain("@");
+    expect(shown).not.toContain("example.com");
+    expect(await written(th.errandId)).toEqual([{ kind: "interim", text: shown }]);
+    expect(judge.calls.map((c) => (JSON.parse(c.state) as { opening: string }).opening)).toEqual([shown]);
+    expect(await delivered(th.errandId)).toEqual([shown]);
   });
 
   it("is refused when it carries a private note of A's: nothing written, the run ended", async () => {

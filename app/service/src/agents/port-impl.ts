@@ -178,7 +178,7 @@ import { appendSystem } from "../conversations/system.ts";
 import type { FriendsWorker } from "./friends/worker.ts";
 import { onSnapshot } from "../db.ts";
 import { ownerMayErrand } from "../errands/owners.ts";
-import { withoutLinksAndCalls } from "../errands/text.ts";
+import { reportAsShown, withoutLinksAndCalls } from "../errands/text.ts";
 import type { ErrandRow, ErrandStep, QueuedTurn, ReportKind, RunErrand, Side } from "../errands/types.ts";
 import type { EndedRuns } from "./group-leave.ts";
 
@@ -4651,7 +4651,7 @@ export class DbAgentPort implements AgentPort {
       // A's guard again under the post's locks and never use a judgement made before the protected set changed.
       await lockMemoryOf(t, e);
       const guard = await guardState(t, e.id);
-      if (checked !== basisHash(guard) || guardHit(text, guard.items)) return null;
+      if (checked !== basisHash(guard) || guardHit(reportAsShown(text), guard.items)) return null;
     }
     // Fix round 3, ruling 1: what Y's answer re-reads at its post (conversation.ts `errandRefusal`) — both switches, and `reach` for the
     // pair through the errand (X's own row with Y) — under the same locks, before the row is written. Either gone: no report; the run is
@@ -4778,9 +4778,14 @@ export class DbAgentPort implements AgentPort {
     if (!errandId || !reportsBuilt(this.deps.built)) return {};
     const e = await readErrand(this.deps.db, errandId);
     if (e?.targetId !== run.agentId || e.ownerId === e.targetOwnerId || e.state !== "open" || e.targetConsults === 0) return {};
+    // (Review BLOCK 2: transform first, then guard, then deliver unchanged) What B will be given of it — the stored text as the outbox delivers
+    // it (`reportAsShown`, deliver.ts) — is what the guard and the judge are shown, and `postReportIn` holds the same to the guard again: never
+    // the words before their addresses and calls were taken out. Nothing visible left of it: nothing to ask.
+    const shown = reportAsShown(text);
+    if (!hasVisibleText(shown)) return "refused";
     const guard = await guardState(this.deps.db, errandId);
-    if (guardHit(text, guard.items)) return "refused";
-    const judged = await reveals({ db: this.deps.db, config: this.deps.config, judge: this.deps.judge ?? null, log: this.deps.log }, e, text, guard.revision, { items: guard.items });
+    if (guardHit(shown, guard.items)) return "refused";
+    const judged = await reveals({ db: this.deps.db, config: this.deps.config, judge: this.deps.judge ?? null, log: this.deps.log }, e, shown, guard.revision, { items: guard.items });
     return judged.verdict === "clean" ? { checked: basisHash(guard) } : "refused";
   }
 

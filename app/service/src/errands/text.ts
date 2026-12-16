@@ -89,3 +89,10 @@ function withoutBlockQuotes(text: string): string {
 export function withoutLinksAndCalls(text: string): string {
   return uncalled(withoutAddresses(text));
 }
+
+/**
+ * An Agent's report as its reader is given it (deliver.ts) — no address, nobody called — and so as it is guarded before it is written (the
+ * agent port's `checkedQuestion`; review BLOCK 2: transform first, then guard, then deliver unchanged): ONE function of the stored text for
+ * both, so what the guard approved is exactly what is delivered.
+ */
+export const reportAsShown = (text: string): string => withoutLinksAndCalls(text);
