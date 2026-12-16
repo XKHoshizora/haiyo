@@ -405,6 +405,29 @@ describe("a provider model's reply pays for its searches from the owner's points
       expect(await recordOf(run.id)).toMatchObject({ web_searches: 1, free: PRICE.toString(), cost: PRICE.toString() });
     }
   });
+
+  it("a reply already marked to end unposted when its search comes (a stop, the owner's word, a change of audience) buys none: refused before the engine, nothing counted or charged", async () => {
+    const gateway = scriptedGateway();
+    const engine = fakeEngine();
+    const { port, worker } = webWorker(gateway, engine);
+    const { owner, agent, own } = await owned("pvz", "provider");
+    await say(owner, own, "天气？");
+    // The mark lands after the round that asked for the search and before its pre-hold, as one made by another request does.
+    const seam = port as unknown as { holdSearch(run: { id: string }, spent?: unknown): Promise<unknown> };
+    const hold = seam.holdSearch.bind(port);
+    seam.holdSearch = async (run, spent) => {
+      await db.query("update agent_runs set interrupted = 'access_ended' where id = $1 and status = 'running'", [run.id]);
+      return hold(run, spent);
+    };
+    gateway.callTools([{ name: SEARCH_WEB, input: { query: QUERY } }]).reply("好。");
+    expect(await worker.runOnce()).toBe(true);
+    expect(engine.queries).toEqual([]);
+    const run = await lastRun(agent.id);
+    expect([run.web_searches, run.web_micro]).toEqual([0, "0"]);
+    expect((await recordOf(run.id))?.web_searches ?? 0).toBe(0);
+    expect(await freeUsed(owner.id)).toBe(0n);
+    expect(gateway.pending()).toBe(0);
+  });
 });
 
 describe("no cap per owner: the points are the bound", () => {

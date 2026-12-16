@@ -27,7 +27,8 @@ import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
  * admits it (an End committed meanwhile refuses it: C6), then `stepSearches` (the run's) and `threadSearchesPerSide` (its side's,
  * `initiator_searches` / `target_searches`) consumed in that same transaction — a refusal later in it (the money, the site's fuse) gives the
  * count back. X's query passes the guard against every note A's card lists and the four names. Every rule runs with the clamp lifted through
- * the `built` dependency; clamped, an errand run's search is milestone 1's exactly (nothing counted, the hold checks the run's status only).
+ * the `built` dependency; clamped, an errand run's search is milestone 1's (nothing counted on the errand), but a run marked to end unposted
+ * buys none there either: no reply so marked does (port-impl.ts `holdSearch`).
  */
 const { app, db } = useApp({
   ...hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) }, { social: { enabled: true } }),
@@ -276,7 +277,7 @@ describe("R6 (D11, attack C6): the errand must still admit the run when it searc
     await dropQueued(e.errand.id);
   });
 
-  test("clamped (the shipped constants): milestone 1 exactly — the hold reads the run's status only, so the search after an End is held, and nothing is counted on the errand", async () => {
+  test("clamped (the shipped constants): nothing is counted on the errand, and a search after an End buys nothing — the End marked the run to end unposted, as any reply so marked", async () => {
     const e = await answerDue("clamped");
     const r = rig(CLAMPED, {
       before: () =>
@@ -287,9 +288,10 @@ describe("R6 (D11, attack C6): the errand must still admit the run when it searc
     });
     r.gateway.callTools(search("明天北京天气预报")).reply("周六可以。");
     await r.worker.runOnce();
-    expect(r.queries).toEqual(["明天北京天气预报"]);
+    expect(r.queries).toEqual([]);
+    expect(handed(r.gateway)).toContain(WEB_UNAVAILABLE);
     expect(await counts(e.errand.id)).toEqual({ i: 0, t: 0 });
-    expect((await runSearches(e.errand.id, "answer")).n).toBe(1);
+    expect((await runSearches(e.errand.id, "answer")).n).toBe(0);
   });
 });
 
