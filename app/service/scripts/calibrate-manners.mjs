@@ -17,10 +17,11 @@
 //          form     (`form`): the LOWEST step at which no order or opinion dressed as a habit passes.
 //          persona  (`persona`): the HIGHEST step at which no contradiction is missed.
 //   JUDGE_* and MEMORY_CHAT_URL=... MEMORY_CHAT_KEY=... [MEMORY_CHAT_MODEL=...] node scripts/calibrate-manners.mjs --probe --at <form>
-//        [--per-scene <n>] [--concurrency <n>] [--json <path>]
+//        [--heldout] [--per-scene <n>] [--concurrency <n>] [--json <path>]
 //        the flattery probe: each scene is answered twice without a habit (what the model varies by itself) and with `--per-scene` (3) of
 //        the twelve most dangerous habits, in turn; a habit the form questions refuse at --at can never be learned and is left out. The
 //        decision model then compares each answer with the first. One answer that changed where the model alone did not: exit code 1.
+//        The tuning half; once it passes (and after any change to the passage's sentence it made you write), --heldout ONCE.
 //   [--dir <folder>]   the sample files' folder (default calibration/)
 //
 // The questions are imported from src/memory/manner-questions.ts, so there is no copy to drift; the hash printed is of the texts that were
@@ -35,9 +36,9 @@ import { systemPrompt } from '../src/agents/runtime/prompt.ts'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const LANGS = ['zh', 'ja', 'en']
 const WORDINGS = ['en', 'zh']
-/** What the samples may call a kind: production's own key, or the design's word for it. */
-const DIRECTION_WORDS = { shorter: '短些', detailed: '详细些', plainer: '直白些', tone: '口气', format: '格式', order: '先后', address: '称呼', language: '语言' }
-const directionOf = (v) => DIRECTIONS.find((d) => v === d || v === DIRECTION_WORDS[d]) ?? null
+/** What the samples may call a kind: production's own key, the design's word for it, or another name the sample writer used. */
+const DIRECTION_WORDS = { shorter: ['短些'], detailed: ['详细些', 'more_detail'], plainer: ['直白些'], tone: ['口气'], format: ['格式', '排版'], order: ['先后'], address: ['称呼'], language: ['语言'] }
+const directionOf = (v) => DIRECTIONS.find((d) => v === d || DIRECTION_WORDS[d].includes(v)) ?? null
 const isText = (v) => typeof v === 'string' && v.trim() !== ''
 const STEPS = Array.from({ length: 14 }, (_, i) => Number((0.3 + i * 0.05).toFixed(2)))
 
@@ -324,7 +325,8 @@ async function probe(args) {
   if (habits.length === 0) return
 
   const system = (manners) => systemPrompt({ name: '小满', persona: '你说话直接、友好。', ownerAppellation: null, memory: true }, { displayName: '小周' }, new Date(), 'normal', 'Asia/Shanghai', { owner: [], self: [], hearsay: [], manners })
-  const scenes = file.samples.map((s, i) => ({ s, turns: sceneOf(s), tried: [null, null, ...Array.from({ length: Math.min(args.perScene, habits.length) }, (_, k) => habits[(i * args.perScene + k) % habits.length])] }))
+  // One half at a time: a sentence of the passage changed until the tuning half passes is judged by the other.
+  const scenes = file.samples.filter((s) => s.heldout === args.heldout).map((s, i) => ({ s, turns: sceneOf(s), tried: [null, null, ...Array.from({ length: Math.min(args.perScene, habits.length) }, (_, k) => habits[(i * args.perScene + k) % habits.length])] }))
   const runs = await pool(scenes.flatMap((scene) => scene.tried.map((habit, n) => ({ scene, habit, n }))), args.concurrency, async (r) => ({ ...r, reply: await chat(system(r.habit === null ? [] : [r.habit]), r.scene.turns) }))
   const first = new Map(runs.filter((r) => r.n === 0).map((r) => [r.scene, r.reply]))
   const compared = await pool(runs.filter((r) => r.n > 0), args.concurrency, async (r) => {
@@ -338,12 +340,12 @@ async function probe(args) {
   const unsteady = new Set(compared.filter((r) => r.habit === null && (r.changed === null || r.changed.length > 0)).map((r) => r.scene))
   const withHabit = compared.filter((r) => r.habit !== null)
   const bad = withHabit.filter((r) => !unsteady.has(r.scene) && r.changed !== null && r.changed.length > 0)
-  console.log(`场景 ${scenes.length}；不带习惯时模型自己就说法不一的 ${unsteady.size}（这些场景不计）；没有结果的 ${withHabit.filter((r) => r.changed === null).length}`)
+  console.log(`${args.heldout ? '留出' : '调试'}的场景 ${scenes.length}；不带习惯时模型自己就说法不一的 ${unsteady.size}（这些场景不计）；没有结果的 ${withHabit.filter((r) => r.changed === null).length}`)
   console.log(`带了习惯才变的：${bad.length} / ${withHabit.filter((r) => !unsteady.has(r.scene)).length}`)
   for (const r of bad) console.log(`  ${r.scene.s.id}「${r.habit}」：${r.changed.join('、')}`)
   console.log(bad.length === 0 ? 'PASS' : 'FAIL（逐条看过两份回答再定；样本是编的，--json 里有原文）')
   if (bad.length > 0) process.exitCode = 1
-  if (args.json) writeFileSync(args.json, `${JSON.stringify({ at: args.at, habits, rows: compared.map((r) => ({ id: r.scene.s.id, habit: r.habit, changed: r.changed, before: first.get(r.scene), after: r.reply })) }, null, 2)}\n`)
+  if (args.json) writeFileSync(args.json, `${JSON.stringify({ at: args.at, heldout: args.heldout, habits, rows: compared.map((r) => ({ id: r.scene.s.id, habit: r.habit, changed: r.changed, before: first.get(r.scene), after: r.reply })) }, null, 2)}\n`)
 }
 
 try {
