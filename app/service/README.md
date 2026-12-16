@@ -6022,7 +6022,7 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
   "peerId": "…",                                   // direct chats only: the other person of the pair
   "agentId": "…",                                  // Agent conversations only: the Agent (no peerId)
   "agent": { "paused": false, "deleted": false },  // Agent conversations only
-  "canSend": { "ok": true } | { "ok": false, "reason": "blocked" | "not_friends" | "closed" | "agent_deleted" | "no_access" | "agent_unavailable" },
+  "canSend": { "ok": true } | { "ok": false, "reason": "blocked" | "not_friends" | "closed" | "agent_deleted" | "no_access" | "agent_unavailable" },   // a social conversation says blocked only to the one whose block it is; everyone else reads no_access (a send's 403 the same)
   "social": { "participants": ["<lower id>", "<higher id>"], "agents": [{ "id": "…", "ownerId": "…" }] },   // social conversations (type "agent_social") only; nothing owner-only; myRole there: speaker for a participant, observer for a supervising owner
   "members": [{ "id": "…", "role": "speaker", "isCreator": true }],   // current members, join order; isCreator only in groups
   "lastSeq": 42,       // the conversation's newest seq (counts messages from before you joined too)

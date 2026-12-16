@@ -145,12 +145,16 @@ describe("the write rule", () => {
     expect(await send(owner, conv, "hi")).toMatchObject({ status: 403, json: { reason: "no_access" } });
   });
 
-  it("a block either way refuses with blocked; a deleted Agent refuses with agent_deleted, the owner too", async () => {
+  it("a block either way refuses: blocked to the side that set it, no_access to everyone else; a deleted Agent refuses with agent_deleted, the owner too", async () => {
     const { owner, v, agent } = await world("blk");
     await live(agent.id, v.id);
     const { conversationId: conv } = await open(v.id, agent.id);
     await db.query(`insert into blocks (blocker_id, blocked_id) values ($1, $2)`, [v.id, agent.id]);
     expect(await send(v, conv, "x")).toMatchObject({ status: 403, json: { reason: "blocked" } });
+    expect(await send(owner, conv, "x")).toMatchObject({ status: 403, json: { reason: "no_access" } });
+    await db.query(`delete from blocks`);
+    await db.query(`insert into blocks (blocker_id, blocked_id) values ($1, $2)`, [owner.id, v.id]);
+    expect(await send(v, conv, "x")).toMatchObject({ status: 403, json: { reason: "no_access" } });
     expect(await send(owner, conv, "x")).toMatchObject({ status: 403, json: { reason: "blocked" } });
     await db.query(`delete from blocks`);
     expect((await send(v, conv, "x")).status).toBe(201);
@@ -183,9 +187,9 @@ describe("the write rule", () => {
     const { conversationId: conv } = await seedSocialAgents(app, { x: theirs.id, y: agent.id });
     expect((await send(owner, conv, "mine")).status).toBe(201);
     expect((await send(other, conv, "theirs")).status).toBe(201);
-    // A block between the two owners shuts both directions, for both supervisors.
+    // A block between the two owners shuts both directions, for both supervisors: only the one who set it is told it is a block.
     await db.query(`insert into blocks (blocker_id, blocked_id) values ($1, $2)`, [other.id, owner.id]);
-    expect(await send(owner, conv, "x")).toMatchObject({ status: 403, json: { reason: "blocked" } });
+    expect(await send(owner, conv, "x")).toMatchObject({ status: 403, json: { reason: "no_access" } });
     expect(await send(other, conv, "x")).toMatchObject({ status: 403, json: { reason: "blocked" } });
     await db.query(`delete from blocks`);
     // One direction shut is enough: Y's row for X ended removed shuts reach(X, Y).
@@ -235,10 +239,10 @@ describe("the write rule", () => {
     const theirs = (await mustCreateAgent(app, other, { handle: "m2theirs" })) as MadeAgent;
     const { conversationId: conv } = await seedSocialAgents(app, { x: theirs.id, y: agent.id });
     const { socialCanSendMany } = await import("../src/conversations/store.ts");
-    expect((await socialCanSendMany(db, [conv], on)).get(conv)).toEqual({ ok: true });
-    expect((await socialCanSendMany(db, [conv], { social: { enabled: false } })).get(conv)).toEqual({ ok: false, reason: "agent_unavailable" });
+    expect((await socialCanSendMany(db, [conv], on, owner.id)).get(conv)).toEqual({ ok: true });
+    expect((await socialCanSendMany(db, [conv], { social: { enabled: false } }, owner.id)).get(conv)).toEqual({ ok: false, reason: "agent_unavailable" });
     // A deleted Agent still says so, the switch or not.
     await db.query(`update agents set deleted_at = now() where principal_id = $1`, [theirs.id]);
-    expect((await socialCanSendMany(db, [conv], { social: { enabled: false } })).get(conv)).toEqual({ ok: false, reason: "agent_deleted" });
+    expect((await socialCanSendMany(db, [conv], { social: { enabled: false } }, owner.id)).get(conv)).toEqual({ ok: false, reason: "agent_deleted" });
   });
 });

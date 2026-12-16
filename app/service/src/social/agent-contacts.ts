@@ -1,3 +1,4 @@
+import { endWaitingWhere } from "../agents/external/waiting.ts";
 import type { EndedRuns } from "../agents/group-leave.ts";
 import { dropRefusedCalls, dropWaiting, interruptRuns, lockActiveRuns, RUN_COLUMNS, standingCalls, toWireRun, type Announced, type RunRow } from "../agents/runs.ts";
 import { refusedInGroup } from "../agents/refusal.ts";
@@ -228,6 +229,8 @@ async function endGrantsIn(
   // The calls waiting there for those Agents: the visitor's, whose access ended (a social conversation has no other caller). After the
   // run rows, in their key's order (`dropWaiting`).
   await dropWaiting(t, `exists (select 1 from principals ag where ag.id = r.agent_id and ${runsIn.sql})`, runsIn.params);
+  // And an external Agent's 留言 there, by the same predicate (external/waiting.ts `endWaitingWhere`): no longer on its owner's list.
+  await endWaitingWhere(t, `exists (select 1 from principals ag where ag.id = r.agent_id and ${runsIn.sql})`, runsIn.params);
   const cancelled: Announced[] = queued.rows.map((r) => ({ ownerId: r.owner_id, conversationId: r.conversation_id, run: toWireRun(r) }));
   const stopped = running.rows.map((r) => r.id);
   // (`groups: false`, an unfriend: in a group anyone may @ the Agent, friend or not, so no call of anyone is taken out of a group reply.)
@@ -409,8 +412,10 @@ export async function interruptOthersRuns(t: Tx, agentId: string, built?: Built)
     "update agent_runs r set interrupted = coalesce(r.interrupted, 'access_ended') where r.id = any($1::uuid[]) and r.status = 'running' returning r.id",
     [ids],
   );
-  // Someone else's calls waiting for it go (A-4 review m2); the owner's own wait on. After the run rows, in their key's order.
+  // Someone else's calls waiting for it go (A-4 review m2); the owner's own wait on. After the run rows, in their key's order. The same of
+  // its 留言, were it an external Agent (external/waiting.ts `endWaitingWhere`).
   await dropWaiting(t, "r.agent_id = $1 and r.lane <> 'own'", [agentId]);
+  await endWaitingWhere(t, "r.agent_id = $1 and r.lane <> 'own'", [agentId]);
   const halted: EndedRuns = { cancelled: [], running: [], idle: [] };
   for (const id of persons) {
     const h = await haltPerson(t, id, { reason: "declined", side: "initiator" });
@@ -453,8 +458,8 @@ export async function personWorkCounts(q: Queryable, personId: string): Promise<
  *      reports go by obligation, is halted and marked here and ended after commit (`AfterCommit`, errands/deferred.ts `endDeferred`), as a
  *      pause's is. With errands off nothing is read (the sweep ends every open thread then), as a pause reads none.
  *   3. Each Agent's runs, as its pause ends them (runs.ts `interruptRuns`, reason `account_disabled`): every lane — its own, others', the
- *      unasked — queued cancelled, running marked `access_ended`, the calls waiting for it dropped, its reports a `done` errand still owes
- *      refused with their lines.
+ *      unasked — queued cancelled, running marked `access_ended`, the calls waiting for it dropped (an external Agent's 留言 set aside:
+ *      external/waiting.ts `endWaitingWhere`), its reports a `done` errand still owes refused with their lines.
  *   4. The person's own calls with no Agent (a persona draft, a memory call) still running: marked the same (they finish within their
  *      deadline; admission refuses the next, metering/admit.ts `AccountDisabled`).
  * Nothing here touches `agents.paused` or `agents.disabled_at`: restoring the person gives nothing back (no run resumes), and lifts no
@@ -509,6 +514,8 @@ export async function stopPersonWork(
     take(ended);
     out.errands.push(...(ended.errands ?? []));
   }
+  // Their external Agents' 留言 go as their in-site Agents' waiting calls went above: nothing replays when the account is restored.
+  await endWaitingWhere(t, "r.agent_id = any($1::uuid[])", [agents]);
   const own = await lockActiveRuns(t, "r.owner_id = $1 and r.agent_id is null", [personId]);
   if (own.length > 0) await t.query("update agent_runs set interrupted = coalesce(interrupted, 'access_ended') where id = any($1::uuid[]) and status = 'running'", [own]);
   const running = [...new Set(out.running)];

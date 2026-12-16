@@ -48,6 +48,7 @@ import {
   askedByOf,
   receivedReports,
   askerLine,
+  causeLine,
   BlobStoreDown,
   buildContext,
   callsSeen,
@@ -170,7 +171,7 @@ import type { Judge } from "../judge/client.ts";
 import { friendChatOf } from "../social/friend-chat.ts";
 import { fuseAfterPost } from "./friends/continue.ts";
 import { agentGroupSystemText } from "./runtime/prompt.ts";
-import { finishGroupTurn, finishSpeaking, groupPosted, groupPeople, groupRoster, groupWithheld, turnSpeaks, type FriendTurn, type GroupCause } from "./friends/groups.ts";
+import { askedOf, finishGroupTurn, finishSpeaking, groupPosted, groupPeople, groupRoster, groupWithheld, turnSpeaks, type FriendTurn, type GroupCause } from "./friends/groups.ts";
 import { friendBasisNow, friendGuard, groupQueryHit } from "./friends/guard.ts";
 import { siteDateTime } from "./tools/clock.ts";
 import { tellFriendSpent } from "./friends/spent.ts";
@@ -3483,7 +3484,14 @@ export class DbAgentPort implements AgentPort {
     const cause = row.group_cause;
     const opening = turn.kind === "group" && (cause?.writer === "notice" || state.origin_seq !== null);
     if (opening && (!agent.proactive || !await invitationAt(t, run.conversationId, cause?.seq ?? Number(state.origin_seq), config, true))) return { end: ENDED_QUIETLY };
-    const lines = opening ? [] : await chatLines(t, run.conversationId, agent.id, GROUP_CONTEXT_MESSAGES, cause?.seq);
+    // People's lines it still answers (their call, the line it was judged to answer, one it adds to — also once an Agent's line became its
+    // cause: groups.ts `askedOf`): it reads what THOSE people can see in the group, the strictest (the owner's ruling 4 of 2026-12-13,
+    // context.ts `causeLine`), as an ordinary group's reply keeps to its asker's line — so a newcomer's question is never answered from
+    // what was said before they came. A turn only Agents' lines caused keeps to the Agent's own stay, as before. The same for its redraft
+    // and its follow-up: each is planned here again from the cause it carries.
+    const asked = opening ? [] : askedOf(cause);
+    const after = asked.length > 0 ? await causeLine(t, run.conversationId, asked) : 0;
+    const lines = opening ? [] : await chatLines(t, run.conversationId, agent.id, GROUP_CONTEXT_MESSAGES, cause?.seq, after);
     const roster = friend ? [] : await groupRoster(t, run.conversationId);
     const people = friend ? [] : await groupPeople(t, run.conversationId);
     // Take the writer from the very line we will show. A recorded cause confers no right to see
