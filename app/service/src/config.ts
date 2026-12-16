@@ -1627,6 +1627,7 @@ const envSchema = z.object({
   /**
    * This deployment switch covers Excel, Word and PDF creation on both site and personal models. Unset or empty means off.
    */
+  CHAT_CHOICES: optionalString.transform(v => v ?? "off").pipe(z.enum(["off", "on"])),
   SITE_MODEL_OFFICE: optionalString.transform((v) => (v === undefined ? "off" : v)).pipe(z.enum(["off", "on"], "SITE_MODEL_OFFICE must be off or on")),
   /** Total attachment bytes one principal may store (sent or not). */
   ATTACHMENT_QUOTA_BYTES: z.coerce.number().int().positive().default(20 * 1024 ** 3),
@@ -1925,6 +1926,8 @@ export interface Config {
   attachmentQuotaBytes: number;
   /** `ATTACHMENTS_PER_MESSAGE`: how many files one message may carry — 1 (no album route) or 10 (design 2026-12-01 §3). */
   attachmentsPerMessage: 1 | 10;
+  /** In-chat choices and the tap route. */
+  chatChoices: "off" | "on";
   /** `SITE_MODEL_OFFICE`: whether site and personal models may make Excel, Word and PDF files. */
   siteModelOffice: "off" | "on";
   /** Per-upload deadlines: no body bytes for `uploadIdleTimeoutMs`, or still receiving after `uploadTotalTimeoutMs`. */
@@ -2217,6 +2220,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     attachmentMaxBytes: e.ATTACHMENT_MAX_BYTES,
     attachmentQuotaBytes: e.ATTACHMENT_QUOTA_BYTES,
     attachmentsPerMessage: e.ATTACHMENTS_PER_MESSAGE,
+    chatChoices: e.CHAT_CHOICES,
     siteModelOffice: e.SITE_MODEL_OFFICE,
     uploadIdleTimeoutMs: e.UPLOAD_IDLE_TIMEOUT_MS,
     uploadTotalTimeoutMs: e.UPLOAD_TOTAL_TIMEOUT_MS,

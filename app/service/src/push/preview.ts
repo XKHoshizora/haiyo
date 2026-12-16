@@ -175,7 +175,8 @@ export function albumLabel(files: ReadonlyArray<{ inline: boolean }>): string {
 /** What `messageLine` reads of a message as the receiver is sent it (messages/read.ts `toWireForReaders`): the wire's own fields. */
 export interface LineInput {
   kind: string;
-  text: string;
+  tap?: { preview: string } | undefined;
+  text?: string | undefined;
   mentions?: readonly MentionLike[] | undefined;
   attachment?: { inline: boolean } | undefined;
   attachments?: ReadonlyArray<{ inline: boolean }> | undefined;
@@ -193,12 +194,13 @@ export interface LineInput {
  * Empty: the message has nothing to show (the caller falls back to the sender's form).
  */
 export function messageLine(m: LineInput, o: { fromAgent: boolean; known: (id: string) => string | null }): { text: string; cut: boolean } {
+  if (m.kind === "tap") return { text: m.tap?.preview ?? "", cut: false };
   if (m.attachments && m.attachments.length > 1) {
     const caption = m.caption ? drawnText({ text: m.caption, mentions: m.mentions, fromAgent: o.fromAgent, known: o.known }) : "";
     return { text: `${albumLabel(m.attachments)}${caption}`, cut: false };
   }
   if (m.attachment && m.kind !== "text") return { text: m.attachment.inline ? "[图片]" : "[文件]", cut: false };
-  const drawn = drawnText({ text: m.text, mentions: m.mentions, fromAgent: o.fromAgent, known: o.known });
+  const drawn = drawnText({ text: m.text ?? "", mentions: m.mentions, fromAgent: o.fromAgent, known: o.known });
   const body = o.fromAgent ? previewOfMarkdown(drawn, Infinity) : drawn;
   const cut = o.fromAgent && drawn.length > PREVIEW_SOURCE_CHARS;
   // An Agent's reply with a picture (pictures in chat, design 2026-12-07 §10): 「[图片] {words}」, the picture alone 「[图片]」.

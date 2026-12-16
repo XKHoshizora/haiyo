@@ -5,7 +5,7 @@ import { currentAlertSeatsSql } from "../conversations/attention.ts";
 import type { Tx } from "../db.ts";
 import type { LineCode } from "../errands/types.ts";
 
-export type MessageKind = "text" | "file" | "system";
+export type MessageKind = "text" | "file" | "system" | "tap";
 
 /** Machine-readable system notices. `actorId` is whoever caused it; it is also stored as `sender_id`. */
 export type SystemEvent =
@@ -434,6 +434,10 @@ export interface MentionsRead {
 }
 
 export interface StoredMessage {
+  /** The target of a newly accepted tap. No fictional mention range is stored. */
+  choiceAgent?: string;
+  /** Already posted questions whose state changed in this commit. Only the realtime hub repeats them. */
+  changedChoices?: string[];
   /** On the first words after creation only, for the run announcement after commit. Never part of the message on the wire. */
   cancelledOpening?: { id: string; ownerId: string };
   /** Only on the just-inserted message, for the after-commit phone notification. Never in the body or on the wire. */
@@ -612,7 +616,7 @@ const wireAttachmentSchema = z.object({
 const sameFile = (a: AttachmentRef, b: AttachmentRef): boolean => a.id === b.id && a.name === b.name && a.size === b.size && a.inline === b.inline && a.mime === b.mime;
 
 /**
- * The fields of a message as one reader receives it, in the order they are serialised (both variants of `wireMessageSchema` keep
+ * The fields of a message as one reader receives it, in the order they are serialised (all variants of `wireMessageSchema` keep
  * this order: a one-file message's bytes are those from before albums).
  */
 const wireShape = {
@@ -621,6 +625,11 @@ const wireShape = {
   /** `null` for system notices. */
   senderId: z.string().nullable(),
   kind: z.enum(["text", "file", "system"]),
+  card: z.object({
+    question: z.string(), options: z.array(z.string()), askedId: z.string(), asked: z.string(), maker: z.string(),
+    selected: z.number().nullable(), closesAt: z.string(), closed: z.enum(["answered", "time", "gone", "moved_on"]).nullable(),
+  }).optional(),
+  tap: z.never().optional(),
   /**
    * Message text; for system notices the server-rendered sentence. For an album: `albumText` — the caption, then the hint for a
    * reader that knows only `attachment` (a reader that knows albums shows `caption`, never this).
@@ -856,8 +865,15 @@ const wireShape = {
   createdAt: z.string(),
 };
 
-/** Every message but an album: a text, a notice, a one-file message. No `attachments`, no `caption`. */
+/** A text, a notice or a one-file message. No `attachments`, no `caption`. */
 const wireOneSchema = z.object(wireShape);
+// Keep a tap out of the text channel on the wire as well as in storage.
+const wireTapSchema = z.object({
+  ...wireShape,
+  kind: z.literal("tap"),
+  text: z.never().optional(),
+  tap: z.object({ card: z.number(), option: z.number(), label: z.string(), preview: z.string() }).optional(),
+});
 
 /**
  * An album as one reader receives it (design 2026-12-01 §4.4): a file message whose `attachments` (2 to `ATTACHMENTS_MAX`, the
@@ -891,7 +907,7 @@ export const wireAlbumSchema = z
  * A message as one reader receives it: an album (`wireAlbumSchema`) or anything else (`attachments` and `caption` absent). Build
  * it with `toWireFor` (src/messages/read.ts).
  */
-export const wireMessageSchema = z.union([wireOneSchema, wireAlbumSchema]);
+export const wireMessageSchema = z.union([wireOneSchema, wireAlbumSchema, wireTapSchema]);
 
 /**
  * An album as built for one reader: `wireAlbumSchema`'s fields, `attachments` 2 to 10 BY TYPE (`AlbumFiles`; the schema's
@@ -899,5 +915,5 @@ export const wireMessageSchema = z.union([wireOneSchema, wireAlbumSchema]);
  * `albumText(caption, n)` is checked at run time only, by the schema when the response is serialised.
  */
 export type WireAlbum = Omit<z.infer<typeof wireAlbumSchema>, "attachments"> & { attachments: AlbumFiles };
-/** A message as one reader receives it: one of `wireMessageSchema`'s two variants, an album typed as `WireAlbum`. */
-export type WireMessage = z.infer<typeof wireOneSchema> | WireAlbum;
+/** A message as one reader receives it: one of `wireMessageSchema`'s three variants, an album typed as `WireAlbum`. */
+export type WireMessage = z.infer<typeof wireOneSchema> | WireAlbum | z.infer<typeof wireTapSchema>;

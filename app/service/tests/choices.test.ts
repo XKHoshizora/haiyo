@@ -1,0 +1,337 @@
+import { afterEach, expect, it } from "vitest";
+import { ownerCallOf, ownerWroteACall } from "../src/agents/runs.ts";
+import { ownerTypedCall } from "../src/agents/timers/store.ts";
+import { isOwnerMessage, ownersOwnWords } from "../src/agents/external/authority.ts";
+import { judgeable } from "../src/agents/proactive/candidates.ts";
+import { NOTHING } from "../src/agents/runtime/port.ts";
+import { choiceInput } from "../src/messages/choices.ts";
+import { messageAlert } from "../src/push/alert.ts";
+import { messageLine } from "../src/push/preview.ts";
+import { createToolbox } from "../src/agents/tools/index.ts";
+import { RunRefs } from "../src/agents/tools/refs.ts";
+import { searchMessages } from "../src/agents/tools/search.ts";
+import { WEB_QUERY_PRIVATE } from "../src/agents/tools/web/tool.ts";
+import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
+import { latestRunId, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
+import { closeAllSockets, connect } from "./helpers/ws.ts";
+import { useApp } from "./helpers/harness.ts";
+import { scriptedGateway } from "./helpers/models.ts";
+
+const gateway = scriptedGateway();
+const { app, db } = useApp({ env: { ...SITE_ENV, CHAT_CHOICES: "on" }, models: gateway, agentWorker: false, tools: true });
+afterEach(closeAllSockets);
+const input = { question: "样式？", options: ["典雅", "素朴"] };
+const tool = { name: "offer_choices", input };
+let id = 0;
+const path = (room: string) => "/api/conversations/" + room + "/messages";
+const tap = (who: Actor, room: string, seq: number, option = 0, clientTxn = "tap" + ++id) =>
+  api(app, who, "POST", path(room) + "/" + seq + "/card", { option, clientTxn });
+const say = async (who: Actor, room: string, text: string, replyToSeq?: number) => {
+  const r = await api(app, who, "POST", path(room), { text, clientTxn: "say" + ++id, replyToSeq });
+  expect(r.status).toBe(201);
+  return r.json.message;
+};
+const read = async (who: Actor, room: string, seq: number) => (await api(app, who, "GET", path(room) + "/" + seq)).json.message;
+const run = async () => { expect(await app.agentWorker.runOnce()).toBe(true); };
+async function offer(shared = false) {
+  const owner = await signUp(app, "host");
+  const agent = await mustCreateAgent(app, owner, { handle: "host_bot", name: "向导", model: { source: "site", id: "fast" } });
+  const who = shared ? await signUp(app, "guest") : owner;
+  const room: string = shared ? await group(app, owner, "出游", [who, await signUp(app, "third")]) : agent.conversationId;
+  if (shared) expect((await api(app, owner, "POST", "/api/conversations/" + room + "/members", { principalId: agent.id })).status).toBe(201);
+  const m = await say(who, room, shared ? "@host_bot 选风格" : "帮我画张卡片");
+  gateway.callTools([tool], { text: "先看看。" }).reply("你喜欢哪种？");
+  await run();
+  const seq = m.seq + 2;
+  expect((await read(who, room, seq - 1)).card).toBeUndefined();
+  const message = await read(who, room, seq);
+  expect(message.card).toMatchObject({ ...input, askedId: who.id, closed: null });
+  expect(message.text === "你喜欢哪种？").toBe(true);
+  return { owner, agent, who, room, seq, m };
+}
+
+it("checks the whole offer before accepting any labels", () => {
+  expect(choiceInput.safeParse(input).success).toBe(true);
+  for (const options of [[], ["一"], ["Ａ", "A"], ["甲", "甲 "], ["a","b","c","d","e"],
+    ...["", "x".repeat(13), "a\nb", "@人", "＠x", "x.com", "https://a", "〔m1〕", "\u202e", "a\u2067b"].map(s => ["一", s])]) {
+    expect(choiceInput.safeParse({ ...input, options }).success).toBe(false);
+  }
+  for (const question of ["", "x".repeat(41), "a\nb", "@人"]) expect(choiceInput.safeParse({ ...input, question }).success).toBe(false);
+});
+
+it("a tap is textless, quotes its question and continues exactly M in one reply, including a chained offer", async () => {
+  const { owner, room, seq, m } = await offer();
+  expect((await api(app, owner, "GET", "/api/site")).json.minWebBuild).toBe(3);
+  const r = await tap(owner, room, seq, 1, "once");
+  expect(r.status).toBe(201);
+  expect(r.json.message).not.toHaveProperty("text");
+  expect(r.json.message).toMatchObject({ kind: "tap", senderId: owner.id, tap: { option: 1, label: "素朴" }, replyTo: { seq, text: input.question } });
+  expect((await tap(owner, room, seq, 1, "once")).status).toBe(200);
+  expect((await tap(owner, room, seq, 0, "once")).status).toBe(409);
+  expect((await tap(owner, room, seq, 0)).status).toBe(409);
+  expect((await db.query("select body from messages where kind = 'tap'")).rows).toEqual([{ body: { card: seq, option: 1 } }]);
+  const runId = await latestRunId(db, room);
+  gateway.callTools([tool]).reply("再选一次？");
+  await run();
+  expect(await ownerWroteACall(db, runId)).toBe(false);
+  expect(await ownerCallOf(db, runId)).toBeNull();
+  expect(await ownerTypedCall(db, runId)).toBeNull();
+  expect(gateway.calls.at(-2)?.tools?.some(t => ["timer", "my_activity", "ask_agent"].includes(t.name))).toBe(false);
+  expect((await read(owner, room, seq)).card).toMatchObject({ selected: 1, closed: "answered" });
+  const turns = gateway.calls.at(-2)!.messages;
+  expect(turns.some(t => t.role === "user" && JSON.stringify(t).includes("点了选项"))).toBe(true);
+  expect(turns.some(t => t.role === "assistant" && JSON.stringify(t).includes("系统记录"))).toBe(false);
+  expect((await db.query("select distinct (body->'card'->>'sourceSeq')::int as n from messages where body->'card' ? 'sourceSeq'")).rows).toEqual([{ n: m.seq }]);
+  expect((await read(owner, room, seq + 2)).card.askedId).toBe(owner.id);
+});
+
+it("only the person answered may tap in a group and concurrent picks make just one ordinary call", async () => {
+  const { room, seq, owner, who, agent } = await offer(true);
+  expect((await tap(owner, room, seq)).status).toBe(409);
+  await db.query("update conversations set agents_halted_seq = seq where id = $1", [room]);
+  const both = await Promise.all([tap(who, room, seq), tap(who, room, seq, 1)]);
+  expect(both.map(r => r.status).sort()).toEqual([201,409]);
+  const alert = await messageAlert(db, app.deps.config, owner.id, room, seq + 1, "full");
+  expect(alert?.body.includes("：[选项] ")).toBe(true);
+  const runId = await latestRunId(db, room, agent.id);
+  expect((await db.query("select caller_id,lane from agent_runs where id=$1", [runId])).rows[0]).toEqual({ caller_id: who.id, lane: "others" });
+  gateway.reply("收到");
+  await run();
+  expect(await ownerWroteACall(db, runId)).toBe(false);
+  expect(gateway.calls.at(-1)!.messages.some(t => t.role === "user" && JSON.stringify(t).includes("点了选项"))).toBe(true);
+});
+
+it("typing instead closes the card with the next reply", async () => {
+  const { room, seq, owner } = await offer();
+  await say(owner, room, "换一个");
+  gateway.reply("好");
+  await run();
+  expect((await read(owner, room, seq)).card.closed).toBe("moved_on");
+  expect((await tap(owner, room, seq)).status).toBe(409);
+});
+
+it("newer unaddressed words invalidate every continuation without lending their own authority", async () => {
+  const { room, seq, owner, agent } = await offer();
+  await db.query("update agents set reply_mode = 'mention' where principal_id=$1", [agent.id]);
+  await say(owner, room, "不用了");
+  expect((await tap(owner, room, seq)).status).toBe(201);
+  const runId = await latestRunId(db, room);
+  gateway.reply("收到");
+  await run();
+  expect(await ownerWroteACall(db, runId)).toBe(false);
+  expect(await ownerCallOf(db, runId)).toBeNull();
+  expect(await ownerTypedCall(db, runId)).toBeNull();
+  const offered = gateway.calls.at(-1)!.tools?.map(t => t.name);
+  expect(offered).not.toContain("my_activity");
+  expect(offered).not.toContain("ask_agent");
+});
+
+it("the label is plain in a push and quote, searchable with the question only here", async () => {
+  const { room, seq, owner } = await offer();
+  const r = await tap(owner, room, seq);
+  const line = messageLine(r.json.message, { fromAgent: false, known: () => null });
+  expect(line.text).toBe("[选项] 典雅");
+  expect((await say(owner, room, "好", seq + 1)).replyTo.text).toBe(line.text);
+  const search = "/search?q=" + encodeURIComponent("典雅");
+  const local = await api(app, owner, "GET", "/api/conversations/" + room + search);
+  expect(local.json.messages.map((x: {seq: number}) => x.seq)).toEqual([seq + 1, seq]);
+  expect((await api(app, owner, "GET", "/api" + search)).json.messages).toHaveLength(0);
+  const across = await api(app, owner, "GET", "/api/search?q=" + encodeURIComponent("你喜欢"));
+  expect(across.json.messages[0].card).toBeUndefined();
+});
+
+it("the next reply sees an expired unanswered card as a dated input fact", async () => {
+  const { room, owner } = await offer();
+  await db.query("update message_cards set closes_at=now()-interval '1 second'");
+  await say(owner, room, "还有别的吗");
+  gateway.reply("有");
+  await run();
+  const history = gateway.calls.at(-1)!.messages;
+  expect(history.some(m => m.role === "user" && JSON.stringify(m).includes("已过期") && JSON.stringify(m).includes("closedAt"))).toBe(true);
+});
+
+it("an expired or removed question cannot be answered", async () => {
+  const { room, seq, owner } = await offer();
+  await db.query("update message_cards set closes_at=now()-interval '1 second'");
+  expect((await tap(owner, room, seq)).status).toBe(409);
+  await db.query("update messages set removed_at=now(), body=jsonb_build_object('removed',true) where conversation_id=$1 and seq=$2", [room,seq]);
+  expect((await db.query("select 1 from message_cards")).rowCount).toBe(0);
+  expect((await tap(owner, room, seq)).status).toBe(409);
+});
+
+it("an unprompted, social, timed or errand turn never offers buttons", async () => {
+  const box = createToolbox({ ...app.deps, log: app.log });
+  const ticket = { id: "run", agentId: "agent", ownerId: "owner", conversationId: "room" };
+  for (const where of [{ place: "own" }, { place: "group" }, { place: "social", choices: true },
+    { place: "own", choices: true, timed: true }, { place: "own", choices: true, errand: "opening" },
+    { place: "group", choices: true, errand: "answer" }, { place: "group", choices: true, errand: "step" }] as const) {
+    expect(box.offer(ticket, where).tools.some(t => t.name === tool.name)).toBe(false);
+  }
+});
+
+it("a second offer leaves the first question intact and is answered in the loop", async () => {
+  const { owner, room } = await offer();
+  const next = await say(owner, room, "再问我");
+  gateway.callTools([tool, { name: tool.name, input: { ...input, options: ["小", "大"] } }]).reply("选哪一个？");
+  await run();
+  expect((await read(owner, room, next.seq + 1)).card.options).toEqual(input.options);
+  expect(JSON.stringify(gateway.calls.at(-1)?.steps).includes("already_offered")).toBe(true);
+});
+
+it("an owner retry cannot spend the same tap a second time", async () => {
+  const { owner, room, seq } = await offer();
+  await tap(owner, room, seq);
+  gateway.fail("provider_unavailable", { status: 502 });
+  await run();
+  const runId = await latestRunId(db, room);
+  expect(await ownerWroteACall(db, runId)).toBe(false);
+  expect((await api(app, owner, "POST", "/api/conversations/" + room + "/runs/retry", { runId })).status).toBe(201);
+  gateway.reply("好");
+  await run();
+  const retry = await latestRunId(db, room);
+  expect(retry).not.toBe(runId);
+  expect(await ownerCallOf(db, retry)).toBeNull();
+  expect(gateway.calls.at(-1)?.tools?.some(t => ["my_activity", "offer_choices", "ask_agent"].includes(t.name))).toBe(false);
+});
+
+it("the web exception is M alone and a tap never starts an errand", async () => {
+  const { owner, agent, room, seq, m } = await offer();
+  await tap(owner, room, seq);
+  gateway.reply("好");
+  await run();
+  const runId = await latestRunId(db, room);
+  const box = createToolbox({ ...app.deps, log: app.log, webEngine: { name: "fake", searchWeb: async () => { throw new Error("unexpected search"); } } });
+  const newer = "查查天气预报";
+  const check = async (query: string) => box.run({
+    id: runId, agentId: agent.id, conversationId: room, ownerId: owner.id, place: "own", refs: new RunRefs({}, true), heardTo: seq + 2, mark: null,
+    ownerSeq: m.seq, ownerAsked: true, shown: [m.text, newer], holdSearch: async () => "checked",
+  }, { id: "one", name: "search_web", input: { query } }, new AbortController().signal);
+  expect((await check(m.text)).output).toEqual({ error: "checked" });
+  expect((await check(newer)).output).toEqual({ error: WEB_QUERY_PRIVATE });
+  expect(await app.deps.errands.ask({ runId, ownerId: owner.id, agentId: agent.id, conversationId: room })).toMatchObject({ state: "not_named" });
+  expect((await db.query("select 1 from errand_instructions")).rowCount).toBe(0);
+});
+
+it("later members cannot read a pre-join question through a tap, its quote or its search hit", async () => {
+  const { owner, who, room, seq, agent } = await offer(true);
+  const late = await signUp(app, "late");
+  await befriend(app, owner, late);
+  expect((await api(app, owner, "POST", "/api/conversations/" + room + "/members", { principalId: late.id })).status).toBe(201);
+  const before = await connect(app, owner);
+  const after = await connect(app, late);
+  const picked = await tap(who, room, seq);
+  expect(picked.status).toBe(201);
+  const answer = await read(late, room, picked.json.message.seq);
+  expect(answer.tap).toBeUndefined();
+  expect(answer.removed).toBeUndefined();
+  await before.waitFor(f => f.type === "message" && f.message?.seq === seq && f.message.card?.selected === 0 && f.cardUpdate === true);
+  const quote = await say(owner, room, "好", picked.json.message.seq);
+  await after.waitFor(f => f.type === "message" && f.message?.seq === quote.seq);
+  expect(after.events.some(f => f.type === "message" && f.message?.seq === seq)).toBe(false);
+  expect((await read(late, room, quote.seq)).replyTo.visible).toBe(false);
+  const page = await api(app, late, "GET", "/api/conversations/" + room + "/search?q=" + encodeURIComponent("典雅"));
+  expect(page.json.messages).toHaveLength(0);
+  const id = await latestRunId(db, room);
+  const look = async (where: string) => searchMessages({ ...app.deps, log: app.log }, {
+    id, agentId: agent.id, conversationId: where, ownerId: owner.id, place: where === room ? "group" : "own",
+    refs: new RunRefs(), heardTo: quote.seq, mark: null,
+  }, { query: "素朴" }, new AbortController().signal);
+  expect((await look(room)).found?.length).toBe(1);
+  expect((await look(agent.conversationId)).found).toBeUndefined();
+});
+
+it("an Agent leaving a group disables its open question", async () => {
+  const { who, agent, room, seq } = await offer(true);
+  await db.query("update memberships set left_seq=$3 where conversation_id=$1 and principal_id=$2", [room, agent.id, seq]);
+  expect((await read(who, room, seq)).card.closed).toBe("gone");
+  expect((await tap(who, room, seq)).status).toBe(409);
+});
+
+it("only a session can submit one of the offered indexes, with no extra fields", async () => {
+  const { owner, room, seq } = await offer();
+  const url = path(room) + "/" + seq + "/card";
+  expect((await api(app, null, "POST", url, { clientTxn: "a", option: 0 })).status).toBe(401);
+  expect((await api(app, owner, "POST", url, { clientTxn: "b", option: 1, text: "x" })).status).toBe(400);
+  expect((await tap(owner, room, seq, -1)).status).toBe(400);
+  expect((await tap(owner, room, seq, 2)).status).toBe(409);
+  await db.query("update principals set deletion_requested_at=now() where id=$1", [owner.id]);
+  expect((await tap(owner, room, seq)).status).toBeGreaterThanOrEqual(400);
+  expect((await db.query("select 1 from messages where kind='tap'")).rowCount).toBe(0);
+});
+
+it("the database will not accept text on a tap even from another writer", async () => {
+  const { room, seq, owner } = await offer();
+  await tap(owner, room, seq);
+  await expect(db.query("update messages set body=body || jsonb_build_object('text','x') where kind='tap'")).rejects.toMatchObject({ code: "23514" });
+});
+
+it("human identity without typed evidence cannot release an external owner-only reply", () => {
+  const caller = { id: "p", lane: "own" } as const;
+  expect(isOwnerMessage({ by: caller, triggeredBy: "human", typed: false }, "p")).toBe(false);
+  expect(ownersOwnWords({ caller, via: "human", typed: false, kind: "owner_message", authorisedBy: "p", seq: 1, rev: null, errand: null }, "p")).toBe(false);
+});
+
+it("a tap for a busy Agent cannot invite another Agent to answer", async () => {
+  const { owner, who, room, seq, agent } = await offer(true);
+  const other = await mustCreateAgent(app, owner, { handle: "second_bot", model: { source: "site", id: "fast" } });
+  expect((await api(app, owner, "POST", "/api/conversations/" + room + "/members", { principalId: other.id })).status).toBe(201);
+  await say(owner, room, "@host_bot 下一步");
+  const ticket = (await app.agentPort.claimNext())!;
+  const picked = await tap(who, room, seq);
+  expect(picked.status).toBe(201);
+  expect((await db.query("select agent_id from deferred_calls where conversation_id=$1", [room])).rows).toEqual([{ agent_id: agent.id }]);
+  const invited = await judgeable(db, room, picked.json.message.seq);
+  await app.agentPort.finish(ticket, { status: "done" }, null, NOTHING);
+  expect(invited).toBeNull();
+});
+
+it("a run cannot see the answer to a card beyond its history cutoff", async () => {
+  const { owner, room, seq } = await offer();
+  await say(owner, room, "下一步");
+  const ticket = (await app.agentPort.claimNext())!;
+  expect((await tap(owner, room, seq)).status).toBe(201);
+  const begun = await app.agentPort.begin(ticket);
+  await app.agentPort.finish(ticket, { status: "done" }, null, NOTHING);
+  expect("call" in begun).toBe(true);
+  const history = "call" in begun ? JSON.stringify(begun.call.messages) : "";
+  expect(history.includes("给出的选项")).toBe(true);
+  expect(history.includes("answered")).toBe(false);
+});
+
+it.each([false, true])("turning off choices cancels a queued tap quietly, including an owner retry (%s)", async retry => {
+  const { room, owner, seq } = await offer();
+  await tap(owner, room, seq);
+  if (retry) {
+    gateway.fail("provider_unavailable", { status: 502 });
+    await run();
+    const runId = await latestRunId(db, room);
+    expect((await api(app, owner, "POST", "/api/conversations/" + room + "/runs/retry", { runId })).status).toBe(201);
+  }
+  const id = await latestRunId(db, room);
+  const before = gateway.calls.length;
+  app.deps.config.chatChoices = "off";
+  try {
+    await run();
+  } finally {
+    app.deps.config.chatChoices = "on";
+  }
+  expect(gateway.calls.length).toBe(before);
+  expect((await db.query("select status,error,admitted_at from agent_runs where id=$1", [id])).rows[0])
+    .toEqual({ status: "cancelled", error: null, admitted_at: null });
+});
+
+it.each([true, false])("typed calls keep their ordinary tools when folded with a tap (tap first %s)", async tapFirst => {
+  const { room, owner, seq } = await offer();
+  if (tapFirst) await tap(owner, room, seq);
+  const typed = await say(owner, room, "换一种");
+  if (!tapFirst) await tap(owner, room, seq);
+  const id = await latestRunId(db, room);
+  gateway.callTools([tool]).reply("好");
+  await run();
+  expect(await ownerCallOf(db, id)).toMatchObject({ seq: typed.seq });
+  expect(await ownerTypedCall(db, id)).toMatchObject({ seq: typed.seq });
+  expect(gateway.calls.at(-2)?.tools?.some(t => t.name === "my_activity")).toBe(true);
+  expect(gateway.calls.at(-2)?.tools?.some(t => t.name === "offer_choices")).toBe(true);
+  const latest = await db.query("select source_seq::int as seq from message_cards where conversation_id=$1 and closed_at is null", [room]);
+  expect(latest.rows).toEqual([{ seq: typed.seq }]);
+});

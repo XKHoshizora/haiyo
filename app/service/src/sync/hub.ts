@@ -64,7 +64,7 @@ export const CLOSE_CODES = {
 type GistActivity = { activity: "gist" | null; gistAt: number | null };
 
 export type PushEvent =
-  | { type: "message"; message: WireMessage }
+  | { type: "message"; message: WireMessage; cardUpdate?: true }
   | { type: "conversation"; id: string }
   | { type: "gone"; id: string }
   | { type: "social" }
@@ -101,6 +101,7 @@ export interface Connection {
 
 /** One unit of delivery work for a conversation; a conversation's tasks run strictly one after another. */
 type Task =
+  | { kind: "choices"; ids: string[] }
   | { kind: "messages"; fromSeq: number; toSeq: number }
   | { kind: "membership"; principalIds: string[] }
   | { kind: "read"; marker: ReadMarker }
@@ -665,6 +666,7 @@ export class Hub {
   private onMessages(messages: StoredMessage[]): void {
     const ranges = new Map<string, { fromSeq: number; toSeq: number }>();
     for (const m of messages) {
+      if (m.changedChoices) this.enqueue(m.conversationId, { kind: "choices", ids: m.changedChoices });
       const r = ranges.get(m.conversationId);
       ranges.set(m.conversationId, { fromSeq: Math.min(r?.fromSeq ?? m.seq, m.seq), toSeq: Math.max(r?.toSeq ?? m.seq, m.seq) });
     }
@@ -735,6 +737,8 @@ export class Hub {
 
   private run(conversationId: string, task: Task): Promise<void> {
     switch (task.kind) {
+      case "choices":
+        return this.pushChoices(conversationId, task.ids);
       case "messages":
         return this.fanOut(conversationId, task.fromSeq, task.toSeq);
       case "membership":
@@ -788,6 +792,20 @@ export class Hub {
     if (!slot) return;
     const { conversationId, agentId, run } = slot;
     this.enqueue(conversationId, { kind: "push", principalId: owner, event: { type: "run", conversationId, agentId, run } });
+  }
+
+  private async pushChoices(conversationId: string, ids: string[]): Promise<void> {
+    const readers = this.connectedAmong(await currentMemberIds(this.deps.db, conversationId));
+    if (!readers.length) return;
+    const { rows } = await this.deps.db.query<MessageRow>(
+      `select ${MESSAGE_COLUMNS} from messages m where m.conversation_id = $1 and m.id = any($2::bigint[])`,
+      [conversationId, ids],
+    );
+    const byReader = await toWireForReaders(this.deps.db, readers, rows.map(toStored), this.deps.config, this.deps.built);
+    // The card loader checked visibility at the question's sequence, including for someone who joined since.
+    for (const [reader, messages] of byReader) {
+      for (const message of messages) if (message.card) this.push(reader, { type: "message", message, cardUpdate: true });
+    }
   }
 
   /**

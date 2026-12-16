@@ -318,6 +318,7 @@ async function look(t: Tx, deps: ToolDeps, scope: RunScope, o: { term: string; f
     answering,
     withoutReports: true,
     ...withoutThreads,
+    choices: deps.config.chatChoices === "on" && scope.place !== "social",
     matched: true,
     limit: SEARCH_RESULTS_MAX + 1,
   });

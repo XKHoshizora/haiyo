@@ -292,6 +292,7 @@ const ERRAND_VERSIONED = new Set(["errand", "errand_received", "errand_vault"]);
  * Without it, by the states' order; a lapsed vault card (`open: false`) stays lapsed.
  */
 export function staleErrandCopy(held, incoming) {
+  if (held?.card?.closed && incoming?.card?.closed === null) return true;
   const was = held?.system;
   const now = incoming?.system;
   if (!was?.card || !now || was.event !== now.event) return false;
@@ -1867,7 +1868,7 @@ function chargedCopy(state, conv, wire) {
   // reader they are for, carrying the whole current `receipts`, `[]` included: external Agents, W1 carried K2.)
   // (A message an operator removed is pushed again to everyone who reads it, `removed`: the copy held loses its words at once.)
   const again =
-    kept?.via !== undefined || REPUBLISHED.has(kept?.system?.event) || Array.isArray(kept?.refused) || Array.isArray(kept?.receipts) || kept?.removed === true;
+    kept?.card !== undefined || kept?.via !== undefined || REPUBLISHED.has(kept?.system?.event) || Array.isArray(kept?.refused) || Array.isArray(kept?.receipts) || kept?.removed === true;
   return again ? applyMessageUpdate(state, kept) : state;
 }
 
@@ -1896,16 +1897,26 @@ export function applyMessageUpdate(state, wire) {
  */
 export function applyRemoved(state, conversationId, seq) {
   if (!state.conversations[conversationId] || !Number.isSafeInteger(seq)) return state;
+  const hidden = new Set([seq]);
+  const withdrawn = new Set();
+  for (const item of [...(state.messages[conversationId] ?? []), ...(state.windows?.[conversationId]?.messages ?? [])]) {
+    if (item.tap?.card === seq) hidden.add(item.seq);
+    if (item.seq === seq && item.tap) withdrawn.add(item.tap.card);
+  }
   const strip = (list) => {
     let changed = false;
     const next = list.map((m) => {
-      if (m.seq === seq && !m.removed) {
+      if (hidden.has(m.seq) && !m.removed) {
         changed = true;
         return { conversationId: m.conversationId, seq: m.seq, senderId: m.senderId, kind: m.kind === "system" ? "system" : "text", text: "", createdAt: m.createdAt, removed: true };
       }
-      if (m.replyTo?.seq === seq && m.replyTo.visible) {
+      if (m.card && withdrawn.has(m.seq)) {
         changed = true;
-        return { ...m, replyTo: { seq, visible: false } };
+        m = { ...m, card: { ...m.card, selected: null, closed: "answered" } };
+      }
+      if (m.replyTo?.visible && hidden.has(m.replyTo.seq)) {
+        changed = true;
+        return { ...m, replyTo: { seq: m.replyTo.seq, visible: false } };
       }
       return m;
     });

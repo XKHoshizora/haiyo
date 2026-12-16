@@ -532,6 +532,7 @@ interface AskingRun {
   caller_id: string | null;
   lane: string;
   call_seqs: string[];
+  typed: string[];
   own: boolean;
 }
 
@@ -587,6 +588,8 @@ export function createAskTool(deps: AskToolDeps): AskTool {
   return async (run) => {
     const found = await deps.db.query<AskingRun>(
       `select r.conversation_id, r.agent_id, r.owner_id, r.caller_id, r.lane, r.call_seqs::text[] as call_seqs,
+              array(select m.seq::text from messages m where m.conversation_id = r.conversation_id and m.seq = any(r.call_seqs)
+                    and m.sender_id = r.owner_id and m.kind in ('text', 'file') order by m.seq) as typed,
               exists (select 1 from agent_conversations ac where ac.agent_id = r.agent_id and ac.conversation_id = r.conversation_id) as own
          from agent_runs r where r.id = $1 and r.purpose = 'reply'`,
       [run.runId],
@@ -604,7 +607,9 @@ export function createAskTool(deps: AskToolDeps): AskTool {
     ) {
       throw new Error("errands: not an asking run");
     }
-    const { reason, ...answer } = await decideOnce(deps, run, r.call_seqs.map(Number));
+    const seqs = r.typed.map(Number);
+    if (!seqs.length) return { state: "not_named" };
+    const { reason, ...answer } = await decideOnce(deps, run, seqs);
     deps.log.info({ metric: "errand_gate", state: answer.state, ...(reason ? { reason } : {}) }, "an errand was asked for");
     // An errand asked of a person (person.ts): counted, with how many Agents of the friend were listed — no name, no text.
     if (answer.state === "person") deps.log.info({ metric: "errand_ask_person", listed: answer.handles?.length ?? 0 }, "an errand was asked of a person");

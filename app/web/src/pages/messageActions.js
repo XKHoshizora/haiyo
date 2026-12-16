@@ -143,4 +143,4 @@ const REPORTABLE = new Set(["text", "image", "file", "album"]);
  * Agent's conversation, where nobody else writes.
  */
 export const canReport = (state, msg, conv) =>
-  Boolean(conv?.id) && conv.type !== "agent" && REPORTABLE.has(msg.kind) && Number.isSafeInteger(msg.seq) && !msg.removed && typeof msg.from === "string" && msg.from !== ME && !isMyAgent(state, msg.from);
+  Boolean(conv?.id) && conv.type !== "agent" && REPORTABLE.has(msg.kind) && msg.tap === undefined && Number.isSafeInteger(msg.seq) && !msg.removed && typeof msg.from === "string" && msg.from !== ME && !isMyAgent(state, msg.from);

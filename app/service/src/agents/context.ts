@@ -43,6 +43,7 @@ import { XLSX_MIME } from "../attachments/making/table.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { GENERATE_IMAGE } from "./tools/image-words.ts";
 import { withoutLinksAndCalls } from "../errands/text.ts";
+import { cardsFor, cardText } from "../messages/choices.ts";
 import { siteDateTime } from "./tools/clock.ts";
 import { saidShown, timedHistory, timedOf } from "./timers/words.ts";
 import { hasVisibleText } from "../schemas.ts";
@@ -106,6 +107,7 @@ export class SummaryReadFailed extends Error {}
  * group (`group`), whoever called it there.
  */
 export interface ContextRun {
+  choices?: boolean;
   /** Only the locked run knows that this is an ordinary call from the owner in their own chat. */
   ownerTurn?: true;
   /**
@@ -492,14 +494,14 @@ export async function causeLine(q: Queryable, conversationId: string, seqs: numb
  * Never an errand's report (`notReport`: a report is inert, and no run reads it as what it is asked). What it was asked is
  * answered, whoever spoke since. None: nothing is left to answer.
  */
-export async function callsSeen(q: Queryable, agentId: string, runId: string, line: number): Promise<number[]> {
+export async function callsSeen(q: Queryable, agentId: string, runId: string, line: number, choices = false): Promise<number[]> {
   const { rows } = await q.query<{ seq: string }>(
     `select m.seq::text as seq
        from agent_runs r
        join messages m on m.conversation_id = r.conversation_id
         and m.seq = any(case when ${originOnlySql("r")} then array[r.origin_seq] else coalesce(r.call_seqs, array[r.covers_seq]) end)
        ${VISIBLE_JOIN}
-      where r.id = $2 and m.kind in ('text', 'file') and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notReport("m")}
+      where r.id = $2 and m.kind in ('text', 'file'${choices ? ", 'tap'" : ""}) and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notReport("m")}
         and (m.seq > $3 or coalesce(m.body ->> 'text', '') <> '')
       order by m.seq`,
     [agentId, runId, line],
@@ -578,6 +580,7 @@ interface Loaded {
 }
 
 interface MessageRow {
+  choice_id?: string;
   earlier: boolean | null;
   seq: string;
   sender_id: string;
@@ -852,11 +855,11 @@ async function loadPage(
     `select p.*,
             case when $8::boolean and count(*) over () = $7 and p.seq::bigint = min(p.seq::bigint) over () then exists (
               select 1 from messages m ${VISIBLE_JOIN}
-               where m.conversation_id = $2 and m.seq > $3 and m.seq < p.seq::bigint and m.kind in ('text', 'file')
+               where m.conversation_id = $2 and m.seq > $3 and m.seq < p.seq::bigint and m.kind in ('text', 'file'${run.choices ? ", 'tap'" : ""})
                  and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notReport("m")}
             ) end as earlier,
             case when $13::boolean and count(*) over () = $7 and p.seq::bigint = min(p.seq::bigint) over () then (${unreadSql("p.seq::bigint")}) end as unread
-       from (select m.seq::text as seq, m.sender_id, sp.display_name as sender_name, ${handleOf("sp")} as sender_handle, sp.kind as sender_kind,
+       from (select ${run.choices ? "case when m.body ? 'card' then m.id end as choice_id, " : ""}m.seq::text as seq, m.sender_id, sp.display_name as sender_name, ${handleOf("sp")} as sender_handle, sp.kind as sender_kind,
             $8::boolean and exists (select 1 from memberships sm
                                      where sm.conversation_id = m.conversation_id and sm.principal_id = m.sender_id and ${inGroupNow("sm")}) as sender_present,
             m.body ->> 'text' as text, ${attachmentsSql("m")} as attachments,
@@ -878,7 +881,7 @@ async function loadPage(
        left join agent_runs r on m.sender_id = $1 and ${postingRun("m", "r")}
        left join persona_proposals pp on pp.message_id = m.id and pp.agent_id = $1 and m.sender_id = $1 and not $8::boolean
       where m.conversation_id = $2 and ($4::bigint is null or m.seq < $4::bigint)
-        and m.kind in ('text', 'file') and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notReport("m")}${notThread(run, "m")}
+        and m.kind in ('text', 'file'${run.choices ? ", 'tap'" : ""}) and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notReport("m")}${notThread(run, "m")}
         and ((m.seq > $3 and (coalesce(r.covers_seq, m.seq) > $3 or r.greets is true)) or m.seq = any($9::bigint[]))
         and (m.sender_id = $6 or ($8::boolean and m.sender_id <> $1) or coalesce(r.covers_seq, m.seq) <= $5)
         and ($10::bigint is null or m.seq <= $10::bigint or (m.sender_id = $1 and r.covers_seq is not null and r.covers_seq <= $10::bigint))
@@ -929,14 +932,19 @@ async function loadPage(
   /** A quoted file message's own attachments' ids (`ownFilesSql`): only those get a number. */
   const quotedOwn = new Map<number, ReadonlySet<string>>();
   if (quotedSeqs.length > 0) {
-    const quoted = await q.query<{ seq: string; text: string | null; attachments: AttachmentRef[]; own_files: string[] | null }>(
-      `select m.seq::text as seq, m.body ->> 'text' as text, ${attachmentsSql("m")} as attachments,
+    const quoted = await q.query<{ tap_id?: string; seq: string; text: string | null; attachments: AttachmentRef[]; own_files: string[] | null }>(
+      `select ${run.choices ? "case when m.kind = 'tap' then m.id end as tap_id, " : ""}m.seq::text as seq, m.body ->> 'text' as text, ${attachmentsSql("m")} as attachments,
               case when $5::boolean and m.kind = 'file' then ${ownFilesSql("m")} end as own_files
          from messages m ${VISIBLE_JOIN}
         where m.conversation_id = $2 and m.seq = any($3::bigint[]) and m.seq > $4 and ${notReport("m")}${notThread(run, "m")}`,
       [run.agentId, run.conversationId, quotedSeqs, run.group?.after ?? 0, run.refs !== undefined],
     );
+    const taps = await cardsFor(q, [run.agentId], quoted.rows.flatMap(r => r.tap_id ? [r.tap_id] : []), run.upTo);
     for (const r of quoted.rows) {
+      const source = taps.get(run.agentId + "|" + r.tap_id);
+      if (source && source.selected !== null && Number(source.seq) > (run.group?.after ?? 0)) {
+        quotes.set(Number(r.seq), cardText(source.card.options[source.selected]!));
+      }
       if (r.text) quotes.set(Number(r.seq), r.text);
       if (r.attachments.length > 0) quotedFiles.set(Number(r.seq), r.attachments);
       if (r.own_files !== null) quotedOwn.set(Number(r.seq), new Set(r.own_files));
@@ -969,6 +977,11 @@ async function loadPage(
   // Only an offer of ask_agent may read what the ask did. Other tools from that reply can still return
   // when errands are off, without paying to read an errand's reports or revealing whom it went to.
   const asks = run.replay === undefined || !run.replay.tools.has(ASK_AGENT) ? new Map<string, AskRow>() : await askFacts(q, run, rows);
+  const cards = await cardsFor(q, [run.agentId], rows.flatMap(r => r.choice_id ? [r.choice_id] : []), run.upTo);
+  const stamp = (at: Date) => {
+    const { date, time } = siteDateTime(at, run.timeZone ?? "UTC");
+    return date.slice(5) + " " + time;
+  };
   const loaded = rows.flatMap((r): Loaded[] => {
     const role = r.sender_id === run.agentId ? "assistant" : group || r.sender_id === run.ownerId ? "user" : null;
     if (role === null) return [];
@@ -976,6 +989,10 @@ async function loadPage(
     const quotedText = replyTo === null ? undefined : quotes.get(replyTo);
     const quotedFile = replyTo === null ? undefined : quotedFiles.get(replyTo);
     const seq = Number(r.seq);
+    const source = cards.get(run.agentId + "|" + r.choice_id);
+    const choice = source && Number(source.seq) > (run.group?.after ?? 0) ? source : null;
+    const picked = choice && Number(choice.answer) === seq && choice.selected !== null && choice.answered
+      ? `（系统记录 ${stamp(choice.answered)}，${r.sender_name}点了选项：${choice.card.options[choice.selected]}，回答${choice.maker}的「${choice.card.question}」）` : null;
     const block = role === "assistant" && r.proposal_persona !== null ? renderProposalBlock({ persona: r.proposal_persona, intro: r.proposal_intro, field: r.proposal_field, appellation: r.proposal_appellation, about: r.proposal_about }) : null;
     // An earlier reply with visible text or a picture it drew, in a run that replays: its calls (harness design §3),
     // and an acknowledgement marked as one, so that it heads its answer's turn after the results (runtime/context.ts).
@@ -1020,7 +1037,7 @@ async function loadPage(
             : attachmentLabel(quotedLabels[0] ?? toAttachment(quotedFile[0]!, replyTo, run.conversationId, null)));
       // Old replies may already contain copies. Leave the person's transcript and the words of every other
       // speaker untouched, but do not put the very same examples back in the assistant's voice on the next turn.
-      const words = role === "assistant" ? withoutDeliveryLabels(r.text ?? "") : r.text ?? "";
+      const words = role === "assistant" ? withoutDeliveryLabels(r.text ?? "") : picked ?? r.text ?? "";
       const said = entryText(words, quote, numbered ? quotedLabels.map(attachmentLabel) : []);
       const plain: ContextEntry = {
         role,
@@ -1076,7 +1093,16 @@ async function loadPage(
         : null;
     const quotedNames = quotedFile === undefined ? [] : quotedFile.map((a) => a.name);
     const loadedOne: Loaded = { quote: visible && quoted ? replyTo : null, calls: r.answers === null ? [] : r.calls.map(Number), entry: build(null), build, excerpt, real: false, ask, asked: false, drawing, drawn: false, seq, answers: r.answers === null ? seq : Number(r.answers), reply: r.answers !== null, placed: r.placed, speaker, hidden, ...(quotedNames.length > 0 ? { quotedNames } : {}) };
-    if (role === "user") loadedOne.personSaid = r.text ?? "";
+    if (role === "user" && !picked) loadedOne.personSaid = r.text ?? "";
+    if (choice && Number(choice.seq) === seq) {
+      // Keep the state on the input side even when the maker is this very Agent.
+      const state = { question: choice.card.question, options: choice.card.options, asked: choice.asked, closed: choice.closed,
+        closedAt: choice.closedAt ? stamp(choice.closedAt) : null, selected: choice.selected === null ? null : choice.card.options[choice.selected], closes: stamp(choice.closes) };
+      const text = `（系统记录 ${stamp(choice.at)}，${choice.maker}给出的选项）${JSON.stringify(state)}` +
+        (choice.closed === "time" ? "（系统记录）这些选项没人点，已过期。" : "");
+      const fact: ContextEntry = { role: "user", text, attachments: [], created: true };
+      return [loadedOne, { ...loadedOne, entry: fact, build: () => fact, excerpt: false, ask: false, drawing: false, reply: false, speaker: null, placed: false, hidden: null, quote: null, calls: [] }];
+    }
     // An answer a timer made (agents/timers): the fact it was made from goes before it, in the system's voice, as a greeting's turn does
     // below — the owner asked for this on that day and the time had come, never as if the owner had just written. Once a run: with its
     // final answer (an acknowledgement of the same run is a reply too, so the fact, which is not, still goes before both). The owner's

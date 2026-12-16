@@ -220,7 +220,7 @@ async function freshDatabase() {
  * `1`), and `EXTERNAL` (external Agents: connect.spec.mjs runs with it on and restores `{}`, every other spec with the default, off),
  * and `SITE_MODEL_OFFICE` (agents-table.spec.mjs opts in and restores the default after its tests).
  */
-const ADJUSTABLE = new Set(["AGENT_CHAIN_LIMIT", "MEMORY", "TOOLS", "LEGAL", "SOCIAL", "FRIENDS", "ERRANDS", "ATTACHMENTS_PER_MESSAGE", "SITE_MODEL_OFFICE", "EXTERNAL"]);
+const ADJUSTABLE = new Set(["AGENT_CHAIN_LIMIT", "MEMORY", "TOOLS", "LEGAL", "SOCIAL", "FRIENDS", "ERRANDS", "ATTACHMENTS_PER_MESSAGE", "SITE_MODEL_OFFICE", "CHAT_CHOICES", "EXTERNAL"]);
 
 /**
  * The service process. `start()` spawns it (same environment every time, plus what the last `restart(extra)` set) and

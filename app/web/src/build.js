@@ -3,6 +3,7 @@
  * wrongly. The service says the oldest one it serves (`GET /api/site` `minWebBuild`, when a floor is in force) and an older tab reloads
  * itself (src/staleBuild.js).
  *
+ *  - 3 (2026-12-16): choices under a reply and the textless tap kind.
  *  - 2 (2026-12-07): an Agent's text reply may carry one picture (pictures in chat); the first build that knows this number at all.
  */
-export const WEB_BUILD = 2;
+export const WEB_BUILD = 3;

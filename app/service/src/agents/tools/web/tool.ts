@@ -108,7 +108,7 @@ export function checked(results: readonly WebResult[]): WebResult[] {
 }
 
 /**
- * What the guard reads of the run, as it may read it now: what its owner last typed in its conversation (no later than
+ * What the guard reads of the run: with choices, the exact typed call the owner made or continued. Otherwise what the owner last typed (no later than
  * the run had heard, `RunScope.heardTo`) — only for a reply answering a call the owner wrote themselves (`RunScope.ownerAsked`:
  * their own conversation, their own @ in a group; never someone else's call — not even one the owner's 重试 made theirs, review 5
  * item 7 — a reply nobody asked for or a relay, review M6)
@@ -120,9 +120,9 @@ async function guardReads(db: Db, scope: RunScope): Promise<{ ownerSaid: string 
     scope.ownerAsked === true
       ? await db.query<{ text: string | null }>(
           `select m.body->>'text' as text from messages m
-            where m.conversation_id = $1 and m.sender_id = $2 and m.seq <= $3 and m.kind in ('text', 'file')
+            where m.conversation_id = $1 and m.sender_id = $2 and m.seq ${scope.ownerSeq === undefined ? "<=" : "="} $3 and m.kind in ('text', 'file')
             order by m.seq desc limit 1`,
-          [scope.conversationId, scope.ownerId, scope.heardTo],
+          [scope.conversationId, scope.ownerId, scope.ownerSeq ?? scope.heardTo],
         )
       : { rows: [] };
   // Anywhere but the own conversation (a group, a social conversation) the guard reads the names of everyone there.

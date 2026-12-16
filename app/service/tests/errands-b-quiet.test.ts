@@ -282,6 +282,17 @@ const DISABLE_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: s
   ["then null when e.end_cause = ? then ? when e.end_reason = ? then case", "then null when e.end_reason = ? then case", "B3: a person card's close reads the operator's end (errands/store.ts `personCloseSql`)"],
 ];
 const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
+  // 161. These existing reads distinguish a typed owner message from a textless tap.
+  [shapeOf(`, (select bool_and(m.kind = 'tap') from messages m join principals p on p.id = m.sender_id
+    where m.conversation_id = agent_runs.conversation_id and m.seq = any(coalesce(agent_runs.call_seqs, array[agent_runs.covers_seq]))
+      and p.kind = 'human') as tap_only`), "", "the locked run read identifies tap-only assignments even after rollback"],
+  [shapeOf(`array(select m.seq::text from messages m where m.conversation_id = r.conversation_id and m.seq = any(r.call_seqs)
+    and m.sender_id = r.owner_id and m.kind in ('text', 'file') order by m.seq) as typed,`) + " ", "", "errands read the owner's actual typed calls"],
+  [" and exists(select ? from messages m where m.conversation_id=$2 and m.seq=external_deferred_asks.message_seq and m.kind in (?,?))", "", "deferred external calls require a typed message"],
+  ["c.root_call_id, exists(select ? from messages m where m.conversation_id=c.conversation_id and m.seq=c.seq and m.sender_id=c.caller_id and m.kind in (?,?)) as typed, (select rl.act", "c.root_call_id, (select rl.act", "external waiting checks the original author and kind"],
+  ["and m.sender_id = r.owner_id and m.kind in (?, ?)) as wrote", "and m.sender_id = r.owner_id) as wrote", "web exemption requires a typed call"],
+  ["and m.sender_id = p.owner_id and m.kind in (?,?)) as owners_seqs", "and m.sender_id = p.owner_id) as owners_seqs", "external release checks the message kind"],
+  ["select exists(select ? from messages m where m.conversation_id=k.conversation_id and m.seq=k.seq and m.sender_id=k.caller_id and m.kind in (?,?)) as typed, k.run_id", "select k.run_id", "external retries check the original author and kind"],
   // Timers (agents/timers, design 2026-12-16 step 2): a person's message never folds into a timer's queued reply (runs.ts `pairsOf`), and
   // the page read returns the fact a timer's answer was made from, for the history (agents/context.ts `loadPage`) — a predicate and a
   // column more on statements already made, no statement more, no lock more. (First: the errands entry below expects the foldable's end.)
