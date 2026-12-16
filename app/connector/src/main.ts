@@ -11,6 +11,7 @@ import { defaultRoot, prepareRoot, removeLeftovers, removeRootIfEmpty } from "./
 import { SELF } from "./self.ts";
 import { lazyApiKeys, type ApiKeyStore } from "./apikey.ts";
 import { readHidden, takeApiKey, takeApiKeys, windowKey, type Hidden } from "./secret.ts";
+import { proxyHosts } from "./cli/claude.ts";
 
 /**
  * `haiyo-connect --site <origin> --pair [--key]` (wiring 2026-12-08 §3 "For the owner"): pair this computer (the page's code asked at a
@@ -383,6 +384,12 @@ export const ON_LINE = {
   keyRefusedKept: (v: Vendor) =>
     `${v.name} 没有接受这个窗口里的 API key（可能填错了，或额度用完了），别人找你的 Agent 会先变成给你的留言。这台电脑上保存的这个 key 没能删除（系统钥匙串可能锁着）。要换 key：在这个窗口里按 Ctrl+C 停下，把那一行里的 --key 换成 --forget-key 运行一次，再运行带 --key 的那一行，粘贴新的 key。`,
   stopped: "已停止，你的 Agent 现在不在线。",
+  /**
+   * (2026-12-16, the ruling on keeping the proxy) The products go out through the proxy this window names: said once, at the start, by its
+   * host and port alone (cli/claude.ts `proxyHosts`) — never a user name or password its address may carry.
+   */
+  proxy: (products: string, hosts: readonly string[]) =>
+    `${products} 会通过这个窗口设置的代理${hosts.length > 0 ? ` ${hosts.join("、")} ` : ""}连接自己的服务。`,
   /** A run found the product not logged in (or its login expired): `line` — this connector's own login line — for one with a login of its own. */
   notLoggedIn: (product: string, process: string, line: string | null) =>
     line === null
@@ -536,6 +543,10 @@ export function connectForReal(
         const product = s.binary === null ? missingProduct() : bounded(s.record, s.record.build({ binary: s.binary, root, site, model: s.model, apiKey: key }));
         instances.set(s.record.id, { record: s.record, product, key });
       }
+      // (The ruling on keeping the proxy) Every launch goes out through the window's proxy, if it names one: said once, by host alone.
+      const found = served.filter((s) => s.binary !== null).map((s) => s.record.name);
+      const proxies = proxyHosts(process.env);
+      if (found.length > 0 && proxies.length > 0) print(ON_LINE.proxy([...new Set(found)].join("、"), proxies.filter((h): h is string => h !== null)));
       // (K7, §5) What becomes of each vendor's key as its own products' runs end.
       const keepers = new Map(
         vendorsOf(served.map((s) => s.record)).map((v) => [v.id, keyKeeper({ site, apiKeys, vendor: v, key: held[v.id]?.key ?? null, from: held[v.id]?.from ?? null, print })] as const),

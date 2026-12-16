@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { killTree } from "../src/proc.ts";
-import { FIXED_ENV, launchEnv } from "../src/cli/claude.ts";
+import { FIXED_ENV, launchEnv, proxyHosts } from "../src/cli/claude.ts";
 import { ClaudeProduct } from "../src/products/claude.ts";
 import { alive, ENVELOPE_STDIN, envelope, fakeClaude, mcp, removeDir, SITE, tempDir, until, type FakeScenario } from "./helpers.ts";
 
@@ -145,5 +145,20 @@ describe("the way out to the network is the owner's own", () => {
       assert.deepEqual(launchEnv(parent, platform), { ...proxies, ...FIXED_ENV }, platform);
       assert.deepEqual(launchEnv(lower, platform), { ...Object.fromEntries(Object.entries(proxies).map(([k, v]) => [k.toLowerCase(), v])), ...FIXED_ENV }, platform);
     }
+  });
+
+  it("the window can say where that proxy is — its host and port alone, never the name or password its address carries, nor its path; an address it cannot read as such", () => {
+    const parent = {
+      HTTPS_PROXY: "http://someone:s3cret-pass@proxy.corp.example:3128/path?x=1",
+      http_proxy: "127.0.0.1:7890",
+      ALL_PROXY: "socks5://127.0.0.1:7890",
+      NO_PROXY: "localhost",
+      Https_Proxy: "http://[::",
+    };
+    assert.deepEqual(proxyHosts(parent, "win32"), ["proxy.corp.example:3128", "127.0.0.1:7890", null]);
+    // Elsewhere a name counts in either of its usual spellings only (as a launch keeps it).
+    assert.deepEqual(proxyHosts(parent, "linux"), ["proxy.corp.example:3128", "127.0.0.1:7890"]);
+    assert.deepEqual(proxyHosts({ NO_PROXY: "localhost", PATH: "/bin" }, "linux"), []);
+    assert.ok(!JSON.stringify(proxyHosts(parent, "win32")).includes("s3cret") && !JSON.stringify(proxyHosts(parent, "win32")).includes("someone"));
   });
 });

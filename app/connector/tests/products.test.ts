@@ -619,6 +619,26 @@ describe("the window (connectForReal): one instance per product, keys to their o
     assert.equal(await w.close(), 1);
   });
 
+  it("a window that names a proxy says so once at its start — by its host alone, never the name or password in its address; one that names none says nothing of it", async () => {
+    const one = fakeRecord("fake_one", V1);
+    const plan = { site: SITE, keys: [stored(1, "fake_one")], served: [{ record: one.record, binary: { command: "one", args: [] }, model: "one-1" }], held: {} };
+    const before = process.env.HTTPS_PROXY;
+    process.env.HTTPS_PROXY = "http://someone:s3cret-pass@proxy.corp.example:3128";
+    let w: Awaited<ReturnType<typeof window>>;
+    try {
+      w = await window(plan);
+    } finally {
+      if (before === undefined) delete process.env.HTTPS_PROXY;
+      else process.env.HTTPS_PROXY = before;
+    }
+    assert.deepEqual(w.printed.filter((l) => l.includes("代理")), [ON_LINE.proxy("假产品-fake_one", ["proxy.corp.example:3128"])]);
+    assert.ok(w.printed.every((l) => !l.includes("s3cret") && !l.includes("someone")));
+    await w.close();
+    const quiet = await window(plan);
+    assert.deepEqual(quiet.printed.filter((l) => l.includes("代理")), []);
+    await quiet.close();
+  });
+
   it("a key reaches only its vendor's product: the typed key of one vendor is remembered by that vendor's answer alone", async () => {
     const one = fakeRecord("fake_one", V1);
     const two = fakeRecord("fake_two", V2);
