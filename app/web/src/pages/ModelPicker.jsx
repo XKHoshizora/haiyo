@@ -151,7 +151,9 @@ export function modelChoices(state) {
       brand: brandOf(m.id) ?? brandOf(m.label),
       canDraw: m.tools !== false,
       marks,
-      terms: [lower(name), lower(m.id)],
+      terms: [lower(name), lower(m.id), ...(m.vendor ? [lower(m.vendor)] : [])],
+      // Who people's words go to on it (the service's `vendor`): said under its name.
+      processor: m.vendor ?? null,
       paid,
       levels: m.reasoning.length ? m.reasoning : ["none"],
       // The most one reply to someone else can cost at each level it runs (the service's, for the hint under the levels for others).

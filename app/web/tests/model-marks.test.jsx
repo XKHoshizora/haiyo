@@ -245,6 +245,12 @@ describe("the picker's rows (the words under a model's name)", () => {
     expect(marksUnder("qwen-omni-turbo")).toEqual(["看图", "工具", "听语音"]);
   });
 
+  it("a site model says who processes it (the service's vendor), and is found by it", () => {
+    const state = { ...STATE, siteModels: [{ id: "glm", label: "GLM", tier: "free", vision: false, pdf: false, reasoning: [], tools: true, vendor: "Zhipu AI" }], providers: {} };
+    const [choice] = modelChoices(state).site;
+    expect([choice.processor, rowDescription(choice), choice.terms.includes("zhipu ai")]).toEqual(["Zhipu AI", "由 Zhipu AI 处理", true]);
+  });
+
   it("a site model keeps its own boolean tools (the operator's word); audio is the server's answer too", () => {
     const state = { ...STATE, siteModels: [{ id: "omni", label: "Omni", tier: "free", vision: true, pdf: false, reasoning: [], tools: false, audioIn: true, videoOut: true }], providers: {} };
     expect(modelChoices(state).site[0].marks).toEqual(["free", "vision", "audioIn"]);
@@ -272,6 +278,8 @@ describe("the picker's rows (the words under a model's name)", () => {
     expect(pickerPanel().querySelector(".model-legend").textContent).toBe("看图工具");
     expect(rowDescription({ name: "x", marks: ["tools", "vision", "free"] })).toBeUndefined();
     expect(rowDescription({ name: "x", marks: ["vision"], disabled: true, reason: "上下文太小" })).toBe("上下文太小");
+    // A site model says who processes what is said to it.
+    expect(rowDescription({ name: "x", marks: ["free"], processor: "Zhipu AI" })).toBe("由 Zhipu AI 处理");
   });
 
   it("the money only where a site model has a price: a provider's rows never say one", () => {
