@@ -6,7 +6,12 @@ import { ANSWER_FLOOR, holdUntilFloor, startAnswerClock } from "../src/auth/answ
 import { createInvite } from "../src/auth/invites.ts";
 import { api, signUp, TERMS } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
+import { atRealPasswordCost } from "./helpers/password-cost.mjs";
 import { listen } from "./helpers/ws.ts";
+
+// The floor is measured against what it hides: a registration's password hash at Better Auth's own cost, which a verified
+// address skips (tests/helpers/password-cost.mjs makes it cheaper everywhere else).
+atRealPasswordCost();
 
 // Long enough to cover a registration's password hashing on a loaded machine, short enough to keep the file quick.
 const FLOOR = { ms: 300, jitterMs: 10 };

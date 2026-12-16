@@ -1,10 +1,11 @@
 import type { FastifyInstance } from "fastify";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
 import { buildApp } from "../src/app.ts";
 import { onSessionEnded, runInTransaction, switchablePool } from "../src/auth/auth.ts";
 import { createInvite, hashInviteCode } from "../src/auth/invites.ts";
 import { api, cookieHeaderFrom, mailLink, signIn, signUp, TERMS } from "./helpers/actors.ts";
 import { NO_ANSWER_FLOOR, useApp } from "./helpers/harness.ts";
+import { atRealPasswordCost } from "./helpers/password-cost.mjs";
 
 const PASSWORD = "correct horse battery";
 
@@ -658,6 +659,9 @@ describe("accounts", () => {
 
   test("a wrong password takes about as long for an existing as for a non-existing e-mail", async () => {
     const a = await signUp(app, "timing_known");
+    // At Better Auth's own cost: the check of a wrong password is the hash a non-existing e-mail must match.
+    const cheapAgain = atRealPasswordCost();
+    onTestFinished(cheapAgain);
     const median = (xs: number[]) => [...xs].sort((x, y) => x - y)[Math.floor(xs.length / 2)]!;
     const time = async (email: string) => {
       const t0 = performance.now();

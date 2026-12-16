@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
+import { atRealPasswordCost } from "./helpers/password-cost.mjs";
 
 /** tests/helpers/password-cost.mjs: under test, Better Auth's password hashing runs at a sixteenth of its work, and nothing else changes. */
 describe("passwords under test", () => {
@@ -20,6 +21,21 @@ describe("passwords under test", () => {
     const asked = await key(16384);
     expect(asked).toBe(await key(1024));
     expect(asked).toBe(crypto.scryptSync("pw", "salt", 64, { N: 1024, r: 16, p: 1 }).toString("hex"));
+  });
+
+  it("cost Better Auth's own N = 16384 again for a test that compares timings, until it gives the test cost back", async () => {
+    const key = () =>
+      new Promise<string>((ok, no) => crypto.scrypt("pw", "salt", 64, { N: 16384, r: 16, p: 1, maxmem: 128 * 16384 * 16 * 2 }, (e, k) => (e ? no(e) : ok(k.toString("hex")))));
+    const full = crypto.scryptSync("pw", "salt", 64, { N: 16384, r: 16, p: 1, maxmem: 128 * 16384 * 16 * 2 }).toString("hex");
+    const cheap = await key();
+    const back = atRealPasswordCost();
+    try {
+      expect(await key()).toBe(full);
+    } finally {
+      back();
+    }
+    expect(await key()).toBe(cheap);
+    expect(cheap).not.toBe(full);
   });
 
   it("cost the same in a Node process the tests start (the CLI, as a child): a password it stores is checked here", async () => {
