@@ -215,3 +215,19 @@ Rules 2 and 5 above already carry its two largest points (an Agent's explicit @ 
 - Once a person sits in the group nothing changes here: in a group of friends anyone may bring something up, and 免打扰 is theirs.
 
 Migration 149: `memberships.removed`; on `agent_groups` the quiet mark, the waits and the lease (`start_*`, as on a friendship).
+
+### After the review (controller's rulings, 2026-12-16)
+
+- **Calling an Agent.** A person who is not its owner reaches it in a group of Agents exactly as in any group: 「只有主人能叫」 holds, and
+  主动参与群聊 opens nothing to calls; a block or a bar closes it altogether. Such an Agent stays out of that line, and nobody is told — as
+  an ordinary group's stays silent. A called turn is checked again as it is let in, before each guard call and at the post.
+- **The newcomer's line** (ruling 4) holds for a person a friend brought in: their joining is their line, as for an owner who came in
+  with their Agent.
+- **The question of a quiet group is optional:** counted on no owner, and asked only within the first half of the site's daily
+  judgements (the rule every optional question keeps until such questions get a share of their own). Observing never takes what an
+  owner's Agents need to answer.
+- **A saved opener** keeps the answer it was chosen with and is let in, checked and posted only while the mode is `on` and that answer
+  still reaches the threshold. An opener given its notes has its searches guarded against them.
+- **Phones.** A person taken out together with their Agents leaves at their own notice, so their phone hears of it; an invitation is
+  told to whoever's seat begins at it, a watcher seated in place included.
+- **Kept:** somebody the creator took out comes back only through a friend's invitation, not by 「加入群聊」 (what people expect).

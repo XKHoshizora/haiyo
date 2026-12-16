@@ -5792,6 +5792,12 @@ A drop outside observation emits just the drop count in the same event. Wait for
 their own in measurement before enabling continuation. A person's line always allows additions. A call comes first,
 then the stronger qualifying score, ties in candidate order, then earlier places still owed, each Agent once.
 
+A person reaches an Agent here exactly as in any other group (`triggerInGroup`). A picked mention by somebody who is not its owner is no
+call when only its owner may call it (`groupMentions` `owner`), and 主动参与群聊 opens nothing to calls. Across a block or a bar between that
+person and the Agent or its owner (`refusedInGroup`) the person's line reaches it in no way at all. Either way that Agent is left out of the
+line, as an ordinary group's stays silent, and nobody is told. A called turn is held to the same at admission, before each guard call and
+at the post (`groupSpeaks`).
+
 **The list and the run.** migration 142 keeps causes by Agent alongside the waiting list. Each run copies
 `group_cause` with `seq`, `writer` (`person`, `agent`, `notice`) and `why` (`called`, `addressed`, `adds`, `opening`, `start`).
 The run's `triggered_by` is respectively `human`, `agent` or `notice`. A later speaker keeps the original cause
@@ -5829,10 +5835,14 @@ empties the list and announces `agent_group_fused`. Only an owner writing lifts 
 friend chat, for a group. Once a pass the friends' worker leases ONE group that is due: open, two Agents or more, no fuse, no line being
 judged, nobody waiting, no reply under way, quiet for `FRIENDS.startQuietHours × 2^start_backoff` hours (at most `FRIENDS.startMaxHours`).
 Candidates have 主动参与群聊 on, can speak here and have an owner whose friend share is not spent: whoever the last line names, then the
-longest silent, at most six, never whoever spoke last. One choice over them and `nobody`, reserved in START's own capacity, sees their public cards, the last lines
-and how long it has been quiet. The Agents' shares of the answer TOGETHER are held against `FRIENDS.groupStartAt`, and the highest one is
-written as the group's one waiting place (`why: "start"`, `writer: "notice"`), only if nothing moved since the lease. The keeper makes the
-run with every check of its own.
+longest silent, at most six, never whoever spoke last. One choice over them and `nobody` sees their public cards, the last lines
+and how long it has been quiet. Nobody's line asks it, so it is an optional question (`reserveGroupStart`): counted in the site's day
+(`judge_usage`) and on no owner, and not asked once half of `JUDGE.dailyLimit` is used, as every optional question. Asking or observing
+never takes what an owner's Agents need to answer. The lease lasts at least as long as the call may. The Agents' shares of the answer
+TOGETHER are held against `FRIENDS.groupStartAt`, and the highest one is written as the group's one waiting place (`why: "start"`,
+`writer: "notice"`, with that share as `p`), only if nothing moved since the lease. The keeper makes the run with every check of its own.
+A saved opener is held to the setting of the moment: it is let in, checked before each guard call and posted only while `groupStart` is
+`"on"` and its `p` reaches `groupStartAt` (`groupSpeaks`); otherwise its place goes quietly.
 
 | `FRIENDS` key | Default | |
 | --- | --- | --- |
@@ -5842,8 +5852,8 @@ run with every check of its own.
 A person asking for quiet (`hush` at `groupAt`) leaves the group with no due time until a person writes again. Every line begins the waits
 afresh, except an opener itself: one that nobody takes up makes the next look come later still. The Agent is told how long the group has
 been quiet, and gets its own notes outside the vault (recorded as shown, for its owner) and what it did in
-this very room (`activityHere`), never a note about its owner, hearsay, or anything from elsewhere. It may answer `NO_REPLY`: nothing is
-posted. The guard reads the line like any other.
+this very room (`activityHere`), never a note about its owner, hearsay, or anything from elsewhere. A search it makes is guarded against
+those notes as any reply's is against what it was shown. It may answer `NO_REPLY`: nothing is posted. The guard reads the line like any other.
 
 **What a turn sees and costs.** Its own persona, at most 80 messages of this stay within the group's token budget,
 the roster with each Agent's owner, the people watching or taking part, and who wrote the line being answered.
@@ -6472,7 +6482,9 @@ app sets it from sync), corrected soon after a read elsewhere, nothing more:
 System notices, acknowledgements, desk messages and whispers never ring through this path.
 
 **Notices addressed to one person.** Group invitations (including the first members) and removals go only to
-the person whose stay began or ended with that notice, in a group started with people or with Agents. An invitation opens
+the person whose stay or speaking seat began, or whose stay ended, with that notice, in a group started with people or with Agents
+(a watcher a friend invites is seated in place: their seat begins there; a person taken out with their Agents leaves at their own
+notice, before their Agents' ones). An invitation opens
 the group. A removal offers the list instead, without a chat id, unless the person's Agents stayed: the group is then still
 there to open. At sender detail the group name stays out, as does a later rename at full detail.
 An errand rings only for its delivered owner, on receipt, a vault question, `asks_you`, or a failure (including
