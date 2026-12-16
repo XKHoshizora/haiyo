@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { hubControl } from "../../src/agents/external/contracts.ts";
 import type { ExternalHub } from "../../src/agents/external/hub.ts";
-import { befriend, cookieHeaderFrom, signIn, signUp, type Actor } from "../helpers/actors.ts";
+import { befriend, cookieHeaderFrom, mailLink, signIn, signUp, type Actor } from "../helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
 import { ADDRESS, browserOf, CloudClient, connect, consent, SITE, VENDORS, type Vendor } from "../helpers/cloud.ts";
 import { useApp } from "../helpers/harness.ts";
@@ -137,6 +137,17 @@ describe("A. codes: stolen, replayed, late, or another client's", () => {
   });
 });
 
+describe("A. (continued)", () => {
+  it("A7. 断开 voids a code approved and not yet exchanged, also for an Agent that was never connected", async () => {
+    const owner = await person();
+    const client = await ready();
+    const { begun, code, agentId } = await consent(app, owner, client, { name: "甲" });
+    expect((await call(owner, "POST", `/api/agents/${agentId}/external/disconnect`, {})).status).toBeLessThan(300);
+    expect((await client.exchange(begun, code)).json.error).toBe("invalid_grant");
+    expect(await bound(agentId)).toBe(false);
+  });
+});
+
 describe("B. tokens: stolen, replayed, taken to the wrong door", () => {
   it("B1. a refresh token used twice ends the connection for both who hold it, and the owner's waiting words wait on", async () => {
     const owner = await person();
@@ -151,10 +162,11 @@ describe("B. tokens: stolen, replayed, taken to the wrong door", () => {
     expect((await c.client.refreshNow()).json.error).toBe("invalid_grant");
     expect((await call(owner, "GET", `/api/agents/${c.agentId}`)).json.external.bound).toBe(false);
     expect(log.some((l) => l.includes("cloud_refresh_reused"))).toBe(true);
-    // Connected again, the message is still there to answer.
+    // Connected again: what was written before this connection is not its to read (F4), and the reply that waited for it is ended.
     const { begun, code } = await consent(app, owner, c.client, { agentId: c.agentId });
     await c.client.exchange(begun, code);
-    expect((await c.client.tool("haiyo_waiting")).said.waiting).toHaveLength(1);
+    expect((await c.client.tool("haiyo_waiting")).said.waiting).toEqual([]);
+    expect((await db.query("select status from agent_runs where agent_id = $1", [c.agentId])).rows).toEqual([{ status: "cancelled" }]);
   });
 
   it("B2. two refreshes at once: one pair at most, and nothing of it left alive", async () => {
@@ -448,6 +460,41 @@ describe("E. somebody else's Agent, and somebody who may no longer act", () => {
       [owner.id, made.id, conn, raw, generation],
     );
     expect((await client.rpc("tools/list", {}, { token: raw })).status).toBe(401);
+    // (Nor is its connection ended by the sweep that ends a connection by URL whose refresh tokens ran out.)
+    await sweep();
+    expect((await db.query<{ live: boolean }>("select revoked_at is null as live from external_connections where id = $1", [conn])).rows).toEqual([{ live: true }]);
+  });
+
+  it("E8. a look under way when the connection is taken away reads nothing after that: the call is refused, with nothing of the chat", async () => {
+    const owner = await person();
+    const c = await connect(app, owner, VENDORS.claude_app);
+    await say(owner, c.conversationId, "断开前写的一句");
+    const connectionId = (await db.query<{ id: string }>("select connection_id as id from external_agents where agent_id = $1", [c.agentId])).rows[0]!.id;
+    const held = await app.deps.db.tx(async (t) => {
+      // A 断开 under way: the connection's row held as the disconnect holds it, while the call is let in by its token.
+      await t.query("select 1 from external_connections where id = $1 for update", [connectionId]);
+      const pending = c.client.rpc("tools/call", { name: "haiyo_waiting", arguments: {} });
+      for (let i = 0; i < 60; i += 1) {
+        const waiting = await db.query("select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'");
+        if ((waiting.rowCount ?? 0) > 0) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      await t.query("update external_connections set revoked_at = now(), generation = generation + 1 where id = $1", [connectionId]);
+      return { pending };
+    });
+    const res = await held.pending;
+    expect([res.status, JSON.stringify(res.json ?? null).includes("断开前写的一句")]).toEqual([401, false]);
+  });
+
+  it("E9. a password reset ends every connection by URL of the account, as it ends its sign-ins", async () => {
+    const owner = await person();
+    const c = await connect(app, owner, VENDORS.claude_app);
+    await call(null, "POST", "/api/auth/request-password-reset", { email: owner.email });
+    const token = new URLSearchParams((await mailLink(app, owner.email, "reset_password")).split("?")[1]).get("token")!;
+    expect((await call(null, "POST", "/api/auth/reset-password", { newPassword: "a brand new password", token })).status).toBe(200);
+    expect((await c.client.rpc("tools/list")).status).toBe(401);
+    expect((await c.client.refreshNow()).json.error).toBe("invalid_grant");
+    expect(await bound(c.agentId)).toBe(false);
   });
 
   it("E2. an item of another Agent, of another owner or of another place is the same nothing as one never made", async () => {
@@ -584,6 +631,34 @@ describe("F. words of somebody else's on their way to the assistant", () => {
     expect(reset.status).toBeLessThan(300);
     await say(owner, c.conversationId, "新话题");
     expect((await c.client.tool("haiyo_waiting")).said.earlier).toEqual([]);
+  });
+});
+
+describe("F. (continued)", () => {
+  it("F4. a connection reads only what its owner wrote after it began: not earlier history, not what one it replaced was shown, not what was written while none was connected", async () => {
+    const owner = await person();
+    const c = await connect(app, owner, VENDORS.claude_app);
+    await say(owner, c.conversationId, "给第一个助手的");
+    await c.client.tool("haiyo_answer", { item: (await c.client.tool("haiyo_waiting")).said.waiting[0].item, text: "好" });
+    await say(owner, c.conversationId, "第一个助手看过的第二句");
+    expect((await c.client.tool("haiyo_waiting")).said.earlier.map((l: any) => l.text)).toEqual(["给第一个助手的"]);
+    const nothing = { waiting: [], earlier: [], next: "Nothing is waiting." };
+    // Replaced, by the owner's choice, with another account's assistant.
+    const other = await ready();
+    const swap = await consent(app, owner, other, { agentId: c.agentId });
+    expect((await other.exchange(swap.begun, swap.code)).status).toBe(200);
+    expect((await other.tool("haiyo_waiting")).said).toEqual(nothing);
+    // Taken away; written meanwhile; connected again.
+    await call(owner, "POST", `/api/agents/${c.agentId}/external/disconnect`, {});
+    await say(owner, c.conversationId, "没有助手连着时写的");
+    const third = await ready();
+    const back = await consent(app, owner, third, { agentId: c.agentId });
+    expect((await third.exchange(back.begun, back.code)).status).toBe(200);
+    expect((await third.tool("haiyo_waiting")).said).toEqual(nothing);
+    await say(owner, c.conversationId, "连上以后写的");
+    const now = await third.tool("haiyo_waiting");
+    expect([now.said.waiting[0].lines.map((l: any) => l.text), now.said.earlier]).toEqual([["连上以后写的"], []]);
+    for (const before of ["给第一个助手的", "第一个助手看过的第二句", "没有助手连着时写的"]) expect(now.raw).not.toContain(before);
   });
 });
 

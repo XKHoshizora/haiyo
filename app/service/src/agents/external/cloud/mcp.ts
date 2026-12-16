@@ -15,7 +15,8 @@ import { CLOUD_MCP_PATH, CLOUD_SCOPE } from "./products.ts";
  *
  * Who calls is read from the access token alone (grant.ts `grantOf`), before the body is: a cookie is never looked at, so a page in the
  * owner's browser can do nothing here, and the run token of the other endpoint (mcp/server.ts) opens nothing here nor this one's there.
- * Anything but a live token is 401 with where to sign in, which is what makes a client start.
+ * Anything but a live token is 401 with where to sign in, which is what makes a client start: also when the connection ends while a call is
+ * on its way, since each tool asks the grant again where it reads or writes (`grantOf`, held).
  *
  * Two tools (chat.ts). Every sentence an answer carries besides the owner's lines is written in this file and repeats nothing it was
  * sent. No input can name an Agent, an owner, a conversation or a recipient: an argument that is not in the schema is refused whole.
@@ -102,6 +103,8 @@ interface Said {
   output: Record<string, unknown>;
   isError?: true;
 }
+/** The connection ended while the call was on its way: answered as a token that opens nothing. */
+const REVOKED = Symbol("revoked");
 const fails = (next: string): Said => ({ output: { next }, isError: true });
 
 export function registerCloudMcp(app: FastifyInstance, o: CloudDeps): void {
@@ -167,6 +170,10 @@ export function registerCloudMcp(app: FastifyInstance, o: CloudDeps): void {
           const params = body.params as { name?: unknown; arguments?: unknown } | undefined;
           const said = await call(token, grant, params?.name, params?.arguments);
           if (said === null) return reply.code(200).send(rpcError(body.id, -32602, "unknown tool"));
+          if (said === REVOKED) {
+            void reply.header("www-authenticate", `${challenge}, error="invalid_token"`);
+            throw new AppError(401, "unauthorized");
+          }
           return ok({ content: [{ type: "text", text: JSON.stringify(said.output) }], ...(said.isError ? { isError: true } : { structuredContent: said.output }) });
         }
       }
@@ -175,7 +182,7 @@ export function registerCloudMcp(app: FastifyInstance, o: CloudDeps): void {
   );
 
   /** One tool's answer; null: no such tool. A failure nobody foresaw is said as one to try again, with nothing of the error in it. */
-  async function call(token: string, grant: Grant, name: unknown, given: unknown): Promise<Said | null> {
+  async function call(token: string, grant: Grant, name: unknown, given: unknown): Promise<Said | typeof REVOKED | null> {
     if (name !== WAITING_TOOL && name !== ANSWER_TOOL) return null;
     const args = given === undefined ? {} : typeof given === "object" && given !== null && !Array.isArray(given) ? (given as Record<string, unknown>) : null;
     try {
@@ -184,7 +191,12 @@ export function registerCloudMcp(app: FastifyInstance, o: CloudDeps): void {
       if (name === WAITING_TOOL) {
         if (Object.keys(args).length > 0) return fails(SAYS.arguments);
         if (grant.paused) return { output: { waiting: [], earlier: [], next: SAYS.paused } };
-        const seen = await look(db, grant);
+        // Read with the grant asked again and held: a 断开 that ends it waits for this, or this finds it ended and reads nothing.
+        const seen = await db.tx(async (t) => {
+          const now = await grantOf(t, token, o.open(), true);
+          return now === null || now.connectionId !== grant.connectionId ? null : look(t, now);
+        });
+        if (seen === null) return REVOKED;
         return { output: { ...seen, next: seen.waiting.length > 0 ? SAYS.answerThese : SAYS.nothing } };
       }
       const { item, text, ...more } = args;
@@ -193,6 +205,7 @@ export function registerCloudMcp(app: FastifyInstance, o: CloudDeps): void {
       if (problem !== null) return fails(SAYS[problem]);
       const came: Answered = await answer(app, token, grant, o.open(), item, text);
       app.log.info({ metric: "cloud_answer", outcome: came }, "external assistant: an answer was sent");
+      if (came === "revoked") return REVOKED;
       return came === "posted" || came === "answered" ? { output: { status: came, next: SAYS[came] } } : fails(SAYS[came]);
     } catch {
       app.log.error({ code: "cloud_tool", tool: name }, "external assistant: a tool failed");

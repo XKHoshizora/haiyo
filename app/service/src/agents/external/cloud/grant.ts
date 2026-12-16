@@ -38,19 +38,22 @@ export interface Grant {
   product: CloudProduct;
   /** The Agent's own conversation with its owner: the one place an assistant connected by URL reaches. */
   conversationId: string;
+  /** Where this connection began (`external_connections.since_seq`): it reads only what its owner wrote after that. */
+  sinceSeq: number;
   paused: boolean;
 }
 
 /**
  * THE fence of every call: access token `raw`'s grant, or null for anything but a live one — its row (not a refresh token's, not a run's),
  * unexpired, not revoked, of the generation its connection has now, that connection live and the Agent's own one, the Agent neither deleted
- * nor anybody else's, its product open on this site, and its owner's account in order. `t` locked: asked again inside the transaction that
- * writes, after the Agent's and its binding's locks.
+ * nor anybody else's, its product open on this site, and its owner's account in order. Asked again inside the transaction that reads or
+ * writes: `hold` takes the token's and the connection's rows `for share`, so that a 断开, an expiry or a refresh waits for that
+ * transaction, and nothing it reads was written after the connection ended (a 断开 locks the connection `for update`).
  */
-export async function grantOf(q: Queryable, raw: string | null, open: readonly CloudProduct[]): Promise<Grant | null> {
+export async function grantOf(q: Queryable, raw: string | null, open: readonly CloudProduct[], hold = false): Promise<Grant | null> {
   if (!isSecret(raw)) return null;
-  const { rows } = await q.query<{ owner_id: string; agent_id: string; connection_id: string; generation: string; product: CloudProduct; conversation_id: string; paused: boolean }>(
-    `select tk.owner_id, tk.agent_id, tk.connection_id, xc.generation::text as generation, xa.product, ac.conversation_id, a.paused
+  const { rows } = await q.query<{ owner_id: string; agent_id: string; connection_id: string; generation: string; product: CloudProduct; conversation_id: string; since_seq: string; paused: boolean }>(
+    `select tk.owner_id, tk.agent_id, tk.connection_id, xc.generation::text as generation, xa.product, ac.conversation_id, xc.since_seq::text as since_seq, a.paused
        from external_tokens tk
        join external_connections xc on xc.id = tk.connection_id and xc.owner_id = tk.owner_id
        join external_agents xa on xa.agent_id = tk.agent_id and xa.connection_id = xc.id and xa.product = xc.product
@@ -58,14 +61,23 @@ export async function grantOf(q: Queryable, raw: string | null, open: readonly C
        join principals p on p.id = tk.agent_id and p.owner_id = tk.owner_id
        join agent_conversations ac on ac.agent_id = tk.agent_id and ac.owner_id = tk.owner_id
       where tk.token_hash = $1 and tk.kind = 'access' and tk.revoked_at is null and tk.expires_at > clock_timestamp()
-        and xc.kind = 'oauth' and xc.revoked_at is null and tk.generation = xc.generation
-        and ${byUrlSql("xa")} and xa.product = any($2::text[]) and a.producer = 'external' and a.deleted_at is null`,
+        and xc.kind = 'oauth' and xc.revoked_at is null and tk.generation = xc.generation and xc.since_seq is not null
+        and ${byUrlSql("xa")} and xa.product = any($2::text[]) and a.producer = 'external' and a.deleted_at is null${hold ? " for share of tk, xc" : ""}`,
     [hashOf(raw), [...open]],
   );
   const r = rows[0];
   // (The terms are not asked here: an answer of theirs is a sentence the assistant can pass on, not a connection to make again.)
   if (!r || !(await accountEligible(q, r.owner_id, false))) return null;
-  return { ownerId: r.owner_id, agentId: r.agent_id, connectionId: r.connection_id, generation: Number(r.generation), product: r.product, conversationId: r.conversation_id, paused: r.paused };
+  return {
+    ownerId: r.owner_id,
+    agentId: r.agent_id,
+    connectionId: r.connection_id,
+    generation: Number(r.generation),
+    product: r.product,
+    conversationId: r.conversation_id,
+    sinceSeq: Number(r.since_seq),
+    paused: r.paused,
+  };
 }
 
 /** The token endpoint's answer (RFC 6749 §5.1). */
@@ -103,13 +115,19 @@ export async function endConnection(t: Tx, agentId: string, connectionId: string
 
 /**
  * A refresh: token `raw`, shown by client `clientId`, exchanged for a fresh pair, the old pair void with it. Null for every refusal alike
- * (`invalid_grant`). One shown after its use ends the connection.
+ * (`invalid_grant`). One shown after its use ends the connection. `admit`: whether the connection may refresh now (each refresh keeps
+ * its spent token until it would have run out, so a client refreshing in a loop is held to a budget); `slow` when not, nothing spent.
  */
-export async function refreshTokens(app: FastifyInstance, hub: HubControl | null, o: { raw: string; clientId: string; open: readonly CloudProduct[] }): Promise<Tokens | null> {
+export async function refreshTokens(
+  app: FastifyInstance,
+  hub: HubControl | null,
+  o: { raw: string; clientId: string; open: readonly CloudProduct[]; admit: (connectionId: string) => Promise<boolean> },
+): Promise<Tokens | "slow" | null> {
   const { db } = app.deps;
   const hash = hashOf(o.raw);
-  const seen = (await db.query<{ agent_id: string }>("select agent_id from external_tokens where token_hash = $1 and kind = 'refresh'", [hash])).rows[0];
+  const seen = (await db.query<{ agent_id: string; connection_id: string }>("select agent_id, connection_id from external_tokens where token_hash = $1 and kind = 'refresh'", [hash])).rows[0];
   if (!seen) return null;
+  if (!(await o.admit(seen.connection_id))) return "slow";
   const done = await db.tx(async (t): Promise<{ tokens: Tokens } | { ended: Detached | null } | null> => {
     const agent = await lockAgent(t, seen.agent_id);
     const x = await lockBinding(t, agent.id);
@@ -127,7 +145,8 @@ export async function refreshTokens(app: FastifyInstance, hub: HubControl | null
     if (!r.live || r.client !== o.clientId || agent.deleted || !(o.open as readonly string[]).includes(r.product)) return null;
     if (!(await accountEligible(t, agent.ownerId, false))) return null;
     await t.query("update external_tokens set used_at = clock_timestamp() where id = $1", [r.id]);
-    await t.query("update external_tokens set revoked_at = clock_timestamp() where connection_id = $1 and kind = 'access' and revoked_at is null", [r.connection_id]);
+    // (The access tokens it replaces open nothing from now on, and nothing needs them kept.)
+    await t.query("delete from external_tokens where connection_id = $1 and kind = 'access'", [r.connection_id]);
     return { tokens: await issueTokens(t, { ownerId: agent.ownerId, agentId: agent.id, connectionId: r.connection_id, generation: Number(r.generation) }, r.id) };
   });
   if (done === null) return null;

@@ -66,6 +66,11 @@ const CLIENT_ID_INFO = "agent-family/cloud-oauth-client/v1";
 export const CLOUD_BODY_LIMIT = 64 * 1024;
 /** Beginning a sign-in writes a row for anyone who asks, and registering costs a signature, so both are held per address. A vendor's servers share few. */
 const OPEN_WRITES_PER_MINUTE = 60;
+/**
+ * Refreshes a minute one connection may make. A client refreshes once a quarter of an hour; every refresh keeps its spent token until it
+ * would have run out (its reuse must be seen), so one refreshing in a loop is held here.
+ */
+const REFRESHES_PER_MINUTE = 6;
 /** What `POST /api/agents` gives an Agent made without one, as pairing.ts. */
 const DEFAULT_CHAIN_BUDGET = 50n * MICRO_PER_POINT;
 
@@ -358,17 +363,18 @@ export function registerCloudOauth(app: FastifyInstance, o: CloudDeps): void {
       false,
     );
     await t.query("update agents set producer = 'external' where principal_id = $1", [made.agent.id]);
-    const connectionId = await newConnection(t, ownerId, a.product, a.clientId, false);
+    const connectionId = await newConnection(t, ownerId, a.product, a.clientId, false, null);
     await t.query(
       "insert into external_agents (agent_id, connection_id, product, family, route, billing, form) values ($1, $2, $3, 'hosted', 'mcp', 'subscription', 'owner_only')",
       [made.agent.id, connectionId, a.product],
     );
     return { agentId: made.agent.id, change: made.change };
   }
-  async function newConnection(t: Tx, ownerId: string, product: CloudProduct, clientId: string, live: boolean): Promise<string> {
+  /** `sinceSeq`: where a live connection begins (its assistant reads only what is written after it); none for one never live. */
+  async function newConnection(t: Tx, ownerId: string, product: CloudProduct, clientId: string, live: boolean, sinceSeq: string | null): Promise<string> {
     const { rows } = await t.query<{ id: string }>(
-      "insert into external_connections (owner_id, kind, oauth_client, product, revoked_at) values ($1, 'oauth', $2, $3, case when $4 then null else now() end) returning id",
-      [ownerId, clientId, product, live],
+      "insert into external_connections (owner_id, kind, oauth_client, product, revoked_at, since_seq) values ($1, 'oauth', $2, $3, case when $4 then null else now() end, $5) returning id",
+      [ownerId, clientId, product, live, sinceSeq],
     );
     return rows[0]!.id;
   }
@@ -399,16 +405,33 @@ export function registerCloudOauth(app: FastifyInstance, o: CloudDeps): void {
       if (!x || x.connection_id !== r.replaces) return no;
       const now = await t.query("select 1 from external_connections where id = $1 and generation = $2", [x.connection_id, r.replaces_generation]);
       if (now.rowCount !== 1) return no;
-      const connectionId = await newConnection(t, agent.ownerId, r.product, r.id, true);
+      // Where it begins: the chat as it stands now (its row is held by `lockAgent`, so nothing is written meanwhile). Nothing before it is
+      // this connection's to read — not the chat's history, not what an assistant it replaces was shown, not what waited while none was
+      // connected — and the reply that waited for such words is ended, as 断开 ends one: the owner writes again to this assistant.
+      const at = await t.query<{ seq: string }>("select seq::text as seq from conversations where id = $1", [agent.conversationId]);
+      const stale = await t.query<{ id: string; owner_id: string; conversation_id: string; offer_id: string | null }>(
+        `select id, owner_id, conversation_id, offer_id::text as offer_id from agent_runs
+          where agent_id = $1 and conversation_id = $2 and producer = 'external' and status = 'queued' and lane = 'own' and errand_id is null order by created_at, id`,
+        [agent.id, agent.conversationId],
+      );
+      const connectionId = await newConnection(t, agent.ownerId, r.product, r.id, true, at.rows[0]!.seq);
       const left = await detach(t, agent.id, x.connection_id, connectionId, ["running"]);
+      left.runs.push(...stale.rows.map((s) => ({ id: s.id, ownerId: s.owner_id, conversationId: s.conversation_id, status: "queued" as const, offerId: s.offer_id })));
       await t.query("update external_oauth_requests set connection_id = $2 where code_hash = $1", [hash, connectionId]);
-      return { tokens: await issueTokens(t, { ownerId: agent.ownerId, agentId: agent.id, connectionId, generation: 1 }, null), ended: x.revoked ? null : left };
+      return { tokens: await issueTokens(t, { ownerId: agent.ownerId, agentId: agent.id, connectionId, generation: 1 }, null), ended: left };
     });
     if (done.again) app.log.warn({ metric: "cloud_code_reused" }, "external assistant: a spent code was shown again; what it made is ended");
     if (done.ended !== null) await endDetached(app, o.hub, done.ended);
     if (done.tokens !== null) app.log.info({ metric: "cloud_connected" }, "external assistant: connected");
     return done.tokens;
   }
+
+  const refreshing = new WeakMap<FastifyRequest, string>();
+  const perConnection = app.createRateLimit({
+    max: Math.max(1, Math.round(REFRESHES_PER_MINUTE * config.rateLimitScale)),
+    timeWindow: "1 minute",
+    keyGenerator: (req: FastifyRequest) => `cloud-refresh:${refreshing.get(req) ?? ""}`,
+  });
 
   app.post(TOKEN_PATH, { bodyLimit: CLOUD_BODY_LIMIT }, async (req: FastifyRequest, reply) => {
     if (!(req.body instanceof URLSearchParams)) return refused(reply, 400, "invalid_request", "Send the parameters as application/x-www-form-urlencoded.");
@@ -427,7 +450,14 @@ export function registerCloudOauth(app: FastifyInstance, o: CloudDeps): void {
     } else if (grant === "refresh_token") {
       const raw = read("refresh_token");
       if (typeof raw !== "string") return refused(reply, 400, "invalid_request", "A refresh token is needed, once.");
-      tokens = isSecret(raw) ? await refreshTokens(app, o.hub, { raw, clientId, open: o.open() }) : null;
+      const admit = async (connectionId: string): Promise<boolean> => {
+        refreshing.set(req, connectionId);
+        const counted = await perConnection(req);
+        return !("isExceeded" in counted && counted.isExceeded);
+      };
+      const got = isSecret(raw) ? await refreshTokens(app, o.hub, { raw, clientId, open: o.open(), admit }) : null;
+      if (got === "slow") return reply.code(429).headers({ "retry-after": "60", "cache-control": "no-store", pragma: "no-cache" }).send({ error: "slow_down", error_description: "Refresh less often." });
+      tokens = got;
     } else return refused(reply, 400, "unsupported_grant_type", "authorization_code or refresh_token.");
     if (tokens === null) return refused(reply, 400, "invalid_grant", "Connect again from your assistant.");
     return reply.headers({ "cache-control": "no-store", pragma: "no-cache" }).send(tokens);

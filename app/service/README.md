@@ -1387,6 +1387,7 @@ whose Accept asks for HTML: a mail's link, a download opened in a tab) gets the 
 | `POST /oauth/register`; `GET /oauth/authorize` | 60 each | client address |
 | `POST /api/external/grants` + `…/approve` + `…/deny` | 30 together | principal |
 | `POST /api/mcp` | 60 | connection |
+| `POST /oauth/token` with `grant_type=refresh_token` | 6 (429 `slow_down`, nothing spent) | connection |
 | WebSockets | at most 5 open; a 6th closes the oldest (code 4002) | principal |
 
 Everything else is not rate limited.
@@ -2500,8 +2501,8 @@ run's failure, for the card's line).
 
 #### `POST /api/agents/:id/external/disconnect`
 (session; 30 a minute) → 204. 断开: the connection revoked (its generation raised) when it
-serves no other Agent, else this Agent alone detached; its tokens void; the hub told; then its queued and running runs cancelled. Again:
-204, nothing changes. Deleting an Agent (`DELETE /api/agents/:id`) does this first. Either also takes away the plugin page's own chat
+serves no other Agent, else this Agent alone detached; its tokens void; the hub told; then its queued and running runs cancelled. An assistant's
+sign-in its owner said yes to and whose code was not yet exchanged ends too, also when the Agent is not connected. Again: 204, nothing else changes. Deleting an Agent (`DELETE /api/agents/:id`) does this first. Either also takes away the plugin page's own chat
 (`owner_chat` false): granted again only by pairing it again with the box ticked.
 
 The plugin page's own chat (docs/design/2026-12-11-dsh-plugin-own-chat.md; `src/agents/external/chat.ts`): the page of a plugin product
@@ -2676,7 +2677,9 @@ never to the address given. Anything else wrong: 302 to the client's own address
 #### `POST /oauth/token`
 A form (`application/x-www-form-urlencoded`; the one route that reads one). `grant_type=authorization_code` with `code`, `code_verifier`,
 `client_id`: the code is good for a minute, and any presentation spends it; shown again, it ends the connection it made.
-`grant_type=refresh_token` with `refresh_token`, `client_id`: a fresh pair, the old one void; a spent refresh token shown again ends the connection.
+`grant_type=refresh_token` with `refresh_token`, `client_id`: a fresh pair, the old access token deleted and the old refresh token spent; a spent refresh token shown
+again ends the connection. A connection whose code was exchanged begins there: its assistant reads only what is written after that, and the reply
+that waited before it is ended (`cancelled`).
 200 `{"access_token", "token_type": "Bearer", "expires_in": 900, "refresh_token", "scope"}` (refresh: 30 days unused); every refusal of a code or a
 token alike 400 `invalid_grant`; also `invalid_client` (401), `invalid_scope`, `invalid_target`, `unsupported_grant_type`, `invalid_request`.
 
@@ -2696,9 +2699,10 @@ not of this kind.
 #### `POST /api/mcp`
 Remote MCP, one JSON-RPC request a POST, JSON answers, no session: 2026-07-28 (`server/discover`, `_meta` and headers checked against each other) and
 2025-11-25, 2025-06-18, 2025-03-26 (`initialize`). `Authorization: Bearer hya_…` alone says who calls: a cookie is not read. Without a live token 401 with
-`WWW-Authenticate: Bearer resource_metadata="…", scope="haiyo.agent"`, before the body is read. 60 calls a minute per connection (429). Tools:
-`haiyo_waiting` (what the owner wrote there and has not been answered, and up to 10 of their earlier lines of this topic: only the text
-they typed, a quote or a file said to be there and not shown; changes nothing) and `haiyo_answer {item, text}` (one answer to it, posted in that chat).
+`WWW-Authenticate: Bearer resource_metadata="…", scope="haiyo.agent"`, before the body is read; also when the connection ends while a call is on its way
+(each tool asks the grant again, held, where it reads or posts). 60 calls a minute per connection (429). Tools:
+`haiyo_waiting` (what the owner wrote there since this connection began and has not been answered, and up to 10 of their earlier lines of this
+topic and this connection: only the text they typed, a quote or a file said to be there and not shown; changes nothing) and `haiyo_answer {item, text}` (one answer to it, posted in that chat).
 Everything else a tool says is a fixed sentence.
 
 #### `GET /api/mcp`

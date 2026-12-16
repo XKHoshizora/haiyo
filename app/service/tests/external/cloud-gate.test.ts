@@ -93,7 +93,18 @@ describe("H. floods (the attacks' list, cloud-attacks.test.ts)", () => {
     const over = await c.client.rpc("ping");
     expect([over.status, over.json.error, over.headers["retry-after"]]).toEqual([429, "rate_limited", "60"]);
     // (One registration was the connection's own.)
+    const own = c.client.clientId;
     const more = [await c.client.register(), await c.client.register(), await c.client.register()].map((r) => r.status);
     expect(more).toEqual([201, 201, 429]);
+    // A client refreshing in a loop (each refresh leaves a spent token kept for its reuse to be seen): its connection's own budget, and
+    // the refusal spends nothing. (As the client the connection was made with: registering again gave the script other ids.)
+    c.client.clientId = own;
+    expect((await c.client.refreshNow()).status).toBe(200);
+    const looped = await c.client.refreshNow();
+    expect([looped.status, looped.headers["retry-after"]]).toEqual([429, "60"]);
+    const live = await app.deps.db.query("select 1 from external_tokens where agent_id = $1 and kind = 'refresh' and used_at is null and revoked_at is null", [c.agentId]);
+    expect(live.rowCount).toBe(1);
+    // (And an access token a refresh replaced is not kept.)
+    expect((await app.deps.db.query("select 1 from external_tokens where agent_id = $1 and kind = 'access'", [c.agentId])).rowCount).toBe(1);
   });
 });

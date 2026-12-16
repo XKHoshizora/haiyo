@@ -10,6 +10,9 @@
 --    (agents/external/cloud/oauth.ts `clientIdOf`), so registering, which anybody may do, writes no row.
 --  - `external_oauth_requests`: one sign-in, from the vendor's request to the code it is exchanged for, with its client's id and product.
 --    Its handle and its code are kept as hashes only. It belongs to the one session that opened it first.
+--  - `external_connections.since_seq`: where a connection by URL begins. Its assistant reads only what its owner wrote after it
+--    (the conversation's last seq when the code was exchanged): never earlier private history, never what was written while no
+--    assistant was connected, never what a connection it replaced was shown.
 -- The tokens themselves are 103's `external_tokens` (`access`, `refresh`), one family per connection.
 alter table external_agents drop constraint external_agents_product_check;
 alter table external_agents add constraint external_agents_product_check
@@ -17,6 +20,8 @@ alter table external_agents add constraint external_agents_product_check
 alter table external_connections drop constraint external_connections_product_check;
 alter table external_connections add constraint external_connections_product_check
   check (product in ('claude_code', 'codex', 'opencode', 'antigravity', 'deepseek_harness', 'hermes', 'dots', 'grok', 'muse', 'claude_app', 'chatgpt'));
+
+alter table external_connections add column since_seq bigint;
 
 alter table external_agents drop constraint external_agents_hosted_vendor;
 alter table external_agents add constraint external_agents_hosted_vendor check (
@@ -68,6 +73,7 @@ begin
   end if;
 end $$;
 drop table external_oauth_requests;
+alter table external_connections drop column since_seq;
 alter table external_agents drop constraint external_agents_hosted_vendor;
 alter table external_agents add constraint external_agents_hosted_vendor check ((family = 'hosted') = (billing = 'vendor')) not valid;
 alter table external_agents drop constraint external_agents_product_check;

@@ -36,6 +36,7 @@ import {
   type PairState,
   type TestTurn,
 } from "./contracts.ts";
+import { endApprovals } from "./cloud/revoke.ts";
 import { connectedByUrl, PRODUCT_BEFORE_PRODUCTS, standingSql, type Product } from "./kind.ts";
 import { externalOffersOf, formOf, routeOf } from "./profile.ts";
 import { PER_ADDRESS_PER_MINUTE, signedBy } from "./socket.ts";
@@ -298,7 +299,9 @@ export function registerPairingRoutes(app: FastifyInstance, o: PairingDeps): voi
       await lockAgent(t, agentId);
       const x = await lockBinding(t, agentId);
       if (!x) throw notFound();
-      // Already unbound: nothing to take away (断开 again changes nothing).
+      // (An assistant connected by URL: a yes given on its sign-in page and not yet used ends too, whether it is connected or not.)
+      await endApprovals(t, agentId);
+      // Already unbound: nothing else to take away (断开 again changes nothing).
       if (x.revoked) return null;
       return detach(t, agentId, x.connection_id, null, ["queued", "running"]);
     });

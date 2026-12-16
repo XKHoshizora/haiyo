@@ -22,7 +22,9 @@ import type { CloudProduct } from "./products.ts";
  * ONLY THE OWNER'S TYPED WORDS LEAVE HAIYO. The assistant can usually read its owner's mail and files and act for them, so a sentence
  * somebody else wrote must not reach it, not even in quotes and with a warning. `linesOf` is the one reader: text the owner sent in this
  * one conversation, by its `text` field alone. A quote, a file, its name, a notice, a report, an earlier answer, a title and every
- * person's name have no way through it; where the owner's line came with a quote or a file, that fact is said and nothing of it.
+ * person's name have no way through it; where the owner's line came with a quote or a file, that fact is said and nothing of it. And only
+ * what was written after this connection began (`Grant.sinceSeq`): never the chat before it, nor what an assistant it replaced was shown,
+ * nor what was written while none was connected.
  *
  * Looking changes nothing: no claim, no read mark. What waits is the Agent's one queued reply there (`agent_runs`, made by the send as for
  * every external Agent: `owner_message` asks only), so stopping it, its 7 days and 重试 are the ones every reply has. Its reference names
@@ -56,12 +58,15 @@ export interface Looked {
 const REFERENCE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.([1-9]\d{0,15})$/;
 const referenceOf = (runId: string, seqs: readonly number[]): string => `${runId}.${Math.max(...seqs)}`;
 
-/** THE reader (see the head): the owner's own lines of their conversation with this Agent, by the condition given (`$3`…), oldest first. */
+/**
+ * THE reader (see the head): the owner's own lines of their conversation with this Agent since this connection began, by the condition
+ * given (`$4`…), oldest first.
+ */
 async function linesOf(q: Queryable, g: Grant, where: string, params: readonly unknown[]): Promise<Array<Line & { seq: number }>> {
   const { rows } = await q.query<{ seq: string; body: MessageBody; created_at: Date }>(
     `select m.seq::text as seq, m.body, m.created_at from messages m ${VISIBLE_JOIN}
-      where m.conversation_id = $2 and m.sender_id = $1 and m.kind in ('text', 'file') and ${notReport("m")} and ${where}`,
-    [g.ownerId, g.conversationId, ...params],
+      where m.conversation_id = $2 and m.sender_id = $1 and m.seq > $3 and m.kind in ('text', 'file') and ${notReport("m")} and ${where}`,
+    [g.ownerId, g.conversationId, g.sinceSeq, ...params],
   );
   return rows
     .map((r) => {
@@ -86,12 +91,14 @@ async function waitingRun(q: Queryable, g: Grant): Promise<{ id: string; seqs: n
   return { id: rows[0].id, seqs: asks.map((a) => a.seq) };
 }
 
-export async function look(q: Queryable, g: Grant): Promise<Looked> {
+/** What waits. `t`: the transaction in which the grant was just asked again and held (mcp.ts): nothing is read after a 断开. */
+export async function look(t: Tx, g: Grant): Promise<Looked> {
+  const q: Queryable = t;
   const run = await waitingRun(q, g);
-  const asked = run === null ? [] : await linesOf(q, g, "m.seq = any($3::bigint[])", [run.seqs]);
+  const asked = run === null ? [] : await linesOf(q, g, "m.seq = any($4::bigint[])", [run.seqs]);
   const before = asked[0]?.seq ?? null;
   // (Of the topic they are in: what the owner closed with 「开始新话题」 stays closed.)
-  const recent = await linesOf(q, g, `m.seq > $3 and ($4::bigint is null or m.seq < $4) order by m.seq desc limit ${EARLIER_LINES}`, [await topicOf(q, g.conversationId), before]);
+  const recent = await linesOf(q, g, `m.seq > $4 and ($5::bigint is null or m.seq < $5) order by m.seq desc limit ${EARLIER_LINES}`, [await topicOf(q, g.conversationId), before]);
   let room = EARLIER_CHARS;
   const earlier: Line[] = [];
   for (const l of recent.reverse()) {
@@ -103,11 +110,12 @@ export async function look(q: Queryable, g: Grant): Promise<Looked> {
 }
 
 /**
- * How an answer came out. `gone`: nothing of that name waits for this assistant (another's, never there, stopped by the owner, run out:
- * one word for all). `answered`: it was, by this call's own first try or by another session. `changed`: the owner has written more since.
- * `paused`: the owner paused the Agent. `unavailable`: nothing was posted; try again.
+ * How an answer came out. `gone`: nothing of that name waits for this assistant (another's, never there, stopped by the owner, run out,
+ * from before this connection: one word for all). `answered`: it was, by this call's own first try or by another session. `changed`: the
+ * owner has written more since. `paused`: the owner paused the Agent. `unavailable`: nothing was posted; try again. `revoked`: the
+ * connection ended while the call was on its way (the token opens nothing any more).
  */
-export type Answered = "posted" | "answered" | "changed" | "gone" | "paused" | "unavailable";
+export type Answered = "posted" | "answered" | "changed" | "gone" | "paused" | "unavailable" | "revoked";
 
 /** What an answer may not be, before anything is read: `empty`, `long`, `marked` (Haiyo's own tags, which would draw a card to confirm). */
 export function textProblem(text: string): "empty" | "long" | "marked" | null {
@@ -126,8 +134,8 @@ export async function answer(app: FastifyInstance, token: string, g: Grant, open
   const taken = await db.tx(async (t): Promise<{ offer: string } | Answered> => {
     const agent = await lockAgent(t, g.agentId, g.conversationId, standingSql);
     const standing = await lockStanding(t, agent.id);
-    const now = await grantOf(t, token, open);
-    if (now === null || now.connectionId !== g.connectionId || standing === null || !standing.bound) return "gone";
+    const now = await grantOf(t, token, open, true);
+    if (now === null || now.connectionId !== g.connectionId || standing === null || !standing.bound) return "revoked";
     const { rows } = await t.query<{ status: string; late: boolean }>(
       `select status, deadline_at is not null and deadline_at <= clock_timestamp() as late from agent_runs
         where id = $1 and agent_id = $2 and conversation_id = $3 and owner_id = $4 and producer = 'external' and purpose = 'reply' and lane = 'own' and errand_id is null for update`,
@@ -140,6 +148,8 @@ export async function answer(app: FastifyInstance, token: string, g: Grant, open
     if (agent.paused) return "paused";
     const asks = (await asksOf(t, [run.id])).get(run.id) ?? [];
     if (asks.length === 0 || partition({ ownerId: agent.ownerId, asks }, standing).wait.length > 0) return "gone";
+    // (Only one this connection was shown: something asked after it began.)
+    if (asks.every((a) => a.seq <= now.sinceSeq)) return "gone";
     if (referenceOf(run.id, asks.map((a) => a.seq)) !== item) return "changed";
     await admitExternal(t, config, run.id, { ...agent, external: standing }, null, () => new Date());
     const claimed = await t.query<{ offer_id: string }>(

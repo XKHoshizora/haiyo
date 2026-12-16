@@ -1,13 +1,15 @@
 import type { Queryable } from "../../../db.ts";
+import { byUrlSql } from "../kind.ts";
 
 /**
- * What time alone ends (the hub's sweep): a connection whose refresh token ran out is no connection, and its Agent must not go on saying
- * 已连接; the rows of old tokens and sign-ins go.
+ * What time alone ends (the hub's sweep): a connection by URL whose refresh token ran out is no connection, and its Agent must not go on
+ * saying 已连接 (103's hosted kind, which its vendor pays for, is not one); the rows of old tokens and sign-ins go.
  */
 export async function expireCloud(q: Queryable): Promise<void> {
   await q.query(
     `update external_connections xc set revoked_at = now(), generation = xc.generation + 1, updated_at = now()
       where xc.kind = 'oauth' and xc.revoked_at is null
+        and exists (select 1 from external_agents xa where xa.connection_id = xc.id and ${byUrlSql("xa")})
         and not exists (select 1 from external_tokens tk where tk.connection_id = xc.id and tk.kind = 'refresh' and tk.revoked_at is null
                            and tk.used_at is null and tk.expires_at > clock_timestamp())`,
   );
