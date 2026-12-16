@@ -5,7 +5,7 @@ import type { Queryable } from "../db.ts";
 import { attachmentsSql, notAcknowledgement, notDesk, notReport } from "../messages/model.ts";
 import { cleanText } from "./clean.ts";
 import { languageRule, type MemoryLanguage } from "./language.ts";
-import { isNoticed, readManners, type Answered, type Manner } from "./manners.ts";
+import { counts, readManners, type Answered, type Manner } from "./manners.ts";
 import type { GateTurn } from "./sort.ts";
 import { getMemoryLanguage, listAgentNotes, listOwnerNotes, notesFor, roomOf, type Note, type NoteKind } from "./store.ts";
 import { cutToWeight, weightOf } from "./weight.ts";
@@ -370,7 +370,7 @@ export async function readReview(
         complaintIds.set(m.seq, id);
       }
     }
-    const noticed = manners.lines.size === 0 ? [] : (await readManners(q, agent.id)).filter((m) => isNoticed(m, memory.learn.mannerAt.complaint));
+    const noticed = manners.lines.size === 0 ? [] : (await readManners(q, agent.id)).filter((m) => counts(m, memory.learn.mannerAt));
     for (const m of noticed) manners.refs.set(`h${manners.refs.size + 1}`, m);
   }
   const manner = manners.lines.size > 0;

@@ -57,14 +57,23 @@ export interface Manner {
   text: string;
   againstId: string | null;
   activeSince: Date | null;
+  /** How sure the decision model was that it is only about wording, when it was kept. */
+  form: number;
   /** The owner's lines it rests on, oldest first. */
   lines: MannerLine[];
 }
 
+/** The thresholds of the day (`MEMORY.learn.mannerAt`): what a wish is checked against every time it is used. */
+export interface MannerAt {
+  complaint: number | null;
+  form: number | null;
+  persona: number | null;
+}
+
 /** Everything one Agent has noticed, oldest first: for the review, for the count and for its owner's page — never for a reply. */
 export async function readManners(q: Queryable, agentId: string): Promise<Manner[]> {
-  const { rows } = await q.query<{ id: string; direction: Direction; text: string; against_id: string | null; active_since: Date | null; lines: Array<{ at: string; text: string | null; score: number | null }> }>(
-    `select a.id, a.direction, a.text, a.against_id, a.active_since,
+  const { rows } = await q.query<{ id: string; direction: Direction; text: string; against_id: string | null; active_since: Date | null; form: number; lines: Array<{ at: string; text: string | null; score: number | null }> }>(
+    `select a.id, a.direction, a.text, a.against_id, a.active_since, a.form,
             coalesce((select jsonb_agg(jsonb_build_object('at', m.created_at, 'text', m.body ->> 'text', 'score', l.score) order by m.seq)
                         from agent_manner_lines l join messages m on m.id = l.message_id where l.manner_id = a.id), '[]'::jsonb) as lines
        from agent_manners a where a.agent_id = $1 order by a.created_at, a.id`,
@@ -76,16 +85,24 @@ export async function readManners(q: Queryable, agentId: string): Promise<Manner
     text: r.text,
     againstId: r.against_id,
     activeSince: r.active_since,
+    form: r.form,
     lines: r.lines.map((l) => ({ at: new Date(l.at), text: l.text ?? "", score: l.score })),
   }));
 }
 
 /**
  * THE one way anything of these tables reaches a model: SQL, a column — the texts in force of the Agent `agent` (a parameter), oldest
- * first. Only memory/passage.ts puts it in a statement, for the owner's own conversation alone.
+ * first, that count by `at` as `counts` says (the same test, in SQL: every line and the wording reach today's thresholds; with one not
+ * measured, none). Only memory/passage.ts puts it in a statement, for the owner's own conversation alone. The thresholds are numbers the
+ * configuration checked (0 to 1), compared as the column's own type so that a score equal to one passes here exactly as in `reaches`.
  */
-export const mannersSql = (agent: string): string =>
-  `(select coalesce(jsonb_agg(a.text order by a.active_since, a.id), '[]'::jsonb) from agent_manners a where a.agent_id = ${agent} and a.active_since is not null)`;
+export const mannersSql = (agent: string, at: MannerAt): string =>
+  at.complaint === null || at.form === null
+    ? `'[]'::jsonb`
+    : `(select coalesce(jsonb_agg(a.text order by a.active_since, a.id), '[]'::jsonb) from agent_manners a
+         where a.agent_id = ${agent} and a.active_since is not null and a.form >= ${Number(at.form)}::real
+           and exists (select 1 from agent_manner_lines l where l.manner_id = a.id)
+           and not exists (select 1 from agent_manner_lines l where l.manner_id = a.id and not coalesce(l.score >= ${Number(at.complaint)}::real, false)))`;
 
 /** What a review may name one by: its place in the list it was shown (`h1`…). */
 export type MannerRefs = ReadonlyMap<string, Manner>;
@@ -97,8 +114,9 @@ export interface Answered {
 }
 
 /**
- * A complaint the review named, once it was judged. `form` (a new wish only: what is kept was found so when it was first noticed): whether
- * it is only about wording; null, asked and not answered; absent, not asked. `opposite`: null when not asked or not answered.
+ * A complaint the review named, once it was judged. `form` (a new wish only: one that counts was found so when it was kept, and is again
+ * every time it is used): how sure the decision model was that it is only about wording; null, asked and not answered; absent, not asked.
+ * `opposite`: null when not asked or not answered.
  */
 export interface Complaint {
   seq: number;
@@ -108,15 +126,16 @@ export interface Complaint {
   text: string;
   againstId: string | null;
   score: number | null;
-  form?: boolean | null;
+  form?: number | null;
   opposite: boolean | null;
 }
 
 /**
- * Whether it is anything to go by: in force, or noticed on a line that reaches the threshold of now. One kept under a threshold since raised
- * (or since taken away) is shown neither to its owner nor to a review, and a complaint that reaches the new one begins again without it.
+ * Whether it counts — for a reply, the review, the owner's page, a complaint's words and a start, in force or not: every line it rests on
+ * and its wording still reach the thresholds of now (with one not measured, nothing does). One kept under a lower bar, however surely it
+ * was complained of since, is used by nobody and lends a complaint nothing: that complaint begins again, and passes today's bar or not.
  */
-export const isNoticed = (m: Manner, at: number | null): boolean => m.activeSince !== null || m.lines.some((l) => reaches(l.score, at));
+export const counts = (m: Manner, at: MannerAt): boolean => m.lines.length > 0 && m.lines.every((l) => reaches(l.score, at.complaint)) && reaches(m.form, at.form);
 
 /** The one among `all` that a complaint of this kind and these words is about, when there is one. */
 const sameAs = (all: readonly Manner[], direction: Direction, text: string): Manner | undefined =>
@@ -164,11 +183,8 @@ export async function judgeComplaints(
       opposite: null,
     };
     if (reaches(score, at.complaint) && (known?.activeSince ?? null) === null) {
-      if (known === undefined && at.form !== null) {
-        const form = await ask(formState(text), formQuestions());
-        complaint.form = form === null ? null : form >= at.form;
-      }
-      if (known !== undefined || complaint.form === true) {
+      if (known === undefined && at.form !== null) complaint.form = await ask(formState(text), formQuestions());
+      if (known !== undefined || reaches(complaint.form ?? null, at.form)) {
         // (A persona that says nothing cannot be turned round.)
         if (persona.trim() === "") complaint.opposite = false;
         else if (at.persona !== null) {
@@ -192,14 +208,14 @@ const drop = (t: Tx, id: string) => t.query("delete from agent_manners where id 
 /**
  * Writes the judged complaints of a review of the owner's own conversation, in its transaction (the Agent's row locked), by the rule above.
  * `zone`: whose days are counted — the owner's own (accounts/zone.ts): two complaints of one evening are one day wherever the site is.
- * `alone`: whether one may start by itself (not while the owner wants to be asked first). Each complaint is counted before the next is
+ * `at`: the thresholds of the day. `alone`: whether one may start by itself (not while the owner wants to be asked first). Each complaint is counted before the next is
  * looked at, so two of one answer are told apart exactly as two of two answers.
  */
 export async function recordManners(
   t: Tx,
   agent: { id: string; ownerId: string; conversationId: string },
   complaints: readonly Complaint[],
-  how: { at: number | null; zone: string; alone: boolean },
+  how: { at: MannerAt; zone: string; alone: boolean },
 ): Promise<Tally> {
   const tally: Tally = { line: 0, stood: 0, unjudged: 0, noticed: 0, not_form: 0, against_persona: 0, learned: 0, again: 0, taken_back: 0 };
   await lockManners(t, agent.id);
@@ -209,29 +225,30 @@ export async function recordManners(
     // The owner said 不是, or took it back, while the review was out.
     if (c.mannerId !== null && known === undefined) continue;
     tally.line++;
-    if (c.score === null && how.at !== null) tally.unjudged++;
+    if (c.score === null && how.at.complaint !== null) tally.unjudged++;
     // Only what reaches the threshold is kept; what falls short — and anything while there is none — is counted, and gone.
-    if (!reaches(c.score, how.at)) continue;
+    if (!reaches(c.score, how.at.complaint)) continue;
     tally.stood++;
-    // One kept under a threshold since raised lends this complaint nothing, not even its words: it begins again.
-    if (known !== undefined && !isNoticed(known, how.at)) {
+    // One that no longer counts lends this complaint nothing, not even its words: it begins again, on today's bar.
+    if (known !== undefined && !counts(known, how.at)) {
       await drop(t, known.id);
       known = undefined;
     }
     // A new wish is kept only once it was found to be about wording alone: not a way of speaking, or no answer, and nothing of it is kept.
-    if (known === undefined && c.form !== true) {
-      if (c.form === false) tally.not_form++;
+    if (known === undefined && !reaches(c.form ?? null, how.at.form)) {
+      if (typeof c.form === "number") tally.not_form++;
       else if (c.form === null) tally.unjudged++;
       continue;
     }
     const id =
       known?.id ??
       (
-        await t.query<{ id: string }>("insert into agent_manners (agent_id, direction, text, against_id) values ($1, $2, $3, $4) returning id", [
+        await t.query<{ id: string }>("insert into agent_manners (agent_id, direction, text, against_id, form) values ($1, $2, $3, $4, $5) returning id", [
           agent.id,
           c.direction,
           c.text,
           before.some((m) => m.id === c.againstId) ? c.againstId : null,
+          c.form,
         ])
       ).rows[0]!.id;
     if (known === undefined) tally.noticed++;
@@ -245,8 +262,10 @@ export async function recordManners(
 
     const all = await readManners(t, agent.id);
     const mine = all.find((m) => m.id === id)!;
-    const standing = mine.lines.filter((l) => reaches(l.score, how.at));
-    const opposed = all.filter((m) => m.id !== id && m.activeSince !== null && contrary(mine, m));
+    // (Every line of one that counts reaches today's bar.) One in force that no longer counts is in nobody's way, and goes when this starts.
+    const standing = mine.lines;
+    const rivals = all.filter((m) => m.id !== id && m.activeSince !== null && contrary(mine, m));
+    const opposed = rivals.filter((m) => counts(m, how.at));
     const over = opposed.filter((m) => standing.filter((l) => l.at > m.activeSince!).length >= TWICE);
     for (const m of over) await drop(t, m.id);
     tally.taken_back += over.length;
@@ -258,6 +277,7 @@ export async function recordManners(
     if (over.length < opposed.length || new Set(standing.map((l) => siteDay(l.at, how.zone))).size < TWICE) continue;
     if (c.opposite === true) tally.against_persona++;
     if (!how.alone || c.opposite !== false) continue;
+    for (const m of rivals) if (!counts(m, how.at)) await drop(t, m.id);
     await t.query("update agent_manners set active_since = now() where id = $1", [id]);
     tally.learned++;
   }
@@ -274,20 +294,19 @@ export interface MannerView {
 /** How much of a line of theirs the owner is shown again, in weight: enough to know it by. */
 const SAID_WEIGHT = 40;
 
-/** What an Agent's owner is shown: what it speaks by, and what it is still noticing (one with no line that counts yet is not shown). */
-export async function mannersShown(q: Queryable, agentId: string, at: number | null): Promise<{ active: MannerView[]; watching: MannerView[] }> {
+/** What an Agent's owner is shown: what it speaks by, and what it is still noticing — only what counts today (`counts`). */
+export async function mannersShown(q: Queryable, agentId: string, at: MannerAt): Promise<{ active: MannerView[]; watching: MannerView[] }> {
   const said = (m: Manner): string[] =>
     m.lines
-      .filter((l) => at === null || reaches(l.score, at))
       .slice(-TWICE)
       .map((l) => cleanText(l.text))
       .filter((text) => text !== "")
       .map((text) => (cutToWeight(text, SAID_WEIGHT) === text ? text : `${cutToWeight(text, SAID_WEIGHT)}…`));
   const view = (m: Manner): MannerView => ({ id: m.id, text: m.text, said: said(m) });
-  const all = await readManners(q, agentId);
+  const all = (await readManners(q, agentId)).filter((m) => counts(m, at));
   return {
     active: all.filter((m) => m.activeSince !== null).map(view),
-    watching: all.filter((m) => m.activeSince === null && isNoticed(m, at)).map(view),
+    watching: all.filter((m) => m.activeSince === null).map(view),
   };
 }
 
@@ -296,11 +315,12 @@ export async function mannersShown(q: Queryable, agentId: string, at: number | n
  * such a one. Every one there is passed the form questions before it was kept (`recordManners`): the owner's word settles the persona and
  * 先问我再记, never what the decision model did not find.
  */
-export async function startManner(t: Tx, agentId: string, id: string): Promise<boolean> {
+export async function startManner(t: Tx, agentId: string, id: string, at: MannerAt): Promise<boolean> {
   await lockManners(t, agentId);
   const all = await readManners(t, agentId);
   const mine = all.find((m) => m.id === id);
-  if (mine === undefined) return false;
+  // (One that does not count today is not shown, and is not there to start: it needs a fresh pass.)
+  if (mine === undefined || !counts(mine, at)) return false;
   for (const m of all) if (m.id !== id && m.activeSince !== null && contrary(mine, m)) await drop(t, m.id);
   await t.query("update agent_manners set active_since = coalesce(active_since, now()) where id = $1", [id]);
   return true;

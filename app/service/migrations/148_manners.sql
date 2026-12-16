@@ -6,7 +6,8 @@
 --
 -- `agent_manners` — one wish, in one short sentence the review wrote (`text`), of one of eight kinds (`direction`). `active_since` is its
 -- whole state: null while it is only noticed (还在留意), else since when the Agent speaks so. `against_id`: the other one it is the
--- opposite of, as the review said.
+-- opposite of, as the review said. `form`: how sure the decision model was that the wish is only about wording — never missing: a wish
+-- is written only once that was asked and passed, and it counts only while it still reaches the threshold of the day.
 create table agent_manners (
   id uuid primary key default gen_random_uuid(),
   agent_id uuid not null references principals (id) on delete cascade,
@@ -14,6 +15,7 @@ create table agent_manners (
   text text not null check (char_length(text) between 1 and 600),
   against_id uuid references agent_manners (id) on delete set null,
   active_since timestamptz,
+  form real not null check (form between 0 and 1),
   created_at timestamptz not null default now()
 );
 create index agent_manners_agent_idx on agent_manners (agent_id);

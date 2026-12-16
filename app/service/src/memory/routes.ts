@@ -308,7 +308,7 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
       return true;
     }
     if (resolved === null) return true;
-    const found = await loadNotes(db, agent, { place: "own", manners: config.memory.learn.manner === "on" });
+    const found = await loadNotes(db, agent, { place: "own", manners: config.memory.learn.manner === "on" ? config.memory.learn.mannerAt : null });
     const planned = planRatio(await db.tx((t) => readRatio(t, ratioKey(resolved))));
     // (Task TZ: measured as its own conversation's reply is made — in its owner's zone.)
     return fitNotes(found, "own", await personZone(db, agent.ownerId), ownerName, passageBudget(resolved.contextTokens, resolved.call.maxOutputTokens, config.memory.passageShare), planned).fits;
@@ -466,7 +466,7 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
       // 怎么跟你说话 (slice 1): only once it has an effect. While it is being observed nothing says it exists: a 对，就这样 that changed nothing
       // would be a lie.
       const { manner, mannerAt } = config.memory.learn;
-      const noticed = manner === "on" && agent.memory ? await mannersShown(db, agent.id, mannerAt.complaint) : null;
+      const noticed = manner === "on" && agent.memory ? await mannersShown(db, agent.id, mannerAt) : null;
       return {
         items: learned.items.map((i) => ({ ...i, at: i.at.toISOString() })),
         week: learned.week,
@@ -485,9 +485,10 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
     { schema: { params: mannerParams, querystring: empty, body: empty.nullish(), response: { 200: ok } } },
     async (req) => {
       const me = await requirePrincipal(req);
-      await writeLimit(req, me.id);
       const agent = await ownAgent(me.id, req.params.id);
-      if (!mannersLive(agent) || !(await db.tx((t) => startManner(t, agent.id, req.params.mannerId)))) throw notFound();
+      if (!mannersLive(agent)) throw notFound();
+      await writeLimit(req, me.id);
+      if (!(await db.tx((t) => startManner(t, agent.id, req.params.mannerId, config.memory.learn.mannerAt)))) throw notFound();
       count(db, "manner_yes");
       return { ok: true as const };
     },
@@ -497,9 +498,10 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
     { schema: { params: mannerParams, querystring: empty, body: empty.nullish(), response: { 200: ok } } },
     async (req) => {
       const me = await requirePrincipal(req);
-      await writeLimit(req, me.id);
       const agent = await ownAgent(me.id, req.params.id);
-      const was = mannersLive(agent) ? await db.tx((t) => forgetManner(t, agent.id, req.params.mannerId)) : null;
+      if (!mannersLive(agent)) throw notFound();
+      await writeLimit(req, me.id);
+      const was = await db.tx((t) => forgetManner(t, agent.id, req.params.mannerId));
       if (was === null) throw notFound();
       count(db, was === "active" ? "manner_undone" : "manner_no");
       return { ok: true as const };

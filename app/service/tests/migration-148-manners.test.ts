@@ -32,17 +32,19 @@ async function world(tag: string) {
   const sent = await api(app, owner, "POST", `/api/conversations/${agent.conversationId}/messages`, { text: "太长了", clientTxn: `m148-${tag}` });
   const message = (await db.query<{ id: string }>("select id::text as id from messages where conversation_id = $1 and seq = $2", [agent.conversationId, sent.json.message.seq])).rows[0]!.id;
   const manner = async (text: string, against: string | null = null) =>
-    (await db.query<{ id: string }>("insert into agent_manners (agent_id, direction, text, against_id) values ($1, 'shorter', $2, $3) returning id", [agent.id, text, against])).rows[0]!.id;
+    (await db.query<{ id: string }>("insert into agent_manners (agent_id, direction, text, against_id, form) values ($1, 'shorter', $2, $3, 0.9) returning id", [agent.id, text, against])).rows[0]!.id;
   return { owner, agent, message, manner };
 }
 
 describe("148: how an owner likes to be spoken to", () => {
-  it("is applied: a wish of a known kind, not in force until it is, resting on a message once; its Down is declared", async () => {
+  it("is applied: a wish of a known kind, never without its wording's score, not in force until it is, resting on a message once; its Down is declared", async () => {
     expect(await last()).toBe(lastMigration());
     const w = await world("shape");
     const id = await w.manner("短一点");
     expect((await db.query<{ a: Date | null }>("select active_since as a from agent_manners where id = $1", [id])).rows[0]!.a).toBeNull();
-    await expect(db.query("insert into agent_manners (agent_id, direction, text) values ($1, 'louder', '大声点')", [w.agent.id])).rejects.toThrow(/direction_check/);
+    await expect(db.query("insert into agent_manners (agent_id, direction, text, form) values ($1, 'louder', '大声点', 0.9)", [w.agent.id])).rejects.toThrow(/direction_check/);
+    await expect(db.query("insert into agent_manners (agent_id, direction, text) values ($1, 'shorter', '短一点')", [w.agent.id])).rejects.toThrow(/null value in column "form"/);
+    await expect(db.query("insert into agent_manners (agent_id, direction, text, form) values ($1, 'shorter', '短一点', 1.5)", [w.agent.id])).rejects.toThrow(/form_check/);
     await expect(w.manner("")).rejects.toThrow(/text_check/);
     await db.query("insert into agent_manner_lines (manner_id, message_id, score) values ($1, $2, 0.9)", [id, w.message]);
     await expect(db.query("insert into agent_manner_lines (manner_id, message_id) values ($1, $2)", [id, w.message])).rejects.toThrow(/agent_manner_lines_pkey/);

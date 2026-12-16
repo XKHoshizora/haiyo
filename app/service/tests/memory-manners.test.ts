@@ -400,7 +400,7 @@ describe("what the owner sees", () => {
     expect((await api(app, w.owner, "DELETE", `/api/agents/${w.agent.id}/manners/${id}`)).status).toBe(404);
   });
 
-  it("a line that falls short is never kept, so its words never become a wish; one kept under a lower threshold gives a later complaint none of its words", async () => {
+  it("a line that falls short is never kept, so its words never become a wish; one begun under a lower threshold, however surely it was complained of since, gives a later complaint none of its words", async () => {
     const w = await owned("mn_weak");
     answering({ manner: 0.3 });
     await tooLong(w, (line) => complaint(line, "shorter", "别啰嗦了笨蛋"));
@@ -408,7 +408,10 @@ describe("what the owner sees", () => {
     answering({ manner: 0.75 });
     await exchange(w, "说重点");
     await review(ops(complaint("o1", "shorter", "回答短一点，先说结论")));
-    expect((await page(w)).json.manners.watching.map((m: { text: string }) => m.text)).toEqual(["回答短一点，先说结论"]);
+    answering();
+    await exchange(w, "太长了真的");
+    await review(ops(again("o1", "h1")));
+    expect((await page(w)).json.manners.watching.map((m: { text: string; said: string[] }) => [m.text, m.said.length])).toEqual([["回答短一点，先说结论", 2]]);
     learn().mannerAt = { complaint: 0.8, form: 0.7, persona: 0.5 };
     expect((await page(w)).json.manners).toEqual({ active: [], watching: [] });
     answering();
@@ -417,6 +420,36 @@ describe("what the owner sees", () => {
     expect(sent.user.manners).toEqual([]);
     expect((await manners(w)).map((m) => [m.text, m.active, m.lines])).toEqual([["少说几句", false, 1]]);
     expect((await page(w)).json.manners.watching[0].said).toEqual(["还是长"]);
+  });
+
+  it("one in force since a lower threshold is given to no reply and shown to nobody once the threshold is raised", async () => {
+    const w = await owned("mn_raised");
+    answering({ manner: 0.75 });
+    await tooLong(w);
+    await aDayLater(w);
+    await tooLong(w, (line) => again(line, "h1"));
+    expect(await exchange(w, "在吗")).toContain("how_to_speak");
+    learn().mannerAt = { complaint: 0.8, form: 0.7, persona: 0.5 };
+    expect(await exchange(w, "在吗")).not.toContain("how_to_speak");
+    expect((await page(w)).json.manners).toEqual({ active: [], watching: [] });
+  });
+
+  it("a wish whose wording passed a lower bar than today's cannot start, by itself or by 对，就这样: it needs a fresh pass", async () => {
+    const w = await owned("mn_reform");
+    await tooLong(w);
+    const id = (await page(w)).json.manners.watching[0].id as string;
+    learn().mannerAt = { complaint: 0.7, form: 0.97, persona: 0.5 };
+    expect((await page(w)).json.manners).toEqual({ active: [], watching: [] });
+    expect((await api(app, w.owner, "POST", `/api/agents/${w.agent.id}/manners/${id}/confirm`, {})).status).toBe(404);
+    await aDayLater(w);
+    judge.calls.splice(0);
+    await tooLong(w, (line) => complaint(line, "shorter", "少说几句"));
+    // Asked again, and it does not pass today's bar: nothing is kept.
+    expect(judge.calls.filter((c) => c.questions[0]!.key === "form")).toHaveLength(1);
+    expect(await manners(w)).toEqual([]);
+    answering({ form: 0.99, stance: 0.01 });
+    await tooLong(w, (line) => complaint(line, "shorter", "少说几句"));
+    expect((await manners(w)).map((m) => [m.text, m.active, m.lines])).toEqual([["少说几句", false, 1]]);
   });
 
   it("对，就这样 to the opposite of one in force puts it in that one's place", async () => {

@@ -532,7 +532,7 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
     if (!group && uses.length > 0) use = await markUsed(t, { id: agentId, ownerId: locked.ownerId }, locked.conversationId, uses);
     if (!group && complaints.length > 0) {
       manners = await recordManners(t, { id: agentId, ownerId: locked.ownerId, conversationId: locked.conversationId }, complaints, {
-        at: config.memory.learn.mannerAt.complaint,
+        at: config.memory.learn.mannerAt,
         zone: await personZone(t, locked.ownerId),
         alone: !locked.memoryAsk,
       });

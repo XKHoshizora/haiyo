@@ -2505,7 +2505,7 @@ export class DbAgentPort implements AgentPort {
               t,
               agent,
               place === "own"
-                ? { place: "own", manners: config.memory.learn.manner === "on" && !(await isTest()) }
+                ? { place: "own", manners: config.memory.learn.manner === "on" && !(await isTest()) ? config.memory.learn.mannerAt : null }
                 : group
                   ? { place: "group", conversationId: run.conversationId, line, stay: groupScene?.stay }
                   : { place: "social" },

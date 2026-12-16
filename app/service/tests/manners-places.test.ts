@@ -75,7 +75,7 @@ describe("the shape of the code", () => {
 
   it("only a reply's own place and the owner's desk can ask for them, and only once the setting is on", () => {
     expect(naming(/\bmanners: config\.memory\.learn\.manner === "on"/)).toEqual(["agents/port-impl.ts", "memory/routes.ts"]);
-    expect(naming(/loadOwnRooms\(q, agent, memory\.learn\.manner === "on"\)/)).toEqual(["agents/external/chat.ts"]);
+    expect(naming(/loadOwnRooms\(q, agent, memory\.learn\.manner === "on" \? memory\.learn\.mannerAt : null\)/)).toEqual(["agents/external/chat.ts"]);
     expect(naming(/place: "(?:group|social)"[^}\n]*manners/)).toEqual([]);
   });
 
@@ -104,7 +104,13 @@ describe("the shape of the code", () => {
 });
 
 const gateway = scriptedGateway();
-const { app, db } = useApp({ env: { ...SITE_ENV, MEMORY: JSON.stringify({ learn: { manner: "on" } }) }, models: gateway, agentWorker: false, memory: true, config: SOCIAL_ON });
+const { app, db } = useApp({
+  env: { ...SITE_ENV, MEMORY: JSON.stringify({ learn: { manner: "on", mannerAt: { complaint: 0.7, form: 0.7, persona: 0.5 } } }) },
+  models: gateway,
+  agentWorker: false,
+  memory: true,
+  config: SOCIAL_ON,
+});
 afterEach(async () => {
   await closeAllSockets();
   expect(gateway.pending()).toBe(0);
@@ -157,7 +163,14 @@ describe("what each room's reply is really sent", () => {
   it("the owner's own conversation: the manner in force, never one still noticed; a group, the owner asking there too, and a visitor's conversation: nothing of it", async () => {
     const [owner, mia, ned] = [await signUp(app, "mnp_owner"), await signUp(app, "mnp_mia"), await signUp(app, "mnp_ned")];
     const agent = (await mustCreateAgent(app, owner, { handle: "mnp_bot", name: "小满", model: { source: "site", id: "fast" }, persona: "简短地回答。" })) as { id: string; handle: string; conversationId: string };
-    const put = (text: string, active: boolean) => db.query(`insert into agent_manners (agent_id, direction, text, active_since) values ($1, 'tone', $2, ${active ? "now()" : "null"})`, [agent.id, text]);
+    // Each resting on a complaint of the owner's in their own conversation, at a score and a wording that count.
+    await asked(owner, agent.conversationId, "别那么客气");
+    const put = (text: string, active: boolean) =>
+      db.query(
+        `with a as (insert into agent_manners (agent_id, direction, text, active_since, form) values ($1, 'tone', $2, ${active ? "now()" : "null"}, 0.9) returning id)
+         insert into agent_manner_lines (manner_id, message_id, score) select a.id, m.id, 0.9 from a, messages m where m.conversation_id = $3 and m.body ->> 'text' = '别那么客气'`,
+        [agent.id, text, agent.conversationId],
+      );
     await put("MANNER-CANARY 说话直接些", true);
     await put("NOTICED-CANARY 活泼些", false);
     await db.query("insert into agent_notes (agent_id, text, vault) values ($1, 'OPEN-NOTE 周四开会', false)", [agent.id]);

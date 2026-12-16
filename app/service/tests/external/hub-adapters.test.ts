@@ -136,15 +136,20 @@ const tokensOf = async (id: string): Promise<number> => (await fresh("select 1 f
 describe("how its owner likes to be spoken to (memory/manners.ts)", () => {
   it("goes in the envelope of a reply to its owner's own words, and never in the envelope of the connection check", async () => {
     const learn = app.deps.config.memory.learn;
-    const was = learn.manner;
+    const was = { manner: learn.manner, mannerAt: learn.mannerAt };
     learn.manner = "on";
+    learn.mannerAt = { complaint: 0.7, form: 0.7, persona: 0.5 };
     try {
       for (const test of [false, true]) {
         const hub = hubWith();
-        const { run, connection } = await ownRun({ test });
+        const { run, connection, seq } = await ownRun({ test });
         // An Agent with a persona and its memory on, speaking shorter since yesterday.
         await db.query("update agents set persona = 'A careful helper.', memory = true where principal_id = $1", [run.agentId]);
-        await db.query("insert into agent_manners (agent_id, direction, text, active_since) values ($1, 'shorter', 'WISH-SHORT 回答短一点', now())", [run.agentId]);
+        await db.query(
+          `with a as (insert into agent_manners (agent_id, direction, text, active_since, form) values ($1, 'shorter', 'WISH-SHORT 回答短一点', now(), 0.9) returning id)
+           insert into agent_manner_lines (manner_id, message_id, score) select a.id, m.id, 0.9 from a, messages m where m.conversation_id = $2 and m.seq = $3`,
+          [run.agentId, run.conversationId, seq],
+        );
         const s = await socketOf(connection);
         hub.attach(s);
         await hub.ready(s);
@@ -154,7 +159,7 @@ describe("how its owner likes to be spoken to (memory/manners.ts)", () => {
         hub.stop();
       }
     } finally {
-      learn.manner = was;
+      Object.assign(learn, was);
     }
   });
 });

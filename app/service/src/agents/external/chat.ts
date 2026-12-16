@@ -272,7 +272,7 @@ export async function deskSelf(q: Queryable, ownerId: string, binding: OwnerChat
   const zone = await personZone(q, ownerId);
   const profile = profileOf(binding.product);
   const room = passageBudget(profile.contextTokens, profile.call.maxOutputTokens, memory.passageShare);
-  const { notes } = fitNotes(await loadOwnRooms(q, agent, memory.learn.manner === "on"), "own", zone, ownerName, room);
+  const { notes } = fitNotes(await loadOwnRooms(q, agent, memory.learn.manner === "on" ? memory.learn.mannerAt : null), "own", zone, ownerName, room);
   return { name: agent.name, persona: agent.persona, appellation: shownAppellation(agent.ownerAppellation), ownerName, notes: notesPassage(notes, "own", zone, labelSafe(ownerName)) };
 }
 

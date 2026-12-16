@@ -1,6 +1,6 @@
 import type { Queryable } from "../db.ts";
 import { NO_GROUP_TITLE, NO_NOTES, type PromptNote, type PromptNotes } from "../agents/runtime/prompt.ts";
-import { mannersSql } from "./manners.ts";
+import { mannersSql, type MannerAt } from "./manners.ts";
 import { listHearsay, notesFor, type NoteKind } from "./store.ts";
 import { listRoomExact, listRoomVersioned, listRoomWith, type ExactNote } from "./write.ts";
 
@@ -19,7 +19,7 @@ export const LEFT_GROUP_TITLE = "一个已离开的群";
  * other two have no word for it.
  */
 export type NotesPlace =
-  | { place: "own"; manners?: boolean }
+  | { place: "own"; manners?: MannerAt | null }
   | { place: "group"; conversationId: string; line: number; stay?: { joinedSeq: number; joinedAt: Date } }
   | { place: "social" };
 
@@ -63,15 +63,15 @@ async function socialNotes(q: Queryable, agent: NotesAgent): Promise<PromptNotes
  * With `manners` (`MEMORY.learn.manner` "on") the read of the Agent's own room also returns how the owner likes to be spoken to: a column
  * of a statement that is made anyway (`mannersSql`), never a statement more. This is the one place it is read for a model.
  */
-async function ownRoomNotes(q: Queryable, agent: NotesAgent, manners: boolean): Promise<{ owner: SocialNote[]; self: SocialNote[]; manners?: string[] }> {
+async function ownRoomNotes(q: Queryable, agent: NotesAgent, manners: MannerAt | null): Promise<{ owner: SocialNote[]; self: SocialNote[]; manners?: string[] }> {
   if (!agent.memory) return { owner: [], self: [] };
   const withRef = (entries: Awaited<ReturnType<typeof listRoomVersioned>>): SocialNote[] =>
     entries.map((e) => ({ ...e.note, ref: { kind: e.note.kind, id: e.note.id, version: e.version } }));
   // In sequence: `q` is one transaction client, which runs one query at a time.
   const owner = agent.sharedNotes ? withRef(await listRoomVersioned(q, { kind: "owner", ownerId: agent.ownerId })) : [];
   const room = { kind: "self", agentId: agent.id } as const;
-  if (!manners) return { owner, self: withRef(await listRoomVersioned(q, room)) };
-  const { notes, value } = await listRoomWith(q, room, mannersSql("$1"));
+  if (manners === null) return { owner, self: withRef(await listRoomVersioned(q, room)) };
+  const { notes, value } = await listRoomWith(q, room, mannersSql("$1", manners));
   return { owner, self: withRef(notes), manners: value as string[] };
 }
 
@@ -83,7 +83,7 @@ async function ownRoomNotes(q: Queryable, agent: NotesAgent, manners: boolean): 
  * confirmed is an owner note already: the owner's confirmation is the boundary. How the owner likes to be spoken to (`manners`) comes
  * along as it does for a reply there: it is the same Agent speaking to the same person.
  */
-export async function loadOwnRooms(q: Queryable, agent: NotesAgent, manners: boolean): Promise<PromptNotes> {
+export async function loadOwnRooms(q: Queryable, agent: NotesAgent, manners: MannerAt | null): Promise<PromptNotes> {
   return { ...(await ownRoomNotes(q, agent, manners)), hearsay: [] };
 }
 
@@ -116,7 +116,7 @@ export async function loadNotes(q: Queryable, agent: NotesAgent, where: NotesPla
   const found =
     where.place === "group"
       ? await notesFor(q, agent, { conversationId: where.conversationId, group: true, line: where.line, stay: where.stay })
-      : { ...(await ownRoomNotes(q, agent, where.manners === true)), hearsay: agent.memory ? await listHearsay(q, agent.id) : [] };
+      : { ...(await ownRoomNotes(q, agent, where.manners ?? null)), hearsay: agent.memory ? await listHearsay(q, agent.id) : [] };
   const ids = [...new Set(found.hearsay.map((h) => h.conversationId))];
   const titles = new Map<string, string>();
   if (ids.length > 0) {
