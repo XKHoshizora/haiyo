@@ -15,11 +15,11 @@ import { placeOf, placeOfType, type Place } from "../social/place.ts";
 import type { ConversationType } from "../conversations/store.ts";
 import { lookReadersSql, reach, socialOnSql } from "../social/reach.ts";
 import { endWayClosed, errandReach } from "../errands/ground.ts";
-import { friendAdmissible, FriendShareSpent, OthersLimit, othersLimitOf, othersRoomFor, othersWanted } from "../metering/others.ts";
+import { friendAdmissible, friendRoomFor, FriendShareSpent, OthersLimit, othersLimitOf, othersRoomFor, othersWanted } from "../metering/others.ts";
 import { ADMITTED_PRICE_SQL, admittedPrice, assertCount, chargeableModelMicro, costMicro, costSoFarMicro, maxCostMicro, type Price } from "../metering/prices.ts";
 import { deliverReminder, remindInSettlement } from "../metering/reminders.ts";
 import { settle } from "../metering/settle.ts";
-import { classOf } from "../metering/wallet.ts";
+import { classOf, lockPots } from "../metering/wallet.ts";
 import { recentActivity, recentSql, type RecentActivity } from "./activity.ts";
 import { correctedEstimate, estimateTokens, holdTokens, planRatio, ratioKey, readRatio, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weight as textWeight } from "../metering/tokens.ts";
 import { freshRefs, loadNotes, type ShownNote } from "../memory/passage.ts";
@@ -81,7 +81,7 @@ import { settleWaitingRun } from "./external/waiting.ts";
 import { AskerRefused } from "../errands/limits.ts";
 import { addRead, filesOf, contextBudget, holdsNewest, minimalTokens, partText, partTokens, withReads, type ContextEntry, type FileReads } from "./runtime/context.ts";
 import type { Pictures } from "../images/pipeline.ts";
-import { closeOfRun, retirePictures, storedOfRun } from "../images/records.ts";
+import { closeOfRun, openPictureMicroOfRun, retirePictures, storedOfRun } from "../images/records.ts";
 import { GENERATE_IMAGE, answeringLook, imageSpec, pictureWithheldText, type DrawScope, type PictureNote } from "./tools/image.ts";
 import { askedForLook, firstLookFailed, firstLookSql, firstLookTurn, lookPrice, type FirstLook, type Portrait } from "./first-look.ts";
 import { ledgerOn } from "../images/settings.ts";
@@ -164,11 +164,12 @@ import { closingLine, closingOf, endCancelled, fuseMet, pastLifetime, takeFinals
 import { exactTs } from "../memory/write.ts";
 import { guardHit, guardState, reveals, type GuardItem } from "../errands/guard.ts";
 import { errandGuardCount } from "../errands/judge.ts";
-import { crossSwitchOff, stepCovered } from "../errands/limits.ts";
+import { crossSwitchOff } from "../errands/limits.ts";
 import { closePerson, personOpen } from "../errands/person-close.ts";
 import { personReplyNewer } from "../errands/person-thread.ts";
 import { addDelivery, addReport, endErrand, endOrHalt, isPerson, lockErrand, owe, owedSql, personSql, readErrand, reportWritten, requeueOnce, takeOwed } from "../errands/store.ts";
 import type { Judge } from "../judge/client.ts";
+import { countedJudge } from "../judge/day.ts";
 import { friendChatOf } from "../social/friend-chat.ts";
 import { fuseAfterPost } from "./friends/continue.ts";
 import { agentGroupSystemText } from "./runtime/prompt.ts";
@@ -1015,13 +1016,6 @@ const profileSource = (profile: ExternalProfile): PlanSource<ExternalProfile> =>
  */
 const asPlanned = (m: Plannable): Pick<Resolved, "contextTokens" | "vision" | "call"> => m as unknown as Pick<Resolved, "contextTokens" | "vision" | "call">;
 
-/** X's step or extension refused at admission: A's pots do not cover it and one final page (errands/limits.ts `stepCovered`; §5). */
-class StepNotCovered extends Error {
-  constructor() {
-    super("errand step refused at admission: points_self");
-  }
-}
-
 /** What `begin`'s first step plans (`beginOnce`; an errand's opening: `openingPlan`), for its third to admit. */
 interface FirstPlan {
   recent?: string;
@@ -1055,8 +1049,6 @@ interface FirstPlan {
   step?: StepBasis;
   /** Only a group prompt that carried the look needs to check its readers again when the answer arrives. */
   groupLook?: true;
-  /** X's model as resolved, before the limit on the step's own output. Only the final page is priced from it. */
-  pageModel?: Resolved;
   /** Agent friends: a friend chat's turn (`friendPlan`): its friendship, read again at admission. */
   friend?: FriendTurn;
   /** Only an Agent group answering this speaker's own owner. The keeper and the model level stay the group's. */
@@ -1082,7 +1074,6 @@ interface PlanRetry {
 interface StepPending {
   basis: PlanBasis;
   resolved: ResolvedRun;
-  pageModel: ResolvedRun;
   key: string;
   ratio: number;
   covers: number;
@@ -3127,30 +3118,12 @@ export class DbAgentPort implements AgentPort {
               ? this.askerHook(t, errand, "report")
               : undefined
           : undefined;
-      // Milestone 2 (I3 step 6; design I3-8, §5 "A's spending"): X's step or extension is admitted only while A's pots cover it AND one
-      // final page (`stepCovered`, under A's account lock) — else the thread stops here, A told why (`points_self`), before any call.
+      // Milestone 2 (I3 step 6; design I3-8, §5 "A's spending"): X's step or extension, whose refusal for A's points stops the thread below.
       const xStep =
         reportsBuilt(this.deps.built) && errand !== null && (state.errand_step === "step" || state.errand_step === "extension") && run.agentId === errand.initiatorId;
-      const stepHook = xStep
-        ? async (at: Date): Promise<void> => {
-            const covered = await stepCovered(t, config, {
-              ownerId: run.ownerId,
-              runId: run.id,
-              // The report has its own ceiling, which can be higher than the step's. Keep the same model and price
-              // snapshot for both. Only the step's actual hold below (and the step call itself) takes the step limit.
-              resolved: first.pageModel ?? resolved,
-              // (As admission holds it, metering/admit.ts: the last call's room is reserved on a free-tier model only.)
-              stepHoldMicro: maxCostMicro(resolved, held) + (resolved.tier === "free" ? lastCall : 0n),
-              stepHeldTokens: held,
-              now: at,
-              ...(this.deps.built ? { built: this.deps.built } : {}),
-            });
-            if (covered !== "ok") throw new StepNotCovered();
-          }
-        : undefined;
-      // Agent friends (step A §5): a friend chat's turn is admitted only while the friend share of its owner's number covers what is
-      // settled plus what is reserved — its own hold as admission is about to write it — under the owner's account lock
-      // (metering/others.ts `friendAdmissible`); else it ends here, before any call, nothing held. No other run is asked.
+      // Agent friends (step A §5): a friend chat's turn is admitted while something is left of the friend share of its owner's number,
+      // under the owner's account lock (metering/others.ts `friendAdmissible`); else it ends here, before any call, nothing held. No
+      // other run is asked.
       // A group always queues under its keeper. The writer of the visible cause decides who pays,
       // even for a model with no tools. Change the lane under the run lock before admitRun reads it:
       // the first hold, later rounds, every search and settlement must all see the same payer.
@@ -3160,21 +3133,23 @@ export class DbAgentPort implements AgentPort {
         first.friend === undefined || ownerGroup
           ? undefined
           : async (at: Date): Promise<void> => {
-              const hold = maxCostMicro(resolved, held) + (resolved.tier === "free" ? lastCall : 0n);
-              if (!(await friendAdmissible(t, config, { ownerId: run.ownerId, runId: run.id, holdMicro: hold, provider: resolved.source === "provider" }, at))) throw new FriendShareSpent();
+              if (!(await friendAdmissible(t, config, run.ownerId, at))) throw new FriendShareSpent();
             };
       // (Fix round 2, finding 10: a refusal of that answer below ends the errand and owes X's final, and X's final refused for its owner's
       // points takes what X owes — every errand lock those need was taken by `lockRun`, before the run's row and the account.)
       try {
         // (The day its owner's number is read for is the day it is under the account lock, not the day `begin` started on.)
-        admission = await admitRun(t, config, run.id, run.ownerId, resolved, held, () => new Date(), lastCall, asker ?? stepHook ?? friendHook);
+        admission = await admitRun(t, config, run.id, run.ownerId, resolved, held, () => new Date(), lastCall, asker ?? friendHook);
       } catch (err) {
-        // I3 step 6: X's step not covered — the thread stops `unavailable (money)` in THIS transaction (as an answer refused for its asker's
-        // number below): A reads `points_self`, B `peer_stopped`, both finals owed and queued; no call, nothing held.
-        if (err instanceof StepNotCovered && errand !== null) {
+        // I3 step 6: nothing is left of what A's points may pay X's step with — the thread stops `unavailable (money)` in THIS transaction
+        // (as an answer refused for its asker's number below): A reads `points_self`, B `peer_stopped`, both finals owed and queued; no call,
+        // nothing held. Admission's own rule decides it, as for any reply (owner's ruling 2026-12-12): what counts is what is spent, and
+        // whatever is left admits one more step, which may overshoot it once. It is never refused for what it might cost, nor for what A's
+        // other calls hold meanwhile: then it waits for them (`HeldBack`, below).
+        if (xStep && errand !== null && err instanceof AppError && err.code === "no_quota") {
           // (The base ending directly, not `stopByLimit`: that one takes S and both Agents first, and admission already holds the account.)
           const ended = await endErrand(t, errand.id, "unavailable", { cause: "money", line: "points_self", ...closingOf(this.deps.built) });
-          log.info({ metric: "errand_step_not_covered" }, "errand step: its owner's points do not cover it and a final page; the errand ended");
+          log.info({ metric: "errand_step_not_covered" }, "errand step: nothing is left of its owner's points; the errand ended");
           const queued = await takeFinals(t, errand.id, queueClamp(config.errands.turnsPerSide, this.deps.built, config.errands.lifetimeHours));
           return { end: ENDED_AT_ADMISSION, recordedEnd: await this.endHere(t, run, { status: "cancelled", error: "errand_ended" }), errandEnded: { errandId: errand.id, ended, queued } };
         }
@@ -3274,10 +3249,8 @@ export class DbAgentPort implements AgentPort {
           owner: loaded.personSaid ?? "", tools: tools.map((tool) => tool.name), ...(room === undefined ? {} : { room }),
           affordable: () => db.tx(async (u) => {
             const now = new Date();
-            const cost = await admit(u, config, run.ownerId, resolved, held, now, "reply", lastCall, null, lane === "own" ? null : lane);
-            return room === undefined || ownerGroup === true || friendAdmissible(u, config, {
-              ownerId: run.ownerId, runId: run.id, holdMicro: cost.holdMicro, provider: resolved.source === "provider",
-            }, now);
+            await admit(u, config, run.ownerId, resolved, held, now, "reply", lastCall, null, lane === "own" ? null : lane);
+            return room === undefined || ownerGroup === true || friendAdmissible(u, config, run.ownerId, now);
           }),
         };
       }
@@ -4214,7 +4187,6 @@ export class DbAgentPort implements AgentPort {
         names: n === null ? [] : [n.a, n.b, n.x, n.y].filter((s): s is string => typeof s === "string"),
         basis: basisOf(state, agent, levelOf(agent, state.lane, false)),
         resolved,
-        pageModel: found,
         key,
         ratio,
         covers: Number(state.covers_seq ?? 0),
@@ -4287,7 +4259,7 @@ export class DbAgentPort implements AgentPort {
         refs: null,
       });
       const fits = (loaded: LoadedContext): boolean => holdsNewest(loaded.entries, loaded.budget, loaded.planRatio);
-      const plain = { basis: p.basis, resolved, pageModel: p.pageModel, key: p.key, ratio: p.ratio, covers: p.covers, told: false, forOthers: false, social: null, mayAsk: false, step };
+      const plain = { basis: p.basis, resolved, key: p.key, ratio: p.ratio, covers: p.covers, told: false, forOthers: false, social: null, mayAsk: false, step };
       for (let weight = Number.POSITIVE_INFINITY; ; ) {
         // (P4, N7: a person errand reads its tagged thread alone, and is told of a person on the other side.)
         const person = p.person === true ? { person: true as const } : {};
@@ -4962,6 +4934,9 @@ export class DbAgentPort implements AgentPort {
           seen.add(key);
           return true;
         },
+        // (The same memory: a key no `once` asks for.)
+        refuseMore: () => void (flags.pictureOnce ??= new Set<string>()).add("refused"),
+        refused: () => flags.pictureOnce?.has("refused") === true,
         // (Another call of this reply than this one, still running: this one is counted from before it runs.)
         drawing: () => (flags.drawing ?? 0) > 1,
         // (How far the vendor says it is, when it says: on the drawing's live signal only — never written.)
@@ -5021,8 +4996,8 @@ export class DbAgentPort implements AgentPort {
   /**
    * The web search's pre-hold (lane websearch; tools/web/hold.ts `holdSearch`), in one transaction under `lockRun` (the
    * run's conversation row, its Agent's, its own), then the account and the site's money fuse: what the fuse held when the
-   * search is counted, its price held and recorded on the run — before the engine is called, so it stands whatever happens
-   * after — else why not, in plain words (the transaction rolled back, nothing counted). 80 % of the site's fuse crossed
+   * search's price is held on the run, before the engine is called (it is charged once the engine has answered: hold.ts
+   * `recordSearch`) — else why not, in plain words (the transaction rolled back, nothing held). 80 % of the site's fuse crossed
    * by it is said once it has committed (`fuseLine`). A run this process did not admit, or one no longer running, is refused.
    * Errands milestone 2 (R6, D11; attack C6): once steps are built, a run that serves an errand is re-read under that same lock first —
    * not `interrupted` (an End leaves it `running`, marked), and its errand admitting it as it is now (`errandAccess`, the admission's own
@@ -5089,19 +5064,21 @@ export class DbAgentPort implements AgentPort {
    *    owner caused (lanes `others`, `proactive`: every reply admission holds to the owner's number) — the owner's number for
    *    others' use reached by admission's own measure with so far and the next call's most in it (metering/others.ts
    *    `othersRoomFor`, under the owner's account lock), makes the answer at most "final" — the owner's own reply and one for
-   *    others take the same path, the number alone added for the latter (owner's ruling 2026-12-12). A turn on the
-   *    friend share instead needs that share and the whole number to cover the hold with the next round in it;
+   *    others take the same path, the number alone added for the latter (owner's ruling 2026-12-12), and for a turn of an Agent
+   *    group the friend share besides, by the same measure (`friendRoomFor`);
    * 2. step 1 not reached, the raise fitting beside every promise on the owner's pots and the reply holding nothing over
    *    (admit.ts `raiseHold`, the pool): the model's part of the hold raised to so far and the next call's most — "ok";
    * 3. else that part raised to so far and the next call's most, past what is left if it must, also below zero — "final":
    *    a reply that has started is never refused for money (Task H); short of it, it only stops calling tools.
-   * "stop" only for a run no longer running, or one this process did not begin. A hold is never lowered. A provider's model costs
+   * "stop" for a run no longer running, or one this process did not begin — and for an `optional` call (what the reply could do without:
+   * the sentence beside a bare card, worker.ts `withOwnWords`) when what the reply has spent so far leaves nothing of the pots its model
+   * may use: the last of them may be overshot once, by the reply, never again by an extra. A hold is never lowered here. A provider's model costs
    * nothing: nothing is held, and the answer is "ok", or "final" once a budget of its lane is reached with the web searches it held —
    * its chain budget, or, for a reply for others, the owner's number with what its searches were charged as its spend (read without
    * the account's lock except on the friend share: it raises no hold, and a search is decided under the lock at its pre-hold) — its rounds and its context bound it
    * otherwise, in the worker.
    */
-  async extend(run: RunTicket, spent: Usage | null, estimated: Estimated, nextInputTokens: number, draft?: "redraft"): Promise<"ok" | "final" | "stop"> {
+  async extend(run: RunTicket, spent: Usage | null, estimated: Estimated, nextInputTokens: number, draft?: "redraft" | "optional"): Promise<"ok" | "final" | "stop"> {
     assertCount("extend: estimated.inputChars", estimated.inputChars);
     assertCount("extend: estimated.outputChars", estimated.outputChars);
     assertCount("extend: nextInputTokens", nextInputTokens);
@@ -5135,26 +5112,26 @@ export class DbAgentPort implements AgentPort {
         // Its owner's account was disabled (design §3, boundary Worker: checked before each round): no next call. The disable marked the run
         // (`stopPersonWork`), so its end is recorded as an ended access; this stops a round the mark has not reached in this process.
         if (row.owner_disabled) return "stop";
-        // What its searches are charged so far (tools/web/hold.ts: each what was held for it — its price, or the last of the owner's
-        // points —, lowered to its actual once the engine said it).
+        // What its searches are charged so far (tools/web/hold.ts: each that answered, the lesser of its actual and what was held for it —
+        // its price, or the last of the owner's points).
         const searchedCharge = BigInt(row.web_charge);
         // The prices the reply was admitted at (as settlement prices it, metering/prices.ts `admittedPrice`): a price changed in the back
         // office since reaches only replies that start after it.
         const price = money.price === null ? null : (admittedPrice(row) ?? money.price);
         // A reply somebody other than its owner caused: held to the owner's number for others' use as admission holds it.
         const forOthers = state.lane !== "own";
-        // The keeper has reserved against the share at admission. A later round may only keep
-        // or raise that hold. Ask again even on a provider: the owner's number may have changed
-        // during the search, and its promise counts beside the provider's already counted nominal.
+        // In an Agent group the turn is held to the friend share besides, as admission held it. Ask again even on a
+        // provider: the owner's number may have changed during the search, and its charge counts beside the
+        // provider's already counted nominal.
         const share = forOthers && flags.friend?.kind === "group";
-        const fits = async (holdMicro: bigint) => {
+        const leaves = async (spend: bigint) => {
           await lockAccount(t, run.ownerId);
-          return friendAdmissible(t, config, { ownerId: run.ownerId, runId: run.id, holdMicro }, new Date());
+          return (share ? friendRoomFor : othersRoomFor)(t, config, run.ownerId, run.id, spend, new Date());
         };
         // A provider's model costs nothing but the searches its tool held.
         if (price === null || row.charge_to === null) {
           if (await budgetReachedWith(t, lane, agent, searchedCharge)) return "final";
-          if (share) return await fits(BigInt(row.hold)) ? "ok" : "final";
+          if (share) return (await leaves(searchedCharge)) ? "ok" : "final";
           return !forOthers || (await othersRoomFor(t, config, run.ownerId, run.id, searchedCharge, new Date())) ? "ok" : "final";
         }
         const cost = costSoFarMicro(price, spent, estimated);
@@ -5185,16 +5162,20 @@ export class DbAgentPort implements AgentPort {
         const throughNext = chargeable + searchesAgainstBound(config, Number(row.searches), searchedCharge) + next;
         let tools = throughNext <= BigInt(config.tools.maxPoints) * MICRO_PER_POINT && !(await budgetReachedWith(t, lane, agent, chargeable + searchedCharge));
         const wanted = { ok: sofar + next + renewed, final: sofar + next };
-        if (tools && share) {
-          // raiseHold never lowers the model's part. The last call remains available even
-          // when there is no room for another round, as for any reply already admitted.
-          const proposed = wanted.ok + searched;
-          tools = await fits(proposed > held ? proposed : held);
-        } else if (tools && forOthers) {
-          await lockAccount(t, run.ownerId);
-          // What it has spent so far only (owner's ruling 2026-12-12): the next call may pass the number, never be refused for what it might cost.
-          tools = await othersRoomFor(t, config, run.ownerId, run.id, chargeable + searchedCharge, new Date());
+        if (draft === "optional" && row.charge_to !== "memory") {
+          const { pots } = await lockPots(t, config, run.ownerId, new Date());
+          // Everything the reply has spent or spoken for, as it will be charged: its searches and a picture it drew that its post will
+          // charge (images/records.ts `capture`) on the allowance first, then the model's part on its class's pots. Asked only when
+          // something is left after all of it.
+          const first = searchedCharge + (await openPictureMicroOfRun(t, run.id));
+          const onBalance = first > pots.A ? first - pots.A : 0n;
+          const after = { A: pots.A - (first - onBalance), B: pots.B - onBalance };
+          const free = classOf(row.charge_to) === "AB" ? after.A : 0n;
+          if (free + (after.B > 0n ? after.B : 0n) <= chargeable) return "stop";
         }
+        // What it has spent so far only (owner's ruling 2026-12-12): the next call may pass the number (and, in an Agent group, the friend
+        // share), never be refused for what it might cost.
+        if (tools && forOthers) tools = await leaves(chargeable + searchedCharge);
         const answer = await raiseHold(
           t,
           config,
@@ -5644,7 +5625,7 @@ export class DbAgentPort implements AgentPort {
       // The invitation is made by what is POSTED: a reply carrying the line that the judge reads as asking. One cut, stopped or
       // never posted asked nothing (the next reply may ask); one that drew for its owner was told not to ask beside the request.
       if (as === "reply" && flags?.lookOffer && !written.stopped && !written.truncated) {
-        const asked = await askedForLook(this.deps.judge, written.text, AbortSignal.timeout(2 * (this.deps.config.judge?.timeoutMs ?? 4000)));
+        const asked = await askedForLook(countedJudge(this.deps, this.deps.judge), written.text, AbortSignal.timeout(2 * (this.deps.config.judge?.timeoutMs ?? 4000)));
         reply.lookInvite = { points: flags.lookOffer, asked, picture: flags.picture !== undefined || flags.pictureNote !== undefined || (flags.drawing ?? 0) > 0 };
       }
       // Milestone 2, R2 (D6): a lifted step's text held to the guard and `reveals` HERE, outside any transaction, against the items of its
@@ -6000,7 +5981,7 @@ export class DbAgentPort implements AgentPort {
       if (!judge || signal.aborted || !await ending.affordable() || signal.aborted) return false;
       const current = await db.query("select 1 from agent_runs where id = $1 and status = 'done' and not stop_asked and xmin::text = $2", [run.id, revision]);
       if (!current.rowCount || signal.aborted) return false;
-      return unkeptPromise({ db, config, judge, log }, run.ownerId, {
+      return unkeptPromise({ db, config, judge, log }, {
         tools: ending.tools, owner: ending.owner, reply: posted.text, used,
       }, signal, () => signal.aborted, () => { record.promise.asked = true; });
     };

@@ -557,6 +557,12 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   ],
   // (Last: the entries above spell some statements by calling today's helpers — L3's `lookSeenSql` — whose text holds the disable's
   // predicate; these then take it out of the statements no entry above rewrote.)
+  // Account deletion (migration 149): principals/active.ts `principalDisabledSql` also reads a person who asked to leave or was erased,
+  // and requirePrincipal also returns `leaving` (`leavingSql`) — the same statements, their text only. These turn it back into the
+  // disable's own text, which DISABLE_KNOWN below then takes out.
+  [" as disabled, (jsonb_strip_nulls(to_jsonb(p)) ?| array[?, ?]) as leaving, exists", " as disabled, exists", "account deletion: requirePrincipal also returns whether the person is leaving (principals/active.ts leavingSql)"],
+  ["(jsonb_strip_nulls(to_jsonb(o)) ?| array[?, ?, ?])", "((to_jsonb(o) ->> ?) is not null)", "account deletion: a principal counts as disabled also while leaving or once erased (principalDisabledSql)"],
+  ["(jsonb_strip_nulls(to_jsonb(p)) ?| array[?, ?, ?])", "((to_jsonb(p) ->> ?) is not null)", "the same, as p"],
   ...DISABLE_KNOWN,
 ];
 // Integration part 2, seam 7 (measured on the integrated tree, both lanes merged, 2026-11-29): the eight scenarios make exactly 070c83b's

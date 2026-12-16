@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createToolbox, SEARCH_WEB } from "../src/agents/tools/index.ts";
 import type { WebEngine, WebResult } from "../src/agents/tools/web/engine.ts";
-import { holdSearch, SearchRefused } from "../src/agents/tools/web/hold.ts";
+import { holdSearch, recordSearch, SearchRefused } from "../src/agents/tools/web/hold.ts";
 import { WEB_LANE_BUDGET } from "../src/agents/tools/web/tool.ts";
 import { lockAgent } from "../src/agents/store.ts";
 import type { Config } from "../src/config.ts";
@@ -46,7 +46,7 @@ const newOwner = async (): Promise<Actor> => {
 };
 
 /** `holdSearch` of `run` as port-impl.ts calls it, under `lockRun`'s locks, on `config`; `gate`: waited for before commit. */
-const preHold = (r: { runId: string; ownerId: string; agent: MeteredAgent; lane: "others" | "proactive" }, gate?: { held: () => void; wait: Promise<void> }, config = webConfig()) =>
+const heldSearch = (r: { runId: string; ownerId: string; agent: MeteredAgent; lane: "others" | "proactive" }, gate?: { held: () => void; wait: Promise<void> }, config = webConfig()) =>
   db.tx(async (t) => {
     const locked = await lockAgent(t, r.agent.agentId, r.agent.conversationId);
     await t.query("select 1 from agent_runs where id = $1 for update", [r.runId]);
@@ -62,6 +62,12 @@ const preHold = (r: { runId: string; ownerId: string; agent: MeteredAgent; lane:
     }
     return done;
   });
+/** A search held and answered, the engine saying nothing of its cost. */
+const preHold = async (...o: Parameters<typeof heldSearch>) => {
+  const held = await heldSearch(...o);
+  await recordSearch(db, held, { answered: true }, 1_000_000_000n);
+  return held;
+};
 const webOf = async (id: string) => (await db.query<{ n: number }>("select web_searches as n from agent_runs where id = $1", [id])).rows[0]!;
 const holdOf = async (id: string) => BigInt((await db.query<{ h: string }>("select hold_micro::text as h from agent_runs where id = $1", [id])).rows[0]!.h);
 const refusal = (p: Promise<unknown>) =>

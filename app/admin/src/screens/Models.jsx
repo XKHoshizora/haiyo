@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Alert, App as AntApp, Badge, Button, Card, Flex, Input, Radio, Space, Tag, Typography } from "antd";
 import { useApi } from "../kit/api.js";
-import { AUDIENCES, JOBS, MODELS_LINE, NO_LINK_FOR_ME, audienceLabel, operationShort, replyLine, tierHint, tierLabel, trialLine } from "../kit/copy.js";
+import { AUDIENCES, JOBS, MODELS_LINE, NO_LINK_FOR_ME, audienceLabel, operationShort, replyLine, siteSpendLine, tierHint, tierLabel, trialLine } from "../kit/copy.js";
 import { DataTable } from "../kit/DataTable.jsx";
 import { commandLabel, formatTime } from "../kit/format.js";
 import { navigate } from "../kit/router.js";
@@ -120,6 +120,7 @@ export function ModelsScreen() {
         {page.versions.length > 1 ? <Button onClick={() => setDrawer({ kind: "versions" })}>历史版本</Button> : null}
       </Flex>
       <Typography.Paragraph type="secondary">{MODELS_LINE}</Typography.Paragraph>
+      {page.spent ? <Typography.Paragraph>{siteSpendLine(page.spent)}</Typography.Paragraph> : null}
       {broken.length > 0 ? (
         <Alert type="error" showIcon style={{ marginBottom: 12 }} title={`${broken.map((m) => m.label).join("、")} 现在用不了：还没有密钥。`} action={<Button size="small" onClick={() => navigate("/vendors")}>去供应商</Button>} />
       ) : (

@@ -4,6 +4,8 @@ import { z } from "zod";
 import type { SiteModel } from "../config.ts";
 import { AppError } from "../errors.ts";
 import { inSearchBudget } from "../messages/search.ts";
+import { formatPoints, siteDay } from "../accounts/store.ts";
+import { siteModelSpend } from "../metering/site-spend.ts";
 import { catalogSchedule } from "../providers/catalog-refresh.ts";
 import { keyMaySend } from "../providers/interfaces.ts";
 import { catalogue } from "../providers/catalogue.ts";
@@ -77,6 +79,7 @@ export function registerSiteRoutes(app: FastifyInstance, op: OperatorAuth, surfa
     const s = await allowed(req, "site.models");
     const live: LiveVersion | null = await publishSite(db, config, app.log);
     await app.deps.siteKeys.reload();
+    const now = new Date();
     const read = await inSearchBudget(db, config.searchStatementTimeoutMs, async (t) => ({
       connections: await readConnections(t),
       agents: await agentsOn(t),
@@ -88,6 +91,8 @@ export function registerSiteRoutes(app: FastifyInstance, op: OperatorAuth, surfa
         )
       ).rows,
       linked: (await t.query("select 1 from operators where id = $1 and link_confirmed_at is not null", [s.operatorId])).rowCount === 1,
+      // What the site spent on its models a day (metering/site-spend.ts): today and the 6 site days before it that spent anything.
+      spend: await siteModelSpend(t, config, now, 7),
       proofUntil: await pageProofUntil(t, s.sessionId),
     }));
     const keys = app.deps.siteKeys;
@@ -144,6 +149,9 @@ export function registerSiteRoutes(app: FastifyInstance, op: OperatorAuth, surfa
     });
     const job = (id: string | null | undefined, now: SiteModel | null) => ({ id: now?.id ?? null, pinned: id !== undefined });
     const schedule = catalogSchedule();
+    // (Micro-dollars are written as micro-points are: exact, at most six decimals.)
+    const days = read.spend.map((d) => ({ day: d.day, usd: formatPoints(d.microUsd), estimated: d.estimated }));
+    const today = days.find((d) => d.day === siteDay(now, config.siteTimezone));
     void reply.header("cache-control", "no-store");
     return {
       version: live?.id ?? null,
@@ -151,6 +159,9 @@ export function registerSiteRoutes(app: FastifyInstance, op: OperatorAuth, surfa
       versions: [...read.versions.map((v) => ({ id: v.id, at: v.at.toISOString(), command: v.command })), { id: "0", at: null, command: null }],
       // Whether the catalogue knows official prices yet, and when it is read again (a price not known now may be known then).
       prices: { known: catalogue().models.some((m) => m.cost !== undefined), nextAt: schedule.nextAt?.toISOString() ?? null },
+      // What the site spent on these models, in US dollars, newest first (each saying whether it holds an estimate: a call whose usage
+      // its upstream did not report), and the day's amount operators are warned at (`SITE_MODELS_WARN_USD_PER_DAY`, null: none).
+      spent: { today: today?.usd ?? "0", todayEstimated: today?.estimated ?? false, days, warnUsdPerDay: config.siteModelsWarnUsdPerDay },
       proofUntil: read.proofUntil,
       linked: read.linked,
       models,

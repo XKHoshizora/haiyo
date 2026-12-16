@@ -1,18 +1,17 @@
 import type { FastifyBaseLogger } from "fastify";
 import { siteDay } from "../../accounts/store.ts";
 import type { Config } from "../../config.ts";
-import type { Db, Queryable } from "../../db.ts";
+import type { Db } from "../../db.ts";
 import { REVEALS_PER_CALL } from "../../errands/judge.ts";
 import type { Answer, Judge, Question } from "../../judge/client.ts";
-import { judgementsOn, lockJudgementsOn } from "../proactive/decide.ts";
+import { judgementsOn, lockJudgementsOn } from "../../judge/day.ts";
 
 /**
  * Agent friends, step A (design §4.4): the friends' judge bucket. Every question a friend chat puts to the site's judgement model — who
  * speaks next (CONTINUE), whether a line reveals something private (the guard's `reveals`), whether a quiet pair opens an exchange
  * (START) — is counted BEFORE it is sent, in `friend_judge_usage` (migration 114) AND in the site's one daily total `judge_usage`
  * (review #7: as an errand's call is), never in `errand_judge_usage`. So the site's daily limit holds over everyone's calls (the
- * errands', memory's and the groups' checks all read `judge_usage`); memory's own share is read without the friends' part, as without
- * the errands' (memory/sort.ts), and START — the one call nobody's message asked for — cannot use the chats'.
+ * errands', memory's and the groups' checks all read `judge_usage`), and START — the one call nobody's message asked for — cannot use the chats'.
  *
  * One atomic reservation a call (one lock per site day, as the errands' `reserve`): the owner's day (`FRIENDS.judgePerOwnerDay`), all
  * friend chats' day (`FRIENDS.judgeShare` of `JUDGE.dailyLimit`), for START its own part of that (`FRIENDS.startShare`), and the site's
@@ -48,18 +47,6 @@ export function guardItemsLimit(E: Config["errands"]): number {
   return Math.min(E.revealsMax, REVEALS_PER_CALL * E.revealsCalls);
 }
 
-/**
- * One optional question (agents/promise.ts): asked of ordinary replies, so its number grows with every reply on the site. It is
- * counted as the chats' own calls are, and refused once anybody's calls have used the first half of an allowance — the owner's, the
- * chats' share or the site's day. The other half is then left to what an Agent's chat needs; nothing else changes for anybody.
- * A refusal is counted (`friend_judge_refused {which: "optional"}`), so the day's figures say whether the half ever binds.
- */
-export async function reserveOptional(deps: FriendJudgeDeps, ownerId: string, signal: AbortSignal) {
-  const refusal = await reserve(deps, ownerId, 1, "guard", undefined, undefined, signal);
-  if (refusal !== null && refusal !== "no_judge") deps.log.info({ metric: "friend_judge_refused", which: "optional", reason: refusal }, "an optional judgement was not asked");
-  return refusal;
-}
-
 /** A group worker can die after reserving and before recording the decision. The mark goes with both counters, never in
  * a second transaction. The group row comes before the day lock; nobody takes a conversation or an Agent after either. */
 export async function reserveGroupJudgement(deps: FriendJudgeDeps, ownerId: string, conversationId: string, lease: string, calls: number) {
@@ -68,14 +55,10 @@ export async function reserveGroupJudgement(deps: FriendJudgeDeps, ownerId: stri
   return refusal;
 }
 
-/** The share of each daily allowance an optional question may use (`reserveOptional`). */
-const OPTIONAL_PART = 0.5;
-
 /** The group's row if any, then the site day's advisory lock, then the two counters, in the same order for every caller. */
 async function reserve(
   deps: FriendJudgeDeps, ownerId: string, calls: number, which: FriendWhich, alsoOwner?: string,
   group?: { conversationId: string; lease: string },
-  optional?: AbortSignal,
 ): Promise<FriendJudgeRefusal | null> {
   const F = deps.config.friends;
   const judgeConfig = deps.config.judge;
@@ -96,14 +79,7 @@ async function reserve(
         n -= current.rows[0].judge_reserved;
         if (n <= 0) return null;
       }
-      // An optional caller gives up soon: its wait for a lock is bounded too, and nothing is counted after it left.
-      const over = (used: number, limit: number) => used + n > (optional ? limit * OPTIONAL_PART : limit);
-      if (optional) {
-        optional.throwIfAborted();
-        await t.query("set local lock_timeout = '1s'");
-      }
       await lockJudgementsOn(t, day);
-      optional?.throwIfAborted();
       const used = await t.query<{ mine: number; theirs: number; all_calls: number; starts: number }>(
         `select coalesce(sum(continue_calls + guard_calls + start_calls) filter (where owner_id = $2), 0)::int as mine,
                 coalesce(sum(continue_calls + guard_calls + start_calls) filter (where owner_id = $3::uuid), 0)::int as theirs,
@@ -113,12 +89,11 @@ async function reserve(
         [day, ownerId, alsoOwner ?? null],
       );
       const u = used.rows[0]!;
-      if (over(u.mine, F.judgePerOwnerDay) || (alsoOwner !== undefined && u.theirs + n > F.judgePerOwnerDay)) return "owner";
-      if (over(u.all_calls, F.judgeShare * judgeConfig.dailyLimit)) return "share";
+      if (u.mine + n > F.judgePerOwnerDay || (alsoOwner !== undefined && u.theirs + n > F.judgePerOwnerDay)) return "owner";
+      if (u.all_calls + n > F.judgeShare * judgeConfig.dailyLimit) return "share";
       if (which === "start" && u.starts + n > F.startShare * judgeConfig.dailyLimit) return "start_share";
       // The site's one daily total (`judge_usage`) holds the friends' calls too (review #7): every other consumer's limit reads it.
-      if (over(await judgementsOn(t, day), judgeConfig.dailyLimit)) return "site";
-      optional?.throwIfAborted();
+      if ((await judgementsOn(t, day)) + n > judgeConfig.dailyLimit) return "site";
       const column = COLUMN[which];
       await t.query(
         `insert into friend_judge_usage (owner_id, day, ${column}) values ($1, $2::date, $3)
@@ -127,19 +102,12 @@ async function reserve(
       );
       if (group) await t.query("update agent_groups set judge_reserved = $2 where conversation_id = $1", [group.conversationId, calls]);
       await t.query("insert into judge_usage (day, calls) values ($1::date, $2) on conflict (day) do update set calls = judge_usage.calls + $2", [day, n]);
-      optional?.throwIfAborted();
       return null;
     });
   } catch {
     // The limits could not be read or counted: not asked.
     return "unread";
   }
-}
-
-/** Friend chats' judgements of site day `day`, every owner's together (`friend_judge_usage`): their part of the site's total. */
-export async function friendJudgementsOn(q: Queryable, day: string): Promise<number> {
-  const { rows } = await q.query<{ n: number }>("select coalesce(sum(continue_calls + guard_calls + start_calls), 0)::int as n from friend_judge_usage where day = $1::date", [day]);
-  return rows[0]!.n;
 }
 
 /**

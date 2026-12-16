@@ -1,7 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { siteDay } from "../src/accounts/store.ts";
-import { lockJudgementsOn } from "../src/agents/proactive/decide.ts";
 import { recoverRuns } from "../src/agents/port-impl.ts";
 import { canCheck } from "../src/agents/promise.ts";
 import { GENERATE_IMAGE } from "../src/agents/tools/image.ts";
@@ -450,9 +449,10 @@ describe("a reply that says it will act and ends without doing so", () => {
     await record(run, false);
   });
 
-  it.each(["no", "unanswered", "failed", "observe", "off", "threshold", "spent", "one left", "slow"])("leaves the post alone when the answer is %s", async (why) => {
-    const { id, run, owner } = await own();
-    if (why === "spent" || why === "one left") await db.query("insert into friend_judge_usage (owner_id, day, guard_calls) values ($1, (now() at time zone $2)::date, $3)", [owner.id, app.deps.config.siteTimezone, app.deps.config.friends.judgePerOwnerDay - Number(why === "one left")]);
+  it.each(["no", "unanswered", "failed", "observe", "off", "threshold", "spent", "slow"])("leaves the post alone when the answer is %s", async (why) => {
+    const { id, run } = await own();
+    // (Its own twentieth of the site's day used.)
+    if (why === "spent") await db.query("insert into judge_usage (day, calls, optional_calls) values ($1::date, $2, $2)", [siteDay(new Date(), app.deps.config.siteTimezone), app.deps.config.judge!.dailyLimit / 20]);
     const mode = app.deps.config.reply.unkeptPromise;
     if (why === "observe" || why === "off") app.deps.config.reply.unkeptPromise = why;
     judge.answer((): ScriptedAnswers | Error | "hang" => why === "slow" ? "hang" : why === "failed" ? new Error() : why === "unanswered" ? {} : { unkept_b: why === "no" ? 0 : why === "threshold" ? 0.699 : 1 });
@@ -462,7 +462,7 @@ describe("a reply that says it will act and ends without doing so", () => {
     } finally {
       app.deps.config.reply.unkeptPromise = mode;
     }
-    const sent = !["off", "spent", "one left"].includes(why);
+    const sent = !["off", "spent"].includes(why);
     expect(await latestRunId(db, id) === run).toBe(true);
     expect(await marked(run)).toBe(0);
     expect(gateway.calls.length).toBe(1);
@@ -471,18 +471,18 @@ describe("a reply that says it will act and ends without doing so", () => {
     await record(run, sent);
   });
 
-  it("does not take a place after its time ran out waiting for the day lock", async () => {
+  it("does not take a place after its time ran out waiting for the day's row", async () => {
     const { run } = await own();
     gateway.reply(first);
+    const day = siteDay(new Date(), app.deps.config.siteTimezone);
     await db.tx(async (t) => {
-      await lockJudgementsOn(t, siteDay(new Date(), app.deps.config.siteTimezone));
+      await t.query("insert into judge_usage (day) values ($1::date)", [day]);
       await work();
     });
-    // Take the same lock again. Any reservation the timed-out caller left on the
+    // Take the same row again. Any reservation the timed-out caller left on the
     // connection has now had a chance to run. It must still leave the day alone.
     await db.tx(async (t) => {
-      await lockJudgementsOn(t, siteDay(new Date(), app.deps.config.siteTimezone));
-      expect((await t.query("select 1 from judge_usage")).rowCount).toBe(0);
+      expect((await t.query("select calls, optional_calls from judge_usage where day = $1::date for update", [day])).rows).toEqual([{ calls: 0, optional_calls: 0 }]);
     });
     expect(promise().length).toBe(0);
     await record(run, false);

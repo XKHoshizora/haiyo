@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { connect } from "./helpers/ws.ts";
-import { GENERATE_IMAGE, generateImageTool, IMAGE_AGAIN_GONE, IMAGE_AGAIN_NO_EDIT, IMAGE_AGAIN_WORDS, IMAGE_ASK_WHICH, IMAGE_LOOK_AGAIN, IMAGE_MADE, IMAGE_OTHERS_WORDS, imageAgainList, imageUnreadable, imageNoPoints, imageEditSpec, imageGone, imageNotPicture, imageSpec } from "../src/agents/tools/image.ts";
+import { GENERATE_IMAGE, generateImageTool, IMAGE_AGAIN_GONE, IMAGE_AGAIN_NO_EDIT, IMAGE_AGAIN_WORDS, IMAGE_ASK_WHICH, IMAGE_LOOK_AGAIN, IMAGE_GROUP_UNCHECKED, IMAGE_MADE, IMAGE_OTHERS_WORDS, imageAgainList, imageUnreadable, imageNoPoints, imageEditSpec, imageGone, imageNotPicture, imageSpec } from "../src/agents/tools/image.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import type { ImageEngine, ImageOutcome } from "../src/images/engine.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
@@ -48,6 +48,9 @@ const gateway = scriptedGateway();
 const lines: string[] = [];
 const judge = scriptedJudge();
 const { app, db } = useApp({ judge, env: { ...ENV, ATTACHMENTS_PER_MESSAGE: "10" }, models: gateway, agentWorker: false, tools: true, imageEngine: engine, imageEditEngine: editEngine, logStream: { write: (line) => void lines.push(line) } });
+
+/** The judgements counted in the site's day so far. */
+const siteJudged = async () => Number((await db.query<{ n: string }>("select coalesce(sum(calls), 0) as n from judge_usage")).rows[0]!.n);
 
 afterEach(() => {
   expect(gateway.pending()).toBe(0);
@@ -216,6 +219,7 @@ describe("the Agent passes the pictures it means, the engine gets them", () => {
     expect(edits.calls).toHaveLength(1);
     expect(await records(v.conv)).toEqual([]);
     // With the judgement model. The words tell which: drawn at the first call, nothing turned back.
+    const counted = [await siteJudged(), judge.calls.length];
     try {
       judge.answer(() => ({ tells: 0.9 }));
       const y = await owned("ii_which_yes");
@@ -236,6 +240,8 @@ describe("the Agent passes the pictures it means, the engine gets them", () => {
       expect(await records(n.conv)).toEqual([]);
       // Nothing of the owner's words is logged.
       expect(lines.join("\n")).not.toMatch(/改成黑白/);
+      // Each question is one of the site's judgements of the day.
+      expect([(await siteJudged()) - counted[0]!, judge.calls.length - counted[1]!]).toEqual([2, 2]);
     } finally {
       judge.answer(() => ({}));
     }
@@ -324,6 +330,7 @@ describe("the Agent passes the pictures it means, the engine gets them", () => {
     await say(w.member, w.conv, "给他加个猪鼻子");
     const mine = await sendFile(w.owner, w.conv, "me.png", await plainPng(50, 50, "#3377aa"));
     const before = edits.calls.length;
+    const counted = await siteJudged();
     try {
       judge.answer((state) => ({ foreign: state.includes("画图描述：修好看，加猪鼻子") ? 0.97 : 0.03 }));
       await say(w.owner, w.conv, "@iiteased 帮我把这张修好看点");
@@ -342,10 +349,37 @@ describe("the Agent passes the pictures it means, the engine gets them", () => {
       // Only the clean description left the service, once; the judgement saw the owner's words, the member's line and the description.
       expect(edits.calls.slice(before)).toEqual([{ prompt: "修好看：肤色自然，光线明亮", inputs: [{ sha: mine.sha, mime: "image/png" }] }]);
       expect(judge.calls.at(-1)!.state).toContain("其他人说的话：「给他加个猪鼻子」");
+      expect((await siteJudged()) - counted).toBe(2);
       expect(lines.join("\n")).not.toMatch(/猪鼻子/);
     } finally {
       socket.close();
       judge.answer(() => ({}));
+    }
+  });
+
+  it("in a group, a check that could not be asked or gets no answer — the judgement fails, or answers without saying — draws nothing in this reply: the model is told so (not to write it again), and a second call is refused without asking", async () => {
+    for (const [i, answer] of [() => new Error("upstream down"), () => ({})].entries()) {
+      const w = await grouped(`ii_tease_un${i}`, `iiteaseun${i}`);
+      await say(w.member, w.conv, "给他加个猪鼻子");
+      await sendFile(w.owner, w.conv, "me.png", await plainPng(50, 50, "#3377aa"));
+      const before = edits.calls.length;
+      try {
+        judge.answer(answer);
+        await say(w.owner, w.conv, `@iiteaseun${i} 帮我把这张修好看点`);
+        const asked = judge.calls.length;
+        gateway
+          .callTools([{ name: GENERATE_IMAGE, input: { prompt: "修好看：肤色自然，光线明亮", images: ["f1"] } }])
+          .callTools([{ name: GENERATE_IMAGE, input: { prompt: "修好看", images: ["f1"] } }])
+          .reply("现在这个群里画不了。");
+        expect(await app.agentWorker.runOnce()).toBe(true);
+        const outputs = (gateway.calls.at(-1)!.steps ?? []).flatMap((st) => st.results.map((r) => r.output as Record<string, string>));
+        expect(outputs).toEqual([{ error: IMAGE_GROUP_UNCHECKED }, { error: IMAGE_GROUP_UNCHECKED }]);
+        expect(judge.calls.length - asked).toBe(1);
+        expect(edits.calls.slice(before)).toEqual([]);
+        expect(await records(w.conv)).toEqual([]);
+      } finally {
+        judge.answer(() => ({}));
+      }
     }
   });
 
@@ -640,7 +674,13 @@ describe("psm H1: nothing else gets into the picture — the engine gets the pic
     await say(w.member, w.conv, "给他加个猪鼻子，记号珊瑚十一号");
     const mine = await sendFile(w.owner, w.conv, "mine.png", await plainPng(50, 50, "#557799"));
     const prompt = "把这张照片修得好看一点";
-    await reply(w, "@iiclean 帮我把这张修好看点", { "mine.png": "f1" }, { prompt, images: ["f1"] });
+    // (The group check says the description carries none of the member's words: without an answer it would not be sent.)
+    judge.answer(() => ({ foreign: 0.02 }));
+    try {
+      await reply(w, "@iiclean 帮我把这张修好看点", { "mine.png": "f1" }, { prompt, images: ["f1"] });
+    } finally {
+      judge.answer(() => ({}));
+    }
     expect(contextOf(gateway.calls.at(-2)!)).toContain("珊瑚十一号");
     expect(edits.calls).toEqual([{ prompt, inputs: [{ sha: mine.sha, mime: "image/png" }] }]);
     expect(edits.options).toEqual([["inputs", "onProgress", "safetyId", "signal", "timeoutMs"]]);

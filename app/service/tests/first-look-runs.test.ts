@@ -363,7 +363,10 @@ describe("a look at creation", () => {
   });
 
   it("only the first confirmation carries the question and the price, and the judge's yes on the real question sets the reply picture without a tap", async () => {
+    const siteJudged = async () => Number((await db.query<{ n: string }>("select coalesce(sum(calls), 0) as n from judge_usage")).rows[0]!.n);
     const a = await interviewing();
+    await app.agentWorker.idle();
+    const before = [await siteJudged(), judge.calls.length];
     const asked = await confirm(a);
     await app.agentWorker.idle();
     expect(judge.calls.some((c) => c.questions.some((q) => q.key === "unkept_b"))).toBe(false);
@@ -377,6 +380,10 @@ describe("a look at creation", () => {
     expect((await read(a)).look?.revision).toBe(1);
     expect(await charged()).toBe(1);
     expect(draws).toBe(1);
+    // Whether the line asked, and whether the owner agreed: each is one of the site's judgements of the day.
+    await app.agentWorker.idle();
+    expect((await siteJudged()) - before[0]!).toBe(judge.calls.length - before[1]!);
+    expect(judge.calls.slice(before[1]).map((c) => c.questions[0]!.key)).toEqual(expect.arrayContaining(["asks", "portrait"]));
     const saved = await db.query("select body #> '{toolCalls,0,input,as_look}' as flag from messages where conversation_id = $1 and body ? 'attachment'", [a.conv]);
     expect(saved.rows.length === 1 && saved.rows[0]?.flag === true).toBe(true);
     await answer(a, "接着聊");

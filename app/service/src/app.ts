@@ -120,6 +120,7 @@ import { registerPushRoutes } from "./push/routes.ts";
 import { pushWhispers, registerWhisperRoutes } from "./whispers/routes.ts";
 import { expireWhispers, removeOldWhispers } from "./whispers/store.ts";
 import { deliverReminders } from "./metering/reminders.ts";
+import { siteSpendWatch } from "./metering/site-spend.ts";
 import { createOperatorAuth, type OperatorAuth } from "./admin/auth.ts";
 import { registerHostSplit } from "./admin/host.ts";
 import { registerAdminRoutes } from "./admin/routes.ts";
@@ -1217,6 +1218,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   // The post already paid for the picture. An unavailable file store or a lost read here may delay a copy but must
   // never keep the rest of the site from starting, or make the owner pay to draw the picture a second time.
   const copyFirstLooks = () => finishFirstLooks(app).catch(() => app.log.warn({ metric: "first_look_pending" }, "the next sweep will check for first pictures"));
+  const watchSiteSpend = siteSpendWatch({ db: deps.db, config, log: app.log });
   const staleRunSweep = {
     run: async (): Promise<number> => {
       const released = await sweepStaleRuns(agentPort, deps.db, config, app.log, (id) => agentWorker.isWorking(id) || draftRuns.has(id) || memoryRuns.has(id));
@@ -1224,6 +1226,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
       // and the ledger is read again — let go once nothing is open and the switch is off (`ledgerRead`, IMG-16).
       if (agentPort.ledger) await reconciled();
       await copyFirstLooks();
+      await watchSiteSpend().catch((err: unknown) => app.log.warn({ metric: "site_spend_unread", code: (err as { code?: string }).code }, "site models: today's spending could not be read; the next sweep reads it again"));
       return released;
     },
   };

@@ -119,6 +119,21 @@ export const JUDGE_TEST_COST = "测试判断模型用的密钥时，会真的问
  * 模型与功能 and 供应商 (docs/design/2026-12-16-admin-models-and-services.md, slice 1): the words of both pages, for an owner who runs them
  * himself, often on a phone. What a choice does, never how; a model is named by its name, a vendor by its own.
  */
+/**
+ * What the site itself spent on these models, worked out at the prices on the page (one point is $0.001 of the vendor's list price).
+ * `spent`: the service's (app/service/src/admin/reads/routes.ts), US dollars as decimal strings. A figure that holds a call whose usage
+ * the vendor did not report (the service counted its characters instead: `todayEstimated`, a day's `estimated`) is said with 约.
+ */
+export function siteSpendLine(spent) {
+  const usd = (n) => (n > 0 && n < 0.01 ? "不到 $0.01" : `$${n.toFixed(2)}`);
+  const week = spent.days.reduce((sum, d) => sum + Number(d.usd), 0);
+  const today = spent.todayEstimated === true;
+  const inWeek = spent.days.some((d) => d.estimated === true);
+  const about = (yes) => (yes ? "约 " : " ");
+  const guessed = today || inWeek ? "带“约”的有服务商没报用量、按字数估的调用；" : "";
+  const warn = spent.warnUsdPerDay === null ? "" : `一天花到 $${spent.warnUsdPerDay} 的 80% 和 100% 时，服务日志里各提醒一次，不影响任何人使用。`;
+  return `本站今天在这些模型上花了${about(today)}${usd(Number(spent.today))}，最近 7 天${about(inWeek)}${usd(week)}（按下面的价格折算，1 点是 $0.001；${guessed}不含联网搜索和画图）。${warn}`;
+}
 export const tierLabel = (tier) => (tier === "free" ? "免费" : "付费");
 /** 免费 / 付费, as what it means for people. */
 export const tierHint = (tier) => (tier === "free" ? "从每人每天的免费点数里扣" : "从各人的余额里扣");

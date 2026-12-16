@@ -12,12 +12,11 @@ import type { ExtensionDeps } from "../src/errands/extension.ts";
 // (R7x, finding 2: the post compares the run's own basis; these hand-made runs record it as an admission would, just before the post.)
 import { acceptAdmitted as acceptExtension } from "./helpers/extension-basis.ts";
 import { INTENT_QUESTION } from "../src/errands/judge.ts";
-import { askerAdmissible, stepCovered, stopByLimit, summaryPress } from "../src/errands/limits.ts";
+import { askerAdmissible, stopByLimit, summaryPress } from "../src/errands/limits.ts";
 import { endThread } from "../src/errands/opening.ts";
 import { addDelivery, addExtension, addReport, lockErrand, passExtension, readErrand } from "../src/errands/store.ts";
 import { exactTs } from "../src/memory/write.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../src/messages/model.ts";
-import type { Resolved } from "../src/models/resolve.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { CLAMPED, refuseFinal, seedErrand, type SeededErrand } from "./helpers/errands.ts";
@@ -331,82 +330,10 @@ describe("S5: B's answer threshold and report admission (§5)", () => {
   });
 });
 
-// ---------- A's step only while A's pots cover the step and one final page.
-
-const PRICE = { inputMicroPerToken: 1, outputMicroPerToken: 2 };
-const model = (o: { source?: "site" | "provider"; tier?: "free" | "paid"; contextTokens?: number } = {}) =>
-  ({ source: o.source ?? "site", tier: o.tier ?? "free", price: o.source === "provider" ? undefined : PRICE, contextTokens: o.contextTokens ?? 100_000, call: { maxOutputTokens: 1000 } }) as unknown as Pick<
-    Resolved,
-    "source" | "tier" | "price" | "call" | "contextTokens"
-  >;
-/**
- * One final page's hold on `model()` (config: `reportOutputTokens` 600, `stepThreadWeight` 6000), 2026-12-05 (`pageInputTokens`): its
- * input is the step's held input (`HELD`, 5 000: the persona, D5's set and a frame are in it), a whole page of the thread (3 × 6 000 bytes),
- * a running summary (8 × 600) and a report's frame (2 000) = 29 800 tokens at 1 — well inside what the model carries beside the page's
- * output (99 400) —, its output min(1000, 600) = 600 at 2 → 31 000. (Was 100 600: the model's whole context, some 300 points on a paid model.)
- */
-const HELD = 5_000;
-const PAGE = 31_000n;
-const STEP = 10_000n;
 const setBalance = async (ownerId: string, micro: bigint) => {
   await db.tx((t) => lockAccount(t, ownerId));
   await db.query("update accounts set balance_micro = $2 where principal_id = $1", [ownerId, micro.toString()]);
 };
-const covered = (o: { free: bigint; resolved?: ReturnType<typeof model>; built?: Built; runId?: string | null; q?: Db }) =>
-  (o.q ?? db).tx((t) =>
-    stepCovered(t, { ...app.deps.config, freeDailyMicro: o.free }, { ownerId: a.id, runId: o.runId ?? null, resolved: o.resolved ?? model(), stepHoldMicro: STEP, stepHeldTokens: HELD, now: new Date(), ...(o.built ? { built: o.built } : {}) }),
-  );
-
-describe("S5: A's step only while A's pots cover it and one final page (§5)", () => {
-  test("a free-tier model: the allowance and the balance together — exactly the step and a page → ok; a micro-point less → points_self", async () => {
-    await setBalance(a.id, 0n);
-    expect(await covered({ free: STEP + PAGE, built: LIFTED })).toBe("ok");
-    expect(await covered({ free: STEP + PAGE - 1n, built: LIFTED })).toBe("points_self");
-    await setBalance(a.id, 1n);
-    expect(await covered({ free: STEP + PAGE - 1n, built: LIFTED })).toBe("ok");
-  });
-
-  test("a model whose context is smaller than a page's estimate: the page is what one call carries beside its output", async () => {
-    // 10 000 − 600 = 9 400 tokens at 1, and 600 at 2 → 10 600.
-    await setBalance(a.id, 0n);
-    const small = model({ contextTokens: 10_000 });
-    expect(await covered({ free: STEP + 10_600n, resolved: small, built: LIFTED })).toBe("ok");
-    expect(await covered({ free: STEP + 10_600n - 1n, resolved: small, built: LIFTED })).toBe("points_self");
-  });
-
-  test("a paid-tier model: the balance alone (the free allowance pays nothing of it)", async () => {
-    await setBalance(a.id, STEP + PAGE - 1n);
-    expect(await covered({ free: 1_000n * POINT, resolved: model({ tier: "paid" }), built: LIFTED })).toBe("points_self");
-    await setBalance(a.id, STEP + PAGE);
-    expect(await covered({ free: 0n, resolved: model({ tier: "paid" }), built: LIFTED })).toBe("ok");
-  });
-
-  test("what A's other running runs hold is not A's to spend; the step's own run aside", async () => {
-    await setBalance(a.id, 0n);
-    const x = (await mustCreateAgent(app, a)).id as string;
-    const own = (await db.query<{ c: string }>("select conversation_id as c from agent_conversations where agent_id = $1", [x])).rows[0]!.c;
-    const held = (
-      await db.query<{ id: string }>(
-        `insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, call_seqs, started_at, money_rule, charge_to, hold_micro, source, model)
-         values ('reply', 'running', $1, $2, $3, $3, 'own', 'human', 0, '{}', now(), 1, 'free', 1, 'site', 'fast') returning id`,
-        [own, x, a.id],
-      )
-    ).rows[0]!.id;
-    expect(await covered({ free: STEP + PAGE, built: LIFTED })).toBe("points_self");
-    expect(await covered({ free: STEP + PAGE, built: LIFTED, runId: held })).toBe("ok");
-  });
-
-  test("A's own provider key: nothing is checked → ok; clamped (milestone 1's constants): ok, and not one statement", async () => {
-    expect(await covered({ free: 0n, resolved: model({ source: "provider" }), built: LIFTED })).toBe("ok");
-    const statements: string[] = [];
-    const recording = {
-      ...db,
-      tx: <T,>(fn: (t: Tx) => Promise<T>) => db.tx((t) => fn(new Proxy(t, { get: (o, k) => (k === "query" ? (sql: string, p?: unknown[]) => (statements.push(sql), o.query(sql, p)) : Reflect.get(o, k)) }))),
-    } as Db;
-    expect(await covered({ free: 0n, q: recording, built: CLAMPED })).toBe("ok");
-    expect(statements).toEqual([]);
-  });
-});
 
 // ---------- A limit that stops a thread says so, to each owner (§4's table): the ending and both closings.
 

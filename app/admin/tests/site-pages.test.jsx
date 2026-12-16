@@ -20,6 +20,7 @@ const PAGE = {
     { id: "0", at: null, command: null },
   ],
   prices: { known: true, nextAt: new Date(Date.now() + 42 * 60_000).toISOString() },
+  spent: { today: "1.25", todayEstimated: false, days: [{ day: "2026-12-16", usd: "1.25", estimated: false }, { day: "2026-12-15", usd: "2", estimated: false }], warnUsdPerDay: null },
   proofUntil: "2026-12-16T10:00:00.000Z",
   linked: false,
   models: [model("chat-small", { label: "小快模型", agents: 12 }), model("chat-eye", { label: "看图模型", vision: true, tier: "paid", replyMicro: "3500000", audience: "no_new" })],
@@ -88,6 +89,8 @@ describe("模型与功能", () => {
     expect(within(eye).getByText("一条约 3.5 点")).toBeTruthy();
     expect(screen.getByText("记忆、整理长聊天").closest("tr").textContent).toContain("小快模型");
     expect(screen.getByRole("button", { name: "历史版本" })).toBeTruthy();
+    // What the site spent on its models: today and the last 7 days.
+    expect(screen.getByText(/本站今天在这些模型上花了 \$1\.25，最近 7 天 \$3\.25/)).toBeTruthy();
     // No price is typed anywhere on the page.
     expect(document.querySelectorAll('input[inputmode="numeric"]')).toHaveLength(0);
   });
