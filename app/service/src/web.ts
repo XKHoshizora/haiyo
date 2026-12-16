@@ -106,13 +106,20 @@ export async function registerWebClient(app: FastifyInstance): Promise<void> {
       if (wildcard.split("/").find((s) => s !== "" && s !== ".") === "api") throw notFound();
       const segments = segmentsOf(wildcard);
       // (Review BLOCK 7) The connector the web build puts beside the page is handed out only while the site says so: otherwise it is the
-      // plain 404 of a file that is not there.
-      if (segments?.join("/") === CONNECTOR_FILE && !connectorHandedOut(app.deps.config.externalSwitch)) {
-        return reply.code(404).header("cache-control", "no-store").send({ error: "not_found" });
-      }
+      // plain 404 of a file that is not there — by its name in any case, and (re-review BLOCK 6) by whatever other name the file system
+      // takes for that very file (another case, a trailing dot, a short name): the file found is compared with it, not the name asked.
+      const gated = !connectorHandedOut(app.deps.config.externalSwitch);
+      const refused = () => reply.code(404).header("cache-control", "no-store").send({ error: "not_found" });
+      if (gated && segments?.join("/").toLowerCase() === CONNECTOR_FILE) return refused();
       if (segments !== null && segments.length > 0) {
         const info = await stat(path.join(root, ...segments)).catch(() => null);
-        if (info?.isFile()) return sendPage(reply, segments.join("/"));
+        if (info?.isFile()) {
+          if (gated) {
+            const connector = await stat(path.join(root, CONNECTOR_FILE)).catch(() => null);
+            if (connector !== null && connector.dev === info.dev && connector.ino === info.ino) return refused();
+          }
+          return sendPage(reply, segments.join("/"));
+        }
       }
       // A missing file is a 404, not a page: a stale tab's import() of an old chunk must fail plainly, and no
       // proxy may keep 200 HTML under a .js URL. Only extensionless paths are client routes.

@@ -261,6 +261,13 @@ describe("the connector beside the page is handed out only while EXTERNAL has en
     test("not served, and the card is told so (no `connectorDownload`)", async () => {
       expect(await handedOut(app)).toEqual({ status: 404, body: null, external: true, download: null });
     });
+    test("nor by any other spelling a file system may take for it — another case, a trailing dot (re-review BLOCK 6)", async () => {
+      for (const url of ["/HAIYO-CONNECT.mjs", "/Haiyo-Connect.MJS", "/haiyo-connect.mjs.", "/haiyo-connect.MJS"]) {
+        const r = await app.inject({ method: "GET", url });
+        expect([url, r.statusCode]).toEqual([url, 404]);
+        expect(r.body).not.toContain("the connector");
+      }
+    });
   });
   describe("both on", () => {
     const { app } = useApp({ env: { WEB_DIST: dist, EXTERNAL: JSON.stringify({ enabled: true, download: true }) } });
