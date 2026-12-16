@@ -36,6 +36,8 @@ export const receivedNames = (state, conv, card) => ({
 
 /** The states B's card is drawn in: the service writes it only once the opening is posted (design §3.6); anything else draws nothing. */
 const DRAWN = new Set(["open", "done", "ended"]);
+/** Whether B's card shows: only in a state after the opening was posted (fails closed). */
+export const receivedCardDraws = (card) => DRAWN.has(card?.state);
 
 /**
  * What the card says of where the thread is: `{text, link}` (`link`: 查看对话 follows it). Open — who came; done — 已谈完; ended with a cause
@@ -58,7 +60,7 @@ export function ErrandReceivedCard({ msg, conv }) {
   const { state } = useStore();
   const card = msg.system.card;
   // (Fails closed: a card in a state before the opening was posted, or one this page does not know, would tell B that X came.)
-  if (!DRAWN.has(card.state)) return null;
+  if (!receivedCardDraws(card)) return null;
   const names = receivedNames(state, conv, card);
   const s = typeof card.conversationId === "string" && card.conversationId !== "" ? card.conversationId : null;
   const ending = receivedState(card, names);

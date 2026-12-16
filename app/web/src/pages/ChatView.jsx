@@ -381,7 +381,10 @@ export function ChatView({ conv }) {
   // The time, as a centred line of its own (the owner's choice, 2026-12-16: version B, as WeChat), before the first message shown and
   // before one after a pause (ui/timeLines.js) — no longer over each message. A line belongs to its message (its key), so loading older
   // messages above can take the first one's away without moving what is read (the list keeps that message where it was: `anchor`).
-  const timeLines = useMemo(() => timeLinesFor(messages, { drawn: (m) => drawsRow(conv, m) }), [messages, conv]);
+  // Only a message that draws a row counts (a pause is measured between what is seen): a hidden notice, a memory chip its owner put away,
+  // a card that shows nothing in its state count for nothing — by the rules the rows themselves draw by (Messages.jsx `drawsRow`).
+  const drawn = (m) => drawsRow(state, conv, m);
+  const timeLines = useMemo(() => timeLinesFor(messages, { drawn: (m) => drawsRow(state, conv, m) }), [messages, state, conv]);
   // A group: each Agent's reply being written, my Agent's status line, someone else's 暂时无法回复 — at the end of the
   // list (not under a detached window); and 让 Agent 停下 above the composer while its Agents talk to each other.
   // (A social conversation reads like a group where its Agent's replies are concerned: a row per Agent, and its state only.)
@@ -389,7 +392,7 @@ export function ChatView({ conv }) {
   const groupRows = runsHeld && !detached ? conv.agentRuns ?? [] : [];
   // A reply still being written at the end (my Agent's bubble, a group's rows) has the line its message will take, drawn now: when the
   // message comes in its place, nothing moves. (One being finished in its stored message's place has that message's own.)
-  const tailLine = (replying && !finishing) || groupRows.some((row) => row.kind === "replying") ? tailTimeLine(messages, { drawn: (m) => drawsRow(conv, m) }) : null;
+  const tailLine = (replying && !finishing) || groupRows.some((row) => row.kind === "replying") ? tailTimeLine(messages, { drawn }) : null;
   /** A time line (read by a screen reader with each message instead: Messages.jsx's hidden line says who and when). */
   const timeLine = (key, label) =>
     label ? (

@@ -3,7 +3,7 @@ import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
 import { drawnTextOf, isAgent, isMyAgent, nameOf, ownerOf, publishBlock, senderName } from "../state/selectors.js";
-import { supervisorLabel } from "../state/social.js";
+import { socialOn, supervisorLabel } from "../state/social.js";
 import { EXTERNAL_COPY, formatSize, namesAgent, replyPoints, withPictureLabel } from "../data/viewmodel.js";
 import { REPORT_QUOTE } from "../data/errandCopy.js";
 import { useShowReplyPoints } from "../data/prefs.js";
@@ -25,12 +25,12 @@ import { GrowContext, useImageViewer } from "../ui/ImageViewer.jsx";
 import { LabLogo, labOfModel } from "../ui/LabLogo.jsx";
 import { AgentModelSwitch, everywhereNote, levelLabel } from "./ModelPicker.jsx";
 import { AgentText, ProposalCard, Thinking, TopicDivider } from "./AgentChatBits.jsx";
-import { LearnedWeek } from "./LearnedWeek.jsx";
-import { MemoryNotice } from "./MemoryChip.jsx";
+import { LearnedWeek, learnedWeekDraws } from "./LearnedWeek.jsx";
+import { MemoryNotice, memoryNoticeDraws } from "./MemoryChip.jsx";
 import { PersonaFactCard } from "./SocialCards.jsx";
-import { ErrandCard } from "./ErrandCard.jsx";
+import { ErrandCard, errandCardDraws } from "./ErrandCard.jsx";
 import { ErrandVaultCard } from "./ErrandVaultCard.jsx";
-import { ErrandReceivedCard } from "./ErrandReceivedCard.jsx";
+import { ErrandReceivedCard, receivedCardDraws } from "./ErrandReceivedCard.jsx";
 import { ErrandQuestion } from "./ErrandQuestion.jsx";
 import { isQuestionCard, threadTagOf } from "../state/question.js";
 import { ErrandLine, ErrandReportBody, drawnLine } from "./ErrandBits.jsx";
@@ -466,20 +466,26 @@ function OthersReachedNotice({ msg }) {
  */
 const lookOfferOpen = (state, conv, msg) => !state.agents[msg.from]?.look && !(conv.messages ?? []).some((m) => m.from === ME && m.seq > msg.seq);
 
-/** The cards that are drawn only in my own conversation with my Agent, and only with the `card` the service sent me. */
-const OWN_CARDS = new Set(["persona_fact", "learned_week", "errand", "errand_received", "errand_vault"]);
+/** The cards drawn only in my own conversation with my Agent, only with the `card` the service sent me, and then by each card's own rule. */
+const OWN_CARDS = {
+  persona_fact: (state) => socialOn(state),
+  learned_week: (state, system) => learnedWeekDraws(system),
+  errand: (state, system) => errandCardDraws(system.card),
+  errand_received: (state, system) => receivedCardDraws(system.card),
+  errand_vault: () => true,
+};
 
 /**
- * Whether `MessageItem` draws anything for `msg` in `conv` (its own rules, below): a hidden notice, a card where it is not shown, draw
- * nothing — and take no time line (ui/timeLines.js).
+ * Whether `MessageItem` draws anything for `msg` in `conv` — by the same rules as it and its cards (each card's own function): a hidden
+ * notice, a memory chip its owner put away, a card where or while it is not shown draw nothing, and take no time line (ui/timeLines.js).
  */
-export function drawsRow(conv, msg) {
+export function drawsRow(state, conv, msg) {
   const event = msg.kind === "system" ? msg.system?.event : null;
-  if (OWN_CARDS.has(event)) return conv.type === "agent" && Boolean(msg.system.card);
+  if (Object.hasOwn(OWN_CARDS, event)) return conv.type === "agent" && Boolean(msg.system.card) && OWN_CARDS[event](state, msg.system);
   if (event === "errand_line") return conv.type === "agent" && Boolean(drawnLine(msg.system));
   if (isQuestionCard(conv, msg)) return true;
   if (msg.hidden) return false;
-  if (event === "memory_changed") return conv.type === "agent";
+  if (event === "memory_changed") return conv.type === "agent" && memoryNoticeDraws(msg.system);
   return true;
 }
 
