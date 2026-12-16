@@ -1576,7 +1576,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     stopTimer: (timerId) => attempt(() => api.stopTimer(timerId), { text: commonErrorText }),
     resumeTimer: (timerId) => attempt(() => api.resumeTimer(timerId), { text: commonErrorText }),
     changeTimer: (timerId, body) =>
-      attempt(() => api.changeTimer(timerId, body), { text: (error) => (error.code === "timer_past" ? "这个时间已经过了，换一个吧" : commonErrorText(error)) }),
+      attempt(() => api.changeTimer(timerId, body), { text: (error) => (error.code === "timer_past" ? "这个时间已经过了，换一个吧" : error.code === "timer_same" ? "这个时间已经有同样的一件了" : commonErrorText(error)) }),
     /** → value: the room (`memoryRoomOf`), or null when the answer was not one. */
     loadAgentActivity: (agentId, before) =>
       attempt(() => api.getAgentActivity(agentId, before), { text: commonErrorText }),

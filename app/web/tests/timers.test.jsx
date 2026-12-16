@@ -5,7 +5,7 @@
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { A1, AG1, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, syncOf, wire, at } from "./fixtures.js";
+import { A1, AG1, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, syncOf, wire, at } from "./fixtures.js";
 import { click, flush, inMain, installBrowser, openApp, push } from "./harness.jsx";
 
 beforeEach(() => installBrowser());
@@ -104,9 +104,25 @@ describe("the line under an answer", () => {
     expect(lineIn(2).textContent).toContain("每周一 7:30");
   });
 
+  it("改 onto the time of another of the same words: said in place, nothing changes", async () => {
+    const { routes } = await openChat({ api: { changeTimer: vi.fn(async () => Promise.reject(apiError(409, "timer_same"))) } });
+    await click(within(lineIn(2)).getByRole("button", { name: "改" }));
+    fireEvent.change(within(lineIn(2)).getByLabelText("几点"), { target: { value: "09:00" } });
+    fireEvent.keyDown(within(lineIn(2)).getByLabelText("几点"), { key: "Enter" });
+    await flush();
+    expect(routes.changeTimer).toHaveBeenCalledWith(T1, { time: "09:00" });
+    expect(within(lineIn(2)).getByRole("alert").textContent).toBe("这个时间已经有同样的一件了");
+    expect(lineIn(2).textContent).toContain("每周一 8:00");
+  });
+
   it("someone else's timer (a member of the group sees it): 停掉 only", async () => {
     await openChat({ timers: [timer({ mine: false })] });
     expect(within(lineIn(2)).getAllByRole("button").map((b) => b.textContent)).toEqual(["停掉"]);
+  });
+
+  it("a member who could not see it asked for is sent no label: the line says when alone", async () => {
+    await openChat({ timers: [timer({ mine: false, what: null })] });
+    expect(lineIn(2).querySelector(".timer-what").textContent).toBe("每周一 8:00");
   });
 
   it("stopped because nobody read it: says so, and offers its owner 继续", async () => {

@@ -135,16 +135,15 @@ function errandAnswer(state, question) {
 }
 
 /**
- * Timers (app/service/src/agents/timers/words.ts `TIMER_QUESTION`; agents-timers.spec.mjs): "does `owner_said` ask the assistant to do
- * something at a set later time or on a repeating schedule": 0.95 when the owner's words hold one of `TIMER_MARKS`, else 0.05. Null for
- * any other question.
+ * Timers (app/service/src/agents/timers/words.ts `TIMER_QUESTION`; agents-timers.spec.mjs): "does the person who wrote `owner_message`
+ * ask, in their own words, for this timer": 0.95 when the owner's words hold one of `TIMER_MARKS`, else 0.05. Null for any other question.
  */
 export const TIMER_MARKS = ["每周", "每晚", "每天", "提醒", "分钟后"];
 function timerAnswer(state, question) {
-  if (question?.type !== "noul" || !String(question.instructions ?? "").includes("ask the assistant to do something at a set later time")) return null;
+  if (question?.type !== "noul" || !String(question.instructions ?? "").includes("ask, in their own words, for this timer")) return null;
   let said = "";
   try {
-    said = String(JSON.parse(String(state ?? "")).owner_said ?? "");
+    said = String(JSON.parse(String(state ?? "")).owner_message ?? "");
   } catch {
     said = "";
   }

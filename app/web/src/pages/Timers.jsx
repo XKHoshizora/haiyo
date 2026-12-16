@@ -142,7 +142,10 @@ function ChangeTime({ timer, onDone }) {
   );
 }
 
-/** One timer's line: when and what, and what the reader may do with it. `page`: on the Agent's page (where, next, why missed). */
+/**
+ * One timer's line: when and what, and what the reader may do with it. `page`: on the Agent's page (where, next, why missed). A reader who
+ * could not see it asked for is sent no label (`what` null): the line says when alone.
+ */
 export function TimerLine({ timer, page = false, onChanged }) {
   const { actions } = useStore();
   const [changing, setChanging] = useState(false);
@@ -170,8 +173,7 @@ export function TimerLine({ timer, page = false, onChanged }) {
     <div className={`timer-line${on || paused ? "" : " timer-ended"}`} data-timer={timer.id}>
       <span className="timer-what">
         <b>{ruleText(timer.rule)}</b>
-        {" · "}
-        {timer.what}
+        {timer.what ? ` · ${timer.what}` : null}
         {page && <span className="muted">{` · ${where}`}</span>}
       </span>
       {page && on && timer.next && <span className="muted">{`下次 ${dateTimeText(timer.next)}`}</span>}

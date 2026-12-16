@@ -38,13 +38,16 @@ export function chargeOthersToday(ownerId, agentId, conversationId, micro) {
 }
 
 /**
- * Makes every timer of Agent `agentId` that is on due now (an Agent does something at a set time, agents/timers): its stored moment is
- * put eight days back, so the moment its rule names from there has passed (the service reads the rule again at the moment: it fires once,
- * late). The timers' worker of the local suite looks every second. Resolves with how many were moved.
+ * Makes every timer of Agent `agentId` that is on due now (an Agent does something at a set time, agents/timers): as if it had been set
+ * eight days ago and never come since — so the moment its rule names from then has passed (the service counts the moment again from the
+ * rule: it fires once, late). The timers' worker of the local suite looks every second. Resolves with how many were moved.
  */
 export function timersDueNow(agentId) {
   return withDatabase(async (client) => {
-    const { rowCount } = await client.query("update agent_timers set next_at = now() - interval '8 days' where agent_id = $1 and state = 'on'", [agentId]);
+    const { rowCount } = await client.query(
+      "update agent_timers set next_at = now() - interval '8 days', from_at = now() - interval '8 days', last_on = null where agent_id = $1 and state = 'on'",
+      [agentId],
+    );
     return rowCount;
   });
 }
