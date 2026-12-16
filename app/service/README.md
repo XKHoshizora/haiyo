@@ -5307,7 +5307,7 @@ By default `CHAT_CHOICES` is `off` (404).
 With choices enabled, `CHAT_CHOICES_HOLLOW` checks whether a reply promises something to tap here.
 The default `observe` adds a question to the ordinary post-settlement decision. `off` omits it.
 Only replies offered `offer_choices` in the person's own chat qualify. Groups are excluded.
-`CHAT_CHOICES_HOLLOW_AT` is the inclusive probability threshold (0–1, default 0.6: measured 2026-12-17 on hollow-cards.jsonl, tuning 30 of 30, held-out 29 of 30 with no false yes).
+`CHAT_CHOICES_HOLLOW_AT` is the inclusive probability threshold (0–1, default 0.6: measured 2026-12-17 on replies a model wrote to invented asks, hollow-spoken.jsonl, 23 of 25 unseen found with no false yes; on hollow-cards.jsonl it can say yes to a reply about an earlier card).
 The `chat_choices_hollow` event records just the probability (−1 if missing), threshold and numeric yes and enabled flags.
 
 With `on`, the shared decision runs before posting. A positive answer gives the model one optional

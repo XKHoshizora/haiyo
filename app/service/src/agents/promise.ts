@@ -37,11 +37,13 @@ export const unkept = {
   criteria: { true: "it announces the action as happening now (I'll draw it now, let me look that up, generating…) and stops there", false: "it asks the person something first, answers directly, declines, speaks of later or on request, refers to something already done before, or the action is not among its abilities" },
 } as const;
 
+// (Asked by how the person would answer, not by what the reply "has": on replies a model really wrote — calibration/hollow-spoken.jsonl —
+// the earlier wording, "this very reply has choices they can tap", missed 47 of 54; this one misses 2 of 25 unseen at 0.6, 2026-12-17.)
 export const hollow = {
-  key: "hollow", type: "noul", instructions: "Does `agent_reply` tell the reader that this very reply has choices, buttons or a poll they can tap?",
+  key: "hollow", type: "noul", instructions: "According to `agent_reply`, would the person make their choice by tapping something in this chat?",
   criteria: {
-    true: "It presents a tappable choice as available here now, including an invitation to tap one below, vote or sign up on the attached card.",
-    false: "It only lists alternatives in words, asks a question, proposes a future card, refers to an earlier card or another app, or gives instructions for clicking on a web page.",
+    true: "It says the choice is made with a tap, click or button here",
+    false: "It leaves the person to answer in words, makes no mention of tapping, or describes tapping somewhere outside this chat",
   },
 } as const;
 
