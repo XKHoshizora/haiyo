@@ -1,0 +1,298 @@
+import { useState } from "react";
+import { Alert, App as AntApp, Badge, Button, Card, Flex, Input, Radio, Space, Tag, Typography } from "antd";
+import { useApi } from "../kit/api.js";
+import { AUDIENCES, JOBS, MODELS_LINE, NO_LINK_FOR_ME, audienceLabel, operationShort, replyLine, tierHint, tierLabel, trialLine } from "../kit/copy.js";
+import { DataTable } from "../kit/DataTable.jsx";
+import { navigate } from "../kit/router.js";
+import { useSiteCommand } from "../kit/siteCommand.jsx";
+import { AddVendorDrawer, ConnectionDrawer, Loading, SiteDrawer, useReread, useSite } from "./SiteParts.jsx";
+
+/**
+ * 模型与功能 (docs/design/2026-12-16-admin-models-and-services.md, slice 1): the models people may choose — each with its vendor, 免费 or
+ * 付费 and what one ordinary reply costs, how many Agents use it, and whom it is offered to — and the models Haiyo's own jobs use
+ * (memory, describing a look). 设置 changes a model's name, 免费/付费 and whom it is offered to (`site.publish`); 换 gives a job another
+ * model once that model answered a trial (for looks: described a picture); 添加模型 connects a vendor or offers another model of one;
+ * 撤回上一次修改 takes the last change back (`site.undo`). No price is typed anywhere: a connection's model costs what its vendor
+ * officially charges. The owner's (`site.models`).
+ */
+
+export function ModelsScreen() {
+  const site = useSite();
+  const reread = useReread();
+  const { run, prompt } = useSiteCommand();
+  const { message } = AntApp.useApp();
+  const [drawer, setDrawer] = useState(null);
+  const [undoing, setUndoing] = useState(false);
+  if (!site.data) return <Loading query={site} />;
+  const page = site.data;
+  const close = () => setDrawer(null);
+  const done = () => {
+    setDrawer(null);
+    void reread();
+  };
+  const undo = async () => {
+    setUndoing(true);
+    try {
+      const r = await run("site.undo", { expected: page.version });
+      const kept = r.receipt.result.kept ?? [];
+      message.success(`已撤回${kept.length > 0 ? `；${kept.map((id) => page.models.find((m) => m.id === id)?.label ?? id).join("、")} 还有 Agent 在用，留着但不再给新的人选` : ""} · ${operationShort(r.receipt.operationId)}`);
+      void reread();
+    } catch (err) {
+      if (err?.code !== "cancelled") message.error(err?.line ?? String(err));
+      void reread();
+    } finally {
+      setUndoing(false);
+    }
+  };
+
+  const broken = page.models.filter((m) => !m.usable);
+  const columns = [
+    {
+      title: "模型",
+      key: "model",
+      render: (_, m) => (
+        <div>
+          <Space size={6} wrap>
+            <Typography.Text strong>{m.label}</Typography.Text>
+            {m.audience === "me" ? <Tag color="blue">只给我试</Tag> : m.audience === "no_new" ? <Tag>不给新的人选</Tag> : null}
+          </Space>
+          <div>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {m.vendor}
+              {m.vision ? "" : " · 看不了图"}
+            </Typography.Text>
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "给大家",
+      key: "tier",
+      render: (_, m) => (
+        <div>
+          <Tag color={m.tier === "free" ? "green" : "gold"}>{tierLabel(m.tier)}</Tag>
+          <div>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {replyLine(m.replyMicro)}
+            </Typography.Text>
+          </div>
+        </div>
+      ),
+    },
+    { title: "在用", key: "agents", render: (_, m) => `${m.agents} 个 Agent` },
+    {
+      title: "最近",
+      key: "state",
+      render: (_, m) => (m.usable ? <Badge status="success" text="能用" /> : <Badge status="error" text="没有密钥" />),
+    },
+    {
+      title: "",
+      key: "act",
+      render: (_, m) => (
+        <Button size="small" onClick={() => setDrawer({ kind: "model", id: m.id })}>
+          设置
+        </Button>
+      ),
+    },
+  ];
+  const jobRows = JOBS.map((j) => ({ ...j, model: page.models.find((m) => m.id === page.jobs[j.key]?.id) ?? null }));
+  const jobColumns = [
+    {
+      title: "功能",
+      key: "job",
+      render: (_, j) => (
+        <div>
+          <Typography.Text strong>{j.label}</Typography.Text>
+          <div>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {j.hint}
+            </Typography.Text>
+          </div>
+        </div>
+      ),
+    },
+    { title: "现在用", key: "model", render: (_, j) => (j.model ? j.model.label : <Typography.Text type="secondary">还没有</Typography.Text>) },
+    {
+      title: "",
+      key: "act",
+      render: (_, j) => (
+        <Button size="small" onClick={() => setDrawer({ kind: "job", job: j.key })}>
+          换
+        </Button>
+      ),
+    },
+  ];
+
+  const model = drawer?.kind === "model" ? page.models.find((m) => m.id === drawer.id) : null;
+  const connection = drawer?.kind === "connection" ? page.connections.find((c) => c.id === drawer.id) : null;
+  return (
+    <div>
+      <Flex align="center" justify="space-between" wrap gap={8} style={{ margin: "16px 0 8px" }}>
+        <Typography.Title level={4} style={{ margin: 0 }}>
+          模型与功能
+        </Typography.Title>
+        {page.canUndo ? (
+          <Button loading={undoing} onClick={undo}>
+            撤回上一次修改
+          </Button>
+        ) : null}
+      </Flex>
+      <Typography.Paragraph type="secondary">{MODELS_LINE}</Typography.Paragraph>
+      {broken.length > 0 ? (
+        <Alert type="error" showIcon style={{ marginBottom: 12 }} title={`${broken.map((m) => m.label).join("、")} 现在用不了：还没有密钥。`} action={<Button size="small" onClick={() => navigate("/vendors")}>去供应商</Button>} />
+      ) : (
+        <Typography.Paragraph>
+          <Badge status="success" text="都正常" />
+        </Typography.Paragraph>
+      )}
+      <Flex align="center" justify="space-between" wrap gap={8} style={{ margin: "16px 0 8px" }}>
+        <Typography.Title level={5} style={{ margin: 0 }}>
+          大家能选的模型
+        </Typography.Title>
+        <Button type="primary" onClick={() => setDrawer({ kind: "add" })}>
+          添加模型
+        </Button>
+      </Flex>
+      <DataTable rowKey="id" columns={columns} dataSource={page.models} pagination={false} locale={{ emptyText: "还没有模型。点「添加模型」，接上一家供应商" }} />
+      <Typography.Title level={5} style={{ margin: "24px 0 8px" }}>
+        Haiyo 自己要用的
+      </Typography.Title>
+      <DataTable rowKey="key" columns={jobColumns} dataSource={jobRows} pagination={false} />
+
+      {model ? <ModelDrawer page={page} model={model} run={run} onClose={close} onDone={done} /> : null}
+      {drawer?.kind === "job" ? <JobDrawer page={page} job={drawer.job} run={run} onClose={close} onDone={done} /> : null}
+      {drawer?.kind === "add" ? <AddVendorDrawer page={page} run={run} onClose={close} onDone={done} onOpenConnection={(id) => setDrawer({ kind: "connection", id })} /> : null}
+      {connection ? <ConnectionDrawer page={page} connection={connection} run={run} onClose={close} onDone={(closeIt) => (closeIt ? done() : void reread())} /> : null}
+      {prompt}
+    </div>
+  );
+}
+
+/** 设置: its name, 免费/付费, whom it is offered to — only what changes is sent. */
+function ModelDrawer({ page, model, run, onClose, onDone }) {
+  const { message } = AntApp.useApp();
+  const [label, setLabel] = useState(model.label);
+  const [tier, setTier] = useState(model.tier);
+  const [audience, setAudience] = useState(model.audience);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(null);
+  const change = {
+    id: model.id,
+    ...(label.trim() !== model.label && label.trim() !== "" ? { label: label.trim() } : {}),
+    ...(tier !== model.tier ? { tier } : {}),
+    ...(audience !== model.audience ? { audience } : {}),
+  };
+  const changed = Object.keys(change).length > 1;
+  const save = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      const r = await run("site.publish", { expected: page.version, models: [change] });
+      message.success(`已保存，从下一条回复开始 · ${operationShort(r.receipt.operationId)}`);
+      onDone();
+    } catch (err) {
+      if (err?.code !== "cancelled") setError(err?.line ?? String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <SiteDrawer
+      title={model.label}
+      onClose={onClose}
+      footer={
+        <Flex justify="flex-end">
+          <Button type="primary" disabled={!changed} loading={saving} onClick={save}>
+            保存
+          </Button>
+        </Flex>
+      }
+    >
+      <Typography.Text strong>名称</Typography.Text>
+      <Input value={label} onChange={(e) => setLabel(e.target.value)} maxLength={100} aria-label="名称" style={{ margin: "6px 0 16px" }} />
+      <Typography.Text strong style={{ display: "block", marginBottom: 6 }}>
+        给大家
+      </Typography.Text>
+      <Radio.Group optionType="button" value={tier} onChange={(e) => setTier(e.target.value)} options={["free", "paid"].map((v) => ({ value: v, label: tierLabel(v) }))} />
+      <Typography.Paragraph type="secondary" style={{ fontSize: 12, margin: "6px 0 16px" }}>
+        {tierHint(tier)}，{replyLine(model.replyMicro)}。价格跟着供应商的官方价，这里不能改。
+      </Typography.Paragraph>
+      <Typography.Text strong style={{ display: "block", marginBottom: 6 }}>
+        给谁选
+      </Typography.Text>
+      <Radio.Group value={audience} onChange={(e) => setAudience(e.target.value)} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        {AUDIENCES.map((a) => (
+          <Radio key={a.value} value={a.value} disabled={a.value === "me" && !page.linked && model.audience !== "me"}>
+            {a.label}
+            <Typography.Text type="secondary" style={{ display: "block", fontSize: 12 }}>
+              {a.value === "me" && !page.linked ? NO_LINK_FOR_ME : a.value === "no_new" ? `在用的 ${model.agents} 个 Agent 照常回复` : a.hint}
+            </Typography.Text>
+          </Radio>
+        ))}
+      </Radio.Group>
+      {error ? <Alert type="error" showIcon title={error} style={{ marginTop: 16 }} /> : null}
+    </SiteDrawer>
+  );
+}
+
+/** 换: a job's model — any of the list (for looks: one that sees), tried once, then given the job. */
+function JobDrawer({ page, job, run, onClose, onDone }) {
+  const api = useApi();
+  const { message } = AntApp.useApp();
+  const now = page.jobs[job]?.id ?? null;
+  const [to, setTo] = useState(now);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const label = JOBS.find((j) => j.key === job)?.label ?? job;
+  const choices = [...page.models].sort((a, b) => Number(job === "look" && !a.vision) - Number(job === "look" && !b.vision) || (BigInt(a.replyMicro) < BigInt(b.replyMicro) ? -1 : 1));
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const t = await api.post("/api/admin/site/trials", { siteModel: to });
+      if (!t.ok) return setError(trialLine(t));
+      const tried = await api.post(`/api/admin/site/trials/${t.trial.id}/models`, { model: t.trial.models[0].name });
+      if (!tried.ok) return setError(trialLine(tried));
+      if (job === "look" && tried.tried.vision !== true) return setError("试过了，但它没能说出图里是什么，不能用来描述样子");
+      const r = await run("site.publish", { expected: page.version, jobs: { [job]: to }, trialId: t.trial.id });
+      message.success(`已换上，从下一次开始用 · ${operationShort(r.receipt.operationId)}`);
+      onDone();
+    } catch (err) {
+      if (err?.code !== "cancelled") setError(err?.line ?? String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <SiteDrawer
+      title={label}
+      onClose={onClose}
+      footer={
+        <Flex justify="flex-end">
+          <Button type="primary" disabled={to === null || to === now} loading={busy} onClick={save}>
+            试一次，然后换上
+          </Button>
+        </Flex>
+      }
+    >
+      <Radio.Group value={to} onChange={(e) => setTo(e.target.value)} style={{ display: "flex", flexDirection: "column", gap: 8, width: "100%" }}>
+        {choices.map((m) => {
+          const blind = job === "look" && !m.vision;
+          return (
+            <Card key={m.id} size="small" styles={{ body: { padding: "8px 12px" } }}>
+              <Radio value={m.id} disabled={blind || !m.usable}>
+                <Typography.Text strong>{m.label}</Typography.Text>
+                <Typography.Text type="secondary" style={{ display: "block", fontSize: 12 }}>
+                  {m.vendor} · {blind ? "看不了图，做不了这件事" : m.id === now ? "现在用" : replyLine(m.replyMicro)}
+                </Typography.Text>
+              </Radio>
+            </Card>
+          );
+        })}
+      </Radio.Group>
+      {error ? <Alert type="error" showIcon title={error} style={{ marginTop: 16 }} /> : null}
+    </SiteDrawer>
+  );
+}
+
+export { audienceLabel };
