@@ -492,7 +492,7 @@ describe("audio in the owner's conversation", () => {
 
 describe("audio where other people are", () => {
   const clips = (call: ModelCall) => call.messages.flatMap((m) => m.parts.filter((p) => p.type === "audio"));
-  const delivered = "（这段录音当时已发给你，本轮不再附上）";
+  const delivered = "（你在收到它的那一轮听过这段录音；音频只随那一轮发送，这里只留文件名）";
   const absent = "（本轮未附上这段录音）";
   const nameOnly = "（本轮仅收到文件名，未收到音频内容）";
   /** A group of an owner and two people, with the owner's Agents on `models`, each called by the mention returned for it. */

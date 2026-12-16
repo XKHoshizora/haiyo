@@ -682,7 +682,7 @@ describe("the coverage record", () => {
 describe("a recording the Agent was given with a posted answer", () => {
   const clips = (call: ModelCall) => call.messages.flatMap((m) => m.parts.filter((p) => p.type === "audio"));
   const texts = (call: ModelCall) => call.messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])));
-  const delivered = "（这段录音当时已发给你，本轮不再附上）";
+  const delivered = "（你在收到它的那一轮听过这段录音；音频只随那一轮发送，这里只留文件名）";
   const send = async (who: Actor, conv: string, extra: Record<string, unknown>): Promise<number> => {
     const sent = await api(app, who, "POST", `/api/conversations/${conv}/messages`, { clientTxn: `cr${++txn}`, ...extra });
     expect(sent.status).toBe(201);

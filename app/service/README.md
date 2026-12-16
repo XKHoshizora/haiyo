@@ -7142,7 +7142,7 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   in the owner's own conversation only the owner's addressed turn; in a group or a visitor's chat, as a picture does,
   any recording of the reply's current turn that the Agent may see, asked or not. A posted answer writes the clips
   its request carried to `agent_heard` (migration 149): whatever brings one back into a turn later (a quote, 重新生成,
-  a retry), it is its label 「这段录音当时已发给你，本轮不再附上」, counted as heard, and the route is chosen by the same
+  a retry), it is its label 「你在收到它的那一轮听过这段录音；音频只随那一轮发送，这里只留文件名」, counted as heard, and the route is chosen by the same
   fact. The label alone stays in history, saying what went with the Agent's posted answer when that answer's record
   names it. A friend chat, an Agent group, an errand or an external Agent gets the label alone. On the owner's own key,
   each call of a reply somebody else caused that sends a clip counts it toward the owner's number for others at the

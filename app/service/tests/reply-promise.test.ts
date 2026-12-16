@@ -232,7 +232,7 @@ describe("a reply that says it will act and ends without doing so", () => {
     expect([clips(0), clips(1)]).toEqual([1, 0]);
     // The follow-up answers the same call, but the reply before it already had the recording.
     const texts = gateway.calls[1]!.messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])));
-    expect(texts.some((s) => s.includes("a.wav") && s.endsWith("（这段录音当时已发给你，本轮不再附上）"))).toBe(true);
+    expect(texts.some((s) => s.includes("a.wav") && s.endsWith("（你在收到它的那一轮听过这段录音；音频只随那一轮发送，这里只留文件名）"))).toBe(true);
     expect(texts.some((s) => s.includes("仅收到文件名"))).toBe(false);
   });
 
