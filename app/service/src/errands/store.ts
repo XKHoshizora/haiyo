@@ -1308,7 +1308,7 @@ export async function disclosedSet(q: Queryable, id: string, o: { revision?: num
     [id, revision],
   );
   const notes = await q.query<{ kind: "owner" | "self"; id: string; version: string; vault: boolean; how: DisclosedNote["how"]; text: string }>(
-    `select en.note_kind as kind, en.note_id as id, en.note_version as version, n.vault, en.how, n.text
+    `select en.note_kind as kind, en.note_id as id, en.note_version as version, n.vault, en.how, ${saidOutward("e", "n.text")} as text
        from errand_notes en
        join errands e on e.id = en.errand_id
        join agents xa on xa.principal_id = e.initiator_id

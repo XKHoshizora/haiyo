@@ -73,6 +73,10 @@ export const remarksSaidSql = (): string => `(select coalesce(jsonb_agg(jsonb_bu
  * A run that talks to someone else never holds one, so it cannot say one; the owner's own message is untouched. The longest first (one
  * 备注名 inside another); a 备注名 two are called by is the recipient's when it is theirs, and otherwise left as typed (whom it means is
  * not known here: the owner's word, not a wrong name). With none in it, `text`.
+ * What it leaves as typed, so that no rewriting does harm (it now reads whole histories, notes and reports, not only an instruction): a
+ * 备注名 of one character (「妈」 is also half of 「妈妈」 and part of many words), and a 备注名 written twice running anywhere in the text
+ * (「小妈小妈」: whether that is one name or two cannot be told). What it still rewrites wrongly, left open: a 备注名 that is an ordinary
+ * word inside a longer one (「老板」 in 「老板娘」), and a real name that itself holds another 备注名.
  */
 export const saidOutward = (e: string, text: string): string =>
   `(select coalesce((with recursive r as (
@@ -80,6 +84,7 @@ export const saidOutward = (e: string, text: string): string =>
                          from (select cr.remark, (array_agg(rp.display_name order by (cr.target_id = ${e}.target_id) desc))[1] as name
                                  from contact_remarks cr join principals rp on rp.id = cr.target_id
                                 where cr.owner_id = ${e}.owner_id and position(cr.remark in s.t) > 0
+                                  and char_length(cr.remark) >= 2 and position(cr.remark || cr.remark in s.t) = 0
                                 group by cr.remark
                                having count(*) = 1 or bool_or(cr.target_id = ${e}.target_id)) g),
                      f(n, t) as (select 0::bigint, s.t union all select r.n, replace(f.t, r.remark, r.name) from f join r on r.n = f.n + 1)
