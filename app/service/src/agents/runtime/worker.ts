@@ -1,7 +1,7 @@
 import type { RunDiagnostics } from "../diagnostics.ts";
 import { untilAborted } from "../../until-aborted.ts";
 import { DEFAULT_TOOLS, type ToolsConfig } from "../../config.ts";
-import { isCard } from "../../messages/card-label.ts";
+import { isCard, OFFER_CHOICES } from "../../messages/card-label.ts";
 import { LookedUp, type LookupFields } from "../../messages/lookups.ts";
 import { isCount } from "../../metering/prices.ts";
 import { estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weightWithin } from "../../metering/tokens.ts";
@@ -953,7 +953,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     let forced: RunDiagnostics["forced_final"] = null;
     let cardOffered = false;
     let cardRefused = false;
-    let repaired = false;
+    let reportedBeforeRepair: Usage | null = null;
     /** The upstream refused a later round: the reply is asked for once more as one without tools (`prepared.call`). */
     let plain = false;
     /** A round so far was answered with the earlier replies' replayed tool use reaching the model (`Answered`, ruling i). */
@@ -1016,7 +1016,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     const interrupted = (): Interruption | null =>
       shutdown.aborted ? "shutdown" : port.shouldStop(run) ? "stop" : timeUp() ? "timeout" : null;
     /** The port's word on the next call, whose input is held at `nextInput`; failing to get it is our trouble (`BUSY`). */
-    const extend = async (nextInput: number, draft?: "redraft" | "optional"): Promise<"ok" | "final" | "stop" | "busy"> => {
+    const extend = async (nextInput: number, draft?: "redraft"): Promise<"ok" | "final" | "stop" | "busy"> => {
       try {
         return await port.extend(run, meter.usage(), meter.estimated(), nextInput + bounds.fixedTokens, draft);
       } catch (err) {
@@ -1034,43 +1034,44 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
 
     // This extra round can contribute only a card. Keep its words and reasoning out of
     // the stream and preserve the original finish even if the extra call fails.
-    const repairCard = async ({ name, text }: { name: string; text: string }) => {
+    const repairCard = async (text: string) => {
+      const name = OFFER_CHOICES;
       const spec = offered.get(name);
-      if (!spec || !isCard(name) || interrupted()) return;
+      if (!spec || interrupted()) return;
       const prompt = `刚才的回复还没发出。请只调用 ${name}，补上回复里说的可点选卡片。原话会保留，不用重写。`;
       const definitions = JSON.stringify([spec]);
       if (bounds.planned + estimateTokens(text + prompt, bounds.planRatio) + estimateTokens(definitions, toolRatio) + TOOL_PREAMBLE_TOKENS > bounds.limit) return;
-      const next = holdTokens([prepared.call.system, ...texts, text, prompt, definitions], bounds.contextTokens, prepared.call.maxOutputTokens);
-      if (await extend(next + TOOL_PREAMBLE_TOKENS, "optional") !== "ok" || interrupted()) return;
+      // This is the last spend. Waiting for another hold could block the post behind the account lock.
       const said = { text: "", reasoning: "" };
       const calledAt = Date.now();
+      const until = patient ? ceiling : Math.min(calledAt + opts.runTimeoutMs, deadline);
       const again = await call(run, {
         ...prepared.call, tools: [spec], sends: { left: 1 },
         ...(patient ? {} : { toolChoice: "required" as const }),
         messages: [...prepared.call.messages, { role: "assistant", parts: [{ type: "text", text }] },
           { role: "user", parts: [{ type: "text", text: prompt }] }],
-      }, (kind, delta) => { said[kind] += delta; }, shutdown,
-        Math.max(0, patient ? ceiling - Date.now() : Math.min(opts.runTimeoutMs, deadline - Date.now())), prepared.diagnostics);
+      }, (kind, delta) => { said[kind] += delta; }, shutdown, until - calledAt, prepared.diagnostics);
       if (patient) deadline += Date.now() - calledAt;
+      deadline = Math.min(deadline, until);
       const { finished } = again;
-      if (finished || (again.why && again.opened)) {
-        const sent = finished?.toolsRefused || again.omitted ? "" : definitions;
-        const input = prepared.inputChars + estimateTokens(sent + text + prompt, bounds.ratio);
-        const calls = finished?.toolCalls.length ? estimateTokens(JSON.stringify(finished.toolCalls)) : 0;
-        meter.add(finished?.usage ?? null, input, estimateTokens(said.text) + estimateTokens(said.reasoning) + calls);
-      }
-      if (!finished || finished.truncated || finished.toolsRefused || again.omitted || again.failure || again.why || interrupted()) return;
+      // An interruption with no report adds nothing. Only a completed answer can need an estimate.
+      if (!finished) return;
+      if (!finished.usage) reportedBeforeRepair = meter.usage();
+      const sent = finished.toolsRefused || again.omitted ? "" : definitions;
+      const input = prepared.inputChars + estimateTokens(sent + text + prompt, bounds.ratio);
+      const calls = finished.toolCalls.length ? estimateTokens(JSON.stringify(finished.toolCalls)) : 0;
+      meter.add(finished.usage, input, estimateTokens(said.text) + estimateTokens(said.reasoning) + calls);
+      if (finished.truncated || finished.toolsRefused || again.omitted || again.failure || again.why || interrupted()) return;
       const card = finished.toolCalls[0];
       if (!card || finished.toolCalls.length !== 1 || card.name !== name || !fitsSchema(card.input, spec.parameters) || guard.admit(card) !== "run") return;
       tally.calls++;
       tally.rounds++;
       if (diagnostics) diagnostics.tool_rounds = tally.rounds;
-      const { outcome } = await runTool(run, card, shutdown, patient ? Math.min(deadline, ceiling) : deadline);
+      const { outcome } = await runTool(run, card, shutdown, deadline);
       if ((outcome?.output as { state?: string } | null)?.state !== "offered" || interrupted()) return;
       tally.ran++;
-      repaired = true;
       trace = [...trace, { name, input: card.input, outcome: "ok", round: tally.rounds, terminal: true }];
-      if (!worked && !unusable) await toolsWorked(run);
+      if (!worked && !unusable) void toolsWorked(run);
     };
 
     for (;;) {
@@ -1224,8 +1225,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
           correction === null && interrupted() === null && hasVisibleText(withoutDeliveryLabels(cleanModelText(said.text)))) {
           bounds.checkEnding?.([...invoked]);
           if (bounds.checkCard && !invoked.size && !cardOffered && !deliveryClaims(out.text).claimed) {
-            const check = bounds.checkCard(withoutDeliveryLabels(cleanModelText(out.text)),
-              { usage: meter.usage(), estimated: meter.estimated() }, shutdown, patient ? Math.min(deadline, ceiling) : deadline);
+            const check = bounds.checkCard(withoutDeliveryLabels(cleanModelText(out.text)), shutdown, patient ? Math.min(deadline, ceiling) : deadline);
             const repair = await check.catch(() => null);
             if (repair) await repairCard(repair);
             if (port.shouldStop(run)) ending = { last: { finished: null, failure: null, why: "stop" } };
@@ -1444,6 +1444,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     log.info({ metric: "tool_rounds", runId: run.id, ...tally, final: forced !== null }, "agent run: its tool rounds");
     const settle = () => {
       const estimate = meter.estimated();
+      if (reportedBeforeRepair) estimate.reported = reportedBeforeRepair;
       return conclude(run, out, { ...ending.last, progress }, meter.usage(), estimate, estimate, ending.noAnswer, looked.fields(), trace, replayed ? {} : { replayed }, carrying);
     };
     if (!cardRefused) {
@@ -1454,10 +1455,6 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         // A poll can still lose permission under the posting lock. The transaction
         // rolled back and the port dropped the card before asking for new words.
         if (!(err instanceof CardRefused)) throw err;
-        if (repaired) {
-          trace = trace.filter(c => !isCard(c.name));
-          return settle();
-        }
       }
     }
     // One final call, with the refusal and no further tool work. Never fall

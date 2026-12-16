@@ -594,6 +594,18 @@ describe.each(PROTOCOLS)("%s", (protocol) => {
       await expect(collect(gateway.stream(call(protocol, { tools: TOOLS, toolChoice: "required" })))).rejects.toMatchObject({ usage: CANNED_USAGE });
     });
 
+    it.each([400, 422])("a required call refused with HTTP %i sends once and leaves tools available", async status => {
+      const upstreamId = `provider:repair-${protocol}-${status}`;
+      stub.answer(refusing(status, REFUSAL[protocol]));
+      const repair = call(protocol, { tools: TOOLS, upstreamId, toolChoice: "required", sends: { left: 1 } });
+      expect(await failure(gateway.stream(repair))).toMatchObject({ code: "provider_unavailable", upstreamStatus: status });
+      expect(toolsSent()).toEqual([true]);
+      stub.answer(answering("tool"));
+      const next = await collect(gateway.stream(call(protocol, { tools: TOOLS, upstreamId })));
+      expect(toolsSent()).toEqual([true, true]);
+      expect(finishOf(next).toolCalls.length).toBe(1);
+    });
+
     /** How each protocol's request says the model may call no tool. */
     const NONE: Record<Protocol, Record<string, unknown>> = {
       openai_chat: { tool_choice: "none" },

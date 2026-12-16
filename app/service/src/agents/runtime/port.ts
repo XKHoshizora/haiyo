@@ -74,7 +74,7 @@ export interface ToolRun {
    */
   readonly checkEnding?: (used: readonly string[]) => void;
   /** Only an enabled card repair needs the shared decision before posting. */
-  readonly checkCard?: (text: string, spent: SpentSoFar, shutdown: AbortSignal, deadline: number) => Promise<{ name: string; text: string } | null>;
+  readonly checkCard?: (text: string, shutdown: AbortSignal, deadline: number) => Promise<string | null>;
   /** At most how many calls of each tool, by name, one reply runs (loop.ts `LoopGuard`); a tool not named has only the round cap. */
   readonly perTool: Readonly<Record<string, number>>;
   /**
@@ -190,6 +190,8 @@ export interface FileCredit {
 export interface Estimated {
   inputChars: number;
   outputChars: number;
+  /** A completed repair may need an estimate even though the original answer reported its cache use. */
+  reported?: Usage;
 }
 
 /**

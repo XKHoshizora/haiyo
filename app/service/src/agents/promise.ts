@@ -47,12 +47,12 @@ export const hollow = {
 
 /**
  * Take the question's unit before sending it: on the site's day and on its own share (judge/day.ts). A refused unit or a stop while
- * waiting for the day's row leaves the judge alone; a stop after the unit was taken, before asking, gives it back. Once asked, even a
- * failed call costs that unit. Both questions share the same state and reservation. Neither can veto a post.
+ * waiting for the day's row leaves the judge alone. An unsent call returns the unit. Both questions share the same state and
+ * reservation. Neither can veto a post.
  */
 export async function unkeptPromise(
   deps: FriendJudgeDeps & { config: Pick<Config, "reply" | "errands" | "chatChoicesHollow" | "chatChoicesHollowAt"> },
-  state: Parameters<typeof stateOf>[0] & { card?: string },
+  state: Parameters<typeof stateOf>[0] & { card: boolean },
   stop: AbortSignal,
   stopped: () => boolean,
   asked: () => void,
@@ -70,7 +70,7 @@ export async function unkeptPromise(
     return null;
   }
   if (questions.includes(unkept)) asked();
-  const answers = await askFriendJudge(deps, stateOf(state), questions, stop);
+  const answers = await askFriendJudge(deps, stateOf(state), questions, stop, true);
   const answer = answers?.get(unkept.key);
   const tap = answers?.get(hollow.key);
   const p = tap?.type === "noul" ? tap.p : -1;

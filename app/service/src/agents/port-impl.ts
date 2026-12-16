@@ -736,9 +736,9 @@ interface RunFlags {
     owner: string;
     affordable: () => Promise<boolean>;
     used?: readonly string[];
-    card?: string;
+    card: boolean;
     /** A held answer has already had its one check, even when that timed out. */
-    held?: { checking?: AbortController; followUp?: string; stoppedAtPost?: true };
+    held?: { checking?: AbortController; followUp?: string; unkeptAction?: string; stoppedAtPost?: true };
     posted?: { text: string; seq: number };
     room?: number;
     keeper?: Promise<void>;
@@ -3129,7 +3129,7 @@ export class DbAgentPort implements AgentPort {
               kinds: offer.kinds,
               checkEnding: (used) => { if (mine.ending) mine.ending.used = used; },
               ...(mine.ending?.card && config.chatChoicesHollow === "on" ? {
-                checkCard: (text, spent, shutdown, deadline) => this.beforeCard(run, mine, text, spent, shutdown, deadline),
+                checkCard: (text, shutdown, deadline) => this.beforeCard(mine, text, shutdown, deadline),
               } : {}),
               // (Pictures in chat: `generate_image` answers its own repeats.)
               ...(offer.repeatsToTool ? { repeatsToTool: offer.repeatsToTool } : {}),
@@ -3181,7 +3181,7 @@ export class DbAgentPort implements AgentPort {
         if (mine.ending?.card) {
           mine.ending.tools = tools.map(t => t.name);
           mine.ending.owner = loaded.personSaid ?? "";
-          if (!mine.ending.tools.includes(mine.ending.card)) delete mine.ending.card;
+          mine.ending.card = mine.ending.tools.includes(OFFER_CHOICES);
         }
         return {
           prepared: preparedFor(retryOf.ownWords !== undefined, retryOf.toolRun?.acknowledged === true),
@@ -3391,8 +3391,8 @@ export class DbAgentPort implements AgentPort {
       const acknowledged = standing !== null;
       const room = first.friend?.kind === "group" ? first.friend.revision : undefined;
       const action = config.reply.unkeptPromise !== "off" && config.reply.unkeptPromiseAt !== null;
-      const card = config.chatChoices === "on" && config.chatChoicesHollow !== "off"
-        ? tools.find(t => mine.place === "own" ? t.name === OFFER_CHOICES : mine.place === "group" && t.name === START_POLL)?.name : undefined;
+      const card = mine.place === "own" && config.chatChoices === "on" && config.chatChoicesHollow !== "off" &&
+        tools.some(t => t.name === OFFER_CHOICES);
       if (tools.length && this.deps.judge && config.judge && (action || card) && canCheck(state, room !== undefined)) {
         // Reprice after settlement, when the first run no longer holds any points. admit only
         // reads the pots and the shares under their locks. admitRun, in the new run, alone
@@ -5349,11 +5349,6 @@ export class DbAgentPort implements AgentPort {
    * otherwise, in the worker.
    */
   async extend(run: RunTicket, spent: Usage | null, estimated: Estimated, nextInputTokens: number, draft?: "redraft" | "optional"): Promise<"ok" | "final" | "stop"> {
-    return this.priceNext(run, spent, estimated, nextInputTokens, draft);
-  }
-
-  /** The optional judge checks the same remaining funds as a repair, without raising a hold. */
-  private async priceNext(run: RunTicket, spent: Usage | null, estimated: Estimated, nextInputTokens: number, draft?: "redraft" | "optional" | "check"): Promise<"ok" | "final" | "stop"> {
     assertCount("extend: estimated.inputChars", estimated.inputChars);
     assertCount("extend: estimated.outputChars", estimated.outputChars);
     assertCount("extend: nextInputTokens", nextInputTokens);
@@ -5363,9 +5358,9 @@ export class DbAgentPort implements AgentPort {
     const flags = this.flags.get(run.id);
     // Discarding a draft costs a call but gives the model no new tool results. Counting it as a round would make
     // a first ask_agent call too late and change what the reply can do with a web result.
-    if (flags && draft !== "redraft" && draft !== "check") flags.roundsWithResults += 1;
+    if (flags && draft !== "redraft") flags.roundsWithResults += 1;
     // A call has completed with the request's recordings in it: what the vendor heard stays heard.
-    if (flags?.clips && draft !== "check") flags.clipsDelivered = true;
+    if (flags?.clips) flags.clipsDelivered = true;
     const money = flags?.money;
     // A run this process did not begin: nothing more is called for it.
     if (!money) return "stop";
@@ -5374,9 +5369,7 @@ export class DbAgentPort implements AgentPort {
       return await db.tx(async (t) => {
         const { agent, state } = await this.lockRun(t, run);
         // Between two rounds: a tool round has completed — the reply has done something (recovery reads it, `progressed`).
-        if (draft === "check") {
-          if (this.halted(run, agent, state)) return "stop";
-        } else await t.query("update agent_runs set progressed = true where id = $1 and not progressed", [run.id]);
+        await t.query("update agent_runs set progressed = true where id = $1 and not progressed", [run.id]);
         const lane = { conversationId: run.conversationId, lane: state.lane, coversSeq: Number(state.covers_seq ?? 0) };
         const row = (
           await t.query<{ charge_to: ChargeTo | null; hold: string; web: string; web_charge: string; owner_disabled: boolean; searches: number; admitted_in: string | null; admitted_out: string | null }>(
@@ -5410,7 +5403,7 @@ export class DbAgentPort implements AgentPort {
         // A provider's model costs nothing but the searches its tool held.
         if (price === null || row.charge_to === null) {
           // ...and, for a reply somebody else caused, the clips its calls so far carried to the vendor, counted before it is decided.
-          if (forOthers && !share && draft !== "check") await countClips(t, run.id, flags);
+          if (forOthers && !share) await countClips(t, run.id, flags);
           if (await budgetReachedWith(t, lane, agent, searchedCharge)) return "final";
           if (share) return (await leaves(searchedCharge)) ? "ok" : "final";
           return !forOthers || (await othersRoomFor(t, config, run.ownerId, run.id, searchedCharge, new Date())) ? "ok" : "final";
@@ -5443,7 +5436,7 @@ export class DbAgentPort implements AgentPort {
         const throughNext = chargeable + searchesAgainstBound(config, Number(row.searches), searchedCharge) + next;
         let tools = throughNext <= BigInt(config.tools.maxPoints) * MICRO_PER_POINT && !(await budgetReachedWith(t, lane, agent, chargeable + searchedCharge));
         const wanted = { ok: sofar + next + renewed, final: sofar + next };
-        if ((draft === "optional" || draft === "check") && row.charge_to !== "memory") {
+        if (draft === "optional" && row.charge_to !== "memory") {
           const { pots } = await lockPots(t, config, run.ownerId, new Date());
           // Everything the reply has spent or spoken for, as it will be charged: its searches and a picture it drew that its post will
           // charge (images/records.ts `capture`) on the allowance first, then the model's part on its class's pots. Asked only when
@@ -5457,7 +5450,6 @@ export class DbAgentPort implements AgentPort {
         // What it has spent so far only (owner's ruling 2026-12-12): the next call may pass the number (and, in an Agent group, the friend
         // share), never be refused for what it might cost.
         if (tools && forOthers) tools = await leaves(chargeable + searchedCharge);
-        if (draft === "check") return tools ? "ok" : "stop";
         const answer = await raiseHold(
           t,
           config,
@@ -5912,10 +5904,11 @@ export class DbAgentPort implements AgentPort {
       const timers = as === "reply" && flags?.timed ? { timed: { id: flags.timed.id, at: flags.timed.at, ...(flags.timed.stop ? { stop: true as const } : {}) } } : {};
       const set = as === "reply" && flags?.timers?.length ? { timers: [...flags.timers] } : {};
       // A late tool result or a rolled-back repair has no accepted call in this post.
-      const accepted = !flags?.ending?.held || written.toolCalls?.some(c => c.terminal && isCard(c.name));
+      const accepted = !flags?.ending?.held || written.toolCalls?.some(c => c.terminal && c.name === OFFER_CHOICES);
       const choice = as === "reply" && accepted && !written.stopped && !written.truncated
         ? flags?.choice ? { choice: flags.choice } : flags?.pollPoint ? { pollPoint: flags.pollPoint } : {} : {};
       const reply: AgentReply = { ...written, ...choice, ...remembered, refs: flags?.tools?.refs ?? null, ...(material ? { material: true } : {}), ...noted, ...drewFor, ...wrote, ...timers, ...set };
+      if (flags?.ending?.held?.unkeptAction) reply.unkeptAction = flags.ending.held.unkeptAction;
       // The invitation is made by what is POSTED: a reply carrying the line that the judge reads as asking. One cut, stopped or
       // never posted asked nothing (the next reply may ask); one that drew for its owner was told not to ask beside the request.
       if (as === "reply" && flags?.lookOffer && !written.stopped && !written.truncated) {
@@ -6060,6 +6053,7 @@ export class DbAgentPort implements AgentPort {
     } catch (err) {
       if (err instanceof CardRefused && flags) {
         delete flags.choice;
+        if (flags.ending?.held) return this.posting(run, { ...said, toolCalls: undefined }, as);
         if (err.point) flags.pollPoint = err.point;
         throw err;
       }
@@ -6283,9 +6277,8 @@ export class DbAgentPort implements AgentPort {
     } else void writeDiagnostics(this.deps.db, this.deps.log, run.id, result.revision, known.diagnostics);
   }
 
-  /** A live repair needs the decision while there is still one post to make. Use the
-   * same visible text filter as a group post. Neither reasoning nor a proposal goes out. */
-  private async beforeCard(run: RunTicket, flags: RunFlags, text: string, spent: SpentSoFar, shutdown: AbortSignal, deadline: number) {
+  /** Only the visible words go to the judge. Neither reasoning nor a proposal goes out. */
+  private async beforeCard(flags: RunFlags, text: string, shutdown: AbortSignal, deadline: number) {
     const { db, config, judge, log } = this.deps;
     const { ending, diagnostics } = flags;
     if (!ending?.card || ending.used?.length !== 0 || flags.choice || !diagnostics || !judge || !config.judge) return null;
@@ -6297,15 +6290,15 @@ export class DbAgentPort implements AgentPort {
     if (ms <= 0 || flags.stop || shutdown.aborted) return null;
     ending.held.checking = new AbortController();
     const signal = AbortSignal.any([shutdown, ending.held.checking.signal, AbortSignal.timeout(ms)]);
-    const check = async () => {
-      if (await this.priceNext(run, spent.usage, spent.estimated, 0, "check") !== "ok" || signal.aborted) return null;
-      return unkeptPromise({ db, config, judge, log }, { tools: ending.tools, owner: ending.owner, card: ending.card, reply, used: [] },
-        signal, () => flags.stop, () => { diagnostics.promise.asked = true; });
-    };
     try {
-      const result = await untilAborted(check(), signal);
+      const check = unkeptPromise({ db, config, judge, log }, { tools: ending.tools, owner: ending.owner, card: ending.card, reply, used: [] },
+        signal, () => flags.stop, () => { diagnostics.promise.asked = true; });
+      const result = await untilAborted(check, signal);
       if (!result || signal.aborted || flags.stop) return null;
-      if (result.repair) return { name: ending.card, text: reply };
+      if (result.repair) {
+        if (result.action) ending.held.unkeptAction = reply;
+        return reply;
+      }
       if (result.action) ending.held.followUp = reply;
       return null;
     } finally {

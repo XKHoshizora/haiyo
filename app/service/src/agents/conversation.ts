@@ -309,6 +309,8 @@ export interface AgentReply extends LookupFields {
   toolCalls?: readonly ToolTrace[];
   /** Only which delivery labels the final answer copied, before taking the labels out. */
   claimed?: { picture: boolean; file: boolean };
+  /** When a card used the extra round, only these judged words still owe an action. */
+  unkeptAction?: string;
   /**
    * Errands (B3): the reply's request carried material — a replayed web excerpt, report material or a told passage (port-impl.ts
    * `carriedMaterial`): the message is stored with `material: true`, a key no wire, search, summary or review reads
@@ -737,6 +739,7 @@ export async function postAsAgent(
     const file = reply.claimed.file && sent.length === 0;
     if (picture || file) body.unkept = picture && file ? "both" : picture ? "picture" : "file";
   }
+  if (!ack && !reply.stopped && !truncated && !body.unkept && reply.unkeptAction === text) body.unkept = "action";
   // (Pictures in chat: the owner's note of a picture that was not made — with the reply, and never beside a picture it does carry.)
   // The invitation exists only as a posted, whole question: a cut or stopped reply asked nothing.
   const invite = !ack && own && reply.lookInvite && !truncated && !reply.stopped && hasVisibleText(text) ? reply.lookInvite : undefined;

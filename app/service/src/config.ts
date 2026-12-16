@@ -1629,7 +1629,7 @@ const envSchema = z.object({
    */
   CHAT_CHOICES: optionalString.transform(v => v ?? "off").pipe(z.enum(["off", "on"])),
   CHAT_CHOICES_HOLLOW: optionalString.transform(v => v ?? "observe").pipe(z.enum(["off", "observe", "on"])),
-  CHAT_CHOICES_HOLLOW_AT: optionalString.transform(v => v === undefined ? undefined : Number(v)).pipe(probability(0.8)),
+  CHAT_CHOICES_HOLLOW_AT: optionalString.transform(v => v === undefined ? undefined : Number(v)).pipe(probability(0.6)),
   SITE_MODEL_OFFICE: optionalString.transform((v) => (v === undefined ? "off" : v)).pipe(z.enum(["off", "on"], "SITE_MODEL_OFFICE must be off or on")),
   /** Total attachment bytes one principal may store (sent or not). */
   ATTACHMENT_QUOTA_BYTES: z.coerce.number().int().positive().default(20 * 1024 ** 3),
