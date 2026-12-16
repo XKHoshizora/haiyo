@@ -47,6 +47,22 @@ export function formatMessageAt(ms, now) {
   return d.getFullYear() === n.getFullYear() ? day : `${d.getFullYear()}年${day}`;
 }
 
+/**
+ * A conversation's time line (shown between messages after a pause, as WeChat): today "23:05", yesterday "昨天 23:05", the five days before
+ * "星期三 23:05", earlier this year "11月15日 23:05", an earlier year "2025年11月15日 23:05". Local, 24-hour.
+ */
+export function formatTimeLine(ms, now) {
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) return "";
+  const d = new Date(ms);
+  const n = new Date(now);
+  const day = (k) => new Date(n.getFullYear(), n.getMonth(), n.getDate() - k).getTime();
+  if (ms >= day(0)) return clock(d);
+  if (ms >= day(1)) return `昨天 ${clock(d)}`;
+  if (ms >= day(6)) return `星期${WEEKDAYS[d.getDay()]} ${clock(d)}`;
+  const date = `${d.getMonth() + 1}月${d.getDate()}日 ${clock(d)}`;
+  return d.getFullYear() === n.getFullYear() ? date : `${d.getFullYear()}年${date}`;
+}
+
 /** A message bubble's tooltip, the full form: "2026年11月17日 星期二 23:05". */
 export function formatMessageTitle(ms) {
   if (ms === null || ms === undefined || !Number.isFinite(ms)) return "";
@@ -845,6 +861,7 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
     caption: attachment ? m.text ?? "" : null,
     at: formatMessageAt(timeOf(m.createdAt), now),
     atTitle: formatMessageTitle(timeOf(m.createdAt)),
+    atLine: formatTimeLine(timeOf(m.createdAt), now),
     createdAt: m.createdAt,
     // Read by the other side: the peer of a direct chat, or the Agent of its conversation.
     status: m.senderId === meId && pair && peerReadSeq !== null && m.seq <= peerReadSeq ? "read" : "sent",
@@ -985,6 +1002,7 @@ function albumView(m, files, { alias, meId, pair, peerReadSeq, now, nameOf, prop
     caption,
     at: formatMessageAt(timeOf(m.createdAt), now),
     atTitle: formatMessageTitle(timeOf(m.createdAt)),
+    atLine: formatTimeLine(timeOf(m.createdAt), now),
     createdAt: m.createdAt,
     status: m.senderId === meId && pair && peerReadSeq !== null && m.seq <= peerReadSeq ? "read" : "sent",
     replyTo: m.replyTo ? `m${m.replyTo.seq}` : null,
@@ -1168,6 +1186,7 @@ function pendingBaseView(p, { held, alias, now }) {
     caption: attachment ? p.text : null,
     at: formatMessageAt(p.at, now),
     atTitle: formatMessageTitle(p.at),
+    atLine: formatTimeLine(p.at, now),
     createdAt: Number.isFinite(p.at) ? new Date(p.at).toISOString() : null,
     status: p.status,
     clientTxn: p.clientTxn,
