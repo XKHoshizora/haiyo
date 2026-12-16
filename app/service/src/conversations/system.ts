@@ -381,7 +381,9 @@ export const ERRAND_LINES: Readonly<Record<string, string>> = {
   fuse_hours: "已经谈了 3 天，先停在这里（这是防止谈个没完的上限，平时碰不到）。",
   done_b: "已谈完",
   ended_b: "{A} 结束了这次对话。",
-  points_self: "你今天的点数用完了，这次先停在这里。",
+  // What X may use of A's points is used up: the allowance and the balance, or the balance alone for a model that is paid for (never
+  // "today's points" while some of A's free amount is left).
+  points_self: "{X} 能用的点数用完了，这次先停在这里。",
   share_self: "你今天能用 {Y} 的额度用完了，这次先停在这里。",
   privacy_spent: "今天的隐私核对次数用完了，{X} 先不发新内容，这次先停在这里。",
   peer_stopped: "对方今天没法继续，这次先停在这里。",
