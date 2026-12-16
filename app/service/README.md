@@ -4250,9 +4250,9 @@ sends it, the gateway does both; matched by the round's place in `steps`, since 
 round). A call without `steps` that an upstream answers 400 or 422 before anything streamed, the body naming tools
 ("tool", "tools", `tool_use`, `tool_choice`, `tool_call(s)`, or "function call…" as Gemini says it) and not speaking of
 the request's length ("context", "too long", "maximum … tokens", "token limit"), is asked once more without them; only
-if that request is answered are tools remembered as refused by that upstream, for 6 hours (`TOOLS_REFUSAL_TTL_MS`;
-until then its calls without `steps` go without them, and after it they are offered again). A call with `steps` always
-sends its tools, is never asked again without them, and marks nothing: a 400 to it is the call's failure. Every call
+if that request is answered are tools remembered as refused by that upstream, for an hour in this process, as every other
+refused field (`ROUTE_MEMORY_MS`; until then its calls without `steps` go without them, and after it they are offered
+again). A call with `steps` always sends its tools, is never asked again without them, and marks nothing: a 400 to it is the call's failure. Every call
 that offered tools and did not send them finishes `toolsRefused`, and was sent, in place of its system text, the one it
 gives for going without them when it gives one (`ModelCall.systemWithoutTools`: a reply's is exactly the text a reply
 offered no tools is sent, saying it has none), so that an answer written with no tools is never told it has some.
@@ -7423,7 +7423,8 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   Before enabling Responses or paid site audio in `AUDIO_ACCEPTANCE`, check the actual answer, the follow-up,
   a refusal with tools, and reported input against the tariff, hold and settlement at one and fifteen minutes.
   `src/metering/prices.ts` keeps both rates. A modality refusal before any output retries with labels once.
-  A successful retry retires that route's mark for six hours in this process. A bad clip teaches nothing.
+  A successful retry retires that route's mark for an hour in this process. A bad clip teaches nothing. A recording goes once
+  per plan: any other request made again after one that carried it carries its label (`read_failed`, 暂时读不出来).
 - The budget: the model's context, less the call's output limit (at a reasoning level, its thinking allowance included)
   and the system text (and, for a reply offered tools, their reservation: Tools in a reply), less a tenth of what that
   leaves (kept free for what the estimate may be short by), counted in the
