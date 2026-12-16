@@ -204,12 +204,18 @@ class Meter {
   usage(): Usage | null {
     let inputTokens = 0;
     let outputTokens = 0;
+    // What the rounds read from a prompt cache and wrote to one, over those that said: absent when none did.
+    let read: number | undefined;
+    let written: number | undefined;
     for (const { usage } of this.rounds) {
       if (usage === null) return null;
       inputTokens += usage.inputTokens;
       outputTokens += usage.outputTokens;
+      if (usage.cachedInputTokens !== undefined) read = (read ?? 0) + usage.cachedInputTokens;
+      if (usage.cacheWriteTokens !== undefined) written = (written ?? 0) + usage.cacheWriteTokens;
     }
-    return this.rounds.length === 0 ? null : { inputTokens, outputTokens };
+    if (this.rounds.length === 0) return null;
+    return { inputTokens, outputTokens, ...(read === undefined ? {} : { cachedInputTokens: read }), ...(written === undefined ? {} : { cacheWriteTokens: written }) };
   }
 
   estimated(): Estimated {

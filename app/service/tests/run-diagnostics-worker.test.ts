@@ -76,11 +76,15 @@ async function run(models: ScriptedGateway, options: {
   let stopped = options.stop ?? false;
   const retryWindow = vi.fn(async () => prepared);
   const endings: RunEnd["status"][] = [];
+  const settled: Array<Parameters<AgentPort["finish"]>[2]> = [];
   const port: AgentPort = {
     claimNext: async () => ({ id: "r", agentId: "a", ownerId: "o", conversationId: "c" }),
     begin: async () => options.resize ? { ...prepared, retryWindow } : prepared,
     emit: no, acknowledge: async () => "posted", post: async () => "posted", release: nothing, progressed: nothing,
-    finish: async (_run, end) => { endings.push(end.status); },
+    finish: async (_run, end, usage) => {
+      endings.push(end.status);
+      settled.push(usage);
+    },
     shouldStop: options.shouldStop ?? (() => stopped), activity: no, toolsWorked: nothing, toolsUnusable: nothing,
     tool: async () => ({ activity: "search", output: {} }),
     extend: async () => {
@@ -99,7 +103,7 @@ async function run(models: ScriptedGateway, options: {
   });
   expect(await worker.runOnce()).toBe(true);
   expect(models.calls.some((request) => Object.hasOwn(request, "diagnostics"))).toBe(false);
-  return { diagnostics, extended, retryWindow, endings };
+  return { diagnostics, extended, retryWindow, endings, settled };
 }
 
 describe("a reply at the highest level", () => {
@@ -241,6 +245,9 @@ describe("a reply at the highest level", () => {
     expect(await counts(scriptedGateway().callTools([call]).reply("1", { usage }))).toEqual([50, 20]);
     expect(await counts(scriptedGateway().reply("1", { usage: { inputTokens: 1, outputTokens: 1 } }), true)).toEqual([null, null]);
     expect(await counts(scriptedGateway().reply("1", { usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 } }), true)).toEqual([0, null]);
+    // Settlement is told both counts over the rounds that reported them, to price what was read (metering/prices.ts `costMicro`).
+    const { settled } = await run(scriptedGateway().callTools([call], { usage }).reply("1", { usage: { inputTokens: 90, outputTokens: 4, cachedInputTokens: 70 } }));
+    expect(settled).toEqual([{ inputTokens: 170, outputTokens: 7, cachedInputTokens: 120, cacheWriteTokens: 20 }]);
     // A deployment that caches nothing keeps the record it always kept, whatever the vendor reports.
     const { diagnostics: plain } = await run(scriptedGateway().callTools([call], { usage }).reply("1", { usage }));
     expect([plain.version, "cache_read_tokens" in plain, "cache_write_tokens" in plain]).toEqual([8, false, false]);

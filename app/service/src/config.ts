@@ -72,6 +72,11 @@ export interface SiteModel {
   /** Micro-points per token. */
   inputMicroPerToken: number;
   outputMicroPerToken: number;
+  /**
+   * Micro-points per token of input the vendor read from its prompt cache (metering/prices.ts `costMicro`), never charged above
+   * `inputMicroPerToken`. Absent: such input costs what any input costs, as before there was one.
+   */
+  cachedInputMicroPerToken?: number;
   maxOutputTokens: number;
   contextTokens: number;
   vision: boolean;
@@ -119,6 +124,7 @@ const siteModelSchema = z.strictObject({
   model: z.string().min(1),
   inputMicroPerToken: z.number().int().min(0),
   outputMicroPerToken: z.number().int().min(0),
+  cachedInputMicroPerToken: z.number().int().min(0).optional(),
   maxOutputTokens: z.number().int().positive(),
   contextTokens: z.number().int().positive(),
   vision: z.boolean(),

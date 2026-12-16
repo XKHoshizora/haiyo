@@ -155,7 +155,9 @@ the name is one of the service's own `DATABASE_URL`,
 search engine's key toward another host than that engine's (`WEB_SEARCH_API_KEY` never, as Exa is no model vendor;
 `WEB_SEARCH_DEEPSEEK_API_KEY` only for a model on `api.deepseek.com`, so one DeepSeek account can share its key; a
 DeepSeek model reached through a proxy host needs the key in a variable of its own; the same for a judge channel); two models may share
-one), `model`, `inputMicroPerToken`, `outputMicroPerToken` (whole micro-points), `maxOutputTokens`, `contextTokens` (larger than
+one), `model`, `inputMicroPerToken`, `outputMicroPerToken` (whole micro-points), optionally `cachedInputMicroPerToken` (input the
+vendor read from its prompt cache, never charged above the input price; absent: at the input price, as all input was before),
+`maxOutputTokens`, `contextTokens` (larger than
 `maxOutputTokens`, else start-up fails naming the model),
 `vision`, `pdf`, `reasoning` (levels from `low`..`max`), and optionally `thinkingSwitch` (`true` for an `openai_chat`
 upstream that thinks unless told not to, such as DeepSeek: it is then sent `thinking: {"type": ...}`, see Calling a
@@ -1038,6 +1040,12 @@ before: it needs no stop. Its Down drops all three — every change made on 站�
 reply still running settles at the deployment's price:
 `node dist/cli.js migrate:down --name 124_site_settings --i-understand-this-deletes-data --in-production`. It must be undone
 before 123.
+
+**Migration 158 (cached input: `158_cached_input_price.sql`).** It adds `agent_runs.cached_input_micro_per_token`, the price for input
+read from a prompt cache a run was admitted at (null: none, the input price), and `usage_records.cache_read_tokens`,
+`cache_write_tokens`, what the upstream said a call read from a cache and wrote to one (parts of `input_tokens`; null: not said, or
+estimated). No row changes and nothing needs a stop. Its Down drops the three; a reply still running settles its cached input at the
+input price: `node dist/cli.js migrate:down --name 158_cached_input_price --i-understand-this-deletes-data --in-production`.
 
 **Migration 091 (the back office's operators: `091_operators.sql`).** It creates the schema `operator_auth` — the
 operators' own Better Auth tables (the core four as 003 has them, plus the two-factor plugin's `twoFactor` table and
@@ -8718,7 +8726,9 @@ reported none, the estimate — its input in weight times its model's learned ra
 their estimate), its output in weight — and the record says
 `estimated`, at the unit prices its admission wrote on the run (`agent_runs.input_micro_per_token`,
 `output_micro_per_token`: a reply keeps the price it started with, whatever 站点模型 changed since; its tool rounds are held
-at them too). A run admitted before those columns is priced at the model's configured price — unless the operator has
+at them too). Input the upstream said it read from a prompt cache is priced at `cached_input_micro_per_token` when the model has one
+(at most the input price; what was written to a cache is input like any other), and the record keeps both counts
+(`cache_read_tokens`, `cache_write_tokens`). A run admitted before those columns is priced at the model's configured price — unless the operator has
 removed that site model from `SITE_MODELS` while the call
 ran: then it cannot be priced, its true cost is recorded as 0 and `estimated`, nothing is charged, and the log says so
 (warn, with the run and the model). A call that failed (the provider's error, a stream it cut off midway, an answer
