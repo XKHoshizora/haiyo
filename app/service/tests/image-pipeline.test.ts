@@ -1,5 +1,5 @@
 import sharp from "sharp";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { siteDay } from "../src/accounts/store.ts";
 import { lockAgent } from "../src/agents/store.ts";
 import { RunNotRunning } from "../src/agents/runtime/port.ts";
@@ -283,7 +283,9 @@ describe("no picture: the record is closed, the reservation released, nothing le
       expect(await drawPicture(pictures(engine).p, request(w))).toEqual({ kind: "not_made" });
       expect(await recordOf(w)).toMatchObject({ state: "unknown", attachmentId: null });
       expect(await attachmentsOf(w)).toEqual([]);
-      expect(await pending()).toBe(0);
+      // The vendor's original is discarded once its own write has returned, and nothing waits for that (pipeline.ts `dropOriginal`):
+      // the call may answer first, so its hold is waited for here rather than read at once.
+      await vi.waitFor(async () => expect(await pending()).toBe(0), { timeout: 5000, interval: 50 });
     }
   });
 
