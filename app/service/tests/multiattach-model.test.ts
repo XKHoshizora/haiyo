@@ -216,7 +216,7 @@ describe("the wire schema", () => {
   it("the album variant's attachment is marked deprecated in the schema; the one-file attachment is not", () => {
     const json = JSON.stringify(z.toJSONSchema(wireMessageSchema, { io: "input", unrepresentable: "any" }));
     const variants = (JSON.parse(json) as { anyOf: Array<{ properties: { attachment: { deprecated?: boolean } } }> }).anyOf;
-    expect(variants.map((v) => v.properties.attachment.deprecated ?? false)).toEqual([false, true]);
+    expect(variants.map((v) => v.properties.attachment.deprecated ?? false)).toEqual([false, true, false]); // (the third variant is a tap on choice buttons, which carries no file)
   });
 
   it("a quote's attachmentCount is an album's size: an integer from 2 to 10", () => {
