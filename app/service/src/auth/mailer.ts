@@ -4,9 +4,18 @@ import { RESET_PASSWORD_TTL_SECONDS, VERIFY_EMAIL_TTL_SECONDS } from "./mail-cop
 
 /**
  * `operator_setup` and `operator_notice`: the back office's operators (src/admin/mail.ts), never a person. `account_disabled`: a person
- * whose account an operator disabled (src/admin/commands/people.ts).
+ * whose account an operator disabled (src/admin/commands/people.ts). `report_received`: the site's owners, told of a new report
+ * (src/admin/report-notice.ts).
  */
-export type MailKind = "verify_email" | "reset_password" | "registration_attempt" | "operator_setup" | "operator_notice" | "admin_checkpoint" | "account_disabled";
+export type MailKind =
+  | "verify_email"
+  | "reset_password"
+  | "registration_attempt"
+  | "operator_setup"
+  | "operator_notice"
+  | "admin_checkpoint"
+  | "account_disabled"
+  | "report_received";
 
 /** How long a mail is worth sending: until the link in it stops working (the routes' own constants); a mail with no such link, a day. */
 const EXPIRES_AFTER_SECONDS: Record<MailKind, number> = {
@@ -20,6 +29,8 @@ const EXPIRES_AFTER_SECONDS: Record<MailKind, number> = {
   admin_checkpoint: 7 * 24 * 60 * 60,
   // A disabled account's notice (src/admin/mail.ts `accountDisabledMail`): the person's one word of it, worth delivering for a week too.
   account_disabled: 7 * 24 * 60 * 60,
+  // A new report (src/admin/report-notice.ts): the terms promise it is read within 24 hours, so a notice later than that tells nobody anything.
+  report_received: 24 * 60 * 60,
 };
 
 /**

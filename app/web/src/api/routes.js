@@ -244,8 +244,8 @@ export const deleteHearsay = (agentId, hearsayId) => request("DELETE", `/api/age
 export const confirmHearsay = (agentId, hearsayId) => request("POST", `/api/agents/${seg(agentId)}/memory/hearsay/${seg(hearsayId)}/confirm`);
 
 // ───────── an Agent's replies (runs) and new topics, by its conversation; in a group, by the group and the Agent
-export const getRun = (conversationId) => request("GET", `/api/conversations/${seg(conversationId)}/run`); // → {run: Run | null}
-/** A group's Agent replies → {runs: [{agentId, state: "replying" | "unavailable", run?}]} (`run` only for my Agents) */
+export const getRun = (conversationId) => request("GET", `/api/conversations/${seg(conversationId)}/run`); // → {run: Run | null, activity?: "image" (it draws)}
+/** A group's Agent replies → {runs: [{agentId, state: "replying" | "unavailable", run?, activity?: "image"}]} (`run` only for my Agents; `activity` while it draws) */
 export const getGroupRuns = (conversationId) => request("GET", `/api/conversations/${seg(conversationId)}/runs`);
 export const stopRun = (conversationId, runId) => request("POST", `/api/conversations/${seg(conversationId)}/runs/${seg(runId)}/stop`);
 /**

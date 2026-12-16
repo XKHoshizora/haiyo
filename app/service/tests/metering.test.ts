@@ -5,6 +5,7 @@ import { AppError } from "../src/errors.ts";
 import { admit, admitRun, HeldBack } from "../src/metering/admit.ts";
 import { estimateTokens, IMAGE_TOKENS, maxCostMicro, PDF_TOKENS_PER_KB, pdfTokens } from "../src/metering/prices.ts";
 import { settle, type Outcome, type SettleLog } from "../src/metering/settle.ts";
+import { readOwnedAgent } from "../src/agents/store.ts";
 import { resolveModel, type Resolved } from "../src/models/resolve.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -39,7 +40,7 @@ const admitAt = (runId: string, owner: Actor, resolved: Resolved, now = NOON) =>
 
 function settleAt(
   runId: string,
-  usage: { inputTokens: number; outputTokens: number } | null,
+  usage: { inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number } | null,
   {
     fallback = NO_TEXT,
     outcome = "done" as Outcome,
@@ -503,6 +504,52 @@ describe("settlement", () => {
     const { run: done } = await admittedBefore("unconfigured_done");
     await settleAt(done, null, { cfg: without, outcome: "done", fallback: NO_TEXT, log });
     expect(await record(done)).toMatchObject({ source: "site", outcome: "done", cost_micro: "0", input_tokens: "0", output_tokens: "0" });
+  });
+
+  it("input a vendor read from its prompt cache costs the model's price for it, kept on the run from its admission; without one, the input price as before", async () => {
+    const prices = async (id: string) =>
+      (await db.query("select input_micro_per_token::text as i, output_micro_per_token::text as o, cached_input_micro_per_token::text as c from agent_runs where id = $1", [id])).rows[0];
+    const counts = async (id: string) =>
+      (await db.query("select cache_read_tokens as r, cache_write_tokens as w from usage_records where run_id = $1", [id])).rows[0];
+    const usage = { inputTokens: 1_000, outputTokens: 100, cachedInputTokens: 800, cacheWriteTokens: 150 };
+    // No price of its own: what was read costs what any input costs, and the run keeps no third price.
+    const plain = await admitted("cached_plain");
+    expect(await prices(plain.run)).toEqual({ i: "100", o: "1000", c: null });
+    await settleAt(plain.run, usage);
+    expect(await record(plain.run)).toMatchObject({ input_tokens: "1000", cost_micro: "200000", free_micro: "200000" });
+    expect(await counts(plain.run)).toEqual({ r: 800, w: 150 });
+    // A price of its own (here 10 against 100): the 800 read at it, the rest, what was written included, at the input price; a
+    // price changed by then reaches only the next reply.
+    const priced = async (name: string, cached: number) => {
+      const owner = await signUp(app, name);
+      const fast = await meteredAgent(app, db, owner, FREE);
+      const run = await runningRun(db, owner.id, fast);
+      await admitAt(run, owner, { ...fast.resolved, price: { ...fast.resolved.price!, cachedInputMicroPerToken: cached } });
+      return run;
+    };
+    const cheap = await priced("cached_cheap", 10);
+    expect(await prices(cheap)).toEqual({ i: "100", o: "1000", c: "10" });
+    await settleAt(cheap, usage, { cfg: { ...config(), siteModels: [] } });
+    expect(await record(cheap)).toMatchObject({ cost_micro: String(200 * 100 + 800 * 10 + 100 * 1000), estimated: false });
+    // Never above the input price; an estimate, or a usage that says nothing of a cache, is charged as before and records none.
+    const dear = await priced("cached_dear", 500);
+    await settleAt(dear, usage);
+    expect(await record(dear)).toMatchObject({ cost_micro: "200000" });
+    const estimated = await priced("cached_estimated", 10);
+    await settleAt(estimated, null, { fallback: { inputChars: 1_000, outputChars: 100 } });
+    expect([await record(estimated), await counts(estimated)]).toMatchObject([{ cost_micro: "200000", estimated: true }, { r: null, w: null }]);
+    const silent = await priced("cached_silent", 10);
+    await settleAt(silent, { inputTokens: 1_000, outputTokens: 100 });
+    expect([await record(silent), await counts(silent)]).toMatchObject([{ cost_micro: "200000" }, { r: null, w: null }]);
+  });
+
+  it("a site model's price for cached input comes from the deployment's list, absent unless it names one", async () => {
+    const owner = await signUp(app, "cached_resolve");
+    const fast = await meteredAgent(app, db, owner, FREE);
+    expect(fast.resolved.price).toEqual({ inputMicroPerToken: 100, outputMicroPerToken: 1000 });
+    const row = await readOwnedAgent(db, owner.id, fast.agentId);
+    const cfg = { ...config(), siteModels: config().siteModels.map((m) => ({ ...m, cachedInputMicroPerToken: 10 })) };
+    expect((await resolveModel(db, cfg, row!))?.price).toEqual({ inputMicroPerToken: 100, outputMicroPerToken: 1000, cachedInputMicroPerToken: 10 });
   });
 
   it("a persona draft is recorded without an Agent", async () => {

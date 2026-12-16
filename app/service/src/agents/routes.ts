@@ -2,6 +2,8 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { formatPoints, MICRO_PER_POINT, pointsBetween } from "../accounts/store.ts";
+import { mailNewReport } from "../admin/report-notice.ts";
+import { mailPolicy } from "../auth/mailer.ts";
 import { PROACTIVE_LEVELS, REASONING_LEVELS } from "../config.ts";
 import type { Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
@@ -1057,10 +1059,15 @@ export function registerAgentRoutes(
     async (req, reply) => {
       const me = await requirePrincipal(req);
       await lookReportLimit(req, me.id);
-      const id = await reportLook(db, config, { reporterId: me.id, agentId: req.params.id, revision: req.body.revision, note: req.body.note ?? "" });
-      if (id === null) throw notFound();
+      // As an Agent's report: a new one and the owners' notice commit together (src/admin/report-notice.ts).
+      const made = await db.tx(async (t) => {
+        const r = await reportLook(t, config, { reporterId: me.id, agentId: req.params.id, revision: req.body.revision, note: req.body.note ?? "" });
+        if (r?.fresh) await mailNewReport(t, "look", config, mailPolicy(config, req.log));
+        return r;
+      });
+      if (made === null) throw notFound();
       req.log.info({ metric: "look_reported" }, "a look was reported");
-      return reply.code(201).send({ id });
+      return reply.code(201).send({ id: made.id });
     },
   );
 

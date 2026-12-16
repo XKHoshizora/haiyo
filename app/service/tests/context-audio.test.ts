@@ -33,7 +33,7 @@ async function plan(allowed: boolean, protocol: Protocol, mime: string, data: Bu
 
 describe("who can send audio to the model", () => {
   it.each([
-    ["sent", "（这段录音当时已发给你，本轮不再附上）"],
+    ["sent", "（你在收到它的那一轮听过这段录音；音频只随那一轮发送，这里只留文件名）"],
     ["omitted", "（本轮仅收到文件名，未收到音频内容）"],
     ["unknown", "（本轮未附上这段录音）"],
   ] as const)("the plan reserves the exact label of an earlier recording whose delivery is %s", (audioHistory, suffix) => {

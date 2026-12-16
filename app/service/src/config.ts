@@ -4,6 +4,7 @@ import path from "node:path";
 import { z } from "zod";
 import { normaliseBaseUrl } from "./providers/guard.ts";
 import { chatModelSlot, isSiteKeySlot, judgeSlots, SITE_KEY_SLOT_MAX } from "./site-key-slots.ts";
+import type { SiteNumbers } from "./site-numbers.ts";
 
 /** Which X-Forwarded-For hops Fastify trusts: none, or those that come from these addresses / ranges. */
 export type TrustProxy = false | string[];
@@ -72,6 +73,11 @@ export interface SiteModel {
   /** Micro-points per token. */
   inputMicroPerToken: number;
   outputMicroPerToken: number;
+  /**
+   * Micro-points per token of input the vendor read from its prompt cache (metering/prices.ts `costMicro`), never charged above
+   * `inputMicroPerToken`. Absent: such input costs what any input costs, as before there was one.
+   */
+  cachedInputMicroPerToken?: number;
   maxOutputTokens: number;
   contextTokens: number;
   vision: boolean;
@@ -119,6 +125,7 @@ const siteModelSchema = z.strictObject({
   model: z.string().min(1),
   inputMicroPerToken: z.number().int().min(0),
   outputMicroPerToken: z.number().int().min(0),
+  cachedInputMicroPerToken: z.number().int().min(0).optional(),
   maxOutputTokens: z.number().int().positive(),
   contextTokens: z.number().int().positive(),
   vision: z.boolean(),
@@ -242,7 +249,8 @@ export interface ToolsConfig {
   /**
    * Whole points one reply may spend before it must answer: no tool round after its first is started that could take it
    * past this (src/agents/port-impl.ts `extend`), so a reply costs at most the larger of this and its first round (which
-   * admission alone bounds), and its one last call.
+   * admission alone bounds), and its one last call. The search price never changes it: a reply's searches are a number of them,
+   * this over `TOOLS.web.pointsMicroPerSearch` (src/site-numbers.ts `searchRoom`), whatever the back office sets the price to.
    */
   maxPoints: number;
   /**
@@ -776,9 +784,13 @@ const threshold = (measured: number | null = null) => z.number().min(0).max(1).n
 
 // A reply that ends in a promise (docs/design/2026-12-15-said-it-would.md). The measured question
 // belongs to the reply in every room. A null threshold closes it as it closes the other judgements.
+// `promptCache` changes the input itself: the changing lines of the system text move behind the ones that
+// stay, on every protocol, and Anthropic is told where to cache. Off until a trial on a real vendor has
+// shown both what it saves and that the answers are as good (README, "Calling a model").
 const replySchema = z.strictObject({
   unkeptPromise: z.enum(["off", "observe", "on"]).default("on"),
   unkeptPromiseAt: threshold(0.7),
+  promptCache: z.enum(["off", "on"]).default("off"),
 });
 
 // Integration part 3, item 4 (the owner's ruling of 2026-11-29: 「应该默认打开」, 「对全站开放」): on by default for every owner — both switches on,
@@ -1403,7 +1415,7 @@ const envSchema = z.object({
   MEMORY: jsonVariable(memorySchema, memorySchema.parse({})),
   /** JSON object of what bounds a reply's tools (see ToolsConfig); every field optional, unset or empty: all defaults. */
   TOOLS: jsonVariable(toolsSchema, toolsSchema.parse({})),
-  /** JSON object of reply judgements. Observe asks and counts the question but never adds a turn. */
+  /** JSON object of how replies are made: their judgements (observe asks and counts the question but never adds a turn) and the prompt cache. */
   REPLY: jsonVariable(replySchema, replySchema.parse({})),
   /** JSON object of pictures in chat (see ImagesConfig); every field optional, unset or empty: all defaults (off, nothing priced). */
   IMAGES: jsonVariable(imagesSchema, imagesSchema.parse({})),
@@ -1659,8 +1671,16 @@ export interface Config {
   providerKeySecret: string;
   /** The models the site offers. Their upstream keys are read from the variables named by `apiKeyEnv`. */
   siteModels: SiteModel[];
-  /** Free daily allowance of site-model use, in micro-points. */
+  /**
+   * Free daily allowance of site-model use, in micro-points: the DEPLOYMENT's. Read only through src/site-numbers.ts `siteNumber`, which
+   * knows the back office's change of it (每日额度).
+   */
   freeDailyMicro: bigint;
+  /**
+   * 每日额度 (src/site-numbers.ts): the back office's changes of the free daily points, others' daily part, memory's daily amount and the
+   * search and picture prices, as last published from `site_settings` (`publishSiteNumbers`); none at load.
+   */
+  siteNumbers: SiteNumbers;
   /**
    * The accounting day's time zone (`SITE_TIMEZONE`, default UTC): IANA name of the zone whose midnight ends every daily count. Never what
    * a person is told the time is (accounts/zone.ts).
@@ -1999,6 +2019,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     providerKeySecret: e.PROVIDER_KEY_SECRET,
     siteModels: e.SITE_MODELS,
     freeDailyMicro: e.FREE_DAILY_POINTS,
+    siteNumbers: {},
     siteTimezone: e.SITE_TIMEZONE,
     agentTiers: e.AGENT_TIERS,
     agentMaxConcurrentRuns: e.AGENT_MAX_CONCURRENT_RUNS,

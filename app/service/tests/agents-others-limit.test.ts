@@ -276,7 +276,7 @@ describe("the owner's one number for others' use", () => {
 
     const refused = await agentSays(mia.id, w.g, "@anna 你看看");
     // Posted by no run: the person behind it is its Agent's owner, the member.
-    expect([refused.runs, refused.callerLimited, refused.notices, refused.reached]).toEqual([[], [], [], [{ ownerId: w.owner.id, agentId: anna.id, pointsMicro: 2_000_000n }]]);
+    expect([refused.runs, refused.callerLimited, refused.notices, refused.reached]).toEqual([[], [], [], [{ ownerId: w.owner.id, agentId: anna.id, pointsMicro: 2_000_000n, at: expect.any(Date) }]]);
     expect(refused.refused).toEqual([{ conversationId: w.g, senderId: w.member.id, seq: refused.message.seq }]);
     expect((await readAs(w.member, w.g, refused.message.seq))?.refused).toEqual(limitLine(anna));
     expect(await readAs(w.third, w.g, refused.message.seq)).not.toHaveProperty("refused");

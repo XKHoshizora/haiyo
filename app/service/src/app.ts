@@ -99,6 +99,7 @@ import { applyConnectTuning } from "./net-tuning.ts";
 import { createSiteKeyTester, type SiteKeyTester } from "./site-key-test.ts";
 import { createSiteKeys, keyNow, MAIL_KEY_VARIABLE, siteKey, useVariableKey, type SiteKeys, type WithSiteKeys } from "./site-keys.ts";
 import { markSiteEffortRefused, publishSiteModels } from "./site-models.ts";
+import { publishSiteNumbers } from "./site-numbers.ts";
 import { createSlots, type Slots } from "./slots.ts";
 import type { Hub } from "./sync/hub.ts";
 import { registerSync } from "./sync/routes.ts";
@@ -642,6 +643,12 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   // the app's log is there (below).
   const unreadModels: Array<[Record<string, unknown>, string]> = [];
   await publishSiteModels(db, config, { warn: (details, msg) => void unreadModels.push([details, msg]) }).catch(async (err: unknown) => {
+    if (ownsDb) await db.close().catch(() => {});
+    throw err;
+  });
+  // 每日额度 (src/site-numbers.ts): the back office's numbers over the deployment's, read once here in the same way; from then on each
+  // committed change publishes them again.
+  await publishSiteNumbers(db, config, { warn: (details, msg) => void unreadModels.push([details, msg]) }).catch(async (err: unknown) => {
     if (ownsDb) await db.close().catch(() => {});
     throw err;
   });

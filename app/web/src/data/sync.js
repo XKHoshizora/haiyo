@@ -440,9 +440,11 @@ export function start(
       try {
         const contacts = await transport.listAgentContacts();
         if (my !== conn) return;
-        setModel(applyAgentContacts(getModel(), contacts));
+        setModel({ ...applyAgentContacts(getModel(), contacts), agentContactsFailed: false });
       } catch (err) {
         if (isSignedOut(err)) throw err;
+        // (Said, so that a list waiting on them can stop waiting and offer to read them again: `actions.refreshSocial`.)
+        if (my === conn) setModel({ ...getModel(), agentContactsFailed: true });
       }
     }
   }
@@ -590,8 +592,9 @@ export function start(
 
   /**
    * The latest run of an Agent conversation (`GET /api/conversations/:id/run`), an answer that may be older than the
-   * pushes applied meanwhile (`applyRun`, not ordered). 404: not a member now (the conversation is checked). Another
-   * failure: tried once more after RUN_RETRY_MS; failing again, a run held as queued or running is shown as unknown.
+   * pushes applied meanwhile (`applyRun`, not ordered) — with `activity` image while that reply draws. 404: not a member now (the
+   * conversation is checked). Another failure: tried once more after RUN_RETRY_MS; failing again, a run held as queued or running is
+   * shown as unknown.
    */
   async function refreshRun(my, id) {
     if (!getModel().conversations[id]) return;
@@ -614,7 +617,7 @@ export function start(
     }
     if (my !== conn) return;
     agentNeed.runTries.delete(id);
-    if (res && "run" in res) setModel(applyRun(getModel(), id, res.run, { ordered: false }));
+    if (res && "run" in res) setModel(applyRun(getModel(), id, res.run, { ordered: false, activity: res.activity }));
   }
 
   function retryRunLater(my, id, group = false) {

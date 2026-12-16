@@ -28,6 +28,8 @@ import { ContactsList, ContactCard } from "./pages/Contacts.jsx";
 import { AgentsList, AgentMain } from "./pages/Agents.jsx";
 import { SettingsList, SettingsMain } from "./pages/Settings.jsx";
 import { SharedAgent } from "./pages/AgentCard.jsx";
+import { StartHere } from "./pages/StartHere.jsx";
+import { AddFriendModal } from "./pages/AddFriendModal.jsx";
 import { useNow } from "./pages/useAction.js";
 import { useJumpTo } from "./pages/useJumpTo.js";
 
@@ -330,7 +332,9 @@ export default function Shell() {
   if (nav.section === "chat") {
     list = <ChatList />;
     if (visiting) main = <VisitChat key={nav.agentId} id={nav.agentId} />;
-    else if (!conv) main = nav.convId && !state.loaded ? <PendingChat /> : <div className="empty-main">选择一个会话开始聊天</div>;
+    // (Nothing to choose — a new account — the main pane offers the two next steps instead of 「选择一个会话开始聊天」.)
+    else if (!conv)
+      main = nav.convId && !state.loaded ? <PendingChat /> : state.loaded && state.order.length === 0 ? <StartHere line="还没有会话" /> : <div className="empty-main">选择一个会话开始聊天</div>;
     else if (nav.view === "profile") main = <GroupProfile conv={conv} />;
     else {
       main = <ChatView conv={conv} />;
@@ -382,6 +386,17 @@ export default function Shell() {
       <SharedAgent />
       <RefetchLapsed />
       <IconNumber />
+      <AddFriendHost />
     </div>
   );
+}
+
+/**
+ * 找朋友 asked for outside 通讯录 (`nav.addFriend`: a new account's StartHere on the chats page). Here, in the shell that stays, so that a request
+ * or a conversation arriving meanwhile, which takes the asking block away, does not close it; 通讯录 opens its own (its list's 添加好友).
+ */
+function AddFriendHost() {
+  const { state, dispatch } = useStore();
+  if (!state.nav.addFriend || state.nav.section === "contacts") return null;
+  return <AddFriendModal onClose={() => dispatch({ type: "nav", patch: { addFriend: false } })} />;
 }

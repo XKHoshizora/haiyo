@@ -28,8 +28,8 @@ export interface Resolved {
   reasoningAllowed: readonly ReasoningLevel[];
   /** The Agent's effective level (`callLevel`): what the call is sent at and its output limit is sized for. */
   reasoning: ReasoningLevel;
-  /** Site models only. */
-  price?: { inputMicroPerToken: number; outputMicroPerToken: number };
+  /** Site models only. `cachedInputMicroPerToken`: input read from a prompt cache, when the model has a price of its own for it. */
+  price?: { inputMicroPerToken: number; outputMicroPerToken: number; cachedInputMicroPerToken?: number };
   tier?: "free" | "paid";
   /** Provider models only (always set for them): the `providers` row the model is on — what its learned ratio is kept under (metering/tokens.ts `ratioKey`). */
   providerId?: string;
@@ -454,7 +454,10 @@ export async function resolveForRun(
       ...(siteAudio(site) ? { audioIn: true as const } : {}),
       reasoningAllowed,
       reasoning,
-      price: { inputMicroPerToken: site.inputMicroPerToken, outputMicroPerToken: site.outputMicroPerToken },
+      price: {
+        inputMicroPerToken: site.inputMicroPerToken, outputMicroPerToken: site.outputMicroPerToken,
+        ...(site.cachedInputMicroPerToken === undefined ? {} : { cachedInputMicroPerToken: site.cachedInputMicroPerToken }),
+      },
       tier: site.tier,
       tools: site.tools,
     };

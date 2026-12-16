@@ -743,7 +743,7 @@ const wireShape = {
         ]),
         reasoning: z.enum(REASONING_LEVELS),
         points: z.string(),
-        /** Present (true) only when nobody called the Agent: the reply came from a proactive run. Never false. */
+        /** Present (true) only when the Agent spoke unasked (agents/origin.ts `unaskedSql`, the reading 最近做了什么 counts by). Never false. */
         proactive: z.literal(true).optional(),
         /** Present only when its run searched the web (agents/tools/web): how many searches its `points` include. */
         webSearches: z.number().optional(),

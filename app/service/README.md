@@ -155,7 +155,9 @@ the name is one of the service's own `DATABASE_URL`,
 search engine's key toward another host than that engine's (`WEB_SEARCH_API_KEY` never, as Exa is no model vendor;
 `WEB_SEARCH_DEEPSEEK_API_KEY` only for a model on `api.deepseek.com`, so one DeepSeek account can share its key; a
 DeepSeek model reached through a proxy host needs the key in a variable of its own; the same for a judge channel); two models may share
-one), `model`, `inputMicroPerToken`, `outputMicroPerToken` (whole micro-points), `maxOutputTokens`, `contextTokens` (larger than
+one), `model`, `inputMicroPerToken`, `outputMicroPerToken` (whole micro-points), optionally `cachedInputMicroPerToken` (input the
+vendor read from its prompt cache, never charged above the input price; absent: at the input price, as all input was before),
+`maxOutputTokens`, `contextTokens` (larger than
 `maxOutputTokens`, else start-up fails naming the model),
 `vision`, `pdf`, `reasoning` (levels from `low`..`max`), and optionally `thinkingSwitch` (`true` for an `openai_chat`
 upstream that thinks unless told not to, such as DeepSeek: it is then sent `thinking: {"type": ...}`, see Calling a
@@ -232,9 +234,11 @@ Gemini's `gemini-nano-banana-3`, OpenAI's the site image model), and what EACH p
 for its owner, `inputCostMicroUsd` for the fuse, from the vendor's measured tokens per input picture at list price; all unset by
 default, and until the engine, its key and both amounts are set `generate_image` is offered without `images` and drawing from
 words is exactly what it was)),
-`REPLY` (reply judgements, JSON, every field optional). `unkeptPromise` is `on` by default. `observe` asks the same
+`REPLY` (how replies are made, JSON, every field optional). `unkeptPromise` is `on` by default. `observe` asks the same
 question and records that it was asked, leaving the reply as written. `off` asks nothing. `unkeptPromiseAt` is the
-probability at which the Agent gets a follow-up turn (0 to 1, default 0.7, `null` closes the question).
+probability at which the Agent gets a follow-up turn (0 to 1, default 0.7, `null` closes the question). `promptCache` is
+`off` by default: every request is byte for byte what it was before there was such a thing. `on` arranges the system text
+of replies so that vendors can reuse the start of it, and tells Anthropic where to (Calling a model, Prompt caching).
 `TOOLS` (what bounds a reply's tools, JSON, every field optional; Agents and runs, Tools in a reply: `enabled` (default
 true; false: no reply is offered any tool), `maxRounds` (rounds of one reply that may call tools, 1–50, default 8),
 `maxPoints` (whole points one reply's tool rounds may spend before it must answer — its first round is bounded by
@@ -429,12 +433,13 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below), as a read (below) |
 | `GET /api/admin/secrets` | `site.secrets`: one row per use the configuration makes of an outside key (Outside services, below) → `{secrets: [{slot, purpose, ordinal, source, last4, updatedAt, sharedWith}]}`; never a key, no field for a variable's name |
 | `GET /api/admin/site-models` | `site.models`: one row per deployment model (站点模型, below) → `{models: [{id, label, tier, inputMicroPerToken, outputMicroPerToken, shelf, deployed, entry}]}`; never a route |
+| `GET /api/admin/site-numbers` | `site.numbers`: the free points a day, others' daily part, memory's daily amount, the search and picture prices (每日额度, below) → `{today, resetsAt, timeZone, pictureInputPoints, searchesPerReply, numbers: [{name, kind, available, on, value, deployed, source, entry, next, min, max, whole}], history}` |
 | `GET /api/admin/people` `?email=` \| `?handle=` \| `?id=` | `people.read`: an exact lookup by exactly one of them (a person, never an Agent) → `{people: [{id, handle, disabled}]}`; audited with its count only |
 | `GET /api/admin/people/:id` | `people.read`: the person page's summary (below); opening it is audited with the person's id |
 | `GET /api/admin/people/:id/ledger` `?before&limit` | `people.read`: 点数流水, newest first, by pages (`limit` 50, at most 100) → `{rows, next}` |
 | `GET /api/admin/people/:id/usage` | `people.read`: 用量, the last 30 accounting days → `{since, days}` |
 | `GET /api/admin/people/:id/usage/runs` | `people.read` — the same days' settled site and provider replies, newest first (`before`, `limit` as for the ledger) → `{rows: [{id, at}], next}`, the run id and settlement time |
-| `GET /api/admin/runs/:id/diagnostics` | `people.read` — one reply on that usage list by run id → `{diagnostics}`, the versioned estimates, counts and choices of [the reply plan](../../docs/design/2026-12-13-run-diagnostics.md). Before the first stream opens only the plan is known. Version 2 adds `window_retry` (boolean, the reply was planned again at half the window). Version 1 remains readable. The record is null when missing or past 30 days. A run outside the list gets the same 404 as an unknown id |
+| `GET /api/admin/runs/:id/diagnostics` | `people.read` — one reply on that usage list by run id → `{diagnostics}`, the versioned estimates, counts and choices of [the reply plan](../../docs/design/2026-12-13-run-diagnostics.md). Before the first stream opens only the plan is known. Version 2 adds `window_retry` (boolean, the reply was planned again at half the window). Version 9, written only while `REPLY.promptCache` is on (off: version 8, as before), adds `cache_read_tokens` and `cache_write_tokens`, the input its rounds read from a prompt cache and wrote to one as the vendor reported it (null: not reported). Version 1 remains readable. The record is null when missing or past 30 days. A run outside the list gets the same 404 as an unknown id |
 | `GET /api/admin/people/:id/audit` `?before&limit` | `audit.read`: 操作记录, the audit rows naming the person, newest first, by pages → `{rows, next}` |
 | `GET /api/admin/people/:id/disable-preview` | `people.disable`: what 停用账号 would end now, read before it is confirmed — `{personId, disabled, running, queued, errands}` (404 for no person); numbers only, no audit row |
 | `GET /api/admin/reports` `?queue&after&limit` | `reports.read`: `open` (default) or `looks`, oldest waiting first, or `handled` (Agent reports, last decision first). After a report id, 50 by default, at most 100 → `{rows: [{id, agentId, reporterId, reason, createdAt, outcome, disabled, agentGone, agent?, owner?, reporter?}], next}` — the last three only with `people.read` too (the report queue, below); not audited |
@@ -545,6 +550,14 @@ come from the session, never from the request.
   errands}, sessions}`; the audit row `{alreadyDisabled, running, queued, errands, sessions}`.
 - `person.restore {personId}` (`normal`, with `proof`: refused without a fresh password + code) lifts the person's disable alone: nothing that was ended resumes, and an Agent's
   own operator ban stays. Receipt `{personId, wasDisabled}`.
+
+**The owners' notice of a report** (`src/admin/report-notice.ts`). The terms promise that a person reads and handles a report within 24
+hours; until this, the only way to learn of one was to open the queue. A new report — of an Agent (`POST /api/reports`) or of a look
+(`POST /api/agents/:id/look/report`), never one met again while it is open — writes one `report_received` mail (`mail_outbox`, worth
+sending for 24 hours) to every active owner, in the report's own transaction: 「有人举报了一个 Agent。」 or 「…一张 Agent 形象。」, the
+queue's address (`ADMIN_ORIGIN` + `/reports`; on a site without one, the command line's lists) and nothing of the report — no note,
+name, handle or id. A burst of reports is held by the outbox's cap per address and kind an hour (`MAIL_PER_ADDRESS_HOUR`); the queue
+lists every report whatever was mailed. With no active owner nothing is written (`tests/admin-reports.test.ts`).
 
 **The report queue** (task B4, `src/admin/commands/reports.ts`; the list: `src/admin/reads/reports.ts`). Each row of the list is the
 report's ids, reason, time, decision and the Agent's state now. To an operator who also holds `people.read` (the owner's ruling of
@@ -673,6 +686,40 @@ an Agent already on it — its model sent back unchanged — and everything that
   `{id, ref, changes: [{field, before, after}], entry}` (clear: `hadEntry` in place of `entry`); audit target `ref`
   (`model:<id, other characters as ->:<8 hex of its SHA-256>`), field `{changed}`. After the commit the running list is
   rebuilt from what is committed (one replica).
+
+每日额度 (`docs/design/2026-12-16-free-allowance.md` §4; `src/site-numbers.ts`): five numbers the deployment sets — `freeDaily`
+(`FREE_DAILY_POINTS`), `othersDaily` (`OTHERS.pointsPerDay`, what others may use of an owner's Agents a day unless the owner set
+their own), `memoryDaily` (`MEMORY.freeDailyPoints`), `searchPrice` (`TOOLS.web.pointsMicroPerSearch`) and `picturePrice`
+(`IMAGES.model.pointsMicro`, only while the deployment prices pictures) — with the back office's change per name applied. One row
+of `site_settings` (`site_numbers`) holds the entries, in micro-points: `{value}` (in effect) or `{value, from, earlier}` (from the
+site day `from` on `value`, before it `earlier`; null is the deployment's). A name with none is the deployment's. EVERY reader in
+the service asks `siteNumber` (the wallet's pots, admission and settlement, the reminders, the queue's free-allowance check, the
+usage page, the person page, others' number and its friend share, memory's allowance, a search's and a picture's price, the
+models list's 每次约 n 点), which reads the entries published on the running configuration: no statement per reply. A daily
+amount changes at the next reset (nobody's today moves); a price at once, and a reply keeps the prices it was admitted at
+(`agent_runs.search_price_micro`, `picture_price_micro`, migration 147), as it keeps its model's.
+- `GET /api/admin/site-numbers` (`site.numbers`): `today`, `resetsAt` (the next reset), `timeZone` (`SITE_TIMEZONE`),
+  `pictureInputPoints` (what each picture sent adds to a picture, the deployment's; null when none), `searchesPerReply` (how many
+  searches one reply may make, whatever their price) and one row per number — `value` (today's,
+  in points), `deployed`, `source` (`deployment` | `backOffice`), `entry` (null when none), `next` (a change waiting for the next
+  reset: `{value, from, at, source}`, else null), `min`, `max` (points), `whole` (whole points only), `available` (false: pictures
+  are not priced in the deployment), `on` (the site uses it now); and `history`, the last 20 changes from the commands' receipts:
+  `{at, name, kind, before, after, from, effectiveAt, operator}` (`effectiveAt`: the next reset a daily change waited for; null: at
+  once). The stored entries are read first and published.
+- `siteNumber.set` `{name, expected, day, value, again?}` and `siteNumber.clear` `{name, expected, day, action, again?}`
+  (`site.numbers`, `money`), each bound to the entry (`expected`, 409 `site_number_changed` as for 站点模型) and the site day
+  (`day`, 409 `site_number_day_changed`) the page showed. `value` in micro-points. Set: a daily amount from the next site day by
+  the calendar (typing today's own value drops a waiting change, receipted as `withdraw`), a price at once; outside its range 400
+  `site_number_out_of_range` (`min`, `max`, `whole`). Clear: `action` `withdraw` (撤回) a change still waiting, or `restore` (恢复)
+  the deployment's value (a daily amount from the next site day); an action the entry does not offer that day, 409
+  `site_number_changed`. Any step more than threefold either way, or from or to 0, unless `again` is the value it leads to, 400
+  `site_number_again`. A picture's price while the deployment prices none, 400 `site_number_unknown`. `result`: `{name, kind (set |
+  withdraw | restore), before, after (points), from, at, entry}`; audit target `number:<name>`, fields `{before, after (micro), from
+  (day)}`. After the commit the running numbers are published from what is committed, tried again until that succeeds.
+  What a reply was promised under a larger daily amount stays covered by it when it settles after the reset (`agent_runs.free_daily_micro`);
+  the search price never changes a ceiling: a reply may make the deployment's number of searches (`TOOLS.maxPoints` over
+  `TOOLS.web.pointsMicroPerSearch`, at least one), each charged at the price it was admitted at, and between rounds a search takes
+  no more of `TOOLS.maxPoints` than the deployment's price.
 
 **Reads** (task B2, `src/admin/reads/`): each read checks its one permission and runs as a function of declared columns in
 a read-only transaction under `SEARCH_STATEMENT_TIMEOUT_MS` (past it: 503 `busy`), holding one of the admin reads' two
@@ -1036,6 +1083,12 @@ before: it needs no stop. Its Down drops all three — every change made on 站�
 reply still running settles at the deployment's price:
 `node dist/cli.js migrate:down --name 124_site_settings --i-understand-this-deletes-data --in-production`. It must be undone
 before 123.
+
+**Migration 148 (cached input: `148_cached_input_price.sql`).** It adds `agent_runs.cached_input_micro_per_token`, the price for input
+read from a prompt cache a run was admitted at (null: none, the input price), and `usage_records.cache_read_tokens`,
+`cache_write_tokens`, what the upstream said a call read from a cache and wrote to one (parts of `input_tokens`; null: not said, or
+estimated). No row changes and nothing needs a stop. Its Down drops the three; a reply still running settles its cached input at the
+input price: `node dist/cli.js migrate:down --name 148_cached_input_price --i-understand-this-deletes-data --in-production`.
 
 **Migration 091 (the back office's operators: `091_operators.sql`).** It creates the schema `operator_auth` — the
 operators' own Better Auth tables (the core four as 003 has them, plus the two-factor plugin's `twoFactor` table and
@@ -1421,7 +1474,7 @@ for an operator to tune the numbers above (and the site's models) from (nothing 
   "web_site_fuse", "share": 80 }` once a site day, when the day's money for searches first reaches 80 % of
   `TOOLS.web.siteUsdPerDay`; `{ "metric": "web_cost_ignored" }` once for each cost report of the engine's outside a tenth
   to ten times the estimate (the estimate then stands); and once for each search a bound refused before the engine, by
-  the bound — `web_refused_reply_cap` (the reply's `TOOLS.maxPoints`), `web_refused_lane_budget` (the owner's number for
+  the bound — `web_refused_reply_cap` (the searches a reply may make, from `TOOLS.maxPoints`), `web_refused_lane_budget` (the owner's number for
   others' use, or the chain budget), `web_refused_no_points` (the owner's free allowance and balance),
   `web_site_fuse_refused` (the site's fuse), `web_query_refused` (the guard) — so the log shows which bound bites.
 - `{ "metric": "replay_lowered", "protocol", "model"? }` (`model`: a site model's `id`; an owner's provider is never
@@ -1827,7 +1880,8 @@ Every item has `at` (UTC) and `kind`. An `errand` names the other party, directi
 reached this owner. Settlement advances the time even before a report arrives. `askedAt` dates a question to
 this owner (for the initiator, recorded since migration 144). Only the target has an `askOwner` notice,
 `queued` or `delivered`. `threadId` opens the conversation.
-`talk` counts posted finals and unasked lines per friend chat or Agent group, and volunteers in ordinary groups.
+`talk` counts posted finals and unasked lines per friend chat or Agent group, and volunteers in ordinary groups; a line is
+unasked exactly when its owner's copy says 「主动回复」 (`via.proactive`, agents/origin.ts `unaskedSql`).
 `group` names the membership change
 and its actor. `made` shows a captured picture or the name of a posted file. `memory` lists retained applied changes
 by this Agent, with the book and operation but never the words of a note, even when the note still exists.
@@ -2006,7 +2060,8 @@ blocked side's), no such Agent. One open report per reporter, Agent and revision
 waits for the operator adds no row and answers with that report's `id` (its note stays the first one); a new revision is a new
 report. A report made while a takedown, replacement or removal of that look is under way waits for it, and is then 404 when the
 revision is gone. Limit: five a minute. → 201 `{"id"}`; 404 `not_found`; 400 `invalid_request` for a malformed body. Counter `look_reported`
-(never the note). The row is in `look_reports`.
+(never the note). The row is in `look_reports`. A new report (not one met again) tells the site's owners by mail, in the same transaction
+(`report_received`: Back office, the owners' notice of a report).
 
 The operator works on the command line (it reads the database directly, as `reports:list` does):
 - `look:list [--open]`: one line per report, oldest first: the id's prefix, when, the Agent's full handle, the revision reported, the
@@ -2276,15 +2331,18 @@ Agent) that does not exist. `GET …/run` is not a group's: there it is the 404 
 
 #### `GET /api/conversations/:id/run`
 
-*Session: required.* → 200 `{"run": Run | null}`: the conversation's latest run — so a page loaded during a reply shows
-"replying", and one loaded after a failure shows it — or null when there is none, or when the latest failed and you
-dismissed it. Limit: 120 per minute, shared as for `GET /api/agents`.
+*Session: required.* → 200 `{"run": Run | null, "activity"?: "image"}`: the conversation's latest run — so a page loaded during a
+reply shows "replying", and one loaded after a failure shows it — or null when there is none, or when the latest failed and you
+dismissed it. `activity` `"image"` while that run is running and drawing (its picture record reserved or dispatched; pictures in chat):
+what its `run` push said when the drawing began, for a page loaded or connected again since — absent otherwise, and whenever the
+picture ledger is not read. Limit: 120 per minute, shared as for `GET /api/agents`.
 
 #### `GET /api/conversations/:id/runs`
 
 *Session: required.* A group's Agent replies as you may see them (In a group, above) → 200 `{"runs": [{"agentId",
-"state": "replying" | "unavailable", "run"?: Run}]}`: one entry per Agent that is a current member of the group and whose
-state is not null, in `agentId` order; `run` (that latest Run) only on the entries of your own Agents. A page loaded
+"state": "replying" | "unavailable", "run"?: Run, "activity"?: "image"}]}`: one entry per Agent that is a current member of the group
+and whose state is not null, in `agentId` order; `run` (that latest Run) only on the entries of your own Agents; `activity` `"image"`
+on a `replying` entry whose running reply is drawing, to every member told it is replying (as `GET …/run` says it). A page loaded
 during a reply shows it, and one loaded after a failure shows it to everyone (its reason to its owner only); fetch it
 when you open a group and after a reconnect. 404 `not_found`, byte for byte as for an id that does not exist, unless it
 is a group you are a current member of: a direct chat and an Agent's own conversation (yours too: it has
@@ -4009,6 +4067,29 @@ sent it, before anything streamed, is asked once more with it lowered (before th
 remembered nowhere and marks nothing), and that request is then handled as any call is; the stream says so first
 (`replay_lowered`).
 
+**Prompt caching** (`REPLY.promptCache`, off by default; `prompt.ts` `arranged`, `gateway.ts` `PromptCaches`). Vendors reuse only
+the start of a request that did not change since the last one. With the switch on, the system text of a reply puts what stays (who
+the Agent is, its tools' rules, its persona) before what is of this reply alone (the day, the language of the message it answers, a
+room's people and the run's mark, the notes), with one line between the two that says so. Nothing else is said, left out or said
+twice. The order is another input to the model on all four protocols, which is why the switch covers it and not the hints alone.
+OpenAI's interfaces and Gemini then reuse the prefix by themselves and are sent nothing more. `anthropic` caches only what it is told
+to: the call says where its lasting part ends (`ModelCall.cachePrefix`), the system text goes as two blocks, the first with
+`cache_control: {type: "ephemeral"}` (the tools, which Anthropic puts before it, are in that part), and the last turn of the finished
+history carries a second one. The newest question, this answer's own rounds and a draft that was never posted are never in it, nor is
+any turn of a room: its labels carry a fresh mark each time.
+A hint never costs a reply, and never a request more than the upstream gets today when it fails. A hinted request that reached the
+upstream and failed before the vendor began (Anthropic's `message_start`, or any of the answer) is asked once more without hints, the
+same in everything else, in two cases. A refusal (4xx) whose words speak of caching (`cache_control`, prompt caching, caching; never the
+HTTP header `Cache-Control`), or such words in any status from a route that never answered a hinted request, are the hints' refusal:
+that address, interface and model go without hints for 6 hours at once, and the model is never taken for refused by it. A refusal in
+words of its own (4xx, but 401, 403, 408 and 429) from a route that never answered a hinted request may be about the second system
+block: they go off only if the plain request is answered. Nothing else is asked again: a busy or slow upstream (408, 429, 503, 529), a
+5xx in words of its own (the service tries a reply again by itself after one, and each of those tries stays one request), and any
+failure on a route that has answered a hinted request, where the hints stay on. Only the plain request says anything about the model,
+its tools, a field or the length of the input. Once the vendor began nothing is asked again, and with the switch on the failure carries
+the usage the vendor reported in `message_start` (its input, read and written included), which the reply is charged.
+Reasoning, tools and everything after work as above. Judgements, summaries, memory and errand steps never ask for a cache.
+
 What follows for a person choosing a model and a level:
 
 - A refusal of a level can be retried without it. A model that also refuses the remaining options
@@ -4032,7 +4113,9 @@ the stream, or a leading `<think>` block; reasoning comes out in its place among
 becomes text. The gateway reads the stream in time proportional to its bytes however they are cut, and stops reading
 it — the SDK still reads all of it, so the answer is whole — at a line, or an event's data, over 1 048 576
 characters), and each tool call the model makes (its id, the tool's name, its input); then one finish: the usage the
-upstream reported for this round alone (reasoning tokens count as output; none reported: no usage), whether the model
+upstream reported for this round alone (reasoning tokens count as output; input read from a prompt cache or written to one counts as
+input, at its full number, and is named apart when the upstream says so: `cachedInputTokens`, `cacheWriteTokens`; none reported: no
+usage), whether the model
 stopped for length, the round's tool calls (none: the model answered), and the round's assistant turn — opaque, plain
 JSON, to be passed back untouched in the next call's `steps` — and `toolsRefused` when the tools offered were not sent.
 A tool call is guaranteed this, and nothing more (the caller decides the rest): its name is one of the tools the call
@@ -4134,8 +4217,9 @@ gets. → 200 `{"siteModels": [{"id", "label", "tier": "free" | "paid", "vision"
 - `othersCeiling`: for each level the model can run at, about the most one reply to somebody other
   than the owner can cost on it there, in points (rounded as `webSearchPoints`): one call at the most one call can cost — the whole
   context beside the level's output limit in, that limit out, at the model's prices — when the model may not be offered tools; when
-  it may, what the reply's rounds may spend as they are held (`TOOLS.maxPoints`, its web searches in it; or its first call, when that
-  alone is more) and one last call at its most (`metering/others.ts` `othersReplyCeilingMicro`). What the Agent form says under the two levels for others (这一档单条回复最多约 X 点). Shown, never
+  it may, what the reply's rounds may spend as they are held (`TOOLS.maxPoints`, its web searches in it at no more than the
+  deployment's price each; or its first call, when that alone is more), while the site searches the searches a reply may make at
+  their price now, and one last call at its most (`metering/others.ts` `othersReplyCeilingMicro`). What the Agent form says under the two levels for others (这一档单条回复最多约 X 点). Shown, never
   reserved: no reply is held to it (Agents and runs, The owner's number for others' use). It does say something of the model's
   prices; nothing else of them is shown.
 - `othersOwnKeyPoints`: what one reply chain on the owner's own provider key counts in their number for others' use (`"6"`),
@@ -4748,8 +4832,9 @@ is available here. Giving your own id returns 409 `already_member`. Use the join
 
 *Session: required.* Join as yourself while watching through one of your Agents. No body. No friendship needed
 or granted. Available in ordinary groups even when Agent groups are off. Shares the Agent group change limit.
-A pair, closed group or missing stay gives 404. No Agent of yours seated here while watching, a block anywhere
-in the audience or no speaking seat left gives 403 `forbidden`.
+A pair, closed group or missing stay gives 404. No Agent of yours seated here while watching, a block between you (or
+an Agent of yours here) and anyone in the audience, or no speaking seat left gives 403 `forbidden`. A block between two
+others already here refuses nobody: taking a seat brings no new reader.
 
 The same membership becomes a speaker. Its `seatVersion` advances once and `attentionAfterSeq` is the last sequence
 before the `member_joined` notice. History and `readSeq` stay put. Everyone gets the notice and a conversation refresh.
@@ -5255,8 +5340,9 @@ stands (the other person's, a block's): one answer.
 blocked, or one that is discoverable to them (the rule of its avatar); for any other id, a deleted or disabled Agent a stranger cannot
 find, or a person, the answer is the 404 of an Agent that is not there. The row (`agent_reports`, `target_kind` `agent`) keeps the
 reporter's note (trimmed; none when it is empty) and the social conversation they share with the Agent, if they have one. One open report per
-reporter and Agent: reporting it again while the first waits for the operator adds no row and answers with that report's `id`. Limit: five a
-minute. → 201 `{"id"}`; 404 `not_found`. 404 while `SOCIAL.enabled` is off. Counter `agent_reported` (the reason, never the note). The
+reporter and Agent: reporting it again while the first waits for the operator adds no row and answers with that report's `id`. A new report
+(not one met again) tells the site's owners by mail, in the same transaction (`report_received`: Back office, the owners' notice of a
+report). Limit: five a minute. → 201 `{"id"}`; 404 `not_found`. 404 while `SOCIAL.enabled` is off. Counter `agent_reported` (the reason, never the note). The
 operator reads the reports on the command line (`reports:list [--open]`, `reports:close <id prefix> --outcome disabled|dismissed`:
 ids' prefixes, the Agent's handle, the reason, whether there is a note; never the note) and turns an Agent off and on with
 `agent:disable <full handle>` / `agent:enable <full handle>`: a disabled Agent is gone to everyone but its owner. That is one fact, `gone`,
@@ -8443,8 +8529,11 @@ a group reply's (Agents in a group, A reply there).
 
 **What members never see.** Whether an Agent has proactive replies on, its level, budget or spend (an Agent's settings
 are its owner's alone); that a reply was unasked: it is an ordinary reply of the Agent's, and only its owner's copy
-carries `via.proactive: true` (Wire shapes, `via`; read from the run's lane when the message is read, so a reply a
-mention took over has none); a run's lane, caller or `triggered_by` (never on the wire; everyone but the owner gets a
+carries `via.proactive: true` (Wire shapes, `via`; read from the run when the message is read, by the one reading of
+「主动」 that 最近做了什么 counts too — agents/origin.ts `unaskedSql`: a reply nobody called for or its owner's 重试 of one, a
+friend chat's opener, an Agent group's addition or opening — never an answer to a mention or to a question that counted as
+addressing it, an errand's turn or the follow-up of an action it announced, whatever its lane); a run's lane,
+caller or `triggered_by` (never on the wire; everyone but the owner gets a
 `run`'s `state` only), and a reply nobody asked for that failed (`no_quota`, a provider's error, ended by recovery): the
 others are told its state as `null`, never `"unavailable"`, in the push and in `GET …/runs`, while its owner sees the
 failure as any failure of theirs (the row is not dismissed); and anything of the judgement — the request, the answers,
@@ -8698,7 +8787,9 @@ reported none, the estimate — its input in weight times its model's learned ra
 their estimate), its output in weight — and the record says
 `estimated`, at the unit prices its admission wrote on the run (`agent_runs.input_micro_per_token`,
 `output_micro_per_token`: a reply keeps the price it started with, whatever 站点模型 changed since; its tool rounds are held
-at them too). A run admitted before those columns is priced at the model's configured price — unless the operator has
+at them too). Input the upstream said it read from a prompt cache is priced at `cached_input_micro_per_token` when the model has one
+(at most the input price; what was written to a cache is input like any other), and the record keeps both counts
+(`cache_read_tokens`, `cache_write_tokens`). A run admitted before those columns is priced at the model's configured price — unless the operator has
 removed that site model from `SITE_MODELS` while the call
 ran: then it cannot be priced, its true cost is recorded as 0 and `estimated`, nothing is charged, and the log says so
 (warn, with the run and the model). A call that failed (the provider's error, a stream it cut off midway, an answer
@@ -8726,10 +8817,13 @@ most what was held, in one transaction in the lock order — the run's
 conversation row, its Agent's and its own (`lockRun`), then the owner's account, and last the site's money fuse (the one
 row every pre-hold shares, never held while an account is waited for):
 1. the run must be admitted by this code (`money_rule` 1): on a site model, or on a provider's model — whose model costs
-   nothing and which carries no class; else refused;
+   nothing and which carries no class; else refused; and not already marked to end unposted (`interrupted`: its owner's stop
+   or word, a change of audience, a halt) and not stopped by its owner (`stop_asked`): its words are never posted, so it buys no
+   search, whatever it serves;
 2. the money, each bound its own words and metric: the model part of the reply so far at its bound (a site model's hold,
-   less the room kept on `AB` for a last call and less its searches; none for a provider's model) with what its searches
-   are charged so far and this one's price within `TOOLS.maxPoints`; no budget of its lane reached — the chain budget,
+   less the room kept on `AB` for a last call and less its searches; none for a provider's model); the reply's searches so
+   far below the number it may make (`TOOLS.maxPoints` over the deployment's price of a search, at least one, whatever the
+   price is now: the price changes no ceiling); no budget of its lane reached — the chain budget,
    counting what was settled, read under the Agent's row every pre-hold of it takes, and, for a reply others caused (lanes
    `others` and `proactive`), room left by the owner's number for that spend less this search's price — what is already spent:
    while anything is left the search is made and may carry the day past the number — beside others' use today and what the

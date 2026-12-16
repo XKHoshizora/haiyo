@@ -143,7 +143,7 @@ export const mayAnswerUnasked = (seq: string, sender: string): string =>
  */
 export async function optionsFor(
   q: Queryable, conversationId: string, seq: number, senderId: string, config: Pick<Config, "siteModels">,
-  invitation?: { makerOnly: boolean; day: string; freeDailyMicro: bigint },
+  invitation?: { makerOnly: boolean; day: string; allowanceMicro: bigint },
 ): Promise<Option[]> {
   // In particular a paid model cannot open on the free allowance, even if the owner still has
   // plenty left of the number for others. Use admission's own rule before offering the options.
@@ -167,7 +167,7 @@ export async function optionsFor(
         ${invitation ? `and (a.model_source = 'provider' or ${source} is not null)` : ""}
       order by s.judged_at nulls first, p.id`,
     [conversationId, senderId, seq, ...(invitation ? [
-      config.siteModels.filter((m) => m.tier === "free").map((m) => m.id), invitation.freeDailyMicro.toString(), invitation.day,
+      config.siteModels.filter((m) => m.tier === "free").map((m) => m.id), invitation.allowanceMicro.toString(), invitation.day,
     ] : [])],
   );
   const usable = new Set<string>();

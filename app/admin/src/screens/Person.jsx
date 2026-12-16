@@ -217,6 +217,8 @@ function RecordTable({ record: r }) {
   // first call opened at all, even when there was no history to show and that count is zero.
   const opened = r.shown_entries !== null;
   const promise = promiseLabel(r);
+  // Silence is not a zero: a vendor that reports nothing may still have read from a cache.
+  const cached = (value) => !opened ? "未发出" : value === null ? "供应商没有报告" : number(value);
   const rows = [
     ["上下文总容量", number(r.window_tokens)],
     ["容量依据", WINDOW[r.window_basis]],
@@ -240,6 +242,7 @@ function RecordTable({ record: r }) {
     ...(promise === null ? [] : [["承诺后未调用工具", promise]]),
     ["强制结束工具调用的原因", !opened ? "未发出" : r.forced_final === null ? "没有强制结束" : FINAL[r.forced_final]],
     ["被拒绝后改为不用工具重试", !opened ? "未发出" : yes(r.plain_fallback)],
+    ...(r.version >= 9 ? [["从缓存读取的输入", cached(r.cache_read_tokens)], ["写入缓存的输入", cached(r.cache_write_tokens)]] : []),
   ];
   return (
     <>

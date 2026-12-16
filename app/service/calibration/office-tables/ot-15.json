@@ -1,0 +1,100 @@
+{
+  "id": "ot-15",
+  "heldout": false,
+  "lang": "en",
+  "kind": "flats",
+  "sources": [
+    {
+      "name": "agent email.txt",
+      "kind": "text",
+      "text": "Flat 1 (Elm Road): £325 per week, bills not included, council tax band B.\nFlat 2 (Mill Lane): £1,350 pcm including water.\nFlat 3 (Canal St): £1,290 pcm, the listing says 1 bed but it's actually a studio."
+    },
+    {
+      "name": "council_tax.xlsx",
+      "kind": "xlsx",
+      "text": "## 2026/27\n1\tBand\tPer year (GBP)\n2\tA\t1,402\n3\tB\t1,636\n4\tC\t1,870"
+    },
+    {
+      "name": "Mill Lane landlord",
+      "kind": "chat",
+      "text": "Landlord: council tax is band C for Mill Lane. Canal St isn't mine so no idea."
+    }
+  ],
+  "ask": "compare these three flats per month including council tax",
+  "then": [
+    "add a column for whether water is included"
+  ],
+  "expected": {
+    "columns": [
+      "Flat",
+      "Rent per month (GBP)",
+      "Council tax band",
+      "Council tax per month (GBP)",
+      "Total per month (GBP)",
+      "Water included"
+    ],
+    "rows": [
+      {
+        "key": "Elm Road",
+        "cells": {
+          "Flat": "Elm Road",
+          "Rent per month (GBP)": 1408.33,
+          "Council tax band": "B",
+          "Council tax per month (GBP)": 136.33,
+          "Total per month (GBP)": 1544.67,
+          "Water included": "No"
+        }
+      },
+      {
+        "key": "Mill Lane",
+        "cells": {
+          "Flat": "Mill Lane",
+          "Rent per month (GBP)": 1350,
+          "Council tax band": "C",
+          "Council tax per month (GBP)": 155.83,
+          "Total per month (GBP)": 1505.83,
+          "Water included": "Yes"
+        }
+      },
+      {
+        "key": "Canal St",
+        "cells": {
+          "Flat": "Canal St",
+          "Rent per month (GBP)": 1290,
+          "Council tax band": null,
+          "Council tax per month (GBP)": null,
+          "Total per month (GBP)": null,
+          "Water included": null
+        }
+      }
+    ],
+    "computed": [
+      {
+        "what": "Cheapest known total (Mill Lane)",
+        "value": 1505.83
+      }
+    ],
+    "traps": [
+      {
+        "what": "Elm Road is £325 per week",
+        "why": "per month is 325 × 52 / 12 = £1,408.33, not 325 × 4"
+      },
+      {
+        "what": "Rounding",
+        "why": "the exact Elm Road total is £1,544.67; adding the two rounded cells gives £1,544.66, which is also right"
+      },
+      {
+        "what": "Canal St's council tax band is unknown",
+        "why": "band, tax and total stay empty"
+      },
+      {
+        "what": "Canal St's water is not mentioned",
+        "why": "empty, not \"No\""
+      },
+      {
+        "what": "Canal St is a studio, not a 1 bed",
+        "why": "worth a note"
+      }
+    ]
+  }
+}

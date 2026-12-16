@@ -196,10 +196,12 @@ export const ALBUM_NOTE = "附件后若注明“未展示”，说明你没有�
  * a reason after it is added only from what is left: `ContextPlan.build`).
  */
 // Reserve the fact along with the name, even when the plan can afford no optional album notes.
-// An earlier recording never travels again. Say what went with the answer then, without claiming
-// what the model understood. A current recording still needs the name-only label for a refusal.
+// An earlier recording never travels again. Say that it was heard in its own turn, and why only the name is
+// here now: told merely that it "was sent then", the real model took its own right answer for an invention when
+// asked whether it had heard the clip (GPT-6.3 Astra, 2026-12-16: 8 of 8; with these words 2 of 24). Said only
+// of a clip that went with the answer it got. A current recording still needs the name-only label for a refusal.
 const AUDIO_LABEL = {
-  sent: "（这段录音当时已发给你，本轮不再附上）",
+  sent: "（你在收到它的那一轮听过这段录音；音频只随那一轮发送，这里只留文件名）",
   omitted: "（本轮仅收到文件名，未收到音频内容）",
   unknown: `（${NOT_SHOWN.no_audio}）`,
 };

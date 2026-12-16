@@ -58,6 +58,19 @@ async function openChat(messages, { api = {}, deleted = false } = {}) {
 }
 
 /** The sentence the chip reads for `changeId` in the notice `fields` (the Agent is 小助手). */
+describe("the time lines around a memory chip", () => {
+  it("a chip its owner put away (不用) counts for nothing: the pause from the message before it still gives the next one its line", async () => {
+    const minute = (h, m) => new Date(2026, 10, 16, h, m).toISOString();
+    await openChat([
+      wire(A1, 1, AG1, "你好，我是小助手", { createdAt: minute(10, 0) }),
+      { ...changed(2, { status: "discarded" }), createdAt: minute(10, 4) },
+      wire(A1, 3, ME_ID, "我不吃辣", { createdAt: minute(10, 6) }),
+    ]);
+    const lines = [...timeline().querySelectorAll("li.msg-time")];
+    expect(lines.map((line) => line.nextElementSibling.dataset.msg)).toEqual(["m1", "m3"]);
+  });
+});
+
 const sentence = (fields = {}) => memorySentence({ name: "小助手", changeId: "c1", phase: "rest", lines: LINES, count: 2, full: false, ...fields });
 const timeline = () => document.querySelector("ol.messages");
 const li = (seq) => timeline().querySelector(`li[data-msg="m${seq}"]`);

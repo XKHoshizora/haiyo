@@ -9,6 +9,7 @@ import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, AG1, G1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, deferred, emptySocial, group, providerOf, syncOf, usageOf, wire } from "./fixtures.js";
 import { click, flush, inMain, installBrowser, openApp, toastText } from "./harness.jsx";
 import { lookFromMessageAgent, lookSetText, messageActions } from "../src/pages/messageActions.js";
+import { pickerButton, pickerRow } from "./model-select-helpers.js";
 import { toView } from "../src/data/viewmodel.js";
 import * as M from "../src/data/model.js";
 
@@ -149,8 +150,9 @@ describe("设为形象 in the chat", () => {
 describe("the Agent form under an empty look", () => {
   const LINE = "没有现成的图？在聊天里让小助手画一张自己，再点图上的“设为形象”。";
   const LOOK = { revision: 1, state: "shown", description: "", source: null, job: "idle", held: false, writer: true };
-  async function openEdit(record, draws = true) {
-    const models = { ...MODELS, picturesAvailable: draws };
+  async function openEdit(record, draws = true, tools = true, siteModels = MODELS.siteModels) {
+    // (`tools` false: the site's model takes no tools, so its Agent cannot draw.)
+    const models = { ...MODELS, siteModels, picturesAvailable: draws, ...(tools ? {} : { siteModels: siteModels.map((m) => ({ ...m, tools: false })) }) };
     await openApp({
       sync: () => syncOf([agentConv(A1, AG1)], [], [...PRINCIPALS, { ...agentPrincipal(AG1), ...(record.look ? { lookRevision: record.look.revision } : {}) }]),
       social: emptySocial(),
@@ -178,6 +180,23 @@ describe("the Agent form under an empty look", () => {
     await openEdit(agentOf(AG1, { model: { source: "site", id: "free-1" }, look: null }));
     expect(field().textContent).toContain(LINE);
     expect(field().textContent).not.toContain("它");
+  });
+
+  it("says nothing of drawing for an Agent whose model takes no tools: asked, it could not draw", async () => {
+    await openEdit(agentOf(AG1, { model: { source: "site", id: "free-1" }, look: null }), true, false);
+    expect(field().textContent).not.toContain("没有现成的图");
+  });
+
+  it("follows the model the Agent has (saved), not one chosen in the form and not saved yet: its 画一张 draws with the saved one", async () => {
+    const siteModels = MODELS.siteModels.map((m) => (m.id === "paid-1" ? { ...m, tools: false } : m));
+    await openEdit(agentOf(AG1, { model: { source: "site", id: "free-1" }, look: null }), true, true, siteModels);
+    expect(field().textContent).toContain(LINE);
+    // Another model, one that could not draw, chosen in the form and not saved: the Agent still has (and draws with) its saved model.
+    const box = pickerButton("模型", document.querySelector(".main-col"));
+    await click(box);
+    await click(pickerRow("大模型"));
+    expect(box.textContent).toContain("大模型");
+    expect(field().textContent).toContain(LINE);
   });
 
   it("is not said once there is a picture", async () => {
