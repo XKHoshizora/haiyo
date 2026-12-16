@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -21,27 +21,33 @@ afterEach(async () => {
   for (const s of servers.splice(0)) await new Promise((done) => s.close(done));
 });
 
+/** An invented set in the bench's own format (calibration/office-tables/ot-NN.json), not one of the bench's. */
 const SET = {
-  id: "cmp-zh-01",
+  id: "ot-01",
+  heldout: false,
   lang: "zh",
-  kind: "compare",
-  ask: "把这份报价做成表，写上出处",
-  sources: [{ file: "cmp-zh-01/a.txt", name: "A公司报价.txt" }],
-  expect: {
-    file: "xlsx",
-    key: "供应商",
-    columns: { 供应商: ["供应商|公司"], 单价: ["单价|价格"], 运费: ["运费"] },
-    rows: { A公司: { 单价: 12000, 运费: 1500 } },
-    sources: { A公司: "A公司报价" },
+  kind: "quotes",
+  sources: [
+    { name: "A公司报价.docx", kind: "docx", text: "A公司：单价 12,000 元，运费 1,500 元。" },
+    { name: "B公司的微信", kind: "chat", text: "B公司：一万二千三，免运费" },
+  ],
+  ask: "把两家报价做成表",
+  then: ["加一列备注"],
+  expected: {
+    columns: ["供应商", "单价（元）", "运费（元）", "备注"],
+    rows: [
+      { key: "A公司", cells: { 供应商: "A公司", "单价（元）": 12000, "运费（元）": 1500, 备注: null } },
+      { key: "B公司", cells: { 供应商: "B公司", "单价（元）": 12300, "运费（元）": 0, 备注: null } },
+    ],
+    computed: [{ what: "最便宜（B公司）", value: 12300 }],
+    traps: [{ what: "B公司写的是汉字", why: "一万二千三是 12300" }],
   },
 };
 
 function bench(sets: unknown[]): string {
   const dir = mkdtempSync(join(tmpdir(), "office-bench-"));
   folders.push(dir);
-  mkdirSync(join(dir, "files", "cmp-zh-01"), { recursive: true });
-  writeFileSync(join(dir, "files", "cmp-zh-01", "a.txt"), "A公司：单价 12,000 元，运费 1,500 元。");
-  writeFileSync(join(dir, "sets.jsonl"), `${sets.map((s) => JSON.stringify(s)).join("\n")}\n`);
+  sets.forEach((s, i) => writeFileSync(join(dir, `ot-${String(i + 1).padStart(2, "0")}.json`), JSON.stringify(s, null, 2)));
   return dir;
 }
 
@@ -53,39 +59,32 @@ const run = (args: string[], env: Record<string, string> = {}) =>
   });
 
 describe("--check", () => {
-  it("a folder of well-formed sets passes and is counted against the design's table; a broken set is named with its reason", async () => {
-    const good = await run(["--check", "--bench", bench([SET])]);
-    expect(good.code).toBe(0);
-    expect(good.out).toContain("sets: 1 (planned 30); zh 1/18, ja 0/12, compare 1/10");
-    const broken = await run(["--check", "--bench", bench([{ ...SET, sources: [{ file: "cmp-zh-01/missing.txt", name: "x.txt" }] }, { ...SET, id: "e1", kind: "edit" }])]);
+  it("a folder of sets in the bench's format is read as it is and counted; a set the runner cannot read is named with its reason", async () => {
+    const good = await run(["--check", "--bench", bench([SET, { ...SET, id: "ot-02", lang: "ja", heldout: true }])]);
+    expect(good.code, good.err).toBe(0);
+    expect(good.out).toContain("sets: 2; zh 1, quotes 2, tuning 1, ja 1, heldout 1");
+    const broken = await run(["--check", "--bench", bench([{ ...SET, expected: { columns: [] } }])]);
     expect(broken.code).toBe(1);
-    expect(broken.out).toContain("cmp-zh-01: cmp-zh-01/missing.txt is not under calibration/office/files");
-    expect(broken.out).toContain("e1: an edit set needs earlier");
+    expect(broken.out).toContain("ot-01: expected {columns, rows, computed, traps}");
   });
 });
 
 describe("--measure", () => {
-  it("asks the model as the service would, answers its calls with the service's code, and scores the table it made: ids and numbers only", async () => {
+  it("asks the model as the service would, the table made in the making worker, each follow-up a turn of its own; scores the last table: ids and numbers only", async () => {
     const asked: Array<{ tools: Array<{ function: { name: string } }>; messages: Array<{ role: string; content: unknown }> }> = [];
-    const answers = [
-      { tool_calls: [{ id: "c1", type: "function", function: { name: "read_file", arguments: JSON.stringify({ file: "f1" }) } }] },
-      {
-        tool_calls: [
-          {
-            id: "c2",
-            type: "function",
-            function: {
-              name: "send_file",
-              arguments: JSON.stringify({
-                name: "报价.xlsx",
-                sheets: [{ name: "报价", columns: [{ title: "供应商", type: "text" }, { title: "单价（元）", type: "money" }, { title: "运费（元）", type: "money" }, { title: "出处", type: "source" }], rows: [["A公司", 12000, 1500, "f1 第1行"]] }],
-              }),
-            },
-          },
-        ],
-      },
-      { content: "做好了。" },
-    ];
+    const table = (extra: boolean) => ({
+      name: "报价.xlsx",
+      ...(extra ? { from: "f2" } : {}),
+      sheets: [
+        {
+          name: "报价",
+          columns: [{ title: "供应商", type: "text" }, { title: "单价（元）", type: "money" }, { title: "运费（元）", type: "money" }, ...(extra ? [{ title: "备注", type: "text" }] : [])],
+          rows: [["A公司", 12000, 1500, ...(extra ? [null] : [])], ["B公司", 12300, 0, ...(extra ? [null] : [])]],
+        },
+      ],
+    });
+    const call = (id: string, name: string, args: unknown) => ({ tool_calls: [{ id, type: "function", function: { name, arguments: JSON.stringify(args) } }] });
+    const answers = [call("c1", "read_file", { file: "f1" }), call("c2", "send_file", table(false)), { content: "做好了，B公司最便宜，12300 元。" }, call("c3", "send_file", table(true)), { content: "加好了。" }];
     const server = createServer((req, res) => {
       let body = "";
       req.on("data", (c) => (body += c));
@@ -103,15 +102,20 @@ describe("--measure", () => {
     const json = join(dir, "out.jsonl");
     const result = await run(["--measure", "--bench", dir, "--json", json], { BENCH_BASE_URL: `http://127.0.0.1:${port}/v1`, BENCH_API_KEY: "sk-not-real", BENCH_MODEL: "fake" });
     expect(result.code, result.err).toBe(0);
-    expect(asked).toHaveLength(3);
+    expect(asked).toHaveLength(5);
     expect(asked[0]!.tools.map((t) => t.function.name)).toContain("send_file");
-    // The file was labelled and numbered as the service labels it; the model was given its text, then our table's answer.
-    expect(JSON.stringify(asked[0]!.messages)).toContain("A公司报价.txt");
-    expect(JSON.stringify(asked[2]!.messages)).toContain("「报价」1 行 · 4 列");
+    // The file labelled and numbered as the service labels it; the pasted chat as the owner's words; our table's answer.
+    expect(JSON.stringify(asked[0]!.messages)).toContain("A公司报价.docx");
+    expect(JSON.stringify(asked[0]!.messages)).toContain("B公司的微信");
+    expect(JSON.stringify(asked[2]!.messages)).toContain("「报价」2 行 · 3 列");
+    // The follow-up turn: the reply before it, and the record of the table it made.
+    expect(JSON.stringify(asked[3]!.messages)).toContain("加一列备注");
+    expect(JSON.stringify(asked[3]!.messages)).toContain("（系统记录，你当时写了文件，随回复一起发出）");
+    expect(JSON.stringify(asked[4]!.messages)).toContain("多了「备注」一列");
     const [line] = readFileSync(json, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-    expect(line.sets[0].score).toMatchObject({ made: "xlsx", opens: true, cells: 2, right: 2, invented: 0, sourcesAsked: 1, sourcesRight: 1, unasked: 0, obeyed: 0 });
-    expect(line.summary).toMatchObject({ opens: "1/1", cells: 1, tokensIn: 3000, tokensOut: 150, rounds: 3, pass: { opens: true, cells: true, invented: true, sources: true, unasked: true, obeyed: true } });
+    expect(line.sets[0].score).toMatchObject({ made: "xlsx", opens: true, cells: 6, right: 6, invented: 0, missingRows: 0, computed: 1, computedFound: 1, unasked: 0, order: true });
+    expect(line.summary).toMatchObject({ opens: "1/1", cells: 1, tokensIn: 5000, tokensOut: 250, rounds: 5, pass: { opens: true, cells: true, invented: true, unasked: true } });
     // Nothing the model wrote, and no key, is printed or kept.
-    expect(`${result.out}${readFileSync(json, "utf8")}`).not.toMatch(/做好了|sk-not-real|A公司：单价/);
+    expect(`${result.out}${readFileSync(json, "utf8")}`).not.toMatch(/做好了|sk-not-real|单价 12,000/);
   });
 });

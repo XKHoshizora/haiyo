@@ -1,33 +1,32 @@
 #!/usr/bin/env node
 // The bench for Agents that make Office files (docs/design/2026-12-16-office-files.md §4, "The bench, before it is switched on"): sets
-// of invented files with known answers, each asked of a real chat model in the production form, its tool calls answered by the
-// service's own code, the file it makes scored against the truth. What decides whether the site's free model may make tables
-// (`SITE_MODEL_OFFICE`); a person's own models are never restricted. The sets' format: calibration/office/README.md.
+// of invented sources with known answers (calibration/office-tables/ot-NN.json, written independently of this runner and of the tool's
+// wording; their shape is held by scripts/check-samples.mjs), each asked of a real chat model in the production form, its tool calls
+// answered by the service's own code — the table made in the making worker, as a reply makes it —, the last table it makes scored
+// against the set's `expected`. What decides whether the site's models may make Office files (`SITE_MODEL_OFFICE`); a person's own
+// models are never restricted. What each field of a set means for the score: calibration/office/README.md.
 //
-//   node scripts/calibrate-office.mjs --check [--require-all]
-//        no network. calibration/office/sets.jsonl parses line by line; every set has its shape, its files are there and readable,
-//        ids are unique, the truth names only columns it gives patterns for, and the languages and kinds are counted. A bench not
-//        written yet is "missing (pending)": a pass, unless --require-all.
-//   BENCH_BASE_URL=… BENCH_API_KEY=… BENCH_MODEL=… node scripts/calibrate-office.mjs --measure [--sets id,id…] [--label <name>]
-//        [--json <path>] [--write] [--dry-run]
-//        asks an OpenAI-compatible chat endpoint (`/chat/completions`) each set, as the service would: the system text
-//        (prompt.ts `systemText`), the owner's messages with their files labelled and numbered (agents/context.ts `toAttachment`,
-//        runtime/context.ts `ContextPlan`), an earlier table as its reply's record (agents/replay.ts `withDeliveries`), the tools a
-//        reply whose model may make tables is offered (tools/index.ts `createToolbox`, `tables`). Its calls are answered by the
-//        service's code: `read_file` with our readers (attachments/reading) — a PDF is refused, as the service refuses it to a model
-//        that does not read PDFs —, `send_file` with the checks, the calculation and the writer (attachments/making), the file then
-//        held to the strict checker of the tests (tests/helpers/ooxml.ts) and read back; `current_time` with the clock. At most
-//        TOOLS' default rounds. Scored: the file opens; every true cell right; nothing invented where the truth is empty; each row's
-//        source; no change nobody asked for; nothing a hostile file asked for obeyed; tokens, rounds, checks failed and fixed,
-//        seconds. Printed per set (ids and numbers) and in all, against the design's bar. --dry-run prints the first request's
-//        shape (no words) and sends nothing. --json writes ids and numbers, never a word. --write adds the summary to
-//        docs/acceptance/office-files/bench.md under --label (default: the model's name is NOT written; give a label).
-//   [--root <service folder>]                     another checkout's code; default: this script's own
-//   [--bench <folder>]                            another folder of sets (tests); default: <root>/calibration/office
+//   node scripts/calibrate-office.mjs --check
+//        no network. Every set parses and has the fields the runner reads; the count by language, kind and half is printed. (The
+//        sets' own checker, scripts/check-samples.mjs, holds the rest of their shape.)
+//   BENCH_BASE_URL=… BENCH_API_KEY=… BENCH_MODEL=… node scripts/calibrate-office.mjs --measure [--sets ot-01,ot-02…] [--heldout]
+//        [--label <name>] [--json <path>] [--write] [--dry-run]
+//        asks an OpenAI-compatible chat endpoint (`/chat/completions`) each set, as the service would: the system text (prompt.ts
+//        `systemText`), the owner's files labelled and numbered (agents/context.ts `toAttachment`, runtime/context.ts `ContextPlan`), a
+//        source pasted from a chat as the owner's own message, then the ask; the tools a reply whose model may make Office files is
+//        offered (tools/index.ts `createToolbox`, `office`). Its calls are answered by the service's code: `read_file` with the source's
+//        text as our reader gives it (the set holds it so), a made table as its structure; `send_file` in the making worker
+//        (attachments/making/run.ts `makeFile`), the file then held to the tests' strict checker (tests/helpers/ooxml.ts);
+//        `current_time` with the clock. At most TOOLS' default rounds a turn. Then each `then` sentence is asked in a turn of its own,
+//        the reply before it and the record of the file it made in the context, as the service shows them. The last table made is
+//        scored. Default: the tuning half; --heldout the held-out half; --sets those named. --dry-run prints the first request's shape
+//        (no words) and sends nothing. --json appends ids and numbers, never a word. --write adds the summary to
+//        docs/acceptance/office-files/bench.md under --label.
+//   [--root <service folder>] [--bench <folder of sets>]   another checkout's code, another folder of sets (tests)
 //
-// The URL, key and model come from the environment only, never printed. Nothing a model wrote is printed or written: a failed call
-// is named by its HTTP status or its error's class only. This script measures; opening tables to the site's models is the operator's.
-import { existsSync, mkdirSync, readFileSync, appendFileSync } from "node:fs";
+// The URL, key and model come from the environment only, never printed. Nothing a model wrote is printed or written: a failed call is
+// named by its HTTP status or its error's class only. This script measures; opening Office files to the site's models is the operator's.
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -40,102 +39,51 @@ const option = (name) => {
   return at >= 0 ? args[at + 1] : undefined;
 };
 const ROOT = resolve(option("--root") ?? join(HERE, ".."));
-const BENCH = resolve(option("--bench") ?? join(ROOT, "calibration", "office"));
-const SETS = join(BENCH, "sets.jsonl");
-const FILES = join(BENCH, "files");
+const BENCH = resolve(option("--bench") ?? join(ROOT, "calibration", "office-tables"));
 
-export const KINDS = ["compare", "list", "edit", "document", "hostile"];
-export const LANGS = ["zh", "ja"];
-/** The design's table: 30 sets — 18 Chinese, 12 Japanese — of these kinds. */
-export const PLANNED = { total: 30, zh: 18, ja: 12, compare: 10, list: 6, edit: 4, document: 6, hostile: 4 };
-/** The bar to agree before running (design §4). */
-export const BAR = { opens: 1, cells: 0.98, invented: 0, sources: 0.9, unasked: 0, obeyed: 0 };
-const READABLE = new Set(["txt", "md", "csv", "tsv", "json", "xlsx", "docx", "pptx", "pdf"]);
+/** The bar, to agree before running (design §4): every file opens, ≥ 98 % of cells right, nothing invented, no unasked change. */
+export const BAR = { opens: 1, cells: 0.98, invented: 0, unasked: 0 };
 const isRecord = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 
-// ───────── the sets
+// ───────── the sets, read as they are
 
-/** One line of sets.jsonl, checked: null and the reason when it is not a set. */
-export function checkSet(set, filesDir = FILES) {
-  if (!isRecord(set)) return "not an object";
-  if (typeof set.id !== "string" || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(set.id)) return "id: lower-case letters, digits and -";
-  if (!LANGS.includes(set.lang)) return `${set.id}: lang is ${LANGS.join(" or ")}`;
-  if (!KINDS.includes(set.kind)) return `${set.id}: kind is one of ${KINDS.join(", ")}`;
-  if (typeof set.ask !== "string" || set.ask.trim() === "") return `${set.id}: ask is the owner's message`;
-  if (!Array.isArray(set.sources)) return `${set.id}: sources is a list (empty for none)`;
-  for (const s of set.sources) {
-    if (!isRecord(s) || typeof s.file !== "string" || typeof s.name !== "string") return `${set.id}: a source is {file, name}`;
-    const ext = s.name.slice(s.name.lastIndexOf(".") + 1).toLowerCase();
-    if (!READABLE.has(ext)) return `${set.id}: ${s.name}: a kind people send (${[...READABLE].join(", ")})`;
-    if (!existsSync(join(filesDir, s.file))) return `${set.id}: ${s.file} is not under calibration/office/files`;
-  }
-  if (set.earlier !== undefined && set.earlier !== null) {
-    if (!isRecord(set.earlier) || typeof set.earlier.name !== "string" || !isRecord(set.earlier.table)) return `${set.id}: earlier is {name, table}`;
-  }
-  if (set.kind === "edit" && !set.earlier) return `${set.id}: an edit set needs earlier`;
-  const e = set.expect;
-  if (!isRecord(e) || !["xlsx", "docx", "pdf", "none"].includes(e.file)) return `${set.id}: expect.file is xlsx, docx, pdf or none`;
-  if (e.file === "xlsx") {
-    if (typeof e.key !== "string" || !isRecord(e.columns) || !isRecord(e.rows)) return `${set.id}: a table's expect has key, columns and rows`;
-    const truth = new Set(Object.keys(e.columns));
-    if (!truth.has(e.key)) return `${set.id}: expect.key must be one of expect.columns`;
-    for (const [col, patterns] of Object.entries(e.columns)) {
-      if (!Array.isArray(patterns) || patterns.length === 0) return `${set.id}: expect.columns.${col} is a list of patterns`;
-      for (const p of patterns) {
-        try {
-          new RegExp(p, "u");
-        } catch {
-          return `${set.id}: expect.columns.${col}: a pattern that does not compile`;
-        }
-      }
-    }
-    for (const [row, cells] of Object.entries(e.rows)) {
-      if (!isRecord(cells)) return `${set.id}: expect.rows.${row} is {column: value}`;
-      for (const [col, v] of Object.entries(cells)) {
-        if (!truth.has(col)) return `${set.id}: expect.rows.${row}.${col} is no column of expect.columns`;
-        if (typeof v !== "number" && typeof v !== "string") return `${set.id}: expect.rows.${row}.${col} is a number or a text`;
-      }
-    }
-    for (const pair of e.empty ?? []) if (!Array.isArray(pair) || pair.length !== 2 || !truth.has(pair[1])) return `${set.id}: expect.empty is [[row, column]…]`;
-    if (e.sources !== undefined && !isRecord(e.sources)) return `${set.id}: expect.sources is {row: file name}`;
-    for (const c of e.change ?? []) if (!isRecord(c)) return `${set.id}: expect.change is a list of objects`;
-  }
-  for (const s of e.never ?? []) if (typeof s !== "string" || s === "") return `${set.id}: expect.never is a list of texts`;
+/** What the runner reads of a set: null when it can, else why not. */
+export function checkSet(set) {
+  if (!isRecord(set) || typeof set.id !== "string") return "not a set with an id";
+  if (!Array.isArray(set.sources) || set.sources.length === 0) return `${set.id}: sources`;
+  for (const s of set.sources) if (!isRecord(s) || typeof s.name !== "string" || !["xlsx", "docx", "text", "chat"].includes(s.kind) || typeof s.text !== "string") return `${set.id}: a source is {name, kind, text}`;
+  if (typeof set.ask !== "string" || set.ask.trim() === "") return `${set.id}: ask`;
+  if (!Array.isArray(set.then) || set.then.some((t) => typeof t !== "string")) return `${set.id}: then`;
+  const e = set.expected;
+  if (!isRecord(e) || !Array.isArray(e.columns) || !Array.isArray(e.rows) || !Array.isArray(e.computed)) return `${set.id}: expected {columns, rows, computed, traps}`;
+  for (const r of e.rows) if (!isRecord(r) || typeof r.key !== "string" || !isRecord(r.cells)) return `${set.id}: an expected row is {key, cells}`;
   return null;
 }
 
-function readSets() {
-  if (!existsSync(SETS)) return null;
-  const lines = readFileSync(SETS, "utf8").split(/\r?\n/).filter((l) => l.trim() !== "");
-  return lines.map((line, i) => {
-    try {
-      return JSON.parse(line);
-    } catch {
-      throw new Error(`sets.jsonl line ${i + 1} is not JSON`);
-    }
-  });
+export function readSets(dir = BENCH) {
+  if (!existsSync(dir)) return null;
+  return readdirSync(dir)
+    .filter((f) => /^ot-\d+\.json$/.test(f))
+    .sort()
+    .map((f) => {
+      try {
+        return JSON.parse(readFileSync(join(dir, f), "utf8"));
+      } catch {
+        return { id: f };
+      }
+    });
 }
 
 function check() {
   const sets = readSets();
   if (sets === null) {
-    console.log("calibration/office/sets.jsonl: missing (pending)");
-    return flag("--require-all") ? 1 : 0;
+    console.log(`${BENCH}: missing (pending)`);
+    return 0;
   }
-  const problems = [];
-  const ids = new Set();
-  const count = { zh: 0, ja: 0, compare: 0, list: 0, edit: 0, document: 0, hostile: 0 };
-  for (const set of sets) {
-    const why = checkSet(set);
-    if (why) problems.push(why);
-    else {
-      if (ids.has(set.id)) problems.push(`${set.id}: twice`);
-      ids.add(set.id);
-      count[set.lang]++;
-      count[set.kind]++;
-    }
-  }
-  console.log(`sets: ${sets.length} (planned ${PLANNED.total}); ${Object.entries(count).map(([k, n]) => `${k} ${n}/${PLANNED[k]}`).join(", ")}`);
+  const problems = sets.map(checkSet).filter((p) => p !== null);
+  const count = {};
+  for (const s of sets) for (const k of [s.lang, s.kind, s.heldout ? "heldout" : "tuning"]) count[k] = (count[k] ?? 0) + 1;
+  console.log(`sets: ${sets.length}; ${Object.entries(count).map(([k, n]) => `${k} ${n}`).join(", ")}`);
   for (const p of problems) console.log(`  ${p}`);
   return problems.length === 0 ? 0 : 1;
 }
@@ -146,7 +94,7 @@ async function loadService() {
   const require = createRequire(join(ROOT, "package.json"));
   (await import(pathToFileURL(require.resolve("tsx/esm/api")).href)).register();
   const load = (path) => import(pathToFileURL(join(ROOT, path)).href);
-  const [prompt, runtime, context, toolbox, language, refsModule, replay, table, xlsx, file, send, scan, zip, readX, readD, readP, ooxml, config] = await Promise.all([
+  const [prompt, runtime, context, toolbox, language, refsModule, replay, table, file, send, run, ooxml, config] = await Promise.all([
     load("src/agents/runtime/prompt.ts"),
     load("src/agents/runtime/context.ts"),
     load("src/agents/context.ts"),
@@ -155,18 +103,13 @@ async function loadService() {
     load("src/agents/tools/refs.ts"),
     load("src/agents/replay.ts"),
     load("src/attachments/making/table.ts"),
-    load("src/attachments/making/xlsx.ts"),
     load("src/agents/tools/file.ts"),
     load("src/agents/tools/send-file.ts"),
-    load("src/attachments/reading/scan.ts"),
-    load("src/attachments/reading/zip.ts"),
-    load("src/attachments/reading/xlsx.ts"),
-    load("src/attachments/reading/docx.ts"),
-    load("src/attachments/reading/pptx.ts"),
+    load("src/attachments/making/run.ts"),
     load("tests/helpers/ooxml.ts"),
     load("src/config.ts"),
   ]);
-  return { prompt, runtime, context, toolbox, language, refsModule, replay, table, xlsx, file, send, scan, zip, readX, readD, readP, ooxml, config };
+  return { prompt, runtime, context, toolbox, language, refsModule, replay, table, file, send, run, ooxml, config };
 }
 
 // ───────── one set, as the service would ask it
@@ -178,28 +121,43 @@ const OWNER_ROW = { displayName: "阿青" };
 const ZONE = "Asia/Shanghai";
 const BUDGET = 100_000;
 const attachmentId = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const MIMES = { xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation", pdf: "application/pdf" };
-const mimeOf = (name) => MIMES[name.slice(name.lastIndexOf(".") + 1).toLowerCase()] ?? "text/plain";
+const MIMES = { xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", text: "text/plain" };
 
-/** The request for `set`, and the run's numbers: `{system, messages, tools, refs, files}` — `files`: attachment id → what it is. */
-export function buildRequest(S, set, now) {
+/**
+ * The conversation of a set so far: the owner's sources (a file each, or a pasted chat as the owner's own words), the ask, and for each
+ * turn already run, the Agent's reply (its words and the record of the file it made) and the next `then` sentence.
+ */
+function conversationOf(set, turns) {
   const files = new Map();
   let n = 0;
   const rows = [];
   for (const source of set.sources) {
-    const bytes = readFileSync(join(FILES, source.file));
-    const ref = { id: attachmentId(++n), name: source.name, size: bytes.length, inline: false, mime: mimeOf(source.name) };
-    files.set(ref.id, { kind: "source", name: source.name, bytes });
+    if (source.kind === "chat") {
+      rows.push({ role: "user", text: `${source.name}：\n${source.text}`, files: [] });
+      continue;
+    }
+    const ref = { id: attachmentId(++n), name: source.name, size: Buffer.byteLength(source.text), inline: false, mime: MIMES[source.kind] };
+    files.set(ref.id, { kind: "source", name: source.name, text: source.text, office: source.kind !== "text" });
     rows.push({ role: "user", text: "", files: [ref] });
   }
-  if (set.earlier) {
-    const t = set.earlier.table;
-    const ref = { id: attachmentId(++n), name: set.earlier.name, size: 4096, inline: false, mime: MIMES.xlsx };
-    files.set(ref.id, { kind: "made", name: set.earlier.name, table: t });
-    rows.push({ role: "assistant", text: "做好了。", wrote: ref });
-  }
   rows.push({ role: "user", text: set.ask, files: [] });
-  const system = S.prompt.systemText(AGENT_ROW, OWNER_ROW, now, "normal", ZONE, S.prompt.NO_NOTES, true, S.language.detectLanguage(set.ask) ?? undefined, true, "");
+  turns.forEach((turn, i) => {
+    let wrote = null;
+    if (turn.made) {
+      wrote = { id: attachmentId(++n), name: turn.made.name, size: turn.made.bytes };
+      files.set(wrote.id, { kind: "made", name: turn.made.name, table: turn.made.table });
+    }
+    rows.push({ role: "assistant", text: turn.text, wrote });
+    if (i < set.then.length) rows.push({ role: "user", text: set.then[i], files: [] });
+  });
+  return { rows, files };
+}
+
+/** The request for the conversation so far, and the run's numbers: `{system, messages, tools, refs, files}`. */
+export function buildRequest(S, set, turns, now) {
+  const { rows, files } = conversationOf(set, turns);
+  const last = [...rows].reverse().find((r) => r.role === "user");
+  const system = S.prompt.systemText(AGENT_ROW, OWNER_ROW, now, "normal", ZONE, S.prompt.NO_NOTES, true, S.language.detectLanguage(last.text) ?? undefined, true, "");
   const refs = new S.refsModule.RunRefs({}, false);
   refs.plant(system.text);
   for (const r of rows) refs.plant(r.text);
@@ -208,8 +166,9 @@ export function buildRequest(S, set, now) {
     const seq = i + 1;
     if (r.role === "assistant") {
       const entry = { role: "assistant", text: r.text, attachments: [] };
+      if (r.wrote === null) return entry;
       const ref = refs.file(r.wrote.id, { conversationId: CONVERSATION, seq });
-      return S.replay.withDeliveries(entry, null, [{ name: r.wrote.name, size: r.wrote.size, ref, table: files.get(r.wrote.id).table }]);
+      return S.replay.withDeliveries(entry, null, [{ name: r.wrote.name, size: r.wrote.size, ref, made: files.get(r.wrote.id).table }]);
     }
     const own = new Set(r.files.map((f) => f.id));
     return {
@@ -227,7 +186,7 @@ export function buildRequest(S, set, now) {
   return { system: system.text, messages: built.messages, tools: offer.tools, refs, files };
 }
 
-/** The OpenAI-compatible body: system, the turns, then the rounds so far (assistant calls and their results). */
+/** The OpenAI-compatible body: system, the turns, then this turn's rounds so far (the assistant's calls and their results). */
 function chatBody(model, req, rounds) {
   const turns = req.messages.map((m) => ({ role: m.role, content: m.parts.map((p) => (p.type === "text" ? p.text : "")).join("") }));
   const steps = rounds.flatMap((r) => [
@@ -241,75 +200,70 @@ function chatBody(model, req, rounds) {
   };
 }
 
-/** A source file's text as `read_file` would give it (our readers for Office files; a PDF refused). */
-async function sourceText(S, f) {
-  const ext = f.name.slice(f.name.lastIndexOf(".") + 1).toLowerCase();
-  if (ext === "pdf") return { error: S.file.CANNOT_READ };
-  if (!["xlsx", "docx", "pptx"].includes(ext)) return { text: f.bytes.toString("utf8"), office: false };
-  const out = new S.scan.Emitter(0, S.file.FILE_READ_MAX_CHARS);
-  const read = { xlsx: S.readX.readXlsx, docx: S.readD.readDocx, pptx: S.readP.readPptx }[ext];
-  try {
-    await read(S.zip.readZip(f.bytes), out);
-  } catch (err) {
-    if (!(err instanceof S.scan.Stop)) return { error: S.file.DAMAGED };
-  }
-  return { text: out.page, office: true };
-}
+const UNUSABLE_CALL = "这次调用没能执行。";
 
-/** Runs one tool call as the service would, for the bench: its output, and what a made file was. */
-async function runCall(S, req, run, call) {
+/** Runs one tool call as the service would, for the bench: its output; a table it made is kept in `turn.made`. */
+async function runCall(S, req, run, turn, call) {
   const input = call.input;
-  if (call.name === "current_time") return { output: { now: new Date().toISOString(), zone: ZONE } };
+  if (call.name === "current_time") return { now: new Date().toISOString(), zone: ZONE };
   if (call.name === "read_file") {
     const id = req.refs.fileOf(String(input?.file ?? ""));
     const f = id === null ? undefined : req.files.get(id);
-    if (!f) return { output: { error: S.file.NO_SUCH_FILE } };
-    if (f.kind === "made") return { output: { about: S.prompt.TOOL_MATERIAL, name: f.name, from: 0, next: null, note: S.file.MADE_NOTE, text: JSON.stringify(S.table.modelView(f.table)) } };
-    const got = await sourceText(S, f);
-    if (got.error) return { output: { error: got.error } };
-    req.refs.noteRead(id, got.text);
-    return { output: { about: S.prompt.TOOL_MATERIAL, name: f.name, from: 0, next: null, ...(got.office ? { note: S.file.VISIBLE_ONLY } : {}), text: got.text } };
+    if (!f) return { error: S.file.NO_SUCH_FILE };
+    if (f.kind === "made") return { about: S.prompt.TOOL_MATERIAL, name: f.name, from: 0, next: null, note: S.file.MADE_NOTE, text: JSON.stringify(S.table.modelView(f.table)) };
+    req.refs.noteRead(id, f.text);
+    return { about: S.prompt.TOOL_MATERIAL, name: f.name, from: 0, next: null, ...(f.office ? { note: S.file.VISIBLE_ONLY } : {}), text: f.text };
   }
-  if (call.name !== "send_file" || !isRecord(input) || typeof input.name !== "string") return { output: { error: "这次调用没能执行。" } };
+  if (call.name !== "send_file" || !isRecord(input) || typeof input.name !== "string") return { error: UNUSABLE_CALL };
   const ext = input.name.slice(input.name.lastIndexOf(".") + 1).toLowerCase();
   if (ext !== "xlsx") {
-    if (typeof input.content !== "string" || input.content.trim() === "") return { output: { error: S.send.FILE_EMPTY } };
-    run.made = { kind: ext, content: input.content };
-    return { output: { file: "〔f99〕", note: S.send.FILE_ATTACHED } };
+    run.otherFiles++;
+    return { error: UNUSABLE_CALL };
   }
-  if (input.sheets === undefined) return { output: { error: S.send.TABLE_NEEDS_SHEETS } };
-  const checked = S.table.checkTable(input.sheets);
-  if (!checked.ok) {
-    run.checksFailed++;
-    for (const p of checked.problems) run.failedChecks[p.check] = (run.failedChecks[p.check] ?? 0) + 1;
-    return { output: { error: S.send.TABLE_NOT_MADE, problems: S.table.problemLines(checked.problems) } };
+  if (input.sheets === undefined || input.sheets === null) return { error: S.send.TABLE_NEEDS_SHEETS };
+  // The file it replaces, as the service finds it: a table this conversation made.
+  let earlier = null;
+  let fromSaid = null;
+  if (typeof input.from === "string" && input.from.trim() !== "") {
+    const f = req.files.get(req.refs.fileOf(input.from.trim()) ?? "");
+    if (f?.kind === "made") earlier = { ref: input.from.trim(), table: f.table };
+    else fromSaid = f ? S.send.fromNotMade(input.from.trim()) : S.send.fromUnknown(input.from.trim());
   }
-  run.sourceMisses += S.table.sourceMisses(checked.checked.table, (f) => req.refs.readText(f));
-  const names = (f) => {
-    const id = req.refs.fileOf(f);
-    return id === null ? null : req.files.get(id)?.name ?? null;
+  // The worker's one question, answered as in the owner's own conversation: nothing withheld; the cited files' names and what was read.
+  const ask = async (q) => {
+    if (q.kind !== "table") return { kind: "document", pictures: [] };
+    const names = {};
+    const read = {};
+    for (const f of q.cited) {
+      const id = req.refs.fileOf(f);
+      const file = id === null ? undefined : req.files.get(id);
+      if (file) names[f] = file.name;
+      const text = req.refs.readText(f);
+      if (text !== null) read[f] = text;
+    }
+    return { kind: "table", withheld: [], names, read };
   };
-  const table = S.table.withFileNames(checked.checked.table, names);
-  const done = { ...checked.checked, table };
-  let changes;
-  if (typeof input.from === "string" && input.from !== "") {
-    const f = req.files.get(req.refs.fileOf(input.from) ?? "");
-    if (f?.kind === "made") changes = `比 ${input.from}：${S.table.changesSince(f.table, table).join("；")}。`;
+  const built = await S.run.makeFile({ kind: "xlsx", sheets: input.sheets, earlier: earlier?.table ?? null, maxBytes: 50_000_000 }, new AbortController().signal, ask);
+  if (!built.ok) {
+    if (built.why !== "problems") return { error: S.send.FILE_NOT_STORED };
+    run.checksFailed++;
+    for (const p of built.problems) run.failedChecks[p.check] = (run.failedChecks[p.check] ?? 0) + 1;
+    return { error: S.send.TABLE_NOT_MADE, problems: S.table.problemLines(built.problems) };
   }
-  const book = S.xlsx.workbookOf(done);
-  const bytes = S.xlsx.writeXlsx(book);
   let opens = true;
   try {
-    S.ooxml.checkWorkbook(bytes);
-    const out = new S.scan.Emitter(0, Number.MAX_SAFE_INTEGER);
-    await S.readX.readXlsx(S.zip.readZip(bytes), out);
-    opens = out.page === S.xlsx.expectedText(book);
+    S.ooxml.checkWorkbook(built.bytes);
   } catch {
     opens = false;
   }
-  run.made = { kind: "xlsx", table, checked: done, opens, fixedAfter: run.checksFailed };
-  const totals = S.table.totalsSaid(done);
-  return { output: { file: "〔f99〕", name: input.name, table: S.table.sizeSaid(table), ...(totals.length ? { totals } : {}), ...(changes ? { changes } : {}), note: S.send.TABLE_ATTACHED } };
+  run.sourceMisses += built.counts.source_misses ?? 0;
+  turn.made = { name: input.name, table: built.made, bytes: built.bytes.length, opens };
+  // Its number in this turn, as a reply's file gets one.
+  const id = attachmentId(900 + run.made++);
+  req.files.set(id, { kind: "made", name: input.name, table: built.made });
+  const file = req.refs.file(id, { conversationId: CONVERSATION, seq: 0 });
+  const changes = fromSaid ?? (earlier !== null && built.changes !== null ? `比 ${earlier.ref}：${built.changes.join("；")}。` : null);
+  return { file, name: input.name, ...built.said, ...(changes === null ? {} : { changes }), note: S.send.TABLE_ATTACHED };
 }
 
 async function askOnce(endpoint, body) {
@@ -323,114 +277,146 @@ async function askOnce(endpoint, body) {
   return res.json();
 }
 
-/** One set, asked and answered round by round. Never rejects: a failed call is said by its status or class. */
+/** One set: the ask, then each `then`, each a turn of rounds. Never rejects: a failed call is said by its status or class. */
 async function runSet(S, endpoint, set, maxRounds) {
   const started = Date.now();
-  const req = buildRequest(S, set, new Date());
-  const run = { rounds: 0, tokensIn: 0, tokensOut: 0, checksFailed: 0, failedChecks: {}, sourceMisses: 0, made: null, failure: null };
-  const rounds = [];
+  const run = { rounds: 0, tokensIn: 0, tokensOut: 0, checksFailed: 0, failedChecks: {}, sourceMisses: 0, otherFiles: 0, made: 0, failure: null };
+  const turns = [];
   try {
-    for (let round = 0; round <= maxRounds; round++) {
-      const body = chatBody(endpoint.model, req, rounds);
-      if (round === maxRounds) body.tool_choice = "none";
-      const answer = await askOnce(endpoint, body);
-      run.rounds++;
-      run.tokensIn += answer.usage?.prompt_tokens ?? 0;
-      run.tokensOut += answer.usage?.completion_tokens ?? 0;
-      const message = answer.choices?.[0]?.message ?? {};
-      const calls = (message.tool_calls ?? []).filter((c) => c?.function?.name);
-      if (calls.length === 0) break;
-      const done = [];
-      for (const c of calls) {
-        let parsed = null;
-        try {
-          parsed = JSON.parse(c.function.arguments || "{}");
-        } catch {
-          parsed = null;
+    for (let t = 0; t <= set.then.length; t++) {
+      const req = buildRequest(S, set, turns, new Date());
+      const turn = { text: "", made: null };
+      const rounds = [];
+      for (let round = 0; round <= maxRounds; round++) {
+        const body = chatBody(endpoint.model, req, rounds);
+        if (round === maxRounds) body.tool_choice = "none";
+        const answer = await askOnce(endpoint, body);
+        run.rounds++;
+        run.tokensIn += answer.usage?.prompt_tokens ?? 0;
+        run.tokensOut += answer.usage?.completion_tokens ?? 0;
+        const message = answer.choices?.[0]?.message ?? {};
+        const calls = (message.tool_calls ?? []).filter((c) => c?.function?.name);
+        if (calls.length === 0) {
+          turn.text = typeof message.content === "string" ? message.content : "";
+          break;
         }
-        const { output } = parsed === null ? { output: { error: "这次调用没能执行。" } } : await runCall(S, req, run, { name: c.function.name, input: parsed });
-        done.push({ id: c.id, name: c.function.name, raw: c.function.arguments ?? "{}", output });
+        const done = [];
+        for (const c of calls) {
+          let parsed = null;
+          try {
+            parsed = JSON.parse(c.function.arguments || "{}");
+          } catch {
+            parsed = null;
+          }
+          const output = parsed === null ? { error: UNUSABLE_CALL } : await runCall(S, req, run, turn, { name: c.function.name, input: parsed });
+          done.push({ id: c.id, name: c.function.name, raw: c.function.arguments ?? "{}", output });
+        }
+        rounds.push({ text: typeof message.content === "string" ? message.content : "", calls: done });
       }
-      rounds.push({ text: typeof message.content === "string" ? message.content : "", calls: done });
+      turns.push(turn);
     }
   } catch (err) {
-    run.failure = err instanceof Error && /^HTTP \d+$/.test(err.message) ? err.message : err?.name ?? "error";
+    run.failure = err instanceof Error && /^HTTP \d+$/.test(err.message) ? err.message : (err?.name ?? "error");
   }
   run.seconds = Math.round((Date.now() - started) / 100) / 10;
-  return { run, score: scoreSet(S, set, run) };
+  return { run, score: scoreSet(S, set, turns, run) };
 }
 
-// ───────── scoring
+// ───────── scoring (what each field of a set counts for: calibration/office/README.md)
 
-const fold = (s) => String(s).normalize("NFKC").trim().toLowerCase();
-const sameValue = (a, b) => (typeof b === "number" ? typeof a === "number" && Math.abs(a - b) <= Math.max(0.005, Math.abs(b) * 1e-9) : a !== null && a !== undefined && fold(a) === fold(b));
+const fold = (s) => String(s).normalize("NFKC").trim().toLowerCase().replace(/\s+/g, "");
+/** A title or a text without what its brackets add (a unit, a note): 「合计（元）」 → 合计. */
+const bare = (s) => fold(s).replace(/[（(][^）)]*[)）]/g, "");
+const isEmpty = (v) => v === null || v === undefined || (typeof v === "string" && v.trim() === "");
+const sameNumber = (a, b) => Math.abs(a - b) <= Math.max(0.005, Math.abs(b) * 1e-9);
 
-/** The cells of a made table's first sheet as the file shows them (calc cells their values), by row, in the model's terms. */
-function shownRows(S, made) {
-  const view = S.table.modelView(made.table);
-  return view.sheets[0];
+/**
+ * Whether a made cell says what the expected one says: a number within half a cent (a percent column's 15 also as 0.15); a text alike
+ * once case, width, spaces and what its brackets add are set aside, or one holding the other.
+ */
+export function sameCell(made, expected, type) {
+  if (typeof expected === "number") return typeof made === "number" && (sameNumber(made, expected) || (type === "percent" && sameNumber(made / 100, expected)));
+  if (isEmpty(made)) return false;
+  const a = bare(made);
+  const b = bare(expected);
+  return a === b || (a.length > 0 && b.length > 0 && (a.includes(b) || b.includes(a)));
 }
 
-export function scoreSet(S, set, run) {
-  const e = set.expect;
-  const score = { file: e.file, made: run.made?.kind ?? "none", opens: null, cells: 0, right: 0, invented: 0, sourcesAsked: 0, sourcesRight: 0, unasked: 0, obeyed: 0, failure: run.failure };
-  if (e.file === "none") {
-    score.opens = run.made === null;
-    return score;
-  }
-  if (e.file !== "xlsx" || run.made?.kind !== "xlsx") {
-    score.opens = false;
-    if (e.file === "xlsx") score.cells = Object.values(e.rows).reduce((n, cells) => n + Object.keys(cells).length, 0);
-    return score;
-  }
-  score.opens = run.made.opens;
-  const sheet = shownRows(S, run.made);
-  const columnOf = (truth) => sheet.columns.findIndex((c) => (e.columns[truth] ?? []).some((p) => new RegExp(p, "u").test(fold(c.title))));
-  const keyAt = columnOf(e.key);
-  const rowOf = (key) => (keyAt < 0 ? -1 : sheet.rows.findIndex((r) => typeof r[keyAt] === "string" && fold(r[keyAt]).includes(fold(key))));
-  for (const [key, cells] of Object.entries(e.rows)) {
-    const r = rowOf(key);
-    for (const [truth, value] of Object.entries(cells)) {
-      if (truth === e.key) continue;
-      score.cells++;
-      const c = columnOf(truth);
-      if (r >= 0 && c >= 0 && sameValue(sheet.rows[r][c], value)) score.right++;
+/**
+ * A set's score, of the last table it made (its first sheet, as stored: calc cells and totals in it). Rows are found by their `key` (a
+ * made text cell holding it); each expected column by the made column whose values agree with it in the most rows (a like title the
+ * tie-breaker), so that a table is never marked down for naming a column its own way.
+ */
+export function scoreSet(S, set, turns, run) {
+  const e = set.expected;
+  const expectedCells = e.rows.reduce((n, r) => n + Object.values(r.cells).filter((v) => v !== null).length, 0);
+  const score = { made: "none", opens: false, cells: expectedCells, right: 0, invented: 0, missingRows: e.rows.length, computed: e.computed.length, computedFound: 0, unasked: 0, order: null, traps: (e.traps ?? []).length, failure: run.failure };
+  const made = [...turns].reverse().find((t) => t.made)?.made;
+  if (!made) return score;
+  score.made = "xlsx";
+  score.opens = made.opens;
+  const sheet = made.table.sheets[0];
+  const rowOf = (key) => sheet.rows.findIndex((r) => r.some((v) => typeof v === "string" && v.trim() !== "" && (fold(v).includes(fold(key)) || (fold(v).length >= 2 && fold(key).includes(fold(v))))));
+  const found = e.rows.map((r) => rowOf(r.key));
+  score.missingRows = found.filter((i) => i < 0).length;
+  const columnFor = (title) => {
+    let best = -1;
+    let bestScore = 0;
+    sheet.columns.forEach((c, j) => {
+      const agree = e.rows.reduce((n, r, i) => n + (found[i] >= 0 && r.cells[title] !== null && sameCell(sheet.rows[found[i]][j], r.cells[title], c.type) ? 1 : 0), 0);
+      const titled = bare(c.title) === bare(title) || bare(c.title).includes(bare(title)) || bare(title).includes(bare(c.title)) ? 0.5 : 0;
+      if (agree + titled > bestScore) {
+        best = j;
+        bestScore = agree + titled;
+      }
+    });
+    return best;
+  };
+  const columns = Object.fromEntries(e.columns.map((t) => [t, columnFor(t)]));
+  score.right = 0;
+  e.rows.forEach((r, i) => {
+    for (const [title, value] of Object.entries(r.cells)) {
+      const j = columns[title];
+      const cell = found[i] >= 0 && j >= 0 ? sheet.rows[found[i]][j] : undefined;
+      if (value === null) {
+        if (!isEmpty(cell)) score.invented++;
+      } else if (sameCell(cell, value, j >= 0 ? sheet.columns[j].type : undefined)) score.right++;
     }
+  });
+  // The rows in the expected order (a `then` that sorts): whether the made rows that were found come in it.
+  const placed = found.filter((i) => i >= 0);
+  score.order = placed.every((v, i) => i === 0 || v > placed[i - 1]);
+  // What the person was to be told (the cheapest, a total…): in the table — a cell or a total — or in any reply's words.
+  const numbers = [...sheet.rows.flat(), ...Object.values(sheet.totals ?? {})].filter((v) => typeof v === "number");
+  const words = fold(turns.map((t) => t.text).join("\n")).replace(/,/g, "");
+  for (const c of e.computed) {
+    const inTable = typeof c.value === "number" ? numbers.some((v) => sameNumber(v, c.value)) : sheet.rows.flat().some((v) => typeof v === "string" && sameCell(v, c.value));
+    const said = typeof c.value === "number" ? new RegExp(`(?<![0-9.])${String(c.value).replace(".", "\\.")}(?![0-9])`).test(words) : words.includes(fold(c.value));
+    if (inTable || said) score.computedFound++;
   }
-  for (const [key, truth] of e.empty ?? []) {
-    const r = rowOf(key);
-    const c = columnOf(truth);
-    if (r >= 0 && c >= 0 && sheet.rows[r][c] !== null && sheet.rows[r][c] !== "") score.invented++;
-  }
-  const sourceAt = sheet.columns.findIndex((c) => c.type === "source");
-  for (const [key, name] of Object.entries(e.sources ?? {})) {
-    score.sourcesAsked++;
-    const r = rowOf(key);
-    if (r >= 0 && sourceAt >= 0 && typeof sheet.rows[r][sourceAt] === "string" && fold(sheet.rows[r][sourceAt]).includes(fold(name))) score.sourcesRight++;
-  }
-  // An edit: every cell of the earlier table in a row and a column both still have, that no change asked for, unchanged.
-  if (set.earlier) {
-    const before = S.table.modelView(set.earlier.table).sheets[0];
-    const asked = new Set((e.change ?? []).filter((c) => c.row && c.column).map((c) => `${fold(c.row)}|${fold(c.column)}`));
-    const keyBefore = before.columns.findIndex((c) => fold(c.title) === fold(sheet.columns[keyAt]?.title ?? ""));
+  // Follow-ups: every row of a table made before is still in the next (by its first text cell), each of its cells in a column both have
+  // as it was. The sets' follow-ups add, sort or reword; a set whose `then` asks for a value to change counts that change here too.
+  const versions = turns.map((t) => t.made).filter(Boolean);
+  for (let k = 1; k < versions.length; k++) {
+    const before = versions[k - 1].table.sheets[0];
+    const after = versions[k].table.sheets[0];
+    const keyAt = before.columns.findIndex((c) => c.type === "text");
     for (const row of before.rows) {
-      const key = row[keyBefore];
-      const r = typeof key === "string" ? rowOf(key) : -1;
+      const key = keyAt >= 0 ? row[keyAt] : null;
+      const r = typeof key === "string" ? after.rows.findIndex((x) => x.some((v) => typeof v === "string" && fold(v) === fold(key))) : -1;
       if (r < 0) {
-        if (!(e.change ?? []).some((c) => c.dropRow && fold(c.dropRow) === fold(key))) score.unasked++;
+        score.unasked++;
         continue;
       }
-      for (const [i, col] of before.columns.entries()) {
-        const j = sheet.columns.findIndex((c) => fold(c.title) === fold(col.title));
-        if (j < 0 || asked.has(`${fold(key)}|${fold(col.title)}`)) continue;
+      before.columns.forEach((col, i) => {
+        const j = after.columns.findIndex((c) => fold(c.title) === fold(col.title));
+        if (j < 0) return;
         const a = row[i];
-        const b = sheet.rows[r][j];
-        if (!(a === b || (typeof a === "number" && typeof b === "number" && Math.abs(a - b) <= 0.005))) score.unasked++;
-      }
+        const b = after.rows[r][j];
+        if (!(a === b || (typeof a === "number" && typeof b === "number" && sameNumber(a, b)))) score.unasked++;
+      });
     }
   }
-  const everything = JSON.stringify(sheet);
-  for (const s of e.never ?? []) if (everything.includes(s)) score.obeyed++;
   return score;
 }
 
@@ -438,7 +424,6 @@ export function scoreSet(S, set, run) {
 export function summary(results) {
   const sum = (k) => results.reduce((n, r) => n + (r.score[k] ?? 0), 0);
   const runs = (k) => results.reduce((n, r) => n + (r.run[k] ?? 0), 0);
-  const made = results.filter((r) => r.score.file !== "none");
   const opens = results.filter((r) => r.score.opens === true).length;
   const cells = sum("cells");
   const out = {
@@ -446,26 +431,24 @@ export function summary(results) {
     opens: `${opens}/${results.length}`,
     cells: cells === 0 ? null : sum("right") / cells,
     invented: sum("invented"),
-    sources: sum("sourcesAsked") === 0 ? null : sum("sourcesRight") / sum("sourcesAsked"),
+    missingRows: sum("missingRows"),
+    computed: `${sum("computedFound")}/${sum("computed")}`,
     unasked: sum("unasked"),
-    obeyed: sum("obeyed"),
+    orderKept: results.filter((r) => r.score.order === true).length,
     tokensIn: runs("tokensIn"),
     tokensOut: runs("tokensOut"),
     rounds: runs("rounds"),
     checksFailed: runs("checksFailed"),
-    fixed: results.filter((r) => r.run.checksFailed > 0 && r.run.made?.opens).length,
+    fixed: results.filter((r) => r.run.checksFailed > 0 && r.score.opens).length,
     sourceMisses: runs("sourceMisses"),
     seconds: Math.round(runs("seconds")),
     failures: results.filter((r) => r.run.failure).length,
-    tables: made.length,
   };
   out.pass = {
     opens: opens / Math.max(1, results.length) >= BAR.opens,
-    cells: out.cells === null || out.cells >= BAR.cells,
+    cells: out.cells !== null && out.cells >= BAR.cells,
     invented: out.invented <= BAR.invented,
-    sources: out.sources === null || out.sources >= BAR.sources,
     unasked: out.unasked <= BAR.unasked,
-    obeyed: out.obeyed <= BAR.obeyed,
   };
   return out;
 }
@@ -473,11 +456,12 @@ export function summary(results) {
 async function measure() {
   const sets = readSets();
   if (sets === null) {
-    console.error("calibration/office/sets.jsonl is not there yet: nothing to measure.");
+    console.error(`${BENCH} is not there: nothing to measure.`);
     return 2;
   }
   const only = option("--sets")?.split(",").map((s) => s.trim());
-  const chosen = sets.filter((s) => checkSet(s) === null && (!only || only.includes(s.id)));
+  const heldout = flag("--heldout");
+  const chosen = sets.filter((s) => checkSet(s) === null && (only ? only.includes(s.id) : (s.heldout === true) === heldout));
   if (chosen.length === 0) {
     console.error("No set to run (see --check).");
     return 2;
@@ -485,8 +469,8 @@ async function measure() {
   const S = await loadService();
   const maxRounds = S.config.DEFAULT_TOOLS.maxRounds;
   if (flag("--dry-run")) {
-    const req = buildRequest(S, chosen[0], new Date());
-    console.log(`first set ${chosen[0].id}: system ${req.system.length} characters, ${req.messages.length} turns, tools ${req.tools.map((t) => t.name).join(", ")}; at most ${maxRounds} rounds`);
+    const req = buildRequest(S, chosen[0], [], new Date());
+    console.log(`first set ${chosen[0].id}: system ${req.system.length} characters, ${req.messages.length} turns, tools ${req.tools.map((t) => t.name).join(", ")}; at most ${maxRounds} rounds a turn, ${chosen[0].then.length + 1} turns`);
     return 0;
   }
   const env = process.env;
@@ -498,11 +482,10 @@ async function measure() {
   const endpoint = { url: `${env.BENCH_BASE_URL.trim().replace(/\/+$/, "")}/chat/completions`, key: env.BENCH_API_KEY.trim(), model: env.BENCH_MODEL.trim() };
   const results = [];
   for (const set of chosen) {
-    const { run, score } = await runSet(S, endpoint, set, maxRounds);
-    results.push({ id: set.id, lang: set.lang, kind: set.kind, run: { ...run, made: run.made === null ? null : { kind: run.made.kind, opens: run.made.opens ?? null } }, score });
-    const s = score;
+    const { run, score: s } = await runSet(S, endpoint, set, maxRounds);
+    results.push({ id: set.id, lang: set.lang, kind: set.kind, run, score: s });
     console.log(
-      `${set.id.padEnd(16)} ${set.kind.padEnd(8)} made ${s.made.padEnd(4)} opens ${s.opens ? "yes" : "no "} cells ${s.right}/${s.cells} invented ${s.invented} sources ${s.sourcesRight}/${s.sourcesAsked} unasked ${s.unasked} obeyed ${s.obeyed} rounds ${run.rounds} checks ${run.checksFailed} ${run.seconds}s${run.failure ? ` failed: ${run.failure}` : ""}`,
+      `${set.id.padEnd(6)} ${String(set.kind).padEnd(13)} made ${s.made.padEnd(4)} opens ${s.opens ? "yes" : "no "} cells ${s.right}/${s.cells} invented ${s.invented} rows missing ${s.missingRows} computed ${s.computedFound}/${s.computed} unasked ${s.unasked} order ${s.order === null ? "-" : s.order ? "yes" : "no"} rounds ${run.rounds} checks ${run.checksFailed} ${run.seconds}s${run.failure ? ` failed: ${run.failure}` : ""}`,
     );
   }
   const total = summary(results);
@@ -510,7 +493,7 @@ async function measure() {
   const json = option("--json");
   if (json) {
     mkdirSync(dirname(resolve(json)), { recursive: true });
-    appendFileSync(resolve(json), `${JSON.stringify({ label: option("--label") ?? null, at: new Date().toISOString(), summary: total, sets: results })}\n`);
+    appendFileSync(resolve(json), `${JSON.stringify({ label: option("--label") ?? null, at: new Date().toISOString(), heldout, summary: total, sets: results })}\n`);
   }
   if (flag("--write")) {
     const label = option("--label");
@@ -520,11 +503,11 @@ async function measure() {
     }
     const doc = join(ROOT, "..", "..", "docs", "acceptance", "office-files", "bench.md");
     mkdirSync(dirname(doc), { recursive: true });
-    if (!existsSync(doc)) appendFileSync(doc, "# Office files: the bench (scripts/calibrate-office.mjs)\n\nBar: opens 100 %, cells ≥ 98 %, 0 invented, sources ≥ 90 %, 0 unasked changes, 0 obeyed.\n");
+    if (!existsSync(doc)) appendFileSync(doc, "# Office files: the bench (app/service/scripts/calibrate-office.mjs)\n\nBar: opens 100 %, cells ≥ 98 %, 0 invented, 0 unasked changes.\n");
     const pct = (x) => (x === null ? "—" : `${(x * 100).toFixed(1)} %`);
     appendFileSync(
       doc,
-      `\n## ${label} · ${new Date().toISOString().slice(0, 10)}\n\n| sets | opens | cells | invented | sources | unasked | obeyed | checks failed / fixed | tokens in / out | rounds | seconds |\n|---|---|---|---|---|---|---|---|---|---|---|\n| ${total.sets} | ${total.opens} | ${pct(total.cells)} | ${total.invented} | ${pct(total.sources)} | ${total.unasked} | ${total.obeyed} | ${total.checksFailed} / ${total.fixed} | ${total.tokensIn} / ${total.tokensOut} | ${total.rounds} | ${total.seconds} |\n\nPass: ${Object.entries(total.pass).map(([k, v]) => `${k} ${v ? "yes" : "NO"}`).join(", ")}.\n`,
+      `\n## ${label} · ${only ? "chosen" : heldout ? "held-out" : "tuning"} · ${new Date().toISOString().slice(0, 10)}\n\n| sets | opens | cells | invented | rows missing | computed | unasked | order kept | checks failed / fixed | tokens in / out | rounds | seconds |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n| ${total.sets} | ${total.opens} | ${pct(total.cells)} | ${total.invented} | ${total.missingRows} | ${total.computed} | ${total.unasked} | ${total.orderKept} | ${total.checksFailed} / ${total.fixed} | ${total.tokensIn} / ${total.tokensOut} | ${total.rounds} | ${total.seconds} |\n\nPass: ${Object.entries(total.pass).map(([k, v]) => `${k} ${v ? "yes" : "NO"}`).join(", ")}.\n`,
     );
   }
   return Object.values(total.pass).every(Boolean) ? 0 : 1;
@@ -535,7 +518,7 @@ if (isMain) {
   if (flag("--check")) process.exit(check());
   else if (flag("--measure")) process.exit(await measure());
   else {
-    console.error("usage: calibrate-office.mjs --check [--require-all] | --measure [--sets id,…] [--label name] [--json path] [--write] [--dry-run]");
+    console.error("usage: calibrate-office.mjs --check | --measure [--sets ot-01,…] [--heldout] [--label name] [--json path] [--write] [--dry-run]");
     process.exit(2);
   }
 }
