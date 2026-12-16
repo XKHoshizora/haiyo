@@ -5089,7 +5089,7 @@ export class DbAgentPort implements AgentPort {
       const input = choiceInput.safeParse(call.input);
       if (!input.success) return { output: { error: "问题限 1 到 40 字，选项 2 到 4 个且不重复，每个 1 到 12 字。只用单行纯文字，不带链接、账号或引用。" } };
       flags.choice = { ...input.data, ...flags.tools.source };
-      return { output: { state: "offered", note: "选项将显示在最后的回复下方，请继续回复。" } };
+      return { output: { state: "offered", note: "卡片已经带上了这个问题和选项，会显示在这条回复的下方。最后的话不用再问一遍，也不用解释可以点。" } };
     }
     if (call.name === SEND_FILE) {
       if (flags.errand !== null || flags.friend !== undefined) return Promise.resolve({ output: { error: UNUSABLE } });
