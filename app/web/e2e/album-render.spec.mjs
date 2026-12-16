@@ -156,7 +156,8 @@ test("albums stored as step 0 reads them are drawn at 360, 402 and on a desktop:
   await opener.click({ button: "right" });
   const menu = desk.getByRole("menu", { name: "消息操作" });
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole("menuitem")).toHaveText(["回复", `下载 ${s.A.files[0].name}`, `下载 ${s.A.files[1].name}`]);
+  // (Ann's album, read by Bo: someone else's message ends its menu with 举报, migration 150.)
+  await expect(menu.getByRole("menuitem")).toHaveText(["回复", `下载 ${s.A.files[0].name}`, `下载 ${s.A.files[1].name}`, "举报"]);
   await desk.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
   // A search by C's second PDF: the hit names that file first, then how many files, then the caption.
