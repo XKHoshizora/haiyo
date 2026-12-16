@@ -119,6 +119,7 @@ async function ask(gateway, request, wait) {
     try {
       let text = "";
       for await (const event of gateway.stream(request)) {
+        if (event.type === "replay_lowered") return null;
         if (event.type === "text") text += event.delta;
         if (event.type === "finish") return { text, finish: event };
       }

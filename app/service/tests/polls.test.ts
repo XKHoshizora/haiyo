@@ -436,6 +436,7 @@ it("an invalid choice cannot stand as a success even if the correction fails", a
 
 it("replays only the maker's posted card in a group with the original local deadline and a dated tally", async () => {
   const { guest, owner, room } = await prepare();
+  await db.query("insert into accounts (principal_id,time_zone) values ($1,'Asia/Tokyo') on conflict (principal_id) do update set time_zone=excluded.time_zone", [guest.id]);
   const seq = await say(guest, room);
   const poll = { ...input, mode: "signup", closes_at: new Date(Date.now() + 86_400_000).toISOString().slice(0, 16) };
   gateway.callTools([{ name: "current_time", input: {} }]).callTools([{ name: "start_poll", input: poll }], { text: "一起选" });

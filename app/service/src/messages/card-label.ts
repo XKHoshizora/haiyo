@@ -27,5 +27,5 @@ export function pollTime(value: string) {
   const parts = /^(\d{4}-\d{2}-\d{2})[ T](\d\d?:\d\d)$/.exec(value);
   const date = calendarDate(parts?.[1]);
   const time = clockTime(parts?.[2]);
-  return date && time ? { ...date, time } : null;
+  return date && time ? { ...date, time, wallMs: Date.parse(`${parts![1]}T${time}:00Z`) } : null;
 }

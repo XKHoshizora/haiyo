@@ -1031,9 +1031,11 @@ async function loadPage(
     // An earlier reply with visible text or a picture it drew, in a run that replays: its calls (harness design §3),
     // and an acknowledgement marked as one, so that it heads its answer's turn after the results (runtime/context.ts).
     const posted = choice && choice.agent === run.agentId && Number(choice.seq) === seq && seq > from && r.placed
+      && (choice.card.closesAt === undefined || Date.parse(choice.card.closesAt) === choice.closes.getTime())
       && choice.card.sourceSeq > (run.group?.after ?? 0) ? { ...choice.card, seq } : undefined;
     // Do not trust a group body to contain only the posted card. No other trace may reach even a receipt.
-    const scope = !group || (posted && toolCallsOf(r.tool_calls)?.every(c => isCard(c.name))) ? run.replay : undefined;
+    const trace = posted && run.replay ? toolCallsOf(r.tool_calls) : null;
+    const scope = !group || trace?.every(c => isCard(c.name)) ? run.replay : undefined;
     const mine = role === "assistant" ? (r.attachments ?? []) : [];
     const picture = mine.find((a) => a.inline === true);
     const drawing = picture !== undefined && drawnFor.has(picture.id) && scope?.tools.has(GENERATE_IMAGE) === true && toolCallsOf(r.tool_calls)?.some((c) => c.name === GENERATE_IMAGE) === true;
@@ -1135,9 +1137,9 @@ async function loadPage(
     if (role === "user" && !picked) loadedOne.personSaid = r.text ?? "";
     if (choice && Number(choice.seq) === seq) {
       const fact = cardFactOf(choice, stamp);
-      // Sort the state just after the reply whose call it updates. Otherwise keep the old input order.
-      const replayed = loadedOne.entry.replay?.some(round => round.cardSeq === seq) === true;
-      return [loadedOne, { ...loadedOne, pollFact: !!choice.poll, entry: fact, build: () => fact, excerpt: false, ask: false, drawing: false, reply: replayed, speaker: null, placed: false, hidden: null, quote: null, calls: [] }];
+      // Keep the state immediately after a possible replay. File references can match only on the numbered pass.
+      const paired = facts !== null && trace?.some(c => isCard(c.name) && c.outcome === "ok" && c.input && scope?.tools.has(c.name)) === true;
+      return [loadedOne, { ...loadedOne, pollFact: !!choice.poll, entry: fact, build: () => fact, excerpt: false, ask: false, drawing: false, reply: paired, speaker: null, placed: false, hidden: null, quote: null, calls: [] }];
     }
     // An answer a timer made (agents/timers): the fact it was made from goes before it, in the system's voice, as a greeting's turn does
     // below — the owner asked for this on that day and the time had come, never as if the owner had just written. Once a run: with its
@@ -1273,14 +1275,16 @@ function exchanges(ordered: readonly Loaded[], run: ContextRun, polls: readonly 
       pairs++;
     }
   } else {
+    // A replay's dated input still belongs to the preceding answer when restoring an exchange above a summary.
+    const partOfReply = (l: Loaded) => l.entry.role === "assistant" || (l.reply && l.entry.cardFact !== undefined);
     let i = newest - 1;
     while (i >= 0 && units.length < 3) {
-      while (i >= 0 && ordered[i]!.entry.role === "user") i--;
+      while (i >= 0 && !partOfReply(ordered[i]!)) i--;
       const end = i;
-      while (i >= 0 && ordered[i]!.entry.role === "assistant") i--;
+      while (i >= 0 && partOfReply(ordered[i]!)) i--;
       if (i < 0 || ordered[i]!.entry.created) break;
       const last = i;
-      while (i >= 0 && ordered[i]!.entry.role === "user") i--;
+      while (i >= 0 && !partOfReply(ordered[i]!)) i--;
       if (ordered.slice(last + 1, end + 1).some((l) => l.placed)) units.push(Array.from({ length: end - i }, (_, n) => i + n + 1));
     }
   }
