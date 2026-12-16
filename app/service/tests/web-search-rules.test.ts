@@ -5,7 +5,7 @@ import { createAgentPort, type DbAgentPort } from "../src/agents/port-impl.ts";
 import { FINAL_LINES } from "../src/agents/runtime/loop.ts";
 import { NO_WEB_HERE, WEB_RULES } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
-import { budgetReachedWith, triggerFromAgent } from "../src/agents/runs.ts";
+import { budgetReachedWith, stopRun, triggerFromAgent } from "../src/agents/runs.ts";
 import { lockAgent, type AgentRow } from "../src/agents/store.ts";
 import { createToolbox, SEARCH_WEB } from "../src/agents/tools/index.ts";
 import type { WebEngine, WebResult, WebSearchError } from "../src/agents/tools/web/engine.ts";
@@ -423,6 +423,32 @@ describe("a provider model's reply pays for its searches from the owner's points
     expect(await worker.runOnce()).toBe(true);
     expect(engine.queries).toEqual([]);
     const run = await lastRun(agent.id);
+    expect([run.web_searches, run.web_micro]).toEqual([0, "0"]);
+    expect((await recordOf(run.id))?.web_searches ?? 0).toBe(0);
+    expect(await freeUsed(owner.id)).toBe(0n);
+    expect(gateway.pending()).toBe(0);
+  });
+
+  it("Stop pressed after the round that asked for a search and before its pre-hold: the search is refused, nothing counted or charged, the reply ends stopped", async () => {
+    const gateway = scriptedGateway();
+    const engine = fakeEngine();
+    const { port, worker } = webWorker(gateway, engine);
+    const { owner, agent, own } = await owned("pvs", "provider");
+    await say(owner, own, "天气？");
+    // The stop route's own two steps (run-routes.ts): its transaction keeps the stop in the run's row (`stopRun`: `stop_asked`, the run
+    // still `running`, nothing `interrupted`), then this process's attempt is told. Both land between the tool's abort check and the hold.
+    const seam = port as unknown as { holdSearch(run: { id: string }, spent?: unknown): Promise<unknown> };
+    const hold = seam.holdSearch.bind(port);
+    seam.holdSearch = async (run, spent) => {
+      await db.tx((t) => stopRun(t, owner.id, own, run.id, app.deps.config));
+      port.stopAsked(run.id);
+      return hold(run, spent);
+    };
+    gateway.callTools([{ name: SEARCH_WEB, input: { query: QUERY } }]);
+    expect(await worker.runOnce()).toBe(true);
+    expect(engine.queries).toEqual([]);
+    const run = await lastRun(agent.id);
+    expect(run.status).toBe("stopped");
     expect([run.web_searches, run.web_micro]).toEqual([0, "0"]);
     expect((await recordOf(run.id))?.web_searches ?? 0).toBe(0);
     expect(await freeUsed(owner.id)).toBe(0n);

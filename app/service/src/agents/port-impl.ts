@@ -5013,9 +5013,10 @@ export class DbAgentPort implements AgentPort {
             threadSearchesPerSide: config.errands.threadSearchesPerSide,
           });
         }
-        // A reply already marked to end unposted (its owner's stop or word, a change of audience, a halt) buys no search, whatever it
-        // serves: its words are never posted, so its owner would pay for a search nobody reads. (An errand's was refused above.)
-        if (state.interrupted !== null) throw new RunNotRunning(run.id, "interrupted");
+        // A reply already marked to end unposted (its owner's word, a change of audience, a halt) or whose owner pressed Stop (kept in
+        // its row by the stop route under this same lock, before this attempt hears of it) buys no search, whatever it serves: its
+        // words are never posted, so its owner would pay for a search nobody reads. (An errand's was refused above.)
+        if (state.interrupted !== null || state.stop_asked) throw new RunNotRunning(run.id, "interrupted");
         // (What its calls have cost so far, at the price `begin` resolved; the pre-hold prices it as the reply was admitted, as `extend`.)
         const sofar = spent === undefined ? {} : { spent: { price: money.price, ...spent } };
         // Admission already resolved this turn's cause into its lane. A proactive turn belongs to

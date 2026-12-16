@@ -8725,7 +8725,8 @@ conversation row, its Agent's and its own (`lockRun`), then the owner's account,
 row every pre-hold shares, never held while an account is waited for):
 1. the run must be admitted by this code (`money_rule` 1): on a site model, or on a provider's model — whose model costs
    nothing and which carries no class; else refused; and not already marked to end unposted (`interrupted`: its owner's stop
-   or word, a change of audience, a halt): its words are never posted, so it buys no search, whatever it serves;
+   or word, a change of audience, a halt) and not stopped by its owner (`stop_asked`): its words are never posted, so it buys no
+   search, whatever it serves;
 2. the money, each bound its own words and metric: the model part of the reply so far at its bound (a site model's hold,
    less the room kept on `AB` for a last call and less its searches; none for a provider's model) with what its searches
    are charged so far and this one's price within `TOOLS.maxPoints`; no budget of its lane reached — the chain budget,
