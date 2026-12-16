@@ -311,7 +311,7 @@ function NodeNeeded({ handedOut }) {
   return (
     <p className="muted">
       {CONNECT_COPY.needs}
-      <a href={NODE_DOWNLOAD} target="_blank" rel="noreferrer">
+      <a className="text-link" href={NODE_DOWNLOAD} target="_blank" rel="noreferrer">
         {CONNECT_COPY.getNode}
       </a>
       {handedOut ? `。${CONNECT_COPY.elsewhere}` : "。"}

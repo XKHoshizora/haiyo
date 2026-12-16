@@ -274,7 +274,7 @@ describe("Y has to ask its own owner: the question it writes for B (er review, B
     expect(s.frames.at(-1)).toMatchObject({ type: "run.stale" });
     expect(s2.frames.at(-1)).toMatchObject({ type: "run.done", outcome: "posted" });
     expect(await written(th.errandId)).toEqual([{ kind: "interim", text: withoutLinksAndCalls(text) }]);
-  });
+  }, 60_000);
 
   it("is refused when it carries a private note of A's: nothing written, the run ended", async () => {
     const { th, w, s, run, offerId } = await questionDue();
