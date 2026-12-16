@@ -782,17 +782,19 @@ export async function loadOpening(
   let before = instructionSeq;
   // Read back a page at a time, newest first, until the weight is reached or the conversation's part is read.
   for (;;) {
+    // Each text as the instruction is given (`saidOutward`): the owner's 备注名 are private names, and this history is handed to
+    // another owner's Agent — the owner's words and the Agent's own (which may have echoed them) alike.
     const page = await q.query<{ seq: string; sender_id: string; text: string | null; clean: boolean; after_mark: boolean }>(
-      `select m.seq::text as seq, m.sender_id, m.body ->> 'text' as text,
+      `select m.seq::text as seq, m.sender_id, ${saidOutward("e", "m.body ->> 'text'")} as text,
               not (m.body ?| $6::text[]) as clean,
               coalesce(m.created_at > (select k.at from errand_marks k where k.key = 'material_since'), false) as after_mark
-         from messages m
+         from messages m cross join (select owner_id, target_id from errands where id = $8) e
         where m.conversation_id = $1 and m.seq < $2 and m.seq > $3 and m.kind = 'text'
           and m.sender_id in ($4, $5) and (m.body -> 'fixed') is distinct from 'true'::jsonb
           and not (m.seq = any($7::bigint[])) and ${notDesk("m")}
         order by m.seq desc
         limit 100`,
-      [o.ownConversationId, before, topic, o.ownerId, o.agentId, NOT_MATERIAL_FREE, instructionSeqs],
+      [o.ownConversationId, before, topic, o.ownerId, o.agentId, NOT_MATERIAL_FREE, instructionSeqs, o.errandId],
     );
     for (const m of page.rows) {
       const seq = Number(m.seq);

@@ -563,4 +563,19 @@ describe("the passage: whom the 备注名 the owner just used mean", () => {
     expect(sent(opening)).not.toContain("小孩");
     expect(sent(opening)).not.toContain("老李头");
   });
+
+  test("an errand to an Agent: the owner's earlier words its opening is shown name everyone by the real name, never by the owner's 备注名", async () => {
+    const kai = await signUp(app, "rmkkai");
+    await befriend(app, a, kai);
+    await mustCreateAgent(app, kai, { handle: "bot", name: "Bot", model: { source: "site", id: "fast" } });
+    await db.query("update principals set name_changed_at = now() - interval '30 days'");
+    await remark(a, zhou.id, "小孩");
+    await ownSay(a.id, "小孩说这周末想去爬山");
+    const t = await turn(`帮我问问 @${kai.handle}.bot 这周末去不去爬山`);
+    expect((await asked(t)).state).toBe("started");
+    await ended(t.runId);
+    const opening = await runWith("你好，这周末去爬山吗？");
+    expect(sent(opening)).toContain("小周说这周末想去爬山");
+    expect(sent(opening)).not.toContain("小孩");
+  });
 });
