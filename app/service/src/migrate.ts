@@ -155,7 +155,7 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "132_group_seats":
     "132's Down drops memberships.seat_version and attention_after_seq. A change of seat and where counting began are forgotten. Roles, stays and read markers remain. It must be undone before 131.",
   "156_account_deletion":
-    "156's Down REFUSES while anyone has asked to delete their account or has been erased (principals.deletion_requested_at, erased_at): dropping them would bring a leaving person back to everyone, and an erased tombstone has no login. Otherwise it drops both columns and puts back the rule that every person has a login. It must be undone before the migration right under it in migrations/.",
+    "156's Down REFUSES while anyone has asked to delete their account or has been erased (principals.deletion_requested_at, erased_at): dropping them would bring a leaving person back to everyone, and an erased tombstone has no login. Otherwise it drops both columns and the list of erased accounts' handles (erased_handles: only hashes), and puts back the rule that every person has a login. It must be undone before the migration right under it in migrations/.",
   "146_reply_follow_up":
     "146's Down drops the link from a follow-up to the reply that announced the action. Both runs and their messages remain. Finish queued and running follow-ups and stop the service first. It must be undone before 145.",
   "145_site_effort_refusals":

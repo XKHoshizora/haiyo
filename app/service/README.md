@@ -4440,7 +4440,8 @@ settings, balance, notes and vault, Agents' memory, looks, personas and models, 
 blocks, remark names (theirs and others' of them), external connections, contacts, counters and their mails go; the content of their own
 chats with their Agents is replaced by `{"erased": true}` and its files deleted; the records others keep (messages where others are,
 errands and pair chats with another owner, reports against them, usage and ledger rows, the audit) stay, naming a TOMBSTONE: the principal
-rows stay with the name 已注销用户, no avatar, a random handle (theirs is free again) and `erased_at`; the login row goes (the address can make
+rows stay with the name 已注销用户, no avatar, a random handle and `erased_at`; the handles they held (now and given up) are nobody's
+ever again, their former person's included — only their SHA-256 stays (`erased_handles`, refused by `handleFree` as `handle_taken`); the login row goes (the address can make
 a new account); the id is added to `erasures`; every file of theirs is held for the blob sweep (`pending_blobs`), which deletes it. A
 principal of an erased account carries `erased: true` in every principal list (`syncPrincipalSchema`): the web shows the name, no face and
 nothing to open.

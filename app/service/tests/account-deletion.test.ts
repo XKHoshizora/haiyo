@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { eraseDue, ERASED_NAME, ERASURE_PLAN, planStatements } from "../src/accounts/erase.ts";
 import { DELETION_GRACE_DAYS } from "../src/accounts/withdraw.ts";
-import { api, befriend, cookieHeaderFrom, group, signIn, signUp, type Actor } from "./helpers/actors.ts";
+import { createInvite } from "../src/auth/invites.ts";
+import { api, befriend, cookieHeaderFrom, group, signIn, signUp, TERMS, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 
@@ -165,10 +166,15 @@ describe("after 14 days: erased for good", () => {
     // The direct chat stays readable for the friend; nobody can write there.
     expect((await api(app, w.f, "GET", `/api/conversations/${w.direct}/messages`)).status).toBe(200);
     expect((await say(w.f, w.direct, "还在吗", `dx2${w.tag}`)).status).toBe(403);
-    // Signing in is no longer possible, and the address can make a new account.
+    // Signing in is no longer possible. The address can make a new account, but the old handle is nobody's ever again (only its hash is
+    // kept: the owner's ruling) — the ordinary "taken" answer, for its former person too.
     expect((await signIn(app, w.p.email, w.p.password)).statusCode).toBeGreaterThanOrEqual(400);
-    const again = await signUp(app, w.p.handle);
-    expect(again.id).not.toBe(w.p.id);
+    expect((await db.query("select count(*)::int as n from principals where handle = $1", [w.p.handle])).rows[0].n).toBe(0);
+    expect((await db.query("select count(*)::int as n from reserved_handles where handle = $1", [w.p.handle])).rows[0].n).toBe(0);
+    const register = async (handle: string) =>
+      api(app, null, "POST", "/api/register", { inviteCode: await createInvite(db, { ttlHours: 1 }), email: w.p.email, password: "another-password-1", displayName: "新的我", handle, ...TERMS });
+    expect((await register(w.p.handle)).json).toMatchObject({ error: "handle_taken" });
+    expect((await register(`n${w.p.handle}`.slice(0, 24))).status).toBe(201);
   });
 
   it("an id on the erasure list whose row came back (a restored backup) is erased again by the sweep", async () => {

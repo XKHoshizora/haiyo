@@ -15,6 +15,12 @@ alter table principals drop constraint principals_check1;
 alter table principals add constraint principals_person_login check (kind = 'agent' or auth_user_id is not null or erased_at is not null);
 -- The erasure sweep's own question: whose 14 days are over.
 create index principals_deletion_due on principals (deletion_requested_at) where deletion_requested_at is not null and erased_at is null;
+-- 3. The handles of erased accounts (the owner's ruling of 2026-12-16): nobody may ever take the name of a deleted account, and the name
+--    itself is gone — only its SHA-256 (of the lower-cased handle) is kept, for principals/store.ts `handleFree` to refuse it.
+create table erased_handles (
+  hash text primary key check (hash ~ '^[0-9a-f]{64}$'),
+  erased_at timestamptz not null default now()
+);
 
 -- Down Migration
 -- Refused while anyone has asked to delete their account or has been erased: dropping the columns would bring a leaving person back to
@@ -29,6 +35,7 @@ begin
   end if;
 end
 $$;
+drop table erased_handles;
 drop index principals_deletion_due;
 alter table principals drop constraint principals_person_login;
 alter table principals add constraint principals_check1 check (kind = 'agent' or auth_user_id is not null);

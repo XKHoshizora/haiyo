@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Product } from "../agents/external/kind.ts";
 import type { Config } from "../config.ts";
 import type { Queryable } from "../db.ts";
@@ -38,7 +39,21 @@ export async function handleFree(q: Queryable, handle: string, principalId: stri
      union all select principal_id from reserved_handles where handle = $1`,
     [handle],
   );
-  return rows.every((r) => r.principal_id === principalId);
+  return rows.every((r) => r.principal_id === principalId) && !(await erasedHandle(q, handle));
+}
+
+/** What an erased account's handle is kept as (`erased_handles`, migration 156): the SHA-256 of its lower-cased text. */
+export const handleHash = (handle: string): string => createHash("sha256").update(handle.toLowerCase()).digest("hex");
+
+/**
+ * Whether `handle` was an erased account's (accounts/erase.ts): nobody may ever take it, its former person included (the owner's ruling
+ * of 2026-12-16). Asked of the list only where it exists (a schema before 156 has none: nothing is refused for it).
+ */
+async function erasedHandle(q: Queryable, handle: string): Promise<boolean> {
+  const { rows } = await q.query<{ has: boolean }>("select to_regclass('public.erased_handles') is not null as has");
+  if (!rows[0]?.has) return false;
+  const found = await q.query("select 1 from erased_handles where hash = $1", [handleHash(handle)]);
+  return (found.rowCount ?? 0) > 0;
 }
 
 /** How long a person waits between two changes of their handle. */

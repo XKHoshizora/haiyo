@@ -13,6 +13,7 @@ import type { Built } from "../errands/basis.ts";
 import { discardPendingOf } from "../memory/apply.ts";
 import { leaveAgentGroups, lockGroupsForDeletion } from "../social/agent-groups.ts";
 import { endFriendshipsOfAgent } from "../social/friendships.ts";
+import { handleHash } from "../principals/store.ts";
 import { expireOfAgent } from "../whispers/store.ts";
 import { DELETION_GRACE_DAYS } from "./withdraw.ts";
 
@@ -20,8 +21,8 @@ import { DELETION_GRACE_DAYS } from "./withdraw.ts";
  * Erasing an account for good (docs/design/2026-12-16-public-trial-readiness.md, "Deleting an account"): 14 days after its person asked
  * (accounts/deletion.ts), or again for an id on the erasure list after a backup was restored (`erasures`, migration 118).
  *
- * The person's `principals` row, and each of their Agents', stays as a TOMBSTONE: 「已注销用户」, no avatar, no login, a handle nobody
- * holds (the old one is free again). What others can still read references it — the messages they or their Agents wrote where other
+ * The person's `principals` row, and each of their Agents', stays as a TOMBSTONE: 「已注销用户」, no avatar, no login, a random handle; the
+ * names they held are nobody's ever again (only their hashes are kept, `erased_handles`). What others can still read references it — the messages they or their Agents wrote where other
  * people are, the errands and pair chats with another owner — and so do the site's own records of cost and points (`usage_records`,
  * `balance_ledger`), the reports made against them and the audit. Everything only they could see goes: their login and sessions, their
  * e-mail (and every mail row to it), settings and balance, their Agents' personas, memory, vault, looks and pictures, the content of their
@@ -173,7 +174,7 @@ export const ERASURE_PLAN: readonly ErasureEntry[] = [
   { column: "providers.owner_id", act: "delete", why: "their provider keys (after their Agents let go of them, step: Agents)" },
   { column: "push_devices.principal_id", act: "delete", why: "their phones' push tokens" },
   { column: "refused_agent_calls.agent_id", act: "delete", why: OWN },
-  { column: "reserved_handles.principal_id", act: "delete", why: "the handles they gave up are free again, as their own is" },
+  { column: "reserved_handles.principal_id", act: "delete", why: "the handles they gave up are never free again: kept only as hashes (step: handles), as their own is" },
   { column: "social_pairs.a_id", act: "keep", why: "a chat between a person and an Agent stays readable for the other side" },
   { column: "social_pairs.b_id", act: "keep", why: "as above" },
   { column: "terms_acceptances.principal_id", act: "delete", why: "what they agreed to: no account, no contract" },
@@ -340,6 +341,14 @@ async function eraseRows(t: Tx, personId: string): Promise<{ files: number }> {
     "update agent_runs set shown_notes = null, withheld_notes = null, errand_report = null, diagnostics = null, error = null where owner_id = $1",
     [personId],
   );
+
+  // Step "handles": nobody may ever take a name they held — their handle now and every one they gave up — and the names themselves go:
+  // only their hashes stay (`erased_handles`; principals/store.ts `handleFree` refuses them). Before the plan's delete of reserved_handles.
+  const held = await t.query<{ handle: string }>(
+    "select handle::text as handle from principals where id = $1 union select handle::text from reserved_handles where principal_id = $1",
+    [personId],
+  );
+  for (const { handle } of held.rows) await t.query("insert into erased_handles (hash) values ($1) on conflict (hash) do nothing", [handleHash(handle)]);
 
   // The plan's deletes and clears, in order.
   for (const sql of planStatements()) await t.query(sql, [ids]);
