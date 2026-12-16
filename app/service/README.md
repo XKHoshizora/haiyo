@@ -334,6 +334,9 @@ may store in all, default 20 GiB),
 `ATTACHMENTS_PER_MESSAGE` (the switch of several attachments in one message: `1`, the default — one file a message, the album
 route answers 409 `albums_unavailable` — or `10`, albums of 2 to 10 files; any other value stops the start; advertised by
 `GET /api/site`; set `10` only by the switch-on checklist under Deployment),
+`SITE_MODEL_OFFICE` (one deployment switch for Excel, Word and PDF creation with `send_file` on site and personal models alike.
+Unset, empty or `off` keeps the original text-only tool offer. Set `on` to enable all three formats. Any other value stops startup.
+See Agents and runs, An Agent makes a table, and `scripts/calibrate-office.mjs`),
 `SWEEP_INTERVAL_MINUTES` (how often the server runs the attachment sweep, whole minutes, default 15, `0` turns it off, at most 1440),
 `UPLOAD_IDLE_TIMEOUT_MS` / `UPLOAD_TOTAL_TIMEOUT_MS` (an upload is cut off after this long without body bytes, default
 45 s, or in all, default 60 minutes; see Attachments), `HTTP_BODY_TIMEOUT_MS` (the body deadline, default 30 s: a request with a body must have arrived
@@ -1076,6 +1079,11 @@ service once with this code (its start-up reconciliation closes every open recor
 tables: every picture's record is lost (what it cost, the usage page's recent pictures, the 画图 line under a reply, the label a
 later reply reads); the pictures stay as attachments of their messages and the charges stay in `free_usage` and
 `balance_ledger`. It must be undone before the migration right under it in `migrations/`.
+
+**Migration 160 (a made file's structure and preview: `160_made_files.sql`).** It adds `attachments.made` and
+`attachments.preview` (jsonb, nullable, so no rewrite): what a workbook, Word file or PDF an Agent made was built from (a table's checked
+structure, a document's Markdown), and what its card shows (Agents and runs, An Agent makes a table, and a document). It needs no stop: the code before it never reads them. Its Down drops
+both columns. The files remain available for download and their cards lose the preview. Undo 160 before 159.
 
 **Migration 094 (a picture's original: `094_image_originals.sql`).** It adds `attachments.original_key`, `original_size` and
 `original_mime` (all three or none; nullable, so no rewrite) and an index on the key (Agents and runs, Pictures in chat: the original,
@@ -6571,7 +6579,11 @@ before this (a web build below 2) shows such a reply's words only. A picture who
 EVERY reader the reply is shown to (exactly who may fetch it), `"original": {"size": 3145728, "type": "image/png"}` inside its
 `attachment` — the vendor's file's bytes and type; download it with `GET /api/pictures/:id/original` (`:id` = `attachment.id`). It
 is read with the picture's charge in the same query, never stored in the body; absent on a picture made before 094, one whose original
-could not be written, and on every other file. A client that does not know it ignores it.
+could not be written, and on every other file. A client that does not know it ignores it. A workbook an Agent's reply made (migration
+160) carries, to every reader of the reply, `"preview": {"columns": ["供应商", …], "rows": [["A公司", "12,000", …], …], "rowCount": 3,
+"columnCount": 5}` inside its entry of `files`: the first five rows of six columns of its first sheet as the file shows them, and its
+size; a Word file's or a PDF's `"preview": {"title": "周会纪要", "lines": ["…", "…", "…"], "pages": 2}` (its title, its first three lines,
+a PDF's pages) — read from the file's row in one more query, never stored in the body; absent on every other file.
 
 **Albums** (several attachments in one message, design `docs/design/2026-12-01-multi-attachment-messages-design.md`; step 0 reads
 them, nothing writes one yet): a `file` message holding 2 to 10 files is stored with `attachments` (in the sender's order) and no
@@ -8450,6 +8462,91 @@ rows are retired at the run's end, or by the attachment sweep. A sent file leave
 in the trace. Later turns get an input-side record from the post with the name, size and current file number.
 The file content is never in a message body. No
 log line holds a name or a character of the content (`file_sent` with a byte count, `file_refused` with a class).
+A `.csv` or `.tsv` opens in a spreadsheet: a cell that starts with what a spreadsheet reads a formula from (`=`, `+`, `-`, `@`, a tab or a
+line break, and the full-width `＝＋－＠`) gets a `'` in front, a plain number and a lone dash excepted (`attachments/making/delimited.ts`),
+and the tool's answer says how many (`cells`).
+
+**An Agent makes a table** (`tools/send-file.ts`; `attachments/making/`: `table.ts`, `decimal.ts`, `xlsx.ts`, `guard.ts`, `run.ts`,
+`worker.ts`, `store.ts`; migration 160; `tests/made-table.test.ts`, `tests/made-xlsx.test.ts`, `tests/send-table.test.ts`, and the
+property tests `tests/made-properties.test.ts` (random tables against an exact reference written there: the preview, the cached values
+and Excel's own recalculation agree, or the table is refused for the reference's reason; dates around 1900-03-01 and the 1904 system)
+and `tests/made-guard.test.ts` (random secrets leaked any way a person would see them are caught, random clean workbooks never refused;
+awkward Markdown; Stop and the deadline at each step) — a fixed seed and 200 cases in CI, `PROPERTY_CASES=3000` (and `PROPERTY_SEED`)
+for more; design `docs/design/2026-12-16-office-files.md`). With `SITE_MODEL_OFFICE=on`, a reply on either a site or a personal model
+is offered `send_file` with two more keys (`sendFileOfficeSpec`). A `.xlsx` is written
+as `sheets` (typed columns — `text`, `number`, `money`, `percent`, `date`, `link`, `source` —, a number column's `unit` and `decimals`,
+and rows; `calc` with `[column titles]`, plain numbers and `+ - * / ( )`; `total` `sum` on numbers and money, `avg` on a percentage),
+never as content, and `from` names the earlier table it replaces. The model's input goes, as it came, to a worker thread of its own
+(`run.ts` `makeFile`: a 256 MiB heap, killed at 15 s or when the reply stops, one at a time per process and four waiting, a fifth
+answered busy), with the run's mark and the place's vault notes: EVERYTHING is done there (`worker.ts`) — the mark taken out, the input
+read, checked, calculated, laid out, written, read back and guarded —, never on the service's thread, which answers one question
+(`MakeQuestion`: the names of the files a table cites and what this reply read of them; it is handed a signal aborted the moment the
+making ends, so that a stop or the deadline looks nothing more up). Nothing is guessed (`checkTable`): a number cell is plain digits
+(`1234.5`) or a JSON number, read from the arguments' own text where the provider streamed it (OpenAI's chat and responses, Anthropic:
+models/gateway.ts `argumentText`, kept beside the call and never one of its fields; the worker parses it keeping each number's source,
+table.ts `readWritten`), so a number is taken exactly as written and one of more than 15 significant digits — `999999999.00000001` —
+is refused. When a provider such as Gemini supplies parsed arguments, the original digits of any numeric cell may already be lost.
+The tool asks for those digits again as text without suggesting the parsed value, including for IDs in text columns. A separator,
+currency sign, `%`, space or full-width digit is refused. The unit belongs to the column. A percent column holds the number of percent.
+Dates use `YYYY-MM-DD` from 1900-03-01 onward. Links use HTTP or HTTPS. A cell holds at most 32 767 characters.
+Only a delimited run mark or its speaker label is removed
+(`mark.ts`), so matching digits in amounts and IDs survive. Calculations use exact rationals (`decimal.ts`). Excel can keep up to 15
+significant digits. Division and averages round half to even with `ROUND` at the column's specified precision or, by default, the
+precision of the operands with a minimum of two places. A default requiring more than 15 places is refused. An input, calculated
+value or total that would show as zero despite being nonzero is refused. The `excelAgrees` check repeats the calculation using doubles, 15 significant digits
+and Excel's rounding rule for ties. If the displayed results differ, the tool refuses the cell and reports both values.
+Each numeric column uses a fixed format with up to 30 decimal places. The service writes the totals row from declared totals. A total label in any text cell, even with a currency or tax qualifier (`Grand Total USD`,
+`Total incl. VAT`, `合計金額（税込）`, `总计（含税）`), is refused. Names such as `Lump Sum` and `Dim Sum`, a note like `Total includes tax`,
+and unlabelled numbers remain data. Formulas only from `calc` (a sign read where it stands: a
+title may hold `×`) and `total`. Sheets are named by Excel's rules, unique after NFKC and full case folding. Each problem is one plain fact the
+model can fix in the same reply (at most ten, then how many more); nothing is stored and nothing charged beyond the reply's tokens. A
+calc or total cell is a real formula WITH the exact value we calculated beside it, written as its decimal digits, so a phone's preview
+shows the right number; text is a shared string in a column formatted as Text, so no text ever becomes a formula. Outside the Agent's
+own conversation the place's guard (`guard.ts`) runs last, in the worker, over what a person can see of the file as written, read back
+from its bytes and only that — never a namespace, a schema's address or a part's internal name: each cell as its format shows it, its
+value and its formula, each sheet's name and each link's address, the file's name, what is kept beside the file (a calc no row uses);
+then each row, each column and each sheet joined as a person reads them, so that nothing split across cells or rows passes
+(`vault/verbatim.ts` `guardFor`, the outgoing guard). Any hit and the whole file is not sent — never a file with holes — and the model is told only where (`fileNotHere`:
+a cell, a formula, a sheet's name, the file's name, several cells together), never what. A source cell's file numbers become the
+files' names (guarded with the rest); a number in a row citing a file read in this reply that is not in what it read is counted
+(`source_misses`), never refused. The workbook is written by our own code (no package: ECMA-376's parts in their schema's order, the
+1900 date system, number formats by type and decimals, a unit in its column's header, widths counting East Asian characters twice, the
+language's Office font) and read back with our own reader; one that reads differently is refused. Beside the file the structure as it
+was made — calc cells and totals in it — and the first five rows of six columns are kept (`attachments.made`, `preview`): the wire's
+`files[].preview` (one more query, only when a reply carries a file it wrote, each file only as the message that carries it),
+`read_file` on the file (that structure, with `MADE_NOTE`, by pages from `from` like any file), and a later reply's record of the reply
+that made it (`replay.ts` `tableFact`: the structure when it weighs at most 800, else its outline). A change is a new structure with
+`from`: a new file beside the earlier one (the same name gets the next number), and the answer says what changed, counted by us per
+sheet (`changesSince`: every row added, removed and changed, by name), so that a row dropped without being asked is the model's to see. While the
+model writes the call the status says 正在做表格… (`activity` `table`, from the gateway's `tool_input`: `ToolRun.statusOf`). Counted,
+never a word of it: `office_checked` with `kind`, `outcome` `made` or `refused`, the checks that failed (`vault` with `where`) and the
+model's kind (site or provider).
+
+**An Agent makes a document** (Word and PDF: `attachments/making/document.ts`, `docx.ts`, `pdf.ts`; `tests/made-document.test.ts`,
+`tests/send-document.test.ts`; the same design). The same offer and switch as a table, and the same worker: the Markdown goes to it as
+it came, and it is read, checked, laid out, written and checked again there. A `.docx` or `.pdf` is written as Markdown in `content`, of
+which we read a small part ourselves (`parseMarkdown`: `#`–`###` headings, paragraphs with bold, italic and http(s) links,
+lists one level deep, pipe tables, a picture from the chat as `![说明](f3)` on its own line); anything else is shown as written. The
+worker's one question gives the service its pictures' numbers: each must be one the reply can see now (`visibleFile`, as `read_file`
+asks) and a picture, shrunk to 1600 px and re-encoded as JPEG by the service (`reencodeImage`) and handed back. The place's guard is the
+table's (`guard.ts`), last, in the worker: a Word file read back from its parts (each paragraph's runs together, so a date with a bold
+day is one date; table rows; pictures' descriptions; the title and author), a PDF by every string it drew (pdf.ts records them), the
+Markdown kept beside the file; each, then joined; any hit and nothing is sent, the model told only where. Markdown is read as the subset
+says and no further: `12.50 USD` is a number, not an item; `# C#` is the heading C#; a table has at most 12 columns. Every stretch of
+East Asian text is in the font that has it, in Word as in a PDF (pdf.ts `glyphPicker`: Noto Sans JP or SC; a simplified 张 in a Japanese
+document in 等线), a table cell too; a tab is drawn as spaces; a table row taller than a page is split between pages, its header drawn
+again; a picture no taller than the page. A reply that was writing a file for its owner and ended — stopped, out of time, its last
+round lost — with nothing of it reaching them is charged nothing (port-impl.ts `fileUndelivered`). Word is written by `docx` (every run with the language's East Asian font and `w:lang`;
+no external relationship — a link is its words and its address —, field, template or macro) and read back by our own reader before it
+is stored; PDF by `pdfkit` on A4 with Noto Sans CJK SC or JP (`assets/fonts`, SIL OFL 1.1; kana means Japanese), only the glyphs used
+embedded, a character the document's font lacks drawn with the other, one neither has refused with the characters named (`glyphsMissing`).
+Both writers, the two packages and the fonts are loaded only by a making worker asked for such a file — never by the service at start
+(`tests/made-document.test.ts` holds the imports to that). Measured on this machine: a 15-page Japanese PDF (130 paragraphs, ten tables)
+in 1.1 s, the worker's heap at most 40 MiB of its 256; the same as Word in 0.7 s and 25 MiB. Kept beside the file: its Markdown with each
+picture as `picture:N`, the pictures' attachments and its headings (`MadeDocument`), and its preview; `read_file` shows the Markdown with each picture by
+its number in the reading run (or as gone) and `MADE_DOCUMENT_NOTE`; a later reply's record shows a short one whole and a long one, or
+one with pictures, as the headings worked out when it was made (`documentFact`: nothing of it parsed on the service's thread). A new version with `from` says what changed (`documentChanges`: sections, paragraphs
+kept, changed, new). While the model writes it the status says 正在写文档… or 正在排 PDF… (`activity` `document`, `pdf`).
 
 **Pictures in chat** (`src/images/`: `settings.ts`, `records.ts`, `engine.ts`, `breaker.ts`, `pipeline.ts`; `tools/image.ts`;
 `vault/verbatim.ts`; migration `093_image_generations.sql`; design `docs/design/2026-12-07-image-generation-in-chat.md`, revision 2).

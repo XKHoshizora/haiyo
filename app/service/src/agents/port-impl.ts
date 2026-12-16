@@ -105,6 +105,7 @@ import {
   RunNotRunning,
   UNAVAILABLE,
   type Activity,
+  type StatusOf,
   type AgentPort,
   type Delta,
   type Estimated,
@@ -279,8 +280,8 @@ export interface Toolbox {
      * Milestone 2, R2: `errand` "step" — X's step (its tools: `consult_owner` alone, or none); `consult` — the run may be offered
      * `consult_owner` (a lifted step or answer, D4).
      */
-    where: { place: Place; activity?: true; web?: boolean; ask?: boolean; errand?: "opening" | "answer" | "step"; consult?: boolean; /** Pictures in chat: the reply answers a message its owner wrote, so it may be offered `generate_image`. */ draw?: boolean; /** A timer's own reply: no `timer` (agents/timers). */ timed?: true },
-  ):{ tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity>; web?: WebPrompt; ask?: true; /** `generate_image` is offered. */ draw?: true; repeatsToTool?: readonly string[] };
+    where: { place: Place; activity?: true; web?: boolean; ask?: boolean; errand?: "opening" | "answer" | "step"; consult?: boolean; /** Pictures in chat: the reply answers a message its owner wrote, so it may be offered `generate_image`. */ draw?: boolean; /** A timer's own reply: no `timer` (agents/timers). */ timed?: true; /** Its model may make Office files. */ office?: boolean },
+  ):{ tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity>; web?: WebPrompt; ask?: true; /** `generate_image` is offered. */ draw?: true; repeatsToTool?: readonly string[]; statusOf?: StatusOf };
   run(scope: RunScope, call: ToolCall, signal: AbortSignal): Promise<ToolOutcome>;
 }
 
@@ -875,6 +876,10 @@ interface RunFlags {
    * wrote none. Only the files' wire fields: never a character of their content.
    */
   files?: AttachmentRef[];
+  /** It called `send_file`: a file was being written for it. Ending with nothing of it reaching its owner, it charges nothing (`end`). */
+  sendingFile?: true;
+  /** Something of it — text, thinking — was streamed to its owner live (`emit`). */
+  streamed?: true;
   spareFiles?: AttachmentRef[];
   /**
    * Agent friends (step A §3.1): the run is a turn of a friend chat — the friendship and the revision it was made for (its row's, read
@@ -2810,6 +2815,7 @@ export class DbAgentPort implements AgentPort {
               ...(timed !== null ? { timed: true as const } : {}),
               // Milestone 2, R2 (D4): Y's answer may consult B once steps are built (clamped: milestone 1's offer exactly).
               ...(answering && reportsBuilt(this.deps.built) ? { consult: true } : {}),
+              ...(config.siteModelOffice === "on" ? { office: true } : {}),
             })
           : null;
       if (portrait?.kind === "create") {
@@ -3079,6 +3085,8 @@ export class DbAgentPort implements AgentPort {
               checkEnding: (used) => { if (mine.ending) mine.ending.used = used; },
               // (Pictures in chat: `generate_image` answers its own repeats.)
               ...(offer.repeatsToTool ? { repeatsToTool: offer.repeatsToTool } : {}),
+              // (A file being made: its status by what it is asked, tools/index.ts.)
+              ...(offer.statusOf ? { statusOf: offer.statusOf } : {}),
               acknowledged,
               ...(mine.following ? { following: mine.following } : {}),
               contextTokens: resolved.contextTokens,
@@ -5018,6 +5026,7 @@ export class DbAgentPort implements AgentPort {
     const flags = this.flags.get(run.id);
     // (Nor does a run that serves an errand: an opening is never streamed to its owner, B4a.)
     if (!flags || flags.silenced || flags.place !== "own" || flags.errand !== null) return;
+    flags.streamed = true;
     this.deps.realtime.pushDelta(run.ownerId, run.conversationId, run.id, delta, () => !flags.silenced);
   }
 
@@ -5039,9 +5048,12 @@ export class DbAgentPort implements AgentPort {
     if (call.name === SEND_FILE) {
       if (flags.errand !== null || flags.friend !== undefined) return Promise.resolve({ output: { error: UNUSABLE } });
       const { attachmentsPerMessage, attachmentQuotaBytes } = this.deps.config;
+      const office = this.deps.config.siteModelOffice === "on" ? flags.model?.source : undefined;
       const send: SendScope = {
         perMessage: attachmentsPerMessage,
         quotaBytes: attachmentQuotaBytes,
+        maxBytes: this.deps.config.attachmentMaxBytes,
+        ...(office === undefined ? {} : { office }),
         held: () => flags.files?.length ?? 0,
         pictured: () => flags.picture !== undefined || (flags.drawing ?? 0) > 0,
         locked: (fn) =>
@@ -5058,6 +5070,7 @@ export class DbAgentPort implements AgentPort {
         },
       };
       const scope: RunScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, timeZone: flags.tools.timeZone, mark: flags.mark, send };
+      flags.sendingFile = true;
       return box.run(scope, call, signal).then((out) => (flags.picture !== undefined ? { ...out, carries: true as const } : (flags.files?.length ?? 0) > 0 ? { ...out, carries: "note" as const } : out));
     }
     if (call.name === GENERATE_IMAGE) {
@@ -6454,8 +6467,13 @@ export class DbAgentPort implements AgentPort {
       // discarded, its file retired once this has committed). One statement, only while the ledger is read.
       const retire = this.ledger ? await closeOfRun(t, run.id) : [];
       // On its owner's own key, what its calls carried of a clip somebody else sent and has not been counted yet (`countClips`).
-      if (!external) await countClips(t, run.id, this.flags.get(run.id));
-      const settled = await settle(t, config, run.id, usage, fallback, final.status, now, { forgiveAll: ours || undelivered, log: this.deps.log });
+      const runFlags = this.flags.get(run.id);
+      if (!external) await countClips(t, run.id, runFlags);
+      // A reply that was writing a file for its owner and ended — stopped, out of time, its last round lost — with nothing of it reaching
+      // them (no message, nothing streamed to them live: `streamed`, not `progressed`, which a tool round sets too): charges nothing. What it
+      // wrote went into a file nobody got. (Anything streamed was seen live, and is settled as any reply: S2.)
+      const fileUndelivered = runFlags?.sendingFile === true && runFlags.streamed !== true && reply === undefined && (final.status === "failed" || final.status === "cancelled" || final.status === "stopped");
+      const settled = await settle(t, config, run.id, usage, fallback, final.status, now, { forgiveAll: ours || undelivered || fileUndelivered, log: this.deps.log });
       // In the same transaction, under the account lock settlement took: the reminder about money it calls for, if any,
       // recorded (its whisper is made after commit, `finish`) — for the Agent's own conversation, or, its Agent deleted,
       // the conversation of the Agent its owner used last.

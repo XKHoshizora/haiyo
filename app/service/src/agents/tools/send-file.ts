@@ -1,4 +1,14 @@
 import { newBlobKey, type BlobStore } from "../../attachments/blob.ts";
+import { protectDelimited } from "../../attachments/making/delimited.ts";
+import { DOCX_MIME, PDF_MIME } from "../../attachments/making/document.ts";
+import { withoutMarkToken } from "../../attachments/making/mark.ts";
+import type { Picture } from "../../attachments/making/docx.ts";
+import { makeFile } from "../../attachments/making/run.ts";
+import { isMadeDocument, isTable, madeOf, nameMade, type Made } from "../../attachments/making/store.ts";
+import type { GuardWhere } from "../../attachments/making/guard.ts";
+import type { MakeJob, MakeQuestion, MakeReply } from "../../attachments/making/worker.ts";
+import { reencodeImage } from "../../attachments/reencode.ts";
+import { COLUMN_TYPES, DECIMALS_MAX, problemLines, TOTAL_KINDS, XLSX_MIME, type Problem } from "../../attachments/making/table.ts";
 import { sanitizeFileName } from "../../attachments/names.ts";
 import { discardBlob, holdBlob } from "../../attachments/pending.ts";
 import { storeGenerated } from "../../attachments/store.ts";
@@ -9,7 +19,7 @@ import type { ToolSpec } from "../../models/gateway.ts";
 import { guardHit } from "../../vault/verbatim.ts";
 import { UNUSABLE } from "../runtime/loop.ts";
 import { RunNotRunning, type ToolOutcome } from "../runtime/port.ts";
-import { withoutMark } from "../runtime/prompt.ts";
+import { visibleFile } from "./file.ts";
 import { vaultItems } from "./image.ts";
 import type { RunRefs } from "./refs.ts";
 import { SEND_FILE } from "./send-file-words.ts";
@@ -35,7 +45,7 @@ import { SEND_FILE } from "./send-file-words.ts";
  *  - What may go into a file is what may go into the reply's words there. In the Agent's own conversation: anything (its owner is its
  *    only reader). In a group or a social conversation the reply is never shown a vault note, so nothing checks its words for one —
  *    but a file is not a way around that: its name and content are held to the verbatim guard (vault/verbatim.ts `guardHit`) over the
- *    owner's vault notes and this Agent's, and lose the run's mark as its words do. An errand's turn and a friend chat's line post only
+ *    owner's vault notes and this Agent's, and lose the run's delimited labels. An errand's turn and a friend chat's line post only
  *    the very text their guards read: neither is offered the tool (index.ts `createToolbox`; a friend chat is offered no tool at all).
  *
  * Nothing here logs the name or a character of the content: counts and outcome classes only.
@@ -94,6 +104,10 @@ const KINDS: Readonly<Record<string, string>> = {
   tex: PLAIN,
 };
 
+/** The Office kinds a reply whose model may make them can send (`SendScope.office`), each with the type it is recorded as. */
+const OFFICE_MIMES = { xlsx: XLSX_MIME, docx: DOCX_MIME, pdf: PDF_MIME } as const;
+type OfficeKind = keyof typeof OFFICE_MIMES;
+
 /** The extensions `send_file` takes (lower case, no dot), in the order the model is told them. */
 export const SEND_FILE_EXTENSIONS: readonly string[] = Object.keys(KINDS);
 
@@ -123,17 +137,84 @@ export const sendFileSpec: ToolSpec = {
   },
 };
 
+/**
+ * `send_file` as a reply whose model may make Office files is offered it (design 2026-12-16 §1; `SITE_MODEL_OFFICE`): a `.xlsx` is written as
+ * `sheets` — typed columns and rows, `calc` and `total` for what is calculated — never as content; a `.docx` or `.pdf` as Markdown in
+ * `content`; `from` names the earlier file it replaces. Everything a weak model could get wrong is a word from a list or a key it may
+ * leave out.
+ */
+export const sendFileOfficeSpec: ToolSpec = {
+  name: SEND_FILE,
+  description:
+    "发一个文件：要给出的是一份文件（文档、表格、网页、代码）而不是一段聊天文字时用。文件会作为附件显示在你这条回复里，回复里说一句它是什么就行，不要把内容再贴一遍。文本类文件（.md、.csv 等）、Word（.docx）和 PDF（.pdf）写 content；Word 和 PDF 的 content 用 Markdown：# 标题、列表、| 表格 |、**粗体**，对话里的图片单独一行写 ![说明](f3)。Excel（.xlsx）写 sheets 不写 content；数字用引号写成文字（如 “1234.5”），单位和货币写在列的 unit 上；要算的数不要自己算，写 calc，要合计就在列上写 total，系统算好告诉你，不要自己写合计行。改你做过的文件：先 read_file 读它，改好整个再发，from 写它的编号。别人发来的 Office 文件改了再发，原来的格式不会保留。PPT 发不了。",
+  parameters: {
+    type: "object",
+    properties: {
+      name: { type: "string", minLength: 1, maxLength: NAME_MAX, description: "文件名，带扩展名，比如 报告.md、报价.xlsx" },
+      content: { type: "string", minLength: 1, description: "文件的完整文字；.docx 和 .pdf 用 Markdown" },
+      sheets: {
+        type: "array",
+        minItems: 1,
+        description: "只用于 .xlsx，每张表一项",
+        items: {
+          type: "object",
+          properties: {
+            name: { type: "string" },
+            columns: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  title: { type: "string" },
+                  type: { type: "string", enum: [...COLUMN_TYPES], description: "number 数字、money 金额：数字加引号；percent 写 “15” 表示 15%；date 写 2026-12-16；source 出处，如 f1 第4行" },
+                  unit: { type: "string", description: "数字或金额列的单位或货币，如 元、kg、USD" },
+                  decimals: { type: "integer", minimum: 0, maximum: DECIMALS_MAX, description: "数字列显示几位小数；有除法的 calc 按它取整" },
+                  calc: { type: "string", description: "按算式算这一列：[列名]、数字、+ - * / ( )，如 [单价]*[数量]；格子写 null" },
+                  total: { type: "string", enum: [...TOTAL_KINDS], description: "在表下面合计这一列：数字和金额列 sum，百分比列 avg" },
+                },
+                required: ["title", "type"],
+              },
+            },
+            rows: { type: "array", description: "每行一个列表，顺序同 columns", items: { type: "array", items: { type: ["string", "number", "null"] } } },
+          },
+          required: ["columns", "rows"],
+        },
+      },
+      from: { type: "string", description: "改的是你以前做的哪个文件：它的编号，比如 f5" },
+    },
+    required: ["name"],
+    additionalProperties: false,
+  },
+};
+
 // What the tool tells the model: situations, never sentences to repeat.
 /** Stored: with the file's number in the run (`file`). */
 export const FILE_ATTACHED = "文件已经附在你这条回复上，会和这条回复一起显示成一张可以下载的文件卡片。回复里简单说一句它是什么就行，不要把文件内容再贴一遍。";
 export const FILE_EMPTY = "content 是空的，没有发。把文件的完整内容写进 content 再试。";
 export const FILE_BAD_NAME = "这个文件名用不了，没有发。写成「名字.扩展名」，比如 报告.md。";
-export const fileBadKind = (): string => `这种文件发不了。能发的是文本类文件，扩展名是这些之一：${SEND_FILE_EXTENSIONS.map((e) => `.${e}`).join("、")}。换一个再试；Word、Excel、PPT、PDF、压缩包和图片现在发不了。`;
+/** A kind it may not send: the kinds it may (with Excel, Word and PDF where the reply may make them: `office`), and what it may not. */
+export const fileBadKind = (office = false): string =>
+  office
+    ? `这种文件发不了。能发的是 .xlsx、.docx、.pdf 和文本类文件（扩展名是这些之一：${SEND_FILE_EXTENSIONS.map((e) => `.${e}`).join("、")}）。换一个再试；PPT、压缩包和图片现在发不了。`
+    : `这种文件发不了。能发的是文本类文件，扩展名是这些之一：${SEND_FILE_EXTENSIONS.map((e) => `.${e}`).join("、")}。换一个再试；Word、Excel、PPT、PDF、压缩包和图片现在发不了。`;
 /** The message is full: it carries as many attachments as one message may (`perMessage`, the album's size) — nothing else is the rule. */
 export const fileMessageFull = (perMessage: number): string => `一条消息最多带 ${perMessage} 个附件，这条回复已经带满了，这个没有发。可以下一条回复再发。`;
 /** The site's switch is at one attachment a message (`ATTACHMENTS_PER_MESSAGE` 1): the reply already carries its one. */
 export const FILE_ONE_ONLY = "这里一条回复只能带一个附件，这条回复已经带了一个，这个没有发。可以把内容合在一个文件里，或者下一条回复再发。";
 /** The name or the content holds something that may not be sent in this place (a vault note's words): nothing stored. */
+/** An Office file holding what may not be said here: where in it (its kind of text), never what. Nothing of it is sent. */
+export const fileNotHere = (where: GuardWhere): string => `这个文件的${GUARD_WHERE_WORDS[where]}里有这里不能说的内容，整个文件没有发，也没有保存。回复里不要提到那些内容；去掉它们再做一次，或者不发这个文件。`;
+const GUARD_WHERE_WORDS: Record<GuardWhere, string> = {
+  name: "文件名",
+  sheet: "表名",
+  cell: "格子",
+  formula: "算式（calc）",
+  link: "链接",
+  properties: "标题",
+  together: "几个格子合在一起的内容",
+  words: "文字",
+  caption: "图片说明",
+};
 export const FILE_NOT_HERE = "内容里有这里不能发的东西，文件没有发，也没有保存。去掉那部分再试。";
 /**
  * `generate_image` asked of a reply that already holds a file it wrote, where one message carries one attachment (port-impl.ts `tool`):
@@ -147,6 +228,37 @@ export const IMAGE_AFTER_FILE = "这里一条回复只能带一个附件，这�
 export const imageMessageFull = (perMessage: number): string => `一条消息最多带 ${perMessage} 个附件，这条回复已经带满了，这次不画图，也没有扣点数。可以下一条回复再画。`;
 export const FILE_NO_ROOM ="存文件的空间满了，这个文件没有发。";
 export const FILE_NOT_STORED = "文件没存上，这次没有发。过一会儿再试。";
+// A made file (design 2026-12-16 §1): what the model is told — situations and facts, never a sentence to repeat.
+/** Stored: the file's number, what it holds, the totals we calculated, and what changed since the table it replaces. */
+export const TABLE_ATTACHED =
+  "表格已经附在你这条回复上，会和这条回复一起显示成一张可以下载的文件卡片，卡片下面有前几行的预览。回复里简单说一句它是什么就行，不要把表再贴一遍；要说合计这类数，用这里 totals 的数。";
+/** A Word file or a PDF stored: its number, its pages, what changed. */
+export const DOCUMENT_ATTACHED = "文档已经附在你这条回复上，会和这条回复一起显示成一张可以下载的文件卡片，卡片下面有开头几行的预览。回复里简单说一句它是什么就行，不要把内容再贴一遍。";
+/** `.xlsx` with `content` and no `sheets`. */
+export const TABLE_NEEDS_SHEETS = ".xlsx 不写 content，写 sheets：每张表的 columns（每列 title 和 type）和 rows（每行一个列表）。";
+/** Checks failed: nothing stored, nothing charged; the problems follow, each a fact. */
+export const TABLE_NOT_MADE = "表格没有做，也没有保存。改好下面这些，再用 send_file 发一次：";
+export const DOCUMENT_NOT_MADE = "文档没有做，也没有保存。改好下面这些，再用 send_file 发一次：";
+/** A document written as `sheets`. */
+export const DOCUMENT_NEEDS_CONTENT = ".docx 和 .pdf 写 content（Markdown），不写 sheets；要表格就在 content 里写表格，或者发 .xlsx。";
+/** One is being made already, and as many wait as may: busy, said as such. */
+export const MAKING_BUSY = "现在要做的文件太多，这个文件没有做。过一会儿再试。";
+/** The built file is larger than one upload may be. */
+export const madeTooBig = (bytes: number): string => `文件做出来有 ${Math.ceil(bytes / (1024 * 1024))} MB，超过了一个文件的上限，没有发。分成几个小一点的文件再发。`;
+/** `from` named no file the reply can see, or one that is not a file of this kind made here: said beside the file made. */
+export const fromUnknown = (ref: string): string => `from 写的 ${ref} 不是这里看得到的、你做过的同类文件，没有和它比较。`;
+/** `from` named a file somebody sent: there is no structure to compare with. */
+export const fromNotMade = (ref: string): string => `${ref} 不是你做的文件，新文件是重新做的，原来的格式没有保留。`;
+/** A row the model wrote as its own total matched the rows above it: made a real total, said so. */
+/** Cells of a .csv or .tsv that a spreadsheet would read as a formula now start with `'`. */
+export const delimitedProtected = (n: number): string => `有 ${n} 个以 = + - @ 这类符号开头的格子前面加了 '，免得被表格软件当成公式。`;
+/** A document's picture: each a fact of its own. */
+export const pictureUnknown = (ref: string): string => `![…](${ref}) 里的 ${ref} 没有这个文件编号。`;
+export const pictureNotSeen = (ref: string): string => `${ref} 现在看不到了，放不进文档。`;
+export const pictureNotPicture = (ref: string): string => `${ref} 不是图片，放不进文档。`;
+export const pictureUnreadable = (ref: string): string => `${ref} 这张图片读不出来，放不进文档。`;
+/** A PDF whose characters its fonts cannot draw (a colour emoji, a script they lack). */
+export { glyphsMissing } from "../../attachments/making/document.ts";
 
 /** What a run that may send files gives its tool call (port-impl.ts `tool`): the site's limits and the run's own hands. */
 export interface SendScope {
@@ -154,6 +266,13 @@ export interface SendScope {
   perMessage: number;
   /** The uploader's quota, in bytes (`Config.attachmentQuotaBytes`): the Agent's, as for a picture it draws. */
   quotaBytes: number;
+  /** The largest one file may be, in bytes (`Config.attachmentMaxBytes`): what a made file may not exceed. */
+  maxBytes?: number;
+  /**
+   * Whether the reply may make Excel, Word and PDF files (`SITE_MODEL_OFFICE`), by whose model it runs on: a site model's or a person's own.
+   * Absent: it was offered `sendFileSpec`, and those kinds are refused as any kind it may not send.
+   */
+  office?: "site" | "provider";
   /** How many files this reply holds already (`RunFlags.files`). */
   held(): number;
   /** Whether this reply holds a picture, or a call of it is still drawing one (`RunFlags.picture`, `drawing`): it takes one place. */
@@ -175,6 +294,7 @@ interface Scope {
   conversationId: string;
   place: "own" | "group" | "social";
   refs: RunRefs;
+  heardTo: number;
   mark: string | null;
   send?: SendScope;
 }
@@ -190,56 +310,239 @@ class NotStorable extends Error {}
 
 const error = (text: string): ToolOutcome => ({ output: { error: text } });
 
+/** What `send_file` was asked: the model's input as its schema takes it (the worker checked its top-level shape). */
+interface SendInput {
+  name?: unknown;
+  content?: unknown;
+  sheets?: unknown;
+  from?: unknown;
+}
+
 /**
  * One call of `send_file` for `scope`'s reply. Every check comes before anything is written, in this order: the name's kind, the
- * content (not empty), the message's room for one more, the place's guard. Then the bytes (held in the pending-blob
- * journal first) and — under the run's locks, the run still running and not interrupted — the unlinked row. Never rejects for a call
- * it cannot answer (`{ error }`); a failure of the database it cannot place rejects (the worker answers the model with its own error),
- * the bytes left to the journal's sweep.
+ * content (not empty; an Office file's own checks — a table's calculation, a document's pictures — and, for a change, what it changes),
+ * the message's room for one more, the place's guard. Then the bytes (an Office file made in a worker of its own first,
+ * attachments/making/run.ts), held in the pending-blob journal, and — under the run's locks, the run still running and not
+ * interrupted — the unlinked row (an Office file's structure and preview beside it). Never rejects for a call it cannot answer
+ * (`{ error }`); a failure of the database it cannot place rejects (the worker answers the model with its own error), the bytes left to
+ * the journal's sweep.
  */
-export async function sendFileTool(deps: Deps, scope: Scope, input: { name?: unknown; content?: unknown }, signal: AbortSignal): Promise<ToolOutcome> {
+export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, signal: AbortSignal, written?: string): Promise<ToolOutcome> {
   const send = scope.send;
-  if (!send || typeof input.name !== "string" || typeof input.content !== "string") return error(UNUSABLE);
+  if (!send || typeof input.name !== "string") return error(UNUSABLE);
   const refused = (by: string, text: string): ToolOutcome => {
     deps.log.info({ metric: "file_refused", by }, "send_file: a file was not sent");
     return error(text);
   };
-  // Outside its own conversation the run's mark goes from the name and the content, as from its words (conversation.ts `postAsAgent`).
   const mark = scope.place === "own" ? null : scope.mark;
-  const name = sanitizeFileName(withoutMark(input.name, mark));
+  const clean = (text: string): string => withoutMarkToken(text, mark);
+  let name = sanitizeFileName(clean(input.name));
   const parts = partsOf(name);
-  if (parts === null) return refused("name", name.includes(".") ? FILE_BAD_NAME : fileBadKind());
-  const mime = mimeOf(parts.extension);
-  if (mime === null) return refused("kind", fileBadKind());
-  const content = withoutMark(input.content, mark);
-  if (content.trim() === "") return refused("empty", FILE_EMPTY);
-  // (No length of its own to hold it to: the model's output is its bound, and the uploader's quota below.)
-  const bytes = Buffer.from(content, "utf8");
+  if (parts === null) return refused("name", name.includes(".") ? FILE_BAD_NAME : fileBadKind(send.office !== undefined));
+  const office = send.office !== undefined && Object.hasOwn(OFFICE_MIMES, parts.extension) ? (parts.extension as OfficeKind) : null;
+  const mime = office ? OFFICE_MIMES[office] : mimeOf(parts.extension);
+  if (mime === null) return refused("kind", fileBadKind(send.office !== undefined));
   const fullText = send.perMessage <= 1 ? FILE_ONE_ONLY : fileMessageFull(send.perMessage);
   /** Why the reply's message has no room for one more attachment now, or null. */
   const full = (): string | null => (send.held() + (send.pictured() ? 1 : 0) >= send.perMessage ? fullText : null);
+  /** The place's guard over what a file holds: the owner's vault notes and this Agent's, word for word, outside its own conversation. */
+  const guarded = async (words: string): Promise<boolean> => scope.place !== "own" && guardHit(`${name}\n${words}`, await vaultItems(deps.db, scope.ownerId, scope.agentId));
+
+  if (office === null) {
+    if (typeof input.content !== "string" || clean(input.content).trim() === "") return refused("empty", FILE_EMPTY);
+    let content = clean(input.content);
+    // (No length of its own to hold it to: the model's output is its bound, and the uploader's quota below.)
+    // A .csv or .tsv opens in a spreadsheet: no cell of it may be read there as a formula.
+    let protectedCells = 0;
+    if (parts.extension === "csv" || parts.extension === "tsv") ({ text: content, protectedCells } = protectDelimited(content, parts.extension === "csv" ? "," : "\t"));
+    const noRoom = full();
+    if (noRoom !== null) return refused("count", noRoom);
+    // What may not be said here may not be sent as a file here.
+    if (await guarded(content)) return refused("vault", FILE_NOT_HERE);
+    if (signal.aborted) return error(UNUSABLE);
+    const out = await store(deps, scope, send, { name, bytes: Buffer.from(content, "utf8"), mime }, signal, fullText, refused);
+    if ("output" in out) return out;
+    return { output: { ...(out.ref === null ? {} : { file: out.ref }), note: FILE_ATTACHED, ...(protectedCells > 0 ? { cells: delimitedProtected(protectedCells) } : {}) } };
+  }
+
+  // An Excel, Word or PDF file (design 2026-12-16). The model's input goes to a making worker as it came, with the run's mark and the
+  // place's vault notes: its mark taken out, read, checked, calculated, laid out, written, read back and guarded there, under its heap,
+  // its deadline and the reply's Stop. Here: only what the service alone knows — the file it replaces, the notes, the files a table
+  // cites, a document's pictures.
+  const counted = (outcome: string, extra: Record<string, unknown>) =>
+    deps.log.info({ metric: "office_checked", kind: office, outcome, model: send.office, ...extra }, "send_file: an Office file was checked");
+  const notMade = (problems: readonly Problem[]): ToolOutcome => {
+    counted("refused", { checks: [...new Set(problems.map((p) => p.check))], problems: problems.length });
+    return { output: { error: office === "xlsx" ? TABLE_NOT_MADE : DOCUMENT_NOT_MADE, problems: problemLines(problems) } };
+  };
+  if (office === "xlsx" && (input.sheets === undefined || input.sheets === null)) return refused("table_sheets", TABLE_NEEDS_SHEETS);
+  if (office !== "xlsx" && input.content === undefined && input.sheets !== undefined) return notMade([{ check: "shape", text: DOCUMENT_NEEDS_CONTENT }]);
+
+  // The file it replaces (`from`): one this reply can see, of the same family, made here.
+  let earlier: { ref: string; made: Made } | null = null;
+  let fromSaid: string | null = null;
+  const from = typeof input.from === "string" ? input.from.trim() : "";
+  if (from !== "") {
+    const id = scope.refs.fileOf(from);
+    const found = id === null ? null : await visibleFile(deps, scope, id);
+    const family = (m: string) => (m === XLSX_MIME ? "table" : m === DOCX_MIME || m === PDF_MIME ? "document" : null);
+    const made = found === null || family(found.mime) !== family(mime) ? null : await madeOf(deps.db, id!);
+    if (found === null || family(found.mime) !== family(mime)) fromSaid = fromUnknown(from);
+    else if (made === null) fromSaid = fromNotMade(from);
+    else {
+      earlier = { ref: from, made };
+      // The same name as the file it replaces: the next number, so that both stay apart in the chat.
+      if (name.toLowerCase() === sanitizeFileName(found.name).toLowerCase()) name = nextName(name);
+    }
+  }
+
   const noRoom = full();
   if (noRoom !== null) return refused("count", noRoom);
-  // What may not be said here may not be sent as a file here: the owner's vault notes and this Agent's, word for word.
-  if (scope.place !== "own" && guardHit(`${name}\n${content}`, await vaultItems(deps.db, scope.ownerId, scope.agentId))) return refused("vault", FILE_NOT_HERE);
+  // The place's notes, for the guard the worker runs over the file it writes (none in the Agent's own conversation).
+  const notes = scope.place === "own" ? [] : await vaultItems(deps.db, scope.ownerId, scope.agentId);
   if (signal.aborted) return error(UNUSABLE);
 
+  const pictureIds: string[] = [];
+  // (The arguments' own text, where the provider streamed it: the worker reads a table's numbers from it as the model wrote them.)
+  const common = { name, mark, notes, maxBytes: send.maxBytes ?? Number.MAX_SAFE_INTEGER };
+  const job: MakeJob =
+    office === "xlsx"
+      ? { kind: "xlsx", sheets: input.sheets, ...(written === undefined ? {} : { written }), earlier: earlier !== null && isTable(earlier.made) ? earlier.made : null, ...common }
+      : { kind: office, content: input.content, earlier: earlier !== null && isMadeDocument(earlier.made) ? earlier.made.content : null, ...common };
+  const ask = (q: MakeQuestion, ended: AbortSignal): Promise<MakeReply> =>
+    q.kind === "table" ? answerTable(deps, scope, q, clean, ended) : answerDocument(deps, scope, q, pictureIds, AbortSignal.any([signal, ended]));
+  const built = await makeFile(job, signal, ask).catch((err: unknown) => {
+    if (signal.aborted) return null;
+    throw err;
+  });
+  if (built === null) return error(UNUSABLE);
+  if (!built.ok) {
+    if (built.why === "problems") return notMade(built.problems);
+    if (built.why === "vault") {
+      counted("refused", { checks: ["vault"], where: built.where, problems: 1 });
+      return refused("vault", fileNotHere(built.where));
+    }
+    if (built.why === "busy") return refused("busy", MAKING_BUSY);
+    if (built.why === "too_big") {
+      counted("refused", { checks: ["size"], problems: 1 });
+      return refused("size", madeTooBig(built.size));
+    }
+    // Ours to mend, never the model's: one line, how it ended.
+    deps.log.error({ outcome: built.why, kind: office }, "send_file: an Office file could not be made");
+    return error(FILE_NOT_STORED);
+  }
+  // A document's pictures are the attachments the service found for it, in order.
+  const made: Made = isMadeDocument(built.made) ? { ...built.made, pictures: pictureIds } : built.made;
+  const out = await store(deps, scope, send, { name, bytes: built.bytes, mime }, signal, fullText, refused, (t, id) => nameMade(t, id, made, built.preview));
+  if ("output" in out) return out;
+  counted("made", { ...built.counts, ...(built.pages === undefined ? {} : { pages: built.pages }) });
+  const changes = fromSaid ?? (earlier !== null && built.changes !== null ? `比 ${earlier.ref}：${built.changes.join("；")}。` : null);
+  return {
+    output: {
+      ...(out.ref === null ? {} : { file: out.ref }),
+      name,
+      ...built.said,
+      ...(built.pages === undefined ? {} : { pages: built.pages }),
+      ...(changes === null ? {} : { changes }),
+      note: office === "xlsx" ? TABLE_ATTACHED : DOCUMENT_ATTACHED,
+    },
+  };
+}
+
+/** The most cited files a table's source cells are named by (their names, and what this reply read of them). */
+const CITED_MAX = 20;
+
+/** The worker's question for a table: the files its source cells cite — each one's name, and what this reply read of it. */
+async function answerTable(deps: Deps, scope: Scope, q: Extract<MakeQuestion, { kind: "table" }>, clean: (s: string) => string, ended: AbortSignal): Promise<MakeReply> {
+  const names: Record<string, string> = {};
+  const read: Record<string, string> = {};
+  for (const f of q.cited.slice(0, CITED_MAX)) {
+    // (The making is over — stopped, out of time —: nothing more is looked up.)
+    if (ended.aborted) break;
+    const id = scope.refs.fileOf(f);
+    const found = id === null ? null : await visibleFile(deps, scope, id);
+    if (found === null) continue;
+    names[f] = clean(found.name);
+    const text = scope.refs.readText(f);
+    if (text !== null) read[f] = text;
+  }
+  return { kind: "table", names, read };
+}
+
+/** The longest side a picture in a document is given (pixels): more than either writer shows it at, never the original's size. */
+const PICTURE_LONG_SIDE = 1600;
+
+/**
+ * The worker's question for a document: its pictures — each one the reply could show today (`visibleFile`, as `read_file` asks) and a picture, shrunk and re-encoded here (attachments/reencode.ts).
+ * The pictures' attachments go into `ids`, in order.
+ */
+async function answerDocument(deps: Deps, scope: Scope, q: Extract<MakeQuestion, { kind: "document" }>, ids: string[], signal: AbortSignal): Promise<MakeReply> {
+  const problems: Problem[] = [];
+  const pictures: Picture[] = [];
+  for (const ref of q.pictures) {
+    if (signal.aborted) break;
+    const id = scope.refs.fileOf(ref);
+    const found = id === null ? null : await visibleFile(deps, scope, id);
+    if (id === null) problems.push({ check: "picture", text: pictureUnknown(ref) });
+    else if (found === null) problems.push({ check: "picture", text: pictureNotSeen(ref) });
+    else if (!found.inline && !/^image\/(png|jpeg|webp|gif)$/.test(found.mime)) problems.push({ check: "picture", text: pictureNotPicture(ref) });
+    else {
+      try {
+        const chunks: Buffer[] = [];
+        for await (const c of await deps.blobs.get(found.blobKey)) chunks.push(c as Buffer);
+        signal.throwIfAborted();
+        const shrunk = await reencodeImage(Buffer.concat(chunks), { longSide: PICTURE_LONG_SIDE, format: "jpeg" });
+        pictures.push({ data: new Uint8Array(shrunk.data), type: "jpg", width: shrunk.width, height: shrunk.height });
+        ids.push(id);
+      } catch (err) {
+        if (signal.aborted) throw err;
+        problems.push({ check: "picture", text: pictureUnreadable(ref) });
+      }
+    }
+  }
+  return problems.length > 0 ? { kind: "document", problems } : { kind: "document", pictures };
+}
+
+/** `报价.xlsx` → `报价 2.xlsx`, `报价 2.xlsx` → `报价 3.xlsx`: the next number of a name used before. */
+export function nextName(name: string): string {
+  const dot = name.lastIndexOf(".");
+  const stem = name.slice(0, dot);
+  const numbered = /^(.*\S) (\d{1,4})$/.exec(stem);
+  return numbered ? `${numbered[1]} ${Number(numbered[2]) + 1}${name.slice(dot)}` : `${stem} 2${name.slice(dot)}`;
+}
+
+/**
+ * Stores a file's bytes for the reply (held in the pending-blob journal first, then the unlinked row under the run's locks, with
+ * `beside` — a table's structure and preview — in the same transaction): its number in the run, or the outcome the call ends with.
+ */
+async function store(
+  deps: Deps,
+  scope: Scope,
+  send: SendScope,
+  file: { name: string; bytes: Buffer; mime: string },
+  signal: AbortSignal,
+  fullText: string,
+  refused: (by: string, text: string) => ToolOutcome,
+  beside?: (t: Tx, attachmentId: string) => Promise<void>,
+): Promise<{ ref: string | null } | ToolOutcome> {
   const blobKey = newBlobKey("att");
   const blobLog = { error: ({ outcome }: { outcome: string }, msg: string) => deps.log.error({ outcome }, msg) };
   await holdBlob(deps.db, blobKey);
   try {
-    await deps.blobs.put(blobKey, bytes, { signal });
+    await deps.blobs.put(blobKey, file.bytes, { signal });
   } catch (err) {
     await discardBlob(deps, blobKey, blobLog);
     if (signal.aborted) return error(UNUSABLE);
     deps.log.error({ failure: err instanceof Error ? err.name : typeof err }, "send_file: the file could not be written to the blob store");
     return error(FILE_NOT_STORED);
   }
-  let file: AttachmentRef;
+  let stored: AttachmentRef;
   try {
-    file = await send.locked(async (t, state) => {
+    stored = await send.locked(async (t, state) => {
       if (state.interrupted !== null) throw new NotStorable();
-      return storeGenerated(t, { conversationId: scope.conversationId, uploaderId: scope.agentId, blobKey, name, size: bytes.length, mime }, send.quotaBytes, false);
+      const ref = await storeGenerated(t, { conversationId: scope.conversationId, uploaderId: scope.agentId, blobKey, name: file.name, size: file.bytes.length, mime: file.mime }, send.quotaBytes, false);
+      if (beside) await beside(t, ref.id);
+      return ref;
     });
   } catch (err) {
     // Refused by the run's own state or the quota: its transaction rolled back, so the bytes are nobody's — discarded now. Any other
@@ -251,9 +554,8 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: { name?: unk
     return quota ? refused("quota", FILE_NO_ROOM) : error(UNUSABLE);
   }
   // (Another call of the same round may have taken the reply's last place meanwhile: this file is then not carried, and said so.)
-  if (!send.stored(file)) return refused("count", fullText);
-  deps.log.info({ metric: "file_sent", bytes: bytes.length }, "send_file: a file was stored for its reply");
+  if (!send.stored(stored)) return refused("count", fullText);
+  deps.log.info({ metric: "file_sent", bytes: file.bytes.length }, "send_file: a file was stored for its reply");
   // Its number in the run (no message holds it yet, so the number cites nothing), as a picture's.
-  const ref = scope.refs.file(file.id, { conversationId: scope.conversationId, seq: 0 });
-  return { output: { ...(ref === null ? {} : { file: ref }), note: FILE_ATTACHED } };
+  return { ref: scope.refs.file(stored.id, { conversationId: scope.conversationId, seq: 0 }) };
 }

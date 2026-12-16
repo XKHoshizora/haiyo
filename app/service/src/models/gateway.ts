@@ -96,6 +96,31 @@ export interface ToolCall {
   input: unknown;
 }
 
+/**
+ * The text a call's arguments were written in, where the provider streamed it as the model wrote it (OpenAI's chat and responses,
+ * Anthropic): what `input` was parsed from, its numbers as written (`input` holds them as doubles, which lose what a double cannot
+ * hold: `999999999.00000001` parses as 999999999). Absent where the provider hands the arguments already parsed (Gemini sends a JSON
+ * object, its numbers doubles before we see them) or did not stream them. Kept beside the call, never as one of its fields, so that
+ * nothing that stores or copies a call carries it.
+ */
+const argumentTexts = new WeakMap<ToolCall, string>();
+export const argumentText = (call: ToolCall): string | undefined => argumentTexts.get(call);
+/** (Tests' gateways: a call's argument text, as a provider that streams it gives one.) */
+export const withArgumentText = (call: ToolCall, text: string): ToolCall => {
+  argumentTexts.set(call, text);
+  return call;
+};
+/** Whether `text` parses to what `input` is. */
+function sameJson(text: string, input: unknown): boolean {
+  try {
+    return JSON.stringify(JSON.parse(text)) === JSON.stringify(input);
+  } catch {
+    return false;
+  }
+}
+/** The protocols whose streamed argument deltas are the model's own text. */
+const STREAMS_ARGUMENT_TEXT: ReadonlySet<Protocol> = new Set(["openai_chat", "openai_responses", "anthropic"]);
+
 /** What a tool call gave, for the next round: the call's id and name, and its output (JSON-serialisable). */
 export interface ToolResult {
   id: string;
@@ -208,6 +233,9 @@ export interface ModelCall {
   signal: AbortSignal;
 }
 
+/** How much of a call's input `tool_input` carries at most, in UTF-16 units: enough for its name and its first key. */
+export const TOOL_INPUT_HEAD = 512;
+
 /**
  * What one round used. `inputTokens` is all of its input on every protocol, what came from a cache and what was written to
  * one included (the adapter adds them up on Anthropic, whose own count leaves them out): the two other counts are parts of it, never
@@ -224,6 +252,12 @@ export type ModelEvent =
   | { type: "text"; delta: string }
   | { type: "reasoning"; delta: string }
   | { type: "tool_call"; call: ToolCall }
+  /**
+   * A tool call being written: its tool, and the first `TOOL_INPUT_HEAD` characters of its input so far (empty at its start), each
+   * time they grow. Only for what the reply's status says meanwhile (runtime/worker.ts, `ToolRun.statusOf`): the call itself is the
+   * `tool_call` that follows, never this. A provider's own tool is none of ours.
+   */
+  | { type: "tool_input"; name: string; input: string }
   /**
    * The upstream refused (400 or 422, before anything came back) a request that sent an earlier reply's tool use in its
    * own form: it is asked once more with that replay lowered (`ModelCall.messages`), and that request gets every handling
@@ -1495,7 +1529,8 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
           }
           if (event.type === "text") answered ||= hasVisibleText(event.delta);
           else if (event.type === "tool_call") answered ||= event.call.input !== null; // a call cut short is no answer
-          else thought = true;
+          // (A call being written is neither an answer nor thought: only what the status shows meanwhile.)
+          else if (event.type === "reasoning") thought = true;
           yield event;
         }
         return;
@@ -1627,6 +1662,11 @@ async function* attempt(call: ModelCall, fetch: typeof globalThis.fetch, left: R
     return deltas;
   };
   const toolCalls: ToolCall[] = [];
+  /** The calls being written in this round, by the stream's id: their tool and the start of their input (`tool_input`). */
+  const writing = new Map<string, { name: string; input: string }>();
+  /** Each call's whole argument text as streamed (`argumentText`), where the protocol streams the model's own. */
+  const argumentsOf = new Map<string, string>();
+  const streamsText = STREAMS_ARGUMENT_TEXT.has(call.protocol);
   /** The vendor began (`begun` was given). */
   let begun = false;
   /** The SDK's response messages for the round, once it has them. */
@@ -1690,6 +1730,19 @@ async function* attempt(call: ModelCall, fetch: typeof globalThis.fetch, left: R
         case "reasoning-delta":
           if (part.text !== "") yield { type: "reasoning", delta: part.text };
           break;
+        case "tool-input-start":
+          if (part.providerExecuted === true) break;
+          writing.set(part.id, { name: part.toolName, input: "" });
+          yield { type: "tool_input", name: part.toolName, input: "" };
+          break;
+        case "tool-input-delta": {
+          if (streamsText && writing.has(part.id)) argumentsOf.set(part.id, (argumentsOf.get(part.id) ?? "") + part.delta);
+          const call = writing.get(part.id);
+          if (call === undefined || call.input.length >= TOOL_INPUT_HEAD || part.delta === "") break;
+          call.input = (call.input + part.delta).slice(0, TOOL_INPUT_HEAD);
+          yield { type: "tool_input", name: call.name, input: call.input };
+          break;
+        }
         case "tool-call": {
           // A call the provider ran itself (a server tool of its own, `web_search` say) is none of ours: never handed to
           // the loop, where it would be run again or counted as garbled (lane websearch, attack I7).
@@ -1697,6 +1750,9 @@ async function* attempt(call: ModelCall, fetch: typeof globalThis.fetch, left: R
           // The reasoning the tap read before the call comes out before it.
           for (const delta of fromTap(tap?.leading() ?? [])) yield { type: "reasoning", delta };
           const made: ToolCall = { id: part.toolCallId, name: part.toolName, input: part.invalid === true ? null : part.input };
+          // Its own text, when it is what the input was parsed from (anything else — a repaired or re-encoded text — is not kept).
+          const text = argumentsOf.get(part.toolCallId);
+          if (text !== undefined && made.input !== null && sameJson(text, made.input)) withArgumentText(made, text);
           toolCalls.push(made);
           yield { type: "tool_call", call: made };
           break;

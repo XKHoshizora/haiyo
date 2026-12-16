@@ -48,6 +48,9 @@ COPY app/service/package.json app/service/package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=service /build/app/service/dist ./dist
 COPY app/service/migrations ./migrations
+# The fonts a PDF an Agent makes embeds (Noto Sans CJK SC and JP, SIL OFL 1.1, with their licence): read only by the worker that makes
+# a PDF (src/attachments/making/pdf.ts finds them two levels above dist/attachments/making).
+COPY app/service/assets ./assets
 # Read at run time by the service (src/site-vendors.ts: ../../shared from dist/), as by the web client at its build.
 COPY app/shared /app/shared
 COPY --from=web /build/app/web/dist /app/web

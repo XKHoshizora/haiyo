@@ -1,5 +1,8 @@
 import { readingLauncher } from "../../attachments/reading/gate.ts";
 import { extract, takeSlot, type Launcher, type ReadFailure } from "../../attachments/reading/launch.ts";
+import { DOCX_MIME, PDF_MIME, shownContent } from "../../attachments/making/document.ts";
+import { madeOf } from "../../attachments/making/store.ts";
+import { modelView, XLSX_MIME } from "../../attachments/making/table.ts";
 import { findDownloadable, type Downloadable } from "../../attachments/store.ts";
 import { weight } from "../../metering/tokens.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
@@ -8,6 +11,7 @@ import { CALL_ATTACHMENT_MAX_BYTES, fileText, startsLikeText, UTF8_MAX_BYTES_PER
 import type { ToolOutcome } from "../runtime/port.ts";
 import { TOOL_MATERIAL, withoutMark } from "../runtime/prompt.ts";
 import type { RunScope, ToolDeps } from "./index.ts";
+import { fileNumber } from "./refs.ts";
 
 /**
  * The file tool (README "Agents and runs", Tools in a reply): the text of a file the reply was shown the number of — by
@@ -52,6 +56,15 @@ export const BUSY = "现在要读的文件太多，过一会儿再试。";
 export const NOT_NOW = "现在读不了这个文件，过一会儿再试。";
 /** The first page of a Word, Excel or PowerPoint file, whether or not anything was left out. */
 export const VISIBLE_ONLY = "只读了看得见的文字，批注、删掉的修订、隐藏的内容和公式都没读。";
+/**
+ * The first page of a workbook an Agent made here: the structure it was made from, calc cells and totals filled in with what the
+ * file shows. A change is a new structure (send-file.ts, `from`).
+ */
+export const MADE_NOTE = "这是这个表格的结构，calc 列和 totals 的数是系统算的。要在它的基础上改，就把整个结构改好，用 send_file 发一个新的 .xlsx，from 写这个文件的编号。";
+/** The first page of a Word file or a PDF an Agent made here: the Markdown it was made from. */
+export const MADE_DOCUMENT_NOTE = "这是这个文档的内容（Markdown）。要在它的基础上改，就把整篇改好，用 send_file 发一个新的 .docx 或 .pdf，from 写这个文件的编号；图片照样写成 ![说明](编号)。";
+/** The types of a file an Agent may have made here (send-file.ts). */
+const MADE_MIMES: ReadonlySet<string> = new Set([XLSX_MIME, DOCX_MIME, PDF_MIME]);
 /** What each failure of a reading child tells the model; `not_document` is what any file that is not text was always told. */
 const FAILED_AS: Readonly<Record<ReadFailure, string>> = {
   too_big: TOO_BIG,
@@ -134,6 +147,17 @@ interface Page {
 }
 
 /**
+ * The file `attachmentId` as `scope`'s reply may see it now, or null (attachments/store.ts `findDownloadable`, the Agent as reader): in a
+ * group, this group after its asker's line (read afresh at each call) and no later than what it had heard; in a social conversation,
+ * that conversation; in its own conversation, any file it may read in a conversation that is not a social one. What `read_file` reads,
+ * and what `send_file` may name (its `from`, a table's source cells).
+ */
+export async function visibleFile(deps: Pick<ToolDeps, "db">, scope: Pick<RunScope, "place" | "conversationId" | "id" | "heardTo" | "agentId">, attachmentId: string): Promise<Downloadable | null> {
+  const within = scope.place === "own" ? null : { conversationId: scope.conversationId, after: scope.place === "group" ? await askerLine(deps.db, scope.id) : 0, upTo: scope.heardTo };
+  return findDownloadable(deps.db, scope.agentId, attachmentId, within, true);
+}
+
+/**
  * Reads one page of the file `input.file` names for `scope`'s reply: at most `TOOLS.resultMaxWeight` in all (the page as
  * JSON), from character `from` of the file's text (as `fileText` gives it). The read is bounded by what the page can hold:
  * the file's first `from` + 3 × that weight characters at most (a character weighs at least a third), read as at most four
@@ -151,12 +175,23 @@ export async function readFile(deps: ToolDeps, scope: RunScope, input: FileInput
   // `findDownloadable`, `notSocial`): the own conversation's `read_file` cannot be made to read a stranger's file by any number it is handed.
   // Asked again, as it is then, when a call waited for the reading child (`readOther`): the asker's line is read afresh, so one who left
   // and joined again while the call waited is not shown a file from before their new joining.
-  const visible = async (): Promise<Downloadable | null> => {
-    const within = scope.place === "own" ? null : { conversationId: scope.conversationId, after: scope.place === "group" ? await askerLine(deps.db, scope.id) : 0, upTo: scope.heardTo };
-    return findDownloadable(deps.db, scope.agentId, attachmentId, within, true);
-  };
+  const visible = (): Promise<Downloadable | null> => visibleFile(deps, scope, attachmentId);
   const found = await visible();
   if (found === null) return { output: { error: FILE_NOT_SEEN } };
+  // A file an Agent made here (design 2026-12-16 §1): what it was made from, never its bytes — what a change is made to. A table's
+  // structure; a document's Markdown, each picture by its number in this run (one it can see now) or said to be gone.
+  const made = !found.inline && MADE_MIMES.has(found.mime) ? await madeOf(deps.db, attachmentId) : null;
+  if (made !== null) {
+    // (`paged` is given the characters from `from` on, as for every other file: a later page never repeats an earlier one.)
+    if (made.kind === "xlsx") return paged(deps, scope, { attachmentId, found, from }, Array.from(JSON.stringify(modelView(made))).slice(from), false, MADE_NOTE);
+    const numbers = new Map<string, string>();
+    for (const id of new Set(made.pictures)) {
+      const seen = await visibleFile(deps, scope, id);
+      const token = seen === null ? null : scope.refs.file(id, { conversationId: scope.conversationId, seq: 0 });
+      if (token !== null) numbers.set(id, fileNumber(token));
+    }
+    return paged(deps, scope, { attachmentId, found, from }, Array.from(shownContent(made, (id) => numbers.get(id) ?? null)).slice(from), false, MADE_DOCUMENT_NOTE);
+  }
   if (found.inline || found.mime === "application/pdf") return { output: { error: CANNOT_READ } };
 
   const max = deps.config.tools.resultMaxWeight;
@@ -171,17 +206,17 @@ export async function readFile(deps: ToolDeps, scope: RunScope, input: FileInput
     const read = { attachmentId, found, head: got.data, from, chars, recheck: visible };
     const other = await readOther(deps, launcher, read, signal);
     if ("error" in other) return { output: { error: other.error } };
-    return paged(deps, scope, read, Array.from(other.text), !other.end, other.visibleOnly);
+    return paged(deps, scope, read, Array.from(other.text), !other.end, other.visibleOnly ? VISIBLE_ONLY : "");
   }
   const shown = Array.from(text.text);
   // `fileText` marks a text it cut (or whose bytes were cut) after the characters of the file it shows.
-  return paged(deps, scope, { attachmentId, found, from }, shown.slice(0, text.chars).slice(from), shown.length > text.chars, false);
+  return paged(deps, scope, { attachmentId, found, from }, shown.slice(0, text.chars).slice(from), shown.length > text.chars, "");
 }
 
 /**
  * The page of `rest` — the file's characters from `from` on, as far as they were read, with `more` when the file goes on past them —
- * that fits `TOOLS.resultMaxWeight`. A Word, Excel or PowerPoint file's first page (`visibleOnly`) says only its visible text was read,
- * and is given even when that text is empty.
+ * that fits `TOOLS.resultMaxWeight`. A first page may carry a note of what kind of text it is (`firstNote`: a Word, Excel or PowerPoint
+ * file's says only its visible text was read; a made workbook's says it is the structure), and is given even when that text is empty.
  */
 function paged(
   deps: ToolDeps,
@@ -189,9 +224,9 @@ function paged(
   { attachmentId, found, from }: { attachmentId: string; found: Downloadable; from: number },
   rest: string[],
   more: boolean,
-  visibleOnly: boolean,
+  firstNote: string,
 ): ToolOutcome {
-  const first = visibleOnly && from === 0;
+  const first = firstNote !== "" && from === 0;
   if (rest.length === 0 && !first) return { output: { error: FROM_PAST_END } };
   const max = deps.config.tools.resultMaxWeight;
   // In a group the run's mark is taken out; the rest is shown as it is (what looks like a citation in it is what someone
@@ -200,7 +235,7 @@ function paged(
   const name = clean(found.name);
   const page = (n: number): Page => {
     const next = n < rest.length || more ? from + n : null;
-    const note = (first ? VISIBLE_ONLY : "") + (next === null ? "" : READ_ON);
+    const note = (first ? firstNote : "") + (next === null ? "" : READ_ON);
     return { about: TOOL_MATERIAL, name, from, next, ...(note === "" ? {} : { note }), text: clean(rest.slice(0, n).join("")) };
   };
   // The most characters whose page fits (JSON escapes count): found by halving.
@@ -214,6 +249,8 @@ function paged(
   const shownPage = page(low);
   scope.refs.plant(shownPage.name);
   scope.refs.plant(shownPage.text);
+  // And kept for this reply's own checks of what it says came from the file (a table's source column: send-file.ts).
+  scope.refs.noteRead(attachmentId, shownPage.text);
   // What this run showed of the file (design 2026-12-01 §6.4), in a run whose record has a file not shown: the characters `[from,
   // from + low)` of its text, credited only once a model call that carried this page — or what a cut of it kept — was answered (the
   // worker, runtime/loop.ts `creditAfterCut`; port-impl.ts `credit`), and folded into the record when the reply posts (the union of what

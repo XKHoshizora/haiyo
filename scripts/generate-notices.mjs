@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { serviceLicenses, serviceSection } from "./notices-service.mjs";
 const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
 const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
 const notices = [
@@ -73,7 +74,7 @@ for (const [folder, entry] of Object.entries(lock.packages).sort(([a], [b]) =>
 fs.mkdirSync("public", { recursive: true });
 fs.writeFileSync(
   "public/THIRD-PARTY-LICENSES.txt",
-  notices
+  [...notices, serviceLicenses()]
     .join("\n")
     .split("\n")
     .map((line) => line.trimEnd())
@@ -83,7 +84,7 @@ fs.writeFileSync(
 const direct = inventory.filter((p) => p.direct);
 fs.writeFileSync(
   "THIRD-PARTY-NOTICES.md",
-  `# 开源复用与许可\n\nAgent Family 自有代码采用 MIT。没有复制 Cebus/LibreChat 等完整应用代码；开源调研后复用成熟 SDK 和组件，以满足独立群成员、LINE 绑定和项目审查的产品流程。\n\n完整依赖许可文本在 [THIRD-PARTY-LICENSES.txt](public/THIRD-PARTY-LICENSES.txt)，构建后同路径公开提供。以下版本来自 package-lock.json；依赖升级后运行 npm run notices 更新。此清单不授予模型服务、LINE 商标或第三方账号的权利。\n\n| 直接依赖 | 版本 | 许可 |\n| --- | --- | --- |\n${direct.map((p) => `| ${p.name} | ${p.version} | ${p.license} |`).join("\n")}\n\n构建时安装的生产与可选依赖共 ${inventory.length} 个包；完整锁定列表见 package-lock.json。开发测试复用 TypeScript、Vite、Vitest、Playwright、Prettier、tsup 等工具，它们不作为客户端产品功能重新实现。\n`,
+  `# 开源复用与许可\n\nAgent Family 自有代码采用 MIT。没有复制 Cebus/LibreChat 等完整应用代码；开源调研后复用成熟 SDK 和组件，以满足独立群成员、LINE 绑定和项目审查的产品流程。\n\n完整依赖许可文本在 [THIRD-PARTY-LICENSES.txt](public/THIRD-PARTY-LICENSES.txt)，构建后同路径公开提供。以下版本来自 package-lock.json；依赖升级后运行 npm run notices 更新。此清单不授予模型服务、LINE 商标或第三方账号的权利。\n\n| 直接依赖 | 版本 | 许可 |\n| --- | --- | --- |\n${direct.map((p) => `| ${p.name} | ${p.version} | ${p.license} |`).join("\n")}\n\n构建时安装的生产与可选依赖共 ${inventory.length} 个包；完整锁定列表见 package-lock.json。开发测试复用 TypeScript、Vite、Vitest、Playwright、Prettier、tsup 等工具，它们不作为客户端产品功能重新实现。\n${serviceSection()}`,
 );
 console.log(
   JSON.stringify({

@@ -84,14 +84,14 @@ function Writing({ status = REPLYING }) {
 }
 
 /** What a reply says while its tool runs, by the kind of the tool's work (a run's `activity`; `ask`: an errand, 托办, data/errandCopy.js). */
-const ACTIVITY_LINES = { search: "正在查聊天记录…", file: "正在看文件…", time: "正在看时间…", web: "正在上网查找…", ask: ACTIVITY_ASK, image: DRAWING_LINE };
+const ACTIVITY_LINES = { search: "正在查聊天记录…", file: "正在看文件…", time: "正在看时间…", web: "正在上网查找…", ask: ACTIVITY_ASK, image: DRAWING_LINE, table: "正在做表格…", document: "正在写文档…", pdf: "正在排 PDF…" };
 /**
  * The icon its status line shows for each kind (the indicator's: think | search | read | write | code), chosen here rather than guessed
- * from the words: looking something up is `search`, a file `read`, an errand's request being drafted and a picture being made `write`; the
+ * from the words: looking something up is `search`, a file `read`, an errand's request being drafted, a picture or a table being made `write`; the
  * time is no work of its own to picture, so the plain `think`.
  */
-const ACTIVITY_ICONS = { search: "search", file: "read", time: "think", web: "search", ask: "write", image: "write" };
-/** The line for `activity` (`search`, `file`, `time`, `web`, `ask`, `image`: a picture being made), or null for none — or for a kind this page does not know. */
+const ACTIVITY_ICONS = { search: "search", file: "read", time: "think", web: "search", ask: "write", image: "write", table: "write", document: "write", pdf: "write" };
+/** The line for `activity` (`search`, `file`, `time`, `web`, `ask`, `image`: a picture being made, `table` / `document` / `pdf`: a file), or null for none — or for a kind this page does not know. */
 export const activityLine = (activity) => (typeof activity === "string" && Object.hasOwn(ACTIVITY_LINES, activity) ? ACTIVITY_LINES[activity] : null);
 /** The status line for `activity` (`{ label, icon }`), or null for none. */
 const activityStatus = (activity) => {

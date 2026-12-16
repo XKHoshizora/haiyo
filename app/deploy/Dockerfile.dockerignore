@@ -7,6 +7,8 @@
 !app/connector
 !app/admin
 !app/service
+# (Under app/service: the fonts PDF files embed, app/service/assets/fonts, named so that they stay in whatever is narrowed below.)
+!app/service/assets
 !app/shared
 
 # ...and of those, never:

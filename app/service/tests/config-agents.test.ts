@@ -32,6 +32,13 @@ const withModels = (models: unknown, extra: Record<string, string> = { TEST_UPST
 });
 
 describe("agent and metering configuration", () => {
+  test("making Office files needs an explicit deployment opt-in", () => {
+    expect(loadConfig(base).siteModelOffice).toBe("off");
+    expect(loadConfig({ ...base, SITE_MODEL_OFFICE: "" }).siteModelOffice).toBe("off");
+    expect(loadConfig({ ...base, SITE_MODEL_OFFICE: "on" }).siteModelOffice).toBe("on");
+    expect(() => loadConfig({ ...base, SITE_MODEL_OFFICE: "yes" })).toThrow(/SITE_MODEL_OFFICE/);
+  });
+
   test("defaults", () => {
     expect(loadConfig(base)).toMatchObject({
       providerKeySecret: "p".repeat(32),

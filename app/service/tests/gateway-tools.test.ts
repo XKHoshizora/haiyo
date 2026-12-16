@@ -2,6 +2,7 @@ import type http from "node:http";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PROTOCOLS, type Protocol } from "../src/config.ts";
 import {
+  argumentText,
   createModelGateway,
   ModelError,
   Refusals,
@@ -568,7 +569,8 @@ describe.each(PROTOCOLS)("%s", (protocol) => {
       })();
       expect(error).toBe(controller.signal.reason);
       expect(seen.length).toBeGreaterThan(0);
-      expect(seen.every((e) => e.type === "reasoning")).toBe(true);
+      // (What the status may show meanwhile — the call being written, `tool_input` — is no call.)
+      expect(seen.every((e) => e.type === "reasoning" || e.type === "tool_input")).toBe(true);
       for (let i = 0; i < 100 && !upstream.closed; i++) await new Promise((r) => setTimeout(r, 10));
       expect(upstream.closed).toBe(true);
       await new Promise((r) => setTimeout(r, 50));
@@ -860,8 +862,13 @@ describe("Chat Completions", () => {
   it("reasoning_content and tool_calls in one stream yield both: the reasoning, then the tool call", async () => {
     stub.answer(answering("reasoning_tool"));
     const events = await collect(gateway.stream(call("openai_chat", { tools: TOOLS, reasoning: "high" })));
-    expect(events.filter((e) => e.type !== "finish").map((e) => e.type)).toEqual([...CANNED_REASONING_DELTAS.map(() => "reasoning"), "tool_call"]);
+    expect(events.filter((e) => e.type !== "finish" && e.type !== "tool_input").map((e) => e.type)).toEqual([...CANNED_REASONING_DELTAS.map(() => "reasoning"), "tool_call"]);
     expect(deltas(events, "reasoning")).toBe(CANNED_REASONING);
+    // The call being written comes before it: its tool, its input growing from nothing to the whole of it.
+    const writing = events.filter((e) => e.type === "tool_input");
+    expect(writing.map((e) => e.name)).toEqual(writing.map(() => CANNED_TOOL.name));
+    expect([writing[0]!.input, JSON.parse(writing.at(-1)!.input)]).toEqual(["", CANNED_TOOL.input]);
+    expect(events.findLastIndex((e) => e.type === "tool_input")).toBeLessThan(events.findIndex((e) => e.type === "tool_call"));
     expect(toolCallsIn(events)).toEqual([{ id: CANNED_TOOL_CALL_ID, name: CANNED_TOOL.name, input: CANNED_TOOL.input }]);
     expect(finishOf(events)).toMatchObject({ usage: CANNED_REASONING_USAGE, truncated: false, toolCalls: toolCallsIn(events) });
   });
@@ -917,12 +924,36 @@ describe("Chat Completions", () => {
   }, 120_000);
 });
 
+describe("a call's arguments as written", () => {
+  // (The office files' fourth review: a table's numbers are read from what the model wrote, never only from a double.)
+  for (const protocol of PROTOCOLS) {
+    it(`${protocol}: ${protocol === "gemini" ? "arguments handed over already parsed keep no text of their own" : "the arguments' own text is kept beside the call, a number in it as written"}`, async () => {
+      const args = ['{"query":"川菜",', '"limit":999999999.00000001}'];
+      stub.answer(sending(cannedStream(protocol, "tool", { toolArgs: args })));
+      const events = await collect(gateway.stream(call(protocol, { tools: TOOLS })));
+      const [made] = toolCallsIn(events);
+      expect(made!.input).toEqual({ query: "川菜", limit: 999999999 });
+      if (protocol === "gemini") expect(argumentText(made!)).toBeUndefined();
+      else expect(argumentText(made!)).toBe(args.join(""));
+      // Never one of the call's fields: nothing that stores or copies a call carries it.
+      expect(Object.keys(made!)).toEqual(["id", "name", "input"]);
+    });
+  }
+});
+
 describe("thinking_exhausted", () => {
   it("a round cut off at its limit after thinking whose only call has input null is thinking_exhausted, as before tools", async () => {
     stub.answer(sending(cannedStream("anthropic", "reasoning_tool", { toolArgs: ['{"query":', '"川'] }).replace('"stop_reason":"tool_use"', '"stop_reason":"max_tokens"')));
     const error = await failure(gateway.stream(call("anthropic", { tools: TOOLS, reasoning: "high" })));
     expect(error).toBeInstanceOf(ModelError);
     expect(error).toMatchObject({ code: "thinking_exhausted", usage: CANNED_REASONING_USAGE });
+  });
+
+  it("a round cut off at its limit WITHOUT thinking whose call was only being written is a truncated finish, never thinking_exhausted: a call being written is no thought", async () => {
+    stub.answer(sending(cannedStream("anthropic", "tool", { toolArgs: ['{"query":', '"川'] }).replace('"stop_reason":"tool_use"', '"stop_reason":"max_tokens"')));
+    const events = await collect(gateway.stream(call("anthropic", { tools: TOOLS })));
+    expect(events.some((e) => e.type === "tool_input")).toBe(true);
+    expect(finishOf(events)).toMatchObject({ truncated: true });
   });
 
   it("a round cut off at its limit after thinking that made a tool call is a truncated finish naming the call, not thinking_exhausted", async () => {

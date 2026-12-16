@@ -2071,9 +2071,10 @@ const isActive = (status) => status === "queued" || status === "running";
 
 /**
  * The kinds of a tool's work a running reply's status may say (a `run` push's `activity`; `ask`: an errand, 托办; `image`: a picture being
- * made; `picture` and `picture_failed`: the call stored a picture or ended without one); anything else is none.
+ * made; `picture` and `picture_failed`: the call stored a picture or ended without one; `table`, `document`, `pdf`: an Excel, Word or PDF file being made);
+ * anything else is none.
  */
-const ACTIVITIES = new Set(["search", "file", "time", "web", "ask", "image", "picture", "picture_failed"]);
+const ACTIVITIES = new Set(["search", "file", "time", "web", "ask", "image", "picture", "picture_failed", "table", "document", "pdf"]);
 const isActivity = (value) => typeof value === "string" && ACTIVITIES.has(value);
 /**
  * How far a picture being drawn is, as its vendor says (a `run` push's `progress` with `activity` image, only when the vendor says): a

@@ -2,7 +2,7 @@ import http from "node:http";
 import type net from "node:net";
 import { isDeepStrictEqual } from "node:util";
 import type { Protocol } from "../../src/config.ts";
-import { ModelError, type ModelCall, type ModelErrorCode, type ModelEvent, type ModelGateway, type ModelUsage, type ToolCall, type ToolResult } from "../../src/models/gateway.ts";
+import { ModelError, TOOL_INPUT_HEAD, withArgumentText, type ModelCall, type ModelErrorCode, type ModelEvent, type ModelGateway, type ModelUsage, type ToolCall, type ToolResult } from "../../src/models/gateway.ts";
 
 // --- a scripted gateway: what rule tests inject as `Deps.models` -----------------------------------------------------
 
@@ -45,7 +45,7 @@ export interface CallToolsOptions {
 
 type Step =
   | Answer
-  | { kind: "tools"; calls: Array<{ name: string; input: unknown; id?: string }>; options: CallToolsOptions }
+  | { kind: "tools"; calls: Array<{ name: string; input: unknown; id?: string; text?: string }>; options: CallToolsOptions }
   | { kind: "fail"; code: ModelErrorCode; afterText: string; afterReasoning: string; status?: number; usage?: ModelUsage }
   | { kind: "cut"; text: string; reasoning: string }
   | { kind: "hang"; before: string; thought: string; gate: Promise<Answer>; reached: (call: ModelCall) => void };
@@ -68,7 +68,7 @@ export interface ScriptedGateway extends ModelGateway {
    * assistant turn that survives a JSON round trip, as the real gateway's does. The call must offer tools (it throws
    * otherwise), and the call after it must answer this round (see the header).
    */
-  callTools(calls: Array<{ name: string; input: unknown; id?: string }>, options?: CallToolsOptions): ScriptedGateway;
+  callTools(calls: Array<{ name: string; input: unknown; id?: string; text?: string }>, options?: CallToolsOptions): ScriptedGateway;
   /**
    * The next call is one whose upstream refused the tools: it answers as `reply(text, options)` does and, when the call
    * offered tools, its finish reports `toolsRefused`.
@@ -266,11 +266,16 @@ export function scriptedGateway(): ScriptedGateway {
       yield* emit("reasoning", step.options.reasoning ?? "");
       yield* emit("text", text);
       const made: ToolCall[] = [];
-      for (const { name, input, id } of step.calls) {
+      for (const { name, input, id, text: written } of step.calls) {
         signal.throwIfAborted();
-        // `id`: a call given an id of its own (a provider's long one; the others' reply's bound on ids) has it.
+        // `id`: a call given an id of its own (a provider's long one; the others' reply's bound on ids) has it. `text`: its arguments'
+        // own text, as a provider that streams them gives it (gateway.ts `argumentText`).
         const toolCall = { id: id ?? `scripted-call-${++toolCallsMade}`, name, input: offered.has(name) ? input : null };
+        if (written !== undefined && offered.has(name)) withArgumentText(toolCall, written);
         made.push(toolCall);
+        // As the real gateway: the call being written (its start, then its input as far as `TOOL_INPUT_HEAD`), then the call.
+        yield { type: "tool_input", name, input: "" };
+        if (input !== null && input !== undefined) yield { type: "tool_input", name, input: JSON.stringify(input).slice(0, TOOL_INPUT_HEAD) };
         yield { type: "tool_call", call: toolCall };
       }
       signal.throwIfAborted();

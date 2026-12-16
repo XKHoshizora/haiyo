@@ -218,9 +218,9 @@ async function freshDatabase() {
  * the measured thresholds: a spec sets it only to try a value other than the shipped one), and `ATTACHMENTS_PER_MESSAGE` (albums'
  * step-1 switch: albums.spec.mjs runs with `"10"` and restores `{}` in afterAll, every other spec runs with the shipped default,
  * `1`), and `EXTERNAL` (external Agents: connect.spec.mjs runs with it on and restores `{}`, every other spec with the default, off),
- * nothing else.
+ * and `SITE_MODEL_OFFICE` (agents-table.spec.mjs opts in and restores the default after its tests).
  */
-const ADJUSTABLE = new Set(["AGENT_CHAIN_LIMIT", "MEMORY", "TOOLS", "LEGAL", "SOCIAL", "FRIENDS", "ERRANDS", "ATTACHMENTS_PER_MESSAGE", "EXTERNAL"]);
+const ADJUSTABLE = new Set(["AGENT_CHAIN_LIMIT", "MEMORY", "TOOLS", "LEGAL", "SOCIAL", "FRIENDS", "ERRANDS", "ATTACHMENTS_PER_MESSAGE", "SITE_MODEL_OFFICE", "EXTERNAL"]);
 
 /**
  * The service process. `start()` spawns it (same environment every time, plus what the last `restart(extra)` set) and

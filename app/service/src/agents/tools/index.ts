@@ -6,11 +6,11 @@ import type { Place } from "../../social/place.ts";
 import type { Db } from "../../db.ts";
 import type { Judge } from "../../judge/client.ts";
 import { countedJudge } from "../../judge/day.ts";
-import type { ToolCall, ToolSpec } from "../../models/gateway.ts";
+import { argumentText, type ToolCall, type ToolSpec } from "../../models/gateway.ts";
 import { createSlots, type Slots } from "../../slots.ts";
 import type { Toolbox } from "../port-impl.ts";
 import { UNUSABLE } from "../runtime/loop.ts";
-import type { Activity, RunTicket, ToolOutcome } from "../runtime/port.ts";
+import type { Activity, RunTicket, StatusOf, ToolOutcome } from "../runtime/port.ts";
 import { activitySpec, MY_ACTIVITY, myActivity } from "./activity.ts";
 import { clockSpec, CURRENT_TIME, currentTime, zoneOf } from "./clock.ts";
 import { albumFileSpec, fileSpec, READ_FILE, readFile } from "./file.ts";
@@ -24,7 +24,7 @@ import { ASK_AGENT, askAgentTool, askSpec } from "./ask.ts";
 import { ownWordsSpec, SEARCH_OWN_WORDS, searchOwnWords } from "./own-words.ts";
 import { GENERATE_IMAGE, generateImageTool, IMAGE_PER_REPLY, imageEditSpec, imageSpec, type DrawScope } from "./image.ts";
 import type { Pictures } from "../../images/pipeline.ts";
-import { SEND_FILE, sendFileSpec, sendFileTool, type SendScope } from "./send-file.ts";
+import { SEND_FILE, sendFileSpec, sendFileOfficeSpec, sendFileTool, type SendScope } from "./send-file.ts";
 import { timerSpec } from "../timers/words.ts";
 
 export { ASK_AGENT } from "./ask.ts";
@@ -213,6 +213,19 @@ async function consultOwnerTool(errands: ErrandsDeps | undefined, scope: RunScop
   return { output: { state, note: CONSULT_NOTES[state] } };
 }
 
+/**
+ * `send_file` making an Office file (design 2026-12-16 §3): a table when its input names a `.xlsx` or holds `sheets`, a document for a
+ * `.docx`, a PDF for a `.pdf` — read from the first characters the model writes, so that the status shows from the start of a call that
+ * can take half a minute to write.
+ */
+export const officeStatus: StatusOf = (tool, input) => {
+  if (tool !== SEND_FILE) return undefined;
+  if (/"sheets"\s*:|\.xlsx\s*"/i.test(input)) return "table";
+  if (/\.docx\s*"/i.test(input)) return "document";
+  if (/\.pdf\s*"/i.test(input)) return "pdf";
+  return undefined;
+};
+
 /** What each tool's work is (its status while it runs, what it is counted under). */
 const KINDS: Readonly<Record<string, Activity>> = { [SEARCH_MESSAGES]: "search", [READ_FILE]: "file", [CURRENT_TIME]: "time" };
 /** `ask_agent`: at most one call a reply (a second is the loop's answer, loop.ts `LoopGuard`). */
@@ -255,7 +268,8 @@ export async function runTool(deps: ToolDeps, scope: RunScope, call: ToolCall, s
     case CONSULT_OWNER:
       return consultOwnerTool(deps.errands, scope, input);
     case SEND_FILE:
-      return sendFileTool({ db: deps.db, blobs: deps.blobs, log: deps.log }, scope, input as { name?: unknown; content?: unknown }, signal);
+      // (With the arguments' own text where the provider streamed it: a table's numbers are read from it as written.)
+      return sendFileTool({ db: deps.db, blobs: deps.blobs, log: deps.log }, scope, input, signal, argumentText(call));
     case GENERATE_IMAGE:
       return generateImageTool({ pictures: deps.pictures, db: deps.db, judge: countedJudge(deps, deps.judge) }, scope, input as { prompt?: unknown; images?: unknown }, signal);
     case SEARCH_WEB:
@@ -354,8 +368,13 @@ export function createToolbox(deps: ToolDeps): Toolbox {
       // reply's round cap alone, and nothing is shown while it runs. It acts only for its owner's own words: the tool decides that
       // (timers/tool.ts), not its offer.
       const timer = sending && (where.place === "own" || where.place === "group") && where.timed !== true && deps.judge != null;
-      const withSend = <T extends { tools: ToolSpec[] }>(offer: T): T =>
-        sending ? { ...offer, tools: [...offer.tools, sendFileSpec, ...(activity ? [activitySpec] : []), ...(timer ? [timerSpec] : [])] } : offer;
+      // A reply whose model may make Office files (`where.office`) is offered the tool with `sheets` and
+      // Markdown documents, and its status says 正在做表格… / 正在写文档… / 正在排 PDF… from the moment the model starts writing one
+      // (`officeStatus`); every other reply exactly as before.
+      const withSend = <T extends { tools: ToolSpec[] }>(offer: T): T & { statusOf?: StatusOf } =>
+        sending
+          ? { ...offer, tools: [...offer.tools, where.office === true ? sendFileOfficeSpec : sendFileSpec, ...(activity ? [activitySpec] : []), ...(timer ? [timerSpec] : [])], ...(where.office === true ? { statusOf: officeStatus } : {}) }
+          : offer;
       const withDraw = <T extends { tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity> }>(plain: T) => {
         const offer = withSend(plain);
         return drawing
