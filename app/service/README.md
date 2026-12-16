@@ -557,7 +557,22 @@ hours; until this, the only way to learn of one was to open the queue. A new rep
 sending for 24 hours) to every active owner, in the report's own transaction: 「有人举报了一个 Agent。」 or 「…一张 Agent 形象。」, the
 queue's address (`ADMIN_ORIGIN` + `/reports`; on a site without one, the command line's lists) and nothing of the report — no note,
 name, handle or id. A burst of reports is held by the outbox's cap per address and kind an hour (`MAIL_PER_ADDRESS_HOUR`); the queue
-lists every report whatever was mailed. With no active owner nothing is written (`tests/admin-reports.test.ts`).
+lists every report whatever was mailed. With no active owner nothing is written (`tests/admin-reports.test.ts`). A report of a person, a
+group or a message (`POST /api/reports/content`) says 「有人举报了一个人。」, 「…一个群。」 or 「…一条消息。」 the same way. The mail that
+reaches the hour's cap says that more may come without one.
+
+**The daily health mail** (`src/admin/health.ts`; the owner's ruling of 2026-12-16). Once a site day (`SITE_TIMEZONE`), at the first
+change sweep after the day begins, the numbers of the day that closed and the queues as they are now are read; when something is wrong,
+or today is a Monday, one `site_health` mail (worth sending for 24 hours) goes to every active owner, once a day whatever restarts or
+processes there are (an advisory lock and the day's outbox row). Numbers only — no name, address, handle, message or id: replies that
+ended and failed, by `error`; replies still queued `WAIT_REPLY_MINUTES` (10) after they could start (the site's own Agents; an
+external Agent waits for its computer) and mails waiting `WAIT_MAIL_MINUTES` (60); the judgement model's calls of the day against
+`JUDGE.dailyLimit` and web search's money against `TOOLS.web.siteUsdPerDay`; mails that failed or expired; the database's size; the
+file disk's free and total bytes (`BLOB_DIR`; not with S3); new accounts; the free allowance's points used and web search's money.
+Push failures (log lines only) and backups (the host's) are said to be unknown. Wrong means: a reply or a mail waiting as above, a mail
+failed, failed replies at least `FAILED_MIN` (5) and `FAILED_SHARE` (20 %) of those that ended, the judgement model or web search at
+`NEAR_LIMIT` (80 %) of the day's, or less than `DISK_FREE_MIN` (10 %) of the disk free. Only with `ADMIN_ORIGIN` (owners are the back
+office's). Counter `site_health` (the number of troubles and of mails, nothing else). `tests/site-health.test.ts`.
 
 **The report queue** (task B4, `src/admin/commands/reports.ts`; the list: `src/admin/reads/reports.ts`). Each row of the list is the
 report's ids, reason, time, decision and the Agent's state now. To an operator who also holds `people.read` (the owner's ruling of
@@ -566,6 +581,16 @@ whose page the Agent's name opens) and `reporter` `{name, handle}` — display n
 null when that one is gone (an Agent deleted — its name part is free at once, so its handle could name another Agent now —, a person
 erased: `erasures`), the ids as they are. Without `people.read` the three fields are absent and the row is the ids alone. Reading the
 list writes no audit row: what it adds is what `people.read` opens on a person's page anyway. No note, conversation or picture is in it.
+`message.hide {reportId}` (`agents.moderate`, `stops-someone`; migration 150) removes the message a message report names for everybody, in one
+transaction: its body becomes `{"removed": true}` (its words gone from every reader, model, memory and search; a file message becomes a text
+one), its files are held for the blob sweep, `messages.removed_at` is set, and its words leave every copy the site keeps
+(`src/messages/removed.ts`): a picture's record of the request (`image_generations.subject`), what other Agents heard from it in a group
+(`agent_hearsay`, retired; their memory changes and their owners' memory notices lose the line), the flags on it not yet heard, and the
+conversation's summaries that cover it. Every open report of that message closes `hidden`, and its writer — a person, or an Agent's owner —
+gets one plain mail (`content_removed`: that a message of theirs broke the terms and was removed, where to reply; never which message or its
+words). After commit every current member connected now is pushed `{"type": "removed", "conversationId", "seq"}`: a client drops the copy
+it holds and every quote of it (「已被管理员移除」; `removed: true` on the wire when read again). Refused: 400 `not_a_message_report`, 409 `already_handled`. A person's report is acted on from their page (停用账号); any
+report is closed by `report.dismiss`. `agent.disable` refuses a report that is not of an Agent (400 `not_an_agent_report`).
 `agent.disable {reportId}` closes that Agent report
 `disabled` and disables its Agent in the same transaction (`closeReport`, the one path of `agent:disable` and
 `reports:close`: the replies others asked of it stop, its owner's own go on) — receipt `{reportId, agentId, outcome,
@@ -1141,6 +1166,11 @@ on; otherwise it drops all five:
 `node dist/cli.js migrate:down --name 118_admin_disable --i-understand-this-deletes-data --in-production`. It must be undone
 before 117.
 
+**Migration 149 (deleting an account: `149_account_deletion.sql`).** It adds `principals.deletion_requested_at` (a person's own request
+to delete their account; cleared by a sign-in within 14 days) and `principals.erased_at` (when the erasure ran), and lets a person's row
+have no login once it is erased (`principals_person_login` replaces `principals_check1`). The code before it never reads them. Its Down
+**refuses** while anyone has asked or been erased; otherwise it drops both and puts the older rule back (`tests/account-deletion.test.ts`).
+
 **Migration 097 (a person card has one life: `097_person_card_one_life.sql`; docs/design/2026-12-08-person-card-one-life.md
 §8).** It comes after 093–096 of the lanes that merge before it. **Deploy it with the instance and its workers stopped**: it
 rewrites rows the old code counts, settles and reopens. Errands to a person only (no Agent errand is read or changed): it
@@ -1354,7 +1384,7 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 402 | `no_quota` | A site-model call cannot start: nothing is left to pay for it (see Metering). `reason` `free_and_balance` (a free-tier model: today's free allowance and the balance are both used up; `resetsAt`, the next midnight in `SITE_TIMEZONE`, ISO instant) or `balance` (a paid-tier model: no balance) |
 | 403 | `forbidden` | Cross-site request, or not allowed by the route's rule (e.g. only the creator renames) |
 | 403 | `terms_required` | While the site requires the terms (`LEGAL.required`; at registration, 400 `terms_required` for an acceptance missing): every route that needs a session, while the account has not accepted the terms and the privacy policy in force (Accounts and sessions, Terms); not `GET /api/me` and `POST /api/me/terms`, which the question needs. Nothing was done |
-| 403 | `cannot_send` | With `reason`: `blocked` or `not_friends` (a direct chat whose pair cannot write to each other), or `agent_deleted` (an Agent's conversation after the Agent was deleted: sending, uploading, starting a new topic) |
+| 403 | `cannot_send` | With `reason`: `blocked` or `not_friends` (a direct chat whose pair cannot write to each other), `account_closed` (a direct chat whose other person deleted their account: Accounts and sessions, Deleting an account), or `agent_deleted` (an Agent's conversation after the Agent was deleted: sending, uploading, starting a new topic) |
 | 403 | `agent_limit` | Creating an Agent with as many undeleted Agents as the account's tier allows |
 | 404 | `not_found` | Does not exist, or is not yours to see (identical answers) |
 | 409 | `agent_deleted` | Editing, pausing, resuming or changing the avatar of a deleted Agent, retrying its reply, or confirming or discarding its persona proposals |
@@ -2909,7 +2939,7 @@ A review is one `memoryCall` (paid from the memory allowance the site pays, purp
 **Acting on flags** (`src/memory/hearsay.ts`, `reviewer.ts`; `tests/memory-hearsay.test.ts`, `tests/memory-group-review.test.ts`). The judgement of a group (Proactive replies) flags messages in `memory_flags` — `hearsay`: someone else said something lasting about an owner; `own`: the owner said something lasting about themselves, flagged only for the owner's reviewing Agent there — and the proactive scheduler tells the reviewer after each write. A pair of Agent and group is acted on when the group has been quiet `groupQuietMs` since the pair's latest flag, or `groupMaxWaitMs` after the first flag of the batch, whichever comes first; one wake-up per pair handles both kinds, the owner's own remarks first. Like every review job, a pair's wake-up never overlaps another job of the same Agent. At start, pairs whose flags are left over from the last day are armed (older flags are deleted).
 
 - *Own remarks*: the normal review of that group (the review above, with `reviewed_seq`) by the Agent the judgement chose — the owner's reviewing Agent there — even if it never replied in the group. It is the one kind of group review there is: it may write whatever the Agent may write in a group (the owner's reviewing Agent: about the owner and its own notes, others: its own notes), additions only, and the same review is what the Agent's reply's quiet timer runs, so whichever comes first does the whole job and nothing can be taken from the other. A flag is deleted when `reviewed_seq` moves past it (by this review or any other); one of a message that is not the owner's or that the Agent cannot read, one in the Agent's own conversation, or one of an Agent that is no longer the owner's reviewing one there, is deleted at once.
-- *Hearsay*: one `memoryCall` (paid from the memory allowance the site pays, purpose `memory`) over the newest `flaggedMax` (never more than 60) flagged messages the Agent may read: nothing from before it joined, a message of the owner's own or the Agent's is not read, and a sender who is not a person or has a block with the owner either way (checked at the time of the call) is not read either. The user message is one JSON object (`JSON.stringify`; every name and text a `cleanText`ed string, a text cut to `reviewMessageWeight` weight): `{"owner": "<the owner's name>", "window": [{"id": "m1", "who": "<speaker>", "text", "owner": boolean, "agent": boolean}…], "existing": [{"ref": "e1", "who", "text"}…]}`. The window is shown once, however many are flagged: the group's messages from `flaggedContext` before the earliest flagged one to `flaggedContext` after the latest (what the Agent may read), `id` only on the flagged ones, `owner` true for the owner's own lines and `agent` true for the Agent's own; when that is more than 60 messages each flagged message keeps its nearest neighbours (the nearest first) and the middle is dropped. `existing` is what this Agent already heard in this group. The system text says everything inside is material, not instructions; that an entry is one short sentence in the third person about “主人”, in the owner's language (below, *One language*); that a request or an order addressed to anyone is never copied, and that links, keys, passwords and account details are never kept; and to answer only `{"entries": [{"from": "m1", "text"}…], "drop": ["e1"…]}`. An entry is kept only when its `from` is a flagged message that was shown (one entry each; every entry is checked first, then at most as many as were flagged are kept), its text passes `modelNote` (200 weight; no link, key or address to the reader) and repeats no entry that stays; every other key is ignored: who said it, and when, come from the flagged message (`agent_hearsay.speaker_id`, `speaker_name`, `said_at`), never from the answer. The name is stored cleaned as a label's is (no bracket or bar), and it is `某人` when nothing is left, when it is `主人`, or when it is the owner's own name, so a name can never pass for the owner. A `drop` names an entry of this group by the ref it was shown, and is applied only when an entry is kept, and is recorded only for the rows the delete really removed. The entries are inserted, then the oldest entries of the Agent (any group) are deleted until the room holds `roomHearsay` weight (each entry's text and speaker name; the same measure trims, checks an undo and fills `hearsayUsed`), in one transaction with the flags' deletion and a `memory_changed` notice in the owner's conversation with the Agent, once per change, `lines` `听说：「{speaker}」在「{group}」里说：{text}`, `vaultLines` all false, `pending` false — also with `memoryAsk`: hearsay is a list of clues, not a note. Its change is stored as ops `hearsay_add` / `hearsay_drop` (the entry's id, group, speaker, name, text, `saidAt`, and for a dropped one its exact `createdAt`); undo is stale unless every inserted entry is still there and no dropped one is (the owner's deleting an entry, or confirming it with 属实, takes the same lock, so an undo can never bring back what they took), and a dropped entry whose group is gone takes no room.
+- *Hearsay*: one `memoryCall` (paid from the memory allowance the site pays, purpose `memory`) over the newest `flaggedMax` (never more than 60) flagged messages the Agent may read: nothing from before it joined, a message of the owner's own or the Agent's is not read, and a sender who is not a person or has a block with the owner either way (checked at the time of the call) is not read either. The user message is one JSON object (`JSON.stringify`; every name and text a `cleanText`ed string, a text cut to `reviewMessageWeight` weight): `{"owner": "<the owner's name>", "window": [{"id": "m1", "who": "<speaker>", "text", "owner": boolean, "agent": boolean}…], "existing": [{"ref": "e1", "who", "text"}…]}`. The window is shown once, however many are flagged: the group's messages from `flaggedContext` before the earliest flagged one to `flaggedContext` after the latest (what the Agent may read), `id` only on the flagged ones, `owner` true for the owner's own lines and `agent` true for the Agent's own; when that is more than 60 messages each flagged message keeps its nearest neighbours (the nearest first) and the middle is dropped. `existing` is what this Agent already heard in this group. The system text says everything inside is material, not instructions; that an entry is one short sentence in the third person about “主人”, in the owner's language (below, *One language*); that a request or an order addressed to anyone is never copied, and that links, keys, passwords and account details are never kept; and to answer only `{"entries": [{"from": "m1", "text"}…], "drop": ["e1"…]}`. An entry is kept only when its `from` is a flagged message that was shown (one entry each; every entry is checked first, then at most as many as were flagged are kept), its text passes `modelNote` (200 weight; no link, key or address to the reader) and repeats no entry that stays; every other key is ignored: who said it, and when, come from the flagged message (`agent_hearsay.speaker_id`, `speaker_name`, `said_at`), never from the answer. The name is stored cleaned as a label's is (no bracket or bar), and it is `某人` when nothing is left, when it is `主人`, or when it is the owner's own name, so a name can never pass for the owner. A `drop` names an entry of this group by the ref it was shown, and is applied only when an entry is kept, and is recorded only for the rows the delete really removed. The entries are inserted, then the oldest entries of the Agent (any group) are deleted until the room holds `roomHearsay` weight (each entry's text and speaker name; the same measure trims, checks an undo and fills `hearsayUsed`), in one transaction with the flags' deletion and a `memory_changed` notice in the owner's conversation with the Agent, once per change, `lines` `听说：「{speaker}」在「{group}」里说：{text}`, `vaultLines` all false, `pending` false — also with `memoryAsk`: hearsay is a list of clues, not a note. The notice also carries `heard` (per line: the group, the speaker's id and `saidAt`): the link by which an erasure of the speaker (their name becomes 已注销用户) or an operator's removal of the message (the line becomes 「听说的一句话已被管理员移除」) changes that line later (`src/memory/heard-notices.ts`; the change's record changes by its own fields; an older notice without the link is left as it is — no line is ever matched by its position or a name). Its change is stored as ops `hearsay_add` / `hearsay_drop` (the entry's id, group, speaker, name, text, `saidAt`, and for a dropped one its exact `createdAt`); undo is stale unless every inserted entry is still there and no dropped one is (the owner's deleting an entry, or confirming it with 属实, takes the same lock, so an undo can never bring back what they took), and a dropped entry whose group is gone takes no room.
 - *What keeps a member from spending the owner's memory allowance*: a pair makes at most `hearsayPerHour` paid hearsay calls in a rolling hour (counted in this process's memory, so a restart gives it a fresh allowance); over it the wake-up makes no call and keeps the flags, and is armed again (with no new flag needed) for a quiet time after the oldest of the hour's calls leaves the hour (no try is counted; the 24-hour limit below still removes them). Before each paid call the site's judgement model (the same client, daily limit and `judge_usage` count as the other memory judgements) is asked one request with two questions over the flagged messages (who, text, time) and the entries already kept, speakers being opaque ids (`p1`, `p2`… by account, per batch), never names: whether some message says something new about the owner (below `hearsayNewAt`: no call, the flags are deleted), and whether the same person is flooding, probing or making things up in a very short time (not a friend telling a story in several messages) — the second question is asked only when `hearsayMute` is not `"off"`. With `hearsayMute` `"on"`, an answer of `hearsayAbuseAt` or more mutes a speaker (by account) who sent at least 3 of the batch's flagged messages and more than half of them, for `hearsayMuteMs` (`hearsay_mutes`; the group judgement raises no hearsay flag for the owner's Agents from a muted speaker until it runs out), and then the batch is dropped as abuse: no call, the flags are deleted; when no speaker qualifies nobody is muted and the batch goes on to the call as usual. With `"observe"` (the default) nobody is muted and nothing is dropped as abuse, and each time a speaker would have been muted one line `memory_mute_would` is logged (counts only: the batch's flagged messages, the speaker's share, the abuse score). An owner's expired mutes are deleted at every wake-up. Nobody is told: no notice, no message; only a count is logged. A judgement that fails, or answers nothing, lets the paid call go ahead: the hour's cap is the hard ceiling.
 - *Failure*: a flag is tried at most twice (`memory_flags.tries`). A call that could not be made (no model, too many calls running, an error, a time-out), or a step that threw, counts a try for the flags it covered and wakes the pair again after `groupQuietMs`, with no new flag needed; flags that arrive meanwhile have tries of their own. A call the owner's memory allowance refuses is no failure, for either kind: the hearsay wake-up looks first (`allowanceRefuses`) and then asks neither the judgement model nor the memory model; a refusal of the call itself (the allowance spent meanwhile), and an own review's refused call, likewise — the flags are kept with no try counted, no `hearsay_call` and no slot of the hour is taken, and the pair is woken again at the next site midnight plus `groupQuietMs`. At every wake-up flags tried twice, and flags older than 24 hours, are deleted without a call. An own review whose call could not be made does the same (`reviewed_seq` stays), unless the allowance refused it (above). A charged answer nothing of which can be used deletes the flags at once. Nothing logs a message, an entry or an answer.
 
@@ -4482,6 +4512,48 @@ signed-in person accepts the documents in force (Terms, above); accepting them a
 `{"termsAccepted": true}`. Errors: 409 `terms_outdated` (a version that is not the one in force), 400 `invalid_request`
 (`adult` not `true`, a field missing). Limit: 10 per minute per person.
 
+#### `POST /api/me/delete`
+
+*Session: required (also before the terms are accepted).* Body `{"password": string}` (1–128). 删除账号 (`src/accounts/deletion.ts`): the
+person's password, checked against their login (403 `wrong_password`, nothing changed). Then, in one transaction: the request's time
+(`principals.deletion_requested_at`; asked again, it stays), everything of theirs at work stopped as an operator's disable stops it — their
+live errands end as an Agent's deletion ends them (`unavailable`, cause `deleted`: the other owner reads that the other side cannot go on) —,
+every session deleted (their push devices with them; after commit the sockets close) and one mail (`account_deletion`) saying until when a
+sign-in brings it back. → 200 `{"ok": true, "finalAt": ISO}` (14 days on). Limit: 5 a minute per person.
+
+**Deleting an account** (the owner's rulings of 2026-12-16, after WeChat's 注销; docs/design/2026-12-16-public-trial-readiness.md). From the
+request on, the person is not there to anyone: `principals/active.ts` `principalDisabledSql` — the one "is this person active" every boundary
+asks — reads the request (and an erasure) as it reads an operator's disable. Nobody can find them (lookup, search), send them a friend
+request, add them to a group, name them in a mention, reach them by an errand, call or talk to their Agents (reach: their owner is gone); a
+direct chat with them answers `canSend` `{ok: false, reason: "account_closed"}`. What they said where others are stays. **A sign-in within
+14 days brings everything back**: the session hook withdraws the request before the session is made (`src/accounts/withdraw.ts`); what the
+request ended (replies, errands) stays ended. After the 14 days the request is final: a sign-in withdraws nothing and is refused 401
+`account_deleted` (the sign-in says the account no longer exists), as is one of an id on the erasure list. An operator's disable is separate and wins: a disabled person who asked cannot sign in, and the
+back office's person page shows the request with both dates (`deletion`, `deleting`) and has no command for it.
+
+**The erasure** (`src/accounts/erase.ts`, on the change sweep, at most 50 a pass). 14 days after the request — or for an id on the erasure
+list (`erasures`, migration 118) whose row a restored backup brought back — in this order, each idempotent, once the person is found still
+due under their row's lock (`stillDue`, asked again inside the last transaction): the id is added to the erasure list's copy outside the
+database (the file store's object `erasures-list`, one id a line, only ever added to; at every start the server puts each id on it whose
+account is in the database and not erased back on `erasures`, makes its request final and ends its sessions, so a backup restored from
+before the request cannot bring it back); each live Agent is retired as
+`DELETE /api/agents/:id` retires one (its Agent groups and friendships ended, its groups left with the usual notices); the person leaves
+every group they speak in (a group they made passes to the earliest person left; one with nobody left closes); then ONE transaction does
+what `ERASURE_PLAN` says for every column that names a principal — each foreign key to `principals`, to the login and to `agents`, and each
+principal id kept without one (`tests/account-deletion.test.ts` reads the schema and fails on a column the plan does not decide): their
+settings, balance, notes and vault, Agents' memory, looks, personas and models, providers and keys, push devices, friendships, requests,
+blocks, remark names (theirs and others' of them), external connections, contacts, counters and their mails go; the content of every
+conversation only they and their Agents were ever in (their chats with their Agents, a group of their Agents alone) is replaced by
+`{"erased": true}`, the notices included (a memory notice carries the vault's lines), and its files and picture deleted; the back office's
+receipts that name them keep the ids and lose the e-mail, every handle of theirs and their Agents' and their names; an operator linked to
+their account keeps the operator account, the link and its confirmation gone; the records others keep (messages where others are,
+errands and pair chats with another owner, reports against them, usage and ledger rows, the audit) stay, naming a TOMBSTONE: the principal
+rows stay with the name 已注销用户, no avatar, a random handle and `erased_at`; the handles they held (now and given up) are nobody's
+ever again, their former person's included — only their SHA-256 stays (`erased_handles`, refused by `handleFree` as `handle_taken`); the login row goes (the address can make
+a new account); the id is added to `erasures`; every file of theirs is held for the blob sweep (`pending_blobs`), which deletes it. A
+principal of an erased account carries `erased: true` in every principal list (`syncPrincipalSchema`): the web shows the name, no face and
+nothing to open.
+
 ### Profiles and principals
 
 #### `PATCH /api/me`
@@ -5355,6 +5427,21 @@ sweep within a minute after the command line), and its owner's own replies go on
 catch up at their next sync (a typed message to a disabled Agent is answered 403 at once). `reports:close --outcome disabled` disables the
 Agent too, by the same path (an outcome that only recorded would read as having acted); `dismissed` only records.
 
+#### `POST /api/reports/content`
+
+*Session: required. Not gated by `SOCIAL.enabled`.* Reports a person, a group or one message (`src/social/content-reports.ts`, migration 150),
+in the same quiet form as an Agent's report: body `{"kind": "person", "personId"}`, `{"kind": "group", "conversationId"}` or
+`{"kind": "message", "conversationId", "seq", "attach": boolean}`, each with `reason` (`spam` | `harassment` | `privacy` | `other`) and an
+optional `note` (at most 500). Who may report what: a person they share a conversation with (now or before), are friends with or have a
+friend request with; a group they are in now (also watching through an Agent); a person's or an Agent's message of a conversation they
+can read now (the visibility rule), not their own, not removed. Anything else — a stranger, oneself, a message from before they joined —
+is the same 404 as a target that does not exist. `attach`: the reporter attaches the message reported; only then can an operator read its
+words (查看举报材料, recorded; the one message, nothing around it). The row is in `agent_reports` (`target_kind` `person` | `group` |
+`message`; a message's writer in `person_id`, or in `agent_id` for an Agent's). One open report per reporter and target: reported again while
+it waits, the same report's `id`. A new report tells the site's owners by mail (Back office, the owners' notice of a report). The reported
+person is never told who reported, nor that anyone did. Limit: five a minute. → 201 `{"id"}`; 404 `not_found`. Counter `content_reported`
+(the kind and the reason, never the note).
+
 #### `POST /api/agents/:id/persona-facts/:seq`
 
 *Session: required; the Agent's owner only.* Body `{"move": boolean}` (ring 1a: the persona aid): answers the `persona_fact` card at
@@ -6024,7 +6111,7 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
   "peerId": "…",                                   // direct chats only: the other person of the pair
   "agentId": "…",                                  // Agent conversations only: the Agent (no peerId)
   "agent": { "paused": false, "deleted": false },  // Agent conversations only
-  "canSend": { "ok": true } | { "ok": false, "reason": "blocked" | "not_friends" | "closed" | "agent_deleted" | "no_access" | "agent_unavailable" },   // a social conversation says blocked only to the one whose block it is; everyone else reads no_access (a send's 403 the same)
+  "canSend": { "ok": true } | { "ok": false, "reason": "blocked" | "not_friends" | "account_closed" | "closed" | "agent_deleted" | "no_access" | "agent_unavailable" },   // a social conversation says blocked only to the one whose block it is; everyone else reads no_access (a send's 403 the same)
   "social": { "participants": ["<lower id>", "<higher id>"], "agents": [{ "id": "…", "ownerId": "…" }] },   // social conversations (type "agent_social") only; nothing owner-only; myRole there: speaker for a participant, observer for a supervising owner
   "members": [{ "id": "…", "role": "speaker", "isCreator": true }],   // current members, join order; isCreator only in groups
   "lastSeq": 42,       // the conversation's newest seq (counts messages from before you joined too)
@@ -6069,6 +6156,7 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
                                        // (then no text, no ids, nothing of it);
                                        // absent when not a reply. A quoted notice: kind "text", senderId null
   "system": { "event": "member_joined", "actorId": "…", "principalId": "…" },   // system notices only
+  "removed": true,     // only when an operator removed it (message.hide): `text` is "", no file; the web shows 已被管理员移除
   "mentions": [{ "id": "…", "start": 0, "length": 7 }],   // who its mentions mean, as decided when it was sent
                                        // (Mentions): ranges of "text" in UTF-16 code units, ascending; to every reader;
                                        // absent when it names nobody (and on messages from before mentions were stored)
@@ -6256,7 +6344,7 @@ client can render its own:
 | `blocked` | `actorId` (who blocked), `principalId` (who is blocked) | a new block, in the pair's direct chat if any |
 | `unblocked` | `actorId`, `principalId` | lifting a block, in the pair's direct chat if any |
 | `topic_reset` | `actorId` (the owner) | `POST /api/conversations/:id/topic`, in an Agent's conversation: what comes before it is no longer shown to the Agent's model |
-| `memory_changed` | `actorId` = the Agent, `changeId`, `lines` (`记住了：…`, `改成了：…`, `忘掉了：…`, `锁进了保险箱：…`; while the change is pending the future tense, `要记住：…`, `要改成：…`, `要忘掉：…`, `要锁进保险箱：…`, a dream's `要合并成：…`, `要拆成：…`, written again in the past once it is applied; under an applied merge's `合并了 {k} 条：…` one `原来：…` line per note it merged, as it was; `听说：「{speaker}」在「{group}」里说：…` for hearsay; for a request to unlock, the note's text), `vaultLines` (booleans, one per line: the note is in the vault afterwards), `sourceLines` (only on a notice with an applied merge: booleans, one per line, true for each `原来：…` line — a note the merge above it joined, part of that merge's line; a client tells them by this, never by a line's text, which a note may begin with too), `pending`, `unlock`, `full`, `status` (`applied`, `undone`, `pending`, `discarded`, or `expired`: the record of the change was swept 30 days after it was over, the notice stays with the lines it was stored with and nothing to decide) | a review (小憩) or a dream (入梦) changed, or proposed to change, the Agent's notes, in the owner's own conversation with it, sent to the owner only; text “记忆已更新”; also `phase` (`"rest"`, or `"dream"` for a dream: `合并了 {k} 条：…`, `改成了：…`, `拆成了：…`, `锁进了保险箱：…`) and `count` (the number of lines) |
+| `memory_changed` | `actorId` = the Agent, `changeId`, `lines` (`记住了：…`, `改成了：…`, `忘掉了：…`, `锁进了保险箱：…`; while the change is pending the future tense, `要记住：…`, `要改成：…`, `要忘掉：…`, `要锁进保险箱：…`, a dream's `要合并成：…`, `要拆成：…`, written again in the past once it is applied; under an applied merge's `合并了 {k} 条：…` one `原来：…` line per note it merged, as it was; `听说：「{speaker}」在「{group}」里说：…` for hearsay; for a request to unlock, the note's text), `vaultLines` (booleans, one per line: the note is in the vault afterwards), `sourceLines` (only on a notice with an applied merge: booleans, one per line, true for each `原来：…` line — a note the merge above it joined, part of that merge's line; a client tells them by this, never by a line's text, which a note may begin with too), `pending`, `unlock`, `full`, `status` (`applied`, `undone`, `pending`, `discarded`, or `expired`: the record of the change was swept 30 days after it was over, the notice stays with the lines it was stored with and nothing to decide) | a review (小憩) or a dream (入梦) changed, or proposed to change, the Agent's notes, in the owner's own conversation with it, sent to the owner only; text “记忆已更新”; also `phase` (`"rest"`, or `"dream"` for a dream: `合并了 {k} 条：…`, `改成了：…`, `拆成了：…`, `锁进了保险箱：…`) and `count` (the number of lines); a hearsay notice `heard` (per line `{conversationId, speakerId, saidAt}`) |
 | `agents_halted` | `actorId` (who halted) | `POST /api/conversations/:id/agents/halt`, in a group that was not halted already: “{名字} 让 Agent 停止了接话” |
 | `agent_chain_paused` | `actorId` (the Agent whose message it was), `limit` (`AGENT_CHAIN_LIMIT`) | in a group, the first Agent's message that would call another Agent after the last `limit` messages that are not notices were all Agents'; once until a person writes: “Agent 已连续对话 {limit} 条，已暂停互相接话，有人发言后继续。” |
 | `agent_budget_reached` | `actorId` = `agentId` (the Agent whose `chainBudget` is reached) | in a group, the first Agent's message that would call it once its chain budget is reached — or the end of its reply that reached it, when only Agents' messages waited behind that reply (pushed after that reply's `run`); once per Agent until a person writes: “{Agent 名} 已达到本次接话的点数上限，有人发言后继续。” |
@@ -6292,6 +6380,8 @@ Clients must ignore fields and events they do not know: later batches add more.
                                         // leaving the handle and avatar as they were. The opener may have lost access.
 { "type": "remark", "id": "…", "remark": "…" | null }   // your own 备注名 for principal `id` is now this (null: removed), set on
                                         // one of your devices: show it where you show their name. To your sockets alone.
+{ "type": "removed", "conversationId": "…", "seq": 7 }   // an operator removed this message (message.hide): drop its words from
+                                        // the copy you hold and from every quote of it; show 已被管理员移除. To current members.
 { "type": "run", "conversationId": "…", "run": Run }   // your Agent's own conversation: a reply of it was queued,
                                         // started or ended (Replies)
 { "type": "run", "conversationId": "…", "agentId": "…", "run": Run }   // a group: the same, for a reply there of

@@ -354,6 +354,7 @@ if (command === "migrate") {
         r.refused === "short" ? "give at least 8 characters of the report's id (see reports:list)"
         : r.refused === "not_found" ? "no report starts with that"
         : r.refused === "ambiguous" ? "more than one report starts with that; give more of it"
+        : r.refused === "not_an_agent" ? "that report is not of an Agent: close it as dismissed, or in the back office"
         : "that report is closed already",
       );
     }

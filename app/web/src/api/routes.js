@@ -21,6 +21,11 @@ export const register = (body) => request("POST", "/api/register", body); // {in
 export const acceptTerms = (body) => request("POST", "/api/me/terms", body); // {termsVersion, privacyVersion, adult: true}
 export const signIn = (body) => request("POST", "/api/auth/sign-in/email", body); // {email, password, rememberMe?}
 export const signOut = () => request("POST", "/api/auth/sign-out");
+/**
+ * Deleting my account (accounts/deletion.ts): with my password → {ok: true, finalAt} (ISO: when it becomes final; a sign-in before then
+ * brings it back); every session of mine ends with it. 403 wrong_password.
+ */
+export const deleteAccount = (password) => request("POST", "/api/me/delete", { password });
 export const verifyEmail = (token) => request("GET", withQuery("/api/auth/verify-email", { token }));
 export const requestPasswordReset = (body) => request("POST", "/api/auth/request-password-reset", body); // {email, redirectTo?}
 export const resetPassword = (body) => request("POST", "/api/auth/reset-password", body); // {newPassword, token}
@@ -311,6 +316,11 @@ export const putBar = (personId) => request("PUT", `/api/bars/${seg(personId)}`)
 export const deleteBar = (personId) => request("DELETE", `/api/bars/${seg(personId)}`);
 /** body: {agentId, reason: "spam" | "harassment" | "privacy" | "other", note?} → 201 {id}. */
 export const reportAgent = (body) => request("POST", "/api/reports", body);
+/**
+ * Reports a person, a group or one message (migration 150): `{kind: "person", personId}` | `{kind: "group", conversationId}` |
+ * `{kind: "message", conversationId, seq, attach}`, each with `reason` and an optional `note` → {id}; 404 not_found.
+ */
+export const reportContent = (body) => request("POST", "/api/reports/content", body);
 /** Answers the persona-fact card at message `seq` → {ok: true, moved}; 409 answered | expired. */
 export const answerPersonaFact = (agentId, seq, move) => request("POST", `/api/agents/${seg(agentId)}/persona-facts/${seg(seq)}`, { move });
 /** What others' use of my Agents has used today against my one number → {limit, used, proactive, ownKeyPoints, reached, byPerson, stopped, notice}. */

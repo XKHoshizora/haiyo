@@ -1915,6 +1915,12 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     /** value: when my handle may change again (an ISO time), or null when it may now (`GET /api/me`). */
     loadHandleChange: () =>
       attempt(() => api.getMe(), { map: (me) => (typeof me?.handleChangeAvailableAt === "string" ? me.handleChangeAvailableAt : null), text: commonErrorText }),
+    /**
+     * 删除账号 with my password: value when it becomes final (an ISO time). Every session of mine has ended with it: the caller signs out
+     * here too. A refusal's text is `profileErrorText("delete")`'s (`wrong_password`).
+     */
+    deleteAccount: (password) =>
+      attempt(() => api.deleteAccount(password), { map: (res) => (typeof res?.finalAt === "string" ? res.finalAt : null), text: (error) => profileErrorText("delete", error) }),
     /** Uploads my new avatar; on success every URL of it gets a new version. */
     uploadAvatar: (file) => call(() => api.uploadAvatar(file), () => setModel(bumpAvatar(getModel(), uuid()))),
     // social
@@ -1988,6 +1994,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     getAgentFriends: (agentId) => call(() => friendRoute("getAgentFriends")(agentId)),
     listAgentFriends: () => call(() => friendRoute("listAgentFriends")()),
     reportAgent: (body) => call(() => api.reportAgent(body)),
+    /** A person, a group or one message reported (pages/ReportModal.jsx): the service's answer; a refusal's code for its words. */
+    reportContent: (body) => call(() => api.reportContent(body)),
     /**
      * 举报这张形象 (design 2026-12-07 §5): the revision shown, and a note when one was written. Not Agent social's: it is offered whether
      * the site's switch is on or off.

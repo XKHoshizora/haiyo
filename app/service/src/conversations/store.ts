@@ -229,7 +229,7 @@ export async function lockForWrite(t: Tx, conversationId: string, principalId: s
   return { conversation, membership, peerId };
 }
 
-export type CanSend = { ok: true } | { ok: false; reason: "blocked" | "not_friends" | "agent_deleted" | "no_access" | "agent_unavailable" };
+export type CanSend = { ok: true } | { ok: false; reason: "blocked" | "not_friends" | "account_closed" | "agent_deleted" | "no_access" | "agent_unavailable" };
 
 /**
  * `lock`: inside a write that holds the conversation row (`assertCanSend`): a social conversation's participating Agents' rows are

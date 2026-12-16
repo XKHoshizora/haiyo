@@ -643,6 +643,15 @@ describe("composer", () => {
     expect(screen.queryByLabelText("消息内容")).toBeNull();
   });
 
+  it("the other person deleted their account: the hold says so, and the history stays", async () => {
+    const sync = () => syncOf([direct(D1, ANN, { lastSeq: 1, readSeq: 1, canSend: { ok: false, reason: "account_closed" } })], [wire(D1, 1, ANN, "再见")]);
+    await openApp({ sync });
+    await openChat("小安");
+    expect(document.querySelector(".chat > .notice").textContent).toContain("对方已注销账号，不能再发送新消息。已有历史仍可查看。");
+    expect(screen.queryByLabelText("消息内容")).toBeNull();
+    expect(screen.getByText("再见", { selector: ".bubble" })).toBeTruthy();
+  });
+
   it("a reply is sent with replyToSeq and shows the quote meanwhile", async () => {
     const { api } = await openApp();
     await openChat("小安");

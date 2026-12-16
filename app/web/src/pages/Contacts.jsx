@@ -339,6 +339,17 @@ export function ContactCard() {
               拉黑
             </button>
           )}
+          {/* 举报 (account deletion and reports): the store's report dialog (ReportModal.jsx), which offers blocking right after. */}
+          {!isAgent(state, id) && (
+            <button
+              type="button"
+              className="quiet-action"
+              aria-label={`举报${who.name}`}
+              onClick={() => dispatch({ type: "report/open", target: { kind: "person", personId: id } })}
+            >
+              举报
+            </button>
+          )}
         </div>
       </div>
       {dialog === "block" && <BlockModal target={id} onClose={() => setDialog(null)} />}

@@ -20,6 +20,8 @@ import { registerRegistrationRoutes } from "./auth/register.ts";
 import { AppError, frameworkErrors, registerErrorHandling } from "./errors.ts";
 import { errSerializer } from "./log-errors.ts";
 import { registerSessionRoutes, relaySessionCookies } from "./session.ts";
+import { registerDeletionRoutes } from "./accounts/deletion.ts";
+import { eraseDue, reapplyErasureList } from "./accounts/erase.ts";
 import { createBlobStore, type BlobStore } from "./attachments/blob.ts";
 import { registerBodyDeadline } from "./body-deadline.ts";
 import { runSweep, startSweeper } from "./attachments/sweeper.ts";
@@ -79,6 +81,7 @@ import { createProviderProbe, PROBE_GUARD, type ProviderProbe } from "./provider
 import { registerProviderRoutes } from "./providers/routes.ts";
 import { createSocialEvents, type SocialEvents } from "./social/events.ts";
 import { registerAgentContactRoutes } from "./social/agent-contact-routes.ts";
+import { registerContentReportRoutes } from "./social/content-reports.ts";
 import { registerAgentGroups } from "./social/agent-groups.ts";
 import { registerFriendshipRoutes } from "./social/friendship-routes.ts";
 import { createFriendsWorker, type FriendsWorker } from "./agents/friends/worker.ts";
@@ -120,6 +123,7 @@ import { createOperatorAuth, type OperatorAuth } from "./admin/auth.ts";
 import { registerHostSplit } from "./admin/host.ts";
 import { registerAdminRoutes } from "./admin/routes.ts";
 import { adminSweep } from "./admin/audit.ts";
+import { mailSiteHealth } from "./admin/health.ts";
 import { registerAdminClient } from "./admin/files.ts";
 import { sweepDiagnostics } from "./agents/diagnostics.ts";
 import { mailPolicy, sweepMail } from "./auth/mailer.ts";
@@ -256,6 +260,8 @@ const STATE_CHANGING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 /** What is not a dependency of the routes: where the log goes. */
 export interface BuildOptions {
+  /** The first wait before the erasure list outside the database is asked again when it cannot be read (doubling, at most 30 s); tests shorten it. */
+  erasureListRetryMs?: number;
   /** JSON log lines at info level go here (tests capture them). Default: stdout, and nothing under test. */
   logStream?: { write(line: string): void };
   /** Delay before the first scheduled attachment sweep (default one minute); tests shorten it. */
@@ -380,7 +386,12 @@ export interface BuildOptions {
  * off never keeps them.)
  * `hub` null: nobody to tell yet.
  */
-export async function changeSweep(deps: Pick<Deps, "db">, config: Config, log: FastifyBaseLogger, hub: Pick<Hub, "pushWhisper"> | null): Promise<{ unsent: number; abandoned: number }> {
+export async function changeSweep(
+  deps: Pick<Deps, "db"> & Partial<Pick<Deps, "conversations" | "built" | "blobs">>,
+  config: Config,
+  log: FastifyBaseLogger,
+  hub: Pick<Hub, "pushWhisper" | "pushNoticeAgain"> | null,
+): Promise<{ unsent: number; abandoned: number }> {
   await sweepMemoryChanges(deps.db).catch((err: unknown) => log.warn({ code: (err as { code?: string }).code }, "memory change sweep failed; trying again next interval"));
   await sweepDiagnostics(deps.db).catch(() => log.warn({ code: "run_diagnostics_sweep_failed" }));
   const expired = await expireWhispers(deps.db, new Date(), { elsewhereTtlHours: config.whispers.elsewhereTtlHours }).catch((err: unknown) => {
@@ -404,9 +415,23 @@ export async function changeSweep(deps: Pick<Deps, "db">, config: Config, log: F
     return { mails: 0, links: 0 };
   });
   if (mail.mails + mail.links > 0) log.info({ metric: "mail_rows_removed", mails: mail.mails, links: mail.links }, "mail rows past their 30 days and expired reset links were removed");
+  // Accounts whose 14 days after their person asked to delete them are over (and ids on the erasure list a restore brought back) are
+  // erased for good (accounts/erase.ts; it logs its own failures, one person at a time).
+  if (deps.conversations && deps.blobs) {
+    const noticeAgain = hub ? (conversationId: string, ownerId: string, seq: number) => void hub.pushNoticeAgain(conversationId, ownerId, seq) : undefined;
+    await eraseDue({ db: deps.db, blobs: deps.blobs, conversations: deps.conversations, log, config, ...(deps.built ? { built: deps.built } : {}), ...(noticeAgain ? { noticeAgain } : {}) }).catch((err: unknown) =>
+      log.warn({ code: (err as { code?: string }).code }, "account erasure sweep failed; trying again next interval"),
+    );
+  }
   // The back office's (only with ADMIN_ORIGIN): the security log's 30 days, and each closed UTC day's audit checkpoint mailed to the
   // owners with the day's reconciliation (src/admin/audit.ts `adminSweep`; it logs its own failures).
   if (config.admin) await adminSweep(deps.db, mailPolicy(config), log);
+  // ... and once a site day, the health mail to the owners when something is wrong or it is Monday (src/admin/health.ts).
+  if (config.admin) {
+    await mailSiteHealth(deps.db, config, mailPolicy(config), log).catch((err: unknown) =>
+      log.warn({ code: (err as { code?: string }).code }, "the daily health mail failed; trying again next interval"),
+    );
+  }
   if (hub) pushWhispers(hub, [...expired, ...reminded.flatMap((r) => (r.whisper ? [r.whisper] : []))]);
   return { unsent: 0, abandoned: 0 };
 }
@@ -748,6 +773,22 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   });
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
+  // The erasure list's copy outside the database (accounts/erase.ts), put back FIRST — the first onReady hook, so before any worker, mail
+  // or connection starts and before the server listens: a restored backup cannot let an erased account sign in, be found or be served
+  // for a moment. When the file store cannot be read the server does not start; it asks again, waiting longer each time (at most 30 s),
+  // and logs each try — during a deploy the instance before stays up meanwhile.
+  app.addHook("onReady", async () => {
+    for (let wait = options.erasureListRetryMs ?? 1000; ; wait = Math.min(wait * 2, 30_000)) {
+      try {
+        const back = await reapplyErasureList(deps);
+        if (back > 0) app.log.warn({ metric: "erasures_reapplied", count: back }, "accounts on the erasure list were back in the database; they are erased again");
+        return;
+      } catch (err) {
+        app.log.error({ code: (err as { code?: string }).code ?? "erasure_list_unread" }, "the erasure list outside the database could not be read; not serving until it can");
+        await new Promise((r) => setTimeout(r, wait));
+      }
+    }
+  });
   registerErrorHandling(app);
   for (const [details, msg] of unreadModels) app.log.warn(details, msg);
   // A site model's, the judgement model's, the mail's or push's key that is nowhere — not in the back office, not in its variable — no
@@ -1268,9 +1309,11 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   registerRegistrationRoutes(app, perMinute, answerFloor);
   registerAuthRoutes(app, config.rateLimitScale, answerFloor);
   registerSessionRoutes(app);
+  registerDeletionRoutes(app);
   registerPrincipalRoutes(app);
   registerSocialRoutes(app);
   registerAgentContactRoutes(app);
+  registerContentReportRoutes(app);
   registerFriendshipRoutes(app);
   // The creation route is shared. Making a group of Agents still spends one of the same changes as a later pull.
   const agentGroupChanges = perPrincipalLimit(app, 20);

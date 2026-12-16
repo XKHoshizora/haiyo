@@ -49,6 +49,8 @@ describe("the registry: one entry per named command", () => {
     "agent.enable": { agentId: randomUUID() },
     "report.dismiss": { reportId: randomUUID() },
     "report.material": { reportId: randomUUID() },
+    // (A message report's 移除这条消息, migration 150: tests/content-reports.test.ts.)
+    "message.hide": { reportId: randomUUID() },
     "account.grant": { principalId: randomUUID(), points: "5" },
     "account.takeBack": { principalId: randomUUID(), points: "5" },
     "account.reverse": { principalId: randomUUID(), entryId: "12" },

@@ -470,6 +470,12 @@ export async function stopPersonWork(
   personId: string,
   config?: Pick<Config, "errands">,
   built?: Built,
+  /**
+   * Why the person stops, for their errands' end: an operator's disable (`operator`: both owners read 「这次托办已被管理员结束。」), or the
+   * person's own request to delete their account (`deleted`: the other owner reads that the other side cannot go on, as when an Agent
+   * is deleted — accounts/deletion.ts).
+   */
+  cause: "operator" | "deleted" = "operator",
 ): Promise<EndedRuns & { errands: string[]; counts: { running: number; queued: number; errands: number } }> {
   const agents = (
     await t.query<{ id: string }>(
@@ -503,14 +509,15 @@ export async function stopPersonWork(
     );
     for (const e of live.rows) {
       if (!e.live) continue;
-      const how = { reason: "unavailable" as const, cause: "operator" as const, side: e.owner_id === personId ? ("initiator" as const) : ("target" as const) };
+      const how = { reason: "unavailable" as const, cause, side: e.owner_id === personId ? ("initiator" as const) : ("target" as const) };
       const ended = e.person ? await haltPerson(t, e.id, how) : await endOrHalt(t, e.id, how.reason, { cause: how.cause, side: how.side }, reportsBuilt(built));
       take(ended);
       out.errands.push(e.id);
     }
   }
   for (const agentId of agents) {
-    const ended = await interruptRuns(t, { id: agentId, ownerId: personId }, "account_disabled", config, built);
+    // (A deletion ends them as an Agent's deletion would: their errands' cause `deleted`, not the operator's.)
+    const ended = await interruptRuns(t, { id: agentId, ownerId: personId }, cause === "deleted" ? "agent_deleted" : "account_disabled", config, built);
     take(ended);
     out.errands.push(...(ended.errands ?? []));
   }
