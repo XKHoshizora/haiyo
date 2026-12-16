@@ -1285,6 +1285,17 @@ describe("the models of a provider", () => {
       expect(modelRow("house-think").textContent).toContain("思考档位：不思考、低、中、高、很高（自动）");
     });
 
+    it("taking back a choice of interface shows the levels of the interface 自动 would use, as the service says", async () => {
+      // Pinned to Chat by its owner; without the pin the service would call it through Responses, which it declares.
+      const provider = unknown({ interface: "openai_chat", interfaceBy: "owner", via: "openai_chat", basis: "owner", automaticVia: "openai_responses" });
+      await openForm({ ...provider, endpoints: [{ protocol: "openai_chat", baseUrl: "https://api.example.com/v1", override: false }, { protocol: "openai_responses", baseUrl: "https://api.example.com/v1", override: false }] });
+      expect(group().textContent).toContain("自动选择，当前为不思考、低、中、高、很高。");
+      const choice = within(modelRow("house-think")).getByLabelText("接口");
+      fireEvent.change(choice, { target: { value: "" } });
+      await flush();
+      expect(group().textContent).toContain("自动选择，当前为不思考、低、中、高、很高、最高。");
+    });
+
     it("ticking all five thinking levels saves a list of five even on a model with no reported levels", async () => {
       const app = await openForm(unknown({ reasoningLevels: ["low", "max"] }));
       expect(ticked()).toEqual(["低", "最高"]);

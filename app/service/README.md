@@ -3363,7 +3363,7 @@ A provider is a person's own account at a model service, which their Agents can 
 Agent cannot be pointed at their provider (400).
 
 **Provider** (owner only): `{"id", "name", "baseUrl", "keyLast4", "endpoints": [{"protocol", "baseUrl", "override"}],
-"models": [{"name", "vision"?, "pdf"?, "reasoning"?, "automaticAbilities", "contextTokens"?, "effectiveContextTokens", "automaticContextTokens"?, "reasoningLevels"?, "reportedLevels"?, "tools"?, "reportedTools"?, "audioIn"?, "videoIn"?, "imageOut"?, "videoOut"?, "audioOut"?, "interface"?, "interfaceBy"?, "via"?, "basis"?, "unavailable"?, "declared"?, "learnedTools"?, "replied"?, "refused"?}]}`.
+"models": [{"name", "vision"?, "pdf"?, "reasoning"?, "automaticAbilities", "contextTokens"?, "effectiveContextTokens", "automaticContextTokens"?, "reasoningLevels"?, "reportedLevels"?, "tools"?, "reportedTools"?, "audioIn"?, "videoIn"?, "imageOut"?, "videoOut"?, "audioOut"?, "interface"?, "interfaceBy"?, "via"?, "basis"?, "automaticVia"?, "unavailable"?, "declared"?, "learnedTools"?, "replied"?, "refused"?}]}`.
 A provider has no `protocol` of its own any more: it has one to four **interfaces** (Interfaces, below). `baseUrl` is its
 main address as the form shows it; `endpoints` are its interfaces in the order `openai_chat`, `openai_responses`,
 `anthropic`, `gemini` (`ENDPOINT_ORDER`, `src/providers/interfaces.ts`), each with the address it is called at and
@@ -3431,7 +3431,8 @@ whether that address is its own (`override`).
   `replied` lists the enabled interfaces on which this model answered with the current address and key and
   has not since been refused. `refused: true` means that the
   provider permanently refused this model on the current interface. Both are read only.
-  `via` and `basis` give the interface in use and why (`owner`, `kept`, `declared`, `family`, `default`), or
+  `via` and `basis` give the interface in use and why (`owner`, `kept`, `declared`, `family`, `default`; with `owner`,
+  `automaticVia` says where 自动 would call it instead), or
   `unavailable` (`interface_off` | `address_changed`) says why the model cannot be called.
   `declared` (read only): for a model with `via`, the declared interfaces it was routed by, when there are any; for an
   unavailable model, every interface its listings declare. Where a model was listed (`sources`) and what was learned of

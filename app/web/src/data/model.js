@@ -2479,6 +2479,8 @@ export function publicProvider(answer) {
         // interface it `declared`); the interface stored for it and whose choice that is (`interface`, `interfaceBy`: the page's 高级).
         ...(isInterface(m.via) ? { via: m.via } : {}),
         ...(ROUTE_BASES.includes(m.basis) ? { basis: m.basis } : {}),
+        // With its owner's choice: where 自动 would call it instead (the service's rule; read only).
+        ...(isInterface(m.automaticVia) ? { automaticVia: m.automaticVia } : {}),
         ...(m.unavailable === "interface_off" || m.unavailable === "address_changed" ? { unavailable: m.unavailable } : {}),
         ...(declared.length > 0 ? { declared } : {}),
         ...(isInterface(m.interface) ? { interface: m.interface } : {}),

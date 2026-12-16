@@ -60,7 +60,12 @@ function routeView(m: RoutableModel & Pick<ProviderModel, "learned">, interfaces
   if (route.via === undefined) return { unavailable: route.unavailable, declared: route.declared };
   const usable = declarationsOf(m, interfaces).usable;
   const learned = m.learned?.[route.via]?.tools;
-  return { via: route.via, basis: route.basis, ...(usable.length > 0 ? { declared: usable } : {}), ...(learned === undefined ? {} : { learnedTools: learned }) };
+  // Where 自动 would send it instead of its owner's choice: what the form previews when that choice is taken back.
+  const automatic = route.basis === "owner" ? modelRoute({ ...m, interface: undefined, interfaceBy: undefined }, interfaces).via : undefined;
+  return {
+    via: route.via, basis: route.basis, ...(usable.length > 0 ? { declared: usable } : {}), ...(learned === undefined ? {} : { learnedTools: learned }),
+    ...(automatic === undefined ? {} : { automaticVia: automatic }),
+  };
 }
 
 // --- the routes ---------------------------------------------------------------------------------------------------
@@ -119,6 +124,8 @@ const modelView = z.object({
   /** How it is called now (`modelRoute`): `via` and why, or why it cannot be. */
   via: protocolEnum.optional(),
   basis: z.enum(["owner", "kept", "declared", "family", "default"]).optional(),
+  /** With its owner's choice (`basis: "owner"`): where it would be called were that choice taken back (自动), when it could be. */
+  automaticVia: protocolEnum.optional(),
   unavailable: z.enum(["interface_off", "address_changed"]).optional(),
   /** Available: the declarations it is routed by (usable ones); unavailable: every interface it declares. */
   declared: z.array(protocolEnum).optional(),
