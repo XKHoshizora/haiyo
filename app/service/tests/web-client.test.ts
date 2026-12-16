@@ -262,10 +262,13 @@ describe("the connector beside the page is handed out only while EXTERNAL has en
       expect(await handedOut(app)).toEqual({ status: 404, body: null, external: true, download: null });
     });
     test("nor by any other spelling a file system may take for it — another case, a trailing dot (re-review BLOCK 6)", async () => {
-      for (const url of ["/HAIYO-CONNECT.mjs", "/Haiyo-Connect.MJS", "/haiyo-connect.mjs.", "/haiyo-connect.MJS"]) {
+      for (const url of ["/HAIYO-CONNECT.mjs", "/Haiyo-Connect.MJS", "/haiyo-connect.MJS"]) {
         const r = await app.inject({ method: "GET", url });
         expect([url, r.statusCode]).toEqual([url, 404]);
-        expect(r.body).not.toContain("the connector");
+      }
+      // (A trailing dot is no extension: the client's page, never the file.)
+      for (const url of ["/HAIYO-CONNECT.mjs", "/haiyo-connect.mjs.", "/haiyo-connect.mjs%20"]) {
+        expect((await app.inject({ method: "GET", url })).body).not.toContain("the connector");
       }
     });
   });
